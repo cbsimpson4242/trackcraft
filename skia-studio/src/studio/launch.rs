@@ -513,8 +513,20 @@ impl Studio {
         if (0..s.tracks.len()).any(|i| base.written(i).is_ok() != s.written(i).is_ok()) {
             return Ok(false);
         }
-        // Tracks whose chords others listen to say them anew.
         let pairs = || base.tracks.iter().zip(&s.tracks);
+        // One that takes the notes of another track plays them by itself.
+        let taken: Vec<_> = (0..s.tracks.len()).flat_map(|i| s.posts(i)).collect();
+        let mut other = taken
+            .iter()
+            .map(|(k, _)| (&base.tracks[*k].lane, &s.tracks[*k].lane));
+        let differ = |(a, b): (&session::Lane, &session::Lane)| {
+            (&a.clips, &a.slots, &a.sequence, a.follow)
+                != (&b.clips, &b.slots, &b.sequence, b.follow)
+        };
+        if other.any(differ) || base.play != s.play && !taken.is_empty() {
+            return Ok(false);
+        }
+        // Tracks whose chords others listen to say them anew.
         let anew: Vec<u16> = pairs()
             .filter(|(a, b)| auto::notes_differ(a, b))
             .map(|(_, b)| b.lane.routing.id)
@@ -522,7 +534,8 @@ impl Studio {
             .collect();
         for (i, (old, new)) in pairs().enumerate() {
             let same = std::sync::Arc::ptr_eq(&old.media, &new.media);
-            let hears = new.lane.sequence.iter().flat_map(|q| &q.fx.0);
+            let hears = new.lane.lanes().into_iter().flat_map(|l| &l.sequence);
+            let hears = hears.flat_map(|q| q.fx.all());
             let told = hears
                 .filter_map(session::notefx::source)
                 .any(|id| anew.contains(&id));

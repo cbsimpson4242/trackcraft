@@ -546,10 +546,8 @@ impl Nest {
             }
             self.choked = true;
             self.send(Event::control(e.at, 0, CUT, 0), all);
-        } else if Self::within(&self.layers[mine], e) {
-            if std::mem::take(&mut self.choked) {
-                self.send(Event::control(e.at, 0, CUT, 1), all);
-            }
+        } else if Self::within(&self.layers[mine], e) && std::mem::take(&mut self.choked) {
+            self.send(Event::control(e.at, 0, CUT, 1), all);
         }
     }
     fn take(&mut self, e: Event) {

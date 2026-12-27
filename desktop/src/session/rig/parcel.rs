@@ -146,7 +146,7 @@ impl Parcel {
     }
     /// Put its sound devices into a sound. Returns the address of the first
     /// one and how many routes were lost.
-    pub fn into_sound(
+    pub fn put_sound(
         &self,
         sound: &mut Patch,
         modulation: &mut Modulators,

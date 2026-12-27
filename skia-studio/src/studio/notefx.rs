@@ -5,8 +5,9 @@ use super::*;
 use crate::{
     bridge::Tool,
     session::notefx::{
-        arp, source, steps, twelve, Chain, Chords, Device, Groove, Kind, Occurrence, Operators,
-        Play, ScaleFile, Step, FIELDS, FILE, LONG, MAX_DEVICES, NOTES, OWN, PATTERN, STEPS,
+        arp, listens_at, nest, source, steps, twelve, Chain, Chords, Device, Groove, Kind,
+        Occurrence, Operators, Play, ScaleFile, Step, FIELDS, FILE, LONG, NOTES, OWN, PATTERN,
+        STEPS,
     },
 };
 
@@ -43,9 +44,9 @@ const BANK: usize = 8;
 /// What the pages are looking at. Undo and track changes can shorten a chain,
 /// so every index is clamped where it is used.
 #[derive(Default)]
-pub(super) struct Editor {
+pub(in crate::studio) struct Editor {
     pub page: Option<Page>,
-    device: usize,
+    pub(in crate::studio) device: usize,
     bank: usize,
     /// Velocity, gate or pitch of the arpeggiator steps.
     lane: usize,
@@ -166,7 +167,7 @@ fn lanes(d: Option<&Device>) -> usize {
 }
 /// Settings whose card shows more than their number.
 fn own_text(d: &Device, k: usize) -> bool {
-    d.kind == Kind::ChordFit && k == 1
+    listens_at(d) == Some(k)
         || d.kind == Kind::Retune && (NOTES..NOTES + 12).contains(&k) && twelve(d).is_some()
 }
 /// A bit for each of the first `n` loops.
@@ -246,23 +247,45 @@ impl Studio {
     /// The effect whose settings are shown, by its place in the chain.
     pub(in crate::studio) fn fx_at(&self) -> Option<usize> {
         self.midi.fx.page?;
-        let n = self.fx_chain().map_or(0, |c| c.0.len());
+        let n = self.fx_chain().map_or(0, |c| c.all().len());
         Some(self.midi.fx.device.min(n.saturating_sub(1)))
     }
     /// Notes effects now apply to, or nothing on tracks without notes.
     fn fx_chain(&self) -> Option<Chain> {
         let t = self.now.session.tracks.get(self.now.track)?;
-        t.sequence().ok().map(|s| s.fx)
+        if self.way().out().is_none() {
+            return t.sequence().ok().map(|s| s.fx);
+        }
+        let q = self.lane()?.sequence.as_ref();
+        q.map(|q| q.fx.clone())
     }
     /// A seed no track uses yet.
-    pub(super) fn fresh_seed(&self) -> u32 {
+    pub(in crate::studio) fn fresh_seed(&self) -> u32 {
         let tracks = self.now.session.tracks.iter();
         let used = tracks.filter_map(|t| t.lane.sequence.as_ref().map(|s| s.seed));
         used.max().unwrap_or(0) % 999_999 + 1
     }
     fn fx_apply(&mut self, status: &str, chain: Chain) -> Result<()> {
-        ensure!(chain.valid(), "A track holds up to {MAX_DEVICES} effects");
+        ensure!(chain.valid(), Chain::FULL);
         let seed = self.fresh_seed();
+        let way = self.way();
+        if way.out().is_some() {
+            let (mut seq, bank) = self.own_sequence()?;
+            if seq.fx == chain {
+                self.status = "Nothing to change".into();
+                return Ok(());
+            }
+            seq.fx = chain;
+            return self.midi_apply(status, |s, i| {
+                s.put_own(i, way, seq, bank)?;
+                // Random choices in a chain are those of its track.
+                let q = s.tracks[i].lane.sequence.as_mut();
+                if let Some(q) = q.filter(|q| q.seed == 0) {
+                    q.seed = seed;
+                }
+                Ok(())
+            });
+        }
         self.midi_edit(status, |s| {
             if s.seed == 0 {
                 s.seed = seed;
@@ -303,12 +326,13 @@ impl Studio {
         let turn = tool("Note effects", "Page", page.name(), false);
         match page {
             Page::Devices => {
-                let at = e.device.min(chain.0.len().saturating_sub(1));
-                let device = chain.0.get(at);
+                let all = chain.all();
+                let at = e.device.min(all.len().saturating_sub(1));
+                let device = all.get(at).copied();
                 let specs = device.map_or(&[][..], |d| d.kind.specs());
                 let banks = specs.len().div_ceil(BANK).max(1);
                 let bank = e.bank.min(banks - 1);
-                let count = chain.0.len();
+                let count = all.len();
                 let mut out = vec![
                     turn,
                     tool(
@@ -385,7 +409,7 @@ impl Studio {
                 out
             }
             Page::Pattern => {
-                let device = self.fx_arp(&chain).map(|i| &chain.0[i]);
+                let device = self.fx_arp(&chain).and_then(|i| chain.get(i));
                 let length = device.map_or(0, pattern_length);
                 let part = device.map_or(0, |d| self.fx_part(d));
                 let long = device.is_some_and(|d| d.kind.pattern() > STEPS);
@@ -552,7 +576,7 @@ impl Studio {
                     tool(
                         "Note effects",
                         "Clear effects",
-                        chain.0.len().to_string(),
+                        chain.all().len().to_string(),
                         false,
                     ),
                 ];
@@ -605,15 +629,14 @@ impl Studio {
         if self.control_page().is_some() || self.tab != Tab::Tools(3) {
             return None;
         }
-        let lane = &self.now.session.tracks.get(self.now.track)?.lane;
-        let chain = &lane.sequence.as_ref()?.fx;
+        let chain = &self.lane()?.sequence.as_ref()?.fx;
         let (device, part) = match page {
             Page::Devices => {
-                let at = self.midi.fx.device.min(chain.0.len().saturating_sub(1));
-                (chain.0.get(at)?, None)
+                let at = self.midi.fx.device.min(chain.all().len().saturating_sub(1));
+                (chain.get(at)?, None)
             }
             Page::Pattern => {
-                let d = &chain.0[self.fx_arp(chain)?];
+                let d = chain.get(self.fx_arp(chain)?)?;
                 (d, Some(self.fx_part(d)))
             }
             _ => return None,
@@ -631,7 +654,7 @@ impl Studio {
     }
     /// Text for the settings that a number would not explain.
     fn fx_text(&self, d: &Device, k: usize) -> String {
-        if d.kind == Kind::ChordFit {
+        if listens_at(d) == Some(k) {
             let tracks = self.now.session.tracks.iter();
             let found = source(d).map(|id| tracks.clone().find(|t| t.lane.routing.id == id));
             return match found {
@@ -647,35 +670,76 @@ impl Studio {
     /// identity, which it is given if it has none yet.
     fn fx_source(&mut self, at: usize, d: i32) -> Result<()> {
         let chain = self.fx_notes()?;
+        let device = chain.get(at).context("This effect is gone")?;
+        let place = listens_at(device).context("This effect listens to no track")?;
+        let what = match device.kind {
+            Kind::Receiver => "Notes from",
+            _ => "Chords from",
+        };
         let s = &self.now.session;
         let others: Vec<usize> = (0..s.tracks.len())
             .filter(|&i| i != self.now.track && s.tracks[i].sequence().is_ok())
             .collect();
         ensure!(!others.is_empty(), "Add another track with notes first");
-        let id = source(&chain.0[at]).unwrap_or(0);
+        let id = source(device).unwrap_or(0);
         let now = others
             .iter()
             .position(|&i| id > 0 && s.tracks[i].lane.routing.id == id);
-        // None comes before the first one.
-        let next = cycle(now.map_or(0, |i| i + 1), others.len() + 1, d);
-        let to = next.checked_sub(1).map(|i| others[i]);
-        let name = to.map_or("No track", |i| s.tracks[i].lane.name.as_str());
-        let status = format!("Chords from   •   {name}");
-        self.midi_apply(&status, |s, i| {
+        let (track, way) = (self.now.track, self.way());
+        // Whatever would play its own notes again is passed over, and named.
+        let (mut refused, mut why) = (vec![], None);
+        let mut next = now.map_or(0, |i| i + 1);
+        for _ in 0..=others.len() {
+            // None comes before the first one.
+            next = cycle(next, others.len() + 1, d);
+            let to = next.checked_sub(1).map(|i| others[i]);
+            let name = to.map_or("No track", |i| s.tracks[i].lane.name.as_str());
+            let mut draft = s.clone();
             let id = match to {
-                Some(to) => match audio::routing::track_key(s, to)? {
+                Some(to) => match audio::routing::track_key(&mut draft, to)? {
                     audio::routing::Key::Track(id) => id,
                     _ => 0,
                 },
                 None => 0,
             };
-            let lane = &s.tracks[i].lane;
-            let (voice, swing) = (lane.voice, lane.swing);
-            let mut seq = s.tracks[i].sequence()?;
-            let device = seq.fx.0.get_mut(at).context("This effect is gone")?;
-            device.values[1] = i16::try_from(id).context("Too many tracks")?;
-            s.resequence(i, seq, voice, swing)
-        })
+            let t = &mut draft.tracks[track];
+            if t.lane.sequence.is_none() {
+                t.lane.sequence = Some(t.sequence()?);
+            }
+            let q = t
+                .lane
+                .within_mut(way.path())
+                .and_then(|l| l.sequence.as_mut());
+            let device = q.and_then(|q| q.fx.get_mut(at));
+            let device = device.context("This effect is gone")?;
+            let all = device.kind.specs().iter().skip(device.values.len());
+            device.values.extend(all.map(|s| s.default));
+            device.values[place] = i16::try_from(id).context("Too many tracks")?;
+            if let Err(e) = draft.check_posts() {
+                why = Some(e);
+                refused.push(name.to_string());
+                continue;
+            }
+            let mut status = format!("{what}   •   {name}");
+            if !refused.is_empty() {
+                status += &format!(
+                    "   •   {} would play its own notes again",
+                    refused.join(", ")
+                );
+            }
+            return self.midi_apply(&status, |s, i| {
+                if let Some(to) = to {
+                    audio::routing::track_key(s, to)?;
+                }
+                let (mut seq, bank) = s.tracks[i].own(way)?;
+                let device = seq.fx.get_mut(at).context("This effect is gone")?;
+                let all = device.kind.specs().iter().skip(device.values.len());
+                device.values.extend(all.map(|s| s.default));
+                device.values[place] = id as i16;
+                s.put_own(i, way, seq, bank)
+            });
+        }
+        Err(why.context("There is no other track to listen to")?)
     }
     /// List files for the tuning on the page.
     fn fx_browse(&mut self, at: usize) -> Result<()> {
@@ -707,8 +771,8 @@ impl Studio {
         let scale = ScaleFile::from_scl(&data)?;
         ensure!(track == self.now.track, "Another track was selected");
         let mut chain = self.fx_notes()?;
-        let at = at.min(chain.0.len().saturating_sub(1));
-        let device = chain.0.get_mut(at).context("This effect is gone")?;
+        let at = at.min(chain.all().len().saturating_sub(1));
+        let device = chain.get_mut(at).context("This effect is gone")?;
         ensure!(device.kind == Kind::Retune, "This effect is gone");
         let count = scale.steps.len();
         device.values.resize(device.kind.specs().len(), 0);
@@ -738,8 +802,10 @@ impl Studio {
         let board = cue.board.clone();
         let s = &self.now.session;
         let track = s.tracks.get(self.now.track);
-        let chain = track.and_then(|t| t.lane.sequence.as_ref()).map(|q| &q.fx);
-        let id = chain.and_then(|c| c.0.iter().filter(|d| d.on).find_map(source));
+        let lanes = track.map(|t| t.lane.lanes()).unwrap_or_default();
+        let mut all = lanes.iter().filter_map(|l| l.sequence.as_ref());
+        let hears = |d: &&Device| d.on && d.kind == Kind::ChordFit;
+        let id = all.find_map(|q| q.fx.all().into_iter().filter(hears).find_map(source));
         let other = id.and_then(|id| s.tracks.iter().find(|t| t.lane.routing.id == id));
         let fresh = |c: &(u64, u16, Chords)| (c.0, c.1) == (self.now.id, id.unwrap_or(0));
         if !self.midi.fx.chords.as_ref().is_some_and(fresh) {
@@ -764,37 +830,38 @@ impl Studio {
     }
     /// The parameter that control `i` of a page sets.
     pub(super) fn fx_param(&self, page: Page, i: usize) -> Option<auto::Param> {
-        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let l = self.lane()?;
         let chain = &l.sequence.as_ref()?.fx;
         let e = &self.midi.fx;
         let (at, param) = match page {
             Page::Devices => {
-                let at = e.device.min(chain.0.len().checked_sub(1)?);
-                let count = chain.0[at].kind.specs().len();
+                let at = e.device.min(chain.all().len().checked_sub(1)?);
+                let count = chain.get(at)?.kind.specs().len();
                 let bank = e.bank.min(count.div_ceil(BANK).max(1) - 1);
                 let k = i.checked_sub(8).filter(|k| *k < BANK)?;
                 (at, bank * BANK + k)
             }
             Page::Pattern if i == 2 => {
                 let at = self.fx_arp(chain)?;
-                (at, place_of(&chain.0[at]))
+                (at, place_of(chain.get(at)?))
             }
             Page::Pattern => {
                 let at = self.fx_arp(chain)?;
                 let k = i.checked_sub(4).filter(|k| *k < STEPS)?;
-                let step = self.fx_part(&chain.0[at]) * STEPS + k;
-                let lane = e.lane % lanes(chain.0.get(at));
+                let step = self.fx_part(chain.get(at)?) * STEPS + k;
+                let lane = e.lane % lanes(chain.get(at));
                 (at, PATTERN as usize + step * FIELDS + lane)
             }
             _ => return None,
         };
-        auto::note_param(l, at, param as u16)
+        auto::note_param(l, at, param as u16).map(|p| self.on_track(p))
     }
     /// The chosen device with a pattern, or the first one.
     fn fx_arp(&self, chain: &Chain) -> Option<usize> {
-        let arp = |i: &usize| chain.0[*i].kind.pattern() > 0;
-        let chosen = self.midi.fx.device.min(chain.0.len().saturating_sub(1));
-        let first = || (0..chain.0.len()).find(arp);
+        let all = chain.all();
+        let arp = |i: &usize| all[*i].kind.pattern() > 0;
+        let chosen = self.midi.fx.device.min(all.len().saturating_sub(1));
+        let first = || (0..all.len()).find(arp);
         (!chain.is_empty())
             .then_some(chosen)
             .filter(arp)
@@ -824,26 +891,45 @@ impl Studio {
     }
     fn fx_device(&mut self, i: usize, d: i32) -> Result<()> {
         let mut chain = self.fx_notes()?;
-        let shown = self.midi.fx.device.min(chain.0.len().saturating_sub(1));
-        match chain.0.get(shown).map(|d| d.kind) {
-            Some(Kind::Retune) if i == 8 + BANK => return self.fx_browse(shown),
-            Some(Kind::ChordFit) if i == 9 => return self.fx_source(shown, d),
+        let count = chain.all().len();
+        let shown = self.midi.fx.device.min(count.saturating_sub(1));
+        let listens = chain.get(shown).and_then(listens_at);
+        let bank = self.midi.fx.bank;
+        match chain.get(shown).map(|d| (d.kind, d.kind.specs().len())) {
+            Some((Kind::Retune, _)) if i == 8 + BANK => return self.fx_browse(shown),
+            Some((_, n)) if i >= 8 => {
+                let k = bank.min(n.div_ceil(BANK).max(1) - 1) * BANK + i - 8;
+                if listens == Some(k) {
+                    return self.fx_source(shown, d);
+                }
+            }
             _ => {}
         }
         let e = &mut self.midi.fx;
-        let at = e.device.min(chain.0.len().saturating_sub(1));
+        let at = shown;
         if i == 4 && d > 0 {
-            let at = if chain.is_empty() { 0 } else { at + 1 };
-            ensure!(
-                chain.0.len() < MAX_DEVICES,
-                "A track holds up to {MAX_DEVICES} effects"
-            );
-            chain.0.insert(at, Device::new(Kind::Arpeggiator));
-            (e.device, e.bank) = (at, 0);
-            return self.fx_apply("Effect added after this one. Choose its type", chain);
+            // Behind this one and all that is in it, on the same level.
+            let old = chain.get(at);
+            let layer = old.is_some_and(|d| d.kind == Kind::Layer);
+            let behind = old.map_or(0, |d| at + d.count());
+            let new = match layer {
+                true => Device::layer(vec![]),
+                false => Device::new(Kind::Arpeggiator),
+            };
+            match nest::locate(&mut chain.0, at) {
+                Some((list, i)) => list.insert(i + 1, new),
+                None => chain.0.push(new),
+            }
+            (e.device, e.bank) = (behind, 0);
+            let status = match layer {
+                true => "Layer added after this one",
+                false => "Effect added after this one. Choose its type",
+            };
+            return self.fx_apply(status, chain);
         }
-        let count = chain.0.len();
-        let device = chain.0.get_mut(at).context("Add an effect first")?;
+        let list = nest::locate(&mut chain.0, at).context("Add an effect first");
+        let (list, place) = list?;
+        let device = &mut list[place];
         let specs = device.kind.specs();
         let status = match i {
             1 => {
@@ -851,14 +937,23 @@ impl Studio {
                 return Ok(());
             }
             2 => {
-                let all = Kind::ALL;
+                ensure!(
+                    device.kind != Kind::Layer,
+                    "A layer stays one. Its container can become another kind"
+                );
+                let full = device.count() > 1;
+                let (holds, layered) = (device.kind.holds(), device.kind.layered());
+                // What is inside comes along, so it has to fit.
+                let fits = |k: &&Kind| !full || k.holds() == holds && k.layered() == layered;
+                let all: Vec<Kind> = Kind::ALL.iter().filter(fits).copied().collect();
                 let k = all.iter().position(|k| *k == device.kind).unwrap_or(0);
+                ensure!(all.len() > 1, "Unwrap or empty it first");
                 // It stays the home of its modulators.
-                *device = Device {
-                    id: device.id,
-                    on: device.on,
-                    ..Device::new(all[cycle(k, all.len(), d)])
-                };
+                let old = std::mem::replace(device, Device::new(all[cycle(k, all.len(), d)]));
+                (device.id, device.on, device.name) = (old.id, old.on, old.name);
+                if full {
+                    device.chains = old.chains;
+                }
                 e.bank = 0;
                 device.kind.name().to_string()
             }
@@ -868,21 +963,25 @@ impl Studio {
                 format!("{} {state}", device.kind.name())
             }
             4 => {
-                let gone = chain.0.remove(at);
+                let gone = list.remove(place);
                 e.device = at.saturating_sub(1);
                 e.bank = 0;
-                format!("{} removed", gone.kind.name())
+                match gone.count() - 1 {
+                    0 => format!("{} removed", gone.kind.name()),
+                    n => format!("{} removed with {n} inside", gone.kind.name()),
+                }
             }
             5 => {
-                let to = at as i32 + d;
+                let to = place as i32 + d;
                 ensure!(
-                    (0..count as i32).contains(&to),
+                    (0..list.len() as i32).contains(&to),
                     "This effect is already {}",
                     if d > 0 { "last" } else { "first" }
                 );
-                chain.0.swap(at, to as usize);
-                e.device = to as usize;
-                format!("Moved to place {} of {count}", to + 1)
+                let past = list[to as usize].count();
+                list.swap(place, to as usize);
+                e.device = if d > 0 { at + past } else { at - past };
+                format!("Moved to place {} of {}", to + 1, list.len())
             }
             6 => {
                 e.bank = cycle(e.bank, specs.len().div_ceil(BANK).max(1), d);
@@ -896,11 +995,16 @@ impl Studio {
                 return Ok(());
             }
             7 => {
+                let chains = std::mem::take(&mut device.chains);
                 *device = Device {
                     id: device.id,
                     on: device.on,
+                    name: std::mem::take(&mut device.name),
                     ..Device::new(device.kind)
                 };
+                if device.kind.holds() {
+                    device.chains = chains;
+                }
                 "Device reset".into()
             }
             _ => {
@@ -935,7 +1039,7 @@ impl Studio {
     fn fx_pattern(&mut self, i: usize, d: i32) -> Result<()> {
         let mut chain = self.fx_notes()?;
         if i == 1 {
-            let count = lanes(self.fx_arp(&chain).map(|i| &chain.0[i]));
+            let count = lanes(self.fx_arp(&chain).and_then(|i| chain.get(i)));
             self.midi.fx.lane = cycle(self.midi.fx.lane % count, count, d);
             return Ok(());
         }
@@ -943,8 +1047,9 @@ impl Studio {
             .fx_arp(&chain)
             .context("Add an arpeggiator or a step player on the Effects page first")?;
         self.midi.fx.device = at;
-        let part = self.fx_part(&chain.0[at]);
-        let device = &mut chain.0[at];
+        let gone = "This effect is gone";
+        let part = self.fx_part(chain.get(at).context(gone)?);
+        let device = chain.get_mut(at).context(gone)?;
         let lane = self.midi.fx.lane % lanes(Some(device));
         let place = place_of(device);
         if i == 4 + STEPS {
@@ -1100,8 +1205,8 @@ impl Studio {
             }
         };
         self.fx_notes()?;
-        if let Some(t) = self.now.session.tracks.get(self.now.track) {
-            auto::rename_notes(&t.lane, &mut chain);
+        if let Some(l) = self.lane() {
+            auto::rename_notes(l, &mut chain);
         }
         (self.midi.fx.device, self.midi.fx.bank, self.midi.fx.part) = (0, 0, 0);
         self.fx_apply(&status, chain)

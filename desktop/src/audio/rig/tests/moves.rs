@@ -175,7 +175,7 @@ fn copies_of_devices_bring_what_moves_them() -> Result<()> {
     for n in 1..3 {
         let to = s.tracks[0].lane.within_mut(b.path()).unwrap();
         let (mut sound, mut moves) = (to.sound.clone(), to.modulation.clone());
-        let (id, lost) = modules.into_sound(&mut sound, &mut moves, HEAD)?;
+        let (id, lost) = modules.put_sound(&mut sound, &mut moves, HEAD)?;
         assert_eq!(lost, 0);
         (to.sound, to.modulation) = (sound, moves);
         let note = s.tracks[0].put_notes(b, Berth::default(), &notes)?;
@@ -196,7 +196,7 @@ fn copies_of_devices_bring_what_moves_them() -> Result<()> {
         home: Some((sound.modules[0].id, 0)),
         at: 0,
     };
-    let (id, _) = modules.into_sound(&mut sound, &mut Default::default(), spot)?;
+    let (id, _) = modules.put_sound(&mut sound, &mut Default::default(), spot)?;
     let layer = &sound.modules[0].chains[0][0];
     assert_eq!((layer.kind, layer.chains[0][0].id), (Fx::Layer, id));
     assert!(sound.valid());

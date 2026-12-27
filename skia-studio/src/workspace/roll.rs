@@ -1042,7 +1042,7 @@ fn pane(
         }
         if let Some(s) = t.lane.sequence.as_ref().filter(|s| s.fx.active()) {
             let on = s.fx.0.iter().filter(|d| d.on);
-            let names: Vec<_> = on.map(|d| d.kind.name()).collect();
+            let names: Vec<_> = on.map(|d| d.title()).collect();
             lines.push(("Effects", names.join(", ")));
         }
     }

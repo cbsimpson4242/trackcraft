@@ -108,10 +108,10 @@ impl Take {
 pub(super) struct MidiState {
     monitor: bool,
     pub(super) idle_cue: Option<audio::audition::Cue>,
-    expression: bool,
+    pub(in crate::studio) expression: bool,
     selected: usize,
     /// Note effect, operator and groove pages.
-    fx: notefx::Editor,
+    pub(in crate::studio) fx: notefx::Editor,
     /// Instrument pages.
     pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,
@@ -138,7 +138,7 @@ pub(super) struct MidiState {
     /// Instrument settings that still have to be rendered.
     setting: Vec<(usize, Param, f32)>,
     /// The parameter a control has moved last, for one undo step.
-    moved: Option<(u64, Owner, Param)>,
+    pub(in crate::studio) moved: Option<(u64, Owner, Param)>,
     /// How files are read: as they say, always with a zone, or never.
     pub(super) reading: usize,
     pub(super) map: Vec<(u8, Target)>,
@@ -312,6 +312,9 @@ impl Studio {
         if m.expression {
             return self.expression_tools();
         }
+        if self.container_open() {
+            return self.container_tools();
+        }
         if let Some(s) = self.inst() {
             return self.inst_tools(s);
         }
@@ -321,20 +324,23 @@ impl Studio {
         let page = m.roll.bar().min(bars - 1);
         let low = m.roll.octave().min(116);
         let shown = |s: String| if notes { s } else { "-".into() };
-        let sampler = seq.filter(|s| s.instrument == Instrument::Sampler);
-        let (voice, sound) = match (sampler.and_then(|s| s.sample), seq) {
+        // A chain of a container has an instrument of its own.
+        let own_lane = self.lane().unwrap_or(lane);
+        let inst = own_lane.sequence.as_ref().filter(|_| notes);
+        let sampler = inst.filter(|s| s.instrument == Instrument::Sampler);
+        let (voice, sound) = match (sampler.and_then(|s| s.sample), inst) {
             (Some(s), _) => ("Root key", key_name(s.root)),
             (None, Some(s)) if s.instrument == Instrument::Drums => ("Voice", "GM kit".into()),
-            _ => ("Voice", shown(format!("{:?}", lane.voice))),
+            _ => ("Voice", shown(format!("{:?}", own_lane.voice))),
         };
         let ms = |value: Option<u16>| shown(value.map_or("Auto".into(), |v| format!("{v} ms")));
         // Instruments of the collection have pages for their settings.
-        let patch = seq.and_then(|s| s.patch.as_deref());
+        let patch = inst.and_then(|s| s.patch.as_deref());
         let own = |old: Tool, label: &str, value: &dyn Fn(&Patch) -> String| match patch {
             Some(p) => tool("Instrument", label, value(p), false),
             None => old,
         };
-        let effects = seq.map_or(0, |s| s.fx.0.iter().filter(|d| d.on).count());
+        let effects = inst.map_or(0, |s| s.fx.all().iter().filter(|d| d.on).count());
         let marked = seq.map_or(0, |s| {
             s.notes.iter().filter(|n| !n.ops.is_default()).count()
         });
@@ -373,13 +379,13 @@ impl Studio {
             tool(
                 "Instrument",
                 "Instrument",
-                match seq {
+                match inst {
                     Some(Sequence { patch: Some(p), .. }) => p.kind.name().into(),
                     Some(s) => format!("{:?}", s.instrument),
                     None if notes => "Synth".into(),
                     None => "Make sampler".into(),
                 },
-                seq.is_some_and(|s| s.instrument != Instrument::Synth),
+                inst.is_some_and(|s| s.instrument != Instrument::Synth),
             ),
             own(
                 tool("Instrument", voice, sound, false),
@@ -387,12 +393,12 @@ impl Studio {
                 &|_| self.key_text("go.instrument"),
             ),
             own(
-                tool("Instrument", "Attack", ms(seq.map(|s| s.attack)), false),
+                tool("Instrument", "Attack", ms(inst.map(|s| s.attack)), false),
                 "Preset",
                 &|p| p.name.chars().take(15).collect(),
             ),
             own(
-                tool("Instrument", "Release", ms(seq.map(|s| s.release)), false),
+                tool("Instrument", "Release", ms(inst.map(|s| s.release)), false),
                 "Listen",
                 &|_| String::new(),
             ),
@@ -476,6 +482,7 @@ impl Studio {
                 })
         });
         let value = |v: Option<i32>| v.map_or("—".into(), |v| v.to_string());
+        let own = self.lane().and_then(|l| l.sequence.as_ref());
         let mut all = vec![
             tool("Detail", "Back", "MIDI", false),
             tool(
@@ -537,24 +544,24 @@ impl Studio {
             tool(
                 "Synth",
                 "Second sine",
-                format!("{}%", seq.map_or(0, |s| s.osc_mix)),
+                format!("{}%", own.map_or(0, |s| s.osc_mix)),
                 false,
             ),
             tool(
                 "Synth",
                 "Interval",
-                seq.map_or(0, |s| s.osc_interval),
+                own.map_or(0, |s| s.osc_interval),
                 false,
             ),
             tool(
                 "Synth",
                 "Phase mod",
-                format!("{}%", seq.map_or(0, |s| s.fm)),
+                format!("{}%", own.map_or(0, |s| s.fm)),
                 false,
             ),
             tool("Synth", "Reset note", "Expression", false),
         ];
-        if seq.is_some_and(|s| s.patch.is_some()) {
+        if own.is_some_and(|s| s.patch.is_some()) {
             // These instruments have settings of their own, and more to feel.
             let expression = n.map(|n| n.expression);
             let touch = value(expression.map(|x| x.touch as i32));
@@ -580,9 +587,21 @@ impl Studio {
             return Ok(());
         }
         self.midi.last = None;
-        let patch = seq.patch.is_some();
+        let own = self.lane().and_then(|l| l.sequence.as_ref());
+        let patch = own.is_some_and(|q| q.patch.is_some());
         if patch && i == 14 {
             return self.open_instrument();
+        }
+        if !patch && (12..=14).contains(&i) {
+            return self.tone_edit("Note detail updated", |s| {
+                ensure!(s.instrument == Instrument::Synth, "Select a synth track");
+                match i {
+                    12 => s.osc_mix = (s.osc_mix as i32 + 5 * d).clamp(0, 100) as u8,
+                    13 => s.osc_interval = (s.osc_interval as i32 + d).clamp(-24, 24) as i8,
+                    _ => s.fm = (s.fm as i32 + 5 * d).clamp(0, 100) as u8,
+                }
+                Ok(())
+            });
         }
         self.midi_edit("Note detail updated", |s| {
             let end = s.ticks();
@@ -593,15 +612,6 @@ impl Studio {
                     }
                 }
                 s.tidy();
-                return Ok(());
-            }
-            if !patch && (12..=14).contains(&i) {
-                ensure!(s.instrument == Instrument::Synth, "Select a synth track");
-                match i {
-                    12 => s.osc_mix = (s.osc_mix as i32 + 5 * d).clamp(0, 100) as u8,
-                    13 => s.osc_interval = (s.osc_interval as i32 + d).clamp(-24, 24) as i8,
-                    _ => s.fm = (s.fm as i32 + 5 * d).clamp(0, 100) as u8,
-                }
                 return Ok(());
             }
             let n = s.notes.get_mut(k).context("Add a note first")?;
@@ -647,7 +657,7 @@ impl Studio {
         self.midi.selected = k;
         Ok(())
     }
-    fn midi_apply(
+    pub(super) fn midi_apply(
         &mut self,
         status: &str,
         change: impl FnOnce(&mut Session, usize) -> Result<()>,
@@ -667,6 +677,17 @@ impl Studio {
         self.rebuild()?;
         self.status = status.into();
         Ok(())
+    }
+    /// Change the plain synthesizer or sampler of the chain on show.
+    fn tone_edit(
+        &mut self,
+        status: &str,
+        change: impl FnOnce(&mut Sequence) -> Result<()>,
+    ) -> Result<()> {
+        match self.way().path() {
+            [] => self.midi_edit(status, change),
+            _ => self.own_edit(status, |s, _| change(s)).map(drop),
+        }
     }
     fn midi_edit(
         &mut self,
@@ -767,6 +788,9 @@ impl Studio {
         if self.midi.expression && !self.now.session.tracks.is_empty() {
             return self.expression_tool(index, d);
         }
+        if ready && self.container_open() {
+            return self.container_tool(index, d);
+        }
         if ready && self.inst().is_some() {
             return self.inst_page(index, d);
         }
@@ -796,6 +820,7 @@ impl Studio {
             .context("Select a track")?
             .lane;
         let (voice, swing) = (lane.voice, lane.swing);
+        let (own, way) = (self.lane().context("Select a track")?, self.way());
         match index {
             1 => self.midi_edit("Sequence length changed", |s| {
                 s.resize(shift(s.bars, d, 1, 1, MAX_BARS as i32));
@@ -838,19 +863,19 @@ impl Studio {
             }
             8 if lane.sequence.is_none() && lane.notes.is_empty() => self.inst_from_clip()?,
             8 => self.inst_next(d)?,
-            9 if lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
+            9 if own.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
                 self.open_instrument()?
             }
-            10 if lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
+            10 if own.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
                 self.inst_preset(d)?
             }
-            11 if lane.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
-                let drums = lane.sequence.as_ref().is_some_and(|s| s.percussive());
+            11 if own.sequence.as_ref().is_some_and(|s| s.patch.is_some()) => {
+                let drums = own.sequence.as_ref().is_some_and(|s| s.percussive());
                 self.midi.until = Some(Instant::now() + Duration::from_millis(600));
                 self.roll_voice(Some(if drums { 36 } else { 60 }), 100);
             }
-            9 => match lane.sequence.as_ref().map(|s| s.instrument) {
-                Some(Instrument::Sampler) => self.midi_edit("Root key changed", |s| {
+            9 => match own.sequence.as_ref().map(|s| s.instrument) {
+                Some(Instrument::Sampler) => self.tone_edit("Root key changed", |s| {
                     if let Some(x) = &mut s.sample {
                         x.root = shift(x.root as u32, d, 1, 0, 127) as u8;
                     }
@@ -860,17 +885,25 @@ impl Studio {
                     self.status = "The drum kit follows General MIDI keys from C2".into()
                 }
                 _ => {
+                    let voice = own.voice;
                     let now = VOICES.iter().position(|v| *v == voice).unwrap_or(0);
                     let voice = VOICES[cycle(now, VOICES.len(), d)];
-                    self.midi_sound(voice, swing)?
+                    if way.out().is_none() {
+                        return self.midi_sound(voice, swing);
+                    }
+                    self.midi_apply("Sound updated", |s, i| {
+                        let l = s.tracks[i].lane.within_mut(way.path());
+                        l.context("This layer is gone")?.voice = voice;
+                        Ok(())
+                    })?
                 }
             },
-            10 => self.midi_edit("Attack changed", |s| {
+            10 => self.tone_edit("Attack changed", |s| {
                 let step = if s.attack as i32 + d > 50 { 25 } else { 4 };
                 s.attack = shift(s.attack as u32, d, step, 0, 2000) as u16;
                 Ok(())
             })?,
-            11 => self.midi_edit("Release changed", |s| {
+            11 => self.tone_edit("Release changed", |s| {
                 // A pattern that became a sequence fades inside its notes
                 // until its release is set.
                 s.inside = false;
@@ -1165,6 +1198,10 @@ impl Studio {
                 self.release()?;
                 return self.patch_secondary(part, x, y);
             }
+            Some(Action::Nest(part)) => {
+                self.release()?;
+                return self.nest_secondary(part);
+            }
             Some(Action::Sampler(part)) => {
                 self.release()?;
                 return self.more_secondary(part);
@@ -1446,7 +1483,7 @@ impl Studio {
         if let Some(done) = self.device_wheel(x, y, across, up) {
             return done;
         }
-        if self.more_wheel(x, y, across, up) {
+        if self.more_wheel(x, y, across, up) || self.nest_wheel(x, y, up) {
             return Ok(());
         }
         if self.desk_wheel(x, y, up) {
@@ -1905,6 +1942,9 @@ impl Studio {
         if let Some(page) = self.midi.fx.page {
             return self.fx_param(page, i);
         }
+        if self.container_open() {
+            return self.container_param(i);
+        }
         if self.sheet() == Some(controls::Sheet::Instrument) {
             return self.inst_target(i);
         }
@@ -2009,7 +2049,14 @@ impl Studio {
             return Ok(());
         };
         let s = &self.now.session;
-        match (owner, param) {
+        // Which chain of the track it is in, and what it is called there.
+        let mut way = session::rig::Way::default();
+        let mut inner = param;
+        while let Param::Within { cell, param } = inner {
+            (way, inner) = (way.then(*cell), &**param);
+        }
+        let lane = |i: usize| s.tracks.get(i).and_then(|t| t.lane.within(way.path()));
+        match (owner, inner) {
             (_, Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }) => {
                 self.hosted_hear(owner, param);
             }
@@ -2017,9 +2064,9 @@ impl Studio {
                 play.tweak_modulator(owner, param, s.globals.value(*k as usize));
             }
             (Owner::Track(i), &Param::Node { node, param, .. }) => {
-                let n = s.tracks.get(i).and_then(|t| t.lane.modular.node(node));
+                let n = lane(i).and_then(|l| l.modular.node(node));
                 if let Some(&v) = n.and_then(|n| n.params.get(param as usize)) {
-                    play.tweak(i, Default::default(), node, param as usize, v)?;
+                    play.tweak(i, way, node, param as usize, v)?;
                 }
             }
             (_, &Param::Module { module, param, .. }) => {
@@ -2030,14 +2077,21 @@ impl Studio {
                     _ => None,
                 };
                 let patch = match place {
-                    Some(Place::Track(i)) => s.tracks.get(i).map(|t| &t.lane.sound),
+                    Some(Place::Track(i)) => lane(i).map(|l| &l.sound),
                     Some(Place::Bus(i)) => Some(&s.routing.buses[i].effects),
                     None => None,
                 };
                 let m = patch.and_then(|p| p.module(p.index_of(module)?));
                 let v = m.and_then(|m| m.params.get(param as usize));
                 if let (Some(place), Some(&v)) = (place, v) {
-                    play.set_sound(place, Default::default(), vec![(module, param as usize, v)]);
+                    play.set_sound(place, way, vec![(module, param as usize, v)]);
+                }
+            }
+            (Owner::Track(_), p)
+                if way.out().is_some() || matches!(p, Param::Rig(_) | Param::Edge { .. }) =>
+            {
+                if let Some(v) = auto::read(s, owner, param) {
+                    play.tweak_modulator(owner, param, v);
                 }
             }
             _ => {}

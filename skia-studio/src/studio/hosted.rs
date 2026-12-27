@@ -6,6 +6,7 @@
 //! to. The project follows what is done in the plug-in's own window at once,
 //! and the instance follows what is done here. Whatever a plug-in has besides
 //! its parameters is fetched once it has come to rest, and before a save.
+use super::nest::{edits::Where, tree::Item};
 use super::*;
 use crate::{
     audio::{
@@ -22,6 +23,7 @@ use crate::{
     bridge::Tool,
     session::{
         hosted::{self, Role, Seat, Spot},
+        rig::Way,
         LiveMidi,
     },
 };
@@ -69,6 +71,8 @@ pub(super) struct Rack {
     chosen: HashMap<u64, usize>,
     /// Which channel and place the next new plug-in is for.
     adding: Option<(Owner, Option<u16>)>,
+    /// The same for one that goes somewhere into the devices of a track.
+    pub(super) within: Option<Within>,
     capture: Option<Capture>,
     /// Channel and class that the scanned file went to last.
     placed: Option<u64>,
@@ -78,6 +82,14 @@ pub(super) struct Rack {
     waiting: Vec<u64>,
     /// How fast a key comes up, until it does.
     lift: Option<(u8, u8, u8)>,
+}
+/// The track, the device that was chosen there, and where from that.
+#[derive(Clone, Copy)]
+pub(super) struct Within {
+    pub track: usize,
+    pub way: Way,
+    pub item: Item,
+    pub to: Where,
 }
 impl Rack {
     pub fn active(&self) -> bool {
@@ -102,14 +114,15 @@ struct Capture {
 
 /// The address of a parameter of the plug-in in a seat.
 fn address(seat: Seat, p: &Plugin, id: u32) -> Param {
-    match seat.spot {
+    let param = match seat.spot {
         Spot::Own => Param::Plugin {
             plugin: p.id().into(),
             id,
         },
         Spot::Player(at) => Param::Player { at: at as u8, id },
         Spot::Module(module) => Param::Hosted { module, id },
-    }
+    };
+    param.under(seat.way)
 }
 fn bytes_of(m: LiveMidi) -> Option<[u8; 3]> {
     let low = |v: u8| v & 127;
@@ -156,9 +169,12 @@ impl Studio {
     }
     /// The plug-ins of the channel that the sound pages are for.
     fn hosted_seats(&self) -> Vec<(Seat, bool, &Plugin)> {
-        let owner = self.sound_owner();
+        let (owner, mut way) = (self.sound_owner(), self.way());
+        if matches!(owner, Owner::Bus(_)) {
+            way = Default::default();
+        }
         let mut all = self.now.session.seats();
-        all.retain(|(seat, ..)| seat.owner == owner);
+        all.retain(|(seat, ..)| seat.owner == owner && seat.way == way);
         all
     }
     fn hosted_seat(&self) -> Option<(Seat, bool, &Plugin)> {
@@ -183,6 +199,7 @@ impl Studio {
             Owner::Track(i) | Owner::Clip(i, _) => {
                 self.now.track = i;
                 self.sound_of_bus(None);
+                self.walk_to(seat.way);
             }
             Owner::Bus(id) => self.sound_of_bus(Some(id)),
         }
@@ -278,8 +295,8 @@ impl Studio {
             return vec![];
         };
         let seat = Seat {
-            way: Default::default(),
             owner: Owner::Track(track),
+            way: Default::default(),
             spot: *spot,
         };
         let from = self.hosted_bank(p) * BANK;
@@ -313,7 +330,7 @@ impl Studio {
             }
         }
     }
-    fn key_name(&self, key: Key) -> String {
+    pub(super) fn key_name(&self, key: Key) -> String {
         let s = &self.now.session;
         let track = |id: u16| {
             let mut all = s.tracks.iter();
@@ -870,27 +887,14 @@ impl Studio {
         self.change(|s, _, _| {
             match (seat.spot, seat.owner.host()) {
                 (Spot::Own, Owner::Track(i)) => {
-                    s.tracks[i].lane.plugin = None;
-                    s.tracks[i].lane.bypass = false;
+                    let l = s.tracks[i].lane.within_mut(seat.way.path()).context(NONE)?;
+                    l.plugin = None;
+                    l.bypass = false;
                 }
-                (Spot::Player(n), Owner::Track(i)) => {
-                    let l = &mut s.tracks[i].lane;
-                    l.players.remove(n);
-                    // Curves name them by position.
-                    follow_players(l, |at| match at {
-                        at if at == n => None,
-                        at if at > n => Some(at - 1),
-                        at => Some(at),
-                    });
-                }
-                (Spot::Module(id), owner) => {
-                    let sound = match owner {
-                        Owner::Bus(b) => {
-                            let at = s.routing.index(b).context("This bus is gone")?;
-                            &mut s.routing.buses[at].effects
-                        }
-                        Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
-                    };
+                // Curves name them by position.
+                (Spot::Player(n), Owner::Track(i)) => s.tracks[i].remove_player(seat.way, n)?,
+                (Spot::Module(id), _) => {
+                    let sound = sound_of(s, seat)?;
                     let at = sound.index_of(id).context("This plug-in is gone")?;
                     sound.remove(at);
                 }
@@ -908,25 +912,13 @@ impl Studio {
         self.change(|s, _, _| {
             match (seat.spot, seat.owner.host()) {
                 (Spot::Player(n), Owner::Track(i)) => {
-                    let l = &mut s.tracks[i].lane;
-                    let to = (n as i32 + d).clamp(0, l.players.len() as i32 - 1) as usize;
-                    l.players.swap(n, to);
-                    follow_players(l, |at| {
-                        Some(match at {
-                            at if at == n => to,
-                            at if at == to => n,
-                            at => at,
-                        })
-                    });
+                    let t = &mut s.tracks[i];
+                    let last = t.lane.within(seat.way.path()).context(NONE)?.players.len() - 1;
+                    let to = (n as i32 + d).clamp(0, last as i32) as usize;
+                    t.carry_player(seat.way, n, seat.way, to)?;
                 }
-                (Spot::Module(id), owner) => {
-                    let sound = match owner {
-                        Owner::Bus(b) => {
-                            let at = s.routing.index(b).context("This bus is gone")?;
-                            &mut s.routing.buses[at].effects
-                        }
-                        Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
-                    };
+                (Spot::Module(id), _) => {
+                    let sound = sound_of(s, seat)?;
                     let at = sound.index_of(id).context("This plug-in is gone")?;
                     sound.shift(at, d);
                 }
@@ -941,7 +933,10 @@ impl Studio {
         let Owner::Track(i) = seat.owner.host() else {
             anyhow::bail!(NONE);
         };
-        let l = &self.now.session.tracks[i].lane;
+        let l = self.now.session.tracks[i]
+            .lane
+            .within(seat.way.path())
+            .context(NONE)?;
         ensure!(
             l.plugin.as_ref().is_some_and(|p| !p.instrument()),
             "An instrument has a fixed place, ahead of all devices"
@@ -952,7 +947,7 @@ impl Studio {
         );
         self.saying = Some("Move plug-in into the chain".into());
         let done = self.change(|s, _, _| {
-            let l = &mut s.tracks[i].lane;
+            let l = s.tracks[i].lane.within_mut(seat.way.path()).context(NONE)?;
             let on = !std::mem::take(&mut l.bypass);
             let plugin = l.plugin.take().context(NONE)?;
             let mut m = audio::sound::Module::host(plugin);
@@ -960,16 +955,20 @@ impl Studio {
             l.sound.enabled = true;
             let at = l.sound.insert(None, m)?;
             let module = l.sound.module(at).context(NONE)?.id;
-            let new = |p: &mut Param| {
-                if let Param::Plugin { id, .. } = p {
-                    *p = Param::Hosted { module, id: *id };
-                }
-                true
-            };
-            named(l, new, |h| match h {
-                Home::Plugin => Home::Module(module),
-                h => h,
-            });
+            for m in l
+                .modulation
+                .list
+                .iter_mut()
+                .filter(|m| m.home == Home::Plugin)
+            {
+                m.home = Home::Module(module);
+            }
+            s.tracks[i].rename(seat.way, &|p| {
+                Some(match p {
+                    Param::Plugin { id, .. } => Param::Hosted { module, id: *id },
+                    p => p.clone(),
+                })
+            })?;
             Ok(())
         });
         self.saying = None;
@@ -985,6 +984,25 @@ impl Studio {
             matches!(seat.spot, Spot::Module(_)),
             "Only plug-ins among the sound devices can listen. Move this one there first"
         );
+        let key = p.key;
+        self.saying = Some("Side-chain source".into());
+        let done = self.turn_source(seat.owner, key, d, &|s, tap| {
+            s.plugin_mut(seat).context(NONE)?.key = tap;
+            Ok(())
+        });
+        self.saying = None;
+        done
+    }
+    /// Have something on a channel listen to the next track or bus. `put` tells
+    /// a project what it listens to.
+    pub(super) fn turn_source(
+        &mut self,
+        owner: Owner,
+        was: Option<Tap>,
+        d: i32,
+        put: &dyn Fn(&mut Session, Option<Tap>) -> Result<()>,
+    ) -> Result<()> {
+        let s = &self.now.session;
         #[derive(Clone, Copy, PartialEq)]
         enum From {
             Nothing,
@@ -994,7 +1012,7 @@ impl Studio {
         let mut all = vec![From::Nothing];
         all.extend((0..s.tracks.len()).map(From::Track));
         all.extend(s.routing.buses.iter().map(|b| From::Bus(b.id)));
-        let now = match p.key.map(|t| t.key) {
+        let now = match was.map(|t| t.key) {
             None | Some(Key::None) => From::Nothing,
             Some(Key::Bus(id)) => From::Bus(id),
             Some(Key::Track(id)) => {
@@ -1003,8 +1021,8 @@ impl Studio {
                 at.map_or(From::Nothing, From::Track)
             }
         };
-        let pre = p.key.is_some_and(|t| t.pre);
-        let own = match seat.owner {
+        let (pre, first) = was.map_or((false, false), |t| (t.pre, t.first));
+        let own = match owner {
             Owner::Track(i) => From::Track(i),
             Owner::Bus(id) => From::Bus(id),
             _ => From::Nothing,
@@ -1023,23 +1041,16 @@ impl Studio {
                 From::Bus(id) => Key::Bus(id),
                 From::Track(i) => audio::routing::track_key(&mut draft, i)?,
             };
-            let tap = (key != Key::None).then_some(Tap {
-                key,
-                pre,
-                first: false,
-            });
-            draft.plugin_mut(seat).context(NONE)?.key = tap;
+            let tap = (key != Key::None).then_some(Tap { key, pre, first });
+            put(&mut draft, tap)?;
             if audio::routing::check(&draft).is_err() {
                 refused.push(self.key_name(key));
                 continue;
             }
-            self.saying = Some("Side-chain source".into());
-            let done = self.change(|s, _, _| {
+            self.change(|s, _, _| {
                 *s = draft;
                 Ok(())
-            });
-            self.saying = None;
-            done?;
+            })?;
             if !refused.is_empty() {
                 self.status = format!(
                     "{} would feed back into itself   •   Passed over",
@@ -1253,6 +1264,21 @@ impl Studio {
         let name = self.sound_channel();
         self.show_control(controls::Sheet::Mix, "Mix", "File")?;
         self.hosted.adding = Some((owner, after));
+        self.hosted.within = None;
+        let way = self.way();
+        if let (Owner::Track(track), true) = (owner, way != Way::default()) {
+            let last = self.lane().and_then(|l| l.sound.modules.last());
+            let item = after
+                .or(last.map(|m| m.id))
+                .map_or(Item::Instrument, Item::Module);
+            let to = Where::Behind;
+            self.hosted.within = Some(Within {
+                track,
+                way,
+                item,
+                to,
+            });
+        }
         if !self.mix_has_files() {
             self.mix_find()?;
         }
@@ -1261,6 +1287,13 @@ impl Studio {
     }
     /// Where the plug-in that is being checked belongs.
     pub(super) fn plugin_goal(&self, track: usize) -> Owner {
+        if let Some(w) = self
+            .hosted
+            .within
+            .filter(|w| w.track < self.now.session.tracks.len())
+        {
+            return Owner::Track(w.track);
+        }
         let owner = self.hosted.adding.map(|a| a.0);
         let bus = owner
             .filter(|o| matches!(o, Owner::Bus(id) if self.now.session.routing.bus(*id).is_some()));
@@ -1276,11 +1309,28 @@ impl Studio {
             .adding
             .filter(|a| a.0 == owner)
             .and_then(|a| a.1);
+        let mut within = self
+            .hosted
+            .within
+            .filter(|w| Owner::Track(w.track) == owner);
+        if let (None, Some(seat), Owner::Track(track)) = (within, old, owner) {
+            let (way, item, to) = (seat.way, seat_item(seat), Where::Behind);
+            let deep = seat.owner == owner && way != Way::default();
+            within = deep.then_some(Within {
+                track,
+                way,
+                item,
+                to,
+            });
+        }
+        if let Some(within) = within {
+            return self.plugin_place_within(within, plugin, old);
+        }
         let mut new = None;
         self.saying = Some(format!("Insert {}", plugin.name()));
         let done = self.change(|s, _, _| {
             let mut after = after;
-            if let Some(seat) = old.filter(|o| o.owner == owner) {
+            if let Some(seat) = old.filter(|o| o.owner == owner && o.way == Way::default()) {
                 match (seat.spot, owner) {
                     (Spot::Module(id), _) => {
                         let sound = match owner {
@@ -1317,6 +1367,62 @@ impl Studio {
         if let Some(uid) = new {
             self.hosted.uid = uid;
         }
+        Ok(())
+    }
+    /// Choose a file for a place among the devices of the selected track.
+    pub(super) fn add_plugin_at(&mut self, way: Way, item: Item, to: Where) -> Result<()> {
+        self.sound_of_bus(None);
+        self.add_plugin()?;
+        let track = self.now.track;
+        self.hosted.within = Some(Within {
+            track,
+            way,
+            item,
+            to,
+        });
+        let name = match to {
+            Where::Instead => "in its place",
+            Where::Inside => "into this chain",
+            _ => "behind the chosen device",
+        };
+        self.status = format!("Choose a file, then Trust & run puts it {name}");
+        Ok(())
+    }
+    fn plugin_place_within(
+        &mut self,
+        w: Within,
+        mut plugin: Plugin,
+        old: Option<Seat>,
+    ) -> Result<()> {
+        plugin.renew();
+        let uid = plugin.uid();
+        let old = old.filter(|o| o.owner == Owner::Track(w.track));
+        let same = old.filter(|o| {
+            let p = self.now.session.plugin(*o);
+            p.is_some_and(|p| hosted::role(p) == hosted::role(&plugin))
+        });
+        self.now.track = w.track;
+        let label = format!("Insert {}", plugin.name());
+        let placed = self.hosted.placed;
+        self.nest_change(&label, |t, _| {
+            if let Some(seat) = same {
+                // Another one from the same file.
+                let mut plugin = Some(plugin);
+                let l = t.lane.within_mut(seat.way.path()).context(NONE)?;
+                l.hosted_mut(&mut |p| {
+                    if placed == Some(p.uid()) {
+                        plugin.take().into_iter().for_each(|new| *p = new);
+                    }
+                });
+                return Ok(Some((seat.way, seat_item(seat))));
+            }
+            if let Some(seat) = old {
+                super::nest::edits::remove(t, seat.way, seat_item(seat))?;
+            }
+            t.put_plugin(w.way, w.item, w.to, plugin).map(Some)
+        })?;
+        self.hosted.placed = Some(uid);
+        self.hosted.uid = uid;
         Ok(())
     }
     /// A file was approved that plug-ins of the project have waited for. They get
@@ -1395,11 +1501,14 @@ impl Studio {
 
     // -------------------------------------------------------- live playing
 
-    /// Play on the plug-in instrument of the selected track. False if it has
-    /// none that is running.
+    /// Play on the plug-in instrument of the selected track, or on those in its
+    /// container. False if something else has to be heard, too, or none runs.
     pub(super) fn hosted_play(&mut self, message: LiveMidi) -> bool {
         let track = self.now.session.tracks.get(self.now.track);
-        let hosted = track.is_some_and(|t| t.lane.instrument().is_some());
+        let lanes = track.map(|t| t.lane.lanes()).unwrap_or_default();
+        let mut players = lanes.iter().filter(|l| l.rigged().is_none());
+        let hosted = lanes.iter().any(|l| l.instrument().is_some());
+        let alone = players.all(|l| l.instrument().is_some());
         let Some(play) = self.play.as_ref().filter(|p| hosted && !p.done()) else {
             return false;
         };
@@ -1423,7 +1532,7 @@ impl Studio {
         if let Some(bytes) = bytes {
             play.midi(self.now.track, bytes);
         }
-        true
+        alone
     }
     /// Hand a parameter that was moved here to its instance.
     pub(super) fn hosted_hear(&self, owner: Owner, param: &Param) {
@@ -1492,6 +1601,10 @@ impl Studio {
         self.hosted.due.insert(uid, Instant::now() + REST);
     }
     pub(super) fn hosted_tick(&mut self) {
+        // A place is meant for the next file, not for one much later.
+        if self.tab != Tab::Tools(4) && self.mix.pending.is_none() {
+            self.hosted.within = None;
+        }
         let now = Instant::now();
         let look = self
             .hosted
@@ -1953,43 +2066,32 @@ impl Studio {
 }
 /// The plug-in's own number for a parameter, if it is one of this seat.
 fn own_id(seat: Seat, param: &Param) -> Option<u32> {
-    match (seat.spot, param) {
+    match (seat.spot, param.past(seat.way)?) {
         (Spot::Own, Param::Plugin { id, .. }) => Some(*id),
         (Spot::Player(n), Param::Player { at, id }) if *at as usize == n => Some(*id),
         (Spot::Module(m), Param::Hosted { module, id }) if *module == m => Some(*id),
         _ => None,
     }
 }
-/// Look after everything on a track that names parameters and devices: curves,
-/// also those of clips, routes of modulators and where these belong. What
-/// `param` says no to goes.
-fn named(l: &mut session::Lane, param: impl Fn(&mut Param) -> bool, home: impl Fn(Home) -> Home) {
-    let slots = l.slots.iter_mut().flatten().flatten();
-    let clips = l.clips.iter_mut().chain(slots).map(|c| &mut c.curves);
-    for curves in clips.chain([&mut l.curves]) {
-        curves.retain_mut(|c| param(&mut c.param));
-    }
-    for m in &mut l.modulation.list {
-        m.routes.retain_mut(|r| param(&mut r.to));
-        m.home = home(m.home);
+fn seat_item(seat: Seat) -> Item {
+    match seat.spot {
+        Spot::Own => Item::Plugin,
+        Spot::Player(n) => Item::Player(n),
+        Spot::Module(id) => Item::Module(id),
     }
 }
-/// They name note effects by position, and have to go along with them.
-fn follow_players(l: &mut session::Lane, to: impl Fn(usize) -> Option<usize>) {
-    let param = |p: &mut Param| match p {
-        Param::Player { at, .. } => match to(*at as usize) {
-            Some(new) => {
-                *at = new as u8;
-                true
-            }
-            None => false,
-        },
-        _ => true,
-    };
-    named(l, param, |h| match h {
-        Home::Player(at) => to(at.into()).map_or(Home::Track, |at| Home::Player(at as u8)),
-        h => h,
-    });
+/// The sound that has the plug-in of a seat among its devices.
+fn sound_of(s: &mut Session, seat: Seat) -> Result<&mut audio::sound::Patch> {
+    Ok(match seat.owner.host() {
+        Owner::Bus(b) => {
+            let at = s.routing.index(b).context("This bus is gone")?;
+            &mut s.routing.buses[at].effects
+        }
+        Owner::Track(i) | Owner::Clip(i, _) => {
+            let l = s.tracks[i].lane.within_mut(seat.way.path());
+            &mut l.context("This plug-in is gone")?.sound
+        }
+    })
 }
 
 #[cfg(test)]

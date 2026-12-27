@@ -350,6 +350,19 @@ fn settings_on_cards_take_modulators_on_the_devices_tab() -> Result<()> {
         let card = |h: &&Hit| matches!(h.action, Sway(Part::Card(..)));
         a.hits.iter().filter(card).copied().collect()
     };
+    // The cards follow what is chosen in the list beside them.
+    a.tree_enter()?;
+    for _ in 0..8 {
+        a.tree_move(1, false)?;
+        if a.chosen_card() == Some(3) {
+            break;
+        }
+    }
+    see(&mut a);
+    assert!(a
+        .hits
+        .iter()
+        .any(|h| h.action == Action::Device(device::Part::Open(0))));
     // While nothing is assigned, the card opens its device.
     assert!(cards(&a).is_empty());
     a.sway_add(Kind::Vibrato)?;
@@ -668,13 +681,75 @@ fn all_devices() -> Result<Session> {
     }
     Ok(s)
 }
+/// A track with every kind of instrument container. In their chains is what
+/// the tracks of that session have, and in one of them is another container.
+fn containers(from: &Session) -> Result<Session> {
+    use audio::instruments::{Kind as I, Patch};
+    use session::{
+        rig::{Kind as Rigs, Rig},
+        sequence::{instrument_track, sequence_track, Sequence},
+        Voice,
+    };
+    let mut s = Session::default();
+    let mut chains = from.tracks.iter().cycle().map(|t| {
+        let mut l = session::Lane::cell(t.lane.name.clone());
+        let q = t.sequence()?;
+        l.sequence = Some(Sequence { notes: vec![], ..q });
+        (l.voice, l.plugin) = (t.lane.voice, t.lane.plugin.clone());
+        (l.bypass, l.players) = (t.lane.bypass, t.lane.players.clone());
+        (l.sound, l.modular) = (t.lane.sound.clone(), t.lane.modular.clone());
+        l.modulation.add(Modulator::new(Kind::Lfo, Home::Track))?;
+        Ok::<_, anyhow::Error>(l)
+    });
+    for kind in Rigs::ALL {
+        let mut p = Patch::new(I::Drums);
+        p.set("pad01.engine", 1.);
+        let mut seq = Sequence::new(120, 1);
+        // Most take the place of the instrument, which has gone into a chain.
+        let name = kind.name().to_string();
+        let mut t = if kind.beside() {
+            seq.play_with(p);
+            instrument_track(name, seq, 0, vec![])?
+        } else {
+            sequence_track(name, seq, Voice::Saw, 0, &[])?
+        };
+        let mut rig = Rig::new(kind);
+        rig.cells.clear();
+        for i in 0..(*kind.room().start()).max(2).min(*kind.room().end()) {
+            let id = rig.add(chains.next().context("no chain")??);
+            let c = rig.cell_mut(id).context("no chain")?;
+            c.pad = (kind == Rigs::Pads).then_some(i as u8);
+            if (kind, i) == (Rigs::Selector, 1) {
+                let mut inner = Rig::new(Rigs::Layers);
+                inner.cells.clear();
+                inner.add(session::Lane::cell("Inside".into()));
+                c.lane.rig = Some(Box::new(inner));
+            }
+        }
+        t.bank = vec![from
+            .tracks
+            .iter()
+            .find_map(|t| t.bank.first())
+            .context("no sound")?
+            .clone()];
+        t.lane.rig = Some(Box::new(rig));
+        assert!(t.lane.rig.as_ref().unwrap().valid(), "{kind:?}");
+        s.tracks.push(t);
+    }
+    Ok(s)
+}
 /// A new setting has to be known in several places. This finds the one that
 /// was forgotten.
 #[test]
 fn every_setting_of_every_instrument_and_device_is_known_everywhere() -> Result<()> {
+    let s = all_devices()?;
+    known_everywhere(&s)?;
+    // The same devices in chains, where the way to each is part of the address.
+    known_everywhere(&containers(&s)?)
+}
+fn known_everywhere(s: &Session) -> Result<()> {
     use crate::session::interchange::rack;
     use control::remote::{self, Place};
-    let s = all_devices()?;
     let tracks = (0..s.tracks.len()).map(Owner::Track);
     let buses = s.routing.buses.iter().map(|b| Owner::Bus(b.id));
     let (mut seen, mut voiced) = (0, 0);
@@ -684,7 +759,7 @@ fn every_setting_of_every_instrument_and_device_is_known_everywhere() -> Result<
             _ => None,
         };
         let lane = track.map(|i| &s.tracks[i].lane);
-        let mut all = auto::list(&s, owner);
+        let mut all = auto::list(s, owner);
         // One of a kind, however long the list is.
         let unique: std::collections::HashSet<_> = all.iter().map(|p| format!("{p:?}")).collect();
         assert_eq!(unique.len(), all.len(), "{owner:?}");
@@ -728,25 +803,28 @@ fn every_setting_of_every_instrument_and_device_is_known_everywhere() -> Result<
                 rack::Unit::Modulators,
             ],
         };
-        let units: Vec<_> = units.iter().map(|u| rack::params(&s, owner, *u)).collect();
+        let units: Vec<_> = units.iter().map(|u| rack::params(s, owner, *u)).collect();
         let places: Vec<(Place, Vec<Param>)> = match track {
             Some(i) => {
                 let all = remote::places(&s.tracks[i].lane).into_iter();
-                all.map(|(p, _)| (p, remote::params(&s, i, p))).collect()
+                all.map(|(p, _)| (p, remote::params(s, i, p))).collect()
             }
             None => vec![],
         };
-        let homes = model::homes(&s, owner);
+        // Every chain has homes of its own.
+        let ways = lane.map_or(vec![], |l| l.walk().iter().map(|w| w.0).collect());
+        let ways = [session::rig::Way::default()].into_iter().chain(ways);
+        let homes: Vec<_> = ways.map(|w| (w, model::homes_in(s, owner, w))).collect();
         if lane.is_some_and(|l| l.sequence.as_ref().is_some_and(|q| q.patch.is_some())) {
             all.extend(auto::Place::ALL.map(Param::Voice));
         }
         for p in all {
             let what = format!("{owner:?} {p:?}");
             let whole = matches!(p, Param::Voice(_));
-            let info = auto::info(&s, owner, &p);
+            let info = auto::info(s, owner, &p);
             let info = info.with_context(|| format!("{what} has no description"))?;
             assert!(!info.name.trim().is_empty(), "{what} has no name");
-            let v = auto::read(&s, owner, &p);
+            let v = auto::read(s, owner, &p);
             let v = v.with_context(|| format!("{what} cannot be read"))?;
             assert!((0. ..=1.).contains(&v), "{what}: {v}");
             if !whole {
@@ -780,13 +858,19 @@ fn every_setting_of_every_instrument_and_device_is_known_everywhere() -> Result<
             let want = usize::from(track.is_some() && !loose);
             assert_eq!(count, want, "{what} on remote controls");
             // A modulator has it at home, unless nothing can move it.
-            let own = matches!(p, Param::Modulator { .. } | Param::Route { .. });
-            if own || model::refusal(&s, owner, &p).is_some() {
+            let own = p.inmost();
+            let own = matches!(own, Param::Modulator { .. } | Param::Route { .. });
+            if own || model::refusal(s, owner, &p).is_some() {
                 continue;
             }
-            let mut mine = homes.iter().filter(|h| beside(h.0, &p));
+            let (mut way, mut own) = (session::rig::Way::default(), &p);
+            while let Param::Within { cell, param } = own {
+                (way, own) = (way.then(*cell), param);
+            }
+            let (_, homes) = homes.iter().find(|h| h.0 == way).context("no such chain")?;
+            let mut mine = homes.iter().filter(|h| beside(h.0, own));
             let home = mine.next().with_context(|| format!("{what} has no home"))?;
-            if let Some(l) = lane {
+            if let Some(l) = lane.and_then(|l| l.within(way.path())) {
                 assert!(model::stands(l, home.0), "{what}");
             }
             voiced += usize::from(model::per_voice(&p));

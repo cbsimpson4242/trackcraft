@@ -2721,12 +2721,9 @@ impl Studio {
         let kind = self.patch_now().ok()?.node(node)?.kind;
         let address = match self.patch_home() {
             Home::Track => Param::Node { node, kind, param },
-            Home::Notes(k) => {
-                let l = &self.now.session.tracks.get(self.now.track)?.lane;
-                auto::note_node(l, k, node, param)?
-            }
+            Home::Notes(k) => auto::note_node(self.lane()?, k, node, param)?,
         };
-        Some((Owner::Track(self.now.track), address))
+        Some((Owner::Track(self.now.track), self.on_track(address)))
     }
     /// The parameter that a part of the page sets: a macro knob, or the setting
     /// under the pointer.
@@ -2759,14 +2756,17 @@ impl Studio {
     fn patch_heard(&self) -> Option<Patch> {
         let owner = Owner::Track(self.now.track);
         let curves = auto::curves(&self.now.session, owner).iter();
-        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let (l, way) = (self.lane()?, self.way());
         let effect = match self.patch_home() {
             Home::Track => None,
             Home::Notes(k) => Some(*auto::note_ids(l).get(k)?),
         };
         let mut out: Option<Patch> = None;
         for c in curves.filter(|c| !c.points.is_empty()) {
-            let (node, param) = match c.param {
+            let Some(own) = c.param.past(way) else {
+                continue;
+            };
+            let (node, param) = match *own {
                 Param::Node { node, param, .. } if effect.is_none() => (node, param),
                 Param::NoteNode {
                     effect: id,
@@ -2791,11 +2791,8 @@ impl Studio {
         out
     }
     fn patch_now(&self) -> Result<&Patch> {
-        let track = self.now.session.tracks.get(self.now.track);
-        Ok(shown_of(
-            track.context("Select a track first")?,
-            self.patch.home,
-        ))
+        let lane = self.lane().context("Select a track first")?;
+        Ok(shown_of(lane, self.patch.home))
     }
     /// Height of the dock, which the canvas uses as far as it can.
     pub(super) fn dock_want(&self) -> f32 {
@@ -2827,29 +2824,26 @@ impl Studio {
         let settled = self.patch_area();
         if let Some(p) = &self.play {
             let own = shown && self.patch_home() == Home::Track;
-            p.tap().watch(own.then_some(self.now.track));
+            p.tap().watch(own.then(|| self.way().seat(self.now.track)));
         }
-        let Some(track) = self
-            .now
-            .session
-            .tracks
-            .get(self.now.track)
-            .filter(|_| shown)
-        else {
+        let heard = self.patch_heard();
+        let seat = self.way().seat(self.now.track);
+        let t = self.now.session.tracks.get(self.now.track);
+        let lane = t.and_then(|t| t.lane.within(self.way().path()));
+        let Some(lane) = lane.filter(|_| shown) else {
             return;
         };
-        let heard = self.patch_heard();
-        let p = shown_of(track, self.patch.home);
+        let p = shown_of(lane, self.patch.home);
         let c = &mut self.patch;
         c.heard = heard;
-        if c.seen.is_none_or(|s| s.0 != self.now.track) {
+        if c.seen.is_none_or(|s| s.0 != seat) {
             // Another track starts from a view of its whole patch.
             c.escape();
             (c.chosen, c.focus, c.at) = (vec![], None, At::Body);
             // The track may have a patch of its own among its effects.
             (c.home, c.mark) = (Home::Track, None);
             (c.wire, c.cable, c.panel) = (None, None, None);
-            c.seen = Some((self.now.track, SETTLE));
+            c.seen = Some((seat, SETTLE));
         }
         if let Some((track, left)) = c.seen.filter(|s| s.1 > 0) {
             // A new size shows one frame after it was asked for.
@@ -2908,8 +2902,9 @@ impl Studio {
                 let to = to.filter(|(o, p)| auto::fixed(&self.now.session, *o, p).is_none());
                 if let Some((owner, address)) = to {
                     // The curve gets the movement, and the setting stays.
-                    let (Param::Node { kind, .. } | Param::NoteNode { kind, .. }) = address else {
-                        return Ok(());
+                    let kind = match address.inmost() {
+                        Param::Node { kind, .. } | Param::NoteNode { kind, .. } => *kind,
+                        _ => return Ok(()),
                     };
                     let v = kind.info().params[param as usize].norm(value);
                     self.take_hold(owner, address, v, Hold::Drag);
@@ -2918,13 +2913,7 @@ impl Studio {
                     // A note patch changes once the knob is let go.
                 } else if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
                     // Heard at once. The edit follows when the knob is let go.
-                    p.tweak(
-                        self.now.track,
-                        Default::default(),
-                        node,
-                        param as usize,
-                        value,
-                    )?;
+                    p.tweak(self.now.track, self.way(), node, param as usize, value)?;
                 }
             }
             Outcome::Edit(label, next) => {
@@ -2939,9 +2928,10 @@ impl Studio {
                     self.status = format!("{label} • Ctrl+Z to undo");
                     return Ok(());
                 }
-                let track = self.now.track;
+                let (track, way) = (self.now.track, self.way());
                 let base = self.now.clone();
-                self.now.session.tracks[track].lane.modular = *next;
+                let lane = self.now.session.tracks[track].lane.within_mut(way.path());
+                lane.context("This layer is gone")?.modular = *next;
                 self.commit(base);
                 self.rebuild()?;
                 self.status = format!("{label} • Ctrl+Z to undo");
@@ -2967,6 +2957,7 @@ impl Studio {
                     !self.recording() && !self.midi_recording(),
                     "Stop recording first"
                 );
+                let way = self.way();
                 let base = self.now.clone();
                 let name = self.now.session.tracks.get(track);
                 let name = name.context("Missing track")?.lane.name.clone();
@@ -2976,8 +2967,9 @@ impl Studio {
                     self.now = base;
                     anyhow::bail!("This track cannot be listened to");
                 };
-                let own = &mut self.now.session.tracks[self.now.track].lane.modular;
-                put(own, node, 0, id as f32);
+                let own = &mut self.now.session.tracks[self.now.track].lane;
+                let own = own.within_mut(way.path()).context("This layer is gone")?;
+                put(&mut own.modular, node, 0, id as f32);
                 self.commit(base);
                 self.rebuild()?;
                 self.status = format!("Listening to {name}, one block late • Ctrl+Z to undo");
@@ -3061,8 +3053,8 @@ impl Studio {
         let (node, param) = (*node, *param);
         let now = self.patch_address(node, param);
         let now = now.and_then(|(owner, p)| Some((self.curve_now(owner, &p)?, p)));
-        let kind = match now {
-            Some((v, Param::Node { kind, .. } | Param::NoteNode { kind, .. })) => Some((v, kind)),
+        let kind = match now.as_ref().map(|(v, p)| (*v, p.inmost())) {
+            Some((v, Param::Node { kind, .. } | Param::NoteNode { kind, .. })) => Some((v, *kind)),
             _ => None,
         };
         if let (Some((v, kind)), Some(d)) = (kind, &mut self.patch.drag) {
@@ -3245,23 +3237,46 @@ impl Studio {
         if !play.carries(s) || base.tracks.len() != s.tracks.len() {
             return Ok(());
         }
-        let pairs = base.tracks.iter().zip(&s.tracks).enumerate();
-        let changed = pairs.filter(|(_, (a, b))| a.lane.modular != b.lane.modular);
-        let changed: Vec<usize> = changed.map(|c| c.0).collect();
+        // Every chain of every track may have one.
+        let mut changed: Vec<(usize, session::rig::Way)> = vec![];
+        for (i, (a, b)) in base.tracks.iter().zip(&s.tracks).enumerate() {
+            let (a, b) = (a.lane.walk(), b.lane.walk());
+            if !a.iter().map(|x| x.0).eq(b.iter().map(|x| x.0)) {
+                return Ok(());
+            }
+            let pairs = a.iter().zip(&b).filter(|(a, b)| a.2.modular != b.2.modular);
+            changed.extend(pairs.map(|(a, _)| (i, a.0)));
+        }
         if changed.is_empty() {
             return Ok(());
         }
         let mut next = base.clone();
-        for &i in &changed {
-            next.tracks[i].lane.modular = s.tracks[i].lane.modular.clone();
+        for &(i, way) in &changed {
+            let from = s.tracks[i].lane.within(way.path());
+            let to = next.tracks[i].lane.within_mut(way.path());
+            if let Some((to, from)) = to.zip(from) {
+                to.modular = from.modular.clone();
+            }
         }
         if !launch::launcher_only(&next, s) {
             return Ok(());
         }
-        for &i in &changed {
+        let patch = |s: &Session, i: usize, way: session::rig::Way| {
+            let l = s.tracks[i].lane.within(way.path());
+            l.map(|l| l.modular.clone()).unwrap_or_default()
+        };
+        // One in a chain is only turned while it plays.
+        let inside = |&(i, way): &(usize, session::rig::Way)| {
+            let (a, b) = (patch(base, i, way), patch(&next, i, way));
+            way.out().is_some() && !a.sounds_like(&b)
+        };
+        if changed.iter().any(inside) {
+            return Ok(());
+        }
+        for &(i, way) in changed.iter().filter(|c| c.1.out().is_none()) {
             let (old, new) = (&base.tracks[i], &next.tracks[i]);
-            let (a, b) = (&old.lane.modular, &new.lane.modular);
-            if a.sounds_like(b) {
+            let (a, b) = (patch(base, i, way), patch(&next, i, way));
+            if a.sounds_like(&b) {
                 continue;
             }
             if a.active() != b.active() {

@@ -710,6 +710,14 @@ impl Studio {
                 for (i, name) in STRIP {
                     out.push(tool("Pad strip", name, show(i), changed(i)));
                 }
+                let chain = self.pad_chain_name(s.pad);
+                let on = chain.is_some();
+                out.push(tool(
+                    "Pad strip",
+                    "Chain",
+                    chain.unwrap_or("Add".into()),
+                    on,
+                ));
             }
             _ => out.clear(),
         }
@@ -727,6 +735,7 @@ impl Studio {
                     self.inst_hear();
                     Ok(())
                 }
+                _ if i == STRIP.len() + 1 => self.pad_chain(d),
                 _ => {
                     let k = STRIP.get(i - 1).context("Control changed")?.0;
                     let at = crate::audio::instruments::pad_place(pad, k);
@@ -835,7 +844,8 @@ impl Studio {
         let kind = self.inst()?.patch.kind;
         let at = crate::audio::instruments::pad_place(pad as usize, k);
         let id = kind.layout().id(at);
-        let (owner, param) = (Owner::Track(self.now.track), Param::Patch { kind, id });
+        let param = self.on_track(Param::Patch { kind, id });
+        let owner = Owner::Track(self.now.track);
         auto::info(&self.now.session, owner, &param).map(|_| (owner, param))
     }
 
@@ -1035,7 +1045,8 @@ impl Studio {
         let bars = ((beats / 4.).ceil() as u32).max(1);
         ensure!(bars <= session::MAX_BARS, "The loop is too long for a clip");
         self.midi.inst.last = None;
-        self.inst_edit("", |seq, _| {
+        // The clips of a track are what every chain on it plays.
+        self.midi_edit("", |seq| {
             if seq.bars < bars {
                 seq.resize(bars);
             }
@@ -1640,8 +1651,8 @@ impl Studio {
     }
     fn sampler_save_in(&mut self, dir: PathBuf) -> Result<()> {
         ensure!(!self.midi.inst.loading(), "Wait for the last samples");
-        let s = self.inst().context("Control changed")?;
-        let (patch, bank) = (s.patch.clone(), s.bank.clone());
+        let (seq, bank) = self.own_sequence()?;
+        let patch = seq.patch.context("Control changed")?;
         ensure!(!patch.zones.is_empty(), "Add a sample first");
         let fine = |c: char| c.is_alphanumeric() || " -_#".contains(c);
         let name: String = patch.name.chars().filter(|c| fine(*c)).take(40).collect();
@@ -1665,6 +1676,7 @@ impl Studio {
             }),
             target: Target::Sound,
             track,
+            way: self.way(),
         });
         self.status = "Writing the sampler file…".into();
         Ok(())
@@ -1682,6 +1694,7 @@ impl Studio {
             worker: std::thread::spawn(move || load(&files, Target::Sound, program)),
             target: Target::Sound,
             track,
+            way: self.way(),
         });
         self.status = "Loading samples…".into();
         Ok(())

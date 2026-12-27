@@ -6,7 +6,10 @@
 use super::*;
 use crate::{
     audio::modulation::Kind as Mover,
-    session::control::{Book, Page, Slot, MAX_PAGES, SLOTS},
+    session::{
+        control::{Book, Page, Slot, MAX_PAGES, SLOTS},
+        rig::Way,
+    },
 };
 
 /// A device of a track, as far as knobs go.
@@ -27,25 +30,104 @@ pub enum Place {
     Insert(u16),
     /// All modulators of the track.
     Modulators,
+    /// Chains with instruments of their own: how they are mixed or chosen.
+    Container,
+    /// One of these in such a chain, by the way to it.
+    Within(Way, Inner),
+}
+/// What a chain in a container can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inner {
+    Instrument,
+    Plugin,
+    Notes(u16),
+    Player(u8),
+    Patch,
+    Module(u16),
+    Modulators,
+    Container,
+}
+impl Place {
+    /// The chain it is in, and what it is there.
+    fn split(self) -> (Way, Self) {
+        let Self::Within(way, inner) = self else {
+            return (Way::default(), self);
+        };
+        let own = match inner {
+            Inner::Instrument => Self::Instrument,
+            Inner::Plugin => Self::Plugin,
+            Inner::Notes(id) => Self::Notes(id),
+            Inner::Player(i) => Self::Player(i),
+            Inner::Patch => Self::Patch,
+            Inner::Module(id) => Self::Module(id),
+            Inner::Modulators => Self::Modulators,
+            Inner::Container => Self::Container,
+        };
+        (way, own)
+    }
+    /// The same in a chain. Nothing outside of the computer is in one.
+    fn put(self, way: Way) -> Option<Self> {
+        if way.path().is_empty() {
+            return Some(self);
+        }
+        let inner = match self {
+            Self::Instrument => Inner::Instrument,
+            Self::Plugin => Inner::Plugin,
+            Self::Notes(id) => Inner::Notes(id),
+            Self::Player(i) => Inner::Player(i),
+            Self::Patch => Inner::Patch,
+            Self::Module(id) => Inner::Module(id),
+            Self::Modulators => Inner::Modulators,
+            Self::Container => Inner::Container,
+            Self::External | Self::Insert(_) | Self::Within(..) => return None,
+        };
+        Some(Self::Within(way, inner))
+    }
 }
 
-/// The devices of a track in signal order, with their names.
+/// The devices of a track in signal order, with their names. What is in a
+/// chain of a container follows that, with the name of the chain ahead.
 pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
+    fn walk(l: &session::Lane, way: Way, name: &str, out: &mut Vec<(Place, String)>) {
+        for (place, title) in own(l) {
+            let title = format!("{name}{title}");
+            out.extend(place.put(way).map(|p| (p, title)));
+            if place != Place::Container {
+                continue;
+            }
+            for c in l.rig.iter().flat_map(|r| &r.cells) {
+                let name = format!("{name}{} \u{203a} ", c.title());
+                walk(&c.lane, way.then(c.id), &name, out);
+            }
+        }
+    }
     let mut out = vec![];
+    walk(l, Way::default(), "", &mut out);
+    out
+}
+/// The devices on one level.
+fn own(l: &session::Lane) -> Vec<(Place, String)> {
+    let mut out = vec![];
+    let plays = l.rigged().is_none();
     if let Some(s) = &l.sequence {
         let name = match &s.patch {
             Some(p) => p.kind.name().into(),
             None => format!("{:?}", s.instrument),
         };
-        out.push((Place::Instrument, name));
-        for (id, d) in auto::note_ids(l).into_iter().zip(&s.fx.0) {
+        if plays {
+            out.push((Place::Instrument, name));
+        }
+        for (id, d) in auto::note_ids(l).into_iter().zip(s.fx.all()) {
             out.push((Place::Notes(id), d.kind.name().into()));
         }
     }
     for (i, p) in l.players.iter().enumerate() {
         out.push((Place::Player(i as u8), p.plugin.name()));
     }
-    if let Some(p) = &l.plugin {
+    if let Some(rig) = &l.rig {
+        out.push((Place::Container, rig.title().into()));
+    }
+    if let Some(p) = l.plugin.as_ref().filter(|p| plays || !p.instrument()) {
         out.push((Place::Plugin, p.name()));
     }
     if l.midi.output.is_some() {
@@ -65,11 +147,17 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
     }
     out
 }
+/// Settings of a chain itself.
+fn strip(p: &Param) -> bool {
+    let motion = matches!(p, Param::Tremolo | Param::AutoPan | Param::Macro(_));
+    motion || p.strip() || p.envelope()
+}
 /// Every parameter of one of them, in order.
 pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
     let tracks = s.tracks.get(track);
     let outside = tracks.is_some_and(|t| t.lane.midi.output.is_some());
-    let mine = |p: &Param| match (place, p) {
+    let (way, own) = place.split();
+    let mine = |p: &Param| match (own, p) {
         (Place::Plugin, Param::Control(_)) => !outside,
         (Place::Notes(id), Param::Notes { effect, .. } | Param::NoteNode { effect, .. }) => {
             *effect == id
@@ -82,16 +170,19 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
         | (Place::Patch, Param::Node { .. })
         | (Place::Modulators, Param::Modulator { .. } | Param::Route { .. }) => true,
         (Place::Module(id), Param::Module { module, .. }) => *module == id,
+        (Place::Container, Param::Rig(_) | Param::Edge { .. }) => true,
+        // The strips of its chains, which are on no other device.
+        (Place::Container, Param::Within { param, .. }) => strip(param),
         (Place::Module(_), Param::Macro(_)) => false,
         (Place::Insert(id), Param::Insert { device, .. }) => *device == id,
         _ => false,
     };
     let mut all = auto::list(s, Owner::Track(track));
-    all.retain(mine);
-    if place == Place::Modulators {
+    all.retain(|p| p.past(way).is_some_and(mine));
+    if own == Place::Modulators {
         // With the knobs of the project that they read.
-        let list = s.tracks.get(track).into_iter();
-        let list = list.flat_map(|t| &t.lane.modulation.list);
+        let lane = tracks.and_then(|t| t.lane.within(way.path()));
+        let list = lane.into_iter().flat_map(|l| &l.modulation.list);
         let read = list.filter(|m| m.kind == Mover::Global);
         for knob in read.map(|m| Param::Global(m.param(0) as u8)) {
             if !all.contains(&knob) {
@@ -109,12 +200,14 @@ fn owner_of(track: usize, param: &Param) -> Owner {
     }
 }
 fn module_of(place: Place) -> u16 {
-    match place {
+    match place.split().1 {
         Place::Module(id) => id,
         _ => 0,
     }
 }
 fn book(l: &session::Lane, place: Place) -> Option<&Book> {
+    let (way, place) = place.split();
+    let l = l.within(way.path())?;
     Some(match place {
         Place::Instrument => {
             let s = l.sequence.as_ref()?;
@@ -123,7 +216,7 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
         Place::Plugin => &l.plugin.as_ref()?.remotes,
         Place::Notes(id) => {
             let at = auto::note_ids(l).iter().position(|x| *x == id)?;
-            &l.sequence.as_ref()?.fx.0.get(at)?.remotes
+            &l.sequence.as_ref()?.fx.all().get(at)?.remotes
         }
         Place::Player(i) => &l.players.get(i as usize)?.plugin.remotes,
         Place::External => &l.midi.output.as_ref()?.remotes,
@@ -134,9 +227,13 @@ fn book(l: &session::Lane, place: Place) -> Option<&Book> {
             &l.chain.get(at)?.remotes
         }
         Place::Modulators => &l.modulation.remotes,
+        Place::Container => &l.rig.as_ref()?.remotes,
+        Place::Within(..) => return None,
     })
 }
 fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
+    let (way, place) = place.split();
+    let l = l.within_mut(way.path())?;
     Some(match place {
         Place::Instrument => {
             let s = l.sequence.as_mut()?;
@@ -148,7 +245,8 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
         Place::Plugin => &mut l.plugin.as_mut()?.remotes,
         Place::Notes(id) => {
             let at = auto::note_ids(l).iter().position(|x| *x == id)?;
-            &mut l.sequence.as_mut()?.fx.0.get_mut(at)?.remotes
+            let fx = &mut l.sequence.as_mut()?.fx;
+            &mut fx.get_mut(at)?.remotes
         }
         Place::Player(i) => &mut l.players.get_mut(i as usize)?.plugin.remotes,
         Place::External => &mut l.midi.output.as_mut()?.remotes,
@@ -159,6 +257,8 @@ fn book_mut(l: &mut session::Lane, place: Place) -> Option<&mut Book> {
             &mut l.chain.get_mut(at)?.remotes
         }
         Place::Modulators => &mut l.modulation.remotes,
+        Place::Container => &mut l.rig.as_mut()?.remotes,
+        Place::Within(..) => return None,
     })
 }
 /// Pages made from the parameters: a new one for each group, and wherever one
@@ -208,12 +308,19 @@ pub fn pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
         return vec![];
     };
-    let own: Vec<Page> = book(l, place)
+    let mut own: Vec<Page> = book(l, place)
         .into_iter()
         .flat_map(|b| &b.0)
         .filter(|p| p.module == module_of(place))
         .cloned()
         .collect();
+    // A chain does not know where it is, so that it can go elsewhere.
+    let way = place.split().0;
+    for slot in own.iter_mut().flat_map(|p| p.slots.iter_mut().flatten()) {
+        if !matches!(slot.param, Param::Global(_)) {
+            slot.param = slot.param.clone().under(way);
+        }
+    }
     if own.is_empty() {
         made(s, track, place)
     } else {
@@ -233,6 +340,12 @@ fn change(
     // A device has to have its identity stored before anything names it.
     for slot in mine.iter().flat_map(|p| p.slots.iter().flatten()) {
         auto::settle(s, Owner::Track(track), &slot.param);
+    }
+    let way = place.split().0;
+    for slot in mine.iter_mut().flat_map(|p| p.slots.iter_mut().flatten()) {
+        if let Some(own) = slot.param.past(way).cloned() {
+            slot.param = own;
+        }
     }
     let id = module_of(place);
     let book = book_mut(&mut s.tracks[track].lane, place).context("This device is gone")?;

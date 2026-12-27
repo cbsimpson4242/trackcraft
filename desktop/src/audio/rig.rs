@@ -84,11 +84,14 @@ pub const EDGES: [Spec; 4] = [
 ];
 /// Whether a chain has this, or only a track.
 pub fn reaches(param: &Param) -> bool {
-    match param.inmost() {
-        Param::Room | Param::Send(_) | Param::Sidechain(_) => false,
-        Param::Insert { .. } | Param::Global(_) => false,
-        _ => true,
-    }
+    !matches!(
+        param.inmost(),
+        Param::Room
+            | Param::Send(_)
+            | Param::Sidechain(_)
+            | Param::Insert { .. }
+            | Param::Global(_)
+    )
 }
 
 // ----------------------------------------------------------------------- names
@@ -288,9 +291,11 @@ fn stage(outer: &session::Track, mine: usize) -> Result<(session::Lane, Names)> 
     Ok((lane, names))
 }
 
-/// Each chain that can be heard in the container of a track, as a track with
-/// that alone: its level on either side, and the pad whose strip it has.
-pub(super) fn heard(t: &session::Track) -> Result<Vec<(session::Track, [f32; 2], Option<usize>)>> {
+/// A chain as a track with that alone, its level on either side, and the pad
+/// whose strip it has.
+type Heard = (session::Track, [f32; 2], Option<usize>);
+/// Each chain that can be heard in the container of a track.
+pub(super) fn heard(t: &session::Track) -> Result<Vec<Heard>> {
     let Some(rig) = t
         .lane
         .rig

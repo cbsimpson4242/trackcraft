@@ -29,7 +29,6 @@ mod moves;
 #[allow(dead_code)]
 mod parcel;
 #[allow(unused_imports)] // Classic moves none.
-#[allow(unused_imports)]
 pub use {moves::Berth, parcel::Parcel};
 
 /// Names are part of the file format.

@@ -3,7 +3,6 @@
 //! the modules it shows. Curves are worked out when a module changes, levels
 //! and spectra whenever its tap has something new.
 use super::*;
-use crate::audio::automation as auto;
 use crate::audio::sound::{
     catalog, contour, eq,
     impulse::{self, Impulse},
@@ -12,6 +11,7 @@ use crate::audio::sound::{
     tap::{Tap, LEVELS, VIEW},
     view, Spec, Unit,
 };
+use crate::audio::{automation as auto, plugins::Tap as Tapped, routing::Key as Source};
 use envelope::Hold;
 use std::sync::Arc;
 
@@ -50,6 +50,18 @@ pub enum Key {
 /// Controls before the parameters, in cards of four.
 pub const FIXED: usize = 16;
 pub const GROUP: &str = "Settings";
+/// The first of two controls that receivers have in the place of chains.
+const TAKES: usize = 6;
+const TAKEN: [&str; 3] = ["After fader", "Before fader", "Before devices"];
+fn taken(t: &Tapped) -> usize {
+    match (t.first, t.pre) {
+        (true, _) => 2,
+        (_, true) => 1,
+        _ => 0,
+    }
+}
+/// What was asked of which player, and in which chain.
+type Sent = (usize, Way, Vec<(u16, *const Tap)>);
 /// Points in a curve.
 const POINTS: usize = 241;
 /// Most modules measured at once.
@@ -239,16 +251,23 @@ pub struct Viewer {
     /// drawing finds out.
     pub scroll: usize,
     pub limit: std::cell::Cell<usize>,
+    /// Whole cards in view.
+    pub room: std::cell::Cell<usize>,
     pub shown: Vec<Shown>,
     pub playing: bool,
-    place: Option<Place>,
+    place: Option<(Place, Way)>,
     grab: Option<Grab>,
     clock: Option<Instant>,
-    sent: Option<(usize, Vec<(u16, *const Tap)>)>,
+    sent: Option<Sent>,
     /// The convolver an open file list is for.
-    wanted: Option<(Place, u16)>,
+    wanted: Option<(Place, Way, u16)>,
 }
 impl Viewer {
+    /// Scroll the row of cards no further than it takes to see this one.
+    pub fn follow(&mut self, card: usize) {
+        let first = (card + 1).saturating_sub(self.room.get().max(1));
+        self.scroll = self.scroll.clamp(first, card);
+    }
     pub fn module(&self, index: usize) -> Option<&Shown> {
         self.shown.iter().find(|s| s.index == index)
     }
@@ -555,6 +574,13 @@ impl Studio {
             },
         ];
         let Some(m) = m else { return out };
+        if m.kind == Kind::Receiver {
+            // It has no chains, and somewhere to take its sound from instead.
+            let key = m.tap.map_or(Source::None, |t| t.key);
+            out[TAKES] = tool("Chain", "Takes from", self.key_name(key), m.tap.is_some());
+            let place = m.tap.map_or("—", |t| TAKEN[taken(&t)]);
+            out[TAKES + 1] = tool("Chain", "Taken", place, false);
+        }
         if let Some((name, _, _, count)) = picture::sets(m) {
             let set = e.set.min(count - 1);
             out.push(tool(GROUP, name, format!("{} of {count}", set + 1), false));
@@ -573,6 +599,49 @@ impl Studio {
             ));
         }
         out
+    }
+
+    /// Whether this control is one of the two that receivers have.
+    pub(super) fn receiver_tool(&self, i: usize) -> bool {
+        let receives = self.sound_at().1.is_some_and(|m| m.kind == Kind::Receiver);
+        receives && (TAKES..TAKES + 2).contains(&(i.wrapping_sub(4)))
+    }
+    /// Another source for the receiver on the page, or another place in it.
+    pub(super) fn receiver_turn(&mut self, i: usize, d: i32) -> Result<()> {
+        let (place, way, owner) = (self.sound_place(), self.sound_way(), self.sound_owner());
+        let m = self.sound_at().1.context("Add a device first")?;
+        let (id, was) = (m.id, m.tap);
+        let put = |s: &mut Session, tap: Option<Tapped>| {
+            let p = sound::sound_mut(s, place, way).context("This channel is gone")?;
+            let at = p.index_of(id).context("This device is gone")?;
+            p.module_mut(at).context("This device is gone")?.tap = tap;
+            Ok(())
+        };
+        let done = if i - 4 == TAKES {
+            self.saying = Some("Receiver takes from".into());
+            self.turn_source(owner, was, d, &put)
+        } else {
+            let was = was.context("Choose what it takes from first")?;
+            // Buses have no devices ahead of their own.
+            let n = if matches!(was.key, Source::Bus(_)) {
+                2
+            } else {
+                3
+            };
+            let next = (taken(&was) as i32 + d).rem_euclid(n);
+            let tap = Tapped {
+                pre: next == 1,
+                first: next == 2,
+                ..was
+            };
+            self.saying = Some("Receiver is taken".into());
+            self.change(|s, _, _| {
+                put(s, Some(tap))?;
+                crate::audio::routing::check(s)
+            })
+        };
+        self.saying = None;
+        done
     }
 
     /// Whether the page is what the keys and the pointer work on.
@@ -596,6 +665,12 @@ impl Studio {
         self.hosted_instead();
         Ok(())
     }
+    /// Choose a device without showing its page.
+    pub(in crate::studio) fn sound_choose(&mut self, index: usize) {
+        if std::mem::replace(&mut self.sound.module, index) != index {
+            (self.sound.param, self.sound.chain, self.sound.set) = (0, 0, 0);
+        }
+    }
     /// The same for the effects of a bus.
     pub fn open_bus_device(&mut self, bus: u16, index: usize) -> Result<()> {
         self.open_device(index)?;
@@ -609,15 +684,14 @@ impl Studio {
     pub(crate) fn device_tick(&mut self) {
         let open = self.device_open();
         let tab = self.tab == Tab::Devices;
-        let place = self.sound_place();
+        let (place, way) = (self.sound_place(), self.sound_way());
         let bpm = self.now.session.section(self.cursor).bpm;
         let mut wanted = vec![];
         if let Some(p) = self.sound_patch().filter(|_| open || tab) {
             if open {
                 wanted.extend(self.sound.focus(p).module);
             } else {
-                let track = &self.now.session.tracks[self.now.track];
-                let chain = track.lane.chain.len();
+                let chain = self.lane().map_or(0, |l| l.chain.len());
                 let first = self.viewer.scroll.saturating_sub(chain);
                 wanted.extend((first..p.len()).take(WATCHED));
             }
@@ -634,7 +708,7 @@ impl Studio {
         v.set = self.sound.set;
         v.param = self.sound.param;
         v.playing = self.play.is_some();
-        let same_place = v.place.replace(place) == Some(place);
+        let same_place = v.place.replace((place, way)) == Some((place, way));
         let mut old = std::mem::take(&mut v.shown);
         for index in wanted {
             let Some(m) = patch.as_ref().and_then(|p| p.module(index)) else {
@@ -676,11 +750,11 @@ impl Studio {
             .iter()
             .map(|s| (s.module.id, Arc::as_ptr(&s.tap)))
             .collect();
-        let sent = (std::ptr::from_ref(play.routing()) as usize, list);
+        let sent = (std::ptr::from_ref(play.routing()) as usize, way, list);
         if v.sent.as_ref() != Some(&sent) {
             let all = v.shown.iter();
             play.watch(
-                all.map(|s| (place, Default::default(), s.module.id, s.tap.clone()))
+                all.map(|s| (place, way, s.module.id, s.tap.clone()))
                     .collect(),
             );
             v.sent = Some(sent);
@@ -690,12 +764,12 @@ impl Studio {
 
     /// Put the settings of a module where their curves have them now.
     fn device_follow(&self, p: &mut Patch, index: usize) {
-        let owner = self.sound_owner();
+        let (owner, way) = (self.sound_owner(), self.sound_way());
         let Some(m) = p.module_mut(index) else {
             return;
         };
         for n in 0..m.params.len() {
-            let param = address(m, n);
+            let param = address(m, n).under(way);
             if let Some(v) = self.curve_now(owner, &param) {
                 m.params[n] = m.kind.specs()[n].land(v);
             }
@@ -716,12 +790,21 @@ impl Studio {
         let mut plain = new.clone();
         let tracks = plain.tracks.iter_mut().zip(&base.tracks).enumerate();
         for (i, (new, old)) in tracks {
-            if new.lane.sound != old.lane.sound {
-                let Some(changes) = new.lane.sound.changes(&old.lane.sound) else {
+            // The same chains, down to the last one inside of others.
+            let ways: Vec<Way> = old.lane.walk().iter().map(|w| w.0).collect();
+            for way in ways {
+                let path = way.path();
+                let new = new.lane.within_mut(path);
+                let Some((new, old)) = new.zip(old.lane.within(path)) else {
                     return false;
                 };
-                work.push((Place::Track(i), changes));
-                new.lane.sound = old.lane.sound.clone();
+                if new.sound != old.sound {
+                    let Some(changes) = new.sound.changes(&old.sound) else {
+                        return false;
+                    };
+                    work.push((Place::Track(i), way, changes));
+                    new.sound = old.sound.clone();
+                }
             }
         }
         let buses = plain.routing.buses.iter_mut().zip(&base.routing.buses);
@@ -730,15 +813,15 @@ impl Studio {
                 let Some(changes) = new.effects.changes(&old.effects) else {
                     return false;
                 };
-                work.push((Place::Bus(i), changes));
+                work.push((Place::Bus(i), Way::default(), changes));
                 new.effects = old.effects.clone();
             }
         }
         if work.is_empty() || !unchanged(base, &plain) {
             return false;
         }
-        for (place, changes) in work {
-            play.set_sound(place, Default::default(), changes);
+        for (place, way, changes) in work {
+            play.set_sound(place, way, changes);
         }
         self.live.base = Some(self.now.session.clone());
         true
@@ -764,6 +847,7 @@ impl Studio {
                 )
             }
             Picture::Levels { low, .. } => (low * (1. - tx), low * (1. - ty)),
+            Picture::Pad { .. } => (tx, ty),
             _ => return None,
         })
     }
@@ -975,7 +1059,7 @@ impl Studio {
     fn device_put(&mut self, changes: Vec<(usize, f32)>, how: Hold) -> Result<()> {
         let p = self.sound_patch().context("Select a track")?;
         let at = self.sound.focus(p).module.context("Add a device first")?;
-        let place = self.sound_place();
+        let (place, way) = (self.sound_place(), self.sound_way());
         let m = p.module(at).context("This device is gone")?.clone();
         let m = &m;
         let specs = m.kind.specs();
@@ -983,7 +1067,7 @@ impl Studio {
             let owner = self.sound_owner();
             let mut moves = vec![];
             for (n, v) in changes {
-                let param = address(m, n);
+                let param = address(m, n).under(way);
                 if auto::fixed(&self.now.session, owner, &param).is_none() {
                     moves.push((param, specs[n].norm(v)));
                 }
@@ -993,7 +1077,7 @@ impl Studio {
             }
             return Ok(());
         }
-        let m = sound_mut(&mut self.now.session, place).and_then(|p| p.module_mut(at));
+        let m = sound_mut(&mut self.now.session, place, way).and_then(|p| p.module_mut(at));
         let m = m.context("This device is gone")?;
         let mut moved = vec![];
         for (n, v) in changes {
@@ -1003,7 +1087,7 @@ impl Studio {
             }
         }
         if let Some(play) = self.play.as_ref().filter(|_| !moved.is_empty()) {
-            play.set_sound(place, Default::default(), moved);
+            play.set_sound(place, way, moved);
         }
         Ok(())
     }
@@ -1025,7 +1109,7 @@ impl Studio {
         };
         let levels = matches!(
             self.viewer.shown.first().map(|s| &s.picture),
-            Some(Picture::Levels { .. })
+            Some(Picture::Levels { .. } | Picture::Pad { .. })
         );
         // By how far the pointer went, so a handle never jumps to it.
         let to = if levels {
@@ -1051,12 +1135,13 @@ impl Studio {
     }
     pub(crate) fn device_release(&mut self) -> Result<()> {
         if let Some(g) = self.viewer.grab.take() {
-            let place = self.sound_place();
+            let (place, way) = (self.sound_place(), self.sound_way());
             if g.changed && self.envelope_writing() {
                 self.let_go();
                 return Ok(());
             }
-            if g.changed && sound_of(&g.base.session, place) != sound_of(&self.now.session, place) {
+            let of = |s| sound_of(s, place, way);
+            if g.changed && of(&g.base.session) != of(&self.now.session) {
                 self.commit(g.base);
                 // The engine has the values already.
                 return self.rebuild();
@@ -1110,11 +1195,15 @@ impl Studio {
             .across
             .filter(|_| across != 0.)
             .map(|n| specs[n].value(specs[n].norm(h.x) + across));
+        // A pad goes from zero to one, the others are in decibels.
+        let pad = shown.is_some_and(|s| matches!(s.picture, Picture::Pad { .. }));
+        let up = if pad { up * 0.02 } else { up };
         let y = (up != 0.).then_some(h.y + up);
         let base = self.now.clone();
         self.device_place(&h, (x, y), wide, Hold::Brief)?;
-        let place = self.sound_place();
-        if sound_of(&base.session, place) != sound_of(&self.now.session, place) {
+        let (place, way) = (self.sound_place(), self.sound_way());
+        let of = |s| sound_of(s, place, way);
+        if of(&base.session) != of(&self.now.session) {
             self.commit(base);
             self.rebuild()?;
         }
@@ -1216,7 +1305,10 @@ impl Studio {
         let s = self.viewer.shown.first().filter(|_| self.device_open())?;
         let h = s.handles.get(i)?;
         let n = h.up.or(h.across)?;
-        Some((self.sound_owner(), address(&s.module, n)))
+        Some((
+            self.sound_owner(),
+            address(&s.module, n).under(self.sound_way()),
+        ))
     }
     /// The parameter of the point that the keys move.
     pub(in crate::studio) fn device_focus(&self) -> Option<(Owner, Param)> {
@@ -1232,7 +1324,7 @@ impl Studio {
         let m = self.sound.focus(p).module.and_then(|i| p.module(i));
         let m = m.context("Add a device first")?;
         ensure!(m.kind == Kind::Convolver, "Only a convolver takes a file");
-        self.viewer.wanted = Some((self.sound_place(), m.id));
+        self.viewer.wanted = Some((self.sound_place(), self.sound_way(), m.id));
         self.browse(home()?)?;
         self.status = "Choose an audio file for the convolver, up to ten seconds of it".into();
         Ok(())
@@ -1251,9 +1343,10 @@ impl Studio {
         let open = || {
             let p = self.sound_patch()?;
             let m = p.module(self.sound.focus(p).module?)?;
-            (m.kind == Kind::Convolver).then_some((self.sound_place(), m.id))
+            (m.kind == Kind::Convolver).then_some((self.sound_place(), self.sound_way(), m.id))
         };
-        let Some((place, id)) = listed.or_else(|| self.device_open().then(open).flatten()) else {
+        let Some((place, way, id)) = listed.or_else(|| self.device_open().then(open).flatten())
+        else {
             return Ok(false);
         };
         self.device_ready(false)?;
@@ -1272,7 +1365,10 @@ impl Studio {
         self.panel.browser = None;
         self.action(Action::Tab(Tab::Tools(6)))?;
         self.sound.bus = bus;
-        ensure!(self.sound_place() == place, "Another track was selected");
+        ensure!(
+            (self.sound_place(), self.sound_way()) == (place, way),
+            "Another track was selected"
+        );
         let mut p = self.sound_patch().context("Select a track")?.clone();
         let at = p.index_of(id).context("The convolver is gone")?;
         let m = p.module_mut(at).unwrap();

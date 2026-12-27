@@ -11,7 +11,7 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
-use super::{clip, device, envelope, modulation, patch};
+use super::{clip, device, envelope, modulation, nest, patch};
 use crate::{
     audio::instruments::{Kind, Unit, KNOBS},
     bridge::Action,
@@ -39,6 +39,8 @@ pub enum Sheet {
     Detail,
     NoteFx,
     Instrument,
+    /// An instrument container and its layers.
+    Container,
     /// MIDI ports, mappings, remote controls and the connections of a track.
     Ports,
     Mappings,
@@ -73,6 +75,7 @@ impl Sheet {
             Self::Takes | Self::Recording => 1,
             Self::Clip | Self::Stretch => 2,
             Self::Midi | Self::Detail | Self::NoteFx | Self::Instrument => 3,
+            Self::Container => 3,
             Self::Ports | Self::Mappings | Self::Remotes | Self::TrackMidi => 3,
             Self::Launch => 4,
             Self::Mix | Self::Buses => 5,
@@ -103,6 +106,7 @@ impl Sheet {
             Self::Detail => "Note detail page",
             Self::NoteFx => "Note effect pages",
             Self::Instrument => "Instrument pages",
+            Self::Container => "Container page",
             Self::Ports => "MIDI ports page",
             Self::Mappings => "Mappings page",
             Self::Remotes => "Remote controls page",
@@ -136,6 +140,7 @@ impl Sheet {
             Self::Stretch => "stretch",
             Self::Midi => "midi",
             Self::Detail => "note",
+            Self::Container => "container",
             Self::NoteFx => "notefx",
             Self::Instrument => "instrument",
             Self::Ports => "ports",
@@ -699,6 +704,33 @@ const TABLE: &[(Sheet, &[Row])] = &[
         ],
     ),
     (
+        Sheet::Container,
+        &[
+            ("Container", "Container", "goes back one", "Go to the next instrument container of this track"),
+            ("Container", "Type", "goes back one", "Choose what the container does with its layers"),
+            ("Container", "Use container", "=", "Play its chains, or let all of them be silent"),
+            ("Container", "Unwrap", "=", "Put the only layer in the place of the container"),
+            ("Layer", "Layer", "goes back one", "Choose the next layer"),
+            ("Layer", "Use layer", "=", "Turn this layer on or off"),
+            ("Layer", "Level", "", "Level of this layer"),
+            ("Layer", "Pan", "", "Place this layer to the left or right"),
+            ("Layer", "Mute", "", "Silence this layer"),
+            ("Layer", "Solo", "=", "Hear only this layer and others that are solo"),
+            ("Layer", "Add layer", "=", "The first layer, with an instrument of its own"),
+            ("Notes it plays", "Lowest key", "", "First key that this layer plays"),
+            ("Notes it plays", "Highest key", "", "Last key that this layer plays"),
+            ("Notes it plays", "Softest", "", "Softest velocity that this layer plays"),
+            ("Notes it plays", "Loudest", "", "Loudest velocity that this layer plays"),
+            ("Notes it plays", "Pad", "goes back one", "Pad of the drum machine that plays this chain"),
+            ("Chain", "Instrument", "=", "Open the page of what plays in this layer"),
+            ("Chain", "Show devices", "=", "Show the chain of this layer on the Devices tab"),
+            ("Chain", "Add layer", "=", "One more layer with an instrument of its own"),
+            ("Chain", "Remove layer", "=", "Take this layer away with everything in it"),
+            ("Chain", "Move earlier", "=", "Change places with the layer before"),
+            ("Chain", "Move later", "=", "Change places with the layer behind"),
+        ],
+    ),
+    (
         Sheet::Instrument,
         &[
             ("Instrument", "Page", "goes back one", "Next page of this instrument"),
@@ -801,6 +833,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Pad strip", "Accent", "", "How much louder and brighter the hardest hits are"),
             ("Pad strip", "Mute", "=", "Silence this pad"),
             ("Pad strip", "Solo", "=", "Hear only this pad and other solos"),
+            ("Pad strip", "Chain", "takes it away", "Have a chain with any instrument play this pad, or show it"),
             ("Character", "*", "", "Shapes this drum voice. Each sound has knobs of its own"),
         ],
     ),
@@ -979,6 +1012,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Chain", "Move", "moves it earlier", "Move this device later in the chain"),
             ("Chain", "Edit chain", "goes back one", "Choose the part of this split to work on"),
             ("Chain", "Add inside", "=", "Add a device to the chosen part of this split"),
+            ("Chain", "Takes from", "goes back one", "Choose the track or bus whose sound this receiver brings here"),
+            ("Chain", "Taken", "goes back one", "After its fader, before it, or before all of its devices"),
             ("Slots", "Slot", "goes back one", "Choose a slot to save or load one device"),
             ("Slots", "Save device", "=", "Store this device in an empty slot"),
             ("Slots", "Load device", "=", "Replace this device with the stored one"),
@@ -1391,6 +1426,10 @@ fn table() -> &'static [Control] {
             let about = format!("Setting of {}{more}", first.join(", "));
             let about = Box::leak(about.into_boxed_str());
             all.push(row(Sheet::Sound, &(device::GROUP, label, right, about)));
+        }
+        for (group, label, right) in nest::page::settings() {
+            let about = "Setting of an instrument container";
+            all.push(row(Sheet::Container, &(group, label, right, about)));
         }
         // And those of every kind of modulator.
         for setting in modulation::settings() {

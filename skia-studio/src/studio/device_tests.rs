@@ -465,7 +465,7 @@ fn an_audio_file_becomes_an_impulse_and_stays_with_the_project() -> Result<()> {
     draw(&mut a, 1440., 900.)?;
     a.adjust(labelled(&a, "Impulse file"), -1)?;
     assert!(module(&a).impulse.is_none());
-    a.viewer.wanted = Some((Place::Track(0), module(&a).id));
+    a.viewer.wanted = Some((Place::Track(0), Default::default(), module(&a).id));
     a.browse(dir.path().to_owned())?;
     a.refresh_tools(900.);
     let row = a

@@ -291,6 +291,7 @@ fn kind(a: &Track, b: &Track) -> &'static str {
         (l.chain != m.chain, "Devices"),
         (l.sound != m.sound, "Sound"),
         (l.modular != m.modular, "Modular patch"),
+        (l.rig != m.rig, "Instrument container"),
         (l.plugin != m.plugin || l.bypass != m.bypass, "Plug-in"),
         (l.players != m.players, "Note effects"),
         (l.routing != m.routing, "Routing"),

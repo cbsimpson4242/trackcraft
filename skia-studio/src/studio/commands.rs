@@ -58,6 +58,8 @@ pub enum Context {
     Device,
     /// The row of devices on the Devices tab.
     Devices,
+    /// The list of every device of a track, on the same tab.
+    Tree,
     /// Nodes and cables on the patch canvas.
     Canvas,
     /// The arrangement, once it was clicked or given the keys.
@@ -99,6 +101,7 @@ impl Context {
             Self::Audio => "Audio clip editor",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
+            Self::Tree => "List of devices",
             Self::Canvas => "Patch canvas",
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
@@ -129,6 +132,7 @@ impl Context {
             Self::Audio => "Open Notes on an audio clip first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
+            Self::Tree => "Give the list of devices the keys first",
             Self::Canvas => "Open the patch canvas first",
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
@@ -353,6 +357,7 @@ fn build(r: &mut Rows) {
     audio(r);
     sampler(r);
     devices(r);
+    nested::all(r);
     canvas(r);
     modulators(r);
     library(r);
@@ -1658,6 +1663,7 @@ fn page_controls(r: &mut Rows) {
             Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
+            Sheet::Container => "Container page",
             s => match s.page() {
                 0 => "Session page",
                 1 => "Takes page",
@@ -1856,6 +1862,7 @@ impl Studio {
             3 => match first {
                 Some("Note effects") => Sheet::NoteFx,
                 Some("Instrument") if self.panel.tools[0].label == "Page" => Sheet::Instrument,
+                Some("Container") => Sheet::Container,
                 Some("Detail") => Sheet::Detail,
                 _ => Sheet::Midi,
             },
@@ -1897,6 +1904,7 @@ impl Studio {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
             _ if self.mixer_ready() => Some(Context::Mixer),
+            _ if self.tree_ready() => Some(Context::Tree),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
@@ -2172,7 +2180,8 @@ impl Studio {
     /// The selected track has no instrument with pages of its own.
     fn unplayed(&self) -> Option<&'static str> {
         let t = self.now.session.tracks.get(self.now.track);
-        let patch = t.and_then(|t| t.lane.sequence.as_ref()?.patch.as_ref());
+        let own = self.lane().filter(|l| l.rigged().is_none());
+        let patch = own.and_then(|l| l.sequence.as_ref()?.patch.as_ref());
         match t {
             None => Some(NO_TRACKS),
             _ => patch
@@ -2186,8 +2195,7 @@ impl Studio {
         let own = match (sheet, group, label) {
             (Sheet::Instrument, ..) => {
                 return self.unplayed().or_else(|| {
-                    let t = self.now.session.tracks.get(self.now.track)?;
-                    let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
+                    let patch = self.lane()?.sequence.as_ref()?.patch.as_ref()?;
                     if !controls::plays(patch.kind, group, label) {
                         return Some("The instrument of this track has no such control");
                     }
@@ -2198,6 +2206,7 @@ impl Studio {
                 })
             }
             (Sheet::Hosted, ..) => return self.hosted_missing(group, label),
+            (Sheet::Container, ..) => return self.container_missing(group, label),
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
@@ -2336,6 +2345,7 @@ impl Studio {
             Sheet::Engine => self.open_engine()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
+            Sheet::Container => self.open_container()?,
             Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,
             Sheet::Mappings => self.open_control(control::pages::Kind::Mappings)?,
             Sheet::Remotes => self.open_control(control::pages::Kind::Remote)?,
@@ -2601,6 +2611,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
     Some(help)
 }
 
+#[path = "nest/keys.rs"]
+mod nested;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

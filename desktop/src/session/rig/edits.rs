@@ -94,8 +94,8 @@ impl Track {
             let mut lane = cell(&out, id, &way(id))?;
             // Where the track is, and what it takes its notes from.
             lane.folder = out.lane.folder;
-            lane.look = out.lane.look.clone();
-            lane.record = out.lane.record.clone();
+            lane.look = out.lane.look;
+            lane.record = out.lane.record;
             lane.group = out.lane.group;
             out.lane = lane;
         }

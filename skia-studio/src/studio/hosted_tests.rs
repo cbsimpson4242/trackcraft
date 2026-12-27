@@ -701,3 +701,104 @@ fn saving_a_large_state_never_holds_the_window_up() -> Result<()> {
     assert!(longest < began.elapsed() / 2, "{longest:?}");
     Ok(())
 }
+
+/// Plug-ins go to any place in the tree, and are worked there like on a track.
+#[test]
+fn plugins_sit_in_the_chains_of_containers() -> Result<()> {
+    let _dir = setup();
+    let mut a = project(&[])?;
+    a.now.session.tracks[0] = session::synth(120, vec![(4, 40, 100)], session::Voice::Sine, 0)?;
+    let seq = a.now.session.tracks[0].sequence()?;
+    a.now.session.reinstrument(0, seq, vec![])?;
+    let owner = Owner::Track(0);
+    let clean = a.now.session.tracks[0].lane.clone();
+    let id = a.now.session.tracks[0].enclose(session::rig::Kind::Layers)?;
+    a.now.session.tracks[0].add_cell(Way::default(), None, session::Lane::cell("B".into()))?;
+    let cell = Way::default().then(id);
+    let place = |a: &mut Studio, way, item, to, name: &str| -> Result<()> {
+        a.hosted.within = Some(Within {
+            track: 0,
+            way,
+            item,
+            to,
+        });
+        assert_eq!(a.plugin_goal(1), Owner::Track(0));
+        a.plugin_place(owner, plugin(name), false)
+    };
+    let lane = |a: &Studio, way: Way| {
+        let l = a.now.session.tracks[0].lane.within(way.path());
+        l.unwrap().clone()
+    };
+    // Effects behind each other in a layer, and one in a container there.
+    let top = Way::default();
+    place(&mut a, top, Item::Cell(id), Where::Inside, "wide")?;
+    let first = lane(&a, cell).sound.modules[0].id;
+    place(&mut a, cell, Item::Module(first), Where::Behind, "mono")?;
+    let names = |a: &Studio| -> Vec<String> {
+        let all = lane(a, cell).sound.modules;
+        all.iter().map(|m| m.title()).collect()
+    };
+    assert_eq!(names(&a), ["Wide", "Mono"]);
+    // Another class of the same file takes its place.
+    a.plugin_place(owner, plugin("late"), true)?;
+    assert_eq!(names(&a), ["Wide", "Late"]);
+    // The page is about the chain it is in.
+    let uid = lane(&a, cell).sound.modules[1]
+        .hosted
+        .as_ref()
+        .unwrap()
+        .uid();
+    a.show_plugin(uid)?;
+    a.refresh_tools(900.);
+    assert_eq!(a.way(), cell);
+    assert_eq!(a.hosted_seats().len(), 2);
+    draw(&mut a, 1440., 900.)?;
+    let (seat, on, p) = a.hosted_seat().unwrap();
+    assert_eq!((seat.way, on, p.uid()), (cell, true, uid));
+    a.plugin_move(seat, -1)?;
+    assert_eq!(names(&a), ["Late", "Wide"]);
+    // A note effect goes ahead of the instrument of a layer, not the container.
+    assert!(place(&mut a, top, Item::Rig, Where::Behind, "octave").is_err());
+    place(&mut a, top, Item::Cell(id), Where::Inside, "octave")?;
+    let player = Seat {
+        owner,
+        way: cell,
+        spot: Spot::Player(0),
+    };
+    assert!(a.now.session.plugin(player).is_some());
+    // An instrument plays in a layer of its own, or in place of one.
+    place(&mut a, top, Item::Cell(id), Where::Behind, "multi")?;
+    let r = lane(&a, top).rig.unwrap();
+    assert_eq!(r.cells.len(), 3);
+    assert!(r.cells[1].lane.instrument().is_some());
+    place(&mut a, top, Item::Cell(id), Where::Instead, "multi")?;
+    assert!(lane(&a, cell).instrument().is_some());
+    assert!(a.now.session.tracks[0].lane.plugin.is_none());
+    // Each of them goes again.
+    let own = Seat {
+        spot: Spot::Own,
+        ..player
+    };
+    a.plugin_remove(own, "it")?;
+    a.plugin_remove(player, "it")?;
+    let seats = a.hosted_seats();
+    let seat = seats.iter().find(|s| s.2.uid() == uid).unwrap().0;
+    a.plugin_remove(seat, "it")?;
+    assert_eq!(names(&a), ["Wide"]);
+    let l = lane(&a, cell);
+    assert!(l.players.is_empty() && l.plugin.is_none());
+    while a.now.session.tracks[0]
+        .lane
+        .rig
+        .as_ref()
+        .is_some_and(|r| r.cells.len() > 1)
+    {
+        let last = lane(&a, top).rig.unwrap().cells.last().unwrap().id;
+        a.now.session.tracks[0].remove_cell(top.then(last))?;
+    }
+    a.now.session.tracks[0].disclose()?;
+    assert_eq!(a.now.session.tracks[0].lane.sound.len(), 1);
+    a.now.session.tracks[0].lane.sound = Default::default();
+    assert_eq!(a.now.session.tracks[0].lane.voice, clean.voice);
+    Ok(())
+}

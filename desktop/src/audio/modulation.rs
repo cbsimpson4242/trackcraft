@@ -1330,7 +1330,7 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
             if let Some(seq) = &l.sequence {
                 let ids = automation::note_ids(l);
                 for (i, (d, id)) in seq.fx.all().iter().zip(ids).enumerate() {
-                    out.push((Home::Notes(id), named("Notes", i, &d.title())));
+                    out.push((Home::Notes(id), named("Notes", i, d.title())));
                 }
             }
             if let Some(r) = &l.rig {

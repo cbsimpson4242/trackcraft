@@ -299,8 +299,10 @@ fn layers_are_in_step_whatever_is_in_them() -> Result<()> {
     let at = late.kind.specs().iter().position(|s| s.name == "Pitch");
     late.params[at.unwrap()] = 0.;
     let latency = |m: &Module| {
-        let mut p = sound::Patch::default();
-        p.enabled = true;
+        let mut p = sound::Patch {
+            enabled: true,
+            ..Default::default()
+        };
         p.insert(None, m.clone()).unwrap();
         p.latency()
     };
