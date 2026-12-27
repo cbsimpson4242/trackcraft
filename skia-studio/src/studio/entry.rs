@@ -28,6 +28,8 @@ pub enum What {
     Collect,
     /// Name of a bus.
     Bus(u16),
+    /// Folder that bounces and recordings go to.
+    Bounces,
 }
 pub struct Entry {
     pub what: What,
@@ -54,6 +56,8 @@ pub enum Matter {
     Unsaved,
     /// Bring back what an earlier run has left unsaved.
     Recover,
+    /// Bounce a track for an edit that needs its sound.
+    Bounce,
 }
 pub struct Ask {
     pub matter: Matter,
@@ -67,7 +71,7 @@ impl Studio {
     pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
         let limit = match what {
             What::Info(2) => session::range::Info::LONGEST,
-            What::Collect | What::SaveAs => 1024,
+            What::Collect | What::SaveAs | What::Bounces => 1024,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -159,6 +163,7 @@ impl Studio {
             What::Collect => self.collect(text),
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
+            What::Bounces => self.bounce_folder_set(text),
         }
     }
 
@@ -211,6 +216,7 @@ impl Studio {
         match a.matter {
             Matter::Close(tab) => self.close_answer(tab, n),
             Matter::Recover => self.recover_answer(n),
+            Matter::Bounce => self.bounce_answer(n),
             other => self.save_answer(&other, n),
         }
     }

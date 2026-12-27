@@ -58,6 +58,8 @@ pub mod lists;
 mod looper;
 #[path = "studio/manners.rs"]
 mod manners;
+#[path = "studio/bounce.rs"]
+mod bounce;
 #[path = "studio/mastering.rs"]
 mod mastering;
 #[path = "studio/midi.rs"]
@@ -203,11 +205,6 @@ struct Drag {
 }
 type OutputJob = JoinHandle<Result<saving::Written>>;
 
-struct Bounce {
-    id: u64,
-    track: usize,
-    worker: JoinHandle<Result<session::Track>>,
-}
 /// The project on show, with everything that edits it. `projects.rs` keeps the
 /// other open ones and moves what they share. Each file in `studio/` holds one
 /// part of it, and most of the fields below belong to one of those files.
@@ -235,7 +232,7 @@ pub struct Studio {
     desk: commands::Desk,
     control: control::Control,
     engine: engine::Engine,
-    bounce: Option<Bounce>,
+    bounce: Option<bounce::Worker>,
     envelope: envelope::Editor,
     panel: Panel,
     tape: record::Tape,
@@ -251,6 +248,7 @@ pub struct Studio {
     modular: modular::Editor,
     patch: patch::Canvas,
     sway: modulation::Rig,
+    printer: bounce::Printer,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
     exchange: interchange::Exchange,
@@ -369,6 +367,7 @@ impl Studio {
             modular: Default::default(),
             patch: Default::default(),
             sway: Default::default(),
+            printer: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
             exchange: Default::default(),
@@ -490,33 +489,7 @@ impl Studio {
     }
     pub fn tick(&mut self) -> Result<()> {
         self.panel_tick()?;
-        if self.bounce.as_ref().is_some_and(|b| b.worker.is_finished())
-            && self.drag.is_none()
-            && !self.recording()
-            && !self.midi_recording()
-            && !self.live.running
-        {
-            let b = self.bounce.take().unwrap();
-            let audio = b
-                .worker
-                .join()
-                .map_err(|_| anyhow::anyhow!("Bounce worker stopped"))??;
-            ensure!(
-                b.id == self.now.id,
-                "Arrangement changed during bounce. Bounce again to print the latest version"
-            );
-            let base = self.now.clone();
-            let src = &mut self.now.session.tracks[b.track].lane;
-            src.mute = true;
-            src.solo = false;
-            src.routing.id = 0;
-            self.now.track = b.track + 1;
-            self.now.clip = 0;
-            self.now.session.tracks.insert(self.now.track, audio);
-            self.commit(base);
-            self.rebuild()?;
-            self.status = "Bounced to audio   •   Original muted   •   Ctrl+Z to undo".into();
-        }
+        self.bounce_tick()?;
         self.mix_tick()?;
         self.hosted_tick();
         self.engine_tick();
@@ -574,9 +547,11 @@ impl Studio {
             let result = p.stop();
             self.cursor = p.position();
             self.live.listen(&p);
+            let mix = self.master_close(p.performed(), &clock);
             let take = self.take_stop(p.performed(), &clock);
             self.finish_launch(p.performed(), p.lap().is_some())?;
             take?;
+            mix?;
             result?;
         }
         Ok(())
@@ -1075,25 +1050,6 @@ impl Studio {
         self.status = "Track added".into();
         Ok(())
     }
-    pub fn bounce_track(&mut self) -> Result<()> {
-        ensure!(
-            !self.busy() && !self.recording() && !self.midi_recording() && !self.live.running,
-            "Finish recording, performance and file work first"
-        );
-        self.release()?;
-        self.finish_write();
-        let track = self.now.track;
-        self.hosted_flush();
-        let session = self.now.session.clone();
-        ensure!(track < session.tracks.len(), "Select a track");
-        self.bounce = Some(Bounce {
-            id: self.now.id,
-            track,
-            worker: std::thread::spawn(move || audio::mastering::bounce(&session, track)),
-        });
-        self.status = "Bouncing track   •   Wait before editing".into();
-        Ok(())
-    }
     pub fn open_mastering(&mut self) -> Result<()> {
         ensure!(
             !self.recording() && !self.midi_recording() && !self.performing(),
@@ -1259,6 +1215,7 @@ impl Studio {
                 self.shelf.page = false;
                 self.prefs.page = false;
                 self.tape.page = false;
+                self.printer.page = false;
                 self.arrange.focus = false;
                 self.inspector.focus = false;
                 self.midi.close_fx();

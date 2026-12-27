@@ -579,6 +579,14 @@ impl Studio {
         Ok(())
     }
     fn tape_output(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
+        let mix = self.master_open()?;
+        let play = self.tape_rolling(s, at, cycle, Roll { mix, ..roll });
+        if play.is_err() {
+            self.master_undo();
+        }
+        play
+    }
+    fn tape_rolling(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, None, roll)?;

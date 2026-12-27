@@ -8,6 +8,7 @@ use super::{roll::Area, *};
 use crate::session::{
     edits::Cut,
     elastic::{Edit, Warp, MAX_CENTS},
+    join::Pieces,
     level::{MAX_GAIN, MAX_POINT, MAX_POINTS},
     onsets::{analyze, Analysis, Tempo},
     stretch::{Mode, Progress, Tail},
@@ -805,6 +806,14 @@ impl Studio {
         doing: &'static str,
         done: impl Into<String>,
     ) -> Result<()> {
+        let done = done.into();
+        self.any_clip()?;
+        if edit != Edit::Reset {
+            let (edit, done) = (edit.clone(), done.clone());
+            if self.print_first(move |a| a.wave_warp(edit, doing, done))? {
+                return Ok(());
+            }
+        }
         let c = self.any_clip()?;
         let shown = if edit.listens() {
             None
@@ -825,7 +834,7 @@ impl Studio {
                 Ok(Box::new(move |r: &mut Revision| r.session.adopt(done)))
             }),
             doing,
-            done: done.into(),
+            done,
             shown,
             tempo: None,
         })
@@ -1534,6 +1543,9 @@ impl Studio {
     }
     pub(super) fn wave_slice(&mut self, how: Slices) -> Result<()> {
         self.any_clip()?;
+        if how == Slices::Onsets && self.print_first(move |a| a.wave_slice(how))? {
+            return Ok(());
+        }
         let (track, clip, cut) = (self.now.track, self.now.clip, self.wave_cut(how));
         self.wave_submit(Task {
             work: Box::new(move |s, progress| {
@@ -1554,6 +1566,9 @@ impl Studio {
     }
     pub(super) fn wave_kit(&mut self, how: Slices) -> Result<()> {
         self.any_clip()?;
+        if self.print_first(move |a| a.wave_kit(how))? {
+            return Ok(());
+        }
         ensure!(
             self.now.session.tracks.len() < session::MAX_TRACKS,
             "Track limit reached"
@@ -1593,6 +1608,9 @@ impl Studio {
     }
     pub(super) fn wave_normalize(&mut self, loudness: bool) -> Result<()> {
         self.any_clip()?;
+        if self.print_first(move |a| a.wave_normalize(loudness))? {
+            return Ok(());
+        }
         let (track, clip) = (self.now.track, self.now.clip);
         self.wave_submit(Task {
             work: Box::new(move |s, progress| {
@@ -1625,13 +1643,18 @@ impl Studio {
     }
     pub(super) fn wave_consolidate(&mut self) -> Result<()> {
         let (track, range) = (self.now.track, self.wave_range()?);
+        // Notes are joined as notes, however they are played.
+        let notes = self.now.session.tracks[track].takes_notes();
+        if !notes && self.print_first(Self::wave_consolidate)? {
+            return Ok(());
+        }
         self.wave.extent = None;
         self.wave_submit(Task {
             work: Box::new(move |s, progress| {
-                let printed = s.consolidate(track, range, progress)?;
+                let joined = s.join(track, &Pieces::Range(range.0, range.1), progress)?;
                 Ok(Box::new(move |r: &mut Revision| {
-                    r.clip = printed.clip;
-                    r.session.place(printed)
+                    r.clip = joined.clip;
+                    r.session.place_joined(joined)
                 }))
             }),
             doing: "Consolidating",
@@ -1676,6 +1699,9 @@ impl Studio {
     /// moves to another. The outer ends stay.
     pub(super) fn wave_cut_and_warp(&mut self, from: u64, to: u64) -> Result<()> {
         self.any_clip()?;
+        if self.print_first(move |a| a.wave_cut_and_warp(from, to))? {
+            return Ok(());
+        }
         let (track, clip) = (self.now.track, self.now.clip);
         self.wave_submit(Task {
             work: Box::new(move |s, _| {

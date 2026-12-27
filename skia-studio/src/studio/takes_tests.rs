@@ -202,7 +202,7 @@ fn split_takes_and_the_pages_for_them() -> Result<()> {
     a.open_recording()?;
     a.refresh_tools(900.);
     assert_eq!(a.sheet(), Some(controls::Sheet::Recording));
-    assert_eq!(a.panel.tools.len(), 20);
+    assert_eq!(a.panel.tools.len(), 22);
     let at = |a: &Studio, label: &str| a.panel.tools.iter().position(|t| t.label == label);
     for (label, d) in [
         ("File format", 1),

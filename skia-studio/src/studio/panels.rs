@@ -474,6 +474,7 @@ impl Studio {
                 all.extend(self.record_track_tools());
                 all
             }
+            2 if self.printer.page => self.bounce_tools(),
             2 if self.elastic.active => self.elastic_tools(),
             2 => self.clip_tools(),
             3 => self.midi_tools(),
@@ -629,6 +630,7 @@ impl Studio {
             }
             (11, k) => self.modular_tool(k, d)?,
             (modulation::PAGE, k) => self.sway_tool(k, d)?,
+            (2, k) if self.printer.page => self.bounce_tool(k, d)?,
             (2, k) if self.elastic.active => self.elastic_tool(k, d)?,
             (2, 10) if d < 0 => self.elastic.active = true,
             (2, k) => self.clip_tool(k, d)?,

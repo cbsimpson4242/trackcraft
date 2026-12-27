@@ -70,6 +70,8 @@ pub struct Settings {
     pub template: Option<String>,
     /// How takes are recorded and kept.
     pub(super) record: record::Settings,
+    /// How bounces are made, and where files and recordings go.
+    pub(super) bounce: bounce::Settings,
 }
 impl Settings {
     fn load(path: &Path) -> Result<Self> {
@@ -313,6 +315,8 @@ impl Studio {
         next.exchange.leave();
         next.tape = std::mem::take(&mut self.tape);
         next.tape.moved_on();
+        next.printer = std::mem::take(&mut self.printer);
+        next.printer.page = false;
         next.desk = std::mem::take(&mut self.desk);
         self.engine.pass_on(&mut next.engine);
         next.desk.palette = None;
@@ -627,7 +631,10 @@ impl Studio {
             "Press Space to finish the performance before closing"
         );
         ensure!(!self.capturing(), "Stop recording with R before closing");
-        if self.busy() {
+        if self.master_rolling() {
+            self.pause()?;
+        }
+        if self.busy() || self.master_ending() {
             // Everything in the background ends by itself.
             self.quit_soon();
             return Ok(false);

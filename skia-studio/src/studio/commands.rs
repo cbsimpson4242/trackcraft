@@ -308,6 +308,7 @@ fn build(r: &mut Rows) {
     editing(r);
     markers(r);
     tracks(r);
+    bounces(r);
     views(r);
     pages(r);
     controllers(r);
@@ -575,6 +576,27 @@ fn tracks(r: &mut Rows) {
         .when(|a| mixable(a).or_else(|| (!a.soloed()).then_some("Nothing is soloed")));
     r.add("track.clear-mutes", &["Ctrl+Shift+U"], "Clear all mutes", "Turn off every mute of tracks and buses", Call(Studio::mutes_clear))
         .when(|a| mixable(a).or_else(|| (!a.muted()).then_some("Nothing is muted")));
+}
+/// Audio made of what is there. See `bounce.rs`.
+#[rustfmt::skip]
+fn bounces(r: &mut Rows) {
+    use Run::Call;
+    r.section("Bounce", Context::Global, 0);
+    r.add("bounce.page", &["Ctrl+Alt+Shift+P"], "Go to Bounce page", "What is bounced, where it is taken, its tail, files and recording of the master", Call(Studio::open_bounce))
+        .when(|a| a.capturing().then_some(TAKING));
+    r.add("bounce.new-track", &["Ctrl+Alt+Shift+T"], "Bounce selection to new track", "Print the selected clips, time, tracks, folder or slot to new audio tracks, as the Bounce page has it", Call(|a| a.bounce_go(bounce::Way::Tracks)))
+        .when(Studio::bounce_refusal);
+    r.add("bounce.in-place", &["Ctrl+Alt+Shift+K"], "Bounce in place", "Turn the selection into audio on its own track, and switch off the devices it went through", Call(|a| a.bounce_go(bounce::Way::Inside)))
+        .when(Studio::bounce_refusal);
+    r.add("bounce.files", &["Ctrl+Alt+Shift+F"], "Bounce selection to files", "Write the selection to audio files in the format of the Export page. The project stays as it is", Call(|a| a.bounce_go(bounce::Way::Files)))
+        .when(Studio::bounce_refusal);
+    r.add("bounce.join", &["Ctrl+Alt+Shift+J"], "Consolidate selected clips", "Join the selected clips, or the marked time, into one clip on every track. Notes stay notes", Call(Studio::consolidate))
+        .when(Studio::bounce_refusal);
+    r.add("bounce.cancel", &[], "Cancel bounce", "Stop the bounce that is running. Nothing changes", Call(Studio::bounce_cancel))
+        .when(|a| (a.bounce.is_none() && !a.master_ending()).then_some("No bounce is running"));
+    r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Write what leaves the master to a file while the transport runs, or stop doing it", Call(Studio::master_toggle));
+    r.add("master.add", &["Ctrl+Alt+Shift+A"], "Add recording of the master", "Put the last recording of the master on a new muted track", Call(Studio::master_add))
+        .when(Studio::master_add_refusal);
 }
 #[rustfmt::skip]
 fn views(r: &mut Rows) {
@@ -1562,7 +1584,7 @@ fn fixed(r: &mut Rows) {
 pub(super) const NO_TRACKS: &str = "Record or import a track first";
 pub(super) const TAKING: &str = "Stop recording first";
 pub(super) const LIVE: &str = "Stop the performance first";
-const BUSY: &str = "Wait for the current file to finish";
+pub(super) const BUSY: &str = "Wait for the current file to finish";
 fn recording_or_live(a: &Studio) -> Option<&'static str> {
     let live = a.live.running.then_some(LIVE);
     live.or_else(|| a.capturing().then_some(TAKING))
@@ -1672,6 +1694,7 @@ impl Studio {
             0 => Sheet::Session,
             1 if self.tape.page => Sheet::Recording,
             1 => Sheet::Takes,
+            2 if self.printer.page => Sheet::Bounce,
             2 if self.elastic.active => Sheet::Stretch,
             2 => Sheet::Clip,
             3 if self.control_page().is_some() => match self.control_page()? {
@@ -2142,6 +2165,7 @@ impl Studio {
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
             Sheet::Recording => self.open_recording()?,
+            Sheet::Bounce => self.open_bounce()?,
             _ => {
                 self.action(Tab(Page::Tools(sheet.page())))?;
                 self.elastic.active = sheet == Sheet::Stretch;

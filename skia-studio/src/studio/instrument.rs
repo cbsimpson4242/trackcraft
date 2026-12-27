@@ -1148,7 +1148,9 @@ impl Studio {
     }
     /// The selected clip as a new sampler track, whatever its length.
     pub(super) fn inst_from_clip(&mut self) -> Result<()> {
-        self.now.session.written(self.now.track)?;
+        if self.print_first(Self::inst_from_clip)? {
+            return Ok(());
+        }
         let track = &self.now.session.tracks[self.now.track];
         let media = track.sample(self.now.clip)?;
         let name = track.lane.name.clone();
