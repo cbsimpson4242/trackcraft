@@ -14,12 +14,20 @@ impl Playback {
     /// The same on a device whose cue has outputs of its own, so that the first
     /// two have the mix alone.
     pub fn simulated_mix(s: &Session, start: u64, cycle: bool) -> Result<(Self, Output)> {
+        Self::simulated_apart(s, start, cycle, Default::default())
+    }
+    pub fn simulated_apart(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        roll: takes::Roll,
+    ) -> Result<(Self, Output)> {
         let roll = takes::Roll {
             phones: phones::Setup {
                 apart: true,
                 preview: false,
             },
-            ..Default::default()
+            ..roll
         };
         let (p, mut out) = Self::simulated_roll(s, start, cycle, RATE, None, roll)?;
         out.0.channels = 2;

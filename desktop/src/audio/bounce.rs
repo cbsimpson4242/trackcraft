@@ -1,0 +1,799 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What one point of the mix plays, as the engine makes it.
+//!
+//! A bounce runs the whole song just as an export does, from its start, so
+//! that sidechains, modulators, delay lines and plug-ins are where they are in
+//! live play. All that is taken is a copy of the signal at one point. How late
+//! that point is behind the cursor is known, and made up for.
+//!
+//! What it gives lies in a scratch file that is gone when nobody holds it.
+use super::{
+    mastering::{Progress, Stage},
+    sound::Wait,
+    *,
+};
+use session::{launcher::BLEND, takes::Tape};
+use std::io::{Read, Seek, SeekFrom, Write};
+
+/// Quieter than -100 dB counts as silence behind the end.
+const SILENCE: f32 = 1e-5;
+/// Echoes may lie this far apart before a tail is taken to be over.
+const HOLD: u64 = 4 * RATE as u64;
+/// The longest tail, unless a plug-in asks for more.
+pub const CEILING: u64 = 30 * RATE as u64;
+/// Two rounds of a loop that differ by less sound the same.
+const SAME: f32 = 1. / 131_072.;
+/// How long a loop has to settle that never repeats itself.
+const SETTLE: u64 = 20 * RATE as u64;
+
+/// Where the sound is taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Point {
+    /// Clips, or what the instrument makes of the notes.
+    Raw,
+    /// Behind all devices. A send ahead of the fader takes the same.
+    #[default]
+    Devices,
+    /// Behind volume, pan and the room as well.
+    Strip,
+}
+impl Point {
+    pub const ALL: [Self; 3] = [Self::Raw, Self::Devices, Self::Strip];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Raw => "Before devices",
+            Self::Devices => "Before fader",
+            Self::Strip => "After fader",
+        }
+    }
+}
+
+/// Whose sound it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Track(usize),
+    Bus(u16),
+    /// All that leaves a folder.
+    Folder(u16),
+}
+
+/// Frames of the performance to take. Those from `to` up to `limit` are a tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub from: u64,
+    pub to: u64,
+    pub limit: u64,
+    /// End the tail once it is silent.
+    pub quiet: bool,
+}
+#[derive(Clone, Debug)]
+pub struct Tap {
+    pub spot: Spot,
+    pub point: Point,
+    /// With the returns of all buses that it sends to. Alone in its render.
+    pub returns: bool,
+    /// In order, none over another.
+    pub cuts: Vec<Cut>,
+}
+
+/// One stretch that was taken: frames of the tape that follow each other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Print {
+    pub from: u64,
+    pub parts: Vec<(u64, u64)>,
+}
+impl Print {
+    pub fn len(&self) -> u64 {
+        self.parts.iter().map(|p| p.1).sum()
+    }
+}
+pub struct Printed {
+    pub tape: Tape,
+    pub prints: Vec<Print>,
+}
+impl Printed {
+    /// Offer the sound of one print in small pieces.
+    pub fn each(&self, print: &Print, mut f: impl FnMut(&[f32]) -> Result<()>) -> Result<()> {
+        let mut file = self.tape.file()?;
+        let mut raw = vec![0; BLOCK * 16 * 8];
+        let mut pcm = Vec::with_capacity(raw.len() / 4);
+        for &(from, len) in &print.parts {
+            file.seek(SeekFrom::Start(from * 8))?;
+            let mut left = len * 8;
+            while left > 0 {
+                let n = left.min(raw.len() as u64) as usize;
+                file.read_exact(&mut raw[..n])?;
+                pcm.clear();
+                pcm.extend(floats(&raw[..n]));
+                f(&pcm)?;
+                left -= n as u64;
+            }
+        }
+        Ok(())
+    }
+}
+fn floats(raw: &[u8]) -> impl Iterator<Item = f32> + '_ {
+    let all = raw.chunks_exact(4);
+    all.map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// What a source plays ahead of its devices, until the bounce has read it.
+pub(super) struct Ear {
+    /// Behind the modular patch, where that plays the notes.
+    patched: bool,
+    at: u64,
+    pcm: Vec<f32>,
+}
+impl Ear {
+    /// `at` counts performance frames.
+    pub fn hear(&mut self, patched: bool, at: u64, pcm: &[f32]) {
+        if patched == self.patched {
+            if self.pcm.is_empty() {
+                self.at = at;
+            }
+            self.pcm.extend_from_slice(pcm);
+        }
+    }
+}
+
+/// Make a point heard whatever the switches of the mix say. Everything else
+/// stays as it is, for whoever listens to it.
+fn open(s: &mut Session, taps: &[Tap]) {
+    for t in &mut s.tracks {
+        t.lane.solo = false;
+    }
+    for b in &mut s.routing.buses {
+        b.solo = false;
+    }
+    for tap in taps {
+        match tap.spot {
+            Spot::Track(i) => {
+                let lane = &mut s.tracks[i].lane;
+                lane.mute = false;
+                // Tracks that are turned all the way down are not even read.
+                if tap.point != Point::Strip && lane.volume == 0. {
+                    lane.volume = 1.;
+                }
+            }
+            Spot::Bus(id) => {
+                let bus = s.routing.buses.iter_mut().find(|b| b.id == id);
+                bus.into_iter().for_each(|b| b.mute = false);
+            }
+            Spot::Folder(_) => {}
+        }
+    }
+}
+/// How long plug-ins ring on behind the song.
+pub fn rings(s: &Session) -> u64 {
+    hosted::longest(s, false)
+}
+/// Modulators that a new track takes over with its mixer strip, and the curves
+/// of those.
+pub fn carried(
+    m: &modulation::Modulators,
+    curves: &[automation::Curve],
+) -> (modulation::Modulators, Vec<automation::Curve>) {
+    let m = m.carried();
+    let own = curves.iter().filter(|c| m.has(&c.param));
+    let own = own.cloned().collect();
+    (m, own)
+}
+/// Modulators that lead to parameters which still act on a printed signal.
+pub fn needed(
+    m: &modulation::Modulators,
+    still: impl Fn(&automation::Param) -> bool,
+) -> modulation::Modulators {
+    m.leading(still)
+}
+/// Whether a parameter acts ahead of the devices of a track, and so is part of
+/// what is printed there, `notes` if the track plays any.
+pub fn printed_with(p: &automation::Param, notes: bool) -> bool {
+    use automation::Param::{Node, NoteNode, Notes};
+    // The patch of a track with notes is its instrument.
+    p.played() || matches!(p, Notes { .. } | NoteNode { .. }) || notes && matches!(p, Node { .. })
+}
+/// Whether a track sounds without being switched on for a bounce.
+pub fn sounds(s: &Session, track: usize) -> bool {
+    let lane = &s.tracks[track].lane;
+    !lane.mute && lane.volume != 0.
+}
+
+/// The one channel whose sound a tap is, if there is one.
+fn sole(s: &Session, tap: &Tap) -> Option<usize> {
+    let node = |id: u16| Some(s.tracks.len() + s.routing.index(id)?);
+    match (tap.spot, tap.point) {
+        _ if tap.returns => None,
+        (Spot::Track(i), _) => Some(i),
+        (Spot::Bus(id), _) => node(id),
+        (Spot::Folder(id), point) => match s.folder(id)?.bus {
+            bus if bus != 0 && point != Point::Strip => node(bus),
+            _ => match folder_nodes(s, id)[..] {
+                [one] => Some(one),
+                _ => None,
+            },
+        },
+    }
+}
+/// The side of the crossfader that printed sound still has ahead of it. Where
+/// several channels came together, the crossfader is in the sound already.
+pub fn side(s: &Session, tap: &Tap) -> Option<routing::Side> {
+    let i = sole(s, tap)?;
+    match i.checked_sub(s.tracks.len()) {
+        Some(b) => s.routing.buses[b].side,
+        None => s.tracks[i].lane.routing.side,
+    }
+}
+/// Where a graph has the signal of a tap.
+enum Port {
+    /// Ahead of the devices of a track, this many frames late.
+    Ear(usize, u64),
+    Pre(usize, Wait),
+    /// Nodes that leave together.
+    Nodes(Vec<usize>),
+    /// One behind its fader and ahead of the crossfader.
+    Post(usize),
+    Bus(usize),
+}
+impl Port {
+    fn new(g: &mut Graph, s: &Session, tap: &Tap) -> Result<Self> {
+        let tracks = s.tracks.len();
+        let node = |id: u16| s.routing.index(id).map(|b| tracks + b);
+        if tap.returns {
+            let inside = match tap.spot {
+                Spot::Track(i) => vec![i],
+                Spot::Bus(id) => vec![node(id).context("This bus is gone")?],
+                Spot::Folder(id) => folder_nodes(s, id),
+            };
+            if let Some(router) = &mut g.router {
+                router.only(&inside);
+                let main = s.routing.main;
+                let all = (0..router.len()).filter(|&i| router.meets(i, main));
+                return Ok(Self::Nodes(all.collect()));
+            }
+        }
+        if let (Point::Strip, Some(i), Some(_)) = (tap.point, sole(s, tap), side(s, tap)) {
+            return Ok(Self::Post(i));
+        }
+        Ok(match (tap.spot, tap.point) {
+            (Spot::Track(i), Point::Raw) => {
+                let source = g.sources.get_mut(i).context("Choose a track")?;
+                let t = &s.tracks[i];
+                source.ear = Some(Box::new(Ear {
+                    patched: !source.instrument && t.lane.modular.active() && t.sequence().is_ok(),
+                    at: 0,
+                    pcm: vec![],
+                }));
+                let host = source.host.as_ref().filter(|_| source.instrument);
+                let late = host.map_or(0, |h| h.latency() as u64);
+                let fed = if source.feed.is_some() {
+                    BLOCK as u64
+                } else {
+                    0
+                };
+                Self::Ear(i, late + fed)
+            }
+            (Spot::Track(i), Point::Devices) => {
+                g.mixer.keep(i);
+                let mut wait = 0;
+                if let Some(router) = &mut g.router {
+                    router.listen(i);
+                    wait = router.late(i).1;
+                }
+                Self::Pre(i, Wait::new(wait))
+            }
+            (Spot::Track(i), Point::Strip) => Self::Nodes(vec![i]),
+            (Spot::Bus(id), Point::Strip) => Self::Nodes(vec![node(id).context("No such bus")?]),
+            (Spot::Bus(id), _) => Self::Bus(node(id).context("This bus is gone")?),
+            (Spot::Folder(id), point) => match s.folder(id).map(|f| f.bus) {
+                Some(bus) if bus != 0 && point != Point::Strip => {
+                    Self::Bus(node(bus).context("This bus is gone")?)
+                }
+                _ => Self::Nodes(folder_nodes(s, id)),
+            },
+        })
+    }
+    /// Hand over what the last block brought: the first frame, and the sound.
+    fn read(&mut self, g: &mut Graph, frames: usize, out: &mut Vec<f32>) -> i64 {
+        out.clear();
+        let first = g.now as i64 - frames as i64;
+        let len = frames * 2;
+        match self {
+            Self::Ear(i, late) => {
+                let Some(ear) = g.sources[*i].ear.as_mut() else {
+                    return first;
+                };
+                std::mem::swap(&mut ear.pcm, out);
+                ear.at as i64 - *late as i64
+            }
+            Self::Pre(i, wait) => {
+                out.extend_from_slice(&g.mixer.heard(*i).unwrap_or(&[])[..len]);
+                wait.run(out);
+                let Some(router) = &g.router else {
+                    return first;
+                };
+                if let Some(gains) = router.gains(*i) {
+                    for (f, g) in out.chunks_exact_mut(2).zip(gains) {
+                        f.iter_mut().for_each(|x| *x *= g);
+                    }
+                }
+                first - router.late(*i).0 as i64
+            }
+            Self::Bus(i) => {
+                let Some(router) = &g.router else {
+                    return first;
+                };
+                out.extend_from_slice(&router.pre(*i)[..len]);
+                first - router.late(*i).0 as i64
+            }
+            Self::Post(i) => {
+                let Some(router) = &g.router else {
+                    return first;
+                };
+                out.extend_from_slice(&router.track(*i)[..len]);
+                first - router.late(*i).0 as i64
+            }
+            Self::Nodes(all) => {
+                out.resize(len, 0.);
+                let Some(router) = &g.router else {
+                    for &i in all.iter() {
+                        let stem = g.mixer.stem(i).unwrap_or(&[]);
+                        let post = g.sources[i].post.iter();
+                        let post = post.map(|p| if g.routed { *p } else { 1. });
+                        for ((y, x), p) in
+                            out.chunks_exact_mut(2).zip(stem.chunks_exact(2)).zip(post)
+                        {
+                            y[0] += x[0] * p;
+                            y[1] += x[1] * p;
+                        }
+                    }
+                    return first;
+                };
+                for &i in all.iter() {
+                    for (y, x) in out.iter_mut().zip(router.stem(i)) {
+                        *y += x;
+                    }
+                }
+                let lead = all.iter().map(|&i| router.lead.max(router.late(i).0));
+                first - lead.max().unwrap_or(0) as i64
+            }
+        }
+    }
+}
+/// Tracks and buses of a folder whose sound leaves it.
+fn folder_nodes(s: &Session, id: u16) -> Vec<usize> {
+    let count = s.tracks.len();
+    let mut all: Vec<_> = (0..count).filter(|i| s.in_folder(*i, id)).collect();
+    let inner = s.folders.iter();
+    let inner = inner.filter(|f| f.bus != 0 && s.folder_path(f.id).contains(&id));
+    all.extend(inner.filter_map(|f| Some(count + s.routing.index(f.bus)?)));
+    let leaves = |i: &usize| {
+        let out = match i.checked_sub(count) {
+            Some(b) => s.routing.buses[b].output,
+            None => s.tracks[*i].lane.routing.output,
+        };
+        match out {
+            routing::Output::Bus(to) => {
+                let to = s.routing.index(to).map(|b| count + b);
+                to.is_none_or(|to| !all.contains(&to))
+            }
+            routing::Output::Master => true,
+            // Heard as a key only, unless it is the folder that was chosen.
+            routing::Output::Off => {
+                let own = s.folder(id).and_then(|f| s.routing.index(f.bus));
+                own.is_some_and(|b| *i == count + b)
+            }
+        }
+    };
+    let out = all.iter().filter(|i| leaves(i)).copied();
+    out.collect()
+}
+
+/// Keeps what the cuts ask for of one signal.
+struct Hand<'a> {
+    cuts: &'a [Cut],
+    tape: Tape,
+    out: BufWriter<File>,
+    /// Frames written, and the first one that has not come by.
+    written: u64,
+    next: u64,
+    /// Where the cut under way begins in the tape, and the frame behind the
+    /// last loud one of it.
+    begun: u64,
+    loud: u64,
+    /// How long a silence has to last.
+    hold: u64,
+    prints: Vec<Print>,
+}
+impl<'a> Hand<'a> {
+    fn new(cuts: &'a [Cut], dir: &Path, hold: u64) -> Result<Self> {
+        let fits = |c: &Cut| c.from < c.to && c.to <= c.limit;
+        ensure!(
+            !cuts.is_empty()
+                && cuts.iter().all(fits)
+                && cuts.windows(2).all(|w| w[0].limit <= w[1].from),
+            "Choose something to bounce"
+        );
+        let tape = Tape::new(dir)?;
+        Ok(Self {
+            cuts,
+            out: BufWriter::with_capacity(1 << 17, tape.file()?),
+            tape,
+            written: 0,
+            next: 0,
+            begun: 0,
+            loud: 0,
+            hold,
+            prints: vec![],
+        })
+    }
+    fn done(&self) -> bool {
+        self.prints.len() == self.cuts.len()
+    }
+    /// The next frames, which may begin ahead of the song.
+    fn take(&mut self, first: i64, pcm: &[f32]) -> Result<()> {
+        let skip = (-first).clamp(0, pcm.len() as i64 / 2) as usize;
+        let mut at = (first + skip as i64) as u64;
+        let mut pcm = &pcm[skip * 2..];
+        // Only a source that starts later than its song leaves a gap.
+        if at > self.next && !pcm.is_empty() {
+            let gap = vec![0.; BLOCK * 2];
+            while self.next < at && !self.done() {
+                let n = (at - self.next).min(BLOCK as u64);
+                self.put(self.next, &gap[..n as usize * 2])?;
+                self.next += n;
+            }
+        }
+        let old = (self.next.max(at) - at).min(pcm.len() as u64 / 2);
+        at += old;
+        pcm = &pcm[old as usize * 2..];
+        if !pcm.is_empty() {
+            self.put(at, pcm)?;
+            self.next = at + pcm.len() as u64 / 2;
+        }
+        Ok(())
+    }
+    fn put(&mut self, mut at: u64, mut pcm: &[f32]) -> Result<()> {
+        while let Some(cut) = self.cuts.get(self.prints.len()).copied() {
+            let end = at + pcm.len() as u64 / 2;
+            let (a, b) = (at.max(cut.from), end.min(cut.limit));
+            if a < b {
+                let part = &pcm[(a - at) as usize * 2..(b - at) as usize * 2];
+                for (k, f) in part.chunks_exact(2).enumerate() {
+                    ensure!(f[0].is_finite() && f[1].is_finite(), "Invalid mix sample");
+                    if f[0].abs().max(f[1].abs()) > SILENCE {
+                        self.loud = a + k as u64 + 1;
+                    }
+                    self.out.write_all(&f[0].to_le_bytes())?;
+                    self.out.write_all(&f[1].to_le_bytes())?;
+                }
+                self.written += b - a;
+            }
+            let quiet = cut.quiet && end >= cut.to && end - self.loud.max(cut.to) >= self.hold;
+            if end < cut.limit && !quiet {
+                return Ok(());
+            }
+            let all = self.written - self.begun;
+            let len = match cut.quiet {
+                true => (self.loud.max(cut.to) - cut.from).min(all),
+                false => all,
+            };
+            self.prints.push(Print {
+                from: cut.from,
+                parts: vec![(self.begun, len)],
+            });
+            self.begun = self.written;
+            let Some(next) = self.cuts.get(self.prints.len()) else {
+                return Ok(());
+            };
+            // The same frames may reach into the next one.
+            let keep = next.from.clamp(at, end);
+            pcm = &pcm[(keep - at) as usize * 2..];
+            at = keep;
+            self.loud = 0;
+        }
+        Ok(())
+    }
+    fn finish(mut self) -> Result<Printed> {
+        self.out.flush()?;
+        Ok(Printed {
+            tape: self.tape,
+            prints: self.prints,
+        })
+    }
+}
+
+/// How far a bounce of several renders is.
+#[derive(Clone, Copy)]
+pub struct Share {
+    pub done: u64,
+    pub total: u64,
+}
+
+/// Frames a render has to run for these taps.
+pub fn length(taps: &[Tap]) -> u64 {
+    let ends = taps.iter().filter_map(|t| t.cuts.last());
+    ends.map(|c| c.limit).max().unwrap_or(0)
+}
+
+/// Run the song once and keep what every tap asks for, in scratch files in
+/// `dir`.
+pub fn take(
+    s: &Session,
+    taps: &[Tap],
+    dir: &Path,
+    share: Share,
+    progress: &Progress,
+) -> Result<Vec<Printed>> {
+    ensure!(
+        taps.len() == 1 || taps.iter().all(|t| !t.returns),
+        "Bounce returns on their own"
+    );
+    progress.step(Stage::Render, share.done, share.total)?;
+    let mut s = s.awake().into_owned();
+    open(&mut s, taps);
+    let hold = HOLD.max(hosted::longest(&s, false));
+    let hands = taps.iter().map(|t| Hand::new(&t.cuts, dir, hold));
+    let mut hands = hands.collect::<Result<Vec<_>>>()?;
+    let mut g = Graph::new(&s, 0, false)?;
+    g.pool = pool::Pool::offline(pool::threads());
+    let ports = taps.iter().map(|t| Port::new(&mut g, &s, t));
+    let mut ports = ports.collect::<Result<Vec<_>>>()?;
+    // Everything late has to come out as well, and most tails end earlier.
+    let end = (length(taps) + g.behind()).min(MAX_FRAMES);
+    g.cursor = Transport::new(0..end as i64).map_err(|_| anyhow!("Invalid bounce length"))?;
+    let mut buf = [[0.; 2]; BLOCK];
+    let mut pcm = Vec::with_capacity(BLOCK * 2);
+    while !hands.iter().all(Hand::done) {
+        progress.step(Stage::Render, share.done + g.now, share.total)?;
+        let n = g.step(&mut buf)?;
+        if n == 0 {
+            // At the very end of the longest song there is no more.
+            for h in &mut hands {
+                while !h.done() {
+                    h.take(h.next as i64, &[0.; BLOCK * 2])?;
+                }
+            }
+            break;
+        }
+        for (port, hand) in ports.iter_mut().zip(&mut hands) {
+            let first = port.read(&mut g, n, &mut pcm);
+            hand.take(first, &pcm)?;
+        }
+    }
+    hands.into_iter().map(Hand::finish).collect()
+}
+impl Graph {
+    /// More frames than anything in it is late by.
+    fn behind(&self) -> u64 {
+        let lead = self.router.as_ref().map_or(0, |r| {
+            let own = (0..r.len()).map(|i| r.late(i).0);
+            own.max().unwrap_or(0).max(r.lead)
+        });
+        let hosts = self.sources.iter().filter_map(|s| s.host.as_ref());
+        let hosts = hosts.map(|h| h.latency() as u64).max().unwrap_or(0);
+        lead as u64 + hosts + 4 * BLOCK as u64
+    }
+}
+
+/// What a clip of the launcher plays, as a clip of the same shape: the way to
+/// its loop, and a round of the loop that goes on from itself. A clip without
+/// a loop is played once, with `tail` behind it.
+pub fn take_slot(
+    s: &Session,
+    (track, slot): (usize, usize),
+    point: Point,
+    tail: Option<u64>,
+    dir: &Path,
+    share: Share,
+    progress: &Progress,
+) -> Result<Printed> {
+    progress.step(Stage::Render, share.done, share.total)?;
+    // The slot is played at the tempo of the song's start all the way, and
+    // nothing comes in its place.
+    let mut s = s.awake().at_one_tempo()?;
+    let lane = &mut s.tracks.get_mut(track).context("Choose a track")?.lane;
+    lane.follow = 0;
+    for c in lane.slots.iter_mut().flatten().flatten() {
+        c.set_cue(|c| c.next = None);
+    }
+    let tap = Tap {
+        spot: Spot::Track(track),
+        point,
+        returns: false,
+        cuts: vec![],
+    };
+    open(&mut s, std::slice::from_ref(&tap));
+    let clip = s.tracks[track].lane.slot(slot).cloned();
+    let clip = clip.context("Choose a slot with a clip")?;
+    let motion = session::launcher::Motion::new(&clip, s.bpm_at(0));
+    let (a, b) = clip.loop_range();
+    let looped = clip.cue().looped;
+    let entry = motion.entry();
+    let turns = |n: u64| motion.plays(entry, n);
+    // Raw sound of a loop is the same every time round, unless notes ring.
+    let limit = match (looped, tail) {
+        (true, Some(_)) => {
+            let rounds = (2..=4096).find(|&n| turns(n) >= SETTLE).unwrap_or(4096);
+            turns(rounds.max(3))
+        }
+        (true, None) => turns(if entry > a { 2 } else { 1 }),
+        (false, tail) => clip.len - entry + tail.unwrap_or(0).max(1),
+    };
+    let limit = limit.min(MAX_FRAMES);
+    let cut = Cut {
+        from: 0,
+        to: if looped { limit } else { clip.len - entry },
+        limit,
+        quiet: !looped && tail.is_some(),
+    };
+    let cuts = [if !looped && tail.is_none() {
+        Cut {
+            limit: cut.to,
+            ..cut
+        }
+    } else {
+        cut
+    }];
+    let hold = HOLD.max(hosted::longest(&s, false));
+    let mut hand = Hand::new(&cuts, dir, hold)?;
+    let mut g = Graph::new(&s, 0, false)?;
+    g.pool = pool::Pool::offline(pool::threads());
+    let (tx, _rx) = mpsc::channel();
+    g.open_with(Some((Some(track), slot)), &tx);
+    let mut port = Port::new(&mut g, &s, &tap)?;
+    // Its tail may reach further than the song.
+    g.end = g.end.max(limit + g.behind()).min(MAX_FRAMES);
+    let mut buf = [[0.; 2]; BLOCK];
+    let mut pcm = Vec::with_capacity(BLOCK * 2);
+    let mut rounds = 1;
+    let mut steady = false;
+    while !hand.done() && !steady {
+        progress.step(Stage::Render, share.done + g.now.min(limit), share.total)?;
+        let n = g.step(&mut buf)?;
+        if n == 0 {
+            while !hand.done() {
+                hand.take(hand.next as i64, &[0.; BLOCK * 2])?;
+            }
+            break;
+        }
+        let first = port.read(&mut g, n, &mut pcm);
+        hand.take(first, &pcm)?;
+        // Once a round is just like the one before, so are all others.
+        while looped && tail.is_some() && !steady && turns(rounds + 1) <= hand.next {
+            rounds += 1;
+            if rounds > 2 || entry <= a {
+                hand.out.flush()?;
+                steady = same(&hand.tape, &motion, entry, rounds)?;
+            }
+        }
+    }
+    hand.out.flush()?;
+    let tape = hand.tape.clone();
+    if !looped {
+        let mut out = hand.finish()?;
+        let print = out.prints.first_mut().context("Nothing was played")?;
+        if entry > 0 {
+            // What comes before the entry is never heard.
+            print
+                .parts
+                .insert(0, append(&tape, &vec![0.; entry as usize * 2])?);
+        }
+        return Ok(out);
+    }
+    let rounds = if steady || tail.is_none() {
+        rounds.max(if entry > a { 2 } else { 1 })
+    } else {
+        (1..)
+            .take_while(|&n| turns(n) <= hand.next)
+            .last()
+            .unwrap_or(1)
+    };
+    let mut parts = vec![];
+    if a > 0 {
+        let quiet = entry.min(a);
+        if quiet > 0 {
+            parts.push(append(&tape, &vec![0.; quiet as usize * 2])?);
+        }
+        if entry < a {
+            parts.push((0, a - entry));
+        }
+    }
+    // A late round, and rather one that has all of its frames than one that is
+    // short to keep the tempo. An odd frame for that is left out.
+    let size = b - a;
+    let round = |n: u64| {
+        let start = match n {
+            1 => a.saturating_sub(entry),
+            n => turns(n - 1),
+        };
+        (start, (turns(n) - start).min(size))
+    };
+    let whole = |n: &u64| round(*n).1 == size;
+    let rounds = match rounds > 2 && !whole(&rounds) && whole(&(rounds - 1)) {
+        true => rounds - 1,
+        false => rounds,
+    };
+    let (start, have) = round(rounds);
+    parts.push((start, have));
+    if have < size {
+        let last = read(&tape, start + have - 1, 1)?;
+        parts.push(append(&tape, &last)?);
+    }
+    if !steady && tail.is_some() && rounds > 1 && size > 2 * BLEND && start >= BLEND {
+        // It never repeats itself. Its end turns into what came before its
+        // beginning, so that the seam is as smooth as live play.
+        let n = BLEND.min(have);
+        let mut end = read(&tape, start + have - n, n)?;
+        let before = read(&tape, start - n, n)?;
+        for (k, (x, y)) in end
+            .chunks_exact_mut(2)
+            .zip(before.chunks_exact(2))
+            .enumerate()
+        {
+            let t = (k as f32 + 1.) / n as f32;
+            x[0] += (y[0] - x[0]) * t;
+            x[1] += (y[1] - x[1]) * t;
+        }
+        let last = parts.iter().position(|p| *p == (start, have));
+        if let Some(i) = last {
+            parts[i].1 -= n;
+            parts.insert(i + 1, append(&tape, &end)?);
+        }
+    }
+    parts.retain(|p| p.1 > 0);
+    Ok(Printed {
+        tape,
+        prints: vec![Print { from: 0, parts }],
+    })
+}
+/// Whether round `n` of a loop sounds like the one before.
+fn same(tape: &Tape, motion: &session::launcher::Motion, entry: u64, n: u64) -> Result<bool> {
+    let turns = |n: u64| motion.plays(entry, n);
+    if n < 3 {
+        // The first round has no tail of another one in it.
+        return Ok(false);
+    }
+    let (x, y, end) = (turns(n - 2), turns(n - 1), turns(n));
+    let len = (y - x).min(end - y);
+    let mut at = 0;
+    while at < len {
+        let n = (len - at).min(1 << 14);
+        let (p, q) = (read(tape, x + at, n)?, read(tape, y + at, n)?);
+        if p.iter().zip(&q).any(|(p, q)| (p - q).abs() > SAME) {
+            return Ok(false);
+        }
+        at += n;
+    }
+    Ok(true)
+}
+fn read(tape: &Tape, from: u64, len: u64) -> Result<Vec<f32>> {
+    use std::os::unix::fs::FileExt;
+    let mut raw = vec![0; len as usize * 8];
+    tape.file()?.read_exact_at(&mut raw, from * 8)?;
+    Ok(floats(&raw).collect())
+}
+/// Put frames behind all others, and say where they are.
+fn append(tape: &Tape, pcm: &[f32]) -> Result<(u64, u64)> {
+    let mut file = tape.file()?;
+    let from = file.seek(SeekFrom::End(0))? / 8;
+    let raw: Vec<u8> = pcm.iter().flat_map(|x| x.to_le_bytes()).collect();
+    file.write_all(&raw)?;
+    Ok((from, pcm.len() as u64 / 2))
+}
+
+/// Write one print to a new file. It appears under its name once it is
+/// complete, and never replaces another.
+pub fn save(
+    printed: &Printed,
+    print: &Print,
+    path: &Path,
+    spec: mastering::Spec,
+    progress: &Progress,
+) -> Result<mastering::Report> {
+    mastering::write(path, spec, print.len(), progress, |out| {
+        printed.each(print, |pcm| out(pcm))
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

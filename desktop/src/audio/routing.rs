@@ -628,12 +628,20 @@ struct Node {
     cue: Vec<f32>,
     /// Gains at the start and the end of the next block of a bus.
     veil: Option<[f32; 2]>,
+    /// Closed for the mix of a bounce only. Whoever listens hears it as ever.
+    apart: bool,
+    /// What its dynamics did to the last block, for a bounce.
+    gains: Option<Box<[f32; BLOCK]>>,
 }
 /// The gain of every frame on a straight way over one block.
 fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
     (1..=frames).map(move |i| from + (to - from) * i as f32 / frames as f32)
 }
 impl Node {
+    /// Whether those who follow this track hear it.
+    fn speaks(&self) -> bool {
+        self.open || self.apart
+    }
     /// What is given to the output, where the crossfader has been over it.
     fn given(&self) -> &[f32] {
         match self.side {
@@ -733,6 +741,9 @@ impl Node {
         if let Some(key) = key {
             n.detect(key, spans, frames, desk);
             let gains = &desk.gains[..frames];
+            if let Some(kept) = &mut n.gains {
+                kept[..frames].copy_from_slice(gains);
+            }
             for (f, g) in n.pre.chunks_exact_mut(2).zip(gains) {
                 f[0] *= g;
                 f[1] *= g;
@@ -1048,6 +1059,8 @@ impl Router {
                 tap: 0.,
                 cue: vec![0.; bus.map_or(0, |_| BLOCK * 2)],
                 veil: None,
+                apart: false,
+                gains: None,
             });
         }
         let mut router = Self {
@@ -1247,7 +1260,7 @@ impl Router {
         for m in buses.iter_mut().filter_map(|n| n.modulation.as_mut()) {
             m.feed(|k| {
                 let n = &tracks[k];
-                if n.open {
+                if n.speaks() {
                     &n.post[..]
                 } else {
                     &self.silence[..]
@@ -1269,7 +1282,7 @@ impl Router {
     /// A track's post-fader signal as the older groups should see it.
     pub fn track(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
-        if n.open {
+        if n.speaks() {
             &n.post
         } else {
             &self.silence
@@ -1389,13 +1402,46 @@ impl Router {
     /// What the node passes to its output: silence when soloed away.
     pub fn stem(&self, i: usize) -> &[f32] {
         let n = &self.nodes[i];
-        if n.waits.printed.is_empty() {
-            match n.open {
-                true => n.given(),
-                false => &self.silence,
-            }
-        } else {
-            &n.waits.printed
+        match (n.waits.printed.is_empty(), n.open) {
+            (false, _) => &n.waits.printed,
+            (true, true) => n.given(),
+            (true, false) => &self.silence,
+        }
+    }
+    /// Let only some channels reach the mix, with what they send to, while
+    /// every key and follower hears all of them.
+    pub fn only(&mut self, keep: &[usize]) {
+        for (i, n) in self.nodes.iter_mut().enumerate() {
+            n.controls.solo = keep.contains(&i);
+            (n.safe, n.apart) = (false, true);
+        }
+        self.solo();
+    }
+    /// Keep what the dynamics of a node do, if they have a key.
+    pub fn listen(&mut self, i: usize) {
+        let n = &mut self.nodes[i];
+        n.gains = n.links.key.map(|_| Box::new([1.; BLOCK]));
+    }
+    pub fn gains(&self, i: usize) -> Option<&[f32; BLOCK]> {
+        self.nodes[i].gains.as_deref()
+    }
+    /// A node behind its devices and ahead of its fader, in this block.
+    pub fn pre(&self, i: usize) -> &[f32] {
+        &self.nodes[i].pre
+    }
+    /// Frames that a node is behind the cursor, and how many of them it waits
+    /// on its way from the mixer.
+    pub fn late(&self, i: usize) -> (usize, usize) {
+        let w = &self.nodes[i].waits;
+        (w.own, w.early[0].frames())
+    }
+    /// Whether a node is one of the parts that meet in the main mix.
+    pub fn meets(&self, i: usize, main: u16) -> bool {
+        let is_main = |k: usize| main != 0 && self.nodes[k].id == main;
+        match self.nodes[i].links.out {
+            Out::Master => !is_main(i),
+            Out::Node(to) => is_main(to),
+            Out::Off => false,
         }
     }
     pub fn asleep(&self, i: usize) -> bool {

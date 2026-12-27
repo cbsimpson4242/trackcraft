@@ -1265,7 +1265,7 @@ pub(crate) fn listened(s: &Session, id: u16) -> bool {
     all.any(|m| m.key == id)
 }
 /// Whether a modulator anywhere follows the notes of this track.
-pub(super) fn overheard(s: &Session, id: u16) -> bool {
+pub(crate) fn overheard(s: &Session, id: u16) -> bool {
     let tracks = s.tracks.iter().map(|t| &t.lane.modulation);
     let buses = s.routing.buses.iter().map(|b| &b.modulation);
     let mut all = tracks.chain(buses).flat_map(|m| &m.list);

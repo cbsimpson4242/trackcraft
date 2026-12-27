@@ -133,6 +133,7 @@ fn a_take_past_four_gigabytes_can_be_opened() -> Result<()> {
     let keep = Keep {
         dir: dir.path().into(),
         depth: Depth::Bits24,
+        scratch: None,
     };
     let (mut take, path) = Original::create(&keep, "Long", 2, 192_000)?;
     take.put(&[0.5, -0.5], 2, &[0, 1])?;

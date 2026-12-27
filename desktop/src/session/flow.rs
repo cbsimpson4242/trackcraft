@@ -879,6 +879,59 @@ impl Session {
         self.tracks[track] = desk.tracks.pop().context("Missing track")?;
         Ok(())
     }
+    /// The project at the tempo and meter that it begins with, where everything
+    /// keeps its beat. Notes stay at the tempo they are written in, so clips in
+    /// slots are what they were.
+    pub fn at_one_tempo(&self) -> Result<Self> {
+        let mut s = self.clone();
+        let before: Arc<[Section]> = self.sections().into();
+        if before.len() == 1 && before[0].steady() {
+            return Ok(s);
+        }
+        for t in &mut s.tracks {
+            if let Ok(seq) = t.sequence() {
+                let swing = t.lane.swing;
+                for c in &mut t.lane.clips {
+                    *c = c.loose(seq.bpm, swing);
+                }
+            }
+        }
+        let first = Point {
+            at: 0,
+            bpm: before[0].bpm,
+            ramp: false,
+        };
+        s.set_tempo_map(&[first], &self.meters()[..1])?;
+        let moved = Moved {
+            before,
+            after: s.sections().into(),
+        };
+        for t in &mut s.tracks {
+            if t.sequence().is_ok() {
+                let clips = t.lane.clips.iter_mut();
+                clips.for_each(|c| c.start = moved.to(c.start));
+            }
+        }
+        s.carry(&|x| moved.to(x), None)?;
+        Ok(s)
+    }
+    /// Refuse to edit notes along a changing tempo as one part if they do not
+    /// keep to it.
+    pub fn joinable(&self, track: usize) -> Result<()> {
+        if !self.winds(track) {
+            return Ok(());
+        }
+        let t = &self.tracks[track];
+        let seq = t.sequence()?.bpm;
+        let own = |c: &Clip| c.flow.as_ref().is_some_and(|f| f.pace != EVEN);
+        if Bpm::near(seq.f64()) != seq || t.lane.clips.iter().any(own) {
+            bail!(notefx::Unplayed(
+                "this track".into(),
+                "Its notes have a tempo of their own"
+            ));
+        }
+        Ok(())
+    }
     /// Work on a track of notes as if the project had one tempo, the one its
     /// notes are kept at. `f` gets that project, where the track is the only
     /// one, and what turns a place of the timeline into one there.
@@ -891,19 +944,12 @@ impl Session {
         let t = self.tracks.get(track).context("Choose a track")?;
         let (seq, swing) = (t.sequence()?.bpm, t.lane.swing);
         let bpm = Bpm::near(seq.f64());
-        ensure!(
-            bpm == seq,
-            "Bounce this track first. Its notes have another tempo"
-        );
+        self.joinable(track)?;
         let quarter = seq.beat();
         let there = |x: u64| (snapped(&map, x as i64) * quarter).round() as u64;
         let mut t = t.clone();
         let before = t.lane.clips.clone();
         for c in &mut t.lane.clips {
-            ensure!(
-                c.flow.as_ref().is_none_or(|f| f.pace == EVEN),
-                "The notes of this track have a tempo of their own. Bounce it first"
-            );
             *c = Clip {
                 start: there(c.start),
                 ..c.loose(seq, swing)

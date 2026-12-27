@@ -37,6 +37,12 @@ impl Rest {
     }
 }
 
+impl Clip {
+    /// Neither silenced nor deactivated.
+    pub fn heard(&self) -> bool {
+        !self.silent && !self.off
+    }
+}
 /// Whether a comment is short enough to be kept.
 pub fn fits(comment: &str) -> bool {
     comment.chars().count() <= range::Info::LONGEST
@@ -71,9 +77,11 @@ fn settle(p: &mut sound::Patch) {
 }
 impl Lane {
     /// Nothing of the track sounds for the notes it plays: neither a hosted
-    /// instrument nor the program's own.
+    /// instrument nor the program's own. Notes that were printed to audio need
+    /// no instrument.
     pub fn hollow(&self) -> bool {
-        self.rest.instrument && self.instrument().is_none()
+        let printed = self.has_appended_audio || self.effect_print.is_some();
+        self.rest.instrument && !printed && self.instrument().is_none()
     }
     /// Whether any part of the track is deactivated.
     fn drowsy(&self) -> bool {
@@ -89,7 +97,7 @@ impl Lane {
         self.sequence.as_ref().map_or(&[], |s| &s.fx.0)
     }
     /// Whether the device that a modulator lives in, or reads, is deactivated.
-    fn homeless(&self, m: &modulation::Modulator) -> bool {
+    pub(super) fn homeless(&self, m: &modulation::Modulator) -> bool {
         // Values of the patch come from there, wherever the modulator is.
         if m.kind == modulation::Kind::Offered && self.rest.patch {
             return true;

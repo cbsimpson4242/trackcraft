@@ -82,10 +82,10 @@ impl Settings {
             .unwrap_or(&rates[0])
     }
     fn bits(&self) -> u16 {
-        if self.format == Format::Flac {
-            self.bits.min(24)
-        } else {
-            self.bits
+        match self.format.depths() {
+            all if all.is_empty() || all.contains(&self.bits) => self.bits,
+            // The nearest that is left, which is the deepest.
+            all => *all.last().unwrap_or(&self.bits),
         }
     }
     /// Position in `dither`, when the file holds integers.
@@ -126,7 +126,10 @@ impl Settings {
             );
         }
         if !self.format.lossy() && self.bits() != self.bits {
-            text += &format!(" • {name} has no {}-bit float", self.bits);
+            text += &match self.format {
+                Format::Aifc => format!(" • {name} is 32-bit float only, not {}-bit", self.bits),
+                _ => format!(" • {name} has no {}-bit float", self.bits),
+            };
         }
         text
     }
@@ -319,16 +322,7 @@ impl Studio {
                     s.format.quality_name(s.quality[i]),
                     false,
                 ),
-                None => tool(
-                    "Format",
-                    "Bit depth",
-                    if s.bits() == 32 {
-                        "32-bit float".into()
-                    } else {
-                        format!("{}-bit", s.bits())
-                    },
-                    false,
-                ),
+                None => tool("Format", "Bit depth", s.spec().depth_name(), false),
             },
             tool(
                 "Format",
@@ -455,7 +449,7 @@ impl Studio {
             7 => {
                 let i = s
                     .depth()
-                    .context("Dither is for 16-bit and 24-bit WAV or FLAC")?;
+                    .context("Dither is for 16-bit and 24-bit WAV, FLAC or AIFF")?;
                 s.dither[i] = cycle(&Dither::ALL, s.dither[i], d);
             }
             8 => s.normalize = !s.normalize,
@@ -756,6 +750,17 @@ mod tests {
         assert!(a.status.contains("Opus holds 48 kHz only"));
         let error = a.mastering_tool(5, 1).unwrap_err().to_string();
         assert!(error.contains("48 kHz only"), "{error}");
+        // AIFF holds whole numbers of every size, and AIFF-C the others.
+        a.mastering_tool(4, 1)?;
+        assert_eq!(
+            (value(&a, 4), value(&a, 6)),
+            ("AIFF".into(), "32-bit".into())
+        );
+        a.mastering_tool(4, 1)?;
+        assert_eq!(
+            (value(&a, 4), value(&a, 6)),
+            ("AIFF-C".into(), "32-bit float".into())
+        );
         // Nothing was lost on the way round.
         a.mastering_tool(4, 1)?;
         assert_eq!(value(&a, 5), "176.4 kHz");

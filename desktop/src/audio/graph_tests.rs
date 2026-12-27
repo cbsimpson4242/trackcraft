@@ -59,7 +59,7 @@ const SLOW: bool = cfg!(debug_assertions);
 /// Songs last about this long.
 const LEN: u64 = if SLOW { 20_000 } else { 70_000 };
 
-fn noise(frames: u64, seed: u64) -> Result<session::Track> {
+pub(super) fn noise(frames: u64, seed: u64) -> Result<session::Track> {
     session::create("Noise".into(), |w| {
         let mut dice = Dice::new(seed);
         for n in 0..frames {
@@ -653,7 +653,7 @@ fn wired(d: &mut Dice) -> Result<modular::Patch> {
 /// The same projects with a key that changes, chains of any note effects among
 /// which some follow another track or are patches, and modules and devices of
 /// every kind.
-pub(super) fn newer(seed: u64) -> Result<Session> {
+pub(crate) fn newer(seed: u64) -> Result<Session> {
     use session::{key::Key as Tonic, notefx::Program};
     let mut s = song(seed)?;
     let d = &mut Dice::new(seed + 7_000);
@@ -761,6 +761,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let keep = super::takes::Keep {
         dir: dir.path().into(),
         depth: Default::default(),
+        scratch: None,
     };
     let some = &s.tracks[seed as usize % s.tracks.len()].lane.routing;
     let mut inputs = vec![Source_::Master];

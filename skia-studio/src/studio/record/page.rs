@@ -154,6 +154,8 @@ impl Studio {
             tool("Split takes", "At bars", "Cut", false),
             tool("Split takes", "At onsets", "Cut", false),
             tool("Split takes", "Join regions", "Join", false),
+            self.master_row(),
+            tool("Master", "Folder and format", "Open", false),
         ]
     }
     pub(in crate::studio) fn recording_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -195,7 +197,9 @@ impl Studio {
             16 => self.lanes_split()?,
             17 => self.lanes_bars()?,
             18 => self.lanes_onsets()?,
-            _ => self.lanes_join()?,
+            19 => self.lanes_join()?,
+            20 => self.master_toggle()?,
+            _ => self.open_bounce()?,
         }
         Ok(())
     }

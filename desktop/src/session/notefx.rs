@@ -2315,6 +2315,17 @@ impl Part {
     }
 }
 
+/// Something needs the sound of a track that only live play makes. Whoever can
+/// bounce it may offer that.
+#[derive(Clone, Debug)]
+pub struct Unplayed(pub String, pub &'static str);
+impl std::fmt::Display for Unplayed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Bounce {} first. {}", self.0, self.1)
+    }
+}
+impl std::error::Error for Unplayed {}
+
 impl Session {
     /// Edits that process a track's stored audio need notes that play just as
     /// they are written, with instrument settings that stand still. Everything
@@ -2323,7 +2334,7 @@ impl Session {
         let t = self.tracks.get(track).context("Select a track")?;
         match self.played(t) {
             None => Ok(()),
-            Some(why) => bail!("Bounce this track first. {why}"),
+            Some(why) => bail!(Unplayed("this track".into(), why)),
         }
     }
     /// Why a track's stored audio is not what is heard of its notes, if so. This

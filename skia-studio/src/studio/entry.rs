@@ -34,6 +34,8 @@ pub enum What {
     Tempo(u64),
     /// Meter in force at a frame, or a new one from its bar on.
     Meter(u64, bool),
+    /// Folder that bounces and recordings go to.
+    Bounces,
 }
 pub struct Entry {
     pub what: What,
@@ -60,6 +62,8 @@ pub enum Matter {
     Unsaved,
     /// Bring back what an earlier run has left unsaved.
     Recover,
+    /// Bounce a track for an edit that needs its sound.
+    Bounce,
 }
 pub struct Ask {
     pub matter: Matter,
@@ -72,7 +76,7 @@ pub struct Ask {
 impl Studio {
     pub(super) fn enter(&mut self, what: What, title: &str, text: String, note: &str) {
         let limit = match what {
-            What::Collect | What::SaveAs => 1024,
+            What::Collect | What::SaveAs | What::Bounces => 1024,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -167,6 +171,7 @@ impl Studio {
             What::Knob(k) => self.sway_knob_name(*k, text),
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
+            What::Bounces => self.bounce_folder_set(text),
         }
     }
 
@@ -219,6 +224,7 @@ impl Studio {
         match a.matter {
             Matter::Close(tab) => self.close_answer(tab, n),
             Matter::Recover => self.recover_answer(n),
+            Matter::Bounce => self.bounce_answer(n),
             other => self.save_answer(&other, n),
         }
     }

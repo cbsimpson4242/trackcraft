@@ -1,0 +1,858 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Bouncing: what is selected becomes audio, on a new track, in its own place or
+//! as files. The page with its settings lies behind the Clip page. `master.rs`
+//! in the folder of this file records the master.
+//!
+//! The render runs on a thread of its own and changes nothing. What it gives
+//! goes into the project in one step, if that is still as it was.
+use super::{arrange::On, *};
+use crate::{
+    audio::{
+        bounce::{save, Point},
+        mastering::Progress,
+        takes::mix::unused,
+    },
+    bridge::Tool,
+};
+use session::{
+    bounce::{Order, Source, Spot, Tail, Take, What, MAX_BARS},
+    join::{Joined, Pieces},
+    notefx::Unplayed,
+    stretch, Clip, Track,
+};
+use std::sync::Arc;
+
+#[path = "bounce/master.rs"]
+mod master;
+
+pub const INTRO: &str = "Bounce clips, time, tracks or slots to audio   •   F3 returns to Clip";
+const CHANGED: &str = "The project changed meanwhile. Bounce again";
+
+/// What the page is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum From {
+    /// Whatever was selected last.
+    #[default]
+    Focus,
+    Clips,
+    Time,
+    Tracks,
+    Slots,
+}
+impl From {
+    const ALL: [Self; 5] = [
+        Self::Focus,
+        Self::Clips,
+        Self::Time,
+        Self::Tracks,
+        Self::Slots,
+    ];
+}
+/// How this user bounces. Kept with the settings of the program.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    from: From,
+    point: Point,
+    tail: Tail,
+    /// Folders and buses with what they send to others.
+    returns: bool,
+    source: Source,
+    /// For files and recordings. None is a folder with the other music.
+    pub folder: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// Onto new tracks below their sources.
+    Tracks,
+    /// In the place of the source.
+    Inside,
+    Files,
+}
+type Again = Box<dyn FnOnce(&mut Studio) -> Result<()>>;
+type Lent = Box<dyn FnOnce(&mut Studio, Track, Clip) -> Result<()>>;
+enum Then {
+    Done,
+    /// The edit that could not do without it.
+    Again(Again),
+    Lent(Lent),
+}
+enum Made {
+    Tracks(Vec<Take>, Source),
+    Inside(Vec<Take>),
+    Files(Files),
+    Joined(Vec<Joined>),
+    Lent(Box<(Track, Clip)>),
+}
+#[derive(Clone)]
+enum Gauge {
+    Render(Arc<Progress>),
+    Edit(Arc<stretch::Progress>),
+}
+impl Gauge {
+    fn cancel(&self) {
+        match self {
+            Self::Render(p) => p.cancel(),
+            Self::Edit(p) => p.cancel(),
+        }
+    }
+    fn cancelled(&self) -> bool {
+        match self {
+            Self::Render(p) => p.cancelled(),
+            Self::Edit(p) => p.cancelled(),
+        }
+    }
+}
+impl std::fmt::Display for Gauge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Render(p) => p.fmt(f),
+            Self::Edit(p) => write!(f, "{}%", p.percent()),
+        }
+    }
+}
+/// A bounce on its way.
+pub(super) struct Worker {
+    /// The state of the project that it is of.
+    id: u64,
+    handle: JoinHandle<Result<Made>>,
+    gauge: Gauge,
+    doing: String,
+    then: Then,
+    /// The last progress shown, so that newer messages are left alone.
+    status: String,
+}
+#[derive(Default)]
+pub(super) struct Printer {
+    /// The page is shown in place of the Clip page.
+    pub page: bool,
+    /// Waits for the answer whether to bounce first.
+    again: Option<Again>,
+    /// A slot or bus that had the focus when the page was opened.
+    about: Option<(From, Option<Spot>)>,
+    pub(super) master: master::Master,
+}
+
+/// The entry before or after one of a list whose ends meet.
+fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
+    all[(at + d).rem_euclid(all.len() as i32) as usize]
+}
+/// Files that go away again unless everything has worked.
+struct Files(Vec<PathBuf>);
+impl Drop for Files {
+    fn drop(&mut self) {
+        for f in &self.0 {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+impl Studio {
+    fn bouncer(&self) -> &Settings {
+        &self.shelf.settings.bounce
+    }
+    fn bouncer_set(&mut self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.shelf.settings.bounce);
+        self.keep_settings();
+    }
+    /// Where files and recordings go.
+    pub(super) fn bounce_folder(&self) -> Result<PathBuf> {
+        match &self.bouncer().folder {
+            Some(dir) => {
+                ensure!(dir.is_dir(), "{} is not there any more", dir.display());
+                Ok(dir.clone())
+            }
+            None => self.place("Bounces"),
+        }
+    }
+
+    // ------------------------------------------------------ what is bounced
+
+    /// What was selected last, in the terms of the page.
+    fn bounce_focus(&self) -> From {
+        if let Some((from, _)) = self.bounce_about() {
+            return from;
+        }
+        let panel = !self.arrange.focus;
+        let slots = matches!(self.tab, Tab::Tools(4 | 9)) && panel;
+        let filled = |t: &Track| t.lane.slot(self.live.slot).is_some();
+        let here = self.now.session.tracks.get(self.now.track);
+        if slots && (self.live.head || here.is_some_and(filled)) {
+            From::Slots
+        } else if self.arrange.on == On::Time && self.arrange.range.is_some() {
+            From::Time
+        } else if self.bounce_bus().is_some()
+            || self.arrange.folder.is_some()
+            || self.arrange.on == On::Tracks
+            || self.picked().is_empty()
+        {
+            From::Tracks
+        } else {
+            From::Clips
+        }
+    }
+    /// What the page was opened for, as long as nothing else was selected.
+    fn bounce_about(&self) -> Option<(From, Option<Spot>)> {
+        let shown = self.printer.page && self.tab == Tab::Tools(2);
+        self.printer.about.filter(|_| shown && !self.arrange.focus)
+    }
+    /// The bus with the focus in the mixer.
+    fn bounce_bus(&self) -> Option<Spot> {
+        if let Some((_, bus)) = self.bounce_about() {
+            return bus;
+        }
+        if self.tab != Tab::Mixer || self.arrange.focus {
+            return None;
+        }
+        match self.mixer.strips.get(self.mixer.at)?.lane {
+            mixer::Lane::Bus(id) => Some(Spot::Bus(id)),
+            mixer::Lane::Folder(..) | mixer::Lane::Track(_) => None,
+        }
+    }
+    fn bounce_spots(&self) -> Vec<Spot> {
+        if let Some(bus) = self.bounce_bus() {
+            return vec![bus];
+        }
+        let (tracks, folders) = self.chosen();
+        match folders.first() {
+            Some(id) => vec![Spot::Folder(*id)],
+            None => tracks.into_iter().map(Spot::Track).collect(),
+        }
+    }
+    /// What the settings choose here, and what to call it.
+    fn bounce_what(&self) -> Result<(What, String)> {
+        let s = &self.now.session;
+        let from = match self.bouncer().from {
+            From::Focus => self.bounce_focus(),
+            other => other,
+        };
+        let name = |spots: &[Spot]| match spots {
+            [Spot::Track(i)] => s.tracks[*i].lane.name.clone(),
+            [Spot::Bus(id)] => s.routing.bus(*id).map_or("Bus".into(), |b| b.name.clone()),
+            [Spot::Folder(id)] => s.folder(*id).map_or("Folder".into(), |f| f.name.clone()),
+            all => arrange::count(all.len(), "track"),
+        };
+        ensure!(!s.tracks.is_empty(), commands::NO_TRACKS);
+        Ok(match from {
+            From::Slots => {
+                let j = self.live.slot;
+                let filled = |i: &usize| {
+                    let c = s.tracks[*i].lane.slot(j);
+                    c.is_some_and(Clip::heard)
+                };
+                let here = match self.live.head {
+                    true => 0..s.tracks.len(),
+                    false => self.now.track..self.now.track + 1,
+                };
+                let slots: Vec<_> = here.filter(filled).map(|i| (i, j)).collect();
+                ensure!(!slots.is_empty(), "Select a filled slot");
+                let text = match self.live.head {
+                    true => format!("Scene {}", j + 1),
+                    false => format!("Slot {}", j + 1),
+                };
+                (What::Slots(slots), text)
+            }
+            From::Time => {
+                let range = self.arrange.range;
+                let range = range.context("Mark some time on the ruler first")?;
+                let spots = match &self.arrange.lanes {
+                    Some(tracks) => tracks.iter().copied().map(Spot::Track).collect(),
+                    None if self.arrange.folder.is_some() || !self.arrange.tracks.is_empty() => {
+                        self.bounce_spots()
+                    }
+                    None => (0..s.tracks.len()).map(Spot::Track).collect(),
+                };
+                let text = format!("{}, marked time", name(&spots));
+                (What::Spots(spots, Some(range)), text)
+            }
+            From::Tracks | From::Focus => {
+                let spots = self.bounce_spots();
+                let text = name(&spots);
+                (What::Spots(spots, None), text)
+            }
+            From::Clips => {
+                let clips = self.picked();
+                ensure!(!clips.is_empty(), "Select a clip");
+                let text = arrange::count(clips.len(), "clip");
+                (What::Clips(clips), text)
+            }
+        })
+    }
+
+    // --------------------------------------------------------------- actions
+
+    /// Why nothing can be bounced now, as the palette tells it.
+    pub(super) fn bounce_refusal(&self) -> Option<&'static str> {
+        if self.live.running {
+            return Some(commands::LIVE);
+        }
+        if self.capturing() {
+            return Some(commands::TAKING);
+        }
+        if self.now.session.tracks.is_empty() {
+            return Some(commands::NO_TRACKS);
+        }
+        self.busy().then_some(commands::BUSY)
+    }
+    fn bounce_ready(&mut self) -> Result<()> {
+        if let Some(why) = self.bounce_refusal() {
+            anyhow::bail!(why);
+        }
+        self.release()?;
+        self.finish_write();
+        self.hosted_flush();
+        Ok(())
+    }
+    /// Bounce what is selected with the settings of the page.
+    pub(super) fn bounce_go(&mut self, way: Way) -> Result<()> {
+        self.bounce_ready()?;
+        let (what, name) = self.bounce_what()?;
+        let set = self.bouncer();
+        let order = Order {
+            what,
+            point: set.point,
+            tail: set.tail,
+            returns: set.returns,
+        };
+        let source = set.source;
+        self.bounce_start(order, way, source, name, Then::Done)
+    }
+    /// The slot with the focus, whatever the page says about the source.
+    pub(super) fn bounce_slot(&mut self, way: Way) -> Result<()> {
+        self.bounce_ready()?;
+        let (i, j) = (self.now.track, self.live.slot);
+        let set = self.bouncer();
+        let order = Order {
+            what: What::Slots(vec![(i, j)]),
+            point: set.point,
+            tail: set.tail,
+            returns: false,
+        };
+        let source = set.source;
+        self.bounce_start(order, way, source, format!("slot {}", j + 1), Then::Done)
+    }
+    /// The whole selected track with all it goes through, whatever the page
+    /// says, as this key has always done.
+    pub fn bounce_track(&mut self) -> Result<()> {
+        self.bounce_ready()?;
+        let i = self.now.track;
+        let name = self.now.session.tracks[i].lane.name.clone();
+        let mut order = Order {
+            what: What::Spots(vec![Spot::Track(i)], None),
+            point: Point::Devices,
+            tail: Tail::Silent,
+            returns: false,
+        };
+        if self.now.session.moves_along(&order).is_err() {
+            // Its fader is moved by its notes, so that goes into the sound.
+            order.point = Point::Strip;
+        }
+        self.bounce_start(order, Way::Tracks, Source::Mute, name, Then::Done)
+    }
+    fn bounce_start(
+        &mut self,
+        order: Order,
+        way: Way,
+        source: Source,
+        name: String,
+        then: Then,
+    ) -> Result<()> {
+        // Say what is wrong with it right away.
+        self.now.session.bounce_length(&order, way == Way::Inside)?;
+        if way == Way::Tracks {
+            self.now.session.moves_along(&order)?;
+        }
+        let dir = self.place("Takes")?;
+        let files = match way {
+            Way::Files => Some((self.bounce_folder()?, self.mastering_spec())),
+            _ => None,
+        };
+        let title = self.title.clone();
+        let session = self.now.session.clone();
+        let progress = Arc::new(Progress::default());
+        let gauge = Gauge::Render(progress.clone());
+        let work = move || {
+            let takes = session.print(&order, way == Way::Inside, &dir, &progress)?;
+            let Some((folder, spec)) = files else {
+                return Ok(match way {
+                    Way::Inside => Made::Inside(takes),
+                    _ => Made::Tracks(takes, source),
+                });
+            };
+            let mut all = Files(vec![]);
+            for t in &takes {
+                let name = format!("{title} {}", session.spot_name(t.spot));
+                for print in &t.printed.prints {
+                    let path = unused(&folder, &name, spec.format.extension())?;
+                    save(&t.printed, print, &path, spec, &progress)?;
+                    all.0.push(path);
+                }
+            }
+            Ok(Made::Files(all))
+        };
+        self.bounce_spawn(work, gauge, format!("Bouncing {name}"), then)
+    }
+    fn bounce_spawn(
+        &mut self,
+        work: impl FnOnce() -> Result<Made> + Send + 'static,
+        gauge: Gauge,
+        doing: String,
+        then: Then,
+    ) -> Result<()> {
+        ensure!(self.bounce.is_none(), commands::BUSY);
+        let handle = std::thread::Builder::new()
+            .name("bounce".into())
+            .spawn(work)?;
+        self.status.clone_from(&doing);
+        self.bounce = Some(Worker {
+            id: self.now.id,
+            handle,
+            gauge,
+            status: doing.clone(),
+            doing,
+            then,
+        });
+        Ok(())
+    }
+    pub(super) fn bounce_cancel(&mut self) -> Result<()> {
+        if let Some(w) = &self.bounce {
+            w.gauge.cancel();
+        } else {
+            self.master_cancel()?;
+        }
+        self.status = "Cancelling…".into();
+        Ok(())
+    }
+    /// Join the selected clips, or what plays in the marked time, into one clip
+    /// on every track. A single clip goes the way of its editor.
+    pub(super) fn consolidate(&mut self) -> Result<()> {
+        let time = self.arrange.on == On::Time;
+        let range = self.arrange.range.filter(|_| time);
+        let clips = self.picked();
+        if range.is_none() && clips.len() < 2 {
+            return self.wave_consolidate();
+        }
+        self.bounce_ready()?;
+        let s = &self.now.session;
+        let todo: Vec<(usize, Pieces)> = match range {
+            Some((a, b)) => {
+                let all = || (0..s.tracks.len()).collect();
+                let tracks: Vec<usize> = self.arrange.lanes.clone().unwrap_or_else(all);
+                let plays = |i: &usize| {
+                    let mut clips = s.tracks[*i].lane.clips.iter();
+                    clips.any(|c| c.heard() && c.start < b && c.end() > a)
+                };
+                let tracks = tracks.into_iter().filter(plays);
+                tracks.map(|i| (i, Pieces::Range(a, b))).collect()
+            }
+            None => clips
+                .chunk_by(|a, b| a.0 == b.0)
+                .map(|c| (c[0].0, Pieces::Clips(c.iter().map(|c| c.1).collect())))
+                .collect(),
+        };
+        ensure!(!todo.is_empty(), "No clips in this range");
+        for (i, _) in &todo {
+            if !s.tracks[*i].takes_notes() {
+                s.written(*i)?;
+            } else {
+                s.joinable(*i)?;
+            }
+        }
+        let session = s.clone();
+        let progress = Arc::new(stretch::Progress::default());
+        let gauge = Gauge::Edit(progress.clone());
+        let work = move || {
+            let join = |(i, what): &(usize, Pieces)| session.join(*i, what, &progress);
+            Ok(Made::Joined(todo.iter().map(join).collect::<Result<_>>()?))
+        };
+        self.bounce_spawn(work, gauge, "Consolidating".into(), Then::Done)
+    }
+
+    // --------------------------------------------------- "bounce this first"
+
+    /// Some edits need the sound of notes that only play live. Offers to bounce
+    /// the track, and to go on with the edit after that. True if it did.
+    pub(super) fn print_first(
+        &mut self,
+        again: impl FnOnce(&mut Studio) -> Result<()> + 'static,
+    ) -> Result<bool> {
+        let i = self.now.track;
+        let Err(why) = self.now.session.written(i) else {
+            return Ok(false);
+        };
+        if !why.is::<Unplayed>() || self.bounce_refusal().is_some() {
+            return Err(why);
+        }
+        // Say it now if it cannot be done.
+        self.first_order(i)?;
+        let name = self.now.session.tracks[i].lane.name.clone();
+        self.printer.again = Some(Box::new(again));
+        self.ask(entry::Ask {
+            matter: entry::Matter::Bounce,
+            title: format!("Bounce {name} first?"),
+            lines: vec![
+                "This edit works on audio. The notes of this track play live.".into(),
+                "Its clips become audio, and the edit goes on. Undo brings the".into(),
+                "notes and the instrument back.".into(),
+            ],
+            choices: vec!["Bounce and go on", "Cancel"],
+            at: 0,
+        });
+        self.status = why.to_string();
+        Ok(true)
+    }
+    /// A bounce in place that takes as little as possible away from a track.
+    fn first_order(&self, i: usize) -> Result<Order> {
+        let mut last = None;
+        for point in Point::ALL {
+            let order = Order {
+                what: What::Spots(vec![Spot::Track(i)], None),
+                point,
+                tail: Tail::None,
+                returns: false,
+            };
+            match self.now.session.bounce_length(&order, true) {
+                Ok(_) => return Ok(order),
+                Err(e) => last = last.or(Some(e)),
+            }
+        }
+        Err(last.unwrap_or_else(|| anyhow::anyhow!("Nothing plays here to bounce")))
+    }
+    pub(super) fn bounce_answer(&mut self, n: usize) -> Result<()> {
+        let again = self.printer.again.take();
+        let Some(again) = again.filter(|_| n == 0) else {
+            self.status = "Nothing changed".into();
+            return Ok(());
+        };
+        self.bounce_ready()?;
+        let i = self.now.track;
+        let order = self.first_order(i)?;
+        let name = self.now.session.tracks[i].lane.name.clone();
+        self.bounce_start(order, Way::Inside, Source::Mute, name, Then::Again(again))
+    }
+    /// The same for a clip that goes to a slot of a track with audio: it is
+    /// printed on the way, and its own track stays as it is. True if it is.
+    pub(super) fn lend(
+        &mut self,
+        from: &Track,
+        clip: &Clip,
+        to: usize,
+        then: impl FnOnce(&mut Studio, Track, Clip) -> Result<()> + 'static,
+    ) -> Result<bool> {
+        let s = &self.now.session;
+        let there = s.tracks.get(to).context("Choose a track")?;
+        if there.takes_notes() || s.played(from).is_none() {
+            return Ok(false);
+        }
+        ensure!(!self.capturing(), commands::TAKING);
+        ensure!(!self.filing(), commands::BUSY);
+        self.hosted_flush();
+        let dir = self.place("Takes")?;
+        let (session, from, clip) = (self.now.session.clone(), from.clone(), clip.clone());
+        let progress = Arc::new(Progress::default());
+        let gauge = Gauge::Render(progress.clone());
+        let doing = format!("Bouncing the clip of {}", from.lane.name);
+        let work = move || {
+            let made = session.lend(&from, &clip, &dir, &progress)?;
+            Ok(Made::Lent(made.into()))
+        };
+        self.bounce_spawn(work, gauge, doing, Then::Lent(Box::new(then)))?;
+        Ok(true)
+    }
+
+    // ------------------------------------------------------------ its result
+
+    pub(super) fn bounce_tick(&mut self) -> Result<()> {
+        self.master_tick()?;
+        if let Some(w) = &mut self.bounce {
+            if self.status == w.status && !w.gauge.cancelled() {
+                w.status = format!("{} • {}", w.doing, w.gauge);
+                self.status.clone_from(&w.status);
+            }
+        }
+        let (held, live) = (self.drag.is_some(), self.live.running);
+        let taking = self.capturing();
+        let ready = |w: &mut Worker| {
+            // A clip on its way to a slot may land during a performance.
+            let free = !live || matches!(w.then, Then::Lent(_));
+            w.handle.is_finished() && !held && !taking && free
+        };
+        let Some(w) = self.bounce.take_if(ready) else {
+            return Ok(());
+        };
+        let gone = |_| Err(anyhow::anyhow!("The bounce stopped"));
+        let done = w.handle.join().unwrap_or_else(gone);
+        if w.gauge.cancelled() {
+            self.status = "Cancelled. Nothing changed".into();
+            return Ok(());
+        }
+        let done = done?;
+        if !matches!(done, Made::Files(_)) {
+            self.release()?;
+            self.finish_write();
+            ensure!(w.id == self.now.id, CHANGED);
+        }
+        match done {
+            Made::Tracks(takes, source) => {
+                let new =
+                    self.arrange_change("Bounce to new track", |s| s.onto_tracks(&takes, source))?;
+                self.pick_none();
+                (self.now.track, self.now.clip) = (new.first().copied().unwrap_or(0), 0);
+                self.reveal_row(session::folders::Row::Track(self.now.track));
+                self.status = format!(
+                    "Bounced to {}   •   Original {}   •   Ctrl+Z to undo",
+                    if new.len() == 1 {
+                        "a new track"
+                    } else {
+                        "new tracks"
+                    },
+                    match source {
+                        Source::Mute => "muted",
+                        Source::Keep => "still plays",
+                    }
+                );
+            }
+            Made::Inside(takes) => {
+                let track = self.now.track;
+                let start = |s: &Session, clip: usize| {
+                    let t = s.tracks.get(track)?;
+                    Some(t.lane.clips.get(clip)?.start)
+                };
+                let at = start(&self.now.session, self.now.clip);
+                self.arrange_change("Bounce in place", |s| s.in_place(&takes))?;
+                // The clip that has the sound of the one selected before.
+                if let (Some(at), Some(t)) = (at, self.now.session.tracks.get(track)) {
+                    let mut clips = t.lane.clips.iter();
+                    let new = clips.position(|c| c.start <= at && at < c.end() && c.heard());
+                    self.now.clip = new.unwrap_or(self.now.clip);
+                }
+                self.arrange.clips.clear();
+                self.status = "Bounced in place   •   Ctrl+Z brings the original back".into();
+            }
+            Made::Files(mut files) => {
+                // They stay from here on.
+                let files = std::mem::take(&mut files.0);
+                let folder = files.first().and_then(|f| f.parent());
+                let folder = folder.map_or(String::new(), |f| f.display().to_string());
+                self.status = match &files[..] {
+                    [one] => format!("Bounced to {} in {folder}", saving::short(one)),
+                    all => format!("Bounced to {} files in {folder}", all.len()),
+                };
+            }
+            Made::Joined(all) => {
+                let here = all.iter().find(|j| j.track() == self.now.track);
+                let clip = here.map(|j| j.clip);
+                let n = all.len();
+                self.arrange_change("Consolidate", |s| {
+                    all.into_iter().try_for_each(|j| s.place_joined(j))
+                })?;
+                self.arrange.clips.clear();
+                self.now.clip = clip.unwrap_or(self.now.clip);
+                self.status = match n {
+                    1 => "Consolidated into one clip   •   Ctrl+Z to undo".into(),
+                    n => format!("Consolidated on {n} tracks   •   Ctrl+Z to undo"),
+                };
+            }
+            Made::Lent(made) => {
+                if let Then::Lent(then) = w.then {
+                    return then(self, made.0, made.1);
+                }
+            }
+        }
+        match w.then {
+            Then::Again(again) => again(self),
+            _ => Ok(()),
+        }
+    }
+
+    // ------------------------------------------------------------------ page
+
+    pub fn open_bounce(&mut self) -> Result<()> {
+        ensure!(!self.capturing(), commands::TAKING);
+        if self.library_active() {
+            self.library_close()?;
+        }
+        // Slots and buses lose the focus to the page, and are still meant.
+        let (focus, bus) = (self.bounce_focus(), self.bounce_bus());
+        let about = (focus == From::Slots || bus.is_some()).then_some((focus, bus));
+        self.action(Action::Tab(Tab::Tools(2)))?;
+        self.printer.page = true;
+        self.printer.about = about;
+        self.status = INTRO.into();
+        Ok(())
+    }
+    pub(super) fn bounce_folder_ask(&mut self) {
+        let now = self.bouncer().folder.clone();
+        let text = now.map_or(String::new(), |p| p.display().to_string());
+        self.enter(
+            entry::What::Bounces,
+            "Folder for bounces and recordings",
+            text,
+            "A full path. Nothing takes the usual folder",
+        );
+    }
+    pub(super) fn bounce_folder_set(&mut self, text: &str) -> Result<()> {
+        let folder = match text {
+            "" => None,
+            text => {
+                let dir = match (text.strip_prefix("~/"), std::env::var_os("HOME")) {
+                    (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+                    _ => PathBuf::from(text),
+                };
+                ensure!(dir.is_absolute(), "Type the whole path, from / on");
+                ensure!(dir.is_dir(), "There is no folder {}", dir.display());
+                Some(dir)
+            }
+        };
+        self.bouncer_set(|s| s.folder = folder);
+        self.status = format!("Files go to {}", self.bounce_folder()?.display());
+        Ok(())
+    }
+    /// The rows for the Clip page that lead here.
+    pub(super) fn bounce_rows(&self) -> [Tool; 4] {
+        let g = "Bounce";
+        [
+            tool(g, "More settings", "Open", false),
+            tool(g, "To new track", self.key_text("bounce.new-track"), false),
+            tool(g, "In place", self.key_text("bounce.in-place"), false),
+            tool(g, "Join selected", self.key_text("bounce.join"), false),
+        ]
+    }
+    pub(super) fn bounce_row(&mut self, k: usize) -> Result<()> {
+        match k {
+            0 => self.open_bounce(),
+            1 => self.bounce_go(Way::Tracks),
+            2 => self.bounce_go(Way::Inside),
+            _ => self.consolidate(),
+        }
+    }
+    pub(super) fn bounce_tools(&self) -> Vec<Tool> {
+        let set = self.bouncer();
+        let running = self.bounce.as_ref().map(|w| w.gauge.to_string());
+        let what = self.bounce_what();
+        let source = match (set.from, &what) {
+            (From::Focus, Ok((_, name))) => format!("Selected: {name}"),
+            (_, Ok((_, name))) => name.clone(),
+            (From::Clips, _) => "No clip".into(),
+            (From::Time, _) => "No time marked".into(),
+            (From::Slots, _) => "Empty slot".into(),
+            _ => "Nothing".into(),
+        };
+        let tail = match set.tail {
+            Tail::None => "None".into(),
+            Tail::Bars(n) => arrange::count(n as usize, "bar"),
+            Tail::Silent => "Until silent".to_string(),
+        };
+        let keep = set.source == Source::Keep;
+        let g = "Bounce";
+        let mut all = vec![
+            tool(g, "To new track", self.key_text("bounce.new-track"), false),
+            tool(g, "In place", self.key_text("bounce.in-place"), false),
+            tool(g, "To files", self.key_text("bounce.files"), false),
+            tool(
+                g,
+                "Cancel",
+                running.unwrap_or(if self.master_ending() { "Stop" } else { "Idle" }.into()),
+                self.bounce.is_some(),
+            ),
+            tool("Sound", "Source", source, set.from != From::Focus),
+            tool("Sound", "Tap point", set.point.name(), false),
+            tool("Sound", "Tail", tail, set.tail != Tail::None),
+            tool(
+                "Sound",
+                "Folder sends",
+                if set.returns { "With returns" } else { "Off" },
+                set.returns,
+            ),
+            tool("Clips", "Back to clip", "‹", false),
+            tool(
+                "Clips",
+                "Original",
+                if keep { "Plays on" } else { "Muted" },
+                keep,
+            ),
+            tool(
+                "Clips",
+                "Join selected",
+                self.key_text("bounce.join"),
+                false,
+            ),
+        ];
+        // The format is the one of the Export page, with its limits.
+        let export = self.mastering_tools();
+        all.extend(export.into_iter().skip(4).take(3).map(|t| Tool {
+            group: "Files",
+            ..t
+        }));
+        let folder = match &set.folder {
+            Some(p) => saving::short(p),
+            None => "Bounces".into(),
+        };
+        all.push(tool("Files", "Folder", folder, set.folder.is_some()));
+        all.extend(self.master_rows());
+        all
+    }
+    pub(super) fn bounce_tool(&mut self, k: usize, d: i32) -> Result<()> {
+        match k {
+            0 => self.bounce_go(Way::Tracks)?,
+            1 => self.bounce_go(Way::Inside)?,
+            2 => self.bounce_go(Way::Files)?,
+            3 => self.bounce_cancel()?,
+            4 => {
+                self.bouncer_set(|s| s.from = turn(&From::ALL, s.from, d));
+                self.status = match self.bounce_what() {
+                    Ok((_, name)) => format!("Bounces {name}"),
+                    Err(why) => why.to_string(),
+                };
+            }
+            5 => {
+                self.bouncer_set(|s| s.point = turn(&Point::ALL, s.point, d));
+                self.status = match self.bouncer().point {
+                    Point::Raw => "The clip itself, or what the instrument makes of its notes",
+                    Point::Devices => "With every device, ahead of volume, pan and sends",
+                    Point::Strip => "As the track leaves its fader, with volume and pan",
+                }
+                .into();
+            }
+            6 => self.bouncer_set(|s| {
+                // Silent, none, then more and more bars.
+                let most = MAX_BARS as i32;
+                let now = match s.tail {
+                    Tail::Silent => -1,
+                    Tail::None => 0,
+                    Tail::Bars(n) => n as i32,
+                };
+                s.tail = match (now + d).clamp(-1, most) {
+                    -1 => Tail::Silent,
+                    0 => Tail::None,
+                    n => Tail::Bars(n as u32),
+                }
+            }),
+            7 => {
+                self.bouncer_set(|s| s.returns ^= true);
+                self.status = "For folders and buses after their fader".into();
+            }
+            8 => {
+                self.printer.page = false;
+                self.panel.focus = None;
+            }
+            9 => self.bouncer_set(|s| {
+                s.source = match s.source {
+                    Source::Mute => Source::Keep,
+                    Source::Keep => Source::Mute,
+                }
+            }),
+            10 => self.consolidate()?,
+            11..=13 => self.mastering_tool(k - 7, d)?,
+            14 => self.bounce_folder_ask(),
+            k => self.master_tool(k - 15)?,
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "bounce/tests.rs"]
+mod tests;

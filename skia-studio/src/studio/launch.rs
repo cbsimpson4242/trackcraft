@@ -680,16 +680,32 @@ impl Studio {
         self.status = format!("{what} • {end}");
     }
     pub(super) fn open_output(&mut self, opening: audio::performance::Opening) -> Result<Playback> {
+        let roll = audio::takes::Roll {
+            mix: self.master_open()?,
+            ..Default::default()
+        };
+        let play = self.open_rolling(opening, roll);
+        if play.is_err() {
+            self.master_undo();
+        }
+        play
+    }
+    fn open_rolling(
+        &mut self,
+        opening: audio::performance::Opening,
+        roll: audio::takes::Roll,
+    ) -> Result<Playback> {
         let alone = self.lanes_heard()?;
         let s = alone.as_ref().unwrap_or(&self.now.session);
         let (at, cycle) = (self.cursor, self.looping);
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
-            let (play, out) = Playback::simulated_with(s, at, cycle, RATE, opening)?;
+            let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, opening, roll)?;
             desk.push(out);
             return Ok(play);
         }
-        Playback::opened(s, at, cycle, &self.panel.io, opening).context("Check the audio output")
+        Playback::rolling(s, at, cycle, &self.panel.io, opening, roll)
+            .context("Check the audio output")
     }
     fn player(&self) -> Result<&Playback> {
         self.play.as_ref().context("Start the transport first")
@@ -819,6 +835,12 @@ impl Studio {
             None => anyhow::bail!("Copy a slot or scene first"),
             Some(Clipboard::Slot(from, clip)) => {
                 ensure!(!self.live.head, "Choose a slot for this clip");
+                let lent = self.lend(&from, &clip, i, move |a, from, clip| {
+                    a.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
+                })?;
+                if lent {
+                    return Ok(());
+                }
                 self.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
             }
             Some(Clipboard::Scene(info, slots)) => {
@@ -896,6 +918,24 @@ impl Studio {
             (_, true, Some(_)) => "Slots exchanged",
             _ => "Slot moved",
         };
+        // On another track with audio, what the notes play is printed first.
+        let was = clip.clone();
+        let lent = self.lend(&t, &clip, to.0, move |a, t, clip| {
+            a.grid_change(status, |s| {
+                let same = s.tracks.get(from.0).and_then(|t| t.lane.slot(from.1));
+                ensure!(same == Some(&was), "The slot changed meanwhile");
+                s.paste_slot(&t, &clip, to.0, to.1)?;
+                match copy {
+                    true => Ok(()),
+                    false => s.put_slot(from.0, from.1, None),
+                }
+            })?;
+            a.grid_focus(to.0, to.1);
+            Ok(())
+        })?;
+        if lent {
+            return Ok(());
+        }
         self.grid_change(status, |s| {
             s.paste_slot(&t, &clip, to.0, to.1)?;
             if !copy {
@@ -1961,11 +2001,20 @@ impl Studio {
                 a.heard.iter().any(|e| e.slot == Some(j)),
             ));
         }
+        let key = |id: &str| self.key_text(id);
+        tools.extend([
+            tool("Bounce", "Slot in place", key("bounce.in-place"), false),
+            tool("Bounce", "Slot to track", key("bounce.new-track"), false),
+        ]);
         tools
     }
     pub(super) fn launch_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let j = self.live.slot;
+        // Behind the scenes on show.
+        let scenes = (self.now.session.scene_count() - j / 4 * 4).min(4);
         match k {
+            k if k == 13 + scenes => return self.bounce_slot(bounce::Way::Inside),
+            k if k == 14 + scenes => return self.bounce_slot(bounce::Way::Tracks),
             0 => {
                 let count = self.now.session.scene_count() as i32;
                 self.live.slot = (j as i32 + d).rem_euclid(count) as usize

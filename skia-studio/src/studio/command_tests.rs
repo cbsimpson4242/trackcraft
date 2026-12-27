@@ -601,6 +601,8 @@ fn later(id: &str) -> bool {
         "marker.",
         "track.",
         "view.",
+        "bounce.",
+        "master.",
         "record.",
         "launcher.record",
         "plugin.",
@@ -1123,6 +1125,10 @@ fn heavy(id: &str) -> bool {
             | "file.export-clips"
             | "file.export-parts"
             | "track.bounce"
+            | "bounce.new-track"
+            | "bounce.in-place"
+            | "bounce.files"
+            | "bounce.join"
             | "help.write-keys"
             | "launcher.launch"
             | "launcher.record"
@@ -1357,7 +1363,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for sheet in [
         Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
-        TrackMidi, Cue,
+        TrackMidi, Cue, Bounce,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {
@@ -1408,6 +1414,14 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             a.exchange.results = true;
             a.refresh_tools(740.);
             look(&a);
+        }
+        if sheet == Bounce {
+            let format = a.panel.tools.iter().position(|t| t.label == "Format");
+            for _ in 0..6 {
+                a.adjust(format.context("Format")?, 1)?;
+                a.refresh_tools(740.);
+                look(&a);
+            }
         }
         if sheet == Master {
             // Lossy formats offer quality instead of bit depth.

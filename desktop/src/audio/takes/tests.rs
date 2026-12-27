@@ -10,6 +10,7 @@ fn keep(dir: &Path, depth: Depth) -> Keep {
     Keep {
         dir: dir.into(),
         depth,
+        scratch: None,
     }
 }
 fn lane(name: &str, picks: &[usize]) -> Lane {
@@ -307,6 +308,7 @@ fn tracks_buses_and_the_master_are_recorded_as_they_are_heard() -> Result<()> {
         let roll = Roll {
             intro: 48_000,
             taps,
+            mix: None,
             notes: false,
             phones: Default::default(),
         };

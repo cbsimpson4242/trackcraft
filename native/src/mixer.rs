@@ -68,6 +68,8 @@ pub struct Strip {
     closing: bool,
     /// Gains at the start and the end of the next block.
     veil: Option<[f32; 2]>,
+    /// The signal behind the inserts, for a host that wants to have it.
+    ear: Option<Vec<f32>>,
     spent: std::time::Duration,
 }
 
@@ -139,6 +141,9 @@ impl Strip {
         }
         let input = &mut strip.input[..frames * strip.channels];
         let stem = &mut strip.stem[..frames * 2];
+        if let Some(ear) = &mut strip.ear {
+            ear[..input.len()].copy_from_slice(input);
+        }
         let matrix = pan_matrix(strip.controls.pan, strip.channels);
         let volume = strip.controls.volume;
         for (input, frame) in input
@@ -283,6 +288,7 @@ impl BlockMixer {
                 open: 0.0,
                 closing: false,
                 veil: None,
+                ear: None,
                 spent: Default::default(),
             });
         }
@@ -366,6 +372,21 @@ impl BlockMixer {
         self.strips
             .get(track)
             .map(|s| &s.stem[..self.valid_frames * self.outputs])
+    }
+
+    /// Keep what comes out of the inserts of a track, ahead of its fader, from
+    /// the next block on.
+    pub fn keep(&mut self, track: usize) {
+        if let Some(strip) = self.strips.get_mut(track) {
+            strip.ear = Some(vec![0.0; strip.input.len()]);
+        }
+    }
+
+    /// The last block of a track that was asked for with `keep`.
+    pub fn heard(&self, track: usize) -> Option<&[f32]> {
+        let strip = self.strips.get(track)?;
+        let ear = strip.ear.as_ref()?;
+        Some(&ear[..self.valid_frames * strip.channels])
     }
 
     /// Pull one device quantum from prepared, random-access media. `read`
