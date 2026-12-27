@@ -2150,6 +2150,84 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
     Ok(())
 }
 
+/// However many categories there are, each has a row of its own, and those
+/// that do not fit are reached by the arrows and by the wheel.
+#[test]
+fn categories_of_the_shortcuts_page_never_lie_on_each_other() -> Result<()> {
+    use crate::studio::shell_tests::look;
+    let count = registry().categories().len() + 1;
+    for size in [(1440, 900), (1160, 740), (900, 560)] {
+        let mut a = editing()?;
+        let drawn = |a: &mut Studio| -> Vec<(u16, Hit)> {
+            look(a, size);
+            let hits = a.hits.iter().filter_map(|h| match h.action {
+                Action::Overlay(Spot::Category(i)) => Some((i, *h)),
+                _ => None,
+            });
+            hits.collect()
+        };
+        let check = |rows: &[(u16, Hit)]| {
+            for pair in rows.windows(2) {
+                let (one, two) = (&pair[0].1, &pair[1].1);
+                assert!(one.y + one.h <= two.y, "{one:?} is on {two:?} at {size:?}");
+                assert_eq!(pair[0].0 + 1, pair[1].0);
+            }
+            assert!(rows.iter().all(|r| r.1.h >= 20.), "{size:?}");
+            assert!(rows.len() > 5, "{size:?}");
+        };
+        let rows = drawn(&mut a);
+        check(&rows);
+        // The buttons below stay free.
+        let close = a
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Overlay(Spot::Button(0)));
+        let last = rows.last().unwrap().1;
+        assert!(last.y + last.h <= close.unwrap().y, "{size:?}");
+        assert!(rows.len() < count, "this window has room for all of them");
+        // The arrows bring the chosen one into view, both ways around.
+        for step in ["Right", "Left"] {
+            for _ in 0..count {
+                a.key(chord(step), false)?;
+                let at = page(&a).category as u16;
+                let rows = drawn(&mut a);
+                check(&rows);
+                assert!(rows.iter().any(|r| r.0 == at), "{at} at {size:?}");
+            }
+            assert_eq!(page(&a).category, 0);
+        }
+        // The wheel moves the column under the pointer and nothing else.
+        let (at, top) = (page(&a).at, page(&a).top);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..count {
+            let rows = drawn(&mut a);
+            check(&rows);
+            seen.extend(rows.iter().map(|r| r.0));
+            // Between two rows as well.
+            let (x, y) = (rows[1].1.x + 9., rows[1].1.y + rows[1].1.h + 0.5);
+            a.motion(x, y);
+            a.overlay_wheel(-1.);
+        }
+        assert_eq!(seen.len(), count, "{size:?}");
+        assert_eq!((page(&a).at, page(&a).top), (at, top));
+        // A click takes the row that is there.
+        let rows = drawn(&mut a);
+        let (want, h) = rows.last().copied().unwrap();
+        assert_eq!(want as usize, count - 1);
+        a.motion(h.x + 9., h.y + 9.);
+        a.press(h.x + 9., h.y + 9.)?;
+        a.release()?;
+        assert_eq!(page(&a).category, want as usize);
+        // Elsewhere the wheel moves the actions, as it did.
+        a.key(chord("Right"), false)?;
+        drawn(&mut a);
+        a.hover = None;
+        a.overlay_wheel(-2.);
+        assert!(page(&a).top > 0 && page(&a).shelf == 0);
+    }
+    Ok(())
+}
+
 #[test]
 fn key_list_is_written_from_the_registry() -> Result<()> {
     let mut m = Keymap::default();

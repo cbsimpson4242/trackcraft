@@ -28,6 +28,8 @@ pub enum Spot {
     /// Counted from the first row in view.
     Row(u16),
     Category(u16),
+    /// The column of the categories, between their rows.
+    Shelf,
     Button(u8),
     Choice(u8),
 }

@@ -19,7 +19,10 @@ const LIST: f32 = 34.;
 /// Title and search field, then buttons and the message line.
 const ABOVE: f32 = 86.;
 const BELOW: f32 = 76.;
-const COLUMN: f32 = 172.;
+const COLUMN: f32 = 188.;
+/// A row of the categories, and where the first of them is.
+const SHELF: f32 = 22.;
+const UNDER: f32 = 42.;
 const LEAST: f32 = 560.;
 
 fn palette_height(h: f32) -> f32 {
@@ -36,6 +39,11 @@ pub fn palette_rows(h: f32) -> usize {
 pub fn editor_rows(h: f32) -> usize {
     let h = editor_height(h.max(LEAST));
     ((h - ABOVE - BELOW) / LIST).max(1.) as usize
+}
+/// Categories of the shortcuts page in view at once.
+pub fn editor_shelf(h: f32) -> usize {
+    let h = editor_height(h.max(LEAST));
+    ((h - UNDER - BELOW - 6.) / SHELF).max(1.) as usize
 }
 
 /// Everything above the workspace, drawn last so its hits come first.
@@ -239,20 +247,33 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
     };
     d.right(x + pw - 16., y + 21., 11., &changed, MID);
 
-    // Categories, all in view at once.
+    // Categories, as many as fit. The others come with the arrows or the wheel.
     let names = reg.categories();
+    let count = names.len() + 1;
     let (top, foot) = (y + ABOVE, y + ph - BELOW);
-    let step = ((foot - y - 42.) / (names.len() + 1) as f32).min(24.);
-    for (i, name) in std::iter::once("Everything").chain(names).enumerate() {
+    let (first, tall) = (y + UNDER, foot - y - UNDER);
+    d.hit(
+        Action::Overlay(Spot::Shelf),
+        x + 1.,
+        first,
+        COLUMN - 1.,
+        tall,
+    );
+    let shown = editor_shelf(h);
+    let shelf = e.shelf.min(count.saturating_sub(shown));
+    let names = std::iter::once("Everything").chain(names).enumerate();
+    for (n, (i, name)) in names.skip(shelf).take(shown).enumerate() {
         let on = e.category == i && e.chord.is_none();
-        let ry = y + 42. + i as f32 * step;
+        let ry = first + n as f32 * SHELF;
         let spot = Spot::Category(i as u16);
-        row(d, v, spot, x + 10., ry, COLUMN - 16., step - 1., on);
+        row(d, v, spot, x + 10., ry, COLUMN - 24., SHELF - 1., on);
         let ink = if on { TEXT } else { MID };
-        let name = fit(d, name, 11., COLUMN - 26.);
-        d.text(x + 22., ry + step / 2. - 0.5, 11., &name, ink);
+        let name = fit(d, name, 11., COLUMN - 42.);
+        d.text(x + 22., ry + SHELF / 2. - 0.5, 11., &name, ink);
     }
-    d.rect(x + COLUMN, y + 42., 1., foot - y - 42., 0., RULE);
+    let along = shown as f32 * SHELF - 1.;
+    thumb(d, x + COLUMN - 10., first, along, shelf, shown, count);
+    d.rect(x + COLUMN, first, 1., tall, 0., RULE);
 
     let (left, width) = (x + COLUMN + 10., pw - COLUMN - 32.);
     let found = e.chord.map_or(String::new(), |c| format!("Key {c}"));

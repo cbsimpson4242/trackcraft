@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     bridge::{Spot, Tab as Page},
-    workspace::palette::{editor_rows, palette_rows},
+    workspace::palette::{editor_rows, editor_shelf, palette_rows},
 };
 use anyhow::Context as _;
 
@@ -580,6 +580,19 @@ impl Studio {
     pub fn overlay_wheel(&mut self, up: f32) {
         let by = -(up * 3.).round() as i32;
         let height = self.desk.height;
+        // Over the categories it moves those, and leaves the chosen one.
+        let shelf = matches!(self.hover, Some(Overlay(Spot::Shelf | Spot::Category(_))));
+        if let (None, Some(e), true) = (&self.desk.palette, &mut self.desk.editor, shelf) {
+            if e.typing() {
+                let count = registry().categories().len() + 1;
+                e.shelf = moved(
+                    e.shelf,
+                    by,
+                    (count + 1).saturating_sub(editor_shelf(height)),
+                );
+            }
+            return;
+        }
         let (top, at, count, shown) = match (&mut self.desk.palette, &mut self.desk.editor) {
             (Some(p), _) => (&mut p.top, &mut p.at, p.rows.len(), palette_rows(height)),
             (_, Some(e)) if matches!(e.mode, Mode::Browse) => {
@@ -636,6 +649,8 @@ pub struct Editor {
     pub chord: Option<Chord>,
     /// 0 is every category.
     pub category: usize,
+    /// The first category in view.
+    pub shelf: usize,
     /// Registry positions.
     pub rows: Vec<usize>,
     pub at: usize,
@@ -696,6 +711,7 @@ impl Studio {
                 query: String::new(),
                 chord: None,
                 category: 0,
+                shelf: 0,
                 rows: vec![],
                 at: 0,
                 top: 0,
@@ -747,6 +763,8 @@ impl Studio {
         e.at = same.filter(|_| !searching).unwrap_or(0);
         let count = e.rows.len();
         follow(&mut e.top, e.at, editor_rows(self.desk.height), count);
+        let shown = editor_shelf(self.desk.height);
+        follow(&mut e.shelf, e.category, shown, names.len() + 1);
     }
     /// Keys while the page waits for one. True if the press was used up.
     pub(super) fn capture(&mut self, chord: Chord, repeat: bool) -> bool {
