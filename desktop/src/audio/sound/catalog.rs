@@ -48,6 +48,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::BandSplit => bands::SPLIT,
         Kind::HardwareFx => outboard::EFFECT,
         Kind::HardwareSynth => outboard::INSTRUMENT,
+        Kind::Blur => blur::SPECS,
         _ => &[],
     }
 }
@@ -190,6 +191,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Comb => Box::new(filters::Comb::new()),
         Kind::Contour => Box::new(contour::Contour::new(&m.params)),
         Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m)),
+        Kind::Blur => Box::new(blur::Blur::new()),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -227,7 +229,10 @@ pub const FAMILIES: [(&str, &[Kind]); 9] = [
             Kind::Transient,
         ],
     ),
-    ("Reverb", &[Kind::ReverbPlus, Kind::Convolver, Kind::Reverb]),
+    (
+        "Reverb",
+        &[Kind::ReverbPlus, Kind::Convolver, Kind::Blur, Kind::Reverb],
+    ),
     (
         "Delay",
         &[
@@ -347,6 +352,7 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::BandSplit => "Three-band split",
         Kind::HardwareFx => "Hardware effect",
         Kind::HardwareSynth => "Hardware instrument",
+        Kind::Blur => "Diffusion blur",
         kind => kind.name(),
     }
 }

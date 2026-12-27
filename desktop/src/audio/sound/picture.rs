@@ -3,7 +3,7 @@
 //! code that processes its sound wherever there is any to share. The screen
 //! only has to draw them.
 use super::{
-    bands, catalog, colour, contour, dynamics, echoes, eq, filters,
+    bands, blur, catalog, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
     place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
@@ -489,6 +489,13 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             Picture::Live
         }
         Kind::HardwareFx | Kind::HardwareSynth => Picture::Live,
+        Kind::Blur => {
+            let (curve, seconds) = blur::trail(p, n);
+            Picture::Decay {
+                curves: vec![curve],
+                seconds,
+            }
+        }
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),

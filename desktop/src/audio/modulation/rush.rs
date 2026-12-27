@@ -73,6 +73,7 @@ pub fn sounds(kind: sound::Kind) -> impl Iterator<Item = usize> {
         // Its pitch takes its time in any case.
         Comb => &["Feedback", "Output"],
         Contour => &["Output"],
+        Blur => &["Feedback", "Output"],
         _ => &[],
     };
     let specs = kind.specs().iter().enumerate();

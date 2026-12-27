@@ -852,6 +852,34 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Half of the track", &[("Layer", 0.5)]),
             ("Behind the track", &[("Layer", 1.), ("Level", -12.)]),
         ],
+        Kind::Blur => &[
+            (
+                "Soft edges",
+                &[("Size", 12.), ("Feedback", 0.1), ("Mix", 0.35)],
+            ),
+            (
+                "Pad from chords",
+                &[
+                    ("Size", 110.),
+                    ("Feedback", 0.8),
+                    ("Damping", 0.45),
+                    ("Mix", 0.7),
+                ],
+            ),
+            (
+                "Metal plate",
+                &[
+                    ("Size", 8.),
+                    ("Density", 0.4),
+                    ("Feedback", 0.85),
+                    ("Damping", 0.1),
+                ],
+            ),
+            (
+                "Wide and thin",
+                &[("Size", 45.), ("Width", 1.5), ("Mix", 0.3)],
+            ),
+        ],
         _ => &[],
     }
 }

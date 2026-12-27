@@ -902,6 +902,18 @@ Like any hardware it needs a pass in real time before an export.
 = Channel: MIDI channel that the notes are sent on. Set the instrument to the same one.
 = Delay: Time from a note being sent to its sound coming back, in samples. Raise it if the instrument sounds late against the other tracks.
 
+# device.Blur
+see: device.ReverbPlus, device.Convolver, device.Comb
+Dissolves a sound into a short cloud. The edges of notes and hits go soft, but no single echo can be heard, unlike with a delay. Use it to push a part back, to soften samples, or with a lot of feedback as a small strange room.
+The picture shows how the cloud of a single click grows and fades.
+= Mix
+= Size: How long the cloud is. Around ten milliseconds only the attack goes soft, above a hundred it becomes a room.
+= Density: How finely the sound is broken up. Low values leave some of its grain, high ones make it smooth.
+= Feedback: How much of the cloud goes round again. More of it lets the sound ring on.
+= Damping: How much sooner the treble fades than the bass while the cloud goes round.
+= Width: Difference between the sides of the cloud. Zero is mono, and even a mono sound spreads above that.
+= Output
+
 # device.Plugin
 title: Plug-in
 see: page.plugins, panel.plugin-approval, page.devices

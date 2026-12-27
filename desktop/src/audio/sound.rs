@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub mod bands;
+mod blur;
 pub mod catalog;
 pub mod colour;
 pub mod contour;
@@ -342,6 +343,7 @@ pub enum Kind {
     HardwareFx,
     /// An instrument outside of the computer, played by the track's notes.
     HardwareSynth,
+    Blur,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -352,7 +354,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 66] = [
+    pub const ALL: [Kind; 67] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -413,6 +415,7 @@ impl Kind {
         Kind::Contour,
         Kind::HardwareFx,
         Kind::HardwareSynth,
+        Kind::Blur,
         Kind::BandSplit,
         Kind::FreqSplit,
         Kind::HarmonicSplit,
@@ -489,6 +492,7 @@ impl Kind {
             Kind::BandSplit => "Three-way",
             Kind::HardwareFx => "HW effect",
             Kind::HardwareSynth => "HW synth",
+            Kind::Blur => "Blur",
         }
     }
     /// Positions are part of the file format.
