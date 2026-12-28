@@ -715,6 +715,9 @@ impl Studio {
                     }
                 }
                 l.marked = all;
+                // The place that is told goes along with the pointer.
+                let (_, v) = self.strand_spot(other, x, y);
+                self.arrange.strands.over = Some((other, to, self.strand_land(other, v, &[])));
                 self.strand_say();
                 return;
             }

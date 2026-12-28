@@ -411,6 +411,8 @@ fn marked_time_is_changed_over_lanes_and_tracks() -> Result<()> {
     drag(&mut a, from, to)?;
     let l = &a.arrange.strands;
     assert_eq!((l.mark, l.marked.len()), (Some((0, 2 * BAR_LEN)), 3));
+    // What is told is where the pointer is.
+    assert_eq!(l.over.map(|o| (o.0, o.1)), Some((last, 2 * BAR_LEN)));
     let v = |a: &Studio, o, at| auto::value(&curve(a, o, &VOLUME), at).unwrap();
     // The body goes up and down.
     let p = spot(&a, n, BAR_LEN / 2, 0.4);
