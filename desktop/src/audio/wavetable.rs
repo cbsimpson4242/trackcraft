@@ -243,15 +243,24 @@ pub fn import(path: &Path, layout: Option<Layout>) -> Result<Own> {
     Own::new(&decode::stem(path), &pcm, size)
 }
 
+/// Cycles that were seen already, for tables with the same ones to share.
+#[derive(Default)]
+pub struct Shared(Vec<State>);
+impl Shared {
+    pub fn share(&mut self, w: &mut Own) {
+        match self.0.iter().find(|x| **x == w.data) {
+            Some(x) => w.data = x.clone(),
+            None => self.0.push(w.data.clone()),
+        }
+    }
+}
+
 impl Session {
     /// Tables with the same cycles share them, wherever they came from, and so
     /// the project file has them once.
     pub fn share_waves(&mut self) {
-        let mut known: Vec<State> = vec![];
-        self.waves_mut(&mut |w| match known.iter().find(|x| **x == w.data) {
-            Some(x) => w.data = x.clone(),
-            None => known.push(w.data.clone()),
-        });
+        let mut known = Shared::default();
+        self.waves_mut(&mut |w| known.share(w));
     }
     /// Every wavetable of its own that something in the project uses.
     pub fn waves_mut(&mut self, f: &mut dyn FnMut(&mut Own)) {
@@ -286,15 +295,17 @@ impl Session {
 }
 /// Those of one track, with every chain of its instrument containers.
 pub fn lane_waves(l: &mut crate::session::Lane, f: &mut dyn FnMut(&mut Own)) {
-    l.lanes_mut(&mut |l| {
-        let own = l.sequence.iter_mut().filter_map(|q| q.patch.as_mut());
-        own.flat_map(|p| p.waves.iter_mut().flatten())
-            .for_each(&mut *f);
-        node_waves(&mut l.modular, f);
-        movers(&mut l.modulation, f);
-        let effects = l.sequence.iter_mut().map(|q| &mut q.fx);
-        effects.for_each(|fx| fx.each_mut(&mut |d| effect_waves(d, f)));
-    });
+    l.lanes_mut(&mut |l| own_waves(l, f));
+}
+/// Those of one chain, without the chains in it.
+pub fn own_waves(l: &mut crate::session::Lane, f: &mut dyn FnMut(&mut Own)) {
+    let own = l.sequence.iter_mut().filter_map(|q| q.patch.as_mut());
+    own.flat_map(|p| p.waves.iter_mut().flatten())
+        .for_each(&mut *f);
+    node_waves(&mut l.modular, f);
+    movers(&mut l.modulation, f);
+    let effects = l.sequence.iter_mut().map(|q| &mut q.fx);
+    effects.for_each(|fx| fx.each_mut(&mut |d| effect_waves(d, f)));
 }
 /// Those of the modules of a patch.
 pub fn node_waves(p: &mut super::modular::Patch, f: &mut dyn FnMut(&mut Own)) {

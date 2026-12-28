@@ -300,6 +300,53 @@ fn the_scanning_modulator_takes_a_table() -> Result<()> {
     assert_eq!(row.value, "Two");
     Ok(())
 }
+/// What asked for a table gets it, wherever it is and whatever is on show by
+/// then, and the same cycles are kept once.
+#[test]
+fn a_table_goes_to_the_layer_that_asked_for_it() -> Result<()> {
+    use crate::session::rig::{Kind as Rigs, Way};
+    let dir = tempfile::tempdir()?;
+    let one = cycles(dir.path(), "One.wav", 3, 256)?;
+    let again = dir.path().join("Again.wav");
+    std::fs::copy(&one, &again)?;
+    for kind in [Kind::Wavetable, Kind::Parts] {
+        let mut a = studio(kind)?;
+        let track = a.now.track;
+        let id = a.now.session.tracks[track].enclose(Rigs::Layers)?;
+        let way = Way::new(&[id]);
+        let own = |a: &Studio| {
+            let l = a.now.session.tracks[track].lane.within(way.path()).unwrap();
+            let p = l.sequence.as_ref().unwrap().patch.clone().unwrap();
+            p.waves[0].as_ref().map(|w| w.name.clone())
+        };
+        a.walk_to(way);
+        a.open_instrument()?;
+        assert_eq!(value(&a, "Table"), "Built in");
+        control(&mut a, "Load file", 1)?;
+        // Up to the container while the list is open.
+        a.walk_to(Way::default());
+        a.drop_file(&one)?;
+        assert_eq!(own(&a).as_deref(), Some("One"), "{}", a.status);
+        assert!(a.way() == way && value(&a, "Table") == "One");
+        // A modulator of the layer gets one of its own.
+        a.open_modulators()?;
+        a.sway_add(modulation::Kind::Scan)?;
+        a.panel.tools = a.sway_tools();
+        let i = a.panel.tools.iter().position(|t| t.label == "Load table");
+        a.sway_tool(i.context("no such control")?, 1)?;
+        a.drop_file(&again)?;
+        let l = a.now.session.tracks[track].lane.within(way.path()).unwrap();
+        let there = l.modulation.list.iter().filter(|m| m.waves.is_some());
+        assert_eq!(there.count(), 1, "{}", a.status);
+        // A layer that is gone gets nothing, and the page says so.
+        a.open_instrument()?;
+        control(&mut a, "Load file", 1)?;
+        a.now.session.tracks[track].lane.rig = None;
+        assert!(a.drop_file(&one).is_err());
+        assert!(a.now.session.waves().is_empty());
+    }
+    Ok(())
+}
 #[test]
 fn a_kept_sound_brings_its_table_along() -> Result<()> {
     let dir = tempfile::tempdir()?;

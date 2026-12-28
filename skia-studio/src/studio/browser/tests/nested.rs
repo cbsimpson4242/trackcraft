@@ -5,7 +5,11 @@ use super::*;
 use crate::{
     session::{
         notefx,
-        preset::{content::Content, rack::Voice, Site},
+        preset::{
+            content::Content,
+            rack::{Rack, Voice},
+            Site,
+        },
         rig::{Kind as Sort, Way},
         Lane,
     },
@@ -399,5 +403,74 @@ fn devices_from_the_list_begin_with_the_defaults_too() -> Result<()> {
     a.tree_go(top, Entry::Rig);
     let why = a.perform(commands::index("preset.default")).unwrap_err();
     assert!(why.to_string().contains("empty"), "{why}");
+    Ok(())
+}
+
+/// Presets that bring wavetables along are tried and left again without a
+/// trace. What is taken has its table once, in a layer too.
+#[test]
+fn trying_presets_with_wavetables_leaves_none_behind() -> Result<()> {
+    use crate::audio::{instruments::Kind as Inst, wavetable::Own};
+    let dir = tempfile::tempdir()?;
+    let mut a = bare(dir.path())?;
+    let pcm: Vec<f32> = (0..150 * 1024)
+        .map(|i| ((i % 1024) as f32 / 512. - 1.) * (1. - (i / 1024) as f32 / 300.))
+        .collect();
+    let names = ["Own table one", "Own table two", "Own table three"];
+    for (k, name) in names.into_iter().enumerate() {
+        // The first two have the same cycles.
+        let from = if k < 2 { &pcm[..] } else { &pcm[8 * 1024..] };
+        let mut p = instruments::Patch::new(Inst::Wavetable);
+        p.name = name.into();
+        p.waves[0] = Some(Own::new(name, from, 1024)?);
+        let rack = Rack {
+            voice: Some(Voice::Collected(Box::new(p), vec![])),
+            ..Rack::default()
+        };
+        let content = Content::Rack(Kind::Instrument, Box::new(rack));
+        let path = keep::path_for(&library(dir.path()), Kind::Instrument, name);
+        keep::write(&path, About::named(name), &content, false)?;
+    }
+    a.browser.library.as_ref().unwrap().again();
+    until(&mut a, "found", |a| {
+        let all = &a.browser.catalogue().items;
+        names.iter().all(|n| all.iter().any(|i| i.about.name == *n))
+    })?;
+    let id = {
+        a.tree_go(Way::default(), Entry::Instrument);
+        a.nest_wrap(New::Rig(Sort::Layers))?;
+        a.now.session.tracks[0].lane.rig.as_ref().unwrap().cells[0].id
+    };
+    let way = Way::new(&[id]);
+    let before = a.now.session.clone();
+    a.tree_go(way, Entry::Instrument);
+    key(&mut a, "Ctrl+Shift+J")?;
+    settle(&mut a)?;
+    for name in names {
+        look_for(&mut a, name)?;
+        if !a.trial_on() {
+            key(&mut a, "Down")?;
+            key(&mut a, "Up")?;
+        }
+        settle(&mut a)?;
+        assert!(a.trial_on(), "{name}: {}", a.status);
+        assert_eq!(a.now.session.waves().len(), 1, "{name}");
+        assert!(a.truth().waves().is_empty());
+    }
+    key(&mut a, "Esc")?;
+    assert!(a.now.session.waves().is_empty());
+    same(&a.now.session, &before, "changed");
+    // The panel takes them for good, one after another in the same place.
+    for name in names {
+        a.tree_go(way, Entry::Instrument);
+        key(&mut a, "Ctrl+Shift+J")?;
+        settle(&mut a)?;
+        look_for(&mut a, name)?;
+        key(&mut a, "Enter")?;
+        settle(&mut a)?;
+        let all = a.now.session.waves();
+        assert_eq!(all.len(), 1, "{name}: {}", a.status);
+        assert_eq!(all[0].name, name);
+    }
     Ok(())
 }

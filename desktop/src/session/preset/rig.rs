@@ -480,6 +480,7 @@ impl Session {
         ensure!(fits, "This does not fit into a chain of a container");
         self.tracks[i] = t;
         self.settle_plugins();
+        self.share_waves();
         Ok(done)
     }
     /// Take the container of a track away, with all that is named in it. A new

@@ -18,7 +18,7 @@ use crate::{
         modular,
         modulation::{Home, Modulators},
         plugins::{Plugin, Store},
-        sound,
+        sound, wavetable,
     },
     session::{
         self,
@@ -440,6 +440,22 @@ impl Rack {
             l.plugin.iter_mut().for_each(&mut *f);
         });
     }
+    /// Every wavetable of its own in it.
+    pub fn waves_mut(&mut self, f: &mut dyn FnMut(&mut wavetable::Own)) {
+        let notes = &mut self.notes;
+        notes.each_mut(&mut |d| wavetable::effect_waves(d, f));
+        let voice = match &mut self.voice {
+            Some(Voice::Collected(p, _)) => Some(p),
+            _ => None,
+        };
+        let pad = self.pad.as_mut().map(|p| &mut p.0);
+        let own = voice.into_iter().chain(pad);
+        own.flat_map(|p| p.waves.iter_mut().flatten())
+            .for_each(&mut *f);
+        wavetable::node_waves(&mut self.modular, f);
+        wavetable::movers(&mut self.modulation, f);
+        self.lanes_mut(&mut |l| wavetable::own_waves(l, f));
+    }
     pub fn plugins(&self) -> Vec<Plugin> {
         let mut out = vec![];
         self.clone().plugins_mut(&mut |p| out.push(p.outline()));
@@ -797,10 +813,17 @@ impl Rack {
     /// Everything of the rack: its devices, what moves them, and what a sound
     /// has apart from its devices.
     pub fn tree(&self, freight: &mut Freight) -> Result<Tree> {
-        let nodes = serde_json::to_value(self.nodes(freight)?)?;
+        // Long wavetables go behind the text, each once.
+        let mut all = self.clone();
+        let mut known = wavetable::Shared::default();
+        all.waves_mut(&mut |w| {
+            known.share(w);
+            wavetable::store(&mut freight.states, w);
+        });
+        let nodes = serde_json::to_value(all.nodes(freight)?)?;
         let mut out = Tree::new();
         out.insert("devices".into(), nodes);
-        out.extend(self.around()?);
+        out.extend(all.around()?);
         Ok(out)
     }
     /// All of that but its devices.
@@ -839,7 +862,13 @@ impl Rack {
             Some(v) => wire::read(v, unknown)?,
             None => vec![],
         };
-        let out = Self::build(nodes, map, freight, unknown)?;
+        let mut out = Self::build(nodes, map, freight, unknown)?;
+        let mut whole = true;
+        out.waves_mut(&mut |w| {
+            wavetable::restore(&freight.states, w);
+            whole &= w.valid() && w.cycles() > 0;
+        });
+        ensure!(whole, "A wavetable of this preset is missing or damaged");
         out.check()?;
         Ok(out)
     }
@@ -1465,6 +1494,7 @@ impl Session {
     /// Refuse anything a project could not hold.
     fn whole(&mut self, owner: Owner) -> Result<()> {
         self.settle_plugins();
+        self.share_waves();
         on_lane(self, owner, |l| {
             l.sound.check()?;
             ensure!(l.sound.valid(), "These sound devices do not fit here");

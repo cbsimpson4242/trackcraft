@@ -38,7 +38,7 @@ pub(in crate::studio) struct State {
     /// Samples in a cycle, for files of an unusual length.
     row: usize,
     /// The oscillator on the page, from 0.
-    osc: usize,
+    pub(super) osc: usize,
     clip: usize,
     cycles: usize,
 }
@@ -364,6 +364,8 @@ impl Studio {
                 self.sway_waves(id, own)?;
             }
         }
+        // The same cycles from another file, or from a preset, are kept once.
+        self.now.session.share_waves();
         self.status = said;
         Ok(())
     }
