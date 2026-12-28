@@ -105,7 +105,7 @@ pub struct Control {
     pub page: pages::Page,
     pub click: bool,
     /// What the threads for clock and instruments were told last.
-    clocked: Vec<String>,
+    pub(super) clocked: Vec<String>,
     routed: Vec<(usize, session::control::Output, u64, u32)>,
     /// Counts openings of each port.
     opened: HashMap<String, u64>,
@@ -289,7 +289,9 @@ impl Studio {
         self.control.clocked = want;
         self.sync.disconnect();
         if !outs.is_empty() {
-            self.sync.open(Fan(outs))?;
+            let port = |o| Box::new(o) as Box<dyn std::io::Write + Send>;
+            let ports = outs.into_iter().map(port).zip(self.sync_ways()).collect();
+            self.sync.open_all(ports, self.sync.prefs.tape())?;
             if let Some(p) = &self.play {
                 self.sync.play(p.clock());
             }
@@ -887,22 +889,6 @@ impl Studio {
 enum Aim {
     Param(Owner, Param),
     Master,
-}
-
-/// Several ports that get the same clock. It goes on while one is left.
-struct Fan(Vec<ports::Out>);
-impl std::io::Write for Fan {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.retain(|o| !o.failed());
-        if self.0.is_empty() {
-            return Err(std::io::ErrorKind::BrokenPipe.into());
-        }
-        self.0.iter().for_each(|o| o.now(bytes.to_vec()));
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 fn control_read(path: &Path) -> Result<Option<ports::Settings>> {

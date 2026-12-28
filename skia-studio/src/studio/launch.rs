@@ -695,8 +695,9 @@ impl Studio {
     fn open_rolling(
         &mut self,
         opening: audio::performance::Opening,
-        roll: audio::takes::Roll,
+        mut roll: audio::takes::Roll,
     ) -> Result<Playback> {
+        roll.begin = self.meet_start(roll.intro, false);
         let alone = self.lanes_heard()?;
         let s = alone.as_ref().unwrap_or(&self.now.session);
         let (at, cycle) = (self.cursor, self.looping);

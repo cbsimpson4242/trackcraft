@@ -53,7 +53,8 @@ impl Playback {
         opening: performance::Opening,
         roll: takes::Roll,
     ) -> Result<(Self, Output)> {
-        let (p, speaker) = Self::prime(s, start, cycle, rate, 512, opening, roll)?;
+        let (mut p, mut speaker) = Self::prime(s, start, cycle, rate, 512, opening, roll)?;
+        p.hand = Some(speaker.relayed(rate, 512));
         Ok((p, Output(speaker)))
     }
 }
@@ -95,6 +96,10 @@ impl Output {
     pub fn fill(&mut self, data: &mut [f32]) {
         self.0.fill(data);
     }
+    /// The same at some moment.
+    pub fn fill_at(&mut self, data: &mut [f32], at: Instant) {
+        self.0.fill_at(data, at);
+    }
     /// One callback with both channels, whatever is there.
     pub fn frames(&mut self, frames: usize) -> Vec<Frame> {
         let mut data = vec![0f32; frames * 2];
@@ -113,11 +118,19 @@ impl Output {
     /// Wait until the renderer has nothing left to do.
     pub fn settle(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        let rx = &self.0.rx;
-        while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK {
-            assert!(Instant::now() < deadline, "the renderer never caught up");
-            thread::yield_now();
+        let next = self.0.relay.as_ref().and_then(|r| r.waiting());
+        for rx in [Some(&self.0.rx), next].into_iter().flatten() {
+            while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK {
+                assert!(Instant::now() < deadline, "the renderer never caught up");
+                thread::yield_now();
+            }
         }
+    }
+    /// The device itself, for the playback that follows on it. This one stays
+    /// behind with nothing to call.
+    pub fn take(&mut self) -> Self {
+        let none = Speaker::new(RingBuffer::new(1).1, Default::default());
+        Self(std::mem::replace(&mut self.0, none))
     }
     /// One callback for `frames` device frames at some moment. Waits for the
     /// renderer, which runs as fast as it can. Returns the left channel.
@@ -127,10 +140,8 @@ impl Output {
             assert!(Instant::now() < deadline, "the queue never filled");
             thread::yield_now();
         }
-        let total = self.0.stats.frames.load(Relaxed);
         let mut data = vec![0f32; frames * 2];
-        self.0.fill(&mut data);
-        self.0.stats.pulse.set(total, at);
+        self.0.fill_at(&mut data, at);
         self.settle();
         data.chunks_exact(2).map(|f| f[0]).collect()
     }

@@ -149,6 +149,7 @@ fn run() -> Result<()> {
     );
     app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
     app.load_listening(keys.as_ref().map(|p| p.with_file_name("listening.json")));
+    app.load_sync(keys.as_ref().map(|p| p.with_file_name("sync.json")));
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
@@ -230,7 +231,8 @@ fn run() -> Result<()> {
         }
         let mut events = Vec::new();
         if !redraw && !app.animating() {
-            if let Some(e) = pump.wait_event_timeout(if app.busy() { 50 } else { 350 }) {
+            let often = app.busy() || app.in_session();
+            if let Some(e) = pump.wait_event_timeout(if often { 50 } else { 350 }) {
                 events.push(e)
             }
         }
@@ -444,7 +446,7 @@ fn run() -> Result<()> {
             }
             current = cursor;
         }
-        redraw |= app.animating() || app.busy();
+        redraw |= app.animating() || app.busy() || app.in_session();
         let r = app.tick();
         report(&mut app, r);
         if !redraw {

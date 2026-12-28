@@ -619,6 +619,7 @@ fn later(id: &str) -> bool {
         "lanes.",
         "launcher.rest",
         "launcher.comment",
+        "sync.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -1144,6 +1145,9 @@ fn heavy(id: &str) -> bool {
             | "launcher.overdub"
             // Asks the device what it has.
             | "cue.outputs"
+            // Need a MIDI port.
+            | "sync.follow"
+            | "sync.send"
     )
 }
 type State = (&'static str, fn() -> Result<Studio>);
@@ -1399,7 +1403,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for sheet in [
         Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
-        TrackMidi, Cue, Bounce,
+        TrackMidi, Cue, Bounce, Sync, SyncMidi,
     ] {
         let mut a = fresh()?;
         if sheet == Mappings {

@@ -597,7 +597,14 @@ impl Studio {
         }
         play
     }
-    fn tape_rolling(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
+    fn tape_rolling(
+        &mut self,
+        s: &Session,
+        at: u64,
+        cycle: bool,
+        mut roll: Roll,
+    ) -> Result<Playback> {
+        roll.begin = self.meet_start(roll.intro, true);
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, None, roll)?;
