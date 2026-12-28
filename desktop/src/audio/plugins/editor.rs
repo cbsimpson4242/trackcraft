@@ -64,77 +64,70 @@ struct Watch {
     events: i16,
 }
 /// What plugin callbacks leave for the loop. Never locked while calling a plugin.
-struct Requests {
+#[derive(Default)]
+pub struct Requests {
     timers: Vec<Timer>,
     watches: Vec<Watch>,
     size: Option<(u32, u32)>,
-    closed: bool,
+    pub closed: bool,
 }
-static REQUESTS: Mutex<Requests> = Mutex::new(Requests {
-    timers: vec![],
-    watches: vec![],
-    size: None,
-    closed: false,
-});
-fn requests() -> MutexGuard<'static, Requests> {
-    REQUESTS.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub fn add_timer(key: usize, milliseconds: u64) {
-    // An hour is as good as never, and keeps the time arithmetic safe.
-    let period = Duration::from_millis(milliseconds.clamp(1, 3_600_000));
-    requests().timers.push(Timer {
-        key,
-        period,
-        due: Instant::now() + period,
-    });
-}
-/// Returns the number of timers removed.
-pub fn remove_timer(key: usize) -> usize {
-    let list = &mut requests().timers;
-    let before = list.len();
-    list.retain(|t| t.key != key);
-    before - list.len()
-}
-pub fn add_watch(key: usize, fd: RawFd, read: bool, write: bool) -> bool {
-    if fd < 0 {
-        return false;
+impl Requests {
+    pub fn add_timer(&mut self, key: usize, milliseconds: u64) {
+        // An hour is as good as never, and keeps the time arithmetic safe.
+        let period = Duration::from_millis(milliseconds.clamp(1, 3_600_000));
+        self.timers.push(Timer {
+            key,
+            period,
+            due: Instant::now() + period,
+        });
     }
-    let events = if read { POLL_IN } else { 0 } | if write { POLL_OUT } else { 0 };
-    requests().watches.push(Watch { key, fd, events });
-    true
-}
-/// Returns the number of descriptors removed; `None` matches all of the key's.
-pub fn remove_watch(key: usize, fd: Option<RawFd>) -> usize {
-    let list = &mut requests().watches;
-    let before = list.len();
-    list.retain(|w| w.key != key || fd.is_some_and(|fd| fd != w.fd));
-    before - list.len()
-}
-/// Forgets everything registered and returns the keys, one per registration.
-pub fn clear() -> Vec<usize> {
-    let mut r = requests();
-    let timers = std::mem::take(&mut r.timers);
-    let watches = std::mem::take(&mut r.watches);
-    let keys = timers.iter().map(|t| t.key);
-    keys.chain(watches.iter().map(|w| w.key)).collect()
+    /// Returns the number of timers removed.
+    pub fn remove_timer(&mut self, key: usize) -> usize {
+        let before = self.timers.len();
+        self.timers.retain(|t| t.key != key);
+        before - self.timers.len()
+    }
+    pub fn add_watch(&mut self, key: usize, fd: RawFd, read: bool, write: bool) -> bool {
+        if fd < 0 {
+            return false;
+        }
+        let events = if read { POLL_IN } else { 0 } | if write { POLL_OUT } else { 0 };
+        self.watches.push(Watch { key, fd, events });
+        true
+    }
+    /// Returns the number of descriptors removed; `None` matches all of the key's.
+    pub fn remove_watch(&mut self, key: usize, fd: Option<RawFd>) -> usize {
+        let before = self.watches.len();
+        self.watches
+            .retain(|w| w.key != key || fd.is_some_and(|fd| fd != w.fd));
+        before - self.watches.len()
+    }
+    /// Forgets everything registered and returns the keys, one per registration.
+    pub fn clear(&mut self) -> Vec<usize> {
+        let timers = std::mem::take(&mut self.timers);
+        let watches = std::mem::take(&mut self.watches);
+        let keys = timers.iter().map(|t| t.key);
+        keys.chain(watches.iter().map(|w| w.key)).collect()
+    }
+    pub fn resize(&mut self, width: u32, height: u32) -> bool {
+        let valid = valid(width, height);
+        if valid {
+            self.size = Some((width, height));
+        }
+        valid
+    }
+    /// When the first timer is due.
+    pub fn first(&self) -> Option<Instant> {
+        self.timers.iter().map(|t| t.due).min()
+    }
 }
 pub fn valid(width: u32, height: u32) -> bool {
     (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height)
 }
-pub fn request_size(width: u32, height: u32) -> bool {
-    let valid = valid(width, height);
-    if valid {
-        requests().size = Some((width, height));
-    }
-    valid
-}
-pub fn request_close() {
-    requests().closed = true;
-}
 /// Calls the timers that are due.
 pub fn timers(effect: &dyn Effect) {
     let now = Instant::now();
+    let requests = || effect.room().requests();
     let mut due = vec![];
     for t in requests().timers.iter_mut().filter(|t| t.due <= now) {
         t.due = now + t.period;
@@ -149,43 +142,50 @@ pub fn timers(effect: &dyn Effect) {
     }
 }
 /// Sleeps until something needs attention, at most until `tick`, and serves the
-/// descriptors of the plugin. Tells which of the caller's own are ready.
-pub fn wait<const N: usize>(effect: &dyn Effect, tick: Instant, own: [RawFd; N]) -> [bool; N] {
-    let (watches, until) = {
-        let r = requests();
-        let first = r.timers.iter().map(|t| t.due).min();
-        (r.watches.clone(), first.map_or(tick, |t| t.min(tick)))
-    };
+/// descriptors of these plugins. Tells which of the caller's own are ready.
+/// `before` is called ahead of each plugin that is served.
+pub fn wait(
+    effects: &[&dyn Effect],
+    tick: Instant,
+    own: &[RawFd],
+    before: &dyn Fn(usize),
+) -> Vec<bool> {
+    let mut until = tick;
     let entry = |fd, events| PollFd {
         fd,
         events,
         found: 0,
     };
     let mut list: Vec<_> = own.iter().map(|fd| entry(*fd, POLL_IN)).collect();
-    list.extend(watches.iter().map(|w| entry(w.fd, w.events)));
+    let mut watches: Vec<(usize, Watch)> = vec![];
+    for (i, effect) in effects.iter().enumerate() {
+        let r = effect.room().requests();
+        until = r.first().map_or(until, |t| t.min(until));
+        watches.extend(r.watches.iter().map(|w| (i, *w)));
+    }
+    list.extend(watches.iter().map(|(_, w)| entry(w.fd, w.events)));
     let left = until.saturating_duration_since(Instant::now());
     // Rounded up, so that the last millisecond is not spent spinning.
     let left = left.as_micros().div_ceil(1000).min(60_000) as c_int;
     if unsafe { poll(list.as_mut_ptr(), list.len() as c_ulong, left) } <= 0 {
-        return [false; N];
+        return vec![false; own.len()];
     }
-    for (w, found) in watches.iter().zip(list[N..].iter().map(|p| p.found)) {
+    let found = list[own.len()..].iter().map(|p| p.found);
+    for (&(i, w), found) in watches.iter().zip(found) {
+        let requests = || effects[i].room().requests();
+        let same = |o: &Watch| (o.key, o.fd) == (w.key, w.fd);
         if found & POLL_NVAL != 0 {
             // Closed without being unregistered; polling it again would spin.
-            requests()
-                .watches
-                .retain(|o| (o.key, o.fd) != (w.key, w.fd));
+            requests().watches.retain(|o| !same(o));
         } else if found != 0 {
-            let live = requests()
-                .watches
-                .iter()
-                .any(|o| (o.key, o.fd) == (w.key, w.fd));
+            let live = requests().watches.iter().any(same);
             if live {
-                effect.ready(w.key, w.fd, found);
+                before(i);
+                effects[i].ready(w.key, w.fd, found);
             }
         }
     }
-    std::array::from_fn(|i| list[i].found != 0)
+    list[..own.len()].iter().map(|p| p.found != 0).collect()
 }
 
 // ---- Xlib -------------------------------------------------------------------
@@ -431,7 +431,10 @@ impl Editor {
             self.window == 0 && !self.floating,
             "The editor is already open"
         );
-        (requests().closed, requests().size) = (false, None);
+        {
+            let mut r = effect.room().requests();
+            (r.closed, r.size) = (false, None);
+        }
         let shown = self.try_show(title, place, effect);
         if shown.is_err() {
             effect.detach();
@@ -485,8 +488,11 @@ impl Editor {
         self.find_clients();
         // Some editors know their size only now.
         let actual = effect.size().filter(|s| *s != self.size);
-        if let Some((width, height)) = actual.filter(|_| requests().size.is_none()) {
-            request_size(width, height);
+        if let Some((width, height)) = actual {
+            let mut r = effect.room().requests();
+            if r.size.is_none() {
+                r.resize(width, height);
+            }
         }
         self.apply_size(effect);
         unsafe { (self.x.XSync)(self.display, 0) };
@@ -558,7 +564,7 @@ impl Editor {
 
     /// Serves the window once. True when it should close.
     pub fn turn(&mut self, effect: &dyn Effect) -> bool {
-        if self.events(effect) || requests().closed {
+        if self.events(effect) || effect.room().requests().closed {
             return true;
         }
         if !self.floating {
@@ -599,8 +605,8 @@ impl Editor {
             timers(effect);
             if !self.pending() {
                 // TrackCraft sends nothing while it waits for the editor.
-                let [_, parent] = wait(effect, tick, [self.fd(), parent]);
-                ensure!(!parent, "TrackCraft closed the editor");
+                let ready = wait(&[effect], tick, &[self.fd(), parent], &|_| {});
+                ensure!(!ready[1], "TrackCraft closed the editor");
             }
         }
     }
@@ -693,7 +699,8 @@ impl Editor {
     }
     /// Carries out the plugin's last size request.
     fn apply_size(&mut self, effect: &dyn Effect) {
-        let Some(size) = requests().size.take().filter(|s| *s != self.size) else {
+        let wished = effect.room().requests().size.take();
+        let Some(size) = wished.filter(|s| *s != self.size) else {
             return;
         };
         let resizable = effect.resizable();

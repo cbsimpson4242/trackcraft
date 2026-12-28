@@ -884,6 +884,12 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.add", &["Ctrl+Alt+Shift+X"], "Add plug-in", "Choose a CLAP or VST3 file for this track or bus", Call(Studio::add_plugin)).when(tracks);
     r.add("plugin.window", &["Ctrl+Alt+W"], "Plug-in's own window", "Open or close the window of the plug-in on show", Call(Studio::plugin_window_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.reload", &["Ctrl+Alt+Shift+W"], "Reload plug-in", "Start the plug-in on show again with the settings of the project", Call(Studio::plugin_reload_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.bring-back", &[], "Bring back stopped plug-ins", "Start every plug-in again that has stopped, with the sound that it had", Call(Studio::plugins_bring_back)).when(|a| tracks(a).or_else(|| a.stopped_refusal()));
+    r.add("plugin.presets", &[], "List plug-in presets", "Choose from all presets that the plug-in on show offers", Call(Studio::guest_presets)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.programs", &[], "List plug-in programs", "Choose from the programs of the plug-in on show", Call(Studio::guest_programs)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.menu", &[], "Plug-in's own menu", "Open the menu that the plug-in on show offers", Call(|a| a.guest_menu(None))).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.parameter-menu", &[], "Menu of a plug-in parameter", "What can be done with the parameter that has the focus or was touched last", Call(Studio::touched_menu)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.send-message", &[], "Send message to plug-in", "Type an exclusive MIDI message for the plug-in on show", Call(Studio::guest_message)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
     r.add("plugin.next-preset", &["Ctrl+Alt+."], "Next plug-in preset", "Load the next preset that the plug-in on show offers", Call(|a| a.plugin_preset_now(1))).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.previous-preset", &["Ctrl+Alt+,"], "Previous plug-in preset", "Load the preset before", Call(|a| a.plugin_preset_now(-1))).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.outputs", &["Ctrl+Alt+T"], "Tracks for plug-in outputs", "Add a track for every further output of this track's plug-in instrument", Call(Studio::plugin_outputs)).when(|a| tracks(a).or_else(|| a.outputs_refusal()));

@@ -487,6 +487,7 @@ impl Graph {
     /// The same with a mix at least `lead` frames behind the cursor, for taking
     /// over from a graph that has already run so far ahead.
     fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
+        hosted::neighbours(s);
         let marks = rest::Marks::of(s);
         let s = &*s.awake();
         let end = s.end();

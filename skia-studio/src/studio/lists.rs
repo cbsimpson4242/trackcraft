@@ -21,6 +21,11 @@ pub enum Scope {
     KeyHere,
     /// Tracks whose notes lie behind those of the piano roll.
     Ghosts,
+    /// About the plug-in on show: a menu that it opened, and what it offers.
+    PluginMenu,
+    PluginPrograms,
+    PluginPresets,
+    PluginWords,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -36,6 +41,10 @@ impl Scope {
             Self::Keys => "Key at the playhead   •   Type a root and a scale, like D Dorian",
             Self::KeyHere => "Key from the playhead on   •   Type a root and a scale",
             Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
+            Self::PluginMenu => "Menu   •   Enter does what it says",
+            Self::PluginPrograms => "Programs of the plug-in   •   Enter chooses one",
+            Self::PluginPresets => "Presets of the plug-in   •   Enter loads one",
+            Self::PluginWords => "What the plug-in said, the last first",
         }
     }
     pub fn none(self) -> &'static str {
@@ -156,6 +165,7 @@ impl Studio {
                 s.cues.iter().enumerate().map(line).collect()
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
+            _ => self.guest_entries(scope, why),
         }
     }
     /// The row to begin on.
@@ -224,6 +234,7 @@ impl Studio {
                 self.flag_go(&f)
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
+            _ => self.guest_entry_run(scope, n, name),
         }
     }
 }

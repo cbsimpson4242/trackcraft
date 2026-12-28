@@ -409,6 +409,7 @@ impl Studio {
                 .ports
                 .notes(&h, |m| notes.push((h.at, m, h.slot)));
         }
+        self.guests_hear();
         if self.control.lost.is_some() {
             // Keys of a port that has gone would sound for ever.
             self.midi_hush();
@@ -416,6 +417,21 @@ impl Studio {
         self.surfaces_show();
         notes.extend(self.playing.drain());
         notes
+    }
+    /// Exclusive messages of the ports that play notes. Those of surfaces are
+    /// answered where these are looked after.
+    fn guests_hear(&mut self) {
+        let p = &self.control.ports;
+        let answers = |id: &str| {
+            let mut all = self.control.units.iter();
+            all.any(|u| u.port == id && u.answers())
+        };
+        let slots = p.slots();
+        let slots = slots.filter(|slot| p.role(*slot).notes && !answers(p.id_of(*slot)));
+        let all: Vec<_> = slots.flat_map(|slot| p.system(slot)).collect();
+        if !all.is_empty() {
+            self.guest_played(all);
+        }
     }
     /// Give a message to whatever wants it. True if something did.
     fn control_message(&mut self, h: &Heard, id: &str) -> bool {
@@ -850,6 +866,44 @@ impl Studio {
         let all = self.now.session.mappings.iter();
         let mut all = all.chain(&self.control.global).chain(profiles);
         all.find(mine).map(|m| m.from.signal.name())
+    }
+    /// Every parameter of this owner that a control moves now.
+    pub(super) fn controlled(&self, owner: Owner) -> Vec<Param> {
+        let id = match owner {
+            Owner::Track(i) => self.now.session.tracks.get(i).map(|t| t.lane.routing.id),
+            _ => None,
+        };
+        let on = owner == Owner::Track(self.now.track);
+        let mine = |m: &Mapping| match (&m.to, owner) {
+            (Goal::Selected(p), _) if on => Some(p.clone()),
+            (Goal::Track(t, p), _) if *t > 0 && Some(*t) == id => Some(p.clone()),
+            (Goal::Bus(b, p), Owner::Bus(id)) if *b == id => Some(p.clone()),
+            _ => None,
+        };
+        let profiles = self.control.profiles.iter().flat_map(|p| &p.mappings);
+        let all = self.now.session.mappings.iter();
+        let mut out: Vec<Param> = vec![];
+        for p in all
+            .chain(&self.control.global)
+            .chain(profiles)
+            .filter_map(mine)
+        {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+    /// Bind a controller to a parameter of the selected track.
+    #[cfg(test)]
+    pub(super) fn midi_map_for_test(&mut self, cc: u8, param: &Param) {
+        let from = session::control::Source {
+            port: String::new(),
+            channel: None,
+            signal: session::control::Signal::Cc(cc),
+        };
+        let m = Mapping::new(from, Goal::Selected(param.clone()));
+        self.now.session.mappings.push(m);
     }
     /// Forget every control that moves a parameter.
     pub(super) fn unmap(&mut self, owner: Owner, param: &Param) {

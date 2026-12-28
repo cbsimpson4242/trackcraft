@@ -123,6 +123,8 @@ enum Field {
     Launch(Option<usize>, usize),
     /// A page of remote controls, or one of its knobs.
     Remote(bool),
+    /// An exclusive message for a plug-in, by its instance.
+    Message(u64),
 }
 struct Edit {
     field: Field,
@@ -499,6 +501,14 @@ impl Studio {
                 self.remote_label(mode == 6),
                 "Type a name • Backspace edits • Enter renames • Esc cancels",
             ),
+            7 => (
+                Some(Field::Message(
+                    self.guest_message_goal()
+                        .context("This plug-in does not run now")?,
+                )),
+                String::new(),
+                "Type the bytes in hexadecimal, like 7E 7F 06 01 • Enter sends • Esc cancels",
+            ),
             _ => anyhow::bail!("Unknown library page"),
         };
         if self.layout.mixing() {
@@ -554,6 +564,7 @@ impl Studio {
                 Field::Launch(..) => ("Rename scene", "Name", "Rename"),
                 Field::Remote(false) => ("Rename page", "Name", "Rename"),
                 Field::Remote(true) => ("Rename knob", "Name", "Rename"),
+                Field::Message(_) => ("Send message", "Bytes", "Send"),
                 _ => ("Rename project", "Name", "Rename"),
             };
             return vec![
@@ -889,7 +900,7 @@ impl Studio {
             e.text.pop();
         } else {
             let limit = match e.field {
-                Field::Folder => MAX_PATH,
+                Field::Folder | Field::Message(_) => MAX_PATH,
                 _ => MAX_NAME,
             };
             let mut new = text.chars().filter(|c| !c.is_control()).peekable();
@@ -984,6 +995,11 @@ impl Studio {
             Field::Remote(knob) => {
                 self.library_close()?;
                 self.remote_rename(knob, &text)?;
+            }
+            Field::Message(uid) => {
+                guests::message_of(&text)?;
+                self.library_close()?;
+                self.guest_send(uid, &text)?;
             }
             Field::Project => {
                 let name = clean_name(&text)?;

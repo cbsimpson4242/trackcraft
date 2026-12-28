@@ -133,8 +133,9 @@ impl Plugin {
         }
     }
     /// The settings as a preset file. `state` must have the parameters folded in.
-    pub fn preset_file(&self) -> Result<Vec<u8>> {
-        let state = self.state.bytes()?;
+    /// A preset file with this state, or else with the one of the project.
+    pub fn preset_file(&self, state: Option<&State>) -> Result<Vec<u8>> {
+        let state = state.unwrap_or(&self.state).bytes()?;
         if kind(&self.path) == Some("vst3") {
             vst_file(&self.id, state)
         } else {
@@ -216,8 +217,8 @@ struct HostLoad {
     loaded: unsafe extern "C" fn(*const c_void, u32, Text, Text),
 }
 unsafe extern "C" fn load_failed(_: *const c_void, _: u32, _: Text, _: Text, _: i32, _: Text) {}
-unsafe extern "C" fn load_done(_: *const c_void, _: u32, _: Text, _: Text) {
-    helper::tell(helper::News::Values);
+unsafe extern "C" fn load_done(host: *const c_void, _: u32, _: Text, _: Text) {
+    super::clap::room(host).tell(helper::News::Values);
 }
 static HOST_LOAD: HostLoad = HostLoad {
     failed: load_failed,

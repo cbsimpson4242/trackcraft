@@ -12,7 +12,14 @@
 //! Everything else goes over a second connection, by a thread of the instance
 //! that takes [`Job`]s, so whoever asks never waits either. What the plugin says
 //! comes back as [`Word`]s.
-use super::{helper::News, stage, wire::Received, *};
+use super::{
+    helper::News,
+    offers::{Item, Offers, Purpose, Tell},
+    process::Process,
+    stage,
+    wire::Received,
+    *,
+};
 use std::{
     cell::Cell,
     collections::{HashMap, VecDeque},
@@ -29,6 +36,13 @@ const HANG: Duration = Duration::from_secs(2);
 /// How long playback waits at its start for plugins that are still loading.
 /// The others join in once they are ready.
 pub const WAIT: Duration = Duration::from_secs(5);
+/// How often the settings of a plugin that has changed are taken down, for when
+/// it crashes. One that needs long for it is asked less often.
+const TAKE_DOWN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+/// So many times as long as the last one took.
+const TAKE_DOWN_REST: u32 = 50;
+/// Words of a plugin that are kept.
+const SAYINGS: usize = 100;
 /// Texts of values kept for one instance.
 const TEXTS: usize = 8192;
 
@@ -56,6 +70,18 @@ pub enum Job {
     Presets,
     Preset(presets::Preset),
     Arrange(Wanted),
+    /// What it is and has, now that this may be something else.
+    Describe,
+    /// What it offers besides, and something for it to know or to do.
+    Offers,
+    Tell(Tell),
+    /// The plugin's entries for the menu of a parameter, or its own.
+    Menu(Option<u32>),
+    /// An exclusive message for the next block.
+    Exclusive(Vec<u8>),
+    /// The settings as a preset, and settings that came as one.
+    Keep,
+    Take(Vec<u8>),
     /// Hand over values that were set, as no mix does it now.
     Deliver,
 }
@@ -74,6 +100,11 @@ pub enum Word {
     /// Something could not be done, but the plugin goes on.
     Problem(String),
     Failed(String),
+    /// Another set of things that it offers, or a menu for this parameter.
+    Offers,
+    Menu(Option<u32>, Vec<Item>),
+    /// The state for a preset file.
+    Kept(State),
 }
 
 /// Settings that an instance was last told or has reported.
@@ -83,14 +114,27 @@ struct Synced {
     values: HashMap<u32, f64>,
 }
 struct Audio {
-    link: Link,
+    way: Way,
     /// An answer is still to come, since then.
     owed: Option<Instant>,
+}
+/// How blocks reach the plugin.
+enum Way {
+    /// Over a connection, to whichever process it is in.
+    Line(Link),
+    /// By a call, as it is inside of the program.
+    Here(Arc<stage::Here>),
 }
 /// Reply and progress of the second connection.
 struct Talk {
     socket: UnixStream,
     replies: mpsc::Receiver<(u8, Vec<u8>)>,
+}
+impl Drop for Talk {
+    /// The listening thread holds on to the same connection.
+    fn drop(&mut self) {
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+    }
 }
 pub struct Instance {
     uid: u64,
@@ -101,11 +145,26 @@ pub struct Instance {
     /// Told whenever the status changes.
     changed: Condvar,
     audio: Mutex<Option<Audio>>,
-    child: Mutex<Option<Arc<Mutex<Child>>>>,
+    /// The process it is in, and the number it has there.
+    home: Mutex<Option<(Arc<Process>, u64)>>,
     has: Mutex<Opened>,
     words: Mutex<Vec<Word>>,
     jobs: Mutex<mpsc::Sender<Job>>,
     synced: Mutex<Synced>,
+    offers: Mutex<Offers>,
+    /// What it was last told about its track and its parameters.
+    told: Mutex<(Option<offers::Track>, Vec<offers::Mark>)>,
+    /// What it says in words, how bad each is, the last ones last.
+    said: Mutex<VecDeque<(i32, String)>>,
+    /// Exclusive messages from it that nobody has fetched yet, how many there
+    /// were, and how many were lost either way.
+    long: Mutex<long::Long>,
+    pub longs: AtomicU64,
+    pub dropped: AtomicU64,
+    /// The settings that it last reported, for when it has crashed.
+    last: Mutex<Option<(Vec<Param>, State)>>,
+    /// Something changed since then.
+    stirred: AtomicBool,
     /// Values for the next block.
     wishes: Mutex<Vec<(u32, f64)>>,
     wished: AtomicBool,
@@ -219,7 +278,16 @@ pub(super) fn lease(plugin: &Plugin, wanted: Wanted) -> Option<Lease> {
 /// Load what these plugins need, all at once, and wait for them for a while.
 /// The instances live for as long as what is returned.
 pub fn prepare<'a>(plugins: impl Iterator<Item = (&'a Plugin, Wanted)>) -> Vec<Arc<Instance>> {
-    let known = |p: &Plugin| find(p.uid()).filter(|i| i.is(p));
+    let tenant = TENANT.get();
+    // One that another playback still has is of no use to this one, which starts
+    // its own then. That is what has to be waited for.
+    let known = |p: &Plugin| {
+        let all = locked(&ALL);
+        all.iter().filter_map(Weak::upgrade).find(|i| {
+            let now = locked(&i.tenant);
+            i.is(p) && (tenant == 0 || now.0 == tenant || now.1 == 0)
+        })
+    };
     let all: Vec<_> = plugins
         .filter(|(p, _)| p.uid() != 0)
         .map(|(p, wanted)| known(p).unwrap_or_else(|| Instance::start(p, wanted)))
@@ -270,6 +338,9 @@ impl Lease {
             Ok(true) => {
                 i.latency.store(to.latency, Relaxed);
                 i.tail.store(to.tail, Relaxed);
+                if !to.said.is_empty() {
+                    i.heard_long(&to.said);
+                }
                 let old = f32::from_bits(i.load.load(Relaxed));
                 let load = old + (to.load - old) * 0.02;
                 i.load.store(load.to_bits(), Relaxed);
@@ -280,10 +351,19 @@ impl Lease {
                 false
             }
             Err(e) => {
-                // The farewell takes longer than the mix has.
-                a.link.failed = true;
-                bury(&a.link.child);
-                i.fail(format!("{e:#}"));
+                let mut why = format!("{e:#}");
+                if let Way::Line(link) = &mut a.way {
+                    link.failed = true;
+                    // The farewell takes longer than the mix has. A process that
+                    // others are in only ends if it does not answer.
+                    if !(link.told && link.process.is_shared()) {
+                        if why == late().to_string() {
+                            why = link.process.give_up(link.who).unwrap_or(why);
+                        }
+                        bury(&link.process, link.who);
+                    }
+                }
+                i.fail(why);
                 false
             }
         }
@@ -298,52 +378,63 @@ impl Audio {
         to: &mut Received,
         patience: Duration,
     ) -> Result<bool> {
-        if self.link.failed {
+        let link = match &mut self.way {
+            Way::Line(link) => link,
+            Way::Here(here) => {
+                let Some((done, turn)) = here.block(message, patience) else {
+                    return Ok(false);
+                };
+                done?;
+                to.read_more(&turn.reply, outs, pcm)?;
+                return Ok(true);
+            }
+        };
+        if link.failed {
             return Ok(false);
         }
         if let Some(since) = self.owed {
             // Not worth waiting for. A look is enough.
-            if !self.link.answer(Some(Duration::from_micros(1)))? {
+            if !link.answer(Some(Duration::from_micros(1)))? {
                 ensure!(since.elapsed() < HANG, late());
                 return Ok(false);
             }
-            self.link.finish()?;
+            link.finish()?;
             self.owed = None;
         }
         let began = Instant::now();
-        self.link.ask(helper::ALSO, message, HANG)?;
+        link.ask(helper::MORE, message, HANG)?;
         loop {
             let left = patience.saturating_sub(began.elapsed());
             if left.is_zero() {
                 self.owed = Some(began);
                 return Ok(false);
             }
-            if self.link.answer(Some(left))? {
+            if link.answer(Some(left))? {
                 break;
             }
         }
-        self.link.finish()?;
-        to.read(&self.link.reply, outs, pcm)?;
+        link.finish()?;
+        to.read_more(&link.reply, outs, pcm)?;
         Ok(true)
     }
 }
 /// Ends a process, on a thread that has the time to wait for it.
-fn bury(child: &Arc<Mutex<Child>>) {
-    let _ = locked(grave()).send(child.clone());
+fn bury(process: &Arc<Process>, who: u64) {
+    let _ = locked(grave()).send((process.clone(), who));
 }
+type Grave = Mutex<mpsc::Sender<(Arc<Process>, u64)>>;
 /// The way to that thread. It is started along with the first instance.
-fn grave() -> &'static Mutex<mpsc::Sender<Arc<Mutex<Child>>>> {
-    static GRAVE: std::sync::OnceLock<Mutex<mpsc::Sender<Arc<Mutex<Child>>>>> =
-        std::sync::OnceLock::new();
+fn grave() -> &'static Grave {
+    static GRAVE: std::sync::OnceLock<Grave> = std::sync::OnceLock::new();
     GRAVE.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Arc<Mutex<Child>>>();
+        let (tx, rx) = mpsc::channel::<(Arc<Process>, u64)>();
         let _ = thread::Builder::new()
             .name("plugin-end".into())
             .spawn(move || {
-                for child in rx {
+                for (process, who) in rx {
                     // One that crashed says how, if it gets a moment.
                     thread::sleep(Duration::from_millis(50));
-                    super::end(&mut locked(&child));
+                    process.end(who);
                 }
             });
         Mutex::new(tx)
@@ -372,7 +463,7 @@ impl Instance {
             status: Mutex::new(Status::Loading),
             changed: Condvar::new(),
             audio: Mutex::new(None),
-            child: Mutex::new(None),
+            home: Mutex::new(None),
             has: Mutex::new(plugin.has.clone()),
             words: Mutex::default(),
             jobs: Mutex::new(tx),
@@ -380,6 +471,14 @@ impl Instance {
                 state: plugin.state.clone(),
                 values: plugin.params.iter().map(|p| (p.id, p.value)).collect(),
             }),
+            offers: Mutex::default(),
+            told: Mutex::default(),
+            said: Mutex::default(),
+            long: Mutex::default(),
+            longs: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            last: Mutex::default(),
+            stirred: AtomicBool::new(false),
             wishes: Mutex::default(),
             wished: AtomicBool::new(false),
             texts: Mutex::default(),
@@ -477,12 +576,14 @@ impl Instance {
     pub fn order(&self, job: Job) {
         let _ = locked(&self.jobs).send(job);
     }
-    /// Move a parameter from the next block on.
+    /// How long a block may wait for it.
     #[cfg(test)]
     pub fn hurry(&self, milliseconds: u32) {
         self.patience.store(milliseconds, Relaxed);
     }
+    /// Move a parameter from the next block on.
     pub fn set(&self, id: u32, value: f64) {
+        self.stirred.store(true, Relaxed);
         locked(&self.synced).values.insert(id, value);
         let mut all = locked(&self.wishes);
         all.retain(|w| w.0 != id);
@@ -506,13 +607,75 @@ impl Instance {
         self.wished.store(false, Release);
         for (id, value) in all {
             let data = [&id.to_ne_bytes()[..], &value.to_ne_bytes()].concat();
-            a.link.request(helper::SET, &data, OPEN_TIMEOUT)?;
+            match &mut a.way {
+                Way::Line(link) => drop(link.request(helper::SET, &data, OPEN_TIMEOUT)?),
+                Way::Here(here) => here.effect.set(id, value),
+            }
         }
         Ok(())
     }
     /// The plugin itself has moved a parameter, so it need not be told.
     pub fn heard(&self, id: u32, value: f64) {
         locked(&self.synced).values.insert(id, value);
+    }
+    /// What it offers besides its sound, as far as it has told.
+    pub fn offers(&self) -> Offers {
+        locked(&self.offers).clone()
+    }
+    /// A look at it without a copy.
+    pub fn offered<T>(&self, look: impl FnOnce(&Offers) -> T) -> T {
+        look(&locked(&self.offers))
+    }
+    /// Tells the plugin what is around it, if that is news to it.
+    pub fn introduce(&self, track: offers::Track, marks: Vec<offers::Mark>) {
+        let (shows, wants) = self.offered(|o| (o.marks, o.track));
+        let mut told = locked(&self.told);
+        if wants && told.0.as_ref() != Some(&track) {
+            told.0 = Some(track.clone());
+            self.order(Job::Tell(Tell::Track(track)));
+        }
+        if shows && told.1 != marks {
+            told.1.clone_from(&marks);
+            self.order(Job::Tell(Tell::Marks(marks)));
+        }
+    }
+    /// What it has said in words, the last ones last.
+    pub fn sayings(&self) -> Vec<(i32, String)> {
+        locked(&self.said).iter().cloned().collect()
+    }
+    /// Exclusive messages that it sent since the last time.
+    pub fn exclusive(&self) -> Vec<Vec<u8>> {
+        let mut all = locked(&self.long);
+        let out = all.iter().map(|m| m.1.to_vec()).collect();
+        all.clear();
+        out
+    }
+    /// Called by the mix, which does not wait.
+    fn heard_long(&self, said: &long::Long) {
+        self.longs.fetch_add(said.iter().count() as u64, Relaxed);
+        self.dropped.fetch_add(said.dropped.into(), Relaxed);
+        if let Ok(mut all) = self.long.try_lock() {
+            // Once nobody listens, the last ones are not worth more.
+            all.add(said, Some(0));
+        }
+    }
+    /// The settings that the plugin had last, as far as it told, for after a
+    /// crash. None if nothing is known that `plugin` does not say already.
+    pub fn last(&self, plugin: &Plugin) -> Option<Plugin> {
+        let (params, state) = locked(&self.last).clone()?;
+        let mut new = plugin.clone();
+        new.absorb(params, state);
+        // Whatever moved since is known by its value.
+        let synced = locked(&self.synced);
+        for p in &mut new.params {
+            if let Some(value) = synced.values.get(&p.id).filter(|v| v.is_finite()) {
+                p.value = value.clamp(p.min, p.max);
+            }
+        }
+        (new.valid() && new != *plugin).then_some(new)
+    }
+    fn take_down(&self, params: Vec<Param>, state: State) {
+        *locked(&self.last) = Some((params, state));
     }
     /// What each parameter was last told to be, or told to be itself.
     pub fn values(&self) -> HashMap<u32, f64> {
@@ -565,10 +728,24 @@ impl Instance {
     }
     /// End the process at once.
     fn end(&self) {
-        let child = locked(&self.child).clone();
-        if let Some(child) = child {
-            super::end(&mut locked(&child));
+        let home = locked(&self.home).clone();
+        if let Some((process, who)) = home {
+            process.end(who);
         }
+    }
+    /// Whether it runs inside of the program.
+    pub fn inside(&self) -> bool {
+        locked(&self.home).as_ref().is_some_and(|h| h.0.is_inside())
+    }
+    /// It stopped because another plugin in its process did.
+    pub fn taken_along(&self) -> bool {
+        let home = locked(&self.home).clone();
+        home.is_some_and(|(process, who)| process.blames_another(who))
+    }
+    /// The others in its process, or those that were in it when it ended.
+    pub fn others(&self) -> Vec<(u64, String)> {
+        let home = locked(&self.home).clone();
+        home.map_or(vec![], |(process, who)| process.others(who))
     }
 }
 impl Drop for Instance {
@@ -576,6 +753,9 @@ impl Drop for Instance {
     /// takes a moment, which nobody here has to wait for.
     fn drop(&mut self) {
         let audio = self.audio.get_mut().unwrap_or_else(|e| e.into_inner());
+        if let Some((process, who)) = locked(&self.home).as_ref().filter(|h| h.0.is_shared()) {
+            process.leave(*who);
+        }
         if let Some(audio) = audio.take() {
             let close = move || drop(audio);
             // Tests notice a child that ends in the wrong way.
@@ -607,9 +787,18 @@ fn desk(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted, jobs: &mpsc::Recei
             return;
         }
     };
-    let mut waiting = VecDeque::new();
+    let mut waiting = VecDeque::from([Job::Offers]);
+    let mut due = Instant::now() + TAKE_DOWN;
     // Ends with the instance, which holds the other end.
-    while let Some(job) = waiting.pop_front().or_else(|| jobs.recv().ok()) {
+    loop {
+        let job = match waiting.pop_front() {
+            Some(job) => job,
+            None => match jobs.recv_timeout(TAKE_DOWN) {
+                Ok(job) => job,
+                Err(mpsc::RecvTimeoutError::Timeout) => Job::Deliver,
+                Err(_) => return,
+            },
+        };
         waiting.extend(jobs.try_iter());
         let Some(i) = to.upgrade() else { return };
         if matches!(job, Job::Save) && waiting.iter().any(|j| matches!(j, Job::Save)) {
@@ -620,16 +809,24 @@ fn desk(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted, jobs: &mpsc::Recei
                 i.say(Word::Problem(format!("{e:#}")));
             }
         }
+        if Instant::now() >= due && i.status() == Status::Running {
+            let began = Instant::now();
+            // Only once it has something else to say than the last time.
+            if i.stirred.swap(false, Relaxed) {
+                let _ = i
+                    .snapshot(&talk)
+                    .map(|(params, state)| i.take_down(params, state));
+            }
+            due = Instant::now() + TAKE_DOWN.max(began.elapsed() * TAKE_DOWN_REST);
+        }
     }
 }
 fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
     // Refused before there is even a process, if nobody approved the file.
     let request = plugin.request(false, true, wanted)?;
-    let (socket, other) = UnixStream::pair()?;
-    let mut link = Link::spawn(Some(&other))?;
-    drop(other);
+    let (mut link, socket) = Link::place(plugin, false)?;
     if let Some(i) = to.upgrade() {
-        *locked(&i.child) = Some(link.child.clone());
+        *locked(&i.home) = Some((link.process.clone(), link.who));
     }
     let has = link
         .open(&request, plugin.state.bytes()?)
@@ -644,6 +841,14 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
         "Plugin latency exceeds two seconds"
     );
     link.request(helper::LIVE, &[], OPEN_TIMEOUT)?;
+    let way = match stage::pick_up(link.who).filter(|_| link.process.is_inside()) {
+        Some(here) => {
+            // Its connection has done its part. The place in the list stays.
+            link.who = 0;
+            Way::Here(here)
+        }
+        None => Way::Line(link),
+    };
     let i = to.upgrade().context("No longer needed")?;
     let (tx, replies) = mpsc::channel();
     let ear = socket.try_clone()?;
@@ -653,7 +858,7 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
     i.latency.store(has.latency, Relaxed);
     i.tail.store(has.tail, Relaxed);
     *locked(&i.has) = has.clone();
-    *locked(&i.audio) = Some(Audio { link, owed: None });
+    *locked(&i.audio) = Some(Audio { way, owed: None });
     i.say(Word::Opened(has));
     i.set_status(Status::Running);
     Ok(Talk { socket, replies })
@@ -689,6 +894,12 @@ fn hear(to: &Weak<Instance>, mut socket: UnixStream, replies: &mpsc::Sender<(u8,
         match serde_json::from_slice(&data) {
             Ok(News::Failed(why)) => i.fail(why),
             Ok(news) => {
+                if matches!(
+                    news,
+                    News::Set(..) | News::Dirty | News::Values | News::End(_)
+                ) {
+                    i.stirred.store(true, Relaxed);
+                }
                 match &news {
                     News::Set(id, value) => i.heard(*id, *value),
                     News::Latency(frames) => {
@@ -696,7 +907,29 @@ fn hear(to: &Weak<Instance>, mut socket: UnixStream, replies: &mpsc::Sender<(u8,
                         locked(&i.has).latency = *frames;
                     }
                     News::Closed(_) => i.editing.store(false, Relaxed),
-                    News::Rescan => locked(&i.texts).clear(),
+                    News::Rescan | News::Texts => locked(&i.texts).clear(),
+                    News::Tail(frames) => {
+                        i.tail.store(*frames, Relaxed);
+                        locked(&i.has).tail = *frames;
+                    }
+                    News::Offers => i.order(Job::Offers),
+                    News::Shape => i.order(Job::Describe),
+                    News::Menu(param) => i.order(Job::Menu(*param)),
+                    News::Said(how, words) => {
+                        let mut all = locked(&i.said);
+                        if all.len() >= SAYINGS {
+                            all.pop_front();
+                        }
+                        all.push_back((*how, words.clone()));
+                    }
+                    News::Exclusive(all, dropped) => {
+                        let mut list = long::Long::default();
+                        all.iter().for_each(|m| {
+                            list.push(0, m);
+                        });
+                        list.dropped = *dropped;
+                        i.heard_long(&list);
+                    }
                     _ => {}
                 }
                 i.say(Word::News(news));
@@ -706,20 +939,9 @@ fn hear(to: &Weak<Instance>, mut socket: UnixStream, replies: &mpsc::Sender<(u8,
     }
     // The process is gone. How it ended says more than that it did.
     let Some(i) = to.upgrade() else { return };
-    let child = locked(&i.child).clone();
-    let end = Instant::now() + Duration::from_millis(500);
-    while let Some(child) = &child {
-        let status = locked(child).try_wait();
-        match status {
-            Ok(Some(status)) => {
-                i.fail(format!("The plugin process crashed ({status})"));
-                break;
-            }
-            Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(2)),
-            _ => break,
-        }
-    }
-    i.fail("The plugin process closed its connection".into());
+    let home = locked(&i.home).clone();
+    let Some((process, who)) = home else { return };
+    i.fail(process.explain(who, Duration::from_millis(500)));
 }
 
 impl Instance {
@@ -758,6 +980,23 @@ impl Instance {
             }
         }
     }
+    fn snapshot(&self, talk: &Talk) -> Result<(Vec<Param>, State)> {
+        let reply = self.ask(talk, helper::SNAPSHOT, &[])?;
+        let (params, state) = wire::read_state(&reply)?;
+        Ok((params, State::new(state)))
+    }
+    /// Asks what it offers now.
+    fn look(&self, talk: &Talk) -> Result<()> {
+        let reply = self.ask(talk, helper::OFFERS, &[])?;
+        let new: Offers = serde_json::from_slice(&reply)?;
+        let mut now = locked(&self.offers);
+        if *now != new {
+            *now = new;
+            drop(now);
+            self.say(Word::Offers);
+        }
+        Ok(())
+    }
     fn work(&self, talk: &Talk, job: Job) -> Result<()> {
         let with = |id: u32, rest: &[u8]| [&id.to_ne_bytes()[..], rest].concat();
         match job {
@@ -776,9 +1015,10 @@ impl Instance {
             Job::Deliver => self.deliver()?,
             Job::Save => {
                 self.deliver()?;
-                let reply = self.ask(talk, helper::SNAPSHOT, &[])?;
-                let (params, state) = wire::read_state(&reply)?;
-                self.say(Word::Saved(params, State::new(state)));
+                self.stirred.store(false, Relaxed);
+                let (params, state) = self.snapshot(talk)?;
+                self.take_down(params.clone(), state.clone());
+                self.say(Word::Saved(params, state));
             }
             Job::Params => {
                 let reply = self.ask(talk, helper::PARAMS, &[])?;
@@ -815,6 +1055,44 @@ impl Instance {
             }
             Job::Arrange(wanted) => {
                 self.ask(talk, helper::ARRANGE, &serde_json::to_vec(&wanted)?)?;
+                self.look(talk)?;
+            }
+            Job::Describe => {
+                let has = self.ask(talk, helper::DESCRIBE, &[])?;
+                let has: Opened = serde_json::from_slice(&has)?;
+                self.latency.store(has.latency, Relaxed);
+                *locked(&self.has) = has.clone();
+                self.say(Word::Opened(has));
+                self.look(talk)?;
+            }
+            Job::Offers => self.look(talk)?,
+            Job::Tell(what) => {
+                self.ask(talk, helper::TELL, &serde_json::to_vec(&what)?)?;
+                if matches!(what, Tell::Layout(_) | Tell::Program(..)) {
+                    self.look(talk)?;
+                }
+            }
+            Job::Menu(param) => {
+                let reply = self.ask(talk, helper::MENU, &serde_json::to_vec(&param)?)?;
+                self.say(Word::Menu(param, serde_json::from_slice(&reply)?));
+            }
+            Job::Exclusive(message) => {
+                let sent = self.ask(talk, helper::MESSAGE, &message);
+                if sent.is_err() {
+                    self.dropped.fetch_add(1, Relaxed);
+                }
+                sent?;
+            }
+            Job::Keep => {
+                self.deliver()?;
+                let state = self.ask(talk, helper::KEEP, &[Purpose::Preset as u8])?;
+                self.say(Word::Kept(State::new(&state)));
+            }
+            Job::Take(state) => {
+                let data = [&[Purpose::Preset as u8][..], &state].concat();
+                self.ask(talk, helper::TAKE, &data)?;
+                locked(&self.texts).clear();
+                self.say(Word::News(News::Dirty));
             }
         }
         Ok(())

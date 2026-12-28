@@ -13,7 +13,10 @@
 
 enum kind { LATE, LISTEN, MULTI, OCTAVE, MANY, BIG, HAND, BREAK, RING, PLACE, MONO, WIDE, MIDI, PRESETS, FLOAT, KINDS };
 static const char *const effect[] = {"audio-effect", NULL}, *const synth[] = {"instrument", NULL}, *const notes[] = {"note-effect", NULL};
-#define CLASS(id, name, features) {{1, 2, 0}, "org.trackcraft.studio." id, name, "TrackCraft", "", "", "", "1", "", features}
+#ifndef MAKER
+#define MAKER "TrackCraft"
+#endif
+#define CLASS(id, name, features) {{1, 2, 0}, "org.trackcraft.studio." id, name, MAKER, "", "", "", "1", "", features}
 static const clap_plugin_descriptor_t classes[KINDS] = {
     CLASS("late", "Late", effect), CLASS("listen", "Listen", effect), CLASS("multi", "Multi", synth), CLASS("octave", "Octave", notes),
     CLASS("many", "Many", effect), CLASS("big", "Big", effect), CLASS("hand", "Hand", effect), CLASS("break", "Break", effect),
@@ -241,7 +244,7 @@ static void give(const clap_process_t *d, uint32_t at, uint16_t type, const void
 static void turn(struct studio *s, const clap_process_t *d) {
     if (s->values[0] < .5) { s->turned = 0; return; }
     clap_event_param_gesture_t g = {.param_id = 1001};
-    if (!s->turned) give(d, 0, 6, &g, sizeof g);
+    if (!s->turned) give(d, 0, 7, &g, sizeof g);
     if (s->turned < 40) {
         s->values[1] = 2 + s->turned / 10.;
         clap_event_param_value_t v = {.param_id = 1001, .note_id = -1, .port_index = -1, .channel = -1, .key = -1, .value = s->values[1]};
@@ -250,7 +253,7 @@ static void turn(struct studio *s, const clap_process_t *d) {
         v.value = .5;
         give(d, 0, 5, &v, sizeof v);
     }
-    if (s->turned == 40) give(d, 0, 7, &g, sizeof g);
+    if (s->turned == 40) give(d, 0, 8, &g, sizeof g);
     s->turned++;
 }
 static void hear(struct studio *s, const clap_process_t *d, const clap_event_header_t *h) {

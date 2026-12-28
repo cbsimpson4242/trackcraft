@@ -201,6 +201,10 @@ impl Default for MidiState {
 }
 
 impl MidiState {
+    /// The names of keys have to be fetched again.
+    pub(super) fn pads_changed(&mut self) {
+        self.desk.pads = None;
+    }
     pub(super) fn learning_done(&mut self) {
         (self.learning, self.learn) = (false, None);
     }

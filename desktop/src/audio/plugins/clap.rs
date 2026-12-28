@@ -3,19 +3,26 @@
 use super::{
     editor::{self, View},
     helper::{
-        fits, tell, text, Block, Bus, Clock, Effect, Library, Midi, News, Note, Opened, Output,
-        Wanted, EDITING, LAYOUT, MAX_BUSES, RATE,
+        fits, in_order, text, Block, Bus, Clock, Effect, Library, Midi, News, Note, Opened, Output,
+        Wanted, LAYOUT, MAX_BUSES, RATE,
     },
+    long::Long,
+    offers::{Item, Mark as Shown, Offers, Purpose, Tell},
+    room::{self, Room},
     spread::Spread,
     *,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{c_char, c_int, c_ulong, c_void, CStr, CString},
     os::{fd::RawFd, unix::ffi::OsStrExt},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+    rc::{Rc, Weak},
+    sync::atomic::{AtomicU32, Ordering::SeqCst},
 };
+
+#[path = "clap_more.rs"]
+mod more;
 
 /// C `bool`, read as a byte so that no plugin value is invalid in Rust.
 type Bool = u8;
@@ -134,7 +141,16 @@ struct ExpressionEvent {
     key: i16,
     value: f64,
 }
+/// An exclusive message. The bytes belong to the block.
+#[repr(C)]
+struct LongEvent {
+    header: Header,
+    port: u16,
+    data: *const u8,
+    size: u32,
+}
 enum Played {
+    Long(LongEvent),
     Note(NoteEvent),
     Midi(MidiEvent),
     Expression(ExpressionEvent),
@@ -142,6 +158,7 @@ enum Played {
 impl Played {
     fn header(&self) -> &Header {
         match self {
+            Self::Long(e) => &e.header,
             Self::Note(e) => &e.header,
             Self::Midi(e) => &e.header,
             Self::Expression(e) => &e.header,
@@ -209,6 +226,9 @@ struct InputEvents {
 struct OutputEvents {
     context: *mut c_void,
     push: unsafe extern "C" fn(*const OutputEvents, *const Header) -> Bool,
+    /// Behind what the format knows of.
+    room: *const Room,
+    said: *mut Long,
 }
 #[repr(C)]
 struct Ports {
@@ -238,6 +258,8 @@ struct NotePortInfo {
 }
 const CLAP_NOTES: u32 = 1;
 const MIDI_NOTES: u32 = 2;
+/// MIDI where each note that moves has a channel to itself.
+const MPE_NOTES: u32 = 4;
 #[repr(C)]
 struct Params {
     count: unsafe extern "C" fn(*const Raw) -> u32,
@@ -322,7 +344,7 @@ const FD_READ: u32 = 1;
 const FD_WRITE: u32 = 2;
 const FD_ERROR: u32 = 4;
 
-// Host side. One plugin per process, so plain statics are enough.
+// Host side. What belongs to one plugin is in its `Room`, behind `data`.
 #[repr(C)]
 struct ClapHost {
     version: Version,
@@ -336,7 +358,6 @@ struct ClapHost {
     process: unsafe extern "C" fn(*const ClapHost),
     callback: unsafe extern "C" fn(*const ClapHost),
 }
-unsafe impl Sync for ClapHost {}
 type Notify = unsafe extern "C" fn(*const ClapHost);
 #[repr(C)]
 struct HostThreads {
@@ -384,54 +405,62 @@ struct HostFds {
     unregister: unsafe extern "C" fn(*const ClapHost, c_int) -> Bool,
 }
 
-static RESTART: AtomicBool = AtomicBool::new(false);
-static CALLBACK: AtomicBool = AtomicBool::new(false);
-static FLUSH: AtomicBool = AtomicBool::new(false);
-static RELOOK: AtomicBool = AtomicBool::new(false);
 thread_local!(static AUDIO: Cell<bool> = const { Cell::new(false) });
 thread_local!(static OWNER: Cell<bool> = const { Cell::new(false) });
 
+/// The room of the plugin that calls.
+pub(super) unsafe fn room<'a>(host: *const c_void) -> &'a Room {
+    &*(*host.cast::<ClapHost>()).data.cast::<Room>()
+}
+unsafe fn of<'a>(host: *const ClapHost) -> &'a Room {
+    room(host.cast())
+}
 unsafe extern "C" fn ignore(_: *const ClapHost) {}
-unsafe extern "C" fn ignore_flags(_: *const ClapHost, _: u32) {}
-/// Values that changed, or anything else about the parameters.
-unsafe extern "C" fn rescan(_: *const ClapHost, flags: u32) {
-    if flags & !1 != 0 {
-        tell(News::Rescan);
-    } else if flags != 0 {
-        tell(News::Values);
+/// Values, their words, or anything else about the parameters.
+unsafe extern "C" fn rescan(host: *const ClapHost, flags: u32) {
+    let room = of(host);
+    if flags & !0b11 != 0 {
+        room.tell(News::Rescan);
+        return;
+    }
+    if flags & 0b10 != 0 {
+        room.tell(News::Texts);
+    }
+    if flags & 1 != 0 {
+        room.tell(News::Values);
     }
 }
-unsafe extern "C" fn dirty(_: *const ClapHost) {
-    tell(News::Dirty);
+unsafe extern "C" fn dirty(host: *const ClapHost) {
+    of(host).tell(News::Dirty);
 }
 /// The latency is read again whenever the main thread has been at work.
-unsafe extern "C" fn look_again(_: *const ClapHost) {
-    RELOOK.store(true, SeqCst);
-    helper::wake();
+unsafe extern "C" fn look_again(host: *const ClapHost) {
+    of(host).ask(&of(host).relook);
 }
-unsafe extern "C" fn flush(_: *const ClapHost) {
-    FLUSH.store(true, SeqCst);
-    helper::wake();
+unsafe extern "C" fn flush(host: *const ClapHost) {
+    of(host).ask(&of(host).flush);
 }
-unsafe extern "C" fn rescan_ports(_: *const ClapHost, _: u32) {
-    RESTART.store(true, SeqCst);
-    helper::wake();
+unsafe extern "C" fn rescan_ports(host: *const ClapHost, _: u32) {
+    of(host).ask(&of(host).restart);
 }
-unsafe extern "C" fn ignore_clear(_: *const ClapHost, _: u32, _: u32) {}
-unsafe extern "C" fn ignore_log(_: *const ClapHost, _: i32, _: *const c_char) {}
 unsafe extern "C" fn unsupported(_: *const ClapHost, _: u32) -> Bool {
     0
 }
 unsafe extern "C" fn dialects(_: *const ClapHost) -> u32 {
-    CLAP_NOTES | MIDI_NOTES
+    CLAP_NOTES | MIDI_NOTES | MPE_NOTES
 }
-unsafe extern "C" fn restart(_: *const ClapHost) {
-    RESTART.store(true, SeqCst);
-    helper::wake();
+unsafe extern "C" fn rescan_notes(host: *const ClapHost, flags: u32) {
+    // Names are only looked at. Other ports need a new start.
+    if flags & 1 != 0 {
+        of(host).ask(&of(host).restart);
+    }
+    of(host).tell(News::Offers);
 }
-unsafe extern "C" fn callback(_: *const ClapHost) {
-    CALLBACK.store(true, SeqCst);
-    helper::wake();
+unsafe extern "C" fn restart(host: *const ClapHost) {
+    of(host).ask(&of(host).restart);
+}
+unsafe extern "C" fn callback(host: *const ClapHost) {
+    of(host).ask(&of(host).callback);
 }
 unsafe extern "C" fn is_main(_: *const ClapHost) -> Bool {
     (OWNER.get() && !AUDIO.get()).into()
@@ -440,37 +469,38 @@ unsafe extern "C" fn is_main(_: *const ClapHost) -> Bool {
 unsafe extern "C" fn is_audio(_: *const ClapHost) -> Bool {
     AUDIO.get().into()
 }
-unsafe extern "C" fn gui_resize(_: *const ClapHost, width: u32, height: u32) -> Bool {
-    editor::request_size(width, height).into()
+unsafe extern "C" fn gui_resize(host: *const ClapHost, width: u32, height: u32) -> Bool {
+    of(host).requests().resize(width, height).into()
 }
 unsafe extern "C" fn gui_show(_: *const ClapHost) -> Bool {
     1
 }
 /// An editor that hides itself is done.
-unsafe extern "C" fn gui_hide(_: *const ClapHost) -> Bool {
-    editor::request_close();
+unsafe extern "C" fn gui_hide(host: *const ClapHost) -> Bool {
+    of(host).requests().closed = true;
     1
 }
-unsafe extern "C" fn gui_closed(_: *const ClapHost, _: Bool) {
-    editor::request_close();
+unsafe extern "C" fn gui_closed(host: *const ClapHost, _: Bool) {
+    of(host).requests().closed = true;
 }
-unsafe extern "C" fn timer_register(_: *const ClapHost, period: u32, id: *mut u32) -> Bool {
+unsafe extern "C" fn timer_register(host: *const ClapHost, period: u32, id: *mut u32) -> Bool {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     *id = NEXT.fetch_add(1, SeqCst);
-    editor::add_timer(*id as usize, period.into());
+    of(host).requests().add_timer(*id as usize, period.into());
     1
 }
-unsafe extern "C" fn timer_unregister(_: *const ClapHost, id: u32) -> Bool {
-    (editor::remove_timer(id as usize) > 0).into()
+unsafe extern "C" fn timer_unregister(host: *const ClapHost, id: u32) -> Bool {
+    (of(host).requests().remove_timer(id as usize) > 0).into()
 }
-unsafe extern "C" fn fd_register(_: *const ClapHost, fd: c_int, flags: u32) -> Bool {
-    editor::add_watch(0, fd, flags & FD_READ != 0, flags & FD_WRITE != 0).into()
+unsafe extern "C" fn fd_register(host: *const ClapHost, fd: c_int, flags: u32) -> Bool {
+    let (read, write) = (flags & FD_READ != 0, flags & FD_WRITE != 0);
+    of(host).requests().add_watch(0, fd, read, write).into()
 }
 unsafe extern "C" fn fd_modify(host: *const ClapHost, fd: c_int, flags: u32) -> Bool {
     (fd_unregister(host, fd) != 0 && fd_register(host, fd, flags) != 0).into()
 }
-unsafe extern "C" fn fd_unregister(_: *const ClapHost, fd: c_int) -> Bool {
-    (editor::remove_watch(0, Some(fd)) > 0).into()
+unsafe extern "C" fn fd_unregister(host: *const ClapHost, fd: c_int) -> Bool {
+    (of(host).requests().remove_watch(0, Some(fd)) > 0).into()
 }
 static GUI: HostGui = HostGui {
     hints_changed: ignore,
@@ -494,7 +524,7 @@ static THREADS: HostThreads = HostThreads {
 };
 static PARAMS: HostParams = HostParams {
     rescan,
-    clear: ignore_clear,
+    clear: more::clear,
     flush,
 };
 static PORTS: HostPorts = HostPorts {
@@ -503,28 +533,32 @@ static PORTS: HostPorts = HostPorts {
 };
 static NOTE_PORTS: HostNotePorts = HostNotePorts {
     dialects,
-    rescan: ignore_flags,
+    rescan: rescan_notes,
 };
-static LOG: HostLog = HostLog(ignore_log);
+static LOG: HostLog = HostLog(more::log);
 static STATE: HostNotify = HostNotify(dirty);
 static LATENCY: HostNotify = HostNotify(look_again);
-static TAIL: HostNotify = HostNotify(ignore);
-static HOST: ClapHost = ClapHost {
-    version: Version(1, 2, 2),
-    data: null_mut(),
-    name: c"TrackCraft".as_ptr(),
-    vendor: c"TrackCraft contributors".as_ptr(),
-    url: c"".as_ptr(),
-    revision: c"0.3".as_ptr(),
-    extension: host_extension,
-    restart,
-    process: ignore,
-    callback,
-};
-unsafe extern "C" fn host_extension(_: *const ClapHost, id: *const c_char) -> *const c_void {
+static TAIL: HostNotify = HostNotify(look_again);
+/// The host as one plugin sees it. The room has to outlive the plugin.
+fn host(room: &Arc<Room>) -> Box<ClapHost> {
+    Box::new(ClapHost {
+        version: Version(1, 2, 2),
+        data: Arc::as_ptr(room).cast_mut().cast(),
+        name: c"TrackCraft".as_ptr(),
+        vendor: c"TrackCraft contributors".as_ptr(),
+        url: c"".as_ptr(),
+        revision: c"0.3".as_ptr(),
+        extension: host_extension,
+        restart,
+        process: ignore,
+        callback,
+    })
+}
+unsafe extern "C" fn host_extension(host: *const ClapHost, id: *const c_char) -> *const c_void {
     if id.is_null() {
         return null();
     }
+    let editing = of(host).editing.load(SeqCst);
     match CStr::from_ptr(id).to_bytes() {
         b"clap.thread-check" => (&raw const THREADS).cast(),
         b"clap.params" => (&raw const PARAMS).cast(),
@@ -535,10 +569,10 @@ unsafe extern "C" fn host_extension(_: *const ClapHost, id: *const c_char) -> *c
         b"clap.latency" => (&raw const LATENCY).cast(),
         b"clap.tail" => (&raw const TAIL).cast(),
         b"clap.preset-load/2" | b"clap.preset-load.draft/2" => super::presets::host_load(),
-        b"clap.gui" if EDITING.load(SeqCst) => (&raw const GUI).cast(),
-        b"clap.timer-support" if EDITING.load(SeqCst) => (&raw const TIMERS).cast(),
-        b"clap.posix-fd-support" if EDITING.load(SeqCst) => (&raw const FDS).cast(),
-        _ => null(),
+        b"clap.gui" if editing => (&raw const GUI).cast(),
+        b"clap.timer-support" => (&raw const TIMERS).cast(),
+        b"clap.posix-fd-support" => (&raw const FDS).cast(),
+        id => more::host_part(id),
     }
 }
 
@@ -559,6 +593,7 @@ unsafe extern "C" fn take(list: *const OutputEvents, event: *const Header) -> Bo
         return 0;
     };
     let out = (*list).context.cast::<Vec<Midi>>().as_mut();
+    let room = &*(*list).room;
     let send = |data| {
         if let Some(out) = out {
             if out.len() < MAX_NOTES {
@@ -582,12 +617,24 @@ unsafe extern "C" fn take(list: *const OutputEvents, event: *const Header) -> Bo
             });
         }
         10 => send((*event.cast::<MidiEvent>()).data),
+        11 => {
+            let e = &*event.cast::<LongEvent>();
+            let Some(said) = (*list).said.as_mut() else {
+                return 0;
+            };
+            let data = match e.data.is_null() {
+                true => &[][..],
+                false => std::slice::from_raw_parts(e.data, e.size as usize),
+            };
+            let at = h.time.min(MAX_FRAMES as u32 - 1) as u16;
+            return said.push(at, data).into();
+        }
         5 => {
             let e = &*event.cast::<ParamValue>();
-            tell(News::Set(e.id, e.value));
+            room.tell(News::Set(e.id, e.value));
         }
-        6 => tell(News::Begin((*event.cast::<GestureEvent>()).id)),
-        7 => tell(News::End((*event.cast::<GestureEvent>()).id)),
+        7 => room.tell(News::Begin((*event.cast::<GestureEvent>()).id)),
+        8 => room.tell(News::End((*event.cast::<GestureEvent>()).id)),
         _ => return 0,
     }
     1
@@ -614,7 +661,24 @@ pub struct Module {
     entry: *const Entry,
     factory: *const Factory,
 }
+thread_local! {
+    /// Files that are open. Each is to be started once, however many of its
+    /// plugins live here.
+    static OPEN: RefCell<Vec<(Mark, Weak<Module>)>> = const { RefCell::new(vec![]) };
+}
 impl Module {
+    fn shared(mark: &Mark) -> Result<Rc<Self>> {
+        let known = OPEN.with_borrow_mut(|all| {
+            all.retain(|m| m.1.strong_count() > 0);
+            all.iter().find(|m| m.0 == *mark)?.1.upgrade()
+        });
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let new = Rc::new(Self::open(mark)?);
+        OPEN.with_borrow_mut(|all| all.push((mark.clone(), Rc::downgrade(&new))));
+        Ok(new)
+    }
     fn open(mark: &Mark) -> Result<Self> {
         OWNER.set(true);
         let entry: *const Entry = Library::open(&mark.binary)?
@@ -671,6 +735,7 @@ pub fn scan(mark: &Mark) -> Result<(Vec<Class>, Module)> {
             .map(|d| Class {
                 id: text(d.id),
                 name: text(d.name),
+                maker: text(d.vendor),
             })
             .filter(|c| !c.id.is_empty())
             .collect()
@@ -683,12 +748,26 @@ pub fn scan(mark: &Mark) -> Result<(Vec<Class>, Module)> {
 struct Voice {
     inputs: Vec<Bus>,
     outputs: Vec<Bus>,
+    /// What the format wants to know of them, written anew for each block.
+    buffers: [Vec<Buffer>; 2],
     events: Events,
     touches: Vec<Touch>,
     /// Channels of notes that move, for a plugin that only takes MIDI.
     spread: Spread,
     active: bool,
     running: bool,
+}
+impl Voice {
+    /// For what a block usually brings, as the thread for audio may not make it.
+    fn make_room(&mut self) {
+        let [a, b] = &mut self.buffers;
+        a.reserve(self.inputs.len());
+        b.reserve(self.outputs.len());
+        self.events.params.reserve(1024);
+        self.events.notes.reserve(1024);
+        self.events.order.reserve(2048);
+        self.touches.reserve(1024);
+    }
 }
 // Field order is not enough for teardown, see `Drop`.
 pub struct Clap {
@@ -699,15 +778,26 @@ pub struct Clap {
     notes: Option<(u16, u32)>,
     /// It takes MIDI beside its own kind of notes.
     midi: Cell<bool>,
+    /// It only takes notes that have a channel to themselves.
+    mpe: Cell<bool>,
     /// Names of the further outputs, and whether another input can listen.
-    outs: Vec<Output>,
-    side: bool,
+    shape: RefCell<(Vec<Output>, bool)>,
+    /// The layout of channels that was chosen, the ports that are switched off,
+    /// and the buses in use.
+    layout: Cell<Option<u32>>,
+    can: RefCell<Vec<usize>>,
+    shut: RefCell<Vec<(bool, u32)>>,
+    wanted: Cell<Wanted>,
+    /// What was last shown on its parameters.
+    marked: RefCell<Vec<Shown>>,
     sends_notes: bool,
     /// The latency, which only the main thread may ask for.
     late: AtomicU32,
     /// Set while the plugin's editor exists, with whether it floats.
     gui: Cell<Option<(*const Gui, bool)>>,
-    module: Module,
+    module: Rc<Module>,
+    room: Arc<Room>,
+    _host: Box<ClapHost>,
 }
 // The plugin sees to it that its audio thread and its main thread do not
 // disturb each other. Whatever is kept here for both is behind the lock, and
@@ -715,10 +805,11 @@ pub struct Clap {
 unsafe impl Send for Clap {}
 unsafe impl Sync for Clap {}
 impl Clap {
-    pub fn open(mark: &Mark, id: &str, saved: &[u8], changes: &[(u32, f64)]) -> Result<Self> {
-        let module = Module::open(mark)?;
-        let id = CString::new(id)?;
-        let fx = unsafe { ((*module.factory).create)(module.factory, &HOST, id.as_ptr()) };
+    pub fn open(request: &OpenRequest, saved: &[u8], room: Arc<Room>) -> Result<Self> {
+        let module = Module::shared(&request.mark)?;
+        let id = CString::new(request.id.as_str())?;
+        let host = host(&room);
+        let fx = unsafe { ((*module.factory).create)(module.factory, &*host, id.as_ptr()) };
         ensure!(!fx.is_null(), "The file no longer contains this plugin");
         let mut p = Self {
             fx,
@@ -726,12 +817,19 @@ impl Clap {
             instrument: false,
             notes: None,
             midi: Cell::new(false),
-            outs: vec![],
-            side: false,
+            mpe: Cell::new(false),
+            shape: RefCell::default(),
+            layout: Cell::new(None),
+            can: RefCell::default(),
+            shut: RefCell::default(),
+            wanted: Cell::new(request.wanted),
+            marked: RefCell::default(),
             sends_notes: false,
             late: AtomicU32::new(0),
             gui: Cell::new(None),
             module,
+            room,
+            _host: host,
         };
         ensure!(
             unsafe { ((*fx).init)(fx) } != 0,
@@ -741,14 +839,20 @@ impl Clap {
         p.instrument = p.notes.is_some()
             && (p.featured(b"instrument") || p.featured(b"note-effect") || p.port_count(true) == 0);
         p.sends_notes = p.note_out();
-        p.layout()?;
-        if !saved.is_empty() {
-            p.restore(saved)?;
+        if let Some(id) = request.layout {
+            // One that is not there any more is no reason to be silent.
+            let _ = p.select(id);
         }
-        for &(id, value) in changes {
+        p.layout()?;
+        p.hire();
+        if !saved.is_empty() {
+            p.load_for(Purpose::Project, saved)?;
+        }
+        for &(id, value) in &request.changes {
             p.set(id, value);
         }
         p.flush();
+        p.activate_ports(request.wanted, true);
         p.start(&mut p.voice())?;
         Ok(p)
     }
@@ -772,32 +876,48 @@ impl Clap {
         );
         Ok(())
     }
+    fn plain_state(&self) -> Result<Vec<u8>> {
+        let mut data = vec![];
+        if let Some(state) = self.extension::<SavedState>(c"clap.state") {
+            let stream = OutputStream {
+                data: &mut data,
+                write,
+            };
+            ensure!(
+                unsafe { ((*state).save)(self.fx, &stream) } != 0,
+                "The plugin cannot save its state"
+            );
+        }
+        Ok(data)
+    }
     /// Hand over parameters while nothing is processed.
     fn flush(&self) {
         let mut voice = self.voice();
         let Some(params) = self.extension::<Params>(c"clap.params") else {
             return;
         };
-        if voice.events.params.is_empty() && !FLUSH.swap(false, SeqCst) {
+        if voice.events.params.is_empty() && !self.room.flush.swap(false, SeqCst) {
             return;
         }
         voice.events.arrange();
-        let (input, output) = events(&voice.events, null_mut());
+        let (input, output) = events(&voice.events, null_mut(), null_mut(), &self.room);
         unsafe { ((*params).flush)(self.fx, &input, &output) };
         voice.events.clear();
     }
     /// Read the audio ports, at first and whenever they change.
-    fn layout(&mut self) -> Result<()> {
+    fn layout(&self) -> Result<()> {
         let (inputs, outputs) = (self.buses(true)?, self.buses(false)?);
-        self.side = inputs.get(1).is_some_and(|b| !b.data.is_empty());
-        self.outs = (1..outputs.len())
+        let side = inputs.get(1).is_some_and(|b| !b.data.is_empty());
+        let outs = (1..outputs.len())
             .map(|i| Output {
                 name: self.port(false, i as u32).map_or(String::new(), |p| p.0),
                 channels: outputs[i].data.len() as u8,
             })
             .collect();
+        *self.shape.borrow_mut() = (outs, side);
         let mut voice = self.voice();
         (voice.inputs, voice.outputs) = (inputs, outputs);
+        voice.make_room();
         Ok(())
     }
     fn port(&self, input: bool, i: u32) -> Option<(String, usize)> {
@@ -816,8 +936,26 @@ impl Clap {
     }
 
     fn extension<T>(&self, id: &CStr) -> Option<*const T> {
-        let p: *const T = unsafe { ((*self.fx).extension)(self.fx, id.as_ptr()) }.cast();
-        (!p.is_null()).then_some(p)
+        unsafe { extension(self.fx, id) }
+    }
+    /// Does something while the plugin is deactivated, and brings it back with
+    /// whatever ports it has then. What is heard fades out and in again.
+    fn rested(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let _change = self.room.change();
+        let mut voice = self.voice();
+        self.stop(&mut voice);
+        let done = work();
+        drop(voice);
+        let before = self.shape.borrow().clone();
+        self.layout()?;
+        self.activate_ports(self.wanted.get(), true);
+        let mut voice = self.voice();
+        self.start(&mut voice)?;
+        self.room.veil.open(self.latency());
+        if *self.shape.borrow() != before {
+            self.room.tell(News::Shape);
+        }
+        done
     }
 
     fn featured(&self, wanted: &[u8]) -> bool {
@@ -840,11 +978,13 @@ impl Clap {
             if unsafe { ((*ports).get)(self.fx, i, 1, &mut info) } == 0 {
                 return None;
             }
-            self.midi.set(info.dialects & MIDI_NOTES != 0);
-            [CLAP_NOTES, MIDI_NOTES]
+            self.midi.set(info.dialects & (MIDI_NOTES | MPE_NOTES) != 0);
+            self.mpe.set(info.dialects & (CLAP_NOTES | MIDI_NOTES) == 0);
+            [CLAP_NOTES, MIDI_NOTES, MPE_NOTES]
                 .into_iter()
                 .find(|d| info.dialects & d != 0)
-                .map(|d| (i as u16, d))
+                // The last two are both MIDI.
+                .map(|d| (i as u16, d.min(MIDI_NOTES)))
         })
     }
 
@@ -873,7 +1013,8 @@ impl Clap {
 
     fn start(&self, voice: &mut Voice) -> Result<()> {
         unsafe {
-            RESTART.store(false, SeqCst);
+            self.room.restart.store(false, SeqCst);
+            self.try_ports();
             voice.active = ((*self.fx).activate)(self.fx, RATE, 1, MAX_FRAMES as u32) != 0;
             ensure!(voice.active, "The plugin cannot run at 48 kHz");
             AUDIO.set(true);
@@ -902,8 +1043,18 @@ impl Clap {
     }
 }
 
-/// `heard` takes the notes that the plugin sends, unless it is null.
-fn events(list: &Events, heard: *mut Vec<Midi>) -> (InputEvents, OutputEvents) {
+unsafe fn extension<T>(fx: *const Raw, id: &CStr) -> Option<*const T> {
+    let p: *const T = ((*fx).extension)(fx, id.as_ptr()).cast();
+    (!p.is_null()).then_some(p)
+}
+/// `heard` takes the notes that the plugin sends, and `said` its exclusive
+/// messages, unless they are null.
+fn events(
+    list: &Events,
+    heard: *mut Vec<Midi>,
+    said: *mut Long,
+    room: &Room,
+) -> (InputEvents, OutputEvents) {
     (
         InputEvents {
             list,
@@ -913,21 +1064,27 @@ fn events(list: &Events, heard: *mut Vec<Midi>) -> (InputEvents, OutputEvents) {
         OutputEvents {
             context: heard.cast(),
             push: take,
+            room,
+            said,
         },
     )
 }
 
-fn buffers(buses: &mut [Bus]) -> Vec<Buffer> {
-    buses
-        .iter_mut()
-        .map(|b| Buffer {
+fn buffers(buses: &mut [Bus], frames: usize, out: &mut Vec<Buffer>) {
+    out.clear();
+    out.extend(buses.iter_mut().map(|b| {
+        // Channels that are silent all through say so.
+        let quiet = |c: &Vec<f32>| c[..frames].iter().all(|x| *x == 0.);
+        let quiet = b.data.iter().enumerate().filter(|(_, c)| quiet(c));
+        let mask = quiet.fold(0, |mask, (i, _)| mask | 1 << i);
+        Buffer {
             data32: b.pointers(),
             data64: null_mut(),
             channels: b.data.len() as u32,
             latency: 0,
-            constant_mask: 0,
-        })
-        .collect()
+            constant_mask: mask,
+        }
+    }));
 }
 
 fn played(note: &Note, port: u16, dialect: u32) -> Played {
@@ -1060,18 +1217,21 @@ fn changed(at: u16, id: u32, value: f64) -> ParamValue {
 }
 
 impl Effect for Clap {
+    fn room(&self) -> &Arc<Room> {
+        &self.room
+    }
     fn describe(&self) -> Opened {
         Opened {
             latency: self.latency(),
             tail: self.tail(),
             instrument: self.instrument,
-            side: self.side,
+            side: self.shape.borrow().1,
             hears: self.notes.is_some(),
             sends: self.sends_notes,
             silent: self.voice().outputs.is_empty(),
             editor: self.extension::<Gui>(c"clap.gui").is_some(),
             presets: self.module.lists_presets(),
-            outs: self.outs.clone(),
+            outs: self.shape.borrow().0.clone(),
         }
     }
 
@@ -1084,29 +1244,37 @@ impl Effect for Clap {
     }
 
     fn tend(&self) -> Result<()> {
-        if RELOOK.swap(false, SeqCst) {
+        if self.room.relook.swap(false, SeqCst) {
             self.late.store(self.frames(c"clap.latency"), SeqCst);
+            self.room.tell(News::Tail(self.tail()));
         }
-        if CALLBACK.swap(false, SeqCst) {
+        if self.room.callback.swap(false, SeqCst) {
             unsafe { ((*self.fx).on_main_thread)(self.fx) };
         }
-        if RESTART.swap(false, SeqCst) {
-            let mut voice = self.voice();
-            self.stop(&mut voice);
+        if self.room.restart.swap(false, SeqCst) {
             // The plugin may have new ports by now.
-            let (inputs, outputs) = (self.buses(true)?, self.buses(false)?);
-            (voice.inputs, voice.outputs) = (inputs, outputs);
-            self.start(&mut voice)?;
+            self.rested(|| Ok(()))?;
         }
         Ok(())
     }
     fn restless(&self) -> bool {
-        FLUSH.load(SeqCst) || !self.voice().events.params.is_empty()
+        self.room.longs.load(SeqCst)
+            || self.room.flush.load(SeqCst)
+            || !self.voice().events.params.is_empty()
     }
 
     fn arrange(&self, wanted: Wanted) -> Result<()> {
         if let Some(mode) = self.extension::<RenderMode>(c"clap.render") {
             unsafe { ((*mode).set)(self.fx, wanted.offline.into()) };
+        }
+        self.wanted.set(wanted);
+        match self.ports_differ(wanted) {
+            Some(true) => self.rested(|| Ok(()))?,
+            Some(false) => {
+                let _voice = self.voice();
+                self.activate_ports(wanted, false);
+            }
+            None => {}
         }
         Ok(())
     }
@@ -1128,8 +1296,9 @@ impl Effect for Clap {
         voice.events.notes.clear();
         if let Some((port, dialect)) = self.notes {
             let list = &mut voice.events.notes;
-            let touches = std::mem::take(&mut voice.touches);
-            if dialect == MIDI_NOTES && (voice.spread.on() || !touches.is_empty()) {
+            let mut touches = std::mem::take(&mut voice.touches);
+            let moves = self.mpe.get() || voice.spread.on() || !touches.is_empty();
+            if dialect == MIDI_NOTES && moves {
                 voice.spread.run(b.notes, &touches, |at, data| {
                     let mut e = midi(at, port, [0; 3]);
                     e.data[..data.len()].copy_from_slice(data);
@@ -1137,15 +1306,18 @@ impl Effect for Clap {
                 });
             } else {
                 // An attack comes ahead of what its note starts with.
-                let mut touches = touches.iter().peekable();
+                let mut rest = touches.iter().peekable();
                 for n in b.notes {
-                    while let Some(t) = touches.next_if(|t| t.at < n.at) {
+                    while let Some(t) = rest.next_if(|t| t.at < n.at) {
                         list.push(expressed(t, port));
                     }
                     list.push(played(n, port, dialect));
                 }
-                list.extend(touches.map(|t| expressed(t, port)));
+                list.extend(rest.map(|t| expressed(t, port)));
             }
+            // The list keeps its room for the next block.
+            touches.clear();
+            voice.touches = touches;
             if !b.midi.is_empty() {
                 // Ahead of the notes on their frame, as they were meant for them.
                 let own = dialect == CLAP_NOTES;
@@ -1159,7 +1331,30 @@ impl Effect for Clap {
                 if from > 0 {
                     list.rotate_left(from);
                 }
-                list.sort_by_key(|p| p.header().time);
+                in_order(list, |p| p.header().time);
+            }
+            if self.midi.get() {
+                let from = list.len();
+                list.extend(b.long.iter().map(|(at, data)| {
+                    Played::Long(LongEvent {
+                        header: Header {
+                            size: size_of::<LongEvent>() as u32,
+                            time: at.into(),
+                            space: 0,
+                            kind: 11,
+                            flags: 0,
+                        },
+                        port,
+                        data: data.as_ptr(),
+                        size: data.len() as u32,
+                    })
+                }));
+                if from > 0 && list.len() > from {
+                    list.rotate_left(from);
+                    in_order(list, |p| p.header().time);
+                }
+            } else {
+                b.said.dropped += b.long.iter().count() as u32;
             }
         }
         let fixed = (1i64 << 31) as f64;
@@ -1191,10 +1386,15 @@ impl Effect for Clap {
             numerator: clock.meter.into(),
             denominator: clock.under.into(),
         };
-        let inputs = buffers(&mut voice.inputs);
-        let mut outputs = buffers(&mut voice.outputs);
+        let [inputs, outputs] = &mut voice.buffers;
+        let frames = b.pcm.len() / 2;
+        buffers(&mut voice.inputs, frames, inputs);
+        buffers(&mut voice.outputs, 0, outputs);
+        // What an output is to be is up to the plugin.
+        outputs.iter_mut().for_each(|b| b.constant_mask = 0);
         voice.events.arrange();
-        let (in_events, out_events) = events(&voice.events, &mut *b.heard);
+        let (heard, said) = (&raw mut *b.heard, &raw mut *b.said);
+        let (in_events, out_events) = events(&voice.events, heard, said, &self.room);
         let process = Process {
             steady_time: clock.steady,
             frames: (b.pcm.len() / 2) as u32,
@@ -1214,7 +1414,7 @@ impl Effect for Clap {
             in_events: &in_events,
             out_events: &out_events,
         };
-        FLUSH.store(false, SeqCst);
+        self.room.flush.store(false, SeqCst);
         AUDIO.set(true);
         let status = unsafe { ((*self.fx).process)(self.fx, &process) };
         AUDIO.set(false);
@@ -1307,21 +1507,10 @@ impl Effect for Clap {
     }
 
     fn save(&self) -> Result<Vec<u8>> {
-        let mut data = vec![];
-        if let Some(state) = self.extension::<SavedState>(c"clap.state") {
-            let stream = OutputStream {
-                data: &mut data,
-                write,
-            };
-            ensure!(
-                unsafe { ((*state).save)(self.fx, &stream) } != 0,
-                "The plugin cannot save its state"
-            );
-        }
-        Ok(data)
+        Self::save_for(self, Purpose::Project)
     }
     fn load(&self, state: &[u8]) -> Result<()> {
-        self.restore(state)
+        Self::load_for(self, Purpose::Project, state)
     }
     fn presets(&self) -> Result<Vec<super::presets::Preset>> {
         let id = unsafe { text((*(*self.fx).desc).id) };
@@ -1333,6 +1522,21 @@ impl Effect for Clap {
             .or_else(|| self.extension(c"clap.preset-load.draft/2"))
             .context("The plugin loads no presets of its own")?;
         super::presets::clap_load(load, self.fx.cast(), p)
+    }
+    fn offers(&self) -> Offers {
+        self.offered()
+    }
+    fn told(&self, what: &Tell) -> Result<()> {
+        Self::told(self, what)
+    }
+    fn menu(&self, param: Option<u32>) -> Result<Vec<Item>> {
+        self.entries(param)
+    }
+    fn save_for(&self, what: Purpose) -> Result<Vec<u8>> {
+        Self::save_for(self, what)
+    }
+    fn load_for(&self, what: Purpose, state: &[u8]) -> Result<()> {
+        Self::load_for(self, what, state)
     }
 }
 
@@ -1453,6 +1657,10 @@ impl Drop for Clap {
     fn drop(&mut self) {
         self.detach();
         self.stop(&mut self.voice());
+        // Its threads must be gone before it is.
+        if let Some(pool) = self.room.pool.get() {
+            pool.end();
+        }
         unsafe { ((*self.fx).destroy)(self.fx) };
         // `module` runs the entry's deinit afterwards.
     }
