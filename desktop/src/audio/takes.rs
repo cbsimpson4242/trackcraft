@@ -770,6 +770,9 @@ pub struct Roll {
     /// Whether the metronome is on from the first frame, and where it is heard.
     pub click: bool,
     pub beat: phones::Beat,
+    /// When the first frame has to be heard. Without it that is as soon as the
+    /// device is ready.
+    pub begin: Option<super::Begin>,
 }
 
 #[cfg(test)]

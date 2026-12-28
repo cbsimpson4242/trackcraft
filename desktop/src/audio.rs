@@ -69,6 +69,7 @@ mod crew;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
 mod graph;
+mod handover;
 #[allow(dead_code)] // Classic records nothing from plug-ins.
 pub mod hosted;
 #[allow(dead_code, unused_imports)]
@@ -106,6 +107,8 @@ mod stems;
 #[allow(dead_code)] // Classic records onto new tracks only.
 pub mod takes;
 pub use deck::Launch;
+#[allow(unused_imports)]
+pub use handover::{Begin, BLEND};
 #[allow(unused_imports)]
 pub use hosted::Sent;
 pub use performance::automation as curve_value;
@@ -1075,6 +1078,9 @@ struct Speaker {
     channels: usize,
     /// The cue, where it has outputs of its own.
     second: Option<phones::Second>,
+    /// It has to begin at some moment, and others may follow it.
+    gate: Option<handover::Gate>,
+    relay: Option<Box<handover::Relay>>,
 }
 impl Speaker {
     fn new(rx: Consumer<Frame>, stats: Arc<Stats>) -> Self {
@@ -1087,6 +1093,8 @@ impl Speaker {
             drained: false,
             channels: 2,
             second: None,
+            gate: None,
+            relay: None,
         }
     }
     /// The next frame, and how many of the mix it moves on by.
@@ -1096,9 +1104,15 @@ impl Speaker {
         }
         phones::next(&mut self.rx, &mut self.convert).map(|frame| (frame, 1))
     }
-    fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+    /// Some frames in a row, over what is on its way out.
+    fn sound<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        data: &mut [T],
+        at: std::time::Instant,
+        mut fade: Option<handover::Fade>,
+    ) {
         let total = self.stats.frames.load(Relaxed);
-        self.stats.pulse.beat(total);
+        self.stats.pulse.set(total, at);
         if let Some(k) = &mut self.keys {
             k.drain();
         }
@@ -1114,6 +1128,9 @@ impl Speaker {
                 mix = v;
                 let second = self.second.as_mut();
                 cue = second.map_or(cue, |s| s.next(speed, &self.steer));
+            }
+            if let Some(fade) = &mut fade {
+                fade.mix(&mut mix, &mut cue);
             }
             let keys = self.keys.as_mut().map_or([0.; 2], |k| k.frame());
             let to = if own && self.second.is_some() {
@@ -1134,6 +1151,9 @@ impl Speaker {
             }
         }
         self.stats.advance(moved, peak);
+        if let Some(fade) = fade {
+            fade.end();
+        }
         if n < data.len() / channels {
             if self.rx.is_abandoned() && self.rx.slots() == 0 {
                 if self.drained {
@@ -1236,6 +1256,10 @@ pub struct Playback {
     crew: crew::Crew,
     /// Tells its plug-in instances from those of other playbacks.
     tenant: u64,
+    /// Lets another one follow on the same device, whose errors the first one
+    /// of all is told.
+    hand: Option<handover::Hand>,
+    origin: Option<Arc<Stats>>,
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
@@ -1273,6 +1297,7 @@ impl Playback {
         if let (Some(second), Some(at)) = (&mut speaker.second, pair) {
             second.at = at;
         }
+        p.hand = Some(speaker.relayed(p.rate, buffer));
         // ALSA can invoke the callback during construction, before play().
         p.stream = Some(speaker.open(&d, &c, format)?);
         p.stream.as_ref().unwrap().play()?;
@@ -1301,6 +1326,7 @@ impl Playback {
             phones: setup,
             click: beating,
             beat,
+            begin,
         } = roll;
         let tenant = plugins::live::fresh();
         let on_stage = plugins::live::Stage::enter(tenant);
@@ -1530,6 +1556,8 @@ impl Playback {
             lead: lead.into(),
             crew,
             tenant,
+            hand: None,
+            origin: None,
         };
         if primed.recv_timeout(Duration::from_secs(3)).is_err() {
             drop(rx);
@@ -1538,6 +1566,7 @@ impl Playback {
         }
         let mut speaker = Speaker::new(rx, p.stats.clone());
         speaker.keys = Some(keys);
+        speaker.gate = begin.map(handover::Gate::new);
         if let Some(rx) = second {
             speaker.channels = 4;
             speaker.second = Some(phones::Second {
@@ -1676,7 +1705,14 @@ impl Playback {
         let _ = self.changes.send(Update::Mix(tap));
     }
     pub fn done(&self) -> bool {
-        self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
+        self.stats.finished.load(Relaxed) || self.broken()
+    }
+    fn broken(&self) -> bool {
+        let first = self.origin.as_ref();
+        if first.is_some_and(|s| s.failed.load(Relaxed)) {
+            self.stats.failed.store(true, Relaxed);
+        }
+        self.stats.failed.load(Relaxed)
     }
     pub fn track_peak(&self, i: usize) -> f32 {
         self.peaks
@@ -1705,7 +1741,7 @@ impl Playback {
         if let Some(w) = self.worker.take() {
             w.join().map_err(|_| anyhow!("Playback worker failed"))??;
         }
-        ensure!(!self.stats.failed.load(Relaxed), "Audio output interrupted");
+        ensure!(!self.broken(), "Audio output interrupted");
         Ok(())
     }
 }

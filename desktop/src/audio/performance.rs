@@ -436,6 +436,13 @@ impl Clock {
         // Before the start during a count-in.
         Some((self.start as f64 + frames - self.intro as f64, at))
     }
+    /// The same frame, and when it is at the speakers, as the device tells.
+    #[allow(dead_code)]
+    pub fn heard(&self) -> Option<(f64, std::time::Instant)> {
+        let (frame, at) = self.read()?;
+        let late = self.stats.late.load(Relaxed) as f64 / self.rate as f64;
+        Some((frame, at + std::time::Duration::from_secs_f64(late)))
+    }
     /// The same at some moment near now, also before the start.
     pub fn count_at(&self, at: std::time::Instant) -> Option<f64> {
         let (frame, then) = self.read()?;
