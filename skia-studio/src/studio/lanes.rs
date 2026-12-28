@@ -952,6 +952,9 @@ impl Studio {
             2 => format!("{name} writes what you move while playing, until playback stops"),
             _ => format!("{name} writes over the curves in its open lanes while playing"),
         };
+        if owner == Owner::PROJECT && mode > 0 && self.tempo.shown {
+            self.status += "   •   The tempo is drawn, not written";
+        }
     }
     pub fn strand_step_mode(&mut self, owner: Owner, d: i32) {
         let n = envelope::MODES.len() as i32;

@@ -473,6 +473,10 @@ impl Studio {
             self.status = format!("External clock at {bpm} BPM, project at {own}");
             return Ok(false);
         }
+        if self.holding() {
+            // It comes as soon as the pointer lets go, or nothing is written.
+            return Ok(false);
+        }
         if self
             .wave
             .coming_tempo(self.now.id)

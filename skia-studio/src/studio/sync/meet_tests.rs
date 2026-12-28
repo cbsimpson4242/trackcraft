@@ -640,3 +640,6 @@ fn a_loop_goes_round_on_the_beats_of_the_session() -> Result<()> {
     assert!((from..to).contains(&place));
     Ok(())
 }
+
+#[path = "meet_lane_tests.rs"]
+mod lanes;

@@ -684,6 +684,14 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         Ok(())
     }
+    /// The pointer holds a part of the song, or a hand is written to a curve.
+    /// Both know the song as it was, so nobody else changes its time meanwhile.
+    pub(super) fn holding(&self) -> bool {
+        self.drag.is_some()
+            || self.arrange.held.is_some()
+            || self.arrange.strands.held.is_some()
+            || self.envelope_writing()
+    }
     /// One undoable change, with a name for the history.
     pub(super) fn arrange_change<T>(
         &mut self,

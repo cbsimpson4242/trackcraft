@@ -269,7 +269,7 @@ impl Studio {
             s.retime(&[one], &s.meters()).map(drop)
         })
     }
-    fn tempo_free(&self) -> Result<()> {
+    pub(super) fn tempo_free(&self) -> Result<()> {
         ensure!(!self.tempo_led(), FOLLOWING);
         Ok(())
     }

@@ -1226,6 +1226,9 @@ impl Studio {
             if self.capturing() {
                 return Some(commands::TAKING);
             }
+            if p.param == Param::Tempo && self.tempo_led() {
+                return Some(super::super::pace::FOLLOWING);
+            }
         }
         let aimed = l.mark.is_some() || !l.chosen.is_empty();
         let points = self.strand_points(p.owner, &p.param);

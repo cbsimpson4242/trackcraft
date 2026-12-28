@@ -424,6 +424,9 @@ impl Studio {
             Tool::Shape => How::Shape((at, value)),
             Tool::Erase => How::Erase((frame.round() as u64).min(self.song())),
         };
+        if param == Param::Tempo && !matches!(how, How::Mark(_)) {
+            self.tempo_free()?;
+        }
         let pencil = matches!(how, How::Pencil(_) | How::Erase(_));
         if matches!(
             how,

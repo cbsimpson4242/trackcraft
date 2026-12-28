@@ -152,6 +152,9 @@ impl Studio {
     pub(in crate::studio) fn strand_ask(&mut self, ask: Ask) -> Result<()> {
         self.editable()?;
         let place = self.strand_lane()?;
+        if place.param == Param::Tempo {
+            self.tempo_free()?;
+        }
         let l = &self.arrange.strands;
         match ask {
             Ask::Point => {

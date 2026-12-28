@@ -808,3 +808,130 @@ fn the_tempo_lane_is_one_of_them() -> Result<()> {
     assert!(!a.tempo.shown);
     Ok(())
 }
+
+#[test]
+fn nobody_changes_the_tempo_lane_while_another_device_sets_the_tempo() -> Result<()> {
+    let mut a = app()?;
+    a.arrange.focus = true;
+    a.now.session.strands.tempo = Some(true);
+    for (at, bpm) in [(BAR_LEN, 90), (2 * BAR_LEN, 140)] {
+        a.now.session.add_point(at)?;
+        a.now.session.set_bpm(at, bpm.into())?;
+    }
+    a.rebuild()?;
+    a.tempo_refresh();
+    see(&mut a);
+    a.set_midi_input(session::MidiInput::start("Test".into(), std::io::empty())?);
+    a.follow_toggle()?;
+    assert!(a.tempo_led());
+    let song = Place::new(Owner::PROJECT, Param::Tempo);
+    let times: Vec<u64> = a.tempo_points().iter().map(|p| p.at).collect();
+    assert_eq!(times.len(), 3);
+    let (before, n) = (bytes(&a), steps(&a));
+    let all = [
+        Key::Raise(1),
+        Key::RaiseFine(-1),
+        Key::Shift(1),
+        Key::ShiftFine(1),
+        Key::Scale(1),
+        Key::Stretch(1),
+        Key::Tilt(1),
+        Key::Lean(1),
+        Key::Shape(1),
+        Key::Insert,
+        Key::Delete,
+        Key::Cut,
+        Key::Paste,
+        Key::Duplicate,
+        Key::Reverse,
+        Key::Mirror,
+        Key::Thin,
+        Key::Use,
+    ];
+    for marked in [false, true] {
+        a.strand_give(song.clone());
+        // Looking at it, selecting, marking and copying go on.
+        a.cursor = 0;
+        a.strand_key(if marked { Key::Mark } else { Key::All })?;
+        a.strand_key(Key::Copy)?;
+        for k in all {
+            assert_eq!(a.strand_refusal(k), Some(pace::FOLLOWING), "{k:?}");
+        }
+        for tool in Tool::ALL {
+            a.strand_tool(tool);
+            for k in all {
+                // Also without the look at what can be done.
+                let _ = a.strand_key(k);
+                assert!(bytes(&a) == before && steps(&a) == n, "{tool:?} {k:?}");
+            }
+        }
+        for k in [Key::Step(1), Key::All, Key::Mark, Key::Copy] {
+            assert_ne!(a.strand_refusal(k), Some(pace::FOLLOWING), "{k:?}");
+        }
+    }
+    let why = |r: Result<()>| assert_eq!(format!("{:#}", r.unwrap_err()), pace::FOLLOWING);
+    a.strand_give(song.clone());
+    a.strand_key(Key::All)?;
+    why(a.strand_ask(Ask::Point));
+    assert!(!a.typing());
+    // Every tool of the pointer is refused as it goes down, not after a whole
+    // stroke was drawn.
+    see(&mut a);
+    let lane = a.strand_tempo_lane().expect("the tempo lane");
+    let (x, y, w, h) = a.strand_rect(lane).unwrap();
+    let spot = |at: u64, y: f32| (x + w * (at as f32 / (4 * BAR_LEN) as f32), y);
+    let empty = spot(3 * BAR_LEN, y + h * 0.3);
+    for tool in Tool::ALL {
+        a.strand_tool(tool);
+        a.wave_clicks(1);
+        if tool == Tool::Range {
+            // Time can be marked, but what is in it cannot be taken along.
+            drag(&mut a, spot(BAR_LEN / 2, empty.1), empty)?;
+            assert!(a.arrange.strands.mark.is_some());
+            why(a.press(spot(BAR_LEN, empty.1).0 + 60., empty.1));
+        } else {
+            why(a.press(empty.0, empty.1));
+        }
+        a.motion(empty.0 + 40., empty.1 + 20.);
+        a.release()?;
+        assert!(a.arrange.strands.held.is_none() && a.tempo_drafted().is_none());
+        assert!(bytes(&a) == before && steps(&a) == n, "{tool:?}");
+    }
+    a.strand_tool(Tool::Point);
+    hold(&mut a, "Shift");
+    drag(&mut a, (x + 2., y + 2.), (x + w - 2., y + h - 2.))?;
+    hold(&mut a, "");
+    assert_eq!(a.envelope.selected.len(), 3, "a frame still selects");
+    // Its own clock again, and the lane is as it was.
+    a.follow_toggle()?;
+    a.strand_give(song);
+    a.strand_key(Key::All)?;
+    assert_eq!(a.strand_refusal(Key::Raise(1)), None);
+    exact(&mut a, |a| a.strand_key(Key::Raise(1)))?;
+    Ok(())
+}
+
+#[test]
+fn the_modes_that_write_leave_the_tempo_as_it_is_drawn() -> Result<()> {
+    let (mut a, mut l) = playing()?;
+    a.now.session.strands.tempo = Some(true);
+    a.tempo_refresh();
+    see(&mut a);
+    let before = a.now.session.points();
+    for mode in 1..envelope::MODES.len() {
+        a.strand_set_mode(Owner::PROJECT, mode);
+        assert!(a.status.ends_with("drawn, not written"), "{}", a.status);
+        assert!(a.strand_writes(Owner::PROJECT));
+        run(&mut a, &mut l, 8000)?;
+        assert!(a.hand_on(Owner::PROJECT, &Param::Tempo).is_none());
+        let written = a.strand_rewrites();
+        assert!(written.iter().all(|w| w.1 != Param::Tempo));
+        assert_eq!(a.now.session.points(), before);
+    }
+    // Without a lane of its own there is nothing to say about it.
+    a.now.session.strands.tempo = Some(false);
+    a.tempo_refresh();
+    a.strand_set_mode(Owner::PROJECT, 1);
+    assert!(!a.status.contains("drawn, not"), "{}", a.status);
+    Ok(())
+}

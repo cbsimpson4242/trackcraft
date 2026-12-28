@@ -593,6 +593,14 @@ impl Studio {
             return Ok(());
         }
         let mods = self.midi.roll.mods;
+        if self.on_tempo() && !mods.shift && !mods.ctrl {
+            // A point can be looked at whoever sets the tempo, but not dragged.
+            let new = found.filter(|at| !self.envelope.selected.contains(at));
+            if let (Some(at), false) = (new, mods.alt) {
+                self.envelope.selected = vec![at];
+            }
+            self.tempo_free()?;
+        }
         let spot = self.curve_spot(h, x, y);
         let base = self.now.clone();
         let mut changed = false;

@@ -96,6 +96,8 @@ pub(crate) struct Meet {
     turning: bool,
     /// Playback before the one that is heard, until it has faded out.
     pub fading: Vec<Playback>,
+    /// The song has changed once more since. That is heard once they are gone.
+    again: bool,
     /// Seconds that getting another playback ready takes.
     prepare: f64,
     /// Whether it played at the last look, and with which beat of the session
@@ -126,6 +128,7 @@ impl Meet {
         (self.align, self.off) = (None, None);
         (self.glide, self.before) = (None, None);
         (self.looked, self.began, self.apart) = (None, None, false);
+        self.again = false;
     }
 }
 
@@ -323,6 +326,7 @@ impl Studio {
     /// Once per refresh.
     pub(in crate::studio) fn meet_tick(&mut self) -> Result<()> {
         self.meet_faded();
+        self.meet_again()?;
         let now = self.moment();
         self.meet_turn(now);
         let Some(link) = &self.sync.meet.link else {
@@ -377,6 +381,18 @@ impl Studio {
         let gone = self.play.as_mut().map_or(usize::MAX, Playback::faded);
         let gone = gone.min(self.sync.meet.fading.len());
         self.sync.meet.fading.drain(..gone);
+    }
+    /// Go on with what was changed while the change before it was fading in.
+    fn meet_again(&mut self) -> Result<()> {
+        if !self.sync.meet.again || !self.sync.meet.fading.is_empty() {
+            return Ok(());
+        }
+        self.sync.meet.again = false;
+        if self.play.is_some() && !self.go_on(None)? {
+            self.pause()?;
+            self.start_playing()?;
+        }
+        Ok(())
     }
     /// Start and stop with the others, and tell them.
     fn meet_transport(&mut self, now: Instant) -> Result<()> {
@@ -488,12 +504,13 @@ impl Studio {
     }
     /// One tempo for the song and the session.
     fn meet_tempo(&mut self, now: Instant) -> Result<()> {
-        self.sync.meet.waits = None;
+        let waited = self.sync.meet.waits.take();
         if !self.now.session.one_tempo() || self.following() {
             self.sync.meet.agreed = None;
             return Ok(());
         }
         let own = self.time_base().bpm;
+        let mut refused = false;
         let meet = &mut self.sync.meet;
         let theirs = meet.view.timeline.bpm;
         if own == theirs {
@@ -507,6 +524,7 @@ impl Studio {
             }
             self.status = "Another song with a tempo map leads the session".into();
             self.sync.meet.agreed = Some(theirs);
+            refused = true;
         }
         let meet = &mut self.sync.meet;
         // Along a curve there is another one all the time. A song in one tempo
@@ -527,18 +545,37 @@ impl Studio {
             }
         }
         if self.capturing() {
-            self.sync.meet.waits = Some("Another tempo waits until the recording ends");
+            self.meet_waits(waited, "Another tempo waits until the recording ends");
             return Ok(());
         }
         if self.live.running {
-            self.sync.meet.waits = Some("Another tempo waits until the performance ends");
+            self.meet_waits(waited, "Another tempo waits until the performance ends");
+            return Ok(());
+        }
+        if self.holding() {
+            let why = match self.envelope_writing() {
+                true => "Another tempo waits until no more curves are written",
+                false => "Another tempo waits until you let go",
+            };
+            self.meet_waits(waited, why);
             return Ok(());
         }
         self.sync.meet.agreed = Some(theirs);
         self.sync.meet.taken = Some(now);
         self.tempo_taken(theirs)?;
-        self.status = format!("The session is at {theirs} BPM now");
+        self.status = match refused {
+            true => format!("Another song with a tempo map leads the session, at {theirs} BPM"),
+            false => format!("The session is at {theirs} BPM now"),
+        };
         Ok(())
+    }
+
+    /// Say once why the tempo of the session is not taken over yet.
+    fn meet_waits(&mut self, before: Option<&'static str>, why: &'static str) {
+        if before != Some(why) {
+            self.status = why.into();
+        }
+        self.sync.meet.waits = Some(why);
     }
 
     /// Performance frame that is at the speakers at some moment.
@@ -553,6 +590,10 @@ impl Studio {
     }
     /// Stay on the beat, or give it.
     fn meet_stay(&mut self, now: Instant) -> Result<()> {
+        if self.sync.meet.again {
+            // What plays is not the song as it is now.
+            return Ok(());
+        }
         let Some(count) = self.meet_heard(now) else {
             if self.play.is_none() {
                 self.sync.meet.off = None;
@@ -670,15 +711,15 @@ impl Studio {
         Ok(())
     }
 
+    /// Whether something is under way that belongs to the playback that runs.
+    fn meet_bound(&self) -> bool {
+        self.capturing() || self.live.running || self.live.take.is_some() || self.live.overdubbing()
+    }
     /// Go on with the song as it is now on the same device, without a gap: from
     /// a beat of the session, or as soon as that can be. False if playback has
     /// to start again instead.
     pub(in crate::studio) fn go_on(&mut self, beat: Option<f64>) -> Result<bool> {
-        if self.capturing()
-            || self.live.running
-            || self.live.take.is_some()
-            || self.live.overdubbing()
-        {
+        if self.meet_bound() {
             return Ok(false);
         }
         let now = self.moment();
@@ -751,7 +792,6 @@ impl Studio {
         if frame < lead || frame >= s.end() as f64 {
             return Ok(false);
         }
-        self.finish_write();
         let begun = Instant::now();
         let alone = self.lanes_heard()?;
         let s = alone.as_ref().unwrap_or(&self.now.session);
@@ -781,7 +821,7 @@ impl Studio {
         self.sync.go_on(p.clock());
         let meet = &mut self.sync.meet;
         meet.fading.push(old);
-        meet.turning = true;
+        (meet.turning, meet.again) = (true, false);
         meet.prepare = took.max(meet.prepare * 0.8).min(2.);
         // It is the same device, so what is known about that stays true.
         (meet.before, meet.off, meet.looked) = (meet.glide.take(), None, Some(now));
@@ -793,7 +833,8 @@ impl Studio {
             self.listening_play(p);
         }
         self.live.base = Some(self.now.session.clone());
-        self.sway_hold();
+        // What is written to a curve goes on being written.
+        self.hold_on();
         self.midi.idle_cue = None;
         Ok(true)
     }
@@ -805,7 +846,11 @@ impl Studio {
         }
         // The beats of the new tempo count from now, not from the next refresh.
         self.meet_say(self.moment());
-        let on = self.go_on(None)?;
+        let mut on = self.go_on(None)?;
+        if !on && !self.sync.meet.fading.is_empty() && !self.meet_bound() {
+            // Several changes within a moment. The last one counts.
+            (on, self.sync.meet.again) = (true, true);
+        }
         if on {
             // The playhead went with the change already.
             self.time_resume();
