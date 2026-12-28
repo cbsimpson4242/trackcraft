@@ -14,6 +14,8 @@ use std::{
 pub mod arrange;
 #[path = "studio/bounce.rs"]
 mod bounce;
+#[path = "studio/census.rs"]
+mod census;
 #[path = "studio/clip.rs"]
 pub mod clip;
 #[path = "studio/commands.rs"]
@@ -42,10 +44,14 @@ pub mod envelope;
 #[cfg(test)]
 #[path = "studio/follow_tests.rs"]
 pub mod follow_tests;
+#[path = "studio/guests.rs"]
+pub mod guests;
 #[path = "studio/history.rs"]
 mod history;
 #[path = "studio/hosted.rs"]
 mod hosted;
+#[path = "studio/hosting.rs"]
+mod hosting;
 #[path = "studio/inspector.rs"]
 pub mod inspector;
 #[path = "studio/interchange.rs"]
@@ -123,6 +129,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
+#[path = "studio/windows.rs"]
+pub mod windows;
 pub use midi::{
     instrument::{sampler, Page as InstrumentPage, Shown},
     notefx::Change,

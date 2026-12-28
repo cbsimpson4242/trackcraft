@@ -866,8 +866,11 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             continue;
         }
         let mid = y + f.row / 2.;
-        let track = current(v).filter(|_| drums);
-        let named = track.and_then(|(_, t)| hit_name(t, key as u8));
+        let track = current(v).map(|x| x.1);
+        let named = match drums {
+            true => track.and_then(|t| hit_name(t, key as u8)),
+            false => track.and_then(|t| crate::studio::guests::key_called(t, key as u8)),
+        };
         let label = named.map_or_else(|| note_name(key as u8, tonal), String::from);
         if sharp && !drums {
             d.text(15., mid, 9., &label, ink_on(face));

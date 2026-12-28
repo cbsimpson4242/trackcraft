@@ -2,13 +2,17 @@
 //! Child process: loads one plugin and serves requests on descriptor 0 until the
 //! parent closes the connection.
 use super::{
-    editor::{Editor, View},
+    editor::{self, Editor, View},
+    long::Long,
+    offers::{Deed, Item, Offers, Purpose, Tell},
+    room::Room,
     *,
 };
+use std::sync::atomic::Ordering::SeqCst;
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
     os::{
-        fd::{AsFd, AsRawFd, RawFd},
+        fd::{AsFd, AsRawFd, FromRawFd, RawFd},
         unix::ffi::OsStrExt,
     },
 };
@@ -50,6 +54,25 @@ pub const PRESETS: u8 = 19;
 pub const PRESET: u8 = 20;
 /// What the plugin is and has, as `Opened`.
 pub const DESCRIBE: u8 = 21;
+/// Opens this process to several plugins, which come over this connection from
+/// now on; see `house.rs`.
+pub const SHARE: u8 = 22;
+/// Exclusive messages ahead of `ALSO`. The reply begins with the size of what
+/// comes back for that, and ends with the messages of the plugin.
+pub const MORE: u8 = 24;
+/// What it offers besides, as `Offers`.
+pub const OFFERS: u8 = 25;
+/// Something to know or to do, as `Tell`.
+pub const TELL: u8 = 26;
+/// The plugin's entries for the menu of a parameter, or its own.
+pub const MENU: u8 = 27;
+/// One exclusive message for the next block, whenever that is.
+pub const MESSAGE: u8 = 28;
+/// The state for a purpose, and a state that was made for one.
+pub const KEEP: u8 = 29;
+pub const TAKE: u8 = 30;
+/// Whether it has an editor that fits a window here. One is made and thrown away.
+pub const WINDOW: u8 = 31;
 /// The number of the other connection, for `LIVE`.
 pub const SECOND: &str = "TRACKCRAFT_PLUGIN_SOCKET";
 /// The engine's rate, whatever the audio device runs at.
@@ -61,11 +84,7 @@ extern "C" {
     fn dlerror() -> *const c_char;
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn _exit(status: c_int) -> !;
-    fn write(fd: c_int, data: *const c_void, size: usize) -> isize;
 }
-
-/// Editor services are offered only to a plugin that is opened for editing.
-pub static EDITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What a plugin tells on its own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,31 +104,41 @@ pub enum News {
     Failed(String),
     /// The editor is gone, and where its window was.
     Closed(Option<(i32, i32)>),
+    /// It offers something else than before, or has other ports.
+    Offers,
+    Shape,
+    /// The words for values are others now.
+    Texts,
+    /// Nothing is to move this parameter any more.
+    Clear(u32),
+    /// Another page of its remote controls suits what is done.
+    Page(u32),
+    /// Frames that it rings on for.
+    Tail(u32),
+    /// How bad it is, and what the plugin says.
+    Said(i32, String),
+    /// Something for a parameter that was chosen in the plugin's own menu, and
+    /// a menu that the program is to show for it.
+    Do(u32, Deed),
+    Menu(Option<u32>),
+    /// Exclusive messages that came while nothing played, and how many did not.
+    Exclusive(Vec<Vec<u8>>, u32),
+    /// A chord of the program was pressed in the editor, by its place in the
+    /// list.
+    Key(u32),
+    /// The size of the editor as it was closed.
+    Sized(u32, u32),
 }
-static NEWS: Mutex<Vec<News>> = Mutex::new(vec![]);
-/// Written to when the main thread has something to do.
-static WAKE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-pub fn listen(fd: RawFd) {
-    WAKE.store(fd, std::sync::atomic::Ordering::SeqCst);
-}
-pub fn wake() {
-    let fd = WAKE.load(std::sync::atomic::Ordering::SeqCst);
-    if fd >= 0 {
-        // A full pipe wakes just as well.
-        unsafe { write(fd, [1u8].as_ptr().cast(), 1) };
+
+/// Puts a list that is nearly in order into it. What is equal stays as it was,
+/// and nothing is allocated for it.
+pub fn in_order<T, K: PartialOrd>(list: &mut [T], key: impl Fn(&T) -> K) {
+    for i in 1..list.len() {
+        if key(&list[i]) < key(&list[i - 1]) {
+            let to = list[..i].partition_point(|x| key(x) <= key(&list[i]));
+            list[to..=i].rotate_right(1);
+        }
     }
-}
-pub fn tell(news: News) {
-    let mut all = NEWS.lock().unwrap_or_else(|e| e.into_inner());
-    // Nobody asks for them in a process that is not live.
-    if all.len() < 1 << 16 {
-        all.push(news);
-    }
-    drop(all);
-    wake();
-}
-pub fn news() -> Vec<News> {
-    std::mem::take(&mut *NEWS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Beats and seconds.
@@ -197,6 +226,9 @@ pub struct Block<'a> {
     pub wanted: usize,
     /// Notes and controllers from the plugin.
     pub heard: &'a mut Vec<Midi>,
+    /// Exclusive messages to it and from it.
+    pub long: &'a Long,
+    pub said: &'a mut Long,
 }
 impl Block<'_> {
     pub fn collect(&mut self, buses: &[Bus]) {
@@ -218,6 +250,8 @@ impl Block<'_> {
 
 /// The plugin, for two threads: one processes, and one does all the rest.
 pub trait Effect: View + Send + Sync {
+    /// What it told and asked for.
+    fn room(&self) -> &Arc<Room>;
     fn describe(&self) -> Opened;
     /// What held notes do within the next block, in time order. What a note
     /// starts with comes on the frame of its attack.
@@ -244,6 +278,11 @@ pub trait Effect: View + Send + Sync {
     fn load(&self, state: &[u8]) -> Result<()>;
     fn presets(&self) -> Result<Vec<presets::Preset>>;
     fn preset(&self, preset: &presets::Preset) -> Result<()>;
+    fn offers(&self) -> Offers;
+    fn told(&self, what: &Tell) -> Result<()>;
+    fn menu(&self, param: Option<u32>) -> Result<Vec<Item>>;
+    fn save_for(&self, what: Purpose) -> Result<Vec<u8>>;
+    fn load_for(&self, what: Purpose, state: &[u8]) -> Result<()>;
 }
 
 /// Never unloaded: the process exits right after its only plugin.
@@ -399,21 +438,24 @@ pub fn run() {
         }
     });
     let mut state = Served {
-        effect: None,
-        editor: None,
         parent: socket.as_raw_fd(),
-        scanned: None,
-        player: Player::default(),
+        ..Served::default()
     };
     let mut data = vec![];
     while let Some(op) = receive(&mut socket, &mut data) {
-        let effect = state.effect.as_ref().filter(|_| op == LIVE);
-        if let Some(effect) = effect.cloned() {
-            if answer(&mut socket, Ok(vec![])).is_err() {
-                break;
+        if op == LIVE && state.effect.is_some() {
+            let second = std::env::var(SECOND).ok();
+            if let Some(fd) = second.and_then(|n| n.parse::<RawFd>().ok()) {
+                // Safety: the program made it for this process alone.
+                let second = unsafe { UnixStream::from_raw_fd(fd) };
+                house::alone(std::mem::take(&mut state), socket, second);
             }
-            let player = std::mem::take(&mut state.player);
-            stage::run(&effect, player, socket);
+            break;
+        }
+        if op == SHARE {
+            if answer(&mut socket, Ok(vec![])).is_ok() {
+                house::shared(socket);
+            }
             break;
         }
         if answer(&mut socket, state.serve(op, &data)).is_err() {
@@ -453,15 +495,17 @@ pub fn receive(socket: &mut UnixStream, data: &mut Vec<u8>) -> Option<u8> {
     Some(head[0])
 }
 
-struct Served {
+/// A plugin that is asked for one thing after another.
+#[derive(Default)]
+pub struct Served {
     /// Dropped before the window that its editor may still be in.
-    effect: Option<Arc<dyn Effect>>,
+    pub effect: Option<Arc<dyn Effect>>,
     /// Present in a process that was started for editing.
     editor: Option<Editor>,
     parent: RawFd,
     /// Unloaded after the reply, because some plugins crash while unloading.
     scanned: Option<Box<dyn std::any::Any>>,
-    player: Player,
+    pub player: Player,
 }
 /// What one instance needs from block to block.
 #[derive(Default)]
@@ -470,6 +514,11 @@ pub struct Player {
     pub clock: Clock,
     outs: Vec<f32>,
     heard: Vec<Midi>,
+    pcm: Vec<f32>,
+    touches: Vec<Touch>,
+    lists: wire::Lists,
+    long: Long,
+    said: Long,
 }
 
 /// Keys the plugin still holds. Not every plugin silences its voices when it is
@@ -517,12 +566,75 @@ impl Keys {
     }
 }
 impl Player {
+    /// Makes room for all that a block usually brings, for a thread that may
+    /// not do it when the block is there.
+    pub fn prepare(&mut self) {
+        self.keys.notes.reserve(1024);
+        self.outs.reserve(2 * MAX_FRAMES * 8);
+        self.heard.reserve(MAX_NOTES);
+        self.pcm.reserve(2 * MAX_FRAMES);
+        self.touches.reserve(1024);
+        self.lists.sets.reserve(256);
+        self.lists.midi.reserve(MAX_NOTES);
+        self.lists.side.reserve(2 * MAX_FRAMES);
+    }
     /// One block, with whatever comes ahead of it.
-    pub fn play(&mut self, effect: &dyn Effect, op: u8, data: &[u8]) -> Result<Vec<u8>> {
-        if op != ALSO {
-            return self.block(effect, op, data, &wire::Also::default());
+    pub fn play(
+        &mut self,
+        effect: &dyn Effect,
+        op: u8,
+        data: &[u8],
+        reply: &mut Vec<u8>,
+    ) -> Result<()> {
+        reply.clear();
+        self.long.clear();
+        self.said.clear();
+        let (more, op, data) = if op == MORE {
+            let rest = self.long.read(data)?;
+            let (&op, rest) = rest.split_first().context("Invalid plugin block")?;
+            ensure!(op == ALSO, "Invalid plugin block");
+            reply.extend([0; 4]);
+            (true, op, rest)
+        } else {
+            (false, op, data)
+        };
+        self.by_hand(effect.room());
+        let mut lists = std::mem::take(&mut self.lists);
+        let done = self.played(effect, op, data, &mut lists, reply);
+        self.lists = lists;
+        done?;
+        if more {
+            let size = reply.len() as u32 - 4;
+            reply[..4].copy_from_slice(&size.to_ne_bytes());
+            self.said.write(reply);
         }
-        let (also, op, data) = wire::Also::read(data)?;
+        Ok(())
+    }
+    /// Adds what was sent by hand since the last block.
+    fn by_hand(&mut self, room: &Room) {
+        if room.longs.load(SeqCst) {
+            if let Ok(mut all) = room.long.try_lock() {
+                room.longs.store(false, SeqCst);
+                self.long.add(&all, Some(0));
+                all.clear();
+            }
+        }
+    }
+    fn played(
+        &mut self,
+        effect: &dyn Effect,
+        op: u8,
+        data: &[u8],
+        lists: &mut wire::Lists,
+        reply: &mut Vec<u8>,
+    ) -> Result<()> {
+        if op != ALSO {
+            lists.sets.clear();
+            lists.midi.clear();
+            lists.side.clear();
+            return self.block(effect, op, data, 0, lists, reply);
+        }
+        let (also, op, data) = wire::Also::read(data, lists)?;
         if let Some(place) = also.locate {
             self.locate(effect, place)?;
         }
@@ -530,12 +642,13 @@ impl Player {
             let clock = &mut self.clock;
             (clock.playing, clock.recording, clock.cycle) = (playing, recording, cycle);
         }
-        for &(id, value) in &also.sets {
+        for &(id, value) in &lists.sets {
             effect.set(id, value);
         }
         let began = Instant::now();
-        let mut reply = self.block(effect, op, data, &also)?;
-        let frames = reply.len() / 8;
+        let from = reply.len();
+        self.block(effect, op, data, also.outs, lists, reply)?;
+        let frames = (reply.len() - from) / 8;
         let took = began.elapsed().as_secs_f64();
         let back = wire::Back {
             outs: &self.outs,
@@ -544,16 +657,18 @@ impl Player {
             tail: effect.tail(),
             load: (took * RATE / frames.max(1) as f64) as f32,
         };
-        back.write(&mut reply);
-        Ok(reply)
+        back.write(reply);
+        Ok(())
     }
     fn block(
         &mut self,
         effect: &dyn Effect,
         op: u8,
         data: &[u8],
-        also: &wire::Also<'_>,
-    ) -> Result<Vec<u8>> {
+        outs: usize,
+        lists: &wire::Lists,
+        reply: &mut Vec<u8>,
+    ) -> Result<()> {
         if op == EXPRESS {
             let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
             let count = u32::from_ne_bytes(count.try_into()?) as usize;
@@ -561,28 +676,26 @@ impl Player {
             let (touches, rest) = rest
                 .split_at_checked(count * TOUCH)
                 .context("Invalid note expression")?;
-            let touches = touches
-                .chunks_exact(TOUCH)
-                .map(|t| {
-                    let lane = Lane::ALL.get(t[3] as usize);
-                    let value = f32::from_ne_bytes(t[4..].try_into()?);
-                    ensure!(t[2] < 128 && value.is_finite(), "Invalid note expression");
-                    Ok(Touch {
-                        at: u16::from_ne_bytes([t[0], t[1]]),
-                        key: t[2],
-                        lane: *lane.context("Invalid note expression")?,
-                        value,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
+            self.touches.clear();
+            for t in touches.chunks_exact(TOUCH) {
+                let lane = Lane::ALL.get(t[3] as usize);
+                let value = f32::from_ne_bytes(t[4..].try_into()?);
+                ensure!(t[2] < 128 && value.is_finite(), "Invalid note expression");
+                self.touches.push(Touch {
+                    at: u16::from_ne_bytes([t[0], t[1]]),
+                    key: t[2],
+                    lane: *lane.context("Invalid note expression")?,
+                    value,
+                });
+            }
             ensure!(
-                touches.is_sorted_by_key(|t| t.at) && effect.instrument(),
+                self.touches.is_sorted_by_key(|t| t.at) && effect.instrument(),
                 "Invalid note expression"
             );
-            effect.express(&touches);
+            effect.express(&self.touches);
             let (&op, rest) = rest.split_first().context("Invalid plugin block")?;
             ensure!(matches!(op, PROCESS | AUTOMATE), "Invalid plugin block");
-            return self.block(effect, op, rest, also);
+            return self.block(effect, op, rest, outs, lists, reply);
         }
         ensure!(matches!(op, PROCESS | AUTOMATE), "Invalid plugin block");
         let (changes, data) = if op == AUTOMATE {
@@ -603,13 +716,15 @@ impl Player {
         let (notes, data) = rest
             .split_at_checked(count * 4)
             .context("Invalid plugin block")?;
-        let mut pcm: Vec<f32> = data
-            .chunks_exact(4)
-            .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
-            .collect();
         ensure!(
-            data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(pcm.len() / 2)),
+            data.len().is_multiple_of(8) && (1..=MAX_FRAMES).contains(&(data.len() / 8)),
             "Invalid plugin block"
+        );
+        let pcm = &mut self.pcm;
+        pcm.clear();
+        pcm.extend(
+            data.chunks_exact(4)
+                .map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])),
         );
         let mut last = 0;
         for c in changes.chunks_exact(14) {
@@ -624,12 +739,12 @@ impl Player {
         }
         let frames = pcm.len() / 2;
         ensure!(
-            also.midi.iter().all(|m| usize::from(m.at) < frames)
-                && also.side.as_ref().is_none_or(|s| s.len() == pcm.len()),
+            lists.midi.iter().all(|m| usize::from(m.at) < frames)
+                && (lists.side.is_empty() || lists.side.len() == pcm.len()),
             "Invalid plugin block"
         );
         self.keys.read(notes, frames)?;
-        for m in &also.midi {
+        for m in &lists.midi {
             // Keys played by hand have to come up after a jump as well.
             let bit = 1 << (m.data[1] & 127);
             match (m.data[0] >> 4, m.data[2]) {
@@ -641,13 +756,15 @@ impl Player {
         self.heard.clear();
         effect.process(
             &mut Block {
-                pcm: &mut pcm,
+                pcm,
                 notes: &self.keys.notes,
-                midi: &also.midi,
-                side: also.side.as_deref(),
+                midi: &lists.midi,
+                side: Some(&lists.side[..]).filter(|s| !s.is_empty()),
                 outs: &mut self.outs,
-                wanted: also.outs,
+                wanted: outs,
                 heard: &mut self.heard,
+                long: &self.long,
+                said: &mut self.said,
             },
             &self.clock,
         )?;
@@ -656,10 +773,12 @@ impl Player {
             pcm.iter().chain(&self.outs).all(|x| x.is_finite()),
             "The plugin produced invalid audio"
         );
+        effect.room().veil.draw([pcm, &mut self.outs], frames);
         self.clock.advance(frames as u64);
-        let mut reply = Vec::with_capacity(pcm.len() * 4 * (1 + also.outs) + 64);
-        reply.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
-        Ok(reply)
+        for x in pcm.iter() {
+            reply.extend_from_slice(&x.to_ne_bytes());
+        }
+        Ok(())
     }
     /// A silent block while nothing plays, which takes in edits.
     pub fn idle(&mut self, effect: &dyn Effect) -> Result<()> {
@@ -667,6 +786,9 @@ impl Player {
         let playing = std::mem::take(&mut self.clock.playing);
         let notes = std::mem::take(&mut self.keys.notes);
         self.heard.clear();
+        self.long.clear();
+        self.said.clear();
+        self.by_hand(effect.room());
         let done = effect.process(
             &mut Block {
                 pcm: &mut pcm,
@@ -676,20 +798,26 @@ impl Player {
                 outs: &mut self.outs,
                 wanted: 0,
                 heard: &mut self.heard,
+                long: &self.long,
+                said: &mut self.said,
             },
             &self.clock,
         );
+        if !self.said.is_empty() {
+            let all = self.said.iter().map(|m| m.1.to_vec()).collect();
+            effect.room().tell(News::Exclusive(all, self.said.dropped));
+        }
         self.clock.playing = playing;
         self.clock.steady += MAX_FRAMES as i64;
         done
     }
-    pub fn set(&self, effect: &dyn Effect, data: &[u8]) -> Result<Vec<u8>> {
+    pub fn set(&self, effect: &dyn Effect, data: &[u8]) -> Result<()> {
         ensure!(data.len() == 12, "Invalid plugin parameter");
         effect.set(
             u32::from_ne_bytes(data[..4].try_into()?),
             f64::from_ne_bytes(data[4..].try_into()?),
         );
-        Ok(vec![])
+        Ok(())
     }
     pub fn locate(&mut self, effect: &dyn Effect, data: &[u8]) -> Result<()> {
         ensure!(
@@ -724,6 +852,7 @@ impl Player {
             _ => (4, offset, 0.),
         };
         if reset {
+            effect.room().veil.anew();
             effect.reset()?;
             self.keys.release();
         }
@@ -759,6 +888,23 @@ pub fn ask(effect: &dyn Effect, op: u8, data: &[u8]) -> Result<Vec<u8>> {
             Ok(value.to_ne_bytes().to_vec())
         }
         LOAD => effect.load(data).map(|_| vec![]),
+        OFFERS => Ok(serde_json::to_vec(&effect.offers())?),
+        TELL => effect.told(&serde_json::from_slice(data)?).map(|_| vec![]),
+        MENU => Ok(serde_json::to_vec(
+            &effect.menu(serde_json::from_slice(data)?)?,
+        )?),
+        MESSAGE => {
+            let room = effect.room();
+            let taken = locked(&room.long).push(0, data);
+            room.longs.store(true, SeqCst);
+            ensure!(taken, "The plugin has too many messages to take yet");
+            Ok(vec![])
+        }
+        KEEP => effect.save_for(Purpose::read(data.first())?),
+        TAKE => {
+            let what = Purpose::read(data.first())?;
+            effect.load_for(what, &data[1..]).map(|_| vec![])
+        }
         PRESETS => Ok(serde_json::to_vec(&effect.presets()?)?),
         PRESET => effect
             .preset(&serde_json::from_slice(data)?)
@@ -767,7 +913,7 @@ pub fn ask(effect: &dyn Effect, op: u8, data: &[u8]) -> Result<Vec<u8>> {
     }
 }
 impl Served {
-    fn serve(&mut self, op: u8, data: &[u8]) -> Result<Vec<u8>> {
+    pub fn serve(&mut self, op: u8, data: &[u8]) -> Result<Vec<u8>> {
         if op == SCAN {
             let mark: Mark = serde_json::from_slice(data)?;
             verify(&mark)?;
@@ -787,22 +933,20 @@ impl Served {
             ensure!(self.effect.is_none(), "A plugin is already open");
             let (request, saved): (OpenRequest, _) = wire::read_state(data)?;
             verify(&request.mark)?;
+            let room = Arc::<Room>::default();
             if request.editor {
                 self.editor = Some(Editor::connect()?);
             }
             if request.editor || request.live {
                 editor::prepare_threads();
-                EDITING.store(true, std::sync::atomic::Ordering::SeqCst);
+                room.editing.store(true, SeqCst);
             }
-            let (mark, id, changes) = (&request.mark, &request.id, &request.changes);
-            let effect: Arc<dyn Effect> = if kind(&mark.path) == Some("clap") {
-                Arc::new(clap::Clap::open(mark, id, saved, changes)?)
+            let effect: Arc<dyn Effect> = if kind(&request.mark.path) == Some("clap") {
+                Arc::new(clap::Clap::open(&request, saved, room)?)
             } else {
-                Arc::new(vst3::Vst3::open(mark, id, saved, changes)?)
+                Arc::new(vst3::Vst3::open(&request, saved, room)?)
             };
-            if request.wanted != Wanted::default() {
-                effect.arrange(request.wanted)?;
-            }
+            effect.arrange(request.wanted)?;
             let reply = serde_json::to_vec(&effect.describe())?;
             self.effect = Some(effect);
             return Ok(reply);
@@ -810,11 +954,14 @@ impl Served {
         let effect = self.effect.as_ref().context("No plugin is open")?;
         let effect = effect.as_ref();
         match op {
-            PROCESS | AUTOMATE | EXPRESS | ALSO => {
+            PROCESS | AUTOMATE | EXPRESS | ALSO | MORE => {
                 effect.tend()?;
-                self.player.play(effect, op, data)
+                editor::timers(effect);
+                let mut reply = Vec::with_capacity(data.len() + 64);
+                self.player.play(effect, op, data, &mut reply)?;
+                Ok(reply)
             }
-            SET => self.player.set(effect, data),
+            SET => self.player.set(effect, data).map(|_| vec![]),
             LOCATE => self.player.locate(effect, data).map(|_| vec![]),
             EDIT => {
                 let editor = self.editor.as_mut().context("Not started for editing")?;
@@ -830,6 +977,11 @@ impl Served {
                 effect.detach();
                 self.editor = None;
                 Ok(vec![])
+            }
+            WINDOW => {
+                let has = effect.prepare(None).is_ok();
+                effect.detach();
+                Ok(vec![has.into()])
             }
             _ => ask(effect, op, data),
         }

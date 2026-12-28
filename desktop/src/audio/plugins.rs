@@ -18,15 +18,16 @@
 //! instrument may have further outputs, and any plugin another input to listen
 //! with. Buses wider than stereo are folded, see `helper::fold`.
 //!
-//! There are two ways to run one. An export or a check opens a process of its
+//! There are two ways to run one. An export or a check opens an instance of its
 //! own, waits for every block and stops with an error. Playback shares one
-//! process per instance between the mixes that follow each other, and never
-//! waits long for it; see `live.rs`.
+//! instance between the mixes that follow each other, and never waits long for
+//! it; see `live.rs`. Which instances share a process is in `process.rs`.
 //!
 //! Notes with curves are followed while they are held, as note expressions, or
 //! as channels of their own in a plugin that takes MIDI or maps it.
 //!
-//! System-exclusive messages, MIDI 2 and 64-bit audio are not supported.
+//! System-exclusive messages go both ways, up to a size that `long.rs` names. A
+//! plugin that only knows 64-bit audio gets that. MIDI 2 is not supported.
 use super::{
     automation::{Dial, Line, Visit},
     notes::Touch,
@@ -49,14 +50,36 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[allow(dead_code)] // Classic has no list of plugins.
+pub mod census;
+#[cfg(test)]
+mod census_tests;
 mod clap;
 mod editor;
+#[cfg(test)]
+mod guest_mix_tests;
+#[cfg(test)]
+pub(crate) mod guest_tests;
 mod helper;
+mod house;
+#[cfg(test)]
+mod latency_tests;
 #[allow(dead_code)] // Classic plays instances but shows nothing of them.
 pub mod live;
 #[cfg(test)]
 mod live_tests;
+#[allow(dead_code)] // Classic shows no page about them.
+pub mod long;
+#[allow(dead_code)]
+pub mod offers;
+mod pass;
+mod pool;
 pub mod presets;
+mod process;
+mod room;
+#[cfg(test)]
+mod separation_tests;
+mod shelf;
 mod spread;
 mod stage;
 mod state;
@@ -65,11 +88,15 @@ pub(crate) mod studio_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 mod vst3;
+#[allow(dead_code)] // Classic has editors in processes of their own.
+pub mod window;
 mod wire;
 #[allow(unused_imports)]
 pub use editor::Place;
 #[allow(unused_imports)] // Classic does not listen to plugins.
 pub use helper::News;
+#[allow(unused_imports)] // Classic has no page to choose them on.
+pub use process::{neighbours, Apart, Rules};
 #[allow(unused_imports)]
 pub use state::{State, Store};
 #[allow(unused_imports)]
@@ -197,6 +224,9 @@ pub struct Plugin {
     pub window: Option<(i32, i32)>,
     #[serde(default, skip_serializing_if = "plain")]
     pub scale: Option<u16>,
+    /// The size that somebody gave its editor.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub sized: Option<(u32, u32)>,
     /// MIDI controllers it is sent, with their values at rest. 128 is channel
     /// pressure, 129 the pitch bend and 130 the program.
     #[serde(default, skip_serializing_if = "plain")]
@@ -204,6 +234,10 @@ pub struct Plugin {
     /// Most seconds that it may ring on behind the end of the song.
     #[serde(default, skip_serializing_if = "plain")]
     pub ring: u16,
+    /// Which of its layouts of channels is in use, if not the plugin's own first
+    /// one.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub layout: Option<u32>,
     /// It was on in the project that it came with, and is off only until its
     /// file is approved on this computer.
     #[serde(default, skip_serializing_if = "plain")]
@@ -213,10 +247,12 @@ pub struct Plugin {
 const RING: u16 = 10;
 pub const MAX_RING: u16 = 60;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Class {
     id: String,
     name: String,
+    #[serde(default)]
+    maker: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -229,6 +265,9 @@ struct OpenRequest {
     /// The same, but for when it is asked to.
     live: bool,
     wanted: Wanted,
+    /// The choice of channels, where there is one.
+    #[serde(default)]
+    layout: Option<u32>,
 }
 
 #[allow(dead_code)]
@@ -481,6 +520,12 @@ impl Plugin {
         Self::inspect(path, None, false)
     }
 
+    /// As [`Self::approve`], for the one plugin of the file with this id.
+    #[allow(dead_code)] // Classic has no list to choose it from.
+    pub fn approve_one(path: &Path, id: &str) -> Result<Vec<Plugin>> {
+        Self::inspect(path, Some(id), true)
+    }
+
     /// Approves the plugin named by a received session and keeps the session's
     /// state and parameters. Requires the same explicit user action.
     pub fn approve_existing(&self) -> Result<()> {
@@ -539,10 +584,7 @@ impl Plugin {
         let path = fs::canonicalize(path).context("Plugin not found")?;
         ensure!(path.to_str().is_some(), "The plugin path is not UTF-8");
         let mark = Mark::of(&path)?;
-        let mut link = Link::spawn(None)?;
-        let reply = link.request(helper::SCAN, &serde_json::to_vec(&mark)?, OPEN_TIMEOUT)?;
-        let classes: Vec<Class> = serde_json::from_slice(reply)?;
-        drop(link);
+        let classes = shelf::scan(&mark)?;
         let mut found = vec![];
         let mut problem = anyhow!("No matching plugin found");
         for class in classes {
@@ -551,6 +593,7 @@ impl Plugin {
             }
             let test = || -> Result<Plugin> {
                 let mut host = Host::start(
+                    Link::spawn(None)?,
                     &OpenRequest {
                         mark: mark.clone(),
                         id: class.id.clone(),
@@ -558,6 +601,7 @@ impl Plugin {
                         editor: false,
                         live: false,
                         wanted: Wanted::default(),
+                        layout: None,
                     },
                     &[],
                 )?;
@@ -588,6 +632,17 @@ impl Plugin {
         Ok(found)
     }
 }
+
+/// What a plugin or its helper said about why something cannot be. It was well
+/// enough to say so, unlike one that crashed or never answered.
+#[derive(Debug)]
+struct Refusal(String);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refusal {}
 
 /// Identity of an approved binary. The kernel maintains ctime, so an edited or
 /// replaced file needs a new approval even when its size and mtime are forged.
@@ -655,8 +710,15 @@ fn binary(path: &Path) -> Result<PathBuf> {
         .context("The VST3 bundle has no Linux binary for this processor")
 }
 
-/// Installed plugin paths in a stable order. Only reads directories.
+/// Installed plugin paths in a stable order, also from the folders that the user
+/// has added. Only reads directories.
 pub fn candidates() -> Result<Vec<PathBuf>> {
+    let mut roots = usual_folders();
+    roots.extend(census::Census::load().folders);
+    Ok(find(&roots))
+}
+/// Where plugins of either format are put on this system.
+fn usual_folders() -> Vec<PathBuf> {
     let mut roots = vec![];
     for (kind, variable) in [("clap", "CLAP_PATH"), ("vst3", "VST3_PATH")] {
         if let Some(home) = std::env::var_os("HOME") {
@@ -670,7 +732,7 @@ pub fn candidates() -> Result<Vec<PathBuf>> {
             roots.extend(std::env::split_paths(&extra).filter(|p| p.is_absolute()));
         }
     }
-    Ok(find(&roots))
+    roots
 }
 
 fn find(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -716,6 +778,20 @@ thread_local! {
 pub(crate) fn use_config(dir: &Path) {
     CONFIG.with(|c| *c.borrow_mut() = Some(dir.into()));
 }
+/// Work for another thread, which finds the same settings as this one. That
+/// only makes a difference in a test.
+#[allow(dead_code)] // Classic approves on the thread that asks.
+pub fn carried<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    #[cfg(test)]
+    let dir = config().ok();
+    move || {
+        #[cfg(test)]
+        if let Some(dir) = dir {
+            use_config(&dir);
+        }
+        work()
+    }
+}
 #[cfg(test)]
 fn config() -> Result<PathBuf> {
     CONFIG
@@ -760,6 +836,8 @@ fn update_approvals(edit: impl FnOnce(&mut Vec<Mark>)) -> Result<()> {
 #[derive(Clone, Copy, Default)]
 pub struct Feed<'a> {
     pub midi: &'a [Midi],
+    /// Exclusive messages, if there are any.
+    pub long: Option<&'a long::Long>,
     /// As long as the block, or empty.
     pub side: &'a [f32],
 }
@@ -837,7 +915,13 @@ impl Host {
     }
     fn run(plugin: &Plugin, editor: bool, wanted: Wanted) -> Result<Self> {
         let request = plugin.request(editor, false, wanted)?;
-        let host = Self::start(&request, plugin.state.bytes()?)
+        // A mix keeps to the processes that plugins are to share.
+        let link = if wanted.offline {
+            Link::place(plugin, true)?.0
+        } else {
+            Link::spawn(None)?
+        };
+        let host = Self::start(link, &request, plugin.state.bytes()?)
             .with_context(|| format!("Cannot open {}", plugin.label))?;
         ensure!(
             host.instrument || !plugin.instrument,
@@ -847,8 +931,7 @@ impl Host {
         Ok(host)
     }
 
-    fn start(request: &OpenRequest, state: &[u8]) -> Result<Self> {
-        let mut link = Link::spawn(None)?;
+    fn start(mut link: Link, request: &OpenRequest, state: &[u8]) -> Result<Self> {
         let has = link.open(request, state)?;
         Ok(Self::with(Some(link), None, has, request.wanted))
     }
@@ -861,7 +944,7 @@ impl Host {
             latency,
             instrument: has.instrument,
             has,
-            message: Vec::with_capacity(MAX_FRAMES * 24 + 4096),
+            message: Vec::with_capacity(MAX_FRAMES * 24 + 4096 + long::ROOM + long::MOST * 6),
             frame: 0,
             dials: vec![],
             outs: wanted.outs.into(),
@@ -928,6 +1011,10 @@ impl Host {
     /// Notes and controllers that the plugin sent in the last block.
     pub fn heard(&self) -> &[Midi] {
         &self.back.heard
+    }
+    /// Exclusive messages that it sent in the last block.
+    pub fn said(&self) -> &long::Long {
+        &self.back.said
     }
     /// Its first further outputs in the last block, stereo one after another.
     pub fn further(&self) -> &[f32] {
@@ -1007,17 +1094,19 @@ impl Host {
         // order, and interleaved audio.
         let message = &mut self.message;
         message.clear();
+        // Exclusive messages come first of all.
+        match feed.long {
+            Some(long) => long.write(message),
+            None => message.extend([0; 8]),
+        }
+        message.push(helper::ALSO);
         let frames = pcm.len() / 2;
         let also = wire::Also {
             locate: self.place.as_ref().map(|p| &p[..]),
             transport: self.transport.take(),
-            sets: std::mem::take(&mut self.sets),
-            midi: vec![],
-            side: None,
             outs: self.outs,
         };
-        also.write(message, feed.midi, Some(feed.side));
-        self.sets = also.sets;
+        also.write(message, &self.sets, feed.midi, feed.side);
         self.sets.clear();
         self.place = None;
         // Whatever moves goes ahead of the operation it is meant for.
@@ -1069,8 +1158,8 @@ impl Host {
         message.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
         match (&mut self.link, &self.live) {
             (Some(link), _) => {
-                let reply = link.request(helper::ALSO, &self.message, BLOCK_TIMEOUT)?;
-                self.back.read(reply, self.outs, pcm)
+                let reply = link.request(helper::MORE, &self.message, BLOCK_TIMEOUT)?;
+                self.back.read_more(reply, self.outs, pcm)
             }
             (_, Some(lease)) => {
                 let mut late = [0.; 2 * MAX_FRAMES];
@@ -1087,6 +1176,7 @@ impl Host {
                         pcm.copy_from_slice(late);
                     }
                     self.back.heard.clear();
+                    self.back.said.clear();
                     self.back.outs.clear();
                     self.back.outs.resize(pcm.len() * self.outs, 0.);
                 }
@@ -1203,6 +1293,7 @@ impl Plugin {
             editor,
             live,
             wanted,
+            layout: self.layout,
         })
     }
     /// Parameters that differ from the saved state.
@@ -1212,15 +1303,20 @@ impl Plugin {
     }
 }
 
-/// Parent side of the child connection. The first failure ends the child.
+/// Parent side of the connection to one plugin. The first failure ends its
+/// process, or only the plugin where others are in the same one.
 struct Link {
     /// Shared with whoever may have to end it from another thread.
-    child: Arc<Mutex<Child>>,
+    process: Arc<process::Process>,
+    /// Which guest of a shared process this is, or zero.
+    who: u64,
     socket: UnixStream,
     /// The reply as far as it has arrived, behind its head.
     reply: Vec<u8>,
     have: usize,
     failed: bool,
+    /// The plugin said itself what went wrong, so its process goes on.
+    told: bool,
 }
 fn locked<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -1253,6 +1349,10 @@ fn uncollected() {
 impl Link {
     /// `second` is another connection that the child is to have.
     fn spawn(second: Option<&UnixStream>) -> Result<Self> {
+        let (child, socket) = Self::start(second)?;
+        Ok(Self::with(process::Process::own(child), 0, socket))
+    }
+    fn start(second: Option<&UnixStream>) -> Result<(Child, UnixStream)> {
         let (socket, other) = UnixStream::pair()?;
         let exe = std::env::current_exe().context("Cannot locate TrackCraft")?;
         let mut command = Command::new(exe);
@@ -1266,7 +1366,11 @@ impl Link {
                 .args(["--exact", &format!("{module}::tests::helper_entry")])
                 .env("TRACKCRAFT_PLUGIN_HELPER", "1");
             // Tests never open windows on the user's desktop.
+            command.env_remove("WAYLAND_DISPLAY");
             match DISPLAY.with(|d| d.borrow().clone()) {
+                Some(name) if name.starts_with("wayland") => {
+                    command.env("WAYLAND_DISPLAY", name).env_remove("DISPLAY")
+                }
                 Some(display) => command.env("DISPLAY", display),
                 None => command.env_remove("DISPLAY"),
             };
@@ -1302,17 +1406,35 @@ impl Link {
             .process_group(0)
             .spawn()
             .context("Cannot start the plugin process")?;
-        Ok(Self {
-            child: Arc::new(Mutex::new(child)),
+        Ok((child, socket))
+    }
+    fn with(process: Arc<process::Process>, who: u64, socket: UnixStream) -> Self {
+        Self {
+            process,
+            who,
             socket,
             // Room for a block with all its outputs and notes.
             reply: Vec::with_capacity(1 << 17),
             have: 0,
             failed: false,
-        })
+            told: false,
+        }
+    }
+    /// A place in the process that the plugin shares with others, or in one of
+    /// its own, and the second connection to it.
+    fn place(plugin: &Plugin, offline: bool) -> Result<(Self, UnixStream)> {
+        let Some(process) = process::Process::of(plugin, offline)? else {
+            let (second, other) = UnixStream::pair()?;
+            return Ok((Self::spawn(Some(&other))?, second));
+        };
+        let (who, [socket, second]) = process.enter(plugin.uid(), &plugin.label)?;
+        Ok((Self::with(process, who, socket), second))
     }
     fn open(&mut self, request: &OpenRequest, state: &[u8]) -> Result<Opened> {
         let data = wire::with_state(request, state)?;
+        // Its main thread opens one at a time, and each has all the time.
+        let process = self.process.clone();
+        let _turn = process.opening();
         let reply = self.request(helper::OPEN, &data, OPEN_TIMEOUT)?;
         Ok(serde_json::from_slice(reply)?)
     }
@@ -1383,7 +1505,8 @@ impl Link {
         self.reply.copy_within(5..5 + size, 0);
         self.reply.truncate(size);
         if status != 0 {
-            bail!("{}", String::from_utf8_lossy(&self.reply));
+            self.told = true;
+            return Err(Refusal(String::from_utf8_lossy(&self.reply).into()).into());
         }
         Ok(())
     }
@@ -1402,42 +1525,40 @@ impl Link {
         Ok(())
     }
 
-    fn wait(&mut self, limit: Duration) -> Option<std::process::ExitStatus> {
-        let end = Instant::now() + limit;
-        loop {
-            match locked(&self.child).try_wait() {
-                Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(2)),
-                Ok(status) => return status,
-                Err(_) => return None,
-            }
-        }
-    }
-
     fn died(&mut self) -> anyhow::Error {
-        match self.wait(Duration::from_millis(100)) {
-            Some(status) => anyhow!("The plugin process crashed ({status})"),
-            None => anyhow!("The plugin process closed its connection"),
-        }
+        let limit = Duration::from_millis(100);
+        anyhow!("{}", self.process.explain(self.who, limit))
     }
 
+    /// Ends the process, unless it still serves others well.
     fn kill(&mut self) {
-        end(&mut locked(&self.child));
+        if self.told && self.process.is_shared() {
+            let _ = self.socket.shutdown(std::net::Shutdown::Both);
+        } else {
+            self.process.end(self.who);
+        }
     }
 }
 impl Drop for Link {
     fn drop(&mut self) {
+        if self.process.is_shared() {
+            // End of file asks for an orderly unload. The process stays.
+            let _ = self.socket.shutdown(std::net::Shutdown::Both);
+            self.process.leave(self.who);
+            return;
+        }
         // End of file asks for an orderly unload; a stuck plugin is killed.
         if !self.failed {
             let _ = self.socket.shutdown(std::net::Shutdown::Both);
             let limit = Duration::from_millis(if cfg!(test) { 5000 } else { 250 });
-            let status = self.wait(limit);
+            let status = self.process.wait(limit);
             // The fixtures abort when they are torn down in the wrong order.
             #[cfg(test)]
             assert!(thread::panicking() || status.is_some_and(|s| s.success()));
             #[cfg(not(test))]
             let _ = status;
         }
-        self.kill();
+        self.process.end(self.who);
     }
 }
 

@@ -721,6 +721,9 @@ impl Graph {
                 std::mem::swap(&mut new.mouth, &mut old.mouth);
                 new.mouth.iter_mut().for_each(|m| m.resume());
             }
+            if !new.rack.take_over(&mut old.rack) {
+                new.soft.begin(new.rack.delay() + BLOCK);
+            }
             // Curves go on from where they are, on the same parameters.
             new.synth.adopt(&mut old.synth);
             let mut lines = vec![];
@@ -986,9 +989,13 @@ impl Source {
             let notes = self.notes.as_mut().context("Missing notes")?;
             if self.instrument {
                 dst.fill(0.);
-                let midi = self.heard.take(start, end, &self.players);
+                let (midi, long) = self.heard.take(start, end, &self.players);
                 let host = self.host.as_mut().context("Missing instrument host")?;
-                let feed = plugins::Feed { midi, side: &[] };
+                let feed = plugins::Feed {
+                    midi,
+                    long,
+                    side: &[],
+                };
                 host.process_fed(dst, &notes.events, &notes.touches, feed)?;
                 if let Some(outs) = &mut self.outs {
                     outs.take(host, dst.len() / 2);

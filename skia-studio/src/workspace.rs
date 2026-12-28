@@ -191,7 +191,7 @@ fn color(i: usize) -> u32 {
 }
 /// A chosen colour. Zero goes by position, the last six are the colours that
 /// positions give, and those between are the colours of clips.
-fn tint(choice: u8, place: usize) -> u32 {
+pub fn tint(choice: u8, place: usize) -> u32 {
     match choice {
         0 => color(place),
         n if n <= MAX_COLOR => launcher::swatch(n),
@@ -309,6 +309,10 @@ fn drum_name(key: u8) -> Option<&'static str> {
 }
 /// What a key of this track strikes, if its instrument has names for them.
 pub fn hit_name(t: &Track, key: u8) -> Option<String> {
+    // A plug-in that plays it knows best.
+    if let Some(name) = crate::studio::guests::key_called(t, key) {
+        return Some(name);
+    }
     let s = t.lane.sequence.as_ref()?;
     match &s.patch {
         Some(p) => p.pad_of(key).and_then(|i| p.pad_name(i)),

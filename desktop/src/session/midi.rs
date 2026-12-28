@@ -972,8 +972,9 @@ impl Parser {
     }
 }
 
-/// Longest exclusive message that is passed on. Dumps are of no use here.
-const EXCLUSIVE: usize = 1024;
+/// Longest exclusive message that is passed on: a dump of the sounds of an
+/// instrument, as plug-ins take them as well.
+const EXCLUSIVE: usize = 1 << 16;
 
 /// Raw ALSA MIDI ports, in a stable order.
 pub fn midi_inputs() -> Vec<PathBuf> {

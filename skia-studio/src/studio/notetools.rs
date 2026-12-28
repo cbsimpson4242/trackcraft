@@ -35,7 +35,7 @@ const CHANNEL: u8 = 14;
 pub(in crate::studio) struct Desk {
     /// Revision, track, clip and tracks that the ghosts are for.
     ghosts: Option<(u64, usize, usize, Vec<usize>)>,
-    pads: Option<(u64, usize)>,
+    pub(super) pads: Option<(u64, usize)>,
     ring: Vec<u8>,
     until: Option<Instant>,
     /// Keys that are down, by channel, and the notes they became.

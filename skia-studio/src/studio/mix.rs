@@ -125,6 +125,15 @@ impl Studio {
         };
         Ok(())
     }
+    /// Check one plug-in that is known already, and put it on this track.
+    pub(super) fn mix_check(&mut self, path: PathBuf, id: String) -> Result<()> {
+        ensure!(self.mix.pending.is_none(), "Scan pending");
+        self.mix.target = (self.now.id, self.now.track);
+        self.plugin_waits();
+        let check = move || Plugin::approve_one(&path, &id);
+        self.mix.pending = Some(std::thread::spawn(plugins::carried(check)));
+        Ok(())
+    }
     pub(super) fn mix_has_files(&self) -> bool {
         !self.mix.candidates.is_empty()
     }

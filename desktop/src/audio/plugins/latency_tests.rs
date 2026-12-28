@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A plug-in that needs more or less time than before, while the song plays:
+//! nothing clicks, and every track is in step again afterwards, to the frame.
+use super::{
+    guest_tests::{guest, guest_vst3, play_until, running},
+    helper::{self, Effect, Player},
+    live::{self, Job, Status, Word},
+    live_tests::{hear, left, plugin, LONG},
+    offers::Tell,
+    studio_tests::{close, put, set, song, studio, track},
+    tests::setup,
+    *,
+};
+use crate::{
+    audio::{automation::Owner, routing, tests::render, Playback, BLOCK, RATE},
+    session::{self, hosted::Seat, Session},
+};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+/// Tracks with a tone each, the second of them through a bus.
+fn tones() -> Result<(Session, u16)> {
+    let mut s = Session {
+        master: 1.,
+        ..Session::default()
+    };
+    for (i, hz) in [110., 165., 220.].into_iter().enumerate() {
+        let new = session::create(format!("Tone {i}"), |w| {
+            for n in 0..600_000 {
+                let x = (n as f64 * hz * std::f64::consts::TAU / RATE as f64).sin();
+                w.write_sample(x as f32 * 0.2)?;
+                w.write_sample(x as f32 * 0.2)?;
+            }
+            Ok(())
+        })?;
+        s.tracks.push(new);
+    }
+    let bus = s.routing.add("Late")?;
+    s.tracks[1].lane.routing.output = routing::Output::Bus(bus);
+    Ok((s, bus))
+}
+/// The sharpest bend of a signal, and where it is. A step of any size has one
+/// at least that large.
+fn bend(x: &[f32]) -> (f32, usize) {
+    let all = x.windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).abs());
+    let sharper = |a: (f32, usize), b: (f32, usize)| if b.0 > a.0 { b } else { a };
+    all.zip(1..).fold((0., 0), sharper)
+}
+
+/// Plays while the two late plug-ins change what they need, one after the
+/// other. Returns all of it, and where each change was over.
+fn turned(s: &mut Session, late: &[(Seat, u32)]) -> Result<(Vec<f32>, Vec<usize>)> {
+    let (play, mut out) = Playback::simulated(s, 0, false, RATE)?;
+    // What is heard is not to depend on how busy the computer is.
+    for (seat, _) in late {
+        let i = live::find(plugin(s, *seat).uid()).context("not running")?;
+        assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());
+        i.hurry(2000);
+    }
+    let mut all = hear(&mut out, 20);
+    let mut done = vec![];
+    for &(seat, frames) in late {
+        let i = live::find(plugin(s, seat).uid()).context("not running")?;
+        set(s, seat, 0, frames.into());
+        i.follow(plugin(s, seat));
+        let end = Instant::now() + LONG;
+        while i.latency() != frames {
+            all.extend(hear(&mut out, 1));
+            assert_eq!(i.status(), Status::Running, "{frames}");
+            assert!(Instant::now() < end, "{frames} never came");
+            thread::sleep(Duration::from_millis(5));
+        }
+        s.plugin_mut(seat).unwrap().note(i.has());
+        let heard = all.len();
+        let on = play.replace_graph(s, false)?;
+        assert!(on, "{frames} at {heard}, over: {}", play.done());
+        out.settle();
+        all.extend(hear(&mut out, 32));
+        done.push(all.len());
+        all.extend(hear(&mut out, 10));
+    }
+    Ok((all, done))
+}
+
+#[test]
+fn another_latency_neither_clicks_nor_puts_anything_out_of_step() -> Result<()> {
+    let _dir = setup();
+    for apart in [Apart::Own, Apart::Inside] {
+        Rules::set_all(apart)?;
+        let (mut s, bus) = tones()?;
+        let plain = left(&render(&s)?);
+        s.tracks[0].lane.mute = true;
+        s.tracks[1].lane.mute = true;
+        let alone = left(&render(&s)?);
+        s.tracks[0].lane.mute = false;
+        s.tracks[1].lane.mute = false;
+        let own = put(&mut s, track(0), &studio("late"))?;
+        let shared = put(&mut s, Owner::Bus(bus), &studio("late"))?;
+        let turns = [
+            (own, 3000),
+            (shared, 2000),
+            (own, 50),
+            (shared, 0),
+            (shared, 4000),
+        ];
+        let (all, done) = turned(&mut s, &turns)?;
+        let (sharp, at) = bend(&all);
+        assert!(sharp < 0.002, "{apart:?}: a step of {sharp} at {at}");
+        for at in done {
+            close(&plain[at..at + 5120], &all[at..at + 5120], 1e-5);
+        }
+        // What has nothing to do with it goes on as if nothing was.
+        for (seat, frames) in [(own, 100), (shared, 100)] {
+            set(&mut s, seat, 0, frames.into());
+            s.plugin_mut(seat).unwrap().renew();
+        }
+        s.settle_plugins();
+        s.tracks[0].lane.volume = 1e-12;
+        s.tracks[1].lane.volume = 1e-12;
+        let (all, _) = turned(&mut s, &turns)?;
+        close(&alone[..all.len()], &all, 1e-6);
+    }
+    Ok(())
+}
+
+/// The same around a plug-in that listens to another track, which waits for it.
+#[test]
+fn listeners_stay_in_step_with_a_key_that_gets_later() -> Result<()> {
+    let _dir = setup();
+    let (mut s, bus) = tones()?;
+    let own = put(&mut s, track(2), &studio("late"))?;
+    let shared = put(&mut s, Owner::Bus(bus), &studio("late"))?;
+    let listens = put(&mut s, track(0), &studio("listen"))?;
+    let key = routing::track_key(&mut s, 2)?;
+    s.plugin_mut(listens).unwrap().key = Some(Tap { key, pre: true });
+    routing::check(&s)?;
+    let turns = [(own, 3000), (shared, 1000), (own, 0)];
+    let want = left(&render(&s)?);
+    let (all, done) = turned(&mut s, &turns)?;
+    for at in done {
+        close(&want[at..at + 5120], &all[at..at + 5120], 1e-5);
+    }
+    let (sharp, at) = bend(&all);
+    assert!(sharp < 0.002, "a step of {sharp} at {at}");
+    Ok(())
+}
+
+/// However often and whenever a plug-in changes, no block finds it at rest.
+#[test]
+fn blocks_that_come_during_a_change_wait_for_it() -> Result<()> {
+    let _dir = setup();
+    for apart in [Apart::Own, Apart::Inside] {
+        Rules::set_all(apart)?;
+        let mut s = song(1, 4_000_000)?;
+        let seat = put(&mut s, track(0), &guest("shapes"))?;
+        let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let i = running(&s, seat);
+        play_until(&mut out, "offers", || i.offered(|o| o.layouts.len() == 2));
+        let ids = i.offered(|o| [o.layouts[1].id, o.layouts[0].id]);
+        // Many at once, so that blocks come at every moment of one.
+        for round in 0..8 {
+            for id in ids.into_iter().cycle().skip(round).take(25) {
+                i.order(Job::Tell(Tell::Layout(id)));
+            }
+            i.listen();
+            i.order(Job::Params);
+            let end = Instant::now() + LONG;
+            while !i.listen().iter().any(|w| matches!(w, Word::Params(_))) {
+                hear(&mut out, 1);
+                assert_eq!(i.status(), Status::Running, "{apart:?}");
+                assert!(Instant::now() < end, "round {round} took too long");
+            }
+        }
+        assert!(ids.map(Some).contains(&i.offered(|o| o.layout)));
+    }
+    Ok(())
+}
+
+/// The same without anything around it, where blocks follow each other closely.
+#[test]
+fn a_change_and_a_block_never_overlap() -> Result<()> {
+    let _dir = setup();
+    for plugin in [guest("shapes"), guest_vst3(2)] {
+        let request = plugin.request(false, true, Wanted::default())?;
+        let room = Arc::<room::Room>::default();
+        room.editing.store(true, SeqCst);
+        let effect: Arc<dyn Effect> = match kind(plugin.path()) == Some("clap") {
+            true => Arc::new(clap::Clap::open(&request, &[], room)?),
+            false => Arc::new(vst3::Vst3::open(&request, &[], room)?),
+        };
+        effect.arrange(Wanted::default())?;
+        let over = Arc::new(AtomicBool::new(false));
+        let blocks = {
+            let (effect, over) = (effect.clone(), over.clone());
+            thread::spawn(move || -> Result<u32> {
+                let (mut player, mut reply, mut n) = (Player::default(), vec![], 0);
+                // No notes, and silence.
+                let block = [0; 4 + 8 * BLOCK];
+                while !over.load(SeqCst) {
+                    reply.clear();
+                    player.play(effect.as_ref(), helper::PROCESS, &block, &mut reply)?;
+                    n += 1;
+                }
+                Ok(n)
+            })
+        };
+        let changed = (0..300).try_for_each(|i| match kind(plugin.path()) {
+            Some("clap") => effect.told(&Tell::Layout(70 + i % 2)),
+            _ => effect.arrange(Wanted {
+                side: i % 2 == 0,
+                ..Wanted::default()
+            }),
+        });
+        over.store(true, SeqCst);
+        let blocks = blocks.join().expect("a block failed")?;
+        changed?;
+        assert!(blocks > 0);
+    }
+    Ok(())
+}
+
+/// Where no block comes in time to fade out, the sound dies away afterwards.
+#[test]
+fn a_change_between_two_late_blocks_does_not_click() {
+    let room = room::Room::default();
+    room.editing.store(true, SeqCst);
+    let mut all = vec![];
+    let mut block = |sound: bool| {
+        let _turn = room.turn();
+        let mut pcm = [if sound { 0.5 } else { 0. }; 1024];
+        let mut outs = [if sound { -0.25 } else { 0. }; 2048];
+        room.veil.draw([&mut pcm, &mut outs], 512);
+        for (x, y) in pcm.iter().zip(&outs[1024..]) {
+            assert!((x / -2. - y).abs() < 1e-6);
+        }
+        all.extend(pcm.iter().step_by(2).copied());
+    };
+    let change = || {
+        thread::sleep(Duration::from_millis(80));
+        let _change = room.change();
+        room.reopen(1024);
+    };
+    block(true);
+    block(true);
+    change();
+    // The plugin is silent for as long as it is late.
+    block(false);
+    // Another one ahead of the end of the first.
+    change();
+    (0..2).for_each(|_| block(false));
+    (0..3).for_each(|_| block(true));
+    // Playback that begins anew begins at once, whatever came before.
+    change();
+    thread::sleep(Duration::from_millis(300));
+    room.veil.anew();
+    block(true);
+    let (last, before) = (all.split_off(8 * 512), all);
+    assert!(last.iter().all(|x| *x == 0.5));
+    assert_eq!((before[1023], before[2047]), (0.5, 0.));
+    assert!(before.windows(2).all(|w| (w[0] - w[1]).abs() < 0.003));
+    assert_eq!(before.last(), Some(&0.5));
+}

@@ -168,7 +168,7 @@ static bool init(const clap_plugin_t *p) {
     on_audio(p, false);
     self(p)->host->request_callback(self(p)->host);
     const clap_host_note_ports_t *n = self(p)->host->get_extension(self(p)->host, "clap.note-ports");
-    need(n && n->supported_dialects(self(p)->host) == 3);
+    need(n && n->supported_dialects(self(p)->host) == 7);
     return true;
 }
 static void destroy(const clap_plugin_t *p) { need(!self(p)->active); free(self(p)); }

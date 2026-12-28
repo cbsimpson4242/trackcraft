@@ -51,18 +51,91 @@ pub(super) fn pole64(ms: f64) -> f64 {
 pub(in crate::audio) struct Wait {
     data: Box<[f32]>,
     at: usize,
+    turn: Option<Turn>,
 }
+/// Where what comes out does not follow what came before.
+#[derive(Clone, Copy)]
+enum Turn {
+    /// It ends with the next block.
+    Out,
+    /// It begins after so many frames, of which some more have gone by.
+    In { hold: usize, gone: usize },
+}
+/// Frames that a beginning takes.
+const TURN: usize = 256;
 impl Wait {
     pub fn new(frames: usize) -> Self {
         Self {
             data: vec![0.; frames * 2].into(),
             at: 0,
+            turn: None,
         }
     }
     pub fn frames(&self) -> usize {
         self.data.len() / 2
     }
+    /// Whether the sound leaps where this one takes the place of `old`, while
+    /// `more` frames are run that nobody hears.
+    pub fn leaps(&self, old: &Self, more: usize) -> bool {
+        self.frames() != old.frames() + more
+    }
+    /// The next block is the last one before the sound leaps.
+    pub fn finish(&mut self) {
+        self.turn = Some(Turn::Out);
+    }
+    /// Go on with what is under way in another one, whatever its length. Of
+    /// what comes out, the first `more` frames are not heard. Where the sound
+    /// leaps it begins softly.
+    pub fn adopt(&mut self, old: &mut Self, more: usize) {
+        let leaps = self.leaps(old, more);
+        if self.frames() == old.frames() {
+            std::mem::swap(&mut self.data, &mut old.data);
+            self.at = old.at;
+            self.turn = old.turn.filter(|t| matches!(t, Turn::In { .. }));
+        } else {
+            let (new, len) = (self.data.len(), old.data.len());
+            let kept = new.min(len);
+            for i in 0..kept {
+                self.data[new - kept + i] = old.data[(old.at + len - kept + i) % len];
+            }
+            self.at = 0;
+        }
+        if leaps {
+            // There is nothing for the frames that a longer one has more.
+            let hold = more.max(self.frames().saturating_sub(old.frames()));
+            self.turn = Some(Turn::In { hold, gone: 0 });
+        }
+    }
+    /// Nothing comes out for so many frames, and then it begins softly.
+    pub fn begin(&mut self, hold: usize) {
+        self.turn = Some(Turn::In { hold, gone: 0 });
+    }
     pub fn run(&mut self, buf: &mut [f32]) {
+        self.pass(buf);
+        let frames = buf.len() / 2;
+        let frame = buf.chunks_exact_mut(2).enumerate();
+        match &mut self.turn {
+            None => {}
+            Some(Turn::Out) => {
+                for (i, f) in frame {
+                    let gain = 1. - (i + 1) as f32 / frames as f32;
+                    f.iter_mut().for_each(|x| *x *= gain);
+                }
+            }
+            Some(Turn::In { hold, gone }) => {
+                for (i, f) in frame {
+                    let past = (*gone + i + 1).saturating_sub(*hold).min(TURN);
+                    let gain = past as f32 / TURN as f32;
+                    f.iter_mut().for_each(|x| *x *= gain);
+                }
+                *gone += frames;
+                if *gone >= *hold + TURN {
+                    self.turn = None;
+                }
+            }
+        }
+    }
+    fn pass(&mut self, buf: &mut [f32]) {
         let len = self.data.len();
         if len == 0 {
             return;

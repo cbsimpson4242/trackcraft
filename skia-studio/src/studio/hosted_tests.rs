@@ -12,7 +12,7 @@ use crate::{
 };
 use skia_safe::surfaces;
 
-fn draw(a: &mut Studio, w: f32, h: f32) -> Result<()> {
+pub(in crate::studio) fn draw(a: &mut Studio, w: f32, h: f32) -> Result<()> {
     a.tick()?;
     a.refresh_tools(h);
     let mut surface = surfaces::raster_n32_premul((w as i32, h as i32)).unwrap();
@@ -32,7 +32,7 @@ fn draw(a: &mut Studio, w: f32, h: f32) -> Result<()> {
     a.hits = hits;
     Ok(())
 }
-fn press(a: &mut Studio, key: &str) -> Result<()> {
+pub(in crate::studio) fn press(a: &mut Studio, key: &str) -> Result<()> {
     let chord = keymap::Chord::parse(key).context("no such key")?;
     let held = |m| chord.mods & m != 0;
     a.modifiers(held(keymap::SHIFT), held(keymap::CTRL), held(keymap::ALT));
@@ -42,7 +42,7 @@ fn press(a: &mut Studio, key: &str) -> Result<()> {
     done
 }
 /// A project with one audio track that holds these effects.
-fn project(names: &[&str]) -> Result<Studio> {
+pub(in crate::studio) fn project(names: &[&str]) -> Result<Studio> {
     let mut a = Studio::new(None)?;
     a.now.session.tracks.truncate(2);
     for t in &mut a.now.session.tracks {
@@ -58,14 +58,14 @@ fn project(names: &[&str]) -> Result<Studio> {
     a.refresh_tools(900.);
     Ok(a)
 }
-fn play(a: &mut Studio) -> Result<Speakers> {
+pub(in crate::studio) fn play(a: &mut Studio) -> Result<Speakers> {
     (a.looping, a.cursor) = (false, 0);
     let (p, out) = Playback::simulated(&a.now.session, 0, false, RATE)?;
     a.play = Some(p);
     a.live.base = Some(a.now.session.clone());
     Ok(out)
 }
-fn value(a: &Studio, label: &str) -> String {
+pub(in crate::studio) fn value(a: &Studio, label: &str) -> String {
     let mut all = a.panel.tools.iter();
     let found = all.find(|t| t.label == label);
     found
@@ -74,7 +74,7 @@ fn value(a: &Studio, label: &str) -> String {
         .clone()
 }
 /// Use the control with this label, as a click does.
-fn click(a: &mut Studio, label: &str, d: i32) -> Result<()> {
+pub(in crate::studio) fn click(a: &mut Studio, label: &str, d: i32) -> Result<()> {
     let mut all = a.panel.tools.iter();
     let k = all.position(|t| t.label == label);
     let k = k.unwrap_or_else(|| panic!("no control {label}"));
@@ -83,7 +83,7 @@ fn click(a: &mut Studio, label: &str, d: i32) -> Result<()> {
     Ok(())
 }
 /// Tick, with a little sound now and then, until something is so.
-fn until(
+pub(in crate::studio) fn until(
     a: &mut Studio,
     out: &mut Option<&mut Speakers>,
     what: &str,
@@ -93,8 +93,13 @@ fn until(
     while !done(a) {
         assert!(
             Instant::now() < end,
-            "never came: {what}; {}; {:?} {:?} held {:?} writing {}",
+            "never came: {what}; {}; {:?}; {:?} {:?} held {:?} writing {}",
             a.status,
+            a.hosted
+                .kept
+                .iter()
+                .map(|k| k.of.status())
+                .collect::<Vec<_>>(),
             a.hosted.due,
             a.hosted.asked,
             a.hosted.held,
@@ -109,12 +114,12 @@ fn until(
     }
     Ok(())
 }
-fn param(a: &Studio, spot: usize, id: u32) -> f64 {
+pub(in crate::studio) fn param(a: &Studio, spot: usize, id: u32) -> f64 {
     let s = &a.now.session;
     let (_, _, p) = s.seats()[spot];
     p.params().iter().find(|p| p.id == id).unwrap().value
 }
-fn uid(a: &Studio, spot: usize) -> u64 {
+pub(in crate::studio) fn uid(a: &Studio, spot: usize) -> u64 {
     a.now.session.seats()[spot].2.uid()
 }
 
@@ -344,7 +349,12 @@ fn presets_are_stepped_through_saved_and_loaded() -> Result<()> {
 fn connections_are_made_from_the_page() -> Result<()> {
     let _dir = setup();
     let mut a = project(&["listen"])?;
+    // The pages go round both ways.
     click(&mut a, "Page", -1)?;
+    assert_eq!(value(&a, "Page"), PAGES[PAGES.len() - 1]);
+    while value(&a, "Page") != "Connections" {
+        click(&mut a, "Page", -1)?;
+    }
     assert_eq!(value(&a, "Listens to"), "Nothing");
     click(&mut a, "Listens to", 1)?;
     let other = a.now.session.tracks[1].lane.name.clone();
