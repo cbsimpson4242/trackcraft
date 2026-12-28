@@ -50,18 +50,29 @@ struct Feel {
     sent: [Option<f32>; 5],
     /// Everything before this frame has been sent.
     since: u64,
+    /// It has been looked at. From then on only frames that are counted from
+    /// its attack are, wherever a block begins.
+    begun: bool,
 }
 impl Feel {
     /// Add what happens until frame `to` of the block that begins at `base`.
     fn tell(&mut self, whole: bool, base: u64, to: u64, out: &mut Vec<Touch>) {
         let from = self.since.max(base);
+        if to <= from {
+            return;
+        }
         self.since = to;
+        let past = from.saturating_sub(self.start) % LOOK;
+        let first = match std::mem::replace(&mut self.begun, true) {
+            true if past > 0 => from + LOOK - past,
+            _ => from,
+        };
         let x = &self.expression;
         let lanes = Lane::ALL
             .into_iter()
             .filter(|&l| whole || x.curves.line(l).is_some());
         for lane in lanes {
-            let mut at = from;
+            let mut at = first;
             while at < to && out.len() < CROWD * 4 {
                 let t = at.saturating_sub(self.start) as f64 / self.glide.max(1) as f64;
                 let value = lane.plain(x.at(lane, t));
@@ -475,6 +486,7 @@ impl Notes {
                     expression: expression.part(part, 1.),
                     sent: [None; 5],
                     since: frame,
+                    begun: false,
                 };
                 self.struck.push((at, feel));
             }
@@ -1473,6 +1485,7 @@ impl Live {
                             expression,
                             sent: [None; 5],
                             since: 0,
+                            begun: false,
                         };
                         struck.push((at, feel));
                     }

@@ -356,3 +356,61 @@ fn a_modular_patch_follows_its_notes_too() -> Result<()> {
     }
     Ok(())
 }
+/// Where a block begins says nothing about a note, and depends on how late the
+/// devices behind it are.
+#[test]
+fn curves_are_read_at_the_same_frames_however_time_is_divided() -> Result<()> {
+    let curve = with(Lane::Gain, &[(0., 0), (0.3, 900), (0.7, 100), (1., 600)]);
+    let plain = Expression {
+        slide: 700,
+        pressure: 40,
+        ..Default::default()
+    };
+    for (expression, fx) in [
+        (curve, vec![]),
+        (curve, vec![Device::new(notefx::Kind::Transpose)]),
+        (plain, vec![]),
+    ] {
+        let mut seq = long(57, expression);
+        seq.notes[0].tick = 7;
+        seq.fx = Chain(fx);
+        let mut t = sequence_track("Keys".into(), seq, session::Voice::Saw, 0, &[])?;
+        t.lane.clips[0].start = 131;
+        let s = session(t);
+        let t = &s.tracks[0];
+        let read = |sizes: &[u64]| -> Result<Vec<_>> {
+            let mut n = Notes::prepare(&s, t, true, s.sections().into())?.context("no notes")?;
+            n.whole = true;
+            let (mut at, mut out) = (0, vec![]);
+            for size in sizes.iter().cycle() {
+                if at >= 40_000 {
+                    break;
+                }
+                let end = at + size;
+                n.begin(at, at == 0);
+                let c = &t.lane.clips[0];
+                if c.start < end {
+                    let begin = c.start.max(at);
+                    n.clip(c, begin, c.end().min(end), c.offset + begin - c.start, 0)?;
+                }
+                n.finish(end);
+                let told = n
+                    .touches
+                    .iter()
+                    .map(|t| (at + t.at as u64, t.lane, t.value));
+                out.extend(told.filter(|t| t.0 < 40_000));
+                at = end;
+            }
+            out.sort_by_key(|t| t.0);
+            Ok(out)
+        };
+        let all = read(&[BLOCK as u64])?;
+        assert!(all.len() > 100, "{}", all.len());
+        for sizes in [&[64][..], &[1], &[97, 5, 211], &[256, 13]] {
+            let other = read(sizes)?;
+            let n = all.iter().zip(&other).position(|(a, b)| a != b);
+            assert_eq!((n, other.len()), (None, all.len()), "{sizes:?}");
+        }
+    }
+    Ok(())
+}

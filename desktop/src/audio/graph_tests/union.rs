@@ -208,8 +208,9 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         let l = &mut t.lane;
         l.routing.cue = d.one(2);
         l.routing.side = d.pick(&[None, Some(master::Side::A), Some(master::Side::B)]);
+        // The one with containers may have no note effects.
         if let Some(q) = l.sequence.as_mut().filter(|_| d.one(3)) {
-            q.fx.0[0].off = true;
+            q.fx.0.iter_mut().take(1).for_each(|fx| fx.off = true);
         }
         if let Some(p) = l.sequence.as_mut().and_then(|q| q.patch.as_mut()) {
             if p.kind == instruments::Kind::Drums {
