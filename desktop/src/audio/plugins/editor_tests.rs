@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Windows of editors on a screen of their own, with a hand on the keyboard.
 use super::super::{
-    guest_tests::running,
+    guest_tests::{guest_with_view, running, with_views},
     live::{Instance, Job, Word},
     live_tests::{hear, until},
     offers::Tell,
     studio_tests::{put, song, studio_of, track},
-    tests::{compile_with, setup, Screen},
+    tests::{setup, Screen},
     window::Chord,
 };
 use super::*;
@@ -187,22 +187,6 @@ impl Drop for Hand {
     }
 }
 
-/// The guests with editors, one of each format that lies in a window.
-fn with_views() -> (PathBuf, PathBuf) {
-    static BUILT: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
-    let built = BUILT.get_or_init(|| {
-        let exe = std::env::current_exe().unwrap();
-        let dir = exe.with_file_name("guest-views");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let name = |ending: &str| format!("Views-{}.{ending}", std::process::id());
-        (
-            compile_with(&dir, "guest_clap.c", &name("clap"), "-DVIEW"),
-            compile_with(&dir, "guest_vst3.c", &name("vst3"), "-DVIEW"),
-        )
-    });
-    built.clone()
-}
 /// What was heard once everything that was asked for has been done.
 fn done(i: &Instance) -> Vec<Word> {
     let mut all = vec![];
@@ -354,7 +338,7 @@ fn an_editor_says_how_it_may_be_resized() -> Result<()> {
         return Ok(());
     };
     let _dir = setup();
-    let guest = studio_of(&with_views().0, "org.trackcraft.guest.purpose");
+    let guest = guest_with_view("purpose");
     let mut s = song(1, 2_000_000)?;
     let seat = put(&mut s, track(0), &guest)?;
     let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;

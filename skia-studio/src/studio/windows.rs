@@ -78,6 +78,16 @@ fn on_x11(c: keymap::Chord) -> Option<Chord> {
     Some(Chord { key, mods })
 }
 
+/// Whether a plug-in certainly has no window of its own. Projects of earlier
+/// versions do not say so, but it does itself as soon as it runs.
+fn no_window(p: &Plugin) -> bool {
+    let running = live::find(p.uid()).filter(|i| i.status() == live::Status::Running);
+    match running {
+        Some(i) => !i.has().editor,
+        None => p.has() != &Default::default() && !p.has().editor,
+    }
+}
+
 impl Studio {
     /// Tells which window of the desktop is the program's.
     pub fn main_window(&mut self, window: Option<u64>) {
@@ -125,9 +135,7 @@ impl Studio {
     }
     /// Whether the parameters are shown here instead of a window of its own.
     pub(super) fn window_plain(&self, p: &Plugin) -> bool {
-        // What it has is only known once it has run.
-        let none = p.has() != &Default::default() && !p.has().editor;
-        none || self.habits().prefers_plain(p)
+        no_window(p) || self.habits().prefers_plain(p)
     }
     /// Whether that is so because somebody wanted it.
     pub(super) fn habits_want(&self, uid: u64) -> bool {
@@ -171,9 +179,7 @@ impl Studio {
                 "Window",
                 "Opens as",
                 match one.plain {
-                    _ if p.has() != &Default::default() && !p.has().editor => {
-                        "Controls, has no window".into()
-                    }
+                    _ if no_window(p) => "Controls, has no window".into(),
                     Some(plain) => name(plain).to_string(),
                     None => format!("{}, as all", name(habits.plain)),
                 },
@@ -245,3 +251,7 @@ impl Studio {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod tests;

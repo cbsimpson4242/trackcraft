@@ -43,6 +43,26 @@ pub(crate) fn guest_vst3(number: u32) -> Plugin {
         &format!("545241434B47554553540000{number:08X}"),
     )
 }
+/// The guests with editors, one of each format that lies in a window.
+pub(crate) fn with_views() -> (PathBuf, PathBuf) {
+    static BUILT: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    let built = BUILT.get_or_init(|| {
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.with_file_name("guest-views");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let name = |ending: &str| format!("Views-{}.{ending}", std::process::id());
+        (
+            compile_with(&dir, "guest_clap.c", &name("clap"), "-DVIEW"),
+            compile_with(&dir, "guest_vst3.c", &name("vst3"), "-DVIEW"),
+        )
+    });
+    built.clone()
+}
+/// One of the CLAP guests, with its editor.
+pub(crate) fn guest_with_view(name: &str) -> Plugin {
+    studio_of(&with_views().0, &format!("org.trackcraft.guest.{name}"))
+}
 pub(super) fn running(s: &Session, seat: Seat) -> Arc<Instance> {
     let i = live::find(plugin(s, seat).uid()).expect("not running");
     assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());

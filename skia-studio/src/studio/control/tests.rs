@@ -2029,3 +2029,38 @@ fn modulators_are_played_from_several_keyboards() -> Result<()> {
     near(at(&r, one), 1.);
     Ok(())
 }
+
+/// Exclusive messages of a keyboard reach the plug-in that its notes play, and
+/// nobody else.
+#[test]
+fn a_keyboard_sends_a_plugin_exclusive_messages() -> Result<()> {
+    use crate::{
+        audio::plugins::{guest_tests::guest, live, tests::setup},
+        session,
+        studio::hosted::tests::{play, project, uid, until},
+    };
+    let _dir = setup();
+    let mut a = project(&[])?;
+    let song = vec![(4, 40, 100)];
+    a.now.session.tracks[0] = session::synth(120, song, session::Voice::Sine, 0)?;
+    session::hosted::insert(&mut a.now.session, Owner::Track(0), guest("kit"), None)?;
+    a.now.session.settle_plugins();
+    let mut out = play(&mut a)?;
+    let mut r = Rig::new(a, &[("keys", "Keys"), ("other", "Other")])?;
+    r.control.ports.setup_mut("keys").roles.notes = true;
+    r.control.ports.setup_mut("other").roles.notes = false;
+    r.tick()?;
+    let kit = |a: &Studio| live::find(uid(a, 0));
+    until(&mut r, &mut Some(&mut out), "the kit", |a| {
+        kit(a).is_some_and(|i| i.offered(|o| o.takes))
+    })?;
+    r.send_from("other", &[0xf0, 1, 1, 0xf7])?;
+    r.send_from("keys", &[0xf0, 0x7e, 5, 9, 0xf7])?;
+    until(&mut r, &mut Some(&mut out), "an answer", |a| {
+        kit(a).is_some_and(|i| i.longs.load(std::sync::atomic::Ordering::Relaxed) > 0)
+    })?;
+    // The fixture answers with each byte one higher.
+    let heard = kit(&r).context("gone")?.exclusive();
+    assert_eq!(heard, [[0xf0, 0x7f, 6, 10, 0xf7]]);
+    Ok(())
+}

@@ -829,11 +829,11 @@ fn curves_reach_plugins_on_their_frame() -> Result<()> {
 }
 
 /// A private X server, so that no window reaches the user's desktop.
-pub(super) struct Screen(Child);
+pub(crate) struct Screen(Child);
 impl Screen {
     /// `None`, with a note, on computers without Xvfb. The editor tests that need
     /// no window run everywhere.
-    pub(super) fn open() -> Option<Self> {
+    pub(crate) fn open() -> Option<Self> {
         let server = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "1024x768x24"])
             // Without this it starts over when its last window closes, and
