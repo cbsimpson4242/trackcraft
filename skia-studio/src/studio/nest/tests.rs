@@ -724,3 +724,27 @@ fn what_goes_into_a_container_of_instruments_goes_into_its_first_layer() -> Resu
     assert!(l.sound.is_empty(), "nothing went outside the container");
     Ok(())
 }
+
+/// The row of cards starts no later than where its end is in view, also when
+/// it had room for fewer before.
+#[test]
+fn every_card_in_view_has_its_picture() -> Result<()> {
+    let mut a = studio()?;
+    a.nest_add(New::Module(Sound::TwoWay), Where::Behind)?;
+    draw(&mut a, 1440., 900.)?;
+    pick(&mut a, "Low");
+    a.nest_add(New::Module(Sound::Drive), Where::Inside)?;
+    draw(&mut a, 1440., 900.)?;
+    assert!(a.viewer.scroll > a.viewer.limit.get(), "no such case");
+    draw(&mut a, 1440., 900.)?;
+    let cards = a.hits.iter().filter_map(|h| match h.action {
+        Action::Device(device::Part::Power(k)) => Some(k),
+        _ => None,
+    });
+    let cards: Vec<_> = cards.collect();
+    assert_eq!(cards.len(), 2);
+    for k in cards {
+        assert!(a.viewer.module(k).is_some(), "no picture on card {k}");
+    }
+    Ok(())
+}

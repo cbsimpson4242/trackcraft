@@ -340,7 +340,10 @@ pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     }
 }
 /// The instrument from the collection that this track plays.
-fn collected(t: &Track) -> Option<&'static str> {
+fn collected(t: &Track) -> Option<&str> {
+    if let Some(r) = t.lane.rigged() {
+        return Some(r.title());
+    }
     let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
     Some(patch.kind.name())
 }
@@ -1095,17 +1098,22 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let inside =
         several > 1 || timed || clip.is_some_and(|c| c.start < v.cursor && v.cursor < c.end());
     let mut at = x + 8.;
+    let mut rx = x + w - 38. - 28. * 5. - 20.;
     for (a, label, bw, lit, on) in [
         (Action::Snap, "Snap", 64., v.snap, true),
         (Action::Split, "Split", 62., false, inside),
         (Action::Duplicate, "Duplicate", 92., false, has),
         (Action::Delete, "Delete", 72., false, has),
     ] {
+        // Beside the browser on a small screen the last ones have no room.
+        // They have their keys.
+        if at + bw > rx - 6. {
+            break;
+        }
         button(d, v, a, at, cy, bw, h, label, lit, on);
         at += bw + if a == Action::Snap { 12. } else { 4. };
     }
     window::button(d, v, x + w - 34., y + 5.);
-    let mut rx = x + w - 38. - 28. * 5. - 20.;
     at += rows::key_button(d, v, at + 8., cy, h, rx - at - 24.);
     if let Some(c) = clip {
         let info = match v.arrange.range.filter(|_| timed) {
@@ -1563,6 +1571,7 @@ fn clip(
         };
         let size = if bar >= 14. { 11. } else { 10. };
         let tag = match score.map(|s| s.kind) {
+            Some(_) if t.lane.rigged().is_some() => collected(t).unwrap_or(""),
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
             Some(Instrument::Synth) => "Synth",

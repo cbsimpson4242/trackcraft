@@ -471,3 +471,37 @@ fn projects_change_under_the_browser_the_help_and_the_audio_page() -> Result<()>
     assert!(count(&a) > before, "{}", a.status);
     Ok(())
 }
+
+/// The tools of the arrangement keep apart beside the browser, however small
+/// that leaves it.
+#[test]
+fn tools_beside_the_browser_do_not_overlap() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for id in ["", "small", "tablet"] {
+        for size in [(1440, 900), (1160, 740), (990, 560)] {
+            let mut a = wide(4)?;
+            begin(&mut a, dir.path());
+            a.windows_start(TWO.to_vec());
+            a.windows_use(id)?;
+            run(&mut a, "view.arrange")?;
+            all(&mut a, size);
+            press(&mut a, 0, "Ctrl+B")?;
+            all(&mut a, size);
+            let tools = [
+                Snap, Split, Duplicate, Delete, Previous, Next, ZoomOut, ZoomIn, Fit,
+            ];
+            let hits = a.window_hits(0);
+            let hits = hits.iter().filter(|h| tools.contains(&h.action));
+            // In one row, which leaves out the same in the bar for touch.
+            let mut row: Vec<_> = hits.filter(|h| h.h < 30.).collect();
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert!(row.len() >= 6, "{id} {size:?}: {row:?}");
+            for two in row.windows(2) {
+                let same = (two[0].y - two[1].y).abs() < 1.;
+                let apart = two[0].x + two[0].w <= two[1].x + 0.5;
+                assert!(!same || apart, "{id} {size:?}: {two:?}");
+            }
+        }
+    }
+    Ok(())
+}

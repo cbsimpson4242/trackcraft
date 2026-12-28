@@ -740,7 +740,9 @@ impl Studio {
                 wanted.extend(self.sound.focus(p).module);
             } else {
                 let chain = self.lane().map_or(0, |l| l.chain.len());
-                let first = self.viewer.scroll.saturating_sub(chain);
+                // The row is drawn from no later than where its end is in view.
+                let first = self.viewer.scroll.min(self.viewer.limit.get());
+                let first = first.saturating_sub(chain);
                 wanted.extend((first..p.len()).take(WATCHED));
             }
         }
