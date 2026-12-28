@@ -790,6 +790,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "keys.panel",
                         "keys.latch",
                         "keys.record",
+                        "audio.events",
                         "audio.sampler",
                         "audio.sampler-grid",
                         "audio.sampler-markers",
