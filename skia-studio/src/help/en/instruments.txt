@@ -186,6 +186,29 @@ Drop files on the page or load a folder; note names in the file names place them
 = [Pitch envelope] Release: Time to return after the key is up.
 = [More] Hold: Time a note stays at full level before it decays.
 = [More] Layers: Most zones that one key can start at once.
+= [Slices] Slice: Which slice plays in zones that play their slices by knob. The left end is the first slice, the right end the last.
+= [Slices] Seed: Changes the order of zones that play their slices at random. One seed always gives the same order.
+= [Tone character] Repitch: How a recording is read in Repitch. Clean is exact, Soft is rounder, Old digital has steps and twelve bits, Gritty has coarser ones.
+= [Tone character] Cycle: The same choice for zones that play as Cycle.
+= [Tone character] Cycle window: How one cycle joins the next. Crossfade is smooth, Short fade keeps more of the cycle, Open leaves the edge as it is, Bell fades each cycle in and out.
+= [Partials] Spread: Above zero the partials of a Spectral zone move apart, below zero together.
+= [Partials] Around: What stays in place while they move: the note that is played, or a frequency.
+= [Partials] Center: The frequency that stays in place when Around is Frequency.
+= [Partials] Snap to key: How far partials are pulled to the notes of the project's key. Without a key they go to the nearest semitone.
+= [Zone groups] Select: Chooses which zone groups play. Each group plays from its From to its To.
+= [Zone groups] Crossfade: How far groups that meet blend into each other as Select moves.
+= [Zone groups] Selects: At the start a note keeps the groups it began with, All the time it follows Select while it sounds.
+= [Group #] Level: Loudness of the zones in this group.
+= [Group #] Pan: Place of these zones between the speakers.
+= [Group #] Tune: Pitch of these zones in semitones.
+= [Group #] From: Where on the Select knob this group begins to play.
+= [Group #] To: Where on the Select knob it ends.
+= [Group # envelope] Envelope: Sampler's uses the amp envelope, Its own the one below. A zone with an envelope of its own keeps that.
+= [Group # envelope] Attack: Time until these zones are at full level.
+= [Group # envelope] Hold: Time they stay there.
+= [Group # envelope] Decay: Time to fall to the sustain level.
+= [Group # envelope] Sustain: Level while the key is down.
+= [Group # envelope] Release: Time to fade after the key is up.
 
 # instrument.Drums
 see: page.pads, page.sampler, drum.sample, instrument.Drum

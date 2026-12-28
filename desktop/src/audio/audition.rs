@@ -719,7 +719,9 @@ impl Cue {
             let player = match (&next, t) {
                 (Some(v), Some(t)) => {
                     let shared = (self.knobs.clone(), self.tempo.clone());
-                    Some(Box::new(v.player(t, self.rate, shared)?))
+                    let mut player = v.player(t, self.rate, shared)?;
+                    player.listen(self.board.clone());
+                    Some(Box::new(player))
                 }
                 _ => None,
             };

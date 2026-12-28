@@ -66,6 +66,16 @@ pub(super) fn map(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, area: Area, c: 
     for i in (0..count).filter(|i| *i != s.zone).chain([s.zone]) {
         let Some(z) = p.zones.get(i) else { continue };
         zone(d, v, z, i, i == s.zone, (mx, my, kw, vh), c);
+        // Those that are worked on together have a frame inside.
+        if s.sight.chosen.contains(&i) {
+            let (zx, zw) = (mx + z.low as f32 * kw, (z.high - z.low + 1) as f32 * kw);
+            let zy = my + (127 - z.loud) as f32 * vh;
+            let zh = (z.loud - z.soft + 1) as f32 * vh;
+            if zw > 6. && zh > 6. {
+                let (l, t, r, b) = (zx + 2., zy + 2., zx + zw - 3., zy + zh - 3.);
+                d.elbow(&[(l, t), (r, t), (r, b), (l, b), (l, t)], 1., HOT);
+            }
+        }
     }
     // The key that plays each sample as it was recorded, on the keyboard.
     let ky = my + mh + 4.;
@@ -305,6 +315,27 @@ pub(super) fn wave(
         d.hit(a, px - 4., y + 13., 9., h - 26.);
         d.hit(a, left, ty, wide, 13.);
     }
+    // The pitch of each slice, where one was found.
+    let mut free = x;
+    for (a, b) in z.slices() {
+        let Some(cents) = z.tone(a, b) else { continue };
+        let (l, r) = (at(a).max(x), at(b).min(x + w));
+        let root = ((cents + 50) / 100).min(127);
+        let off = cents as i32 - root as i32 * 100;
+        let long = match off {
+            0 => key_name(root as u8),
+            n => format!("{} {n:+}", key_name(root as u8)),
+        };
+        let fits = |t: &str| d.measure(t, 9.) + 6. <= r - l;
+        let text = [long, key_name(root as u8)].into_iter().find(|t| fits(t));
+        if let Some(text) = text.filter(|_| l >= free) {
+            let wide = d.measure(&text, 9.);
+            let ty = if handles { y + 22. } else { y + 8. };
+            d.rect(l + 2., ty - 6., wide + 4., 12., 2., WELL);
+            d.text(l + 4., ty, 9., &text, HOT);
+            free = l + wide + 6.;
+        }
+    }
     if handles && inside(s.sight.cursor) {
         let px = at(s.sight.cursor).min(x + w - 1.);
         d.rect(px, y, 1., h, 0., RED);
@@ -322,6 +353,10 @@ pub(super) fn wave(
 /// The frame that is heard some seconds after a key, by the settings that the
 /// engine uses. Bends and modulators may take it elsewhere.
 fn playhead(p: &Patch, z: &Zone, since: f32, key: u8, v: &View<'_>) -> Option<u64> {
+    // Slices play one at a time, and which of them only the engine knows.
+    if z.pick != Default::default() && !z.marks.is_empty() {
+        return None;
+    }
     let get = |id: &str| p.get(id).unwrap_or(0.) as f64;
     let len = (z.end - z.start) as f64;
     let rate = match z.way {
@@ -592,7 +627,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     };
     match part {
         Part::Map => "Zones over keys and velocities. Arrows move the chosen one".into(),
-        Part::Zone(i) => format!("{}: click to hear, drag to move", zone(i)),
+        Part::Zone(i) => format!(
+            "{}: click to hear, drag to move, Ctrl-click chooses several",
+            zone(i)
+        ),
         Part::Edge(i, side) => {
             let what = match side {
                 Side::Low => "lowest key",

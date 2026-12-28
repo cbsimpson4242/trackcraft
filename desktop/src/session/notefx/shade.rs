@@ -21,6 +21,11 @@ pub struct Shade {
     pub time: u32,
     /// Above zero it leaves late, below zero early.
     pub curve: i8,
+    /// Thousandths that the timbre and the pressure are moved by, and
+    /// hundredths of a decibel.
+    pub timbre: i16,
+    pub pressure: i16,
+    pub gain: i16,
 }
 impl Shade {
     pub fn plain(&self) -> bool {
@@ -42,7 +47,16 @@ impl Shade {
         match lane {
             Lane::Pitch => lane.fit(value as f32 + self.at(since as f64)),
             Lane::Pan => lane.fit(value as f32 + self.pan as f32),
-            _ => value,
+            Lane::Timbre => lane.fit(value as f32 + self.timbre as f32),
+            Lane::Pressure => lane.fit(value as f32 + self.pressure as f32),
+            Lane::Gain => lane.fit(value as f32 * self.level()),
+        }
+    }
+    /// Factor for the level of the note.
+    fn level(&self) -> f32 {
+        match self.gain {
+            0 => 1.,
+            by => 10f32.powf(by as f32 / 2000.),
         }
     }
     /// Whether it still moves then.
@@ -55,15 +69,36 @@ impl Shade {
 pub(super) const FINE: usize = 32;
 /// A lane with all of it moved by so much.
 fn shifted(x: &Expression, lane: Lane, by: i16) -> Sketch {
+    let (low, high) = lane.range();
+    changed(x, lane, |v| v.saturating_add(by).clamp(low, high))
+}
+fn changed(x: &Expression, lane: Lane, to: impl Fn(i16) -> i16) -> Sketch {
     let mut all = x.sketch(lane);
     if all.points().is_empty() {
-        all.push((0, 0));
+        all.push((0, lane.rest()));
     }
-    let (low, high) = lane.range();
     for p in all.points_mut() {
-        p.1 = p.1.saturating_add(by).clamp(low, high);
+        p.1 = to(p.1);
     }
     all
+}
+impl Shade {
+    /// Draw what it does to timbre, pressure and level.
+    #[inline(never)]
+    fn touch(&self, x: &mut Expression) {
+        let timbre = (self.timbre != 0).then(|| shifted(x, Lane::Timbre, self.timbre));
+        let pressure = (self.pressure != 0).then(|| shifted(x, Lane::Pressure, self.pressure));
+        // An end level of its own stays what it is beside a new pressure.
+        let own = pressure.is_some() && !x.sketch(Lane::Gain).points().is_empty();
+        let level = self.level();
+        let fit = |v: i16| Lane::Gain.fit(v as f32 * level);
+        let gain = (self.gain != 0 || own).then(|| changed(x, Lane::Gain, fit));
+        let mut new = [None; 5];
+        new[Lane::Timbre as usize] = timbre.as_ref();
+        new[Lane::Pressure as usize] = pressure.as_ref();
+        new[Lane::Gain as usize] = gain.as_ref();
+        x.redraw(new);
+    }
 }
 impl Event {
     /// The expression with everything effects have added, and the time its
@@ -75,11 +110,19 @@ impl Event {
         if s.plain() {
             return (x, self.glide);
         }
+        if s.timbre != 0 || s.pressure != 0 || s.gain != 0 {
+            s.touch(&mut x);
+        }
         let pan = (s.pan != 0).then(|| shifted(&x, Lane::Pan, s.pan));
+        let both = |pitch, pan| {
+            let mut new = [None; 5];
+            (new[Lane::Pitch as usize], new[Lane::Pan as usize]) = (pitch, pan);
+            new
+        };
         if s.from == 0 {
             let pitch = (s.cents != 0).then(|| shifted(&x, Lane::Pitch, s.cents));
             if pitch.is_some() || pan.is_some() {
-                x.redraw(pitch.as_ref(), pan.as_ref());
+                x.redraw(both(pitch.as_ref(), pan.as_ref()));
             }
             return (x, self.glide);
         }
@@ -113,7 +156,7 @@ impl Event {
             let cents = x.at(Lane::Pitch, share) + s.at(share * life as f64);
             p.1 = Lane::Pitch.fit(cents);
         }
-        x.redraw(Some(&pitch), pan.as_ref());
+        x.redraw(both(Some(&pitch), pan.as_ref()));
         (x, life)
     }
 }

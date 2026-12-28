@@ -729,6 +729,9 @@ impl Studio {
         if velocity > 0 {
             live.push(key);
         }
+        if self.fx_hear(key, velocity > 0)? {
+            return Ok(());
+        }
         if !self.stepping() {
             return Ok(());
         }

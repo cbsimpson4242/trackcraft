@@ -15,6 +15,9 @@ use super::*;
 /// how many each has.
 pub const PATTERN: u16 = 256;
 pub const FIELDS: usize = 4;
+/// Whether steps are skipped, one address for each, behind all of these.
+pub const SKIP: u16 = 512;
+const SKIPPED: Spec = choice("skipped", OFF_ON);
 const FIELD: [Spec; FIELDS] = [
     percent("velocity", (0, 200), 100),
     percent("gate", (5, 200), 100),
@@ -60,6 +63,10 @@ impl Device {
         let Some(k) = param.checked_sub(PATTERN) else {
             return Some((self.kind.specs().get(param as usize)?, None));
         };
+        if let Some(step) = param.checked_sub(SKIP) {
+            let known = self.kind == Kind::Arpeggiator && usize::from(step) < STEPS;
+            return known.then_some((&SKIPPED, Some(step.into())));
+        }
         let (step, field) = (k as usize / FIELDS, k as usize % FIELDS);
         // Only the step player leaves notes out by chance.
         let known = step < self.kind.pattern() && (field < 3 || self.kind == Kind::StepPlayer);
@@ -76,7 +83,8 @@ impl Device {
     pub fn settings(&self) -> impl Iterator<Item = u16> + '_ {
         let own = 0..self.kind.specs().len() as u16;
         let steps = PATTERN..PATTERN + (self.kind.pattern() * FIELDS) as u16;
-        own.chain(steps.filter(|p| self.setting(*p).is_some()))
+        let all = own.chain(steps).chain(SKIP..SKIP + STEPS as u16);
+        all.filter(|p| self.setting(*p).is_some())
     }
     pub fn at(&self, param: u16) -> Option<i16> {
         let (_, step) = self.setting(param)?;
@@ -84,6 +92,9 @@ impl Device {
             return Some(self.get(param as usize));
         };
         let s = self.step(n);
+        if param >= SKIP {
+            return Some(s.skip.into());
+        }
         Some(match (param - PATTERN) as usize % FIELDS {
             0 => s.velocity.into(),
             1 => s.gate.into(),
@@ -106,6 +117,10 @@ impl Device {
             return;
         };
         let s = &mut self.pattern()[n];
+        if param >= SKIP {
+            s.skip = value != 0;
+            return;
+        }
         match (param - PATTERN) as usize % FIELDS {
             0 => s.velocity = value as u8,
             1 => s.gate = value as u8,

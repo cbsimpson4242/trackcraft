@@ -9,6 +9,9 @@ use super::*;
 use std::fs;
 use tempfile::tempdir;
 
+#[path = "stage_tests/deeper.rs"]
+mod deeper;
+
 const FRAMES: u32 = 38_400;
 /// Audio that a comp has put behind that of a track, as the stretches of it
 /// that it plays. `REST` is silence. The first number stands for the track.
@@ -96,7 +99,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 25] = [
+    let all: [(_, _, &[u32]); 26] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -126,6 +129,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("bounced", header!("bounced"), &BOUNCED),
         ("outside", header!("outside"), &[0, 1, 2]),
         ("merged", header!("merged"), &[0, 1, 102]),
+        ("deeper", header!("deeper"), &[0, 1, 2, 3, 4, 5, 7, 8, 5, 6]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()

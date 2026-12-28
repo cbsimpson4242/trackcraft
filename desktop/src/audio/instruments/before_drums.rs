@@ -318,6 +318,8 @@ fn pads_of_earlier_builds_sound_the_same_to_the_bit() {
                 key,
                 channel: 0,
                 layer: pad as u16,
+                part: 0,
+                hushed: 0.,
                 tag: 0,
                 velocity,
                 seed: round,

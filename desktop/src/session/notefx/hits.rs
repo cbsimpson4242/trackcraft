@@ -32,7 +32,10 @@ pub(super) const REFLECT: &[Spec] = &[
     percent("Gate", (5, 100), 60),
     choice("Played note", &["On", "Off"]),
     choice("After release", &["Stop", "Ring out"]),
+    choice("Pitch counts", COUNTS),
 ];
+/// The pitch spread counts notes of the project's key.
+pub(super) const KEY: usize = 14;
 
 /// One strike after the played note.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,6 +214,7 @@ pub(super) struct Hits {
     ring: bool,
     keep: bool,
     first: bool,
+    keyed: bool,
     place: u64,
     balls: Vec<Ball>,
     later: Later,
@@ -252,12 +256,13 @@ impl Hits {
             ring: m.on(if bounce { 9 } else { 13 }),
             keep: bounce && m.on(10),
             first: bounce || !m.on(12),
+            keyed: !bounce && m.on(KEY),
             place: m.place,
             balls: Vec::with_capacity(HELD),
             later: Later::new(),
         }
     }
-    fn strike(&mut self, i: usize, t: Time, out: &mut Vec<Event>) {
+    fn strike(&mut self, i: usize, t: Time, now: &Now, out: &mut Vec<Event>) {
         let b = &mut self.balls[i];
         let (k, list) = (b.k, &self.lists[b.list]);
         let h = list[k];
@@ -273,7 +278,9 @@ impl Hits {
             None => Time::MAX,
         };
         let velocity = b.note.velocity as f32 * h.level;
-        let key = b.note.key as i32 + h.pitch as i32;
+        let (key, by) = (b.note.key as i32, h.pitch as i32);
+        let of = now.key(t).filter(|_| self.keyed);
+        let key = of.map_or(key + by, |of| of.step(key, by));
         if k == 0 && !self.first || velocity < 0.5 || !self.later.room() {
             return;
         }
@@ -301,7 +308,7 @@ impl Hits {
     }
 }
 impl Extra for Hits {
-    fn take(&mut self, e: Event, _: &Now, out: &mut Vec<Event>) {
+    fn take(&mut self, e: Event, now: &Now, out: &mut Vec<Event>) {
         match e.act {
             Act::Close => out.push(e),
             Act::On => {
@@ -318,7 +325,7 @@ impl Extra for Hits {
                     sounds: None,
                     down: true,
                 });
-                self.strike(self.balls.len() - 1, e.at, out);
+                self.strike(self.balls.len() - 1, e.at, now, out);
             }
             Act::Off => {
                 let Some(i) = self.balls.iter().position(|b| b.note.id == e.id) else {
@@ -354,12 +361,12 @@ impl Extra for Hits {
         let next = next.filter(|t| *t < Time::MAX);
         [next, self.later.due()].into_iter().flatten().min()
     }
-    fn play(&mut self, t: Time, _: &Now, out: &mut Vec<Event>) {
+    fn play(&mut self, t: Time, now: &Now, out: &mut Vec<Event>) {
         self.later.play(t, out);
         let mut i = 0;
         while i < self.balls.len() {
             if self.balls[i].next <= t {
-                self.strike(i, t, out);
+                self.strike(i, t, now, out);
                 let b = &self.balls[i];
                 // While its key is down, the last one can still be cut short.
                 if b.next == Time::MAX && !b.down {
@@ -385,6 +392,7 @@ impl Extra for Hits {
         self.keep = bounce && m.on(10);
         self.first = bounce || !m.on(12);
         self.shortest = shortest(m);
+        self.keyed = !bounce && m.on(KEY);
         let used = |n: usize| self.balls.iter().any(|b| b.list == n);
         if let Some(free) = (0..self.lists.len()).find(|n| !used(*n)) {
             fill(&mut self.lists[free], m.d, m.clock.unit, least(m));

@@ -53,6 +53,7 @@ pub mod mpe;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
+pub mod pitches;
 pub mod preset;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;

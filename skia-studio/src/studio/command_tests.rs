@@ -1488,7 +1488,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for kind in Kind::ALL {
         let mut a = playing(kind)?;
         look(&a);
-        for _ in 0..12 {
+        for _ in 0..18 {
             a.adjust(0, 1)?;
             a.refresh_tools(740.);
             look(&a);

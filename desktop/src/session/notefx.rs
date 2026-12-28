@@ -19,21 +19,26 @@ use std::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
+mod again;
 mod chords;
 mod grid;
 mod hits;
+mod keep;
+mod many;
 mod more;
 mod moves;
 mod moving;
+mod orders;
 mod pass;
 mod patch;
 mod shade;
+mod shift;
 mod tuning;
 pub use chords::{source, Chords};
 pub use grid::steps;
 pub use more::Board;
 #[allow(unused_imports)] // Classic has no page for steps.
-pub use moving::{Dial, Look, Moving, What, FIELDS, PATTERN};
+pub use moving::{Dial, Look, Moving, What, FIELDS, PATTERN, SKIP};
 use moving::{Dials, Reading};
 pub use pass::Pass;
 use pass::Setup;
@@ -44,6 +49,7 @@ pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
 // Classic has no pages for these.
 #[allow(unused_imports)]
 pub use {
+    again::{echoes, struck},
     hits::{hits, Hit},
     moves::bend_of,
     tuning::{pitch_from, preset, root_of, twelve},
@@ -58,7 +64,7 @@ pub const MAX_DEVICES: usize = 32;
 pub const STEPS: usize = 16;
 /// Steps of the longest pattern.
 pub const LONG: usize = 64;
-const VALUES: usize = 17;
+const VALUES: usize = 24;
 /// Events one device may keep waiting, and notes it may hold.
 const QUEUE: usize = 4096;
 const HELD: usize = 512;
@@ -441,6 +447,9 @@ pub enum Show {
     Named(&'static str),
     /// Tenths of a cent.
     Tenths,
+    /// Tenths of a hertz, and of a decibel.
+    Hertz,
+    Decibels,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spec {
@@ -466,6 +475,8 @@ impl Spec {
             Show::Named(_) => value.to_string(),
             Show::Tenths if value == 0 => "0 c".into(),
             Show::Tenths => format!("{:+.1} c", value as f32 / 10.),
+            Show::Hertz => format!("{:.1} Hz", value as f32 / 10.),
+            Show::Decibels => format!("{:.1} dB", value as f32 / 10.),
         }
     }
     /// One click up or down. Lists wrap, numbers stop at their ends.
@@ -516,6 +527,18 @@ pub mod arp {
     pub const HOLD: usize = 4;
     pub const START: usize = 5;
     pub const LENGTH: usize = 6;
+    /// More orders than the first setting has.
+    pub const MORE: usize = 7;
+    pub const SPREAD: usize = 8;
+    pub const TIMING: usize = 9;
+    pub const TIME: usize = 10;
+    pub const SPEED: usize = 11;
+    pub const VARY_TIME: usize = 12;
+    pub const VARY_LENGTH: usize = 13;
+    pub const VARY_VELOCITY: usize = 14;
+    pub const SEED: usize = 15;
+    pub const KEY: usize = 16;
+    pub const SKIPPED: usize = 17;
 }
 
 impl Kind {
@@ -560,7 +583,7 @@ impl Kind {
             Self::Latch => "Latch",
             Self::Strum => "Strum",
             Self::Filter => "Note filter",
-            Self::Random => "Random pitch",
+            Self::Random => "Randomize",
             Self::Bend => "Bend in",
             Self::Bounce => "Bounce",
             Self::Reflect => "Room ball",
@@ -576,7 +599,6 @@ impl Kind {
         }
     }
     pub fn specs(self) -> &'static [Spec] {
-        const VOICE: (i16, i16) = (0, 200);
         match self {
             Self::Arpeggiator => {
                 const {
@@ -599,64 +621,17 @@ impl Kind {
                         choice("Hold", OFF_ON),
                         choice("Start", &["On key", "On grid"]),
                         spec("Pattern steps", (1, STEPS as i16), 8, 1, Show::Number),
-                    ]
-                }
-            }
-            Self::Chord => {
-                const {
-                    &[
-                        pitch("1 pitch", 48, 4),
-                        percent("1 velocity", VOICE, 100),
-                        pitch("2 pitch", 48, 7),
-                        percent("2 velocity", VOICE, 100),
-                        pitch("3 pitch", 48, 12),
-                        percent("3 velocity", VOICE, 0),
-                        pitch("4 pitch", 48, 16),
-                        percent("4 velocity", VOICE, 0),
-                        pitch("5 pitch", 48, 19),
-                        percent("5 velocity", VOICE, 0),
-                        pitch("6 pitch", 48, 24),
-                        percent("6 velocity", VOICE, 0),
-                        pitch("7 pitch", 48, -12),
-                        percent("7 velocity", VOICE, 0),
-                        pitch("8 pitch", 48, -24),
-                        percent("8 velocity", VOICE, 0),
-                        spec("Played note", (0, 1), 1, 1, Show::Choice(OFF_ON)),
-                    ]
-                }
-            }
-            Self::Echo => {
-                const {
-                    &[
-                        spec("Repeats", (1, 16), 3, 1, Show::Number),
-                        rate("Time", SLOWEST, EIGHTH),
-                        percent("Feedback", (5, 100), 70),
-                        spec("Velocity step", (-60, 60), 0, 2, Show::Signed),
-                        pitch("Pitch step", 24, 0),
-                    ]
-                }
-            }
-            Self::Repeats => {
-                const {
-                    &[
-                        rate("Rate", SLOWEST, SIXTEENTH),
-                        spec("Hits", (1, STEPS as i16), 4, 1, Show::Number),
-                        spec("Steps", (1, STEPS as i16), 4, 1, Show::Number),
-                        spec("Rotate", (0, STEPS as i16 - 1), 0, 1, Show::Number),
-                        percent("Gate", (5, 100), 60),
-                        spec("Velocity curve", (-100, 100), 0, 10, Show::Signed),
-                        spec("Stop after", (0, 64), 0, 1, Show::Named("Held")),
-                    ]
-                }
-            }
-            Self::Transpose => const { &[pitch("Semitones", 48, 0), pitch("Octaves", 4, 0)] },
-            Self::Scale => {
-                const {
-                    &[
-                        choice("Root", &KEYS),
-                        choice("Scale", &SCALE_NAMES),
-                        choice("Other notes", &["Nearest", "Up", "Down", "Remove"]),
-                        choice("Key from", FROM),
+                        choice("More orders", orders::MORE),
+                        choice("Octave order", orders::OCTAVES),
+                        choice("Timing", &["Beats", "Time", "Speed"]),
+                        spec("Step time", (10, 5000), 125, 5, Show::Milliseconds),
+                        spec("Speed", (1, 500), 80, 5, Show::Hertz),
+                        percent("Vary time", (0, 100), 0),
+                        percent("Vary length", (0, 100), 0),
+                        spec("Vary velocity", (0, 100), 0, 2, Show::Number),
+                        spec("Seed", (0, 999), 0, 1, Show::Number),
+                        choice("Pitch counts", more::COUNTS),
+                        choice("Skipped steps", &["Rest", "Take no time"]),
                     ]
                 }
             }
@@ -680,16 +655,6 @@ impl Kind {
                     ]
                 }
             }
-            Self::Length => {
-                const {
-                    &[
-                        choice("Mode", &["Fixed", "Scaled", "Legato"]),
-                        rate("Length", RATES.len() as i16 - 1, SIXTEENTH),
-                        percent("Scale", (5, 400), 50),
-                    ]
-                }
-            }
-            Self::Latch => const { &[choice("Mode", &["Simple", "Toggle"])] },
             Self::Strum => {
                 const {
                     &[
@@ -706,19 +671,6 @@ impl Kind {
                         spec("Lowest vel", (1, 127), 1, 4, Show::Number),
                         spec("Highest vel", (1, 127), 127, 4, Show::Number),
                         choice("Keep", &["Inside", "Outside"]),
-                    ]
-                }
-            }
-            Self::Random => {
-                const {
-                    &[
-                        spec("Range", (0, 48), 12, 1, Show::Number),
-                        choice("Direction", &["Both", "Up", "Down"]),
-                        choice("Root", &KEYS),
-                        choice("Scale", &SCALE_NAMES),
-                        percent("Chance", (0, 100), 100),
-                        spec("Seed", (0, 999), 0, 1, Show::Number),
-                        choice("Key from", FROM),
                     ]
                 }
             }
@@ -753,6 +705,9 @@ pub struct Step {
     /// How often it plays, in percent. The arpeggiator always plays.
     #[serde(default = "surely", skip_serializing_if = "always")]
     pub chance: u8,
+    /// The arpeggiator leaves it out, and its note as well.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip: bool,
 }
 impl Default for Step {
     fn default() -> Self {
@@ -761,6 +716,7 @@ impl Default for Step {
             gate: 100,
             pitch: 0,
             chance: 100,
+            skip: false,
         }
     }
 }
@@ -844,13 +800,13 @@ impl Device {
                     && s.pitch.unsigned_abs() <= 24
                     && s.chance <= 100
                     && (s.chance == 100 || self.kind == Kind::StepPlayer)
+                    && (!s.skip || self.kind == Kind::Arpeggiator)
             })
     }
     /// Takes the key of the project.
     fn follows(&self) -> bool {
         match self.kind {
-            Kind::Scale => self.get(FOLLOW) != 0,
-            Kind::Random => self.get(RANDOM_FOLLOW) != 0,
+            Kind::Arpeggiator => self.get(arp::KEY) != 0,
             Kind::Patch => {
                 let mut nodes = self.patch.iter().flat_map(|p| &p.patch().nodes);
                 nodes.any(|n| n.tonal)
@@ -860,17 +816,11 @@ impl Device {
     }
     /// Longest time by which this device can outlast what it was given.
     fn tail(&self, longest: Time, unit: f64) -> Time {
-        let rate = |i| RATES[self.get(i) as usize].0 as Time * SUB;
         match self.kind {
-            Kind::Echo => self.get(0) as Time * rate(1),
             Kind::Humanize => (self.get(0) as f64 * unit) as Time,
             // A strummed chord has at most one note for each key.
             Kind::Strum => (self.get(0) as f64 * unit) as Time * 128,
-            Kind::Length => match self.get(0) {
-                0 => rate(1),
-                1 => longest * (self.get(2) as Time - 100).max(0) / 100,
-                _ => 0,
-            },
+            Kind::Length => keep::tail(self, longest),
             Kind::Patch => patch::TAIL,
             _ => more::tail(self, unit),
         }
@@ -1064,12 +1014,8 @@ struct Held {
     note: Event,
     /// Its key is still down.
     down: bool,
-    /// Repeats sent, the delay this note was given, or the notes of a chord.
+    /// The delay this note was given.
     n: Time,
-    /// Next repeat, and the end of the last one. For an echo, the time
-    /// between two.
-    next: Time,
-    end: Time,
 }
 impl Held {
     fn new(note: Event) -> Self {
@@ -1077,8 +1023,6 @@ impl Held {
             note,
             down: true,
             n: 0,
-            next: note.at,
-            end: 0,
         }
     }
 }
@@ -1109,6 +1053,10 @@ struct Stage {
     next: Option<Time>,
     count: u64,
     serial: u64,
+    /// Where an arpeggio that wanders is.
+    walk: Option<u64>,
+    /// Some of its notes may last for longer than anything else would wait.
+    loose: bool,
     order: Vec<u16>,
     sounding: Vec<(Time, u64)>,
     chord: Time,
@@ -1128,7 +1076,7 @@ fn child(place: u64, id: u64, k: u64) -> u64 {
 fn seeded(d: &Device, seed: u64) -> u64 {
     let own = match d.kind {
         Kind::Humanize => d.get(3),
-        Kind::Random => d.get(5),
+        Kind::Arpeggiator => d.get(arp::SEED),
         _ => 0,
     };
     hash(seed, own as u64)
@@ -1151,12 +1099,9 @@ impl Stage {
             clock: &clock,
             wait,
             moves: dials.is_some(),
+            at: 0,
         });
-        let waits = matches!(
-            d.kind,
-            Arpeggiator | Echo | Repeats | Humanize | Length | Strum
-        );
-        let keeps = waits || matches!(d.kind, Latch | Chord);
+        let waits = matches!(d.kind, Arpeggiator | Humanize | Strum);
         let arp = d.kind == Arpeggiator;
         Self {
             kind: d.kind,
@@ -1171,11 +1116,13 @@ impl Stage {
             dials,
             queue: BinaryHeap::with_capacity(if waits { QUEUE } else { 0 }),
             owed: 0,
-            held: Vec::with_capacity(if keeps { HELD } else { 0 }),
+            held: Vec::with_capacity(if waits { HELD } else { 0 }),
             closed: false,
             next: None,
             count: 0,
             serial: 0,
+            walk: None,
+            loose: false,
             order: Vec::with_capacity(if arp { HELD } else { 0 }),
             sounding: Vec::with_capacity(if arp { HELD } else { 0 }),
             chord: Time::MIN / 2,
@@ -1203,7 +1150,7 @@ impl Stage {
     }
     /// Go on as this device, which differs in its settings alone.
     fn settle(&mut self, t: Time, d: &Device) {
-        let (mode, held) = (self.v[0], self.v[arp::HOLD] != 0);
+        let (more, held) = (self.v[arp::MORE], self.v[arp::HOLD] != 0);
         let own = d.kind.specs().len();
         for (i, v) in self.v.iter_mut().enumerate().take(own) {
             *v = d.get(i);
@@ -1211,28 +1158,20 @@ impl Stage {
         for (i, s) in self.steps.iter_mut().enumerate() {
             *s = d.step(i);
         }
-        if self.kind == Kind::Length && self.v[0] != mode {
-            if mode == 2 {
-                // The next chord ends nothing any more, so keys that are up
-                // let go now.
-                for h in self.held.iter().filter(|h| !h.down) {
-                    self.queue.push(Reverse(Event::off(t, h.note.id)));
-                }
-                self.held.retain(|h| h.down);
-            }
-            self.owed = self.held.len();
-        }
         if self.kind == Kind::Arpeggiator && held && self.v[arp::HOLD] == 0 {
             self.held.retain(|h| h.down);
             self.arrange();
             if self.held.is_empty() {
                 self.next = None;
+                self.unsay();
                 for (end, id) in self.sounding.drain(..) {
                     if end > t {
                         self.queue.push(Reverse(Event::off(t, id)));
                     }
                 }
             }
+        } else if self.kind == Kind::Arpeggiator && more != self.v[arp::MORE] {
+            self.arrange();
         }
         self.seed = seeded(d, self.root);
         if let Some(x) = &mut self.extra {
@@ -1243,6 +1182,7 @@ impl Stage {
                 clock: &self.clock,
                 wait: self.wait,
                 moves: true,
+                at: t,
             });
         }
     }
@@ -1271,7 +1211,8 @@ impl Stage {
         self.owed = 0;
         self.closed = false;
         self.next = None;
-        (self.count, self.serial) = (0, 0);
+        (self.count, self.serial, self.walk) = (0, 0, None);
+        self.loose = false;
         self.chord = Time::MIN / 2;
         self.flip = false;
     }
@@ -1300,21 +1241,12 @@ impl Stage {
         let i = self.held.iter().position(|h| h.note.id == id)?;
         Some(self.held.remove(i))
     }
-    fn release_all(&mut self, at: Time, out: &mut Vec<Event>) {
-        for h in self.held.drain(..) {
-            out.push(Event::off(at, h.note.id));
-        }
-    }
     /// Time of the next event this device makes on its own.
     fn due(&self) -> Option<Time> {
         if let Some(x) = &self.extra {
             return x.due();
         }
-        match self.kind {
-            Kind::Repeats => self.held.iter().map(|h| h.next).min(),
-            _ => self.next,
-        }
-        .filter(|t| *t < Time::MAX)
+        self.next
     }
 
     /// Handle all input before `until`, and add the result to `out` in order.
@@ -1350,7 +1282,7 @@ impl Stage {
             if self.due().is_some_and(|d| d <= t) {
                 match &mut self.extra {
                     Some(x) => x.play(t, &now, out),
-                    None => self.play(t, out, now.grid),
+                    None => self.play(t, out, &now),
                 }
             }
             self.flush(t, out);
@@ -1375,65 +1307,17 @@ impl Stage {
         let v = self.v;
         if e.act == Act::Close {
             self.closed = true;
-            match self.kind {
-                Kind::Latch => self.release_all(e.at, out),
-                Kind::Length if v[0] == 2 => self.release_all(e.at, out),
-                Kind::Arpeggiator => {
-                    self.held.retain(|h| h.down);
-                    self.arrange();
-                    if self.held.is_empty() {
-                        self.hush(e.at, out);
-                    }
+            if self.kind == Kind::Arpeggiator {
+                self.held.retain(|h| h.down);
+                self.arrange();
+                if self.held.is_empty() {
+                    self.hush(e.at, out);
                 }
-                _ => {}
             }
             return out.push(e);
         }
         let on = e.act == Act::On;
         match self.kind {
-            Kind::Transpose => {
-                let key = e.key as i32 + v[0] as i32 + 12 * v[1] as i32;
-                self.pitched(e, key, out)
-            }
-            Kind::Scale if on => {
-                let key = now.key(e.at);
-                // Without a key in the project every note belongs.
-                let fits = |k: &i32| {
-                    let inside = match v[FOLLOW] {
-                        0 => in_scale(*k, v[0], v[1]),
-                        _ => key.is_none_or(|key| key.has(*k)),
-                    };
-                    (0..128).contains(k) && inside
-                };
-                let key = e.key as i32;
-                let found = match v[2] {
-                    0 => (0..12).flat_map(|d| [key - d, key + d]).find(fits),
-                    1 => (key..key + 12).find(fits),
-                    2 => (key - 11..=key).rev().find(fits),
-                    _ => Some(key).filter(fits),
-                };
-                if let Some(key) = found {
-                    self.pitched(e, key, out);
-                }
-            }
-            Kind::Random if on => {
-                let h = hash(self.seed, e.id);
-                if below(hash(h, 1), 100) >= v[4] as u64 {
-                    return out.push(e);
-                }
-                let (key, range) = (e.key as i32, v[0] as i32);
-                let low = (key - if v[1] == 1 { 0 } else { range }).max(0);
-                let high = (key + if v[1] == 2 { 0 } else { range }).min(127);
-                let of = now.key(e.at);
-                let fits = |k: &i32| match v[RANDOM_FOLLOW] {
-                    0 => in_scale(*k, v[2], v[3]),
-                    _ => of.is_none_or(|of| of.has(*k)),
-                };
-                let count = (low..=high).filter(fits).count() as u64;
-                let pick = below(h, count.max(1)) as usize;
-                let key = (low..=high).filter(fits).nth(pick).unwrap_or(key);
-                self.pitched(e, key, out)
-            }
             Kind::Velocity if on => {
                 let velocity = if v[3] > 0 {
                     v[3] as u8
@@ -1449,69 +1333,6 @@ impl Stage {
                 let inside = (v[0]..=v[1]).contains(&key) && (v[2]..=v[3]).contains(&velocity);
                 if inside == (v[4] == 0) {
                     out.push(e);
-                }
-            }
-            Kind::Chord => {
-                // Releases of notes that were left out must not multiply, and
-                // go to the notes that were struck.
-                let sounds = if on && self.held.len() < HELD {
-                    let all = (0..8).filter(|k| v[k * 2 + 1] != 0).map(|k| 1 << k);
-                    let all = all.sum::<Time>() | Time::from(v[16] != 0) << 8;
-                    let mut h = Held::new(e);
-                    h.n = all;
-                    self.held.push(h);
-                    all
-                } else if let Some(h) = (!on).then(|| self.drop_held(e.id)).flatten() {
-                    h.n
-                } else {
-                    return;
-                };
-                if sounds >> 8 & 1 != 0 {
-                    out.push(e);
-                }
-                for k in 0..8 {
-                    let (shift, level) = (v[k * 2] as i32, v[k * 2 + 1] as f32);
-                    if sounds >> k & 1 == 0 {
-                        continue;
-                    }
-                    let id = child(self.place, e.id, k as u64);
-                    let velocity = loud(e.velocity as f32 * level / 100.);
-                    let e = Event { id, velocity, ..e };
-                    self.pitched(e, e.key as i32 + shift, out);
-                }
-            }
-            Kind::Echo if on => {
-                out.push(e);
-                if self.held.len() == HELD {
-                    return;
-                }
-                let mut h = Held::new(e);
-                h.next = self.rate(1);
-                for k in 1..=v[0] as i32 {
-                    let level = (v[2] as f32 / 100.).powi(k);
-                    let velocity = e.velocity as f32 * level + (v[3] as i32 * k) as f32;
-                    let key = e.key as i32 + v[4] as i32 * k;
-                    if velocity < 1. || !(0..128).contains(&key) || !self.room(2) {
-                        break;
-                    }
-                    self.delay(Event {
-                        at: e.at + k as Time * self.rate(1),
-                        id: child(self.place, e.id, k as u64),
-                        key: key as u8,
-                        velocity: loud(velocity),
-                        ..e
-                    });
-                    h.n = k as Time;
-                }
-                self.held.push(h);
-            }
-            Kind::Echo => {
-                out.push(e);
-                if let Some(h) = self.drop_held(e.id) {
-                    for k in 1..=h.n {
-                        let at = e.at + k * h.next;
-                        self.follow(at, child(self.place, e.id, k as u64));
-                    }
                 }
             }
             Kind::Humanize if on => {
@@ -1539,31 +1360,10 @@ impl Stage {
                 Some(h) if h.n > 0 => self.follow(e.at + h.n, e.id),
                 _ => out.push(e),
             },
-            Kind::Length => self.length(e, out),
-            Kind::Latch => self.latch(e, out),
             Kind::Arpeggiator => self.arpeggiate(e, out, now.grid),
-            Kind::Repeats if on => {
-                if self.held.len() < HELD {
-                    self.held.push(Held::new(e));
-                }
-            }
-            Kind::Repeats => {
-                if let Some(h) = self.drop_held(e.id) {
-                    if h.end > e.at {
-                        out.push(Event::off(e.at, child(self.place, e.id, h.n as u64)));
-                    }
-                }
-            }
             // The others have files of their own, and never get here, except for
             // a patch that says nothing yet and leaves the notes as they are.
             _ => out.push(e),
-        }
-    }
-    fn pitched(&self, e: Event, key: i32, out: &mut Vec<Event>) {
-        if e.act == Act::Off {
-            out.push(e);
-        } else if let Ok(key @ 0..=127) = u8::try_from(key) {
-            out.push(Event { key, ..e });
         }
     }
     /// Play a note later, and remember by how much for its release.
@@ -1579,87 +1379,6 @@ impl Stage {
         self.held.push(h);
         self.delay(Event { at: e.at + by, ..e });
     }
-    fn length(&mut self, e: Event, out: &mut Vec<Event>) {
-        let v = self.v;
-        let on = e.act == Act::On;
-        let scaled = |len: Time| (len * v[2] as Time / 100).max(1);
-        if v[0] == 2 {
-            if on && !self.closed {
-                self.held.retain(|h| {
-                    let chord = h.note.at + CHORD >= e.at;
-                    if !chord {
-                        out.push(Event::off(e.at, h.note.id));
-                    }
-                    chord
-                });
-                if self.held.len() == HELD {
-                    return;
-                }
-                self.held.push(Held::new(e));
-                out.push(Event { len: 0, ..e });
-            } else if on || self.closed {
-                self.drop_held(e.id);
-                out.push(e);
-            } else {
-                match self.held.iter_mut().find(|h| h.note.id == e.id) {
-                    Some(h) => h.down = false,
-                    None => out.push(e),
-                }
-            }
-            return;
-        }
-        if on {
-            let len = match v[0] {
-                0 => self.rate(1),
-                _ if e.len > 0 => scaled(e.len as Time),
-                // A live key decides the length when it comes up.
-                _ => {
-                    if self.held.len() < HELD && self.room(1) {
-                        self.owed += 1;
-                        self.held.push(Held::new(e));
-                        out.push(e);
-                    }
-                    return;
-                }
-            };
-            if self.room(1) {
-                self.owed += 1;
-                self.follow(e.at + len, e.id);
-                out.push(e.lasting(len));
-            }
-        } else if let Some(h) = self.drop_held(e.id) {
-            let end = h.note.at + scaled(e.at - h.note.at);
-            self.follow(end.max(e.at), e.id);
-        }
-    }
-    fn latch(&mut self, e: Event, out: &mut Vec<Event>) {
-        let known = self.held.iter().position(|h| h.note.id == e.id);
-        if e.act == Act::Off {
-            match known {
-                Some(i) => self.held[i].down = false,
-                None => out.push(e),
-            }
-            return;
-        }
-        if self.closed {
-            return out.push(e);
-        }
-        let same = self.held.iter().position(|h| h.note.key == e.key);
-        let toggle = self.v[0] == 1;
-        if !toggle && !self.held.iter().any(|h| h.down) {
-            self.release_all(e.at, out);
-        } else if let Some(i) = same {
-            out.push(Event::off(e.at, self.held.remove(i).note.id));
-            if toggle {
-                return;
-            }
-        }
-        if self.held.len() < HELD {
-            self.held.push(Held::new(e));
-            out.push(Event { len: 0, ..e });
-        }
-    }
-
     fn arpeggiate(&mut self, e: Event, out: &mut Vec<Event>, grid: Time) {
         let hold = self.v[arp::HOLD] != 0 && !self.closed;
         if e.act == Act::Off {
@@ -1685,7 +1404,9 @@ impl Stage {
             return;
         }
         if self.held.is_empty() {
-            if self.v[arp::START] == 0 {
+            self.walk = None;
+            // Steps in free time have no grid to wait for.
+            if self.v[arp::START] == 0 || self.v[arp::TIMING] != 0 {
                 (self.count, self.next) = (0, Some(e.at));
             } else {
                 let rate = self.rate(arp::RATE);
@@ -1699,127 +1420,142 @@ impl Stage {
     fn arrange(&mut self) {
         self.order.clear();
         self.order.extend(0..self.held.len() as u16);
-        if self.v[arp::MODE] != 4 {
+        if !orders::played(self.way()) {
             let held = &self.held;
             let key = |i: &u16| (held[*i as usize].note.key, *i);
             self.order.sort_unstable_by_key(key);
         }
     }
+    /// Which order it plays in.
+    fn way(&self) -> i16 {
+        orders::way(self.v[arp::MODE], self.v[arp::MORE])
+    }
+    /// Notes that chance has made late do not begin any more.
+    fn unsay(&mut self) {
+        if self.queue.iter().any(|e| e.0.act == Act::On) {
+            self.queue.retain(|e| e.0.act != Act::On);
+        }
+    }
     /// Stop stepping, and end what still sounds.
     fn hush(&mut self, at: Time, out: &mut Vec<Event>) {
         self.next = None;
+        self.unsay();
+        if self.v[arp::VARY_TIME] > 0 {
+            // One that would begin at this very moment could not end at it.
+            while out.last().is_some_and(|e| {
+                (e.act, e.at) == (Act::On, at) && self.sounding.iter().any(|s| s.1 == e.id)
+            }) {
+                out.pop();
+            }
+        }
         for (end, id) in self.sounding.drain(..) {
             if end > at {
                 out.push(Event::off(at, id));
             }
         }
+        if std::mem::take(&mut self.loose) {
+            self.queue.retain(|e| e.0.at <= at);
+        }
     }
 
     /// Steps this device takes by itself.
-    fn play(&mut self, t: Time, out: &mut Vec<Event>, grid: Time) {
+    fn play(&mut self, t: Time, out: &mut Vec<Event>, now: &more::Now) {
         match self.kind {
-            Kind::Arpeggiator => self.arpeggio(t, out, grid),
-            Kind::Repeats => self.repeat(t, out),
+            Kind::Arpeggiator => self.arpeggio(t, out, now),
             Kind::Strum => self.strum(t, out),
             _ => self.next = None,
         }
     }
-    fn arpeggio(&mut self, t: Time, out: &mut Vec<Event>, grid: Time) {
+    /// Time from one step of an arpeggio to the next.
+    fn pace(&self, t: Time) -> Time {
+        let ms = match self.v[arp::TIMING] {
+            0 => return self.rate(arp::RATE),
+            1 => self.v[arp::TIME] as f64,
+            _ => 10_000. / self.v[arp::SPEED].max(1) as f64,
+        };
+        self.clock.span(t, ms).max(1)
+    }
+    fn arpeggio(&mut self, t: Time, out: &mut Vec<Event>, now: &more::Now) {
         let v = self.v;
-        let rate = self.rate(arp::RATE);
-        let grid = Some(grid).filter(|_| v[arp::START] != 0);
+        let rate = self.pace(t);
+        let grid = Some(now.grid).filter(|_| v[arp::START] != 0 && v[arp::TIMING] == 0);
         let (next, number) = self.stride(t, rate, grid);
         self.next = Some(next);
         let count = self.count;
         self.count = number.unwrap_or(count + 1);
         self.serial += 1;
         self.sounding.retain(|s| s.0 > t);
-        let step = self.steps[count as usize % v[arp::LENGTH].max(1) as usize];
+        let pattern = &self.steps[..v[arp::LENGTH].clamp(1, STEPS as i16) as usize];
+        let Some((step, count)) = orders::step(pattern, count, v[arp::SKIPPED] != 0) else {
+            return;
+        };
+        let step = self.steps[step];
         let (keys, octaves) = (self.order.len() as u64, v[arp::OCTAVES] as u64);
-        let all = keys * octaves;
+        let turns = orders::turns(v[arp::SPREAD], octaves);
+        let all = keys * turns;
         if all == 0 || step.velocity == 0 {
             return;
         }
-        let there = |n: u64, edge: u64| {
-            // Up and back down, with the outer notes once or twice.
-            let lap = (2 * n - 2 + 2 * edge).max(1);
-            let i = count % lap;
-            if i < n {
-                i
-            } else {
-                lap - 1 + (1 - edge) - i
+        let seed = hash(self.seed, self.serial);
+        let way = self.way();
+        let (first, voices, spread) = match way {
+            // Notes of a chord have one octave at a time.
+            orders::CHORD if v[arp::SPREAD] == 1 => (count % turns * keys, keys, 0),
+            orders::CHORD => (count % turns * keys, keys, v[arp::SPREAD]),
+            _ => {
+                let place = orders::place(way, all, count, self.seed, seed, &mut self.walk);
+                (place, 1, v[arp::SPREAD])
             }
         };
-        let seed = hash(self.seed, self.serial);
-        let (first, voices) = match v[arp::MODE] {
-            1 => (all - 1 - count % all, 1),
-            2 => (there(all, 0), 1),
-            3 => (there(all, 1), 1),
-            5 => (below(seed, all), 1),
-            6 => (count % octaves * keys, keys),
-            _ => (count % all, 1),
-        };
         let gate = rate * v[arp::GATE] as Time * step.gate as Time / 10_000;
-        let gate = gate.max(1);
+        let of = now.key(t).filter(|_| v[arp::KEY] != 0);
         for i in first..first + voices {
-            let source = self.held[self.order[(i % keys) as usize] as usize].note;
-            let key = source.key as i32 + 12 * (i / keys) as i32 + step.pitch as i32;
+            let (note, octave) = orders::split(spread, i, keys, octaves, count / all, self.seed);
+            let source = self.held[self.order[note as usize] as usize].note;
+            let (key, by) = (source.key as i32, step.pitch as i32);
+            let key = match of {
+                Some(of) => of.step(key, of.count() * octave as i32 + by),
+                None => key + 12 * octave as i32 + by,
+            };
             let Ok(key @ 0..=127) = u8::try_from(key) else {
                 continue;
             };
-            if !self.room(1) || self.sounding.len() == HELD {
+            if !self.room(2) || self.sounding.len() == HELD {
                 return;
             }
             let id = child(self.place, seed, i - first);
-            let velocity = loud(source.velocity as f32 * step.velocity as f32 / 100.);
+            // What chance adds, from 0 to 1 each.
+            let dice = |n: u64| below(hash(id, n), 1 << 20) as f64 / (1 << 20) as f64;
+            let either = |n: u64, most: i16| (2. * dice(n) - 1.) * most as f64;
+            let late = match v[arp::VARY_TIME] {
+                0 => 0,
+                most => (dice(1) * rate as f64 * most as f64 / 100.) as Time,
+            };
+            let gate = match v[arp::VARY_LENGTH] {
+                0 => gate,
+                most => (gate as f64 * (1. + either(2, most) / 100.)) as Time,
+            };
+            let gate = gate.max(1);
+            let mut velocity = source.velocity as f32 * step.velocity as f32 / 100.;
+            if v[arp::VARY_VELOCITY] > 0 {
+                velocity += either(3, v[arp::VARY_VELOCITY]) as f32;
+            }
             let note = Event {
-                at: t,
+                at: t + late,
                 id,
                 key,
-                velocity,
+                velocity: loud(velocity),
                 ..source
             };
-            out.push(note.lasting(gate));
-            self.queue.push(Reverse(Event::off(t + gate, id)));
-            self.sounding.push((t + gate, id));
-        }
-    }
-    fn repeat(&mut self, t: Time, out: &mut Vec<Event>) {
-        let v = self.v;
-        let rate = self.rate(0);
-        let steps = v[2].max(1) as Time;
-        let hits = (v[1] as Time).min(steps);
-        let gate = (rate * v[4] as Time / 100).max(1);
-        for i in 0..self.held.len() {
-            let h = self.held[i];
-            if h.next > t {
-                continue;
-            }
-            let n = h.n;
-            let h = &mut self.held[i];
-            h.n += 1;
-            h.next = if v[6] > 0 && h.n >= v[6] as Time {
-                Time::MAX
+            let note = note.lasting(gate);
+            self.loose |= late > 0 || v[arp::TIMING] != 0 || v[arp::VARY_LENGTH] != 0;
+            if late > 0 {
+                self.queue.push(Reverse(note));
             } else {
-                t + rate
-            };
-            // Hits spread as evenly as whole steps allow.
-            if (n + v[3] as Time) * hits % steps >= hits || !self.room(1) {
-                continue;
+                out.push(note);
             }
-            let along = (n % steps) as f32 / (steps - 1).max(1) as f32;
-            let h = &mut self.held[i];
-            h.end = t + gate;
-            let (note, id) = (h.note, child(self.place, h.note.id, h.n as u64));
-            let velocity = loud(note.velocity as f32 * ramp(v[5], along));
-            let note = Event {
-                at: t,
-                id,
-                velocity,
-                ..note
-            };
-            out.push(note.lasting(gate));
-            self.queue.push(Reverse(Event::off(t + gate, id)));
+            self.queue.push(Reverse(Event::off(t + late + gate, id)));
+            self.sounding.push((t + late + gate, id));
         }
     }
     fn strum(&mut self, t: Time, out: &mut Vec<Event>) {
@@ -2349,6 +2085,8 @@ impl Session {
             Some("Its modular patch plays its notes")
         } else if t.flows() {
             Some("Its notes follow a changing tempo")
+        } else if notes && crate::audio::instruments::follows_key(l) {
+            Some("Its partials follow the key of the project")
         } else if t.sequence().is_ok_and(|q| Plan::used(self, t, &q)) {
             Some("Its note effects, operators or groove play live")
         } else if crate::audio::automation::moves(l) {
@@ -2379,7 +2117,7 @@ impl Plan {
     fn within(s: &Session, t: &Track, seq: &Sequence, sections: Arc<[Section]>) -> Self {
         let mut plan = Self::new(seq, t.lane.swing, s.play, sections);
         plan.moving = crate::audio::automation::note_dials(&t.lane);
-        if plan.fx.follows_with(&plan.moving) {
+        if plan.fx.follows_with(&plan.moving) || crate::audio::instruments::follows_key(&t.lane) {
             plan.tonal = s.tonal.clone();
         }
         let flows = t.lane.clips.iter().filter_map(|c| c.flow.as_ref());
@@ -2395,6 +2133,7 @@ impl Plan {
             || seq.notes.iter().any(|n| !n.ops.is_default())
             // Rendered audio cannot follow modulators.
             || crate::audio::modulation::plays_live(&t.lane)
+            || crate::audio::instruments::follows_key(&t.lane)
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight)
             || t.flows()
@@ -2426,6 +2165,11 @@ impl Plan {
         };
         plan.early = plan.look_ahead();
         plan
+    }
+    /// The project's keys by the frame from which they hold, if anything in it
+    /// follows them.
+    pub fn line(&self) -> Arc<[(u64, Option<key::Key>)]> {
+        self.tonal.line()
     }
     /// Settings of its effects that move, in the order a `Look` counts them.
     pub fn moving(&self) -> &Moving {
@@ -2706,9 +2450,13 @@ impl Plan {
 #[cfg(test)]
 mod joint_tests;
 #[cfg(test)]
+mod later_tests;
+#[cfg(test)]
 mod more_tests;
 #[cfg(test)]
 mod moving_tests;
+#[cfg(test)]
+mod same_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

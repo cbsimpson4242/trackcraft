@@ -396,7 +396,7 @@ fn at_one_latency(s: &Session) -> Session {
     s
 }
 /// What is played live is what the graph makes, on one thread and on eight.
-fn heard_live(s: &Session, n: usize) -> Result<()> {
+pub(super) fn heard_live(s: &Session, n: usize) -> Result<()> {
     let s = &at_one_latency(s);
     let blocks = 60;
     let once = |threads: usize| -> Result<Option<Vec<f32>>> {

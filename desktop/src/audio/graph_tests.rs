@@ -23,6 +23,8 @@ use session::{
 };
 use std::time::Instant;
 
+#[path = "graph_tests/deeper.rs"]
+mod deeper;
 #[path = "graph_tests/union.rs"]
 pub(crate) mod union;
 
@@ -673,6 +675,9 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
     for i in 0..count {
         let l = &mut s.tracks[i].lane;
         if let Some(q) = &mut l.sequence {
+            if let Some(p) = q.patch.as_deref_mut() {
+                deeper::deepen(&mut Dice::new(seed + 90 + i as u64), p);
+            }
             q.fx.0.clear();
             for _ in 0..1 + d.of(3) {
                 let mut fx = Effector::new(d.pick(&Note::ALL));

@@ -146,7 +146,7 @@ impl Set {
                 // A loop would never end by itself.
                 once: z.once && z.repeat.is_none(),
                 most: self.old_length(z, key, lowest),
-                ring: self.ring(),
+                ring: self.ring(0),
                 ..Layer::default()
             };
             n += 1;
@@ -217,7 +217,15 @@ fn zones_of_earlier_builds_sound_the_same_to_the_bit() {
             let mut layers = [[Layer::default(); LAYERS]; 2];
             let [a, b] = &mut layers;
             let old = set.old_layers(&p.waves, key, velocity, &mut turns[0], 0., a);
-            let new = set.layers(&p.waves, key, velocity, &mut turns[1], 0.4, 0., false, b);
+            let new = {
+                let lot = super::Lot {
+                    turn: &mut turns[1],
+                    picks: &mut [],
+                    chance: 0.4,
+                    draw: 0,
+                };
+                set.layers(&p.waves, (key, velocity), lot, 0., false, b)
+            };
             assert_eq!((old, turns[0]), (new, turns[1]));
             for (a, b) in layers[0].iter().zip(&layers[1]).take(old) {
                 assert_eq!((a.index, a.choke, a.once), (b.index, b.choke, b.once));
@@ -226,6 +234,8 @@ fn zones_of_earlier_builds_sound_the_same_to_the_bit() {
                     key,
                     channel: 0,
                     layer: a.index,
+                    part: 0,
+                    hushed: 0.,
                     tag: 0,
                     velocity,
                     seed: hit,

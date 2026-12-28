@@ -26,13 +26,17 @@ use std::{
 
 mod analog;
 mod bins;
+mod character;
 mod classic;
 mod drums;
 pub mod dsp;
+mod groups;
 pub mod motion;
 mod operators;
 mod organ;
 mod params;
+mod partials;
+mod parts;
 pub mod percussion;
 pub mod pictures;
 mod presets;
@@ -44,8 +48,10 @@ pub mod zones;
 pub use drums::{
     knob_at, place as pad_place, ACCENT, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE, SAMPLE, SOLO,
 };
+pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
+pub use parts::Pick;
 pub use presets::factory;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
@@ -632,6 +638,7 @@ impl Program {
     ) {
         let Some(kind) = self.kind else { return };
         if let (Set::Sampler(a), Set::Sampler(b)) = (&mut self.set, &base.set) {
+            a.tune(b.key());
             for (a, b) in a.zones.iter_mut().zip(&b.zones) {
                 (a.cents, a.gain, a.pan) = (b.cents, b.gain, b.pan);
             }
@@ -653,6 +660,12 @@ impl Program {
         if paced || self.values != *next {
             self.values.copy_from_slice(next);
             self.refresh();
+        }
+    }
+    /// The project's key from now on, for instruments that follow it.
+    pub(crate) fn tune(&mut self, key: Option<session::key::Key>) {
+        if let Set::Sampler(s) = &mut self.set {
+            s.tune(key);
         }
     }
     /// Go on after a program whose voices still sound under this one.
@@ -727,7 +740,7 @@ impl Program {
     /// Whether a note can depend on others that have long been silent: on the
     /// key a glide comes from, or on whose turn it is.
     pub fn recalls(&self) -> bool {
-        let turns = matches!(&self.set, Set::Sampler(s) if s.turns());
+        let turns = matches!(&self.set, Set::Sampler(s) if s.turns() || s.counts());
         turns || self.rules().glide > 0.
     }
     /// Longest time a note rings after its key comes up.
@@ -762,6 +775,21 @@ pub fn copied(frames: u64) -> bool {
     frames <= RATE as u64 * 60
 }
 
+/// Whether what a lane's instrument plays depends on the project's key, now or
+/// once a setting moves. Its notes are then played as they come up.
+pub(crate) fn follows_key(l: &session::Lane) -> bool {
+    let patch = l.sequence.as_ref().and_then(|s| s.patch.as_deref());
+    let Some(p) = patch.filter(|p| p.zones.iter().any(|z| z.way == Way::Spectral)) else {
+        return false;
+    };
+    let snap =
+        |p: &&automation::Param| matches!(p, automation::Param::Patch { id, .. } if id == SNAP);
+    p.get(SNAP).is_some_and(|x| x > 0.)
+        || automation::params(l).iter().any(snap)
+        || super::modulation::reached(l).any(|p| snap(&p))
+}
+const SNAP: &str = "partials.snap";
+
 /// Ids and settings for tools that list or automate parameters.
 pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)> + '_ {
     let layout = patch.kind.layout();
@@ -771,8 +799,12 @@ pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)
 type Index = HashMap<String, usize>;
 
 #[cfg(test)]
+mod depth_tests;
+#[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
 mod percussion_tests;
+#[cfg(test)]
+mod steady_tests;
 #[cfg(test)]
 mod tests;
