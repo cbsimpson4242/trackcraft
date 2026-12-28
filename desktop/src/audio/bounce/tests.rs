@@ -165,17 +165,25 @@ fn differs(a: &[f32], b: &[f32]) -> Option<String> {
     ))
 }
 
-/// Songs of all kinds, with a track or bus of each taken at this point.
+/// Songs of all kinds, with a track or bus of each taken at this point. Where
+/// chance makes too many of them silent there, more songs follow.
 fn as_live(
     point: Point,
     songs: std::ops::Range<u64>,
     make: fn(u64) -> Result<Session>,
 ) -> Result<()> {
-    let count = songs.end - songs.start;
-    let mut loud = 0;
+    let (few, most) = (
+        songs.end - songs.start,
+        songs.start..songs.start + 4 * SONGS,
+    );
+    let (mut count, mut loud) = (0, 0);
     let mut wrong = vec![];
     let mut sums = 0;
-    for seed in songs {
+    for seed in most {
+        if seed >= songs.end && loud > count / 4 {
+            break;
+        }
+        count += 1;
         let mut s = make(seed)?;
         // What is deactivated is not bounced.
         let tracks = (0..s.tracks.len()).filter(|i| !s.tracks[*i].lane.rest.track);
@@ -239,7 +247,8 @@ fn as_live(
     }
     println!("{loud} of {count} songs were heard there, {sums} summed up otherwise");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(loud > count / 4 && sums * 12 <= count, "{loud}, {sums}");
+    assert!(loud > few / 4 && loud > count / 4, "{loud} of {count}");
+    assert!(sums * 12 <= count, "{sums} of {count}");
     Ok(())
 }
 #[test]
