@@ -858,7 +858,7 @@ impl Clap {
             // One that is not there any more is no reason to be silent.
             let _ = p.select(id);
         }
-        p.layout()?;
+        p.layout(&mut p.voice())?;
         p.hire();
         if !saved.is_empty() {
             p.load_for(Purpose::Project, saved)?;
@@ -920,7 +920,7 @@ impl Clap {
         voice.events.clear();
     }
     /// Read the audio ports, at first and whenever they change.
-    fn layout(&self) -> Result<()> {
+    fn layout(&self, voice: &mut Voice) -> Result<()> {
         let (inputs, outputs) = (self.buses(true)?, self.buses(false)?);
         let side = inputs.get(1).is_some_and(|b| !b.data.is_empty());
         let outs = (1..outputs.len())
@@ -930,7 +930,6 @@ impl Clap {
             })
             .collect();
         *self.shape.borrow_mut() = (outs, side);
-        let mut voice = self.voice();
         (voice.inputs, voice.outputs) = (inputs, outputs);
         voice.make_room();
         Ok(())
@@ -957,16 +956,16 @@ impl Clap {
     /// whatever ports it has then. What is heard fades out and in again.
     fn rested(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
         let _change = self.room.change();
+        // Held all along: a block in between would find the plugin at rest.
         let mut voice = self.voice();
         self.stop(&mut voice);
         let done = work();
-        drop(voice);
         let before = self.shape.borrow().clone();
-        self.layout()?;
+        self.layout(&mut voice)?;
         self.activate_ports(self.wanted.get(), true);
-        let mut voice = self.voice();
         self.start(&mut voice)?;
-        self.room.veil.open(self.latency());
+        self.room.reopen(self.latency());
+        drop(voice);
         if *self.shape.borrow() != before {
             self.room.tell(News::Shape);
         }

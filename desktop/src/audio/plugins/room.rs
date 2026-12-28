@@ -2,13 +2,21 @@
 //! What belongs to one plugin alone on the side that runs it: what it told,
 //! what it asked its main thread for, and what its editor registered. Several
 //! plugins can live in one process, so nothing of this is a plain static.
-use super::{editor::Requests, helper::News, long::Long, offers::Track, pool::Pool, *};
+use super::{
+    editor::Requests,
+    helper::{self, News},
+    long::Long,
+    offers::Track,
+    pool::Pool,
+    *,
+};
 use std::{
     cell::Cell,
     ffi::c_void,
     sync::{
         atomic::{
-            AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering::SeqCst,
+            AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicU8,
+            Ordering::{Relaxed, SeqCst},
         },
         OnceLock,
     },
@@ -97,9 +105,12 @@ const OPEN: u8 = 0;
 const CLOSING: u8 = 1;
 const CLOSED: u8 = 2;
 const OPENING: u8 = 3;
+/// Without blocks for so many milliseconds, playback has ended.
+const PAUSE: u64 = 250;
+/// Samples of one frame of everything that a plugin puts out.
+const WIDTH: usize = 2 * (helper::MAX_BUSES + 1);
 /// A plugin that starts again loses what it holds: its sound breaks off, and
 /// begins anew somewhere behind its latency. Both would be heard as a click.
-#[derive(Default)]
 pub struct Veil {
     state: AtomicU8,
     /// Frames of silence before it opens, and frames since the plugin started.
@@ -107,6 +118,23 @@ pub struct Veil {
     gone: AtomicU32,
     /// When the last block came, in milliseconds.
     last: AtomicU64,
+    /// The last frame that was heard, and the one before the plugin started
+    /// again: where no block came in time to fade out, it dies away from there.
+    /// Both belong to the thread for audio.
+    end: [AtomicU32; WIDTH],
+    rest: [AtomicU32; WIDTH],
+}
+impl Default for Veil {
+    fn default() -> Self {
+        Self {
+            state: AtomicU8::new(OPEN),
+            hold: AtomicU32::default(),
+            gone: AtomicU32::default(),
+            last: AtomicU64::default(),
+            end: [const { AtomicU32::new(0) }; WIDTH],
+            rest: [const { AtomicU32::new(0) }; WIDTH],
+        }
+    }
 }
 fn now() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -115,59 +143,81 @@ fn now() -> u64 {
 impl Veil {
     /// Over one block of the plugin, on the thread for audio.
     pub fn draw(&self, buses: [&mut [f32]; 2], frames: usize) {
-        self.last.store(now(), SeqCst);
-        let gain = |i: u32| match self.state.load(SeqCst) {
-            CLOSING => 1. - (i + 1) as f32 / frames as f32,
-            CLOSED => 0.,
-            _ => {
-                let past = (self.gone.load(SeqCst) + i).checked_sub(self.hold.load(SeqCst));
-                past.map_or(0., |n| (n as f32 / FADE as f32).min(1.))
-            }
-        };
+        self.last.store(now().max(1), SeqCst);
         let state = self.state.load(SeqCst);
-        if state == OPEN {
-            return;
+        let gone = self.gone.load(SeqCst);
+        let hold = self.hold.load(SeqCst);
+        if state == OPENING && gone == 0 {
+            for (rest, end) in self.rest.iter().zip(&self.end) {
+                rest.store(end.load(Relaxed), Relaxed);
+            }
         }
-        for bus in buses
-            .into_iter()
-            .flat_map(|b| b.chunks_exact_mut(frames * 2))
-        {
+        let buses = buses.into_iter();
+        let buses = buses.flat_map(|b| b.chunks_exact_mut(frames * 2));
+        let places = self.rest.chunks_exact(2).zip(self.end.chunks_exact(2));
+        for (bus, (rest, end)) in buses.zip(places) {
+            let rest = [0, 1].map(|c| f32::from_bits(rest[c].load(Relaxed)));
             for (i, frame) in bus.chunks_exact_mut(2).enumerate() {
-                let g = gain(i as u32);
-                frame.iter_mut().for_each(|x| *x *= g);
+                let (gain, left) = match state {
+                    OPEN => break,
+                    CLOSING => (1. - (i + 1) as f32 / frames as f32, 0.),
+                    CLOSED => (0., 0.),
+                    _ => {
+                        let past = gone.saturating_add(i as u32);
+                        let part = |n: u32| (n as f32 / FADE as f32).min(1.);
+                        let gain = past.checked_sub(hold).map_or(0., part);
+                        (gain, 1. - part(past.saturating_add(1)))
+                    }
+                };
+                for (x, rest) in frame.iter_mut().zip(rest) {
+                    *x = *x * gain + rest * left;
+                }
+            }
+            for (end, x) in end.iter().zip(&bus[frames * 2 - 2..]) {
+                end.store(x.to_bits(), Relaxed);
             }
         }
         if state == CLOSING {
             let _ = self.state.compare_exchange(CLOSING, CLOSED, SeqCst, SeqCst);
         } else if state == OPENING {
-            let gone = self.gone.fetch_add(frames as u32, SeqCst) + frames as u32;
-            if gone >= self.hold.load(SeqCst).saturating_add(FADE) {
+            let gone = gone.saturating_add(frames as u32);
+            self.gone.store(gone, SeqCst);
+            if gone >= hold.saturating_add(FADE) {
                 let _ = self.state.compare_exchange(OPENING, OPEN, SeqCst, SeqCst);
             }
         }
     }
-    /// Waits for the fade while blocks come. True if there was one.
-    fn close(&self) -> bool {
+    /// Waits for the fade while blocks come.
+    fn close(&self) {
         let coming = || now().saturating_sub(self.last.load(SeqCst)) < 60;
         if self.last.load(SeqCst) == 0 || !coming() {
-            return false;
+            return;
         }
         self.state.store(CLOSING, SeqCst);
         let end = Instant::now() + Duration::from_millis(200);
         while self.state.load(SeqCst) == CLOSING && coming() && Instant::now() < end {
             thread::sleep(Duration::from_micros(200));
         }
-        self.state.store(CLOSED, SeqCst);
-        true
     }
-    /// The plugin has begun anew, and is heard `latency` frames later.
-    pub fn open(&self, latency: u32) {
-        if self.state.load(SeqCst) == OPEN {
+    /// The plugin has begun anew, and is heard `latency` frames later. No block
+    /// is under way.
+    fn open(&self, latency: u32) {
+        if self.last.load(SeqCst) == 0 {
             return;
         }
         self.hold.store(latency, SeqCst);
         self.gone.store(0, SeqCst);
         self.state.store(OPENING, SeqCst);
+    }
+    /// What the plugin holds is forgotten. Where that is the beginning of a
+    /// playback there is nothing to go on from.
+    pub fn anew(&self) {
+        if now().saturating_sub(self.last.load(SeqCst)) > PAUSE {
+            self.state.store(OPEN, SeqCst);
+            self.end.iter().for_each(|x| x.store(0, Relaxed));
+        } else {
+            self.gone.store(0, SeqCst);
+        }
     }
 }
 pub struct Playing<'a>(&'a AtomicBool);
@@ -212,8 +262,17 @@ impl Room {
         let playing = Playing(&self.playing);
         (!self.changing.load(SeqCst)).then_some(playing)
     }
-    /// Keeps a mix that calls the plugin itself out for as long as this lives.
-    /// Blocks that have a thread of their own wait at the plugin's lock.
+    /// The same for a thread that has nothing else to do, and waits.
+    pub fn turn(&self) -> Playing<'_> {
+        loop {
+            if let Some(playing) = self.play() {
+                return playing;
+            }
+            thread::sleep(Duration::from_micros(50));
+        }
+    }
+    /// Keeps all blocks out for as long as this lives, wherever they come from:
+    /// none of them finds the plugin half changed.
     pub fn change(&self) -> Playing<'_> {
         if self.editing.load(SeqCst) {
             self.veil.close();
@@ -223,6 +282,12 @@ impl Room {
             thread::sleep(Duration::from_micros(50));
         }
         Playing(&self.changing)
+    }
+    /// The plugin has started again, and is not under way yet.
+    pub fn reopen(&self, latency: u32) {
+        if self.editing.load(SeqCst) {
+            self.veil.open(latency);
+        }
     }
     /// Note a wish, and let the main thread look.
     pub fn ask(&self, what: &AtomicBool) {

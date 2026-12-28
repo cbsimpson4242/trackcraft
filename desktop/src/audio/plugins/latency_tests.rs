@@ -2,16 +2,20 @@
 //! A plug-in that needs more or less time than before, while the song plays:
 //! nothing clicks, and every track is in step again afterwards, to the frame.
 use super::{
-    live::{self, Status},
+    guest_tests::{guest, guest_vst3, play_until, running},
+    helper::{self, Effect, Player},
+    live::{self, Job, Status, Word},
     live_tests::{hear, left, plugin, LONG},
-    studio_tests::{close, put, set, studio, track},
+    offers::Tell,
+    studio_tests::{close, put, set, song, studio, track},
     tests::setup,
     *,
 };
 use crate::{
-    audio::{automation::Owner, routing, tests::render, Playback, RATE},
+    audio::{automation::Owner, routing, tests::render, Playback, BLOCK, RATE},
     session::{self, hosted::Seat, Session},
 };
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 /// Tracks with a tone each, the second of them through a bus.
 fn tones() -> Result<(Session, u16)> {
@@ -46,17 +50,23 @@ fn bend(x: &[f32]) -> (f32, usize) {
 /// other. Returns all of it, and where each change was over.
 fn turned(s: &mut Session, late: &[(Seat, u32)]) -> Result<(Vec<f32>, Vec<usize>)> {
     let (play, mut out) = Playback::simulated(s, 0, false, RATE)?;
+    // What is heard is not to depend on how busy the computer is.
+    for (seat, _) in late {
+        let i = live::find(plugin(s, *seat).uid()).context("not running")?;
+        assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());
+        i.hurry(2000);
+    }
     let mut all = hear(&mut out, 20);
     let mut done = vec![];
     for &(seat, frames) in late {
         let i = live::find(plugin(s, seat).uid()).context("not running")?;
-        i.hurry(200);
         set(s, seat, 0, frames.into());
         i.follow(plugin(s, seat));
         let end = Instant::now() + LONG;
         while i.latency() != frames {
             all.extend(hear(&mut out, 1));
-            assert!(Instant::now() < end && i.status() == Status::Running);
+            assert_eq!(i.status(), Status::Running, "{frames}");
+            assert!(Instant::now() < end, "{frames} never came");
             thread::sleep(Duration::from_millis(5));
         }
         s.plugin_mut(seat).unwrap().note(i.has());
@@ -132,4 +142,120 @@ fn listeners_stay_in_step_with_a_key_that_gets_later() -> Result<()> {
     let (sharp, at) = bend(&all);
     assert!(sharp < 0.002, "a step of {sharp} at {at}");
     Ok(())
+}
+
+/// However often and whenever a plug-in changes, no block finds it at rest.
+#[test]
+fn blocks_that_come_during_a_change_wait_for_it() -> Result<()> {
+    let _dir = setup();
+    for apart in [Apart::Own, Apart::Inside] {
+        Rules::set_all(apart)?;
+        let mut s = song(1, 4_000_000)?;
+        let seat = put(&mut s, track(0), &guest("shapes"))?;
+        let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let i = running(&s, seat);
+        play_until(&mut out, "offers", || i.offered(|o| o.layouts.len() == 2));
+        let ids = i.offered(|o| [o.layouts[1].id, o.layouts[0].id]);
+        // Many at once, so that blocks come at every moment of one.
+        for round in 0..8 {
+            for id in ids.into_iter().cycle().skip(round).take(25) {
+                i.order(Job::Tell(Tell::Layout(id)));
+            }
+            i.listen();
+            i.order(Job::Params);
+            let end = Instant::now() + LONG;
+            while !i.listen().iter().any(|w| matches!(w, Word::Params(_))) {
+                hear(&mut out, 1);
+                assert_eq!(i.status(), Status::Running, "{apart:?}");
+                assert!(Instant::now() < end, "round {round} took too long");
+            }
+        }
+        assert!(ids.map(Some).contains(&i.offered(|o| o.layout)));
+    }
+    Ok(())
+}
+
+/// The same without anything around it, where blocks follow each other closely.
+#[test]
+fn a_change_and_a_block_never_overlap() -> Result<()> {
+    let _dir = setup();
+    for plugin in [guest("shapes"), guest_vst3(2)] {
+        let request = plugin.request(false, true, Wanted::default())?;
+        let room = Arc::<room::Room>::default();
+        room.editing.store(true, SeqCst);
+        let effect: Arc<dyn Effect> = match kind(plugin.path()) == Some("clap") {
+            true => Arc::new(clap::Clap::open(&request, &[], room)?),
+            false => Arc::new(vst3::Vst3::open(&request, &[], room)?),
+        };
+        effect.arrange(Wanted::default())?;
+        let over = Arc::new(AtomicBool::new(false));
+        let blocks = {
+            let (effect, over) = (effect.clone(), over.clone());
+            thread::spawn(move || -> Result<u32> {
+                let (mut player, mut reply, mut n) = (Player::default(), vec![], 0);
+                // No notes, and silence.
+                let block = [0; 4 + 8 * BLOCK];
+                while !over.load(SeqCst) {
+                    reply.clear();
+                    player.play(effect.as_ref(), helper::PROCESS, &block, &mut reply)?;
+                    n += 1;
+                }
+                Ok(n)
+            })
+        };
+        let changed = (0..300).try_for_each(|i| match kind(plugin.path()) {
+            Some("clap") => effect.told(&Tell::Layout(70 + i % 2)),
+            _ => effect.arrange(Wanted {
+                side: i % 2 == 0,
+                ..Wanted::default()
+            }),
+        });
+        over.store(true, SeqCst);
+        let blocks = blocks.join().expect("a block failed")?;
+        changed?;
+        assert!(blocks > 0);
+    }
+    Ok(())
+}
+
+/// Where no block comes in time to fade out, the sound dies away afterwards.
+#[test]
+fn a_change_between_two_late_blocks_does_not_click() {
+    let room = room::Room::default();
+    room.editing.store(true, SeqCst);
+    let mut all = vec![];
+    let mut block = |sound: bool| {
+        let _turn = room.turn();
+        let mut pcm = [if sound { 0.5 } else { 0. }; 1024];
+        let mut outs = [if sound { -0.25 } else { 0. }; 2048];
+        room.veil.draw([&mut pcm, &mut outs], 512);
+        for (x, y) in pcm.iter().zip(&outs[1024..]) {
+            assert!((x / -2. - y).abs() < 1e-6);
+        }
+        all.extend(pcm.iter().step_by(2).copied());
+    };
+    let change = || {
+        thread::sleep(Duration::from_millis(80));
+        let _change = room.change();
+        room.reopen(1024);
+    };
+    block(true);
+    block(true);
+    change();
+    // The plugin is silent for as long as it is late.
+    block(false);
+    // Another one ahead of the end of the first.
+    change();
+    (0..2).for_each(|_| block(false));
+    (0..3).for_each(|_| block(true));
+    // Playback that begins anew begins at once, whatever came before.
+    change();
+    thread::sleep(Duration::from_millis(300));
+    room.veil.anew();
+    block(true);
+    let (last, before) = (all.split_off(8 * 512), all);
+    assert!(last.iter().all(|x| *x == 0.5));
+    assert_eq!((before[1023], before[2047]), (0.5, 0.));
+    assert!(before.windows(2).all(|w| (w[0] - w[1]).abs() < 0.003));
+    assert_eq!(before.last(), Some(&0.5));
 }

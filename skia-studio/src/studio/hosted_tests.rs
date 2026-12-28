@@ -93,8 +93,13 @@ pub(in crate::studio) fn until(
     while !done(a) {
         assert!(
             Instant::now() < end,
-            "never came: {what}; {}; {:?} {:?} held {:?} writing {}",
+            "never came: {what}; {}; {:?}; {:?} {:?} held {:?} writing {}",
             a.status,
+            a.hosted
+                .kept
+                .iter()
+                .map(|k| k.of.status())
+                .collect::<Vec<_>>(),
             a.hosted.due,
             a.hosted.asked,
             a.hosted.held,

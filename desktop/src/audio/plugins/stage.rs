@@ -56,6 +56,7 @@ pub fn serve(effect: &dyn Effect, mut player: Player, mut socket: UnixStream, ho
             // Notes that were held when playback stopped must not go on.
             if room.idle.load(SeqCst) && last.elapsed() > TICK * 3 {
                 player.keys.release();
+                let _turn = room.turn();
                 if let Err(e) = player.idle(effect) {
                     room.tell(News::Failed(format!("{e:#}")));
                     return;
@@ -69,11 +70,13 @@ pub fn serve(effect: &dyn Effect, mut player: Player, mut socket: UnixStream, ho
         last = Instant::now();
         // One vector for all replies, with the head in front of each.
         out.clear();
+        let turn = room.turn();
         let reply = match op {
             helper::SET => player.set(effect, &data),
             helper::LOCATE => player.locate(effect, &data),
             op => player.play(effect, op, &data, &mut out),
         };
+        drop(turn);
         let failed = reply.is_err();
         if answer(&mut socket, reply.map(|_| std::mem::take(&mut out))).is_err() {
             return;

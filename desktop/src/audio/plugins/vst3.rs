@@ -2078,7 +2078,7 @@ impl Effect for Vst3 {
         self.wanted.set(wanted);
         self.arrange_buses(&mut voice)?;
         self.start(&mut voice)?;
-        self.office.room.veil.open(self.latency());
+        self.office.room.reopen(self.latency());
         Ok(())
     }
 
@@ -2441,7 +2441,7 @@ impl Vst3 {
         self.stop(&mut voice);
         self.arrange_buses(&mut voice)?;
         self.start(&mut voice)?;
-        self.office.room.veil.open(self.latency());
+        self.office.room.reopen(self.latency());
         Ok(())
     }
     fn offline(&self) -> bool {

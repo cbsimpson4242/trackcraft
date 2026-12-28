@@ -852,6 +852,7 @@ impl Player {
             _ => (4, offset, 0.),
         };
         if reset {
+            effect.room().veil.anew();
             effect.reset()?;
             self.keys.release();
         }
