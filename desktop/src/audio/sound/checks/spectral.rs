@@ -35,10 +35,12 @@ fn only(m: &Module, part: usize) -> Patch {
 #[test]
 fn untouched_parts_add_up_to_the_input() {
     for kind in SPLITS {
-        let windows = kind.specs().last().unwrap().max as usize;
+        // The last of its first settings.
+        let window = kind.first() - 1;
+        let windows = kind.specs()[window].max as usize;
         for size in 0..=windows {
             let mut m = with(kind, &[]);
-            *m.params.last_mut().unwrap() = size as f32;
+            m.params[window] = size as f32;
             assert_eq!(m.chains.len(), kind.parts().len());
             let late = m.latency();
             let x = music(30000);
@@ -312,4 +314,161 @@ fn formants_can_stay_while_the_pitch_moves() {
     measure!("a formant at 1000 Hz raised a fifth lies at {moved:.0} Hz, kept at {kept:.0} Hz");
     assert!(moved > 1500. && kept < 1320.);
     assert_eq!(spectral::PARTS, 4);
+}
+
+#[test]
+fn many_bands_take_turns_and_still_add_up() {
+    let set = [
+        ("Bands", 3.),
+        ("Cross 1", 200.),
+        ("Cross 2", 1600.),
+        ("Cross 3", 12_800.),
+        ("Slope", 0.05),
+        ("Window", 3.),
+    ];
+    let m = named(Kind::FreqSplit, &set);
+    // Fourteen bands over six octaves, one below and one above them.
+    let middle = |band: i32| 200. * 2f32.powf((band as f32 - 0.5) * 3. / 7.);
+    let heard = |m: &Module, hz: f32| [0, 1, 2, 3].map(|part| gain(&only(m, part), hz));
+    let alone = |m: &Module, hz: f32, want: usize| {
+        for (part, level) in heard(m, hz).into_iter().enumerate() {
+            let ok = if part == want {
+                level.abs() < 0.1
+            } else {
+                level < -50.
+            };
+            assert!(ok, "{hz} {part} {want}: {level}");
+        }
+    };
+    alone(&m, 80., 0);
+    alone(&m, 18_000., 3);
+    for band in [1, 2, 3, 4, 7, 8, 13, 14] {
+        alone(&m, middle(band), band as usize % 4);
+    }
+    // One place further each chain has what the one before it had.
+    let moved = |place: f32| {
+        let mut m = m.clone();
+        m.params[7] = place;
+        m
+    };
+    for band in [2, 5, 8] {
+        alone(&moved(1.), middle(band), (band as usize - 1) % 4);
+    }
+    alone(&moved(4.), middle(6), 2);
+    // The sum is the input wherever they are, and while they move.
+    let x = music(60_000);
+    for speed in [0., 3., -8.] {
+        for bands in 0..6 {
+            let mut m = moved(0.6);
+            (m.params[6], m.params[8]) = (bands as f32, speed);
+            let late = m.latency();
+            let y = render(&patch(vec![m]), &x);
+            let worst = y[late * 2..].iter().zip(&x).map(|(a, b)| (a - b).abs());
+            assert!(worst.fold(0f32, f32::max) < 2e-6, "{speed} {bands}");
+        }
+    }
+    // Four bands a beat: a tone comes back to a chain twice a second, at the
+    // same place of the song wherever playback begins.
+    let mut m = moved(0.);
+    (m.params[5], m.params[8]) = (0., 4.);
+    let p = only(&m, 0);
+    let play = |from: u64| {
+        let mut rack = Rack::new(&p, 120).unwrap();
+        let mut y = sine(middle(5), 0.5, 192_000)[from as usize * 2..].to_vec();
+        for (i, b) in y.chunks_mut(512).enumerate() {
+            rack.process(b, from + i as u64 * 256);
+        }
+        move |frame: u64| rms(&y[(frame - from) as usize * 2..][..1920])
+    };
+    let (a, b) = (play(0), play(256 * 200));
+    let levels: Vec<f64> = (0..100).map(|i| a(96_000 + i * 480)).collect();
+    let turns = levels
+        .windows(2)
+        .filter(|w| w[0] < 0.17 && w[1] >= 0.17)
+        .count();
+    assert_eq!(turns, 2, "{levels:?}");
+    let off: Vec<f64> = (0..90)
+        .map(|i| (a(100_000 + i * 900) - b(100_000 + i * 900)).abs())
+        .collect();
+    let mean = off.iter().sum::<f64>() / 90.;
+    assert!(mean < 0.03, "{mean}");
+}
+
+#[test]
+fn odd_and_even_overtones_get_a_chain_each() {
+    let m = named(Kind::HarmonicSplit, &[("Parts", 1.)]);
+    let x: Vec<f32> = (0..96_000)
+        .flat_map(|i| {
+            let t = i as f64 / 48_000.;
+            let one = |h: f64| (std::f64::consts::TAU * 220. * h * t).sin();
+            let all: f64 = (1..=8).map(|h| one(h as f64) * 0.1).sum();
+            [all as f32; 2]
+        })
+        .collect();
+    let part = |n: usize| {
+        let y = render(&only(&m, n), &x);
+        move |h: usize| tone(&y, 220. * h as f64, 48_000..96_000).0
+    };
+    let (odd, rest, even) = (part(0), part(1), part(2));
+    for h in 1..=8 {
+        let (own, other) = if h % 2 == 1 {
+            (&odd, &even)
+        } else {
+            (&even, &odd)
+        };
+        assert!((own(h) - 0.1).abs() < 0.01, "{h} {}", own(h));
+        assert!(
+            other(h) < 0.01 && rest(h) < 0.01,
+            "{h} {} {}",
+            other(h),
+            rest(h)
+        );
+    }
+    let y = render(&patch(vec![m.clone()]), &x);
+    let late = m.latency() * 2;
+    let worst = y[late..].iter().zip(&x).map(|(a, b)| (a - b).abs());
+    assert!(worst.fold(0f32, f32::max) < 2e-6);
+    // With two parts nothing goes there.
+    let two = named(Kind::HarmonicSplit, &[]);
+    let quiet = {
+        let mut m = two.clone();
+        m.chains[2].push(with(Kind::Gain, &[(0, 12.)]));
+        render(&patch(vec![m]), &x)
+    };
+    assert_eq!(quiet, render(&patch(vec![two]), &x));
+}
+
+#[test]
+fn two_thresholds_make_three_layers() {
+    let set = [
+        ("Parts", 1.),
+        ("Threshold", -20.),
+        ("Low thresh", -50.),
+        ("Tilt", 0.),
+    ];
+    let m = named(Kind::LoudSplit, &set);
+    // Three tones, one for each layer.
+    let tones = [(300., 0.5f32), (1500., 0.02), (6000., 0.0005)];
+    let mut x = vec![0f32; 96_000 * 2];
+    for (hz, level) in tones {
+        x.iter_mut()
+            .zip(sine(hz, level, 96_000))
+            .for_each(|(a, b)| *a += b);
+    }
+    for (part, own) in [(0, 0), (2, 1), (1, 2)] {
+        let y = render(&only(&m, part), &x);
+        for (n, (hz, level)) in tones.into_iter().enumerate() {
+            let got = db(tone(&y, hz as f64, 48_000..96_000).0 / level as f64);
+            let ok = if n == own {
+                got.abs() < 0.5
+            } else {
+                got < -30.
+            };
+            assert!(ok, "{part} {hz}: {got}");
+        }
+    }
+    let y = render(&patch(vec![m.clone()]), &x);
+    let late = m.latency() * 2;
+    let worst = y[late..].iter().zip(&x).map(|(a, b)| (a - b).abs());
+    assert!(worst.fold(0f32, f32::max) < 2e-6);
 }

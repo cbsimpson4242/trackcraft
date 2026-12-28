@@ -26,6 +26,7 @@ Take the examples that you need. Each works by itself, and undo takes every step
 A [notefx.Receiver|note receiver] does the same with the notes of another track.
 ## In an echo and behind it
 Delays have two places of their own, Feedback and Wet, and reverbs have Wet. What stands in Feedback works on every repeat once more, so a filter there makes each echo darker than the last. What stands in Wet works on the echoes or the reverb alone, never on the dry sound. Plug-ins, receivers and hardware do not go into Feedback, because they work in blocks that are longer than a short echo.
+In the loop the filters, Diffusion, Drive and Character come first. The devices in Feedback follow, and behind them a limiter keeps the loop at a safe level whatever they add. While a delay is frozen, its sound goes round without any of them and stays as it is. A reversed delay turns its pieces around before they go through Wet.
 ## Keep it
 A container is saved like any device, with all that is in it: press <preset.save> on it. Only what a receiver takes is left out, because that belongs to the project.
 

@@ -18,7 +18,7 @@ order: 50
 = Window: Length of the spectrum the device works on, in samples. A longer window separates tones better but smears hits and adds more delay, which the program makes up for.
 
 # shared.delay
-= Time: Time between the sound and its echo while Sync is off. A change glides like a tape speeding up or slowing down, so the pitch bends for a moment.
+= Time: Time between the sound and its echo while Sync is off. How a change of it sounds is up to Time change.
 = Sync: On, the echo keeps to the song's tempo and uses Length. Off, it uses Time.
 = Length: Distance of the echo in note values while Sync is on. It follows every tempo change of the song.
 = Feedback: How much of the echo goes round again. More gives more repeats; near the top they go on almost without end.
@@ -30,6 +30,11 @@ order: 50
 = Ducking: Turns the echoes down while the input is loud and lets them come up in the gaps. Good for keeping a voice clear.
 = Drive: Bends the echoes warmly inside the loop. It rounds loud repeats and never makes the loop run away.
 = Width: Spread of the echoes between the speakers. Zero puts them in the middle, over 100% pushes them further out.
+= Time change: What happens to echoes under way when the time or the tempo changes. Repitch lets the tape speed up or slow down, so they bend in pitch. Crossfade goes over to the new time without a change of pitch.
+= Freeze: Holds what is on the tape and repeats it without end. Nothing new is recorded meanwhile, and filters and drive leave the held sound as it is. Switch it off and the echoes fade as usual.
+= Reverse: Plays every repeat backwards. Pieces as long as the echo time are turned around, and they begin on the beat while Sync is on. Pieces are a minute long at most.
+= Character: Plain keeps each repeat clear. Soft cloud and Long cloud dissolve it, a little more on every round, while the first repeat still comes in time.
+= Loop boost: Adds to the feedback until the echoes grow by themselves and sing on. A limiter inside the loop keeps them at a safe level.
 
 # device.Gain
 see: device.Tool, device.Stereo, device.Limiter
@@ -133,6 +138,9 @@ Adds up to four slightly delayed copies whose pitch wavers. One voice then sound
 = Delay: Distance of the copies from the original. Short is close and hollow, long is loose.
 = Voices: Number of copies. A value between two numbers fades the last one in.
 = Stereo: How differently the copies move on the two sides.
+= Character: Modern is clear, with up to four voices. Ensemble has three voices close by that tremble like a string machine. Vintage has one dull voice that moves against the other side. Drift has four voices that wander without a pattern, spread to both sides.
+= Sweep: Wave moves the voices up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end.
+= Position: Where the voices stand while Sweep is Held, between both ends of what Depth allows.
 
 # device.Flanger
 see: device.Phaser, device.Chorus, device.Comb
@@ -143,6 +151,9 @@ Mixes the sound with a copy that is only a few thousandths of a second late and 
 = Delay: Shortest distance of the copy. Shorter values put the notches higher.
 = Feedback: Sends the copy round again, which sharpens the effect. Below zero it turns the wave over and gives a hollow tone.
 = Stereo: Lets the right side sweep behind the left one, by a quarter turn at the most.
+= Character: Studio moves evenly around the delay. Through zero passes a second copy that stands still, so all comes together for a moment; raise Mix to the top for it. Jet reaches far and sends its feedback to the other side. Glass is short and bright, moves quickly up and slowly down, and keeps the bass out of its feedback.
+= Sweep: Wave moves the notches up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end. Depth does not matter then, and Mix at 50% makes them clearest.
+= Position: Where the notches stand while Sweep is Held, between both ends of what Depth allows.
 
 # device.Phaser
 see: device.Flanger, device.Tremolo
@@ -156,6 +167,9 @@ Turns the phase of the sound in several stages and mixes it with the original. T
 = Stages: Number of phase stages. Two stages make one notch. Odd numbers count as the even number next to them.
 = Feedback: Sharpens the notches. Below zero other frequencies are raised.
 = Stereo: Lets the right side move behind the left one.
+= Character: Even has as many equal stages as Stages says. Soft four has four stages near each other, moves in straight lines and rounds its feedback. Lamp has four stages far apart, brightens quickly and dims slowly. Deep twelve has twelve stages and the sharpest notches.
+= Sweep: Wave moves the notches up and down. Held lets them stand where Position says. Rising and Falling move them in one direction without end. Depth does not matter then, and Mix at 50% makes them clearest. Vowels turns the notches into the peaks of a voice that goes from oo over ah to ee; it sounds best with Mix at 50%.
+= Position: Where the notches stand while Sweep is Held, between both ends of what Depth allows.
 
 # device.Tremolo
 see: device.Phaser, modulator.Lfo
@@ -201,6 +215,13 @@ Makes the sound rough by storing it with fewer steps and at a lower rate, as ear
 = Rate: How often per second the wave is sampled. Low rates add bright tones that do not belong to the note.
 = Jitter: Makes the moments of sampling uneven, which turns the added tones into noise.
 = Output
+= Clock by: Rate keeps the clock at Rate. Notes lets it follow the note you play last, so the added tones stay in tune with it. Without a note Rate is used.
+= Per cycle: How many samples one cycle of the note gets while the clock follows the notes. Few leave a rough organ tone.
+= Gate: Silences the sound while it is quieter than this, so that the noise of a few bits does not hang on. At the bottom it is off.
+= Shaper: Bends the wave before it is stored. Round and Clip press the peaks, Fold turns them back, Wrap lets them come in again from the other side, and Half wave keeps only the upper half.
+= Drive: Level of the wave as it enters the shaper. The more of it, the more is bent.
+= Rounding: Where a level between two steps goes. Nearest is the quietest. Down moves the whole wave a little lower. To zero swallows the smallest sounds.
+= Dither: Adds a little noise before the rounding. Quiet sounds then fade into noise and do not break up.
 
 # device.RingMod
 see: device.FreqShift, device.Tremolo, device.PitchFollower
@@ -218,6 +239,11 @@ Moves every frequency by the same number of hertz. Unlike a change of pitch this
 = Fine: The same in small steps. A shift of one hertz or less makes a slow, endless phasing against the dry sound.
 = Feedback: Sends the result round again, so it climbs or falls in steps.
 = Stereo: Turns the shift of the right side toward the opposite direction.
+= Sync: On, the shift keeps time with the song: it turns once in Beats. The sign of Shift still says whether it goes up or down, and Fine is added.
+= Beats: Length of one turn while Sync is on. Long ones sweep slowly through the dry sound, short ones make it flutter.
+= Loop delay: Lets every round of the feedback wait. The result comes back as echoes that climb or fall.
+= Loop sync: On, the wait lasts as long as Loop beats says.
+= Loop beats: Length of the wait in beats while Loop sync is on.
 
 # device.Pitch
 see: device.PitchPlus, device.FreqShift
@@ -255,6 +281,7 @@ Drag a point in the curve to set frequency and gain. The number of a point is th
 - Bell raises or lowers a region. Low shelf and High shelf do the same with everything below or above.
 - Low cut and High cut take away what lies outside, as steep as Slope says.
 - Notch removes a narrow place. Band-pass keeps only a region.
+- Reference, among the slots of the page, shows the spectrum of another track or bus as a line behind the curve. It changes no sound and is not saved.
 = Mix
 = Output
 = Auto gain: Makes up for the change in loudness that the curve causes, worked out for a signal with equal power in every octave.
@@ -265,6 +292,7 @@ Drag a point in the curve to set frequency and gain. The number of a point is th
 = # Q: Narrowness of the band. High values reach fewer neighbors. In a cut it raises the corner.
 = # Slope: Steepness of a low cut or high cut, in decibels per octave. Other shapes do not use it.
 = # Channel: What the band works on: both sides, one side, the middle they share, or the difference between them.
+= # Shape: Two more shapes that take the place of Type. Tilt raises everything above the frequency and lowers everything below it by as much, or the other way round. All-pass changes no level and only turns the phase, by a half turn for every twelve decibels of Slope; use it to line up two tracks that take from each other.
 
 # device.CompPlus
 see: device.Compressor, device.Multiband, device.UpDown
@@ -293,6 +321,13 @@ Set the threshold and the ratio first, then the attack and release by ear. To du
 = Key
 = SC listen
 = Look-ahead
+= Band detect: Lets bass, middle and treble decide together how much to turn down. At zero the loudest one decides alone, so a bass drum can pull the whole mix down. At the top each of the three has a third of the say.
+= Low timing: Multiplies attack and release for the bass while Band detect is up. Slower bass stays steady, faster bass moves.
+= High timing: Multiplies attack and release for the treble while Band detect is up.
+= Ratio by: Chooses whether Ratio or Slope says how strongly the device works.
+= Slope: The share of the overshoot that is taken away. At 50% it is 2:1, at 100% the device is a limiter, and above that loud sounds come out quieter than soft ones. Below zero it makes loud sounds louder still.
+= Colour type: The kind of distortion that Colour adds. Tube adds even overtones, the others odd ones, each with a corner of its own.
+= Colour: Bends the sound a little after it was turned down. Zero leaves it clean.
 
 # device.Multiband
 see: device.CompPlus, device.Isolator, device.UpDown
@@ -407,7 +442,7 @@ Set the decay first, then the size, then balance Early and Tail. Longer pre-dela
 # device.Convolver
 see: device.ReverbPlus, device.Reverb, page.files
 Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Eight impulses are built in, and you can load your own.
-Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file.
+Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file. A file with four channels is read as left to left, left to right, right to left and right to right.
 = Mix
 = Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded.
 = Start: Cuts the beginning of the impulse away.
@@ -420,6 +455,11 @@ Choose File as the impulse and load a sound file on the device's page. The recor
 = Low cut: Takes bass out of the reverb.
 = High cut: Takes treble out of the reverb.
 = Gain: Level of the reverb alone. Every impulse is first brought to the same loudness.
+= Paths: How the sides of the sound reach the sides of the space. Two keeps left on the left and right on the right. Four also sends each side to the other one, as a real room does, and takes twice the work. Auto uses four when the loaded file has them.
+= Tune: Plays the impulse higher and shorter or lower and longer, in semitones. It adds to Stretch.
+= Fade in: Lets the space swell from nothing over this part of its length.
+= Fade bend: Shape of what Fade does. Above zero the space keeps its level first and falls late, below zero it falls at once.
+= Fade out: Rounds off this last part of the space, so that a short End does not cut hard.
 
 # device.DelayPlus
 share: delay
@@ -438,6 +478,11 @@ An echo that keeps to the tempo and may last several bars. The tone, sway and wa
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
 
 # device.DualDelay
 share: delay
@@ -460,6 +505,11 @@ Two delays in one: each side has its own time and its own feedback. Different no
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
 
 # device.PingPong
 share: delay
@@ -479,6 +529,11 @@ An echo that jumps from one side to the other with every repeat. The input is ta
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
 
 # device.FourTap
 share: delay
@@ -500,6 +555,15 @@ Set the four lengths to a pattern first, then place the taps between the speaker
 = Ducking
 = Drive
 = Width
+= Time change
+= Freeze
+= Reverse
+= Character
+= Loop boost
+= Crossfeed: How much of what goes round again changes sides on the way.
+= # Filter: A filter for this tap alone. It also colours what this tap sends back.
+= # Cutoff: Frequency at which the filter of this tap works. It does nothing while the filter is off.
+= # Send back: How much of this tap goes back onto the tape, where all four taps read it again. The fourth tap has Feedback for that. All of them together stay below full strength.
 
 # device.Resonator
 see: device.Comb, device.Vocoder
@@ -530,6 +594,10 @@ Bends the wave along one of six curves. A little adds warmth and density, a lot 
 = Output
 = Oversample
 = Phase
+= Levels: With two, the wave is divided at Cross level. What is quieter goes through a curve and a drive of its own, and Drive, Curve and Bias work only on what is louder.
+= Cross level: Border between the quiet and the loud part of the wave.
+= Quiet curve: The curve for the quiet part.
+= Quiet drive: Level of the quiet part into its curve. Above zero small details come up, below zero they sink.
 
 # device.Folder
 see: device.Saturator, device.RingMod
@@ -783,6 +851,9 @@ Two filters, one after the other or side by side. Each has its own type, and bot
 = LFO beats: Length of one cycle in beats while the sync is on.
 = LFO stereo: Moves the wave of the right side away from the left, up to the opposite.
 = Output
+= Shaper: Bends the wave with one of six shapes on top of what Drive does. Soft, Tube and Diode round it, Hard cuts it off, and the two folds turn it back.
+= Shape drive: How hard the wave is pushed into the shaper.
+= Shaper at: Before both filters, between the first and the second, or after both.
 
 # device.Ladder
 see: device.FilterPair, device.Lowpass, module.Ladder
@@ -804,6 +875,9 @@ Drive pushes the stages into a soft distortion. The cutoff can move with the lou
 = LFO beats: Length of one cycle in beats while the sync is on.
 = LFO stereo: Moves the wave of the right side away from the left.
 = Output
+= Shaper: Bends the wave with one of six shapes on top of what Drive does. Soft, Tube and Diode round it, Hard cuts it off, and the two folds turn it back.
+= Shape drive: How hard the wave is pushed into the shaper.
+= Shaper at: Before the filter, which then rounds off the new overtones, or after it, where they stay bright.
 
 # device.Comb
 see: device.Resonator, device.Flanger, module.Comb
@@ -848,6 +922,9 @@ Divides the spectrum into four bands with a chain each. It works on short spectr
 = Cross #: Border between this band and the next. A border never falls below the one before it.
 = Slope: Width of the passage from one band to the next, in octaves. Small values cut sharply.
 = Window
+= Bands: How many bands the spectrum is cut into. With more than four they take turns: the first goes to the first chain, the fifth to the first again. Cross 1 and Cross 3 are then the lowest and the highest border and Cross 2 is the middle one. Take a long window for many bands.
+= Place: Moves all bands upward by this many of them. At four every chain has its old bands again.
+= Move: How many bands they travel in one beat, upward or downward. At zero they stand still.
 
 # device.HarmonicSplit
 see: device.TransientSplit, device.FreqSplit, device.PitchFollower
@@ -859,6 +936,7 @@ Separates the overtones of one note from everything else, with a chain for each.
 = Harmonics: How many overtones belong to the note.
 = Sensitivity: How readily a sound is taken for a note. At zero only very clear pitches count.
 = Window
+= Parts: With three, the first chain keeps the odd overtones, the chain Even gets the even ones, and Rest what belongs to no overtone. With two, the chain Even stays silent.
 
 # device.TransientSplit
 see: device.Transient, device.LoudSplit
@@ -878,6 +956,8 @@ Separates loud parts of the spectrum from quiet ones, with a chain for each. Qui
 = Rise: How fast a frequency changes to the loud chain.
 = Fall: How fast it returns to the quiet one.
 = Window
+= Parts: With three, the chain Middle gets what lies between both thresholds. With two it stays silent.
+= Low thresh: The border between the middle and the quiet chain. It never lies over Threshold.
 
 # device.HardwareFx
 see: guide.audio-hardware, page.audio-hardware, device.HardwareSynth, page.audio-missing
@@ -902,6 +982,69 @@ Like any hardware it needs a pass in real time before an export.
 = Return: Input of the audio device that the instrument is connected to.
 = Channel: MIDI channel that the notes are sent on. Set the instrument to the same one.
 = Delay: Time from a note being sent to its sound coming back, in samples. Raise it if the instrument sounds late against the other tracks.
+
+# device.Blur
+see: device.ReverbPlus, device.Convolver, device.Comb
+Dissolves a sound into a short cloud. The edges of notes and hits go soft, but no single echo can be heard, unlike with a delay. Use it to push a part back, to soften samples, or with a lot of feedback as a small strange room.
+The picture shows how the cloud of a single click grows and fades.
+= Mix
+= Size: How long the cloud is. Around ten milliseconds only the attack goes soft, above a hundred it becomes a room.
+= Density: How finely the sound is broken up. Low values leave some of its grain, high ones make it smooth.
+= Feedback: How much of the cloud goes round again. More of it lets the sound ring on.
+= Damping: How much sooner the treble fades than the bass while the cloud goes round.
+= Width: Difference between the sides of the cloud. Zero is mono, and even a mono sound spreads above that.
+= Output
+
+# device.Offset
+see: device.Drive, device.Saturator, device.Tool
+Adds a constant to the wave, so that it stands above or below its middle. You do not hear a constant by itself. In front of a distortion it lets one half of the wave bend more than the other, which adds warm even overtones.
+It also moves a control signal up or down before it leaves for other equipment. The DC block of the [device.Tool|tool] takes a constant away again.
+= Left: How far the left side is moved. The top is as far as the loudest wave reaches.
+= Right: How far the right side is moved while Link is off.
+= Link: Moves the right side by as much as the left one.
+
+# device.Clipper
+see: device.Saturator, device.Multiband, device.TruePeak
+Cuts off peaks in bass, middle and treble separately. A bass drum that hits its ceiling no longer tears the cymbals along, so a whole mix or a drum group can be made louder with less harm.
+Raise Input or lower a ceiling until the bar of that band moves. In the picture each band is as high as its ceiling allows.
+= Mix
+= Input: Level before the bands are cut. More of it drives all three into their ceilings.
+= Low cross: Border between the bass and the middle.
+= High cross: Border between the middle and the treble.
+= Low ceiling: The highest level the bass can have.
+= Mid ceiling: The highest level the middle can have.
+= High ceiling: The highest level the treble can have.
+= Knee: Hard leaves everything under the ceiling as it is. Soft begins to round at half of the ceiling, which sounds milder.
+= Look-ahead: Turns the level down shortly before a peak and clips only what is left of it. That is gentler, but the sound comes later by this time, which the program makes up for.
+= Oversample: The cutting runs at this multiple of the normal rate, so that hardly any harsh tones fold back. More costs more processor time.
+= Output
+
+# device.Passive
+see: device.EqPlus, device.Mids, device.Tilt
+A broad tone control for bass and treble in the manner of old studio equipment. Its curves are wide and gentle, so large movements still sound natural.
+The bass can be raised and lowered at the same time. The two curves do not cancel: the lowest notes stay full, and a dip appears above them that clears the mud away.
+= Mix
+= Low freq: How low the bass controls reach. Both of them use it.
+= Low boost: Raises the bass below this frequency.
+= Low cut: Lowers the bass, starting further up than the boost. Use it together with the boost for the dip.
+= Peak freq: Middle of the treble peak.
+= Peak boost: Raises the region around the peak's frequency.
+= Peak width: How wide the peak is. Narrow stands out, wide gives air. It does nothing without a boost.
+= High freq: Where the very top begins to be lowered, at half of the full amount.
+= High cut: Lowers the top of the spectrum. Together with a wide peak it gives presence without hiss.
+= Output
+
+# device.Mids
+see: device.Passive, device.EqPlus, device.Emphasis
+Three broad controls for the middle of the spectrum, where voices and guitars live: a peak that gives body, a dip that makes room, and a peak that brings a part forward.
+= Mix
+= Low freq: Middle of the lower peak.
+= Low boost: Raises the region that gives a part its body.
+= Dip freq: Middle of the dip.
+= Dip: Lowers a wide region. A little at a few hundred hertz takes away a boxy sound.
+= High freq: Middle of the upper peak.
+= High boost: Raises the region that makes a part clear and close.
+= Output
 
 # device.Plugin
 title: Plug-in

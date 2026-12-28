@@ -501,3 +501,35 @@ fn a_curve_into_a_deactivated_layer_moves_nothing_else() -> Result<()> {
     )?);
     Ok(())
 }
+/// Every sound device, in a layer of a band: deactivated it is as good as not
+/// there, with its latency and what it hears.
+#[test]
+fn every_device_rests_in_a_band_of_a_split() -> Result<()> {
+    let slow = cfg!(debug_assertions);
+    let all = Sound::ALL.into_iter().enumerate();
+    let all = all.filter(|(_, k)| !matches!(k, Sound::Split | Sound::Layer | Sound::Plugin));
+    for (n, kind) in all.step_by(if slow { 9 } else { 1 }) {
+        let make = |m: Vec<Module>| -> Result<Session> {
+            let mut t = keys(SOME, Voice::Saw)?;
+            let mut split = Module::new(Sound::BandSplit);
+            let mut all = Module::new(Sound::Layers);
+            all.chains = vec![vec![Module::layer(m), Module::layer(vec![])]];
+            split.chains[n % 3] = vec![all];
+            t.lane.sound.enabled = true;
+            t.lane.sound.insert(None, split)?;
+            Ok(of(vec![t]))
+        };
+        let mut m = Module::new(kind);
+        // As far from doing nothing as a turn of every setting takes it.
+        for (v, s) in m.params.iter_mut().zip(kind.specs()) {
+            if s.later && s.stepped() {
+                *v = s.max;
+            }
+        }
+        m.off = true;
+        let (rested, without) = (make(vec![m])?, make(vec![])?);
+        assert_eq!(delay(&rested)?, delay(&without)?, "{kind:?}");
+        assert_eq!(render(&rested)?, render(&without)?, "{kind:?}");
+    }
+    Ok(())
+}

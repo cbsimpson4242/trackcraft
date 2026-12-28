@@ -56,6 +56,15 @@ fn drawn_responses_are_the_ones_heard() {
         0,
         0.05,
     );
+    let set = [
+        ("Low boost", 9.),
+        ("Low cut", -7.),
+        ("Peak boost", 6.),
+        ("High cut", -5.),
+    ];
+    agrees(named(Kind::Passive, &set), 0, 0.05);
+    let set = [("Low boost", 7.), ("Dip", -8.), ("High boost", 5.)];
+    agrees(named(Kind::Mids, &set), 0, 0.05);
     // Bands of a split and of the multiband, by silencing the others.
     for band in 0..2 {
         let mut split = with(Kind::Split, &[(1, 700.)]);
@@ -123,7 +132,7 @@ fn drawn_levels_and_shapes_are_the_ones_heard() {
         if kind == Kind::Folder {
             m.params[4] = 20000.;
         }
-        let Picture::Shape { curve, top } = picture::picture(&m, 120., 201) else {
+        let Picture::Shape { curve, top, .. } = picture::picture(&m, 120., 201) else {
             panic!("{kind:?}");
         };
         assert!(top >= 1. && curve.len() == 201);
@@ -233,7 +242,11 @@ fn every_device_has_a_picture_and_sound_handles() {
                     );
                     curves.into_iter().flatten().chain(lines).collect()
                 }
-                Picture::Levels { curve, .. } | Picture::Shape { curve, .. } => curve,
+                Picture::Levels { curve, .. } => curve,
+                Picture::Shape { curve, other, .. } => curve
+                    .into_iter()
+                    .chain(other.into_iter().flatten())
+                    .collect(),
                 Picture::Echoes { taps, span } => taps
                     .iter()
                     .flat_map(|t| [t.0, t.1, t.2])
@@ -282,4 +295,42 @@ fn every_device_has_a_picture_and_sound_handles() {
             assert!(!picture::about(&m).is_empty());
         }
     }
+}
+
+/// A setting that is drawn as one without effect has none, however the others
+/// stand.
+#[test]
+fn settings_that_are_drawn_as_idle_change_nothing() {
+    let mut dice = Dice::new(99);
+    let x = noise(6000);
+    let (mut bad, mut tried) = (std::collections::BTreeSet::new(), 0);
+    // The bank keeps its own pitches until somebody plays, and nobody does.
+    let all = deeper().chain(added()).filter(|k| *k != Kind::Resonator);
+    for kind in all {
+        for _ in 0..12 {
+            let m = random(kind, &mut dice);
+            let idle: Vec<_> = (0..m.params.len())
+                .filter(|n| picture::idle(&m, *n))
+                .collect();
+            if idle.is_empty() {
+                continue;
+            }
+            let before = render(&patch(vec![m.clone()]), &x);
+            for n in idle {
+                let mut other = m.clone();
+                let spec = &kind.specs()[n];
+                other.params[n] = spec.land(dice.roll().abs());
+                tried += 1;
+                let after = render(&patch(vec![other]), &x);
+                let apart = after.iter().zip(&before).map(|(a, b)| (a - b).abs());
+                let apart = apart.fold(0f32, f32::max);
+                // A bell that stands at zero is one only to the last digit.
+                if apart > 1e-5 {
+                    bad.insert(format!("{kind:?} {} {apart}", spec.name));
+                }
+            }
+        }
+    }
+    println!("{tried} settings were tried");
+    assert!(tried > 300 && bad.is_empty(), "{bad:#?}");
 }

@@ -18,6 +18,7 @@ use crate::{
 /// Second curve, second channel, and the signal before a device.
 const COOL: u32 = COOL_BLUE;
 const BEFORE: u32 = BEFORE_LINE;
+const REFERENCE: u32 = GREEN;
 const GRID: u32 = SCREEN_GRID;
 const ZERO: u32 = ZERO_LINE;
 /// Floor of the live spectrum behind a response.
@@ -294,7 +295,9 @@ pub(super) fn graph(
             lines,
         } => response(d, v, s, &p, curves, *range, lines, accent, labels),
         Picture::Levels { curve, low } => levels(d, v, s, &p, curve, *low, accent, labels),
-        Picture::Shape { curve, top } => shape(d, &p, curve, *top, accent, on, labels),
+        Picture::Shape { curve, other, top } => {
+            shape(d, &p, curve, other.as_deref(), *top, accent, on, labels)
+        }
         Picture::Echoes { taps, span } => echoes(d, v, &p, taps, *span, accent, labels),
         Picture::Decay { curves, seconds } => {
             decay(d, &p, curves, *seconds, accent, on, labels);
@@ -396,18 +399,19 @@ fn outline(
         })
         .collect()
 }
+/// Height of a level in a live spectrum. Tilted, so music lies level as the ear
+/// hears it.
+fn level(hz: f32, db: f32) -> f32 {
+    let db = db + 3. * (hz / 1000.).log2();
+    (db - FLOOR) / -FLOOR
+}
 /// Signal before and after the device, behind its curve.
 fn behind(d: &mut Draw<'_>, s: &Shown, p: &Plot, accent: u32) {
     let Some(spectrum) = &s.spectrum else { return };
-    // Tilted, so music lies level as the ear hears it.
-    let place = |hz: f32, db: f32| {
-        let db = db + 3. * (hz / 1000.).log2();
-        (db - FLOOR) / -FLOOR
-    };
-    let before = outline(p, spectrum, 0, false, place);
+    let before = outline(p, spectrum, 0, false, level);
     p.fill(d, &before, p.b, GHOST);
     d.path(&before, 1., BEFORE);
-    let after = outline(p, spectrum, 1, false, place);
+    let after = outline(p, spectrum, 1, false, level);
     d.path(&after, 1.2, mix(WELL, mix(accent, LIFT, 0.35), 0.55));
 }
 
@@ -435,10 +439,33 @@ fn response(
     if v.playing || s.peaks[1] > 0. {
         behind(d, s, p, accent);
     }
+    if let Some(o) = v
+        .device
+        .other
+        .as_ref()
+        .filter(|_| labels && kind == Kind::EqPlus)
+    {
+        let line = outline(p, &o.spectrum, 0, false, level);
+        d.path(&line, 1.4, REFERENCE);
+        d.right(
+            p.r - 8.,
+            p.t + 9.,
+            9.,
+            &format!("Reference: {}", o.name),
+            REFERENCE,
+        );
+    }
     let zero = p.y((0. - range.0) / (range.1 - range.0));
     let single = matches!(
         kind,
-        Kind::EqPlus | Kind::Eq | Kind::DeEsser | Kind::Tilt | Kind::Emphasis | Kind::Contour
+        Kind::EqPlus
+            | Kind::Eq
+            | Kind::DeEsser
+            | Kind::Tilt
+            | Kind::Emphasis
+            | Kind::Contour
+            | Kind::Passive
+            | Kind::Mids
     );
     for (i, curve) in curves.iter().enumerate().rev() {
         if kind == Kind::Isolator && curve.iter().all(|v| *v <= range.0) {
@@ -450,7 +477,9 @@ fn response(
             (Kind::Multiband | Kind::FreqSplit | Kind::Split, i) => {
                 [accent, ORANGE, GREEN, COOL][i % 4]
             }
-            (Kind::Isolator | Kind::BandSplit, i) => [accent, COLORS[0], COOL][i % 3],
+            (Kind::Isolator | Kind::BandSplit | Kind::Clipper, i) => {
+                [accent, COLORS[0], COOL][i % 3]
+            }
             // Both drawn curves behind the one that is heard.
             (Kind::Contour, 1) => mix(WELL, COOL, 0.6),
             (Kind::Contour, 2) => mix(WELL, COLORS[0], 0.6),
@@ -466,7 +495,7 @@ fn response(
         let bold = i == 0 || curves.len() > 2 && kind != Kind::Contour;
         trace(d, &points, c, bold);
     }
-    if kind == Kind::Multiband {
+    if matches!(kind, Kind::Multiband | Kind::Clipper) {
         bands(d, s, p, range, lines);
     }
     for (i, hz) in lines.iter().enumerate() {
@@ -513,7 +542,10 @@ fn bands(d: &mut Draw<'_>, s: &Shown, p: &Plot, range: (f32, f32), lines: &[f32]
             0.,
             mix(WELL, HOT, 0.55),
         );
-        let threshold = s.module.params[dynamics::FIRST + b * dynamics::STEP];
+        let threshold = match s.module.kind {
+            Kind::Clipper => s.module.params[4 + b],
+            _ => s.module.params[dynamics::FIRST + b * dynamics::STEP],
+        };
         d.center(
             (l + r) / 2.,
             p.t + 7.,
@@ -572,22 +604,26 @@ fn levels(
         d.circle(at.0, at.1, 3.5, TEXT);
     }
     let gr = s.levels[0].clamp(-24., 24.);
-    let middle = if s.module.kind == Kind::UpDown {
-        p.y(0.5)
-    } else {
-        p.t
-    };
-    let share = if s.module.kind == Kind::UpDown {
-        0.5
-    } else {
-        1.
-    };
+    // From the middle where a device can raise the level as well.
+    let both = s.module.kind == Kind::UpDown || gr > 0.;
+    let middle = if both { p.y(0.5) } else { p.t };
+    let share = if both { 0.5 } else { 1. };
     let far = (p.b - p.t) * share * gr.abs() / 24.;
     let top = if gr > 0. { middle - far } else { middle };
     d.rect(mx, top, mw, far.max(1.), 1., HOT);
 }
 
-fn shape(d: &mut Draw<'_>, p: &Plot, curve: &[f32], top: f32, accent: u32, on: bool, labels: bool) {
+#[allow(clippy::too_many_arguments)]
+fn shape(
+    d: &mut Draw<'_>,
+    p: &Plot,
+    curve: &[f32],
+    other: Option<&[f32]>,
+    top: f32,
+    accent: u32,
+    on: bool,
+    labels: bool,
+) {
     for i in 0..=4 {
         let t = i as f32 / 4.;
         let c = if i == 2 { ZERO } else { GRID };
@@ -597,6 +633,9 @@ fn shape(d: &mut Draw<'_>, p: &Plot, curve: &[f32], top: f32, accent: u32, on: b
     let points = p.curve(curve, (-top, top));
     if on {
         p.fill(d, &points, p.y(0.5), TINT);
+    }
+    if let Some(other) = other {
+        trace(d, &p.curve(other, (-top, top)), COOL, false);
     }
     trace(d, &points, accent, true);
     if labels {

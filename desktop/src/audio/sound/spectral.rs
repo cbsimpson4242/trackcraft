@@ -30,7 +30,17 @@ pub(super) const FREQ: &[Spec] = &[
     log("Cross 3", 400., 18000., 5000., Hz),
     log("Slope", 0.02, 2., 0.3, Number),
     window(1),
+    pick("Bands", BANDS, 0).later(),
+    lin("Place", 0., PARTS as f32, 0., Number).later(),
+    lin("Move", -8., 8., 0., Number).later(),
 ];
+/// How many bands take turns at the outputs.
+const BANDS: &[&str] = &["4", "8", "12", "16", "24", "32"];
+const COUNTS: [usize; 6] = [4, 8, 12, 16, 24, 32];
+const DEALT: usize = 6;
+/// Whether the parts besides the first and the rest are in use.
+const THREE: &[&str] = &["Two", "Three"];
+pub(super) const LOW_THRESHOLD: usize = 8;
 pub(super) const HARMONIC: &[Spec] = &[
     MIX,
     log("Lowest", 40., 500., 70., Hz),
@@ -39,6 +49,7 @@ pub(super) const HARMONIC: &[Spec] = &[
     lin("Harmonics", 1., 64., 64., Number),
     lin("Sensitivity", 0., 1., 0.5, Percent),
     window(2),
+    pick("Parts", THREE, 0).later(),
 ];
 pub(super) const TRANSIENT: &[Spec] = &[
     MIX,
@@ -54,6 +65,8 @@ pub(super) const LOUD: &[Spec] = &[
     log("Rise", 1., 500., 5., Ms),
     log("Fall", 1., 2000., 80., Ms),
     window(1),
+    pick("Parts", THREE, 0).later(),
+    lin("Low thresh", -100., 0., -66., Db).later(),
 ];
 pub(super) const FREEZE: &[Spec] = &[
     MIX,
@@ -74,7 +87,7 @@ pub(super) const PITCH: &[Spec] = &[
 ];
 
 pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
-    let last = p[p.len() - 1];
+    let last = p[kind.first() - 1];
     match kind {
         // Half the median waits for frames to come.
         Kind::TransientSplit => {
@@ -187,16 +200,25 @@ pub(super) struct Splitter {
     re: Box<[f32]>,
     im: Box<[f32]>,
     work: [Box<[f32]>; 2],
-    /// Levels by bin, and the masks of all parts but the last.
+    /// Levels by bin, and the masks of all parts but the one that is the rest.
     level: Box<[f32]>,
     masks: Vec<Box<[f32]>>,
+    /// Which part is the rest. The others have their masks in order.
+    rest: usize,
+    /// Everything over the lower threshold, before the upper one takes its own.
+    over: Box<[f32]>,
+    /// Height of each bin in octaves over one hertz.
+    octaves: Box<[f32]>,
+    /// How far the bands have moved, and how far they do on a frame.
+    moved: f64,
+    speed: f64,
     /// The input, as late as the parts.
     dry: Wait,
     /// Spectra and levels of the last frames, for the medians.
     past: Vec<[Box<[f32]>; 3]>,
     head: usize,
     ready: bool,
-    tuned: [f32; 4],
+    tuned: [f32; 6],
     /// Pitch found in the last frame, in bins, and how sure it is.
     pub pitch: [f32; 2],
 }
@@ -205,10 +227,18 @@ impl Splitter {
         let n = if kind == Kind::TransientSplit {
             512 << choice(p[3]).min(2)
         } else {
-            size(p[p.len() - 1])
+            size(p[kind.first() - 1])
         };
         let parts = kind.parts().len();
         let bins = n / 2 + 1;
+        // Parts that came later stand behind the rest, so that the first two
+        // stay in their places.
+        let rest = catalog::first_parts(kind) - 1;
+        let some = |on: bool| zeros(if on { bins } else { 0 });
+        let mut octaves = some(kind == Kind::FreqSplit);
+        for (k, v) in octaves.iter_mut().enumerate() {
+            *v = (k.max(1) as f32 * RATE / n as f32).log2();
+        }
         let past = if kind == Kind::TransientSplit {
             SPAN
         } else {
@@ -224,15 +254,33 @@ impl Splitter {
             work: [zeros(n), zeros(n)],
             level: zeros(bins),
             masks: (0..parts - 1).map(|_| zeros(bins)).collect(),
+            rest,
+            over: some(kind == Kind::LoudSplit),
+            octaves,
+            moved: 0.,
+            speed: 0.,
             dry: Wait::new(latency(kind, p)),
             past: (0..past)
                 .map(|_| [zeros(n), zeros(n), zeros(bins)])
                 .collect(),
             head: 0,
             ready: false,
-            tuned: [0.; 4],
+            tuned: [0.; 6],
             pitch: [0.; 2],
         }
+    }
+    /// Bands that move keep their places in the song.
+    pub fn tick(&mut self, p: &[f32], t: &fx::Tick) {
+        if self.kind != Kind::FreqSplit {
+            return;
+        }
+        let speed = p[DEALT + 2] as f64 * t.bpm / (60. * RATE as f64);
+        if speed == 0. {
+            self.moved = 0.;
+        } else if t.jumped || self.speed == 0. {
+            self.moved = (t.frame as f64 + t.origin) * speed;
+        }
+        self.speed = speed;
     }
     /// Write the parts of `buf` to `out`. Their sum is the delayed input.
     pub fn run(&mut self, p: &[f32], buf: &[f32], out: &mut [Buf; PARTS]) {
@@ -245,7 +293,9 @@ impl Splitter {
                 rest[0] -= part[0];
                 rest[1] -= part[1];
             }
-            y[self.parts - 1] = rest;
+            // The rest goes in between what stands before and behind it.
+            y.copy_within(self.rest..self.parts - 1, self.rest + 1);
+            y[self.rest] = rest;
             for (out, y) in out.iter_mut().zip(y) {
                 out[i * 2..i * 2 + 2].copy_from_slice(&y.map(flush));
             }
@@ -266,16 +316,33 @@ impl Splitter {
         }
         match self.kind {
             Kind::FreqSplit => self.by_frequency(p),
-            Kind::HarmonicSplit => self.by_pitch(p),
+            Kind::HarmonicSplit => {
+                self.by_pitch(p);
+                self.by_turns(p);
+            }
             Kind::TransientSplit => self.by_steadiness(p),
-            _ => self.by_level(p),
+            _ => {
+                self.by_level(p);
+                self.by_second_level(p);
+            }
         }
         self.ready = true;
-        for part in 0..self.parts - 1 {
+        let used = if self.kind == Kind::FreqSplit || three(self.kind, p) {
+            self.parts - 1
+        } else {
+            self.rest
+        };
+        for part in 0..used {
             let mask = &self.masks[part];
+            // What went to the even harmonics is no longer in the first part.
+            let given = self
+                .masks
+                .get(1)
+                .filter(|_| self.kind == Kind::HarmonicSplit);
+            let given = given.filter(|_| part == 0 && used > 1);
             let [re, im] = &mut self.work;
             for k in 0..n {
-                let m = mask[k.min(n - k)];
+                let m = mask[k.min(n - k)] - given.map_or(0., |g| g[k.min(n - k)]);
                 re[k] = self.re[k] * m;
                 im[k] = self.im[k] * m;
             }
@@ -283,11 +350,22 @@ impl Splitter {
         }
     }
     fn by_frequency(&mut self, p: &[f32]) {
-        let now = [p[1], p[2], p[3], p[4]];
+        self.moved = (self.moved + self.speed * self.frames.hop as f64).rem_euclid(PARTS as f64);
+        let place = self.moved as f32 + p[DEALT + 1];
+        let now = [p[1], p[2], p[3], p[4], p[DEALT], place];
         if self.tuned == now {
             return;
         }
         self.tuned = now;
+        if let Some(deal) = Deal::new(p, place) {
+            for (k, octave) in self.octaves.iter().enumerate() {
+                let shares = deal.shares(*octave);
+                for (mask, share) in self.masks.iter_mut().zip(shares) {
+                    mask[k] = share;
+                }
+            }
+            return;
+        }
         let f = crossings(p);
         let bin = RATE / self.frames.n as f32;
         for k in 0..self.bins {
@@ -361,6 +439,40 @@ impl Splitter {
             *m += (aim - *m) * if self.ready { 0.6 } else { 1. };
         }
     }
+    /// Give every second harmonic to the third part.
+    fn by_turns(&mut self, p: &[f32]) {
+        let [all, even] = &mut self.masks[..] else {
+            return;
+        };
+        if !three(self.kind, p) {
+            return;
+        }
+        let f0 = (self.pitch[0] * self.frames.n as f32 / RATE).max(1e-3);
+        for (k, (all, even)) in all.iter().zip(even).enumerate() {
+            let second = ((k as f32 / f0).round() as u32).is_multiple_of(2);
+            *even = if second { *all } else { 0. };
+        }
+    }
+    /// The part between both thresholds.
+    fn by_second_level(&mut self, p: &[f32]) {
+        let [loud, middle] = &mut self.masks[..] else {
+            return;
+        };
+        let n = self.frames.n as f32;
+        let scale = 2. / (n * 2. / PI);
+        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).exp();
+        let (rise, fall) = (per(p[4]), per(p[5]));
+        let (from, soft) = (p[LOW_THRESHOLD].min(p[1]), p[2].max(0.1));
+        for k in 0..self.bins {
+            let octaves = (k.max(1) as f32 * RATE / n / 1000.).log2();
+            let db = 20. * (self.level[k] * scale).max(1e-9).log10() + octaves * p[3];
+            let aim = ((db - from) / soft + 0.5).clamp(0., 1.);
+            let m = &mut self.over[k];
+            let rate = if aim > *m { rise } else { fall };
+            *m += (aim - *m) * if self.ready { rate } else { 1. };
+            middle[k] = (*m - loud[k]).max(0.);
+        }
+    }
     fn by_level(&mut self, p: &[f32]) {
         let n = self.frames.n as f32;
         // A sine at full scale reads zero: its window sum is 2n/pi.
@@ -411,6 +523,91 @@ impl Splitter {
         }
         self.re.copy_from_slice(&self.past[middle][0]);
         self.im.copy_from_slice(&self.past[middle][1]);
+    }
+}
+fn three(kind: Kind, p: &[f32]) -> bool {
+    let at = kind.first();
+    matches!(kind, Kind::HarmonicSplit | Kind::LoudSplit) && choice(p[at]) == 1
+}
+/// Many bands that take turns at the four outputs. Borders are in octaves.
+pub struct Deal {
+    borders: [f32; 34],
+    widths: [f32; 34],
+    count: usize,
+    /// The output that gets what lies under the first border.
+    first: usize,
+}
+impl Deal {
+    /// None if there is only one band for each output, at its own place.
+    pub fn new(p: &[f32], place: f32) -> Option<Self> {
+        let bands = COUNTS[choice(p[DEALT]).min(COUNTS.len() - 1)];
+        if bands == PARTS && place == 0. {
+            return None;
+        }
+        // The second crossover divides them into halves.
+        let [low, middle, high] = crossings(p).map(f32::log2);
+        let half = (bands - 2) / 2;
+        let edge = |i: usize| {
+            if i <= half {
+                low + (middle - low) * i as f32 / half as f32
+            } else {
+                middle + (high - middle) * (i - half) as f32 / half as f32
+            }
+        };
+        // Bands come in from under all that is heard, and leave over it.
+        let line = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let at = |v: f32| {
+            let last = (bands - 1) as f32;
+            if v <= 1. {
+                line(10f32.log2(), edge(0), v)
+            } else if v >= last {
+                line(edge(bands - 2), (RATE * 2.).log2(), v - last)
+            } else {
+                line(edge(v as usize - 1), edge(v as usize), v.fract())
+            }
+        };
+        let (whole, part) = (place.floor(), place.fract());
+        let mut deal = Self {
+            borders: [0.; 34],
+            widths: [p[4]; 34],
+            count: 0,
+            first: (-whole).rem_euclid(PARTS as f32) as usize % PARTS,
+        };
+        if part > 0. {
+            // One more has come in under the first.
+            deal.first = (deal.first + PARTS - 1) % PARTS;
+            deal.borders[0] = at(part);
+            deal.count = 1;
+        }
+        for i in 1..bands {
+            deal.borders[deal.count] = at(i as f32 + part);
+            deal.count += 1;
+        }
+        // No passage is wider than the bands beside it.
+        for i in 1..deal.count {
+            let gap = (deal.borders[i] - deal.borders[i - 1]).max(1e-3);
+            deal.widths[i] = deal.widths[i].min(gap);
+            deal.widths[i - 1] = deal.widths[i - 1].min(gap);
+        }
+        Some(deal)
+    }
+    /// What each output gets of a height in octaves. All of it adds up to one.
+    pub fn shares(&self, octave: f32) -> [f32; PARTS] {
+        let mut out = [0.; PARTS];
+        let mut before = 0f32;
+        let mut part = self.first;
+        for i in 0..self.count {
+            let t = (0.5 - (octave - self.borders[i]) / self.widths[i]).clamp(0., 1.);
+            let under = (t * t * (3. - 2. * t)).max(before);
+            out[part] += under - before;
+            before = under;
+            part = (part + 1) % PARTS;
+            if before >= 1. {
+                break;
+            }
+        }
+        out[part] += 1. - before;
+        out
     }
 }
 /// How much of a frequency falls to one part. All parts add up to one.

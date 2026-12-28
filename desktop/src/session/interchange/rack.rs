@@ -140,8 +140,15 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Node { kind, param, .. } => *param as usize >= kind.first_settings(),
         _ => false,
     };
+    // Those of sound devices came last of all.
+    let newest = |p: &Param| match p.inmost() {
+        Param::Module { kind, param, .. } => *param as usize >= kind.first(),
+        _ => false,
+    };
+    let (last, all): (Vec<_>, Vec<_>) = all.into_iter().partition(newest);
     let (late, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(added);
     all.extend(late);
+    all.extend(last);
     all
 }
 

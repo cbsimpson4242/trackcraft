@@ -24,6 +24,10 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
             (
+                "Brighter as a whole",
+                &[("4 Shape", 1.), ("4 Freq", 900.), ("4 Gain", 3.)],
+            ),
+            (
                 "Kick shape",
                 &[
                     ("2 Freq", 60.),
@@ -109,6 +113,39 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Attack", 0.5),
                     ("Release", 220.),
                     ("Range", 18.),
+                ],
+            ),
+            (
+                "Mix without pumping",
+                &[
+                    ("Threshold", -20.),
+                    ("Ratio", 2.),
+                    ("Attack", 25.),
+                    ("Release", 180.),
+                    ("Detector", 1.),
+                    ("Band detect", 0.8),
+                    ("Low timing", 1.6),
+                    ("High timing", 0.6),
+                ],
+            ),
+            (
+                "Turned inside out",
+                &[
+                    ("Threshold", -28.),
+                    ("Ratio by", 1.),
+                    ("Slope", 1.5),
+                    ("Attack", 1.),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Warm and close",
+                &[
+                    ("Threshold", -24.),
+                    ("Ratio", 3.),
+                    ("Character", 2.),
+                    ("Colour type", 1.),
+                    ("Colour", 0.45),
                 ],
             ),
         ],
@@ -298,6 +335,20 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 "Into the light",
                 &[("Impulse", 3.), ("Reverse", 1.), ("Mix", 0.5)],
             ),
+            (
+                "All around",
+                &[("Impulse", 3.), ("Paths", 2.), ("Mix", 0.35)],
+            ),
+            (
+                "Slow gate",
+                &[
+                    ("Impulse", 4.),
+                    ("End", 0.3),
+                    ("Fade in", 0.5),
+                    ("Fade out", 0.15),
+                    ("Mix", 0.5),
+                ],
+            ),
         ],
         Kind::DelayPlus => &[
             (
@@ -328,6 +379,27 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Low cut", 250.),
                 ],
             ),
+            (
+                "Backwards",
+                &[
+                    ("Length", 1.),
+                    ("Reverse", 1.),
+                    ("Feedback", 0.35),
+                    ("Mix", 0.45),
+                ],
+            ),
+            (
+                "Never ending",
+                &[
+                    ("Length", 0.75),
+                    ("Feedback", 0.9),
+                    ("Loop boost", 3.),
+                    ("Drive", 6.),
+                    ("Low cut", 200.),
+                    ("High cut", 3500.),
+                    ("Mix", 0.3),
+                ],
+            ),
         ],
         Kind::DualDelay => &[
             (
@@ -354,6 +426,16 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Diffusion", 0.4),
                 ],
             ),
+            (
+                "Two clouds",
+                &[
+                    ("L length", 1.),
+                    ("R length", 1.5),
+                    ("Character", 2.),
+                    ("L feedback", 0.6),
+                    ("R feedback", 0.5),
+                ],
+            ),
         ],
         Kind::PingPong => &[
             ("Eighth bounce", &[("Length", 0.5), ("Feedback", 0.55)]),
@@ -369,6 +451,15 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Drive", 12.),
                     ("Low cut", 300.),
                     ("High cut", 3000.),
+                ],
+            ),
+            (
+                "Turned around",
+                &[
+                    ("Length", 1.),
+                    ("Reverse", 1.),
+                    ("Character", 1.),
+                    ("Feedback", 0.6),
                 ],
             ),
         ],
@@ -403,6 +494,21 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("3 Level", -5.),
                     ("4 Level", -2.),
                     ("Feedback", 0.),
+                ],
+            ),
+            (
+                "Web of filters",
+                &[
+                    ("Feedback", 0.25),
+                    ("Crossfeed", 0.6),
+                    ("1 Filter", 3.),
+                    ("1 Cutoff", 700.),
+                    ("1 Send back", 0.3),
+                    ("2 Filter", 2.),
+                    ("2 Cutoff", 2500.),
+                    ("3 Filter", 1.),
+                    ("3 Cutoff", 900.),
+                    ("3 Send back", 0.3),
                 ],
             ),
         ],
@@ -469,6 +575,17 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Bias", 0.5),
                     ("Tone", 0.4),
                     ("Output", -14.),
+                ],
+            ),
+            (
+                "Detail forward",
+                &[
+                    ("Levels", 1.),
+                    ("Cross level", -24.),
+                    ("Quiet drive", 9.),
+                    ("Drive", 0.),
+                    ("Curve", 2.),
+                    ("Output", -4.),
                 ],
             ),
         ],
@@ -585,6 +702,24 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
             ("Gentle", &[("Slope", 1.5)]),
+            (
+                "Sixteen by turns",
+                &[
+                    ("Bands", 3.),
+                    ("Cross 1", 120.),
+                    ("Cross 3", 9000.),
+                    ("Slope", 0.1),
+                ],
+            ),
+            (
+                "Rolling upward",
+                &[
+                    ("Bands", 2.),
+                    ("Move", 1.),
+                    ("Cross 1", 150.),
+                    ("Cross 3", 8000.),
+                ],
+            ),
         ],
         Kind::HarmonicSplit => &[
             ("Voice", &[("Lowest", 80.), ("Highest", 600.)]),
@@ -593,6 +728,7 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 &[("Lowest", 40.), ("Highest", 250.), ("Window", 3.)],
             ),
             ("First partials", &[("Harmonics", 4.), ("Width", 0.3)]),
+            ("Odd and even", &[("Parts", 1.), ("Lowest", 60.)]),
         ],
         Kind::TransientSplit => &[
             ("Drums", &[("Window", 0.), ("Sharpness", 0.7)]),
@@ -605,6 +741,10 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             (
                 "Peaks only",
                 &[("Threshold", -28.), ("Rise", 1.), ("Fall", 40.)],
+            ),
+            (
+                "Three layers",
+                &[("Parts", 1.), ("Threshold", -36.), ("Low thresh", -64.)],
             ),
         ],
         Kind::Freeze => &[
@@ -730,6 +870,16 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ),
         ],
         Kind::FilterPair => &[
+            (
+                "Teeth between",
+                &[
+                    ("Shaper", 3.),
+                    ("Shape drive", 18.),
+                    ("Shaper at", 1.),
+                    ("1 Cutoff", 900.),
+                    ("2 Cutoff", 250.),
+                ],
+            ),
             ("Telephone band", &[("1 Cutoff", 3000.), ("2 Cutoff", 400.)]),
             (
                 "Touch wah",
@@ -787,6 +937,15 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
             ("Whistle", &[("Cutoff", 1200.), ("Resonance", 1.)]),
+            (
+                "Folded bass",
+                &[
+                    ("Cutoff", 600.),
+                    ("Resonance", 0.45),
+                    ("Shaper", 5.),
+                    ("Shape drive", 14.),
+                ],
+            ),
         ],
         Kind::Comb => &[
             ("String", &[("Feedback", 0.97), ("Damping", 0.35)]),
@@ -876,6 +1035,270 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Only the other", &[("Mix", 1.)]),
             ("A little of it", &[("Level", -12.)]),
             ("Off", &[("Mix", 0.)]),
+        ],
+        Kind::Crusher => &[
+            (
+                "In tune",
+                &[("Clock by", 1.), ("Per cycle", 12.), ("Bits", 6.)],
+            ),
+            (
+                "Clean twelve",
+                &[("Bits", 12.), ("Rate", 32_000.), ("Dither", 1.)],
+            ),
+            (
+                "Broken counter",
+                &[
+                    ("Shaper", 4.),
+                    ("Drive", 9.),
+                    ("Rate", 24_000.),
+                    ("Output", -6.),
+                ],
+            ),
+            (
+                "Gated grit",
+                &[
+                    ("Bits", 4.),
+                    ("Rounding", 2.),
+                    ("Gate", -36.),
+                    ("Rate", 16_000.),
+                ],
+            ),
+        ],
+        Kind::FreqShift => &[
+            ("Beat phasing", &[("Sync", 1.), ("Beats", 4.), ("Mix", 0.5)]),
+            (
+                "Falling echoes",
+                &[
+                    ("Shift", -60.),
+                    ("Feedback", 0.7),
+                    ("Loop sync", 1.),
+                    ("Loop beats", 0.5),
+                    ("Mix", 0.5),
+                ],
+            ),
+            (
+                "Stairs",
+                &[
+                    ("Shift", 35.),
+                    ("Feedback", 0.8),
+                    ("Loop delay", 45.),
+                    ("Mix", 0.5),
+                ],
+            ),
+        ],
+        Kind::Chorus => &[
+            (
+                "String machine",
+                &[
+                    ("Character", 1.),
+                    ("Rate", 0.5),
+                    ("Depth", 0.7),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Old pedal",
+                &[
+                    ("Character", 2.),
+                    ("Rate", 0.8),
+                    ("Depth", 0.6),
+                    ("Delay", 12.),
+                ],
+            ),
+            (
+                "Many players",
+                &[
+                    ("Character", 3.),
+                    ("Rate", 0.25),
+                    ("Depth", 0.8),
+                    ("Mix", 0.6),
+                ],
+            ),
+            (
+                "Ever higher",
+                &[("Sweep", 2.), ("Rate", 0.6), ("Depth", 0.6)],
+            ),
+        ],
+        Kind::Flanger => &[
+            (
+                "Two machines",
+                &[
+                    ("Character", 1.),
+                    ("Mix", 1.),
+                    ("Depth", 1.),
+                    ("Delay", 3.),
+                    ("Rate", 0.12),
+                    ("Feedback", 0.),
+                ],
+            ),
+            (
+                "Take-off",
+                &[
+                    ("Character", 2.),
+                    ("Rate", 0.08),
+                    ("Feedback", 0.8),
+                    ("Depth", 0.9),
+                ],
+            ),
+            (
+                "Falling forever",
+                &[
+                    ("Sweep", 3.),
+                    ("Rate", 0.1),
+                    ("Feedback", 0.6),
+                    ("Depth", 0.8),
+                ],
+            ),
+            (
+                "Standing comb",
+                &[
+                    ("Sweep", 1.),
+                    ("Position", -0.4),
+                    ("Feedback", 0.8),
+                    ("Stereo", 0.),
+                ],
+            ),
+        ],
+        Kind::Phaser => &[
+            (
+                "Soft keys",
+                &[("Character", 1.), ("Rate", 0.3), ("Depth", 0.7)],
+            ),
+            (
+                "Slow lamp",
+                &[
+                    ("Character", 2.),
+                    ("Rate", 1.2),
+                    ("Depth", 0.8),
+                    ("Stereo", 0.),
+                ],
+            ),
+            (
+                "Climbing",
+                &[
+                    ("Sweep", 2.),
+                    ("Rate", 0.12),
+                    ("Stages", 4.),
+                    ("Feedback", 0.5),
+                ],
+            ),
+            (
+                "Talking",
+                &[
+                    ("Sweep", 4.),
+                    ("Rate", 0.7),
+                    ("Depth", 0.9),
+                    ("Feedback", 0.6),
+                    ("Stereo", 0.2),
+                ],
+            ),
+        ],
+        Kind::Blur => &[
+            (
+                "Soft edges",
+                &[("Size", 12.), ("Feedback", 0.1), ("Mix", 0.35)],
+            ),
+            (
+                "Pad from chords",
+                &[
+                    ("Size", 110.),
+                    ("Feedback", 0.8),
+                    ("Damping", 0.45),
+                    ("Mix", 0.7),
+                ],
+            ),
+            (
+                "Metal plate",
+                &[
+                    ("Size", 8.),
+                    ("Density", 0.4),
+                    ("Feedback", 0.85),
+                    ("Damping", 0.1),
+                ],
+            ),
+            (
+                "Wide and thin",
+                &[("Size", 45.), ("Width", 1.5), ("Mix", 0.3)],
+            ),
+        ],
+        Kind::Offset => &[
+            ("Up a little", &[("Left", 0.1)]),
+            ("Down a little", &[("Left", -0.1)]),
+            ("Apart", &[("Left", 0.2), ("Right", -0.2), ("Link", 0.)]),
+        ],
+        Kind::Clipper => &[
+            (
+                "Loud drums",
+                &[
+                    ("Input", 6.),
+                    ("Low ceiling", -4.),
+                    ("Mid ceiling", -7.),
+                    ("High ceiling", -10.),
+                ],
+            ),
+            (
+                "Round bass",
+                &[
+                    ("Low ceiling", -14.),
+                    ("Mid ceiling", 0.),
+                    ("High ceiling", 0.),
+                    ("Knee", 1.),
+                ],
+            ),
+            (
+                "Tame the top",
+                &[
+                    ("Low ceiling", 0.),
+                    ("Mid ceiling", 0.),
+                    ("High ceiling", -18.),
+                    ("Look-ahead", 1.),
+                ],
+            ),
+            (
+                "Torn apart",
+                &[("Input", 24.), ("Output", -6.), ("Oversample", 2.)],
+            ),
+        ],
+        Kind::Passive => &[
+            (
+                "Deep and tight",
+                &[("Low freq", 2.), ("Low boost", 8.), ("Low cut", -7.)],
+            ),
+            (
+                "Silk",
+                &[("Peak freq", 5.), ("Peak boost", 5.), ("Peak width", 0.9)],
+            ),
+            (
+                "Smile",
+                &[
+                    ("Low boost", 5.),
+                    ("Peak freq", 4.),
+                    ("Peak boost", 5.),
+                    ("Peak width", 0.8),
+                ],
+            ),
+            (
+                "Dark room",
+                &[("High freq", 0.), ("High cut", -8.), ("Low boost", 3.)],
+            ),
+        ],
+        Kind::Mids => &[
+            (
+                "Voice to the front",
+                &[("Dip freq", 1.), ("Dip", -3.), ("High boost", 4.)],
+            ),
+            ("Room for a voice", &[("Dip freq", 6.), ("Dip", -4.)]),
+            (
+                "Body and bite",
+                &[
+                    ("Low freq", 0.),
+                    ("Low boost", 3.),
+                    ("Dip freq", 3.),
+                    ("Dip", -4.),
+                    ("High freq", 3.),
+                    ("High boost", 4.),
+                ],
+            ),
         ],
         _ => &[],
     }

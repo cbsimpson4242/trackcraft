@@ -166,6 +166,25 @@ fn bytes_of(m: LiveMidi) -> Option<[u8; 3]> {
     })
 }
 
+/// Another channel that a side chain or a receiver takes its sound from, or that
+/// a picture compares with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Feed {
+    Nothing,
+    Track(usize),
+    Bus(u16),
+}
+impl Feed {
+    /// The channel that something is on.
+    pub fn of(owner: Owner) -> Self {
+        match owner {
+            Owner::Track(i) => Self::Track(i),
+            Owner::Bus(id) => Self::Bus(id),
+            _ => Self::Nothing,
+        }
+    }
+}
+
 impl Studio {
     // -------------------------------------------------------- what is on show
 
@@ -1096,6 +1115,26 @@ impl Studio {
         self.saying = None;
         done
     }
+    /// All that something can listen to, in the order the controls go through.
+    pub(super) fn feeds(&self) -> Vec<Feed> {
+        let s = &self.now.session;
+        let mut all = vec![Feed::Nothing];
+        all.extend((0..s.tracks.len()).map(Feed::Track));
+        all.extend(s.routing.buses.iter().map(|b| Feed::Bus(b.id)));
+        all
+    }
+    /// What every control calls it.
+    pub(super) fn feed_name(&self, feed: Feed) -> String {
+        match feed {
+            Feed::Nothing => self.key_name(Key::None),
+            Feed::Bus(id) => self.key_name(Key::Bus(id)),
+            // It may have no number yet, which only a listener needs.
+            Feed::Track(i) => {
+                let t = self.now.session.tracks.get(i);
+                t.map_or("Missing track".into(), |t| t.lane.name.clone())
+            }
+        }
+    }
     /// Have something on a channel listen to the next track or bus. `put` tells
     /// a project what it listens to.
     pub(super) fn turn_source(
@@ -1106,43 +1145,31 @@ impl Studio {
         put: &dyn Fn(&mut Session, Option<Tap>) -> Result<()>,
     ) -> Result<()> {
         let s = &self.now.session;
-        #[derive(Clone, Copy, PartialEq)]
-        enum From {
-            Nothing,
-            Track(usize),
-            Bus(u16),
-        }
-        let mut all = vec![From::Nothing];
-        all.extend((0..s.tracks.len()).map(From::Track));
-        all.extend(s.routing.buses.iter().map(|b| From::Bus(b.id)));
+        let all = self.feeds();
         let now = match was.map(|t| t.key) {
-            None | Some(Key::None) => From::Nothing,
-            Some(Key::Bus(id)) => From::Bus(id),
+            None | Some(Key::None) => Feed::Nothing,
+            Some(Key::Bus(id)) => Feed::Bus(id),
             Some(Key::Track(id)) => {
                 let mut tracks = s.tracks.iter();
                 let at = tracks.position(|t| id != 0 && t.lane.routing.id == id);
-                at.map_or(From::Nothing, From::Track)
+                at.map_or(Feed::Nothing, Feed::Track)
             }
         };
         let (pre, first) = was.map_or((false, false), |t| (t.pre, t.first));
-        let own = match owner {
-            Owner::Track(i) => From::Track(i),
-            Owner::Bus(id) => From::Bus(id),
-            _ => From::Nothing,
-        };
+        let own = Feed::of(owner);
         let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
         // Whatever would feed back into itself is passed over, and named.
         let mut refused = vec![];
         for step in 1..=all.len() as i32 {
             let next = all[(at + d * step).rem_euclid(all.len() as i32) as usize];
-            if next == own && next != From::Nothing {
+            if next == own && next != Feed::Nothing {
                 continue;
             }
             let mut draft = s.clone();
             let key = match next {
-                From::Nothing => Key::None,
-                From::Bus(id) => Key::Bus(id),
-                From::Track(i) => audio::routing::track_key(&mut draft, i)?,
+                Feed::Nothing => Key::None,
+                Feed::Bus(id) => Key::Bus(id),
+                Feed::Track(i) => audio::routing::track_key(&mut draft, i)?,
             };
             let tap = (key != Key::None).then_some(Tap { key, pre, first });
             put(&mut draft, tap)?;

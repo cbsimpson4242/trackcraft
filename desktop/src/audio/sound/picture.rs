@@ -3,9 +3,9 @@
 //! code that processes its sound wherever there is any to share. The screen
 //! only has to draw them.
 use super::{
-    bands, catalog, colour, contour, dynamics, echoes, eq, filters,
+    bands, blur, catalog, clipper, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    place, rotary, spectral, tones, tools, tracker, vocoder, *,
+    mids, offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -33,8 +33,12 @@ pub enum Picture {
     },
     /// Output over input, both in decibels from `low` to zero.
     Levels { curve: Vec<f32>, low: f32 },
-    /// Output over input from minus to plus full scale.
-    Shape { curve: Vec<f32>, top: f32 },
+    /// Output over input from minus to plus full scale. The other curve is that of the right side, or of quiet sound.
+    Shape {
+        curve: Vec<f32>,
+        other: Option<Vec<f32>>,
+        top: f32,
+    },
     /// Repeats: time in milliseconds, level and side.
     Echoes {
         taps: Vec<(f32, f32, f32)>,
@@ -94,14 +98,18 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         curve: line(n, low, 0., |x| x + f(x)),
         low,
     };
-    let shape = |f: &dyn Fn(f32) -> f32| {
+    let shapes = |f: &dyn Fn(f32) -> f32, other: Option<&dyn Fn(f32) -> f32>| {
         let curve = line(n, -1., 1., f);
-        let top = curve.iter().fold(0f32, |a, v| a.max(v.abs()));
+        let other = other.map(|f| line(n, -1., 1., f));
+        let all = curve.iter().chain(other.iter().flatten());
+        let top = all.fold(0f32, |a, v| a.max(v.abs()));
         Picture::Shape {
             curve,
+            other,
             top: top.max(1.),
         }
     };
+    let shape = |f: &dyn Fn(f32) -> f32| shapes(f, None);
     let filter = |f: &dyn Fn(&mut Svf)| {
         let mut svf = Svf::default();
         f(&mut svf);
@@ -215,10 +223,14 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         }
         Kind::FreqSplit => {
             let f = spectral::crossings(p);
+            let deal = spectral::Deal::new(p, p[m.kind.first() + 1]);
             let curves = (0..spectral::PARTS)
                 .map(|b| {
                     sweep(n, |hz| {
-                        let share = spectral::share(hz as f32, b, &f, p[4]);
+                        let share = match &deal {
+                            Some(deal) => deal.shares((hz as f32).log2())[b],
+                            None => spectral::share(hz as f32, b, &f, p[4]),
+                        };
                         20. * (share as f64).max(1e-4).log10()
                     })
                 })
@@ -286,8 +298,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         Kind::Saturator => shape(&|x| colour::saturate(p, x) * amp(p[5])),
         Kind::Folder => shape(&|x| colour::fold(p, x) * amp(p[5])),
         Kind::Crusher => shape(&|x| {
-            let levels = (p[1] - 1.).exp2();
-            (x * levels).round() / levels * amp(p[4])
+            let gate = p[fx::crush::GATE];
+            if gate > fx::crush::OPEN && 20. * x.abs().max(1e-6).log10() < gate {
+                return 0.;
+            }
+            fx::crush::level(p, x, 0.) * amp(p[4])
         }),
         Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
             let (taps, span) = repeats(m, bpm);
@@ -356,6 +371,28 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
                 lines,
             }
         }
+        Kind::Chorus | Kind::Flanger | Kind::Phaser
+            if m.params[m.kind.first()..][..2] != [0.; 2] =>
+        {
+            // Rate, depth and stereo of each.
+            let (hz, depth, side) = match m.kind {
+                Kind::Chorus => (p[1], p[2], p[5] * 0.25),
+                Kind::Flanger => (p[1], p[2], p[5] * 0.5),
+                _ => (tempo(2, 1, 3), p[5], p[8] * 0.5),
+            };
+            // Endless notches always go all the way.
+            let endless = fx::swirl::endless(choice(p[m.kind.first() + 1]));
+            let depth = if endless && m.kind != Kind::Chorus {
+                1.
+            } else {
+                depth
+            };
+            let all = fx::swirl::movement(m.kind, p, side).into_iter();
+            Picture::Wave {
+                curves: all.map(|c| line(n, 0., 2., |t| depth * c.at(t))).collect(),
+                seconds: 2. / hz.max(0.01),
+            }
+        }
         Kind::Chorus => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.25)),
         Kind::Flanger => motion(p[1], &|t, s| p[2] * turn(t + s as f32 * p[5] * 0.5)),
         Kind::Phaser => motion(tempo(2, 1, 3), &|t, s| {
@@ -407,7 +444,7 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             let from: Vec<f32> = (1..=8).map(|h| 220. * h as f32).collect();
             let to = from.iter().map(|hz| {
                 if m.kind == Kind::FreqShift {
-                    (hz + p[1] + p[2]).abs()
+                    (hz + fx::shift::hertz(p, bpm) as f32).abs()
                 } else {
                     hz * ((p[1] + p[2] / 100.) / 12.).exp2()
                 }
@@ -509,6 +546,35 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             Picture::Parts(m.chain_names().into_iter().zip(sizes).collect())
         }
         Kind::HardwareFx | Kind::HardwareSynth => Picture::Live,
+        Kind::Blur => {
+            let (curve, seconds) = blur::trail(p, n);
+            Picture::Decay {
+                curves: vec![curve],
+                seconds,
+            }
+        }
+        Kind::Offset => {
+            let [left, right] = offset::added(p);
+            let other: &dyn Fn(f32) -> f32 = &|x| x + right;
+            shapes(&|x| x + left, (left != right).then_some(other))
+        }
+        Kind::Clipper => Picture::Response {
+            curves: (0..3)
+                .map(|b| sweep(n, |hz| clipper::most(p, b, hz)))
+                .collect(),
+            range: (-48., 15.),
+            lines: clipper::crossings(p).to_vec(),
+        },
+        Kind::Passive => Picture::Response {
+            curves: vec![sweep(n, passive::curve(p))],
+            range: (-24., 24.),
+            lines: vec![],
+        },
+        Kind::Mids => Picture::Response {
+            curves: vec![sweep(n, mids::curve(p))],
+            range: (-24., 24.),
+            lines: vec![],
+        },
         Kind::Split | Kind::HarmonicSplit | Kind::TransientSplit | Kind::LoudSplit => {
             let name = |i: usize| match (m.kind.parts().get(i), m.routing) {
                 (Some(name), _) => name.to_string(),
@@ -548,10 +614,22 @@ fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
         .map(|t| t as f32)
         .collect();
     let mut taps = vec![];
+    // What each round leaves: all of it while the tape is held, and what the
+    // loop's limiter lets through when it gains.
+    let held = echoes::frozen(m.kind, p);
+    let back = |n: usize| {
+        let g = if held {
+            1.
+        } else {
+            echoes::feedback(m.kind, p, n)
+        };
+        g.min(1.)
+    };
     match m.kind {
         Kind::DualDelay => {
-            for (side, (ms, g)) in [(times[0], p[4]), (times[1], p[7])].into_iter().enumerate() {
-                let own = g * (1. - p[8]);
+            let own = [(times[0], back(4)), (times[1], back(7))];
+            for (side, (ms, g)) in own.into_iter().enumerate() {
+                let own = if held { g } else { g * (1. - p[8]) };
                 for k in 0..64 {
                     let level = own.powi(k);
                     if level < 0.01 {
@@ -561,9 +639,29 @@ fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
                 }
             }
         }
+        Kind::FourTap if !held && (0..3).any(|t| p[echoes::tap(t)[2]] > 0.) => {
+            // Every tap feeds the tape, so its repeats have repeats.
+            let sends = [0, 1, 2, 3].map(|t| back(echoes::tap(t)[2]));
+            let share = (0.98 / sends.iter().sum::<f32>()).min(1.);
+            let mut due = vec![(0f32, 1f32)];
+            let mut next = 0;
+            while let Some(&(from, level)) = due.get(next) {
+                next += 1;
+                for (t, ms) in times.iter().enumerate() {
+                    let gain = amp(p[5 + t * 4]) * level;
+                    if gain > 0.0015 {
+                        taps.push((from + ms, gain, p[6 + t * 4]));
+                    }
+                    let again = level * sends[t] * share;
+                    if again > 0.05 && due.len() < 200 {
+                        due.push((from + ms, again));
+                    }
+                }
+            }
+        }
         Kind::FourTap => {
             for round in 0..16 {
-                let level = p[2].powi(round);
+                let level = back(2).powi(round);
                 if level < 0.01 {
                     break;
                 }
@@ -582,7 +680,7 @@ fn repeats(m: &Module, bpm: f64) -> (Vec<(f32, f32, f32)>, f32) {
                 0.
             };
             for k in 0..64 {
-                let level = p[4].powi(k);
+                let level = back(4).powi(k);
                 if level < 0.01 {
                     break;
                 }
@@ -694,14 +792,14 @@ pub fn handles(m: &Module) -> Vec<Handle> {
         Kind::EqPlus => (0..eq::BANDS)
             .map(|b| {
                 let at = eq::HEAD + b * eq::EACH;
-                let kind = choice(p[at]);
-                let gains = (1..=3).contains(&kind);
+                let kind = eq::kind(p, b);
+                let gains = eq::gains(kind);
                 Handle {
                     x: p[at + 1],
                     y: if gains { p[at + 2] } else { 0. },
                     across: Some(at + 1),
                     up: gains.then_some(at + 2),
-                    wide: Some(at + 3),
+                    wide: (kind != eq::TILT).then_some(at + 3),
                     on: kind > 0,
                 }
             })
@@ -775,6 +873,32 @@ pub fn handles(m: &Module) -> Vec<Handle> {
         Kind::Comb if choice(p[1]) == 0 => {
             vec![handle(p[2], 0., Some(2), None, Some(5))]
         }
+        Kind::Clipper => {
+            let f = clipper::crossings(p);
+            let places = [
+                (f[0] * 20.).sqrt(),
+                (f[0] * f[1]).sqrt(),
+                (f[1] * 2e4).sqrt(),
+            ];
+            let edges = (0..2).map(|i| handle(f[i], 0., Some(2 + i), None, None));
+            let tops = (0..3).map(|b| handle(places[b], p[4 + b] + p[10], None, Some(4 + b), None));
+            edges.chain(tops).collect()
+        }
+        Kind::Passive => {
+            let [low, peak, high] = passive::chosen(p);
+            vec![
+                handle(low, p[2], None, Some(2), Some(1)),
+                handle(low * 4., p[3], None, Some(3), Some(1)),
+                handle(peak, p[5], None, Some(5), Some(6)),
+                handle(high.min(19_000.), p[8], None, Some(8), Some(7)),
+            ]
+        }
+        Kind::Mids => {
+            let hz = mids::chosen(p);
+            (0..3)
+                .map(|i| handle(hz[i], p[2 + i * 2], None, Some(2 + i * 2), Some(1 + i * 2)))
+                .collect()
+        }
         // Both curves, one after the other.
         Kind::Contour => (0..contour::POINTS * 2)
             .map(|i| {
@@ -789,6 +913,12 @@ pub fn handles(m: &Module) -> Vec<Handle> {
 /// Parameters that make no difference as the others stand.
 pub fn idle(m: &Module, n: usize) -> bool {
     let p = &m.params;
+    if matches!(m.kind, Kind::Chorus | Kind::Flanger | Kind::Phaser) {
+        return idle_sweep(m, n);
+    }
+    if n >= m.kind.first() {
+        return idle_later(m, n);
+    }
     let either = |sync: usize, free: usize, beats: usize| {
         n == free && on(p[sync]) || n == beats && !on(p[sync])
     };
@@ -797,19 +927,22 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::DualDelay => either(1, 2, 3) || either(1, 5, 6),
         Kind::FourTap => (0..4).any(|t| either(1, 3 + t * 4, 4 + t * 4)),
         Kind::Echo => either(2, 1, 3),
-        Kind::Tremolo | Kind::Phaser => either(2, 1, 3),
-        Kind::EqPlus if n >= eq::HEAD => {
-            let at = eq::HEAD + (n - eq::HEAD) / eq::EACH * eq::EACH;
-            let kind = choice(p[at]);
-            match n - at {
-                0 => false,
-                2 => !(1..=3).contains(&kind),
-                4 => !(4..=5).contains(&kind),
+        Kind::Tremolo => either(2, 1, 3),
+        Kind::EqPlus if (eq::HEAD..eq::SHAPE).contains(&n) => {
+            let band = (n - eq::HEAD) / eq::EACH;
+            let kind = eq::kind(p, band);
+            match (n - eq::HEAD) % eq::EACH {
+                0 => kind >= eq::TILT,
+                2 => !eq::gains(kind),
+                3 => kind == 0 || kind == eq::TILT,
+                4 => !matches!(kind, 4 | 5 | eq::TURN),
                 _ => kind == 0,
             }
         }
         Kind::Multiband => n == 5 && choice(p[1]) == 0 || n >= 27 && choice(p[1]) == 0,
-        Kind::CompPlus => n == 11 && choice(p[10]) == 0,
+        Kind::CompPlus => {
+            n == 11 && choice(p[10]) == 0 || n == 2 && choice(p[dynamics::RATIO_BY]) == 1
+        }
         Kind::UpDown => n == 12 && choice(p[11]) == 0,
         Kind::Expander => n == 10 && choice(p[9]) == 0,
         Kind::Resonator => n >= 8 && n.is_multiple_of(2) && choice(p[2]) == 2,
@@ -817,6 +950,8 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::Isolator => n == 8 && choice(p[9]) == 1 || n < 3 && on(p[3 + n]),
         Kind::BandSplit => n == 2 && choice(p[3]) == 1,
         Kind::TwoWay => n == 1 && choice(p[2]) == 1,
+        Kind::Offset => n == 1 && on(p[2]),
+        Kind::Passive => n == 6 && p[5] == 0.,
         Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
         Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
         Kind::Ladder => {
@@ -826,16 +961,74 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::FilterPair => {
             let at = specs_from_end(m, 3);
             let own = n.wrapping_sub(filters::HEAD);
-            let off = own < filters::EACH * 2 && !own.is_multiple_of(filters::EACH);
+            // The drive bends the sound of a filter that is off as well.
+            let off = own < filters::EACH * 2 && ![0, 3].contains(&(own % filters::EACH));
             either(at, at - 1, at + 1)
                 || off && choice(p[filters::HEAD + own / filters::EACH * filters::EACH]) == 0
         }
         _ => false,
     }
 }
-/// The parameter so many places before the last one.
+/// The same for the chorus, the flanger and the phaser.
+fn idle_sweep(m: &Module, n: usize) -> bool {
+    let p = &m.params;
+    let [character, sweep, position] = fx::swirl::places(m.kind);
+    let (own, sweep) = (choice(p[character]) > 0, choice(p[sweep]));
+    let endless = fx::swirl::endless(sweep);
+    // A sweep that stands still has no use for a speed.
+    let still = sweep == fx::swirl::HELD;
+    match (m.kind, n) {
+        _ if n == position => !still,
+        (Kind::Phaser, 1) => still || on(p[2]),
+        (Kind::Phaser, 2) => still,
+        (Kind::Phaser, 3) => still || !on(p[2]),
+        (Kind::Phaser, 5) => endless,
+        // How many stages or voices there are is up to the character.
+        (Kind::Phaser, 6) => own || sweep == fx::swirl::VOWEL,
+        (_, 1) => still,
+        (Kind::Chorus, 4) => own || endless,
+        (Kind::Flanger, 2) => endless,
+        _ => false,
+    }
+}
+/// The same for settings that a device got after its first build.
+fn idle_later(m: &Module, n: usize) -> bool {
+    let p = &m.params;
+    match m.kind {
+        Kind::CompPlus => match n {
+            dynamics::SLOPE => choice(p[dynamics::RATIO_BY]) == 0,
+            dynamics::COLOUR_TYPE => p[dynamics::COLOUR] == 0.,
+            n => {
+                (dynamics::TIMING..dynamics::RATIO_BY).contains(&n)
+                    && p[dynamics::DETECT_BANDS] == 0.
+            }
+        },
+        Kind::LoudSplit => n == spectral::LOW_THRESHOLD && choice(p[n - 1]) == 0,
+        Kind::Crusher => match n {
+            fx::crush::CYCLE => !fx::crush::follows(p),
+            fx::crush::DRIVE => choice(p[fx::crush::SHAPE]) == 0,
+            _ => false,
+        },
+        Kind::FreqShift => match n {
+            fx::shift::LOOP => on(p[fx::shift::LOOP_SYNC]) || p[3] == 0.,
+            fx::shift::LOOP_SYNC => p[3] == 0.,
+            n if n == fx::shift::LOOP_SYNC + 1 => !on(p[n - 1]) || p[3] == 0.,
+            n => n == fx::shift::SYNC + 1 && !on(p[n - 1]),
+        },
+        Kind::Saturator => n > colour::LEVELS && choice(p[colour::LEVELS]) == 0,
+        Kind::Ladder | Kind::FilterPair => {
+            let shaper = m.kind.first();
+            n > shaper && choice(p[shaper]) == 0
+        }
+        Kind::Convolver => n == impulse::BEND && p[impulse::FADE] == 0.,
+        // The cutoff of a tap without a filter.
+        Kind::FourTap => (0..4).any(|t| n == echoes::tap(t)[1] && p[n - 1] == 0.),
+        _ => false,
+    }
+}
+/// The parameter so many places before the last of the first ones.
 fn specs_from_end(m: &Module, back: usize) -> usize {
-    m.params.len() - 1 - back
+    m.kind.first() - 1 - back
 }
 /// The few settings that say most about a module as it is set.
 pub fn telling(m: &Module, count: usize) -> Vec<usize> {
@@ -852,6 +1045,9 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
             .filter(|&n| specs[n].unit != Unit::Db || m.params[n] != 0.)
             .collect(),
         Kind::Multiband => vec![9, 15, 21],
+        Kind::Clipper => vec![4, 5, 6],
+        Kind::Passive => vec![2, 3, 5],
+        Kind::Mids => vec![2, 4, 6],
         Kind::FilterPair => vec![
             filters::HEAD,
             filters::HEAD + 1,

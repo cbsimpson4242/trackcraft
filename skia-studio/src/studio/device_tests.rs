@@ -482,6 +482,50 @@ fn an_audio_file_becomes_an_impulse_and_stays_with_the_project() -> Result<()> {
     Ok(())
 }
 
+/// The spectrum of another track behind the curve is only looked at: nothing
+/// of the project changes, and it goes when it has been stepped through.
+#[test]
+fn the_equalizer_shows_another_track_behind_its_curve() -> Result<()> {
+    let mut a = studio(&[Kind::EqPlus, Kind::Gain])?;
+    a.now.session.tracks[1].lane.sound = patch(&[Kind::Tone]);
+    a.now.session.tracks[1].lane.name = "Other".into();
+    for t in &mut a.now.session.tracks {
+        t.lane.chain.clear();
+    }
+    a.open_device(0)?;
+    draw(&mut a, 1440., 900.)?;
+    let dir = tempfile::tempdir()?;
+    let saved = |a: &Studio, name: &str| -> Result<Vec<u8>> {
+        let path = dir.path().join(name);
+        a.now.session.save(&path, false)?;
+        Ok(std::fs::read(path)?)
+    };
+    let before = saved(&a, "before.tcs")?;
+    let row = labelled(&a, "Reference");
+    assert_eq!(a.panel.tools[row].value, "None");
+    a.adjust(row, 1)?;
+    draw(&mut a, 1440., 900.)?;
+    assert_eq!(a.panel.tools[labelled(&a, "Reference")].value, "Other");
+    a.live.desk = Some(vec![]);
+    a.action(Play)?;
+    let mut out = a.live.desk.as_mut().unwrap().pop().unwrap();
+    play(&mut a, &mut out, 60)?;
+    let o = a.viewer.other.as_ref().unwrap();
+    let level = |lo, hi| o.spectrum.level(0, lo, hi, false);
+    assert!(level(980., 1020.) > level(3000., 9000.) + 40.);
+    draw(&mut a, 1440., 900.)?;
+    a.action(Play)?;
+    assert!(saved(&a, "after.tcs")? == before);
+    // Back to none, and other devices do not have it.
+    a.adjust(labelled(&a, "Reference"), -1)?;
+    assert!(a.viewer.other.is_none());
+    a.adjust(labelled(&a, "Reference"), 1)?;
+    a.open_device(1)?;
+    draw(&mut a, 1440., 900.)?;
+    assert!(!a.panel.tools.iter().any(|t| t.label.contains("Reference")));
+    Ok(())
+}
+
 #[test]
 fn edits_are_heard_at_once_and_the_graph_shows_the_signal() -> Result<()> {
     let mut a = studio(&[Kind::Tone, Kind::EqPlus])?;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::{
-    super::eq::{Curve, View, BANDS, EACH, HEAD},
+    super::eq::{Curve, View, BANDS, EACH, HEAD, SHAPE},
     *,
 };
 
@@ -179,4 +179,73 @@ fn automatic_gain_keeps_the_level_of_pink_noise() {
         let change = db(rms(&y[96000..]) / rms(&x[96000..]));
         assert!(change.abs() < 1., "{kind}: {change}");
     }
+}
+
+/// One band in one of the shapes that came after the types.
+fn shaped(shape: usize, hz: f32, gain: f32, q: f32, slope: usize) -> Module {
+    let mut m = one(0, hz, gain, q, slope);
+    m.params[SHAPE] = shape as f32;
+    m
+}
+#[test]
+fn a_tilting_band_turns_around_its_frequency() {
+    for f0 in [200., 1000., 5000.] {
+        for gain in [-24., -6., 3., 12.] {
+            let m = shaped(1, f0 as f32, gain as f32, 0.7, 1);
+            let c = Curve::new(&m.params);
+            let g = 10f64.powf(gain / 20.);
+            for i in 0..=100 {
+                let hz = 20. * 900f64.powf(i as f64 / 100.);
+                // First order, as much up on one side as down on the other.
+                let x = (hz / f0).powi(2);
+                let want = 10. * ((1. + g * g * x) / (g * g + x)).log10();
+                let got = c.db(View::First, hz);
+                assert!(
+                    (got - want).abs() < 0.35,
+                    "{f0} {gain} {hz:.0}: {got} {want}"
+                );
+            }
+            assert!(c.db(View::First, f0).abs() < 0.1);
+            // What is heard is what is drawn, from the first sample on.
+            let h = spectrum(&patch(vec![m]), 48_000);
+            for hz in [60., f0, 9000.] {
+                assert!(
+                    (db(h(hz)) - c.db(View::First, hz)).abs() < 0.05,
+                    "{f0} {gain} {hz}"
+                );
+            }
+        }
+    }
+    let flat = shaped(1, 1000., 0., 0.7, 1);
+    let x = noise(4000);
+    assert_eq!(render(&patch(vec![flat]), &x), x);
+}
+#[test]
+fn an_all_pass_band_turns_the_phase_and_nothing_else() {
+    // A half turn at the frequency for every second order section, a quarter
+    // for one of the first order.
+    for (slope, order) in [1, 2, 3, 4, 6, 8].into_iter().enumerate() {
+        let m = shaped(2, 1000., 0., std::f32::consts::FRAC_1_SQRT_2, slope);
+        let c = Curve::new(&m.params);
+        for hz in [30., 400., 1000., 2500., 15_000.] {
+            assert!(c.db(View::First, hz).abs() < 1e-6);
+            let x = sine(hz as f32, 0.5, 48_000);
+            let y = render(&patch(vec![m.clone()]), &x);
+            let (level, after) = tone(&y, hz, 24_000..48_000);
+            let (_, before) = tone(&x, hz, 24_000..48_000);
+            assert!((level - 0.5).abs() < 1e-3, "{order} {hz} {level}");
+            if hz == 1000. {
+                // Behind, so the phase falls by as many quarters.
+                let turned = (before - after) / std::f64::consts::FRAC_PI_2;
+                let off = (turned - order as f64).rem_euclid(4.);
+                assert!(off.min(4. - off) < 0.02, "{order} {turned}");
+            }
+        }
+    }
+    // It works on one side alone as well, and does not need the type.
+    let mut m = shaped(2, 1000., 0., 0.7, 1);
+    m.params[HEAD + 5] = 1.;
+    let y = render(&patch(vec![m]), &sine(1000., 0.5, 48_000));
+    let sum: Vec<f32> = y[48_000..].chunks(2).map(|f| f[0] + f[1]).collect();
+    assert!(rms(&sum) < 0.01);
 }

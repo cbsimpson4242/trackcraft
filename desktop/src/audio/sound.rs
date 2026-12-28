@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub mod bands;
+mod blur;
 pub mod catalog;
+mod clipper;
 pub mod colour;
 pub mod contour;
 mod conv;
@@ -34,9 +36,12 @@ mod hosted;
 pub mod impulse;
 mod kit;
 mod link;
+mod mids;
 pub mod nest;
+mod offset;
 pub mod outboard;
 mod over;
+mod passive;
 pub mod picture;
 pub mod pitch;
 pub mod place;
@@ -44,6 +49,7 @@ pub mod presets;
 mod rotary;
 mod space;
 pub mod spectral;
+mod stored;
 pub mod tap;
 pub mod tones;
 pub mod tools;
@@ -53,7 +59,7 @@ pub mod vocoder;
 use fx::{Fx, Tick};
 use kit::Ramp;
 pub(super) use kit::Wait;
-pub use link::latency;
+pub use link::{latency, OUTLET};
 use link::{Cue, KeyRing, NoteLog};
 use tap::Tap;
 
@@ -126,6 +132,9 @@ pub struct Spec {
     /// Decides how the device is built: its latency, tables or band count.
     /// Changing it prepares the sound again. Modulation leaves it alone.
     pub fixed: bool,
+    /// Came after the first build of its device; see `stored.rs`. Those stand
+    /// at the end of the table.
+    pub later: bool,
 }
 pub(super) const fn lin(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
     Spec {
@@ -136,6 +145,7 @@ pub(super) const fn lin(name: &'static str, min: f32, max: f32, default: f32, un
         unit,
         log: false,
         fixed: false,
+        later: false,
     }
 }
 pub(super) const fn log(name: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Spec {
@@ -147,6 +157,7 @@ pub(super) const fn log(name: &'static str, min: f32, max: f32, default: f32, un
         unit,
         log: true,
         fixed: false,
+        later: false,
     }
 }
 pub(super) const fn pick(
@@ -166,6 +177,12 @@ impl Spec {
     pub(super) const fn fixed(self) -> Self {
         Spec {
             fixed: true,
+            ..self
+        }
+    }
+    pub(super) const fn later(self) -> Self {
+        Spec {
+            later: true,
             ..self
         }
     }
@@ -198,7 +215,7 @@ impl Spec {
         }
     }
     /// Values between two settings mean nothing.
-    fn stepped(&self) -> bool {
+    pub fn stepped(&self) -> bool {
         matches!(self.unit, Unit::Choice(_) | Unit::Jack)
     }
     /// As `value`, on one of the named settings where there are some.
@@ -354,6 +371,11 @@ pub enum Kind {
     Corners,
     /// Another track or a bus, brought in here.
     Receiver,
+    Blur,
+    Offset,
+    Clipper,
+    Passive,
+    Mids,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -364,7 +386,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 74] = [
+    pub const ALL: [Kind; 79] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -425,6 +447,11 @@ impl Kind {
         Kind::Contour,
         Kind::HardwareFx,
         Kind::HardwareSynth,
+        Kind::Blur,
+        Kind::Offset,
+        Kind::Clipper,
+        Kind::Passive,
+        Kind::Mids,
         Kind::BandSplit,
         Kind::Layers,
         Kind::Selector,
@@ -518,6 +545,11 @@ impl Kind {
             Kind::LeftRight => "L/R split",
             Kind::Corners => "XY effect",
             Kind::Receiver => "Receiver",
+            Kind::Blur => "Blur",
+            Kind::Offset => "Offset",
+            Kind::Clipper => "Clipper",
+            Kind::Passive => "Broad EQ",
+            Kind::Mids => "Mid EQ",
         }
     }
     /// Positions are part of the file format.
@@ -651,35 +683,27 @@ impl Routing {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "stored::Stored")]
 pub struct Module {
     /// Stable modulation address, unique within the patch.
     pub id: u16,
     pub on: bool,
     pub kind: Kind,
     pub params: Vec<f32>,
-    #[serde(default)]
     pub routing: Routing,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chains: Vec<Vec<Module>>,
     /// A recording of a space, for the convolver. Stored with the sound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impulse: Option<impulse::Impulse>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosted: Option<Box<super::plugins::Plugin>>,
     /// Deactivated, with everything nested in it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
     /// Where a hardware instrument gets its notes. None is a port of the
     /// program's own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<String>,
     /// Where a receiver takes its sound from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap: Option<super::plugins::Tap>,
     /// What the user calls it, above all a layer. Empty if nothing.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
 }
 impl Module {
@@ -1695,6 +1719,9 @@ impl Proc {
                 if let Some(bands) = &mut f.bands {
                     bands.tick(self.kind, &self.to);
                 }
+                if let Some(s) = &mut f.spectral {
+                    s.tick(&self.to, t);
+                }
             }
             Dsp::Nest(_) => self.arrange(),
             Dsp::Fx(fx) => fx.tick(&self.to, t),
@@ -1886,7 +1913,10 @@ impl Proc {
                 }
             }
             Dsp::Plugin => {}
-            Dsp::Fx(fx) => fx.run(from, to, at, buf, around),
+            Dsp::Fx(fx) => {
+                let key = cue.behind(self.lag).keys().last;
+                fx.run(&Ramp { from, to, at }, buf, key, around);
+            }
             Dsp::Device(device) => {
                 let (ramp, cue) = (Ramp { from, to, at }, cue.behind(self.lag));
                 match around {
@@ -2057,6 +2087,8 @@ impl Past {
 
 /// Prepared patch for one track.
 pub struct Rack {
+    /// Shows what leaves the whole sound.
+    outlet: Option<Arc<Tap>>,
     /// The song as it came in, for modules that are behind it.
     past: Past,
     active: bool,
@@ -2097,6 +2129,7 @@ impl Rack {
         let latency = patch.latency();
         Ok(Self {
             latency,
+            outlet: None,
             held: Wait::default(),
             tied: false,
             outboard: outboard::any(patch),
@@ -2250,6 +2283,12 @@ impl Rack {
     /// Process interleaved stereo in place; `start` is the timeline frame of
     /// the first pair. Tails and envelopes carry across timeline jumps.
     pub fn process(&mut self, buf: &mut [f32], start: u64) {
+        self.through(buf, start);
+        if let Some(tap) = &self.outlet {
+            tap.write(buf, buf);
+        }
+    }
+    fn through(&mut self, buf: &mut [f32], start: u64) {
         if !self.active {
             return;
         }

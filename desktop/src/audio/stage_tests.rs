@@ -102,7 +102,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 31] = [
+    let all: [(_, _, &[u32]); 32] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -138,6 +138,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("parts", header!("parts"), &PARTS),
         ("stacked-layers", header!("stacked-layers"), &[0, 103]),
         ("asleep", header!("asleep"), &[0, 103]),
+        ("effects", header!("effects"), &[0, 1, 2, 3, 4, 5, 6]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -851,6 +852,39 @@ fn a_project_with_deactivated_layers_is_unchanged() -> Result<()> {
         [false, true, false]
     );
     assert_eq!(rests(&r.cells[0].lane.sound), [sound::Kind::Layer]);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Devices of the second part of the collection, and what older ones got.
+#[test]
+fn a_project_with_deeper_devices_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/effects-header.json"),
+        include_bytes!("fixtures/effects-mix.json"),
+        &[0, 1, 2, 3, 4, 5, 6],
+        1e-6,
+    )?;
+    let racks = s.tracks.iter().map(|t| &t.lane.sound);
+    let all: Vec<_> = racks
+        .flat_map(|p| (0..p.len()).filter_map(|i| p.module(i)))
+        .collect();
+    use sound::Kind;
+    let new = [
+        Kind::Blur,
+        Kind::Offset,
+        Kind::Clipper,
+        Kind::Passive,
+        Kind::Mids,
+    ];
+    assert!(new.iter().all(|k| all.iter().any(|m| m.kind == *k)));
+    // Older devices with more settings than they had once.
+    let more = |m: &&&sound::Module| {
+        let mut all = m.params.iter().zip(m.kind.specs());
+        all.any(|(v, s)| s.later && *v != s.default)
+    };
+    assert!(all.iter().filter(more).count() > 15);
+    let spaces = all.iter().filter_map(|m| m.impulse.as_ref());
+    assert_eq!(spaces.filter(|i| i.four()).count(), 1);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

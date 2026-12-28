@@ -509,6 +509,52 @@ fn containers_go_on_buses_too() -> Result<()> {
     Ok(())
 }
 
+/// The equalizer of a container compares with other channels as well, by the
+/// names and in the order that receivers have.
+#[test]
+fn an_equalizer_in_a_container_compares_with_what_receivers_take() -> Result<()> {
+    let mut a = studio()?;
+    let find = |a: &Studio, label: &str| {
+        let at = a.panel.tools.iter().position(|t| t.label == label);
+        at.unwrap_or_else(|| panic!("no {label}"))
+    };
+    // All that a control goes through until it is back at nothing.
+    let names = |a: &mut Studio, label: &str| -> Result<Vec<String>> {
+        a.nest_open()?;
+        a.refresh_tools(900.);
+        let nothing = a.panel.tools[find(a, label)].value.clone();
+        let mut all = vec![];
+        loop {
+            a.adjust(find(a, label), 1)?;
+            a.refresh_tools(900.);
+            let now = a.panel.tools[find(a, label)].value.clone();
+            if now == nothing {
+                return Ok(all);
+            }
+            all.push(now);
+        }
+    };
+    a.nest_add(New::Module(Sound::Layers), Where::Behind)?;
+    a.nest_add(New::Module(Sound::Receiver), Where::Inside)?;
+    assert_eq!(a.sound_at().1.unwrap().kind, Sound::Receiver);
+    let takes = names(&mut a, "Takes from")?;
+    a.nest_add(New::Module(Sound::EqPlus), Where::Behind)?;
+    assert_eq!(a.sound_at().1.unwrap().kind, Sound::EqPlus);
+    let undo = a.undo.len();
+    let mut compares = names(&mut a, "Reference")?;
+    let tracks = a.now.session.tracks.iter().skip(1);
+    let tracks: Vec<_> = tracks.map(|t| t.lane.name.clone()).collect();
+    assert_eq!(compares[..tracks.len()], tracks);
+    // A bus without a device has nothing to show.
+    let buses = &a.now.session.routing.buses;
+    let empty = buses.iter().filter(|b| b.effects.is_empty());
+    compares.extend(empty.map(|b| b.name.clone()));
+    assert_eq!(compares.len(), takes.len());
+    assert!(takes.iter().all(|t| compares.contains(t)));
+    assert_eq!(a.undo.len(), undo, "comparing changes nothing");
+    Ok(())
+}
+
 #[test]
 fn a_receiver_is_told_what_to_take_on_its_page() -> Result<()> {
     use crate::audio::routing::Key;

@@ -12,6 +12,9 @@ mod dynamics;
 mod echoes;
 mod eq;
 mod filters;
+mod five;
+mod forms;
+mod kept;
 mod nest;
 mod picture;
 mod pitch;
@@ -19,6 +22,8 @@ mod place;
 mod quiet;
 mod space;
 mod spectral;
+mod stored;
+mod swirl;
 mod tools;
 
 /// Every device added since the first rack.
@@ -29,6 +34,12 @@ pub(super) fn added() -> impl Iterator<Item = Kind> {
         .copied()
         // A layer only stands in a container.
         .filter(|k| !matches!(k, Kind::Split | Kind::Layer))
+}
+/// The first effects that can do more than they once could.
+fn deeper() -> impl Iterator<Item = Kind> {
+    let all = Kind::ALL.into_iter();
+    all.filter(|k| *k as usize <= Kind::Transient as usize)
+        .filter(|k| k.specs().iter().any(|s| s.later))
 }
 /// Print a figure for the report: `cargo test -- --nocapture`.
 macro_rules! measure {
@@ -170,7 +181,7 @@ fn added_devices_describe_themselves() {
 #[test]
 fn added_devices_do_not_depend_on_block_size() {
     let x = noise(9000);
-    for kind in added() {
+    for kind in added().chain(deeper()) {
         let mut p = patch(vec![with(kind, &[])]);
         p.routes = vec![Route {
             source: Source::Lfo1,
@@ -202,7 +213,7 @@ fn added_devices_stay_finite_at_every_extreme() {
     x[1000] = f32::MAX;
     x[1001] = f32::NAN;
     x[1002] = f32::NEG_INFINITY;
-    for kind in added() {
+    for kind in added().chain(deeper()) {
         for _ in 0..if cfg!(debug_assertions) { 4 } else { 24 } {
             let m = random(kind, &mut dice);
             let mut p = patch(vec![m]);
@@ -349,6 +360,7 @@ fn measured_latency_equals_the_stated_one() {
         // of `io` measure them on one.
         Kind::HardwareFx,
         Kind::HardwareSynth,
+        Kind::Blur,
     ];
     for kind in added().filter(|k| !effects.contains(k)) {
         let mut plain = with(kind, &[]);
@@ -366,6 +378,7 @@ fn measured_latency_equals_the_stated_one() {
             Kind::Isolator => (plain.params[6], plain.params[7]) = (40., 12_000.),
             Kind::BandSplit => (plain.params[0], plain.params[1]) = (40., 16_000.),
             Kind::TwoWay => plain.params[0] = 40.,
+            Kind::Clipper => (plain.params[2], plain.params[3]) = (40., 16_000.),
             _ => {}
         }
         // Every setting that decides the latency, in every position.
@@ -383,7 +396,8 @@ fn measured_latency_equals_the_stated_one() {
                 let phase = kind.specs().iter().position(|s| s.name == "Phase");
                 let near = match (kind, phase.map(|i| m.params[i])) {
                     (Kind::Multiband, Some(0.)) => 24,
-                    (Kind::Isolator | Kind::BandSplit | Kind::TwoWay, Some(0.)) => 3,
+                    (Kind::Isolator | Kind::BandSplit | Kind::TwoWay, Some(0.))
+                    | (Kind::Clipper, _) => 3,
                     (Kind::Multiband | Kind::Isolator | Kind::BandSplit | Kind::TwoWay, _)
                     | (_, None | Some(0.)) => 1,
                     _ => 8,

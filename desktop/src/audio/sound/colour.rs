@@ -25,7 +25,13 @@ pub(super) const SATURATE: &[Spec] = &[
     lin("Output", -36., 12., -3., Db),
     OVER,
     PHASE,
+    pick("Levels", &["One", "Two"], 0).later(),
+    lin("Cross level", -60., 0., -18., Db).later(),
+    pick("Quiet curve", CURVES, 0).later(),
+    lin("Quiet drive", -24., 48., 0., Db).later(),
 ];
+/// Where those begin that treat what is quiet by itself.
+pub(super) const LEVELS: usize = 8;
 pub(super) const FOLD: &[Spec] = &[
     MIX,
     lin("Fold", 0., 1., 0.35, Percent),
@@ -54,13 +60,13 @@ pub(super) const AMP: &[Spec] = &[
     PHASE,
 ];
 
-pub(super) fn latency(p: &[f32]) -> usize {
-    Over::latency(p[p.len() - 1])
+pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
+    Over::latency(p[kind.first() - 1])
 }
 
 /// A saturation curve with a slope of one through the origin.
 #[inline]
-fn bend(kind: usize, x: f32) -> f32 {
+pub(super) fn bend(kind: usize, x: f32) -> f32 {
     match kind {
         1 => {
             // One side gives way sooner, as in a triode.
@@ -80,13 +86,50 @@ fn bend(kind: usize, x: f32) -> f32 {
         _ => x.tanh(),
     }
 }
+/// The part of a wave up to a level, with a soft corner. The rest is what is
+/// loud, so both add up to the wave.
+#[inline]
+fn low_part(x: f32, level: f32) -> f32 {
+    let r = (x / level) * (x / level);
+    x / (1. + r * r).sqrt().sqrt()
+}
+/// The curve for two levels: each part of the wave has one of its own.
+struct Two {
+    level: f32,
+    kinds: [usize; 2],
+    gains: [f32; 2],
+    bias: f32,
+    rest: f32,
+}
+impl Two {
+    fn new(p: &[f32]) -> Self {
+        let kinds = [choice(p[LEVELS + 2]), choice(p[2])];
+        Self {
+            level: amp(p[LEVELS + 1]),
+            kinds,
+            gains: [amp(p[LEVELS + 3]), amp(p[1])],
+            bias: p[3],
+            rest: bend(kinds[1], p[3]),
+        }
+    }
+    #[inline]
+    fn at(&self, x: f32) -> f32 {
+        let low = low_part(x, self.level);
+        bend(self.kinds[0], low * self.gains[0])
+            + bend(self.kinds[1], (x - low) * self.gains[1] + self.bias)
+            - self.rest
+    }
+}
 /// What the saturator makes of a level, without tone and output.
 pub fn saturate(p: &[f32], x: f32) -> f32 {
+    if choice(p[LEVELS]) == 1 {
+        return Two::new(p).at(x);
+    }
     let (kind, bias) = (choice(p[2]), p[3]);
     bend(kind, x * amp(p[1]) + bias) - bend(kind, bias)
 }
 #[inline]
-fn crease(kind: usize, x: f32) -> f32 {
+pub(super) fn crease(kind: usize, x: f32) -> f32 {
     let triangle = || 1. - 4. * ((x * 0.25 + 0.25).rem_euclid(1.) - 0.5).abs();
     match kind {
         1 => (x * std::f32::consts::FRAC_PI_2).sin(),
@@ -108,9 +151,9 @@ fn fold_at(kind: usize, x: f32, bias: f32) -> f32 {
 
 /// Removes the constant part an uneven curve leaves behind.
 #[derive(Clone, Copy, Default)]
-struct Block([f32; 2]);
+pub(super) struct Block([f32; 2]);
 impl Block {
-    fn run(&mut self, ch: usize, x: f32) -> f32 {
+    pub fn run(&mut self, ch: usize, x: f32) -> f32 {
         // Four hertz.
         self.0[ch] = flush(self.0[ch] + (x - self.0[ch]) * 5.2e-4);
         x - self.0[ch]
@@ -123,6 +166,8 @@ pub(super) struct Shaper {
     block: Block,
     tone: [Cell; 2],
     last: f32,
+    /// How far the curve for two levels has taken over. None before the start.
+    two: Option<f32>,
 }
 impl Shaper {
     pub fn new(kind: Kind, p: &[f32]) -> Self {
@@ -132,11 +177,16 @@ impl Shaper {
             block: Block::default(),
             tone: Default::default(),
             last: f32::NAN,
+            two: None,
         }
     }
 }
 impl Device for Shaper {
     fn tick(&mut self, p: &[f32], _: &Tick) {
+        if self.two.is_none() {
+            let two = !self.folds && choice(p[LEVELS]) == 1;
+            self.two = Some(two as u8 as f32);
+        }
         if self.last == p[4] {
             return;
         }
@@ -157,7 +207,14 @@ impl Device for Shaper {
         } else {
             p.to[4] != 0.
         };
+        let goal = (!self.folds && choice(p.to[LEVELS]) == 1) as u8 as f32;
+        let mut two = self.two.unwrap_or(goal);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
+            if two > 0. || goal > 0. {
+                two += (goal - two).clamp(-0.004, 0.004);
+                self.parts(p, i, f, two);
+                continue;
+            }
             let bias = p.get(3, i);
             let output = p.amp(5, i);
             let gain = if self.folds {
@@ -185,7 +242,39 @@ impl Device for Shaper {
                 *x = y * output;
             }
         }
+        self.two = Some(two);
         self.tone.iter_mut().for_each(Cell::rest);
+    }
+}
+impl Shaper {
+    /// One frame of the saturator while two curves are in use, or one is on its
+    /// way there.
+    fn parts(&mut self, p: &Ramp, i: usize, f: &mut [f32], two: f32) {
+        let (kind, bias, gain) = (choice(p.to[2]), p.get(3, i), p.amp(1, i));
+        let rest = bend(kind, bias);
+        let curve = Two {
+            level: p.amp(LEVELS + 1, i),
+            kinds: [choice(p.to[LEVELS + 2]), kind],
+            gains: [p.amp(LEVELS + 3, i), gain],
+            bias,
+            rest,
+        };
+        for (ch, x) in f.iter_mut().enumerate() {
+            let y = self.over.run(ch, *x, &mut |v| {
+                let new = curve.at(v);
+                if two >= 1. {
+                    return new;
+                }
+                let old = bend(kind, v * gain + bias) - rest;
+                old + (new - old) * two
+            });
+            let mut y = self.block.run(ch, y);
+            if p.to[4] != 0. {
+                let v = self.tone[0].run(ch, y as f64);
+                y = self.tone[1].run(ch, v) as f32;
+            }
+            *x = y * p.amp(5, i);
+        }
     }
 }
 

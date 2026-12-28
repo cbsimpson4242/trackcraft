@@ -38,7 +38,7 @@ pub(super) fn sampled(way: usize) -> Result<session::Track> {
             z
         })
         .collect();
-    p.zones.rotate_left(way);
+    p.zones.rotate_left(way % Way::ALL.len());
     let tone = |i: usize| (i as f32 * 0.031).sin() * 0.4 * (1. - (i % 12_000) as f32 / 12_000.);
     let bank = vec![session::bank::keep(
         &(0..48_000).map(tone).collect::<Vec<_>>(),

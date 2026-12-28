@@ -1189,6 +1189,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Slots", "Save device", "=", "Store this device in an empty slot"),
             ("Slots", "Load device", "=", "Replace this device with the stored one"),
             ("Slots", "Impulse file", "takes the file away", "Choose the recording of a space for the convolver"),
+            ("Slots", "Reference", "goes back one", "Show the spectrum of another track or bus behind the curve"),
             ("Slots", "Notes to port", "goes back one", "MIDI port that a hardware instrument gets the notes of the track from"),
             ("Slots", "Split routing", "goes back one", "Parallel, mid/side, stereo or frequency bands"),
             ("Graph", "Point", "puts it back", "@device.up"),

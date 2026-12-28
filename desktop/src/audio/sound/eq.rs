@@ -20,6 +20,24 @@ pub const TYPES: &[&str] = &[
     "Notch",
     "Band-pass",
 ];
+/// What a band may be instead of its type, numbered on from there.
+const SHAPES: &[&str] = &["By type", "Tilt", "All-pass"];
+pub const TILT: usize = 8;
+pub const TURN: usize = 9;
+/// Where those begin, one for each band.
+pub const SHAPE: usize = HEAD + BANDS * EACH;
+const COUNT: usize = SHAPE + BANDS;
+/// What a band is: a type or one of the later shapes. Zero is off.
+pub fn kind(p: &[f32], band: usize) -> usize {
+    match choice(p[SHAPE + band]) {
+        0 => choice(p[HEAD + band * EACH]),
+        n => TILT - 1 + n,
+    }
+}
+/// Whether a kind raises or lowers something.
+pub fn gains(kind: usize) -> bool {
+    matches!(kind, 1..=3 | TILT)
+}
 pub const SLOPES: &[&str] = &["6 dB", "12 dB", "18 dB", "24 dB", "36 dB", "48 dB"];
 const ORDERS: [usize; 6] = [1, 2, 3, 4, 6, 8];
 pub const SIDES: &[&str] = &["Stereo", "Left", "Right", "Mid", "Side"];
@@ -37,7 +55,7 @@ macro_rules! band {
         ]
     };
 }
-const fn specs() -> [Spec; HEAD + BANDS * EACH] {
+const fn specs() -> [Spec; COUNT] {
     let [a0, a1, a2, a3, a4, a5] =
         band!("1 Type" "1 Freq" "1 Gain" "1 Q" "1 Slope" "1 Channel" 0 30.);
     let [b0, b1, b2, b3, b4, b5] =
@@ -107,9 +125,17 @@ const fn specs() -> [Spec; HEAD + BANDS * EACH] {
         h3,
         h4,
         h5,
+        pick("1 Shape", SHAPES, 0).later(),
+        pick("2 Shape", SHAPES, 0).later(),
+        pick("3 Shape", SHAPES, 0).later(),
+        pick("4 Shape", SHAPES, 0).later(),
+        pick("5 Shape", SHAPES, 0).later(),
+        pick("6 Shape", SHAPES, 0).later(),
+        pick("7 Shape", SHAPES, 0).later(),
+        pick("8 Shape", SHAPES, 0).later(),
     ]
 }
-pub(super) static SPECS: [Spec; HEAD + BANDS * EACH] = specs();
+pub(super) static SPECS: [Spec; COUNT] = specs();
 
 #[derive(Clone, Copy, Default)]
 struct Band {
@@ -123,13 +149,15 @@ struct Band {
     live: bool,
 }
 impl Band {
-    fn tune(&mut self, p: &[f32], scale: f32) {
-        let want = [p[0].round(), p[1], p[2] * scale, p[3], p[4].round()];
+    fn tune(&mut self, all: &[f32], band: usize, scale: f32) {
+        let p = &all[HEAD + band * EACH..][..EACH];
+        let kind = kind(all, band);
+        let want = [kind as f32, p[1], p[2] * scale, p[3], p[4].round()];
         self.side = choice(p[5]);
         // A flat bell or shelf does nothing at all, to the last bit.
-        self.live = match choice(want[0]) {
+        self.live = match kind {
             0 => false,
-            1..=3 => want[2] != 0.,
+            _ if gains(kind) => want[2] != 0.,
             _ => true,
         };
         // While it fades out, a band keeps its last shape.
@@ -140,7 +168,7 @@ impl Band {
         let [_, hz, db, q, _] = want.map(f64::from);
         self.used = 1;
         let cell = &mut self.cells[0];
-        match choice(want[0]) {
+        match kind {
             1 => cell.bell(hz, db, q),
             2 | 3 => cell.shelf(want[0] == 3., hz, db, q),
             4 | 5 => {
@@ -148,6 +176,19 @@ impl Band {
                 self.used = steep(&mut self.cells, want[0] == 4., hz, order, q);
             }
             6 => cell.notch(hz, q),
+            TILT => cell.tilt(hz, db),
+            TURN => {
+                // As many turns as a cut of this slope has.
+                let order = ORDERS[choice(want[4]).min(5)];
+                self.used = order.div_ceil(2);
+                for (i, c) in self.cells.iter_mut().take(self.used).enumerate() {
+                    if i < order / 2 {
+                        c.turn(hz, q);
+                    } else {
+                        c.turn_once(hz);
+                    }
+                }
+            }
             _ => cell.band(hz, q),
         }
     }
@@ -216,8 +257,8 @@ impl Curve {
         c
     }
     fn tune(&mut self, p: &[f32]) {
-        for (b, p) in self.bands.iter_mut().zip(p[HEAD..].chunks_exact(EACH)) {
-            b.tune(p, 1.);
+        for (i, b) in self.bands.iter_mut().enumerate() {
+            b.tune(p, i, 1.);
         }
     }
     /// Whether the two views differ.
@@ -270,7 +311,7 @@ pub(super) struct Eq {
     /// Automatic gain in decibels, and where it is now.
     aim: f32,
     auto: f32,
-    last: [f32; HEAD + BANDS * EACH],
+    last: [f32; COUNT],
     fresh: bool,
 }
 impl Eq {
@@ -279,7 +320,7 @@ impl Eq {
             bands: Box::new([Band::default(); BANDS]),
             aim: 0.,
             auto: 0.,
-            last: [f32::NAN; HEAD + BANDS * EACH],
+            last: [f32::NAN; COUNT],
             fresh: true,
         }
     }
@@ -290,8 +331,8 @@ impl Device for Eq {
             return;
         }
         self.last.copy_from_slice(p);
-        for (b, q) in self.bands.iter_mut().zip(p[HEAD..].chunks_exact(EACH)) {
-            b.tune(q, p[3]);
+        for (i, b) in self.bands.iter_mut().enumerate() {
+            b.tune(p, i, p[3]);
             if self.fresh {
                 b.level = f32::from(b.live);
             }

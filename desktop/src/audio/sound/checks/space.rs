@@ -333,3 +333,199 @@ fn a_loaded_impulse_is_stored_with_its_sound() {
     assert!(Impulse::new("Silence", &[0.; 100]).is_err());
     assert!(Impulse::new("Broken", &[f32::NAN; 100]).is_err());
 }
+
+/// A made-up recording with four channels: each way has clicks of its own.
+fn corners() -> Vec<f32> {
+    let mut pcm = vec![0f32; 4 * 4800];
+    for (way, at, level) in [
+        (0, 0, 1.),
+        (0, 700, 0.5),
+        (1, 1000, 0.6),
+        (2, 2000, -0.4),
+        (3, 150, 0.8),
+        (3, 4000, 0.3),
+    ] {
+        pcm[at * 4 + way] = level;
+    }
+    pcm
+}
+fn loaded(file: &Impulse, set: &[(&str, f32)]) -> Module {
+    let mut m = halls(set);
+    m.params[1] = FILE as f32;
+    m.impulse = Some(file.clone());
+    m
+}
+#[test]
+fn an_impulse_with_four_channels_reaches_both_sides_from_each() {
+    let pcm = corners();
+    let file = Impulse::wide("Corners", &pcm).unwrap();
+    assert!(file.four() && file.frames() == 4800);
+    // Level of the two or four ways together.
+    let power = |ways: &[usize]| {
+        let all = pcm.chunks(4).flat_map(|f| ways.iter().map(|w| f[*w]));
+        (all.map(|v| v * v).sum::<f32>() / 2.).sqrt()
+    };
+    let check = |m: Module, ways: [Option<usize>; 4], gain: f32| {
+        for side in 0..2 {
+            let mut x = vec![0f32; 9600 * 2];
+            x[side] = 1.;
+            let y = render(&patch(vec![m.clone()]), &x);
+            for (i, f) in y.chunks(2).enumerate() {
+                for (out, v) in f.iter().enumerate() {
+                    let way = ways[side * 2 + out];
+                    let want = way
+                        .and_then(|w| pcm.get(i * 4 + w))
+                        .map_or(0., |v| v / gain);
+                    assert!((v - want).abs() < 1e-4, "{side} {out} {i}: {v} {want}");
+                }
+            }
+        }
+    };
+    let all = [Some(0), Some(1), Some(2), Some(3)];
+    check(loaded(&file, &[]), all, power(&[0, 1, 2, 3]));
+    check(loaded(&file, &[("Paths", 2.)]), all, power(&[0, 1, 2, 3]));
+    let own = [Some(0), None, None, Some(3)];
+    check(loaded(&file, &[("Paths", 1.)]), own, power(&[0, 3]));
+    // Two channels on four ways: each side of the sound comes from everywhere.
+    let two: Vec<f32> = pcm.chunks(4).flat_map(|f| [f[0], f[3]]).collect();
+    let two = Impulse::new("Two", &two).unwrap();
+    assert!(!two.four());
+    let both = [Some(0), Some(3), Some(0), Some(3)];
+    check(loaded(&two, &[("Paths", 2.)]), both, power(&[0, 0, 3, 3]));
+    check(loaded(&two, &[]), own, power(&[0, 3]));
+    // Built-in spaces have other places for the other ways, about as loud.
+    for (which, name) in IMPULSES[..FILE].iter().enumerate() {
+        let set = [("Impulse", which as f32), ("Paths", 2.)];
+        let (a, b) = impulse::shapes(&halls(&set));
+        let b = b.unwrap();
+        assert_ne!(a, b);
+        let energy = [&a, &b].map(|h| rms(h).powi(2) * h.len() as f64 / 2.);
+        assert!((energy[0] + energy[1] - 1.).abs() < 1e-3, "{name}");
+        assert!(
+            db((energy[0] / energy[1]).sqrt()).abs() < 3.,
+            "{name} {energy:?}"
+        );
+        let same: f64 = a.iter().zip(&b).map(|(a, b)| *a as f64 * *b as f64).sum();
+        assert!(same.abs() < 0.12, "{name} {same}");
+    }
+}
+#[test]
+fn an_impulse_with_four_channels_is_stored_with_its_sound() {
+    let file = Impulse::wide("Corners", &corners()).unwrap();
+    let p = patch(vec![loaded(&file, &[])]);
+    let once = Patch::from_json(&p.to_json().unwrap()).unwrap();
+    let back = once.modules[0].impulse.as_ref().unwrap();
+    assert!(back.four() && back.frames() == file.frames());
+    let twice = Patch::from_json(&once.to_json().unwrap()).unwrap();
+    assert_eq!(once, twice);
+    let x = noise(6000);
+    let (a, b) = (render(&p, &x), render(&once, &x));
+    let off: Vec<f32> = a.iter().zip(&b).map(|(a, b)| a - b).collect();
+    assert!(db(rms(&off) / rms(&a)) < -85.);
+    // Files with two are written as they always were.
+    let two = patch(vec![loaded(
+        &Impulse::new("Two", &noise(500)).unwrap(),
+        &[],
+    )]);
+    let text = String::from_utf8(two.to_json().unwrap()).unwrap();
+    assert!(!text.contains("cross"));
+    let text = String::from_utf8(p.to_json().unwrap()).unwrap();
+    let broken = text.replace("\"cross\": \"", "\"cross\": \"*");
+    assert!(text != broken && Patch::from_json(broken.as_bytes()).is_err());
+}
+#[test]
+fn an_envelope_and_a_tuning_shape_the_impulse() {
+    let ring: Vec<f32> = (0..24_000)
+        .flat_map(|i| [(std::f32::consts::TAU * 1000. * i as f32 / 48_000.).cos(); 2])
+        .collect();
+    let file = Impulse::new("Ring", &ring).unwrap();
+    let with = |set: &[(&str, f32)]| impulse::shape(&loaded(&file, set));
+    // Level in twentieths, over the loudest of them.
+    let levels = |h: &[f32]| -> Vec<f64> {
+        let n = h.len() / 40 * 2;
+        let all: Vec<f64> = h.chunks_exact(n).map(rms).collect();
+        let top = all.iter().fold(0f64, |a, v| a.max(*v));
+        all.iter().map(|v| db(v / top)).collect()
+    };
+    let flat = levels(&with(&[]));
+    assert!(flat.iter().all(|v| v.abs() < 0.1), "{flat:?}");
+    let up = levels(&with(&[("Fade in", 0.5)]));
+    assert!(
+        up[0] < -25. && up[4] > -9. && up[4] < -4. && up[11] > -0.1,
+        "{up:?}"
+    );
+    let down = levels(&with(&[("Fade out", 0.25)]));
+    assert!(down[14] > -0.1 && down[19] < -20., "{down:?}");
+    // The same way down, taken evenly, late and early.
+    let fade = |bend: f32| levels(&with(&[("Fade", 1.), ("Fade bend", bend)]));
+    let (even, late, early) = (fade(0.), fade(1.), fade(-1.));
+    assert!((even[10] + 30.).abs() < 1.5, "{even:?}");
+    assert!(
+        (late[10] + 60. / 16.).abs() < 1.5 && late[19] < -45.,
+        "{late:?}"
+    );
+    assert!(
+        (early[10] - early[0] + 60. * (0.525f64.powf(0.25) - 0.4)).abs() < 6.,
+        "{early:?}"
+    );
+    // An octave down is twice as long, and up half as long, without aliases.
+    let peak = |h: &[f32], hz: f64| magnitude(h.iter().step_by(2).copied().collect())(hz);
+    let (low, high) = (with(&[("Tune", -12.)]), with(&[("Tune", 12.)]));
+    assert_eq!(low.len(), ring.len() * 2);
+    assert_eq!(high.len(), ring.len() / 2);
+    assert!(peak(&low, 500.) > 50. * peak(&low, 1000.));
+    assert!(peak(&high, 2000.) > 50. * peak(&high, 1000.));
+    // Against each other they cancel.
+    let same = with(&[("Tune", 12.), ("Stretch", 2.)]);
+    assert_eq!(same.len(), ring.len());
+    assert!(peak(&same, 1000.) > 50. * peak(&same, 2000.));
+}
+#[test]
+fn a_space_is_read_from_files_with_any_number_of_channels() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |channels: u16, rate: u32| {
+        let path = dir.path().join(format!("hall {channels}.wav"));
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate: rate,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..rate / 10 {
+            for ch in 0..channels {
+                // Every channel starts a little later than the one before.
+                let on = i >= u32::from(ch) * rate / 100;
+                wav.write_sample(if on { 4_000_000 } else { 0 }).unwrap();
+            }
+        }
+        wav.finalize().unwrap();
+        crate::session::import_space(&path).unwrap()
+    };
+    for (channels, rate) in [
+        (1, 48_000),
+        (2, 44_100),
+        (4, 48_000),
+        (4, 96_000),
+        (6, 48_000),
+    ] {
+        let file = write(channels, rate);
+        assert_eq!(file.name, format!("hall {channels}"));
+        assert_eq!(file.four(), channels == 4, "{channels}");
+        assert!(
+            file.frames().abs_diff(4800) <= 40,
+            "{channels} {}",
+            file.frames()
+        );
+    }
+    // The order of the four: left to right comes a hundredth after left.
+    let m = loaded(&write(4, 48_000), &[]);
+    let mut x = vec![0f32; 9600];
+    x[0] = 1.;
+    let y = render(&patch(vec![m.clone()]), &x);
+    let start = |y: &[f32], ch: usize| y.chunks(2).position(|f| f[ch].abs() > 1e-4).unwrap();
+    assert!(start(&y, 0) < 5 && start(&y, 1).abs_diff(480) < 5);
+    x.swap(0, 1);
+    let y = render(&patch(vec![m]), &x);
+    assert!(start(&y, 0).abs_diff(960) < 5 && start(&y, 1).abs_diff(1440) < 5);
+}

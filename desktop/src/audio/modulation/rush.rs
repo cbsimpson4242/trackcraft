@@ -87,6 +87,18 @@ pub fn sounds(kind: sound::Kind) -> impl Iterator<Item = usize> {
         // Its pitch takes its time in any case.
         Comb => &["Feedback", "Output"],
         Contour => &["Output"],
+        Blur => &["Feedback", "Output"],
+        Offset => &["Left", "Right"],
+        Clipper => &[
+            "Input",
+            "Low ceiling",
+            "Mid ceiling",
+            "High ceiling",
+            "Output",
+        ],
+        // Their frequencies glide from one place of the list to the next.
+        Passive => &["Low boost", "Low cut", "Peak boost", "High cut", "Output"],
+        Mids => &["Low boost", "Dip", "High boost", "Output"],
         _ => &[],
     };
     let specs = kind.specs().iter().enumerate();

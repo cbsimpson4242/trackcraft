@@ -719,6 +719,39 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
     // Curves and modulators for settings that are gone do nothing.
     Ok(s)
 }
+/// Any project whose tracks also have the devices of the collection's second
+/// part, and older ones with whatever was added to them.
+fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
+    let mut s = song(seed)?;
+    let d = &mut Dice::new(seed + 9_000);
+    let mut kinds = sound::Kind::ALL.to_vec();
+    kinds.retain(|k| later(*k) || *k as usize >= sound::Kind::Blur as usize);
+    for t in &mut s.tracks {
+        let l = &mut t.lane;
+        for _ in 0..2 {
+            *turn += 1;
+            let mut m = sound::Module::new(kinds[*turn % kinds.len()]);
+            let first = m.kind.first();
+            for (n, (v, spec)) in m.params.iter_mut().zip(m.kind.specs()).enumerate() {
+                if d.one(if n < first { 4 } else { 2 }) {
+                    *v = spec.land(d.real());
+                }
+            }
+            let parts = m.chains.len();
+            l.sound.enabled = true;
+            let at = l.sound.insert(l.sound.len().checked_sub(1), m)?;
+            for c in 0..parts {
+                let gain = sound::Module::new(sound::Kind::Gain);
+                l.sound.nest(at, c, gain)?;
+            }
+        }
+    }
+    Ok(s)
+}
+/// Whether a kind got settings after its first build.
+fn later(k: sound::Kind) -> bool {
+    k.specs().len() > k.first()
+}
 /// Which kinds of modulator a project has, and whether one of its followers
 /// listens to another track.
 fn moved(s: &Session) -> (Vec<Mover>, bool) {
@@ -966,6 +999,51 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
     println!("{} effects, {} modules", effects.len(), modules.len());
     assert!(SLOW || effects.len() == Note::ALL.len() && guided > 1);
     assert!(SLOW || modules.len() > 150);
+    Ok(())
+}
+/// The same with every device that is new or got more settings.
+#[test]
+fn projects_with_deeper_devices_sound_the_same_on_any_number_of_threads() -> Result<()> {
+    let (mut heard, mut turn) = (0, 0);
+    let mut used = std::collections::HashSet::new();
+    for seed in 500..if SLOW { 503 } else { 530 } {
+        let s = deepened(seed, &mut turn)?;
+        heard += usize::from(assert_same(&s, seed, LEN as usize / 4, 1)?);
+        for t in &s.tracks {
+            let all = (0..t.lane.sound.len()).filter_map(|i| t.lane.sound.module(i));
+            used.extend(all.map(|m| m.kind.name()));
+        }
+    }
+    let new = |k: &&sound::Kind| later(**k) || **k as usize >= sound::Kind::Blur as usize;
+    let mut new = sound::Kind::ALL.iter().filter(new);
+    assert!(heard > 0 && (SLOW || new.all(|k| used.contains(k.name()))));
+    Ok(())
+}
+/// They are saved, opened again, played live and exported.
+#[test]
+fn projects_with_deeper_devices_play_as_they_are_exported() -> Result<()> {
+    let mut turn = 0;
+    let dir = tempfile::tempdir()?;
+    for seed in 540..if SLOW { 541 } else { 546 } {
+        let mut s = deepened(seed, &mut turn)?;
+        // The clips there may be longer than their audio, which no file takes.
+        s.tracks.iter_mut().for_each(|t| t.lane.slots = None);
+        let path = dir.path().join(format!("{seed}.tcs"));
+        s.save(&path, false)?;
+        let bytes = std::fs::read(&path)?;
+        let s = Session::open(&path)?;
+        s.save(&path, true)?;
+        assert!(std::fs::read(&path)? == bytes, "seed {seed} is saved anew");
+        if !SLOW {
+            union::heard_live(&s, seed as usize)?;
+        }
+        let opts = mastering::Options {
+            range: Some((0, if SLOW { 4_000 } else { 24_000 })),
+            ..Default::default()
+        };
+        let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 3, 4, 8] };
+        assert!(compare_exports(&s, &format!("seed {seed}"), opts, threads)? > 0);
+    }
     Ok(())
 }
 /// Fewer projects, but over and over, to catch threads in each other's way.

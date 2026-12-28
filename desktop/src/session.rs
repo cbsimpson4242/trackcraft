@@ -547,6 +547,35 @@ pub fn import(path: &Path) -> Result<Track> {
     tracks.pop().context("This file holds no audio")
 }
 
+/// The recording of a space for a convolver, from any audio file. A file with
+/// four channels holds what each side gives to each side.
+#[allow(dead_code)] // Classic has no page for it.
+pub fn import_space(path: &Path) -> Result<crate::audio::sound::impulse::Impulse> {
+    use crate::audio::sound::impulse::{Impulse, LONGEST};
+    let read = |layout| decode::decode(path, layout, &Default::default());
+    let mut file = read(decode::Layout::Split)?;
+    if !matches!(file.parts.len(), 1 | 4) {
+        file = read(decode::Layout::Mix)?;
+    }
+    let mut sides = vec![];
+    for part in &file.parts {
+        // Some silence before the first sound may still be cut off.
+        let frames = part.media.frames.min(LONGEST as u64 * 2);
+        let mut pcm = vec![0f32; frames as usize * 2];
+        part.media.reader()?.read(0, &mut pcm)?;
+        sides.push(pcm);
+    }
+    let name = decode::stem(path);
+    let [a, b, c, d] = &sides[..] else {
+        return Impulse::new(&name, &sides[0]);
+    };
+    // Each part holds its one channel on both sides.
+    let four: Vec<f32> = (0..a.len() / 2)
+        .flat_map(|i| [a, b, c, d].map(|side| side[i * 2]))
+        .collect();
+    Impulse::wide(&name, &four)
+}
+
 /// A track for audio that holds nothing yet.
 #[allow(dead_code)] // Classic makes tracks from files.
 pub fn import_rest() -> Result<Track> {

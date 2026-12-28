@@ -54,6 +54,11 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Selector => nest::SELECT,
         Kind::Corners => nest::CORNERS,
         Kind::Receiver => hosted::RECEIVER,
+        Kind::Blur => blur::SPECS,
+        Kind::Offset => offset::SPECS,
+        Kind::Clipper => clipper::SPECS,
+        Kind::Passive => passive::SPECS,
+        Kind::Mids => mids::SPECS,
         _ => &[],
     }
 }
@@ -78,6 +83,8 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::TwoWay
             | Kind::Layer
             | Kind::Receiver
+            | Kind::Offset
+            | Kind::Clipper
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -95,9 +102,9 @@ pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
 pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::FreqSplit => &["Low", "Low mid", "High mid", "High"],
-        Kind::HarmonicSplit => &["Harmonics", "Rest"],
+        Kind::HarmonicSplit => &["Harmonics", "Rest", "Even"],
         Kind::TransientSplit => &["Transients", "Tones"],
-        Kind::LoudSplit => &["Loud", "Quiet"],
+        Kind::LoudSplit => &["Loud", "Quiet", "Middle"],
         Kind::BandSplit => &["Low", "Mid", "High"],
         Kind::TwoWay => &["Low", "High"],
         Kind::MidSide => &["Mid", "Side"],
@@ -106,6 +113,14 @@ pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
         Kind::Layers | Kind::Selector => &["Layers"],
         Kind::Layer | Kind::Chain => &["Chain"],
         _ => &[],
+    }
+}
+/// Parts the kind had from the start. Files leave later ones out while there is
+/// nothing in them.
+pub(super) fn first_parts(kind: Kind) -> usize {
+    match kind {
+        Kind::HarmonicSplit | Kind::LoudSplit => 2,
+        kind => parts(kind).len(),
     }
 }
 /// Frames of delay through the device alone. It must depend on nothing but
@@ -118,7 +133,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         | Kind::UpDown
         | Kind::Expander
         | Kind::TruePeak => dynamics::latency(kind, p),
-        Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(p),
+        Kind::Saturator | Kind::Folder | Kind::Amp => colour::latency(kind, p),
         Kind::FreqSplit
         | Kind::HarmonicSplit
         | Kind::TransientSplit
@@ -128,6 +143,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         Kind::Isolator | Kind::BandSplit | Kind::TwoWay => bands::latency(kind, p),
         Kind::Nudge => place::latency(p),
         Kind::Contour => contour::latency(p),
+        Kind::Clipper => clipper::latency(p),
         Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
         _ => 0,
     }
@@ -137,7 +153,7 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::CompPlus | Kind::UpDown | Kind::Expander => dynamics::listens(kind.specs(), p),
         Kind::Vocoder => kit::choice(p[2]) == 3,
-        Kind::Ladder | Kind::FilterPair => filters::listens(p),
+        Kind::Ladder | Kind::FilterPair => filters::listens(kind, p),
         _ => false,
     }
 }
@@ -146,6 +162,7 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::Resonator => kit::choice(p[2]) > 0,
         Kind::Vocoder => kit::choice(p[4]) > 0,
+        Kind::Crusher => fx::crush::follows(p),
         Kind::Ladder | Kind::FilterPair | Kind::Comb => filters::follows(kind, p),
         _ => false,
     }
@@ -159,6 +176,7 @@ pub(super) fn speaks(kind: Kind) -> bool {
 pub(super) fn budget(kind: Kind) -> f64 {
     match kind {
         Kind::Multiband | Kind::TruePeak | Kind::ReverbPlus | Kind::Folder | Kind::Amp => 0.1,
+        Kind::Clipper => 0.12,
         Kind::PitchPlus | Kind::TransientSplit => 0.12,
         _ => 0.04,
     }
@@ -198,6 +216,11 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Comb => Box::new(filters::Comb::new()),
         Kind::Contour => Box::new(contour::Contour::new(&m.params)),
         Kind::HardwareFx | Kind::HardwareSynth => Box::new(outboard::Outboard::new(m)),
+        Kind::Blur => Box::new(blur::Blur::new()),
+        Kind::Offset => Box::new(offset::Offset::new()),
+        Kind::Clipper => Box::new(clipper::Clipper::new(&m.params)),
+        Kind::Passive => Box::new(passive::Passive::new()),
+        Kind::Mids => Box::new(mids::Mids::new()),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -215,6 +238,8 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::Isolator,
             Kind::Tilt,
             Kind::Emphasis,
+            Kind::Passive,
+            Kind::Mids,
             Kind::Ladder,
             Kind::FilterPair,
             Kind::Comb,
@@ -235,7 +260,10 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::Transient,
         ],
     ),
-    ("Reverb", &[Kind::ReverbPlus, Kind::Convolver, Kind::Reverb]),
+    (
+        "Reverb",
+        &[Kind::ReverbPlus, Kind::Convolver, Kind::Blur, Kind::Reverb],
+    ),
     (
         "Delay",
         &[
@@ -253,6 +281,7 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::Saturator,
             Kind::Folder,
             Kind::Amp,
+            Kind::Clipper,
             Kind::Drive,
             Kind::Crusher,
         ],
@@ -316,6 +345,7 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::Tuner,
             Kind::Nudge,
             Kind::Places,
+            Kind::Offset,
             Kind::HardwareFx,
             Kind::HardwareSynth,
             Kind::Receiver,
@@ -380,6 +410,11 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::LeftRight => "Left and right split",
         Kind::Corners => "XY effect",
         Kind::Receiver => "Audio receiver",
+        Kind::Blur => "Diffusion blur",
+        Kind::Offset => "Constant offset",
+        Kind::Clipper => "Three-band clipper",
+        Kind::Passive => "Passive low and high equalizer",
+        Kind::Mids => "Passive mid equalizer",
         kind => kind.name(),
     }
 }

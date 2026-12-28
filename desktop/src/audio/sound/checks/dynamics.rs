@@ -512,3 +512,185 @@ fn limiter_leaves_quiet_signal_alone_and_recovers() {
         assert!((y[95999] - 0.25).abs() < 1e-4);
     }
 }
+
+#[test]
+fn one_slope_goes_from_raising_over_limiting_to_turning_down_further() {
+    let mut worst = 0f32;
+    for (n, _) in dynamics::CHARACTERS.iter().enumerate() {
+        for slope in [-1., -0.4, 0., 0.5, 1., 1.5, 2.] {
+            let m = named(
+                Kind::CompPlus,
+                &[
+                    ("Threshold", -20.),
+                    ("Knee", 0.),
+                    ("Attack", 1.),
+                    ("Release", 40.),
+                    ("Character", n as f32),
+                    ("Ratio by", 1.),
+                    ("Slope", slope),
+                ],
+            );
+            for level in [-30., -12., -2.] {
+                let want = -slope * (level + 20f32).max(0.);
+                let got = steady(&m, level);
+                worst = worst.max((got - want).abs());
+                let shown = dynamics::gain(Kind::CompPlus, &m.params, level);
+                assert!((shown - want).abs() < 1e-3);
+            }
+        }
+    }
+    measure!("compressor by slope, worst error {worst:.4} dB");
+    assert!(worst < 0.03, "{worst}");
+    // The same as the ratio where both can say it, and held by the range.
+    let by = |set: &[(&str, f32)]| render(&patch(vec![named(Kind::CompPlus, set)]), &noise(20_000));
+    let ratio = by(&[("Threshold", -30.), ("Ratio", 4.)]);
+    let slope = by(&[("Threshold", -30.), ("Ratio by", 1.), ("Slope", 0.75)]);
+    let off = ratio.iter().zip(&slope).map(|(a, b)| (a - b).abs());
+    assert!(off.fold(0f32, f32::max) < 1e-5);
+    let set = [
+        ("Threshold", -40.),
+        ("Ratio by", 1.),
+        ("Slope", -1.),
+        ("Range", 9.),
+    ];
+    assert!((steady(&named(Kind::CompPlus, &set), -10.) - 9.).abs() < 0.01);
+    // Raising takes the attack to set in and the release to end.
+    let set = [
+        ("Threshold", -30.),
+        ("Knee", 0.),
+        ("Attack", 50.),
+        ("Release", 400.),
+        ("Ratio by", 1.),
+        ("Slope", -0.3),
+    ];
+    let y = {
+        let mut x = vec![amp(-40.); 48000 * 4];
+        x[48000..96000].fill(amp(-10.));
+        let y = render(&patch(vec![named(Kind::CompPlus, &set)]), &x);
+        move |ms: usize| 20. * (y[ms * 96] / x[ms * 96]).log10()
+    };
+    assert!((y(550) - 6. * 0.632).abs() < 0.3, "{}", y(550));
+    assert!((y(1400) - 6. * 0.368).abs() < 0.4, "{}", y(1400));
+}
+
+/// Gain of a compressor over time for a tone that is loud for a while.
+fn dent(m: &Module, hz: f32) -> Vec<f32> {
+    let mut x = sine(hz, 1., 48_000 * 2);
+    for (i, v) in x.iter_mut().enumerate() {
+        *v *= if (48_000..96_000).contains(&i) {
+            0.5
+        } else {
+            0.005
+        };
+    }
+    let y = render(&patch(vec![m.clone()]), &x);
+    // Once in ten milliseconds, over whole turns of the tone.
+    (0..200)
+        .map(|i| i * 960)
+        .map(|at| db(rms(&y[at..at + 960]) / rms(&x[at..at + 960])) as f32)
+        .collect()
+}
+#[test]
+fn bands_of_the_detector_share_the_decision_and_have_their_own_times() {
+    let from = |threshold: f32, more: &[(&str, f32)]| {
+        let mut all = vec![
+            ("Threshold", threshold),
+            ("Ratio", 50.),
+            ("Knee", 0.),
+            ("Attack", 5.),
+            ("Release", 100.),
+        ];
+        all.extend(more);
+        named(Kind::CompPlus, &all)
+    };
+    // The bands overlap, so the threshold is above what others hear of a tone.
+    let set = |more: &[(&str, f32)]| from(-18., more);
+    // One band that is loud by itself decides a third of it all.
+    for hz in [50., 700., 12_000.] {
+        let alone = dent(&set(&[]), hz)[95];
+        let shared = dent(&set(&[("Band detect", 1.)]), hz)[95];
+        let half = dent(&set(&[("Band detect", 0.5)]), hz)[95];
+        let share = (alone - 4.77 * 0.98) / 3.;
+        assert!(
+            (shared - share).abs() < 1.2,
+            "{hz}: {alone} {shared} {share}"
+        );
+        assert!((half - (alone + shared) / 2.).abs() < 0.3, "{hz} {half}");
+    }
+    // Music that is even over all bands is treated as before.
+    let even: Vec<f32> = [100., 740., 9600.]
+        .iter()
+        .map(|hz| sine(*hz, 0.2, 48_000))
+        .reduce(|a, b| a.iter().zip(b).map(|(a, b)| a + b).collect())
+        .unwrap();
+    let level = |m: Module| db(rms(&render(&patch(vec![m]), &even)[48_000..]));
+    let rms_of = [("Detector", 1.), ("RMS window", 100.)];
+    let shared = [rms_of[0], rms_of[1], ("Band detect", 1.)];
+    let off = level(from(-30., &rms_of)) - level(from(-30., &shared));
+    assert!(off.abs() < 1., "{off}");
+    // Times of the low band, and of the high one, stretched and shortened.
+    let back = |hz: f32, name: &'static str, by: f32| {
+        let d = dent(&set(&[("Band detect", 1.), (name, by)]), hz);
+        let deep = d[95];
+        (100..200).find(|i| d[*i] > deep * 0.368).unwrap() as f32 - 100.
+    };
+    for (hz, name, other) in [
+        (50., "Low timing", "High timing"),
+        (12_000., "High timing", "Low timing"),
+    ] {
+        let (quick, slow) = (back(hz, name, 0.5), back(hz, name, 2.));
+        assert!(
+            (quick - 5.).abs() < 2.5 && (slow - 20.).abs() < 4.,
+            "{name} {quick} {slow}"
+        );
+        assert_eq!(back(hz, other, 0.5), back(hz, other, 2.), "{name}");
+    }
+}
+
+#[test]
+fn the_colour_of_a_compressor_adds_overtones_behind_the_gain() {
+    let overtones = |kind: f32, amount: f32, level: f32| {
+        let set = [
+            ("Threshold", 0.),
+            ("Make-up", 0.),
+            ("Colour type", kind),
+            ("Colour", amount),
+        ];
+        let m = named(Kind::CompPlus, &set);
+        assert_eq!(m.latency(), 0);
+        let y = render(&patch(vec![m]), &sine(1000., level, 48_000));
+        let at = |hz: f64| tone(&y, hz, 24_000..48_000).0;
+        [
+            db(at(2000.) / at(1000.)),
+            db(at(3000.) / at(1000.)),
+            db(at(1000.) / level as f64),
+        ]
+    };
+    for kind in 0..4 {
+        let (soft, hard) = (
+            overtones(kind as f32, 0.3, 0.5),
+            overtones(kind as f32, 1., 0.5),
+        );
+        let most = |o: [f64; 3]| o[0].max(o[1]);
+        assert!(
+            most(hard) > most(soft) && most(hard) > -25.,
+            "{kind} {soft:?} {hard:?}"
+        );
+        // Only the tube is uneven.
+        assert_eq!(hard[0] > -60., kind == 1, "{kind} {hard:?}");
+        assert!(hard[2].abs() < 6., "{kind} {hard:?}");
+        // Quiet sound stays clean.
+        assert!(most(overtones(kind as f32, 1., 0.005)) < -35., "{kind}");
+    }
+    // Behind the gain: what is turned down is bent less.
+    let bent = |threshold: f32| {
+        let set = [("Threshold", threshold), ("Ratio", 50.), ("Colour", 1.)];
+        let y = render(
+            &patch(vec![named(Kind::CompPlus, &set)]),
+            &sine(1000., 0.9, 48_000),
+        );
+        let at = |hz: f64| tone(&y, hz, 24_000..48_000).0;
+        db(at(5000.) / at(1000.))
+    };
+    assert!(bent(-30.) < bent(0.) - 10., "{} {}", bent(-30.), bent(0.));
+}
