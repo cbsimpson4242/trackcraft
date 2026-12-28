@@ -53,7 +53,7 @@ choices! {
 choices! {
     /// How the view follows the playhead.
     Follow {
-        #[default] Page "Page by page",
+        #[default] Page "By page",
         Smooth "Continuous",
         Off "Off",
     }
@@ -61,7 +61,7 @@ choices! {
 choices! {
     /// A double-click on a clip of the arrangement.
     OnClip {
-        #[default] Open "Open editor",
+        #[default] Open "Editor",
         Name "Rename",
         Nothing "Nothing",
     }
@@ -95,7 +95,7 @@ choices! {
 choices! {
     /// Where the help panel goes.
     Side {
-        #[default] Free "Away from the focus",
+        #[default] Free "Opposite",
         Right "Right",
         Left "Left",
     }

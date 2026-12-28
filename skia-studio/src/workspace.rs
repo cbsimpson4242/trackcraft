@@ -1852,7 +1852,20 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
         let next = columns.remove(i + 1);
         columns[i].extend(next);
     }
-    let cw = wide(columns.len());
+    let mut widths = vec![wide(columns.len()); columns.len()];
+    let mut gap = 10.;
+    if widths[0] < least {
+        // No room for equal ones: each is as wide as what it says.
+        let need = |t: &Tool| d.measure(&t.label, 11.) + d.measure(&t.value, 11.) + 48.;
+        let most = |c: &Vec<Vec<(usize, &Tool)>>| {
+            let all = c.iter().flatten().map(|(_, t)| need(t));
+            all.fold(SLIM, f32::max).ceil()
+        };
+        let needs: Vec<f32> = columns.iter().map(most).collect();
+        gap = 8.;
+        let room = w - 24. - gap * (needs.len() as f32 - 1.);
+        widths = shared(&needs, room);
+    }
     let (y, (mut row, mut tall)) = (y + 8., row_height(v, h));
     for c in columns.iter().filter(|c| c.len() > 1) {
         // A heading and a gap more for every card below the first.
@@ -1864,8 +1877,8 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
         let least = most.max(4) as f32 * row + 32.;
         tall = columns.iter().map(height).fold(least, f32::max);
     }
-    for (g, column) in columns.iter().enumerate() {
-        let x = 12. + g as f32 * (cw + 10.);
+    let mut x = 12.;
+    for (column, cw) in columns.iter().zip(widths) {
         let mut top = y;
         for (k, group) in column.iter().enumerate() {
             let h = match k + 1 == column.len() {
@@ -1879,11 +1892,34 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
             }
             top += h + 10.;
         }
+        x += cw + gap;
     }
+}
+/// Divide `room` among columns that need so much. What is left goes to all of
+/// them, and what is missing comes from the widest.
+fn shared(needs: &[f32], room: f32) -> Vec<f32> {
+    let sum: f32 = needs.iter().sum();
+    if sum <= room {
+        let more = (room - sum) / needs.len() as f32;
+        return needs.iter().map(|n| n + more).collect();
+    }
+    let (mut order, mut left) = (needs.to_vec(), room);
+    order.sort_by(f32::total_cmp);
+    let mut most = 0.;
+    for (i, n) in order.iter().enumerate() {
+        most = left / (order.len() - i) as f32;
+        if *n > most {
+            break;
+        }
+        left -= n;
+    }
+    needs.iter().map(|n| n.min(most)).collect()
 }
 /// Cards narrower than this cut some of what they say. A page with no more
 /// than so many cards stays as it is.
 const NARROW: f32 = 200.;
+/// The narrowest card that is still easy to hit.
+const SLIM: f32 = 168.;
 const MANY: usize = 6;
 /// The lowest row that can still be read and hit, with the gap below it.
 const LOW: f32 = 23.;

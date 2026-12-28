@@ -468,7 +468,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Lowest key", "", "Where the keys of the piano panel begin"),
             ("Playing notes", "Octaves shown", "", "How many octaves the piano panel shows"),
             ("Help", "Hints", "goes back one", "How soon a note about the control under the pointer or focus appears"),
-            ("Help", "Help panel", "goes back one", "Where the help panel opens"),
+            ("Help", "Help panel", "goes back one", "Where the help panel opens: opposite the focus, or always on one side"),
             ("Help", "Language", "goes back one", "Language of the help. Others are folders of text files beside the settings"),
             ("Help", "Manual", "=", "@help.manual"),
             ("Help", "Shortcuts", "=", "@help.shortcuts"),

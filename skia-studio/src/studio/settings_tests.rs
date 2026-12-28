@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The settings page, its file, and what each setting changes.
 use super::*;
-use crate::studio::shell_tests::*;
+use crate::{paint::audit, studio::shell_tests::*};
 
 fn row(a: &Studio, label: &str) -> usize {
     let at = a.panel.tools.iter().position(|t| t.label == label);
@@ -181,6 +181,16 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         groups.dedup();
         let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
         assert_eq!(groups, [&want[..], &["Playing notes", "Help"]].concat());
+        // Whole names, and values that are not cut.
+        audit::begin();
+        look(&mut a, size);
+        let seen = audit::end();
+        for t in &a.panel.tools {
+            for text in [t.label.as_str(), t.value.as_str()] {
+                let there = text.is_empty() || seen.iter().any(|s| s.0 == text);
+                assert!(there, "\"{text}\" is cut at {size:?}");
+            }
+        }
         let count = a.panel.tools.len();
         let all: Vec<Hit> = (0..count).map(|i| find(&a, Action::Tool(i))).collect();
         for (i, h) in all.iter().enumerate() {

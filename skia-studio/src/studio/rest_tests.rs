@@ -6,6 +6,7 @@ use crate::audio::{
     simulated::Output,
     sound::{Kind, Module},
 };
+use crate::paint::audit;
 use layout::Kind as Layout;
 use session::hosted;
 use std::time::Duration;
@@ -215,4 +216,31 @@ fn a_deactivated_plugin_ends_and_returns_with_its_state() -> Result<()> {
     turn(&mut a, &mut out, &|_| live::find(uid).is_none())?;
     a.part_turn(Owner::Track(0), part)?;
     turn(&mut a, &mut out, &|_| live::find(uid).is_some())
+}
+
+/// The cards of the Devices tab tell which device is out of the work.
+#[test]
+fn cards_of_deactivated_devices_say_so() -> Result<()> {
+    let mut a = project()?;
+    let id = {
+        let p = &mut a.now.session.tracks[0].lane.sound;
+        (p.enabled, p.modules) = (true, vec![Module::new(Kind::Lowpass)]);
+        p.modules[0].id
+    };
+    a.action(Select(0))?;
+    a.action(Tab(crate::bridge::Tab::Devices))?;
+    let said = |a: &mut Studio| {
+        see(a);
+        audit::begin();
+        see(a);
+        let count =
+            |all: Vec<(String, u32, f32)>| all.iter().filter(|t| t.0 == "Deactivated").count();
+        count(audit::end())
+    };
+    let before = said(&mut a);
+    a.part_turn(Owner::Track(0), Part::Module(id))?;
+    assert_eq!(said(&mut a), before + 1);
+    a.part_turn(Owner::Track(0), Part::Module(id))?;
+    assert_eq!(said(&mut a), before);
+    Ok(())
 }

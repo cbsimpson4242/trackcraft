@@ -1062,7 +1062,7 @@ pub(super) fn module_card(
     let Some(m) = track.sound.module(index) else {
         return;
     };
-    let on = m.on && track.sound.enabled;
+    let on = m.on && !m.off && track.sound.enabled;
     let open = Action::Device(Part::Open(index));
     frame(d, x, y, w, h, heat(v, open));
     let a = Action::Device(Part::Power(index));
@@ -1078,8 +1078,13 @@ pub(super) fn module_card(
     });
     let name = fit_bold(d, &device_name(m), 12., w - 78.);
     d.bold(x + 66., y + 15., 12., &name, if on { TEXT } else { MID });
-    let used = 78. + d.measure_bold(&name, 12.);
+    let long = d.measure_bold(&name, 12.);
+    let used = 78. + long;
+    if m.off {
+        rows::struck(d, x + 66., y + 15., long);
+    }
     let note = match (&track.sound.enabled, preset, m.routing) {
+        _ if m.off => "Deactivated",
         (false, ..) => "Track sound is off",
         (_, Some(name), _) => name,
         (_, _, Routing::Parallel) => "",
