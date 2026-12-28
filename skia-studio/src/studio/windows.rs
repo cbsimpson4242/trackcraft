@@ -2343,6 +2343,8 @@ impl Pane {
         };
         let mut out = Self::new(p.show, p.layout.kind, tab);
         out.own.page.open[AUDIO] = audio;
+        // Settings can be on top of it when it is kept again.
+        out.usual = (p.show != Show::Upper).then_some((tab, audio));
         let works = p.browser && p.show != Show::Lower;
         out.own.browser = works.then_some(browser::Place::Panel);
         out.own.layout = p.layout.clone();

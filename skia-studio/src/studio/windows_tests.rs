@@ -8,6 +8,9 @@ use keymap::Chord;
 use sdl2::keyboard::Scancode;
 use skia_safe::{surfaces, Bitmap};
 
+#[path = "windows_shared_tests.rs"]
+mod shared;
+
 const PROFILES: [&str; 7] = [
     "",
     "small",
