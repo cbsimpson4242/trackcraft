@@ -288,7 +288,8 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     let temp = NamedTempFile::new()?;
     let head = serde_json::to_vec(&m)?;
     let mut out = temp.reopen()?;
-    out.write_all(MAGIC)?;
+    let phrased = m.tracks.iter().any(|t| t.0.phrased());
+    out.write_all(if phrased { PHRASED } else { MAGIC })?;
     out.write_all(&(head.len() as u64).to_le_bytes())?;
     out.write_all(&head)?;
     for name in folder.audio.iter().chain(&folder.samples) {

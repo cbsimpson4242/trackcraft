@@ -128,6 +128,7 @@ impl Clip {
     }
     /// Fades, gain and envelope without printed hand-overs.
     pub fn slope(&self, frame: u64) -> f32 {
+        let frame = frame + self.along;
         let ramp = |(a, b): (u64, u64)| {
             (frame.saturating_sub(a) as f32 / (b - a).saturating_sub(1).max(1) as f32).min(1.)
         };

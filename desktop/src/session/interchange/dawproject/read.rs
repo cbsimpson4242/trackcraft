@@ -273,6 +273,10 @@ impl<'a> Read<'a> {
                     for (p, c) in strip.clips.iter_mut().zip(&extra.clips) {
                         p.exact = Some(Box::new(c.clone()));
                     }
+                    let ends = extra.tape.iter().flat_map(|t| &t.ends);
+                    for (p, end) in strip.clips.iter_mut().zip(ends) {
+                        p.end = Some(*end);
+                    }
                 }
                 for (i, p) in &mut strip.slots {
                     let slots = extra.slots.as_ref();

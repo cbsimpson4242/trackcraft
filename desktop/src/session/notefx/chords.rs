@@ -209,7 +209,7 @@ impl Plan {
         // Patches work for every frame of the song, which is only worth it
         // once for the same notes.
         let costly = plan.fx.0.iter().any(|d| d.plays() && d.patch.is_some());
-        let clips = &t.lane.clips;
+        let clips = &*t.laid();
         let foreseen = Foreseen::new(s, t);
         let look = |k: usize, frame: u64| {
             let at = frame.saturating_sub(SHIFT);
@@ -223,23 +223,24 @@ impl Plan {
         let known = || HEARD.lock().unwrap_or_else(|e| e.into_inner());
         if costly {
             let all = known();
-            let same = |h: &&Heard| h.1 == *clips && h.2 == curves && h.0.same(&plan);
+            let same = |h: &&Heard| h.1 == clips && h.2 == curves && h.0.same(&plan);
             if let Some(h) = all.iter().find(same) {
                 return h.3.clone();
             }
         }
         let mut moves: Vec<(u64, i8, u8)> = vec![];
-        for part in Self::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
+        for part in Self::parts(clips).iter().filter(|p| !p.silent) {
             let span = part.span(SHIFT);
             let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
-            let mut pass = plan.pass_along(span, part.flow());
+            let last = if part.rings() { u64::MAX } else { end };
+            let mut pass = plan.pass_over(span, part.flow(), part.rings());
             let mut held: Vec<(u64, u64, u8)> = vec![];
             let mut take = |cue: Cue| {
                 if cue.on {
                     held.push((cue.id, cue.frame.max(begin), cue.key));
                 } else if let Some(i) = held.iter().position(|h| h.0 == cue.id) {
                     let (_, from, key) = held.swap_remove(i);
-                    let to = cue.frame.min(end);
+                    let to = cue.frame.min(last);
                     if to > from {
                         moves.extend([(from, 1, key % 12), (to, -1, key % 12)]);
                     }
@@ -249,7 +250,12 @@ impl Plan {
             if end < span.end() {
                 pass.close_led(end, look);
             }
-            pass.led(end + plan.tail(), look, &mut take, |_| {});
+            pass.led(
+                end + plan.tail() + plan.longest_note(),
+                look,
+                &mut take,
+                |_| {},
+            );
         }
         moves.sort_unstable();
         let mut count = [0i32; 12];
@@ -270,7 +276,7 @@ impl Plan {
             if all.len() == 8 {
                 all.pop_front();
             }
-            all.push_back((plan, clips.clone(), curves, out.clone()));
+            all.push_back((plan, clips.to_vec(), curves, out.clone()));
         }
         out
     }

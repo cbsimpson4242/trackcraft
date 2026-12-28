@@ -55,7 +55,13 @@ const COMPS: [Comp; 5] = [
 /// that comes from, and the parts.
 const ALONE: Comp = (107, 0, &[(2_000, 9_000), (500, 12_000)]);
 /// Tracks that are silent for so many frames, as notes may be printed.
-const SILENT: [(u32, u32); 3] = [(102, 192_000), (103, 96_000), (108, 10_240)];
+const SILENT: [(u32, u32); 5] = [
+    (102, 192_000),
+    (103, 96_000),
+    (108, 10_240),
+    (109, 38_400 * 8),
+    (110, 38_400),
+];
 /// The tracks of what the last build of each line wrote.
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
@@ -96,7 +102,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 23] = [
+    let all: [(_, _, &[u32]); 24] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -124,13 +130,16 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("cues", header!("cues"), &[0, 1, 2, 3, 4]),
         ("bounces", header!("bounces"), &[104, 1, 1, 2]),
         ("bounced", header!("bounced"), &BOUNCED),
+        ("clips", header!("clips"), &[109, 110, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
 }
 /// The whole file, from its edit list and the numbers of its tracks.
-fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
-    let mut file = b"TCSTUD01".to_vec();
+pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
+    // Clips with notes of their own came with the second form of the file.
+    let own = header.windows(9).any(|x| x == b"\"phrases\"");
+    let mut file = if own { *b"TCSTUD02" } else { *b"TCSTUD01" }.to_vec();
     file.extend((header.len() as u64).to_le_bytes());
     file.extend(header);
     for &i in tracks {
@@ -575,6 +584,33 @@ fn a_project_with_bounces_is_unchanged() -> Result<()> {
     assert_eq!((l.clips.len(), l.clips[1].len), (2, 10_000));
     assert!(l.slot(0).is_some_and(|c| c.cue().looped && c.len == 6_000));
     assert!(s.tracks[1].lane.mute && s.tracks[2].lane.name.ends_with("(audio)"));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that gave clips their own notes, with the first header
+/// that earlier ones refuse: loops, links, a clip that rings on, one that is
+/// muted, some that lie on each other, and slots.
+#[test]
+fn a_project_with_clips_of_their_own_notes_is_unchanged() -> Result<()> {
+    use session::takes::Place;
+    let s = check(
+        include_bytes!("fixtures/clips-header.json"),
+        include_bytes!("fixtures/clips-mix.json"),
+        &[109, 110, 2],
+        1e-6,
+    )?;
+    let l = |i: usize| &s.tracks[i].lane;
+    assert!(l(0).phrased() && l(1).phrased() && !l(2).phrased());
+    let clips = &l(0).clips;
+    let repeats: Vec<_> = clips.iter().filter_map(|c| c.repeat()).collect();
+    assert!(repeats.len() == 3 && repeats.iter().all(|r| (r.from, r.len) == (480, 960)));
+    assert_eq!((clips[0].name(), clips[0].cue().plays), ("Turn", 2));
+    assert_eq!(l(0).links(Place::Clip(0)), 1);
+    assert_eq!(l(0).links(Place::Slot(0)), 1);
+    assert!(clips.iter().any(|c| c.rings()) && clips.iter().any(|c| c.silent));
+    // Two that an older project had on each other are heard together.
+    let over = |c: &&session::Clip| c.notes.as_ref().is_some_and(|v| v.over);
+    assert_eq!(l(1).clips.iter().filter(over).count(), 1);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

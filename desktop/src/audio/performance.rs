@@ -165,7 +165,7 @@ impl Bank {
         Ok(Self {
             track,
             slots: bank(&new.lane),
-            clips: new.lane.clips.clone(),
+            clips: new.laid().into_owned(),
             follow: new.lane.follow,
             reel,
             notes,

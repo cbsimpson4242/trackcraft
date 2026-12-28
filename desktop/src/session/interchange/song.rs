@@ -6,6 +6,7 @@
 //! tempo map is settled first and everything else is placed on it.
 use super::{
     super::{
+        clips::{self, Phrase, Repeat, View, LEAST, MAX_TAPE},
         elastic::{Chart, Edit},
         expression::{self, LIFE},
         folders::{Folder, Look, MAX_FOLDERS},
@@ -27,6 +28,9 @@ use crate::audio::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+
+#[path = "song/clips.rs"]
+mod notes;
 
 const FRAMES: f64 = RATE as f64;
 /// Pieces one looped clip may be repeated in.
@@ -185,6 +189,8 @@ pub struct Piece {
     pub lines: Vec<Line>,
     /// What TrackCraft kept about this very clip.
     pub exact: Option<Box<Clip>>,
+    /// Where that one ended when it was written, as another lay on it.
+    pub end: Option<u64>,
 }
 impl Piece {
     pub fn new(at: f64, len: f64, body: Body) -> Self {
@@ -203,6 +209,7 @@ impl Piece {
             stop: None,
             lines: vec![],
             exact: None,
+            end: None,
         }
     }
     /// A looped clip of an arrangement as clips that play one after another.
@@ -283,6 +290,9 @@ pub struct Extra {
     /// In the order of the clips in the file.
     pub clips: Vec<Clip>,
     pub slots: Option<Vec<Option<Clip>>>,
+    /// How they share the notes of the track, if they have notes of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tape: Option<Box<Tape>>,
     /// Tick, key and playing conditions of notes that have any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<(u32, u8, notefx::Operators)>,
@@ -312,6 +322,19 @@ pub struct Extra {
     /// The gain curve stands on the fader in the file, and the pan curve too.
     #[serde(default)]
     pub on_fader: (bool, bool),
+}
+/// Where the notes of each clip are on the tape of a track.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tape {
+    pub bars: u32,
+    pub phrases: Vec<Phrase>,
+    /// The frame where each clip of the arrangement ends in the file, as others
+    /// may lie on it here.
+    pub ends: Vec<u64>,
+    /// Every clip came with the notes that it plays only.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub part: bool,
 }
 fn is_none(id: &u16) -> bool {
     *id == 0
@@ -787,7 +810,10 @@ impl Job {
     fn window(&self) -> (f64, f64) {
         let p = &self.piece;
         if self.slot.is_none() {
-            return (p.from, p.from + p.len);
+            return match p.cycle {
+                Some((a, b)) => (a.min(p.from), b),
+                None => (p.from, p.from + p.len),
+            };
         }
         let (a, b) = p.cycle.unwrap_or((p.from, p.from + p.len));
         let lo = p.begin.unwrap_or(p.from).min(a).min(p.from);
@@ -1146,7 +1172,17 @@ impl Builder<'_> {
             Body::Audio(_) => audio.push(job),
         };
         let mut all = true;
+        // Clips of notes loop by themselves.
+        let phrased = Self::phrased(strip);
         for p in &strip.clips {
+            if phrased && matches!(p.body, Body::Notes(_)) {
+                self.pieces += 1;
+                put(Job {
+                    piece: p.clone(),
+                    slot: None,
+                });
+                continue;
+            }
             let (pieces, whole) = p.unrolled();
             all &= whole;
             self.pieces += pieces.len();
@@ -1263,13 +1299,29 @@ impl Builder<'_> {
         };
         let mut rest = jobs;
         let mut part = 1;
+        let phrased = Self::phrased(strip);
         loop {
-            let (now, later) = self.fit(&player, rest, clock)?;
+            let (now, later) = match phrased {
+                true => (None, vec![]),
+                false => {
+                    let (now, later) = self.fit(&player, std::mem::take(&mut rest), clock)?;
+                    (Some(now), later)
+                }
+            };
             let name = match part {
                 1 => name.to_string(),
                 n => format!("{} {n}", name.chars().take(74).collect::<String>()),
             };
-            self.one_of_notes(s, strip, &name, &player, now, &bank, &source, clock)?;
+            let later = match now {
+                Some(now) => {
+                    self.one_of_notes(s, strip, &name, &player, now, &bank, &source, clock)?;
+                    later
+                }
+                None => {
+                    let jobs = std::mem::take(&mut rest);
+                    self.clips_of_notes(s, strip, &name, &player, jobs, &bank, &source, clock)?
+                }
+            };
             if later.is_empty() {
                 break;
             }
@@ -2527,7 +2579,7 @@ fn dress(c: &mut Clip, job: &Job, media: impl Fn(f64) -> f64, clock: &Clock, who
     c.fade_out = (down > 0).then_some((end - down, end));
 }
 /// Take over what TrackCraft kept about a clip, if it is still the same clip.
-fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
+fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) -> bool {
     // A clip in the launcher may still know where it was in the arrangement.
     let place = if slot { x.start } else { c.start };
     if place != x.start
@@ -2535,7 +2587,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
         || c.len.abs_diff(x.len) > 1
         || c.silent != (x.silent || x.off)
     {
-        return;
+        return false;
     }
     c.start = place;
     c.agree(x);
@@ -2613,6 +2665,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
         cue.loop_start = cue.loop_start.min(len);
         c.launch = (cue != Cue::default()).then(|| Box::new(cue));
     }
+    true
 }
 
 /// Notes of one clip in ticks of a sequence, and how content time maps there.
@@ -2981,7 +3034,8 @@ pub fn check(s: &Session) -> Result<()> {
                     && [c.fade_in, c.fade_out]
                         .into_iter()
                         .flatten()
-                        .all(|(a, b)| a < b && b <= t.media.frames),
+                        .all(|(a, b)| a < b && b <= whole.max(t.media.frames))
+                    && c.valid_view(l.sequence.as_ref(), l.swing),
                 "A clip on {:?} cannot be placed",
                 l.name
             );

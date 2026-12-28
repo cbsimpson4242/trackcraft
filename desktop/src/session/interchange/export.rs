@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Audio and MIDI files beyond the mixdown.
-use super::{super::*, smf, song::clean, Report};
+use super::{super::*, smf, song::clean, Fate, Report};
 use crate::audio::{
     automation::Param,
     mastering::{self, render_stems, Options, Progress, Spec},
@@ -91,7 +91,8 @@ pub fn write_clips(
         let file = format!("{}.{}", file_name(i + 1, &name), spec.format.extension());
         let options = Options {
             spec,
-            range: Some((c.start, c.end())),
+            // Held notes may go on for longer than the clip.
+            range: Some((c.start, c.end() + one.tracks[0].overhang())),
             ..Options::default()
         };
         match mastering::render(&one, &stage.path().join(&file), options, progress) {
@@ -115,6 +116,73 @@ fn place(stage: tempfile::TempDir, dir: &Path) -> Result<()> {
     }
     let _ = stage.keep();
     Ok(())
+}
+
+/// Write what one track plays in the arrangement as one MIDI file: every clip
+/// with its repeats, where the song has it.
+pub fn write_track_midi(
+    s: &Session,
+    track: usize,
+    path: &Path,
+    effects: bool,
+    report: &mut Report,
+) -> Result<()> {
+    let t = s.tracks.get(track).context("Choose a track")?;
+    ensure!(t.sequence().is_ok(), "This track plays audio");
+    let mut one = alone(s, track, 0)?;
+    one.tracks[0].lane.clips.clone_from(&t.lane.clips);
+    smf::write(&one, &t.lane.name, path, effects, report)?;
+    Ok(())
+}
+/// Write clips of notes as MIDI files in a new folder, each with its notes from
+/// the start of the file on, at the tempo and in the meter that it has in the
+/// song.
+pub fn write_note_clips(
+    s: &Session,
+    picks: &[(usize, usize)],
+    dir: &Path,
+    effects: bool,
+) -> Result<Report> {
+    ensure!(!picks.is_empty(), "Select a clip first");
+    let parent = dir.parent().context("Missing folder")?;
+    ensure!(!dir.try_exists()?, "Choose a new folder");
+    let stage = tempfile::tempdir_in(parent)?;
+    let mut report = Report::default();
+    let mut made = 0;
+    for (i, &(track, clip)) in picks.iter().enumerate() {
+        let mut one = alone(s, track, clip)?;
+        let l = &one.tracks[0].lane;
+        let name = match l.clips[0].name() {
+            "" => l.name.clone(),
+            n => format!("{} - {n}", l.name),
+        };
+        let file = format!("{}.mid", file_name(i + 1, &name));
+        let start = l.clips[0].start;
+        if one.tracks[0].sequence().is_err() {
+            report.lost(format!("{name}, which is audio"));
+            continue;
+        }
+        if start > 0 {
+            one.delete_range((0, start), None)?;
+            one.conform()?;
+        }
+        let mut quiet = Report::default();
+        match smf::write(&one, &name, &stage.path().join(&file), effects, &mut quiet) {
+            Ok(_) => made += 1,
+            Err(e) => report.lost(format!("{file}: {e:#}")),
+        }
+        quiet.0.into_iter().for_each(|(fate, what)| match fate {
+            Fate::Dropped => report.lost(what),
+            Fate::Approximated => report.rough(what),
+            _ => {}
+        });
+    }
+    let why = report.0.first().map(|l| l.1.clone()).unwrap_or_default();
+    ensure!(made > 0, "No clip could be written. {why}");
+    report.kept(format!("{made} clips as MIDI files"));
+    report.sort();
+    place(stage, dir)?;
+    Ok(report)
 }
 
 /// Every track as audio and every track of notes as MIDI, in one new folder.

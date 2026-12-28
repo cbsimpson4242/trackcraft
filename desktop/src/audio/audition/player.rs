@@ -13,7 +13,7 @@ use crate::audio::{
     },
     notes::Touch,
 };
-use session::{sequence::read_frames, Instrument, Sequence, Track};
+use session::{Instrument, Sequence, Track};
 
 /// The knobs of the project, 0 to 1, as bits.
 pub(super) type Knobs = Arc<[AtomicU32; crate::audio::modulation::kinds::KNOBS]>;
@@ -528,7 +528,7 @@ impl Voicing {
             None => {
                 let source = match seq.sample {
                     Some(s) if seq.instrument == Instrument::Sampler => {
-                        read_frames(&t.media.path, seq.frames(), s.len)?
+                        t.media.samples(seq.frames(), s.len)?
                     }
                     _ => vec![],
                 };

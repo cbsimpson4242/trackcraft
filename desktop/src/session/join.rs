@@ -3,6 +3,7 @@
 //! devices, and notes stay notes.
 use super::{stretch::Progress, *};
 use crate::audio::automation;
+use std::borrow::Cow;
 
 /// A track with the new clip on it, and what it was made of.
 pub struct Joined {
@@ -32,9 +33,26 @@ impl Session {
         let base = self.tracks.get(track).context("Select a track")?.clone();
         let mut own = vec![];
         let mut rest = vec![];
+        // Clips of notes are joined as they are heard: without what others cover.
+        let mut shown = Cow::Borrowed(&base);
         let (from, to) = match what {
             Pieces::Clips(all) => {
-                for (j, c) in base.lane.clips.iter().enumerate() {
+                let list = || base.lane.clips.iter().enumerate();
+                let chosen = list().filter(|(j, c)| all.contains(j) && c.heard());
+                let ends: Vec<_> = chosen.map(|(_, c)| (c.start, c.end())).collect();
+                let from = ends.iter().map(|x| x.0).min().unwrap_or(0);
+                let to = ends.iter().map(|x| x.1).max().unwrap_or(0);
+                if base.lane.phrased() {
+                    let t = shown.to_mut();
+                    t.cut_covered((from, to));
+                    // Those between them are heard on top of the new one.
+                    for (j, c) in t.lane.clips.iter_mut().enumerate() {
+                        if let Some(v) = &mut c.notes {
+                            v.over |= !all.contains(&j) && (from..to).contains(&c.start);
+                        }
+                    }
+                }
+                for (j, c) in shown.lane.clips.iter().enumerate() {
                     match all.contains(&j) && c.heard() {
                         true => own.push(c.clone()),
                         false => rest.push(c.clone()),
@@ -47,7 +65,10 @@ impl Session {
             }
             Pieces::Range(from, to) => {
                 ensure!(from < to && *to <= MAX_FRAMES, "Select a range");
-                for c in &base.lane.clips {
+                if base.lane.phrased() {
+                    shown.to_mut().cut_covered((*from, *to));
+                }
+                for c in &shown.lane.clips {
                     if !c.heard() {
                         rest.push(c.clone());
                         continue;
@@ -143,6 +164,9 @@ impl Session {
     /// where it is played, and return the clip that plays them.
     fn join_notes(&mut self, track: usize, own: &[Clip], (from, to): (u64, u64)) -> Result<Clip> {
         let level = together(own, (from, to))?;
+        if self.tracks[track].lane.phrased() {
+            return self.join_phrases(track, own, (from, to), level);
+        }
         let t = &mut self.tracks[track];
         let (seq, swing) = (t.sequence()?, t.lane.swing);
         let mut notes = vec![];
@@ -187,6 +211,15 @@ impl Session {
             }
             false => offset,
         };
+        self.as_one(track, (from, to), offset, level)
+    }
+    fn as_one(
+        &self,
+        track: usize,
+        (from, to): (u64, u64),
+        offset: u64,
+        level: level::Level,
+    ) -> Result<Clip> {
         let mut clip = Clip {
             start: from,
             offset,
@@ -198,6 +231,66 @@ impl Session {
             p.0 = p.0 - from + offset;
         }
         clip.curves = automation::gathered(self, track, (from, to), offset);
+        Ok(clip)
+    }
+    /// The same for clips with phrases: the notes that they play, repeats
+    /// written out, become the phrase of the new one.
+    fn join_phrases(
+        &mut self,
+        track: usize,
+        own: &[Clip],
+        (from, to): (u64, u64),
+        level: level::Level,
+    ) -> Result<Clip> {
+        let t = &self.tracks[track];
+        let (mut seq, swing) = (t.sequence()?, t.lane.swing);
+        let last = own.iter().max_by_key(|c| c.end());
+        let ring = last.is_some_and(Clip::rings);
+        let mut notes = vec![];
+        for c in own {
+            t.each_note(c, c.end(), |x| {
+                // Where it lies on the bars of the new clip, whose first tick
+                // is where that starts.
+                let place = |frame: u64| {
+                    let at = seq.tick_at(frame.saturating_sub(from), swing);
+                    at.round() as u32
+                };
+                let (tick, end) = (place(x.start), place(x.end));
+                let len = end.saturating_sub(tick).max(1);
+                let n = Note {
+                    tick,
+                    len,
+                    ..x.heard()
+                };
+                notes.push(n);
+            });
+        }
+        notes.sort_unstable();
+        notes.dedup_by(|b, a| {
+            let same = (a.tick, a.key) == (b.tick, b.key);
+            if same {
+                a.len = a.len.max(b.len);
+            }
+            same
+        });
+        let bar = Sequence::new(seq.bpm, 1).frames();
+        let least = (to - from).div_ceil(bar).max(1);
+        let end = notes.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
+        let mut bars = u32::try_from(least)?.max(end.div_ceil(BAR));
+        // A bar may be rounded down by a frame.
+        bars += (Sequence::new(seq.bpm, bars).frames() < to - from) as u32;
+        ensure!(bars <= MAX_BARS, "A clip holds {MAX_BARS} bars");
+        let t = &mut self.tracks[track];
+        let p = t.add_phrase(&mut seq, bars, 0, notes)?;
+        seq.holds(0)?;
+        let offset = seq.frame(p.start(), swing);
+        t.retape(seq)?;
+        let mut clip = self.as_one(track, (from, to), offset, level)?;
+        clip.notes = Some(Box::new(clips::View {
+            phrase: p.id,
+            ring,
+            ..Default::default()
+        }));
         Ok(clip)
     }
 }

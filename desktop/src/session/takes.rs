@@ -459,8 +459,10 @@ impl Clip {
             self.elastic_bounds().is_none(),
             "This clip is stretched. Reset the stretch to edit its takes"
         );
+        // The repeats of a clip go on behind it.
+        let ends = self.repeat().is_some() || self.offset + self.len <= t.at + t.len;
         ensure!(
-            t.flat || self.offset >= t.at && self.offset + self.len <= t.at + t.len,
+            t.flat || self.offset >= t.at && ends,
             "This clip was slipped off its comp"
         );
         Ok(t)
@@ -526,7 +528,7 @@ impl Lane {
             Place::Slot(j) => self.slots.as_mut()?.get_mut(j)?.as_mut(),
         }
     }
-    fn others(&self, p: Place) -> impl Iterator<Item = &Clip> {
+    pub(super) fn others(&self, p: Place) -> impl Iterator<Item = &Clip> {
         let clips = self.clips.iter().enumerate();
         let clips = clips.filter(move |(j, _)| p != Place::Clip(*j));
         let slots = self.slots.iter().flatten().enumerate();
@@ -597,12 +599,18 @@ impl Track {
         changed: &[(u64, u64)],
         tidy: bool,
     ) -> Result<Option<(u64, u64)>> {
+        if self.lane.at_place(p).is_some_and(|c| c.notes.is_some()) {
+            // Takes belong to this clip, and to those that are linked to it.
+            self.own(p)?;
+        }
         let mut c = self.lane.at_place(p).context("Select a clip")?.clone();
         let mut t = *c.takes.take().context("This clip has no takes")?;
         ensure!(t.valid(u64::MAX / 4), "Invalid takes");
         let old = t.at;
         let mut gone = None;
-        if self.takes_notes() {
+        if self.lane.phrased() {
+            c.notes = Some(self.compose_phrase(&mut t, p, changed)?);
+        } else if self.takes_notes() {
             self.compose_notes(&mut t, p, changed)?;
         } else {
             gone = self.compose_audio(&mut t, p, tidy)?;
@@ -610,7 +618,9 @@ impl Track {
         t.grown = None;
         c.moved(t.at as i64 - old as i64);
         c.offset = c.offset.clamp(t.at, t.at + t.len - 1);
-        c.len = c.len.min(t.at + t.len - c.offset).max(1);
+        if c.repeat().is_none() {
+            c.len = c.len.min(t.at + t.len - c.offset).max(1);
+        }
         for line in t.lines() {
             let points = line.points.iter().map(|q| Point {
                 at: q.at + t.at,
@@ -790,31 +800,7 @@ impl Track {
         let size = tick(t.len).max(1);
         let old = seq.tick_at(t.at, swing).round() as u32;
         let (was, shift) = t.grown.map_or((size, 0), |g| (tick(g.0), g.1));
-        // The comp as it is, with edits that were made in the piano roll.
-        let mut notes = seq.part(old, old + was);
-        notes.iter_mut().for_each(|n| n.tick += shift);
-        let all = [(0, t.len)];
-        for &(a, b) in if was == 0 { &all[..] } else { changed } {
-            let (ta, tb) = (tick(a), tick(b).min(size));
-            // What was struck here goes, and what rings into it ends.
-            notes.retain(|n| n.tick < ta || n.tick >= tb);
-            for n in notes.iter_mut().filter(|n| n.tick < ta) {
-                clip_note(n, ta);
-            }
-            for (from, to, take) in t.regions() {
-                let (from, to) = (from.max(a), to.min(b));
-                let Some(take) = take.filter(|_| from < to) else {
-                    continue;
-                };
-                let (from, to) = (tick(from), tick(to).min(size));
-                let own = t.takes[take].notes.iter();
-                notes.extend(own.filter(|n| (from..to).contains(&n.tick)).map(|n| {
-                    let mut n = *n;
-                    clip_note(&mut n, to);
-                    n
-                }));
-            }
-        }
+        let notes = rewritten(t, &seq, (old, was, shift), changed);
         let range = (t.at, t.at + t.grown.map_or(t.len, |g| g.0));
         let alone = !self.lane.others(p).any(|c| c.needs(range));
         let last = !self.lane.others(p).any(|c| c.needs((t.at, u64::MAX / 4)));
@@ -841,10 +827,7 @@ impl Track {
             tick: n.tick + base,
             ..n
         }));
-        ensure!(
-            seq.notes.len() <= MAX_NOTES,
-            "This track holds {MAX_NOTES} notes"
-        );
+        seq.holds(0)?;
         seq.tidy();
         t.at = seq.frame(base, swing);
         // Rounding may leave the last bar a frame short.
@@ -854,6 +837,73 @@ impl Track {
             x.len = x.len.min(t.len - x.start);
         }
         self.renote(seq)
+    }
+    /// The same for a clip with a phrase of its own, which grows with the comp.
+    /// A new clip gets one. Returns how the clip looks at it.
+    fn compose_phrase(
+        &mut self,
+        t: &mut Takes,
+        p: Place,
+        changed: &[(u64, u64)],
+    ) -> Result<Box<clips::View>> {
+        let mut seq = self.sequence()?;
+        let (bpm, swing) = (seq.bpm, self.lane.swing);
+        let size = ticks(t.len, bpm).max(1);
+        let old = seq.tick_at(t.at, swing).round() as u32;
+        let (was, shift) = t.grown.map_or((size, 0), |g| (ticks(g.0, bpm), g.1));
+        let c = self.lane.at_place(p).context("Select a clip")?;
+        let (base, notes, phrase, view);
+        match c.notes.clone() {
+            None => {
+                // Its place among the sixteenths stays, for the swing.
+                let phase = (old + (PAIR - shift % PAIR) % PAIR) % PAIR;
+                notes = rewritten(t, &seq, (old, 0, shift), changed);
+                let bars = (phase + size).div_ceil(BAR);
+                phrase = self.add_phrase(&mut seq, bars, 0, [])?;
+                base = phrase.start() + phase;
+                view = Box::new(clips::View {
+                    phrase: phrase.id,
+                    ..Default::default()
+                });
+            }
+            Some(v) => {
+                let own = *seq.phrase(v.phrase).context("Missing notes of a clip")?;
+                let place = old.saturating_sub(own.start());
+                let front = shift.saturating_sub(place).div_ceil(BAR);
+                let end = (place + size).saturating_sub(shift);
+                let back = end.saturating_sub(own.ticks()).div_ceil(BAR);
+                self.grow(own.id, front, back)?;
+                seq = self.sequence()?;
+                phrase = *seq.phrase(own.id).context("Missing notes of a clip")?;
+                let old = phrase.start() + front * BAR + place;
+                base = old - shift;
+                notes = rewritten(t, &seq, (old, was, shift), changed);
+                seq.notes.retain(|n| n.tick < old || n.tick >= old + was);
+                // Growing may have told the clip about its new bars.
+                let c = self.lane.at_place(p).context("Select a clip")?;
+                view = c.notes.clone().unwrap_or(v);
+            }
+        }
+        seq.notes.retain(|n| n.tick < base || n.tick >= base + size);
+        let inside = phrase.start()..base;
+        for n in seq.notes.iter_mut().filter(|n| inside.contains(&n.tick)) {
+            clip_note(n, base);
+        }
+        seq.notes.extend(notes.into_iter().map(|n| Note {
+            tick: n.tick + base,
+            ..n
+        }));
+        seq.holds(0)?;
+        seq.tidy();
+        t.at = seq.frame(base, swing);
+        // Rounding may leave the last bar a frame short.
+        t.len = t.len.min(seq.frame(phrase.end(), swing) - t.at);
+        for x in &mut t.takes {
+            x.start = x.start.min(t.len - 1);
+            x.len = x.len.min(t.len - x.start);
+        }
+        self.retape(seq)?;
+        Ok(view)
     }
     /// Other notes under the same settings.
     fn renote(&mut self, seq: Sequence) -> Result<()> {
@@ -987,6 +1037,44 @@ impl Track {
 pub fn join_gains(i: u64, len: u64) -> (f32, f32) {
     ((i as f32 + 0.5) / len as f32 * std::f32::consts::FRAC_PI_2).sin_cos()
 }
+/// The notes of a comp with ticks from its start, where only the takes between
+/// some frames are written again. `old` says where on the tape it was, how long
+/// in ticks, and how many have been put before it since.
+fn rewritten(
+    t: &Takes,
+    seq: &Sequence,
+    (old, was, shift): (u32, u32, u32),
+    changed: &[(u64, u64)],
+) -> Vec<Note> {
+    let tick = |f: u64| ticks(f, seq.bpm);
+    let size = tick(t.len).max(1);
+    // The comp as it is, with edits that were made in the piano roll.
+    let mut notes = seq.part(old, old + was);
+    notes.iter_mut().for_each(|n| n.tick += shift);
+    let all = [(0, t.len)];
+    for &(a, b) in if was == 0 { &all[..] } else { changed } {
+        let (ta, tb) = (tick(a), tick(b).min(size));
+        // What was struck here goes, and what rings into it ends.
+        notes.retain(|n| n.tick < ta || n.tick >= tb);
+        for n in notes.iter_mut().filter(|n| n.tick < ta) {
+            clip_note(n, ta);
+        }
+        for (from, to, take) in t.regions() {
+            let (from, to) = (from.max(a), to.min(b));
+            let Some(take) = take.filter(|_| from < to) else {
+                continue;
+            };
+            let (from, to) = (tick(from), tick(to).min(size));
+            let own = t.takes[take].notes.iter();
+            notes.extend(own.filter(|n| (from..to).contains(&n.tick)).map(|n| {
+                let mut n = *n;
+                clip_note(&mut n, to);
+                n
+            }));
+        }
+    }
+    notes
+}
 fn clip_note(n: &mut Note, end: u32) {
     if n.tick + n.len > end {
         let len = end.saturating_sub(n.tick).max(1);
@@ -1010,6 +1098,14 @@ impl Session {
         let keys = t.takes_notes();
         let bpm = if keys { t.sequence()?.bpm } else { Bpm::MIN };
         t.lane.clips.retain(|c| !c.is_blank());
+        // Every repeat of a clip may get other notes now.
+        for j in 0..t.lane.clips.len() {
+            let c = &t.lane.clips[j];
+            let hit = |p: &Pass| p.len > 0 && meet((c.start, c.end()), (p.start, p.start + p.len));
+            if !c.silent && passes.iter().any(hit) {
+                t.write_out(Place::Clip(j))?;
+            }
+        }
         // Clips by a number of their own, as their order changes on the way.
         let mut clips: Vec<(usize, Clip)> = std::mem::take(&mut t.lane.clips)
             .into_iter()

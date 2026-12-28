@@ -818,10 +818,10 @@ fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
     };
     let look = foreseen.as_ref().map(|_| &look as notefx::Look);
     let mut out: Vec<Sung> = vec![];
-    for part in Plan::parts(&t.lane.clips).iter().filter(|p| !p.silent) {
+    for part in Plan::parts(&t.laid()).iter().filter(|p| !p.silent) {
         let span = part.span(SHIFT);
         let (begin, end) = (part.begin + SHIFT, part.end + SHIFT);
-        let mut pass = plan.pass_along(span, part.flow());
+        let mut pass = plan.pass_over(span, part.flow(), part.rings());
         let mut held: BTreeMap<u64, Sung> = BTreeMap::new();
         let mut take = |cue: notefx::Cue| {
             let at = cue.frame.max(begin);
@@ -842,7 +842,8 @@ fn sung(s: &Session, t: &Track, effects: bool) -> Result<Vec<Sung>> {
         if end < span.end() {
             pass.close_led(end, look);
         }
-        pass.led(end + plan.tail(), look, &mut take, |_| {});
+        let more = if part.rings() { plan.longest_note() } else { 0 };
+        pass.led(end + plan.tail() + more, look, &mut take, |_| {});
         let rest = std::mem::take(&mut held);
         out.extend(rest.into_values().map(|mut n| {
             n.note.1 = end.max(n.note.0 + 1);

@@ -136,6 +136,11 @@ fn color(rgb: u32) -> String {
 impl<'a> Export<'a> {
     fn new(s: &'a Session, report: &'a mut Report) -> Self {
         let count = |t: &Track| -> usize {
+            if let Some(q) = t.lane.sequence.as_ref().filter(|_| t.lane.phrased()) {
+                let phrase = |c: &Clip| q.phrase(c.notes.as_ref()?.phrase);
+                let notes = |c| phrase(c).map_or(0, |p| q.notes_in(p).len());
+                return t.lane.all_clips().map(notes).sum();
+            }
             let clips = t.lane.clips.len() + t.lane.slots.iter().flatten().flatten().count();
             t.sequence().map_or(0, |q| q.notes.len() * clips)
         };
@@ -508,6 +513,7 @@ impl<'a> Export<'a> {
             .partition(|c| !c.is_blank());
         let slots = lane.slots.take();
         let mut samples = vec![];
+        let tape = self.tape(t);
         if t.sequence().is_ok() {
             lane.sequence = None;
             lane.notes.clear();
@@ -558,6 +564,7 @@ impl<'a> Export<'a> {
                 clips,
                 blank: blank.into_iter().next(),
                 slots,
+                tape,
                 ops,
                 hidden,
                 feel,
@@ -578,6 +585,43 @@ impl<'a> Export<'a> {
                 on_fader: self.on_fader[i],
             },
         );
+    }
+
+    /// How the clips of a track share its notes.
+    fn tape(&mut self, t: &Track) -> Option<Box<Tape>> {
+        let seq = t.lane.sequence.as_ref().filter(|_| t.lane.phrased())?;
+        let name = &t.lane.name;
+        let all = || t.lane.all_clips();
+        if all().any(Clip::linked) {
+            self.report.rough(format!(
+                "Linked clips on {name:?} are linked in TrackCraft. For other programs each is a \
+                 clip of its own"
+            ));
+        }
+        if all().any(Clip::rings) {
+            self.report.rough(format!(
+                "Notes on {name:?} that ring on behind their clip end with it in other programs"
+            ));
+        }
+        let behind = |c: &Clip| {
+            let r = c.repeat()?;
+            let (own, c, _) = t.apart(c)?;
+            let end = own.frame(r.end(), t.lane.swing);
+            Some(c.curves.iter().flat_map(|c| &c.points).any(|p| p.at > end))
+        };
+        if t.lane.clips.iter().any(|c| behind(c) == Some(true)) {
+            self.report.rough(format!(
+                "Automation in looped clips on {name:?} goes on over all rounds. Other programs \
+                 may repeat the first one"
+            ));
+        }
+        let clips = t.lane.clips.iter().zip(t.clip_ends());
+        Some(Box::new(Tape {
+            bars: seq.bars,
+            phrases: seq.phrases.clone(),
+            ends: clips.filter(|c| !c.0.is_blank()).map(|c| c.1).collect(),
+            part: !self.whole,
+        }))
     }
 
     fn devices(&mut self, i: usize, out: &mut Vec<(Param, String)>) -> Result<()> {
@@ -824,8 +868,16 @@ impl<'a> Export<'a> {
             self.xml.start("Lanes").attr("id", id).attr("track", track);
             let id = self.id();
             self.xml.start("Clips").attr("id", id);
-            for c in s.tracks[i].lane.clips.iter().filter(|c| !c.is_blank()) {
-                self.clip(i, c, false)?;
+            let t = &s.tracks[i];
+            for (c, end) in t.lane.clips.iter().zip(t.clip_ends()) {
+                if c.is_blank() {
+                    continue;
+                }
+                // Another program would play what later clips cover.
+                match c.end() == end {
+                    true => self.clip(i, c, false)?,
+                    false => self.clip(i, &shown(c, end), false)?,
+                }
             }
             self.xml.end();
             let l = &s.tracks[i].lane;
@@ -1012,6 +1064,9 @@ impl<'a> Export<'a> {
     fn clip(&mut self, i: usize, c: &Clip, slot: bool) -> Result<()> {
         let s = self.s;
         let t = &s.tracks[i];
+        // A clip with notes of its own says nothing about those of others.
+        let own = t.apart(c);
+        let c = own.as_ref().map_or(c, |own| &own.1);
         let entry = if slot {
             c.cue().entry.min(c.len - 1)
         } else {
@@ -1030,7 +1085,10 @@ impl<'a> Export<'a> {
         };
         let beats =
             |from: i64, len: u64| clock.beat((from + len as i64) as f64) - clock.beat(from as f64);
-        let seq = t.sequence().ok();
+        let seq = own
+            .as_ref()
+            .map(|own| own.0.clone())
+            .or_else(|| t.sequence().ok());
         let warp = c
             .elastic
             .as_ref()
@@ -1079,6 +1137,25 @@ impl<'a> Export<'a> {
                 self.xml
                     .number("loopStart", place((c.offset + a) as f64))
                     .number("loopEnd", place((c.offset + b) as f64));
+            }
+        }
+        if let Some((r, seq)) = c.repeat().filter(|_| !slot).zip(seq.as_ref()) {
+            let swing = t.lane.swing;
+            let time = |tick: u32| match &c.flow {
+                Some(f) => f.beats_to(tick, swing),
+                None => place(seq.frame(tick, swing) as f64),
+            };
+            self.xml
+                .number("loopStart", time(r.from))
+                .number("loopEnd", time(r.end()));
+            let map = s.sections();
+            let here = map.iter().filter(|x| x.frame < c.end() && x.end > c.start);
+            if c.flow.is_none() && even.is_none() && here.clone().any(|x| x.bpm != map[0].bpm) {
+                self.report.rough(format!(
+                    "Loops on {:?} keep their tempo where that of the project changes. Other \
+                     programs may follow it",
+                    t.lane.name
+                ));
             }
         }
         // Only the part of a fade that the clip shows.
@@ -1385,6 +1462,11 @@ impl<'a> Export<'a> {
     }
 }
 
+/// The part of a clip that is heard ahead of the one that lies on it.
+fn shown(c: &Clip, end: u64) -> Clip {
+    let len = end.saturating_sub(c.start).max(1);
+    c.slice(0, c.start + len).unwrap_or_else(|| c.clone())
+}
 /// The gain or pan curve ahead of a track's devices, wherever it is kept.
 fn curve(l: &Lane, p: &Param) -> Option<Curve> {
     let own = l.curves.iter().find(|c| c.param == *p);

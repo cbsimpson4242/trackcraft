@@ -1067,7 +1067,7 @@ impl Session {
     ) -> Result<Done> {
         let t = self.tracks.get(track).context("Select a track")?;
         if edits != [Edit::Reset] {
-            self.written(track)?;
+            self.flat(track)?;
         }
         let c = t.lane.clips.get(clip).context("Select a clip")?;
         let old = Warp::of(c).or_else(|e| match (&c.elastic, edits) {
@@ -1196,6 +1196,8 @@ impl Session {
             flow: None,
             off: c.off,
             comment: c.comment.clone(),
+            notes: None,
+            along: 0,
         };
         let cache = new.cache;
         let mut next = next;

@@ -573,6 +573,7 @@ impl Session {
         ensure!(a < b, "Select a range of time first");
         let mut changed = false;
         for i in self.scoped(scope) {
+            self.tracks[i].cut_covered((a, b));
             let lane = &mut self.tracks[i].lane;
             if !lane
                 .clips
@@ -657,6 +658,7 @@ impl Session {
             .unwrap_or(0);
         ensure!(end.max(at) + len <= MAX_FRAMES, "Timeline limit reached");
         for i in tracks {
+            self.tracks[i].cut_covered((at, at));
             let lane = &mut self.tracks[i].lane;
             let around = |c: &Clip| {
                 let later = c.slice(at, u64::MAX).map(|mut c| {
@@ -711,6 +713,7 @@ impl Session {
         };
         let lanes = self.scoped(scope).into_iter().map(|i| {
             let mut track = self.tracks[i].clone();
+            track.cut_covered((a, b));
             let inside = track.lane.clips.iter().filter(|c| !c.is_blank());
             let mut clips: Vec<Clip> = inside.filter_map(|c| c.slice(a, b)).collect();
             clips.iter_mut().for_each(|c| c.start -= a);
@@ -798,9 +801,10 @@ impl Session {
         ensure!(at + piece.len <= MAX_FRAMES, "Timeline limit reached");
         ensure!(to.len() == piece.lanes.len(), "Select a track first");
         self.clear_range((at, at + piece.len), Some(to))?;
+        let mut carry = clips::Carry::default();
         for (lane, &i) in piece.lanes.iter().zip(to) {
             for c in &lane.track.lane.clips {
-                let mut c = self.graft(i, &lane.track, c)?;
+                let mut c = self.graft_with(i, &lane.track, c, &mut carry)?;
                 c.start += at;
                 self.tracks[i].lane.clips.push(c);
             }
@@ -901,6 +905,8 @@ impl Session {
         );
         let mut out = vec![];
         let mut gone = vec![];
+        let mut carry = clips::Carry::default();
+        let mut source: Option<(usize, Track)> = None;
         // Under a tempo curve they stay as many beats apart as they are.
         let map = (!self.tempo.is_default()).then(|| self.sections());
         let place = |start: u64| match &map {
@@ -919,8 +925,12 @@ impl Session {
                 out.push((i, j));
                 continue;
             }
-            let from = self.tracks[i].clone();
-            let mut c = self.graft(target, &from, &from.lane.clips[j])?;
+            // As it was: what is copied onto a track is not copied again.
+            if source.as_ref().is_none_or(|s| s.0 != i) {
+                source = Some((i, self.tracks[i].clone()));
+            }
+            let Some((_, from)) = &source else { continue };
+            let mut c = self.graft_with(target, from, &from.lane.clips[j], &mut carry)?;
             c.start = start;
             let lane = &mut self.tracks[target].lane;
             // The stand-in for no clip goes, before places are counted.
@@ -955,7 +965,9 @@ impl Session {
         let mut out: Vec<(usize, usize)> = vec![];
         let mut count = 0;
         for &(i, j) in picked.iter().rev() {
-            if self.tracks[i].split(j, at) {
+            // Behind the start of a clip that covers it there is nothing to cut.
+            let covered = self.tracks[i].clip_ends()[j] <= at;
+            if !covered && self.tracks[i].split(j, at) {
                 count += 1;
                 for p in out.iter_mut().filter(|p| p.0 == i && p.1 > j) {
                     p.1 += 1;
@@ -1010,13 +1022,22 @@ impl Session {
     /// Bring a clip of another track, or another project, onto a track with
     /// its audio or notes. It keeps its start.
     pub fn graft(&mut self, track: usize, from: &Track, c: &Clip) -> Result<Clip> {
+        self.graft_with(track, from, c, &mut clips::Carry::default())
+    }
+    pub(super) fn graft_with(
+        &mut self,
+        track: usize,
+        from: &Track,
+        c: &Clip,
+        carry: &mut clips::Carry,
+    ) -> Result<Clip> {
         let live = self.played(from);
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let same = Arc::ptr_eq(&t.media, &from.media);
         if let Some(why) = live.filter(|_| !t.takes_notes() && !same) {
             bail!(notefx::Unplayed(from.lane.name.clone(), why));
         }
-        t.graft(from, c)
+        t.graft_with(from, c, (track, carry))
     }
     /// Whether `graft` can put clips of one track on another.
     pub fn fits(&self, track: usize, from: &Track) -> bool {

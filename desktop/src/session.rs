@@ -17,6 +17,7 @@ pub mod analysis;
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
 pub mod decode;
@@ -84,7 +85,8 @@ pub use midi::{
 };
 #[allow(unused_imports)]
 pub use sequence::{
-    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES,
+    MAX_TAPE_NOTES, PPQ, STEP,
 };
 pub use studio::{synth, Device, Voice};
 
@@ -99,6 +101,9 @@ pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 12;
 /// which stereo float at 48 kHz fills after three hours and six minutes.
 pub const MAX_MEDIA: u64 = RATE as u64 * 3600 * 3;
 const MAGIC: &[u8; 8] = b"TCSTUD01";
+/// A project whose clips have notes of their own. Earlier versions cannot read
+/// that, and say so when they see this. Later forms count on.
+const PHRASED: &[u8; 8] = b"TCSTUD02";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 const MAX_HEADER: u64 = 32 << 20;
 
@@ -156,6 +161,13 @@ pub struct Clip {
     pub off: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// The phrase it plays, on a track whose notes are kept in phrases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Box<clips::View>>,
+    /// Frames that its fades and envelope are ahead of its source, for one of
+    /// the stretches that a clip was laid out in. Never kept.
+    #[serde(skip)]
+    pub along: u64,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -718,7 +730,7 @@ impl Session {
             header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
             "Edit list too large"
         );
-        out.write_all(MAGIC)?;
+        out.write_all(if self.has_phrases() { PHRASED } else { MAGIC })?;
         out.write_all(&(header.len() as u64).to_le_bytes())?;
         out.write_all(&header)?;
         for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
@@ -739,7 +751,14 @@ impl Session {
         if &buf == b"TRKCRF01" {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
-        ensure!(&buf == MAGIC, "Not a TrackCraft desktop session");
+        ensure!(
+            !buf.starts_with(b"TCSTUD") || &buf == MAGIC || &buf == PHRASED,
+            "This project was saved by a newer version of TrackCraft"
+        );
+        ensure!(
+            &buf == MAGIC || &buf == PHRASED,
+            "Not a TrackCraft desktop session"
+        );
         input.read_exact(&mut buf)?;
         let size = u64::from_le_bytes(buf);
         ensure!(size <= MAX_HEADER, "Manifest too large");
@@ -849,13 +868,18 @@ impl Session {
             {
                 // Along a changing tempo it has the length that this gives it.
                 let room = match (&c.flow, &lane.sequence) {
+                    // Repeats may go on for as long as the timeline does.
+                    (_, Some(_)) if c.repeat().is_some() => MAX_FRAMES * 2,
                     (Some(f), Some(seq)) if held < media.frames || seq.sample.is_none() => {
                         f.frame(seq.ticks() as f64)
                     }
                     (Some(_), _) => 0,
                     (None, _) => held,
                 };
-                let most = if c.flow.is_some() { room } else { media.frames };
+                let most = match c.flow.is_some() || c.repeat().is_some() {
+                    true => room,
+                    false => media.frames,
+                };
                 ensure!(
                     c.len > 0
                         && crate::audio::automation::valid(&c.curves)
@@ -871,6 +895,7 @@ impl Session {
                         && c.offset <= room - c.len
                         && c.start <= MAX_FRAMES - c.len
                         && c.valid_launch()
+                        && c.valid_view(lane.sequence.as_ref(), lane.swing)
                         && rest::fits(&c.comment),
                     "Invalid clip placement"
                 );

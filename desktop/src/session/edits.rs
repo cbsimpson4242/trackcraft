@@ -60,7 +60,7 @@ impl Track {
 impl Session {
     /// Render both sides independently. The original media remains intact for undo.
     pub fn warp(&mut self, track: usize, index: usize, from: u64, to: u64) -> Result<()> {
-        self.written(track)?;
+        self.flat(track)?;
         let mut next = self.clone();
         let t = next.tracks.get_mut(track).context("Select a track")?;
         let c = t.lane.clips.get(index).context("Select a clip")?.clone();
@@ -205,7 +205,7 @@ impl Session {
         let (t, c) = self.clip(track, clip)?;
         if cut == Cut::Onsets {
             // They are looked for in the stored audio.
-            self.written(track)?;
+            self.flat(track)?;
         }
         let w = Warp::of(c)?;
         let mut at: Vec<u64> = match cut {
@@ -393,7 +393,7 @@ impl Session {
     /// What a clip sounds like, where it is cut, and notes that play the parts
     /// one after the other.
     fn slices(&self, track: usize, clip: usize, cuts: &[u64]) -> Result<Slices> {
-        self.written(track)?;
+        self.flat(track)?;
         let (t, c) = self.clip(track, clip)?;
         ensure!(!c.silent, "Select a clip that is not silenced");
         ensure!(
@@ -478,7 +478,7 @@ impl Session {
         target: f64,
         progress: &Progress,
     ) -> Result<f32> {
-        self.written(track)?;
+        self.flat(track)?;
         let (t, c) = self.clip(track, clip)?;
         let mut c = c.clone();
         (c.level.gain, c.level.pan) = (1., 0.);
@@ -525,7 +525,7 @@ impl Session {
         progress: &Progress,
     ) -> Result<Printed> {
         let t = self.tracks.get(track).context("Select a track")?;
-        self.written(track)?;
+        self.flat(track)?;
         ensure!(from < to && to <= MAX_FRAMES, "Select a range");
         let inside = t.lane.clips.iter().filter_map(|c| c.slice(from, to));
         let inside: Vec<Clip> = inside.collect();
@@ -626,7 +626,7 @@ impl Session {
     ) -> Result<()> {
         use std::process::Stdio;
         use std::time::{Duration, Instant};
-        self.written(track)?;
+        self.flat(track)?;
         let t = self.tracks.get_mut(track).context("Select a lane")?;
         for name in [library, label] {
             ensure!(
