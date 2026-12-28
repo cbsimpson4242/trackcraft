@@ -109,8 +109,11 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
                 head(d, v, i, line.depth, t, (x, ry, own));
                 d.clip(axis.x, ry, axis.w, rh);
                 let score = score(t);
-                for (k, c) in t.lane.clips.iter().enumerate() {
+                let ends = t.clip_ends();
+                for k in clips::order(t) {
+                    let c = (&t.lane.clips[k], ends[k]);
                     clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., own - 5.);
+                    let c = c.0;
                     takes::badge(d, v, &axis, (i, k), c, (ry + 2., own - 5.));
                 }
                 audio::extent(d, v, &axis, i, (ry, own - 1.));
@@ -263,6 +266,14 @@ fn over(
             frame(d, l, t, r - l, b - t, TEXT);
         }
     }
+    if let Some(arrange::Grab::Draw { from, to, row }) = a.grab() {
+        let (l, r) = (axis.at(from.min(to) as f64), axis.at(from.max(to) as f64));
+        let (l, r) = (l.max(axis.x), r.min(axis.x + axis.w));
+        if let Some(&(_, ry, rh)) = places.iter().find(|p| p.0 == row).filter(|_| r > l) {
+            d.wash(l, ry + 2., r - l, rh - 5., LIFT, 40);
+            frame(d, l, ry + 2., r - l, rh - 5., TEXT);
+        }
+    }
     if let Some(g) = &a.ghost {
         for &(i, j, to) in &g.clips {
             let c = &v.session.tracks[i].lane.clips[j];
@@ -291,6 +302,9 @@ fn over(
                 let (cx, cy) = (d.px(l + 9.), d.py(ry + 11.));
                 d.rect(cx - 4., cy, 9., uy, 0., ink);
                 d.rect(cx, cy - 4., ux, 9., 0., ink);
+                if g.linked && r - l > 44. {
+                    clips::link(d, l + 20., ry + 11.5, 11., ink, mix(WELL, c, 0.5));
+                }
             }
         }
     }

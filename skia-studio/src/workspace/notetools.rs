@@ -8,7 +8,7 @@ use crate::{
     studio::roll::{
         tools::{
             desk::{item_of, rows, Look, PAGES, QUANTIZE},
-            level_of, Act, Tool as Pick,
+            level_of, Act, Ghost, Tool as Pick,
         },
         Area, Frame, Key, Part, Roll,
     },
@@ -70,11 +70,11 @@ pub(super) fn key_names(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
     }
 }
 /// Notes of other tracks, faint enough to lie behind.
-pub(super) fn ghosts(d: &mut Draw<'_>, v: &View<'_>, f: &Frame) {
+pub(super) fn ghosts(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, all: &[Ghost]) {
     let a = f.area;
     let (ux, uy) = d.unit();
     d.clip(a.x, a.y, a.w, a.h);
-    for g in v.roll.tools.ghosts.iter() {
+    for g in all {
         let (l, r) = (d.px(f.x(g.tick)), d.px(f.x(g.tick + g.len)));
         if r < a.x || l > a.x + a.w || !f.rows.has(g.key) {
             continue;

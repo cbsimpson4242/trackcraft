@@ -2,16 +2,20 @@
 //! Several takes of one clip, and the comp that is made of them.
 //!
 //! A clip keeps its takes beside itself. What it plays is the comp: a list of
-//! regions, each naming the take that sounds there. The comp is written into
-//! the track's own media, or into its notes, whenever the list changes. So the
-//! engine, exports, stems, stretching and other programs find an ordinary clip,
-//! and the list can be edited for as long as the takes are there. Takes of audio
-//! lie in the same media, and unchanged stretches of a comp only point there.
+//! regions, each naming the take that sounds there. Regions of audio are events
+//! of the clip, which play the takes themselves (see `comp`). A comp of notes is
+//! written into the notes of the track whenever the list changes. So everything
+//! that plays or reads a clip knows its comp, and the list can be edited for as
+//! long as the takes are there. Takes of audio lie in the media of the track.
 //! Takes of notes are kept here, since a few notes take no room.
+//!
+//! Projects from before comps were events have them written into the media. They
+//! play as they are, and become events with the next edit of the comp.
 //!
 //! Positions count frames from the start of the comp unless they say otherwise.
 #![allow(dead_code)] // Classic plays comps but does not edit them.
 pub use super::media::Tape;
+mod comp;
 use super::{edits::Cut, media::Build, sequence::Expression, stretch::Progress, *};
 use crate::audio::{
     automation::{self, Curve, Point},
@@ -96,6 +100,14 @@ pub struct Takes {
     /// place, and the ticks that were put before it. Never outlives an edit.
     #[serde(skip)]
     grown: Option<(u64, u32)>,
+    /// The regions before an edit, for the events that stand for them. Never
+    /// outlives it either.
+    #[serde(skip)]
+    was: Option<comp::Was>,
+    /// The whole clip was stretched, so its events are no longer those of the
+    /// comp.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub(super) stretched: bool,
 }
 
 /// What a track records, and whether it is heard on the way in. Notes come
@@ -189,6 +201,8 @@ impl Takes {
             flat: false,
             count: 1,
             grown: None,
+            was: None,
+            stretched: false,
         }
     }
     pub fn valid(&self, media: u64) -> bool {
@@ -321,6 +335,7 @@ impl Takes {
         ensure!(k < self.takes.len(), "Choose one of the takes");
         ensure!(self.takes.len() > 1, "The last take cannot be removed");
         self.takes.remove(k);
+        self.renumbered(k);
         let next = if k > 0 { k - 1 } else { 0 } as u16;
         for r in &mut self.comp {
             r.take = r.take.map(|t| match (t as usize).cmp(&k) {
@@ -348,6 +363,7 @@ impl Takes {
         for r in &mut self.comp {
             r.from += before;
         }
+        self.slid(before);
         if before > 0 {
             self.comp.insert(
                 0,
@@ -381,19 +397,6 @@ impl Takes {
         self.choose(a, b, Some(k))?;
         self.flat = false;
         Ok(k)
-    }
-    /// The joins as (middle, half length), where neither side is the other.
-    fn joins(&self) -> Vec<(u64, u64)> {
-        let all: Vec<_> = self.regions().collect();
-        let half = self.fade as u64 / 2;
-        all.windows(2)
-            .filter(|w| w[0].2 != w[1].2)
-            .map(|w| {
-                // Two joins never overlap, however short a region is.
-                let room = |r: &(u64, u64, Option<usize>)| (r.1 - r.0) / 2;
-                (w[1].0, half.min(room(&w[0])).min(room(&w[1])))
-            })
-            .collect()
     }
     /// Curves of the comp: in every region, those of its take.
     fn lines(&self) -> Vec<Curve> {
@@ -460,13 +463,22 @@ impl Clip {
             "This clip is stretched. Reset the stretch to edit its takes"
         );
         ensure!(
-            t.flat || self.offset >= t.at && self.offset + self.len <= t.at + t.len,
+            !t.stretched,
+            "This clip is stretched. Reset the stretch to edit its takes"
+        );
+        if self.reel.is_some() {
+            return Ok(t);
+        }
+        // The repeats of a clip go on behind it.
+        let ends = self.repeat().is_some() || self.offset + self.len <= t.at + t.len;
+        ensure!(
+            t.flat || self.offset >= t.at && ends,
             "This clip was slipped off its comp"
         );
         Ok(t)
     }
     /// Move everything that names source frames, as the source has moved.
-    fn moved(&mut self, by: i64) {
+    pub(super) fn moved(&mut self, by: i64) {
         if by == 0 {
             return;
         }
@@ -477,8 +489,11 @@ impl Clip {
         self.brace = pair(self.brace);
         self.level.envelope.iter_mut().for_each(|p| p.0 = to(p.0));
         self.level.envelope.dedup_by_key(|p| p.0);
-        for p in self.curves.iter_mut().flat_map(|c| &mut c.points) {
-            p.at = to(p.at);
+        for c in &mut self.curves {
+            c.points.iter_mut().for_each(|p| p.at = to(p.at));
+            // Of those that would be ahead of the start only the last one counts.
+            let ahead = c.points.partition_point(|p| p.at == 0);
+            c.points.drain(..ahead.saturating_sub(1));
         }
         self.blend.iter_mut().for_each(|e| e.at += by);
     }
@@ -489,15 +504,31 @@ impl Clip {
             let (a, b) = w.region();
             meet((a, b), range) || w.cached().is_some_and(|c| meet(c, range))
         };
-        near(self.offset, self.len)
-            || self.elastic.as_ref().is_some_and(warp)
+        // Content of a clip with events is no part of the tape, but they are.
+        self.pieces().iter().any(|c| {
+            near(c.offset, c.len) || c.elastic.as_ref().is_some_and(warp)
+        })
             || self.takes.as_ref().is_some_and(|t| {
-                near(t.at, t.len)
+                self.reel.is_none() && near(t.at, t.len)
                     || t.takes
                         .iter()
                         .filter_map(Take::range)
                         .any(|t| meet(t, range))
             })
+    }
+}
+impl Takes {
+    /// The audio of its takes.
+    pub(super) fn ranges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.takes.iter().filter_map(Take::range)
+    }
+    /// The audio of its takes has found another place.
+    pub(super) fn relocate(&mut self, to: &dyn Fn(u64) -> u64) {
+        self.takes.iter_mut().for_each(|k| k.from = k.from.map(to));
+    }
+    /// The last media frame that its takes have.
+    pub(super) fn taken(&self) -> u64 {
+        self.ranges().map(|r| r.1).max().unwrap_or(0)
     }
 }
 impl Take {
@@ -526,7 +557,7 @@ impl Lane {
             Place::Slot(j) => self.slots.as_mut()?.get_mut(j)?.as_mut(),
         }
     }
-    fn others(&self, p: Place) -> impl Iterator<Item = &Clip> {
+    pub(super) fn others(&self, p: Place) -> impl Iterator<Item = &Clip> {
         let clips = self.clips.iter().enumerate();
         let clips = clips.filter(move |(j, _)| p != Place::Clip(*j));
         let slots = self.slots.iter().flatten().enumerate();
@@ -537,9 +568,13 @@ impl Lane {
 
 impl Track {
     /// Give a clip a stack of takes, with what it plays now as the first one.
-    fn stack(&self, c: &mut Clip) -> Result<()> {
+    fn stack(&mut self, c: &mut Clip) -> Result<()> {
         if c.comp().is_ok_and(|t| !t.flat) {
+            c.unroll();
             return Ok(());
+        }
+        if c.reel.is_some() {
+            return self.stack_events(c);
         }
         let stretched = c.elastic_bounds().is_some();
         // What was written out goes on as one more take above the others.
@@ -597,20 +632,34 @@ impl Track {
         changed: &[(u64, u64)],
         tidy: bool,
     ) -> Result<Option<(u64, u64)>> {
+        if self.lane.at_place(p).is_some_and(|c| c.notes.is_some()) {
+            // Takes belong to this clip, and to those that are linked to it.
+            self.own(p)?;
+        }
         let mut c = self.lane.at_place(p).context("Select a clip")?.clone();
         let mut t = *c.takes.take().context("This clip has no takes")?;
         ensure!(t.valid(u64::MAX / 4), "Invalid takes");
         let old = t.at;
         let mut gone = None;
-        if self.takes_notes() {
+        let mut written = None;
+        if self.lane.phrased() {
+            c.notes = Some(self.compose_phrase(&mut t, p, changed)?);
+        } else if self.takes_notes() {
             self.compose_notes(&mut t, p, changed)?;
+        } else if c.reel.is_none() && t.whole().is_some() {
+            gone = self.play_take(&mut t, p, tidy)?;
         } else {
-            gone = self.compose_audio(&mut t, p, tidy)?;
+            written = self.compose_events(&mut c, &mut t)?;
         }
-        t.grown = None;
+        (t.grown, t.was) = (None, None);
         c.moved(t.at as i64 - old as i64);
-        c.offset = c.offset.clamp(t.at, t.at + t.len - 1);
-        c.len = c.len.min(t.at + t.len - c.offset).max(1);
+        // Around events a clip may show more than its comp.
+        if c.reel.is_none() {
+            c.offset = c.offset.clamp(t.at, t.at + t.len - 1);
+        }
+        if c.repeat().is_none() && c.reel.is_none() {
+            c.len = c.len.min(t.at + t.len - c.offset).max(1);
+        }
         for line in t.lines() {
             let points = line.points.iter().map(|q| Point {
                 at: q.at + t.at,
@@ -628,7 +677,16 @@ impl Track {
             automation::Param::Control(n) => known(n),
             _ => true,
         });
+        let t = c.takes.clone();
         *self.lane.at_place_mut(p).context("Select a clip")? = c;
+        self.relink(p);
+        // What was written out is not played any more.
+        if let (Some(old), Some(t)) = (written.filter(|_| tidy), t) {
+            if self.alone(&t, p, old) {
+                self.excise(old)?;
+                gone = Some(old);
+            }
+        }
         Ok(gone)
     }
     /// Take audio of removed takes out of the media where nothing needs it.
@@ -652,6 +710,11 @@ impl Track {
         }
         Ok(())
     }
+    /// Rendered audio of the events of a clip.
+    fn renders(&self, p: Place) -> Vec<(u64, u64)> {
+        let c = self.lane.at_place(p);
+        c.and_then(Clip::events).map_or(vec![], events::renders)
+    }
     /// Whether a stretch of media belongs to this comp alone.
     fn alone(&self, t: &Takes, p: Place, range: (u64, u64)) -> bool {
         range.0 > 0
@@ -667,119 +730,48 @@ impl Track {
     /// track that names later ones.
     fn closed(&mut self, (a, b): (u64, u64)) {
         let to = |x: u64| if x >= b { x - (b - a) } else { x };
-        let slots = self.lane.slots.iter_mut().flatten().flatten();
-        for c in self.lane.clips.iter_mut().chain(slots) {
+        self.relaid(&to);
+    }
+    /// Media frames have found another place, given by `to`.
+    pub(super) fn relaid(&mut self, to: &dyn Fn(u64) -> u64) {
+        self.lane.each_piece(|c| {
             c.moved(to(c.offset) as i64 - c.offset as i64);
             if let Some(w) = &mut c.elastic {
                 w.relocate(to);
             }
+        });
+        for c in self.lane.all_clips_mut() {
+            let own = c.reel.is_none();
             if let Some(t) = &mut c.takes {
-                t.at = to(t.at);
+                if own {
+                    t.at = to(t.at);
+                }
                 t.takes.iter_mut().for_each(|k| k.from = k.from.map(to));
             }
         }
     }
-    fn compose_audio(&mut self, t: &mut Takes, p: Place, tidy: bool) -> Result<Option<(u64, u64)>> {
-        let media = self.media.clone();
-        let was = t.grown.map_or(t.len, |g| g.0);
-        let old = (t.at, t.at + was);
-        let alone = tidy && self.alone(t, p, old);
-        let single = t.whole();
-        // It is written where it was, or else behind everything. What is left
-        // over then goes, so that edits do not pile up in the project.
-        let place = alone && was == t.len && single.is_none();
-        let gone = alone && !place;
-        let keep = if alone { old.0 } else { media.frames };
-        let mut out = Build::new(&media, keep);
-        if gone {
-            out.reuse(old.1, media.frames - old.1);
+    /// One take throughout needs no events. The clip plays it from where it was
+    /// recorded.
+    fn play_take(&mut self, t: &mut Takes, p: Place, tidy: bool) -> Result<Option<(u64, u64)>> {
+        let k = t.whole().context("Missing audio of a take")?;
+        let old = (t.at, t.at + t.grown.map_or(t.len, |g| g.0));
+        t.at = t.takes[k].from.context("Missing audio of a take")?;
+        // An older comp may have been written out. That can go now.
+        if !tidy || !self.alone(t, p, old) {
+            return Ok(None);
         }
-        let at = out.frames();
-        match single {
-            // One take needs no copy. It plays from where it was recorded.
-            Some(k) => t.at = t.takes[k].from.context("Missing audio of a take")?,
-            None => {
-                self.write_comp(t, &mut out)?;
-                t.at = at;
-            }
-        }
-        if place {
-            out.reuse(old.1, media.frames - old.1);
-        }
-        if gone || single.is_none() {
-            ensure!(
-                out.frames() <= MAX_MEDIA,
-                "This track has no room for the comp. A track holds three hours of audio"
-            );
-            self.media = Arc::new(out.finish()?);
-            self.lane.has_appended_audio = true;
-        }
-        if gone {
-            self.closed(old);
-            let to = |x: u64| if x >= old.1 { x - was } else { x };
-            t.takes.iter_mut().for_each(|k| k.from = k.from.map(to));
-            if single.is_some() {
-                t.at = to(t.at);
-            }
-        }
-        Ok(gone.then_some(old))
+        self.excise(old)?;
+        let to = |x: u64| if x >= old.1 { x - (old.1 - old.0) } else { x };
+        t.relocate(&to);
+        t.at = to(t.at);
+        Ok(Some(old))
     }
-    /// The comp as audio, behind what `out` has so far.
-    fn write_comp(&self, t: &Takes, out: &mut Build) -> Result<()> {
-        let first = out.frames();
-        let mut reader = self.media.reader()?;
-        let joins = t.joins();
-        let mut next = joins.iter().peekable();
-        let mut at = 0;
-        for (_, b, take) in t.regions() {
-            let end = next.peek().filter(|j| j.0 == b).map_or(b, |j| b - j.1);
-            // The part of this region where nothing else sounds.
-            while at < end {
-                let (to, from) = match take.map(|k| &t.takes[k]) {
-                    Some(t) if at < t.start => (t.start, None),
-                    Some(t) if at < t.end() => (t.end(), t.from.map(|f| f + at - t.start)),
-                    _ => (end, None),
-                };
-                let len = to.min(end) - at;
-                match from {
-                    Some(from) => out.reuse(from, len),
-                    None => {
-                        out.reserve(len)?.rest()?;
-                    }
-                }
-                at += len;
-            }
-            let Some(&(mid, half)) = next.next_if(|j| j.0 == b) else {
-                continue;
-            };
-            if half == 0 {
-                continue;
-            }
-            let after = t.comp[t.region_at(mid)].take.map(usize::from);
-            let (from, to) = (mid - half, mid + half);
-            let mut read = |take: Option<usize>| -> Result<Vec<f32>> {
-                let mut x = vec![0f32; half as usize * 4];
-                let Some(t) = take.map(|k| &t.takes[k]) else {
-                    return Ok(x);
-                };
-                let (a, b) = (from.max(t.start), to.min(t.end()));
-                if a < b {
-                    let part = (a - from) as usize * 2..(b - from) as usize * 2;
-                    let from = t.from.context("Missing audio of a take")?;
-                    reader.read(from + a - t.start, &mut x[part])?;
-                }
-                Ok(x)
-            };
-            let (mut x, y) = (read(take)?, read(after)?);
-            for (i, (x, y)) in x.chunks_exact_mut(2).zip(y.chunks_exact(2)).enumerate() {
-                let (up, down) = join_gains(i as u64, half * 2);
-                x[0] = x[0] * down + y[0] * up;
-                x[1] = x[1] * down + y[1] * up;
-            }
-            out.reserve(half * 2)?.write(0, &x)?;
-            at = to;
-        }
-        ensure!(out.frames() - first == t.len, "The comp has a gap");
+    /// Take a stretch that nothing needs out of the media.
+    fn excise(&mut self, (a, b): (u64, u64)) -> Result<()> {
+        let mut out = Build::new(&self.media, a);
+        out.reuse(b, self.media.frames - b);
+        self.media = Arc::new(out.finish()?);
+        self.closed((a, b));
         Ok(())
     }
     /// The notes of a comp in its place in the track's sequence.
@@ -790,31 +782,7 @@ impl Track {
         let size = tick(t.len).max(1);
         let old = seq.tick_at(t.at, swing).round() as u32;
         let (was, shift) = t.grown.map_or((size, 0), |g| (tick(g.0), g.1));
-        // The comp as it is, with edits that were made in the piano roll.
-        let mut notes = seq.part(old, old + was);
-        notes.iter_mut().for_each(|n| n.tick += shift);
-        let all = [(0, t.len)];
-        for &(a, b) in if was == 0 { &all[..] } else { changed } {
-            let (ta, tb) = (tick(a), tick(b).min(size));
-            // What was struck here goes, and what rings into it ends.
-            notes.retain(|n| n.tick < ta || n.tick >= tb);
-            for n in notes.iter_mut().filter(|n| n.tick < ta) {
-                clip_note(n, ta);
-            }
-            for (from, to, take) in t.regions() {
-                let (from, to) = (from.max(a), to.min(b));
-                let Some(take) = take.filter(|_| from < to) else {
-                    continue;
-                };
-                let (from, to) = (tick(from), tick(to).min(size));
-                let own = t.takes[take].notes.iter();
-                notes.extend(own.filter(|n| (from..to).contains(&n.tick)).map(|n| {
-                    let mut n = *n;
-                    clip_note(&mut n, to);
-                    n
-                }));
-            }
-        }
+        let notes = rewritten(t, &seq, (old, was, shift), changed);
         let range = (t.at, t.at + t.grown.map_or(t.len, |g| g.0));
         let alone = !self.lane.others(p).any(|c| c.needs(range));
         let last = !self.lane.others(p).any(|c| c.needs((t.at, u64::MAX / 4)));
@@ -841,10 +809,7 @@ impl Track {
             tick: n.tick + base,
             ..n
         }));
-        ensure!(
-            seq.notes.len() <= MAX_NOTES,
-            "This track holds {MAX_NOTES} notes"
-        );
+        seq.holds(0)?;
         seq.tidy();
         t.at = seq.frame(base, swing);
         // Rounding may leave the last bar a frame short.
@@ -854,6 +819,73 @@ impl Track {
             x.len = x.len.min(t.len - x.start);
         }
         self.renote(seq)
+    }
+    /// The same for a clip with a phrase of its own, which grows with the comp.
+    /// A new clip gets one. Returns how the clip looks at it.
+    fn compose_phrase(
+        &mut self,
+        t: &mut Takes,
+        p: Place,
+        changed: &[(u64, u64)],
+    ) -> Result<Box<clips::View>> {
+        let mut seq = self.sequence()?;
+        let (bpm, swing) = (seq.bpm, self.lane.swing);
+        let size = ticks(t.len, bpm).max(1);
+        let old = seq.tick_at(t.at, swing).round() as u32;
+        let (was, shift) = t.grown.map_or((size, 0), |g| (ticks(g.0, bpm), g.1));
+        let c = self.lane.at_place(p).context("Select a clip")?;
+        let (base, notes, phrase, view);
+        match c.notes.clone() {
+            None => {
+                // Its place among the sixteenths stays, for the swing.
+                let phase = (old + (PAIR - shift % PAIR) % PAIR) % PAIR;
+                notes = rewritten(t, &seq, (old, 0, shift), changed);
+                let bars = (phase + size).div_ceil(BAR);
+                phrase = self.add_phrase(&mut seq, bars, 0, [])?;
+                base = phrase.start() + phase;
+                view = Box::new(clips::View {
+                    phrase: phrase.id,
+                    ..Default::default()
+                });
+            }
+            Some(v) => {
+                let own = *seq.phrase(v.phrase).context("Missing notes of a clip")?;
+                let place = old.saturating_sub(own.start());
+                let front = shift.saturating_sub(place).div_ceil(BAR);
+                let end = (place + size).saturating_sub(shift);
+                let back = end.saturating_sub(own.ticks()).div_ceil(BAR);
+                self.grow(own.id, front, back)?;
+                seq = self.sequence()?;
+                phrase = *seq.phrase(own.id).context("Missing notes of a clip")?;
+                let old = phrase.start() + front * BAR + place;
+                base = old - shift;
+                notes = rewritten(t, &seq, (old, was, shift), changed);
+                seq.notes.retain(|n| n.tick < old || n.tick >= old + was);
+                // Growing may have told the clip about its new bars.
+                let c = self.lane.at_place(p).context("Select a clip")?;
+                view = c.notes.clone().unwrap_or(v);
+            }
+        }
+        seq.notes.retain(|n| n.tick < base || n.tick >= base + size);
+        let inside = phrase.start()..base;
+        for n in seq.notes.iter_mut().filter(|n| inside.contains(&n.tick)) {
+            clip_note(n, base);
+        }
+        seq.notes.extend(notes.into_iter().map(|n| Note {
+            tick: n.tick + base,
+            ..n
+        }));
+        seq.holds(0)?;
+        seq.tidy();
+        t.at = seq.frame(base, swing);
+        // Rounding may leave the last bar a frame short.
+        t.len = t.len.min(seq.frame(phrase.end(), swing) - t.at);
+        for x in &mut t.takes {
+            x.start = x.start.min(t.len - 1);
+            x.len = x.len.min(t.len - x.start);
+        }
+        self.retape(seq)?;
+        Ok(view)
     }
     /// Other notes under the same settings.
     fn renote(&mut self, seq: Sequence) -> Result<()> {
@@ -917,17 +949,27 @@ impl Track {
         Ok(at)
     }
     /// Lay a pass over a clip that it touches. The clip grows to hold it.
-    fn admit(&self, c: &mut Clip, pass: &Pass) -> Result<(u64, u64)> {
+    fn admit(&mut self, c: &mut Clip, pass: &Pass) -> Result<(u64, u64)> {
         self.stack(c)?;
         let keys = self.takes_notes();
         let bpm = if keys { self.sequence()?.bpm } else { Bpm::MIN };
-        let mut t = c.takes.take().context("This clip has no takes")?;
+        let events = c.reel.is_some();
+        let t = c.takes.as_ref().context("This clip has no takes")?;
         // Where the comp begins on the timeline.
-        let zero = c.start as i64 - (c.offset - t.at) as i64;
+        let zero = c.start as i64 - (c.offset as i64 - t.at as i64);
+        if events && (t.at as i64) < zero - pass.start as i64 {
+            c.lead_in(zero.saturating_sub_unsigned(pass.start) as u64);
+        }
+        let mut t = c.takes.take().context("This clip has no takes")?;
+        t.remember();
         let a = pass.start as i64 - zero;
         let before = (-a).max(0) as u64;
         let after = (a + pass.len as i64 - t.len as i64).max(0) as u64;
         t.grow(before, after, if keys { ticks(before, bpm) } else { 0 });
+        if events {
+            // The content stays where it is, and the comp starts ahead of it.
+            t.at -= before;
+        }
         let at = (a + before as i64) as u64;
         let mut take = pass.take.clone();
         (take.start, take.len) = (at, pass.len);
@@ -956,9 +998,11 @@ impl Track {
             c.fade_out = None;
         }
         // Whatever is anchored to the source goes with it.
-        c.moved(before as i64);
+        if !events {
+            c.moved(before as i64);
+        }
         c.start = start.max(0) as u64;
-        c.offset = t.at + (start - left).max(0) as u64;
+        c.offset = (t.at as i64 + start - left).max(0) as u64;
         c.len = (end - start) as u64;
         c.takes = Some(t);
         Ok((at, at + pass.len))
@@ -982,10 +1026,57 @@ impl Track {
             .collect())
     }
 }
+/// Ranges of media after another one was cut out of it.
+fn relocated(mut all: Vec<(u64, u64)>, gone: Option<(u64, u64)>) -> Vec<(u64, u64)> {
+    if let Some((a, b)) = gone {
+        for r in all.iter_mut().filter(|r| r.0 >= b) {
+            *r = (r.0 - (b - a), r.1 - (b - a));
+        }
+    }
+    all
+}
 /// Gains of the side that comes and the one that goes, `i` frames into a join.
 /// Their squares always add up to one.
 pub fn join_gains(i: u64, len: u64) -> (f32, f32) {
     ((i as f32 + 0.5) / len as f32 * std::f32::consts::FRAC_PI_2).sin_cos()
+}
+/// The notes of a comp with ticks from its start, where only the takes between
+/// some frames are written again. `old` says where on the tape it was, how long
+/// in ticks, and how many have been put before it since.
+fn rewritten(
+    t: &Takes,
+    seq: &Sequence,
+    (old, was, shift): (u32, u32, u32),
+    changed: &[(u64, u64)],
+) -> Vec<Note> {
+    let tick = |f: u64| ticks(f, seq.bpm);
+    let size = tick(t.len).max(1);
+    // The comp as it is, with edits that were made in the piano roll.
+    let mut notes = seq.part(old, old + was);
+    notes.iter_mut().for_each(|n| n.tick += shift);
+    let all = [(0, t.len)];
+    for &(a, b) in if was == 0 { &all[..] } else { changed } {
+        let (ta, tb) = (tick(a), tick(b).min(size));
+        // What was struck here goes, and what rings into it ends.
+        notes.retain(|n| n.tick < ta || n.tick >= tb);
+        for n in notes.iter_mut().filter(|n| n.tick < ta) {
+            clip_note(n, ta);
+        }
+        for (from, to, take) in t.regions() {
+            let (from, to) = (from.max(a), to.min(b));
+            let Some(take) = take.filter(|_| from < to) else {
+                continue;
+            };
+            let (from, to) = (tick(from), tick(to).min(size));
+            let own = t.takes[take].notes.iter();
+            notes.extend(own.filter(|n| (from..to).contains(&n.tick)).map(|n| {
+                let mut n = *n;
+                clip_note(&mut n, to);
+                n
+            }));
+        }
+    }
+    notes
 }
 fn clip_note(n: &mut Note, end: u32) {
     if n.tick + n.len > end {
@@ -1010,6 +1101,14 @@ impl Session {
         let keys = t.takes_notes();
         let bpm = if keys { t.sequence()?.bpm } else { Bpm::MIN };
         t.lane.clips.retain(|c| !c.is_blank());
+        // Every repeat of a clip may get other notes now.
+        for j in 0..t.lane.clips.len() {
+            let c = &t.lane.clips[j];
+            let hit = |p: &Pass| p.len > 0 && meet((c.start, c.end()), (p.start, p.start + p.len));
+            if !c.silent && passes.iter().any(hit) {
+                t.write_out(Place::Clip(j))?;
+            }
+        }
         // Clips by a number of their own, as their order changes on the way.
         let mut clips: Vec<(usize, Clip)> = std::mem::take(&mut t.lane.clips)
             .into_iter()
@@ -1061,7 +1160,9 @@ impl Session {
             let j = place(*id).context("Missing clip")?;
             let len = t.lane.clips[j].takes.as_ref().map_or(0, |t| t.len);
             let ranges: Vec<_> = ranges.iter().map(|r| (r.0, r.1.min(len))).collect();
-            t.compose(Place::Clip(j), &ranges)?;
+            let renders = t.renders(Place::Clip(j));
+            let gone = t.compose(Place::Clip(j), &ranges)?;
+            t.forget(relocated(renders, gone))?;
         }
         t.lane.settle_clips();
         let mut out: Vec<usize> = changed.iter().filter_map(|c| place(c.0)).collect();
@@ -1213,47 +1314,34 @@ impl Session {
         t.resume(p)?;
         let c = t.lane.at_place_mut(p).context("Select a clip")?;
         let takes = c.takes.as_mut().context("This clip has no takes")?;
+        takes.remember();
         let changed = edit(takes)?;
-        t.compose(p, &changed)?;
+        let renders = t.renders(p);
+        let gone = t.compose(p, &changed)?;
+        t.forget(relocated(renders, gone))?;
         self.tracks[track] = t;
         Ok(())
     }
-    /// Make a clip an ordinary one that plays its comp. The takes stay until
-    /// they are removed.
+    /// Keep what the comp plays and let go of its takes. Audio that is chosen
+    /// stays as events. Takes of notes stay below what was written, until they
+    /// are removed.
     pub fn flatten_takes(&mut self, track: usize, p: Place) -> Result<()> {
         let t = self.takes(track, p)?;
         ensure!(!t.flat, "This comp is written out already");
-        let mut t = self.tracks[track].clone();
-        let c = t.lane.at_place(p).context("Select a clip")?.clone();
-        let mut takes = c.takes.clone().context("This clip has no takes")?;
-        if let Some(k) = takes.whole().filter(|_| !t.takes_notes()) {
-            // It gets audio of its own, so that later edits never meet a take.
-            let (from, len) = (takes.at, takes.len);
-            debug_assert_eq!(takes.takes[k].from, Some(from));
-            let mut out = Build::new(&t.media, t.media.frames);
-            ensure!(
-                t.media.frames + len <= MAX_MEDIA,
-                "This track has no room for another copy"
-            );
-            let at = out.frames();
-            out.reuse(from, len);
-            t.media = Arc::new(out.finish()?);
-            takes.at = at;
+        if !self.tracks[track].takes_notes() {
+            return self.drop_takes(track, p);
         }
-        takes.flat = true;
-        let by = takes.at as i64 - c.takes.as_ref().map_or(0, |t| t.at as i64);
+        let mut t = self.tracks[track].clone();
         let c = t.lane.at_place_mut(p).context("Select a clip")?;
-        c.moved(by);
-        c.takes = Some(takes);
+        c.takes.as_mut().context("This clip has no takes")?.flat = true;
         self.tracks[track] = t;
         Ok(())
     }
     /// Let go of the takes. The clip goes on playing what it does.
     pub fn drop_takes(&mut self, track: usize, p: Place) -> Result<()> {
         let mut t = self.tracks.get(track).context("Select a clip")?.clone();
-        let c = t.lane.at_place_mut(p).context("Select a clip")?;
-        let old = c.takes.take().context("This clip has no takes")?;
-        t.reclaim(old.takes.iter())?;
+        let old = t.leave_takes(p)?;
+        t.reclaim(old.iter())?;
         self.tracks[track] = t;
         Ok(())
     }
@@ -1272,14 +1360,27 @@ impl Session {
             .context("Choose one of the takes")?
             .clone();
         let heard: Vec<_> = takes.regions().filter(|r| r.2 == Some(k)).collect();
+        takes.remember();
         takes.remove(k)?;
-        if !heard.is_empty() && !takes.flat {
+        let flat = takes.flat;
+        let mut renders = t.renders(p);
+        t.renumber(p, k);
+        if !heard.is_empty() && !flat {
             let changed: Vec<_> = heard.iter().map(|r| (r.0, r.1)).collect();
-            if let Some((a, b)) = t.compose(p, &changed)?.filter(|c| gone.from >= Some(c.1)) {
+            let cut = t.compose(p, &changed)?;
+            renders = relocated(renders, cut);
+            if let Some((a, b)) = cut.filter(|c| gone.from >= Some(c.1)) {
                 gone.from = gone.from.map(|f| f - (b - a));
             }
+        } else {
+            if let Some(t) = t.lane.at_place_mut(p).and_then(|c| c.takes.as_mut()) {
+                t.was = None;
+            }
+            t.relink(p);
         }
-        t.reclaim([&gone].into_iter())?;
+        // What was imported may still be wanted: only recordings go.
+        renders.extend(gone.range().filter(|_| !gone.file.is_empty()));
+        t.forget(renders)?;
         self.tracks[track] = t;
         Ok(())
     }

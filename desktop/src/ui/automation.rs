@@ -186,13 +186,16 @@ impl Studio {
                 let source = ((px - x(c.start)).max(0.) as f64 * per_px) as usize;
                 let first = (source + c.offset as usize) / PEAK;
                 let last = (first + (per_px * 2.) as usize / PEAK + 1).min(t.media.peaks.len());
-                if first < last {
-                    let step = ((last - first) / 16).max(1);
-                    let peak = t.media.peaks[first..last]
-                        .iter()
-                        .step_by(step)
-                        .copied()
-                        .fold(0f32, f32::max);
+                let held = c.reel.is_some();
+                if first < last || held {
+                    let from = source as u64 + c.offset;
+                    let peak = if held {
+                        c.crest(&t.media, (from, from + (per_px * 2.) as u64))
+                    } else {
+                        let step = ((last - first) / 16).max(1);
+                        let part = t.media.peaks[first..last].iter().step_by(step);
+                        part.copied().fold(0f32, f32::max)
+                    };
                     let half = peak.min(1.) * plot.height() * 0.42;
                     p.vline(
                         px,

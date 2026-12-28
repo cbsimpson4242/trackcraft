@@ -591,7 +591,10 @@ impl Studio {
         };
         let mut clip = t.lane.clips[j].clone();
         let before = clip.clone();
-        let media = t.media.frames;
+        let media = match clip.reel {
+            Some(_) => t.room(&clip),
+            None => t.media.frames,
+        };
         Grid::new("position").num_columns(3).show(ui, |ui| {
             let room = MAX_FRAMES - clip.len;
             position_row(ui, "Start", &mut clip.start, 0..=room);

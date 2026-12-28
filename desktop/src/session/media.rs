@@ -197,6 +197,10 @@ impl Media {
             loaded: Default::default(),
         }))
     }
+    /// Whether parts of it lie behind the file at its path.
+    pub(super) fn pieced(&self) -> bool {
+        !self.layout.pieces.is_empty()
+    }
     /// The file that holds the original audio. Stays the same while rendered
     /// audio is added.
     pub fn origin(&self) -> &Path {

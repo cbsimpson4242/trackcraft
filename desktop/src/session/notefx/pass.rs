@@ -143,6 +143,8 @@ pub struct Pass {
     span: Span,
     /// When the clip ends and only effects still sound.
     end: Time,
+    /// The source frame where that is.
+    limit: u64,
     now: Time,
     sounding: Vec<Sounding>,
     drawn: Drawn,
@@ -176,7 +178,7 @@ impl Pass {
         timing: Timing,
         accent: Option<Groove>,
         span: Span,
-        end: Time,
+        (end, limit): (Time, u64),
     ) -> Self {
         let engine = setup.engine();
         let now = setup.start(&engine);
@@ -193,6 +195,7 @@ impl Pass {
             accent,
             span,
             end,
+            limit,
             now,
             sounding: Vec::with_capacity(HELD),
             drawn: Drawn(Vec::with_capacity(if fx { Drawn::MOST } else { 0 })),
@@ -256,9 +259,10 @@ impl Pass {
         let wait = self.engine.wait;
         let until = self.timing.time(self.local(before)) + wait;
         let (span, timing, end) = (self.span, &self.timing, self.end);
+        let limit = self.limit;
         let place = |t: Time| {
             let at = timing.frame(t).max(span.from);
-            let at = if t <= end { at.min(span.to) } else { at };
+            let at = if t <= end { at.min(limit) } else { at };
             span.start + at - span.from
         };
         for id in self.stray.drain(..) {

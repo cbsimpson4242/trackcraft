@@ -39,9 +39,13 @@ const BLOCK: usize = 256;
 type Frame = [f32; 2];
 
 #[cfg(test)]
+mod clip_tests;
+#[cfg(test)]
 mod cue_tests;
 #[cfg(test)]
 pub(crate) mod device_tests;
+#[cfg(test)]
+pub(crate) mod event_tests;
 #[cfg(test)]
 mod follow_tests;
 #[cfg(test)]
@@ -681,7 +685,7 @@ impl Graph {
                 duck: lane.duck,
                 told: None,
                 reel: deck::Reel::new(media, live),
-                clips: lane.clips.clone(),
+                clips: t.laid().into_owned(),
                 outside: None,
                 asleep: lane.rest.track,
                 hollow,

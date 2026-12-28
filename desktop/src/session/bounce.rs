@@ -225,6 +225,7 @@ impl Session {
                     self.bounceable(Spot::Track(i))?;
                     let own: Vec<usize> = own.iter().map(|c| c.1).collect();
                     let mut s = self.clone();
+                    s.tracks[i].cut_covered((0, MAX_FRAMES));
                     let lane = &mut s.tracks[i].lane;
                     // Slots that go along with the arrangement stay as they are.
                     for (j, c) in lane.clips.iter_mut().enumerate() {
@@ -881,8 +882,18 @@ impl Session {
         match spot {
             Spot::Track(i) => {
                 let feeds = self.outs_of(i) > 0;
-                let l = &mut self.tracks[i].lane;
+                let t = &mut self.tracks[i];
                 for take in own.iter().filter(|t| t.slot.is_none()) {
+                    // What lies under a clip stays unheard once that is mute.
+                    match take.range {
+                        Some(range) => t.cut_covered(range),
+                        None => {
+                            let spans = take.clips.iter().filter_map(|&j| t.lane.clips.get(j));
+                            let spans: Vec<_> = spans.map(|c| (c.start, c.end())).collect();
+                            spans.into_iter().for_each(|x| t.cut_covered(x));
+                        }
+                    }
+                    let l = &mut t.lane;
                     if let Some((from, to)) = take.range {
                         let mut clips = vec![];
                         for c in &l.clips {
@@ -919,6 +930,7 @@ impl Session {
                 };
                 if let Some((from, to)) = range {
                     for i in inside {
+                        self.tracks[i].cut_covered((from, to));
                         let clips = &mut self.tracks[i].lane.clips;
                         let parts = clips.iter().flat_map(|c| {
                             let quiet = c.slice(from, to).map(|mut c| {

@@ -18,6 +18,8 @@ mod bounce;
 mod census;
 #[path = "studio/clip.rs"]
 pub mod clip;
+#[path = "studio/clips.rs"]
+pub mod clips;
 #[path = "studio/commands.rs"]
 pub mod commands;
 #[path = "studio/comment.rs"]
@@ -41,6 +43,8 @@ mod engine;
 pub mod entry;
 #[path = "studio/envelope.rs"]
 pub mod envelope;
+#[path = "studio/events.rs"]
+pub mod events;
 #[cfg(test)]
 #[path = "studio/follow_tests.rs"]
 pub mod follow_tests;
@@ -219,6 +223,8 @@ struct Revision {
     session: Session,
     track: usize,
     clip: usize,
+    /// Events of that clip that were chosen.
+    chosen: Vec<usize>,
     id: u64,
 }
 struct Drag {
@@ -282,6 +288,7 @@ pub struct Studio {
     mix: mix::MixState,
     live: launch::Live,
     wave: clip::Wave,
+    events: events::Events,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -403,10 +410,12 @@ impl Studio {
             mix: Default::default(),
             live: Default::default(),
             wave: Default::default(),
+            events: Default::default(),
             now: Revision {
                 session,
                 track: 0,
                 clip: 0,
+                chosen: vec![],
                 id: 0,
             },
             title,
@@ -508,6 +517,7 @@ impl Studio {
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
+            || self.events_active()
             || self.patch_settles()
             || self.recording()
             || self.tape.is_open()
@@ -567,6 +577,7 @@ impl Studio {
         self.tape_tick()?;
         self.take_tick()?;
         self.wave_tick()?;
+        self.events_tick()?;
         self.roll_tick();
         self.piano_tick();
         self.midi_tick()
@@ -681,6 +692,11 @@ impl Studio {
             self.now.session.settle_folders();
         }
         self.now.session.settle_plugins();
+        // Notes live in clips from the first edit on, whatever it was.
+        let s = &mut self.now.session;
+        if let Err(e) = s.use_phrases_everywhere().and_then(|()| s.tidy_phrases()) {
+            self.status = format!("{e:#}");
+        }
         self.arrange_follow(&base.session);
         self.undo.push(base, label);
         self.redo.clear();
@@ -727,7 +743,7 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
-        if let Some(hit) = self.hit(x, y) {
+        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
@@ -784,6 +800,7 @@ impl Studio {
                             | FadeIn(..)
                             | FadeOut(..)
                             | Wave(_)
+                            | Action::Event(_)
                             | Amount(_)
                             | Mix(_)
                             | Feedback(_)
@@ -792,6 +809,10 @@ impl Studio {
                     ),
                 "Stop the performance before editing"
             );
+            if let Action::Event(part) = hit.action {
+                return self.events_press(part, hit, x, y);
+            }
+            self.events.focus = false;
             if let Grid(part) = hit.action {
                 self.focus_panel();
                 return self.grid_press(part, x, y);
@@ -830,7 +851,7 @@ impl Studio {
                     self.inspector.focus = false;
                     return self.head_press(session::folders::Row::Track(i), x, y);
                 }
-                Clip(..) | Left(..) | Right(..) if self.midi.roll.mods.alt => {
+                Clip(..) | Left(..) | Right(..) if mods.alt && !mods.ctrl => {
                     // Marks time over clips as well as beside them.
                     self.inspector.focus = false;
                     return self.arrange_press(arrange::Part::Field, x, y);
@@ -936,6 +957,7 @@ impl Studio {
         let Some(d) = &self.drag else {
             self.roll_hover(x, y);
             self.wave_hover(x);
+            self.events_hover(x, y);
             return;
         };
         if matches!(d.hit.action, Roll(_)) {
@@ -946,6 +968,10 @@ impl Studio {
             self.wave_motion(x, y);
             return;
         }
+        if self.events_motion(x, y) {
+            return;
+        }
+        let Some(d) = &self.drag else { return };
         let dx = x - d.x;
         let dy = d.y - y;
         if !d.changed && dx.abs().max(dy.abs()) < 2. {
@@ -956,6 +982,10 @@ impl Studio {
             self.curve_motion(x, y);
             return;
         }
+        if self.clip_pull(x) {
+            return;
+        }
+        let Some(d) = &self.drag else { return };
         if matches!(a, Clip(..)) {
             self.arrange_drag(x, y);
             return;
@@ -971,32 +1001,6 @@ impl Studio {
         let base = &d.base.session;
         match a {
             Seek => self.cursor = self.at(x),
-            Left(i, j) | Right(i, j) => {
-                let t = &base.tracks[i];
-                let c = &t.lane.clips[j];
-                let mut out = c.clone();
-                let (min, max) = c.elastic_bounds().unwrap_or((0, t.room(c)));
-                match a {
-                    Left(..) => {
-                        let start = self
-                            .grid(c.start as f64 + dt)
-                            .clamp(c.start.saturating_sub(c.offset - min), c.end() - 1);
-                        out.offset = c.offset + start - c.start;
-                        out.len = c.end() - start;
-                        out.start = start;
-                    }
-                    _ => {
-                        out.len = self
-                            .grid(c.end() as f64 + dt)
-                            .saturating_sub(c.start)
-                            .clamp(
-                                1,
-                                (max.saturating_sub(c.offset).max(1)).min(MAX_FRAMES - c.start),
-                            )
-                    }
-                }
-                self.now.session.tracks[i].lane.clips[j] = out;
-            }
             FadeIn(i, j) | FadeOut(i, j) => {
                 let c = &base.tracks[i].lane.clips[j];
                 let least = dt / dx as f64 * 6.;
@@ -1060,6 +1064,9 @@ impl Studio {
             if matches!(a, Wave(_)) {
                 return self.wave_release(d);
             }
+            if matches!(a, Action::Event(_)) {
+                return self.events_release(d);
+            }
             if matches!(a, Action::Tempo(pace::Part::Speed | pace::Part::Meter(_))) {
                 return self.tempo_release(d);
             }
@@ -1070,7 +1077,7 @@ impl Studio {
                 }
                 return Ok(());
             }
-            if self.hand_released(&d) || self.arrange_drop(&d)? {
+            if self.hand_released(&d) || self.clip_pulled(&d)? || self.arrange_drop(&d)? {
                 return Ok(());
             }
             let seek = matches!(a, Seek | Roll(_));
@@ -1181,6 +1188,7 @@ impl Studio {
                 )
                 || matches!(a, Roll(Part::Do(k)) if k.views())
                 || matches!(a, Wave(clip::Part::Do(k)) if k.views())
+                || matches!(a, Action::Event(events::Part::Do(k)) if k.views())
                 || a == Undo && self.live_can_restore(self.undo.last().as_ref())
                 || a == Redo && self.live_can_restore(self.redo.last().as_ref()),
             "Stop the performance before editing"
@@ -1231,6 +1239,7 @@ impl Studio {
         match a {
             Roll(Part::Do(k)) => return self.roll_command(k),
             Wave(clip::Part::Do(k)) => return self.wave_command(k),
+            Action::Event(events::Part::Do(k)) => return self.events_command(k),
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),
@@ -1290,7 +1299,7 @@ impl Studio {
                 self.control.page.open = None;
                 // What was under the pointer may have left with the old page.
                 self.hover = self.hover.filter(|h| matches!(h, Tab(_)));
-                if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO].contains(&&*self.status) {
+                if self.tab == Tab::Notes && [roll::INTRO, clip::INTRO, events::INTRO].contains(&&*self.status) {
                     self.status.clear();
                 }
                 if self.status == patch::INTRO {
@@ -1301,7 +1310,9 @@ impl Studio {
                 self.panel.focus = None;
                 self.panel.tools.clear();
                 if tab == Tab::Notes {
-                    self.status = if self.wave_shown() {
+                    self.status = if self.events_shown() {
+                        events::INTRO
+                    } else if self.wave_shown() {
                         clip::INTRO
                     } else {
                         roll::INTRO
@@ -1515,10 +1526,11 @@ mod tests {
         let path = folder.path().join("demo.tcs");
         a.now.session.save(&path, false)?;
         let saved = Studio::new(Some(&path))?;
-        assert!(saved.now.session.tracks[0]
-            .lane
+        let notes = saved.now.session.tracks[0].content(session::takes::Place::Clip(0))?;
+        assert!(notes
             .notes
-            .contains(&(1, 61, 96)));
+            .iter()
+            .any(|n| (n.tick, n.key, n.velocity) == (session::STEP, 61, 96)));
         assert!(saved.now.session.tracks[1].lane.mute && saved.now.session.tracks[0].lane.solo);
         assert!(!saved.now.session.tracks[0].lane.chain[2].enabled);
         assert!(wave(&a, "edited")? == wave(&saved, "saved")?);

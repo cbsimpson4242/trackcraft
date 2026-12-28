@@ -16,7 +16,9 @@ use crate::{
 };
 use std::io::Cursor;
 
+mod clips;
 mod curves;
+mod events;
 mod strands;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
@@ -947,7 +949,10 @@ fn the_format_alone_carries_the_music() -> Result<()> {
         let t = b.tracks.iter().find(|t| t.lane.name == name);
         t.with_context(|| format!("{name} is missing"))
     };
-    for t in &s.tracks {
+    // Notes of other programs come in clips of their own.
+    let mut own = s.clone();
+    own.use_phrases_everywhere()?;
+    for t in &own.tracks {
         let (x, y) = (&t.lane, &find(&t.lane.name)?.lane);
         assert_eq!(x.volume, y.volume, "{}", x.name);
         assert!((x.pan - y.pan).abs() < 1e-9);
@@ -995,7 +1000,11 @@ fn the_format_alone_carries_the_music() -> Result<()> {
             // unknown to the format.
             q.notes.retain(|n| !n.ops.mute);
             q.notes.iter_mut().for_each(|n| n.ops = Default::default());
-            assert_eq!(Some(&q), y.sequence.as_ref());
+            let read = y.sequence.as_ref().context("no notes")?;
+            assert!(read.sounds_like(&q) && read.fx == q.fx);
+            assert_eq!(read.notes, q.notes, "{}", x.name);
+            let all = y.clips.iter().filter(|c| !c.is_blank());
+            assert!(all.clone().count() > 0 && all.clone().all(|c| c.notes.is_some()));
         }
         // Bent curves arrive as short straight pieces.
         for c in x.curves.iter().filter(|c| c.param != Param::Gain) {
@@ -1239,16 +1248,19 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
         (l.routing.sends[0].bus, l.routing.sends[0].level),
         (s.routing.buses[1].id, 0.5)
     );
-    // Seven beats of a loop of four that begins on its second.
+    // Seven beats of a loop of four that begins on its second, as one clip.
     let clips: Vec<_> = l
         .clips
         .iter()
         .inspect(|c| assert!(near(c.start, whole(c.start) as f64)))
         .map(|c| (whole(c.start), whole(c.len)))
         .collect();
-    assert_eq!(clips, [(3, 3), (6, 4), (12, 4)]);
+    assert_eq!(clips, [(3, 7), (12, 4)]);
+    let turn = l.clips[0].repeat().context("no loop")?;
+    assert_eq!((turn.from, turn.len), (0, BAR));
     assert!(near(l.clips[0].offset - l.clips[1].offset, 1.));
-    assert_eq!(l.clips[1].offset, l.clips[2].offset);
+    let laid: Vec<_> = s.tracks[0].laid().iter().map(|c| whole(c.start)).collect();
+    assert_eq!(laid, [3, 6, 12]);
     assert_eq!(
         (l.clips[0].cue().name.as_str(), l.clips[0].cue().color),
         ("Riff", 1)
@@ -1288,19 +1300,26 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
     let slot = l.slot(0).context("no slot")?;
     assert_eq!((slot.len, slot.cue().looped), (beats(2.), true));
     assert_eq!(s.scene(0).name, "One");
-    // Three rounds of two events, each half a second for a beat.
+    // Three rounds of two events in one clip, each half a second for a beat.
     let l = &s.tracks[1].lane;
-    let clips: Vec<_> = l
-        .clips
+    assert_eq!(l.clips.len(), 1);
+    let c = &l.clips[0];
+    let turn = c.reel.as_ref().and_then(|r| r.repeat).context("no loop")?;
+    assert!((turn.frames() - 8. * exact).abs() < 0.01);
+    let laid = s.tracks[1].laid();
+    let clips: Vec<_> = laid
         .iter()
         .inspect(|c| assert!(near(c.start, whole(c.start) as f64)))
+        // Rounds are not whole frames, so now and then one is held.
+        .filter(|c| c.len > 1)
         .map(|c| (whole(c.start), whole(c.len)))
         .collect();
     assert_eq!(clips, [(0, 4), (5, 3), (8, 4), (13, 3), (16, 4), (21, 3)]);
-    assert!(l.clips[0].fade_in.is_some_and(|f| near(f.1 - f.0, 1.)));
-    assert!(l.clips[5].fade_out.is_some_and(|f| near(f.1 - f.0, 0.5)));
-    assert!(l.clips[1..].iter().all(|c| c.fade_in.is_none()));
-    let w = Warp::of(&l.clips[1])?;
+    assert!(c.fade_in.is_some_and(|f| near(f.1 - f.0, 1.)));
+    assert!(c.fade_out.is_some_and(|f| near(f.1 - f.0, 0.5)));
+    let events = c.events().context("no events")?;
+    assert!(events.iter().all(|c| c.fade_in.is_none()));
+    let w = Warp::of(&events[1])?;
     assert_eq!(w.anchors(), [(24_000, 0), (96_000, beats(3.))]);
     assert_eq!(w.beats(), Some(3.));
     // What was left out is said.

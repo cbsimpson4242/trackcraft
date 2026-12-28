@@ -21,7 +21,7 @@ use audio::{
 use session::{
     launcher::{Motion, Quantum},
     notefx::{Play, Timing},
-    takes::Pass as Shot,
+    takes::{Pass as Shot, Place},
     Clip as Region, Track,
 };
 use std::time::Duration;
@@ -580,9 +580,13 @@ impl Studio {
             let slot = self.take_place(item);
             match item.file {
                 None => {
-                    let mut s = self.now.session.clone();
+                    let mut s = self.now.session.phrased()?;
                     s.lay_in_slot(item.track, slot, &[shot], false)?;
                     p.bank(item.track, old, &s.tracks[item.track], &self.now.session)?;
+                    // What comes next is compared with what the engine has.
+                    if let Some(base) = &mut self.live.base {
+                        base.tracks[item.track] = s.tracks[item.track].clone();
+                    }
                 }
                 Some((reel, file)) => {
                     let mut t = old.clone();
@@ -773,12 +777,13 @@ impl Studio {
         let (i, since) = (dub.track, dub.since);
         let t = &self.now.session.tracks[i];
         let (seq, play) = (t.sequence()?, self.now.session.play);
-        let mut added = vec![];
+        let mut added: Vec<(usize, Vec<Note>)> = vec![];
         for (_, n) in played {
             let time = |tick: u32| since + Duration::from_secs_f64(tick as f64 / Dub::RATE);
             let from = clock.frame_at(time(n.tick)).unwrap_or(0.).round() as u64;
             let e = dub.played.iter().rev().find(|e| e.frame <= from);
-            let Some((e, clip)) = e.and_then(|e| Some((e, e.clip.as_ref()?))) else {
+            let known = e.and_then(|e| Some((e, e.clip.as_ref()?, e.slot?)));
+            let Some((e, clip, slot)) = known else {
                 continue;
             };
             let motion = Motion::new(clip, e.bpm);
@@ -794,11 +799,15 @@ impl Studio {
             let tick = timing.tick(source).round() as u32;
             let stop = timing.tick((source + len).min(last)).round() as u32;
             if tick < seq.ticks() {
-                added.push(Note {
+                let n = Note {
                     tick,
                     len: stop.min(seq.ticks()).saturating_sub(tick).max(1),
                     ..n
-                });
+                };
+                match added.iter_mut().find(|a| a.0 == slot) {
+                    Some(a) => a.1.push(n),
+                    None => added.push((slot, vec![n])),
+                }
             }
         }
         if added.is_empty() {
@@ -807,7 +816,10 @@ impl Studio {
         // One overdub is one undo step, however often the clip goes round.
         let whole = dub.merged == Some(self.now.id) && self.saved != self.now.id;
         let mut next = self.now.clone();
-        next.session.add_notes(i, &added)?;
+        next.session.use_phrases_everywhere()?;
+        for (slot, notes) in &added {
+            next.session.overdub(i, Place::Slot(*slot), notes)?;
+        }
         let base = std::mem::replace(&mut self.now, next);
         if whole {
             self.serial += 1;
@@ -820,7 +832,7 @@ impl Studio {
             dub.merged = Some(self.now.id);
         }
         self.rebuild()?;
-        let n = added.len();
+        let n: usize = added.iter().map(|a| a.1.len()).sum();
         self.status = format!("{n} note{} added", if n == 1 { "" } else { "s" });
         Ok(())
     }

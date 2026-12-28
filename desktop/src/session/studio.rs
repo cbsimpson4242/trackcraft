@@ -78,6 +78,9 @@ impl Lane {
     /// follow the tempo of the arrangement, while slots are at one tempo.
     pub fn launched(&self, i: usize) -> Option<Cow<'_, Clip>> {
         let c = self.slot(i)?;
+        if self.slots.is_none() && c.notes.is_some() {
+            return Some(Cow::Owned(self.for_slot(c)));
+        }
         Some(match &self.sequence {
             Some(seq) if c.flow.is_some() => Cow::Owned(c.loose(seq.bpm, self.swing)),
             _ => Cow::Borrowed(c),

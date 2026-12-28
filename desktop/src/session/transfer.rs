@@ -125,6 +125,7 @@ impl Session {
         );
         let mut out = vec![];
         let mut last = None;
+        let mut carry = super::clips::Carry::default();
         for (below, from, list) in &clips.lanes {
             // As far below as it was, or else on the next track that will do.
             let mut to = track + below;
@@ -168,7 +169,7 @@ impl Session {
             }
             last = Some(to);
             for c in list {
-                let mut c = self.graft(to, from, c)?;
+                let mut c = self.graft_with(to, from, c, &mut carry)?;
                 c.start += at;
                 let lane = &mut self.tracks[to].lane;
                 lane.clips.retain(|c| !c.is_blank());

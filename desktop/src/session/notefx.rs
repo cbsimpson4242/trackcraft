@@ -2173,6 +2173,8 @@ pub struct Aside {
 /// Everything about a track that its passes share.
 pub struct Plan {
     notes: Vec<Note>,
+    /// Which of them belong together, for clips with notes of their own.
+    phrases: Vec<clips::Phrase>,
     fx: Chain,
     play: Play,
     sections: Arc<[Section]>,
@@ -2299,6 +2301,10 @@ impl Part {
     pub fn flow(&self) -> Option<&Flow> {
         self.clips[0].flow.as_ref()
     }
+    /// Whether what it holds at its end rings on.
+    pub fn rings(&self) -> bool {
+        self.clips.last().is_some_and(Clip::rings)
+    }
     /// The span on a clock that is `shift` ahead of the timeline.
     pub fn span(&self, shift: u64) -> Span {
         Span {
@@ -2398,6 +2404,8 @@ impl Plan {
             || groove && t.lane.clips.iter().any(|c| !c.straight)
             || groove && t.lane.slots.iter().flatten().flatten().any(|c| !c.straight)
             || t.flows()
+            // The audio of a clip ends with it.
+            || t.lane.all_clips().any(Clip::rings)
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
         let groove = Some(play.groove).filter(|g| g.audible() && !seq.straight);
@@ -2411,6 +2419,7 @@ impl Plan {
         }
         let mut plan = Self {
             notes: seq.notes.clone(),
+            phrases: seq.phrases.clone(),
             fx: Chain(seq.fx.0.iter().map(bare).collect()),
             play,
             sections,
@@ -2469,6 +2478,7 @@ impl Plan {
         let swing = |p: &Self| p.straight.swing;
         (&self.notes, &self.fx, self.play, self.seed, self.bpm)
             == (&other.notes, &other.fx, other.play, other.seed, other.bpm)
+            && self.phrases == other.phrases
             && swing(self) == swing(other)
             && self.groovy.is_some() == other.groovy.is_some()
             && self.sections == other.sections
@@ -2602,6 +2612,38 @@ impl Plan {
     }
     /// The same for a clip that runs along the tempo map.
     pub fn pass_along(&self, span: Span, flow: Option<&Flow>) -> Pass {
+        self.pass_over(span, flow, false)
+    }
+    /// Frames that a note can go on after the end of a clip that lets it ring.
+    pub fn longest_note(&self) -> u64 {
+        let longest = self.notes.iter().map(|n| n.len).max().unwrap_or(0);
+        self.longest((longest + 2 * PPQ) as Time * SUB)
+    }
+    /// The notes of the phrases that a stretch of the tape lies in, from the
+    /// number of the first on. Nothing outside of them can be told in it.
+    fn own_notes(&self, first: Time, last: Time) -> std::ops::Range<usize> {
+        if self.phrases.is_empty() {
+            return 0..self.notes.len();
+        }
+        let at = |t: Time| {
+            let k = self
+                .phrases
+                .partition_point(|p| p.start() as Time * SUB <= t);
+            &self.phrases[k.max(1) - 1]
+        };
+        let (from, to) = (at(first).start(), at((last - 1).max(first)).end());
+        self.notes.partition_point(|n| n.tick < from)..self.notes.partition_point(|n| n.tick < to)
+    }
+    /// What random choices know the start of a note by.
+    fn mark(&self, tick: u32) -> u64 {
+        let k = self.phrases.partition_point(|p| p.start() <= tick);
+        match k.checked_sub(1).map(|k| &self.phrases[k]) {
+            Some(p) => (tick as i64 - p.start() as i64 + p.base as i64) as u64,
+            None => tick as u64,
+        }
+    }
+    /// The same, where notes that are held at the end may ring on.
+    pub fn pass_over(&self, span: Span, flow: Option<&Flow>, ring: bool) -> Pass {
         let timing = self.groovy.as_ref().filter(|_| !span.straight);
         let accent = timing.is_some() && self.play.groove.accent > 0;
         let timing = timing.unwrap_or(&self.straight).along(flow);
@@ -2624,7 +2666,7 @@ impl Plan {
             }
             let whole = (a, b);
             let a = if on < span.from { first } else { a };
-            let b = if off > span.to { last } else { b }.max(a + 1);
+            let b = if off > span.to && !ring { last } else { b }.max(a + 1);
             end = end.max(b);
             // A note that comes in late or ends early keeps its place on
             // the curves.
@@ -2637,7 +2679,7 @@ impl Plan {
         };
         // Whether anything played at the last attack, and at this one.
         let (mut previous, mut now, mut tick) = (false, None, 0);
-        for n in &self.notes {
+        for n in &self.notes[self.own_notes(first, last)] {
             if n.tick != tick {
                 previous = now.take().unwrap_or(previous);
                 tick = n.tick;
@@ -2646,7 +2688,7 @@ impl Plan {
             if o.mute {
                 continue;
             }
-            let id = hash(n.tick as u64, n.key as u64);
+            let id = hash(self.mark(n.tick), n.key as u64);
             let fill = || {
                 let at = timing.frame(n.tick as Time * SUB) as i64;
                 let at = span.song.frame(at - span.from as i64);
@@ -2699,7 +2741,11 @@ impl Plan {
             skip: None,
         };
         let accent = accent.then_some(self.play.groove);
-        Pass::new(input, setup, timing, accent, span, end)
+        let limit = match ring {
+            true => span.to.max(timing.frame(end)),
+            false => span.to,
+        };
+        Pass::new(input, setup, timing, accent, span, (end, limit))
     }
 }
 

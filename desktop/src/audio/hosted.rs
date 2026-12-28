@@ -417,7 +417,9 @@ pub(super) fn longest(s: &Session, cycle: bool) -> u64 {
     }
     let all = s.seats().into_iter().filter(|x| x.1);
     let most = all.map(|(_, _, p)| p.rings()).max().unwrap_or(0);
-    most.min(MAX_FRAMES.saturating_sub(s.end()))
+    // Notes may ring on behind the last clip.
+    let held = s.tracks.iter().map(|t| t.overhang()).max().unwrap_or(0);
+    (most + held).min(MAX_FRAMES.saturating_sub(s.end()))
 }
 /// Tell which plug-ins are on the same track, for those that share a process
 /// with their neighbours.

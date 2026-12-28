@@ -741,6 +741,8 @@ struct Entry {
     shapes: Vec<Clip>,
     origin: u64,
     rise: Option<(u64, bool)>,
+    /// What is held at its end rings on.
+    rings: bool,
 }
 impl Live {
     fn new(plan: Plan, t: &session::Track, hosted: bool) -> Result<Self> {
@@ -765,7 +767,7 @@ impl Live {
             Some(p) => p.tail(),
             None => player.tone(None, 0).ring(),
         };
-        let parts = Plan::parts(&t.lane.clips);
+        let parts = Plan::parts(&t.laid());
         let mut index = HashMap::new();
         for (i, p) in parts.iter().enumerate().filter(|(_, p)| !p.silent) {
             for c in &p.clips {
@@ -774,7 +776,13 @@ impl Live {
             }
         }
         Ok(Self {
-            reach: plan.tail() + ring,
+            reach: plan.tail()
+                + ring
+                + if t.lane.all_clips().any(Clip::rings) {
+                    plan.longest_note()
+                } else {
+                    0
+                },
             plan,
             player: Arc::new(player),
             moving: None,
@@ -1039,6 +1047,7 @@ impl Live {
             shapes: p.clips.clone(),
             origin: shift,
             rise,
+            rings: p.rings(),
         };
         self.enter(entry, at);
     }
@@ -1092,6 +1101,7 @@ impl Live {
                 }],
                 origin: start,
                 rise: None,
+                rings: c.rings() && !c.cue().looped,
             };
             self.enter(entry, at);
             if !self.jumped {
@@ -1150,7 +1160,7 @@ impl Live {
             |c: &Clip| c.fade_in.is_some() || c.fade_out.is_some() || !c.level.is_default();
         self.serial += 1;
         let flow = e.shapes.first().and_then(|c| c.flow.as_ref());
-        let mut pass = self.plan.pass_along(e.span, flow);
+        let mut pass = self.plan.pass_over(e.span, flow, e.rings);
         if let Some(stop) = e.stop {
             pass.close(stop);
         }

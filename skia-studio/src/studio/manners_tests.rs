@@ -197,10 +197,18 @@ fn a_projects_bytes_stay_the_same_until_something_new_is_used() -> Result<()> {
         a.tick()?;
     }
     assert!(text(&one)?.0 == before && !a.dirty(), "{}", a.status);
+    // An edit gives clips notes of their own. Beyond that, what is taken back
+    // leaves nothing behind.
+    a.now.session.phrased()?.save(&two, false)?;
+    let edited = text(&two)?.0;
     a.solo_safe_here()?;
-    a.now.session.save(&two, false)?;
+    a.now.session.save(&two, true)?;
     assert!(text(&two)?.1.contains("\"safe\":true"));
     a.solo_safe_here()?;
+    a.now.session.save(&two, true)?;
+    assert!(text(&two)?.0 == edited);
+    a.action(Undo)?;
+    a.action(Undo)?;
     a.now.session.save(&two, true)?;
     assert!(text(&two)?.0 == before);
     Ok(())

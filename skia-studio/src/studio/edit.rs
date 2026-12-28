@@ -75,6 +75,7 @@ impl Studio {
             Some(r) => r,
             None => self.now.clone(),
         };
+        draft.session.use_phrases_everywhere()?;
         edit(&mut draft)?;
         let stale = draft.session.stale_frames();
         if stale > 0 || !draft.session.time_same(&self.now.session) {
@@ -119,7 +120,7 @@ impl Studio {
             0 => "Off".into(),
             n => format!("{} ms", (n as f64 * 1000. / RATE as f64).round()),
         };
-        let reversed = c.elastic.as_ref().is_some_and(|w| w.reversed());
+        let reversed = c.stretch().is_some_and(|w| w.reversed());
         vec![
             tool("Edit", "Split all", "At cursor", false),
             tool("Edit", "Duplicate", "Ctrl D", false),

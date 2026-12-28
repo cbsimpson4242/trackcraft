@@ -295,7 +295,9 @@ fn meters_are_dragged_from_bar_to_bar() -> Result<()> {
     let mut a = Studio::new(None)?;
     a.now.session.add_meter(4 * 96_000, 7, 8)?;
     a.now.session.add_meter(4 * 96_000 + 3 * 84_000, 3, 4)?;
-    let (clips, steps) = (a.now.session.tracks[0].lane.clips.clone(), a.undo.len());
+    // The first edit gives the notes to clips and does nothing else to them.
+    let own = a.now.session.phrased()?;
+    let (clips, steps) = (own.tracks[0].lane.clips.clone(), a.undo.len());
     see(&mut a);
     let from = middle(find(&a, Action::Tempo(Part::Meter(1))));
     let bar = find(&a, Action::Tempo(Part::Strip)).w * (96_000. / a.span as f32);

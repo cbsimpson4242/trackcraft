@@ -384,6 +384,10 @@ impl Analysis {
         let least = Self::threshold(sense);
         self.onsets.iter().filter(move |o| o.strength >= least)
     }
+    /// The same with how strong each is.
+    pub fn strong(&self, sense: u8) -> Vec<(u64, f32)> {
+        self.found(sense).map(|o| (o.at, o.strength)).collect()
+    }
     pub fn onsets(&self, sense: u8) -> Vec<u64> {
         self.found(sense).map(|o| o.at).collect()
     }

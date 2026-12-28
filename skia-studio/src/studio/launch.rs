@@ -636,6 +636,7 @@ impl Studio {
             self.finish_write();
         }
         let mut next = self.now.clone();
+        next.session.use_phrases_everywhere()?;
         change(&mut next.session)?;
         let base = std::mem::replace(&mut self.now, next);
         if live {
@@ -941,10 +942,12 @@ impl Studio {
             return Ok(());
         }
         self.grid_change(status, |s| {
-            s.paste_slot(&t, &clip, to.0, to.1)?;
+            s.bring_slot(&t, &clip, to.0, to.1, !copy)?;
             if !copy {
-                let back = there.filter(|_| from.0 == to.0);
-                s.put_slot(from.0, from.1, back)?;
+                match there.as_ref().filter(|_| from.0 == to.0) {
+                    Some(back) => s.bring_slot(&t, back, from.0, from.1, true)?,
+                    None => s.put_slot(from.0, from.1, None)?,
+                }
             }
             Ok(())
         })?;
@@ -1278,7 +1281,7 @@ impl Studio {
             }
             Knob::Length => {
                 let clip = clip.context("This slot is empty")?;
-                let room = s.tracks[i].source_frames().saturating_sub(clip.offset);
+                let room = s.tracks[i].room(&clip).saturating_sub(clip.offset);
                 ensure!(room > 0, "Check the source range");
                 let least = stepped(0, at.bpm, 1).min(room);
                 let len = step(clip.len).clamp(least, room);
@@ -1549,9 +1552,22 @@ impl Studio {
                 self.grid_reveal();
                 Ok(())
             }
-            (Part::Cell(i, j), Some(Seek | Clip(..) | Left(..) | Right(..))) => {
+            (
+                part @ (Part::Cell(..) | Part::Scene(_)),
+                Some(
+                    Seek
+                    | Clip(..)
+                    | Left(..)
+                    | Right(..)
+                    | Action::Arrange(super::arrange::Part::Field),
+                ),
+            ) => {
                 let at = self.at(x);
-                self.arrange(i, j, at)
+                match part {
+                    Part::Cell(i, j) => self.arrange(i, j, at),
+                    Part::Scene(j) => self.scene_arrange(j, at),
+                    _ => Ok(()),
+                }
             }
             _ => {
                 if !matches!(g.part, Part::Across | Part::Down) {
@@ -1720,6 +1736,7 @@ impl Studio {
             Key::Stop(all) => self.halt((!all).then_some(i))?,
             Key::Back(all) => self.launch((!all).then_some(i), None)?,
             Key::Arm => self.arm(i)?,
+            Key::Arrange if self.live.head => self.scene_arrange(j, self.cursor)?,
             Key::Arrange => self.arrange(i, j, self.cursor)?,
             Key::Pin => self.pin(i, j)?,
             Key::Overdub => self.dub_toggle()?,
@@ -1798,7 +1815,11 @@ impl Studio {
             Key::Arrange => {
                 let live = self.live.running;
                 let live = live.then_some("Stop the performance first");
-                live.or_else(|| slot(i, j).is_none().then_some("This slot is empty"))
+                let any = || (0..s.tracks.len()).any(|i| slot(i, j).is_some());
+                live.or_else(|| match head {
+                    true => (!any()).then_some("This scene is empty"),
+                    false => empty,
+                })
             }
             Key::Stop(all) => {
                 let busy = |i: usize| self.live.owns(i) || self.live.queued(i) || self.taking(i);
@@ -1916,7 +1937,10 @@ impl Studio {
             // A take that could not be kept leaves silence.
             for e in &mut events {
                 let held = self.now.session.tracks.get(e.track);
-                let whole = |c: &Region| held.is_some_and(|t| c.offset + c.len <= t.media.frames);
+                let whole = |c: &Region| {
+                    let ends = |c: &Region, t: &session::Track| c.offset + c.len <= t.media.frames;
+                    held.is_some_and(|t| c.reel.is_some() || ends(c, t))
+                };
                 if e.clip.as_ref().is_some_and(|c| !whole(c)) {
                     (e.slot, e.clip, e.stop) = (None, None, true);
                 }

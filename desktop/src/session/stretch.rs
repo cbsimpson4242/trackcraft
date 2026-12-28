@@ -9,6 +9,7 @@
 //! lands on its frame exactly.
 #![allow(dead_code)] // Classic offers only part of this.
 use super::*;
+use crate::audio::automation::{self, Point};
 use std::{
     f64::consts::{PI, TAU},
     sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -797,8 +798,38 @@ pub(super) struct Recipe {
     pub cents: i32,
     /// (source frame, cents) added to `cents`.
     pub bend: Vec<(u64, i32)>,
+    /// How far resonances are moved, in cents.
+    pub formant: i32,
+    /// Curves of pitch and of resonances over source frames, added to those.
+    pub glide: Vec<Point>,
+    pub throat: Vec<Point>,
+}
+/// Cents either way at the ends of a pitch curve and of one of resonances.
+pub const GLIDE: f64 = 2400.;
+pub const THROAT: f64 = 1200.;
+fn cents_of(curve: &[Point], s: f64, range: f64) -> f64 {
+    let v = automation::value(curve, s.max(0.) as u64);
+    v.map_or(0., |v| (v as f64 * 2. - 1.) * range)
+}
+/// The points that say what a curve does between two source frames.
+fn about(curve: &[Point], (a, b): (u64, u64)) -> &[Point] {
+    let first = curve.partition_point(|p| p.at <= a).max(1) - 1;
+    let last = (curve.partition_point(|p| p.at <= b) + 1).min(curve.len());
+    &curve[first.min(last)..last]
+}
+fn rests(curve: &[Point], span: (u64, u64)) -> bool {
+    about(curve, span).iter().all(|p| p.value == 0.5)
 }
 impl Recipe {
+    /// Resonances are moved somewhere in this part.
+    fn shaped(&self, part: &Part) -> bool {
+        self.style.mode == Mode::Stretch && (self.formant != 0 || !rests(&self.throat, part.s))
+    }
+    /// By what they are moved around a source frame.
+    fn shape_at(&self, s: f64) -> f64 {
+        let cents = self.formant as f64 + cents_of(&self.throat, s, THROAT);
+        2f64.powf(cents.clamp(-2400., 2400.) / 1200.)
+    }
     fn cents_at(&self, s: f64) -> f64 {
         let b = &self.bend;
         let bend = match b.partition_point(|p| p.0 as f64 <= s) {
@@ -811,7 +842,8 @@ impl Recipe {
                 p.1 as f64 + f * (q.1 - p.1) as f64
             }
         };
-        (self.cents as f64 + bend).clamp(-3600., 3600.)
+        let glide = cents_of(&self.glide, s, GLIDE);
+        (self.cents as f64 + bend + glide).clamp(-3600., 3600.)
     }
     /// Speed changes pitch in this mode, so the pitch setting rests.
     fn varispeed(&self) -> bool {
@@ -820,6 +852,7 @@ impl Recipe {
     fn tuned(&self, part: &Part) -> bool {
         !self.varispeed()
             && (self.cents != 0
+                || !rests(&self.glide, part.s)
                 || !self.bend.is_empty()
                     && (self.cents_at(part.s.0 as f64) != 0.
                         || self.cents_at(part.s.1 as f64) != 0.
@@ -830,7 +863,7 @@ impl Recipe {
     }
     /// The part plays its source as it is.
     pub fn plain(&self, part: &Part) -> bool {
-        self.mirror.is_none() && part.span() == part.len() && !self.tuned(part)
+        self.mirror.is_none() && part.span() == part.len() && !self.tuned(part) && !self.shaped(part)
     }
     /// Whether `part` sounds the same as `other` did under `old`.
     pub fn same(&self, part: &Part, old: &Self, other: &Part) -> bool {
@@ -847,7 +880,9 @@ impl Recipe {
                 .filter(|b| (p.s.0..=p.s.1).contains(&b.0))
                 .copied()
                 .collect();
-            (r.cents_at(p.s.0 as f64), r.cents_at(p.s.1 as f64), inside)
+            let ends = (r.cents_at(p.s.0 as f64), r.cents_at(p.s.1 as f64));
+            let lines = (about(&r.glide, p.s).to_vec(), about(&r.throat, p.s).to_vec());
+            (ends, inside, r.formant, lines)
         };
         self.style == old.style
             && self.mirror == old.mirror
@@ -930,7 +965,10 @@ impl Clock {
         let varies = recipe
             .bend
             .windows(2)
-            .any(|w| w[0].1 != w[1].1 && (w[0].0 as f64) < b && w[1].0 as f64 > a);
+            .any(|w| w[0].1 != w[1].1 && (w[0].0 as f64) < b && w[1].0 as f64 > a)
+            || about(&recipe.glide, part.s)
+                .windows(2)
+                .any(|w| w[0].value != w[1].value);
         if !varies {
             return Self {
                 table: vec![],
@@ -1022,7 +1060,8 @@ impl Renderer {
             progress.step(x.len() as u64 / 2)?;
             emit(x)
         };
-        if part.span() == part.len() && !recipe.tuned(part) && recipe.style.mode != Mode::Grain {
+        let changed = recipe.tuned(part) || recipe.shaped(part);
+        if part.span() == part.len() && !changed && recipe.style.mode != Mode::Grain {
             let mut block = vec![0.; CHUNK * 2];
             for t in (0..part.len()).step_by(CHUNK) {
                 let n = (part.len() - t).min(CHUNK as u64) as usize;
@@ -1176,7 +1215,19 @@ impl Renderer {
             let s = part.s.0 as f64 + span as f64 * t / part.len() as f64;
             2f64.powf(recipe.cents_at(s) / 1200.)
         };
-        let formants = recipe.style.formants && recipe.tuned(part);
+        let formants = recipe.style.formants && recipe.tuned(part) || recipe.shaped(part);
+        // How far resonances have to move ahead of the change of pitch.
+        let resonance = |u: f64| {
+            let kept = if recipe.style.formants { ratio(u) } else { 1. };
+            match recipe.shaped(part) {
+                true => {
+                    let t = clock.when(u.clamp(0., end));
+                    let s = part.s.0 as f64 + span as f64 * t / part.len() as f64;
+                    kept / recipe.shape_at(s)
+                }
+                false => kept,
+            }
+        };
         let middle = v.run(
             &cut,
             span,
@@ -1184,7 +1235,7 @@ impl Renderer {
             len as f64 - end,
             head,
             |u| span as f64 * clock.when(u) / part.len() as f64,
-            ratio,
+            resonance,
             formants,
         );
         let half = n / 2;
@@ -1195,8 +1246,8 @@ impl Renderer {
         let room = h2.max(e2).ceil() as i64 + sinc.half + 2;
         let (first, last);
         let (first, last) = if formants {
-            first = v.still(&cut, 0, -sinc.half - 1, room, ratio(0.));
-            last = v.still(&cut, span, -room, sinc.half + 2, ratio(end));
+            first = v.still(&cut, 0, -sinc.half - 1, room, resonance(0.));
+            last = v.still(&cut, span, -room, sinc.half + 2, resonance(end));
             (&first[..], &last[..])
         } else {
             let of = |a: i64, b: i64| &data[(pad + a) as usize * 2..(pad + b) as usize * 2];

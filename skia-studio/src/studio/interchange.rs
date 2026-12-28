@@ -840,6 +840,42 @@ impl Studio {
             Ok(Done::Written(path, report))
         })
     }
+    /// One MIDI file for each selected clip of notes.
+    pub(super) fn export_note_clips(&mut self) -> Result<()> {
+        self.export_ready()?;
+        let picks = self.clips_to_export();
+        ensure!(!picks.is_empty(), "Select a clip first");
+        let path = output_path("clips")?;
+        let (s, played) = (self.now.session.clone(), self.exchange.settings.played);
+        self.exchange_start(Work::Export, self.key, 1, move |shared| {
+            shared.begin(&short(&path));
+            let report = interchange::write_note_clips(&s, &picks, &path, played)?;
+            Ok(Done::Written(path, report))
+        })
+    }
+    /// All clips of the selected track in one MIDI file.
+    pub(super) fn export_track_midi(&mut self) -> Result<()> {
+        self.export_ready()?;
+        let path = output_path("mid")?;
+        let (s, i) = (self.now.session.clone(), self.now.track);
+        let played = self.exchange.settings.played;
+        self.exchange_start(Work::Export, self.key, 1, move |shared| {
+            shared.begin(&short(&path));
+            let mut report = Report::default();
+            interchange::write_track_midi(&s, i, &path, played, &mut report)?;
+            Ok(Done::Written(path, report))
+        })
+    }
+    /// Why neither can be written now. True asks about clips.
+    pub(super) fn export_refusal(&self, clips: bool) -> Option<&'static str> {
+        let t = self.now.session.tracks.get(self.now.track);
+        match t {
+            None => Some(commands::NO_TRACKS),
+            Some(_) if clips && self.picked().is_empty() => Some("Select a clip first"),
+            Some(t) if !t.takes_notes() => Some("This track plays audio"),
+            _ => self.busy().then_some(commands::BUSY),
+        }
+    }
     pub(super) fn export_parts(&mut self) -> Result<()> {
         self.export_ready()?;
         let options = self.mastering_options()?;
@@ -889,7 +925,9 @@ impl Studio {
         let tracks = &self.now.session.tracks;
         let at = tracks.iter().position(|t| Arc::ptr_eq(&t.media, &media));
         let at = at.context("The imported loop was changed or removed")?;
-        let plain = |c: &session::Clip| c.offset == 0 && c.len == media.frames;
+        let plain = |c: &session::Clip| {
+            c.reel.is_none() && c.offset == 0 && c.len == media.frames
+        };
         let clip = tracks[at].lane.clips.iter().position(plain);
         let clip = clip.context("The imported loop was changed or removed")?;
         ensure!(

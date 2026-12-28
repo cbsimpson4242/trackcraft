@@ -860,8 +860,10 @@ mod pixel_tests {
             // land where they are dropped as one undo step.
             let (from, to) = (Part::Cell(3, 4), Part::Cell(3, 7));
             let (a, b) = (find(&app, from), find(&app, to));
-            let held = app.view().session.tracks[3].lane.slot(4).cloned();
-            let there = app.view().session.tracks[3].lane.slot(7).cloned();
+            // The first edit gives the clips of this older song their notes.
+            let own = app.view().session.phrased()?;
+            let held = own.tracks[3].lane.slot(4).cloned();
+            let there = own.tracks[3].lane.slot(7).cloned();
             app.press(a.x + a.w - 8., a.y + 8.)?;
             for k in 1..=8 {
                 let t = k as f32 / 8.;

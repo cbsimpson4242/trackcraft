@@ -14,7 +14,7 @@ const FRAMES: u32 = 38_400;
 /// that it plays. `REST` is silence. The first number stands for the track.
 type Comp = (u32, u32, &'static [(u32, u32)]);
 const REST: u32 = u32::MAX;
-const COMPS: [Comp; 5] = [
+const COMPS: [Comp; 7] = [
     (
         100,
         0,
@@ -50,12 +50,21 @@ const COMPS: [Comp; 5] = [
         ],
     ),
     (106, 2, &[(6_000, 8_000)]),
+    // Stretched and tuned events of a clip, and two takes with one more.
+    (111, 0, &[(500, 23_800)]),
+    (112, 1, &[(700, 46_480)]),
 ];
 /// A track that has nothing but what was bounced to it: its number, the track
 /// that comes from, and the parts.
 const ALONE: Comp = (107, 0, &[(2_000, 9_000), (500, 12_000)]);
 /// Tracks that are silent for so many frames, as notes may be printed.
-const SILENT: [(u32, u32); 3] = [(102, 192_000), (103, 96_000), (108, 10_240)];
+const SILENT: [(u32, u32); 5] = [
+    (102, 192_000),
+    (103, 96_000),
+    (108, 10_240),
+    (109, 38_400 * 8),
+    (110, 38_400),
+];
 /// The tracks of what the last build of each line wrote.
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
@@ -96,7 +105,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 26] = [
+    let all: [(_, _, &[u32]); 28] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -127,13 +136,23 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("lanes", header!("lanes"), &[0, 1, 2]),
         ("guests", header!("guests"), &[0, 103, 2]),
         ("parameters", header!("parameters"), &[0, 103, 2]),
+        ("clips", header!("clips"), &[109, 110, 2]),
+        ("events", header!("events"), &[111, 112, 2, 1]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
 }
 /// The whole file, from its edit list and the numbers of its tracks.
-fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
-    let mut file = b"TCSTUD01".to_vec();
+pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
+    // Clips with notes of their own came with the second form of the file, and
+    // clips that hold several events with the third.
+    let has = |word: &[u8]| header.windows(word.len()).any(|x| x == word);
+    let mut file = match () {
+        _ if has(b"\"reel\"") => *b"TCSTUD03",
+        _ if has(b"\"phrases\"") => *b"TCSTUD02",
+        _ => *b"TCSTUD01",
+    }
+    .to_vec();
     file.extend((header.len() as u64).to_le_bytes());
     file.extend(header);
     for &i in tracks {
@@ -661,6 +680,66 @@ fn a_project_with_plugin_parameters_in_lanes_is_unchanged() -> Result<()> {
     let first = s.shelf(Owner::Track(0));
     assert!(first.cover.as_ref().is_some_and(hosted));
     assert!(s.shelf(Owner::Track(2)).rows[0].height == 116);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that gave clips their own notes, with the first header
+/// that earlier ones refuse: loops, links, a clip that rings on, one that is
+/// muted, some that lie on each other, and slots.
+#[test]
+fn a_project_with_clips_of_their_own_notes_is_unchanged() -> Result<()> {
+    use session::takes::Place;
+    let s = check(
+        include_bytes!("fixtures/clips-header.json"),
+        include_bytes!("fixtures/clips-mix.json"),
+        &[109, 110, 2],
+        1e-6,
+    )?;
+    let l = |i: usize| &s.tracks[i].lane;
+    assert!(l(0).phrased() && l(1).phrased() && !l(2).phrased());
+    let clips = &l(0).clips;
+    let repeats: Vec<_> = clips.iter().filter_map(|c| c.repeat()).collect();
+    assert!(repeats.len() == 3 && repeats.iter().all(|r| (r.from, r.len) == (480, 960)));
+    assert_eq!((clips[0].name(), clips[0].cue().plays), ("Turn", 2));
+    assert_eq!(l(0).links(Place::Clip(0)), 1);
+    assert_eq!(l(0).links(Place::Slot(0)), 1);
+    assert!(clips.iter().any(|c| c.rings()) && clips.iter().any(|c| c.silent));
+    // Two that an older project had on each other are heard together.
+    let over = |c: &&session::Clip| c.notes.as_ref().is_some_and(|v| v.over);
+    assert_eq!(l(1).clips.iter().filter(over).count(), 1);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought several events in one clip of audio, with
+/// the third header, which earlier ones refuse: events with every setting, a
+/// comp of takes, a loop with a linked copy and a slot, and one plain clip.
+#[test]
+fn a_project_with_events_in_its_clips_is_unchanged() -> Result<()> {
+    use session::takes::Place;
+    let s = check(
+        include_bytes!("fixtures/events-header.json"),
+        include_bytes!("fixtures/events-mix.json"),
+        &[111, 112, 2, 1],
+        1e-6,
+    )?;
+    let clip = |i: usize| &s.tracks[i].lane.clips[0];
+    let events = clip(0).events().context("no events")?;
+    assert_eq!((events.len(), clip(0).source_start()), (7, 2_000));
+    let tag = |k: usize| events[k].tag.as_ref().unwrap();
+    assert_eq!((&tag(1).name[..], tag(1).color), ("Up", 4));
+    assert!(tag(2).onsets.is_some() && events[4].silent);
+    assert!(events[0].curves.len() == 1 && events[2].curves.len() == 1);
+    let warp = |k: usize| events[k].elastic.as_ref().unwrap();
+    assert!(warp(1).cents() == 350 && warp(3).reversed());
+    assert!(warp(5).glide().len() == 2 && warp(5).source_len() != warp(5).len());
+    assert!(warp(6).formant() == -300 && warp(6).throat().len() == 2);
+    // The comp and the events are the same regions.
+    let comp = s.takes(1, Place::Clip(0))?;
+    assert_eq!((comp.takes.len(), clip(1).events().map(<[_]>::len)), (2, Some(3)));
+    let l = &s.tracks[2].lane;
+    assert!(l.clips[0].loops() && l.clips[0].events() == l.clips[1].events());
+    assert!(l.slot(1).is_some_and(|c| c.events().is_some() && c.cue().looped));
+    assert!(clip(3).events().is_none());
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

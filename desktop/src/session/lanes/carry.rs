@@ -154,8 +154,27 @@ impl Session {
         to: impl Fn(usize) -> Option<usize>,
         copy: bool,
     ) -> Result<Vec<(usize, usize)>> {
+        self.along(clips, &to, copy, |s| s.move_clips(clips, dt, &to, copy))
+    }
+    /// As `copy_clips`, in the same way.
+    pub fn copy_clips_along(
+        &mut self,
+        clips: &[(usize, usize)],
+        dt: i64,
+        to: impl Fn(usize) -> Option<usize>,
+        linked: bool,
+    ) -> Result<Vec<(usize, usize)>> {
+        self.along(clips, &to, true, |s| s.copy_clips(clips, dt, &to, linked))
+    }
+    fn along(
+        &mut self,
+        clips: &[(usize, usize)],
+        to: &dyn Fn(usize) -> Option<usize>,
+        copy: bool,
+        edit: impl FnOnce(&mut Self) -> Result<Vec<(usize, usize)>>,
+    ) -> Result<Vec<(usize, usize)>> {
         if !self.strands.follow {
-            return self.move_clips(clips, dt, to, copy);
+            return edit(self);
         }
         let mut sorted = clips.to_vec();
         sorted.sort_unstable();
@@ -170,7 +189,7 @@ impl Session {
             went.push(((i, j), from, end, to(i)));
         }
         let before = self.clip_span(&sorted);
-        let out = self.move_clips(clips, dt, to, copy)?;
+        let out = edit(self)?;
         let after = self.clip_span(&out);
         let shift = |from: u64| match (before, after) {
             (Some((a, b)), Some((c, d))) if b > a => {

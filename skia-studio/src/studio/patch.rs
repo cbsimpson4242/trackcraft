@@ -2986,7 +2986,10 @@ impl Studio {
                 let c = t.lane.clips.get(clip).context("Missing clip")?;
                 let most = MAX_SECONDS as u64 * RATE as u64;
                 let len = c.len.min(most);
-                let pcm = session::sequence::read_frames(&t.media.path, c.offset, len)?;
+                let pcm = match c.reel {
+                    Some(_) => t.sample(clip)?.samples(0, len)?,
+                    None => t.media.samples(c.offset, len)?,
+                };
                 let sample = Sample::new(&pcm, RATE)?;
                 let seconds = sample.seconds();
                 let mut next = self.patch_now()?.clone();

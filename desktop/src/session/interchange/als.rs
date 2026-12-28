@@ -819,7 +819,9 @@ mod tests {
             .iter()
             .map(|c| (c.start / beat, c.len / beat))
             .collect();
-        assert_eq!(places, [(4, 4), (8, 4), (12, 2)]);
+        // Ten beats of a loop of four are one clip.
+        assert_eq!(places, [(4, 10)]);
+        assert_eq!(keys.clips[0].repeat().map(|r| r.len), Some(4 * PPQ));
         assert_eq!(keys.clips[0].cue().name, "Riff & roll");
         let q = keys.sequence.as_ref().unwrap();
         let notes: Vec<_> = q

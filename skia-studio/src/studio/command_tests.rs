@@ -619,6 +619,7 @@ fn later(id: &str) -> bool {
         "lanes.",
         "launcher.rest",
         "launcher.comment",
+        "clips.",
         "sync.",
     ];
     // The canvas has learned more, on letters that did nothing there.
@@ -639,6 +640,12 @@ fn later(id: &str) -> bool {
             "control.learn-last",
             "go.cue",
             "notes.steps",
+            "notes.next-clip",
+            "notes.previous-clip",
+            "notes.all-clips",
+            "launcher.edit",
+            "launcher.link",
+            "launcher.unlink",
         ]
         .contains(&id)
         || canvas.contains(&id)
@@ -789,6 +796,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "keys.panel",
                         "keys.latch",
                         "keys.record",
+                        "audio.events",
                         "audio.sampler",
                         "audio.sampler-grid",
                         "audio.sampler-markers",

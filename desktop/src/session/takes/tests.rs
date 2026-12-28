@@ -80,6 +80,11 @@ fn every_pass_over_a_stretch_is_a_take_of_one_clip() -> Result<()> {
     Ok(())
 }
 
+/// Gains of the event that comes and the one that goes.
+fn join(i: u64, len: u64) -> (f32, f32) {
+    let x = i as f32 / (len - 1) as f32;
+    (level::Fade::Power.at(x), level::Fade::Power.at(1. - x))
+}
 #[test]
 fn a_comp_joins_takes_with_equal_power_and_stays_in_its_place() -> Result<()> {
     let mut s = empty();
@@ -95,20 +100,24 @@ fn a_comp_joins_takes_with_equal_power_and_stays_in_its_place() -> Result<()> {
     swipe(&mut s, 10_000, 20_000, 0)?;
     let t = takes(&s, 0);
     assert_eq!(t.comp.len(), 3);
+    // Its regions are events that play the takes, so nothing is written.
     let size = s.tracks[0].media.frames;
-    assert_eq!(size, 1 + 3 * L);
+    assert_eq!(size, 1 + 2 * L);
+    let c = &s.tracks[0].lane.clips[0];
+    let from: Vec<_> = c.events().unwrap().iter().map(|e| e.offset).collect();
+    assert_eq!(from, [1 + L, 1 + 9_760, 1 + L + 19_760]);
     let x = heard(&s);
     for (i, x) in x.iter().enumerate() {
         let i = i as i64;
         let near = |mid: i64| (i - mid + 240).clamp(-1, 480);
         let want = match (near(10_000), near(20_000)) {
             (k @ 0..480, _) => {
-                let (up, down) = join_gains(k as u64, 480);
+                let (up, down) = join(k as u64, 480);
                 assert!((up * up + down * down - 1.).abs() < 1e-6);
                 0.2 * down + 0.1 * up
             }
             (_, k @ 0..480) => {
-                let (up, down) = join_gains(k as u64, 480);
+                let (up, down) = join(k as u64, 480);
                 0.1 * down + 0.2 * up
             }
             (480, -1) => 0.1,
@@ -208,9 +217,17 @@ fn takes_go_when_they_are_removed_and_stay_when_written_out() -> Result<()> {
     let mut flat = s.clone();
     flat.flatten_takes(0, p)?;
     assert_eq!(heard(&flat), was);
-    assert!(takes(&flat, 0).flat && flat.flatten_takes(0, p).is_err());
-    // An ordinary clip now: it stretches, slips and splits. Its takes come
-    // back below what was written out.
+    // The events stay, and the takes are gone with what nobody chose.
+    assert!(flat.takes(0, p).is_err() && flat.flatten_takes(0, p).is_err());
+    let events = flat.tracks[0].lane.clips[0].events().unwrap();
+    assert!(events.len() == 2 && events.iter().all(|e| e.tag.as_ref().unwrap().take.is_none()));
+    assert_eq!(flat.tracks[0].media.frames, s.tracks[0].media.frames - L);
+    // Takes that an older version kept below a written comp come back when
+    // that is edited.
+    let mut flat = s.clone();
+    let c = &mut flat.tracks[0].lane.clips[0];
+    c.takes.as_mut().unwrap().flat = true;
+    assert!(flat.flatten_takes(0, p).is_err());
     flat.edit_takes(0, p, |t| {
         t.choose(2_000, 3_000, Some(1))?;
         Ok(vec![])
@@ -231,6 +248,125 @@ fn takes_go_when_they_are_removed_and_stay_when_written_out() -> Result<()> {
     assert!(heard(&s).iter().all(|x| *x == 0.1));
     assert_eq!(s.tracks[0].media.frames, 1 + L);
     assert!(s.remove_take(0, p, 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_comp_and_its_events_are_the_same_thing() -> Result<()> {
+    use crate::session::events::{Cross, Op};
+    let none = Progress::default();
+    let mut s = empty();
+    for x in [0.1, 0.2, 0.3] {
+        record(&mut s, 0, L, x);
+    }
+    let p = Place::Clip(0);
+    let swipe = |s: &mut Session, a: u64, b: u64, k: usize| {
+        s.edit_takes(0, p, |t| {
+            t.choose(a, b, Some(k))?;
+            Ok(vec![(a, b)])
+        })
+        .unwrap()
+    };
+    let regions = |s: &Session| takes(s, 0).regions().collect::<Vec<_>>();
+    let events = |s: &Session| s.tracks[0].lane.clips[0].events().unwrap().to_vec();
+    swipe(&mut s, 10_000, 20_000, 0);
+    // What is done to an event stays when the comp changes elsewhere, and goes
+    // along when its own region does.
+    s.edit_events(0, p, &[1], &Op::Gain(0.5), &none)?;
+    s.edit_events(0, p, &[1], &Op::Name("Best".into()), &none)?;
+    assert_eq!(regions(&s).len(), 3);
+    let before = events(&s);
+    swipe(&mut s, 30_000, 35_000, 1);
+    assert_eq!(events(&s)[..2], before[..2]);
+    s.edit_takes(0, p, |t| Ok(vec![t.shift(2, 25_000)?]))?;
+    let e = &events(&s)[1];
+    assert_eq!((e.level.gain, &e.tag.as_ref().unwrap().name[..]), (0.5, "Best"));
+    assert_eq!((e.start - takes(&s, 0).at, e.len), (9_760, 15_480));
+    assert_eq!(heard(&s)[22_000], 0.05);
+    // Its pitch does as well, over more of the take.
+    s.edit_events(0, p, &[1], &Op::Warp(vec![elastic::Edit::Pitch(300)]), &none)?;
+    let size = s.tracks[0].media.frames;
+    s.edit_takes(0, p, |t| Ok(vec![t.shift(2, 28_000)?]))?;
+    let e = &events(&s)[1];
+    assert_eq!((e.elastic.as_ref().unwrap().cents(), e.len), (300, 18_480));
+    assert_eq!(s.tracks[0].media.frames, size + 3_000);
+    assert_eq!(e.offset + e.len, s.tracks[0].media.frames);
+    // Events that are cut, moved or removed change the regions.
+    let at = takes(&s, 0).at;
+    s.edit_events(0, p, &[0], &Op::Split(vec![at + 5_000], None), &none)?;
+    assert_eq!(regions(&s)[..2], [(0, 5_000, Some(2)), (5_000, 10_000, Some(2))]);
+    let mut gone = s.clone();
+    gone.edit_events(0, p, &[0], &Op::Delete { close: false }, &none)?;
+    assert_eq!(regions(&gone)[0], (0, 5_000, None));
+    assert_eq!(regions(&gone)[1..], regions(&s)[1..]);
+    // Choosing something for a gap leaves everything else as it was.
+    let was = events(&gone);
+    swipe(&mut gone, 0, 5_000, 1);
+    assert_eq!(events(&gone)[2..], was[1..]);
+    assert_eq!(heard(&gone)[1_000], 0.2);
+    let split = Op::Split(vec![at + 2_000], Some(Cross::default()));
+    s.edit_events(0, p, &[0], &split, &none)?;
+    assert_eq!(regions(&s)[..2], [(0, 2_000, Some(2)), (2_000, 5_000, Some(2))]);
+    // Saved and opened, it is the same, and linked copies share all of it.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.tcs");
+    s.save(&path, false)?;
+    assert_eq!(Session::open(&path)?.tracks[0].lane, s.tracks[0].lane);
+    s.duplicate_clips(&[(0, 0)], true)?;
+    swipe(&mut s, 40_000, 41_000, 0);
+    let c = &s.tracks[0].lane.clips;
+    assert_eq!((c[0].events(), &c[0].takes), (c[1].events(), &c[1].takes));
+    // The others give way when a take is removed.
+    s.remove_take(0, p, 2)?;
+    assert!(events(&s).iter().all(|e| e.tag.as_ref().unwrap().take < Some(2)));
+    assert_eq!(heard(&s)[1_000], 0.2);
+    Ok(())
+}
+
+#[test]
+fn recording_over_events_keeps_them_beside_the_new_take() -> Result<()> {
+    use crate::session::events::Op;
+    let mut s = empty();
+    record(&mut s, 0, L, 0.1);
+    let p = Place::Clip(0);
+    s.drop_takes(0, p)?;
+    let at = s.tracks[0].lane.clips[0].opened().offset;
+    let none = Progress::default();
+    s.edit_events(0, p, &[0], &Op::Split(vec![at + 10_000, at + 30_000], None), &none)?;
+    s.edit_events(0, p, &[1], &Op::Gain(3.), &none)?;
+    s.loop_clips(&[(0, 0)], clips::Looping::Shown)?;
+    s.resize_clips(&[(0, 0)], false, L as i64)?;
+    let was = heard(&s);
+    // The repeat was written out, and only the new part sounds different.
+    record(&mut s, 60_000, 4_000, 0.5);
+    let x = heard(&s);
+    for (i, (x, was)) in x.iter().zip(&was).enumerate() {
+        match i {
+            60_240..63_760 => assert_eq!(*x, 0.5),
+            59_760..64_240 => {}
+            _ => assert_eq!(x, was, "{i}"),
+        }
+    }
+    let t = takes(&s, 0);
+    assert_eq!((t.takes.len(), t.regions().count()), (2, 3));
+    // What was there before is a take as well.
+    s.edit_takes(0, p, |t| {
+        t.fade = 0;
+        t.choose(0, t.len, Some(0))?;
+        Ok(vec![])
+    })?;
+    let back = heard(&s);
+    assert!(back.iter().zip(&was).all(|(a, b)| (a - b).abs() < 1e-6));
+    // A pass that starts long before the clip goes in as well.
+    record(&mut s, 200_000, 1_000, 0.2);
+    record(&mut s, 150_000, 60_000, 0.3);
+    s.edit_takes(0, Place::Clip(1), |t| {
+        t.choose(50_200, 50_800, Some(0))?;
+        Ok(vec![])
+    })?;
+    record(&mut s, 140_000, 12_000, 0.4);
+    let x = heard(&s);
+    assert_eq!((x[141_000], x[200_500], x[205_000]), (0.4, 0.2, 0.3));
     Ok(())
 }
 
@@ -554,7 +690,10 @@ fn slots_keep_takes_too() -> Result<()> {
         Ok(vec![])
     })?;
     let c = s.tracks[0].lane.slot(4).unwrap();
-    let x = s.tracks[0].media.samples(c.offset, c.len)?;
+    let mut media = s.tracks[0].media.reader()?;
+    let mut x = vec![0.; c.len as usize * 2];
+    let mut scratch = x.clone();
+    c.mix(&mut media, c.offset, &mut x, &mut scratch)?;
     assert_eq!((x[0], x[2_000], x[90_000]), (0.1, 0.3, 0.3));
     // Notes last exactly as long as they were recorded.
     s.tracks.push(keys());

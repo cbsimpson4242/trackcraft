@@ -8,6 +8,9 @@ use crate::session::{
     stretch::{Mode, Progress},
 };
 
+#[path = "write_events.rs"]
+mod events;
+
 /// Notes written in full with every clip, up to this many in one project.
 /// Beyond that, clips only get what they play.
 const MAX_WRITTEN: usize = 300_000;
@@ -136,6 +139,11 @@ fn color(rgb: u32) -> String {
 impl<'a> Export<'a> {
     fn new(s: &'a Session, report: &'a mut Report) -> Self {
         let count = |t: &Track| -> usize {
+            if let Some(q) = t.lane.sequence.as_ref().filter(|_| t.lane.phrased()) {
+                let phrase = |c: &Clip| q.phrase(c.notes.as_ref()?.phrase);
+                let notes = |c| phrase(c).map_or(0, |p| q.notes_in(p).len());
+                return t.lane.all_clips().map(notes).sum();
+            }
             let clips = t.lane.clips.len() + t.lane.slots.iter().flatten().flatten().count();
             t.sequence().map_or(0, |q| q.notes.len() * clips)
         };
@@ -508,6 +516,7 @@ impl<'a> Export<'a> {
             .partition(|c| !c.is_blank());
         let slots = lane.slots.take();
         let mut samples = vec![];
+        let tape = self.tape(t);
         if t.sequence().is_ok() {
             lane.sequence = None;
             lane.notes.clear();
@@ -558,6 +567,7 @@ impl<'a> Export<'a> {
                 clips,
                 blank: blank.into_iter().next(),
                 slots,
+                tape,
                 ops,
                 hidden,
                 feel,
@@ -578,6 +588,43 @@ impl<'a> Export<'a> {
                 on_fader: self.on_fader[i],
             },
         );
+    }
+
+    /// How the clips of a track share its notes.
+    fn tape(&mut self, t: &Track) -> Option<Box<Tape>> {
+        let seq = t.lane.sequence.as_ref().filter(|_| t.lane.phrased())?;
+        let name = &t.lane.name;
+        let all = || t.lane.all_clips();
+        if all().any(Clip::linked) {
+            self.report.rough(format!(
+                "Linked clips on {name:?} are linked in TrackCraft. For other programs each is a \
+                 clip of its own"
+            ));
+        }
+        if all().any(Clip::rings) {
+            self.report.rough(format!(
+                "Notes on {name:?} that ring on behind their clip end with it in other programs"
+            ));
+        }
+        let behind = |c: &Clip| {
+            let r = c.repeat()?;
+            let (own, c, _) = t.apart(c)?;
+            let end = own.frame(r.end(), t.lane.swing);
+            Some(c.curves.iter().flat_map(|c| &c.points).any(|p| p.at > end))
+        };
+        if t.lane.clips.iter().any(|c| behind(c) == Some(true)) {
+            self.report.rough(format!(
+                "Automation in looped clips on {name:?} goes on over all rounds. Other programs \
+                 may repeat the first one"
+            ));
+        }
+        let clips = t.lane.clips.iter().zip(t.clip_ends());
+        Some(Box::new(Tape {
+            bars: seq.bars,
+            phrases: seq.phrases.clone(),
+            ends: clips.filter(|c| !c.0.is_blank()).map(|c| c.1).collect(),
+            part: !self.whole,
+        }))
     }
 
     fn devices(&mut self, i: usize, out: &mut Vec<(Param, String)>) -> Result<()> {
@@ -824,8 +871,16 @@ impl<'a> Export<'a> {
             self.xml.start("Lanes").attr("id", id).attr("track", track);
             let id = self.id();
             self.xml.start("Clips").attr("id", id);
-            for c in s.tracks[i].lane.clips.iter().filter(|c| !c.is_blank()) {
-                self.clip(i, c, false)?;
+            let t = &s.tracks[i];
+            for (c, end) in t.lane.clips.iter().zip(t.clip_ends()) {
+                if c.is_blank() {
+                    continue;
+                }
+                // Another program would play what later clips cover.
+                match c.end() == end {
+                    true => self.clip(i, c, false)?,
+                    false => self.clip(i, &shown(c, end), false)?,
+                }
             }
             self.xml.end();
             let l = &s.tracks[i].lane;
@@ -1013,18 +1068,28 @@ impl<'a> Export<'a> {
     }
 
     fn clip(&mut self, i: usize, c: &Clip, slot: bool) -> Result<()> {
+        match c.reel.is_some() {
+            true => self.clip_of_events(i, c, slot),
+            false => self.stretch(i, c, None, slot),
+        }
+    }
+    /// A clip without events, or an event that starts at frame `inner`.
+    fn stretch(&mut self, i: usize, c: &Clip, inner: Option<u64>, slot: bool) -> Result<()> {
         let s = self.s;
         let t = &s.tracks[i];
+        // A clip with notes of its own says nothing about those of others.
+        let own = t.apart(c);
+        let c = own.as_ref().map_or(c, |own| &own.1);
         let entry = if slot {
             c.cue().entry.min(c.len - 1)
         } else {
             0
         };
         // A launched clip plays from its entry at time zero.
-        let start = if slot {
-            -(entry as i64)
-        } else {
-            c.start as i64
+        let start = match inner {
+            Some(at) => at as i64,
+            None if slot => -(entry as i64),
+            None => c.start as i64,
         };
         let clock = match t.sequence() {
             // Under a tempo curve launched notes keep to the tempo of the track.
@@ -1033,7 +1098,10 @@ impl<'a> Export<'a> {
         };
         let beats =
             |from: i64, len: u64| clock.beat((from + len as i64) as f64) - clock.beat(from as f64);
-        let seq = t.sequence().ok();
+        let seq = own
+            .as_ref()
+            .map(|own| own.0.clone())
+            .or_else(|| t.sequence().ok());
         let warp = c
             .elastic
             .as_ref()
@@ -1084,6 +1152,25 @@ impl<'a> Export<'a> {
                     .number("loopEnd", place((c.offset + b) as f64));
             }
         }
+        if let Some((r, seq)) = c.repeat().filter(|_| !slot).zip(seq.as_ref()) {
+            let swing = t.lane.swing;
+            let time = |tick: u32| match &c.flow {
+                Some(f) => f.beats_to(tick, swing),
+                None => place(seq.frame(tick, swing) as f64),
+            };
+            self.xml
+                .number("loopStart", time(r.from))
+                .number("loopEnd", time(r.end()));
+            let map = s.sections();
+            let here = map.iter().filter(|x| x.frame < c.end() && x.end > c.start);
+            if c.flow.is_none() && even.is_none() && here.clone().any(|x| x.bpm != map[0].bpm) {
+                self.report.rough(format!(
+                    "Loops on {:?} keep their tempo where that of the project changes. Other \
+                     programs may follow it",
+                    t.lane.name
+                ));
+            }
+        }
         // Only the part of a fade that the clip shows.
         let inside = |f: Option<(u64, u64)>, end: bool| -> f64 {
             let (from, to) = (c.offset, c.offset + c.len);
@@ -1107,23 +1194,13 @@ impl<'a> Export<'a> {
                     .rough("Curved fades are written with their length only");
             }
         }
-        if !cue.name.is_empty() {
-            self.xml.attr("name", &cue.name);
-        }
-        if cue.color > 0 {
-            let hue = super::super::PALETTE[usize::from(cue.color - 1) % 12];
-            self.xml.attr("color", color(hue));
-        }
-        if c.silent || c.off {
-            self.xml.attr("enable", false);
-        }
-        if !c.comment.is_empty() {
-            self.xml.attr("comment", &c.comment);
-        }
+        self.dress(c);
 
         // Levels and pitch, as expressions of the content.
         let mut lines: Vec<Expression> = vec![];
-        if seq.is_none() {
+        if seq.is_none() && c.is_event() {
+            lines = self.event_lines(c, &place);
+        } else if seq.is_none() {
             let first = place(c.offset as f64);
             let gain = f64::from(c.level.gain);
             if !c.level.envelope.is_empty() {
@@ -1137,7 +1214,15 @@ impl<'a> Export<'a> {
                 let pan = (f64::from(c.level.pan) + 1.) / 2.;
                 lines.push(("pan", "normalized", vec![(first, pan)]));
             }
-            if let Some(w) = &warp {
+        }
+        if seq.is_none() {
+            let first = place(c.offset as f64);
+            if let Some(w) = warp.as_ref().filter(|w| !w.glide().is_empty()) {
+                let at = |s: u64| place(c.offset as f64 + w.time_of(s as f64));
+                let line = super::super::song::events::curve_of_pitch(w).into_iter();
+                let line = line.map(|(s, cents)| (at(s), cents / 100.));
+                lines.push(("transpose", "semitones", line.collect()));
+            } else if let Some(w) = &warp {
                 let cents = f64::from(w.cents());
                 let points: Vec<_> = match w.bend() {
                     [] if w.cents() == 0 => vec![],
@@ -1154,7 +1239,9 @@ impl<'a> Export<'a> {
                 }
             }
         }
-        let curves: Vec<_> = c.curves.iter().filter(|c| !c.points.is_empty()).collect();
+        // Those of an event are among its levels.
+        let curves = c.curves.iter().filter(|x| !x.points.is_empty() && !c.is_event());
+        let curves: Vec<_> = curves.collect();
         let nested = !lines.is_empty() || !curves.is_empty();
         if nested {
             let id = self.id();
@@ -1208,6 +1295,25 @@ impl<'a> Export<'a> {
         }
         self.xml.end();
         Ok(())
+    }
+    /// Name, colour and remarks of a clip or an event.
+    fn dress(&mut self, c: &Clip) {
+        let tag = c.tag.as_deref();
+        let name = tag.map_or(&c.cue().name, |t| &t.name);
+        let hue = tag.map_or(c.cue().color, |t| t.color);
+        if !name.is_empty() {
+            self.xml.attr("name", name);
+        }
+        if hue > 0 {
+            let hue = super::super::PALETTE[usize::from(hue - 1) % 12];
+            self.xml.attr("color", color(hue));
+        }
+        if c.silent || c.off {
+            self.xml.attr("enable", false);
+        }
+        if !c.comment.is_empty() {
+            self.xml.attr("comment", &c.comment);
+        }
     }
     fn source(&mut self, m: &Media, file: &str, mode: Option<Mode>) {
         let id = self.id();
@@ -1388,6 +1494,11 @@ impl<'a> Export<'a> {
     }
 }
 
+/// The part of a clip that is heard ahead of the one that lies on it.
+fn shown(c: &Clip, end: u64) -> Clip {
+    let len = end.saturating_sub(c.start).max(1);
+    c.slice(0, c.start + len).unwrap_or_else(|| c.clone())
+}
 /// The gain or pan curve ahead of a track's devices, wherever it is kept.
 fn curve(l: &Lane, p: &Param) -> Option<Curve> {
     let own = l.curves.iter().find(|c| c.param == *p);

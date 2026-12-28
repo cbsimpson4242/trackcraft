@@ -877,6 +877,25 @@ pub(super) fn assert_same(s: &Session, seed: u64, frames: usize, rounds: usize) 
     }
     Ok(one.mix.iter().any(|x| f32::from_bits(*x).abs() > 1e-4))
 }
+/// Two songs that do the same in every respect, with the same moves of a hand.
+pub(super) fn assert_alike(a: &Session, b: &Session, seed: u64, frames: usize) -> Result<()> {
+    let (a, b) = (play(a, seed, &[1], frames)?, play(b, seed, &[1], frames)?);
+    let apart = a.mix.iter().zip(&b.mix).position(|(a, b)| a != b);
+    assert_eq!(apart, None, "seed {seed}");
+    let apart = a.rest.iter().zip(&b.rest).position(|(a, b)| a != b);
+    assert_eq!(apart, None, "seed {seed}, beside the mix");
+    // Launches name their clips, which look at their notes in another way.
+    let bare = |mut e: Launch| {
+        if let Some(c) = e.clip.as_mut().map(Arc::make_mut) {
+            c.notes = None;
+        }
+        e
+    };
+    let events = |t: &Take| t.events.iter().cloned().map(bare).collect::<Vec<_>>();
+    assert_eq!(events(&a), events(&b), "seed {seed}");
+    assert!(a.sent == b.sent, "seed {seed}");
+    Ok(())
+}
 
 #[test]
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {

@@ -223,6 +223,8 @@ fn every_control_takes_focus_and_both_directions() -> Result<()> {
 #[test]
 fn the_chooser_filters_adds_and_removes_curves() -> Result<()> {
     let mut a = app()?;
+    // The instrument of the notes has curves as well once they are in clips.
+    a.now.session = a.now.session.phrased()?;
     a.now.session.tracks[0].lane.sound = sound::Patch::preset(2);
     let bus = a.now.session.routing.add("Verb")?;
     keys(&mut a, &[Key::Choose])?;
