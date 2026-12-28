@@ -581,7 +581,7 @@ impl Studio {
             | Part::Desk(_)
             | Part::Bar
             | Part::Insert(..) => {
-                if part != Part::Bar {
+                if part != Part::Bar && !self.writes_beside_takes(Strip(part)) {
                     ensure!(!self.capturing(), commands::TAKING);
                 }
                 self.mixer.grab = Some(Grab {
@@ -857,6 +857,12 @@ impl Studio {
         };
         self.status = format!("{} • {what}", s.name);
     }
+    /// Whether a key turns what writes its curve while takes are recorded.
+    fn mixer_writes(&self, k: Key) -> bool {
+        let turns = matches!(k, Key::Turn(_) | Key::Fine(_));
+        let on = self.mixer_focused();
+        turns && on.is_some_and(|(owner, p)| self.param_beside_takes(owner, &p))
+    }
     pub fn mixer_do(&mut self, k: Key) -> Result<()> {
         let n = self.mixer.at;
         let strip = self.mixer.strips.get(n).cloned();
@@ -865,7 +871,7 @@ impl Studio {
             Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold | Key::Clear
         );
         if !views {
-            ensure!(!self.capturing(), commands::TAKING);
+            ensure!(!self.capturing() || self.mixer_writes(k), commands::TAKING);
             let level = matches!(
                 k,
                 Key::Turn(_)
@@ -1269,7 +1275,7 @@ impl Studio {
             k,
             Key::Strip(_) | Key::Edge(_) | Key::Spot(_) | Key::Open | Key::Fold | Key::Clear
         );
-        if !views && self.capturing() {
+        if !views && self.capturing() && !self.mixer_writes(k) {
             return Some(commands::TAKING);
         }
         let level = matches!(

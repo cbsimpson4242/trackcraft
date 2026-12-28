@@ -144,12 +144,38 @@ pub(super) struct Pass {
 }
 
 impl Studio {
-    /// Moves are written to curves now.
+    /// Moves are written to curves now, also while takes are recorded. What is
+    /// moved on a track that does not write goes into its take instead.
     pub(in crate::studio) fn armed(&self) -> bool {
         (self.envelope.mode > 0 || self.strand_arms())
             && self.play.is_some()
-            && !self.recording()
             && !self.midi_recording()
+    }
+    /// Whether a control writes a curve while takes are recorded. Nothing else
+    /// of the project changes then.
+    pub(in crate::studio) fn writes_beside_takes(&self, a: Action) -> bool {
+        let param = match a {
+            Action::Arrange(arrange::Part::Strand(strands::Part::Graph(n))) => {
+                let seen = self.arrange.strands.seen.get(usize::from(n));
+                seen.map(|s| (s.place.owner, s.place.param.clone()))
+            }
+            a => self.parameter(a),
+        };
+        param.is_some_and(|(owner, p)| self.param_beside_takes(owner, &p))
+    }
+    pub(in crate::studio) fn param_beside_takes(&self, owner: Owner, param: &Param) -> bool {
+        let fixed = auto::fixed(&self.now.session, owner, param).is_some();
+        self.recording() && self.strand_writes(owner) && *param != Param::Tempo && !fixed
+    }
+    /// Go on writing in a step of its own after another edit.
+    pub(in crate::studio) fn write_on(&mut self) {
+        let fresh = |p: &Pass| p.id != self.now.id;
+        if self.envelope.pass.as_ref().is_some_and(fresh) {
+            self.commit_step(self.now.clone());
+            if let Some(p) = &mut self.envelope.pass {
+                p.id = self.now.id;
+            }
+        }
     }
     /// The same for the settings of one track or bus.
     pub(in crate::studio) fn strand_writes(&self, owner: Owner) -> bool {
@@ -288,13 +314,9 @@ impl Studio {
         self.write_at(at);
     }
     pub(super) fn write_at(&mut self, at: u64) {
-        let fresh = |p: &Pass| p.id != self.now.id;
-        if self.live.running && self.envelope.pass.as_ref().is_some_and(fresh) {
+        if self.live.running {
             // A take or an overdub came in between. This goes on after it.
-            self.commit_step(self.now.clone());
-            if let Some(p) = &mut self.envelope.pass {
-                p.id = self.now.id;
-            }
+            self.write_on();
         }
         // A control that is being dragged on any page.
         let dragged = self.drag.as_ref().filter(|d| d.changed).and_then(|d| {

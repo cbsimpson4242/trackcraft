@@ -1772,3 +1772,203 @@ fn recorded_clips_are_looped_linked_edited_saved_and_exported() -> Result<()> {
     }
     Ok(())
 }
+
+/// A track that writes its curves writes them while its notes are recorded,
+/// and the clip that is made of these has no curves of its own. On a track
+/// that only reads, what a controller moves goes into the take.
+#[test]
+fn curves_are_written_while_notes_are_recorded() -> Result<()> {
+    use audio::automation::{self as auto, Owner};
+    const FIRST: Owner = Owner::Track(0);
+    for mode in 0..4 {
+        let mut r = Rig::new(vec![keys()])?;
+        r.now.session.strands.follow = true;
+        let was = auto::read(&r.now.session, FIRST, &Param::Volume);
+        r.arm(&[0])?;
+        r.app.envelope.mode = mode;
+        r.toggle_record()?;
+        r.until(20_000)?;
+        r.key(22_000, 60, 100);
+        r.key(40_000, 60, 0);
+        for (cc, at) in [(100, 30_000), (30, 90_000)] {
+            match mode {
+                0 => r.app.param_moved(FIRST, Param::Gain, cc as f32 / 254.)?,
+                _ => r.app.midi_control(7, cc, Duration::ZERO)?,
+            }
+            r.until(at)?;
+        }
+        r.finish()?;
+        let s = &r.now.session;
+        assert_eq!(r.notes(0).len(), 1, "{mode}");
+        assert_eq!(auto::read(s, FIRST, &Param::Volume), was, "{mode}");
+        let own = &s.tracks[0].lane.clips[0].curves;
+        let curve = auto::points(s, FIRST, &Param::Volume).unwrap_or_default();
+        if mode == 0 {
+            assert!(own.len() == 1 && curve.is_empty(), "{own:?}");
+            assert!(own[0].param == Param::Gain && own[0].points.len() >= 2);
+            continue;
+        }
+        assert!(own.is_empty(), "{mode}: {own:?}");
+        let near = |v: u8| {
+            let v = v as f32 / 254.;
+            curve.iter().any(|p| (p.value - v).abs() < 1e-3)
+        };
+        assert!(near(100) && near(30), "{mode}: {curve:?}");
+        // The take is a step of its own, and the curve is another one.
+        r.action(Undo)?;
+        let mut n = 0;
+        while !r.notes(0).is_empty() {
+            r.action(Undo)?;
+            n += 1;
+            assert!(n < 3);
+        }
+        assert!(auto::points(&r.now.session, FIRST, &Param::Volume).is_some_and(|p| !p.is_empty()));
+        r.action(Undo)?;
+        assert!(auto::points(&r.now.session, FIRST, &Param::Volume)
+            .is_none_or(|p| p.is_empty()));
+    }
+    Ok(())
+}
+/// Rounds of a loop are takes of one clip, and the last round that was written
+/// counts for the lane.
+#[test]
+fn rounds_of_a_loop_are_takes_beside_one_curve() -> Result<()> {
+    use audio::automation::{self as auto, Owner};
+    const FIRST: Owner = Owner::Track(0);
+    let mut r = Rig::new(vec![track("Long", 480_000, |_| 0.), keys()])?;
+    r.arm(&[1])?;
+    r.app.now.track = 1;
+    r.arrange.cycle = Some((0, 48_000));
+    r.app.looping = true;
+    r.app.recorder_set(|s| s.merge = false);
+    r.app.strand_step_mode(Owner::Track(1), 2);
+    r.toggle_record()?;
+    for round in 0..3u64 {
+        let at = round * 48_000;
+        r.until(at + 6_000)?;
+        r.key(at + 8_000, 60 + round as u8, 100);
+        r.key(at + 16_000, 60 + round as u8, 0);
+        r.app.midi_control(7, 40 * (round as u8 + 1), Duration::ZERO)?;
+        r.until(at + 40_000)?;
+    }
+    r.finish()?;
+    let s = &r.now.session;
+    let c = &s.tracks[1].lane.clips[0];
+    assert_eq!(takes(&r, 1, 0), 3, "{}", r.status);
+    assert!(c.curves.is_empty());
+    let curve = auto::points(s, Owner::Track(1), &Param::Volume).unwrap_or_default();
+    let v = auto::value(&curve, 20_000).context("no curve")?;
+    assert!((v - 120. / 254.).abs() < 1e-3, "{v}: {curve:?}");
+    assert!(auto::points(s, FIRST, &Param::Volume).is_none_or(|p| p.is_empty()));
+    Ok(())
+}
+/// A fader is moved while a clip is recorded. The clip goes round, moves with
+/// what was written above it, and is saved. The program is gone, and what comes
+/// back is the same file and the same sound on one thread and on eight.
+#[test]
+fn a_clip_recorded_with_automation_is_looped_moved_saved_and_exported() -> Result<()> {
+    use audio::automation::{self as auto, Owner, Point, Shape};
+    use clips::Key;
+    const BAR: u64 = 4 * BEAT;
+    const FIRST: Owner = Owner::Track(0);
+    let mut r = Rig::new(vec![keys()])?;
+    r.now.session.strands.follow = true;
+    r.arm(&[0])?;
+    r.app.envelope.mode = 2;
+    r.toggle_record()?;
+    for (beat, key, fader) in [(0, 60, 100), (1, 64, 40), (2, 67, 80), (3, 72, 20)] {
+        let at = beat * BEAT;
+        r.until(at + 2_048)?;
+        r.key(at, key, 100);
+        r.key(at + 9_000, key, 0);
+        r.app.midi_control(7, fader, Duration::ZERO)?;
+    }
+    r.until(BAR - 2_000)?;
+    r.finish()?;
+    r.app.envelope.mode = 0;
+    let curve = |s: &Session| auto::points(s, FIRST, &Param::Volume).unwrap_or_default();
+    let value = |s: &Session, at: u64| auto::value(&curve(s), at).unwrap_or(f32::NAN);
+    let levels = |s: &Session, from: u64| -> Vec<f32> {
+        (0..4).map(|b| value(s, from + b * BEAT + 20_000)).collect()
+    };
+    let written = levels(&r.now.session, 0);
+    for (v, cc) in written.iter().zip([100., 40., 80., 20.]) {
+        assert!((v - cc / 254.).abs() < 2e-3, "{written:?}");
+    }
+    // A curve of the clip itself beside it.
+    let own = vec![
+        Point::new(0, 0.2, Shape::smooth(0.5)),
+        Point::new(3 * BEAT, 0.8, Shape::Linear),
+    ];
+    auto::store(&mut r.now.session, Owner::Clip(0, 0), &Param::Pan, own)?;
+
+    // Three rounds, each with the fader as it was moved in the first one.
+    r.arrange.focus = true;
+    r.pick_clips(vec![(0, 0)]);
+    let clip = |r: &Rig| r.now.session.tracks[0].lane.clips[0].clone();
+    let mut n = 0;
+    while clip(&r).len < 3 * BAR {
+        r.clip_do(Key::LoopOut(1))?;
+        n += 1;
+        assert!(n < 100, "{}", r.status);
+    }
+    let same = |s: &Session, from: u64| {
+        let now = levels(s, from);
+        now.iter().zip(&written).all(|(a, b)| (a - b).abs() < 2e-3)
+    };
+    for round in 0..3 {
+        let now = levels(&r.now.session, round * BAR);
+        assert!(same(&r.now.session, round * BAR), "round {round}: {now:?}");
+    }
+    // Four bars later, with everything that is above it, as one step.
+    let steps = r.undo.len();
+    r.arrange_change("Move", |s| {
+        s.move_clips_along(&[(0, 0)], 4 * BAR as i64, Some, false)
+            .map(|_| ())
+    })?;
+    assert_eq!(r.undo.len(), steps + 1);
+    for round in 4..7 {
+        assert!(same(&r.now.session, round * BAR), "round {round}");
+    }
+    let c = clip(&r);
+    assert_eq!((c.start, c.len, c.curves.len()), (4 * BAR, 3 * BAR, 1));
+    r.now.session.check_whole()?;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Written.tcs");
+    r.now.session.save(&path, false)?;
+    let was = r.now.session.clone();
+    // What came after the save is lost with the program.
+    r.clip_do(Key::Transpose(1))?;
+    drop(r);
+    let s = Session::open(&path)?;
+    assert!(s.tracks[0].lane == was.tracks[0].lane && s.strands == was.strands);
+    let again = dir.path().join("again.tcs");
+    s.save(&again, false)?;
+    assert!(std::fs::read(&path)? == std::fs::read(&again)?);
+    let mut files = vec![];
+    for (threads, s) in [(1, &s), (8, &s), (8, &was)] {
+        audio::pool::FORCED.set(threads);
+        let to = dir.path().join(format!("{}.wav", files.len()));
+        let done = audio::export(s, &to);
+        audio::pool::FORCED.set(0);
+        done?;
+        files.push(std::fs::read(&to)?);
+    }
+    assert!(files[0] == files[1] && files[1] == files[2]);
+    // Every round sounds like the first one, fader and all.
+    let t = session::import(&dir.path().join("0.wav"))?;
+    let loud = |at: u64| -> Result<f32> {
+        let x = t.media.samples(at + 1_000, 8_000)?;
+        Ok(x.iter().fold(0f32, |m, x| m.max(x.abs())))
+    };
+    for beat in 0..4 {
+        let first = loud(4 * BAR + beat * BEAT)?;
+        assert!(first > 1e-3, "beat {beat} is silent");
+        for round in 5..7 {
+            let now = loud(round * BAR + beat * BEAT)?;
+            assert!((now / first - 1.).abs() < 0.05, "{round}, {beat}: {now} for {first}");
+        }
+    }
+    Ok(())
+}

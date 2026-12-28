@@ -653,6 +653,7 @@ impl Studio {
         if let Some(p) = &self.play {
             p.replace_graph(&view, p.lap().is_some())?;
         }
+        self.hold_on();
         Ok(())
     }
     fn pass_view(&self, notes: &[(usize, Vec<Shot>)]) -> Result<Session> {
@@ -1005,6 +1006,7 @@ impl Studio {
         if let Some(p) = &self.play {
             p.replace_graph(&view, true)?;
         }
+        self.hold_on();
         if let Some(pass) = &mut self.tape.pass {
             pass.rounds = done as usize;
         }
@@ -1154,6 +1156,7 @@ impl Studio {
         });
         self.commit(base);
         self.saying = None;
+        self.write_on();
         if !raw.is_empty() {
             // Nothing but this program has the notes, so a copy is made soon.
             self.panel.soon();
