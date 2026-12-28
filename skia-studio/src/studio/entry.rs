@@ -36,6 +36,8 @@ pub enum What {
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
     Bounces,
+    /// Value and time of points in an automation lane, or how often one repeats.
+    Strand(strands::Ask),
 }
 pub struct Entry {
     pub what: What,
@@ -172,6 +174,7 @@ impl Studio {
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
             What::Bounces => self.bounce_folder_set(text),
+            What::Strand(ask) => self.strand_typed(*ask, text),
         }
     }
 

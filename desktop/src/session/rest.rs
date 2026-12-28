@@ -209,6 +209,9 @@ impl routing::Bus {
 impl Track {
     /// The track as the engine sees it.
     pub fn awake(&self) -> Cow<'_, Self> {
+        Self::heard(self.woken())
+    }
+    fn woken(&self) -> Cow<'_, Self> {
         if !self.lane.drowsy() {
             return Cow::Borrowed(self);
         }
@@ -221,6 +224,10 @@ impl Session {
     /// The project as the engine sees it. Tracks, buses, clips and slots keep
     /// their places.
     pub fn awake(&self) -> Cow<'_, Self> {
+        Self::heard(self.woken())
+    }
+    /// The same with every curve, whether it is listened to or not.
+    pub fn woken(&self) -> Cow<'_, Self> {
         let mut buses = self.routing.buses.iter();
         if !buses.any(|b| b.off || sleeps(&b.effects))
             && !self.tracks.iter().any(|t| t.lane.drowsy())

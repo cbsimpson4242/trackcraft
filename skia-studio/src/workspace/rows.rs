@@ -23,6 +23,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Folder(_) => "Click selects this folder, double-click folds it, drag moves it",
         Part::Clear => "Show all tracks again",
         Part::Takes(p) => takes::describe(p),
+        Part::Strand(p) => strands::describe(p),
     }
 }
 
@@ -35,20 +36,31 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     };
     toolbar(d, v, x, y, w);
     let top = y + TOOLS;
-    let lanes = top + RULER + v.tempo.height();
-    let tall = (h - TOOLS - RULER - SCROLL - v.tempo.height()).max(1.);
+    // Below the ruler: tempo, and lanes of what has no row of its own.
+    let pinned = v.tempo.height().max(v.arrange.strands.head);
+    let lanes = top + RULER + pinned;
+    let tall = (h - TOOLS - RULER - SCROLL - pinned).max(1.);
     let bottom = lanes + tall;
     let sections = v.session.sections();
     ruler(d, v, &axis, &sections, x, top);
     if v.tempo.shown {
         tempo_lane::lane(d, v, &axis, &sections, top + RULER);
     }
+    let from = top + RULER + v.tempo.height();
+    if lanes > from {
+        let hits = d.hits.len();
+        d.clip(x, from, w, lanes - from);
+        let y = from - v.arrange.strands.slid;
+        strands::below(d, v, &axis, &sections, None, y, (from, lanes));
+        d.restore();
+        within(d, hits, from, lanes);
+    }
 
     let a = v.arrange;
     d.rect(axis.x, lanes, axis.w, tall, 0., WELL);
     // Every row in view with its place. The last one may be cut off.
     let mut places: Vec<(usize, f32, f32)> = vec![];
-    let mut at = lanes;
+    let mut at = lanes - a.strands.inside(v.first);
     for (r, height) in a.heights.iter().enumerate().skip(v.first) {
         if at >= bottom - 1. {
             break;
@@ -87,10 +99,13 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     for &(r, ry, rh) in &places {
         d.rect(axis.x, ry + rh - 1., axis.w, 1., 0., INK);
         let line = a.rows[r];
+        let own = a.own.get(r).map_or(rh, |h| h.min(rh));
+        // Where the lanes with automation begin.
+        let bar = a.strands.bars.iter().find(|b| b.row == Some(r));
+        let end = bar.map_or(rh, |b| b.top);
         match line.row {
             Row::Track(i) => {
                 let t = &v.session.tracks[i];
-                let own = a.own.get(r).map_or(rh, |h| h.min(rh));
                 head(d, v, i, line.depth, t, (x, ry, own));
                 d.clip(axis.x, ry, axis.w, rh);
                 let score = score(t);
@@ -101,34 +116,47 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
                 audio::extent(d, v, &axis, i, (ry, own - 1.));
                 takes::taping(d, v, &axis, i, ry, own - 1.);
                 d.restore();
-                if rh > own {
-                    takes::lanes(d, v, &axis, i, (x, ry + own, rh - own));
+                if end > own {
+                    takes::lanes(d, v, &axis, i, (x, ry + own, end - own));
                 }
             }
             Row::Folder(k) => {
-                folder(d, v, (r, k), line.depth, (x, ry, rh));
-                d.clip(axis.x, ry, axis.w, rh);
-                summary(d, v, &axis, k, ry, rh);
+                folder(d, v, (r, k), line.depth, (x, ry, own));
+                d.clip(axis.x, ry, axis.w, own);
+                summary(d, v, &axis, k, ry, own);
                 d.restore();
             }
         }
+        strands::cover(d, v, &axis, &sections, r, ry);
+        strands::below(d, v, &axis, &sections, Some(r), ry, (lanes, bottom));
         // The edge of a row sets its height.
         let edge = Action::Arrange(Part::Height(r));
         let hot = heat(v, edge);
+        // With lanes below it, a row ends where its own part does.
+        let rh = if bar.is_some() { own } else { rh };
         if hot > 0. {
             d.rect(x, ry + rh - 3., HEAD, 3., 0., mix(FAINT, TEXT, hot));
         }
         d.hit(edge, x, ry + rh - 4., HEAD - 60., 5.);
     }
-    // What is cut off at the bottom cannot be pointed at there.
-    for h in &mut d.hits[hits..] {
-        h.h = h.h.min(bottom - h.y);
-    }
-    d.hits.retain(|h| h.h > 0.);
+    within(d, hits, lanes, bottom);
     if below < bottom {
         d.rect(x, below, HEAD, bottom - below, 0., BASE);
     }
     over(d, v, &axis, &places, lanes, tall);
+    d.restore();
+    d.clip(x, top + RULER, w, bottom - top - RULER);
+    let tempo = top + RULER;
+    strands::over(d, v, &axis, |n| {
+        let s = &a.strands.seen[n];
+        match s.row {
+            Some(r) => {
+                let row = places.iter().find(|p| p.0 == r);
+                row.map_or(-100., |p| p.1 + s.top)
+            }
+            None => tempo + v.tempo.height() + s.top - a.strands.slid,
+        }
+    });
     d.restore();
     d.rect(axis.x - 1., top, 1., h - TOOLS, 0., INK);
     if v.session.tracks.is_empty() {
@@ -145,6 +173,16 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     }
     playhead(d, v, &axis, top + FLAGS, bottom);
     overview(d, v, &axis, x, bottom, &places);
+    strands::chooser(d, v, axis.x, top, axis.w, h - TOOLS);
+}
+/// What is cut off by an edge cannot be pointed at there.
+fn within(d: &mut Draw<'_>, first: usize, top: f32, bottom: f32) {
+    for h in &mut d.hits[first..] {
+        let end = (h.y + h.h).min(bottom);
+        h.y = h.y.max(top);
+        h.h = end - h.y;
+    }
+    d.hits.retain(|h| h.h > 0.);
 }
 pub(super) fn folder_hue(v: &View<'_>, k: usize) -> u32 {
     let f = &v.session.folders[k];
@@ -214,7 +252,7 @@ fn over(
             d.rect(r - ux, lanes, ux, tall, 0., MID);
         }
     }
-    let top = a.above(v.first);
+    let top = a.above(v.first) + a.strands.inside(v.first);
     if let Some((p, q)) = a.band() {
         let (l, r) = (axis.at(p.0), axis.at(q.0));
         let (l, r) = (l.max(axis.x), r.min(axis.x + axis.w));
@@ -229,7 +267,8 @@ fn over(
         for &(i, j, to) in &g.clips {
             let c = &v.session.tracks[i].lane.clips[j];
             let row = places.iter().find(|p| a.rows[p.0].row == Row::Track(to));
-            let Some(&(_, ry, rh)) = row else { continue };
+            let Some(&(r, ry, rh)) = row else { continue };
+            let rh = a.own.get(r).map_or(rh, |h| h.min(rh));
             let start = c.start as f64 + g.dt as f64;
             let (l, r) = (axis.at(start), axis.at(start + c.len as f64));
             let (l, r) = (l.max(axis.x), r.min(axis.x + axis.w));
@@ -265,7 +304,7 @@ fn over(
         d.rect(left, y - 1., axis.x + axis.w - left, 2., 0., HOT);
     }
 }
-fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, c: u32) {
+pub(super) fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, c: u32) {
     let ((x, y, w, h), (ux, uy)) = (d.snap(x, y, w, h), d.unit());
     d.rect(x, y, w, uy, 0., c);
     d.rect(x, y + h - uy, w, uy, 0., c);
@@ -287,7 +326,7 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         d.text(x + 12., y + 17., 11., "Tracks", TEXT);
     } else {
         // The filter in force, which a click takes away.
-        let label = fit(d, &format!("“{}”", v.arrange.filter), 11., HEAD - 88.);
+        let label = fit(d, &format!("“{}”", v.arrange.filter), 11., HEAD - 118.);
         let w = d.measure(&label, 11.) + 26.;
         let hot = heat(v, clear);
         d.bezel(x + 8., y + 8., w, 18., 3., HOT, mix(TINT, FAINT, hot * 0.5));
@@ -301,6 +340,7 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
     };
     let count = fit(d, &count, 10., HEAD - 74.);
     d.text(x + 12., y + 35., 10., &count, DIM);
+    strands::switch(d, v, auto::Owner::PROJECT, x + HEAD - 85., y + 8., 22., 18.);
     for (a, bx, on) in [
         (Action::ScrollUp, 58., first > 0),
         (Action::ScrollDown, 32., last < rows),
@@ -562,7 +602,10 @@ fn head(
     } else {
         (y + (h - 1.) / 2., 0.)
     };
-    let room = w - 103.;
+    // Deep in folders the name needs all the room that there is.
+    let owner = auto::Owner::Track(i);
+    let lanes = w >= 150. && (on || strands::marked(v, owner));
+    let room = w - if lanes { 123. } else { 103. };
     let off = t.lane.rest.track;
     let ink = if audible(v, t) && !off { TEXT } else { DIM };
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 12., room);
@@ -581,6 +624,9 @@ fn head(
     comment::corner(d, &t.lane.comment, x0 + HEAD, y, MID);
     let right = x0 + HEAD;
     let kh = 18f32.min(h - 5.);
+    if lanes {
+        strands::switch(d, v, owner, right - 101., p - kh / 2., 17., kh);
+    }
     takes::arm(d, v, i, right - 81., p - kh / 2., 22., kh);
     latch(d, v, Action::Mute(i), right - 56., p - kh / 2., 22., kh);
     latch(d, v, Action::Solo(i), right - 31., p - kh / 2., 22., kh);
@@ -664,7 +710,11 @@ fn folder(
             ink,
         );
     }
-    let name = fit_bold(d, &f.name, 12., w - 90.);
+    let owner = auto::Owner::Bus(f.bus);
+    let sounds = v.session.routing.index(f.bus).is_some();
+    let lanes = sounds && (on || strands::marked(v, owner));
+    let less = if lanes { 110. } else { 90. };
+    let name = fit_bold(d, &f.name, 12., w - less);
     let bus = v.session.routing.bus(f.bus);
     let off = bus.is_some_and(|b| b.off);
     d.bold(x + 26., p, 12., &name, if off { DIM } else { TEXT });
@@ -673,10 +723,14 @@ fn folder(
         struck(d, x + 26., p, long);
     }
     if let Some(b) = bus {
-        comment::beside(d, &b.comment, x + 36. + long, p, w - 100. - long, DIM);
+        comment::beside(d, &b.comment, x + 36. + long, p, w - 10. - less - long, DIM);
         comment::corner(d, &b.comment, x0 + HEAD, y, MID);
     }
     let right = x0 + HEAD;
+    if lanes {
+        let kh = 18f32.min(h - 5.);
+        strands::switch(d, v, owner, right - 76., p - kh / 2., 17., kh);
+    }
     // Strips of the mixer follow the rows, so its controls serve here too.
     let strip = v.mixer.strips.get(r).filter(|s| s.sounds());
     if let Some(s) = strip {

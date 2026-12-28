@@ -215,7 +215,8 @@ impl Studio {
             let at = points.iter().find(|p| p.at == self.cursor);
             let held = points.first().map_or(l.stepped, |p| p.shape == Shape::Hold);
             let show = |v: f32| if m.pan { v * 2. - 1. } else { v * 2. };
-            let bent = points.iter().any(|p| matches!(p.shape, Shape::Curve(_)));
+            let bends = |p: &Point| matches!(p.shape, Shape::Curve(_) | Shape::Smooth(..));
+            let bent = points.iter().any(bends);
             debug_assert!(param.envelope());
             out.extend([
                 tool("Mix", "Group", l.group + 1, false),

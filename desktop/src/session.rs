@@ -41,6 +41,8 @@ pub mod join;
 pub mod key;
 #[cfg(test)]
 mod key_tests;
+#[allow(dead_code)] // Classic hears which curves are on, but has no lanes.
+pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
@@ -269,6 +271,9 @@ pub struct Lane {
     pub rest: rest::Rest,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// Its automation lanes, and which curves are off.
+    #[serde(default, skip_serializing_if = "lanes::Shelf::is_default")]
+    pub strands: lanes::Shelf,
 }
 
 pub struct Media {
@@ -322,6 +327,8 @@ pub struct Session {
     pub globals: Box<globals::Globals>,
     /// Its key, and where that changes.
     pub tonal: Box<key::Tonal>,
+    /// Automation lanes of the buses and of the project.
+    pub strands: Box<lanes::Shared>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -370,6 +377,8 @@ struct Manifest {
     globals: Box<globals::Globals>,
     #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
     tonal: Box<key::Tonal>,
+    #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
+    strands: Box<lanes::Shared>,
 }
 
 impl Track {
@@ -431,6 +440,7 @@ impl Track {
             record: Default::default(),
             rest: Default::default(),
             comment: String::new(),
+            strands: Default::default(),
         };
         Self {
             lane,
@@ -570,6 +580,7 @@ impl Default for Session {
             mappings: vec![],
             globals: Default::default(),
             tonal: Default::default(),
+            strands: Default::default(),
         }
     }
 }
@@ -670,6 +681,7 @@ impl Session {
             mappings,
             globals,
             tonal,
+            strands,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -696,6 +708,7 @@ impl Session {
             info: info.clone(),
             globals: globals.clone(),
             tonal: tonal.clone(),
+            strands: strands.clone(),
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -758,6 +771,7 @@ impl Session {
                 && m.globals.valid()
                 && timing::valid(&m.markers)
                 && m.tonal.valid()
+                && m.strands.valid()
                 && m.tempo.valid(m.bpm)
                 && (m.markers.is_empty() || m.tempo.is_default())
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
@@ -786,6 +800,7 @@ impl Session {
             mappings: m.mappings,
             globals: m.globals,
             tonal: m.tonal,
+            strands: m.strands,
         };
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -815,6 +830,7 @@ impl Session {
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
                     && crate::audio::automation::valid(&lane.curves)
                     && lane.modulation.valid()
+                    && lane.strands.valid()
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"

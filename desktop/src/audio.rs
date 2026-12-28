@@ -1576,7 +1576,12 @@ impl Playback {
     /// must have been there when the graph was made, if only without points.
     pub fn curve(&self, s: &Session, owner: automation::Owner, param: &automation::Param) {
         let owner = owner.host();
-        let data = automation::Data::of(&s.awake(), owner, param);
+        // What is not listened to is sent without points. That is known without
+        // a copy of the project that leaves them out.
+        let data = match s.reads(owner, param) {
+            true => automation::Data::of(&s.woken(), owner, param),
+            false => automation::Data::default(),
+        };
         let _ = self.changes.send(Update::Line(owner, param.clone(), data));
     }
     /// Hold a parameter at a value, 0 to 1, until released with None.

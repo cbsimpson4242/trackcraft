@@ -9,7 +9,10 @@
 //! is ordinary routing: anything may be routed elsewhere, and only outputs
 //! that follow the folder change when something moves in or out of it.
 use super::*;
-use crate::audio::routing::{self, Key, Output};
+use crate::audio::{
+    automation::Owner,
+    routing::{self, Key, Output},
+};
 use std::ops::Range;
 
 pub const MAX_FOLDERS: usize = 128;
@@ -689,10 +692,12 @@ impl Session {
                 self.folder_mut(*new).unwrap().parent = folder(to);
             }
         }
-        for (_, new) in &buses {
+        for (old, new) in &buses {
             let at = self.routing.index(*new).unwrap();
             let b = &mut self.routing.buses[at];
             b.output = output(b.output);
+            let shelf = self.strands.of(*old).clone();
+            self.with_shelf(Owner::Bus(*new), |l| *l = shelf);
         }
         for t in &mut self.tracks[new] {
             t.lane.folder = folder(t.lane.folder);

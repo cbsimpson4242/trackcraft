@@ -113,6 +113,8 @@ pub mod settings;
 pub mod shell_tests;
 #[path = "studio/sound.rs"]
 mod sound;
+#[path = "studio/lanes.rs"]
+pub mod strands;
 #[path = "studio/sync.rs"]
 mod sync;
 #[path = "studio/takes.rs"]
@@ -547,6 +549,7 @@ impl Studio {
         self.mixer_tick(decay);
         self.arrange_tick();
         self.write_tick();
+        self.strand_tick();
         self.device_tick();
         self.sway_tick();
         self.grid_drift();
@@ -651,10 +654,12 @@ impl Studio {
         self.start = self.start.min(s.end().saturating_sub(self.span));
         self.grid_tidy();
         self.lanes_tidy();
+        self.strand_tidy();
         self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
         if !self.absorb(&base) {
+            self.strand_moved(&base);
             self.commit_step(base);
         }
     }
@@ -720,6 +725,9 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            if self.strand_finder_shut(hit.action) {
+                return Ok(());
+            }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
             }
@@ -742,6 +750,9 @@ impl Studio {
             let steps = self.sway.assign || self.sheet().is_some_and(|s| fine.contains(&s));
             let wanted = mods.alt || mods.ctrl && !steps;
             if let (true, Some((owner, p))) = (wanted, self.parameter(hit.action)) {
+                if mods.alt && mods.ctrl {
+                    return self.strand_show(owner, p);
+                }
                 return self.automate(owner, p);
             }
             if let Sway(part) = hit.action {
@@ -751,7 +762,8 @@ impl Studio {
                 return Ok(());
             }
             // A knob may be turned while its moves are written to a curve.
-            let hand = self.armed() && self.parameter(hit.action).is_some();
+            let hand = self.parameter(hit.action);
+            let hand = hand.is_some_and(|(owner, _)| self.strand_writes(owner));
             ensure!(
                 !self.live.running
                     || hand
@@ -908,6 +920,7 @@ impl Studio {
             Err(e) => self.status = format!("{e:#}"),
         }
         self.hover = self.hit(x, y).map(|h| h.action);
+        self.strand_hover(x, y);
         if self.tempo_motion(x, y) {
             return;
         }
@@ -1043,6 +1056,9 @@ impl Studio {
             }
             if a == Curve || a == Action::Tempo(pace::Part::Graph) {
                 self.curve_release(d);
+                if a != Curve {
+                    self.strand_tempo_picked();
+                }
                 return Ok(());
             }
             if self.hand_released(&d) || self.arrange_drop(&d)? {
@@ -1059,6 +1075,7 @@ impl Studio {
                     self.cursor = self.at(d.x);
                 }
             } else if d.changed {
+                self.strand_dragged(&d);
                 self.commit(d.base);
                 if !matches!(a, Volume(_) | Pan(_) | Master) {
                     self.rebuild()?;
@@ -1374,6 +1391,7 @@ impl Studio {
                     }
                     _ => return Ok(()),
                 }
+                self.strand_clip(a, (i, j), &base);
                 self.commit(base);
                 if matches!(a, Mute(_) | Solo(_)) {
                     self.update_mix()

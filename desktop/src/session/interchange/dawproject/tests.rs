@@ -17,6 +17,7 @@ use crate::{
 use std::io::Cursor;
 
 mod curves;
+mod strands;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
     Note {

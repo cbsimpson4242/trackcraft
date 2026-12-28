@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::{
+    audio::automation::{Owner, Param},
+    studio::{shell_tests, strands::Key as Strand},
+};
+use crate::{
     audio::{
         instruments::{factory, Kind, KNOBS},
         modular,
@@ -612,6 +616,7 @@ fn later(id: &str) -> bool {
         "fade.",
         "rest.",
         "comment.",
+        "lanes.",
         "launcher.rest",
         "launcher.comment",
     ];
@@ -1144,7 +1149,7 @@ fn heavy(id: &str) -> bool {
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 27] = [
+    let states: [State; 30] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -1265,6 +1270,37 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             Ok(a)
         }),
         ("a drum kit", || playing(Kind::Drums)),
+        ("an automation lane", || {
+            let mut a = fresh()?;
+            shell_tests::see(&mut a);
+            a.strand_show(Owner::Track(0), Param::Volume)?;
+            Ok(a)
+        }),
+        ("an automation lane with marked time", || {
+            let mut a = fresh()?;
+            shell_tests::see(&mut a);
+            a.strand_show(Owner::Track(0), Param::Pan)?;
+            a.strand_show(Owner::Track(0), Param::Volume)?;
+            for at in [0, 24_000, 48_000] {
+                a.cursor = at;
+                a.strand_key(Strand::Insert)?;
+                a.strand_key(Strand::Raise(1))?;
+            }
+            a.strand_key(Strand::All)?;
+            a.strand_key(Strand::Copy)?;
+            a.strand_key(Strand::Mark)?;
+            a.now
+                .session
+                .with_shelf(Owner::Track(0), |f| f.held.push(Param::Volume));
+            Ok(a)
+        }),
+        ("performing over an automation lane", || {
+            let mut a = fresh()?;
+            shell_tests::see(&mut a);
+            a.strand_show(Owner::Track(0), Param::Volume)?;
+            a.live.running = true;
+            Ok(a)
+        }),
         ("performing in the launcher", || {
             let mut a = on(9)?;
             a.live.running = true;
@@ -2092,6 +2128,7 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
     let found: Vec<_> = page(&a).rows.iter().map(|i| id(*i)).collect();
     let want = [
         "edit.duplicate",
+        "lanes.duplicate",
         "notes.duplicate",
         "launcher.duplicate",
         "patch.duplicate",

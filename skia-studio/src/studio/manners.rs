@@ -333,6 +333,7 @@ impl Studio {
                 h.action,
                 Seek | Curve
                     | Action::Arrange(arrange::Part::Field | arrange::Part::Time)
+                    | Action::Arrange(arrange::Part::Strand(strands::Part::Graph(_)))
                     | Action::Tempo(pace::Part::Graph | pace::Part::Strip)
             );
             lanes && x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h

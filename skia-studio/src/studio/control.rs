@@ -544,6 +544,7 @@ impl Studio {
         }
         let s = &self.now.session;
         let curve = auto::points(s, owner, param).filter(|p| !p.is_empty());
+        let curve = curve.filter(|_| s.reads(owner, param));
         let curve = curve.filter(|_| self.play.is_some() && !param.envelope());
         match curve {
             Some(p) => auto::value(&p, self.cursor),
@@ -554,7 +555,7 @@ impl Studio {
         let done = match aim {
             Aim::Master => self.midi_master(v * 1.5),
             // Nothing writes this curve during playback.
-            Aim::Param(owner, param) if self.armed() && param != Param::Tempo => {
+            Aim::Param(owner, param) if self.strand_writes(owner) && param != Param::Tempo => {
                 self.controller(owner, param, v, ago);
                 Ok(())
             }

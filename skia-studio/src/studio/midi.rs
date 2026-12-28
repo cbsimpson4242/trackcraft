@@ -2104,7 +2104,8 @@ impl Studio {
             } else {
                 x as f32
             };
-            if let Some((owner, param, v)) = self.aimed(&target, v) {
+            let aimed = self.aimed(&target, v);
+            if let Some((owner, param, v)) = aimed.filter(|a| self.strand_writes(a.0)) {
                 self.controller(owner, param, v, ago);
                 return Ok(());
             }

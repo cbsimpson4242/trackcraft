@@ -858,6 +858,7 @@ impl Studio {
                             let bare = session::transfer::Clips {
                                 lanes: vec![(0, from.clone(), vec![])],
                                 len: 0,
+                                along: vec![],
                             };
                             s.drop_clips(&bare, 0, usize::MAX)?;
                             i = s.tracks.len() - 1;

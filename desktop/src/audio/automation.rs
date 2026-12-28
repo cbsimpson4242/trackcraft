@@ -62,6 +62,11 @@ pub enum Shape {
     Linear,
     /// From -1, which leaves quickly and arrives slowly, to 1, the opposite.
     Curve(f32),
+    /// Two such curves that meet halfway, the second one the other way round:
+    /// from -1, which rests in the middle, to 1, which rests at both ends. The
+    /// other numbers are the part of the whole way that this is, from 0 to 1,
+    /// so that a way that is cut in two goes on as it was.
+    Smooth(f32, f32, f32),
 }
 impl Shape {
     /// A curve amount, using the plain line where there is no bend.
@@ -72,10 +77,21 @@ impl Shape {
             Shape::Curve(amount.clamp(-1., 1.))
         }
     }
+    /// All of an S.
+    pub fn smooth(amount: f32) -> Self {
+        Shape::Smooth(amount.clamp(-1., 1.), 0., 1.)
+    }
     pub fn amount(self) -> f32 {
         match self {
-            Shape::Curve(c) => c,
+            Shape::Curve(c) | Shape::Smooth(c, ..) => c,
             _ => 0.,
+        }
+    }
+    /// The same kind of way with more or less of a bend.
+    pub fn turn(self, by: f32) -> Self {
+        match self {
+            Shape::Smooth(c, from, to) => Shape::Smooth((c + by).clamp(-1., 1.), from, to),
+            other => Self::bent(other.amount() + by),
         }
     }
 }
@@ -85,6 +101,22 @@ fn weight(amount: f32) -> f32 {
 }
 pub(super) fn ease(t: f32, amount: f32) -> f32 {
     t / (t + (1. - t) * weight(amount))
+}
+/// All of the way of an S, which is the same from both ends.
+fn swing(t: f32, amount: f32) -> f32 {
+    match t < 0.5 {
+        true => ease(2. * t, amount) / 2.,
+        false => 1. - ease(2. - 2. * t, amount) / 2.,
+    }
+}
+/// How far a part of an S has come.
+fn smooth(t: f32, amount: f32, from: f32, to: f32) -> f32 {
+    let (a, b) = (swing(from, amount), swing(to, amount));
+    match b - a {
+        // Too short a part to be anything but straight.
+        way if way < 1e-6 => t,
+        way => ((swing(from + (to - from) * t, amount) - a) / way).clamp(0., 1.),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,6 +181,9 @@ pub fn valid(curves: &[Curve]) -> bool {
                         && (0. ..=1.).contains(&p.value)
                         && match p.shape {
                             Shape::Curve(c) => (-1. ..=1.).contains(&c),
+                            Shape::Smooth(c, from, to) => {
+                                (-1. ..=1.).contains(&c) && 0. <= from && from < to && to <= 1.
+                            }
                             _ => true,
                         }
                 })
@@ -161,6 +196,7 @@ fn between(a: &Point, b: &Point, frame: u64) -> f32 {
         Shape::Hold => a.value,
         Shape::Linear => a.value + (b.value - a.value) * t(),
         Shape::Curve(c) => a.value + (b.value - a.value) * ease(t(), c),
+        Shape::Smooth(c, from, to) => a.value + (b.value - a.value) * smooth(t(), c, from, to),
     }
 }
 /// Exact value at a frame. The ends extend to both sides.
@@ -180,7 +216,7 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
     };
     let here = value(points, at)?;
     let mut shape = Shape::Linear;
-    if let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| points[j]), points.get(i)) {
+    if let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| points[j]), points.get(i).copied()) {
         shape = a.shape;
         if let Shape::Curve(c) = a.shape {
             // Both parts of the curve are curves of the same family.
@@ -189,6 +225,16 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
             let middle = t + (1. - t) * k;
             points[i - 1].shape = Shape::bent((k / middle).log2() / 6.);
             shape = Shape::bent(middle.log2() / 6.);
+        }
+        if let Shape::Smooth(c, from, to) = a.shape {
+            let t = (at - a.at) as f32 / (b.at - a.at) as f32;
+            let middle = from + (to - from) * t;
+            let part = |from, to| match from < to {
+                true => Shape::Smooth(c, from, to),
+                false => Shape::Linear,
+            };
+            points[i - 1].shape = part(from, middle);
+            shape = part(middle, to);
         }
     } else if let Some(last) = points.last().filter(|_| i > 0) {
         shape = last.shape;
@@ -940,7 +986,11 @@ fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
 /// new takes the place of what one of them was meant for.
 fn named(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = l.modulation.list.iter().flat_map(|m| &m.routes);
-    stored(l).map(|c| &c.param).chain(routes.map(|r| &r.to))
+    let shown = l.strands.params();
+    stored(l)
+        .map(|c| &c.param)
+        .chain(routes.map(|r| &r.to))
+        .chain(shown)
 }
 /// The devices of a chain with their identities.
 pub(crate) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::Device)> {
@@ -1944,13 +1994,14 @@ pub fn mirror(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
 }
 /// Points in the opposite order, with every way between two of them walked
 /// from its other end.
-fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
+pub(crate) fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::with_capacity(points.len());
     for (i, p) in points.iter().enumerate().rev() {
         let at = f(p.at);
         let before = i.checked_sub(1).map(|j| points[j]);
         let shape = match before.map_or(p.shape, |b| b.shape) {
             Shape::Curve(c) => Shape::bent(-c),
+            Shape::Smooth(c, from, to) => Shape::Smooth(c, 1. - to, 1. - from),
             shape => shape,
         };
         out.push(Point::new(at, p.value, shape));
@@ -2158,7 +2209,7 @@ fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
         None => last.shape,
     };
     let stepped = shape == Shape::Hold;
-    if matches!(shape, Shape::Curve(_))
+    if matches!(shape, Shape::Curve(_) | Shape::Smooth(..))
         || lead.iter().any(|p| p.shape != shape)
         || (other > 1 && stepped != l.stepped)
     {

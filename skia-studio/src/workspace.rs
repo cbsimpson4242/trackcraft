@@ -60,6 +60,8 @@ mod roll;
 mod rows;
 #[path = "workspace/sampler.rs"]
 mod sampler;
+#[path = "workspace/lanes.rs"]
+mod strands;
 #[path = "workspace/tabs.rs"]
 mod tabs;
 #[path = "workspace/takes.rs"]
@@ -2276,6 +2278,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
+        Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),
         a => hint(a).into(),
     }

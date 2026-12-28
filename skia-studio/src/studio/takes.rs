@@ -206,6 +206,7 @@ impl Studio {
         let l = &mut self.arrange.lanes_of;
         l.open[i] = true;
         (l.focus, l.region, l.take) = (true, region, take);
+        self.arrange.strands.focus = false;
         self.arrange.focus = true;
         self.inspector.focus = false;
         self.lanes_tidy();

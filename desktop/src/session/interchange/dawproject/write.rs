@@ -952,7 +952,10 @@ impl<'a> Export<'a> {
                 .iter()
                 .map(|p| (place(p.at), f64::from(p.value) * factor, p.shape))
                 .collect();
-            if c.points.iter().any(|p| matches!(p.shape, Shape::Curve(_))) {
+            if c.points
+                .iter()
+                .any(|p| matches!(p.shape, Shape::Curve(_) | Shape::Smooth(..)))
+            {
                 self.report
                     .rough("Bent automation is written as short straight lines");
             }
