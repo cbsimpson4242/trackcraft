@@ -32,6 +32,8 @@ mod curve;
 mod device;
 #[path = "workspace/entry.rs"]
 mod entry;
+#[path = "workspace/events.rs"]
+mod events;
 #[path = "workspace/exchange.rs"]
 mod exchange;
 #[path = "workspace/hosted.rs"]
@@ -1542,6 +1544,10 @@ fn clip(
     comment::corner(d, &c.comment, vr - 1., y + uy, ink_on(cap));
     d.restore();
     d.hit(Action::Clip(i, k), vl, y, vr - vl, h);
+    let events = !midi && events::tall(v, (i, k), c, inner.h);
+    if events {
+        events::strip(d, v, axis, (i, k), c, &inner);
+    }
 
     // Trim grips: only where the real edge is in view.
     let grip = 8f32.min((r - l) / 4.);
@@ -1571,6 +1577,8 @@ fn clip(
             );
         }
         let a0 = x0.max(axis.x);
+        // Below the title the edges are those of the events.
+        let h = if events { bar } else { h };
         d.hit(a, a0, y, (x0 + grip).min(axis.x + axis.w) - a0, h);
     }
     let alone = on && !several;
@@ -1597,6 +1605,17 @@ fn waveform(
     let bin = axis.px(PEAK as f64);
     // One sample per physical column, and a silent line of whole pixels.
     let step = 1. / d.sx;
+    if c.reel.is_some() && bin > step {
+        // Close up, every event has a wave of its own.
+        let window = |x: f32| axis.frame(x).max(0.) as u64;
+        let parts = c.stretches((window(l), window(r) + 1), (r - l) as usize + 2);
+        for e in parts.unwrap_or_default() {
+            let l = l.max(axis.at(e.start as f64));
+            let r = r.min(axis.at(e.end() as f64));
+            waveform(d, axis, t, &e, (l, r), y, h, ink, ghost);
+        }
+        return;
+    }
     let from = (l * d.sx).floor();
     let n = (r * d.sx - from).ceil() as usize;
     let thin = d.unit().1 / 2.;
@@ -1605,7 +1624,9 @@ fn waveform(
     let mut core = Vec::with_capacity(n * 2 + 2);
     for i in 0..=n {
         let x = ((from + i as f32) * step).clamp(l, r);
-        let p = if bin > step {
+        let p = if c.reel.is_some() {
+            c.crest(&t.media, (src(x) as u64, src(x + step) as u64))
+        } else if bin > step {
             // Zoomed past the peak resolution: join bin centres.
             let f = (src(x) / PEAK as f64 - 0.5).max(0.);
             let a = (f as usize).min(peaks.len() - 1);
@@ -1669,6 +1690,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
+        Tab::Notes if v.studio.events_shown() => events::draw(d, v, w, y, h),
         Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
@@ -1695,7 +1717,11 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
         (
             Tab::Notes,
             short(Tab::Notes),
-            if audio::shown(v) { "Audio" } else { "Notes" },
+            if audio::shown(v) || v.studio.events_shown() {
+                "Audio"
+            } else {
+                "Notes"
+            },
         ),
     ];
     for (i, page) in v.pages.iter().enumerate() {
@@ -2251,6 +2277,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
+        Action::Event(part) => events::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Overlay(_) => String::new(),
         a => hint(a).into(),

@@ -35,6 +35,9 @@ impl Studio {
             .get(self.now.track)
             .and_then(|t| t.lane.clips.get(self.now.clip))
             .context("Select an audio clip")?;
+        if c.reel.is_some() {
+            return self.events_map();
+        }
         let own = Warp::of(c)?;
         let w = self.wave.drafted(c).cloned().unwrap_or(own);
         Ok((c.start, w, c.elastic.is_some()))

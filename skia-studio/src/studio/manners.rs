@@ -363,6 +363,9 @@ impl Studio {
             Some(Wave(p)) if !matches!(p, clip::Part::Do(_) | clip::Part::Knob(_)) => {
                 self.wave_pinch(factor, x)
             }
+            Some(Action::Event(events::Part::Area | events::Part::Ruler | events::Part::Marks)) => {
+                self.events_zoom(factor, x)
+            }
             Some(Action::Patch(patch::Part::Canvas)) => {
                 self.patch.zoom(1. / factor as f32, x, y);
             }

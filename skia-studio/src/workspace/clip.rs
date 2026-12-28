@@ -196,7 +196,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         span: f.span,
     };
     let sections = v.session.sections();
-    heading(d, v, &axis, &sections, ruler);
+    let part = Action::Wave(Part::Ruler);
+    heading(d, v, &axis, &sections, ruler, part);
     wave(d, v, &f, &axis, &sections, t, c, &map, hue);
     markers(d, v, &f, strip, c, &map);
     region(d, v, &f, brace, c, hue);
@@ -215,19 +216,29 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         ..ruler
     };
     let limits = Wave::limits(c, &map, t.source_frames());
-    let (a, b) = v.wave.thumb(limits);
-    let hot = heat(v, Action::Wave(Part::Bar));
+    thumb(d, v, v.wave.thumb(limits), bar, Action::Wave(Part::Bar));
+    put(d, Part::Bar, bar);
+    pane(d, v, c, &map, (w - 14. - PANE, y, PANE, h));
+}
+/// The scroll bar, with the part that is in view.
+pub(super) fn thumb(d: &mut Draw<'_>, v: &View<'_>, (a, b): (f64, f64), bar: Area, part: Action) {
+    let hot = heat(v, part);
     d.rect(bar.x, bar.y, bar.w, bar.h, 0., BASE);
     let bw = ((b - a) as f32 * bar.w).max(16.).min(bar.w);
     let bx = (bar.x + a as f32 * bar.w).min(bar.x + bar.w - bw);
     let ink = mix(EDGE, TEXT, 0.12 + hot * 0.5);
     d.rect(bx, bar.y + 2., bw, bar.h - 4., 2., ink);
-    put(d, Part::Bar, bar);
-    pane(d, v, c, &map, (w - 14. - PANE, y, PANE, h));
 }
 
-fn heading(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], a: Area) {
-    let hot = heat(v, Action::Wave(Part::Ruler));
+pub(super) fn heading(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    sections: &[Section],
+    a: Area,
+    part: Action,
+) {
+    let hot = heat(v, part);
     d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, LIFT, hot * 0.06));
     d.clip(a.x, a.y, a.w, a.h);
     let mut clear = f32::NEG_INFINITY;
@@ -726,7 +737,7 @@ fn cursors(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, ruler: Area, c: &Clip) {
     d.restore();
 }
 /// What is being rendered or analyzed, in the corner of the ruler.
-fn working(d: &mut Draw<'_>, v: &View<'_>, a: Area) {
+pub(super) fn working(d: &mut Draw<'_>, v: &View<'_>, a: Area) {
     let Some((doing, percent)) = v.wave.progress() else {
         return;
     };

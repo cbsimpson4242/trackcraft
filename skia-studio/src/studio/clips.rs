@@ -73,7 +73,8 @@ impl Way {
         }
     }
 }
-/// Notes repeat inside their clip. Sound repeats as copies, the last one cut.
+/// Notes and events repeat inside their clip. A clip that plays one stretch of
+/// sound repeats as copies, the last one cut.
 fn repeat(s: &mut Session, clips: &[(usize, usize)], by: i64) -> Result<()> {
     let notes = |c: &(usize, usize)| s.tracks[c.0].lane.clips[c.1].notes.is_some();
     let (keys, audio): (Vec<_>, Vec<_>) = clips.iter().partition(|c| notes(c));
@@ -81,7 +82,15 @@ fn repeat(s: &mut Session, clips: &[(usize, usize)], by: i64) -> Result<()> {
         s.loop_out(&keys, by)?;
     }
     for (i, j) in audio {
-        let end = s.tracks[i].lane.clips[j].end();
+        let c = &s.tracks[i].lane.clips[j];
+        let (end, len) = (c.end(), c.len as i64);
+        if c.reel.is_some() {
+            if !c.loops() && by > 0 {
+                s.loop_clips(&[(i, j)], Looping::Shown)?;
+            }
+            s.resize_clips(&[(i, j)], false, by.max(1 - len))?;
+            continue;
+        }
         match by > 0 {
             true => drop(s.repeat_clips(&[(i, j)], end + by as u64, false)?),
             false => s.resize_clips(&[(i, j)], false, by)?,
@@ -144,11 +153,7 @@ impl Studio {
                 let label = format!("Duplicate {n} as linked");
                 let new = self.arrange_change(&label, |s| s.duplicate_clips(&clips, true))?;
                 self.pick_new(new);
-                if notes.is_empty() {
-                    self.status = "Copied. Clips of sound have nothing to link".into();
-                } else {
-                    self.status = "Linked copy   •   An edit in one is an edit in both".into();
-                }
+                self.status = "Linked copy   •   An edit in one is an edit in both".into();
                 Ok(())
             }
             Key::Unlink => {
@@ -165,13 +170,13 @@ impl Studio {
             }
             Key::Loop => {
                 let s = &self.now.session;
-                let on = |c: &(usize, usize)| s.tracks[c.0].lane.clips[c.1].repeat().is_some();
-                let off = notes.iter().all(on);
+                let on = |c: &(usize, usize)| s.tracks[c.0].lane.clips[c.1].loops();
+                let off = clips.iter().all(on);
                 let (label, what) = match off {
                     true => ("Clip loop off", Looping::Off),
                     false => ("Loop what the clip shows", Looping::Shown),
                 };
-                self.arrange_change(label, |s| s.loop_clips(&notes, what))
+                self.arrange_change(label, |s| s.loop_clips(&clips, what))
             }
             Key::LoopOut(d) => {
                 let end = self.clip_end(&clips);
@@ -322,7 +327,7 @@ impl Studio {
             _ if none => Some("Select a clip first"),
             Key::Unlink => {
                 let linked = |c: &(usize, usize)| s.tracks[c.0].lane.linked_at(Place::Clip(c.1));
-                let linked = notes.iter().any(linked);
+                let linked = notes.iter().chain(&audio).any(linked);
                 (!linked).then_some("This clip is not linked")
             }
             Key::Join if notes.len() + audio.len() == 1 => {
@@ -330,7 +335,6 @@ impl Studio {
                 let next = self.next_clip(one.0, one.1);
                 next.is_none().then_some("No clip behind this one")
             }
-            Key::Loop if notes.is_empty() => Some("Sound repeats as copies. Use Repeat clips"),
             Key::Speed(_) | Key::Transpose(_) | Key::Fit | Key::Ring if notes.is_empty() => {
                 Some("Select a clip of notes first")
             }
@@ -524,10 +528,9 @@ impl Studio {
         let (i, j) = (self.now.track, self.live.slot);
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
         ensure!(t.lane.slot(j).is_some(), "This slot is empty");
-        ensure!(
-            t.takes_notes(),
-            "Clips of sound are edited in the arrangement"
-        );
+        if !t.takes_notes() {
+            return self.events_of_slot(i, j);
+        }
         self.action(Tab(Tab::Notes))?;
         self.midi.sheet.slot = Some((i, j));
         self.midi.sheet.all = false;
@@ -541,7 +544,6 @@ impl Studio {
         match c {
             _ if self.live.head => Some("Choose a slot first"),
             None => Some("This slot is empty"),
-            _ if !t.takes_notes() => Some("Clips of sound share nothing"),
             Some(_) if unlink && !t.lane.linked_at(Place::Slot(self.live.slot)) => {
                 Some("This clip is not linked")
             }

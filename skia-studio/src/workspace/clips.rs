@@ -38,6 +38,11 @@ pub(super) fn content(
         return;
     }
     let most = ((b.r - b.l) / 3.) as usize + 2;
+    if c.reel.is_some() {
+        let ink = mix(b.body, b.hue, 0.72);
+        let r = b.r.min(axis.at(end as f64) - 1.);
+        return waveform(d, axis, t, c, (b.l, r), b.y, b.h, ink, false);
+    }
     let Some(parts) = t.laid_between(c, seen, most) else {
         // Rounds too short to tell apart: a band says that something is there.
         let mid = d.py(b.y + b.h / 2.);
@@ -70,6 +75,10 @@ pub(super) fn ghost(
     let seen = (window(l), (window(r) + 1).min(end));
     if seen.1 <= seen.0 {
         return;
+    }
+    if c.reel.is_some() {
+        let r = r.min(axis.at(end as f64));
+        return waveform(d, axis, t, c, (l, r), y, h, ink, true);
     }
     for c in t
         .laid_between(c, seen, (r - l) as usize)
@@ -146,7 +155,7 @@ pub(super) fn small(
 
 /// A line with a notch at either end wherever a clip starts over.
 pub(super) fn turns(d: &mut Draw<'_>, axis: &Axis, t: &Track, c: &Clip, b: &Body) {
-    if c.repeat().is_none() {
+    if !c.loops() {
         return;
     }
     let window = |x: f32| axis.frame(x).max(0.) as u64;

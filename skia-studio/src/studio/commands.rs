@@ -19,6 +19,7 @@ use super::{
     controls::{self, Sheet},
     device::Key as Points,
     envelope::{Control, Key as Curves, Part as Piece},
+    events::{self, Key as Inside},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
     layout::Kind,
@@ -54,6 +55,8 @@ pub enum Context {
     Curve,
     /// The editor of an audio clip.
     Audio,
+    /// The events inside a clip, in the editor and in the arrangement.
+    Events,
     /// The graph of the device page.
     Device,
     /// The row of devices on the Devices tab.
@@ -99,6 +102,7 @@ impl Context {
             Self::Launcher => "Clip launcher",
             Self::Curve => "Automation page",
             Self::Audio => "Audio clip editor",
+            Self::Events => "Events in a clip",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
             Self::Canvas => "Patch canvas",
@@ -130,6 +134,7 @@ impl Context {
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
             Self::Audio => "Open Notes on an audio clip first",
+            Self::Events => "Show the events of an audio clip first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
             Self::Canvas => "Open the patch canvas first",
@@ -192,6 +197,8 @@ pub enum Run {
     Curve(Curves),
     /// A key of the audio clip editor.
     Wave(Audio),
+    /// A key of the events in a clip.
+    Event(Inside),
     /// A key of the device page or of the row of devices.
     Device(Points),
     /// A key of the patch canvas, or of a list on it.
@@ -365,6 +372,8 @@ fn build(r: &mut Rows) {
     contents::slots(r);
     curve(r);
     audio(r);
+    inside::ways(r);
+    inside::events(r);
     sampler(r);
     devices(r);
     canvas(r);
@@ -2032,12 +2041,16 @@ impl Studio {
             // Everything else in the arrangement stays in reach.
             return vec![Context::Takes, Context::Arrange, Context::Global];
         }
+        if self.events_focused() && !self.inspector.focus {
+            return vec![Context::Events, Context::Arrange, Context::Global];
+        }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
             _ if self.mixer_ready() => Some(Context::Mixer),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
+            Page::Notes if self.events_shown() => Some(Context::Events),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
             _ if self.grid_ready() => Some(Context::Launcher),
             _ if self.curve_ready() => Some(Context::Curve),
@@ -2139,6 +2152,7 @@ impl Studio {
                 | Run::Grid(_)
                 | Run::Curve(_)
                 | Run::Wave(_)
+                | Run::Event(_)
                 | Run::Patch(_)
                 | Run::Arrange(_)
                 | Run::Mixer(_)
@@ -2150,6 +2164,7 @@ impl Studio {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
             Run::Wave(k) => self.wave_key(k, repeat),
+            Run::Event(k) => self.events_key(k, repeat),
             Run::Patch(k) => self.patch_key(k, repeat),
             Run::Grid(k) => {
                 if let (Clips::Enter(_), false) = (k, repeat) {
@@ -2166,6 +2181,7 @@ impl Studio {
     /// A key was let go, whatever it had done.
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
         let notes = self.wave_key_up().and(self.roll_key_up());
+        let notes = self.events_key_up().and(notes);
         if self.desk.held.take_if(|held| Some(*held) == key).is_some() {
             return notes.and(self.grid_key_up());
         }
@@ -2189,6 +2205,7 @@ impl Studio {
                 self.curve_key(k, false)
             }
             Run::Wave(k) => self.wave_command(k),
+            Run::Event(k) => self.events_command(k),
             Run::Device(k) => self.device_key(k),
             Run::Patch(k) => self.patch_key(k, false),
             Run::Arrange(k) => self.arrange_do(k),
@@ -2217,6 +2234,7 @@ impl Studio {
             Run::Do(a) => self.refusal(a),
             Run::Curve(k) => self.curve_refusal(k),
             Run::Wave(k) => self.wave_refusal(k),
+            Run::Event(k) => self.events_refusal(k),
             Run::Device(k) => self.device_refusal(k),
             Run::Patch(k) => self.patch_refusal(k),
             Run::Arrange(k) => self.arrange_refusal(k),
@@ -2347,7 +2365,7 @@ impl Studio {
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
-                    let warp = c.elastic.as_ref();
+                    let warp = c.stretch();
                     warp.is_some_and(|w| w.style().mode == Mode::Slice)
                 };
                 let t = self.now.session.tracks.get(self.now.track)?;
@@ -2671,6 +2689,7 @@ fn action_of(a: Action) -> Option<usize> {
     let same = |c: &Command| match c.run {
         Run::Do(b) => a == b,
         Run::Wave(k) => a == Wave(clip::Part::Do(k)),
+        Run::Event(k) => a == Action::Event(events::Part::Do(k)),
         Run::Patch(k) => a == Action::Patch(patch::Part::Do(k)),
         Run::Mixer(k) => strip == Some(k),
         Run::Note(k) => a == Roll(Part::Do(k)),
@@ -2755,6 +2774,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 mod ahead;
 #[path = "clips/keys.rs"]
 mod contents;
+#[path = "events/keys.rs"]
+mod inside;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

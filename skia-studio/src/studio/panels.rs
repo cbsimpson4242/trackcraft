@@ -256,6 +256,7 @@ impl Studio {
                 Overlay(spot) => return self.overlay_press(spot, d),
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
+                Action::Event(part) => return self.events_secondary(part, x, y),
                 Action::Arrange(part) => return self.arrange_secondary(part),
                 Action::Tempo(part) => return self.tempo_secondary(part, hit, x, y, d),
                 Strip(part) => return self.mixer_secondary(part),

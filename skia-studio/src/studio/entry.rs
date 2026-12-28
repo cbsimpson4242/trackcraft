@@ -10,6 +10,8 @@ use crate::bridge::Spot;
 pub enum What {
     /// Name of the selected clips.
     Clips,
+    /// Name of the chosen events in a clip.
+    Events,
     /// Name of a folder, and of its bus.
     Folder(u16),
     /// Name of the marker at this frame.
@@ -153,6 +155,7 @@ impl Studio {
     fn entry_done(&mut self, what: &What, text: &str) -> Result<()> {
         match what {
             What::Clips => self.arrange_name(text),
+            What::Events => self.events_named(text),
             What::Folder(id) => self.folder_name(*id, text),
             What::Flag(at) => self.flag_name(*at, text),
             What::Filter => {

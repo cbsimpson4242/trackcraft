@@ -379,7 +379,7 @@ impl Studio {
         };
         self.seek_to(to.min(self.now.session.end()));
     }
-    fn seek_to(&mut self, to: u64) {
+    pub(in crate::studio) fn seek_to(&mut self, to: u64) {
         let playing = self.play.is_some();
         let done = (|| {
             if playing {
