@@ -71,6 +71,8 @@ pub const MESSAGE: u8 = 28;
 /// The state for a purpose, and a state that was made for one.
 pub const KEEP: u8 = 29;
 pub const TAKE: u8 = 30;
+/// Whether it has an editor that fits a window here. One is made and thrown away.
+pub const WINDOW: u8 = 31;
 /// The number of the other connection, for `LIVE`.
 pub const SECOND: &str = "TRACKCRAFT_PLUGIN_SOCKET";
 /// The engine's rate, whatever the audio device runs at.
@@ -974,6 +976,11 @@ impl Served {
                 effect.detach();
                 self.editor = None;
                 Ok(vec![])
+            }
+            WINDOW => {
+                let has = effect.prepare(None).is_ok();
+                effect.detach();
+                Ok(vec![has.into()])
             }
             _ => ask(effect, op, data),
         }

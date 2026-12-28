@@ -338,11 +338,19 @@ fn open(link: Link, mark: &Mark, id: String) -> Result<Opened> {
         id,
         changes: vec![],
         editor: false,
-        live: false,
+        // It may have to make its editor.
+        live: kind(&mark.path) == Some("vst3"),
         wanted: Wanted::default(),
         layout: None,
     };
     let mut host = Host::start(link, &request, &[])?;
     host.process(&mut [0.; 2 * MAX_FRAMES])?;
-    Ok(host.has.clone())
+    let mut has = host.has.clone();
+    if request.live && has.editor {
+        // That only says that it could have one. Whatever goes wrong with it does
+        // not keep the plugin from being used.
+        let made = host.link().request(helper::WINDOW, &[], OPEN_TIMEOUT);
+        has.editor = made.is_ok_and(|x| x == [1]);
+    }
+    Ok(has)
 }

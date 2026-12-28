@@ -147,7 +147,9 @@ fn a_search_knows_kinds_and_windows() -> Result<()> {
     };
     assert_eq!(find(&clap, "Purpose"), (Kind::Effect, true));
     assert_eq!(find(&clap, "Kit"), (Kind::Instrument, false));
+    // This format only shows by making one whether there is a window.
     assert_eq!(find(&vst3, "Place"), (Kind::Effect, true));
+    assert_eq!(find(&vst3, "Asks"), (Kind::Effect, false));
     // The old way to find files knows them as well.
     let files = candidates()?;
     assert!(files.contains(&clap) && files.contains(&vst3));
