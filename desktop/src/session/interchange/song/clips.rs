@@ -196,6 +196,8 @@ impl Builder<'_> {
             let written = &clock.of_notes(bpm, &job);
             let c = self.clip_of_notes(s, strip, &job, &set, home, player, clock, written);
             let mut c = c;
+            // What its curves move is only known once the devices are there.
+            let goals: Vec<Param> = c.curves.iter().map(|c| c.param.clone()).collect();
             let kept = was.filter(|w| {
                 let same = adopt(&mut c, &w.apart, MAX_FRAMES * 2, job.slot.is_some());
                 let theirs = w.apart.notes.as_deref();
@@ -208,7 +210,15 @@ impl Builder<'_> {
                         own.link = 0;
                     }
                 }
-                same && home.known.is_some() && c == w.apart
+                let mut read = c.clone();
+                aim(&mut read, w.apart.curves.iter().map(|c| &c.param));
+                let all = w.whole.curves.len() == goals.len();
+                same && all && home.known.is_some() && read == w.apart
+            });
+            let kept = kept.map(|mut w| {
+                aim(&mut w.whole, &goals);
+                aim(&mut w.heard, &goals);
+                w
             });
             let c = match &kept {
                 Some(w) => w.heard.clone(),
@@ -292,6 +302,12 @@ impl Builder<'_> {
             c.settle(bpm, job.pace(bpm, map), swing, map);
         }
         c
+    }
+}
+/// Let the curves of a clip move these settings, in this order.
+fn aim<'a>(c: &mut Clip, goals: impl IntoIterator<Item = &'a Param>) {
+    for (c, p) in c.curves.iter_mut().zip(goals) {
+        c.param = p.clone();
     }
 }
 impl Home {
