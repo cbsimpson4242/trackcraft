@@ -227,13 +227,14 @@ fn made(seed: u64, steps: usize, done: &mut [usize]) -> Result<Session> {
 
 /// A note as it is heard: where it starts and ends, and its key.
 type Heard = (u64, u64, u8);
-/// What clips play, read off tick by tick with nothing but the rules: a clip
-/// goes on through its content and starts over at the end of its loop, and the
-/// clip that starts later wins.
+/// What clips play, read off with nothing but the rules: a clip goes on through
+/// its content and starts over at the end of its loop, and the clip that starts
+/// later wins. It counts in halves of a frame, of which a tick has 25.
 fn by_hand(t: &Track) -> Vec<Heard> {
     let seq = t.lane.sequence.as_ref().unwrap();
-    let ticks = |frames: u64| (frames * 480 / BEAT) as i64;
-    let frames = |ticks: i64| ticks as u64 * BEAT / 480;
+    let halves = |frames: u64| frames as i64 * 2;
+    let ticks = |ticks: u32| i64::from(ticks) * 25;
+    let frames = |halves: i64| halves as u64 / 2;
     let clips = &t.lane.clips;
     let mut out = vec![];
     for (i, c) in clips.iter().enumerate() {
@@ -254,24 +255,24 @@ fn by_hand(t: &Track) -> Vec<Heard> {
             .filter(|n| (p.start()..p.end()).contains(&n.tick))
             .collect();
         let around = view.repeat.map(|r| {
-            let from = i64::from(p.start() + r.from);
-            (from, from + i64::from(r.len))
+            let from = ticks(p.start() + r.from);
+            (from, from + ticks(r.len))
         });
         // How long it goes on before it starts over or ends.
-        let mut at = ticks(c.offset);
+        let mut at = halves(c.offset);
         while let Some((from, to)) = around.filter(|x| at >= x.1) {
             at -= to - from;
         }
-        let (mut now, last) = (ticks(c.start), ticks(end));
+        let (mut now, last) = (halves(c.start), halves(end));
         while now < last {
             let stop = around.map_or(i64::MAX, |x| x.1);
             let run = (stop - at).min(last - now);
             // Where the clip would have gone on without the one that covers it,
             // its notes ring until its loop is over.
-            let whole = (stop - at).min(ticks(c.end()) - now);
-            let rings = view.ring && now + whole >= ticks(c.end());
+            let whole = (stop - at).min(halves(c.end()) - now);
+            let rings = view.ring && now + whole >= halves(c.end());
             for n in &own {
-                let (a, b) = (i64::from(n.tick), i64::from(n.tick + n.len));
+                let (a, b) = (ticks(n.tick), ticks(n.tick + n.len));
                 if b > at && a < at + run {
                     let off = match rings || view.ring && now + run >= last {
                         true => b,
