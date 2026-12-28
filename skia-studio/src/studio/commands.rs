@@ -885,6 +885,8 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.window", &["Ctrl+Alt+W"], "Plug-in's own window", "Open or close the window of the plug-in on show", Call(Studio::plugin_window_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.reload", &["Ctrl+Alt+Shift+W"], "Reload plug-in", "Start the plug-in on show again with the settings of the project", Call(Studio::plugin_reload_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.bring-back", &[], "Bring back stopped plug-ins", "Start every plug-in again that has stopped, with the sound that it had", Call(Studio::plugins_bring_back)).when(|a| tracks(a).or_else(|| a.stopped_refusal()));
+    r.add("plugin.controls", &[], "Plug-in parameters", "Show the parameters of the plug-in on show as controls of the program", Call(Studio::plugin_controls_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.bypass", &[], "Bypass plug-in", "Let through what the plug-in on show gets, by its own switch if it has one", Call(Studio::plugin_bypass_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.presets", &[], "List plug-in presets", "Choose from all presets that the plug-in on show offers", Call(Studio::guest_presets)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
     r.add("plugin.programs", &[], "List plug-in programs", "Choose from the programs of the plug-in on show", Call(Studio::guest_programs)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
     r.add("plugin.menu", &[], "Plug-in's own menu", "Open the menu that the plug-in on show offers", Call(|a| a.guest_menu(None))).when(|a| tracks(a).or_else(|| a.guest_refusal()));

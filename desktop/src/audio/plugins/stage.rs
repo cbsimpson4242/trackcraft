@@ -7,10 +7,12 @@
 //! the plugin tells: turned knobs, another latency, a new state. It is shared by
 //! all plugins of a process; see `house.rs`.
 use super::{
-    editor::{self, Editor, Place},
+    editor::{self, Place},
     helper::{self, answer, ask, receive, send, Effect, News, Player},
     house::{self, Home},
+    offers::Tell,
     room::Room,
+    window::Window,
     *,
 };
 use std::{collections::HashSet, os::fd::RawFd, sync::atomic::Ordering::SeqCst};
@@ -181,7 +183,7 @@ pub struct Live {
     here: Option<Arc<Here>>,
     known: HashSet<u32>,
     latency: u32,
-    window: Option<Editor>,
+    window: Option<Window>,
 }
 fn ids(effect: &dyn Effect) -> HashSet<u32> {
     let all = effect.params().unwrap_or_default();
@@ -235,10 +237,10 @@ impl Live {
     }
     /// The connection of its editor's window to the screen, or -1.
     pub fn window(&self) -> RawFd {
-        self.window.as_ref().map_or(-1, Editor::fd)
+        self.window.as_ref().map_or(-1, Window::fd)
     }
     pub fn pending(&self) -> bool {
-        self.window.as_ref().is_some_and(Editor::pending)
+        self.window.as_ref().is_some_and(Window::pending)
     }
     /// Has to be looked at again soon. News from inside of the mix come without
     /// a call.
@@ -272,7 +274,7 @@ impl Live {
             self.known = ids(effect);
         }
         if self.window.as_mut().is_some_and(|w| w.turn(effect)) {
-            news.push(News::Closed(close(&mut self.window, effect)));
+            news.extend(close(&mut self.window, effect));
         }
         for n in condense(news, &self.known) {
             let Ok(text) = serde_json::to_vec(&n) else {
@@ -312,12 +314,20 @@ impl Live {
         let reply = match op {
             SHOW_EDITOR => show(&mut self.window, effect, data).map(|_| vec![]),
             CLOSE_EDITOR => {
-                if self.window.is_some() {
-                    self.room
-                        .tell(News::Closed(close(&mut self.window, effect)));
-                }
+                let news = close(&mut self.window, effect);
+                news.into_iter().for_each(|n| self.room.tell(n));
                 Ok(vec![])
             }
+            helper::TELL => match serde_json::from_slice(data) {
+                Ok(Tell::Desk(desk)) => {
+                    *locked(&self.room.desk) = desk;
+                    if let Some(w) = &mut self.window {
+                        w.follow(effect);
+                    }
+                    Ok(vec![])
+                }
+                _ => ask(effect, op, data),
+            },
             op => ask(effect, op, data),
         };
         if op == helper::PARAMS {
@@ -349,20 +359,25 @@ impl Live {
     }
 }
 
-fn show(window: &mut Option<Editor>, effect: &dyn Effect, data: &[u8]) -> Result<()> {
+fn show(window: &mut Option<Window>, effect: &dyn Effect, data: &[u8]) -> Result<()> {
     if let Some(window) = window {
-        window.raise();
+        window.raise(effect);
         return Ok(());
     }
     let (place, title): (Place, _) = wire::read_state(data)?;
-    let mut new = Editor::connect()?;
-    new.show(&String::from_utf8_lossy(title), place, effect)?;
-    *window = Some(new);
+    *window = Some(Window::open(
+        &String::from_utf8_lossy(title),
+        place,
+        effect,
+    )?);
     Ok(())
 }
-/// Takes the editor down and returns where it was.
-fn close(window: &mut Option<Editor>, effect: &dyn Effect) -> Option<(i32, i32)> {
-    let mut old = window.take()?;
-    old.close(effect);
-    old.at
+/// Takes the editor down, and tells where it was and how large.
+fn close(window: &mut Option<Window>, effect: &dyn Effect) -> Vec<News> {
+    let Some(old) = window.take() else {
+        return vec![];
+    };
+    let (at, size) = old.close(effect);
+    let size = size.map(|s| News::Sized(s.0, s.1));
+    size.into_iter().chain([News::Closed(at)]).collect()
 }

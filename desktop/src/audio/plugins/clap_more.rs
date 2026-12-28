@@ -721,6 +721,8 @@ impl Clap {
                 Ok(())
             }
             Tell::Program(..) => bail!("The plugin has no programs"),
+            // Not for the plugin.
+            Tell::Desk(_) => Ok(()),
         }
     }
     pub(super) fn entries(&self, param: Option<u32>) -> Result<Vec<Item>> {

@@ -47,7 +47,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// One that fails again so soon after it got its last settings back starts from
 /// those of the project the next time.
 const RELAPSE: Duration = Duration::from_secs(30);
-const NONE: &str = "Add a plug-in to this channel first";
+pub(super) const NONE: &str = "Add a plug-in to this channel first";
 /// Controllers that the page offers, the common ones first.
 const CONTROLLERS: [u8; 12] = [1, 129, 128, 11, 7, 10, 64, 74, 71, 2, 5, 130];
 
@@ -62,7 +62,7 @@ pub(super) struct Rack {
     open: bool,
     pub(super) page: usize,
     /// The plug-in on show, by its instance.
-    uid: u64,
+    pub(super) uid: u64,
     bank: usize,
     control: usize,
     kept: Vec<Kept>,
@@ -95,6 +95,7 @@ pub(super) struct Rack {
     /// project had for it until then.
     recovered: HashMap<u64, (Instant, Plugin)>,
     pub(super) guests: guests::Guests,
+    pub(super) windows: windows::Windows,
     /// Settings on their way into a preset file, and since when.
     keeping: Option<(u64, Instant)>,
 }
@@ -713,6 +714,8 @@ impl Studio {
                 let next = SCALES[(at + d).rem_euclid(7) as usize];
                 self.plugin_change(seat, "Window scale", |p| {
                     p.scale = next;
+                    // The size that it had was for the other scale.
+                    p.sized = None;
                     Ok(())
                 })?;
                 self.status = "Used when its window opens the next time".into();
@@ -876,6 +879,17 @@ impl Studio {
             i.order(Job::CloseEditor);
             return Ok(());
         }
+        if self.window_plain(p) {
+            let name = p.name();
+            let none = !self.habits_want(uid);
+            self.plugin_controls(uid)?;
+            if none {
+                self.status =
+                    format!("{name} has no window of its own   •   Its parameters are here");
+            }
+            return Ok(());
+        }
+        i.order(Job::Tell(plugins::offers::Tell::Desk(self.window_desk(p))));
         let place = plugins::Place {
             at: p.window,
             scale: p.scale.map(|s| f64::from(s) / 100.),
@@ -1801,7 +1815,26 @@ impl Studio {
                 }
             }
             Word::Editor(Ok(())) => self.status = format!("{name} is open in its own window"),
-            Word::Editor(Err(e)) | Word::Problem(e) => self.status = format!("{name}: {e}"),
+            Word::Editor(Err(e)) => {
+                // Its parameters can always be shown.
+                let shown =
+                    self.hosted_open() && self.hosted_seat().is_some_and(|x| x.2.uid() == uid);
+                if shown {
+                    let _ = self.plugin_controls(uid);
+                }
+                self.status = format!("{name}: {e}");
+            }
+            Word::News(News::Key(n)) => {
+                if let Err(e) = self.window_key(n as usize) {
+                    self.status = format!("{e:#}");
+                }
+            }
+            Word::News(News::Sized(w, h)) => {
+                if let Some(p) = self.now.session.plugin_mut(seat) {
+                    p.sized = Some((w, h));
+                }
+            }
+            Word::Problem(e) => self.status = format!("{name}: {e}"),
             Word::News(News::Closed(at)) => {
                 if let Some(p) = self.now.session.plugin_mut(seat).filter(|_| at.is_some()) {
                     p.window = at;

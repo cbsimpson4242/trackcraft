@@ -170,6 +170,7 @@ fn run() -> Result<()> {
         .allow_highdpi()
         .opengl()
         .build()?;
+    app.main_window(studio::windows::x11_window(&window));
     let mut fixed = app.fixed_scale();
     let room = |video: &sdl2::VideoSubsystem, window: &Window| {
         let at = window.display_index().unwrap_or(0);

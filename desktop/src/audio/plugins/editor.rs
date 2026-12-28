@@ -5,7 +5,8 @@
 //! work without a display. The loop serves the window, the timers and descriptors
 //! the plugin registers, and silent audio blocks that carry edits to the sound.
 use super::{
-    helper::{Effect, Library, Player},
+    helper::{Effect, Library, News, Player},
+    window::{cleaned, Chord, Desk, Give, Press, Typing},
     *,
 };
 use std::{
@@ -13,6 +14,10 @@ use std::{
     os::fd::RawFd,
     ptr::null_mut,
 };
+
+#[cfg(test)]
+#[path = "editor_tests.rs"]
+mod tests;
 
 /// Largest editor side, below the X11 limit of 32767.
 const MAX_SIDE: u32 = 16384;
@@ -31,10 +36,29 @@ pub trait View {
     fn prepare(&self, scale: Option<f64>) -> Result<Option<(u32, u32)>>;
     /// Shows the prepared editor inside an X11 window.
     fn embed(&self, window: c_ulong) -> Result<()>;
-    /// Shows one with a window of its own.
-    fn float(&self, title: &CStr) -> Result<()>;
+    /// Shows one with a window of its own, in front of this X11 window.
+    fn float(&self, title: &CStr, above: Option<c_ulong>) -> Result<()>;
+    /// Creates an editor that opens a window of its own on Wayland.
+    fn prepare_wayland(&self) -> Result<()> {
+        bail!("On Wayland, the plugin's editor needs XWayland")
+    }
+    /// Brings a window of its own to the front, as far as that can be done.
+    fn lift(&self) {}
     fn size(&self) -> Option<(u32, u32)>;
     fn resizable(&self) -> bool;
+    /// In which way, once it is resizable at all.
+    fn give(&self) -> Give {
+        Give::FREE
+    }
+    /// Offers it a key. True if it had a use for it.
+    fn key(&self, _press: Press) -> bool {
+        false
+    }
+    /// Gives it the size that it had, ahead of being shown. False if that has to
+    /// wait until it is.
+    fn regain(&self, _width: u32, _height: u32) -> bool {
+        false
+    }
     /// Fits the editor into a window the user resized.
     fn resize(&self, width: u32, height: u32);
     fn timer(&self, key: usize);
@@ -70,6 +94,8 @@ pub struct Requests {
     watches: Vec<Watch>,
     size: Option<(u32, u32)>,
     pub closed: bool,
+    /// It changes its size in other ways than before.
+    pub hints: bool,
 }
 impl Requests {
     pub fn add_timer(&mut self, key: usize, milliseconds: u64) {
@@ -232,8 +258,25 @@ struct Client {
     data: [c_long; 5],
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
+struct Key {
+    kind: c_int,
+    serial: c_ulong,
+    sent: c_int,
+    display: Dpy,
+    window: Window,
+    root: Window,
+    child: Window,
+    time: c_ulong,
+    place: [c_int; 4],
+    state: c_uint,
+    code: c_uint,
+    same_screen: c_int,
+}
+#[repr(C)]
 union Event {
     kind: c_int,
+    key: Key,
     configure: Configure,
     focus: Focus,
     client: Client,
@@ -327,7 +370,21 @@ xlib! {
     XNextEvent(Dpy, *mut Event) -> c_int;
     XSendEvent(Dpy, Window, c_int, c_long, *mut Event) -> c_int;
     XSync(Dpy, c_int) -> c_int;
+    XFlush(Dpy) -> c_int;
+    XSetTransientForHint(Dpy, Window, Window) -> c_int;
+    XDeleteProperty(Dpy, Window, Atom) -> c_int;
+    XKeysymToKeycode(Dpy, c_ulong) -> c_uchar;
+    XLookupKeysym(*mut Event, c_int) -> c_ulong;
+    XGrabKey(Dpy, c_int, c_uint, Window, c_int, c_int, c_int) -> c_int;
+    XUngrabKey(Dpy, c_int, c_uint, Window) -> c_int;
+    XGetInputFocus(Dpy, *mut Window, *mut c_int) -> c_int;
 }
+
+const KEY_DOWN: c_int = 2;
+const KEY_UP: c_int = 3;
+const KEY_MASK: c_long = 1 | 2;
+/// Caps Lock and Num Lock, which mean nothing for a chord.
+const LOCKS: [c_uint; 4] = [0, 1 << 1, 1 << 4, 1 << 1 | 1 << 4];
 
 const FOCUS_IN: c_int = 9;
 const FOCUS_OUT: c_int = 10;
@@ -349,6 +406,8 @@ const ACTIVATE: c_long = 1;
 const DEACTIVATE: c_long = 2;
 const FOCUS_GAINED: c_long = 4;
 const FOCUS_LOST: c_long = 5;
+/// A window inside wants the keyboard.
+const REQUEST_FOCUS: c_long = 3;
 
 /// Plugin windows come and go on their own, so stale window errors are normal.
 /// Xlib's default handler would end the process.
@@ -389,6 +448,16 @@ pub struct Editor {
     since: c_ulong,
     /// Plugin windows that speak XEmbed.
     clients: Vec<Window>,
+    /// The size that it opened with, if it can have another one.
+    opened: Option<(u32, u32)>,
+    desk: Desk,
+    /// The plugin has taken the keyboard for one of its windows.
+    taken: bool,
+    /// Chords that are grabbed now.
+    grabbed: Vec<Chord>,
+    /// The key that went up last, and when. One that is held goes up and down
+    /// again in the same moment.
+    up: (c_uint, c_ulong),
 }
 impl Editor {
     /// Call before the plugin is loaded, so that Xlib is ready for threads.
@@ -421,6 +490,11 @@ impl Editor {
                 size: (0, 0),
                 since: 0,
                 clients: vec![],
+                opened: None,
+                desk: Desk::default(),
+                taken: false,
+                grabbed: vec![],
+                up: (0, 0),
             })
         }
     }
@@ -451,11 +525,128 @@ impl Editor {
         (0.5..=8.).contains(&scale).then_some(scale)
     }
     /// Puts the window in front of others.
-    pub fn raise(&self) {
+    pub fn raise(&self, effect: &dyn Effect) {
         if self.window != 0 {
             unsafe {
                 (self.x.XMapRaised)(self.display, self.window);
                 (self.x.XSync)(self.display, 0);
+            }
+        } else if self.floating {
+            effect.lift();
+        }
+    }
+    /// The size that the user or the plugin gave it, if it can have several.
+    pub fn resized(&self) -> Option<(u32, u32)> {
+        self.opened.filter(|s| *s != self.size).map(|_| self.size)
+    }
+    /// Takes up what is around the window now.
+    pub fn follow(&mut self, effect: &dyn Effect) {
+        self.desk = locked(&effect.room().desk).clone();
+        if self.window != 0 {
+            self.stay_above();
+            self.grab(true);
+        }
+    }
+    /// Desktops keep a window in front of the one that it belongs to.
+    fn stay_above(&self) {
+        let (x, d, w) = (&self.x, self.display, self.window);
+        unsafe {
+            match self.desk.above {
+                Some(main) => {
+                    (x.XSetTransientForHint)(d, w, main as Window);
+                }
+                None => {
+                    let name = (x.XInternAtom)(d, c"WM_TRANSIENT_FOR".as_ptr(), 0);
+                    (x.XDeleteProperty)(d, w, name);
+                }
+            }
+            (x.XFlush)(d);
+        }
+    }
+    /// Takes the keys that are the program's now, or gives them back.
+    ///
+    /// They are never held up for a look at them: that would stop the keyboard
+    /// of the whole desktop for as long as a plugin is busy.
+    fn grab(&mut self, anew: bool) {
+        let typing = self.desk.typing;
+        let mine = typing == Typing::Program || !self.taken;
+        let all = self.desk.chords.iter().copied();
+        let wanted: Vec<_> = all.filter(|c| mine && c.taken(typing)).collect();
+        if wanted == self.grabbed && !anew {
+            return;
+        }
+        let (x, d, w) = (&self.x, self.display, self.window);
+        unsafe {
+            // Any key with any others held.
+            (x.XUngrabKey)(d, 0, 1 << 15, w);
+            for c in &wanted {
+                let code = (x.XKeysymToKeycode)(d, c.key.into());
+                for locks in LOCKS.iter().filter(|_| code != 0) {
+                    (x.XGrabKey)(d, code.into(), c.mods | locks, w, 0, 1, 1);
+                }
+            }
+            (x.XFlush)(d);
+        }
+        self.grabbed = wanted;
+    }
+    /// Whether the keyboard is with a window of the plugin.
+    fn inside(&self) -> bool {
+        let (mut focus, mut revert) = (0, 0);
+        unsafe { (self.x.XGetInputFocus)(self.display, &mut focus, &mut revert) };
+        // Neither nobody nor whoever is under the pointer.
+        let mut at = focus;
+        while at > 1 && at != self.window {
+            let (mut root, mut parent, mut list, mut count) = (0, 0, null_mut(), 0);
+            let known = unsafe {
+                (self.x.XQueryTree)(
+                    self.display,
+                    at,
+                    &mut root,
+                    &mut parent,
+                    &mut list,
+                    &mut count,
+                )
+            };
+            if !list.is_null() {
+                unsafe { (self.x.XFree)(list.cast()) };
+            }
+            if known == 0 || parent == root {
+                return false;
+            }
+            at = parent;
+        }
+        focus != self.window && at == self.window
+    }
+    /// A key that came to the window itself, and not to one of the plugin's.
+    fn pressed(&mut self, event: &mut Event, effect: &dyn Effect) {
+        let k = unsafe { event.key };
+        let down = k.kind == KEY_DOWN;
+        let held = down && self.up == (k.code, k.time);
+        if !down {
+            self.up = (k.code, k.time);
+        }
+        let mut key = unsafe { (self.x.XLookupKeysym)(event, 0) } as u32;
+        // With Shift, letters are offered as they are typed.
+        let mods = k.state & (Chord::SHIFT | Chord::CTRL | Chord::ALT);
+        let chord = Chord { key, mods };
+        if mods & Chord::SHIFT != 0 {
+            key = unsafe { (self.x.XLookupKeysym)(event, 1) } as u32;
+        }
+        let typing = self.desk.typing;
+        let at = self.desk.chords.iter().position(|c| *c == chord);
+        let at = at.filter(|_| chord.taken(typing));
+        let first = typing == Typing::Program && at.is_some();
+        let used = !first && effect.key(Press::new(Chord { key, mods }, down));
+        if let Some(n) = at.filter(|_| !used) {
+            if down && !held {
+                effect.room().tell(News::Key(n as u32));
+            }
+        } else if !used {
+            // Windows of the other kind rely on whoever has the keyboard.
+            for &w in &self.clients {
+                event.key.window = w;
+                let mask = KEY_MASK;
+                unsafe { (self.x.XSendEvent)(self.display, w, 0, mask, event) };
             }
         }
     }
@@ -467,25 +658,33 @@ impl Editor {
         unsafe { (self.x.XPending)(self.display) > 0 }
     }
     fn try_show(&mut self, title: &str, place: Place, effect: &dyn Effect) -> Result<()> {
-        let title: String = title
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect();
-        let title = CString::new(format!("{title} - TrackCraft")).unwrap_or_default();
+        self.desk = locked(&effect.room().desk).clone();
+        (self.taken, self.opened) = (false, None);
+        self.grabbed.clear();
+        let title = CString::new(format!("{} - TrackCraft", cleaned(title))).unwrap_or_default();
         let scale = place.scale.or_else(|| self.scale()).filter(|s| *s != 1.);
-        let Some(size) = effect.prepare(scale)? else {
-            effect.float(&title)?;
+        let Some(mut size) = effect.prepare(scale)? else {
+            effect.float(&title, self.desk.above.map(|w| w as Window))?;
             self.floating = true;
             return Ok(());
         };
+        let had = self.desk.size.filter(|s| *s != size && valid(s.0, s.1));
+        let mut had = had.filter(|_| effect.resizable());
+        if had.take_if(|s| effect.regain(s.0, s.1)).is_some() {
+            size = effect.size().unwrap_or(size);
+        }
         ensure!(
             valid(size.0, size.1),
             "The plugin's editor has an invalid size"
         );
-        self.create(&title, size, place.at, effect.resizable());
+        self.create(&title, size, place.at, give(effect));
+        self.stay_above();
+        self.grab(true);
         effect.embed(self.window)?;
         self.find_clients();
+        if let Some((width, height)) = had {
+            effect.resize(width, height);
+        }
         // Some editors know their size only now.
         let actual = effect.size().filter(|s| *s != self.size);
         if let Some((width, height)) = actual {
@@ -495,11 +694,12 @@ impl Editor {
             }
         }
         self.apply_size(effect);
+        self.opened = effect.resizable().then_some(self.size);
         unsafe { (self.x.XSync)(self.display, 0) };
         Ok(())
     }
 
-    fn create(&mut self, title: &CStr, size: (u32, u32), at: Option<(i32, i32)>, resizable: bool) {
+    fn create(&mut self, title: &CStr, size: (u32, u32), at: Option<(i32, i32)>, give: Give) {
         let (x, d) = (&self.x, self.display);
         self.size = size;
         unsafe {
@@ -507,7 +707,7 @@ impl Editor {
             let (left, top) = at.unwrap_or_default();
             self.window = (x.XCreateSimpleWindow)(d, root, left, top, size.0, size.1, 0, 0, 0);
             let w = self.window;
-            let mask = STRUCTURE_MASK | SUBSTRUCTURE_MASK | FOCUS_MASK;
+            let mask = STRUCTURE_MASK | SUBSTRUCTURE_MASK | FOCUS_MASK | KEY_MASK;
             (x.XSelectInput)(d, w, mask);
             let mut class = ClassHint {
                 name: c"trackcraft-plugin".as_ptr(),
@@ -521,7 +721,7 @@ impl Editor {
                 null_mut(),
                 null_mut(),
                 0,
-                &mut hints(size, at, resizable),
+                &mut hints(size, at, give),
                 null_mut(),
                 &mut class,
             );
@@ -568,6 +768,10 @@ impl Editor {
             return true;
         }
         if !self.floating {
+            if std::mem::take(&mut effect.room().requests().hints) {
+                let mut new = hints(self.size, None, give(effect));
+                unsafe { (self.x.XSetWMNormalHints)(self.display, self.window, &mut new) };
+            }
             self.apply_size(effect);
         }
         false
@@ -627,8 +831,17 @@ impl Editor {
                         size = Some((c.width.max(1) as u32, c.height.max(1) as u32));
                     }
                 }
+                KEY_DOWN | KEY_UP => self.pressed(&mut event, effect),
                 CLIENT => {
                     let c = unsafe { event.client };
+                    if c.message == self.atoms.embed && c.data[1] == REQUEST_FOCUS {
+                        // It is typed in from now on, until the window is left.
+                        self.taken = true;
+                        self.grab(false);
+                        for &w in &self.clients {
+                            self.tell(w, FOCUS_GAINED, 0);
+                        }
+                    }
                     if c.message == self.atoms.protocols && c.format == 32 {
                         if c.data[0] as Atom == self.atoms.delete {
                             return true;
@@ -648,8 +861,14 @@ impl Editor {
                 CREATE | DESTROY | MAP | REPARENT | PROPERTY => self.find_clients(),
                 kind @ (FOCUS_IN | FOCUS_OUT) => {
                     let f = unsafe { event.focus };
-                    // Not when focus moves to the plugin's window or by pointer.
-                    if f.window == self.window && !matches!(f.detail, 2 | 5) {
+                    if f.window == self.window {
+                        self.taken = self.inside();
+                        self.grab(false);
+                    }
+                    // Not when focus moves to the plugin's window or by pointer,
+                    // or for as long as a key is held that somebody has grabbed.
+                    let held = matches!(f.mode, 1 | 2);
+                    if f.window == self.window && !held && !matches!(f.detail, 2 | 5) {
                         for &w in &self.clients {
                             if kind == FOCUS_IN {
                                 self.tell(w, ACTIVATE, 0);
@@ -703,10 +922,10 @@ impl Editor {
         let Some(size) = wished.filter(|s| *s != self.size) else {
             return;
         };
-        let resizable = effect.resizable();
+        let give = give(effect);
         let (x, d, w) = (&self.x, self.display, self.window);
         unsafe {
-            (x.XSetWMNormalHints)(d, w, &mut hints(size, None, resizable));
+            (x.XSetWMNormalHints)(d, w, &mut hints(size, None, give));
             self.since = (x.XNextRequest)(d);
             (x.XResizeWindow)(d, w, size.0, size.1);
         }
@@ -811,7 +1030,13 @@ impl Drop for Editor {
     }
 }
 
-fn hints(size: (u32, u32), at: Option<(i32, i32)>, resizable: bool) -> SizeHints {
+fn give(effect: &dyn Effect) -> Give {
+    match effect.resizable() {
+        true => effect.give(),
+        false => Give::NONE,
+    }
+}
+fn hints(size: (u32, u32), at: Option<(i32, i32)>, give: Give) -> SizeHints {
     let size = [size.0 as c_int, size.1 as c_int];
     let mut hints = SizeHints {
         // Program-chosen size.
@@ -824,10 +1049,22 @@ fn hints(size: (u32, u32), at: Option<(i32, i32)>, resizable: bool) -> SizeHints
         hints.flags |= 1 | 1 << 9;
         (hints.position, hints.gravity) = ([x, y], 10);
     }
-    if !resizable {
+    if !(give.wide && give.tall) {
         // Smallest and largest size.
         hints.flags |= 1 << 4 | 1 << 5;
-        (hints.min, hints.max) = (size, size);
+        let side = |i: usize, free| {
+            if free {
+                (1, MAX_SIDE as c_int)
+            } else {
+                (size[i], size[i])
+            }
+        };
+        let (wide, tall) = (side(0, give.wide), side(1, give.tall));
+        (hints.min, hints.max) = ([wide.0, tall.0], [wide.1, tall.1]);
+    } else if let Some((w, h)) = give.aspect.filter(|a| a.0 > 0 && a.1 > 0) {
+        let side = |x: u32| x.min(c_int::MAX as u32) as c_int;
+        hints.flags |= 1 << 7;
+        hints.aspect = [side(w), side(h), side(w), side(h)];
     }
     hints
 }

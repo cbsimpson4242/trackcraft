@@ -11,6 +11,7 @@ use super::{
     offers::{Item, Offers, Purpose, Tell},
     room::Room,
     spread::Spread,
+    window::{Chord, Press},
     *,
 };
 use std::{
@@ -2539,7 +2540,21 @@ impl View for Vst3 {
             .context("The plugin's editor has no size")
     }
 
-    fn float(&self, _: &CStr) -> Result<()> {
+    fn key(&self, press: Press) -> bool {
+        let view = self.view.borrow();
+        let Some(view) = view.as_ref().filter(|_| self.attached.get()) else {
+            return false;
+        };
+        let bit = |mask, to: i16| if press.chord.mods & mask != 0 { to } else { 0 };
+        let mods = bit(Chord::SHIFT, 1) | bit(Chord::ALT, 2) | bit(Chord::CTRL, 4);
+        let call = match press.down {
+            true => view.v().key_down,
+            false => view.v().key_up,
+        };
+        unsafe { call(view.0, press.char, press.code, mods) == OK }
+    }
+
+    fn float(&self, _: &CStr, _: Option<c_ulong>) -> Result<()> {
         bail!("VST3 editors do not float")
     }
 

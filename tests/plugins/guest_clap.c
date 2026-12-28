@@ -539,6 +539,10 @@ static void on_main_thread(const clap_plugin_t *p) {
     }
     if (s->kind == WISHES) wish(s);
 }
+#ifdef VIEW
+#include "guest_view.h"
+#include "guest_view_clap.h"
+#endif
 static const void *extension(const clap_plugin_t *p, const char *id) {
     enum kind k = self(p)->kind;
     if (!strcmp(id, "clap.audio-ports")) return &ports;
@@ -558,6 +562,9 @@ static const void *extension(const clap_plugin_t *p, const char *id) {
     if (k == PURPOSE && !strcmp(id, "clap.state-context/2")) return &state_for;
     if (k == CLOCK && !strcmp(id, "clap.timer-support")) return &timers;
     if (k == CLOCK && !strcmp(id, "clap.posix-fd-support")) return &fds;
+#ifdef VIEW
+    if ((k == PURPOSE || k == CLOCK) && !strcmp(id, "clap.gui")) return &view_table;
+#endif
     if (!strcmp(id, "clap.params")) return &params;
     if (!strcmp(id, "clap.state")) return &state;
     return NULL;

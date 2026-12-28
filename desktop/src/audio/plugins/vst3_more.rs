@@ -709,6 +709,8 @@ impl Vst3 {
                 Ok(())
             }
             Tell::Layout(_) => bail!("The plugin has no other choice of channels"),
+            // Not for the plugin.
+            Tell::Desk(_) => Ok(()),
             Tell::Pick(param, entry) => {
                 // It may put up another menu from in there.
                 let found = {

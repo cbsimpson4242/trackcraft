@@ -52,6 +52,8 @@ use std::{
 mod clap;
 mod editor;
 #[cfg(test)]
+mod guest_mix_tests;
+#[cfg(test)]
 pub(crate) mod guest_tests;
 mod helper;
 mod house;
@@ -81,6 +83,8 @@ pub(crate) mod studio_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 mod vst3;
+#[allow(dead_code)] // Classic has editors in processes of their own.
+pub mod window;
 mod wire;
 #[allow(unused_imports)]
 pub use editor::Place;
@@ -215,6 +219,9 @@ pub struct Plugin {
     pub window: Option<(i32, i32)>,
     #[serde(default, skip_serializing_if = "plain")]
     pub scale: Option<u16>,
+    /// The size that somebody gave its editor.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub sized: Option<(u32, u32)>,
     /// MIDI controllers it is sent, with their values at rest. 128 is channel
     /// pressure, 129 the pitch bend and 130 the program.
     #[serde(default, skip_serializing_if = "plain")]
@@ -1316,7 +1323,11 @@ impl Link {
                 .args(["--exact", &format!("{module}::tests::helper_entry")])
                 .env("TRACKCRAFT_PLUGIN_HELPER", "1");
             // Tests never open windows on the user's desktop.
+            command.env_remove("WAYLAND_DISPLAY");
             match DISPLAY.with(|d| d.borrow().clone()) {
+                Some(name) if name.starts_with("wayland") => {
+                    command.env("WAYLAND_DISPLAY", name).env_remove("DISPLAY")
+                }
                 Some(display) => command.env("DISPLAY", display),
                 None => command.env_remove("DISPLAY"),
             };

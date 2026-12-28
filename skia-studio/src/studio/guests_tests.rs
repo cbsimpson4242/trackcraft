@@ -409,3 +409,83 @@ fn channels_are_chosen_and_a_tail_follows() -> Result<()> {
     assert_eq!(value(&a, "Rings on for"), "1.5 s");
     Ok(())
 }
+
+/// A plug-in with a switch of its own bypasses itself and is as late as ever.
+/// One without is switched off, and nothing waits for it any longer.
+#[test]
+fn bypass_is_left_to_a_plugin_that_can_do_it() -> Result<()> {
+    let _dir = setup();
+    let (mut a, mut out) = started(&[guest_vst3(3), guest("purpose")])?;
+    let lag = |a: &Studio, k: usize| a.now.session.seats()[k].2.latency();
+    let on = |a: &Studio, k: usize| a.now.session.seats()[k].1;
+    // It asks for the time that it needs from now on.
+    a.hosted.uid = uid(&a, 0);
+    page(&mut a, "Parameters")?;
+    let step = |a: &mut Studio| {
+        a.midi.roll.mods.ctrl = false;
+        click(a, "Delay", 1)
+    };
+    step(&mut a)?;
+    let mut o = Some(&mut out);
+    until(&mut a, &mut o, "a later sound", |a| param(a, 0, 4) > 0.)?;
+    page(&mut a, "Hosting")?;
+    assert_eq!(value(&a, "Bypass"), "Off");
+    let was = lag(&a, 0);
+    click(&mut a, "Bypass", 1)?;
+    a.refresh_tools(900.);
+    assert_eq!(value(&a, "Bypass"), "On, by itself");
+    assert_eq!((param(&a, 0, 3), on(&a, 0), lag(&a, 0)), (1., true, was));
+    assert!(a.status.contains("keeps its latency"), "{}", a.status);
+    let i = live::find(uid(&a, 0)).context("not running")?;
+    until(&mut a, &mut Some(&mut out), "its own switch", |_| {
+        i.offered(|_| ());
+        i.status() == Status::Running
+    })?;
+    a.perform(commands::index("plugin.bypass"))?;
+    assert_eq!((param(&a, 0, 3), on(&a, 0)), (0., true));
+    // The other one has no such switch.
+    a.hosted.uid = uid(&a, 1);
+    a.perform(commands::index("plugin.bypass"))?;
+    a.refresh_tools(900.);
+    assert_eq!((value(&a, "Bypass").as_str(), on(&a, 1)), ("On", false));
+    assert!(a.status.contains("switched off"), "{}", a.status);
+    a.perform(commands::index("plugin.bypass"))?;
+    assert!(on(&a, 1));
+    // One that is off altogether is switched on again, whatever its switch.
+    let seat = a.now.session.seats()[0].0;
+    a.plugin_power(seat, false)?;
+    a.hosted.uid = uid(&a, 0);
+    a.refresh_tools(900.);
+    a.perform(commands::index("plugin.bypass"))?;
+    assert!(on(&a, 0));
+    a.perform(commands::index("edit.undo"))?;
+    assert!(!on(&a, 0));
+    Ok(())
+}
+
+/// What a VST3 plug-in does to its parameters between taking hold of one and
+/// letting go is written like the turn of a control.
+#[test]
+fn a_pass_writes_what_a_controller_edits() -> Result<()> {
+    let _dir = setup();
+    let (mut a, mut out) = started(&[guest_vst3(3)])?;
+    a.envelope.mode = 1;
+    let seat = a.now.session.seats()[0].0;
+    let knob = hosted::address(seat, a.now.session.plugin(seat).context("gone")?, 2);
+    for _ in 0..20 {
+        out.play(512, Instant::now());
+        a.tick()?;
+    }
+    live::find(uid(&a, 0)).context("not running")?.set(1, 0.3);
+    until(&mut a, &mut Some(&mut out), "a curve", |a| {
+        let all = auto::points(&a.now.session, seat.owner, &knob);
+        all.is_some_and(|p| p.iter().any(|p| (p.value - 0.75).abs() < 1e-3))
+    })?;
+    until(&mut a, &mut Some(&mut out), "its end", |a| {
+        a.hosted.held.is_empty() && !a.envelope_writing()
+    })?;
+    // It was at one half before it was held, and is again behind it.
+    let all = auto::points(&a.now.session, seat.owner, &knob).context("no curve")?;
+    assert!((all.last().unwrap().value - 0.5).abs() < 1e-3, "{all:?}");
+    Ok(())
+}

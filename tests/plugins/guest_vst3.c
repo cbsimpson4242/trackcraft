@@ -397,7 +397,12 @@ static int32_t e_set(void *p, uint32_t id, double v) {
     return 0;
 }
 static int32_t e_handler(void *p, void *h) { FROM(controller, p)->handler = h; return 0; }
+#ifdef VIEW
+#include "guest_view.h"
+#include "guest_view_vst3.h"
+#else
 static void *e_view(void *p, const char *n) { (void)p; (void)n; return NULL; }
+#endif
 static const ControllerV controller_v = {controller_query, controller_add, controller_release, e_initialize, e_terminate, e_follow, e_state, e_state, e_count, e_info, e_text, e_value, e_same, e_same, e_get, e_set, e_handler, e_view};
 
 /* ---- What the controller is told ---- */

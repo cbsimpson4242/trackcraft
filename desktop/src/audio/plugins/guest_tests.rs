@@ -43,7 +43,7 @@ pub(crate) fn guest_vst3(number: u32) -> Plugin {
         &format!("545241434B47554553540000{number:08X}"),
     )
 }
-fn running(s: &Session, seat: Seat) -> Arc<Instance> {
+pub(super) fn running(s: &Session, seat: Seat) -> Arc<Instance> {
     let i = live::find(plugin(s, seat).uid()).expect("not running");
     assert!(i.ready(Instant::now() + LONG), "{:?}", i.status());
     i.hurry(100);
@@ -96,7 +96,7 @@ fn the_sound_before_a_crash_is_known_after_it() -> Result<()> {
 }
 
 /// Plays block after block until something is as it should be.
-fn play_until(out: &mut Speakers, what: &str, done: impl Fn() -> bool) {
+pub(super) fn play_until(out: &mut Speakers, what: &str, done: impl Fn() -> bool) {
     let end = Instant::now() + LONG;
     while !done() {
         hear(out, 1);

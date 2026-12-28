@@ -160,6 +160,8 @@ pub enum Tell {
     Pick(Option<u32>, u32),
     /// A program of a list, by number.
     Program(i32, usize),
+    /// What is around its editor.
+    Desk(super::window::Desk),
 }
 /// What a state is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

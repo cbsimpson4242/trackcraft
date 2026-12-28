@@ -82,6 +82,8 @@ pub struct Room {
     pub veil: Veil,
     /// The channel that it is on.
     pub track: Mutex<Option<Track>>,
+    /// What is around its editor.
+    pub desk: Mutex<super::window::Desk>,
     /// Exclusive messages that were sent by hand, for the next block.
     pub long: Mutex<Long>,
     pub longs: AtomicBool,
@@ -191,6 +193,7 @@ impl Default for Room {
             changing: off(),
             veil: Veil::default(),
             track: Mutex::default(),
+            desk: Mutex::default(),
             long: Mutex::default(),
             longs: off(),
             pool: OnceLock::new(),

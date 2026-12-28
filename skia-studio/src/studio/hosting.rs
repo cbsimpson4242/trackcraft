@@ -22,7 +22,7 @@ fn few(names: &[String]) -> String {
     }
 }
 /// The one before or after, with ends that meet.
-fn turned<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+pub(super) fn turned<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
     all[(at + d).rem_euclid(all.len() as i32) as usize]
 }
@@ -62,7 +62,59 @@ impl Studio {
                 },
                 stopped > 0,
             ),
+            tool(
+                "Playing",
+                "Bypass",
+                match (self.plugin_bypassed(p), p.own_bypass()) {
+                    (true, Some(_)) => "On, by itself",
+                    (true, None) => "On",
+                    (false, _) => "Off",
+                },
+                self.plugin_bypassed(p),
+            ),
         ]);
+        self.window_tools(p, out);
+    }
+    /// Whether a plug-in lets through what it gets: by its own switch, or
+    /// because it is switched off here.
+    fn plugin_bypassed(&self, p: &Plugin) -> bool {
+        let s = &self.now.session;
+        let seat = s.seat_of(p.uid());
+        let off = s.seats().iter().any(|x| Some(x.0) == seat && !x.1);
+        let own = p.own_bypass().zip(seat).and_then(|(x, seat)| {
+            let param = hosted::address(seat, p, x.id);
+            self.param_now(seat.owner, &param)
+        });
+        off || own.is_some_and(|x| x >= 0.5)
+    }
+    /// Bypass a plug-in, or let it work again. One with a switch of its own does
+    /// that itself: it goes on running and is as late as ever, so that nothing
+    /// moves. Any other is switched off, and the mix no longer waits for it.
+    pub(super) fn plugin_bypass(&mut self, uid: u64) -> Result<()> {
+        let s = &self.now.session;
+        let seat = s.seat_of(uid).context("This plug-in is gone")?;
+        let p = s.plugin(seat).context("This plug-in is gone")?.clone();
+        let on = s.seats().iter().any(|x| x.0 == seat && x.1);
+        let now = self.plugin_bypassed(&p);
+        match p.own_bypass() {
+            Some(x) if on => {
+                let param = hosted::address(seat, &p, x.id);
+                self.param_moved(seat.owner, param, f32::from(!now))?;
+            }
+            _ => self.plugin_power(seat, !on)?,
+        }
+        self.status = match (now, p.own_bypass().is_some() && on) {
+            (true, _) => format!("{} works again", p.name()),
+            (false, true) => format!("{} bypasses itself and keeps its latency", p.name()),
+            (false, false) => format!("{} is switched off", p.name()),
+        };
+        Ok(())
+    }
+    pub(super) fn plugin_bypass_now(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let shown = self.hosted_seat().context(hosted::NONE)?.2.uid();
+        self.plugin_bypass(shown)
     }
     pub(super) fn hosting_tool(&mut self, p: &Plugin, k: usize, d: i32) -> Result<()> {
         match k {
@@ -86,6 +138,8 @@ impl Studio {
                 Ok(())
             }
             5 => self.plugins_bring_back(),
+            6 => self.plugin_bypass(p.uid()),
+            7..=10 => self.window_tool(p, k - 7, d),
             _ => anyhow::bail!("Unknown control"),
         }
     }

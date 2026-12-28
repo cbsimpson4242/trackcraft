@@ -10,6 +10,7 @@ use super::{
     offers::{Item, Mark as Shown, Offers, Purpose, Tell},
     room::{self, Room},
     spread::Spread,
+    window::Give,
     *,
 };
 use std::{
@@ -316,7 +317,7 @@ struct Gui {
     set_scale: unsafe extern "C" fn(*const Raw, f64) -> Bool,
     get_size: unsafe extern "C" fn(*const Raw, *mut u32, *mut u32) -> Bool,
     can_resize: unsafe extern "C" fn(*const Raw) -> Bool,
-    resize_hints: unsafe extern "C" fn(*const Raw, *mut c_void) -> Bool,
+    resize_hints: unsafe extern "C" fn(*const Raw, *mut ResizeHints) -> Bool,
     adjust_size: unsafe extern "C" fn(*const Raw, *mut u32, *mut u32) -> Bool,
     set_size: unsafe extern "C" fn(*const Raw, u32, u32) -> Bool,
     set_parent: unsafe extern "C" fn(*const Raw, *const GuiWindow) -> Bool,
@@ -332,6 +333,7 @@ struct GuiWindow {
     x11: c_ulong,
 }
 const X11: &CStr = c"x11";
+const WAYLAND: &CStr = c"wayland";
 #[repr(C)]
 struct TimerSupport {
     on_timer: unsafe extern "C" fn(*const Raw, u32),
@@ -385,6 +387,15 @@ struct HostLog(unsafe extern "C" fn(*const ClapHost, i32, *const c_char));
 #[repr(C)]
 struct HostNotify(Notify);
 
+#[repr(C)]
+#[derive(Default)]
+struct ResizeHints {
+    wide: Bool,
+    tall: Bool,
+    keeps: Bool,
+    width: u32,
+    height: u32,
+}
 #[repr(C)]
 struct HostGui {
     hints_changed: Notify,
@@ -480,6 +491,10 @@ unsafe extern "C" fn gui_hide(host: *const ClapHost) -> Bool {
     of(host).requests().closed = true;
     1
 }
+unsafe extern "C" fn gui_hints(host: *const ClapHost) {
+    of(host).requests().hints = true;
+    super::room::wake();
+}
 unsafe extern "C" fn gui_closed(host: *const ClapHost, _: Bool) {
     of(host).requests().closed = true;
 }
@@ -503,7 +518,7 @@ unsafe extern "C" fn fd_unregister(host: *const ClapHost, fd: c_int) -> Bool {
     (of(host).requests().remove_watch(0, Some(fd)) > 0).into()
 }
 static GUI: HostGui = HostGui {
-    hints_changed: ignore,
+    hints_changed: gui_hints,
     request_resize: gui_resize,
     request_show: gui_show,
     request_hide: gui_hide,
@@ -1575,10 +1590,55 @@ impl View for Clap {
             .map(Some)
             .context("The plugin's editor has no size")
     }
-    fn float(&self, title: &CStr) -> Result<()> {
+    fn prepare_wayland(&self) -> Result<()> {
+        let gui = self.extension::<Gui>(c"clap.gui");
+        let gui = gui.context("The plugin has no editor")?;
+        unsafe {
+            // The format has no way to put one inside of a Wayland window.
+            ensure!(
+                ((*gui).supported)(self.fx, WAYLAND.as_ptr(), 1) != 0,
+                "The plugin's editor cannot be shown on Wayland"
+            );
+            ensure!(
+                ((*gui).create)(self.fx, WAYLAND.as_ptr(), 1) != 0,
+                "The plugin cannot create its editor"
+            );
+        }
+        self.gui.set(Some((gui, true)));
+        Ok(())
+    }
+    fn lift(&self) {
+        if let Some(gui) = self.gui.get().filter(|g| g.1).map(|g| g.0) {
+            unsafe { ((*gui).show)(self.fx) };
+        }
+    }
+    fn give(&self) -> Give {
+        let mut h = ResizeHints::default();
+        let gui = self.gui();
+        let known = gui.is_some_and(|g| unsafe { ((*g).resize_hints)(self.fx, &mut h) } != 0);
+        if !known {
+            return Give::FREE;
+        }
+        let (wide, tall) = (h.wide != 0, h.tall != 0);
+        let keeps = wide && tall && h.keeps != 0;
+        Give {
+            wide,
+            tall,
+            aspect: keeps.then_some((h.width, h.height)),
+        }
+    }
+    fn float(&self, title: &CStr, above: Option<c_ulong>) -> Result<()> {
         let gui = self.gui().context("The plugin has no editor")?;
         ensure!(
             unsafe {
+                if let Some(x11) = above {
+                    let window = GuiWindow {
+                        api: X11.as_ptr(),
+                        x11,
+                    };
+                    // One that cannot do it is shown all the same.
+                    ((*gui).set_transient)(self.fx, &window);
+                }
                 ((*gui).suggest_title)(self.fx, title.as_ptr());
                 ((*gui).show)(self.fx) != 0
             },
@@ -1611,6 +1671,10 @@ impl View for Clap {
             .is_some_and(|g| unsafe { ((*g).can_resize)(self.fx) } != 0)
     }
 
+    fn regain(&self, width: u32, height: u32) -> bool {
+        self.resize(width, height);
+        true
+    }
     fn resize(&self, width: u32, height: u32) {
         let Some(gui) = self.gui() else {
             return;

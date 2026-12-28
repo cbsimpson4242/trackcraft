@@ -65,7 +65,8 @@ pub struct Rules {
     each: BTreeMap<String, Apart>,
 }
 const RULES: &str = "plugin-processes.json";
-fn name(p: &Plugin) -> String {
+/// What a plugin is called in files of settings.
+pub(super) fn name(p: &Plugin) -> String {
     format!("{}|{}", p.id, p.path.display())
 }
 #[allow(dead_code)]

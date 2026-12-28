@@ -121,6 +121,11 @@ pub enum News {
     Menu(Option<u32>),
     /// Exclusive messages that came while nothing played, and how many did not.
     Exclusive(Vec<Vec<u8>>, u32),
+    /// A chord of the program was pressed in the editor, by its place in the
+    /// list.
+    Key(u32),
+    /// The size of the editor as it was closed.
+    Sized(u32, u32),
 }
 
 /// Puts a list that is nearly in order into it. What is equal stays as it was,
