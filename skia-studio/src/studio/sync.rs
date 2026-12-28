@@ -346,6 +346,8 @@ impl Follower {
     const RECENT: usize = 12;
     pub fn feed(&mut self, at: Instant, beat: Beat) -> Option<Cue> {
         match beat {
+            // Time code is not followed yet.
+            Beat::Quarter(_) | Beat::Code(_) => None,
             Beat::Position(step) => {
                 self.count = step as u64 * PER_STEP;
                 self.fresh = true;
