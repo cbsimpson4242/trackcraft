@@ -396,7 +396,7 @@ impl Clip {
 
 impl takes::Takes {
     /// The comp begins at `at` now, and `f` moves every frame counted from it.
-    fn recast(&mut self, at: u64, f: impl Fn(u64) -> u64) {
+    pub(super) fn recast(&mut self, at: u64, f: impl Fn(u64) -> u64) {
         self.at = at;
         self.len = f(self.len).max(1);
         for t in &mut self.takes {
@@ -418,7 +418,7 @@ impl takes::Takes {
 impl Track {
     /// Source frames that a clip of this track can show.
     pub fn room(&self, c: &Clip) -> u64 {
-        if c.repeat().is_some() {
+        if c.repeat().is_some() || c.reel.is_some() {
             return MAX_FRAMES * 2;
         }
         match (&c.flow, &self.lane.sequence) {
@@ -530,6 +530,9 @@ impl Session {
         if moved.changed() {
             self.carry_notes(&moved)?;
             self.carry(&|x| moved.to(x), None)?;
+            for t in &mut self.tracks {
+                t.lane.carry_events(&|x| moved.to(x), true);
+            }
             self.check_times()?;
         }
         Ok(moved)
@@ -624,6 +627,9 @@ impl Session {
             let t = &mut self.tracks[i];
             let notes = t.sequence().is_ok();
             let lane = &mut t.lane;
+            if !notes {
+                lane.carry_events(to, false);
+            }
             for c in &mut lane.clips {
                 if let Some(song) = c.turn.as_mut().and_then(|t| t.song.as_mut()) {
                     song.at = to(song.at.max(0) as u64) as i64 + song.at.min(0);

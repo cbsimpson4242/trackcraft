@@ -9,13 +9,15 @@ use super::{
     stretch::{at, Feed, Mode, Part, Progress, Recipe, Renderer, Style, Tail},
     *,
 };
-use crate::audio::automation;
+use crate::audio::automation::{self, Point};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Enough for a marker on every beat of a twelve-hour recording.
 pub const MAX_ANCHORS: usize = 1 << 17;
 pub const MAX_CENTS: i32 = 2400;
 pub const MAX_BENDS: usize = 4096;
+/// Furthest that resonances move.
+pub const MAX_FORMANT: i32 = 1200;
 /// Closest anchors an edit may create: 10 ms, in source and on the timeline.
 pub const GAP: u64 = 480;
 /// Beat positions are stored in millionths, which survive JSON exactly.
@@ -51,6 +53,15 @@ pub struct Warp {
     /// Pitch envelope: (source frame, cents) on top of `cents`.
     #[serde(default, skip_serializing_if = "none")]
     bend: Vec<(u64, i32)>,
+    /// How far resonances are moved, in cents.
+    #[serde(default, skip_serializing_if = "none")]
+    formant: i32,
+    /// Curves of pitch and of resonances over source frames, on top of those.
+    /// Half way up is no change. See `stretch::GLIDE` and `stretch::THROAT`.
+    #[serde(default, skip_serializing_if = "none")]
+    glide: Vec<Point>,
+    #[serde(default, skip_serializing_if = "none")]
+    throat: Vec<Point>,
     /// Version that rendered exactly this map into `cache`, or zero.
     #[serde(default, skip_serializing_if = "none")]
     engine: u8,
@@ -70,8 +81,16 @@ pub enum Edit {
     Pitch(i32),
     /// The pitch envelope, as (source frame, cents).
     Bend(Vec<(u64, i32)>),
+    /// Hundredths of a semitone that resonances move.
+    Formant(i32),
+    /// Curves of pitch and of resonances, over source frames.
+    Glide(Vec<Point>),
+    Throat(Vec<Point>),
     /// Scale the whole map to this many frames.
     Length(u64),
+    /// Play so many frames more before and after what there is, from the audio
+    /// between two media frames.
+    Widen(u64, u64, (u64, u64)),
     /// Make the clip last this many beats, following the project tempo map.
     Fit(f64),
     /// Play the original samples again at their own speed.
@@ -114,6 +133,16 @@ impl Edit {
     }
 }
 
+const SHAPED: &str = "Formants move in Stretch mode only";
+/// Points of a curve in order and in range.
+fn drawn(points: &[Point]) -> bool {
+    let curve = automation::Curve {
+        param: automation::Param::Gain,
+        label: String::new(),
+        points: points.to_vec(),
+    };
+    points.len() <= MAX_BENDS && automation::valid(&[curve])
+}
 fn flip(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
     points.iter().map(|&(a, b)| (b, a)).collect()
 }
@@ -231,6 +260,9 @@ impl Warp {
                 .is_some_and(|end| end <= media_frames)
             && (-MAX_CENTS..=MAX_CENTS).contains(&self.cents)
             && self.style.valid()
+            && (-MAX_FORMANT..=MAX_FORMANT).contains(&self.formant)
+            && drawn(&self.glide)
+            && drawn(&self.throat)
             && self.bend.len() <= MAX_BENDS
             && self.bend.windows(2).all(|w| w[0].0 < w[1].0)
             && self
@@ -254,6 +286,20 @@ impl Warp {
     }
     pub fn bend(&self) -> &[(u64, i32)] {
         &self.bend
+    }
+    pub fn formant(&self) -> i32 {
+        self.formant
+    }
+    pub fn glide(&self) -> &[Point] {
+        &self.glide
+    }
+    pub fn throat(&self) -> &[Point] {
+        &self.throat
+    }
+    /// None of the curves and shifts that only events have.
+    fn unshaped(&self) -> bool {
+        let flat = |c: &[Point]| c.iter().all(|p| p.value == 0.5);
+        self.formant == 0 && flat(&self.glide) && flat(&self.throat)
     }
     /// Rendered length.
     pub fn len(&self) -> u64 {
@@ -312,6 +358,8 @@ impl Warp {
             None => {
                 self.anchors.iter_mut().for_each(|a| a.0 -= by);
                 self.bend.iter_mut().for_each(|b| b.0 -= by);
+                let lines = self.glide.iter_mut().chain(&mut self.throat);
+                lines.for_each(|p| p.at = p.at.saturating_sub(by));
             }
         }
     }
@@ -328,6 +376,7 @@ impl Warp {
         self.cents == 0
             && self.mirror.is_none()
             && self.bend.iter().all(|b| b.1 == 0)
+            && self.unshaped()
             && self.cache == first
             && self.anchors.iter().all(|&(s, t)| s - first == t)
     }
@@ -342,6 +391,7 @@ impl Warp {
     /// been warped before.
     pub fn of(clip: &Clip) -> Result<Self> {
         ensure!(clip.len > 0, "Empty clip");
+        ensure!(clip.reel.is_none(), "Select an event of this clip");
         let Some(w) = &clip.elastic else {
             return Ok(Self {
                 cache: clip.offset,
@@ -351,6 +401,9 @@ impl Warp {
                 style: Style::fresh(),
                 mirror: None,
                 bend: vec![],
+                formant: 0,
+                glide: vec![],
+                throat: vec![],
                 engine: 0,
             });
         };
@@ -398,6 +451,9 @@ impl Warp {
             style: w.style,
             mirror: w.mirror,
             bend: w.bend.clone(),
+            formant: w.formant,
+            glide: w.glide.clone(),
+            throat: w.throat.clone(),
             engine: 0,
         })
     }
@@ -702,9 +758,36 @@ impl Warp {
                 );
                 self.bend = bend.clone();
             }
+            Edit::Formant(cents) => {
+                ensure!(
+                    (-MAX_FORMANT..=MAX_FORMANT).contains(&cents),
+                    "Formants move by up to an octave"
+                );
+                ensure!(cents == 0 || self.style.mode == Mode::Stretch, "{SHAPED}");
+                self.formant = cents;
+            }
+            Edit::Glide(ref points) => {
+                ensure!(
+                    points.is_empty() || matches!(self.style.mode, Mode::Stretch | Mode::Slice),
+                    "Pitch curves need Stretch or Slice mode"
+                );
+                ensure!(drawn(points), "Damaged curve");
+                self.glide = points.clone();
+            }
+            Edit::Throat(ref points) => {
+                ensure!(
+                    points.is_empty() || self.style.mode == Mode::Stretch,
+                    "{SHAPED}"
+                );
+                ensure!(drawn(points), "Damaged curve");
+                self.throat = points.clone();
+            }
             Edit::Length(frames) => {
                 ensure!((GAP..=MAX_MEDIA).contains(&frames), "Invalid clip length");
                 self.scale(frames);
+            }
+            Edit::Widen(left, right, limits) => {
+                return Ok(start - self.widen(left, right, limits).min(start));
             }
             Edit::Fit(beats) => self.fit(start, beats, &Pace::new(session))?,
             Edit::Chart(ref c) => {
@@ -737,13 +820,18 @@ impl Warp {
                 self.cents = 0;
                 self.beats.clear();
                 self.bend.clear();
+                (self.formant, self.glide, self.throat) = (0, vec![], vec![]);
                 self.mirror = None;
                 self.style = Style::fresh();
             }
             Edit::Mode(mode) => {
                 ensure!(
-                    mode != Mode::Grain || self.bend.is_empty(),
+                    mode != Mode::Grain || self.bend.is_empty() && self.glide.is_empty(),
                     "Clear the pitch envelope before using Grain"
+                );
+                ensure!(
+                    mode == Mode::Stretch || self.formant == 0 && self.throat.is_empty(),
+                    "{SHAPED}"
                 );
                 self.style.mode = mode;
             }
@@ -773,6 +861,9 @@ impl Warp {
                     .map(|b| (k.saturating_sub(b.0), b.1))
                     .collect();
                 self.bend.dedup_by_key(|b| b.0);
+                for line in [&mut self.glide, &mut self.throat] {
+                    *line = automation::turned(line, |at| k.saturating_sub(at));
+                }
                 if let Some(total) = self.beats.last().map(|b| b.1) {
                     self.beats = self
                         .beats
@@ -802,6 +893,36 @@ impl Warp {
             }
         }
         Ok(start)
+    }
+    /// Go on at both ends at the speed there is. Returns by how much it starts
+    /// earlier.
+    fn widen(&mut self, left: u64, right: u64, (lo, hi): (u64, u64)) -> u64 {
+        let (lo, hi) = self.mirror.map_or((lo, hi), |m| {
+            (m.saturating_sub(hi), m.saturating_sub(lo))
+        });
+        let n = self.anchors.len();
+        let speed = |a: (u64, u64), b: (u64, u64)| (b.0 - a.0) as f64 / (b.1 - a.1) as f64;
+        let pace = |a: (u64, u64), b: (u64, u64)| (b.1 - a.1) as f64 / (b.0 - a.0) as f64;
+        let (first, last) = (self.anchors[0], self.anchors[n - 1]);
+        let s = speed(first, self.anchors[1]);
+        let l = (left as f64).min(first.0.saturating_sub(lo) as f64 / s) as u64;
+        let s2 = speed(self.anchors[n - 2], last);
+        let r = (right as f64).min(hi.saturating_sub(last.0) as f64 / s2) as u64;
+        if let [a, b, ..] = self.beats[..] {
+            let lead = (l as f64 * pace(a, b)).round() as u64;
+            let k = self.beats.len();
+            let tail = r as f64 * pace(self.beats[k - 2], self.beats[k - 1]);
+            for b in &mut self.beats[1..] {
+                *b = (b.0 + l, b.1 + lead);
+            }
+            let end = &mut self.beats[k - 1];
+            *end = (end.0 + r, end.1 + tail.round() as u64);
+        }
+        self.anchors[1..].iter_mut().for_each(|a| a.1 += l);
+        self.anchors[0].0 -= (l as f64 * s).round() as u64;
+        let end = &mut self.anchors[n - 1];
+        *end = (end.0 + (r as f64 * s2).round() as u64, end.1 + r);
+        l
     }
     fn insert(&mut self, new: (u64, u64)) -> Result<()> {
         ensure!(
@@ -848,6 +969,9 @@ impl Warp {
             style: self.style,
             cents: self.cents,
             bend: self.bend.clone(),
+            formant: self.formant,
+            glide: self.glide.clone(),
+            throat: self.throat.clone(),
         }
     }
     /// Onsets this mode cuts at, as this map counts source frames.
@@ -897,6 +1021,14 @@ impl Clip {
 
 /// Last media frame a clip relies on.
 pub(super) fn used(c: &Clip) -> u64 {
+    let own = c.pieces().iter().map(used_by).max().unwrap_or(0);
+    match (&c.reel, &c.takes) {
+        // Its own times are not those of the tape.
+        (Some(_), Some(t)) => own.max(t.taken()),
+        _ => own,
+    }
+}
+fn used_by(c: &Clip) -> u64 {
     [c.fade_in, c.fade_out]
         .into_iter()
         .flatten()
@@ -961,6 +1093,7 @@ impl Session {
         lanes
             .flat_map(|l| &l.clips)
             .chain(slots)
+            .flat_map(Clip::pieces)
             .filter(|c| c.elastic.as_ref().and_then(Warp::beats).is_some())
             .map(|c| c.len)
             .sum()
@@ -971,6 +1104,7 @@ impl Session {
     }
     pub(super) fn refit_followers(&mut self, progress: &Progress) -> Result<()> {
         for i in 0..self.tracks.len() {
+            self.refit_events(i, progress)?;
             // Slots mostly hold copies of clips, which share their render.
             let mut fitted: Vec<(Clip, Clip)> = vec![];
             for j in 0..self.tracks[i].lane.clips.len() {
@@ -1052,7 +1186,12 @@ impl Session {
         }
         // The map names exact samples, so notes must not be rendered again.
         t.lane.has_appended_audio |= done.printed;
+        let events = done.base.events().map(events::renders);
         t.lane.clips[done.clip] = done.next;
+        if let Some(old) = events {
+            t.relink(takes::Place::Clip(done.clip));
+            t.forget(old)?;
+        }
         Ok(())
     }
 
@@ -1070,6 +1209,20 @@ impl Session {
             self.flat(track)?;
         }
         let c = t.lane.clips.get(clip).context("Select a clip")?;
+        if c.reel.is_some() {
+            let (next, clip_now) = self.warped_whole(t, c, edits, progress)?;
+            return Ok(Done {
+                track,
+                clip,
+                base: c.clone(),
+                from: t.media.clone(),
+                keep: spare(t, clip),
+                media: Some(next.media),
+                next: clip_now,
+                printed: next.lane.has_appended_audio,
+                rendered: 0,
+            });
+        }
         let old = Warp::of(c).or_else(|e| match (&c.elastic, edits) {
             // Recover a clip dragged off its cache: keep the whole region.
             (Some(w), [Edit::Reset]) => Ok(w.clone()),
@@ -1176,6 +1329,9 @@ impl Session {
             && new.markers().is_empty()
             && new.beats.is_empty()
             && new.bend.is_empty()
+            && new.unshaped()
+            && new.glide.is_empty()
+            && new.throat.is_empty()
             && new.style == Style::fresh();
         let next = Clip {
             start,
@@ -1198,6 +1354,9 @@ impl Session {
             comment: c.comment.clone(),
             notes: None,
             along: 0,
+            reel: None,
+            tag: c.tag.clone(),
+            over: None,
         };
         let cache = new.cache;
         let mut next = next;

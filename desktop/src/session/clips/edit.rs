@@ -584,6 +584,12 @@ impl Session {
     }
     fn resize_audio(&mut self, i: usize, j: usize, left: bool, edge: u64) -> Result<()> {
         let t = &mut self.tracks[i];
+        if left && t.lane.clips[j].reel.is_some() {
+            // More silence ahead of the events, if need be.
+            let c = &t.lane.clips[j];
+            t.lead_in(Place::Clip(j), c.start.saturating_sub(edge))?;
+        }
+        let t = &mut self.tracks[i];
         let room = t.room(&t.lane.clips[j]);
         let c = &mut t.lane.clips[j];
         let (lo, hi) = c.elastic_bounds().unwrap_or((0, room));
@@ -607,6 +613,7 @@ impl Session {
             t.adopt()?;
             let c = t.lane.clips.get(j).context("Select a clip first")?;
             if c.notes.is_none() {
+                any |= self.loop_events(i, j, range)?;
                 continue;
             }
             any = true;
@@ -676,6 +683,18 @@ impl Session {
                 let bpm = self.bpm_at(c.start);
                 let frames = by as f64 * bpm.beat() / PPQ as f64;
                 let t = &mut self.tracks[i];
+                if let Some(r) = &c.reel {
+                    // Rounds are all the same: stay in the first ones.
+                    let to = c.offset as i64 + frames.round() as i64;
+                    t.lane.clips[j].offset = match r.repeat {
+                        Some(t) if to < t.from as i64 => {
+                            t.from + (to - t.from as i64).rem_euclid(t.len as i64) as u64
+                        }
+                        Some(t) => t.fold_round(to as u64),
+                        None => to.max(0) as u64,
+                    };
+                    continue;
+                }
                 let room = t.room(&c);
                 let (lo, hi) = c.elastic_bounds().unwrap_or((0, room));
                 let most = hi.saturating_sub(c.len).max(lo);
@@ -717,6 +736,17 @@ impl Session {
             t.adopt()?;
             let c = t.lane.clips.get(j).context("Select a clip first")?.clone();
             let Some(v) = c.notes.as_deref() else {
+                if let Some(r) = &c.reel {
+                    // A round of its loop, or all of its events.
+                    let end = match r.repeat {
+                        Some(t) => t.begins(t.round(c.offset) + 1),
+                        None => r.end(),
+                    };
+                    if end > c.offset {
+                        t.lane.clips[j].len = (end - c.offset).min(MAX_FRAMES - c.start);
+                    }
+                    continue;
+                }
                 // Audio shows all there is behind its start.
                 let room = t.room(&c);
                 let hi = c.elastic_bounds().map_or(room, |b| b.1);
@@ -871,9 +901,7 @@ impl Track {
         self.adopt()?;
         let c = self.lane.at_place_mut(p).context("Select a clip first")?;
         let linked = c.linked();
-        if let Some(v) = &mut c.notes {
-            v.link = 0;
-        }
+        c.set_link(0);
         Ok(linked)
     }
     /// After the left edge of a clip has moved: a fade that is gone is gone.

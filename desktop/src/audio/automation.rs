@@ -138,6 +138,10 @@ pub struct Curve {
 }
 
 pub fn valid(curves: &[Curve]) -> bool {
+    valid_to(MAX_FRAMES, curves)
+}
+/// The same with another last frame, for curves over what a clip contains.
+pub fn valid_to(end: u64, curves: &[Curve]) -> bool {
     curves.len() <= MAX_CURVES
         && curves.iter().enumerate().all(|(i, c)| {
             c.label.chars().count() <= 200
@@ -145,7 +149,7 @@ pub fn valid(curves: &[Curve]) -> bool {
                 && c.points.windows(2).all(|w| w[0].at < w[1].at)
                 && c.points.iter().all(|p| {
                     // Range checks also reject NaN.
-                    p.at <= MAX_FRAMES
+                    p.at <= end
                         && (0. ..=1.).contains(&p.value)
                         && match p.shape {
                             Shape::Curve(c) => (-1. ..=1.).contains(&c),
@@ -171,6 +175,30 @@ pub fn value(points: &[Point], frame: u64) -> Option<f32> {
         (Some(a), None) => Some(a.value),
         (None, b) => b.map(|b| b.value),
     }
+}
+/// The same with held steps crossed over `SOFT` frames, as lines are played.
+pub fn softened(points: &[Point], frame: u64) -> Option<f32> {
+    let now = value(points, frame)?;
+    let i = points.partition_point(|p| p.at <= frame);
+    let mut rest = 0.;
+    for j in (1..i).rev() {
+        let since = frame - points[j].at;
+        if since >= SOFT {
+            break;
+        }
+        if points[j - 1].shape == Shape::Hold {
+            let left = (SOFT - 1 - since) as f32 / SOFT as f32;
+            rest += (points[j - 1].value - points[j].value) * left;
+        }
+    }
+    Some(now + rest)
+}
+/// The points that decide what a curve is between two frames: those inside, and
+/// what leads there and on. Nothing there changes, to the last bit.
+pub fn around(points: &[Point], (from, to): (u64, u64)) -> &[Point] {
+    let first = points.partition_point(|p| p.at <= from.saturating_sub(SOFT));
+    let last = points.partition_point(|p| p.at < to);
+    &points[first.saturating_sub(1)..(last + 1).min(points.len())]
 }
 /// Add a point on the curve without changing it. Returns its position.
 pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
@@ -1944,7 +1972,7 @@ pub fn mirror(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
 }
 /// Points in the opposite order, with every way between two of them walked
 /// from its other end.
-fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
+pub(crate) fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::with_capacity(points.len());
     for (i, p) in points.iter().enumerate().rev() {
         let at = f(p.at);

@@ -185,6 +185,7 @@ fn slices_in_place_sound_exactly_like_the_clip() -> Result<()> {
                     assert_eq!(cuts.len() as u64, lines);
                     assert!(cuts.iter().all(|c| c % 12_000 == 0));
                 }
+                Cut::Events => {}
             }
             s.slice(0, 0, &cuts)?;
             assert_eq!(s.tracks[0].lane.clips.len(), cuts.len() + 1);

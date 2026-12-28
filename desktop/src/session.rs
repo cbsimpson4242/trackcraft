@@ -23,6 +23,7 @@ pub mod control;
 pub mod decode;
 pub mod edits;
 pub mod elastic;
+pub mod events;
 #[allow(dead_code)] // Classic plays curves but does not edit them.
 pub mod expression;
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
@@ -104,6 +105,9 @@ const MAGIC: &[u8; 8] = b"TCSTUD01";
 /// A project whose clips have notes of their own. Earlier versions cannot read
 /// that, and say so when they see this. Later forms count on.
 const PHRASED: &[u8; 8] = b"TCSTUD02";
+/// A project with clips of audio that hold several events. It may have phrases
+/// as well.
+const EVENTED: &[u8; 8] = b"TCSTUD03";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 const MAX_HEADER: u64 = 32 << 20;
 
@@ -164,10 +168,20 @@ pub struct Clip {
     /// The phrase it plays, on a track whose notes are kept in phrases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<Box<clips::View>>,
+    /// Events of its own, for a clip of audio. Without them it plays one stretch
+    /// of its track's audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reel: Option<Box<events::Reel>>,
+    /// What it has as one of the events of a clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<Box<events::Tag>>,
     /// Frames that its fades and envelope are ahead of its source, for one of
     /// the stretches that a clip was laid out in. Never kept.
     #[serde(skip)]
     pub along: u64,
+    /// The clip that a stretch laid out from an event is part of. Never kept.
+    #[serde(skip)]
+    pub over: Option<events::Over>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -686,6 +700,7 @@ impl Session {
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
         let mut routing = routing.clone();
+        plain.iter_mut().for_each(Lane::thin);
         // Long states of plug-ins go behind everything else.
         let states = hosted::store_states(&mut plain, &mut routing);
         let manifest = Manifest {
@@ -730,7 +745,11 @@ impl Session {
             header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
             "Edit list too large"
         );
-        out.write_all(if self.has_phrases() { PHRASED } else { MAGIC })?;
+        out.write_all(match (self.has_events(), self.has_phrases()) {
+            (true, _) => EVENTED,
+            (_, true) => PHRASED,
+            _ => MAGIC,
+        })?;
         out.write_all(&(header.len() as u64).to_le_bytes())?;
         out.write_all(&header)?;
         for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
@@ -752,11 +771,11 @@ impl Session {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
         ensure!(
-            !buf.starts_with(b"TCSTUD") || &buf == MAGIC || &buf == PHRASED,
+            !buf.starts_with(b"TCSTUD") || [MAGIC, PHRASED, EVENTED].contains(&&buf),
             "This project was saved by a newer version of TrackCraft"
         );
         ensure!(
-            &buf == MAGIC || &buf == PHRASED,
+            [MAGIC, PHRASED, EVENTED].contains(&&buf),
             "Not a TrackCraft desktop session"
         );
         input.read_exact(&mut buf)?;
@@ -860,6 +879,7 @@ impl Session {
                 false => Default::default(),
             };
             lane.clips.iter_mut().for_each(|c| c.attach(&map));
+            ensure!(lane.fill(), "Linked clips have different events");
             let held = available;
             for c in lane
                 .clips
@@ -870,19 +890,21 @@ impl Session {
                 let room = match (&c.flow, &lane.sequence) {
                     // Repeats may go on for as long as the timeline does.
                     (_, Some(_)) if c.repeat().is_some() => MAX_FRAMES * 2,
+                    // So may a clip whose events have a timeline of their own.
+                    (_, None) if c.reel.is_some() => MAX_FRAMES * 2,
                     (Some(f), Some(seq)) if held < media.frames || seq.sample.is_none() => {
                         f.frame(seq.ticks() as f64)
                     }
                     (Some(_), _) => 0,
                     (None, _) => held,
                 };
-                let most = match c.flow.is_some() || c.repeat().is_some() {
+                let most = match c.flow.is_some() || c.repeat().is_some() || c.reel.is_some() {
                     true => room,
                     false => media.frames,
                 };
                 ensure!(
                     c.len > 0
-                        && crate::audio::automation::valid(&c.curves)
+                        && crate::audio::automation::valid_to(room, &c.curves)
                         && c.level.valid()
                         && c.brace.is_none_or(|(a, b)| a < b)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
@@ -896,6 +918,8 @@ impl Session {
                         && c.start <= MAX_FRAMES - c.len
                         && c.valid_launch()
                         && c.valid_view(lane.sequence.as_ref(), lane.swing)
+                        && c.valid_reel(media.frames)
+                        && (c.reel.is_none() || lane.sequence.is_none())
                         && rest::fits(&c.comment),
                     "Invalid clip placement"
                 );

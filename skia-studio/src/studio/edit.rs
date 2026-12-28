@@ -120,7 +120,7 @@ impl Studio {
             0 => "Off".into(),
             n => format!("{} ms", (n as f64 * 1000. / RATE as f64).round()),
         };
-        let reversed = c.elastic.as_ref().is_some_and(|w| w.reversed());
+        let reversed = c.stretch().is_some_and(|w| w.reversed());
         vec![
             tool("Edit", "Split all", "At cursor", false),
             tool("Edit", "Duplicate", "Ctrl D", false),

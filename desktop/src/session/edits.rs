@@ -12,7 +12,6 @@ use crate::audio::{
     instruments::{self, Kind, Pad, Patch, Zone},
 };
 use std::process::Command;
-use trackcraft_native::dsp::Meter;
 
 impl Clip {
     pub fn slice(&self, from: u64, to: u64) -> Option<Self> {
@@ -170,6 +169,8 @@ struct Slices {
 pub enum Cut {
     Onsets,
     Markers,
+    /// Where the events of the clip begin and end.
+    Events,
     /// Lines this many beats apart.
     Grid(f64),
 }
@@ -177,6 +178,50 @@ pub enum Cut {
 pub const MAX_SLICES: usize = 8192;
 /// Closest cuts: 10 ms.
 const NEAR: u64 = 480;
+
+/// Leave out cuts that are too close to each other or to the edges of a clip.
+fn apart(at: &mut Vec<u64>, c: &Clip) {
+    let mut last = c.start;
+    at.retain(|a| {
+        let good = *a >= last + NEAR && a + NEAR <= c.end();
+        if good {
+            last = *a;
+        }
+        good
+    });
+}
+/// Cuts of a clip that come from its events.
+fn event_cuts(t: &Track, c: &Clip, cut: Cut, progress: &Progress) -> Result<Vec<u64>> {
+    let all = c.stretches((c.start, c.end()), MAX_SLICES);
+    let all = all.context("Too many slices. Choose fewer cuts")?;
+    let mut at = vec![];
+    for e in all.iter().filter(|e| !e.silent) {
+        match cut {
+            Cut::Markers => {
+                let w = Warp::of(e)?;
+                at.extend(w.markers().iter().map(|m| e.start + m.1));
+            }
+            Cut::Onsets => {
+                let found = events::onsets_of(t, e, progress)?;
+                at.extend(found.iter().map(|o| e.start + o.at));
+            }
+            _ => at.extend([e.start, e.end()]),
+        }
+    }
+    at.sort_unstable();
+    at.dedup();
+    apart(&mut at, c);
+    ensure!(
+        !at.is_empty(),
+        match cut {
+            Cut::Onsets => "No onsets inside the clip. Raise the sensitivity",
+            Cut::Markers => "No warp markers inside the clip",
+            _ => "This clip has a single event",
+        }
+    );
+    ensure!(at.len() < MAX_SLICES, "Too many slices. Choose fewer cuts");
+    Ok(at)
+}
 
 /// A range that was printed to audio, ready to be put in a session.
 pub struct Printed {
@@ -207,16 +252,21 @@ impl Session {
             // They are looked for in the stored audio.
             self.flat(track)?;
         }
-        let w = Warp::of(c)?;
+        if matches!(cut, Cut::Events) || c.reel.is_some() && !matches!(cut, Cut::Grid(_)) {
+            return event_cuts(t, c, cut, progress);
+        }
+        let w = || Warp::of(c);
         let mut at: Vec<u64> = match cut {
+            Cut::Events => vec![],
             Cut::Onsets => {
+                let w = w()?;
                 let heard = analyze(&t.media, w.region(), progress)?;
                 w.seen(heard.onsets(w.style().sense).into_iter())
                     .into_iter()
                     .map(|s| c.start + w.time_of(s as f64).round().max(0.) as u64)
                     .collect()
             }
-            Cut::Markers => w.markers().iter().map(|m| c.start + m.1).collect(),
+            Cut::Markers => w()?.markers().iter().map(|m| c.start + m.1).collect(),
             Cut::Grid(beats) => {
                 ensure!((0.01..=64.).contains(&beats), "Choose a grid");
                 let map = self.sections();
@@ -228,19 +278,13 @@ impl Session {
                     .collect()
             }
         };
-        let mut last = c.start;
-        at.retain(|a| {
-            let good = *a >= last + NEAR && a + NEAR <= c.end();
-            if good {
-                last = *a;
-            }
-            good
-        });
+        apart(&mut at, c);
         ensure!(
             !at.is_empty(),
             match cut {
                 Cut::Onsets => "No onsets inside the clip. Raise the sensitivity",
                 Cut::Markers => "No warp markers inside the clip",
+                Cut::Events => "This clip has a single event",
                 Cut::Grid(_) => "No grid lines inside the clip",
             }
         );
@@ -480,38 +524,7 @@ impl Session {
     ) -> Result<f32> {
         self.flat(track)?;
         let (t, c) = self.clip(track, clip)?;
-        let mut c = c.clone();
-        (c.level.gain, c.level.pan) = (1., 0.);
-        let mut media = t.media.reader()?;
-        let mut meter = Meter::new(RATE, 2, false);
-        let mut block = vec![0f32; 1 << 15];
-        let mut scratch = block.clone();
-        progress.begin(c.len);
-        let mut peak = 0f32;
-        for at in (0..c.len).step_by(block.len() / 2) {
-            let n = (c.len - at).min(block.len() as u64 / 2);
-            let block = &mut block[..n as usize * 2];
-            block.fill(0.);
-            c.mix(&mut media, c.offset + at, block, &mut scratch)?;
-            peak = block.iter().fold(peak, |p, x| p.max(x.abs()));
-            if loudness.is_some() {
-                meter.push(block);
-            }
-            progress.step(n)?;
-        }
-        ensure!(peak > 1e-6, "The clip is silent");
-        let gain = match loudness {
-            None => 10f64.powf(target / 20.) / peak as f64,
-            Some(_) => {
-                let now = meter.result().integrated;
-                ensure!(
-                    now.is_finite(),
-                    "Loudness needs at least 0.4 seconds of audible sound"
-                );
-                10f64.powf((target - now) / 20.)
-            }
-        };
-        Ok((gain as f32).clamp(0., level::MAX_GAIN))
+        t.level_for(c, loudness, target, progress)
     }
 
     /// Print everything the clips of a track do between two frames into one

@@ -222,6 +222,9 @@ impl Track {
             .as_ref()
             .filter(|s| !s.phrases.is_empty())
         else {
+            if let Some(all) = self.laid_events(named) {
+                return Cow::Owned(all);
+            }
             return Cow::Borrowed(clips);
         };
         let ends = ends(clips);
@@ -291,13 +294,16 @@ impl Track {
         let mut out = vec![];
         match &self.lane.sequence {
             Some(seq) => Path::of(seq, self.lane.swing, c).lay(c, &mut out),
-            None => out.push(c.clone()),
+            None => out.extend(c.stretches((c.start, c.end()), usize::MAX).into_iter().flatten()),
         }
         out
     }
     /// The plain stretches of a clip between two frames of the timeline, for
     /// drawing it. None if there would be more than `most`.
     pub fn laid_between(&self, c: &Clip, (a, b): (u64, u64), most: usize) -> Option<Vec<Clip>> {
+        if c.reel.is_some() {
+            return c.stretches((a, b), most);
+        }
         let Some(seq) = self.lane.sequence.as_ref().filter(|_| c.repeat().is_some()) else {
             return Some(vec![c.clone()]);
         };
@@ -321,6 +327,9 @@ impl Track {
     /// Frames of the timeline between two at which a clip starts over, unless
     /// there are more than `most`.
     pub fn turns_between(&self, c: &Clip, (a, b): (u64, u64), most: usize) -> Option<Vec<u64>> {
+        if let Some(r) = &c.reel {
+            return r.turns(c, (a, b), most);
+        }
         let all = self.laid_between(c, (a, b), most)?;
         let starts = all.iter().map(|x| x.start).filter(|&x| x > c.start);
         let whole = c.repeat().is_some();

@@ -925,7 +925,9 @@ impl Studio {
         let tracks = &self.now.session.tracks;
         let at = tracks.iter().position(|t| Arc::ptr_eq(&t.media, &media));
         let at = at.context("The imported loop was changed or removed")?;
-        let plain = |c: &session::Clip| c.offset == 0 && c.len == media.frames;
+        let plain = |c: &session::Clip| {
+            c.reel.is_none() && c.offset == 0 && c.len == media.frames
+        };
         let clip = tracks[at].lane.clips.iter().position(plain);
         let clip = clip.context("The imported loop was changed or removed")?;
         ensure!(

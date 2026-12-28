@@ -423,9 +423,17 @@ impl Studio {
             return Ok(());
         }
         self.arrange_change("Flatten comp", |s| s.flatten_takes(i, Place::Clip(j)))?;
-        self.status =
-            "An ordinary clip now   •   Its takes stay until you flatten it again   •   Ctrl+Z to undo"
-                .into();
+        let stay = self.now.session.takes(i, Place::Clip(j)).is_ok();
+        self.status = match stay {
+            true => {
+                "An ordinary clip now   •   Its takes stay until you flatten it again   •   Ctrl+Z to undo"
+            }
+            false => "Its events play on without the takes   •   Ctrl+Z to undo",
+        }
+        .into();
+        if !stay {
+            self.lanes().focus = false;
+        }
         Ok(())
     }
 

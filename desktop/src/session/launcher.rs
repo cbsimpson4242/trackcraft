@@ -806,6 +806,9 @@ impl Track {
             }
             _ => c,
         };
+        if c.reel.is_some() {
+            return self.graft_events(from, c, carry);
+        }
         if let Some(clip) = self.graft_takes(from, c)? {
             return Ok(clip);
         }
@@ -1383,7 +1386,11 @@ impl Session {
             let lane = &self.tracks[i].lane;
             let keys = self.tracks[i].takes_notes();
             // As it is played: repeats one by one, and nothing that is covered.
-            let own = self.tracks[i].laid_out(true);
+            // Clips with events stay what they are, and parts of them are windows.
+            let own = match lane.has_events() {
+                true => Cow::Borrowed(&lane.clips[..]),
+                false => self.tracks[i].laid_out(true),
+            };
             let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
             // Which play of its notes each clip of the arrangement is.
             let places: Vec<Option<Place>> = if score.is_some() {

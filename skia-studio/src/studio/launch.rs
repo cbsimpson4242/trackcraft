@@ -1279,7 +1279,7 @@ impl Studio {
             }
             Knob::Length => {
                 let clip = clip.context("This slot is empty")?;
-                let room = s.tracks[i].source_frames().saturating_sub(clip.offset);
+                let room = s.tracks[i].room(&clip).saturating_sub(clip.offset);
                 ensure!(room > 0, "Check the source range");
                 let least = stepped(0, at.bpm, 1).min(room);
                 let len = step(clip.len).clamp(least, room);
@@ -1935,7 +1935,10 @@ impl Studio {
             // A take that could not be kept leaves silence.
             for e in &mut events {
                 let held = self.now.session.tracks.get(e.track);
-                let whole = |c: &Region| held.is_some_and(|t| c.offset + c.len <= t.media.frames);
+                let whole = |c: &Region| {
+                    let ends = |c: &Region, t: &session::Track| c.offset + c.len <= t.media.frames;
+                    held.is_some_and(|t| c.reel.is_some() || ends(c, t))
+                };
                 if e.clip.as_ref().is_some_and(|c| !whole(c)) {
                     (e.slot, e.clip, e.stop) = (None, None, true);
                 }

@@ -164,13 +164,32 @@ impl Clip {
         self.notes.as_ref()?.repeat
     }
     pub fn linked(&self) -> bool {
-        self.notes.as_ref().is_some_and(|v| v.link != 0)
+        self.link() != 0
+    }
+    /// The number that it shares with clips that are linked to it, or zero.
+    pub fn link(&self) -> u32 {
+        match (&self.notes, &self.reel) {
+            (Some(v), _) => v.link,
+            (_, Some(r)) => r.link,
+            _ => 0,
+        }
+    }
+    pub(super) fn set_link(&mut self, link: u32) {
+        if let Some(v) = &mut self.notes {
+            v.link = link;
+        }
+        if let Some(r) = &mut self.reel {
+            r.link = link;
+        }
     }
     /// Whether it looks at the same notes as another one on purpose.
     pub fn linked_to(&self, other: &Self) -> bool {
         match (&self.notes, &other.notes) {
             (Some(a), Some(b)) => a.link != 0 && (a.phrase, a.link) == (b.phrase, b.link),
-            _ => false,
+            _ => match (&self.reel, &other.reel) {
+                (Some(a), Some(b)) => a.link != 0 && a.link == b.link,
+                _ => false,
+            },
         }
     }
     /// Whether it looks at the same notes as another one, linked or not.
@@ -180,9 +199,7 @@ impl Clip {
     }
     /// Give a copy its own place among the clips.
     pub(super) fn unlinked(mut self) -> Self {
-        if let Some(v) = &mut self.notes {
-            v.link = 0;
-        }
+        self.set_link(0);
         self
     }
     /// Whether its view fits the phrases of a track.

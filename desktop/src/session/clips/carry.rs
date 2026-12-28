@@ -20,6 +20,17 @@ use std::collections::HashMap;
 pub struct Carry {
     known: HashMap<Origin, Landed>,
 }
+impl Carry {
+    /// The link here of a linked clip of audio that came along before.
+    pub(in crate::session) fn reel(&self, from: &Track, link: u32, to: usize) -> Option<u32> {
+        let key = (Arc::as_ptr(&from.media) as usize, u32::MAX, link, to);
+        self.known.get(&key).map(|k| k.1)
+    }
+    pub(in crate::session) fn bring_reel(&mut self, from: &Track, link: u32, to: usize, new: u32) {
+        let key = (Arc::as_ptr(&from.media) as usize, u32::MAX, link, to);
+        self.known.insert(key, (u32::MAX, new, 0));
+    }
+}
 /// The audio, phrase and link of a source, and the track it went to.
 type Origin = (usize, u32, u32, usize);
 /// Its phrase and link there, and how many bars later it is.
@@ -27,9 +38,8 @@ type Landed = (u32, u32, i64);
 
 impl Track {
     /// A number for clips that will be linked.
-    pub(super) fn new_link(&self) -> u32 {
-        let all = self.lane.all_clips().filter_map(|c| c.notes.as_ref());
-        all.map(|v| v.link).max().unwrap_or(0) + 1
+    pub(in crate::session) fn new_link(&self) -> u32 {
+        self.lane.all_clips().map(Clip::link).max().unwrap_or(0) + 1
     }
     /// Bring a clip of notes with its content onto this track. It gets a phrase
     /// of its own, unless this track has the same one already.
@@ -162,6 +172,9 @@ impl Clip {
 impl Lane {
     /// A clip of the arrangement as a slot keeps it.
     pub fn for_slot(&self, c: &Clip) -> Clip {
+        if let Some(r) = &c.reel {
+            return r.for_slot(c);
+        }
         let Some((seq, v)) = self.sequence.as_ref().zip(c.notes.as_deref()) else {
             let mut c = c.clone().unprinted();
             // It was launched from here once.
@@ -223,6 +236,9 @@ impl Lane {
     /// A clip of a slot as it sounds in the arrangement: from where it is
     /// launched on, once through its loop, which it can be drawn out to repeat.
     pub fn for_lane(&self, c: &Clip) -> Clip {
+        if c.reel.is_some() {
+            return events::Reel::for_lane(c);
+        }
         let mut out = c.clone().unprinted();
         let motion = Motion::new(c, 0u32);
         let entry = motion.entry();
@@ -276,8 +292,12 @@ impl Session {
             t.adopt()?;
             let link = t.new_link();
             let c = t.lane.clips.get_mut(j).context("Select a clip first")?;
-            if let Some(v) = c.notes.as_mut().filter(|v| linked && own && v.link == 0) {
-                v.link = link;
+            if linked && own && c.link() == 0 {
+                if c.notes.is_none() && !c.is_blank() {
+                    // Linked audio shares its events.
+                    *c = c.opened();
+                }
+                c.set_link(link);
             }
         }
         let out = self.move_clips(clips, dt, &to, true)?;
@@ -287,10 +307,10 @@ impl Session {
         // Those that were linked to each other are still, but to nobody else.
         let mut known: HashMap<(usize, u32, u32), Vec<usize>> = HashMap::new();
         for &(i, j) in &out {
-            if let Some(v) = self.tracks[i].lane.clips[j].notes.as_deref() {
-                if v.link != 0 {
-                    known.entry((i, v.phrase, v.link)).or_default().push(j);
-                }
+            let c = &self.tracks[i].lane.clips[j];
+            if c.linked() {
+                let phrase = c.notes.as_ref().map_or(0, |v| v.phrase);
+                known.entry((i, phrase, c.link())).or_default().push(j);
             }
         }
         let mut groups: Vec<_> = known.into_iter().collect();
@@ -299,9 +319,7 @@ impl Session {
             let t = &mut self.tracks[i];
             let link = if all.len() > 1 { t.new_link() } else { 0 };
             for j in all {
-                if let Some(v) = &mut t.lane.clips[j].notes {
-                    v.link = link;
-                }
+                t.lane.clips[j].set_link(link);
             }
         }
         Ok(out)
@@ -435,9 +453,11 @@ impl Session {
         let link = t.new_link();
         let c = t.lane.at_place_mut(Place::Slot(from));
         let c = c.context("This slot is empty")?;
-        let v = c.notes.as_mut().context("Select a clip of notes first")?;
-        if v.link == 0 {
-            v.link = link;
+        if c.link() == 0 {
+            if c.notes.is_none() {
+                *c = c.opened();
+            }
+            c.set_link(link);
         }
         let c = c.clone();
         self.put_slot(track, to, Some(c))
