@@ -303,7 +303,7 @@ impl Lease {
     /// What the plugin has, as far as anyone knows by now.
     pub fn has(&self, plugin: &Plugin) -> Opened {
         match *locked(&self.of.status) {
-            Status::Running => locked(&self.of.has).clone(),
+            Status::Running => self.of.has(),
             _ => plugin.has.clone(),
         }
         .with(plugin.instrument)
@@ -539,7 +539,12 @@ impl Instance {
         *now == Status::Running
     }
     pub fn has(&self) -> Opened {
-        locked(&self.has).clone()
+        // Blocks tell these two before the news of them comes.
+        Opened {
+            latency: self.latency.load(Relaxed),
+            tail: self.tail.load(Relaxed),
+            ..locked(&self.has).clone()
+        }
     }
     /// Frames of delay as of the last block.
     pub fn latency(&self) -> u32 {
@@ -1061,6 +1066,7 @@ impl Instance {
                 let has = self.ask(talk, helper::DESCRIBE, &[])?;
                 let has: Opened = serde_json::from_slice(&has)?;
                 self.latency.store(has.latency, Relaxed);
+                self.tail.store(has.tail, Relaxed);
                 *locked(&self.has) = has.clone();
                 self.say(Word::Opened(has));
                 self.look(talk)?;

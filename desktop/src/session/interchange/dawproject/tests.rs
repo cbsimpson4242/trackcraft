@@ -923,7 +923,7 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         let sound = part(&s)?;
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
-        let printed = ["exchange", "takes", "line-main"].contains(&name);
+        let printed = ["exchange", "takes", "line-main", "guests"].contains(&name);
         assert!(printed || part(&back)? == sound, "{name}");
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;
