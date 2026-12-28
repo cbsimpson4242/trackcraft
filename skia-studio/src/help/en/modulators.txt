@@ -479,7 +479,7 @@ Brings a value out of the track's modular patch. Put a Value out module into the
 # modulator.Stack
 see: modulator.Voice, page.instruments
 Gives each voice of a stacked note a value of its own. Set how many voices a note starts on the page of the instrument, then route this to pitch, pan, cutoff, an envelope or any other setting that moves for each voice.
-With one voice the even spread is zero, so nothing moves. The modulator Voice number tells whole notes apart instead.
+With one voice the even spread is zero, so nothing moves. In a container it reaches the instruments of the chains as well, each by its own stack. The modulator Voice number tells whole notes apart instead.
 = Spread: Even places the voices at equal steps from -1 to 1. Random gives each a place by chance. Drawn uses the amounts below.
 = Random: Whether chance chooses the same places for every note, or new ones each time. Playing the song again gives the same notes the same places.
 = Seed: Chooses other places at random. The same number always gives the same ones.

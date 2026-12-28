@@ -80,9 +80,10 @@ title: Instrument pages
 see: page.piano, page.sampler, page.pads, page.modular, page.plugins, page.modulation
 The instrument of the selected track, page by page: its settings, its samples or pads, and its presets.
 “Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps.
-“Stacked voices” starts several voices for each note. “Most voices” says how many notes that leaves room for, as an instrument has 64 voices in all.
+“Stacked voices” starts several voices for each note. “Most voices” says how many notes that leaves room for, as an instrument has 64 voices in all. In a [guide.devices-inside|container] every instrument has a stack and 64 voices of its own.
+While hardware plays the notes, “Most voices” shows “Hardware”. It gets each note once and uses its own voices, so the stack makes no difference then.
 Your own sounds go into numbered slots, together with their samples. Each slot stands for a [guide.presets|preset] in your library, so every project can load it, and the [page.browser|browser] finds it by name.
-“To a patch” puts a patch in the place of the parts synth. It sounds the same, and curves, modulators and remote controls go along. The instrument stays with the track: switch the patch off and you hear it again.
+“To a patch”, or <instrument.patch>, puts a patch in the place of the parts synth. It sounds the same, and curves, modulators and remote controls go along. The instrument stays where it is: switch the patch off and you hear it again. Inside a container only this one chain gets the patch, and everything around it stays as it was. Set “Stacked voices” to one first, because a patch stacks its voices in another way.
 ! go.instrument
 ! instrument.*
 

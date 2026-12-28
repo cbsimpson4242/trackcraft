@@ -44,7 +44,7 @@ Everything on the selected track from top to bottom, in the order in which notes
 - Drag a row to another place. A line shows where it would go; a frame means that it goes inside.
 - Presets and plug-ins dragged from the browser drop on a row in the same way.
 ## What goes where
-Note effects stand ahead of the instrument, sound devices behind it, and a device never goes where it cannot work. Containers of instruments fit into each other eight levels deep. A chain in one of them holds an instrument with effects of its own.
+Note effects stand ahead of the instrument, sound devices behind it, and a device never goes where it cannot work. Containers of instruments fit into each other eight levels deep. A chain in one of them holds an instrument with effects of its own. An instrument in a chain has the same pages as on a track, with its own voices and its own stack.
 A device keeps its curves, modulators and controllers when it moves. Copied devices can be pasted on another track or in another project.
 ## Anywhere
 ! nest.*

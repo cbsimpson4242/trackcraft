@@ -895,6 +895,7 @@ Without a return nothing comes back and only the untouched part of Mix is heard.
 see: guide.audio-hardware, page.audio-hardware, device.HardwareFx, page.track-midi, page.ports
 Plays an instrument outside of the computer with the notes of the track and brings its sound back into the chain, where the devices behind it can treat it.
 Choose the MIDI port with “Notes to port” under Slots, then the channel and the input that the instrument is connected to. Without a port no notes are sent. The notes leave early, by the delay that is set, so that the sound arrives on time.
+While it is on, the instrument of the track or chain that it stands in is silent. Each note is sent once, also where “Stacked voices” is set, because the voices are those of the hardware.
 Like any hardware it needs a pass in real time before an export.
 = Level: Loudness of the instrument as it comes back.
 = Layer: How much of the sound that arrives from the track or the devices before is laid under the instrument. At zero only the instrument is heard.

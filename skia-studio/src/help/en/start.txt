@@ -108,6 +108,7 @@ A wavetable is a row of single cycles. An oscillator repeats one of them at the 
 - “Cut a table” makes one from any clip. It finds the pitch, goes along the sound, and turns each place into a cycle. Mark a region of the clip first to use only that part. It needs a sound with one clear note.
 - The picture shows the cycles behind each other, and the bright one is what plays at the present position.
 - A table that is in the project can be used in several places. A click on “Table” goes through all of them. One that nothing uses any more leaves the project; undo brings it back.
+- A preset carries the tables that it uses. Loading it brings them into the project, and a table that is there already is not kept twice.
 - In the patch canvas, <patch.record> gives a table to the module that has the focus. The Shape scan modulator has “Own table” for the same.
 Every table is made ready for low and high notes, so bright cycles stay clean up to the top of the keyboard.
 ! audio.waves
