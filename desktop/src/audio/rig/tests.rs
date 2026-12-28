@@ -20,6 +20,8 @@ use session::{
 mod beside;
 #[path = "tests/moves.rs"]
 mod moves;
+#[path = "tests/stacks.rs"]
+mod stacks;
 
 const STEP: u32 = session::BAR / 16;
 

@@ -100,6 +100,8 @@ struct Page {
     open: [bool; 13],
     back: Option<Tab>,
     note: Option<midi::notefx::Page>,
+    /// The page of the instrument, and the oscillator on that of wavetables.
+    instrument: (usize, usize),
     control: Option<control::pages::Kind>,
     tools: Vec<crate::bridge::Tool>,
     focus: Option<usize>,
@@ -130,6 +132,7 @@ impl Default for Page {
             open: [false; 13],
             back: None,
             note: None,
+            instrument: (0, 0),
             control: None,
             tools: vec![],
             focus: None,
@@ -563,6 +566,9 @@ impl Studio {
             swap(a, b);
         }
         swap(&mut self.midi.fx.page, &mut o.note);
+        let (page, oscillator) = self.midi.inst.seen();
+        swap(page, &mut o.instrument.0);
+        swap(oscillator, &mut o.instrument.1);
         swap(&mut self.control.page.open, &mut o.control);
         swap(&mut self.panel.tools, &mut o.tools);
         swap(&mut self.panel.focus, &mut o.focus);

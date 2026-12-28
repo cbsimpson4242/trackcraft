@@ -21,7 +21,7 @@ fn put(r: &mut Rig, name: &str, value: f32) {
     r.params[k] = value;
 }
 /// Strokes of one frame each into a chain with a saw.
-fn struck(at: &[(u64, f32)], cells: Vec<Lane>) -> Result<Session> {
+pub(super) fn struck(at: &[(u64, f32)], cells: Vec<Lane>) -> Result<Session> {
     let hit = |n: u64| at.iter().find(|x| x.0 == n).map_or(0., |x| x.1);
     let mut s = of(vec![with(sound_of(60_000, hit)?, Kind::Replacer, cells)]);
     let r = rig(&mut s);
@@ -168,7 +168,7 @@ fn nothing_is_allocated_while_a_sound_strikes() -> Result<()> {
 }
 
 /// A drum machine that plays these pads, with chains on some of them.
-fn kit(list: &[(u8, u8)], pads: Vec<(u8, Lane)>, set: &[(&str, f32)]) -> Result<Session> {
+pub(super) fn kit(list: &[(u8, u8)], pads: Vec<(u8, Lane)>, set: &[(&str, f32)]) -> Result<Session> {
     let mut t = keys(list, Voice::Saw)?;
     let mut patch = instruments::factory(instruments::Kind::Drums).swap_remove(0);
     for (id, value) in set {

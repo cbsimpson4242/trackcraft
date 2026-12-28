@@ -263,6 +263,69 @@ fn the_audio_page_and_containers_stay_on_a_screen_of_their_own() -> Result<()> {
     Ok(())
 }
 
+/// Settings of a synth in one window, its wavetables in the other, and each
+/// of them stays on its page.
+#[test]
+fn instrument_pages_are_open_for_each_window_by_itself() -> Result<()> {
+    use crate::audio::instruments::Kind as Inst;
+    let mut a = with_windows(2)?;
+    enter(&mut a, 0);
+    a.now.session.tracks[1].lane.sequence = Some(crate::session::sequence::Sequence::new(120, 4));
+    a.now.track = 1;
+    run(&mut a, "go.notes")?;
+    let plays = |a: &mut Studio, kind: Inst| {
+        let q = a.now.session.tracks[1].lane.sequence.as_mut().unwrap();
+        q.play_with(crate::audio::instruments::Patch::new(kind));
+    };
+    plays(&mut a, Inst::Wavetable);
+    let title = |a: &Studio| {
+        let tools = a.midi_tools();
+        let of = |label: &str| tools.iter().find(|t| t.label == label);
+        let page = of("Page").map(|t| t.value.clone());
+        (page, of("Oscillator").map(|t| t.value.clone()))
+    };
+    let turn = |a: &mut Studio, want: &str| -> Result<()> {
+        for _ in 0..12 {
+            if title(a).0.as_deref() == Some(want) {
+                return Ok(());
+            }
+            a.midi_tool(0, 1)?;
+        }
+        panic!("no page {want}, only {:?}", title(a));
+    };
+    // The page with the stack here, that of the second oscillator there.
+    a.open_instrument()?;
+    let first = title(&a).0.unwrap();
+    turn(&mut a, "LFO 1, voices")?;
+    assert!(a.midi_tools().iter().any(|t| t.label == "Stacked voices"));
+    seen(&mut a);
+    a.window_pane(1, 1);
+    a.open_instrument()?;
+    assert_eq!(title(&a).0, Some(first), "it begins at the front");
+    turn(&mut a, "Wavetables")?;
+    let at = a.midi_tools();
+    let at = at.iter().position(|t| t.label == "Oscillator").unwrap();
+    a.midi_tool(at, 1)?;
+    seen(&mut a);
+    for _ in 0..2 {
+        enter(&mut a, 0);
+        assert_eq!(title(&a), (Some("LFO 1, voices".into()), None));
+        enter(&mut a, 1);
+        let there = (Some("Wavetables".into()), Some("2 of 2".into()));
+        assert_eq!(title(&a), there);
+        seen(&mut a);
+    }
+    // One instrument for both of them, whatever it becomes.
+    enter(&mut a, 0);
+    plays(&mut a, Inst::Parts);
+    seen(&mut a);
+    assert!(a.midi_tools().iter().any(|t| t.label == "Page"));
+    enter(&mut a, 1);
+    assert_eq!(a.inst().unwrap().patch.kind, Inst::Parts);
+    seen(&mut a);
+    Ok(())
+}
+
 /// Where the browser, the help and the audio page are comes back with a
 /// profile, also in the next run of the program.
 #[test]

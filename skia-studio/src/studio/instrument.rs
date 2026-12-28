@@ -7,11 +7,12 @@ use super::*;
 use crate::session::preset::rack::Voice;
 use crate::{
     audio::{
-        automation::Place,
+        automation::{Owner, Place},
         instruments::{
             factory, room, shows, unfold, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_VOICES,
             MAX_ZONES, PADS, PAD_SIZE, SAMPLE, STACKED, TURNS,
         },
+        io::bay,
     },
     bridge::Tool,
     session::{
@@ -26,6 +27,7 @@ pub mod sampler;
 #[path = "waves.rs"]
 pub(in crate::studio) mod waves;
 
+const OUTSIDE: &str = "Hardware plays these notes, each of them once and with its own voices. The stack is for the instrument on this page";
 const SLOTS: usize = 32;
 const BANK: usize = 16;
 /// Turning one control again within this time is one undo step.
@@ -210,6 +212,11 @@ impl Editor {
     /// for itself.
     pub fn opened(&mut self) -> (&mut bool, &mut bool) {
         (&mut self.open, &mut self.rack)
+    }
+    /// Which page it is and which oscillator that is about, also for each
+    /// window by itself.
+    pub fn seen(&mut self) -> (&mut usize, &mut usize) {
+        (&mut self.page, &mut self.waves.osc)
     }
     pub fn close(&mut self) {
         (self.open, self.rack) = (false, false);
@@ -449,7 +456,10 @@ impl Studio {
                     if id == "stack.voices" {
                         let (notes, each) = room(p);
                         let plural = if notes == 1 { "note" } else { "notes" };
-                        let text = format!("{notes} {plural} x {each}");
+                        let text = match self.played_outside() {
+                            true => "Hardware".into(),
+                            false => format!("{notes} {plural} x {each}"),
+                        };
                         out.push(tool("Voice stack", "Most voices", text, each > 1));
                     }
                 }
@@ -911,6 +921,10 @@ impl Studio {
             }
             Page::Settings(_) => {
                 let Some(k) = self.inst_setting(s, i) else {
+                    if self.played_outside() {
+                        self.status = OUTSIDE.into();
+                        return Ok(());
+                    }
                     let (notes, each) = room(s.patch);
                     self.status = format!(
                         "{notes} at once with {each} voices each   •   There are {MAX_VOICES} voices, and a stack counts in full"
@@ -925,10 +939,21 @@ impl Studio {
             Page::Presets => self.inst_presets(i, d, &sounds()?),
         }
     }
+    /// The notes go to an instrument outside of the computer, so none of the
+    /// voices here sound.
+    fn played_outside(&self) -> bool {
+        let owner = Owner::Track(self.now.track);
+        let t = self.now.session.tracks.get(self.now.track);
+        let sent = t.is_some_and(|t| t.lane.midi.output.is_some());
+        let own = self.lane().map(|l| &l.sound);
+        let all = own.map(|p| bay::within(owner, self.way(), p));
+        sent || all.is_some_and(|all| all.iter().any(|s| s.notes.is_some()))
+    }
     /// Why the instrument cannot become a patch now.
     pub(crate) fn unfold_refusal(&self) -> Option<&'static str> {
-        let l = &self.now.session.tracks.get(self.now.track)?.lane;
-        let patch = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
+        let l = self.lane()?;
+        let played = l.sequence.as_ref().filter(|_| l.rigged().is_none());
+        let patch = played.and_then(|s| s.patch.as_ref());
         if patch.is_none_or(|p| p.kind != Kind::Parts) {
             return Some("Only the parts synth can become a patch");
         }
@@ -936,7 +961,7 @@ impl Studio {
             return Some(STACKED);
         }
         let full = !l.modular.nodes.is_empty();
-        full.then_some("This track has a patch already. Delete its modules first")
+        full.then_some("There is a patch here already. Delete its modules first")
     }
     /// Put a patch that sounds the same in the place of the instrument, and
     /// show it.
@@ -950,7 +975,8 @@ impl Studio {
         }
         self.finish_write();
         let base = self.now.clone();
-        let told = match unfold(&mut self.now.session, self.now.track) {
+        let (track, way) = (self.now.track, self.way());
+        let told = match unfold(&mut self.now.session, track, way) {
             Ok(told) => told,
             Err(e) => {
                 self.now = base;
@@ -1668,6 +1694,113 @@ mod tests {
         assert!(a.unfold_refusal().is_none());
         a.inst_next(1)?;
         assert!(a.unfold_refusal().is_some());
+        Ok(())
+    }
+    /// In a layer of a container it becomes a patch of that layer, by its key.
+    #[test]
+    fn a_synth_of_parts_in_a_layer_becomes_the_patch_of_that_layer() -> Result<()> {
+        use crate::session::rig::{Kind as Rigs, Way};
+        let mut a = studio(Kind::Parts)?;
+        let track = a.now.track;
+        let t = &mut a.now.session.tracks[track];
+        for kind in [Rigs::Layers, Rigs::Selector] {
+            t.enclose(kind)?;
+        }
+        let rig = t.lane.rig.as_ref().unwrap();
+        let outer = rig.cells[0].id;
+        let inner = rig.cells[0].lane.rig.as_ref().unwrap().cells[0].id;
+        let way = Way::new(&[outer, inner]);
+        let around = rig.clone();
+        // On the track itself there is no synth to turn.
+        a.walk_to(Way::default());
+        assert!(a.unfold_refusal().is_some() && a.unfold_instrument().is_err());
+        a.walk_to(way);
+        a.open_instrument()?;
+        a.refresh_tools(740.);
+        assert_eq!(a.inst().unwrap().patch.kind, Kind::Parts);
+        assert!(a.unfold_refusal().is_none());
+        let steps = a.undo.len();
+        let chord = keymap::Chord::parse("Ctrl+Shift+2").unwrap();
+        a.modifiers(true, true, false);
+        a.key(chord, false)?;
+        a.modifiers(false, false, false);
+        assert_eq!(a.undo.len(), steps + 1, "{}", a.status);
+        assert!(a.patch_ready() && a.way() == way, "{}", a.status);
+        let lane = &a.now.session.tracks[track].lane;
+        assert!(lane.modular.nodes.is_empty());
+        assert!(lane.within(way.path()).unwrap().modular.active());
+        // Nothing else is another one.
+        let mut now = lane.rig.clone().unwrap();
+        let own = &mut now.cells[0].lane.rig.as_mut().unwrap().cells[0].lane;
+        own.modular = Default::default();
+        assert!(now == around);
+        assert!(a.unfold_refusal().is_some());
+        a.action(Undo)?;
+        assert!(a.now.session.tracks[track].lane.rig.as_ref() == Some(&around));
+        Ok(())
+    }
+    /// Notes that go to hardware start no voices here, and the page says so
+    /// instead of a number.
+    #[test]
+    fn a_stack_counts_nothing_while_hardware_plays() -> Result<()> {
+        use crate::{
+            audio::sound::{Kind as Dev, Module},
+            session::rig::{Kind as Rigs, Way},
+        };
+        for nested in [false, true] {
+            let mut a = studio(Kind::Parts)?;
+            let track = a.now.track;
+            if nested {
+                let id = a.now.session.tracks[track].enclose(Rigs::Layers)?;
+                a.walk_to(Way::new(&[id]));
+                a.open_instrument()?;
+            }
+            let way = a.way();
+            assert_eq!(way.path().is_empty(), !nested);
+            let shown = |a: &mut Studio| {
+                let found = (0..Page::all(Kind::Parts).len()).find(|page| {
+                    a.midi.inst.page = *page;
+                    let tools = a.midi_tools();
+                    tools.iter().any(|t| t.label == "Stacked voices")
+                });
+                assert!(found.is_some());
+                let i = find(a, "Stacked voices");
+                let tools = a.midi_tools();
+                (i, tools[i].value.clone(), tools[i + 1].value.clone())
+            };
+            let (i, ..) = shown(&mut a);
+            a.midi_tool(i, 1)?;
+            assert_eq!(shown(&mut a).1, "2");
+            let most = shown(&mut a).2;
+            assert!(most.ends_with("x 2"), "{most}");
+            let lane = |a: &mut Studio, f: &dyn Fn(&mut session::Lane)| {
+                f(a.now.session.tracks[track]
+                    .lane
+                    .within_mut(way.path())
+                    .unwrap());
+            };
+            let mut m = Module::new(Dev::HardwareSynth);
+            m.port = Some("synth".into());
+            lane(&mut a, &|l| {
+                l.sound.enabled = true;
+                l.sound.insert(None, m.clone()).unwrap();
+            });
+            // The setting stays with the instrument of the page.
+            assert_eq!(shown(&mut a), (i, "2".into(), "Hardware".into()));
+            a.midi_tool(i + 1, 1)?;
+            assert!(a.status.contains("Hardware plays"), "{}", a.status);
+            // Switched off, the voices here play again.
+            lane(&mut a, &|l| {
+                let all = l.sound.modules.iter_mut();
+                all.filter(|m| m.kind == Dev::HardwareSynth)
+                    .for_each(|m| m.on = false);
+            });
+            assert_eq!(shown(&mut a).2, most);
+            // The same for a track whose notes go to a port.
+            let l = &mut a.now.session.tracks[track].lane;
+            l.midi.output = Some(Default::default());
+            assert_eq!(shown(&mut a).2, "Hardware");
+        }
         Ok(())
     }
     #[test]

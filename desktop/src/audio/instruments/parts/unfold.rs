@@ -10,7 +10,8 @@ use crate::{
     },
     session::{
         control::{Book, Goal},
-        Instrument, Session,
+        rig::Way,
+        Instrument, Lane, Session,
     },
 };
 use anyhow::{ensure, Context, Result};
@@ -80,7 +81,6 @@ impl Heir {
     }
     fn curve(&self, c: &mut Curve) {
         c.points = self.points(&c.points);
-        c.param = address(self);
     }
 }
 
@@ -88,123 +88,155 @@ impl Heir {
 /// one, and which no modulator tells apart.
 pub const STACKED: &str = "A patch has no such voice stack. Set Stacked voices to 1 first";
 
-/// Put a patch that sounds the same in the place of the track's synth of
-/// parts. The settings of the instrument stay with the notes and are heard
-/// again once the patch is off.
-pub fn unfold(s: &mut Session, track: usize) -> Result<Unfolded> {
-    let l = &s.tracks.get(track).context("Select a track first")?.lane;
+/// The lanes from the track to the chain at the end of a way, that one last,
+/// each with the rest of the way from there.
+fn along(l: &mut Lane, way: Way, f: &mut dyn FnMut(&mut Lane, Way)) {
+    let path = way.path();
+    for n in 0..=path.len() {
+        if let Some(l) = l.within_mut(&path[..n]) {
+            f(l, Way::new(&path[n..]));
+        }
+    }
+}
+/// Every curve of a track, also those of its clips.
+fn curves(l: &mut Lane) -> impl Iterator<Item = &mut Curve> {
+    let slots = l.slots.iter_mut().flatten().flatten();
+    let clips = l.clips.iter_mut().chain(slots);
+    l.curves.iter_mut().chain(clips.flat_map(|c| &mut c.curves))
+}
+
+/// Put a patch that sounds the same in the place of the synth of parts of a
+/// track, or of the chain at the end of a way through its containers. All
+/// that is around the chain stays, and moves the modules from there. The
+/// settings of the instrument stay with the notes and are heard again once
+/// the patch is off.
+pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
+    let whole = &s.tracks.get(track).context("Select a track first")?.lane;
+    let l = whole.within(way.path()).context("This layer is gone")?;
     let played = l
         .sequence
         .as_ref()
-        .filter(|q| q.instrument == Instrument::Patch);
+        .filter(|q| q.instrument == Instrument::Patch && l.rigged().is_none());
     let patch = played.and_then(|q| q.patch.as_ref());
     let patch = patch.context("This track has no instrument of the collection")?;
     ensure!(
         l.modular.nodes.is_empty(),
-        "This track has a patch already. Delete its modules first"
+        "There is a patch here already. Delete its modules first"
     );
     ensure!(room(patch).1 == 1, STACKED);
     let owner = Owner::Track(track);
-    let clips = l.clips.iter().chain(l.slots.iter().flatten().flatten());
-    let curves = l.curves.iter().chain(clips.flat_map(|c| &c.curves));
-    let routes = l.modulation.list.iter().flat_map(|m| &m.routes);
-    let all = curves.map(|c| &c.param).chain(routes.map(|r| &r.to));
-    let moved: Vec<&str> = all
-        .filter_map(|p| match p {
-            Param::Patch { kind, id } if *kind == Kind::Parts => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
-    let made = convert(patch, |id| moved.contains(&id))?;
+    let mut new = whole.clone();
+    let mut moved: Vec<String> = vec![];
+    let mut found = |p: Option<&Param>| {
+        if let Some(Param::Patch { id, .. }) = p.filter(|p| own(p)) {
+            moved.push(id.clone());
+        }
+    };
+    curves(&mut new).for_each(|c| found(c.param.past(way)));
+    along(&mut new, way, &mut |l, rest| {
+        let routes = l.modulation.list.iter().flat_map(|m| &m.routes);
+        routes.for_each(|r| found(r.to.past(rest)));
+    });
+    let made = convert(patch, |id| moved.iter().any(|m| m == id))?;
     let mut out = Unfolded {
         fewer: made.fewer,
         ..Default::default()
     };
     let mut next = made.patch;
     next.remotes = pages(&patch.remotes, &made.heirs);
-    s.tracks[track].lane.modular = next;
+    let whole = &mut s.tracks[track].lane;
+    let l = whole.within_mut(way.path());
+    l.context("This layer is gone")?.modular = next;
 
     // What can be moved is known now that the modules are there.
-    let fits = |s: &Session, h: &Heir, how: fn(&Session, Owner, &Param) -> Option<&'static str>| {
-        how(s, owner, &address(h)).is_none()
+    let fits = |how: fn(&Session, Owner, &Param) -> Option<&'static str>| -> Vec<Heir> {
+        let all = made.heirs.iter();
+        let fit = all.filter(|h| how(s, owner, &address(h).under(way)).is_none());
+        fit.cloned().collect()
     };
-    let curved: Vec<Heir> = made
-        .heirs
-        .iter()
-        .filter(|h| fits(s, h, auto::fixed))
-        .cloned()
-        .collect();
-    let routed: Vec<Heir> = made
-        .heirs
-        .iter()
-        .filter(|h| fits(s, h, modulation::refusal))
-        .cloned()
-        .collect();
-    let l = &mut s.tracks[track].lane;
-    let clips = l
-        .clips
-        .iter_mut()
-        .chain(l.slots.iter_mut().flatten().flatten());
-    let curves = l.curves.iter_mut().chain(clips.flat_map(|c| &mut c.curves));
-    for c in curves.filter(|c| own(&c.param)) {
-        match heir(&curved, &c.param) {
-            Some(h) => h.curve(c),
+    let (curved, routed) = (fits(auto::fixed), fits(modulation::refusal));
+    let whole = &mut s.tracks[track].lane;
+    for c in curves(whole) {
+        let Some(p) = c.param.past(way).filter(|p| own(p)) else {
+            continue;
+        };
+        match heir(&curved, p) {
+            Some(h) => {
+                h.curve(c);
+                c.param = address(h).under(way);
+            }
             None => out.left += !c.points.is_empty() as usize,
         }
     }
     // The amount of a route may have a curve of its own.
-    let mut amounts: Vec<(u16, u16, f32)> = vec![];
-    let turn = |r: &mut Route, h: &Heir| {
-        r.to = address(h);
-        r.amount = (r.amount * h.share()).clamp(-1., 1.);
-    };
-    for m in &mut l.modulation.list {
-        if m.home == Home::Instrument {
-            m.home = Home::Patch;
+    let mut amounts: Vec<(Param, f32)> = vec![];
+    let path = way.path();
+    along(whole, way, &mut |l, rest| {
+        let here = Way::new(&path[..path.len() - rest.path().len()]);
+        for m in &mut l.modulation.list {
+            if m.home == Home::Instrument && rest.path().is_empty() {
+                m.home = Home::Patch;
+            }
+            let single = m.hears_notes();
+            let mut any = false;
+            for r in &mut m.routes {
+                let to = r.to.past(rest);
+                let Some(to) = to.filter(|p| own(p) || matches!(p, Param::Voice(_))) else {
+                    continue;
+                };
+                let Some(h) = heir(&routed, to) else {
+                    out.left += 1;
+                    continue;
+                };
+                turn(r, h, rest);
+                any = true;
+                let route = Param::Route {
+                    modulator: m.id,
+                    route: r.id,
+                };
+                amounts.push((route.under(here), h.share()));
+            }
+            out.together += (single && any) as usize;
         }
-        let single = m.hears_notes();
-        let mut any = false;
-        for r in m
-            .routes
-            .iter_mut()
-            .filter(|r| own(&r.to) || matches!(r.to, Param::Voice(_)))
-        {
-            match heir(&routed, &r.to) {
-                Some(h) => {
-                    turn(r, h);
-                    any = true;
-                    amounts.push((m.id, r.id, h.share()));
+        // Pages of the containers around it.
+        if !rest.path().is_empty() {
+            let books = l.rig.iter_mut().map(|r| &mut r.remotes);
+            let books = books.chain(l.sequence.iter_mut().map(|q| &mut q.remotes));
+            for slot in books.flat_map(|b| &mut b.0).flat_map(|p| &mut p.slots) {
+                let there = slot.as_ref().and_then(|s| s.param.past(rest));
+                if let Some(p) = there.filter(|p| own(p)) {
+                    let new = heir(&made.heirs, p).map(|h| address(h).under(rest));
+                    *slot = slot.take().zip(new).map(|(mut s, p)| {
+                        s.param = p;
+                        s
+                    });
                 }
-                None => out.left += 1,
             }
         }
-        out.together += (single && any) as usize;
-    }
-    let clips = l
-        .clips
-        .iter_mut()
-        .chain(l.slots.iter_mut().flatten().flatten());
-    for c in l.curves.iter_mut().chain(clips.flat_map(|c| &mut c.curves)) {
-        let Param::Route { modulator, route } = c.param else {
-            continue;
-        };
-        let by = amounts.iter().find(|a| (a.0, a.1) == (modulator, route));
+    });
+    for c in curves(whole) {
+        let by = amounts.iter().find(|a| a.0 == c.param).map(|a| a.1);
         for p in by.map(|_| &mut c.points).into_iter().flatten() {
-            p.value = (0.5 + (p.value - 0.5) * by.unwrap().2).clamp(0., 1.);
+            p.value = (0.5 + (p.value - 0.5) * by.unwrap_or(1.)).clamp(0., 1.);
         }
     }
     // Controllers that were learned for this track go on with the modules.
-    let id = l.routing.id;
+    let id = whole.routing.id;
     for m in &mut s.mappings {
         let Goal::Track(track, p) = &mut m.to else {
             continue;
         };
-        if let Some(h) = heir(&made.heirs, p).filter(|_| id != 0 && *track == id) {
-            *p = address(h);
+        let own = p.past(way).filter(|_| id != 0 && *track == id);
+        if let Some(h) = own.and_then(|p| heir(&made.heirs, p)) {
+            *p = address(h).under(way);
             (m.low, m.high) = (h.norm(m.low), h.norm(m.high));
         }
     }
     Ok(out)
+}
+fn turn(r: &mut Route, h: &Heir, rest: Way) {
+    r.to = address(h).under(rest);
+    r.amount = (r.amount * h.share()).clamp(-1., 1.);
 }
 /// Pages of remote controls with what the patch has.
 fn pages(from: &Book, heirs: &[Heir]) -> Book {

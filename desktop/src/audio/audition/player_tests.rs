@@ -798,6 +798,40 @@ fn keys_play_the_layers_of_a_container() -> Result<()> {
     assert_eq!(keys_of(&mut keys, 1), 0);
     Ok(())
 }
+/// A stack of four in each of two layers is eight voices for a note.
+#[test]
+fn stacks_in_layers_are_counted_in_full() -> Result<()> {
+    use session::{
+        rig::{Kind as Rigs, Rig},
+        Lane,
+    };
+    let mut t = sequence_track("Keys".into(), sequence(false), session::Voice::Sine, 0, &[])?;
+    let mut rig = Rig::new(Rigs::Layers);
+    rig.cells.clear();
+    for kind in [Kind::Parts, Kind::Wavetable] {
+        let mut l = Lane::cell(String::new());
+        let p = Patch::new(kind).with(&[("stack.voices", 4.), ("voice.count", 16.)]);
+        // As many as the page of each layer says.
+        assert_eq!(crate::audio::instruments::room(&p), (16, 4));
+        l.sequence.as_mut().unwrap().play_with(p);
+        rig.add(l);
+    }
+    t.lane.rig = Some(Box::new(rig));
+    let (mut cue, mut keys) = Cue::pair(RATE);
+    assert!(cue.voice(Some(&t), 1.)?);
+    for (n, key) in [48, 55, 60].into_iter().enumerate() {
+        cue.play(on(key, 100))?;
+        assert_eq!(keys_of(&mut keys, 256), 8 * (n + 1));
+        let inside = keys.bank.player.as_ref().unwrap().inside();
+        assert_eq!(inside, [4 * (n + 1); 2]);
+    }
+    for key in [48, 55, 60] {
+        cue.play(off(key))?;
+    }
+    keys_of(&mut keys, 48_000);
+    assert_eq!(keys_of(&mut keys, 1), 0);
+    Ok(())
+}
 fn keys_of(keys: &mut Reader, frames: usize) -> usize {
     keys.drain();
     for _ in 0..frames {

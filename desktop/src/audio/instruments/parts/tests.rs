@@ -5,7 +5,7 @@ use crate::{
         instruments::{voices::still, Act, Event, Host, Kind, Lane, Patch},
         modular::{Engine, Touch as Feel},
     },
-    session::sequence::Expression,
+    session::{rig::Way, sequence::Expression},
 };
 
 type Audio = Vec<[f32; 2]>;
@@ -456,17 +456,17 @@ fn a_track_sounds_the_same_as_a_patch() {
     let mut s = project(&p);
     let before = mix(&s);
     assert!(peak(&before) > 0.05);
-    let told = super::unfold(&mut s, 1).unwrap();
+    let told = super::unfold(&mut s, 1, Way::default()).unwrap();
     assert_eq!(told, super::Unfolded::default());
     assert!(s.tracks[1].lane.modular.active());
     let off = apart(&before, &mix(&s));
     println!("a whole track differs by {off:.1} dB");
     assert!(off < -90., "{off}");
     // Twice is once too often, and another instrument is none.
-    assert!(super::unfold(&mut s, 1).is_err());
+    assert!(super::unfold(&mut s, 1, Way::default()).is_err());
     let mut other = project(&Patch::new(Kind::Polysynth));
-    assert!(super::unfold(&mut other, 1).is_err());
-    assert!(super::unfold(&mut other, 9).is_err());
+    assert!(super::unfold(&mut other, 1, Way::default()).is_err());
+    assert!(super::unfold(&mut other, 9, Way::default()).is_err());
 }
 #[test]
 fn what_moved_the_instrument_moves_the_patch() {
@@ -521,7 +521,7 @@ fn what_moved_the_instrument_moves_the_patch() {
     s.mappings
         .push(Mapping::new(from, Goal::Track(77, at("filter.track"))));
     let before = mix(&s);
-    let told = super::unfold(&mut s, 1).unwrap();
+    let told = super::unfold(&mut s, 1, Way::default()).unwrap();
     assert_eq!(told.left, 2, "{told:?}");
     let l = &s.tracks[1].lane;
     for c in &l.curves[..3] {

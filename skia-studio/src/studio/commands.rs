@@ -1834,7 +1834,7 @@ fn instrument(r: &mut Rows) {
         .when(focused);
     r.add("instrument.lower-finely", &["Ctrl+Shift+Enter", "Ctrl+Shift+Keypad Enter"], "Lower focused control finely", "Make a small step down, like a right click with Ctrl held", Call(|a| a.fine_step(-1)))
         .when(focused);
-    r.add("instrument.patch", &["Ctrl+Alt+Q"], "Turn instrument into a patch", "Put a patch that sounds the same in the place of the parts synth, ready to be wired in other ways", Call(|a| a.unfold_instrument()))
+    r.add("instrument.patch", &["Ctrl+Shift+2"], "Turn instrument into a patch", "Put a patch that sounds the same in the place of the parts synth, ready to be wired in other ways", Call(|a| a.unfold_instrument()))
         .when(|a| recording_or_live(a).or_else(|| a.unfold_refusal()));
 }
 /// Pictures of the sampler. See `sampler.rs`.
