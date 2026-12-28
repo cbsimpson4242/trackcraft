@@ -79,6 +79,8 @@ pub struct Sheet {
     /// content behind each note of the roll.
     pub parts: Vec<Stretch>,
     origins: Vec<(usize, Note)>,
+    /// What the status line said about which clip.
+    said: Option<(Known, String)>,
 }
 
 impl Studio {
@@ -184,6 +186,11 @@ impl Studio {
         m.roll.grid = GRIDS[m.grid].0;
         m.roll.len = LENGTHS[m.length].0;
         m.roll.velocity = m.velocity;
+        // Words about a clip follow to the next one.
+        let said = self.midi.sheet.said.as_ref();
+        if said.is_some_and(|s| s.0 != known && s.1 == self.status) {
+            self.sheet_tell();
+        }
         if !ready {
             return;
         }
@@ -706,7 +713,7 @@ impl Studio {
         }
         self.roll_sync();
         self.midi.roll.show_clip();
-        self.status = self.sheet_says();
+        self.sheet_tell();
         Ok(())
     }
     pub(in crate::studio) fn roll_all_clips(&mut self) -> Result<()> {
@@ -725,10 +732,7 @@ impl Studio {
             let tick = session::tempo::beat(&map, start as f64) * session::PPQ as f64;
             self.midi.roll.go_to(tick);
         }
-        self.status = match self.midi.sheet.all {
-            true => "All clips of the track   •   Edits go to the clip under each note".into(),
-            false => self.sheet_says(),
-        };
+        self.sheet_tell();
         Ok(())
     }
     /// What the title of the roll says, and whether the clip is linked.
@@ -748,8 +752,17 @@ impl Studio {
             None => Title::New,
         }
     }
-    /// The open clip in words.
-    pub(in crate::studio) fn sheet_says(&self) -> String {
+    /// Say in the status line what is open.
+    fn sheet_tell(&mut self) {
+        self.status = self.sheet_says();
+        let known = (self.now.id, self.now.track, self.sheet_look());
+        self.midi.sheet.said = Some((known, self.status.clone()));
+    }
+    /// What is open in words.
+    fn sheet_says(&self) -> String {
+        if self.sheet_look() == Look::All {
+            return "All clips of the track   •   Edits go to the clip under each note".into();
+        }
         let Some((t, p)) = self.sheet_track().zip(self.sheet_place()) else {
             return "No clip here   •   Draw a note to make one".into();
         };

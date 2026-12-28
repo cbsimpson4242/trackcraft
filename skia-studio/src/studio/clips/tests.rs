@@ -445,6 +445,14 @@ fn the_roll_shows_one_clip_with_its_loop_and_steps_to_the_next() -> Result<()> {
     key(&mut a, "Ctrl+Alt+Page Down")?;
     see(&mut a);
     assert_eq!(keys(&a), [(0, 72), (PPQ, 74)]);
+    assert!(a.status.starts_with("Clip 2"), "{}", a.status);
+    // The words follow when another clip is picked, and only those.
+    pick(&mut a, &[(0, 0)]);
+    assert!(a.status.starts_with("Clip 1"), "{}", a.status);
+    a.status = "Saved".into();
+    pick(&mut a, &[(0, 1)]);
+    assert_eq!(a.status, "Saved");
+    a.arrange.focus = false;
     key(&mut a, "Ctrl+Alt+Page Up")?;
     see(&mut a);
     assert_eq!(keys(&a).len(), 5);
