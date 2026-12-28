@@ -433,7 +433,7 @@ fn the_help_knows_devices_in_devices_at_any_depth() -> Result<()> {
     }
     // A note comes for a row, and names the key of the list as it is now.
     let about = a.nest_about(Nested::Row(0));
-    assert!(about.contains("Ctrl+Shift+F6"), "{about}");
+    assert!(about.contains("Ctrl+Shift+1"), "{about}");
     let i = index("nest.focus");
     let chord = keymap::Chord::parse("Ctrl+Alt+Shift+F9").unwrap();
     a.desk.map.bind(i, chord, false, keymap::Clash::Take)?;

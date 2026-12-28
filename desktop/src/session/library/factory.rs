@@ -270,7 +270,8 @@ impl Thing {
             Self::Instrument(instruments::Kind::Drums, _) => "Electronic",
             Self::Instrument(instruments::Kind::Organ, _) => "Organ",
             Self::Instrument(instruments::Kind::Drum, _) => "Percussion",
-            Self::Instrument(_, None) | Self::Rig(_) => "",
+            Self::Instrument(_, None) => "",
+            Self::Rig(_) => "Container",
             Self::Instrument(..) => told(&self.name()),
             Self::Drum(_) => {
                 let name = self.name().to_lowercase();
@@ -298,6 +299,7 @@ impl Thing {
                     N::Echo | N::Repeats | N::Bounce | N::Reflect | N::Delay => "Rhythm",
                     N::Velocity | N::Humanize | N::Length | N::Latch | N::Quantize => "Feel",
                     N::Transpose | N::Scale | N::NoteMap | N::Retune => "Scale",
+                    N::Layers | N::Selector => "Container",
                     _ => "Creative",
                 }
             }

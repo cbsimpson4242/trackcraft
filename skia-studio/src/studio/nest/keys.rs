@@ -80,17 +80,17 @@ fn contained(a: &Studio) -> Option<&'static str> {
 #[rustfmt::skip]
 pub(super) fn all(r: &mut Rows) {
     r.section("Devices in devices", Context::Global, 0);
-    r.add("nest.focus", &["Ctrl+Shift+F6"], "Keys to the list of devices", "Show every device of the track, and what containers hold, and move through it with the arrows", Call(Studio::tree_enter)).when(looking);
+    r.add("nest.focus", &["Ctrl+Shift+1"], "Keys to the list of devices", "Show every device of the track, and what containers hold, and move through it with the arrows", Call(Studio::tree_enter)).when(looking);
     r.add("nest.add", &["Alt+Insert"], "Add device or container", "Search all devices and add one behind the chosen one", Call(|a| a.nest_list(Where::Behind))).when(editing);
     r.add("nest.add-inside", &["Alt+Shift+Insert"], "Add device into container", "Search all devices and put one into the chosen container", Call(|a| a.nest_list(Where::Inside))).when(chosen);
     r.add("nest.replace", &[], "Replace device", "Search all devices and put one in the place of the chosen one", Call(|a| a.nest_list(Where::Instead))).when(chosen);
     r.add("nest.wrap", &["Ctrl+Alt+Shift+Insert"], "Wrap devices in container", "Put the chosen devices into a new container that takes their place", Call(|a| a.nest_list(Where::Around))).when(chosen);
-    r.add("nest.unwrap", &["Ctrl+Alt+Shift+Y"], "Unwrap container", "Put what is in the chosen container in its place", Call(|a| { a.nest_follow_page(); a.nest_unwrap() })).when(page_within);
+    r.add("nest.unwrap", &["Ctrl+Alt+Insert"], "Unwrap container", "Put what is in the chosen container in its place", Call(|a| { a.nest_follow_page(); a.nest_unwrap() })).when(page_within);
     r.add("nest.in", &["Ctrl+Alt+\\"], "Into the chain", "Go to the first device in the chosen container", Call(|a| a.nest_walk(Studio::tree_in))).when(walking);
     r.add("nest.out", &["Ctrl+Alt+Shift+\\"], "Out of the chain", "Go to the container around the chosen device", Call(|a| a.nest_walk(Studio::tree_up))).when(walking);
     r.add("nest.beside-next", &["Ctrl+Alt+Shift+]"], "Next chain of container", "Go to the chain beside this one", Call(|a| a.nest_walk(|a| a.tree_beside(1)))).when(walking).repeats();
     r.add("nest.beside-previous", &["Ctrl+Alt+Shift+["], "Previous chain of container", "Go to the chain before this one", Call(|a| a.nest_walk(|a| a.tree_beside(-1)))).when(walking).repeats();
-    r.add("nest.container", &["Ctrl+Alt+Shift+I"], "Instrument container page", "Show how the container of this track mixes and chooses its layers", Call(Studio::open_container)).when(contained);
+    r.add("nest.container", &["Ctrl+Shift+Insert"], "Instrument container page", "Show how the container of this track mixes and chooses its layers", Call(Studio::open_container)).when(contained);
 
     r.section("List of devices", Context::Tree, 0);
     r.add("tree.down", &["Down"], "Next device in list", "Choose the row below", Call(|a| a.tree_move(1, false))).repeats();

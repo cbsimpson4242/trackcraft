@@ -122,6 +122,7 @@ impl Kind {
             "Percussion",
             "Texture",
             "Effect",
+            "Container",
         ];
         const EFFECTS: &[&str] = &[
             "Dynamics",
@@ -136,6 +137,7 @@ impl Kind {
             "Mastering",
             "Utility",
             "Creative",
+            "Container",
         ];
         match self {
             Self::Device => EFFECTS,
@@ -161,7 +163,15 @@ impl Kind {
                 "Percussion",
                 "Effect",
             ],
-            Self::Notes => &["Arpeggio", "Chord", "Rhythm", "Feel", "Scale", "Creative"],
+            Self::Notes => &[
+                "Arpeggio",
+                "Chord",
+                "Rhythm",
+                "Feel",
+                "Scale",
+                "Creative",
+                "Container",
+            ],
             Self::Modulator => &[
                 "Envelope", "Rhythm", "Motion", "Random", "Follower", "Control",
             ],
@@ -175,6 +185,7 @@ impl Kind {
                 "Mastering",
                 "Space",
                 "Creative",
+                "Container",
             ],
             Self::Clip => &[
                 "Drums",

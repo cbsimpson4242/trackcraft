@@ -233,7 +233,8 @@ fn the_factory_has_every_device_and_all_of_it_can_be_used() {
     let devices = crate::audio::sound::Kind::ALL.len()
         + crate::audio::instruments::Kind::ALL.len()
         + notefx::Kind::ALL.len()
-        + crate::audio::modulation::Kind::ALL.len();
+        + crate::audio::modulation::Kind::ALL.len()
+        + crate::session::rig::Kind::ALL.len();
     assert_eq!(plain, devices, "every kind once");
     for i in &all {
         let Origin::Factory(thing) = i.origin else {
