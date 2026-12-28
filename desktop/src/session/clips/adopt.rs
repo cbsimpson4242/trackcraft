@@ -6,8 +6,9 @@
 //! rendered again. Clips that look at the same bars were one content already,
 //! as an edit in one was heard in the other, so they are linked. A phrase goes
 //! from the first bar of such a group to where the next one begins, so notes
-//! that no clip shows stay with the clip before them. Clips that lie on each
-//! other go on sounding together.
+//! that no clip shows stay with the clip before them, and those ahead of the
+//! first one with that. Bars ahead of it without a note are nobody's. Clips that
+//! lie on each other go on sounding together.
 //!
 //! Splitting at stretches of silence instead would change what note effects,
 //! counted repeats and random choices make of the notes, and would leave
@@ -74,7 +75,8 @@ fn groups(seq: &Sequence, clips: &[&Clip], swing: u8) -> Vec<Group> {
     let starts: Vec<u32> = out.iter().map(|g| g.from).collect();
     for (k, g) in out.iter_mut().enumerate() {
         if k == 0 {
-            g.from = 0;
+            let first = seq.notes.first().map_or(g.from, |n| n.tick / BAR);
+            g.from = g.from.min(first);
         }
         g.to = starts.get(k + 1).copied().unwrap_or(seq.bars).max(g.to);
     }

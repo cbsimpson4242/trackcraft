@@ -1667,3 +1667,105 @@ fn passes_become_clips_and_go_into_those_that_are_there() -> Result<()> {
     assert!(heard(&r, from).contains(&(1, 81)), "{:?}", heard(&r, from));
     Ok(())
 }
+/// Two passes, one repeated, one with a linked copy, and an edit of the first
+/// that both have. Saved, the program is gone, and what comes back is the same
+/// file, the same clips and the same sound on one thread and on eight.
+#[test]
+fn recorded_clips_are_looped_linked_edited_saved_and_exported() -> Result<()> {
+    use clips::Key;
+    const BAR: u64 = 4 * BEAT;
+    let mut r = Rig::new(vec![keys()])?;
+    r.arm(&[0])?;
+    for (bar, notes) in [(0, [(0, 60), (2, 64)]), (2, [(0, 72), (1, 74)])] {
+        (r.cursor, r.app.now.track) = (bar * BAR, 0);
+        r.toggle_record()?;
+        for (beat, key) in notes {
+            let at = bar * BAR + beat * BEAT;
+            r.until(at + 2_048)?;
+            r.key(at, key, 100);
+            r.key(at + 9_000, key, 0);
+        }
+        r.until((bar + 1) * BAR - 2_000)?;
+        r.finish()?;
+    }
+    let places = |s: &Session| -> Vec<_> {
+        let clips = &s.tracks[0].lane.clips;
+        clips.iter().map(|c| (c.start, c.len)).collect()
+    };
+    let heard = |s: &Session| -> Vec<(u64, u8)> {
+        let all = s.tracks[0].notes_between((0, 8 * BAR));
+        let beat = |x: u64| (x + BEAT / 2) / BEAT;
+        let mut all: Vec<_> = all
+            .iter()
+            .map(|n| (beat(n.1.start), n.1.note.key))
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    assert_eq!(places(&r.now.session), [(0, BAR), (2 * BAR, BAR)]);
+
+    // The second goes round three times, and the first has a copy behind it.
+    r.arrange.focus = true;
+    r.pick_clips(vec![(0, 1)]);
+    let mut n = 0;
+    while places(&r.now.session)[1].1 < 3 * BAR {
+        r.clip_do(Key::LoopOut(1))?;
+        n += 1;
+        assert!(n < 100, "{}", r.status);
+    }
+    r.pick_clips(vec![(0, 0)]);
+    r.clip_do(Key::Link)?;
+    r.pick_clips(vec![(0, 0)]);
+    r.action(Action::Tab(Tab::Notes))?;
+    r.roll_sync();
+    // The roll begins with the first bar that was recorded.
+    let roll: Vec<_> = r.midi.roll.notes().iter().map(|n| n.key).collect();
+    assert_eq!((roll, r.midi.roll.ticks()), (vec![60, 64], session::BAR));
+    r.midi.roll.cursor = (3 * session::PPQ, 67);
+    r.roll_command(roll::Key::Insert)?;
+    let mut want = vec![];
+    for bar in [0, 1] {
+        want.extend([(bar * 4, 60), (bar * 4 + 2, 64), (bar * 4 + 3, 67)]);
+    }
+    for bar in [2, 3, 4] {
+        want.extend([(bar * 4, 72), (bar * 4 + 1, 74)]);
+    }
+    assert_eq!(heard(&r.now.session), want);
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Clips.tcs");
+    r.now.session.save(&path, false)?;
+    let was = r.now.session.clone();
+    // What came after the save is lost with the program.
+    r.clip_do(Key::Transpose(1))?;
+    drop(r);
+    let s = Session::open(&path)?;
+    assert!(s.tracks[0].lane == was.tracks[0].lane);
+    assert_eq!(heard(&s), want);
+    let lane = &s.tracks[0].lane;
+    assert!(lane.clips.iter().filter(|c| c.linked()).count() == 2);
+    let again = dir.path().join("again.tcs");
+    s.save(&again, false)?;
+    assert!(std::fs::read(&path)? == std::fs::read(&again)?);
+
+    let mut files = vec![];
+    for (threads, s) in [(1, &s), (8, &s), (8, &was)] {
+        audio::pool::FORCED.set(threads);
+        let to = dir.path().join(format!("{}.wav", files.len()));
+        audio::export(s, &to)?;
+        files.push(std::fs::read(&to)?);
+    }
+    audio::pool::FORCED.set(0);
+    assert!(files[0] == files[1] && files[1] == files[2]);
+    let t = session::import(&dir.path().join("0.wav"))?;
+    let loud = |beat: u64| -> Result<bool> {
+        let x = t.media.samples(beat * BEAT + 1_000, 4_000)?;
+        Ok(x.iter().any(|x| x.abs() > 0.01))
+    };
+    for beat in 0..20 {
+        let there = want.iter().any(|n| n.0 == beat);
+        // An instrument rings on for a moment, so only notes are asked for.
+        assert!(!there || loud(beat)?, "beat {beat} is silent");
+    }
+    Ok(())
+}
