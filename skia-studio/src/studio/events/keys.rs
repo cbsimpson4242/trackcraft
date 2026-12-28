@@ -113,7 +113,7 @@ pub(super) fn events(r: &mut Rows) {
     r.add("events.lane-next", &["E"], "Next curve of events", "Show events, gain, pan, pitch, formants or onsets", E(Key::Lane(1)));
     r.add("events.lane-previous", &["Shift+E"], "Previous curve of events", "Go through the curves of events the other way", E(Key::Lane(-1)));
     r.add("events.add", &["Enter", "Keypad Enter"], "Add point or onset at cursor", "Add a point to the curve on show without changing it, or an onset", E(Key::Add));
-    r.add("events.bend", &["Shift+Enter", "Shift+Keypad Enter"], "Shape behind point", "Hold, go straight or bend from the chosen point to the next", E(Key::Bend));
+    r.add("events.bend", &["Shift+Enter", "Shift+Keypad Enter"], "Shape behind point", "Hold, go straight, bend or make an S from the chosen point to the next", E(Key::Bend));
     r.add("events.point-up", &["Up"], "Raise point of event", "Raise the chosen point by a fortieth, or half a semitone", E(Key::Level(1, false)));
     r.add("events.point-down", &["Down"], "Lower point of event", "Lower the chosen point by a fortieth, or half a semitone", E(Key::Level(-1, false)));
     r.add("events.point-up-fine", &["Shift+Up"], "Raise point of event slightly", "Raise the chosen point by a small step", E(Key::Level(1, true)));

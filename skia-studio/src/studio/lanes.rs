@@ -19,6 +19,9 @@ use std::{borrow::Cow, time::Duration};
 #[path = "lanes/chooser.rs"]
 mod chooser;
 #[cfg(test)]
+#[path = "lanes/clips_tests.rs"]
+mod clips_tests;
+#[cfg(test)]
 #[path = "lanes/draw_tests.rs"]
 mod draw_tests;
 #[path = "lanes/edit.rs"]
@@ -235,6 +238,8 @@ pub struct Lanes {
     step: Option<(u64, Key, Instant)>,
     /// Curves that playback was told to leave out.
     quiet: Vec<(Owner, Param)>,
+    /// Curves that could not go along with clips in the last edit.
+    left: Vec<String>,
     /// A typed value that only the plug-in of its lane understands.
     asked: Option<typed::Asked>,
 }
@@ -271,6 +276,7 @@ impl Default for Lanes {
             scrolled: None,
             step: None,
             quiet: vec![],
+            left: vec![],
             asked: None,
         }
     }
@@ -877,22 +883,29 @@ impl Studio {
         Ok(())
     }
 
-    /// A clip was dragged along its own track. Its curves follow if they are to.
-    pub(super) fn strand_dragged(&mut self, d: &Drag) {
-        let (Action::Clip(i, j), true) = (d.hit.action, self.now.session.strands.follow) else {
-            return;
-        };
-        let clip = |s: &Session| Some(s.tracks.get(i)?.lane.clips.get(j)?.clone());
-        let (Some(a), Some(b)) = (clip(&d.base.session), clip(&self.now.session)) else {
-            return;
-        };
-        self.strand_went(i, &a, Some(b.start), false);
+    /// Remember which curves could not go along with clips in this edit.
+    pub(super) fn strand_left(&mut self) {
+        let left = std::mem::take(&mut self.now.session.strands.left);
+        if !left.is_empty() {
+            self.arrange.strands.left = left;
+        }
     }
-    fn strand_went(&mut self, i: usize, c: &session::Clip, now: Option<u64>, copy: bool) {
+    /// Say so, behind what the edit has to say itself.
+    pub(super) fn strand_say_left(&mut self) {
+        let left = std::mem::take(&mut self.arrange.strands.left);
+        let more = match &left[..] {
+            [] => return,
+            [one] => one.clone(),
+            [one, two] => format!("{one} and {two}"),
+            [one, rest @ ..] => format!("{one} and {} more curves", rest.len()),
+        };
+        self.status = format!("{}   •   Stayed in its lane: {more}", self.status);
+    }
+    fn strand_went(&mut self, (i, from, to): (usize, u64, u64), now: Option<u64>, copy: bool) {
         let went = session::lanes::Went {
             track: i,
-            from: c.start,
-            to: c.end(),
+            from,
+            to,
             now: now.map(|at| (i, at)),
             copy,
         };
@@ -906,12 +919,12 @@ impl Studio {
             return;
         }
         let clip = base.session.tracks.get(i).and_then(|t| t.lane.clips.get(j));
-        let Some(c) = clip.filter(|c| !c.is_blank()) else {
+        let (Some(c), Some(time)) = (clip, base.session.heard_time((i, j))) else {
             return;
         };
         match a {
-            Action::Duplicate => self.strand_went(i, c, Some(c.end()), true),
-            Action::Delete => self.strand_went(i, c, None, false),
+            Action::Duplicate => self.strand_went(time, Some(c.end()), true),
+            Action::Delete => self.strand_went(time, None, false),
             Action::Split => {
                 let at = self.cursor;
                 if let Err(e) = self.now.session.cut_curves(i, at) {

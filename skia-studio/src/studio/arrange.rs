@@ -735,6 +735,8 @@ impl Studio {
         let mut next = self.now.clone();
         next.session.use_phrases_everywhere()?;
         let out = edit(&mut next.session)?;
+        // Notes that are somewhere else keep their beats at the tempo there.
+        next.session.conform()?;
         next.session.settle_folders();
         next.session.check_whole()?;
         next.track = next.track.min(next.session.tracks.len().saturating_sub(1));
@@ -1158,7 +1160,7 @@ impl Studio {
         if let (On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
             let lanes = self.arrange.lanes.clone();
             return self.arrange_change(&format!("{word} marked time"), |s| {
-                let some = s.clear_range(range, lanes.as_deref())?;
+                let some = s.clear_range_along(range, lanes.as_deref())?;
                 ensure!(some, "Nothing in the marked time");
                 Ok(())
             });
@@ -1631,7 +1633,9 @@ impl Studio {
                     false => vec![(i, j)],
                 };
                 let label = format!("Move {}", count(clips.len(), "clip"));
-                let new = self.arrange_change(&label, |s| s.move_clips(&clips, dt, Some, false))?;
+                let new = self.arrange_change(&label, |s| {
+                    s.move_clips_along(&clips, dt, Some, false)
+                })?;
                 self.pick_clips(new);
             }
             return Ok(true);

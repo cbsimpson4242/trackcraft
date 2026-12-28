@@ -872,8 +872,11 @@ impl Studio {
         let (track, clip) = (self.now.track, self.now.clip);
         self.wave_submit(Task {
             work: Box::new(move |s, progress| {
+                let turned = edit == Edit::Reverse;
                 let done = s.warped(track, clip, &[edit], progress)?;
-                Ok(Box::new(move |r: &mut Revision| r.session.adopt(done)))
+                Ok(Box::new(move |r: &mut Revision| {
+                    r.session.adopt_along(done, (track, clip), turned)
+                }))
             }),
             doing,
             done,

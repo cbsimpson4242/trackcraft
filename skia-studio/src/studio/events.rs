@@ -437,6 +437,12 @@ impl Studio {
     pub fn event_desk(&self) -> &Events {
         &self.events
     }
+    /// The clip of the arrangement whose events have the keys.
+    pub fn events_on_top(&self) -> Option<(usize, usize)> {
+        self.events
+            .focus
+            .then_some((self.now.track, self.now.clip))
+    }
     /// Give the keys to the events of the selected clip of the arrangement.
     pub(super) fn events_enter(&mut self) -> Result<()> {
         self.arrange.focus = true;
@@ -793,7 +799,9 @@ impl Studio {
                 return self.wave_submit(clip::Task {
                     work: Box::new(move |s, progress| {
                         let done = s.warped(track, clip, &[edit], progress)?;
-                        Ok(Box::new(move |r: &mut Revision| r.session.adopt(done)))
+                        Ok(Box::new(move |r: &mut Revision| {
+                            r.session.adopt_along(done, (track, clip), true)
+                        }))
                     }),
                     doing,
                     done,
@@ -1601,6 +1609,10 @@ impl Studio {
                     Shape::Curve(c) if c > 0. => {
                         (Shape::Curve(-0.6), "Curve the other way".into())
                     }
+                    Shape::Curve(_) => (
+                        Shape::smooth(0.5),
+                        "S-shape to the next point, gentle at both ends".into(),
+                    ),
                     _ => (Shape::Hold, "Hold until the next point".into()),
                 };
                 let done = self.status.clone();

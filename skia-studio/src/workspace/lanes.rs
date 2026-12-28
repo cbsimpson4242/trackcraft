@@ -4,7 +4,7 @@
 //! list that finds a setting. What is shown is worked out in `studio/lanes.rs`.
 use super::{curve::Envelope, *};
 use crate::{
-    audio::automation::{Owner, Param},
+    audio::automation::{self as auto, Owner, Param},
     studio::{
         arrange::Part as Spot,
         strands::{self, Do, How, Part, Seen, Tool, Zone, BAR as STRIP_H},
@@ -468,11 +468,26 @@ pub(super) fn cover(
         return;
     };
     let y = y + s.top;
-    d.wash(axis.x, y, axis.w, s.h, WELL, 110);
+    // A clip whose events have the keys has the pointer too. Everywhere else
+    // the curve is on top, and clips are held by their titles.
+    let right = axis.x + axis.w;
+    let clear = v.studio.events_on_top().and_then(|(i, k)| {
+        let mine = v.arrange.rows.get(row)?.row == crate::session::folders::Row::Track(i);
+        let c = v.session.tracks.get(i)?.lane.clips.get(k)?;
+        let at = |f: u64| axis.at(f as f64).clamp(axis.x, right);
+        mine.then(|| (at(c.start), at(c.end())))
+    });
+    let (l, r) = clear.unwrap_or((right, right));
+    let parts = [(axis.x, l), (r, right)];
+    for (a, b) in parts {
+        d.wash(a, y, b - a, s.h, WELL, 110);
+    }
     d.clip(axis.x, y, axis.w, s.h);
     curve_in(d, v, axis, sections, (n, s), y);
     d.restore();
-    d.hit(action(Part::Graph(n as u16)), axis.x, y, axis.w, s.h);
+    for (a, b) in parts.into_iter().filter(|p| p.1 > p.0) {
+        d.hit(action(Part::Graph(n as u16)), a, y, b - a, s.h);
+    }
     // What it is, at the left edge.
     let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
     let now = v.studio.strand_now(s.place.owner, &s.place.param);
@@ -531,9 +546,66 @@ fn curve_in(
             x += 10.;
         }
     }
+    if let Owner::Track(i) = owner {
+        let ink = mix(ink, LIFT, 0.35);
+        own_curves(d, v, axis, &e, (i, param), (y, s.h), ink);
+    }
     let chosen = v.arrange.strands.times(owner, param);
     handles(d, axis, &e, chosen, ink);
     working(d, v, axis, &e, (n, s), y);
+}
+/// Where a clip has a curve of its own for a setting, that one is heard and
+/// the one of the track rests. It is drawn with every repeat of its clip.
+fn own_curves(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    e: &Envelope<'_>,
+    (i, param): (usize, &Param),
+    (y, h): (f32, f32),
+    ink: u32,
+) {
+    let t = &v.session.tracks[i];
+    let has = |c: &Clip| {
+        let mut all = c.curves.iter();
+        all.any(|x| x.param == *param && !x.points.is_empty())
+    };
+    if !t.lane.clips.iter().any(has) {
+        return;
+    }
+    let seen = (axis.start.max(0.) as u64, (axis.start + axis.span) as u64 + 1);
+    let ends = t.clip_ends();
+    let ux = d.unit().0;
+    for (c, end) in t.lane.clips.iter().zip(ends).filter(|(c, _)| has(c)) {
+        let out = end <= c.start || end <= seen.0 || c.start >= seen.1;
+        if out || c.silent || c.trails() {
+            continue;
+        }
+        let part = curve::cut_axis(axis, axis.at(c.start as f64), axis.at(end as f64));
+        if part.w <= 0. {
+            continue;
+        }
+        let most = (part.w / 6.) as usize + 2;
+        let Some(all) = auto::heard(&t.lane, c, param, (seen.0, seen.1.min(end)), most) else {
+            continue;
+        };
+        d.wash(part.x, y, part.w, h, WELL, 120);
+        for at in all.turns.iter().filter(|_| all.points.is_some()) {
+            let x = d.px(axis.at(*at as f64));
+            d.rect(x, y, ux, h, 0., mix(WELL, ink, 0.4));
+        }
+        match &all.points {
+            Some(points) => {
+                let line = Envelope { points, ..*e }.trace(&part, d.sx);
+                d.path(&line, 3.5, INK);
+                d.path(&line, 1.5, ink);
+            }
+            None => {
+                let mid = d.py(e.at(0.5));
+                d.rect(part.x, mid - 1., part.w, 3., 0., ink);
+            }
+        }
+    }
 }
 /// Points, but not where they are too close to tell apart.
 fn handles(d: &mut Draw<'_>, axis: &Axis, e: &Envelope<'_>, chosen: &[u64], ink: u32) {

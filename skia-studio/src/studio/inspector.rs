@@ -1648,7 +1648,7 @@ impl Studio {
                 Change::Step(d, true) => first as i64 + *d as i64 * 48,
                 Change::Step(d, false) => s.ahead(first, *d as f64 / 4.) as i64,
             };
-            s.move_clips(clips, to.max(0) - first as i64, Some, false)?;
+            s.move_clips_along(clips, to.max(0) - first as i64, Some, false)?;
             return Ok(());
         }
         // One answer for all of them, where a list of choices is stepped.

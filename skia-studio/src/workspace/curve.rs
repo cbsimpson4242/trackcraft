@@ -592,18 +592,24 @@ fn graph(
             span: axis.frame(r) - axis.frame(l),
         }
     });
-    let line = match &part {
-        Some(part) if part.w > 0. => e.trace(part, d.sx),
-        Some(_) => vec![],
-        None => e.trace(axis, d.sx),
-    };
-    d.path(&line, 4.5, INK);
     let ink = if e.points.is_empty() || p.stale {
         MID
     } else {
         bright
     };
-    d.path(&line, 2., ink);
+    let own = match (&part, &p.heard) {
+        (Some(part), Some(all)) if !e.points.is_empty() => {
+            repeats(d, all, e, part, mix(WELL, hue, 0.6), (top, tall));
+            until_again(part, all)
+        }
+        (Some(part), _) => part.clone(),
+        (None, _) => axis.clone(),
+    };
+    if own.w > 0. {
+        let line = e.trace(&own, d.sx);
+        d.path(&line, 4.5, INK);
+        d.path(&line, 2., ink);
+    }
     // Dense writes read as a plain line. Handles return on zooming in.
     let seen = e.seen(axis);
     let near = |a: usize, b: usize| axis.px((seen[b].at - seen[a].at) as f64) < 8.;
@@ -666,6 +672,63 @@ fn graph(
         d.center(cx, cy, 11., text, TEXT);
     }
     d.hit(Action::Curve, x, e.y, w, e.h);
+}
+/// The part of a clip that is not a repeat of something before it.
+pub(super) fn until_again(part: &Axis, all: &auto::Heard) -> Axis {
+    let end = all.again.map_or(part.x + part.w, |at| part.at(at as f64));
+    cut_axis(part, part.x, end)
+}
+/// The same scale between two places of it.
+pub(super) fn cut_axis(axis: &Axis, from: f32, to: f32) -> Axis {
+    let from = from.max(axis.x);
+    let to = to.min(axis.x + axis.w).max(from);
+    Axis {
+        x: from,
+        w: to - from,
+        start: axis.frame(from),
+        span: axis.frame(to) - axis.frame(from),
+    }
+}
+/// The curve of a clip in the repeats of its loop, with a mark where each one
+/// begins. Its points are in the first round.
+fn repeats(
+    d: &mut Draw<'_>,
+    all: &auto::Heard,
+    e: &Envelope<'_>,
+    part: &Axis,
+    ink: u32,
+    (top, tall): (f32, f32),
+) {
+    let Some(again) = all.again.filter(|_| part.w > 0.) else {
+        return;
+    };
+    let rest = cut_axis(part, part.at(again as f64), part.x + part.w);
+    if rest.w <= 0. {
+        return;
+    }
+    match &all.points {
+        Some(points) => {
+            let line = Envelope { points, ..*e }.trace(&rest, d.sx);
+            d.path(&line, 3.5, INK);
+            d.path(&line, 1.4, ink);
+        }
+        // Rounds too short to tell apart: a band as high as the curve goes.
+        None => {
+            let ys = e.points.iter().map(|p| e.at(p.value));
+            let (a, b) = ys.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+            d.wash(rest.x, a - 1., rest.w, b - a + 2., ink, 90);
+        }
+    }
+    let ux = d.unit().0;
+    for at in all.turns.iter().take(400) {
+        let x = d.px(part.at(*at as f64));
+        if x < part.x || x > part.x + part.w {
+            continue;
+        }
+        d.rect(x, top, ux, tall, 0., mix(WELL, ink, 0.6));
+        let y = top + tall;
+        d.poly(&[(x - 4., y), (x + 4. + ux, y), (x + ux / 2., y - 4.)], ink);
+    }
 }
 /// Bar numbers, clear of each other and of the next section.
 fn heading(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32) {

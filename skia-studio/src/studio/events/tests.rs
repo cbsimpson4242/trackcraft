@@ -993,3 +993,67 @@ fn thousands_of_events_are_drawn_and_edited_as_quickly_as_clips() -> Result<()> 
     }
     Ok(())
 }
+
+/// With a curve over the clips, the pointer finds the curve below their
+/// titles. Only a clip whose events have the keys keeps it for these.
+#[test]
+fn events_under_a_curve_have_the_pointer_while_they_have_the_keys() -> Result<()> {
+    use crate::audio::automation::{self as auto, Owner, Param};
+    use strands::Part as Lane_;
+    let mut a = studio()?;
+    let (first, p) = (Owner::Track(0), Param::Volume);
+    let v = |at, v| Point::new(at, v, Shape::Linear);
+    auto::store(&mut a.now.session, first, &p, vec![v(0, 0.9), v(6 * BEAT, 0.5)])?;
+    a.strand_show(first, p.clone())?;
+    a.strand_cover()?;
+    a.arrange.strands.focus = false;
+    (a.start, a.span) = (0, 12 * BEAT);
+    a.arrange.heights.iter().for_each(|h| assert!(*h > 0.));
+    see(&mut a);
+    let n = a.arrange.strands.seen.iter().position(|s| s.place.cover);
+    let n = n.context("no curve over the clips")?;
+    let graph = Action::Arrange(arrange::Part::Strand(Lane_::Graph(n as u16)));
+    let (x, y) = {
+        let h = find(&a, graph);
+        // Over the third event, where its gain is dragged at the top.
+        (h.x + h.w * 2.5 / 12., h.y + 3.)
+    };
+    assert_eq!(a.hit(x, y).unwrap().action, graph);
+    a.arrange.focus = true;
+    a.events_enter()?;
+    settle(&mut a)?;
+    assert_eq!(a.events_on_top(), Some((0, 0)));
+    assert_eq!(a.hit(x, y).unwrap().action, Action::Event(Part::Clip(0, 0)));
+    // Behind the end of the clip the curve has the pointer still.
+    let far = find(&a, graph);
+    assert!(far.x > x && a.hit(far.x + far.w - 20., y).unwrap().action == graph);
+    // Its title, and everything else, is as it was once the keys leave.
+    a.events.focus = false;
+    see(&mut a);
+    assert_eq!(a.hit(x, y).unwrap().action, graph);
+    Ok(())
+}
+#[test]
+fn a_curve_of_an_event_can_be_an_s() -> Result<()> {
+    let mut a = studio()?;
+    pick(&mut a, &[2]);
+    lane(&mut a, Lane::Gain)?;
+    for at in [54_000, 60_000] {
+        (a.wave.cursor, a.cursor) = (at as f64, at);
+        tap(&mut a, "Enter")?;
+    }
+    a.events.point = Some(0);
+    let shape = |a: &Studio| {
+        let e = &list(a)[2];
+        e.curves.iter().find(|c| c.param == Param::Gain).map(|c| c.points[0].shape)
+    };
+    let mut seen = vec![];
+    for _ in 0..5 {
+        a.events_key(Key::Bend, false)?;
+        settle(&mut a)?;
+        seen.push(shape(&a).context("no curve")?);
+    }
+    assert!(seen.contains(&Shape::smooth(0.5)), "{seen:?}");
+    assert!(seen.contains(&Shape::Hold) && seen.contains(&Shape::Linear), "{seen:?}");
+    Ok(())
+}

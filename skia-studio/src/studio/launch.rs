@@ -638,6 +638,7 @@ impl Studio {
         let mut next = self.now.clone();
         next.session.use_phrases_everywhere()?;
         change(&mut next.session)?;
+        next.session.conform()?;
         let base = std::mem::replace(&mut self.now, next);
         if live {
             self.commit_step(base);

@@ -985,6 +985,7 @@ fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32) {
 
 // ------------------------------------------------------------ arrangement
 
+#[derive(Clone)]
 struct Axis {
     x: f32,
     w: f32,

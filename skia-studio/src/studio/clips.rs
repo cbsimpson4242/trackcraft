@@ -61,7 +61,7 @@ impl Way {
     fn apply(self, s: &mut Session, clips: &[(usize, usize)], by: i64) -> Result<()> {
         match self {
             Self::Edge(left) => s.resize_clips(clips, left, by),
-            Self::Slide => s.slip_clips(clips, by),
+            Self::Slide => s.slip_clips_along(clips, by),
             Self::Repeat => repeat(s, clips, by),
         }
     }
@@ -79,7 +79,7 @@ fn repeat(s: &mut Session, clips: &[(usize, usize)], by: i64) -> Result<()> {
     let notes = |c: &(usize, usize)| s.tracks[c.0].lane.clips[c.1].notes.is_some();
     let (keys, audio): (Vec<_>, Vec<_>) = clips.iter().partition(|c| notes(c));
     if !keys.is_empty() {
-        s.loop_out(&keys, by)?;
+        s.loop_out_along(&keys, by)?;
     }
     for (i, j) in audio {
         let c = &s.tracks[i].lane.clips[j];
@@ -88,16 +88,19 @@ fn repeat(s: &mut Session, clips: &[(usize, usize)], by: i64) -> Result<()> {
             if !c.loops() && by > 0 {
                 s.loop_clips(&[(i, j)], Looping::Shown)?;
             }
+            let before = [((i, j), s.heard_time((i, j)))];
             s.resize_clips(&[(i, j)], false, by.max(1 - len))?;
+            s.new_rounds(&before)?;
             continue;
         }
         match by > 0 {
-            true => drop(s.repeat_clips(&[(i, j)], end + by as u64, false)?),
+            true => drop(s.repeat_clips_along(&[(i, j)], end + by as u64, false)?),
             false => s.resize_clips(&[(i, j)], false, by)?,
         }
     }
     Ok(())
 }
+const FILL: &str = "Mark time behind the clips, or put the playhead there";
 /// An edge or the content of clips on its way.
 pub struct Pull {
     pub way: Way,
@@ -151,7 +154,9 @@ impl Studio {
             }
             Key::Link => {
                 let label = format!("Duplicate {n} as linked");
-                let new = self.arrange_change(&label, |s| s.duplicate_clips(&clips, true))?;
+                let new = self.arrange_change(&label, |s| {
+                    s.duplicate_clips_along(&clips, true)
+                })?;
                 self.pick_new(new);
                 self.status = "Linked copy   •   An edit in one is an edit in both".into();
                 Ok(())
@@ -187,10 +192,9 @@ impl Studio {
                 let s = &self.now.session;
                 let (_, last) = s.clip_span(&clips).context("Select a clip first")?;
                 let until = self.fill_end(&clips, last);
-                let until =
-                    until.context("Mark time behind the clips, or put the playhead there")?;
+                let until = until.context(FILL)?;
                 let new = self.arrange_change(&format!("Repeat {n}"), |s| {
-                    s.repeat_clips(&clips, until, false)
+                    s.repeat_clips_along(&clips, until, false)
                 })?;
                 self.status = format!("{} added   •   Ctrl+Z to undo", count(new.len(), "copy"))
                     .replace("copys", "copies");
@@ -211,19 +215,25 @@ impl Studio {
                     PPQ as i64 / 96
                 };
                 let label = Way::Slide.label(clips.len());
-                self.arrange_change(&label, |s| s.slip_clips(&clips, -i64::from(d) * step))
+                self.arrange_change(&label, |s| {
+                    s.slip_clips_along(&clips, -i64::from(d) * step)
+                })
             }
             Key::Reverse if notes.is_empty() => {
                 (self.now.track, self.now.clip) = audio[0];
                 self.wave_command(clip::Key::Reverse)
             }
-            Key::Reverse => self.arrange_change("Reverse notes", |s| s.reverse_clips(&notes)),
+            Key::Reverse => self.arrange_change("Reverse notes", |s| {
+                s.reverse_clips_along(&notes)
+            }),
             Key::Speed(fast) => {
                 let (label, num, den) = match fast {
                     true => ("Double speed", 1, 2),
                     false => ("Half speed", 2, 1),
                 };
-                self.arrange_change(label, |s| s.scale_clips(&notes, num, den))
+                self.arrange_change(label, |s| {
+                    s.scale_clips_along(&notes, num, den)
+                })
             }
             Key::Quantize if notes.is_empty() => {
                 (self.now.track, self.now.clip) = audio[0];
@@ -244,7 +254,7 @@ impl Studio {
             Key::Fit => self.arrange_change("Fit clips to their notes", |s| s.fit_clips(&notes)),
             Key::Crop => {
                 let to = self.arrange.range;
-                self.arrange_change("Crop clips", |s| s.crop_clips(&clips, to))?;
+                self.arrange_change("Crop clips", |s| s.crop_clips_along(&clips, to))?;
                 self.arrange.range = None;
                 Ok(())
             }
@@ -337,6 +347,18 @@ impl Studio {
             }
             Key::Speed(_) | Key::Transpose(_) | Key::Fit | Key::Ring if notes.is_empty() => {
                 Some("Select a clip of notes first")
+            }
+            Key::Edge(left, d) => {
+                let (i, j) = *self.picked().first()?;
+                let c = &s.tracks[i].lane.clips[j];
+                let by = self.edge_step(if left { c.start } else { c.end() }, d);
+                (by == 0).then_some("Already at the start")
+            }
+            Key::Fill => {
+                let clips = self.picked();
+                let (_, last) = s.clip_span(&clips)?;
+                let until = self.fill_end(&clips, last);
+                until.is_none().then_some(FILL)
             }
             _ => None,
         }
@@ -515,7 +537,7 @@ impl Studio {
             .and_then(|t| t.lane.clips.get(j));
         let inside = c.is_some_and(|c| c.start < at && at < c.end());
         ensure!(inside, "Point inside the clip to split it");
-        let new = self.arrange_change("Split clip", |s| Ok(s.split_clips(&[(i, j)], at)?.0))?;
+        let new = self.arrange_change("Split clip", |s| Ok(s.split_clips_along(&[(i, j)], at)?.0))?;
         self.pick_clips(new);
         Ok(())
     }

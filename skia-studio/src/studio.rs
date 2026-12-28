@@ -678,6 +678,7 @@ impl Studio {
         self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
+        self.strand_left();
         if !self.absorb(&base) {
             self.strand_moved(&base);
             self.commit_step(base);
@@ -871,6 +872,7 @@ impl Studio {
             }
             if (self.recording() || self.midi_recording())
                 && !matches!(hit.action, Record | Play | Stop | Tab(_) | Tool(_))
+                && !self.writes_beside_takes(hit.action)
             {
                 anyhow::bail!("Stop recording first");
             }
@@ -1044,6 +1046,11 @@ impl Studio {
         }
     }
     pub fn release(&mut self) -> Result<()> {
+        let done = self.release_all();
+        self.strand_say_left();
+        done
+    }
+    fn release_all(&mut self) -> Result<()> {
         self.panel.resize = None;
         self.comment_release();
         self.piano_release();
@@ -1091,7 +1098,6 @@ impl Studio {
                     self.cursor = self.at(d.x);
                 }
             } else if d.changed {
-                self.strand_dragged(&d);
                 self.commit(d.base);
                 if !matches!(a, Volume(_) | Pan(_) | Master) {
                     self.rebuild()?;
