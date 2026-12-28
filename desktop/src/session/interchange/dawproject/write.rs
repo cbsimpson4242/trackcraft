@@ -8,6 +8,9 @@ use crate::session::{
     stretch::{Mode, Progress},
 };
 
+#[path = "write_events.rs"]
+mod events;
+
 /// Notes written in full with every clip, up to this many in one project.
 /// Beyond that, clips only get what they play.
 const MAX_WRITTEN: usize = 300_000;
@@ -1062,6 +1065,13 @@ impl<'a> Export<'a> {
     }
 
     fn clip(&mut self, i: usize, c: &Clip, slot: bool) -> Result<()> {
+        match c.reel.is_some() {
+            true => self.clip_of_events(i, c, slot),
+            false => self.stretch(i, c, None, slot),
+        }
+    }
+    /// A clip without events, or an event that starts at frame `inner`.
+    fn stretch(&mut self, i: usize, c: &Clip, inner: Option<u64>, slot: bool) -> Result<()> {
         let s = self.s;
         let t = &s.tracks[i];
         // A clip with notes of its own says nothing about those of others.
@@ -1073,10 +1083,10 @@ impl<'a> Export<'a> {
             0
         };
         // A launched clip plays from its entry at time zero.
-        let start = if slot {
-            -(entry as i64)
-        } else {
-            c.start as i64
+        let start = match inner {
+            Some(at) => at as i64,
+            None if slot => -(entry as i64),
+            None => c.start as i64,
         };
         let clock = match t.sequence() {
             // Under a tempo curve launched notes keep to the tempo of the track.
@@ -1181,23 +1191,13 @@ impl<'a> Export<'a> {
                     .rough("Curved fades are written with their length only");
             }
         }
-        if !cue.name.is_empty() {
-            self.xml.attr("name", &cue.name);
-        }
-        if cue.color > 0 {
-            let hue = super::super::PALETTE[usize::from(cue.color - 1) % 12];
-            self.xml.attr("color", color(hue));
-        }
-        if c.silent || c.off {
-            self.xml.attr("enable", false);
-        }
-        if !c.comment.is_empty() {
-            self.xml.attr("comment", &c.comment);
-        }
+        self.dress(c);
 
         // Levels and pitch, as expressions of the content.
         let mut lines: Vec<Expression> = vec![];
-        if seq.is_none() {
+        if seq.is_none() && c.is_event() {
+            lines = self.event_lines(c, &place);
+        } else if seq.is_none() {
             let first = place(c.offset as f64);
             let gain = f64::from(c.level.gain);
             if !c.level.envelope.is_empty() {
@@ -1211,7 +1211,15 @@ impl<'a> Export<'a> {
                 let pan = (f64::from(c.level.pan) + 1.) / 2.;
                 lines.push(("pan", "normalized", vec![(first, pan)]));
             }
-            if let Some(w) = &warp {
+        }
+        if seq.is_none() {
+            let first = place(c.offset as f64);
+            if let Some(w) = warp.as_ref().filter(|w| !w.glide().is_empty()) {
+                let at = |s: u64| place(c.offset as f64 + w.time_of(s as f64));
+                let line = super::super::song::events::curve_of_pitch(w).into_iter();
+                let line = line.map(|(s, cents)| (at(s), cents / 100.));
+                lines.push(("transpose", "semitones", line.collect()));
+            } else if let Some(w) = &warp {
                 let cents = f64::from(w.cents());
                 let points: Vec<_> = match w.bend() {
                     [] if w.cents() == 0 => vec![],
@@ -1228,7 +1236,9 @@ impl<'a> Export<'a> {
                 }
             }
         }
-        let curves: Vec<_> = c.curves.iter().filter(|c| !c.points.is_empty()).collect();
+        // Those of an event are among its levels.
+        let curves = c.curves.iter().filter(|x| !x.points.is_empty() && !c.is_event());
+        let curves: Vec<_> = curves.collect();
         let nested = !lines.is_empty() || !curves.is_empty();
         if nested {
             let id = self.id();
@@ -1282,6 +1292,25 @@ impl<'a> Export<'a> {
         }
         self.xml.end();
         Ok(())
+    }
+    /// Name, colour and remarks of a clip or an event.
+    fn dress(&mut self, c: &Clip) {
+        let tag = c.tag.as_deref();
+        let name = tag.map_or(&c.cue().name, |t| &t.name);
+        let hue = tag.map_or(c.cue().color, |t| t.color);
+        if !name.is_empty() {
+            self.xml.attr("name", name);
+        }
+        if hue > 0 {
+            let hue = super::super::PALETTE[usize::from(hue - 1) % 12];
+            self.xml.attr("color", color(hue));
+        }
+        if c.silent || c.off {
+            self.xml.attr("enable", false);
+        }
+        if !c.comment.is_empty() {
+            self.xml.attr("comment", &c.comment);
+        }
     }
     fn source(&mut self, m: &Media, file: &str, mode: Option<Mode>) {
         let id = self.id();

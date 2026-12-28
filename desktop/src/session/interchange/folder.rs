@@ -186,12 +186,15 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
                 "" => String::new(),
                 n => format!(" \"{n}\""),
             };
+            let from = match c.events() {
+                Some(e) => format!("{} events", e.len()),
+                None => format!("from {} in the file", time(c.offset)),
+            };
             let _ = writeln!(
                 out,
-                "{deep}    {} to {}{name}, from {} in the file{}",
+                "{deep}    {} to {}{name}, {from}{}",
                 time(c.start),
                 time(c.end()),
-                time(c.offset),
                 if c.silent { ", silent" } else { "" }
             );
         }

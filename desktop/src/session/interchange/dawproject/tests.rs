@@ -18,6 +18,7 @@ use std::io::Cursor;
 
 mod clips;
 mod curves;
+mod events;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
     Note {
@@ -1298,19 +1299,26 @@ fn projects_of_other_programs_are_mapped() -> Result<()> {
     let slot = l.slot(0).context("no slot")?;
     assert_eq!((slot.len, slot.cue().looped), (beats(2.), true));
     assert_eq!(s.scene(0).name, "One");
-    // Three rounds of two events, each half a second for a beat.
+    // Three rounds of two events in one clip, each half a second for a beat.
     let l = &s.tracks[1].lane;
-    let clips: Vec<_> = l
-        .clips
+    assert_eq!(l.clips.len(), 1);
+    let c = &l.clips[0];
+    let turn = c.reel.as_ref().and_then(|r| r.repeat).context("no loop")?;
+    assert!((turn.frames() - 8. * exact).abs() < 0.01);
+    let laid = s.tracks[1].laid();
+    let clips: Vec<_> = laid
         .iter()
         .inspect(|c| assert!(near(c.start, whole(c.start) as f64)))
+        // Rounds are not whole frames, so now and then one is held.
+        .filter(|c| c.len > 1)
         .map(|c| (whole(c.start), whole(c.len)))
         .collect();
     assert_eq!(clips, [(0, 4), (5, 3), (8, 4), (13, 3), (16, 4), (21, 3)]);
-    assert!(l.clips[0].fade_in.is_some_and(|f| near(f.1 - f.0, 1.)));
-    assert!(l.clips[5].fade_out.is_some_and(|f| near(f.1 - f.0, 0.5)));
-    assert!(l.clips[1..].iter().all(|c| c.fade_in.is_none()));
-    let w = Warp::of(&l.clips[1])?;
+    assert!(c.fade_in.is_some_and(|f| near(f.1 - f.0, 1.)));
+    assert!(c.fade_out.is_some_and(|f| near(f.1 - f.0, 0.5)));
+    let events = c.events().context("no events")?;
+    assert!(events.iter().all(|c| c.fade_in.is_none()));
+    let w = Warp::of(&events[1])?;
     assert_eq!(w.anchors(), [(24_000, 0), (96_000, beats(3.))]);
     assert_eq!(w.beats(), Some(3.));
     // What was left out is said.

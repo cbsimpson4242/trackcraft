@@ -7,7 +7,9 @@ use crate::{
         interchange::{
             nearest,
             song::{
-                clean, express, Body, Builder, Gear, Goal, Line, Out, Pace, Piece, Role, Song,
+                clean,
+                events::Inner,
+                express, Body, Builder, Gear, Goal, Line, Out, Pace, Piece, Role, Song,
                 Sound, Strip, Tone, What,
             },
             xml::Element,
@@ -286,7 +288,8 @@ impl<'a> Read<'a> {
                         // Where the clip begins, ahead of where it plays from.
                         let entry = c.cue().entry as f64 / RATE as f64;
                         let beats = matches!(&p.body, Body::Notes(_))
-                            || matches!(&p.body, Body::Audio(a) if a.beats);
+                            || matches!(&p.body, Body::Audio(a) if a.beats)
+                            || matches!(&p.body, Body::Events(_));
                         let notes = matches!(&p.body, Body::Notes(_));
                         let entry = if notes && self.clock.steps_aside() {
                             // At the tempo of the notes, from their beginning.
@@ -910,6 +913,7 @@ impl<'a> Read<'a> {
                     let len = match &body {
                         Body::Notes(n) => n.iter().map(|n| n.at + n.len).fold(0., f64::max),
                         Body::Audio(a) => a.warp.last().map_or(0., |w| w.0),
+                        Body::Events(_) => 0.,
                     };
                     let len = match &body {
                         Body::Audio(a) if a.warp.is_empty() => {
@@ -1072,7 +1076,24 @@ impl<'a> Read<'a> {
             _ => lone("Clips"),
         };
         if let Some(list) = list {
-            return self.events(shell, list, unit_of(list, inside), slot, depth);
+            // Level, pan and automation of all of it lie beside the list.
+            let mut over = Sound {
+                gain: 1.,
+                ..Sound::default()
+            };
+            let beside = content.children().filter(|c| c.name() == "Points");
+            for p in beside.filter(|_| content.name() == "Lanes") {
+                let what = p.child("Target").and_then(|t| t.attr("expression"));
+                match what {
+                    Some(what) => self.shade(p, &what, &mut over),
+                    None => {
+                        if let Some((_, line)) = self.points(p, inside)? {
+                            shell.lines.push(line);
+                        }
+                    }
+                }
+            }
+            return self.events(shell, list, unit_of(list, inside), slot, depth, over);
         }
         match self.body(content, inside, depth + 1)? {
             Some((body, lines)) => {
@@ -1085,11 +1106,12 @@ impl<'a> Read<'a> {
     /// A clip whose content is a list of further clips.
     fn events(
         &mut self,
-        shell: Piece,
+        mut shell: Piece,
         list: Element<'a>,
         beats: bool,
         slot: bool,
         depth: usize,
+        over: Sound,
     ) -> Result<Vec<Piece>> {
         let mut inner: Vec<Piece> = vec![];
         for c in list.children().filter(|c| c.name() == "Clip") {
@@ -1098,6 +1120,41 @@ impl<'a> Read<'a> {
         if !beats {
             self.report
                 .rough("Clips inside clips that count in seconds were taken as beats");
+        }
+        let audio = |p: &Piece| matches!(p.body, Body::Audio(_));
+        let one = |p: &Piece| {
+            // A lone clip that fills this one is that clip.
+            p.at <= shell.from + 1e-6 && p.at + p.len >= shell.from + shell.len - 1e-3
+        };
+        let simple = inner.len() == 1
+            && inner.iter().all(one)
+            && shell.cycle.is_none()
+            && shell.lines.is_empty()
+            && over == Sound { gain: 1., ..Sound::default() }
+            && self.song.exact.is_none();
+        if !inner.is_empty() && inner.iter().all(audio) && !simple {
+            let mut list = vec![];
+            for p in inner {
+                let (rounds, whole) = p.unrolled();
+                self.pairs = self.pairs.saturating_add(rounds.len());
+                self.clips = self.clips.saturating_add(rounds.len());
+                if self.clips > MAX_CLIPS || !whole {
+                    self.report
+                        .lost(format!("Clips after the first {MAX_CLIPS}"));
+                }
+                if self.clips > MAX_CLIPS {
+                    break;
+                }
+                list.extend(rounds);
+            }
+            // Lines of parameters belong to the clip around them.
+            if list.iter().any(|p| !p.lines.is_empty()) {
+                self.report
+                    .lost("Automation of devices inside clips that lie in others");
+                list.iter_mut().for_each(|p| p.lines.clear());
+            }
+            shell.body = Body::Events(Box::new(Inner { over, list }));
+            return Ok(vec![shell]);
         }
         // The content of an inner clip that sounds at a moment of the list.
         let clock = self.clock.clone();
@@ -1347,7 +1404,7 @@ impl<'a> Read<'a> {
             "pan" => {
                 a.pan = sides(first, &unit);
                 if !one {
-                    self.report.rough("Moving pan inside clips stands still");
+                    a.sweep = points.iter().map(|p| (p.0, sides(p.1, &unit))).collect();
                 }
             }
             "transpose" if one => a.cents = first * 100.,
