@@ -30,7 +30,7 @@ fn song(clips: u32) -> Result<Session> {
         let mut q = Sequence::new(480, BARS);
         q.notes = (0..BARS * NOTES)
             .map(|k| Note {
-                tick: k / NOTES * TICKS + k % NOTES * 19,
+                tick: k / NOTES * TICKS + k % NOTES * 18,
                 key: 30 + (k * 7 + i) as u8 % 60,
                 len: 60,
                 velocity: 90,
@@ -72,7 +72,7 @@ fn frame(a: &mut Studio, fonts: &crate::paint::Fonts) -> Result<()> {
     Ok(())
 }
 /// Every part in milliseconds, in the order that `PARTS` names.
-const PARTS: [&str; 10] = [
+const PARTS: [&str; 8] = [
     "save",
     "open",
     "arranger, whole song",
@@ -81,8 +81,6 @@ const PARTS: [&str; 10] = [
     "piano roll",
     "draw a note",
     "undo it",
-    "playback, 1 thread, per second",
-    "playback, 4 threads, per second",
 ];
 fn measured(s: Session, what: &str) -> Result<Vec<f64>> {
     let fonts = fonts();
@@ -90,21 +88,6 @@ fn measured(s: Session, what: &str) -> Result<Vec<f64>> {
     let path = dir.path().join("x.tcs");
     let mut all = vec![best(1, || s.save(&path, false))?];
     all.push(best(2, || Session::open(&path).map(|_| ()))?);
-    for threads in [1, 4] {
-        audio::pool::FORCED.set(threads);
-        let part = mastering::Options {
-            range: Some((480_000, 480_000 * 2)),
-            ..Default::default()
-        };
-        let mut n = 0;
-        let took = best(3, || {
-            n += 1;
-            let to = dir.path().join(format!("{threads}-{n}.wav"));
-            mastering::render(&s, &to, part, &Default::default()).map(|_| ())
-        });
-        audio::pool::FORCED.set(0);
-        all.push(took? / 10.);
-    }
     let mut a = Studio::from_session(s, "Large".into());
     a.midi.roll.audition = false;
     a.layout_show(layout::Kind::Arrange)?;
@@ -141,12 +124,37 @@ fn measured(s: Session, what: &str) -> Result<Vec<f64>> {
     Ok(all)
 }
 
+/// Milliseconds for a second of each song. They take turns, as other programs
+/// and the disk are not equally busy all the time.
+fn playback(songs: [&Session; 3], threads: usize) -> Result<[f64; 3]> {
+    let dir = tempfile::tempdir()?;
+    let part = mastering::Options {
+        range: Some((480_000, 480_000 * 2)),
+        ..Default::default()
+    };
+    let mut all = [f64::MAX; 3];
+    for n in 0..8 {
+        for (k, s) in songs.iter().enumerate() {
+            let to = dir.path().join(format!("{n}-{k}.wav"));
+            audio::pool::FORCED.set(threads);
+            let took = best(1, || {
+                mastering::render(s, &to, part, &Default::default()).map(|_| ())
+            });
+            audio::pool::FORCED.set(0);
+            all[k] = all[k].min(took? / 10.);
+            std::fs::remove_file(&to)?;
+        }
+    }
+    Ok(all)
+}
+
 /// Run it on its own:
 /// `cargo test --release how_fast -- --ignored --nocapture --test-threads=1`
 #[test]
 #[ignore = "measures the machine"]
 fn how_fast_songs_of_many_clips_are() -> Result<()> {
-    let one = measured(song(1)?, "one sequence")?;
+    let whole = song(1)?;
+    let one = measured(whole.clone(), "one sequence")?;
     let windows = song(BARS)?;
     measured(windows.clone(), "one sequence behind many clips")?;
     let clips = windows.phrased()?;
@@ -160,6 +168,10 @@ fn how_fast_songs_of_many_clips_are() -> Result<()> {
     let notes: usize = lanes().map(|q| q.notes.len()).sum();
     let phrases: usize = lanes().map(|q| q.phrases.len()).sum();
     assert_eq!((count, notes, phrases), (2_000, 200_000, 2_000));
+    for threads in [1, 2, 4, 8] {
+        let [a, b, c] = playback([&whole, &windows, &clips], threads)?;
+        println!("a second on {threads} threads: {a:.2} ms, behind clips {b:.2}, in clips {c:.2}");
+    }
     let many = measured(clips, "clips with their own notes")?;
     for (name, (a, b)) in PARTS.iter().zip(one.iter().zip(&many)) {
         println!("{name}: {a:.2} ms before, {b:.2} ms in clips");
