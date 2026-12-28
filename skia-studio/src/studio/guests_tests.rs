@@ -490,3 +490,65 @@ fn a_pass_writes_what_a_controller_edits() -> Result<()> {
     assert!((all.last().unwrap().value - 0.5).abs() < 1e-3, "{all:?}");
     Ok(())
 }
+
+/// A track of drums that a plug-in plays, seen through one of its clips: the
+/// notes of the clip, and the names that the plug-in has for its keys.
+#[test]
+fn a_clip_in_the_roll_has_the_names_of_the_plugin() -> Result<()> {
+    use crate::session::{clips::Looping, Instrument, Note, Sequence, Voice, BAR};
+    let _dir = setup();
+    let mut a = project(&[])?;
+    let mut seq = Sequence::new(120, 1);
+    seq.instrument = Instrument::Drums;
+    let hit = |tick, key| Note {
+        tick,
+        key,
+        len: 60,
+        velocity: 100,
+        expression: Default::default(),
+        ops: Default::default(),
+    };
+    seq.notes = vec![hit(0, 36), hit(480, 38), hit(960, 41)];
+    let s = &mut a.now.session;
+    s.tracks[0] = session::sequence_track("Kit".into(), seq, Voice::Sine, 0, &[])?;
+    s.use_phrases(0)?;
+    s.loop_clips(&[(0, 0)], Looping::Ticks(0, BAR))?;
+    let full = s.tracks[0].lane.clips[0].len;
+    s.resize_clips(&[(0, 0)], false, full as i64)?;
+    s.copy_clips(&[(0, 0)], 2 * full as i64, Some, true)?;
+    seats::insert(s, Owner::Track(0), guest("kit"), None)?;
+    s.settle_plugins();
+    // The roll is there before the plug-in has told any name.
+    a.tab = Tab::Notes;
+    a.pick_clips(vec![(0, 1)]);
+    a.arrange.focus = true;
+    draw(&mut a, 1440., 900.)?;
+    let mut out = play(&mut a)?;
+    until(&mut a, &mut Some(&mut out), "offers", |a| offers(a, 0))?;
+    a.tab = Tab::Notes;
+    draw(&mut a, 1440., 900.)?;
+    let keys: Vec<_> = a.midi.roll.notes().iter().map(|n| (n.tick, n.key)).collect();
+    assert_eq!(keys, [(0, 36), (480, 38), (960, 41)]);
+    let named = |a: &Studio, key: u8| {
+        let mut all = a.midi.roll.tools.pads.iter();
+        all.find(|p| p.0 == key).map(|p| p.1.clone())
+    };
+    assert_eq!(named(&a, 36).as_deref(), Some("Drum"));
+    assert_eq!(named(&a, 38).as_deref(), Some("Snare"));
+    // An edit through the linked copy is heard in every round of both.
+    a.midi.roll.cursor = (1440, 38);
+    a.roll_command(crate::studio::roll::Key::Insert)?;
+    let s = &a.now.session;
+    let heard = s.tracks[0].notes_between((0, session::MAX_FRAMES));
+    let snares = heard.iter().filter(|x| x.1.note.key == 38).count();
+    assert_eq!(snares, 8);
+    // Another name reaches the rows as well.
+    let i = live::find(uid(&a, 0)).context("not running")?;
+    i.set(1002, 1.);
+    until(&mut a, &mut Some(&mut out), "another name", |a| {
+        crate::workspace::hit_name(&a.now.session.tracks[0], 36).as_deref() == Some("Big drum")
+    })?;
+    draw(&mut a, 1440., 900.)?;
+    assert_eq!(named(&a, 36).as_deref(), Some("Big drum"));
+    Ok(())
+}

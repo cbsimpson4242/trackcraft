@@ -96,7 +96,7 @@ fn anything(d: &mut Dice, zero: u64, len: u64) -> Op {
 }
 /// Tracks with a few clips each, after some edits of all kinds. Tells which
 /// ones took place.
-fn made(seed: u64, steps: usize) -> Result<(Session, usize)> {
+pub(super) fn made(seed: u64, steps: usize) -> Result<(Session, usize)> {
     let mut d = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let quiet = Progress::default();
     let mut s = Session {

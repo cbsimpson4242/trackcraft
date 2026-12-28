@@ -56,6 +56,8 @@ pub mod census;
 mod census_tests;
 mod clap;
 #[cfg(test)]
+mod clip_tests;
+#[cfg(test)]
 mod clock_tests;
 mod editor;
 #[cfg(test)]

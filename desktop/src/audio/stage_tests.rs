@@ -105,7 +105,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 28] = [
+    let all: [(_, _, &[u32]); 29] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -138,6 +138,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("parameters", header!("parameters"), &[0, 103, 2]),
         ("clips", header!("clips"), &[109, 110, 2]),
         ("events", header!("events"), &[111, 112, 2, 1]),
+        ("rounds", header!("rounds"), &[109, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -740,6 +741,44 @@ fn a_project_with_events_in_its_clips_is_unchanged() -> Result<()> {
     assert!(l.clips[0].loops() && l.clips[0].events() == l.clips[1].events());
     assert!(l.slot(1).is_some_and(|c| c.events().is_some() && c.cue().looped));
     assert!(clip(3).events().is_none());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build in which lanes and clips came together: a clip of notes
+/// and one of audio with events, each in a loop with a linked copy and with a
+/// curve of its own that repeats, on tracks with two lanes, and automation that
+/// goes along with clips. Builds that know only one of the two refuse it.
+#[test]
+fn a_project_with_repeating_curves_under_lanes_is_unchanged() -> Result<()> {
+    use automation::{Owner, Param};
+    let s = check(
+        include_bytes!("fixtures/rounds-header.json"),
+        include_bytes!("fixtures/rounds-mix.json"),
+        &[109, 2],
+        1e-6,
+    )?;
+    assert!(s.strands.follow);
+    assert_eq!(s.shelf(Owner::Track(0)).cover, Some(Param::Pan));
+    for i in 0..2 {
+        let l = &s.tracks[i].lane;
+        assert_eq!(s.shelf(Owner::Track(i)).rows.len(), 2);
+        let c = &l.clips[0];
+        assert!(c.loops() && c.linked() && l.cycle(c).rounds(c).len() > 1);
+        assert_eq!((c.events().is_some(), c.notes.is_some()), (i == 1, i == 0));
+        // Every round has the points of the first one.
+        let heard = automation::heard(l, c, &Param::Pan, (0, session::MAX_FRAMES), 200);
+        let heard = heard.context("no curve")?;
+        let points = heard.points.context("too many")?;
+        assert_eq!(c.curves[0].points.len(), 3);
+        let high = points.iter().filter(|p| (p.value - 0.8).abs() < 1e-3).count();
+        assert!(!heard.turns.is_empty() && high >= heard.turns.len(), "{points:?}");
+        // The lanes below have an S, and are cut by no clip.
+        for p in [Param::Volume, Param::Balance] {
+            let points = automation::points(&s, Owner::Track(i), &p).context("no lane")?;
+            assert_eq!(points.len(), 4);
+            assert!(matches!(points[0].shape, automation::Shape::Smooth(..)));
+        }
+    }
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

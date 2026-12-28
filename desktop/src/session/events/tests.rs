@@ -857,3 +857,75 @@ fn stretches_between_two_frames_are_those_of_the_whole_clip() -> Result<()> {
     }
     Ok(())
 }
+
+/// The gentle way from point to point that lanes have: heard as it says, cut
+/// without a change, joined again, turned around and saved.
+#[test]
+fn s_shapes_belong_to_events_like_every_other() -> Result<()> {
+    let mut s = noise();
+    go(&mut s, &[0], Op::Split(vec![LEAD + 13_000, LEAD + 25_000], None))?;
+    let line = |low: f32, high: f32| {
+        vec![
+            Point::new(13_500, low, Shape::smooth(0.5)),
+            Point::new(20_000, high, Shape::Smooth(-0.6, 0., 1.)),
+            Point::new(24_500, low, Shape::Linear),
+        ]
+    };
+    go(&mut s, &[1], Op::Curve(Param::Gain, line(0.1, 0.6)))?;
+    go(&mut s, &[1], Op::Curve(Param::Pan, line(0.7, 0.2)))?;
+    exact(&s);
+    let before = render(&s)?;
+    // An S is not a line: it is behind one first and ahead of it later.
+    let points = &events(&s)[1].curves[0].points;
+    let v = |at: u64| (automation::value(points, at).unwrap() - 0.1) / 0.5;
+    let quarter = |k: u64| v(13_500 + 6_500 * k / 4);
+    assert!(quarter(1) < 0.2 && quarter(3) > 0.8 && (quarter(2) - 0.5).abs() < 1e-3);
+    assert!(render(&reopen(&s))? == before);
+    // Cut in the middle of both, each piece keeps its part of the S.
+    let whole = s.clone();
+    go(&mut s, &[1], Op::Split(vec![LEAD + 17_100, LEAD + 22_345], None))?;
+    assert_eq!(events(&s).len(), 5);
+    exact(&s);
+    near(&render(&s)?, &before, 1e-5);
+    assert!(render(&reopen(&s))? == render(&s)?);
+    go(&mut s, &[1, 2, 3], Op::Join)?;
+    assert_eq!(events(&s).len(), 3);
+    near(&render(&s)?, &before, 1e-5);
+    // Backwards the curves are backwards with the sound.
+    let mut s = whole;
+    go(&mut s, &[1], Op::Warp(vec![Edit::Reverse]))?;
+    let after = render(&s)?;
+    let (from, to) = (17_000, 29_000);
+    for k in 0..to - from {
+        for side in 0..2 {
+            let (a, b) = (after[(from + k) * 2 + side], before[(to - 1 - k) * 2 + side]);
+            assert!((a - b).abs() < 1e-3, "{k}: {a} for {b}");
+        }
+    }
+    assert!(render(&reopen(&s))? == after);
+    Ok(())
+}
+
+/// The same for the pitch of an event, which is rendered into its audio.
+#[test]
+fn the_pitch_of_an_event_can_move_along_an_s() -> Result<()> {
+    let mut s = session(track(96_000, tone(440.)));
+    let line = vec![
+        Point::new(0, 0.5, Shape::smooth(0.5)),
+        Point::new(96_000, 0.75, Shape::Linear),
+    ];
+    go(&mut s, &[0], Op::Warp(vec![Edit::Glide(line.clone())]))?;
+    let x = render(&s)?;
+    let mut seen = vec![];
+    for middle in [24_000, 48_000, 72_000usize] {
+        let v = automation::value(&line, middle as u64).unwrap();
+        let want = 440. * 2f64.powf((v as f64 - 0.5) * 4.);
+        let got = hz(&x[(middle - 1_200) * 2..(middle + 1_200) * 2]);
+        assert!((got / want - 1.).abs() < 0.015, "{middle}: {got} for {want}");
+        seen.push(got);
+    }
+    // Slower at both ends than a line would be.
+    assert!(seen[0] < 440. * 2f64.powf(0.2) && seen[2] > 440. * 2f64.powf(0.8));
+    reopen(&s);
+    Ok(())
+}

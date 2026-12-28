@@ -105,7 +105,7 @@ fn band(d: &mut Dice, count: u64) -> Result<Session> {
     Ok(s)
 }
 /// What may be done to a song, by number.
-const EDITS: u64 = 24;
+pub(super) const EDITS: u64 = 24;
 fn edit(s: &mut Session, d: &mut Dice, what: u64) -> Result<()> {
     let i = d.of(s.tracks.len() as u64) as usize;
     let count = s.tracks[i].lane.clips.len() as u64;
@@ -205,7 +205,7 @@ fn edit(s: &mut Session, d: &mut Dice, what: u64) -> Result<()> {
     Ok(())
 }
 /// A song after many edits. Counts those of each kind that could be made.
-fn made(seed: u64, steps: usize, done: &mut [usize]) -> Result<Session> {
+pub(super) fn made(seed: u64, steps: usize, done: &mut [usize]) -> Result<Session> {
     let d = &mut Dice::new(seed);
     let count = 2 + d.of(3);
     let mut s = band(d, count)?;
@@ -494,7 +494,7 @@ fn projects_of_every_stage_sound_the_same_in_the_new_form() -> Result<()> {
         let new = std::fs::read(path("new"))?;
         // Clips of audio with several events have a form of their own.
         let events = s.tracks.iter().flat_map(|t| t.lane.all_clips()).any(|c| c.reel.is_some());
-        assert_eq!(events, name == "events");
+        assert_eq!(events, matches!(name, "events" | "rounds"));
         let mark = match (events, any) {
             (true, _) => b"TCSTUD03",
             (_, true) => b"TCSTUD02",
