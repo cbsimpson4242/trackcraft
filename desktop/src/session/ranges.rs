@@ -5,6 +5,8 @@
 use super::{tempo, Section, Session, Track, MAX_FRAMES};
 use anyhow::{ensure, Result};
 
+#[path = "ranges/groups.rs"]
+pub mod groups;
 #[cfg(test)]
 #[path = "ranges/tests.rs"]
 mod tests;

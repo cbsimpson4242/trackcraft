@@ -13,6 +13,9 @@
 use super::*;
 use roll::tools::Tool as Hand;
 
+#[cfg(test)]
+#[path = "tools/block_tests.rs"]
+mod block_tests;
 #[path = "tools/grid.rs"]
 pub mod grid;
 #[cfg(test)]
@@ -259,7 +262,7 @@ impl Studio {
         Some(match a {
             Clip(..) | Left(..) | Right(..) | FadeIn(..) | FadeOut(..) => Editor::Arrange,
             Action::Event(events::Part::Clip(..)) => Editor::Arrange,
-            Action::Arrange(arrange::Part::Field) => Editor::Arrange,
+            Action::Arrange(arrange::Part::Field | arrange::Part::Block(..)) => Editor::Arrange,
             Action::Event(events::Part::Area) | Wave(clip::Part::Wave) => Editor::Audio,
             Roll(roll::Part::Grid) => Editor::Notes,
             Curve => Editor::Curve,

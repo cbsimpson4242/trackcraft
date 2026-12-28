@@ -22,6 +22,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/blocks.rs"]
+mod blocks;
 #[path = "workspace/clips.rs"]
 mod clips;
 #[path = "workspace/comment.rs"]

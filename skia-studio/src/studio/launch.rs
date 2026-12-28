@@ -1557,7 +1557,7 @@ impl Studio {
                     | Clip(..)
                     | Left(..)
                     | Right(..)
-                    | Action::Arrange(super::arrange::Part::Field),
+                    | Action::Arrange(super::arrange::Part::Field | super::arrange::Part::Block(..)),
                 ),
             ) => {
                 let at = self.at(x);

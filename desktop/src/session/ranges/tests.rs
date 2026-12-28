@@ -297,3 +297,35 @@ fn time_turns_around_by_beats_in_a_ramp() -> Result<()> {
     assert_eq!(all.len(), 4);
     Ok(())
 }
+
+#[test]
+fn a_folder_is_seen_as_blocks_of_its_clips() -> Result<()> {
+    use super::super::folders::Place;
+    use super::groups::covered;
+    assert_eq!(
+        covered([(4, 6), (0, 2), (1, 3), (3, 4)]),
+        [(0, 3), (3, 4), (4, 6)]
+    );
+    assert!(covered([(2, 2)]).is_empty());
+    let mut s = song(vec![
+        keys(&[(0, 100)])?,
+        keys(&[(0, 100), (300, 100)])?,
+        keys(&[(50, 100), (500, 100)])?,
+    ])?;
+    let all = |folder| Place { folder, index: 1 };
+    let outer = s.add_folder("Outer", all(0))?;
+    let inner = s.add_folder("Inner", all(outer))?;
+    s.move_tracks(&[1], all(outer))?;
+    let at = |folder| Place { folder, index: 2 };
+    s.move_tracks(&[2], at(inner))?;
+    let spans = |s: &Session, id| s.folder_blocks(id);
+    assert_eq!(spans(&s, outer), [(0, 150), (300, 400), (500, 600)]);
+    assert_eq!(spans(&s, inner), [(50, 150), (500, 600)]);
+    let own = s.folder_tracks(inner).start;
+    assert_eq!(s.folder_clips(inner, (0, 150)), [(own, 0)]);
+    assert_eq!(s.folder_clips(outer, (0, 150)).len(), 2);
+    // An empty folder has none.
+    let bare = s.add_folder("Bare", all(0))?;
+    assert!(s.folder_blocks(bare).is_empty());
+    Ok(())
+}
