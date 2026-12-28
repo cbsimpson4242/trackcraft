@@ -5,6 +5,9 @@ use super::*;
 use crate::session::{takes::Place, MidiInput, Sequence};
 use audio::simulated::{Mouth, Output};
 
+#[path = "events/session_tests.rs"]
+mod events;
+
 const N: u64 = 512;
 const BEAT: u64 = 24_000;
 

@@ -45,7 +45,7 @@ mod cue_tests;
 #[cfg(test)]
 pub(crate) mod device_tests;
 #[cfg(test)]
-mod event_tests;
+pub(crate) mod event_tests;
 #[cfg(test)]
 mod follow_tests;
 #[cfg(test)]

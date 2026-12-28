@@ -7,7 +7,7 @@ use crate::{
     audio::automation::{self, Point},
     session::{
         elastic::Warp,
-        stretch::{Mode, Tail, GLIDE, THROAT},
+        stretch::{Mode, Tail},
         takes::Place,
     },
     studio::{
@@ -151,9 +151,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     waves(d, v, &stage, &s, t, hue);
     tops(d, own, &stage, &s, hue);
     if own.lane.curved() {
-        curves(d, own, &stage, &s, hue, true);
+        curves(d, own, &stage, &s, hue);
     }
     outside(d, &stage, &s);
+    if own.lane.curved() {
+        scale(d, own.lane, &stage);
+    }
     ghost(d, own, &stage);
     d.restore();
     onsets(d, v, own, &stage, &s, marks);
@@ -391,26 +394,33 @@ fn handles(d: &mut Draw<'_>, g: &Stage, k: usize, e: &Clip, on: bool, hover: Opt
         d.rect(x + ux, y + uy, GRIP - 2. * ux, GRIP - 2. * uy, 1., face);
     }
 }
-/// The curves of one kind. Chosen events show their points.
-fn curves(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32, scale: bool) {
-    let a = g.area;
-    let uy = d.unit().1;
-    let lane = own.lane;
-    let marks: &[f32] = match lane {
+/// Values that a lane has lines for.
+fn steps_of(lane: Lane) -> &'static [f32] {
+    match lane {
         Lane::Pitch => &[1., 0.75, 0.5, 0.25, 0.],
         Lane::Gain => &[1., 0.5, 0.25],
         _ => &[1., 0.5, 0.],
-    };
-    for m in marks {
-        let y = d.py(g.y(*m));
-        d.rect(a.x, y, a.w, uy, 0., if *m == 0.5 { LINE_BAR } else { LINE_HIGH });
-        if scale {
-            let label = lane.text(*m);
-            let w = d.measure(&label, 9.) + 6.;
-            let y = (y - 6.).clamp(a.y + 6., a.y + a.h - 6.);
-            d.rect(a.x + a.w - w, y - 6., w, 12., 0., LANE);
-            d.right(a.x + a.w - 3., y, 9., &label, MID);
-        }
+    }
+}
+/// What those lines stand for.
+fn scale(d: &mut Draw<'_>, lane: Lane, g: &Stage) {
+    let a = g.area;
+    for m in steps_of(lane) {
+        let label = lane.text(*m);
+        let w = d.measure(&label, 9.) + 6.;
+        let y = (d.py(g.y(*m)) - 6.).clamp(a.y + 6., a.y + a.h - 6.);
+        d.rect(a.x + a.w - w, y - 6., w, 12., 0., LANE);
+        d.right(a.x + a.w - 3., y, 9., &label, MID);
+    }
+}
+/// The curves of one kind. Chosen events show their points.
+fn curves(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
+    let a = g.area;
+    let uy = d.unit().1;
+    let lane = own.lane;
+    for m in steps_of(lane) {
+        let ink = if *m == 0.5 { LINE_BAR } else { LINE_HIGH };
+        d.rect(a.x, d.py(g.y(*m)), a.w, uy, 0., ink);
     }
     for (k, e) in near(g, s.events()) {
         let on = own.is_picked(k);
@@ -828,7 +838,7 @@ pub(super) fn strip(
             own: true,
         };
         if own.lane.curved() {
-            curves(d, own, &first, &s, b.hue, false);
+            curves(d, own, &first, &s, b.hue);
         }
         ghost(d, own, &first);
     }
@@ -878,7 +888,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::studio::commands;
+    use crate::{
+        session::stretch::{GLIDE, THROAT},
+        studio::commands,
+    };
     #[test]
     fn the_key_list_names_real_actions_and_leaves_none_out() {
         let map = crate::studio::keymap::Keymap::default();

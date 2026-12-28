@@ -8,7 +8,7 @@ use session::{
     clips::Looping,
     edits::Cut,
     elastic::Edit,
-    events::{sample::busy, Cross, Op},
+    events::{sample::busy, Cross, Op, Reel, LEAD},
     join::Pieces,
     level::Fade,
     stretch::Progress,
@@ -282,7 +282,7 @@ fn stems_and_the_cue_have_the_events() -> Result<()> {
     };
     let opts = mastering::Options::default();
     let quiet = mastering::Progress::default();
-    mastering::render(&s, &dir.path().join("mix.wav"), opts.clone(), &quiet)?;
+    mastering::render(&s, &dir.path().join("mix.wav"), opts, &quiet)?;
     let folder = dir.path().join("stems");
     mastering::render_stems(&s, &folder, opts, &quiet)?;
     let mix = read(&dir.path().join("mix.wav"))?;
@@ -490,7 +490,7 @@ fn launched_events_are_those_of_the_arrangement() -> Result<()> {
 
 /// The same audio cut into small pieces, in another order and each with a gain
 /// and fades of its own: as the events of one clip on each track, or as clips.
-fn pieces(tracks: usize, each: u64, joined: bool) -> Result<Session> {
+pub(crate) fn pieces(tracks: usize, each: u64, joined: bool) -> Result<Session> {
     const LEN: u64 = 1_200;
     let one = session::create("Pieces".into(), |w| {
         for i in 0..each * LEN {
@@ -512,6 +512,11 @@ fn pieces(tracks: usize, each: u64, joined: bool) -> Result<Session> {
         c
     };
     let all: Vec<Clip> = (0..each).map(piece).collect();
+    let event = |c: &Clip| Clip {
+        start: LEAD + c.start,
+        tag: Some(Box::default()),
+        ..c.clone()
+    };
     let mut s = Session {
         master: 0.1,
         bpm: 120.into(),
@@ -522,8 +527,9 @@ fn pieces(tracks: usize, each: u64, joined: bool) -> Result<Session> {
         t.lane.clips = match joined {
             false => all.clone(),
             true => vec![Clip {
+                offset: LEAD,
                 len: each * LEN,
-                reel: Some(Box::new(session::events::Reel::new(all.clone()))),
+                reel: Some(Box::new(Reel::new(all.iter().map(event).collect()))),
                 ..Clip::default()
             }],
         };
@@ -532,7 +538,7 @@ fn pieces(tracks: usize, each: u64, joined: bool) -> Result<Session> {
     Ok(s)
 }
 /// Middle of several timings, in milliseconds.
-fn timed(n: usize, mut f: impl FnMut() -> Result<()>) -> Result<f64> {
+pub(crate) fn timed(n: usize, mut f: impl FnMut() -> Result<()>) -> Result<f64> {
     let mut all = vec![];
     for _ in 0..n {
         let began = std::time::Instant::now();

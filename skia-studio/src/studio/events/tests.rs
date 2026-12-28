@@ -913,3 +913,83 @@ fn events_are_drawn_in_every_theme_and_scale() -> Result<()> {
     assert!(count > 5_000 && poor.is_empty(), "{count}: {poor:#?}");
     Ok(())
 }
+
+/// Frames of the window and edits of thousands of events, beside those of as
+/// many clips.
+#[test]
+#[ignore = "measures the speed of drawing and editing thousands of events"]
+fn thousands_of_events_are_drawn_and_edited_as_quickly_as_clips() -> Result<()> {
+    use crate::audio::event_tests::{pieces, timed};
+    let fonts = fonts();
+    let (w, h) = (1440, 900);
+    let mut surface = skia_safe::surfaces::raster_n32_premul((w, h)).unwrap();
+    for (tracks, each) in [(1, 2_000), (10, 2_000)] {
+        for joined in [false, true] {
+            let s = pieces(tracks, each, joined)?;
+            let all = s.end();
+            let mut a = Studio::from_session(s, "Pieces".into());
+            let mut frame = |a: &mut Studio| {
+                a.tick()?;
+                a.refresh_tools(h as f32);
+                let mut hits = vec![];
+                let mut d = crate::paint::Draw {
+                    canvas: surface.canvas(),
+                    fonts: &fonts,
+                    hits: &mut hits,
+                    sx: 1.,
+                    sy: 1.,
+                };
+                crate::workspace::draw(&mut d, &a.view(), w as f32, h as f32);
+                a.hits = hits;
+                Ok(())
+            };
+            a.arrange.focus = true;
+            let mut times = vec![];
+            for (tab, span) in [
+                (Tab::Mixer, all),
+                (Tab::Mixer, all / 40),
+                (Tab::Notes, all),
+                (Tab::Notes, all / 40),
+            ] {
+                a.action(Tab(tab))?;
+                a.span = span;
+                a.wave.whole = span == all;
+                a.wave.span = span as f64;
+                frame(&mut a)?;
+                std::thread::sleep(Duration::from_millis(300));
+                frame(&mut a)?;
+                times.push(timed(21, || frame(&mut a))?);
+            }
+            // One edit, from the key to the frame that shows it.
+            a.action(Tab(Tab::Notes))?;
+            a.arrange.focus = !joined;
+            let mut k = 0;
+            let edit = timed(11, || {
+                k += 90;
+                if joined {
+                    a.events.picks = vec![k];
+                    a.events_command(Key::Mute)?;
+                } else {
+                    a.pick_clips(vec![(0, k)]);
+                    key(&mut a, "M")?;
+                }
+                while a.wave.working() {
+                    a.tick()?;
+                    std::thread::yield_now();
+                }
+                frame(&mut a)
+            })?;
+            println!(
+                "{} {}: a frame with all of them in {:.1} ms, close in {:.1} ms, with the editor \
+                 {:.1} ms, close {:.1} ms, one muted and drawn in {edit:.1} ms",
+                tracks * each as usize,
+                if joined { "events" } else { "clips" },
+                times[0],
+                times[1],
+                times[2],
+                times[3],
+            );
+        }
+    }
+    Ok(())
+}

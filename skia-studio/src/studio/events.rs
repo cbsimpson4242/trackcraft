@@ -677,9 +677,41 @@ impl Studio {
         let here = s.events().iter().rposition(|e| e.start <= at && at < e.end());
         Ok(vec![here.context("Choose an event first")?])
     }
-    /// Edit away from the window, as one undo step.
+    /// Edit as one undo step: at once if that needs no audio to be read or
+    /// written, and otherwise away from the window.
     fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
         let (track, place) = self.events_host().context("Select an audio clip first")?;
+        if !self.wave.working() && steps.iter().all(|s| light(&s.1)) {
+            self.editable()?;
+            self.finish_write();
+            let base = self.now.clone();
+            let mut chosen = vec![];
+            for (picks, op) in &steps {
+                let s = &mut self.now.session;
+                let now = s.edit_events(track, place, picks, op, &Progress::default());
+                match now {
+                    Ok(now) => chosen.extend(now),
+                    Err(e) => {
+                        self.now = base;
+                        return Err(e);
+                    }
+                }
+            }
+            let lane = |r: &Revision| r.session.tracks[track].lane.clone();
+            if lane(&self.now) == lane(&base) {
+                self.now = base;
+                anyhow::bail!("That changes nothing");
+            }
+            self.events.picks = chosen;
+            self.events.point = None;
+            self.saying = Some("Edit events".into());
+            self.commit(base);
+            self.saying = None;
+            self.rebuild()?;
+            self.arrange_refresh();
+            self.status = format!("{done}   •   Ctrl+Z to undo");
+            return self.events_tick();
+        }
         let coming = self.events.coming.clone();
         self.wave_submit(clip::Task {
             work: Box::new(move |s, progress| {
@@ -1728,6 +1760,30 @@ fn groups<K: Copy + Eq + Hash>(
         all[i].1.push(k);
     }
     Ok(all)
+}
+/// Edits that only change the list of events.
+fn light(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Open
+            | Op::Move(_)
+            | Op::Trim { .. }
+            | Op::Slide(_)
+            | Op::Split(..)
+            | Op::Duplicate
+            | Op::Delete { .. }
+            | Op::SetGain(_)
+            | Op::Pan(_)
+            | Op::Mute(_)
+            | Op::Swap
+            | Op::Shift(_)
+            | Op::Quantize { .. }
+            | Op::Cross(_)
+            | Op::Fade { .. }
+            | Op::Curve(..)
+            | Op::Name(_)
+            | Op::Color(_)
+    )
 }
 fn is_event(d: &Drag) -> bool {
     matches!(d.hit.action, Action::Event(_))

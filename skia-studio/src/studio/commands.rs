@@ -1247,7 +1247,7 @@ fn recording(r: &mut Rows) {
     r.add("takes.fade-longer", &["]"], "Longer crossfades", "Fade longer from one take to the next", Call(|a| a.lanes_fade(1)));
     r.add("takes.fade-shorter", &["["], "Shorter crossfades", "Fade shorter from one take to the next", Call(|a| a.lanes_fade(-1)));
     r.add("takes.remove", &["Delete", "Backspace"], "Remove take", "Take the chosen take away. Its regions go to the one above", Call(Studio::lanes_remove));
-    r.add("takes.flatten", &["W"], "Flatten comp", "Write the comp into an ordinary clip. Again, let go of its takes", Call(Studio::lanes_flatten));
+    r.add("takes.flatten", &["W"], "Flatten comp", "Keep what the comp plays and let go of its takes. Notes let go of them the second time", Call(Studio::lanes_flatten));
     r.add("takes.leave", &["Esc"], "Leave take lanes", "Drop a drag, or give the keys back to the arrangement", Call(Studio::lanes_leave));
     r.add("takes.help", &["H"], "List take keys", "List the keys of the take lanes, and change them", Call(|a| a.show_keys("Take lanes")));
 }
