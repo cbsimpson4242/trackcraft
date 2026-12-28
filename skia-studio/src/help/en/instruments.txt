@@ -39,6 +39,9 @@ order: 30
 = [Voices] Glide: Time to slide from the last note to the new one.
 = [Voices] Bend range: How far the pitch wheel bends at its end.
 
+# shared.stack
+= [Voice stack] Stacked voices: How many voices each note starts, from one to sixteen. By themselves they are all alike and only make the note louder. Set them apart with the modulator Stack position: a little pitch for width, or cutoff, pan or attack. A stack takes as many voices as it has, and all of them end together.
+
 # shared.touch
 = [Expression] Pressure: How far pressing a key harder opens the filter.
 = [Expression] Pressure gain: How much louder pressure makes the note.
@@ -80,8 +83,43 @@ order: 30
 = [Expression] Timbre shape: How far a slide along the key moves the shape of the oscillators.
 = [Output] Output: Loudness of the instrument.
 
+# shared.deeper
+= [Pair] Combine: What the second oscillator does to the first. Mix adds both. Ring multiplies them, for bells and metal. Sync starts the second over with the first. FM bends the pitch of the first as fast as the second swings, AM its loudness. Lower and Higher keep whichever wave is below or above the other. Sign flip turns the first one over while the second is below zero.
+= [Pair] Balance: At -100% only oscillator 1 is heard, at 100% only what the second one makes of it. In the middle both are, as loud as they are set. It means the same for every way to combine.
+= [Pair] Unison 2: Copies of the second oscillator. “Like 1” takes the number, detune and spread of the first.
+= [Pair] Detune 2: How far the copies of the second oscillator are out of tune, once it has a number of its own.
+= [Pair] Spread 2: How far the copies of the second oscillator are placed left and right.
+= [Filter 2] Type: What the second filter lets through. Off leaves it out.
+= [Filter 2] Cutoff: Frequency the second filter works at.
+= [Filter 2] Resonance: Emphasis at the cutoff of the second filter.
+= [Filter 2] Drive: Distortion inside the second filter.
+= [Filter 2] Key track: How far the second cutoff follows the keys.
+= [Filter 2] Envelope: How far the filter envelope moves the second cutoff.
+= [Filter paths] Filters: In a row sends everything through one filter after the other. Side by side splits the sound and adds both results. One each gives oscillator 1, the sub tone and the noise to the first filter, and the second oscillator to the second.
+= [Filter paths] Filter balance: Which filter is louder when they are not in a row.
+= [Envelope curves] Amp attack: Bends the rise of the loudness. Above zero most of it comes early, below zero late.
+= [Envelope curves] Amp fall: Bends its decay and release. Above zero they drop fast and linger, below zero they are nearly straight.
+= [Envelope curves] Filter attack: Bends the rise of the filter envelope in the same way.
+= [Envelope curves] Filter fall: Bends the decay and release of the filter envelope.
+= [Envelope 3] Attack: Time until the third envelope is at its height.
+= [Envelope 3] Decay: Time to fall to its own sustain level.
+= [Envelope 3] Sustain: Where the third envelope stays while the key is down.
+= [Envelope 3] Release: Time to fall to zero once the key is up.
+= [Envelope 3] Velocity: How much less it moves for soft notes.
+= [Envelope 3 to] Pitch: Semitones that it moves both oscillators, for kicks and falls.
+= [Envelope 3 to] Pitch of 2: Semitones that it moves the second oscillator alone. With sync or FM this makes a sweep.
+= [Envelope 3 to] Shape: How far it moves the shape, the width or the place in the table.
+= [Envelope 3 to] Balance: How far it moves the balance of the pair.
+= [Envelope 3 to] Cutoff 2: Octaves that it moves the second cutoff.
+= [Envelope 3 to] Noise: How much noise it adds, for a burst at the start of a note.
+= [Keys and force] Hard to cutoff: Octaves that the hardest note opens both filters.
+= [Keys and force] Hard to shape: How far a hard note moves the shape, the width or the place in the table.
+= [Keys and force] Hard to attack: How much faster hard notes rise.
+= [Keys and force] Key to times: Above zero, high notes have shorter envelopes, as strings do.
+= [Keys and force] Key to level: Above zero, high notes are louder and low ones softer.
+
 # instrument.Polysynth
-share: analog, filter, amp, lfo, sway, voices, touch
+share: analog, deeper, filter, amp, lfo, sway, voices, touch, stack
 see: instrument.Wavetable, instrument.Fm, page.instruments
 Two oscillators, a sub tone and noise go through one filter. This is the place to start for basses, pads, leads and brass.
 Set the shape first, then the filter and its envelope. A few unison voices make any sound wide.
@@ -94,8 +132,8 @@ Set the shape first, then the filter and its envelope. A few unison voices make 
 = [LFO # to] Shape: How far it moves the shape of the oscillators, or the width of a pulse.
 
 # instrument.Wavetable
-share: analog, filter, amp, lfo, sway, voices, touch
-see: instrument.Polysynth, module.Wavetable, page.instruments
+share: analog, deeper, filter, amp, lfo, sway, voices, touch, stack
+see: guide.wavetables, instrument.Polysynth, module.Wavetable, page.instruments
 Two oscillators that each move through a table of waves. The position decides which wave you hear, so an envelope or a slow wave there changes the tone while a note lasts.
 = [Oscillator #] Table: The set of waves.
 = [Oscillator #] Position: Place in the table.
@@ -104,15 +142,82 @@ Two oscillators that each move through a table of waves. The position decides wh
 = [Oscillator #] Level: Loudness of this oscillator.
 = [Unison] Env to shape: How far the filter envelope moves the position in the tables.
 = [LFO # to] Shape: How far it moves the position in the tables.
+= [Waves] Blend: How a place between two waves sounds, for both oscillators. Crossfade fades from one to the other, Step holds each wave until the next one begins, and Spectral lines the overtones up first, so that none of them cancel on the way.
+
+# instrument.Parts
+share: voices, stack
+see: guide.wavetables, instrument.Polysynth, instrument.Wavetable, page.instruments
+One oscillator, a sub tone and noise, one filter, an amp and an envelope for each. What makes it special is that the oscillator, the filter and the envelopes are parts you swap: pick another type and the settings both have in common stay as they were.
+Every part is a module of the patch canvas. When you want to wire things in another way, turn the sound into a patch; it sounds the same and every cable is yours to move.
+= [Oscillator] Type: The kind of oscillator. Wave blend mixes three waves, Warped sine bends a sine toward other shapes, Wavetable moves through a set of waves.
+= [Oscillator] Tune: Pitch of the oscillator in semitones.
+= [Oscillator] Fine: Fine tuning, up to a semitone either way.
+= [Oscillator] Level: Loudness of the oscillator in the mix before the filter.
+= [Wave] Width: How long the pulse stays up. Half of the cycle sounds hollow, a small part of it thin.
+= [Wave] Pulse level, Saw level, Triangle level: How much of this wave is in the blend.
+= [Wave] Drift: How far the pitch wanders by itself, as on old hardware.
+= [Wave] Warp to: The shape that the sine is bent toward.
+= [Wave] Warp: How far it is bent. At zero it is a plain sine.
+= [Wave] Table: The set of waves.
+= [Wave] Position: Place in the table. Let an envelope or a slow wave move it.
+= [Wave] Blend: How a place between two waves sounds. Crossfade fades, Step waits for the next wave, Spectral lines the overtones up before it fades.
+= [Unison] Lines: How many copies of the oscillator each note plays.
+= [Unison] Detune: How far the outer copies are out of tune.
+= [Unison] Spread: How far the copies are placed left and right.
+= [Sub] Shape: Wave of the tone below the note. Sine is round, Square has more edge.
+= [Sub] Octave: How many octaves it lies below the note.
+= [Sub] Level: Loudness of the sub tone.
+= [Noise] Colour: White is bright, Pink even to the ear, Brown dark, Blue and Violet thin.
+= [Noise] Level: How much noise is mixed to the oscillator.
+= [Filter] Type: The kind of filter. Each has its own way to ring and to distort.
+= [Filter] Cutoff: Frequency the filter works at.
+= [Filter] Resonance: Emphasis at the cutoff.
+= [Filter] Drive: Distortion inside the filter. The Multi type is clean and has none.
+= [Filter] Key track: How far the cutoff follows the keys. Middle C stays where it is.
+= [Filter] Envelope: How far the filter envelope opens the cutoff, or closes it below zero.
+= [Filter character] Pass: What gets through: lows, a band, highs, or all but a notch.
+= [Filter character] Slope: How steep the edge of the filter is.
+= [Filter character] Ladder mode: What the ladder lets through, and how steep it is.
+= [Filter character] Pole mode: Which of the taps of the filter are added up, from gentle slopes to notches.
+= [Filter character] Model: What passes and how steep the edge is.
+= [Filter character] Clips: How the filter gives way when it gets loud: round, sharp, or on one side only.
+= [Filter character] Warmth: Adds soft even overtones after the ladder.
+= [Filter character] Peaks from: What lies under the three sharp peaks.
+= [Filter character] Bright: Moves the peaks up or down against the cutoff of the filter.
+= [Filter character] Peaks move: How the peaks travel with Bright: side by side, away from each other, or both.
+= [Filter envelope type] Type: The kind of envelope. ADSR holds while the key is down, AHDSR waits at its height first, AD runs through once, Pluck starts at once and dies away.
+= [Filter envelope type] Rise curve: Bends the attack, from slow at first to fast at first.
+= [Filter envelope type] Fall curve: Bends the way down. Above zero it drops fast and then lingers.
+= [Filter envelope type] Repeat: Starts the envelope over each time it has ended.
+= [Filter envelope] Attack: Time until the filter envelope is at its height.
+= [Filter envelope] Hold: Time it stays at its height.
+= [Filter envelope] Decay: Time to fall from there.
+= [Filter envelope] Sustain: Level it holds while the key is down.
+= [Filter envelope] Release: Time to fall to zero after the key is up.
+= [Filter envelope] Velocity: How far soft notes open the filter less than hard ones.
+= [Amp envelope type] Type: The kind of envelope for the loudness, with the same choices as for the filter.
+= [Amp envelope type] Rise curve: Bends the attack of the loudness.
+= [Amp envelope type] Fall curve: Bends the decay and the release of the loudness.
+= [Amp envelope type] Repeat: Starts the envelope over each time it has ended, for as long as the key is down.
+= [Amp envelope] Attack: Time until the note is at full level.
+= [Amp envelope] Hold: Time it stays at full level.
+= [Amp envelope] Decay: Time to fall from there.
+= [Amp envelope] Sustain: Level while the key stays down.
+= [Amp envelope] Release: Time to fade after the key is up.
+= [Amp envelope] Velocity: How much softer a soft note is. At zero all notes are equally loud.
+= [Expression] Pressure: How far pressing a key harder opens the filter.
+= [Expression] Timbre: How far a slide along the key opens the filter.
+= [Expression] Timbre shape: How far a slide along the key moves the width, the warp or the place in the table.
+= [Output] Output: Loudness of the instrument.
 
 # instrument.Fm
-share: operators, filter, lfo, sway, voices
+share: operators, filter, lfo, sway, voices, stack
 see: instrument.Phase, instrument.Polysynth, page.instruments
 Four sine waves that bend each other. It is at home with electric pianos, bells, plucked basses and glass.
 Turn up the output of one operator and let a second one act on it under Into operator. The envelope of the second then shapes the brightness.
 
 # instrument.Phase
-share: operators, filter, lfo, sway, voices
+share: operators, filter, lfo, sway, voices, stack
 see: instrument.Fm, module.PhaseWarp, page.instruments
 Four operators whose cycles are bent before they sound. Each gives everything from a sine to a sharp wave without a filter, and they can act on each other as in the FM synth.
 = [Distortion #] Shape: The wave this operator turns into as it is bent.
@@ -124,6 +229,7 @@ Four operators whose cycles are bent before they sound. Each gives everything fr
 = [Bend envelope] Velocity: How far soft notes are bent less.
 
 # instrument.Organ
+share: stack
 see: instrument.Polysynth, device.Rotary, page.instruments
 Nine drawbars add pure tones to each key, with percussion, key click and a turning speaker. Drag the bars down as on the real thing; the number is how far each is drawn.
 = [Low drawbars] 16', 5 1/3', 8', 4', 2 2/3': Loudness of this pipe. Each step is 3 decibels.
@@ -148,7 +254,7 @@ Nine drawbars add pure tones to each key, with percussion, key click and a turni
 = [Output] Output: Loudness of the instrument.
 
 # instrument.Sampler
-share: filter, lfo, sway, voices, touch, amp
+share: filter, lfo, sway, voices, touch, amp, stack
 see: page.sampler, sampler-mode.Repitch, sampler-mode.Texture, page.instruments
 Plays your own recordings over the keyboard. Each recording gets a zone of keys and velocities, and every zone chooses one of five ways to play.
 Drop files on the page or load a folder; note names in the file names place them by themselves. Zones, loops and slices are edited on the sampler pages.
@@ -188,6 +294,7 @@ Drop files on the page or load a folder; note names in the file names place them
 = [More] Layers: Most zones that one key can start at once.
 
 # instrument.Drums
+share: stack
 see: page.pads, page.sampler, drum.sample, instrument.Drum
 Sixty-four pads in four banks, played by keys from the first key upwards. Each pad has a drum voice, one of the older drum sounds or a sample of yours.
 Select a pad to see its settings. The six knobs change their names with the sound that is chosen.
@@ -210,7 +317,7 @@ Select a pad to see its settings. The six knobs change their names with the soun
 = [Pad #] Solo: Silences all pads that are not in solo.
 
 # instrument.Drum
-share: filter, voices
+share: filter, voices, stack
 see: instrument.Drums, drum.sweep-kick, page.instruments
 One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
 = [Drum] Sound: The drum voice. It sets the names of the six knobs.

@@ -29,6 +29,10 @@
 //! System-exclusive messages, MIDI 2 and 64-bit audio are not supported.
 use super::{
     automation::{Dial, Line, Visit},
+    modulation::{
+        run::Voiced,
+        voices::guests::{Fed, Guests},
+    },
     notes::Touch,
 };
 use crate::session::{control::Book, expression::Lane};
@@ -64,6 +68,8 @@ mod state;
 pub(crate) mod studio_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod voice_tests;
 mod vst3;
 mod wire;
 #[allow(unused_imports)]
@@ -73,7 +79,7 @@ pub use helper::News;
 #[allow(unused_imports)]
 pub use state::{State, Store};
 #[allow(unused_imports)]
-pub use wire::{Midi, Opened, Output, Wanted};
+pub use wire::{Midi, Nudge, Opened, Output, Wanted};
 
 /// Hidden argument that turns the executable into a plugin child process.
 const HELPER: &str = "--trackcraft-plugin-helper";
@@ -86,7 +92,7 @@ const MAX_MESSAGE: usize = MAX_STATE + (64 << 20);
 const MAX_DIALS: usize = 4096;
 const MAX_CLASSES: usize = 64;
 /// Note events in one block.
-const MAX_NOTES: usize = 4096;
+pub const MAX_NOTES: usize = 4096;
 /// Movements of notes in one block.
 const MAX_TOUCHES: usize = 16384;
 /// Parameter changes in one block.
@@ -207,6 +213,10 @@ pub struct Plugin {
     /// Most seconds that it may ring on behind the end of the song.
     #[serde(default, skip_serializing_if = "plain")]
     pub ring: u16,
+    /// Voices that each note starts, if the plug-in can play them all. Zero is
+    /// one as well.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub stack: u8,
     /// It was on in the project that it came with, and is off only until its
     /// file is approved on this computer.
     #[serde(default, skip_serializing_if = "plain")]
@@ -389,6 +399,7 @@ impl Plugin {
             && self.has.latency <= super::RATE * 2
             && self.scale.is_none_or(|s| (50..=800).contains(&s))
             && self.ring <= MAX_RING
+            && self.stack as usize <= super::instruments::MAX_STACK
             && self.controls.len() <= 131
             && self.controls.iter().enumerate().all(|(i, c)| {
                 c.0 < 131 && c.1 < 128 && self.controls[..i].iter().all(|x| x.0 != c.0)
@@ -435,6 +446,13 @@ impl Plugin {
             }
         }
         self.held = false;
+    }
+    /// Notes it can play at once as it is set, and voices for each of them.
+    /// None if it cannot play one key several times.
+    pub fn room(&self) -> Option<(usize, usize)> {
+        let voices = self.has.voices as usize;
+        let stack = (self.stack.max(1) as usize).min(voices);
+        (voices > 0).then(|| (voices / stack, stack))
     }
     pub fn note(&mut self, has: Opened) {
         self.has = has;
@@ -786,6 +804,10 @@ pub struct Feed<'a> {
     pub midi: &'a [Midi],
     /// As long as the block, or empty.
     pub side: &'a [f32],
+    /// Performance frame of the block, and how fast its keys will come up, for
+    /// an instrument.
+    pub now: i64,
+    pub lifts: &'a [(u16, u8, u8)],
 }
 
 /// A plugin at one place of one mix. It has a process of its own, or takes
@@ -813,6 +835,9 @@ pub struct Host {
     /// Nothing has been played on this instance yet.
     fresh: bool,
     params: Vec<Param>,
+    stack: u8,
+    /// Its notes, where each has a number.
+    guests: Option<Box<Guests>>,
 }
 
 #[allow(dead_code)]
@@ -901,6 +926,8 @@ impl Host {
             missed: false,
             fresh: true,
             params: vec![],
+            stack: 1,
+            guests: None,
         }
     }
     /// The connection of a process of its own.
@@ -912,7 +939,29 @@ impl Host {
     /// by [`Self::timing`] or [`Self::locate`].
     pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Line>, plugin: &Plugin) {
         self.params.clone_from(&plugin.params);
+        self.stack = plugin.stack;
+        self.guests = Guests::new(None, &self.has, &self.params, self.stack);
+        self.numbered();
         lines.into_iter().for_each(|l| self.bind_line(l));
+    }
+    /// Let modulators move parameters for single notes, where the plug-in
+    /// allows that. Takes nothing from the heap if they are the same ones.
+    pub(super) fn guide(&mut self, voiced: Option<Voiced>) {
+        let same = match &self.guests {
+            Some(g) => g.serves(&voiced),
+            None => voiced.as_ref().is_none_or(|v| !v.0.hosts()),
+        };
+        if !same {
+            self.guests = Guests::new(voiced, &self.has, &self.params, self.stack);
+            self.numbered();
+        }
+    }
+    fn numbered(&mut self) {
+        self.back.numbered = self.guests.is_some();
+        if self.guests.is_some() {
+            self.message.reserve(1 << 16);
+            self.back.ended.reserve(1024);
+        }
     }
     pub(super) fn bind_line(&mut self, line: Line) {
         if let Some(dial) = Dial::new(line, &self.params).filter(|_| self.dials.len() < MAX_DIALS) {
@@ -1025,6 +1074,21 @@ impl Host {
                 self.dials.iter_mut().for_each(Dial::renew);
             }
         }
+        // In time order. Which key was struck first is not for us to say.
+        let mut sorted = vec![];
+        let events = if events.is_sorted_by_key(|e| e.0) {
+            events
+        } else {
+            sorted.extend_from_slice(events);
+            sorted.sort_by_key(|e| e.0);
+            &sorted
+        };
+        if let Some(g) = &mut self.guests {
+            if self.place.is_some_and(|p| p[41] != 0) {
+                g.reset();
+            }
+            self.sets.iter().for_each(|&(id, v)| g.turned(0, id, v));
+        }
         // Layout: whatever goes along, and the operation it is for. Then, with
         // curves, the number of parameter changes and each one's frame, id and
         // value in time order. Then the number of events, the events in time
@@ -1051,6 +1115,7 @@ impl Host {
         } else {
             helper::AUTOMATE
         };
+        let ahead = message.len();
         if !touches.is_empty() && self.instrument {
             message.push(helper::EXPRESS);
             message.extend((touches.len() as u32).to_ne_bytes());
@@ -1072,29 +1137,47 @@ impl Host {
                         message.extend(d.id.to_ne_bytes());
                         message.extend(value.to_ne_bytes());
                         count += 1;
+                        if let Some(g) = &mut self.guests {
+                            g.turned(at as u16, d.id, value);
+                        }
                     }
                 }
             }
             message[head..head + 4].copy_from_slice(&count.to_ne_bytes());
         }
         self.frame += frames as u64;
+        let mut events = events;
+        if let Some(g) = &mut self.guests {
+            g.run(&Fed {
+                events,
+                touches,
+                midi: feed.midi,
+                lifts: feed.lifts,
+                now: feed.now,
+                frames,
+            });
+            events = &g.events;
+            // Ahead of the operation, and of what held notes do.
+            let end = message.len();
+            message.push(helper::VOICED);
+            wire::put_nudges(message, &g.ids, &g.nudges);
+            let size = message.len() - end;
+            message[ahead..].rotate_right(size);
+        }
         message.extend((events.len() as u32).to_ne_bytes());
-        let mut add = |&(at, key, velocity): &(u16, u8, u8)| {
+        for &(at, key, velocity) in events {
             message.extend(at.to_ne_bytes());
             message.extend([key, velocity]);
-        };
-        if events.is_sorted_by_key(|e| e.0) {
-            events.iter().for_each(&mut add);
-        } else {
-            let mut sorted = events.to_vec();
-            sorted.sort_by_key(|e| e.0);
-            sorted.iter().for_each(&mut add);
         }
         message.extend(pcm.iter().flat_map(|x| x.to_ne_bytes()));
         match (&mut self.link, &self.live) {
             (Some(link), _) => {
                 let reply = link.request(helper::ALSO, &self.message, BLOCK_TIMEOUT)?;
-                self.back.read(reply, self.outs, pcm)
+                self.back.read(reply, self.outs, pcm)?;
+                if let Some(g) = &mut self.guests {
+                    g.ended(&self.back.ended);
+                }
+                Ok(())
             }
             (_, Some(lease)) => {
                 let mut late = [0.; 2 * MAX_FRAMES];
@@ -1102,6 +1185,9 @@ impl Host {
                 late.copy_from_slice(pcm);
                 self.dry.run(late);
                 let done = lease.block(&self.message, self.outs, pcm, &mut self.back);
+                if let Some(g) = self.guests.as_mut().filter(|_| done) {
+                    g.ended(&self.back.ended);
+                }
                 if !done {
                     // The track goes on without it: an effect lets its input
                     // through, and an instrument is silent.

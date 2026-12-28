@@ -1606,6 +1606,35 @@ impl Studio {
             tempo: None,
         })
     }
+    /// Make a track of the clip on show while the program goes on, and put it
+    /// below.
+    pub(super) fn wave_new_track(
+        &mut self,
+        doing: &'static str,
+        make: impl FnOnce(&Session) -> Result<session::Track> + Send + 'static,
+    ) -> Result<()> {
+        self.any_clip()?;
+        let track = self.now.track;
+        self.wave_submit(Task {
+            work: Box::new(move |s, _| {
+                let new = make(s)?;
+                Ok(Box::new(move |r: &mut Revision| {
+                    let count = r.session.tracks.len();
+                    ensure!(
+                        count < session::MAX_TRACKS && track < count,
+                        "Track limit reached"
+                    );
+                    r.session.tracks.insert(track + 1, new);
+                    (r.track, r.clip) = (track + 1, 0);
+                    Ok(())
+                }))
+            }),
+            doing,
+            done: "Synth with a wavetable of this clip added   •   Ctrl+Z to undo".into(),
+            shown: None,
+            tempo: None,
+        })
+    }
     pub(super) fn wave_normalize(&mut self, loudness: bool) -> Result<()> {
         self.any_clip()?;
         let (track, clip) = (self.now.track, self.now.clip);

@@ -750,7 +750,7 @@ fn bars(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, (l, t, w, h): (f32, f32, 
     let outs = v.studio.sway_outs();
     let named = matches!(
         m.kind,
-        Kind::Pitches | Kind::Channel | Kind::Voice | Kind::Sets
+        Kind::Pitches | Kind::Channel | Kind::Voice | Kind::Stack | Kind::Sets
     );
     for i in 0..n {
         let at = rows.head + i * rows.each + rows.level;

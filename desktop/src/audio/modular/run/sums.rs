@@ -104,7 +104,7 @@ fn base(p: f32) -> f32 {
 /// Edges on their way through a gate delay, as frames in the bits of a cell.
 const WAITING: usize = 14;
 
-impl Proc {
+impl Work<'_> {
     pub(super) fn reckon(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;

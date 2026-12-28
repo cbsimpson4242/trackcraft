@@ -15,7 +15,10 @@ use super::{
     automation::{self, Owner, Param, Scale},
     sound::{lin, log, pick, Spec, Unit},
 };
-use crate::session::{control::Book, notefx, rig::Way, Lane, Session};
+use crate::{
+    audio::wavetable::Own,
+    session::{control::Book, notefx, rig::Way, Lane, Session},
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +101,8 @@ pub enum Kind {
     Voicing,
     /// What a module of the track's patch offers.
     Offered,
+    /// The place of a voice in the stack of its note.
+    Stack,
 }
 
 /// The numbers as text, for settings that count something.
@@ -338,7 +343,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -382,6 +387,7 @@ impl Kind {
         Self::Toggle,
         Self::Voicing,
         Self::Offered,
+        Self::Stack,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -531,6 +537,8 @@ pub struct Modulator {
     /// The lasting name of the MIDI port that one of that kind listens to.
     /// Empty for any.
     pub port: String,
+    /// A wavetable of the user's own, for one that scans shapes.
+    pub waves: Option<Own>,
     /// The first two of the others it takes in, and the rest.
     pub inputs: [Option<Input>; 2],
     pub more: [Option<Input>; 2],
@@ -555,6 +563,8 @@ struct Stored {
     key: u16,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     port: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waves: Option<Own>,
     #[serde(default, skip_serializing_if = "unwired")]
     inputs: [Option<Input>; 2],
     #[serde(default, skip_serializing_if = "unwired")]
@@ -597,6 +607,7 @@ impl From<Modulator> for Stored {
             params,
             key: m.key,
             port: m.port,
+            waves: m.waves,
             inputs: m.inputs,
             more: m.more,
             routes: m.routes,
@@ -619,6 +630,7 @@ impl TryFrom<Stored> for Modulator {
             params,
             key: s.key,
             port: s.port,
+            waves: s.waves,
             inputs: s.inputs,
             more: s.more,
             routes: s.routes,
@@ -636,6 +648,7 @@ impl Modulator {
             params: kind.specs().iter().map(|s| s.default).collect(),
             key: 0,
             port: String::new(),
+            waves: None,
             inputs: [None; 2],
             more: [None; 2],
             routes: vec![],
@@ -690,6 +703,10 @@ impl Modulator {
         self.id != 0
             && self.name.chars().count() <= MAX_NAME
             && self.port.chars().count() <= 200
+            && self
+                .waves
+                .as_ref()
+                .is_none_or(|w| self.kind == Kind::Scan && w.valid())
             && self.params.len() == specs.len()
             && self
                 .params
@@ -1559,4 +1576,16 @@ pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
 /// this parameter, when a modulator that follows notes is on it.
 pub fn per_voice(to: &Param) -> bool {
     voices::Seat::of(to.inmost()).is_some()
+}
+/// The same with a look at the plug-in that plays the track or the chain that
+/// has the parameter, if one does.
+pub fn per_note(s: &Session, owner: Owner, to: &Param) -> bool {
+    let (way, own) = to.split();
+    let lane = lane_in(s, owner, way);
+    let plugin = lane.and_then(|l| l.plugin.as_ref().filter(|p| p.instrument() && !l.bypass));
+    match (plugin, own) {
+        (Some(p), Param::Plugin { id, .. }) => p.has().moves_notes(*id),
+        (Some(_), _) => false,
+        _ => per_voice(to),
+    }
 }

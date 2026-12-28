@@ -532,7 +532,11 @@ impl Scene<'_> {
                 }
                 None => &[],
             };
-            let feed = Feed { midi, side: heard };
+            let feed = Feed {
+                midi,
+                side: heard,
+                ..Default::default()
+            };
             slot.host
                 .process_fed(&mut buf[part.clone()], &[], &[], feed)?;
             from += n;

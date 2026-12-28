@@ -56,14 +56,14 @@ fn near(now: &mut f64, goal: f64, by: f64) -> f64 {
     *now
 }
 
-impl Proc {
+impl Work<'_> {
     pub(super) fn echo(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;
         let p = &self.p;
         let c = &mut self.cells[io.slot];
         let times = io.now.times();
-        match (self.kind, &mut self.space) {
+        match (self.kind, &mut *self.space) {
             (Kind::LineIn, Space::Reel(reel)) => {
                 let len = reel.data.len();
                 if reel.stamp != io.now.since + r.start as u64 {

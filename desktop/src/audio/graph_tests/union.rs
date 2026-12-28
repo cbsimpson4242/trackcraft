@@ -203,7 +203,13 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     }
     Ok(s)
 }
-fn mover(d: &mut Dice, s: &mut Session, owner: Owner, m: Modulator, n: usize) -> Result<()> {
+pub(super) fn mover(
+    d: &mut Dice,
+    s: &mut Session,
+    owner: Owner,
+    m: Modulator,
+    n: usize,
+) -> Result<()> {
     let outs = m.kind.outputs().len();
     let id = modulation::all_mut(s, owner).context("no place")?.add(m)?;
     let mut all = automation::list(s, owner);
@@ -355,7 +361,7 @@ fn at_one_latency(s: &Session) -> Session {
     s
 }
 /// What is played live is what the graph makes, on one thread and on eight.
-fn heard_live(s: &Session, n: usize) -> Result<()> {
+pub(super) fn heard_live(s: &Session, n: usize) -> Result<()> {
     let s = &at_one_latency(s);
     let blocks = 60;
     let once = |threads: usize| -> Result<Option<Vec<f32>>> {
@@ -421,28 +427,33 @@ fn heard_live(s: &Session, n: usize) -> Result<()> {
 #[test]
 fn everything_together_plays_as_it_is_exported() -> Result<()> {
     let _dir = setup();
-    let dir = tempfile::tempdir()?;
     for n in 0..if SLOW { 1 } else { SONGS } {
-        let s = whole(n)?;
-        let path = dir.path().join(format!("{n}.tcs"));
-        s.save(&path, false)?;
-        let bytes = std::fs::read(&path)?;
-        let s = Session::open(&path)?;
-        let again = dir.path().join(format!("{n} again.tcs"));
-        s.save(&again, false)?;
-        assert!(std::fs::read(&again)? == bytes, "song {n} is saved anew");
+        let s = export_and_return(&whole(n)?, n)?;
         // Without optimization no song like this keeps up with the clock.
         if !SLOW {
             heard_live(&s, n)?;
         }
-        let opts = mastering::Options {
-            range: Some((0, if SLOW { 4_000 } else { 24_000 })),
-            ..Default::default()
-        };
-        let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 3, 4, 8] };
-        assert!(compare_exports(&s, &format!("song {n}"), opts, threads)? > 0);
     }
     Ok(())
+}
+/// Save a song twice and export it on any number of threads. Gives back what was
+/// opened again.
+pub(super) fn export_and_return(s: &Session, n: usize) -> Result<Session> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("one.tcs");
+    s.save(&path, false)?;
+    let bytes = std::fs::read(&path)?;
+    let s = Session::open(&path)?;
+    let again = dir.path().join("again.tcs");
+    s.save(&again, false)?;
+    assert!(std::fs::read(&again)? == bytes, "song {n} is saved anew");
+    let opts = mastering::Options {
+        range: Some((0, if SLOW { 4_000 } else { 24_000 })),
+        ..Default::default()
+    };
+    let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 3, 4, 8] };
+    assert!(compare_exports(&s, &format!("song {n}"), opts, threads)? > 0);
+    Ok(s)
 }
 
 /// Passes over the notes of a track, those in its containers and those that it
@@ -460,34 +471,37 @@ fn passes_of(s: &Source, all: &mut Vec<Option<(u32, usize)>>) {
 fn everything_together_takes_nothing_from_the_heap() -> Result<()> {
     let _dir = setup();
     for n in 0..if SLOW { 1 } else { SONGS } {
-        let s = whole(n)?;
-        let mut g = Graph::new(&s, 0, false)?;
-        g.pool = pool::Pool::offline(1);
-        let mut buf = [[0.; 2]; BLOCK];
-        let passes = |g: &Graph| -> Vec<_> {
-            let mut all = vec![];
-            g.sources.iter().for_each(|s| passes_of(s, &mut all));
-            all
-        };
-        let mut quiet = 0;
-        for block in 0..if SLOW { 60 } else { 300 } {
-            let (mut done, before) = (Ok(0), passes(&g));
-            let took = allocations(|| done = g.block(&mut buf));
-            if done? == 0 {
-                break;
-            }
-            // Nobody takes what is meant for instruments outside.
-            for tap in g.sources.iter_mut().filter_map(|s| s.external.as_mut()) {
-                tap.empty();
-            }
-            // The mix is made ahead of the sound, and makes the notes of a clip
-            // where that begins. Plug-ins come up with the first blocks.
-            if block >= 16 && before == passes(&g) {
-                assert!(took == 0, "song {n}, block {block}: {took}");
-                quiet += 1;
-            }
-        }
-        assert!(quiet > 30, "song {n}: {quiet}");
+        quiet(&whole(n)?, n)?;
     }
+    Ok(())
+}
+pub(super) fn quiet(s: &Session, n: usize) -> Result<()> {
+    let mut g = Graph::new(s, 0, false)?;
+    g.pool = pool::Pool::offline(1);
+    let mut buf = [[0.; 2]; BLOCK];
+    let passes = |g: &Graph| -> Vec<_> {
+        let mut all = vec![];
+        g.sources.iter().for_each(|s| passes_of(s, &mut all));
+        all
+    };
+    let mut quiet = 0;
+    for block in 0..if SLOW { 60 } else { 300 } {
+        let (mut done, before) = (Ok(0), passes(&g));
+        let took = allocations(|| done = g.block(&mut buf));
+        if done? == 0 {
+            break;
+        }
+        // Nobody takes what is meant for instruments outside.
+        for tap in g.sources.iter_mut().filter_map(|s| s.external.as_mut()) {
+            tap.empty();
+        }
+        // The mix is made ahead of the sound, and makes the notes of a clip
+        // where that begins. Plug-ins come up with the first blocks.
+        if block >= 16 && before == passes(&g) {
+            assert!(took == 0, "song {n}, block {block}: {took}");
+            quiet += 1;
+        }
+    }
+    assert!(quiet > 30, "song {n}: {quiet}");
     Ok(())
 }

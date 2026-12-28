@@ -67,6 +67,8 @@ mod sampler;
 mod tabs;
 #[path = "workspace/takes.rs"]
 mod takes;
+#[path = "workspace/waves.rs"]
+mod waves;
 #[path = "workspace/window.rs"]
 pub mod window;
 

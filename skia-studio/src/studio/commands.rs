@@ -1581,6 +1581,9 @@ fn audio(r: &mut Rows) {
     r.add("audio.sampler-markers", &["Shift+Y"], "Slice to sampler at markers", "Make a sampler track with a key for each part between markers", Run::Call(|a| a.slice_to_sampler(Slices::Markers)))
         .when(|a| a.wave_refusal(Audio::Kit(Slices::Markers)));
 
+    r.add("audio.waves", &["Alt+W"], "Wavetable from clip", "Make a wavetable synth track from this clip or its marked region, cut at its pitch", Run::Call(Studio::wave_table))
+        .when(|a| recording_or_live(a).or_else(|| a.wave_table_refusal()));
+
     r.section("Audio clip: level and pitch", here, 0);
     r.add("audio.lane-next", &["E"], "Edit warp, gain or pitch", "Choose what clicks on the waveform edit", W(Audio::Lane(1)));
     r.add("audio.lane-previous", &["Shift+E"], "Edit pitch, gain or warp", "Choose what clicks on the waveform edit, the other way", W(Audio::Lane(-1)));
@@ -1688,7 +1691,7 @@ fn canvas(r: &mut Rows) {
     r.add("patch.unplug", &["X"], "Unplug", "Remove the picked cable, or every cable of this port", P(Nodes::Unplug)).loose(SHIFT);
     r.add("patch.power", &["B"], "Bypass nodes", "Switch the chosen nodes off, or on again", P(Nodes::Power)).loose(SHIFT);
     r.add("patch.name", &["N"], "Name node", "Give the node with the focus a name of its own", P(Nodes::Rename)).loose(SHIFT);
-    r.add("patch.record", &["W"], "Take a clip into a Sample module", "Choose a clip whose audio this module plays", P(Nodes::Record)).loose(SHIFT);
+    r.add("patch.record", &["W"], "Take audio or waves into a module", "Choose a clip for a Sample module, or a table for one that reads tables", P(Nodes::Record)).loose(SHIFT);
     r.add("patch.nudge-left", &["Ctrl+Left"], "Move nodes left", "Move the chosen nodes one grid step to the left", P(Nodes::Nudge(-1, 0)));
     r.add("patch.nudge-right", &["Ctrl+Right"], "Move nodes right", "Move the chosen nodes one grid step to the right", P(Nodes::Nudge(1, 0)));
     r.add("patch.nudge-up", &["Ctrl+Up"], "Move nodes up", "Move the chosen nodes one grid step up", P(Nodes::Nudge(0, -1)));
@@ -1726,18 +1729,24 @@ fn canvas(r: &mut Rows) {
         "How far the outer copies are out of tune, in cents",
         "How far apart the copies are, from left to right",
         "Time a voice takes to reach a new note",
+        "With a single voice, a new key moves the note on instead of striking it again",
+        "The envelope that ends a note once it has closed, or all of them",
         "Rate the patch runs at. Higher ones make distortion cleaner",
     ];
     for (k, (name, about)) in WHOLE.into_iter().zip(about).enumerate() {
         for d in [1, -1] {
-            // Power and rate go around with one click.
-            if d < 0 && k == 0 {
+            // Power and legato go around with one click.
+            if d < 0 && matches!(k, 0 | 6) {
                 continue;
             }
             let row = r.add("", &[], "", about, P(Nodes::Set(k, d)));
             let id = name.to_lowercase();
             (row.id, row.name) = match (k, d) {
                 (0, _) => ("patch.set.power".into(), "Patch on or off".into()),
+                (6, _) => (
+                    "patch.set.legato".into(),
+                    "Let a patch with a single voice play legato, on or off".into(),
+                ),
                 (_, 1) => (format!("patch.set.{id}").into(), format!("Patch {id}").into()),
                 _ => (format!("patch.set.{id}.lower").into(), format!("Patch {id}, lower").into()),
             };
@@ -1825,6 +1834,8 @@ fn instrument(r: &mut Rows) {
         .when(focused);
     r.add("instrument.lower-finely", &["Ctrl+Shift+Enter", "Ctrl+Shift+Keypad Enter"], "Lower focused control finely", "Make a small step down, like a right click with Ctrl held", Call(|a| a.fine_step(-1)))
         .when(focused);
+    r.add("instrument.patch", &["Ctrl+Alt+Q"], "Turn instrument into a patch", "Put a patch that sounds the same in the place of the parts synth, ready to be wired in other ways", Call(|a| a.unfold_instrument()))
+        .when(|a| recording_or_live(a).or_else(|| a.unfold_refusal()));
 }
 /// Pictures of the sampler. See `sampler.rs`.
 #[rustfmt::skip]
@@ -2500,6 +2511,11 @@ impl Studio {
                     let patch = self.lane()?.sequence.as_ref()?.patch.as_ref()?;
                     if !controls::plays(patch.kind, group, label) {
                         return Some("The instrument of this track has no such control");
+                    }
+                    if patch.kind == audio::instruments::Kind::Parts {
+                        let id = controls::setting(patch.kind, group, label)?;
+                        return (!audio::instruments::shows(patch, &id))
+                            .then_some("The chosen type has no such setting");
                     }
                     let knob = group == "Sound" && !matches!(label, "Tune" | "Decay");
                     let pad = self.midi.inst.pad;

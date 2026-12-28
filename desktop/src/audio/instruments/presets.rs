@@ -45,6 +45,33 @@ const POLYSYNTH: &[(&str, Values)] = &[
     ]),
 ];
 #[rustfmt::skip]
+const PARTS: &[(&str, Values)] = &[
+    ("Plain saw", &[
+        ("filter.cutoff", 2500.), ("filter.envelope", 1.5), ("filter_env.decay", 600.),
+    ]),
+    ("Rubber bass", &[
+        ("osc.type", 3.), ("osc.tune", -12.), ("wave.width", 35.), ("sub.level", 40.), ("filter.type", 1.), ("filter.cutoff", 180.), ("filter.resonance", 35.), ("filter.drive", 6.),
+        ("filter.envelope", 3.), ("filter_env.decay", 240.), ("filter_env.sustain", 5.), ("amp_env.sustain", 80.), ("amp_env.release", 90.), ("voice.mode", 2.), ("voice.glide", 80.),
+    ]),
+    ("Wide strings", &[
+        ("osc.type", 4.), ("wave.saw", 60.), ("wave.pulse", 40.), ("wave.width", 40.), ("unison.voices", 6.), ("unison.detune", 16.), ("unison.spread", 90.),
+        ("filter.type", 3.), ("filter.cutoff", 3200.), ("filter.resonance", 5.), ("filter.envelope", 0.5), ("filter_env.attack", 500.),
+        ("amp_env.attack", 350.), ("amp_env.sustain", 90.), ("amp_env.release", 900.), ("out.level", -3.),
+    ]),
+    ("Plucked glass", &[
+        ("osc.type", 5.), ("wave.way", 3.), ("wave.warp", 65.), ("amp_form.type", 3.), ("amp_env.decay", 1800.), ("amp_env.release", 300.),
+        ("filter_form.type", 2.), ("filter_env.attack", 0.), ("filter_env.decay", 260.), ("filter.type", 5.), ("filter.cutoff", 900.), ("filter.envelope", 3.),
+    ]),
+    ("Moving table", &[
+        ("osc.type", 6.), ("wave.table", 3.), ("wave.position", 30.), ("touch.timbre_shape", 60.), ("filter.type", 6.), ("filter.cutoff", 1800.), ("filter.resonance", 40.), ("tone.bright", 20.),
+        ("filter.envelope", 1.), ("filter_env.attack", 900.), ("filter_env.decay", 2500.), ("amp_env.attack", 60.), ("amp_env.release", 700.),
+    ]),
+    ("Hollow wind", &[
+        ("osc.level", 15.), ("osc.type", 1.), ("noise.colour", 1.), ("noise.level", 80.), ("filter.type", 2.), ("tone.poles", 9.), ("filter.cutoff", 700.), ("filter.resonance", 70.), ("filter.track", 100.),
+        ("filter.envelope", 0.), ("amp_env.attack", 300.), ("amp_env.release", 900.), ("out.level", 3.),
+    ]),
+];
+#[rustfmt::skip]
 const FM: &[(&str, Values)] = &[
     ("Electric piano", &[
         ("op1_env.decay", 2600.), ("op1_env.sustain", 0.), ("op2.ratio", 1.), ("op2_env.decay", 1500.), ("op2_env.sustain", 0.), ("to1.from2", 32.),
@@ -539,6 +566,7 @@ pub fn factory(kind: Kind) -> Vec<Patch> {
         Kind::Wavetable => WAVETABLE,
         Kind::Phase => PHASE,
         Kind::Organ => ORGAN,
+        Kind::Parts => PARTS,
         Kind::Sampler => SAMPLER,
         Kind::Drums => {
             let first = [kit("Studio kit", &STUDIO), kit("Machine kit", &MACHINE)];

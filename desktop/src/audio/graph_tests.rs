@@ -23,6 +23,8 @@ use session::{
 };
 use std::time::Instant;
 
+#[path = "graph_tests/chosen.rs"]
+mod chosen;
 #[path = "graph_tests/union.rs"]
 pub(crate) mod union;
 
@@ -357,7 +359,8 @@ fn song(seed: u64) -> Result<Session> {
             let slot = |d: &mut Dice| {
                 let mut c = Clip {
                     start: 0,
-                    len: 5_000 + d.of(30_000) as u64,
+                    // Never longer than what there is to play.
+                    len: (5_000 + d.of(30_000) as u64).min(clip.len),
                     ..clip.clone()
                 };
                 c.set_cue(|q| q.next = d.one(2).then_some(After::Next));

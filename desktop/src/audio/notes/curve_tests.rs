@@ -50,7 +50,7 @@ fn track(name: &str, expression: Expression) -> Result<session::Track> {
     let mut seq = long(key, expression);
     if let Some(kind) = Kind::ALL.into_iter().find(|k| k.name() == name) {
         let held: &[(&str, f32)] = match kind {
-            Kind::Polysynth | Kind::Wavetable | Kind::Sampler => &[
+            Kind::Polysynth | Kind::Wavetable | Kind::Sampler | Kind::Parts => &[
                 ("amp_env.attack", 0.),
                 ("amp_env.sustain", 100.),
                 ("filter.cutoff", 20_000.),

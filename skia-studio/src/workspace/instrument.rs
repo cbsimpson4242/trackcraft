@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     audio::instruments::{
         dsp::{response, Slow},
-        pictures, Kind, Patch, PADS,
+        parts_picture, pictures, Kind, Patch, PADS,
     },
     studio::{InstrumentPage as Page, Shown},
 };
@@ -31,7 +31,7 @@ fn pictures_of(p: &Patch, groups: &'static [&'static str]) -> Vec<Picture> {
     let mut out = vec![];
     for g in groups {
         let next = match *g {
-            "osc1" => Picture::Wave(1),
+            "osc" | "osc1" => Picture::Wave(1),
             "osc2" => Picture::Wave(2),
             "op1_bend" => Picture::Wave(1),
             "op2_bend" => Picture::Wave(2),
@@ -66,6 +66,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
         Page::Wave => 0.62,
         Page::Slices => 0.42,
         Page::Setup => 0.,
+        // Two oscillators have one more card beside the picture.
+        Page::Waves if s.patch.kind == Kind::Wavetable => 0.3,
+        Page::Waves => 0.42,
         _ if pictures.is_empty() => 0.,
         _ => 0.26,
     };
@@ -87,6 +90,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
             Page::Slices => sampler::wave(d, v, s, (x, y, side, h), accent, false),
             Page::Mixer => sampler::mixer(d, v, s, (x, y, side, h), accent),
+            Page::Waves => waves::stack(d, s, (x, y, side, h), accent),
             _ => zones(d, v, s, x, y, side, h, accent),
         }
         return;
@@ -139,7 +143,54 @@ pub(super) fn trace(
     d.path(&line, 1.8, accent);
     line.clear();
 }
+/// The parts synth, as its own modules show it.
+fn part(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) {
+    let show = |id: &str| {
+        let layout = p.kind.layout();
+        let at = layout.find(id).unwrap_or(0);
+        layout.param(at).show(p.at(at))
+    };
+    // Between two of the points that are there.
+    let along = |all: &[f32], t: f32| {
+        let at = t.clamp(0., 1.) * (all.len() - 1) as f32;
+        let i = (at as usize).min(all.len() - 2);
+        all[i] + (all[i + 1] - all[i]) * (at - i as f32)
+    };
+    match picture {
+        Picture::Wave(_) => {
+            let area = frame(d, area, "Oscillator", &show("osc.type"));
+            let (x, y, w, h) = area;
+            d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
+            let wave = parts_picture::cycle(p);
+            let top = wave.iter().fold(1f32, |a, x| a.max(x.abs()));
+            let line = |t| 0.5 + 0.46 * along(&wave, t) / top;
+            trace(d, area, accent, false, line);
+        }
+        Picture::Filter => {
+            let area = frame(d, area, &show("filter.type"), "Before envelope and keys");
+            let all = parts_picture::response(p);
+            let gain = |f: f32| along(&all, f / parts_picture::HERTZ / (all.len() - 1) as f32);
+            let cutoff = p.get("filter.cutoff").unwrap_or(0.);
+            curve(d, area, accent, cutoff, gain);
+        }
+        Picture::Envelope(g) => {
+            let filter = g == "filter_env";
+            let title = ["Amp envelope", "Filter envelope"][usize::from(filter)];
+            let all = parts_picture::outline(p, filter);
+            let area = frame(d, area, title, &format!("{:.2} s", all.seconds));
+            if let Some(up) = all.up {
+                let (x, y, w, h) = area;
+                d.rect(x + w * up, y, 1., h, 0., LINE_MID);
+            }
+            trace(d, area, accent, true, |t| along(&all.levels, t));
+        }
+        _ => {}
+    }
+}
 fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) {
+    if p.kind == Kind::Parts {
+        return part(d, p, picture, area, accent);
+    }
     let get = |id: String| p.get(&id).unwrap_or(0.);
     match picture {
         Picture::Wave(i) => {
@@ -148,6 +199,9 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
                 _ => format!("Oscillator {i}"),
             };
             let note = match p.kind {
+                Kind::Wavetable if p.waves[i - 1].is_some() => p.waves[i - 1]
+                    .as_ref()
+                    .map_or(String::new(), |w| w.name.clone()),
                 Kind::Wavetable => {
                     let id = format!("osc{i}.table");
                     let layout = p.kind.layout();
@@ -159,6 +213,13 @@ fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32)
             let area = frame(d, area, &title, &note);
             let (x, y, w, h) = area;
             d.rect(x, y + h / 2., w, 1., 0., LINE_ZERO);
+            if p.waves.get(i - 1).is_some_and(Option::is_some) {
+                let place = p.get(&format!("osc{i}.position")).unwrap_or(0.) / 100.;
+                let wave = pictures::stack(p, i, &[place], 257).swap_remove(0);
+                let at = |t: f32| wave[(t * 256.) as usize % wave.len()];
+                trace(d, area, accent, false, |t| 0.5 + 0.46 * at(t));
+                return;
+            }
             trace(d, area, accent, false, |t| {
                 0.5 + 0.46 * pictures::cycle(p, i, t)
             });
@@ -229,7 +290,25 @@ fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
     let get = |id: &str| p.get(id).unwrap_or(0.);
     let (mode, cutoff) = (get("filter.mode") as usize, get("filter.cutoff"));
     let resonance = get("filter.resonance") / 100.;
-    let (x, y, w, h) = frame(d, area, "Filter", "Before envelope and keys");
+    let area = frame(d, area, "Filter", "Before envelope and keys");
+    let open = mode <= 1 && cutoff >= 20_000.;
+    let gain = |f: f32| {
+        if open {
+            1.
+        } else {
+            response(mode, cutoff, resonance, f)
+        }
+    };
+    curve(d, area, accent, cutoff, gain);
+}
+/// Gain over frequency, with a dot at the cutoff.
+fn curve(
+    d: &mut Draw<'_>,
+    (x, y, w, h): Area,
+    accent: u32,
+    cutoff: f32,
+    gain: impl Fn(f32) -> f32,
+) {
     let h = h - 10.;
     let place = |f: f32| x + w * (f / 20.).ln() / 1000f32.ln();
     // From +24 dB at the top to -48 dB.
@@ -239,14 +318,6 @@ fn filter(d: &mut Draw<'_>, p: &Patch, area: Area, accent: u32) {
         d.center(place(f), y + h + 6., 9., label, DIM);
     }
     d.rect(x, y + h * (1. - 48. / 72.), w, 1., 0., GROOVE);
-    let open = mode <= 1 && cutoff >= 20_000.;
-    let gain = |f: f32| {
-        if open {
-            1.
-        } else {
-            response(mode, cutoff, resonance, f)
-        }
-    };
     trace(d, (x, y, w, h), accent, true, |t| {
         level(gain(20. * 1000f32.powf(t)))
     });

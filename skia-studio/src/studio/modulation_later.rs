@@ -7,6 +7,11 @@ use super::*;
 /// What the settings of the later kinds are for.
 pub(super) const ABOUT: &[(&str, &str)] = &[
     (
+        "Own table",
+        "Take the shapes from a wavetable of this project in place of a set",
+    ),
+    ("Load table", "Choose a file of single cycles as the shapes"),
+    (
         "Overlap",
         "What a note does that comes while another is held",
     ),
@@ -97,6 +102,7 @@ pub(super) const ABOUT: &[(&str, &str)] = &[
     ("Voices", "How many places there are"),
     ("Voice", "The place whose amount Level sets"),
     ("Spread", "How the places are told apart"),
+    ("Random", "Draw the same places for every note, or new ones"),
     ("Take in", "What goes through the curve"),
     (
         "Reads",
@@ -627,6 +633,9 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
         Kind::Scan => p[8] = model::LEAST,
         _ => {}
     }
+    // One that reads a wavetable of the project shows what is in it.
+    let table = m.waves.as_ref().and_then(|w| w.table());
+    let table = table.as_deref();
     let step = all / points as f64;
     let mut out = Vec::with_capacity(points);
     let mut held = false;
@@ -637,11 +646,13 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
             beat: at * 2. / fs,
             tempo: 2. / fs,
         };
-        s.advance(m.kind, &p, &now, if i == 0 { 0. } else { step as f32 }, &[]);
+        let dt = if i == 0 { 0. } else { step as f32 };
+        s.advance_on(table, m.kind, &p, &now, dt, &[]);
         if i == 0 {
             let note = Struck {
                 touch: [1., 0.],
                 lift: None,
+                stack: [0; 2],
                 key: 60.,
                 velocity: 1.,
                 seed: 1,
@@ -657,7 +668,14 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
         if !m.kind.feeds().is_empty() {
             s.join(m.kind, &p, &[0.; 4], [false; 4], &now, 0);
         }
-        out.push(s.read(m.kind, &p, &now, seed(m.id))[0]);
+        out.push(match table {
+            Some(_) => {
+                let mut all = [0.; 1];
+                s.give_on(table, m.kind, &p, &now, seed(m.id), &mut all);
+                all[0]
+            }
+            None => s.read(m.kind, &p, &now, seed(m.id))[0],
+        });
     }
     Some(out)
 }

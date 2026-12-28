@@ -7,7 +7,7 @@ use super::text::Kind as Mark;
 use crate::{
     audio::{
         automation::{knob_scale, Knob},
-        instruments::{self, percussion, ENGINES, KNOBS, PADS, PAD_SIZE},
+        instruments::{self, percussion, ENGINES, KNOBS, PADS},
         modular, modulation, sound,
     },
     session::{self, notefx, rig, Fx},
@@ -177,15 +177,15 @@ impl Thing {
             Self::Instrument(k) => {
                 let layout = k.layout();
                 // The pads of the drum machine are alike, and one stands for all.
-                let count = match k {
-                    instruments::Kind::Drums => layout.len() - (PADS - 1) * PAD_SIZE,
-                    _ => layout.len(),
+                let others = |i: &usize| {
+                    let pads = instruments::pad_place(1, 0)..instruments::pad_place(PADS, 0);
+                    k != instruments::Kind::Drums || !pads.contains(i)
                 };
                 let row = |i| Fact {
                     group: Some(layout.title(i).into()),
                     ..setting(layout.param(i).name, of_instrument(layout.param(i)))
                 };
-                (0..count).map(row).collect()
+                (0..layout.len()).filter(others).map(row).collect()
             }
             Self::Container(k) => sounds(rig::Rig::new(k).specs()),
             Self::Way(_) => vec![],

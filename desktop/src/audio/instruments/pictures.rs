@@ -9,6 +9,7 @@ use super::{
     percussion::{Hit, Strike},
     Kind, Patch, RATE,
 };
+use crate::audio::modular::dsp::{table, Blend};
 
 /// One cycle of oscillator or operator `i` from 1, at `t` from 0 to 1.
 pub fn cycle(p: &Patch, i: usize, t: f32) -> f32 {
@@ -21,6 +22,7 @@ pub fn cycle(p: &Patch, i: usize, t: f32) -> f32 {
         ),
         Kind::Wavetable => analog::table_picture(
             get(&format!("osc{i}.table")) as usize,
+            Blend::of(get("waves.blend")),
             get(&format!("osc{i}.position")) / 100.,
             t,
         ),
@@ -30,6 +32,28 @@ pub fn cycle(p: &Patch, i: usize, t: f32) -> f32 {
             t,
         ),
     }
+}
+/// One cycle of `n` points for each of the places in the table that oscillator
+/// `i` from 1 reads. Places go from 0 to 1.
+pub fn stack(p: &Patch, i: usize, places: &[f32], n: usize) -> Vec<Vec<f32>> {
+    let get = |id: &str| p.get(id).unwrap_or(0.);
+    let own = p.waves.get(i - 1).and_then(|w| w.as_ref()?.table());
+    let how = Blend::of(match p.kind {
+        Kind::Parts => get("wave.blend"),
+        _ => get("waves.blend"),
+    });
+    let table = match (&own, p.kind) {
+        (Some(own), _) => Some(&**own),
+        (None, Kind::Parts) => Some(table(get("wave.table") as usize)),
+        _ => None,
+    };
+    let set = get(&format!("osc{i}.table")) as usize;
+    let one = |at: f32, t: f32| match table {
+        Some(table) => table.blend(how, at, t, table.top(1. / 512.)),
+        None => analog::table_picture(set, how, at, t),
+    };
+    let line = |at: &f32| (0..n).map(|k| one(*at, k as f32 / n as f32)).collect();
+    places.iter().map(line).collect()
 }
 /// The envelope in the group `prefix`.
 pub fn envelope(p: &Patch, prefix: &str) -> Adsr {

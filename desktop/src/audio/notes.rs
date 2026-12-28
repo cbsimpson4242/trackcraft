@@ -565,6 +565,8 @@ impl Voice {
             seed: session::notefx::hash(self.id, 0) as u32,
             touch: [0.; 2],
             lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
+            // The older instruments have no stacks.
+            stack: [0; 2],
         }
     }
 }

@@ -20,6 +20,7 @@
 //! delay is exactly one sample and results never depend on block size. "Line
 //! in" and "Line out" close longer loops in the same way.
 #![allow(dead_code, unused_imports)] // Classic loads patches but does not edit them.
+use super::wavetable::Own;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -33,6 +34,7 @@ mod factory;
 mod kinds;
 #[cfg(test)]
 mod legacy;
+pub(super) mod part;
 mod remarks;
 mod run;
 mod sample;
@@ -46,7 +48,7 @@ pub use engine::{Engine, Keys, Said, Saying, Touch};
 pub use factory::{effect as preset_is_effect, notes as preset_is_notes, PRESETS};
 #[cfg(test)]
 use kinds::Info;
-pub use kinds::{Family, Kind, Normal, Port, Signal, POINT, POINTS, STEPS, STEP_HEAD};
+pub use kinds::{Family, Kind, Normal, Port, Signal, POINT, POINTS, STEPS, STEP_HEAD, TABLES};
 pub use remarks::{Frame as Region, Note as Remark, MAX_REMARKS, MAX_TEXT};
 pub use run::curve;
 pub use sample::{Sample, MAX_SECONDS};
@@ -77,7 +79,7 @@ const MAX_PARAMS: usize = 6 + 1 + POINTS * POINT;
 const MAX_FILE: usize = 32 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "Stored", into = "Stored")]
 pub struct Node {
     /// Stable cable address, unique within the patch.
     pub id: u16,
@@ -86,17 +88,78 @@ pub struct Node {
     pub kind: Kind,
     pub params: Vec<f32>,
     /// Place on the canvas in grid units. Without one the editor finds it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<[i16; 2]>,
     /// Shown instead of the kind's name.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<Sample>,
+    /// A wavetable of the user's own in the place of the chosen one.
+    pub waves: Option<Own>,
     /// Takes root and scale from the key of the project, for the modules that
     /// have any.
-    #[serde(default, skip_serializing_if = "is_default")]
     pub tonal: bool,
+}
+/// The same in a file. Settings that a kind has gained are only written where
+/// they do something.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    id: u16,
+    on: bool,
+    kind: Kind,
+    params: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<[i16; 2]>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample: Option<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waves: Option<Own>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    tonal: bool,
+}
+impl From<Stored> for Node {
+    fn from(s: Stored) -> Self {
+        let mut params = s.params;
+        let specs = s.kind.info().params;
+        // A file with fewer than it can have is refused by `Patch::check`.
+        if (s.kind.first_settings()..specs.len()).contains(&params.len()) {
+            params.extend(specs[params.len()..].iter().map(|s| s.default));
+        }
+        Self {
+            id: s.id,
+            on: s.on,
+            kind: s.kind,
+            params,
+            at: s.at,
+            name: s.name,
+            sample: s.sample,
+            waves: s.waves,
+            tonal: s.tonal,
+        }
+    }
+}
+impl From<Node> for Stored {
+    fn from(n: Node) -> Self {
+        let mut params = n.params;
+        let specs = n.kind.info().params;
+        while params.len() > n.kind.first_settings()
+            && specs.get(params.len() - 1).map(|s| &s.default) == params.last()
+        {
+            params.pop();
+        }
+        Self {
+            id: n.id,
+            on: n.on,
+            kind: n.kind,
+            params,
+            at: n.at,
+            name: n.name,
+            sample: n.sample,
+            waves: n.waves,
+            tonal: n.tonal,
+        }
+    }
 }
 impl Node {
     pub fn new(kind: Kind) -> Self {
@@ -108,6 +171,7 @@ impl Node {
             at: None,
             name: String::new(),
             sample: None,
+            waves: None,
             tonal: false,
         }
     }
@@ -117,6 +181,10 @@ impl Node {
         } else {
             &self.name
         }
+    }
+    /// Lines of its unison.
+    fn lines(&self) -> usize {
+        self.kind.choir().map_or(1, |i| self.params[i] as usize)
     }
     /// The pitch input starts from the played note.
     fn follows(&self) -> bool {
@@ -173,6 +241,13 @@ pub struct Patch {
     pub detune: f32,
     #[serde(skip_serializing_if = "is_default")]
     pub spread: f32,
+    /// A patch with one voice only moves on to another key while one is down.
+    #[serde(skip_serializing_if = "is_default")]
+    pub legato: bool,
+    /// The envelope whose end is that of a voice. Without one, a voice waits
+    /// until all of them have closed.
+    #[serde(skip_serializing_if = "is_default")]
+    pub closes: Option<u16>,
     /// Pages of remote controls, where they are not the usual ones.
     #[serde(skip_serializing_if = "crate::session::control::Book::is_empty")]
     pub remotes: crate::session::control::Book,
@@ -201,6 +276,8 @@ impl Default for Patch {
             stack: 1,
             detune: 0.,
             spread: 0.,
+            legato: false,
+            closes: None,
             remotes: Default::default(),
             remarks: vec![],
             regions: vec![],
@@ -269,6 +346,9 @@ impl Patch {
                     && n.name.chars().count() <= MAX_NAME
                     && !n.name.contains(char::is_control)
                     && (n.sample.is_none() || n.kind.records())
+                    && n.waves
+                        .as_ref()
+                        .is_none_or(|w| n.kind.tabled().is_some() && w.valid())
                     && (!n.tonal || n.kind.tonal()),
                 "{} cannot be shown",
                 n.kind.name()
@@ -616,13 +696,22 @@ impl Patch {
         let same = |(a, b): (&Node, &Node)| {
             (a.id, a.kind, a.on) == (b.id, b.kind, b.on) && plain(a) == plain(b)
         };
-        let rest = |p: &Self| (p.enabled, p.voices, p.oversample, p.stack);
+        let rest = |p: &Self| (p.enabled, p.voices, p.oversample, p.stack, p.legato);
         rest(self) == rest(other)
+            && self.closer() == other.closer()
             && (self.glide_ms, self.detune, self.spread)
                 == (other.glide_ms, other.detune, other.spread)
             && self.cables == other.cables
             && self.nodes.len() == other.nodes.len()
             && self.nodes.iter().zip(&other.nodes).all(same)
+    }
+    /// The one envelope that ends voices, while it is there.
+    pub fn closer(&self) -> Option<u16> {
+        self.closes.filter(|id| self.closers().any(|n| n.id == *id))
+    }
+    /// What could be that envelope.
+    pub fn closers(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().filter(|n| n.kind.holds())
     }
     /// Which of the large pictures a node writes, if one is left for it.
     pub fn picture(&self, id: u16) -> Option<usize> {

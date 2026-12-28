@@ -100,6 +100,18 @@ Sound needs time to leave the computer and come back. Connect an output to an in
 - Export with <file.export-live>. The song plays once from start to end, as the effect cannot go faster.
 A synthesizer works the same way with a [device.HardwareSynth|hardware instrument], which sends it the notes of the track.
 
+# guide.wavetables
+title: Wavetables of your own
+see: instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, page.audio
+A wavetable is a row of single cycles. An oscillator repeats one of them at the pitch of the note, and moving through the row changes the tone. Beside the built-in tables you can use your own; they are kept inside the project.
+- On the Wavetables page of an instrument, “Load file” takes a WAV, AIFF or FLAC file with one cycle after the other. Most have 2048 or 256 samples in each cycle; for others set “Row length”. A file with a single cycle works too.
+- “Cut a table” makes one from any clip. It finds the pitch, goes along the sound, and turns each place into a cycle. Mark a region of the clip first to use only that part. It needs a sound with one clear note.
+- The picture shows the cycles behind each other, and the bright one is what plays at the present position.
+- A table that is in the project can be used in several places. A click on “Table” goes through all of them. One that nothing uses any more leaves the project; undo brings it back.
+- In the patch canvas, <patch.record> gives a table to the module that has the focus. The Shape scan modulator has “Own table” for the same.
+Every table is made ready for low and high notes, so bright cycles stay clean up to the top of the keyboard.
+! audio.waves
+
 # guide.help
 title: Using the help
 see: guide.window, guide.keyboard, panel.shortcuts, page.settings

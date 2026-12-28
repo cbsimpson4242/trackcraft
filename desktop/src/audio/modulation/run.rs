@@ -23,7 +23,9 @@ use crate::{
     audio::{
         automation::{self, Data, Line, Owner, Param, Visit, TICK},
         instruments::Lane,
+        modular::dsp::Table,
         notes::Touch,
+        plugins::Opened,
         sound::Spec,
         BLOCK,
     },
@@ -63,6 +65,8 @@ pub(super) struct Unit {
     pub noted: bool,
     /// Routes lead to its settings.
     pub moved: bool,
+    /// The wavetable it reads, if it has one of its own.
+    pub waves: Option<Arc<Table>>,
 }
 pub(super) struct Setting {
     pub spec: &'static Spec,
@@ -155,10 +159,7 @@ impl Plan {
             },
             _ => false,
         };
-        let voiced = lane.is_some_and(|l| {
-            let hosted = l.plugin.as_ref().is_some_and(|p| p.instrument()) && !l.bypass;
-            !hosted
-        });
+        let guest = lane.and_then(|l| l.plugin.as_ref().filter(|p| p.instrument() && !l.bypass));
         let on = |i: usize| all.list[i].on && stands(all.list[i].home);
         let known = |to: &Param| {
             automation::info(s, owner, to).is_some() && super::refusal(s, owner, to).is_none()
@@ -220,6 +221,7 @@ impl Plan {
                 inputs,
                 noted: m.noted(),
                 moved: false,
+                waves: m.waves.as_ref().and_then(|w| w.table()),
             });
             for (v, spec) in params.iter().zip(m.kind.specs()) {
                 out.settings.push(Setting {
@@ -322,16 +324,18 @@ impl Plan {
         if out.units.is_empty() {
             return None;
         }
-        if let Some(l) = lane.filter(|_| voiced) {
-            out.share(l, alone);
+        if let Some(l) = lane {
+            let always = alone && guest.is_none();
+            out.share(l, always, guest.map(|p| p.has()));
         }
         let wires = 0..out.wires.len() as u16;
         let line = |w: &u16| out.wires[*w as usize].quick == Some(Reach::Line);
         out.quick = wires.filter(line).collect();
         Some(out)
     }
-    /// Work out what each voice has to do for itself.
-    fn share(&mut self, l: &crate::session::Lane, alone: bool) {
+    /// Work out what each voice has to do for itself. The notes of a hosted
+    /// instrument only do so for parameters that it lets be moved for each.
+    fn share(&mut self, l: &crate::session::Lane, alone: bool, guest: Option<&Opened>) {
         let mut needed = vec![false; self.wires.len()];
         for t in &mut self.targets {
             let mut all = t.wires.iter().chain(&t.quick);
@@ -340,9 +344,16 @@ impl Plan {
             let own = |w: &u16| self.wires[*w as usize].quick != Some(Reach::Line);
             let quick = t.quick.iter().any(own);
             let always = alone || quick || matches!(t.param, Param::Voice(_));
-            t.seat = Seat::of(&t.param)
-                .filter(|_| noted || always)
-                .and_then(|seat| seat.within(l, &t.param));
+            t.seat = match (guest, &t.param) {
+                (None, _) => Seat::of(&t.param)
+                    .filter(|_| noted || always)
+                    .and_then(|seat| seat.within(l, &t.param)),
+                (Some(has), Param::Plugin { id, .. }) => {
+                    let moves = noted && has.moves_notes(*id);
+                    moves.then_some(Seat::Plug(*id))
+                }
+                _ => None,
+            };
             if t.seat.is_some() {
                 let all = t.wires.iter().chain(&t.quick);
                 all.for_each(|w| needed[*w as usize] = true);
@@ -407,6 +418,11 @@ impl Plan {
                 Step::Wire(w) => needed[w as usize] && self.wires[w as usize].noted,
             })
             .collect();
+    }
+    /// Whether that is for the notes of a hosted instrument.
+    pub fn hosts(&self) -> bool {
+        let mut all = self.targets.iter();
+        all.any(|t| matches!(t.seat, Some(Seat::Plug(_))))
     }
     /// Whether voices have anything to work out.
     pub(super) fn voiced(&self) -> bool {
@@ -553,14 +569,14 @@ impl Cells {
                         self.outs[u.out] = x.clamp(-16., 16.);
                         continue;
                     }
-                    state.advance(u.kind, p, now, dt, &[]);
+                    state.advance_on(u.waves.as_deref(), u.kind, p, now, dt, &[]);
                     if u.fed {
                         let x = u.inputs.map(input);
                         let wired = u.inputs.map(|x| x.is_some());
                         state.join(u.kind, p, &x, wired, now, u.seed);
                     }
                     let out = &mut self.outs[u.out..u.out + u.outs];
-                    state.give(u.kind, p, now, u.seed, out);
+                    state.give_on(u.waves.as_deref(), u.kind, p, now, u.seed, out);
                 }
                 Step::Wire(n) => {
                     let w = &plan.wires[n as usize];
@@ -586,7 +602,7 @@ impl Cells {
             if let Step::Unit(n) = *step {
                 let u = &plan.units[n as usize];
                 let p = &self.plain[u.first..u.first + u.count];
-                self.states[n as usize].advance(u.kind, p, now, dt, &[]);
+                self.states[n as usize].advance_on(u.waves.as_deref(), u.kind, p, now, dt, &[]);
             }
         }
     }
@@ -1204,6 +1220,7 @@ impl Engine {
             let struck = Struck {
                 touch: self.touch,
                 lift: None,
+                stack: [0; 2],
                 key: key as f32,
                 velocity: velocity.min(127) as f32 / 127.,
                 seed: hash(frame, key as u64) as u32,

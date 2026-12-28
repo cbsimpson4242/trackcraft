@@ -9,8 +9,8 @@ use crate::{
     audio::{
         automation::Place,
         instruments::{
-            factory, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_ZONES, PADS, PAD_SIZE, SAMPLE,
-            TURNS,
+            factory, room, shows, unfold, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_VOICES,
+            MAX_ZONES, PADS, PAD_SIZE, SAMPLE, STACKED, TURNS,
         },
     },
     bridge::Tool,
@@ -23,6 +23,8 @@ use crate::{
 use std::sync::Arc;
 #[path = "sampler.rs"]
 pub mod sampler;
+#[path = "waves.rs"]
+pub(in crate::studio) mod waves;
 
 const SLOTS: usize = 32;
 const BANK: usize = 16;
@@ -32,11 +34,13 @@ const GESTURE: Duration = Duration::from_millis(1500);
 /// Cards of settings that share a page, by the first part of their ids.
 type Section = (&'static str, &'static [&'static str]);
 const SYNTH: &[Section] = &[
-    ("Oscillators", &["osc1", "osc2", "mix"]),
+    ("Oscillators", &["osc1", "osc2", "mix", "waves"]),
     ("Unison, amp", &["unison", "amp_env", "out"]),
     ("Filter", &["filter", "filter_env", "touch"]),
-    ("LFO 1, voices", &["lfo1", "lfo1_to", "voice"]),
+    ("LFO 1, voices", &["lfo1", "lfo1_to", "voice", "stack"]),
     ("LFO 2", &["lfo2", "lfo2_to"]),
+    ("Pair, filter 2", &["pair", "filter2", "paths"]),
+    ("Envelope 3", &["env3", "env3_to", "curves", "play"]),
 ];
 const FM: &[Section] = &[
     ("Operator 1", &["op1", "op1_env", "to1"]),
@@ -45,7 +49,7 @@ const FM: &[Section] = &[
     ("Operator 4", &["op4", "op4_env", "to4"]),
     ("Filter, noise", &["filter", "filter_env", "extra"]),
     ("LFO", &["lfo1", "lfo1_to"]),
-    ("Voices", &["voice", "feel"]),
+    ("Voices", &["voice", "stack", "feel"]),
 ];
 const PHASE: &[Section] = &[
     ("Operator 1", &["op1", "op1_bend", "op1_env"]),
@@ -56,23 +60,41 @@ const PHASE: &[Section] = &[
     ("Bend, noise", &["bend_env", "extra"]),
     ("Filter", &["filter", "filter_env"]),
     ("LFO", &["lfo1", "lfo1_to"]),
-    ("Voices", &["voice", "feel"]),
+    ("Voices", &["voice", "stack", "feel"]),
 ];
 const ORGAN: &[Section] = &[
     ("Drawbars", &["low", "high", "percussion"]),
-    ("Speaker, keys", &["speaker", "keys", "out"]),
+    ("Speaker, keys", &["speaker", "keys", "out", "stack"]),
 ];
 const SAMPLER: &[Section] = &[
     ("Playback", &["play", "amp_env", "voice", "more"]),
-    ("Filter", &["filter", "filter_env", "touch"]),
+    ("Filter, stack", &["filter", "filter_env", "touch", "stack"]),
     ("LFO, pitch", &["lfo1", "lfo1_to", "pitch_env"]),
     ("Motion", &["motion", "cycle", "fragments"]),
     ("Grains, bins", &["grains", "spray", "spectral"]),
 ];
 const DRUM: &[Section] = &[
     ("Drum", &["hit", "knob", "out"]),
-    ("Filter, voices", &["filter", "filter_env", "voice"]),
+    (
+        "Filter, voices",
+        &["filter", "filter_env", "voice", "stack"],
+    ),
 ];
+const PARTS: &[Section] = &[
+    ("Oscillator", &["osc", "wave", "unison", "sub"]),
+    ("Filter", &["filter", "tone", "filter_form", "filter_env"]),
+    ("Amp, noise", &["amp_form", "amp_env", "noise", "out"]),
+    ("Voices", &["voice", "stack", "touch"]),
+];
+const KIT: &[Section] = &[("Voices", &["stack"])];
+/// Controls ahead of the settings on a page of settings.
+fn ahead(kind: Kind) -> usize {
+    if kind == Kind::Parts {
+        5
+    } else {
+        4
+    }
+}
 fn sections(kind: Kind) -> &'static [Section] {
     match kind {
         Kind::Polysynth | Kind::Wavetable => SYNTH,
@@ -80,8 +102,9 @@ fn sections(kind: Kind) -> &'static [Section] {
         Kind::Phase => PHASE,
         Kind::Organ => ORGAN,
         Kind::Sampler => SAMPLER,
-        Kind::Drums => &[],
+        Kind::Drums => KIT,
         Kind::Drum => DRUM,
+        Kind::Parts => PARTS,
     }
 }
 
@@ -99,6 +122,8 @@ pub enum Page {
     /// Strips of a bank of pads.
     Mixer,
     Settings(usize),
+    /// The table that an oscillator reads.
+    Waves,
     Presets,
 }
 impl Page {
@@ -115,10 +140,12 @@ impl Page {
             _ => &[],
         };
         let rest = (0..sections(kind).len()).map(Self::Settings);
+        let waves = (!kind.tables().is_empty()).then_some(Self::Waves);
         first
             .iter()
             .copied()
             .chain(rest)
+            .chain(waves)
             .chain([Self::Presets])
             .collect()
     }
@@ -132,6 +159,7 @@ impl Page {
             Self::Pads => "Pads",
             Self::Mixer => "Pad mixer",
             Self::Settings(i) => sections(kind).get(i).map_or("-", |s| s.0),
+            Self::Waves => "Wavetables",
             Self::Presets => "Presets",
         }
     }
@@ -173,6 +201,7 @@ pub(in crate::studio) struct Editor {
     file: Option<PathBuf>,
     /// The pictures of zones and pads.
     more: sampler::State,
+    pub waves: waves::State,
     /// Revision, page and control of the last change, and when.
     last: Option<(u64, usize, usize, Instant)>,
 }
@@ -191,6 +220,11 @@ impl Editor {
     pub fn show_rack(&mut self) {
         (self.open, self.rack) = (false, true);
     }
+    /// The file list opens anew, for whoever says so afterwards.
+    pub fn forget(&mut self) {
+        self.wants = None;
+        self.waves.forget();
+    }
     pub fn loading(&self) -> bool {
         self.job.is_some() || !self.waiting.is_empty()
     }
@@ -203,6 +237,8 @@ pub struct Shown<'a> {
     pub page: Page,
     pub pad: usize,
     pub zone: usize,
+    /// The oscillator whose table is on show.
+    pub osc: usize,
     /// Cards of settings on this page.
     pub groups: &'static [&'static str],
     pub sight: sampler::Sight<'a>,
@@ -226,7 +262,8 @@ fn store(dir: &Path, slot: usize, patch: &Patch, bank: &Bank) -> Result<()> {
     );
     std::fs::create_dir_all(dir)?;
     let [plain, project] = slot_paths(dir, slot);
-    if bank.is_empty() {
+    // A table is long, and a project keeps it better.
+    if bank.is_empty() && patch.waves.iter().all(Option::is_none) {
         let data = serde_json::to_vec_pretty(patch)?;
         return session::atomic_file(&plain, false, |f| {
             use std::io::Write;
@@ -359,6 +396,7 @@ impl Studio {
             page,
             pad: e.pad.min(PADS - 1),
             zone,
+            osc: e.waves.at(patch.kind),
             groups: match page {
                 Page::Settings(i) => sections(patch.kind).get(i).map_or(&[], |s| s.1),
                 _ => &[],
@@ -378,6 +416,9 @@ impl Studio {
             Page::Settings(_) => {
                 out.push(tool("Instrument", "Preset", short(&p.name), false));
                 out.push(tool("Instrument", "Listen", "", false));
+                if p.kind == Kind::Parts {
+                    out.push(tool("Instrument", "To a patch", "", false));
+                }
                 for i in self.inst_params(s) {
                     let layout = p.kind.layout();
                     let param = layout.param(i);
@@ -389,7 +430,12 @@ impl Studio {
                         _ => "Settings",
                     };
                     let value = p.at(i);
+                    let own = p.kind.tables().iter().position(|t| *t == id);
+                    let own = own.and_then(|o| p.waves[o].as_ref());
                     match p.knob_name(i) {
+                        _ if own.is_some() => {
+                            out.push(tool(title, param.name, waves::named(own), true))
+                        }
                         Some("-") => out.push(tool(title, "-", "", false)),
                         // What it usually is depends on the drum.
                         Some(name) => out.push(tool(title, name, param.show(value), false)),
@@ -399,6 +445,12 @@ impl Studio {
                             param.show(value),
                             value != param.default,
                         )),
+                    }
+                    if id == "stack.voices" {
+                        let (notes, each) = room(p);
+                        let plural = if notes == 1 { "note" } else { "notes" };
+                        let text = format!("{notes} {plural} x {each}");
+                        out.push(tool("Voice stack", "Most voices", text, each > 1));
                     }
                 }
             }
@@ -625,13 +677,14 @@ impl Studio {
                     out.push(tool("Sampler file", "Program", name, false));
                 }
             }
+            Page::Waves => out.extend(self.waves_tools(s)),
             _ => out.extend(self.more_tools(s)),
         }
         out
     }
     /// Samples and pads stay when only settings are recalled.
     fn is_preset(&self, p: &Patch, f: &Patch) -> bool {
-        p.values() == f.values()
+        p.values() == f.values() && p.waves == f.waves
     }
     /// Positions of the settings on this page, in the order they are shown.
     fn inst_params(&self, s: Shown<'_>) -> Vec<usize> {
@@ -640,10 +693,25 @@ impl Studio {
         for prefix in s.groups {
             out.extend((0..layout.len()).filter(|&i| {
                 let id = layout.id(i);
-                id.split_once('.').is_some_and(|(a, _)| a == *prefix)
+                let here = id.split_once('.').is_some_and(|(a, _)| a == *prefix);
+                here && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
             }));
         }
         out
+    }
+    /// The setting behind a control, which is none for the one that only counts
+    /// voices.
+    fn inst_setting(&self, s: Shown<'_>, i: usize) -> Option<usize> {
+        let mut i = i.checked_sub(ahead(s.patch.kind))?;
+        let all = self.inst_params(s);
+        let layout = s.patch.kind.layout();
+        if let Some(at) = all.iter().position(|k| layout.id(*k) == "stack.voices") {
+            if i == at + 1 {
+                return None;
+            }
+            i -= usize::from(i > at);
+        }
+        all.get(i).copied()
     }
     /// Change the instrument as one undo step, with its samples.
     fn inst_edit(
@@ -700,6 +768,7 @@ impl Studio {
         // The drum voice comes before the sampler and the drum machine.
         let order = |k: &Kind| match k {
             Kind::Drum => (Kind::Sampler as usize, 0),
+            Kind::Parts => (Kind::Phase as usize, 2),
             k => (*k as usize, 1),
         };
         let mut kinds = Kind::ALL;
@@ -833,6 +902,7 @@ impl Studio {
                 self.inst_listen();
                 return Ok(());
             }
+            (Page::Settings(_), 4) if kind == Kind::Parts => return self.unfold_instrument(),
             _ => {}
         }
         match page {
@@ -840,14 +910,69 @@ impl Studio {
                 self.more_page(i - 2, d, fine)
             }
             Page::Settings(_) => {
-                let params = self.inst_params(s);
-                let k = *params.get(i - 4).context("Control changed")?;
+                let Some(k) = self.inst_setting(s, i) else {
+                    let (notes, each) = room(s.patch);
+                    self.status = format!(
+                        "{notes} at once with {each} voices each   •   There are {MAX_VOICES} voices, and a stack counts in full"
+                    );
+                    return Ok(());
+                };
                 self.inst_param(i, k, d, fine)
             }
+            Page::Waves => self.waves_page(i - 2, d, fine),
             Page::Pads => self.inst_pads(i, d, fine, pad),
             Page::Zones => self.inst_zones(i, d, fine, zone),
             Page::Presets => self.inst_presets(i, d, &sounds()?),
         }
+    }
+    /// Why the instrument cannot become a patch now.
+    pub(crate) fn unfold_refusal(&self) -> Option<&'static str> {
+        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let patch = l.sequence.as_ref().and_then(|s| s.patch.as_ref());
+        if patch.is_none_or(|p| p.kind != Kind::Parts) {
+            return Some("Only the parts synth can become a patch");
+        }
+        if patch.is_some_and(|p| room(p).1 > 1) {
+            return Some(STACKED);
+        }
+        let full = !l.modular.nodes.is_empty();
+        full.then_some("This track has a patch already. Delete its modules first")
+    }
+    /// Put a patch that sounds the same in the place of the instrument, and
+    /// show it.
+    pub(crate) fn unfold_instrument(&mut self) -> Result<()> {
+        ensure!(
+            !self.recording() && !self.midi_recording(),
+            "Stop recording first"
+        );
+        if let Some(why) = self.unfold_refusal() {
+            anyhow::bail!(why);
+        }
+        self.finish_write();
+        let base = self.now.clone();
+        let told = match unfold(&mut self.now.session, self.now.track) {
+            Ok(told) => told,
+            Err(e) => {
+                self.now = base;
+                return Err(e);
+            }
+        };
+        self.commit(base);
+        self.rebuild()?;
+        self.action(Action::Tab(Tab::Tools(11)))?;
+        let mut said = String::from("The instrument is a patch now • Ctrl+Z to undo");
+        if told.fewer {
+            said.push_str(" • It has 32 voices at most");
+        }
+        if told.together > 0 {
+            said.push_str(" • Modulators that went by single notes move all notes alike");
+        }
+        if told.left > 0 {
+            let what = plural(told.left, "movement");
+            said.push_str(&format!(" • {what} found no setting in the patch"));
+        }
+        self.status = said;
+        Ok(())
     }
     /// The parameter behind a control of these pages.
     pub(super) fn inst_target(&self, i: usize) -> Option<Param> {
@@ -856,9 +981,10 @@ impl Studio {
         let at = |i: usize| crate::audio::instruments::pad_place(s.pad, i);
         let place = match (s.page, i) {
             (Page::Settings(_), _) => {
-                let at = *self.inst_params(s).get(i.checked_sub(4)?)?;
+                let at = self.inst_setting(s, i)?;
                 (s.patch.knob_name(at) != Some("-")).then_some(at)?
             }
+            (Page::Waves, _) => self.waves_target(s, i.checked_sub(2)?)?,
             (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => at(crate::audio::instruments::MODEL),
             (Page::Pads, 14..=19) if s.patch.pad_model(s.pad) > 0 => {
                 let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
@@ -897,6 +1023,12 @@ impl Studio {
             ensure!(
                 p.knob_name(k) != Some("-"),
                 "This sound does not use that knob"
+            );
+            let id = p.kind.layout().id(k);
+            let own = p.kind.tables().iter().position(|t| *t == id);
+            ensure!(
+                own.is_none_or(|o| p.waves[o].is_none()),
+                "It reads a table of the project. The Wavetables page changes it"
             );
             let next = param.turn(p.at(k), d, fine);
             if p.kind == Kind::Drum && param.id == "model" {
@@ -1170,6 +1302,9 @@ impl Studio {
     /// Take a file for the instrument, if one of its pages asked for it or is
     /// in front. A sample dropped on a pad goes there.
     pub(in crate::studio) fn inst_takes(&mut self, path: &Path) -> Result<bool> {
+        if self.waves_takes(path)? {
+            return Ok(true);
+        }
         let wants = self.midi.inst.wants.take();
         let picked = wants.filter(|_| self.panel.browser.is_some());
         let several = Format::of(path).is_some() && path.is_file();
@@ -1439,7 +1574,27 @@ mod tests {
         for kind in Kind::ALL {
             let mut a = studio(kind)?;
             let mut seen = std::collections::HashSet::new();
-            for page in 0..Page::all(kind).len() {
+            // What the synth of parts shows depends on the types it is built from.
+            const TYPES: &[&str] = &[
+                "osc.type",
+                "filter.type",
+                "filter_form.type",
+                "amp_form.type",
+            ];
+            let builds = if kind == Kind::Parts { 7 } else { 1 };
+            for (page, build) in
+                (0..Page::all(kind).len()).flat_map(|p| (0..builds).map(move |b| (p, b)))
+            {
+                if kind == Kind::Parts {
+                    a.midi_edit("Types", |s| {
+                        let patch = s.patch.as_mut().unwrap();
+                        for id in TYPES {
+                            let most = kind.layout().param(kind.layout().find(id).unwrap()).max;
+                            assert!(patch.set(id, (build as f32).min(most)));
+                        }
+                        Ok(())
+                    })?;
+                }
                 a.midi.inst.page = page;
                 let tools = a.midi_tools();
                 let shown = a.inst().unwrap().page;
@@ -1464,8 +1619,11 @@ mod tests {
                 for (i, t) in tools.iter().enumerate() {
                     // Files are tested against private folders.
                     let files = shown == Page::Presets && ["Save", "Load"].contains(&&*t.label);
-                    let browse = ["Load sample", "Add sample", "Add folder"].contains(&&*t.label);
-                    if files || (browse && i > 0) || i == 1 {
+                    let browse = ["Load sample", "Add sample", "Add folder", "Load file"]
+                        .contains(&&*t.label);
+                    // This one has a test of its own.
+                    let patch = t.label == "To a patch";
+                    if files || patch || (browse && i > 0) || i == 1 {
                         continue;
                     }
                     for d in [1, -1, -1] {
@@ -1484,6 +1642,83 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_synth_of_parts_becomes_a_patch_and_comes_back() -> Result<()> {
+        let mut a = studio(Kind::Parts)?;
+        a.midi_tool(find(&a, "Type"), 1)?;
+        let i = find(&a, "To a patch");
+        let steps = a.undo.len();
+        a.midi_tool(i, 1)?;
+        assert_eq!(a.undo.len(), steps + 1);
+        let lane = &a.now.session.tracks[a.now.track].lane;
+        assert!(lane.modular.active() && lane.modular.nodes.len() > 10);
+        assert!(
+            a.patch_ready() && a.status.contains("Ctrl+Z"),
+            "{}",
+            a.status
+        );
+        // Not twice, and not over a patch that is there.
+        assert!(a.unfold_refusal().is_some() && a.unfold_instrument().is_err());
+        a.action(Undo)?;
+        assert!(a.now.session.tracks[a.now.track]
+            .lane
+            .modular
+            .nodes
+            .is_empty());
+        assert!(a.unfold_refusal().is_none());
+        a.inst_next(1)?;
+        assert!(a.unfold_refusal().is_some());
+        Ok(())
+    }
+    #[test]
+    fn every_instrument_has_a_stack_and_tells_how_many_voices_are_left() -> Result<()> {
+        for kind in Kind::ALL {
+            let mut a = studio(kind)?;
+            // Turned from its page, wherever that is.
+            let i = (0..Page::all(kind).len()).find_map(|page| {
+                a.midi.inst.page = page;
+                let tools = a.midi_tools();
+                tools.iter().position(|t| t.label == "Stacked voices")
+            });
+            let i = i.with_context(|| format!("no stack in {kind:?}"))?;
+            let most = |a: &Studio| a.midi_tools()[i + 1].value.clone();
+            let before = most(&a);
+            assert!(before.ends_with(" x 1"), "{before}");
+            let steps = a.undo.len();
+            for _ in 0..3 {
+                a.midi_tool(i, 1)?;
+            }
+            assert_eq!(a.undo.len(), steps + 1, "one step for one turn");
+            assert_eq!(patch(&a).get("stack.voices"), Some(4.));
+            assert_eq!(a.midi_tools()[i].value, "4");
+            let (notes, each) = room(patch(&a));
+            assert_eq!(most(&a), format!("{notes} notes x {each}"));
+            assert!(notes * each <= MAX_VOICES, "{kind:?}");
+            // The count itself is no setting, and says so.
+            assert_eq!(a.midi_tools()[i + 1].label, "Most voices");
+            a.midi_tool(i + 1, 1)?;
+            assert!(a.status.contains("with 4 voices each"), "{}", a.status);
+            assert_eq!(a.undo.len(), steps + 1);
+            // What comes behind the two keeps its own setting.
+            let id = |a: &Studio, i| {
+                let at = a.inst_setting(a.inst().unwrap(), i);
+                at.map(|k| kind.layout().id(k))
+            };
+            assert_eq!(id(&a, i).as_deref(), Some("stack.voices"));
+            assert_eq!(id(&a, i + 1), None);
+            for (k, t) in a.midi_tools().iter().enumerate().skip(i + 2) {
+                let at = kind.layout().find(&id(&a, k).unwrap()).unwrap();
+                assert_eq!(kind.layout().param(at).name, t.label, "{kind:?}");
+            }
+            if kind == Kind::Parts {
+                assert_eq!(a.unfold_refusal(), Some(STACKED));
+                assert!(a.unfold_instrument().is_err());
+            }
+            a.action(Undo)?;
+            assert_eq!(patch(&a).get("stack.voices"), Some(1.));
+        }
+        Ok(())
+    }
     #[test]
     fn f4_steps_through_every_instrument_and_keeps_the_notes() -> Result<()> {
         let mut a = Studio::new(None)?;

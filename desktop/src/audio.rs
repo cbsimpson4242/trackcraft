@@ -95,6 +95,7 @@ pub mod sound;
 mod stems;
 #[allow(dead_code)] // Classic records onto new tracks only.
 pub mod takes;
+pub mod wavetable;
 pub use deck::Launch;
 #[allow(unused_imports)]
 pub use hosted::Sent;

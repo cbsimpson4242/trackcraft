@@ -63,6 +63,8 @@ Hosted CLAP and VST3 plug-ins on a track or bus: their parameters, presets, late
 Each plug-in runs in a process of its own. If it crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the settings from the project. The first sheet is about the plug-in as a whole, the next shows its parameters by eights, and the last its side-chain, further outputs and notes.
 Turn a knob in the plug-in’s own window, and “Last touched” finds the same parameter here, so that you can automate or learn it. A plug-in that makes notes can be recorded to a new track.
 The delay of a plug-in is made up for on all other tracks.
+Some CLAP instruments let a setting move for one note alone. Modulators that follow notes, such as an envelope or Stack position, then move it for each note by itself, and the knob stays where it is. “Moved per note” lists these settings. Other plug-ins are moved as a whole.
+“Stacked voices” starts several voices for each note, where the plug-in can play one key more than once.
 ! plugin.page plugin.window plugin.reload plugin.next-preset plugin.previous-preset plugin.outputs plugin.record plugin.mix
 
 # panel.plugin-approval
@@ -78,7 +80,9 @@ title: Instrument pages
 see: page.piano, page.sampler, page.pads, page.modular, page.plugins, page.modulation
 The instrument of the selected track, page by page: its settings, its samples or pads, and its presets.
 “Kind” chooses the instrument and “Preset” a finished sound. “Listen” plays a note. What the settings do is told in the topic of each instrument. A left click raises a setting and a right click lowers it; hold Ctrl for small steps.
+“Stacked voices” starts several voices for each note. “Most voices” says how many notes that leaves room for, as an instrument has 64 voices in all.
 Your own sounds go into numbered slots, together with their samples. Each slot stands for a [guide.presets|preset] in your library, so every project can load it, and the [page.browser|browser] finds it by name.
+“To a patch” puts a patch in the place of the parts synth. It sounds the same, and curves, modulators and remote controls go along. The instrument stays with the track: switch the patch off and you hear it again.
 ! go.instrument
 ! instrument.*
 
@@ -108,6 +112,8 @@ Instruments, effects and note effects built from modules. Every module is a box 
 Drag from an output to an input to connect them. Double-click an empty place to add a module, or drop a cable there to add one that is connected at once. Drag a cable to change how much passes, and right-click it to remove it. Drag on empty space to choose several modules.
 A patch needs an “Audio out” to be heard. Without “Audio in” it is an instrument that plays the notes of the track. With it, it treats the sound of the track. A patch among the note effects sends notes instead.
 - Voices are copies of the patch, one for every note that sounds. Stack plays several slightly detuned voices for one note.
+- With one voice and Legato on, a key that is pressed while another is down moves the note on instead of striking it again.
+- “Ends” names the envelope that decides when a note is over. Usually a note waits until all its envelopes have closed; the envelope of the loudness is enough where nothing sounds after it.
 - Each module has a topic of its own. Put the focus on it and press <help.focus>.
 ! go.patch
 ## Move and choose

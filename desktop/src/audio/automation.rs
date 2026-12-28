@@ -400,6 +400,14 @@ impl Param {
             _ => None,
         })
     }
+    /// The chain that it is in, and what it is called there.
+    pub fn split(&self) -> (crate::session::rig::Way, &Self) {
+        let (mut way, mut own) = (crate::session::rig::Way::default(), self);
+        while let Param::Within { cell, param } = own {
+            (way, own) = (way.then(*cell), param);
+        }
+        (way, own)
+    }
     /// What is meant at the end of a way through chains.
     pub fn inmost(&self) -> &Self {
         match self {
@@ -582,7 +590,7 @@ impl Info {
     }
 }
 
-fn plugin_scale(uid: u64, p: &plugins::Param) -> Scale {
+pub(super) fn plugin_scale(uid: u64, p: &plugins::Param) -> Scale {
     Scale::Own(Range {
         min: p.min,
         max: p.max,

@@ -22,6 +22,7 @@ use crate::{
     session::Lane,
 };
 use std::sync::Arc;
+pub mod guests;
 
 /// Voices of a host, with those that are fading out.
 const POOL: usize = MAX_VOICES * 2;
@@ -35,9 +36,11 @@ pub enum Seat {
     Whole(Place),
     /// A setting of the older instruments.
     Tone(Tone),
+    /// A parameter of a hosted instrument, by the plug-in's own number.
+    Plug(u32),
 }
 /// Settings that are about how notes share voices, or about their sum.
-const SHARED: [&str; 9] = [
+const SHARED: [&str; 14] = [
     "voice.mode",
     "voice.count",
     "voice.glide",
@@ -47,6 +50,12 @@ const SHARED: [&str; 9] = [
     "kit.base",
     "kit.soft",
     "more.layers",
+    "stack.voices",
+    // What stands at each place of the parts synth.
+    "osc.type",
+    "filter.type",
+    "filter_form.type",
+    "amp_form.type",
 ];
 /// The same for each pad, and what a drum is.
 const KEPT: [&str; 4] = [".choke", ".mute", ".solo", ".model"];
@@ -397,6 +406,7 @@ impl Crew {
                     // Around the level that the voice has anyway.
                     Reach::Level => y.level += x * LEVEL,
                     Reach::Pan => y.pan += x * 2.,
+                    Reach::Position(o) => y.position[o as usize] += x,
                     Reach::Line => {}
                 }
             }
