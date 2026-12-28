@@ -69,7 +69,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 22] = [
+    let all: [(_, _, &[u32]); 23] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -96,6 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("containers", header!("containers"), &NESTED),
         ("line-nested", header!("line-nested"), &NESTED),
         ("parts", header!("parts"), &PARTS),
+        ("stacked-layers", header!("stacked-layers"), &[0, 103]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -605,6 +606,37 @@ fn a_project_with_chosen_parts_tables_and_stacks_is_unchanged() -> Result<()> {
     assert_eq!(s.waves().len(), 2);
     let p = s.tracks[5].lane.plugin.as_ref().unwrap();
     assert!(p.stack == 3 && p.has().moves_notes(7) && !p.approved());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build with those synths and containers together: a
+/// stacked synth of parts, a stacked one with wavetables and a synth that
+/// became a patch, in the layers of one container.
+#[test]
+fn a_project_with_stacks_in_layers_is_unchanged() -> Result<()> {
+    use instruments::{room, Kind};
+    use session::rig;
+    let s = check(
+        include_bytes!("fixtures/stacked-layers-header.json"),
+        include_bytes!("fixtures/stacked-layers-mix.json"),
+        &[0, 103],
+        1e-6,
+    )?;
+    let l = &s.tracks[1].lane;
+    let r = l.rig.as_ref().context("no container")?;
+    assert_eq!((r.kind, r.cells.len()), (rig::Kind::Layers, 3));
+    let plays = |i: usize| {
+        let q = r.cells[i].lane.sequence.as_ref();
+        let p = q.and_then(|q| q.patch.as_ref()).unwrap();
+        (p.kind, room(p).1)
+    };
+    assert_eq!(plays(0), (Kind::Parts, 4));
+    assert_eq!(plays(1), (Kind::Wavetable, 4));
+    assert!(r.cells[2].lane.modular.active());
+    let into = l.modulation.list.iter().flat_map(|m| &m.routes);
+    assert!(into.filter(|r| !r.to.split().0.path().is_empty()).count() > 1);
+    assert!(!l.curves[0].param.split().0.path().is_empty());
+    assert_eq!(s.waves().len(), 2);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

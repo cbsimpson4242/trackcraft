@@ -168,7 +168,11 @@ fn nothing_is_allocated_while_a_sound_strikes() -> Result<()> {
 }
 
 /// A drum machine that plays these pads, with chains on some of them.
-pub(super) fn kit(list: &[(u8, u8)], pads: Vec<(u8, Lane)>, set: &[(&str, f32)]) -> Result<Session> {
+pub(super) fn kit(
+    list: &[(u8, u8)],
+    pads: Vec<(u8, Lane)>,
+    set: &[(&str, f32)],
+) -> Result<Session> {
     let mut t = keys(list, Voice::Saw)?;
     let mut patch = instruments::factory(instruments::Kind::Drums).swap_remove(0);
     for (id, value) in set {

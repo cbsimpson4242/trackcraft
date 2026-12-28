@@ -1,0 +1,2 @@
+{"trackcraft":"preset","format":1,"kind":"patch","about":{"name":"canvas"},"devices":["Patch"],"facts":{},"body":384}
+{"devices":[{"family":"patch","kind":"Patch","on":true,"parts":{"cables":[{"amount":0.4000000059604645,"from":0,"input":0,"output":0,"to":1}],"glide_ms":0.0,"nodes":[{"id":0,"kind":"Wavetable","on":true,"settings":{"Fine":17,"Keys":0,"Level":0.6643271,"Position":0.3462552,"Table":4,"Tune":-22}},{"id":1,"kind":"Output","on":true,"settings":{"Level":0}}],"voices":8},"settings":{}}]}

@@ -14,6 +14,8 @@ use crate::audio::{
 };
 use std::f32::consts::TAU;
 
+#[path = "tests/before.rs"]
+mod before;
 #[path = "tests/nested.rs"]
 mod nested;
 #[path = "tests/tables.rs"]
