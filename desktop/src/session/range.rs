@@ -888,6 +888,18 @@ impl Session {
         }
         Ok(picked.len())
     }
+    /// Where clips begin that are moved by `dt` frames, the first of which is at
+    /// `first`. Under a tempo curve they stay as many beats apart as they are.
+    pub(super) fn places(&self, first: u64, dt: i64) -> impl Fn(u64) -> u64 {
+        let map = (!self.tempo.is_default()).then(|| self.sections());
+        move |start: u64| match &map {
+            Some(map) if dt != 0 => {
+                let by = beats(map, first, (first as i64 + dt) as u64);
+                tempo::frame(map, snapped(map, start as i64) + by)
+            }
+            _ => (start as i64 + dt) as u64,
+        }
+    }
     /// Move or copy clips by `dt` frames, and to the track that `to` gives for
     /// their own. Returns where they are now.
     pub fn move_clips(
@@ -907,15 +919,7 @@ impl Session {
         let mut gone = vec![];
         let mut carry = clips::Carry::default();
         let mut source: Option<(usize, Track)> = None;
-        // Under a tempo curve they stay as many beats apart as they are.
-        let map = (!self.tempo.is_default()).then(|| self.sections());
-        let place = |start: u64| match &map {
-            Some(map) if dt != 0 => {
-                let by = beats(map, first, (first as i64 + dt) as u64);
-                tempo::frame(map, snapped(map, start as i64) + by)
-            }
-            _ => (start as i64 + dt) as u64,
-        };
+        let place = self.places(first, dt);
         for &(i, j) in &picked {
             let target = to(i).filter(|k| *k < self.tracks.len());
             let target = target.context("There is no track to move this clip to")?;

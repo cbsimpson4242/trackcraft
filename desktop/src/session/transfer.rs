@@ -96,7 +96,9 @@ impl Session {
             };
             let mut c = c.clone();
             if self.strands.follow {
-                along.push(self.bundle(i, (c.start, c.end())));
+                // As long as it is heard, of which there is always some.
+                let end = self.heard_end(i, j).max(c.start + 1);
+                along.push(self.bundle(i, (c.start, end)));
             }
             c.start -= from;
             match lanes.last_mut().filter(|l| l.0 == i - first) {
@@ -177,10 +179,8 @@ impl Session {
                 out.push((to, lane.clips.len() - 1));
             }
         }
-        for (&(i, j), b) in out.iter().zip(&clips.along) {
-            if self.strands.follow {
-                self.unpack(i, self.tracks[i].lane.clips[j].start, b)?;
-            }
+        if self.strands.follow {
+            self.unpack_clips(&out, &clips.along)?;
         }
         Ok(out)
     }

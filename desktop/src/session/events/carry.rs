@@ -3,7 +3,7 @@
 //! tempo, and audio of theirs that nothing needs any more.
 use super::*;
 use crate::session::{
-    clips::{Carry, Looping},
+    clips::{Carry, Cycle, Looping},
     elastic::{used, Edit, Warp},
     launcher::Motion,
     stretch::Progress,
@@ -31,7 +31,7 @@ impl Reel {
             }
             return c;
         };
-        c.moved(t.fold_round(c.offset) as i64 - c.offset as i64);
+        c.rewound(t);
         let offset = c.offset;
         c.offset = offset.min(t.from);
         c.len = t.end() - c.offset;
@@ -330,7 +330,23 @@ impl Clip {
         });
         debug_assert!(all.is_ok());
         r.set(List::new(events));
-        (r.repeat, r.link) = (None, 0);
+        let turn = r.repeat.take();
+        r.link = 0;
+        if let Some(t) = turn {
+            let cycle = Cycle::Events(t);
+            let mut curves = std::mem::take(&mut self.curves);
+            for c in curves.iter_mut().filter(|c| !c.points.is_empty()) {
+                c.points = cycle.lay(self, &c.points);
+            }
+            self.curves = curves;
+        }
+    }
+    /// The same clip begun in the first round of its loop. Its curves have
+    /// their points there already.
+    pub(super) fn rewound(&mut self, t: Turn) {
+        let curves = std::mem::take(&mut self.curves);
+        self.moved(t.fold_round(self.offset) as i64 - self.offset as i64);
+        self.curves = curves;
     }
     /// Make room for so many frames of content ahead of it.
     pub(in crate::session) fn lead_in(&mut self, by: u64) {
@@ -379,7 +395,7 @@ impl Clip {
             return;
         };
         if let Some(t) = reel.repeat {
-            self.moved(t.fold_round(self.offset) as i64 - self.offset as i64);
+            self.rewound(t);
         }
         let (start, zero) = (self.start as i64, self.offset as i64);
         let base = to(self.start) as i64;
@@ -538,7 +554,7 @@ impl Session {
         let repeat = match (what, turn) {
             (Looping::Off, Some(t)) => {
                 // Its first round stays, and only what there is after it.
-                next.moved(t.fold_round(next.offset) as i64 - next.offset as i64);
+                next.rewound(t);
                 None
             }
             _ => {

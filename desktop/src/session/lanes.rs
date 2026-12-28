@@ -11,13 +11,17 @@ use super::*;
 use crate::audio::automation::{self as auto, Curve, Owner, Param};
 use std::borrow::Cow;
 
+mod along;
 mod carry;
 pub mod draw;
 pub mod stretch;
 #[cfg(test)]
+mod along_tests;
+#[cfg(test)]
 mod tests;
 #[allow(unused_imports)]
 pub use carry::{rest, Bundle, Went};
+pub use along::Turn as Reshape;
 
 /// Heights of a lane: small, medium and large.
 pub const HEIGHTS: [u16; 3] = [30, 58, 116];
@@ -184,11 +188,19 @@ pub struct Shared {
     /// By number of the bus. The project itself has number zero.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<(u16, Shelf)>,
+    /// Some clip repeats and has curves of its own, which repeat with it. Only
+    /// files say so: builds that played such curves once refuse them.
+    #[serde(skip_serializing_if = "sequence::is_false")]
+    pub(super) rounds: bool,
+    /// Settings whose curves could not go along with the clips above them in
+    /// the last edit. Whoever made it says so and takes them.
+    #[serde(skip)]
+    pub left: Vec<String>,
 }
 impl Shared {
     pub fn is_default(&self) -> bool {
         let bare = self.buses.iter().all(|b| b.1.is_default());
-        !self.follow && self.tempo.is_none() && bare
+        !self.follow && !self.rounds && self.tempo.is_none() && bare
     }
     pub fn valid(&self) -> bool {
         let known = |i: usize| self.buses[..i].iter().all(|b| b.0 != self.buses[i].0);

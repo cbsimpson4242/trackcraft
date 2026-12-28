@@ -313,7 +313,10 @@ impl Session {
                 p.fade_in = p.fade_in.filter(|f| f.1 > from);
                 p.fade_out = p.fade_out.filter(|f| f.0 < to);
                 p.brace = p.brace.filter(|b| b.0 < to && b.1 > from);
-                p.curves = automation::remap(&p, |at| at);
+                if !p.loops() {
+                    // One that repeats needs all of its round.
+                    p.curves = automation::remap(&p, |at| at);
+                }
                 p.pruned()
             })
             .collect();
@@ -502,7 +505,7 @@ impl Session {
         out.lane.pan = t.lane.pan;
         out.lane.chain = t.lane.chain.clone();
         let new = &mut out.lane.clips[0];
-        new.curves = automation::remap(c, |at| at - c.offset);
+        new.curves = automation::remap(&t.lane.written_out(c), |at| at - c.offset);
         new.curves.retain(|x| {
             use automation::Param::{Gain, Insert, Pan};
             let ours = |id| t.lane.chain.iter().any(|d| d.id == id && id != 0);

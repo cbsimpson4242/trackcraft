@@ -1998,7 +1998,19 @@ fn older(l: &Lane, param: &Param) -> Vec<Point> {
 /// The part of a clip's curve that the clip shows, in source frames. The
 /// curve is cut where it goes on beyond one end, or at both ends if asked.
 fn shown(c: &Clip, points: &[Point], ends: bool) -> Vec<Point> {
-    let (first, last) = (c.offset, c.offset + c.len.max(1) - 1);
+    part(points, (c.offset, c.offset + c.len.max(1) - 1), ends)
+}
+/// The points between two frames, both included, with one at either end.
+pub(crate) fn within(points: &[Point], span: (u64, u64)) -> Vec<Point> {
+    part(points, span, true)
+}
+/// Of points at the same frame only the last one is left.
+pub(crate) fn keep_last(points: &mut Vec<Point>) {
+    points.reverse();
+    points.dedup_by_key(|p| p.at);
+    points.reverse();
+}
+fn part(points: &[Point], (first, last): (u64, u64), ends: bool) -> Vec<Point> {
     let mut out = points.to_vec();
     if ends || points.first().is_some_and(|p| p.at < first) {
         cut(&mut out, first);
@@ -2072,7 +2084,7 @@ pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> V
             // Nothing takes this parameter now, but its points are kept.
             let own = clips.iter().filter_map(|c| {
                 let x = c.curves.iter().find(|x| x.param == curve.param)?;
-                Some((c, shown(c, &x.points, true)))
+                Some((c, l.cycle(c).lay(c, &x.points)))
             });
             let mut all: Vec<Point> = own
                 .flat_map(|(c, points)| {
@@ -2100,38 +2112,122 @@ pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> V
 }
 /// End one stretch of points where the next one begins on the frame after. A
 /// step between them is a held one, so it is crossed softly.
-fn join(points: &mut [Point], next: &[Point]) {
+pub(crate) fn join(points: &mut [Point], next: &[Point]) {
     if let (Some(a), Some(b)) = (points.last_mut(), next.first()) {
         let step = (a.value - b.value).abs() > STEP;
         a.shape = if step { Shape::Hold } else { Shape::Linear };
     }
 }
+/// A clip's own curve as it is heard in a part of the timeline, with every
+/// repeat.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heard {
+    /// None where there are too many rounds to tell apart.
+    pub points: Option<Vec<Point>>,
+    /// Where the clip starts over.
+    pub turns: Vec<u64>,
+    /// From here on everything is a repeat.
+    pub again: Option<u64>,
+}
+/// How a curve goes through a clip of a track between two frames of the
+/// timeline, unless more than `most` rounds are there.
+pub fn heard(
+    l: &Lane,
+    c: &Clip,
+    param: &Param,
+    (from, to): (u64, u64),
+    most: usize,
+) -> Option<Heard> {
+    let curve = c.curves.iter().find(|x| x.param == *param)?;
+    let back = |x: u64| c.start + x - c.offset;
+    let cycle = l.cycle(c);
+    let again = cycle.window(c).last().map(|r| back(r.to));
+    let mut rounds = cycle.rounds(c);
+    let first = rounds.first().map(|r| r.at);
+    rounds.retain(|r| back(r.to) > from && back(r.at) < to);
+    let turns = rounds.iter().filter(|r| Some(r.at) != first);
+    let turns = turns.map(|r| back(r.at)).collect();
+    let points = (rounds.len() <= most).then(|| {
+        let mut all = cycle.through(&rounds, &curve.points);
+        all.iter_mut().for_each(|p| p.at = back(p.at));
+        all
+    });
+    Some(Heard {
+        points,
+        turns,
+        again: again.filter(|at| cycle.repeats() && *at < c.end()),
+    })
+}
+/// Where the points are for a frame of the timeline: a clip that repeats has
+/// them where each place is played for the first time.
+pub fn home(s: &Session, owner: Owner, at: u64) -> u64 {
+    let Owner::Clip(i, j) = owner else {
+        return at;
+    };
+    let lane = s.tracks.get(i).map(|t| &t.lane);
+    match lane.and_then(|l| Some((l, l.clips.get(j)?))) {
+        Some((l, c)) if (c.start..c.end()).contains(&at) => {
+            c.start + l.cycle(c).home(c, c.offset + at - c.start) - c.offset
+        }
+        _ => at,
+    }
+}
+/// The first and the last place for points of a clip that repeats.
+pub fn bounds(s: &Session, owner: Owner) -> Option<(u64, u64)> {
+    let Owner::Clip(i, j) = owner else {
+        return None;
+    };
+    let l = &s.tracks.get(i)?.lane;
+    let c = l.clips.get(j)?;
+    let cycle = l.cycle(c);
+    let end = cycle.window(c).last()?.to;
+    cycle
+        .repeats()
+        .then(|| (c.start, c.start + end - c.offset - 1))
+}
 /// A track's curve with those of its clips laid over it, if any has one.
 fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
-    let l = &s.tracks.get(track)?.lane;
+    let t = s.tracks.get(track)?;
+    let l = &t.lane;
+    let has = |c: &Clip| {
+        let mut all = c.curves.iter();
+        all.any(|x| x.param == *param && !x.points.is_empty())
+    };
+    if !l.clips.iter().any(has) {
+        return None;
+    }
+    // A clip of notes that another one covers is over there, and so is its
+    // curve.
     let mut clips = l
         .clips
         .iter()
-        .filter(|c| !c.silent && c.len > 0 && !c.trails())
-        .filter_map(|c| {
+        .zip(t.clip_ends())
+        .filter(|(c, end)| !c.silent && c.len > 0 && !c.trails() && *end > c.start)
+        .filter_map(|(c, end)| {
             let curve = c.curves.iter().find(|x| x.param == *param)?;
-            (!curve.points.is_empty()).then_some((c, curve))
+            (!curve.points.is_empty()).then_some((c, end, curve))
         })
         .peekable();
     clips.peek()?;
     let owner = Owner::Track(track);
     let rest = read(s, owner, param)?;
     let mut out = points(s, owner, param).unwrap_or_default();
-    for (c, curve) in clips {
+    for (c, end, curve) in clips {
         if out.is_empty() {
             out.push(Point::new(c.start.max(1) - 1, rest, Shape::Linear));
         }
         // Clips mostly come in order, so what lies after one is short.
         let head = c.start.checked_sub(1).and_then(|at| cut(&mut out, at));
-        let after = cut(&mut out, c.end()).unwrap_or(out.len());
+        let after = cut(&mut out, end).unwrap_or(out.len());
         let tail = out.split_off(after);
         out.truncate(head.map_or(0, |i| i + 1));
-        let mut inner = shown(c, &curve.points, true);
+        let mut inner = match end == c.end() {
+            true => l.cycle(c).lay(c, &curve.points),
+            false => {
+                let c = c.slice(0, end)?;
+                l.cycle(&c).lay(&c, &curve.points)
+            }
+        };
         for p in &mut inner {
             p.at = c.start + p.at - c.offset;
         }
@@ -2146,9 +2242,23 @@ fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
 /// has its gain and pan envelopes. Times are on the timeline, whoever has it.
 pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
     if let Owner::Clip(i, j) = owner {
-        let c = s.tracks.get(i)?.lane.clips.get(j)?;
+        let l = &s.tracks.get(i)?.lane;
+        let c = l.clips.get(j)?;
         let curve = c.curves.iter().find(|x| x.param == *param)?;
-        let mut out = shown(c, &curve.points, false);
+        // Of one that repeats, the first time that each place is played.
+        let cycle = l.cycle(c);
+        let window = cycle.window(c);
+        let mut out = match &window[..] {
+            // Nobody is shown points that nobody made, but where a stretch in
+            // the middle of the clip needs them at its ends.
+            [r] if cycle.repeats() => {
+                let mut out = part(&curve.points, (r.from, r.last), false);
+                out.iter_mut().for_each(|p| p.at = r.at + p.at - r.from);
+                out
+            }
+            _ if cycle.repeats() => cycle.through(&window, &curve.points),
+            _ => shown(c, &curve.points, false),
+        };
         for p in &mut out {
             p.at = c.start + p.at - c.offset;
         }
@@ -2172,17 +2282,22 @@ pub fn store(s: &mut Session, owner: Owner, param: &Param, mut points: Vec<Point
     }
     if let Owner::Clip(i, j) = owner {
         ensure!(!param.strip(), "The mixer's curves belong to the track");
-        let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
-        let c = clip.context("Select a clip")?;
+        let lane = s.tracks.get(i).map(|t| &t.lane);
+        let (lane, c) = lane
+            .and_then(|l| Some((l, l.clips.get(j)?)))
+            .context("Select a clip")?;
         let old = c.curves.iter().find(|x| x.param == *param);
         // What the clip does not show stays as it is.
-        let range = c.offset..c.offset + c.len;
         points.retain(|p| (c.start..c.end()).contains(&p.at));
         for p in &mut points {
             p.at = c.offset + p.at - c.start;
         }
+        let cycle = lane.cycle(c);
+        cycle.back(&mut points);
+        let seen = cycle.window(c);
+        let range = |p: &Point| seen.iter().any(|r| (r.from..=r.last).contains(&p.at));
         let hidden = old.iter().flat_map(|c| &c.points);
-        points.extend(hidden.filter(|p| !range.contains(&p.at)));
+        points.extend(hidden.filter(|p| !range(p)));
         points.sort_by_key(|p| p.at);
     }
     if let (Owner::Track(i), true) = (owner, param.envelope()) {

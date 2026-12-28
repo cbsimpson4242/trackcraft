@@ -300,6 +300,7 @@ impl Track {
         let new = self.add_phrase(&mut seq, bars, 0, notes)?;
         seq.holds(0)?;
         let by = new.start() as f64 + lead - zero;
+        let c = self.lane.written_out(&c);
         let mut c = c.shifted(by.round() as i64, seq.bpm, swing);
         if let Some(v) = &mut c.notes {
             (v.phrase, v.link, v.repeat) = (new.id, 0, None);
@@ -515,5 +516,22 @@ impl Clip {
                 c
             }
         }
+    }
+    /// The same where so many of these ticks are rounds of its loop, or content
+    /// that slides under it: the curves of its automation belong to their place
+    /// in the content, and have their points in the first round.
+    pub(in crate::session) fn shifted_back(&self, by: i64, still: i64, seq: Bpm, swing: u8) -> Self {
+        let mut c = self.shifted(by, seq, swing);
+        if still != 0 && !self.curves.is_empty() {
+            let (old, new) = (
+                Axis::of(seq, self.flow.as_ref()),
+                Axis::of(seq, c.flow.as_ref()),
+            );
+            let by = (by - still) as f64;
+            let mut curves = self.curves.clone();
+            Cycle::moved(&mut curves, |x| new.frame((old.whole(x, swing) + by).max(0.)));
+            c.curves = curves;
+        }
+        c
     }
 }

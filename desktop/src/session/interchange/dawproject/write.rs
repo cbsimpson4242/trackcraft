@@ -606,18 +606,6 @@ impl<'a> Export<'a> {
                 "Notes on {name:?} that ring on behind their clip end with it in other programs"
             ));
         }
-        let behind = |c: &Clip| {
-            let r = c.repeat()?;
-            let (own, c, _) = t.apart(c)?;
-            let end = own.frame(r.end(), t.lane.swing);
-            Some(c.curves.iter().flat_map(|c| &c.points).any(|p| p.at > end))
-        };
-        if t.lane.clips.iter().any(|c| behind(c) == Some(true)) {
-            self.report.rough(format!(
-                "Automation in looped clips on {name:?} goes on over all rounds. Other programs \
-                 may repeat the first one"
-            ));
-        }
         let clips = t.lane.clips.iter().zip(t.clip_ends());
         Some(Box::new(Tape {
             bars: seq.bars,

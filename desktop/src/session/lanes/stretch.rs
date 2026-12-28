@@ -135,6 +135,27 @@ pub fn put(points: &[Point], at: u64, len: u64, inner: &[Point]) -> Vec<Point> {
         .collect();
     lay(points, (at, (at + len).min(MAX_FRAMES)), inner)
 }
+/// Many ways laid down, each at its place and for so many frames. Later ones
+/// win. It is quick if they are in order of time.
+pub fn put_all(points: Vec<Point>, ways: &[(u64, u64, &[Point])]) -> Vec<Point> {
+    let mut done: Vec<Point> = vec![];
+    let mut rest = points;
+    let mut end = 0;
+    for &(at, len, inner) in ways {
+        if at < end {
+            done.append(&mut rest);
+            rest = std::mem::take(&mut done);
+        } else {
+            // What is ahead of the last point before it stays as it is.
+            let near = rest.partition_point(|p| p.at + 1 < at).saturating_sub(1);
+            done.extend(rest.drain(..near));
+        }
+        rest = put(&rest, at, len, inner);
+        end = at + len + 1;
+    }
+    done.append(&mut rest);
+    done
+}
 /// Make a stretch longer or shorter. It keeps its start and covers what comes
 /// after it. Where it gets shorter its last value goes on up to there.
 pub fn pull(points: &[Point], (from, to): Span, new_to: u64) -> Vec<Point> {

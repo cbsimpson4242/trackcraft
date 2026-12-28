@@ -40,9 +40,19 @@ impl Clip {
             });
         }
     }
-    /// The same with everything the other way around, between its own ends.
+    /// The same with everything the other way around, between its own ends. A
+    /// clip that goes through its loop goes backwards through every round, and
+    /// through what it has ahead of that.
     fn turn_around(&mut self) {
+        let turn = self.reel.as_ref().and_then(|r| r.repeat);
+        if let Some(t) = turn {
+            self.rewound(t);
+        }
         let sum = 2 * self.offset + self.len;
+        let turn = turn.filter(|t| self.offset + self.len > t.end());
+        let round = turn.map(|t| (self.offset.min(t.from), t.end()));
+        let (first, end) = round.unwrap_or((self.offset, self.offset + self.len));
+        let inner = |x: u64| (first + end).saturating_sub(x);
         let other = |x: u64| sum.saturating_sub(x);
         let pair = |f: Option<(u64, u64)>| {
             f.map(|f| (other(f.1), other(f.0)))
@@ -55,14 +65,21 @@ impl Clip {
         line.iter_mut().for_each(|p| p.0 = other(p.0));
         line.reverse();
         line.dedup_by_key(|p| p.0);
-        self.curves = automation::mirror(self, other);
+        if round.is_some() {
+            for c in self.curves.iter_mut().filter(|c| !c.points.is_empty()) {
+                let own = automation::within(&c.points, (first, end - 1));
+                c.points = automation::turned(&own, |x| inner(x + 1));
+            }
+        } else {
+            self.curves = automation::mirror(self, |x| other(x + 1));
+        }
         if let Some(r) = &mut self.reel {
             let events = r.list().iter().map(|e| Clip {
-                start: other(e.end()),
+                start: inner(e.end()),
                 ..e.clone()
             });
             r.list = Some(List::new(events.collect()));
-            if let Some(t) = &mut r.repeat {
+            if let Some(t) = r.repeat.as_mut().filter(|_| round.is_none()) {
                 t.from = other(t.end());
             }
         }

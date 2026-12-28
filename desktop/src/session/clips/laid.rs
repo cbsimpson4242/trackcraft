@@ -28,7 +28,7 @@ pub(crate) struct Path<'a> {
     pub(super) first: f64,
     pub(super) last: f64,
     /// Start and length of what repeats, on the tape.
-    turn: Option<(f64, f64)>,
+    pub(super) turn: Option<(f64, f64)>,
 }
 pub(super) fn swung(tick: f64, swing: u8) -> f64 {
     stretch(tick, STEP as f64, swing as f64 / 100.)
@@ -105,6 +105,15 @@ impl<'a> Path<'a> {
     /// Lay a clip out as plain ones, one for each run.
     fn lay(&self, c: &Clip, out: &mut Vec<Clip>) {
         self.lay_runs(c, self.runs(), out)
+    }
+    /// The curves of a clip for the plain one that plays its round `back` ticks
+    /// further on, which may have another tempo there.
+    fn curves(&self, c: &Clip, back: f64, flow: Option<&Flow>) -> Vec<auto::Curve> {
+        let mut out = c.curves.clone();
+        if let Some(f) = flow.filter(|_| back > 0.) {
+            Cycle::moved(&mut out, |x| f.frame(self.axis.whole(x, self.swing)));
+        }
+        out
     }
     fn lay_runs(&self, c: &Clip, runs: impl Iterator<Item = Run>, out: &mut Vec<Clip>) {
         if self.turn.is_none() {
@@ -249,10 +258,16 @@ impl Track {
                 true => out.push(c.clone()),
                 false => {
                     let first = out.len();
-                    Path::of(seq, self.lane.swing, c).lay(c, &mut out);
+                    let path = Path::of(seq, self.lane.swing, c);
+                    path.lay(c, &mut out);
                     if named {
-                        let all = out[first..].iter_mut();
-                        all.for_each(|x| x.called_like(c));
+                        for x in &mut out[first..] {
+                            x.called_like(c);
+                            // Its curves as this round has them.
+                            let at = path.axis.whole(c.offset + x.start - c.start, path.swing);
+                            let back = at - path.fold(at).0;
+                            x.curves = path.curves(c, back, x.flow.as_ref());
+                        }
                     }
                 }
             }
@@ -282,8 +297,8 @@ impl Track {
     /// A clip alone, as `apart` has it.
     pub fn on_content(&self, c: &Clip) -> Option<Clip> {
         let seq = self.lane.sequence.as_ref()?;
-        let by = away(seq, self.lane.swing, c)?;
-        Some(c.shifted(-by, seq.bpm, self.lane.swing))
+        let (by, rounds) = away(seq, self.lane.swing, c)?;
+        Some(c.shifted_back(-by, -rounds, seq.bpm, self.lane.swing))
     }
     /// See `apart`.
     pub(in crate::session) fn apart(&self, c: &Clip) -> Option<(Sequence, Clip, i64)> {
@@ -470,12 +485,12 @@ impl Clip {
 }
 
 /// Ticks from the start of a clip's phrase, in the round that the clip starts
-/// with, to where that is on the tape.
-fn away(seq: &Sequence, swing: u8, c: &Clip) -> Option<i64> {
+/// with, to where that is on the tape. Also how many of them are whole rounds.
+fn away(seq: &Sequence, swing: u8, c: &Clip) -> Option<(i64, i64)> {
     let p = seq.phrase(c.notes.as_ref()?.phrase)?;
     let path = Path::of(seq, swing, c);
     let rounds = (path.first - path.fold(path.first).0).round() as i64;
-    Some(i64::from(p.start()) + rounds)
+    Some((i64::from(p.start()) + rounds, rounds))
 }
 /// A clip and its phrase by themselves: the notes count from the start of the
 /// phrase, and the clip begins in the first round of its repeat. Also how many
@@ -486,7 +501,7 @@ pub(in crate::session) fn apart(
     c: &Clip,
 ) -> Option<(Sequence, Clip, i64)> {
     let p = *seq.phrase(c.notes.as_ref()?.phrase)?;
-    let by = away(seq, swing, c)?;
+    let (by, rounds) = away(seq, swing, c)?;
     let moved = |n: &Note| Note {
         tick: n.tick - p.start(),
         ..*n
@@ -497,7 +512,8 @@ pub(in crate::session) fn apart(
         bars: p.bars,
         ..seq.clone()
     };
-    Some((own, c.shifted(-by, seq.bpm, swing), by))
+    let own_clip = c.shifted_back(-by, -rounds, seq.bpm, swing);
+    Some((own, own_clip, by))
 }
 
 /// Where clips of notes are over, given what lies on them.

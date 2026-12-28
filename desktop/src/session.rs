@@ -715,6 +715,8 @@ impl Session {
         plain.iter_mut().for_each(Lane::thin);
         // Long states of plug-ins go behind everything else.
         let states = hosted::store_states(&mut plain, &mut routing);
+        let mut strands = strands.clone();
+        strands.rounds = tracks.iter().any(|t| t.lane.rounds_curves());
         let manifest = Manifest {
             mappings: mappings.clone(),
             samples,
@@ -735,7 +737,7 @@ impl Session {
             info: info.clone(),
             globals: globals.clone(),
             tonal: tonal.clone(),
-            strands: strands.clone(),
+            strands,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -818,6 +820,8 @@ impl Session {
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
         );
+        let mut strands = m.strands;
+        strands.rounds = false;
         let mut session = Self {
             play: m.play,
             launcher: m.launcher,
@@ -838,7 +842,7 @@ impl Session {
             mappings: m.mappings,
             globals: m.globals,
             tonal: m.tonal,
-            strands: m.strands,
+            strands,
         };
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");

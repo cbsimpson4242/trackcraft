@@ -387,14 +387,19 @@ impl Session {
     /// Play the notes of clips backwards: what each clip shows from its end to
     /// its start.
     pub fn reverse_clips(&mut self, clips: Picks) -> Result<()> {
-        self.edit_notes_of(clips, |s, (from, to)| {
-            for n in s.notes.iter_mut().filter(|n| (from..to).contains(&n.tick)) {
-                cut_short(n, to);
-                n.tick = from + to - n.tick - n.len;
-            }
-            s.tidy();
-            Ok(())
-        })
+        for aim in self.aims(clips)? {
+            let (from, to) = aim.range;
+            self.edit_content(aim.track, aim.place, |s| {
+                for n in s.notes.iter_mut().filter(|n| (from..to).contains(&n.tick)) {
+                    cut_short(n, to);
+                    n.tick = from + to - n.tick - n.len;
+                }
+                s.tidy();
+                Ok(())
+            })?;
+            self.tracks[aim.track].turn_own(aim.place, aim.range)?;
+        }
+        Ok(())
     }
     /// Make clips `num / den` times as long, with everything in them: 1/2 plays
     /// twice as fast.
@@ -566,7 +571,8 @@ impl Session {
                 match round {
                     Some(r) => {
                         let rounds = (missing * BAR).div_ceil(r.len);
-                        c = c.shifted((rounds * r.len) as i64, seq.bpm, swing);
+                        let by = i64::from(rounds * r.len);
+                        c = c.shifted_back(by, by, seq.bpm, swing);
                     }
                     None => {
                         t.grow(p.id, missing, 0)?;
@@ -653,7 +659,8 @@ impl Session {
                 let swing = t.lane.swing;
                 let folded = Path::of(&seq, swing, c);
                 let back = folded.fold(folded.first).0 - folded.first;
-                let moved = c.shifted(back as i64, seq.bpm, swing);
+                let back = back.round() as i64;
+                let moved = c.shifted_back(back, back, seq.bpm, swing);
                 *c = moved;
             }
             if let Some(v) = &mut c.notes {
@@ -722,7 +729,8 @@ impl Session {
                 None => {}
             }
             let seq = t.sequence()?;
-            let c = t.lane.clips[j].shifted(by, seq.bpm, swing);
+            // Its fades stay where they are. Its curves go with the notes.
+            let c = t.lane.clips[j].shifted_back(by, by, seq.bpm, swing);
             t.lane.clips[j] = c;
             t.cover(Place::Clip(j))?;
         }
@@ -837,6 +845,20 @@ impl Session {
         linked: bool,
     ) -> Result<Vec<(usize, usize)>> {
         let (from, to) = self.clip_span(clips).context("Select a clip first")?;
+        let mut out = vec![];
+        for start in self.repeats((from, to), until)? {
+            let by = (start - from) as i64;
+            out.extend(self.copy_clips(clips, by, Some, linked)?);
+        }
+        self.trim_ends(&out, until);
+        Ok(out)
+    }
+    /// Where copies of a stretch begin that is repeated up to `until`.
+    pub(in crate::session) fn repeats(
+        &self,
+        (from, to): (u64, u64),
+        until: u64,
+    ) -> Result<Vec<u64>> {
         ensure!(until > to, "Choose a place behind these clips");
         let map = self.sections();
         let beats = |x: u64| tempo::snapped(&map, x as i64);
@@ -849,11 +871,9 @@ impl Session {
                 false => tempo::frame(&map, beats(from) + size * k as f64),
             };
             if start >= until {
-                self.trim_ends(&out, until);
                 return Ok(out);
             }
-            let by = (start - from) as i64;
-            out.extend(self.copy_clips(clips, by, Some, linked)?);
+            out.push(start);
         }
         bail!("Up to {MAX_COPIES} copies at once")
     }
@@ -896,6 +916,33 @@ fn cut_short(n: &mut Note, end: u32) {
 }
 
 impl Track {
+    /// Turn the curves around that a clip and those linked to it have of their
+    /// own, between two ticks of the content.
+    fn turn_own(&mut self, p: Place, (from, to): (u32, u32)) -> Result<()> {
+        let seq = self.sequence()?;
+        let swing = self.lane.swing;
+        let link = self.lane.at_place(p).cloned().context("Select a clip")?;
+        let turn = |c: &mut Clip| {
+            let phrase = c.notes.as_ref().and_then(|v| seq.phrase(v.phrase));
+            let Some(p) = phrase.filter(|_| !c.curves.is_empty()) else {
+                return;
+            };
+            let axis = Axis::of(seq.bpm, c.flow.as_ref());
+            let place = |tick: u32| axis.frame(swung((p.start() + tick) as f64, swing));
+            let (a, b) = (place(from), place(to).max(place(from) + 1) - 1);
+            for x in c.curves.iter_mut().filter(|x| !x.points.is_empty()) {
+                let inner = auto::turned(&auto::within(&x.points, (a, b)), |at| a + b - at);
+                x.points = lanes::draw::lay(&x.points, (a, b), inner);
+            }
+        };
+        if !link.linked() {
+            turn(self.lane.at_place_mut(p).context("Select a clip")?);
+            return Ok(());
+        }
+        let all = self.lane.all_clips_mut();
+        all.filter(|c| c.linked_to(&link)).for_each(turn);
+        Ok(())
+    }
     /// Take a clip out of its link. It keeps the notes it has.
     pub fn unlink(&mut self, p: Place) -> Result<bool> {
         self.adopt()?;

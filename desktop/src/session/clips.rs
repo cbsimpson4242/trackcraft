@@ -26,18 +26,25 @@
 //! Tracks of older projects have none of this. `Track::adopt` gives it to them
 //! with the first edit, without moving or changing a note.
 #![allow(dead_code)] // Classic plays clips of notes but does not edit them.
-use super::{flow::Axis, sequence::is_false, *};
+use super::{
+    flow::{Axis, Flow},
+    sequence::is_false,
+    *,
+};
+use crate::audio::automation as auto;
 
 mod adopt;
 mod carry;
 mod edit;
 mod laid;
 mod room;
+mod rounds;
 pub use carry::Carry;
 pub use edit::*;
 pub(super) use laid::apart;
 pub use laid::Struck;
 pub use room::OWN_BARS;
+pub(crate) use rounds::Cycle;
 
 /// Bars that the tape of a track may have.
 pub const MAX_TAPE: u32 = 8192;

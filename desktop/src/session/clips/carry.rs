@@ -193,7 +193,8 @@ impl Lane {
         let path = Path::of(seq, swing, &c);
         let back = path.first - path.fold(path.first).0;
         if back > 0. {
-            c = c.shifted(-(back.round() as i64), seq.bpm, swing);
+            let by = -(back.round() as i64);
+            c = c.shifted_back(by, by, seq.bpm, swing);
         }
         let first = axis.whole(c.offset, swing);
         let lead = |from: f64| {
@@ -338,7 +339,12 @@ impl Session {
         self.tracks.get_mut(i).context("Select a clip")?.adopt()?;
         let from = self.tracks[i].clone();
         let c = from.lane.clips.get(j).filter(|c| !c.is_blank());
-        let c = from.lane.for_slot(c.context("Select a clip")?).unlinked();
+        let c = c.context("Select a clip")?;
+        let heard = from.clip_ends()[j].max(c.start + 1);
+        // Nothing lies above a slot. What did here goes into it.
+        let mut own = c.clone();
+        own.curves = self.clad(i, &c.slice(0, heard).unwrap_or_else(|| c.clone()), track).curves;
+        let c = from.lane.for_slot(&own).unlinked();
         self.paste_slot(&from, &c, track, slot)
     }
     /// All clips of a scene in the arrangement from `at` on, over what is there.
@@ -388,15 +394,18 @@ impl Session {
                         // Its launch settings are about another start.
                         c.set_cue(|cue| (cue.loop_start, cue.loop_len, cue.entry) = (0, 0, 0));
                     }
-                    t.lane.for_slot(&c).unlinked()
+                    let c = self.clad(i, &c, i);
+                    self.tracks[i].lane.for_slot(&c).unlinked()
                 }
                 _ => {
                     let old = t.lane.clips.clone();
                     let joined = self.join(i, &join::Pieces::Range(a, b), progress)?;
                     let k = joined.clip;
                     self.place_joined(joined)?;
+                    let c = self.tracks[i].lane.clips[k].clone();
+                    let c = self.clad(i, &c, i);
                     let t = &mut self.tracks[i];
-                    let c = t.lane.for_slot(&t.lane.clips[k]);
+                    let c = t.lane.for_slot(&c);
                     // Only the slot wanted it.
                     t.lane.clips = old;
                     c
