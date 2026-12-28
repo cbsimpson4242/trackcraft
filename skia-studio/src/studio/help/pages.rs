@@ -167,6 +167,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.project", "project.page"),
     ("page.settings", "go.settings"),
     ("page.exchange", "file.exchange"),
+    ("page.windows", "window.panels"),
+    ("page.displays", "display.choose"),
     ("page.browser", "file.library"),
     ("panel.browser-window", "browser.popup"),
     ("page.presets", "preset.replace"),

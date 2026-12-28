@@ -1,0 +1,62 @@
+area: Windows and displays
+order: 12
+
+# guide.screens
+title: Working on two or three screens
+see: page.windows, page.displays, guide.window, page.browser, page.audio
+The program can have up to three windows, one for each screen or several on a large one. All of them show the same project. What you select, play or change in one window is the same in the others at once, and Undo works from any of them.
+## The quick way
+- Press <display.choose>. A list of ready arrangements opens.
+- Choose “Dual display, arranger and mixer”. The arrangement and the devices stay in the main window. The mixer and the clip launcher get a window on the other screen.
+- For three screens, choose “Triple display”. The notes and the devices get the third one.
+## Your own arrangement
+- Press <window.open-2>. The new window shows the mixer and the launcher if they were not on show.
+- Click a panel that you want elsewhere, then press <window.send>. It moves to the next window.
+- Put the windows where you want them, and drag the lines between the panels.
+- <display.save> keeps all of it under a name. It is in the list from then on.
+## What opens where
+- A page opens in the window that has the keys. If only the arrangement or the mixer is there, it opens in a panel that shows pages.
+- <help.focus> and <help.manual> open the [guide.help|help] in the window that has the keys, and every window can have its own. With “Follow the focus” on, the help stays on one screen and tells about whatever you go to on another.
+- There is one [page.browser|browser]. <file.library> brings it to the window with the keys, beside the arrangement or the mixer. If a window has only pages, the browser opens over it. A result can be dragged from there to a track, a slot or a device in another window.
+- The [page.audio|audio page] can stay on a screen like any other page, so the levels of all inputs are in view while you record.
+- Windows of plug-ins open beside the window that asked for them.
+Clips and tracks can be dragged from one window to another as well.
+
+# page.windows
+title: Windows and their panels
+see: guide.screens, page.displays, guide.window, guide.keyboard
+A window holds one to three panels, one below the other: the arrangement, the mixer or a page. The panel with the keys has a red line at its top when there are several. The line at the very bottom says what each key has done.
+<window.panels> lists everything that can be done with the windows, and so does the button with two small windows on every panel.
+- <window.open-2> and <window.open-3> open more windows with what is not on show yet.
+- <window.send> moves the panel with the keys to the next window, or to a new one. An arrangement with a page below it gives away the half that has the keys.
+- <window.bring> moves the panel back to the main window. Pressed there, it fetches one from the last window.
+- <window.swap> lets this window and the next change what they show.
+- <window.next> goes to the next window. Inside a window, <view.switch> goes from panel to panel.
+- <window.full> fills the display with the window, and the same key makes it an ordinary one again.
+- <window.close> closes an extra window. Its panels return to the main one, and so do its help and its browser. A recording goes on.
+Closing the main window ends the program. It asks about unsaved projects first.
+Drag the line between two panels to share the height, or use <view.dock-taller> and <view.dock-shorter>. Where there is not enough height for all of them, those farthest from the keys fold into a line with their name. Click the name to unfold one.
+! window.*
+
+# page.displays
+title: Display profiles
+see: guide.screens, page.windows, panel.touch, page.settings
+A profile says which windows there are, where they stand and which panels they show. <display.choose> lists them all, and <display.next> and <display.previous> go through the list. Seven are built in.
+- “Single display, large” is one window with the arrangement or the mixer above a page.
+- “Single display, small” gives all of one window to one panel at a time. The usual keys for pages and layouts change it. The window can be smaller than usual.
+- “Tablet” is the same with a [panel.touch|layout for fingers].
+- Three profiles are for two displays: one with the mixer and the launcher in the second window, one with notes and devices there, and one with mixer, devices and notes there.
+- “Triple display” has a window for the arrangement, one for mixer and launcher and one for notes and devices.
+Changes to a profile are kept with it: places, sizes, pages, and where the browser, the help and the audio page are. <display.reset> puts a built-in profile back. With one window, the project decides which page is on show.
+<display.save> keeps the windows as an arrangement of your own. It can get another name later, or be deleted.
+## When a display is missing
+Windows whose display is gone move to one that is there. “Fewer displays” on the [page.settings|settings page] can fold them into the main window instead. They come back with the display.
+Profiles belong to the program. A project does not change with them and never brings its own.
+! display.*
+
+# panel.touch
+title: Layout for fingers
+see: page.displays, page.windows, guide.pointer
+The profile “Tablet” shows one panel at a time between bars of large buttons. Above are the transport, undo, saving and lists of actions, projects and profiles. In the lowest row is a button for every page.
+The row above it has keys for what a finger cannot do. “Right-click”, “Shift” and “Ctrl” hold for one touch and then let go by themselves. The arrows, “Less”, “More”, “Delete” and “Esc” do what those keys do on a keyboard, and “Back” and “Next” move the focus. “Keys to” changes between the arrangement and the page.
+A touch that lands just beside a small button still counts for it.
