@@ -544,7 +544,9 @@ impl Studio {
     fn ghost_tracks(&self) -> Vec<usize> {
         let t = &self.midi.roll.tools;
         let mut all = self.note_tracks();
-        all.retain(|i| t.ghosted && t.others.contains(i));
+        // Layers are there already.
+        let layered = |i: &usize| self.layered() && self.layer_list().iter().any(|l| l.track == *i);
+        all.retain(|i| t.ghosted && t.others.contains(i) && !layered(i));
         all
     }
 
@@ -616,7 +618,14 @@ impl Studio {
     }
     fn scrub_sound(&mut self, tick: f64) {
         let here = self.midi.roll.sounding_at(tick.max(0.) as u32);
-        let notes: Vec<_> = here.iter().map(|n| (n.key, n.velocity)).collect();
+        // Of several layers, those of the instrument that plays now.
+        let deck = self.midi.roll.deck();
+        let own = |n: &&session::Note| {
+            let card = deck.card(n.ops.layer);
+            card.is_none_or(|c| c.track == self.now.track)
+        };
+        let own = here.iter().filter(own);
+        let notes: Vec<_> = own.map(|n| (deck.real(n.key), n.velocity)).collect();
         self.tools_ring(&notes);
         let named = self.midi.roll.key_at(tick as u32);
         let keys: Vec<u8> = notes.iter().map(|n| n.0).collect();

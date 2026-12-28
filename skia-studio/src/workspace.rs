@@ -46,6 +46,8 @@ mod inspector;
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/layers.rs"]
+mod layers;
 #[path = "workspace/mixer.rs"]
 mod mixer;
 #[path = "workspace/modulation.rs"]

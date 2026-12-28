@@ -5,13 +5,18 @@
 //! beyond the notes of one sequence: the project's key, sound and other tracks.
 //!
 //! Tools work on the selected notes, or on all of them if none are.
-use super::{fold::Fold, meters::Meters, *};
+use super::{
+    deck::{is_hit, LANES},
+    fold::Fold,
+    meters::Meters,
+    *,
+};
 use crate::session::{
     expression::{Lane, Point, LIFE},
     key::{self, Pull, STAMPS, VOICINGS},
     notefx::{hash, RATES},
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[path = "desk.rs"]
 pub mod desk;
@@ -556,6 +561,10 @@ fn joined(a: &Note, b: &Note) -> Note {
     out
 }
 
+/// Notes that take over from each other: those on one row of one clip.
+fn voice(n: &Note) -> (u8, u16) {
+    (n.key, n.ops.layer)
+}
 fn turned(v: i64, d: i8, by: i64, (low, high): (i64, i64)) -> i64 {
     (v + d as i64 * by).clamp(low, high)
 }
@@ -645,7 +654,7 @@ impl Roll {
         f.top as f32 - (y - f.area.y) / f.row
     }
     pub(super) fn fitting(&self, key: u8, tick: u32) -> u8 {
-        let guide = self.guide(tick);
+        let guide = self.guide(tick).filter(|_| key < LANES);
         guide.map_or(key, |k| k.snap(key, Pull::Nearest))
     }
     /// The key of a note after so many steps through the project's key, and so
@@ -662,7 +671,8 @@ impl Roll {
     pub(super) fn steps_within(&self, want: i32, keys: i32) -> i32 {
         let fits = |steps: i32| {
             let all = self.notes.iter().zip(&self.picked).filter(|p| *p.1);
-            all.map(|p| p.0).all(|n| {
+            let mut all = all.map(|p| p.0).filter(|n| !is_hit(n));
+            all.all(|n| {
                 let key = i32::from(n.key);
                 let key = match self.key_at(n.tick).filter(|_| steps != 0) {
                     Some(k) => k.step(key, steps),
@@ -696,7 +706,7 @@ impl Roll {
     /// The key of the note cursor after so many steps.
     pub(super) fn walked(&self, d: i8) -> u8 {
         let (key, d) = (self.cursor.1, d as i32);
-        if d % 12 == 0 {
+        if d % 12 == 0 && key < LANES {
             let to = (key as i32 + d).clamp(0, 127) as u8;
             return if d == 0 { key } else { self.rows.near(to) };
         }
@@ -834,7 +844,8 @@ impl Roll {
             }
             Tool::Stamp => {
                 let key = f.key(y);
-                if !(0. ..self.ticks as f64).contains(&tick) || !(0..128).contains(&key) {
+                let inside = (0. ..self.ticks as f64).contains(&tick) && self.rows.holds(key);
+                if !inside || self.blank(key as u8).is_err() {
                     return None;
                 }
                 let step = self.step();
@@ -975,7 +986,9 @@ impl Roll {
                 if let [one] = all[..] {
                     // A click joins a note with the next one of its key.
                     let n = self.notes[one];
-                    let next = self.notes[one + 1..].iter().position(|m| m.key == n.key);
+                    let next = self.notes[one + 1..]
+                        .iter()
+                        .position(|m| voice(m) == voice(&n));
                     all.extend(next.map(|k| one + 1 + k));
                 }
                 self.join(&all, true).ok()
@@ -1064,7 +1077,7 @@ impl Roll {
         let mut done: Vec<(Note, Vec<usize>)> = vec![];
         for &i in of {
             let n = self.notes[i];
-            match open.iter_mut().find(|o| o.0.key == n.key) {
+            match open.iter_mut().find(|o| voice(&o.0) == voice(&n)) {
                 Some((a, parts)) if gaps || n.tick <= a.tick + a.len => {
                     *a = joined(a, &n);
                     parts.push(i);
@@ -1092,14 +1105,21 @@ impl Roll {
     /// A chord of the chosen kind on a key.
     fn stamped(&self, tick: u32, key: u8, len: u32) -> Vec<Note> {
         let kind = &STAMPS[self.tools.chord % STAMPS.len()];
-        let keys = kind.keys(key, self.key_at(tick), self.tools.voicing);
+        let keys = match key < LANES {
+            true => kind.keys(key, self.key_at(tick), self.tools.voicing),
+            // There are no chords of drums.
+            false => vec![key],
+        };
+        let Ok(ops) = self.blank(key) else {
+            return vec![];
+        };
         let note = |key| Note {
             tick,
             key,
             len,
             velocity: self.velocity,
             expression: Default::default(),
-            ops: Default::default(),
+            ops,
         };
         keys.into_iter().map(note).collect()
     }
@@ -1108,7 +1128,11 @@ impl Roll {
         let (time, bend) = (self.tools.strum as f64, self.tools.curve as f64);
         let of = self.targets();
         let mut out = vec![];
-        for chord in of.chunk_by(|a, b| self.notes[*a].tick == self.notes[*b].tick) {
+        let of = self.by_clip(&of);
+        let chords = of
+            .iter()
+            .flat_map(|of| of.chunk_by(|a, b| self.notes[*a].tick == self.notes[*b].tick));
+        for chord in chords {
             let last = chord.len().max(2) as f64 - 1.;
             for (k, &i) in chord.iter().enumerate() {
                 let k = if down { chord.len() - 1 - k } else { k } as f64;
@@ -1165,8 +1189,18 @@ impl Roll {
     /// Let every note last until the next one begins.
     fn legato(&self) -> Result<Option<Edit>> {
         let of = self.targets();
-        let starts: Vec<u32> = of.iter().map(|i| self.notes[*i].tick).collect();
+        let starts: BTreeMap<u16, Vec<u32>> = self
+            .by_clip(&of)
+            .into_iter()
+            .map(|of| {
+                let starts = of.iter().map(|i| self.notes[*i].tick);
+                (self.notes[of[0]].ops.layer, starts.collect())
+            })
+            .collect();
         self.each("Legato", |n| {
+            let Some(starts) = starts.get(&n.ops.layer) else {
+                return *n;
+            };
             let next = starts.partition_point(|t| *t <= n.tick + CHORD);
             let len = starts.get(next).map_or(n.len, |t| t - n.tick);
             Note { len, ..*n }
@@ -1176,7 +1210,7 @@ impl Roll {
     fn trimmed(&self) -> Result<Option<Edit>> {
         self.each("Overlaps removed", |n| {
             let from = self.notes.partition_point(|m| m.tick <= n.tick);
-            let next = self.notes[from..].iter().find(|m| m.key == n.key);
+            let next = self.notes[from..].iter().find(|m| voice(m) == voice(n));
             let len = next.map_or(n.len, |m| n.len.min(m.tick - n.tick));
             Note { len, ..*n }
         })
@@ -1193,7 +1227,7 @@ impl Roll {
                 .take_while(|k| k.0.tick + TWICE > n.tick);
             let twin = twin
                 .filter(|_| every || self.picked[i])
-                .find(|k| k.0.key == n.key);
+                .find(|k| voice(&k.0) == voice(n));
             match twin {
                 Some((a, _)) => {
                     let end = (a.tick + a.len).max(n.tick + n.len);
@@ -1212,7 +1246,8 @@ impl Roll {
     fn turned(&self, time: bool, pitch: bool) -> Result<Option<Edit>> {
         let of = self.targets();
         let (start, end) = self.extent(&of);
-        let keys = || of.iter().map(|i| i32::from(self.notes[*i].key));
+        let tuned = || of.iter().map(|i| &self.notes[*i]).filter(|n| !is_hit(n));
+        let keys = || tuned().map(|n| i32::from(n.key));
         let (low, high) = (keys().min().unwrap_or(0), keys().max().unwrap_or(0));
         let what = match (time, pitch) {
             (true, true) => "Mirrored",
@@ -1224,7 +1259,7 @@ impl Roll {
             if time {
                 out.tick = start + end - n.tick - n.len;
             }
-            if pitch {
+            if pitch && !is_hit(n) {
                 let key = i32::from(n.key);
                 let key = match self.guide(n.tick) {
                     Some(k) => k.nth(k.index(low) + k.index(high) - k.index(key)),
@@ -1345,7 +1380,9 @@ impl Roll {
         let Some((at, keys)) = last else {
             return vec![];
         };
-        keys.iter().filter_map(|k| self.at((at, *k))).collect()
+        keys.iter()
+            .filter_map(|k| self.at((at, self.row_of(*k))))
+            .collect()
     }
     fn step_key(&mut self, act: Act) -> Result<Option<Edit>> {
         ensure!(self.tools.steps.on, "Turn step input on first");
@@ -1562,7 +1599,8 @@ impl Roll {
             Act::Snap(pull) => {
                 ensure!(self.keyed(), NO_KEY);
                 self.each("Snapped to the key", |n| {
-                    let key = self.key_at(n.tick).map_or(n.key, |k| k.snap(n.key, pull));
+                    let here = self.key_at(n.tick).filter(|_| !is_hit(n));
+                    let key = here.map_or(n.key, |k| k.snap(n.key, pull));
                     Note { key, ..*n }
                 })
             }
@@ -1628,13 +1666,14 @@ impl Roll {
             }
             Act::Join => {
                 // The last end on every key so far.
-                let mut ends = [None; 128];
+                let mut ends = BTreeMap::new();
                 let meets = |i: usize| {
                     let n = &self.notes[i];
-                    let last = &mut ends[usize::from(n.key)];
-                    let meets = last.is_some_and(|end| way < 0 || n.tick <= end);
-                    *last = (*last).max(Some(n.tick + n.len));
-                    meets
+                    let end = n.tick + n.len;
+                    let last = ends.insert(voice(n), end);
+                    ends.entry(voice(n))
+                        .and_modify(|e| *e = end.max(last.unwrap_or(0)));
+                    last.is_some_and(|last| way < 0 || n.tick <= last)
                 };
                 let any = self.targets().into_iter().any(meets);
                 (!any).then_some("No notes of the same key touch here")
@@ -1680,11 +1719,13 @@ impl Roll {
         let keys: Vec<u8> = if !t.live.is_empty() {
             t.live.clone()
         } else if let Some(at) = at {
-            self.sounding_at(at).iter().map(|n| n.key).collect()
+            let all = self.sounding_at(at);
+            all.iter().filter(|n| !is_hit(n)).map(|n| n.key).collect()
         } else {
             let on = |i: &usize| self.picked[*i];
             let all = (0..self.notes.len()).filter(on);
-            all.map(|i| self.shown(i).key).collect()
+            let all = all.map(|i| self.shown(i)).filter(|n| !is_hit(n));
+            all.map(|n| n.key).collect()
         };
         key::chord(&keys, self.key_at(tick))
     }

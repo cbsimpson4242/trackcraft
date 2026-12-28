@@ -618,6 +618,7 @@ fn later(id: &str) -> bool {
         "tool.",
         "snap.",
         "range.",
+        "layers.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [

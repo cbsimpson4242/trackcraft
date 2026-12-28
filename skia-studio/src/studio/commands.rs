@@ -2703,6 +2703,7 @@ fn action_of(a: Action) -> Option<usize> {
     match a {
         Action::Command(i) => Some(i as usize),
         Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
+        Action::Hand(super::tools::Part::Layer(_, s)) => registry().find(s.command()),
         _ => registry().list.iter().position(same),
     }
 }

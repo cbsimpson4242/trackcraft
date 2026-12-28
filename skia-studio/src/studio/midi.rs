@@ -1024,6 +1024,7 @@ impl Studio {
         if part != Part::Ruler {
             self.midi.until = None;
             self.midi.roll.press(part, area(hit), grid, x, y);
+            self.layers_follow();
             if !self.midi.roll.holding() {
                 return Ok(());
             }
@@ -1212,7 +1213,9 @@ impl Studio {
             }
         }
         let grid = self.roll_grid();
-        if let Some(edit) = self.midi.roll.key(k, grid)? {
+        let edit = self.midi.roll.key(k, grid)?;
+        self.layers_follow();
+        if let Some(edit) = edit {
             self.roll_apply(edit)?;
         }
         if self.midi.roll.holding() && self.drag.is_none() {
@@ -1293,6 +1296,7 @@ impl Studio {
         };
         if let Some(key) = heard {
             self.midi.until = Some(Instant::now() + Duration::from_millis(220));
+            let key = self.midi.roll.deck().real(key);
             self.roll_voice(Some(key), self.midi.velocity);
         }
         Ok(())
@@ -1301,7 +1305,7 @@ impl Studio {
     fn roll_says(&self) -> String {
         let roll = &self.midi.roll;
         let (tick, key) = roll.cursor;
-        let name = session::key::note_name(key, roll.key_at(tick));
+        let name = roll.row_name(key, tick);
         let mut out = format!("{name} at {}", roll.meters.place(tick));
         let here = roll
             .notes()

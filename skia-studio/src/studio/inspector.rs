@@ -1768,6 +1768,8 @@ impl Studio {
                 Ok(number(t)?.0.round().clamp(low, high) as i64)
             };
             match (f, change) {
+                // Hits of a layer keep to their drum.
+                (Field::Pitch, _) if roll::deck::is_hit(n) => {}
                 (Field::Pitch, Change::Set(t)) => n.key = key(t)?,
                 (Field::Pitch, Change::Step(d, fine)) => {
                     // Shift is an octave, as in the piano roll.
@@ -1845,7 +1847,7 @@ impl Studio {
         }
         // Notes are kept in order, and the selection goes with them.
         let mut all: Vec<(Note, bool)> = notes.into_iter().zip(flags).collect();
-        all.sort_by_key(|n| n.0);
+        all.sort_by_key(|n| roll::deck::order(&n.0));
         let (notes, picked) = all.into_iter().unzip();
         let label = self.inspect_label(f);
         let edit = roll::Edit {

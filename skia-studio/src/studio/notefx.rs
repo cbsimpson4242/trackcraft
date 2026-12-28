@@ -224,7 +224,13 @@ impl Change {
             }
             Self::Timing(d) => o.curve = signed(o.curve, d as i32),
             Self::Loudness(d) => o.ramp = signed(o.ramp, d as i32),
-            Self::Clear => *o = Operators::default(),
+            Self::Clear => {
+                let layer = o.layer;
+                *o = Operators {
+                    layer,
+                    ..Operators::default()
+                }
+            }
         }
         Ok(())
     }

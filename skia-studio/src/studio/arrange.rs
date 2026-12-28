@@ -530,7 +530,8 @@ impl Studio {
                 .filter(|n| whole(&clips[*n]) && !used.contains(&(k, *n)))
                 .min_by_key(|n| n.abs_diff(j));
             let like = |x: &session::Clip| {
-                !x.is_blank() && ((x.offset, x.len) == (c.offset, c.len) || x.start == c.start)
+                let edge = x.start == c.start || x.end() == c.end();
+                !x.is_blank() && ((x.offset, x.len) == (c.offset, c.len) || edge)
             };
             let near = || clips.get(j).is_some_and(like).then_some(j);
             let found = (k, same.or_else(near)?);
@@ -1427,8 +1428,10 @@ impl Studio {
     /// A press on a clip. True if the drag that follows is about clips.
     pub(super) fn arrange_press_clip(&mut self, a: Action, i: usize, j: usize) -> bool {
         let mods = self.midi.roll.mods;
-        // The one clip that is always selected counts once it was meant.
-        let meant = self.arrange.focus && self.arrange.on == On::Clips;
+        // The one clip that is always selected counts once it was meant, and
+        // several do while they are on the piano roll.
+        let several = !self.arrange.clips.is_empty();
+        let meant = (self.arrange.focus || several) && self.arrange.on == On::Clips;
         self.arrange.focus = true;
         self.arrange.lanes_of.focus = false;
         self.midi.sheet.slot = None;

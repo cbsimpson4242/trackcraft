@@ -5,7 +5,10 @@
 //! Every pointer gesture here has a key that does the same. Edges and content
 //! follow the pointer by doing the real edit on a copy of the project, so what
 //! is seen while dragging is what is there afterwards.
-pub use super::midi::sheet::Title;
+pub use super::midi::sheet::{
+    layers::{Layer, Switch},
+    Title,
+};
 use super::*;
 use crate::session::{clips::Looping, stretch::Progress, takes::Place, PPQ};
 use anyhow::{ensure, Context, Result};

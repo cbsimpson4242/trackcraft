@@ -15,6 +15,9 @@ use roll::tools::Tool as Hand;
 
 #[path = "tools/grid.rs"]
 pub mod grid;
+#[cfg(test)]
+#[path = "tools/layer_tests.rs"]
+mod layer_tests;
 #[path = "tools/marked.rs"]
 mod marked;
 #[cfg(test)]
@@ -179,6 +182,8 @@ impl Hands {
 pub enum Part {
     /// Choose a tool for an editor, whichever has the keys.
     Pick(Editor, Tool),
+    /// A layer of the piano roll, or a switch of it.
+    Layer(u8, clips::Switch),
 }
 
 impl Studio {
@@ -243,6 +248,7 @@ impl Studio {
     pub(super) fn tool_action(&mut self, part: Part) -> Result<()> {
         match part {
             Part::Pick(editor, tool) => self.tool_pick(editor, tool),
+            Part::Layer(i, what) => self.layer_press(i.into(), what),
         }
     }
 

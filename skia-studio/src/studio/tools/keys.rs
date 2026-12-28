@@ -28,6 +28,23 @@ pub(super) fn tools(r: &mut Rows) {
     r.add("range.reverse", &["Shift+8"], "Reverse marked time", "Play the marked time backwards, clips and what is in them", Call(Studio::marked_turn))
         .when(Studio::marked_turn_refusal);
 
+    r.section("Layers", Context::Global, 0);
+    r.add("layers.show", &["Ctrl+4"], "Edit clips together", "Show the notes of all selected clips on the piano roll, each in the colour of its track", Call(Studio::layers_turn))
+        .when(Studio::layers_turn_refusal);
+    r.section("Notes: layers", Context::Notes, 0);
+    r.add("layers.next", &["Ctrl+5"], "Next layer", "Make the next clip on the roll the one that gets new notes", Call(|a| a.layers_step(1))).repeats()
+        .when(Studio::layers_refusal);
+    r.add("layers.previous", &["Ctrl+Shift+5"], "Previous layer", "Make the clip before on the roll the one that gets new notes", Call(|a| a.layers_step(-1))).repeats()
+        .when(Studio::layers_refusal);
+    r.add("layers.hide", &["Ctrl+6"], "Hide layer", "Take the notes of the active layer off the roll, or bring them back", Call(|a| a.layers_own(true)))
+        .when(Studio::layers_refusal);
+    r.add("layers.lock", &["Ctrl+7"], "Lock layer", "Show the notes of the active layer, but let nothing change them", Call(|a| a.layers_own(false)))
+        .when(Studio::layers_refusal);
+    r.add("layers.others", &["Ctrl+8"], "Lock other layers", "Lock all layers but the active one, or free them all", Call(Studio::layers_alone))
+        .when(Studio::layers_refusal);
+    r.add("layers.keep", &["Ctrl+9"], "Keep active layer", "Whether choosing a note of another layer leaves the active one as it is", Call(Studio::layers_keep));
+    r.add("layers.sound", &["Ctrl+0"], "Sound above notes", "Show the waves of selected audio clips above the notes of the layers", Call(Studio::layers_sound));
+
     r.section("Snapping", Context::Global, 0);
     r.add("snap.relative", &["Alt+4"], "Relative grid", "Move by whole steps, and keep the distance that something has from the grid", Call(|a| a.snap_turn(Turn::Relative)));
     r.add("snap.edges", &["Alt+5"], "Snap to edges", "Let edges of clips and events hold what comes near", Call(|a| a.snap_turn(Turn::Edges)));

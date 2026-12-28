@@ -201,6 +201,10 @@ pub struct Operators {
     /// Loops in one recurrence, and a bit for each one that plays.
     pub cycles: u8,
     pub mask: u8,
+    /// The clip that the note belongs to while a roll shows several of them.
+    /// Zero, and never saved, anywhere else.
+    #[serde(skip)]
+    pub layer: u16,
 }
 impl Default for Operators {
     fn default() -> Self {
@@ -213,13 +217,19 @@ impl Default for Operators {
             occurrence: Occurrence::Always,
             cycles: 1,
             mask: u8::MAX,
+            layer: 0,
         }
     }
 }
 impl Operators {
     pub const MAX_REPEATS: u8 = 32;
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        let layer = self.layer;
+        *self
+            == Self {
+                layer,
+                ..Self::default()
+            }
     }
     pub(super) fn valid(&self) -> bool {
         self.chance <= 100

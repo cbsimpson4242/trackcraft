@@ -513,6 +513,11 @@ pub(super) fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &crate::studio::roll::Fra
     d.restore();
 }
 pub(super) fn describe(part: Part) -> &'static str {
-    let Part::Pick(editor, tool) = part;
-    hint(editor, tool)
+    use crate::studio::clips::Switch;
+    match part {
+        Part::Pick(editor, tool) => hint(editor, tool),
+        Part::Layer(_, Switch::Active) => "Draw new notes in this clip",
+        Part::Layer(_, Switch::Eye) => "Hide this clip, or show it",
+        Part::Layer(_, Switch::Lock) => "Lock the notes of this clip, or free them",
+    }
 }
