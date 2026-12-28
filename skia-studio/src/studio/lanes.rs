@@ -235,6 +235,8 @@ pub struct Lanes {
     step: Option<(u64, Key, Instant)>,
     /// Curves that playback was told to leave out.
     quiet: Vec<(Owner, Param)>,
+    /// A typed value that only the plug-in of its lane understands.
+    asked: Option<typed::Asked>,
 }
 impl Default for Lanes {
     fn default() -> Self {
@@ -269,6 +271,7 @@ impl Default for Lanes {
             scrolled: None,
             step: None,
             quiet: vec![],
+            asked: None,
         }
     }
 }
@@ -1049,6 +1052,7 @@ impl Studio {
                 .session
                 .with_shelf(owner, |f| f.held.push(param.clone()));
             self.strand_sync();
+            self.hosted_stand(owner, &param);
             let (group, name) = self.strand_name(owner, &param);
             let key = self.desk.map.label("lanes.back-all");
             self.status = format!("{group} • {name} is held by hand   •   {key} hands it back");
@@ -1105,6 +1109,12 @@ impl Studio {
                 let at = lane(i).sound.index_of(*module);
                 self.open_device(at.context("This device is gone")?)?
             }
+            (Owner::Bus(id), Param::Module { module, .. } | Param::Hosted { module, .. })
+                if id != 0 =>
+            {
+                let at = s.routing.bus(id).and_then(|b| b.effects.index_of(*module));
+                self.open_bus_device(id, at.context("This device is gone")?)?
+            }
             (Owner::Track(_), Param::Macro(_)) => self.open_device(0)?,
             (Owner::Track(_), Param::Node { .. }) => self.action(Action::Tab(Tab::Tools(11)))?,
             (Owner::Track(i), Param::Plugin { .. }) => {
@@ -1134,6 +1144,7 @@ impl Studio {
             (Owner::PROJECT, Param::Global(_)) => self.perform(commands::index("go.modulators"))?,
             _ => self.action(Action::Tab(Tab::Mixer))?,
         }
+        self.hosted_find(owner, param);
         let (group, name) = self.strand_name(owner, param);
         self.status = format!("{group}   •   {name}");
         Ok(())

@@ -99,6 +99,8 @@ pub(super) struct Rack {
     pub(super) census: census::Known,
     /// Settings on their way into a preset file, and since when.
     keeping: Option<(u64, Instant)>,
+    /// Plug-ins whose window goes over to the instance that plays now.
+    moving: std::collections::HashSet<u64>,
 }
 impl Rack {
     pub fn active(&self) -> bool {
@@ -530,7 +532,7 @@ impl Studio {
                         "More parameters"
                     };
                     let curve = address(seat, p, x.id);
-                    let moves = auto::points(&self.now.session, seat.owner, &curve).is_some();
+                    let moves = self.now.session.steers(seat.owner, &curve);
                     let on = x.bypass && x.value > x.min;
                     let text = self.hosted_value(seat, p, x.id);
                     out.push(tool(group, &x.name, text, moves || on));
@@ -842,6 +844,19 @@ impl Studio {
             }
         }
     }
+    /// The control of a parameter, if the plug-in that has it is on show.
+    pub(super) fn hosted_find(&mut self, owner: Owner, param: &Param) {
+        let Some((seat, _, p)) = self.hosted_seat().filter(|_| self.hosted.open) else {
+            return;
+        };
+        let id = own_id(seat, param).filter(|_| seat.owner.host() == owner.host());
+        // The insert of an older project says which plug-in it means.
+        let other = matches!(param, Param::Plugin { plugin, .. } if plugin != p.id());
+        if let Some(id) = id.filter(|_| !other) {
+            self.hosted.page = 1;
+            self.hosted_reveal(id);
+        }
+    }
     fn hosted_reveal(&mut self, id: u32) {
         let at = self.hosted_seat().and_then(|(_, _, p)| {
             let mut all = p.params().iter();
@@ -951,8 +966,7 @@ impl Studio {
                         continue;
                     };
                     // A control with a curve stays where it was put.
-                    let curves = auto::curves(&self.now.session, seat.owner).iter();
-                    for id in curves.filter_map(|c| own_id(seat, &c.param)) {
+                    for id in self.hosted_curved(seat) {
                         if let Some(old) = p.params().iter().find(|x| x.id == id) {
                             let _ = new.set(id, old.value);
                         }
@@ -1721,8 +1735,24 @@ impl Studio {
     }
     fn hosted_word(&mut self, i: &Arc<Instance>, word: Word) {
         let uid = i.uid();
-        // One that has been replaced has nothing to say any more.
+        // One that has been replaced has nothing to say any more, but where its
+        // window was.
         if live::find(uid).is_some_and(|x| !Arc::ptr_eq(&x, i)) {
+            let at = match word {
+                Word::News(News::Closed(at)) => at,
+                Word::News(News::Failed(_)) | Word::Failed(_) => None,
+                _ => return,
+            };
+            if self.hosted.moving.remove(&uid) {
+                let seat = self.now.session.seat_of(uid);
+                let p = seat.and_then(|s| self.now.session.plugin_mut(s));
+                if let Some(p) = p.filter(|_| at.is_some()) {
+                    p.window = at;
+                }
+                if let Err(e) = self.plugin_window(uid) {
+                    self.status = format!("{}: {e:#}", i.label);
+                }
+            }
             return;
         }
         if let Word::Saved(..) = &word {
@@ -1787,6 +1817,11 @@ impl Studio {
                         Ok(path) => format!("Saved   •   {}", path.display()),
                         Err(e) => format!("{name}: {e:#}"),
                     };
+                }
+            }
+            Word::Meant(id, words, value) => {
+                if let Err(e) = self.strand_meant((uid, id), &words, value) {
+                    self.status = format!("{name}: {e:#}");
                 }
             }
             // What follows from these comes as a word of its own.
@@ -1880,11 +1915,12 @@ impl Studio {
         let param = address(seat, p, id);
         self.hosted.last = Some((uid, id));
         let held = self.hosted.held.contains(&(uid, id));
-        if self.armed() {
+        if self.strand_writes(seat.owner) {
             // A pass writes it down, and leaves the control where it was.
             let mut draft = self.now.session.clone();
             draft.plugin_mut(seat).context(NONE)?.set(id, value)?;
             if let Some(v) = auto::read(&draft, seat.owner, &param) {
+                self.arrange.strands.touched = Some((seat.owner, param.clone()));
                 let how = if held {
                     envelope::Hold::Drag
                 } else {
@@ -1894,7 +1930,11 @@ impl Studio {
             }
             return Ok(());
         }
-        if old == value {
+        // Only a hand takes a parameter from its curve. While that plays, some
+        // plug-ins tell its values back.
+        let hand = held || self.play.is_none();
+        let leaves = hand && self.now.session.steers(seat.owner, &param);
+        if old == value && !leaves {
             return Ok(());
         }
         self.hosted_begin();
@@ -1915,7 +1955,31 @@ impl Studio {
             let v = info.scale.norm(value);
             self.status = format!("{}   •   {}", info.label(), info.scale.show(v));
         }
+        if leaves {
+            self.strand_hand(seat.owner, param);
+        } else {
+            self.hosted_stand(seat.owner, &param);
+            if hand {
+                self.arrange.strands.touched = Some((seat.owner, param));
+            }
+        }
         Ok(())
+    }
+    /// A parameter with a curve that nobody listens to stands where it was put,
+    /// and the mix that plays has to know where that is.
+    pub(super) fn hosted_stand(&self, owner: Owner, param: &Param) {
+        let hosted = matches!(
+            param,
+            Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }
+        );
+        let s = &self.now.session;
+        let Some(play) = self.play.as_ref().filter(|_| hosted) else {
+            return;
+        };
+        let curve = auto::points(s, owner, param).is_some_and(|p| !p.is_empty());
+        if let (true, Some(v)) = (curve && !s.reads(owner, param), auto::read(s, owner, param)) {
+            play.stand(owner, param, v);
+        }
     }
     /// The hand in the plug-in's window let go, and so does the pass.
     fn hosted_let_go(&mut self, seat: Seat, id: u32) {
@@ -1932,8 +1996,7 @@ impl Studio {
         state: plugins::State,
     ) {
         let newer = i.values();
-        let curves = auto::curves(&self.now.session, seat.owner).iter();
-        let curved: Vec<u32> = curves.filter_map(|c| own_id(seat, &c.param)).collect();
+        let curved = self.hosted_curved(seat);
         let Some(p) = self.now.session.plugin_mut(seat) else {
             return;
         };
@@ -1970,6 +2033,16 @@ impl Studio {
             _ => {}
         }
     }
+    /// Parameters of a plug-in that a curve moves or is written for. What the
+    /// plug-in has for them is not where they were put.
+    fn hosted_curved(&self, seat: Seat) -> Vec<u32> {
+        let s = &self.now.session;
+        let writes = self.strand_writes(seat.owner);
+        let counts =
+            |c: &&auto::Curve| writes || c.points.is_empty() || s.reads(seat.owner, &c.param);
+        let curves = auto::curves(s, seat.owner).iter().filter(counts);
+        curves.filter_map(|c| own_id(seat, &c.param)).collect()
+    }
     /// Have every plug-in hand over what it has not told yet, ahead of a save or
     /// an export. One that takes too long is left out.
     pub(super) fn hosted_flush(&mut self) {
@@ -1980,6 +2053,47 @@ impl Studio {
             std::thread::sleep(Duration::from_millis(1));
         }
         self.hosted.asked.clear();
+    }
+    /// Another playback is about to go on in place of this one, with instances
+    /// of its own as long as both are heard. What these have not told yet goes
+    /// into the project before that. Gives the ones that play now.
+    pub(super) fn hosted_leave(&mut self) -> Vec<Arc<Instance>> {
+        let open = |k: &Kept| k.of.editing.load(std::sync::atomic::Ordering::Relaxed);
+        if !self.hosted.due.is_empty() || self.hosted.kept.iter().any(open) {
+            self.hosted_flush();
+        }
+        let all = self.now.session.seats();
+        all.iter().filter_map(|x| live::find(x.2.uid())).collect()
+    }
+    /// The other playback has them. Hands and windows go over to those.
+    pub(super) fn hosted_arrive(&mut self, before: Vec<Arc<Instance>>) {
+        for old in before {
+            let uid = old.uid();
+            let Some(new) = live::find(uid).filter(|new| !Arc::ptr_eq(new, &old)) else {
+                continue;
+            };
+            self.hosted_keep(&new);
+            let mut held = std::mem::take(&mut self.hosted.held);
+            let (gone, rest) = held.drain(..).partition(|h| h.0 == uid);
+            self.hosted.held = rest;
+            let gone: Vec<(u64, u32)> = gone;
+            if let Some(seat) = self.now.session.seat_of(uid) {
+                for (_, id) in gone {
+                    self.hosted_let_go(seat, id);
+                }
+            }
+            if old.editing.load(std::sync::atomic::Ordering::Relaxed) {
+                // It opens again as soon as this one says where it was.
+                self.hosted.moving.insert(uid);
+                old.order(Job::CloseEditor);
+            }
+        }
+    }
+    /// Somebody holds a knob in the window of a plug-in.
+    pub(super) fn hosted_held(&self) -> bool {
+        // One that was taken out meanwhile does not let go any more.
+        let mut held = self.hosted.held.iter();
+        held.any(|h| self.now.session.seat_of(h.0).is_some())
     }
     /// The same without waiting here, for a save that begins once they have.
     /// `since` keeps when it was first asked for. True when it can begin.
@@ -2202,7 +2316,7 @@ pub(super) fn own_id(seat: Seat, param: &Param) -> Option<u32> {
     }
 }
 /// Look after everything on a track that names parameters and devices: curves,
-/// also those of clips, routes of modulators and where these belong. What
+/// also those of clips, their lanes, routes of modulators and where these belong. What
 /// `param` says no to goes.
 fn named(l: &mut session::Lane, param: impl Fn(&mut Param) -> bool, home: impl Fn(Home) -> Home) {
     let slots = l.slots.iter_mut().flatten().flatten();
@@ -2210,6 +2324,7 @@ fn named(l: &mut session::Lane, param: impl Fn(&mut Param) -> bool, home: impl F
     for curves in clips.chain([&mut l.curves]) {
         curves.retain_mut(|c| param(&mut c.param));
     }
+    l.strands.rename(&param);
     for m in &mut l.modulation.list {
         m.routes.retain_mut(|r| param(&mut r.to));
         m.home = home(m.home);
@@ -2236,6 +2351,9 @@ fn follow_players(l: &mut session::Lane, to: impl Fn(usize) -> Option<usize>) {
 #[cfg(test)]
 #[path = "hosting_tests.rs"]
 mod hosting_tests;
+#[cfg(test)]
+#[path = "hosted_lanes_tests.rs"]
+mod lanes_tests;
 #[cfg(test)]
 #[path = "hosted_tests.rs"]
 pub(super) mod tests;

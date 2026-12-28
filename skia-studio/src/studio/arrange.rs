@@ -691,6 +691,7 @@ impl Studio {
             || self.arrange.held.is_some()
             || self.arrange.strands.held.is_some()
             || self.envelope_writing()
+            || self.hosted_held()
     }
     /// One undoable change, with a name for the history.
     pub(super) fn arrange_change<T>(

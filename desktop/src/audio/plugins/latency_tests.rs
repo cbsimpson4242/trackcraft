@@ -18,7 +18,7 @@ use crate::{
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 /// Tracks with a tone each, the second of them through a bus.
-fn tones() -> Result<(Session, u16)> {
+pub(super) fn tones() -> Result<(Session, u16)> {
     let mut s = Session {
         master: 1.,
         ..Session::default()
@@ -40,7 +40,7 @@ fn tones() -> Result<(Session, u16)> {
 }
 /// The sharpest bend of a signal, and where it is. A step of any size has one
 /// at least that large.
-fn bend(x: &[f32]) -> (f32, usize) {
+pub(super) fn bend(x: &[f32]) -> (f32, usize) {
     let all = x.windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).abs());
     let sharper = |a: (f32, usize), b: (f32, usize)| if b.0 > a.0 { b } else { a };
     all.zip(1..).fold((0., 0), sharper)

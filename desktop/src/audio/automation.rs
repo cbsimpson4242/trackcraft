@@ -556,6 +556,17 @@ impl Scale {
             Scale::Own(r) => r.steps,
         }
     }
+    /// The instance and parameter of a plug-in that this is the range of. What
+    /// is typed for it only the plug-in understands.
+    pub fn hosted(&self) -> Option<(u64, u32)> {
+        match self {
+            Scale::Own(Range {
+                unit: Unit::Hosted(uid, id),
+                ..
+            }) => Some((*uid, *id)),
+            _ => None,
+        }
+    }
     /// The value in the parameter's own unit.
     pub fn show(&self, norm: f32) -> String {
         let v = self.plain(norm);

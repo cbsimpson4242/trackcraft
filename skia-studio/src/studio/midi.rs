@@ -2003,6 +2003,7 @@ impl Studio {
         if let Some(i) = auto::info(&self.now.session, owner, &param) {
             self.status = format!("{}   •   {}", i.label(), i.scale.show(v));
         }
+        self.hosted_stand(owner, &param);
         let curved = auto::points(&self.now.session, owner, &param).is_some();
         if let (Owner::Track(i), Param::Control(control), false) = (owner, &param, curved) {
             // Nothing has to be prepared for it, so it is heard at once.

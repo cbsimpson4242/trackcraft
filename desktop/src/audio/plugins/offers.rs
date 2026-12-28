@@ -187,15 +187,24 @@ pub enum Deed {
     ClearCurve,
     Reset,
     Learn,
+    ShowLane,
 }
 impl Deed {
-    pub const ALL: [Self; 4] = [Self::ShowCurve, Self::ClearCurve, Self::Reset, Self::Learn];
+    /// Plug-ins know them by their places here, so new ones come last.
+    pub const ALL: [Self; 5] = [
+        Self::ShowCurve,
+        Self::ClearCurve,
+        Self::Reset,
+        Self::Learn,
+        Self::ShowLane,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::ShowCurve => "Show its curve",
             Self::ClearCurve => "Clear its curve",
             Self::Reset => "Back to the saved value",
             Self::Learn => "Move it with a controller",
+            Self::ShowLane => "Show its lane",
         }
     }
 }

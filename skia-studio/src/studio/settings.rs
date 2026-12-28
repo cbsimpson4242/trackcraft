@@ -414,7 +414,7 @@ impl Studio {
             tool(
                 "Playing",
                 "Sync",
-                key("go.sync"),
+                self.sync_mark().map_or("Off", |m| m.name),
                 self.sync_mark().is_some(),
             ),
             tool("Editing", "Double-click clip", s.on_clip.name(), false),

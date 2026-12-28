@@ -65,6 +65,8 @@ pub enum Job {
     Text(u32, f64),
     /// Set a parameter to what these words mean.
     Say(u32, String),
+    /// Only tell what they mean.
+    Mean(u32, String),
     Editor(Place, String),
     CloseEditor,
     Presets,
@@ -105,6 +107,8 @@ pub enum Word {
     Menu(Option<u32>, Vec<Item>),
     /// The state for a preset file.
     Kept(State),
+    /// What some words mean for a parameter, if they mean anything.
+    Meant(u32, String, Option<f64>),
 }
 
 /// Settings that an instance was last told or has reported.
@@ -171,6 +175,8 @@ pub struct Instance {
     texts: Mutex<HashMap<(u32, u64), Option<String>>>,
     /// Which playback uses it, and for how many mixes.
     tenant: Mutex<(u64, usize)>,
+    /// When that playback went on in place of another one, counted over all.
+    turn: AtomicU64,
     wanted: Mutex<Wanted>,
     pub editing: AtomicBool,
     /// Another one is to take its place.
@@ -199,16 +205,39 @@ pub fn fresh() -> u64 {
     let keys = std::collections::hash_map::RandomState::new();
     keys.build_hasher().finish().max(1)
 }
-/// The instance with this number, if it runs.
+/// The instance with this number, if it runs. While one playback goes over into
+/// another both have one of their own, and the later one is meant.
 pub fn find(uid: u64) -> Option<Arc<Instance>> {
-    let all = locked(&ALL);
-    let mut found = all.iter().filter_map(Weak::upgrade);
-    found.find(|i| uid != 0 && i.uid == uid && !i.retired.load(Relaxed))
+    let all: Vec<_> = locked(&ALL).iter().filter_map(Weak::upgrade).collect();
+    let mine = |i: &Arc<Instance>| uid != 0 && i.uid == uid && !i.retired.load(Relaxed);
+    last(all.into_iter().filter(mine))
+}
+/// The one of the playback that went on last, or else the first one.
+fn last(all: impl Iterator<Item = Arc<Instance>>) -> Option<Arc<Instance>> {
+    all.reduce(|a, b| {
+        let later = b.turn.load(Relaxed) > a.turn.load(Relaxed);
+        if later {
+            b
+        } else {
+            a
+        }
+    })
+}
+/// This playback goes on in place of another one on the same device. What it
+/// uses is meant from now on, also while the other one can still be heard.
+pub fn lead(tenant: u64) {
+    static TURNS: AtomicU64 = AtomicU64::new(1);
+    let turn = TURNS.fetch_add(1, Relaxed);
+    for i in locked(&ALL).iter().filter_map(Weak::upgrade) {
+        if locked(&i.tenant).0 == tenant {
+            i.turn.store(turn, Relaxed);
+        }
+    }
 }
 /// Let another process take the place of this one, from the settings that the
 /// session has. It begins with the next mix that wants it.
 pub fn retire(uid: u64) {
-    if let Some(old) = find(uid) {
+    while let Some(old) = find(uid) {
         old.retired.store(true, Relaxed);
     }
 }
@@ -248,20 +277,31 @@ pub(super) fn lease(plugin: &Plugin, wanted: Wanted) -> Option<Lease> {
     let found = {
         let mut all = locked(&ALL);
         all.retain(|i| i.strong_count() > 0);
-        let mut mine = all
+        let mine: Vec<_> = all
             .iter()
             .filter_map(Weak::upgrade)
-            .filter(|i| i.is(plugin));
-        mine.find_map(|i| {
-            let mut now = locked(&i.tenant);
-            let (same, free) = (now.0 == tenant, now.1 == 0);
-            if !free && !same {
-                return None;
-            }
-            *now = (tenant, now.1 + 1);
-            drop(now);
-            Some((i, !same))
-        })
+            .filter(|i| i.is(plugin))
+            .collect();
+        drop(all);
+        let has = |i: &Arc<Instance>, same: bool| {
+            let now = locked(&i.tenant);
+            (now.0 == tenant) == same && (same || now.1 == 0)
+        };
+        // This playback goes on with its own one, whoever has left another.
+        let own = last(mine.iter().filter(|i| has(i, true)).cloned());
+        let free = || last(mine.iter().filter(|i| has(i, false)).cloned());
+        own.map(|i| (i, true))
+            .or_else(|| free().map(|i| (i, false)))
+            .and_then(|(i, same)| {
+                let mut now = locked(&i.tenant);
+                if now.0 != tenant && now.1 > 0 {
+                    // Somebody was faster.
+                    return None;
+                }
+                *now = (tenant, now.1 + 1);
+                drop(now);
+                Some((i, !same))
+            })
     };
     let (instance, fresh) = found.unwrap_or_else(|| {
         let new = Instance::start(plugin, wanted);
@@ -282,11 +322,11 @@ pub fn prepare<'a>(plugins: impl Iterator<Item = (&'a Plugin, Wanted)>) -> Vec<A
     // One that another playback still has is of no use to this one, which starts
     // its own then. That is what has to be waited for.
     let known = |p: &Plugin| {
-        let all = locked(&ALL);
-        all.iter().filter_map(Weak::upgrade).find(|i| {
+        let all: Vec<_> = locked(&ALL).iter().filter_map(Weak::upgrade).collect();
+        last(all.into_iter().filter(|i| {
             let now = locked(&i.tenant);
             i.is(p) && (tenant == 0 || now.0 == tenant || now.1 == 0)
-        })
+        }))
     };
     let all: Vec<_> = plugins
         .filter(|(p, _)| p.uid() != 0)
@@ -483,6 +523,7 @@ impl Instance {
             wished: AtomicBool::new(false),
             texts: Mutex::default(),
             tenant: Mutex::new((0, 0)),
+            turn: AtomicU64::new(0),
             wanted: Mutex::new(wanted),
             editing: AtomicBool::new(false),
             retired: AtomicBool::new(false),
@@ -1039,6 +1080,12 @@ impl Instance {
                 let value = f64::from_ne_bytes(reply[..].try_into()?);
                 self.set(id, value);
                 self.say(Word::News(News::Set(id, value)));
+            }
+            Job::Mean(id, words) => {
+                let reply = self.ask(talk, helper::READ, &with(id, words.as_bytes()));
+                let value = reply.ok().and_then(|r| r[..].try_into().ok());
+                let value = value.map(f64::from_ne_bytes).filter(|v| v.is_finite());
+                self.say(Word::Meant(id, words, value));
             }
             Job::Editor(place, title) => {
                 let data = wire::with_state(&place, title.as_bytes())?;

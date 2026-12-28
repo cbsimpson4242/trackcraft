@@ -3,6 +3,7 @@
 //! A value is read in the unit in which the setting shows it, whatever that
 //! is, by looking for the number that the setting would show the same way.
 use super::{edit::Edits, *};
+use crate::audio::plugins::live;
 use entry::What;
 
 /// What is being asked for.
@@ -117,6 +118,25 @@ pub(super) fn parse(scale: &Scale, text: &str) -> Option<f32> {
     Some(b)
 }
 
+/// Words that were given to a plug-in, and the points that they are for.
+pub(super) struct Asked {
+    /// The plug-in and its parameter.
+    at: (u64, u32),
+    words: String,
+    revision: u64,
+    place: Place,
+    times: Vec<u64>,
+    to: Option<u64>,
+}
+/// A number within the range of a parameter whose plug-in does not help.
+fn plain(scale: &Scale, text: &str) -> Result<f32> {
+    let (low, high) = (scale.plain(0.), scale.plain(1.));
+    let v = number(text).filter(|n| n.1.is_empty()).map(|n| n.0);
+    let v = v.filter(|v| (low..=high).contains(v));
+    let v = v.with_context(|| format!("“{text}” means nothing here. {low} to {high} do"))?;
+    Ok(scale.norm(v))
+}
+
 impl Studio {
     /// "5.1.1" is a bar with beat and sixteenth, "12.5 s" seconds.
     fn strand_when(&self, text: &str) -> Option<u64> {
@@ -199,8 +219,21 @@ impl Studio {
         };
         let scale = self.strand_scale(owner, &param);
         let scale = scale.context("This setting is no longer here")?;
-        let v = match value.is_empty() {
+        let times = self.arrange.strands.times(owner, &param).to_vec();
+        let first = *times.first().context("Select a point first")?;
+        let points = self.strand_points(owner, &param).into_owned();
+        // The text shows less than the point may have. What was not changed
+        // stays as exact as it was.
+        let old = points.binary_search_by_key(&first, |p| p.at);
+        let old = old.map_or(0., |i| points[i].value);
+        let same = value == scale.show(old);
+        let mut asks = None;
+        let v = match value.is_empty() || same {
             true => None,
+            false if scale.hosted().is_some() => {
+                asks = scale.hosted();
+                None
+            }
             false => {
                 let low = scale.show(0.);
                 let v = parse(&scale, value);
@@ -214,22 +247,71 @@ impl Studio {
                 Some(at.context("Type a time such as 5.1.1 or 12.5 s")?)
             }
         };
-        let times = self.arrange.strands.times(owner, &param).to_vec();
-        let first = *times.first().context("Select a point first")?;
-        let points = self.strand_points(owner, &param).into_owned();
-        // The text shows less than the point may have. What was not changed
-        // stays as exact as it was.
-        let old = points.binary_search_by_key(&first, |p| p.at);
-        let old = old.map_or(0., |i| points[i].value);
-        let v = v.filter(|_| scale.show(old) != value);
         let same = |at: &u64| format!("{:.5}", *at as f64 / RATE as f64);
         let at = at.filter(|at| same(at) != same(&first));
+        if let Some((uid, id)) = asks {
+            // Only the plug-in knows what its words mean. It answers later.
+            let asked = Asked {
+                at: (uid, id),
+                words: value.into(),
+                revision: self.now.id,
+                place: Place::new(owner, param.clone()),
+                times: times.clone(),
+                to: at,
+            };
+            let runs = live::find(uid).filter(|i| i.status() == live::Status::Running);
+            let Some(i) = runs else {
+                let v = plain(&scale, value)?;
+                return self.strand_put(&asked.place, &times, Some(v), at);
+            };
+            i.order(live::Job::Mean(id, value.into()));
+            self.arrange.strands.asked = Some(asked);
+            self.status = format!("Asking {} what that means", i.label);
+            return Ok(());
+        }
+        self.strand_put(&Place::new(owner, param), &times, v, at)
+    }
+    /// A plug-in says what a typed value means. By then the points have to be
+    /// the ones that it was typed for.
+    pub(in crate::studio) fn strand_meant(
+        &mut self,
+        from: (u64, u32),
+        words: &str,
+        value: Option<f64>,
+    ) -> Result<()> {
+        let mine = |a: &mut Asked| a.at == from && a.words == words;
+        let Some(asked) = self.arrange.strands.asked.take_if(mine) else {
+            return Ok(());
+        };
+        let scale = self.strand_scale(asked.place.owner, &asked.place.param);
+        let scale = scale.context("This setting is no longer here")?;
+        ensure!(
+            asked.revision == self.now.id,
+            "The song has changed meanwhile. Type the value again"
+        );
+        let v = match value {
+            Some(v) => scale.norm(v),
+            None => plain(&scale, words)?,
+        };
+        self.strand_put(&asked.place, &asked.times, Some(v), asked.to)
+    }
+    /// Give points a value, and the first of them a time.
+    fn strand_put(
+        &mut self,
+        place: &Place,
+        times: &[u64],
+        v: Option<f32>,
+        at: Option<u64>,
+    ) -> Result<()> {
+        let (owner, param) = (place.owner, place.param.clone());
+        let points = self.strand_points(owner, &param).into_owned();
+        let first = *times.first().context("Select a point first")?;
         let dt = at.map_or(0, |at| at as i64 - first as i64);
         ensure!(
             param != Param::Tempo || first > 0 || dt == 0,
             "The tempo at the start stays there"
         );
-        let (out, times) = edit::swapped(&points, &times, |p| Point {
+        let (out, times) = edit::swapped(&points, times, |p| Point {
             at: (p.at as i64 + dt).clamp(0, MAX_FRAMES as i64) as u64,
             value: v.unwrap_or(p.value),
             ..*p

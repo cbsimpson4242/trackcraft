@@ -526,6 +526,7 @@ impl Studio {
                 self.param_moved(seat.owner, param, info.scale.norm(base))
             }
             Deed::Learn => self.learn(seat.owner, param, 1),
+            Deed::ShowLane => self.strand_show(seat.owner, param),
         }
     }
     /// Another page of its remote controls suits what is done in the plug-in.
@@ -788,9 +789,12 @@ impl Studio {
                 continue;
             };
             let hand = self.hand_on(seat.owner, &c.param).is_some();
-            let curve = match (hand, playing) {
-                (true, _) => Curve::Recording,
-                (_, true) => Curve::Playing,
+            let held = s.shelf(seat.owner).held.contains(&c.param);
+            let curve = match (hand, held, playing) {
+                (true, ..) => Curve::Recording,
+                (_, true, _) => Curve::Overriding,
+                // One that is switched off is there, but it moves nothing.
+                (.., true) if s.reads(seat.owner, &c.param) => Curve::Playing,
                 _ => Curve::Present,
             };
             out.push(Mark {
@@ -802,7 +806,8 @@ impl Studio {
         }
         // What a pass writes has no curve before it has ended.
         for (uid, id) in &self.hosted.held {
-            if *uid == p.uid() && self.armed() && !out.iter().any(|m| m.id == *id) {
+            let writes = self.strand_writes(seat.owner);
+            if *uid == p.uid() && writes && !out.iter().any(|m| m.id == *id) {
                 out.push(Mark {
                     id: *id,
                     curve: Curve::Recording,

@@ -350,7 +350,7 @@ static void menu(struct object *o) {
     need(m != NULL);
     const MenuV *v = V(MenuV, m);
     /* The program's own entries come first. The third one is done at once. */
-    need(v->getItemCount(m) == 4 && !v->getItem(m, 2, &item, &target) && target);
+    need(v->getItemCount(m) == 5 && !v->getItem(m, 2, &item, &target) && target);
     need(!V(TargetV, target)->executeMenuItem(target, item.tag));
     static const struct { const char *name; int32_t tag, flags; } mine[] = {{"Reset it", 5, 0}, {"", 0, 1}, {"Deeper", 0, 10}, {"Ticked", 6, 4}, {"Not now", 7, 2}, {"", 0, 17}, {"Gone", 8, 0}};
     for (int i = 0; i < 7; i++) {
@@ -361,7 +361,7 @@ static void menu(struct object *o) {
         need(!v->addItem(m, &item, &o->target));
     }
     need(!v->removeItem(m, &item, &o->target) && v->removeItem(m, &item, &o->target) == 1);
-    need(v->getItemCount(m) == 10 && !v->popup(m, 3, 4));
+    need(v->getItemCount(m) == 11 && !v->popup(m, 3, 4));
     v->release(m);
     V(UnknownV, h)->release(h);
 }

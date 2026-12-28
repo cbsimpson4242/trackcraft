@@ -691,7 +691,7 @@ impl Studio {
         p.steer(if idle { 0. } else { steer });
         // While the last one fades out, the next one is still settling.
         let far = smooth.abs() > JUMP && off.abs() > JUMP;
-        if !far || self.live.running || !meet.fading.is_empty() {
+        if !far || self.live.running || !meet.fading.is_empty() || self.hosted_held() {
             return Ok(());
         }
         let ahead = self.sync.meet.ready() + self.sync_early() + 0.02;
@@ -722,6 +722,7 @@ impl Studio {
         if self.meet_bound() {
             return Ok(false);
         }
+        let hosted = self.hosted_leave();
         let now = self.moment();
         if self.meet_heard(now).is_none() || self.now.session.tracks.is_empty() {
             return Ok(false);
@@ -835,6 +836,7 @@ impl Studio {
         self.live.base = Some(self.now.session.clone());
         // What is written to a curve goes on being written.
         self.hold_on();
+        self.hosted_arrive(hosted);
         self.midi.idle_cue = None;
         Ok(true)
     }

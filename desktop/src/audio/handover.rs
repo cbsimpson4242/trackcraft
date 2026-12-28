@@ -388,6 +388,7 @@ impl Playback {
         if let Some(hand) = &mut p.hand {
             let _ = hand.to.push(Box::new(speaker));
         }
+        plugins::live::lead(p.tenant);
         Ok(Some(p))
     }
     /// Take apart what the callback is done with. Gives the number of

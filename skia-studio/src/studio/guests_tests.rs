@@ -226,6 +226,7 @@ fn knobs_have_pages_marks_and_menus() -> Result<()> {
         "Program: Clear its curve",
         "Program: Back to the saved value",
         "Program: Move it with a controller",
+        "Program: Show its lane",
         "Knobs: To the top",
         "Knobs: Not now",
         "Knobs: Fine steps",
@@ -233,8 +234,8 @@ fn knobs_have_pages_marks_and_menus() -> Result<()> {
     assert_eq!(rows(&a), want);
     draw(&mut a, 1160., 740.)?;
     let e = &a.desk.palette.as_ref().unwrap().rows;
-    assert!(e[5].why.is_some() && e[4].why.is_none());
-    assert_eq!(e[6].about, "In More");
+    assert!(e[6].why.is_some() && e[5].why.is_none());
+    assert_eq!(e[7].about, "In More");
     // The curve goes, as a step that can be undone.
     press(&mut a, "Down")?;
     press(&mut a, "Enter")?;
@@ -304,7 +305,7 @@ fn a_plugin_asks_for_things_around_its_parameters() -> Result<()> {
     until(&mut a, &mut Some(&mut out), "a menu", |a| {
         a.desk.palette.is_some()
     })?;
-    assert_eq!(rows(&a).len(), 7);
+    assert_eq!(rows(&a).len(), 8);
     a.desk.palette = None;
     // It says something, which is kept to be read.
     i.set(1000, 7.);

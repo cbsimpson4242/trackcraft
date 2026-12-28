@@ -29,7 +29,7 @@ use std::sync::atomic::Ordering::SeqCst;
 /// Guests of both formats all over a mix: an instrument with a note effect in
 /// front of it, inserts, one that listens to another track, one on a bus and
 /// one that is late, with curves on some of them.
-fn crowd() -> Result<Session> {
+pub(super) fn crowd() -> Result<Session> {
     let mut s = song(4, 40_000)?;
     for vst3 in [false, true] {
         s.tracks.push(notes(&[

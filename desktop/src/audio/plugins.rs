@@ -55,6 +55,8 @@ pub mod census;
 #[cfg(test)]
 mod census_tests;
 mod clap;
+#[cfg(test)]
+mod clock_tests;
 mod editor;
 #[cfg(test)]
 mod guest_mix_tests;

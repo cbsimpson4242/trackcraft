@@ -96,7 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 25] = [
+    let all: [(_, _, &[u32]); 26] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -126,6 +126,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("bounced", header!("bounced"), &BOUNCED),
         ("lanes", header!("lanes"), &[0, 1, 2]),
         ("guests", header!("guests"), &[0, 103, 2]),
+        ("parameters", header!("parameters"), &[0, 103, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -628,6 +629,38 @@ fn a_project_with_plugins_that_were_set_up_is_unchanged() -> Result<()> {
     let asks = with("Asks");
     assert!(asks.key.is_some() && asks.own_bypass().is_some_and(|x| x.value == 1.));
     assert!(with("Kit").instrument() && with("Kit").ring == 10);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build in which lanes and plug-ins came together: parameters
+/// of plug-ins with curves in lanes, one of them over the clips and one that is
+/// off. The plug-ins are not there, and their curves wait for them.
+#[test]
+fn a_project_with_plugin_parameters_in_lanes_is_unchanged() -> Result<()> {
+    use automation::{Owner, Param};
+    let dir = tempdir()?;
+    plugins::use_config(dir.path());
+    let s = check(
+        include_bytes!("fixtures/parameters-header.json"),
+        include_bytes!("fixtures/parameters-mix.json"),
+        &[0, 103, 2],
+        1e-6,
+    )?;
+    let hosted = |p: &Param| matches!(p, Param::Hosted { .. } | Param::Plugin { .. });
+    for i in [0, 2] {
+        let (owner, shelf) = (Owner::Track(i), s.shelf(Owner::Track(i)));
+        let row = shelf.rows.iter().find(|r| hosted(&r.param));
+        let param = &row.expect("no lane").param;
+        let points = automation::points(&s, owner, param).expect("no curve");
+        assert_eq!(points.len(), 4);
+        // Its name and range are known without the plug-in.
+        let info = automation::info(&s, owner, param).expect("no such parameter");
+        assert!(!info.group.is_empty() && !info.name.is_empty());
+        assert_eq!(s.reads(owner, param), i == 0);
+    }
+    let first = s.shelf(Owner::Track(0));
+    assert!(first.cover.as_ref().is_some_and(hosted));
+    assert!(s.shelf(Owner::Track(2)).rows[0].height == 116);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

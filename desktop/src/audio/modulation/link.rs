@@ -182,6 +182,9 @@ impl Graph {
                 }
             });
         }
+        if let Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. } = param {
+            return self.line(owner, param, |l| l.move_rest(norm));
+        }
         let engine = match owner.host() {
             Owner::Track(i) => {
                 let s = self.sources.get_mut(i);
@@ -226,6 +229,13 @@ impl Playback {
     /// preparing anything. `param` must have been there when playback began.
     pub fn tweak_modulator(&self, owner: Owner, param: &Param, norm: f32) {
         let _ = self.changes.send(Update::Tweak(owner, param.clone(), norm));
+    }
+    /// Where a parameter of a plug-in stands while its curve is not listened to.
+    /// Without this it would go back to where it stood when the mix was made.
+    pub fn stand(&self, owner: Owner, param: &Param, norm: f32) {
+        let _ = self
+            .changes
+            .send(Update::Tweak(owner.host(), param.clone(), norm));
     }
     /// The settings and amounts that lead from the modulators of one session
     /// to those of another, if nothing else about them differs.
