@@ -174,6 +174,55 @@ fn one_follows_another_on_the_frame_and_without_a_step() -> Result<()> {
 }
 
 #[test]
+fn a_device_that_is_slow_to_get_going_does_not_move_the_start() -> Result<()> {
+    let s = song(96_000)?;
+    let base = Instant::now() + Duration::from_secs(60);
+    let (_p, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    let plain = run(&mut out, base, 0, 60, 256);
+    // It takes its first two blocks at once, and half a second later goes on.
+    let roll = begin(after(base, 48_000.));
+    let (_p, mut out) = Playback::simulated_roll(&s, 0, false, RATE, None, roll)?;
+    let mut got = run(&mut out, base, 0, 2, 256);
+    got.extend(run(&mut out, after(base, 24_000.), 2, 150, 256));
+    assert!(got[..24_000].iter().all(|x| *x == 0.));
+    assert_eq!(got[24_000..][..10_000], plain[..10_000]);
+    Ok(())
+}
+
+#[test]
+fn the_count_of_a_device_goes_on_whoever_plays_and_shows_what_waits() -> Result<()> {
+    let s = song(480_000)?;
+    let base = Instant::now() + Duration::from_secs(60);
+    let (mut a, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    // A queue of 1,024 frames, of which every callback fills what is free: a
+    // late one more, and the next one less. The sound is heard on time.
+    let clock = a.clock();
+    let mut asked = 0;
+    for (k, free) in [1_024, 256, 700, 256, 512, 256].into_iter().enumerate() {
+        if k == 5 {
+            a.steer(0.002);
+        }
+        out.play(free, after(base, (asked + free - 1_024) as f64));
+        let h = clock.heard().unwrap();
+        let due = after(base, asked as f64);
+        let off = h.at.max(due) - h.at.min(due);
+        assert!(off < Duration::from_micros(2), "{k}: {off:?}");
+        assert!((h.device - asked as f64).abs() < 0.01, "{h:?}");
+        assert_eq!(h.pace, if k == 5 { 1.002 } else { 1. });
+        asked += free;
+    }
+    // The playback that follows knows the device as soon as it is heard.
+    let count = asked as f64;
+    let b = a.hand_over(&s, 100_000, false, None, Default::default(), count)?;
+    let clock = b.unwrap().clock();
+    out.play(256, after(base, (asked + 256 - 1_024) as f64));
+    let h = clock.heard().unwrap();
+    assert!((h.device - count).abs() < 3., "{h:?} {count}");
+    assert!((h.frame - 100_000.).abs() < 3., "{h:?}");
+    Ok(())
+}
+
+#[test]
 fn nothing_is_allocated_or_freed_while_one_follows_another() -> Result<()> {
     let s = song(480_000)?;
     let base = Instant::now() + Duration::from_secs(60);

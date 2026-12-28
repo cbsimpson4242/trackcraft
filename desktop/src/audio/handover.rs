@@ -29,20 +29,25 @@ pub enum Begin {
 /// Holds a playback back.
 pub(super) struct Gate {
     begin: Begin,
-    /// The first callback, how many frames were asked for since, and how much
-    /// earlier than counted from it one has come. They come late at times, but
-    /// never early.
+    /// The first callback, and how many frames were asked for since.
     first: Option<Instant>,
     asked: u64,
-    early: Duration,
+    /// By how many seconds the last callbacks were heard later than counted
+    /// from the first. They come late at times, but never early, so the least
+    /// of them is right. Older ones do not count, because a device may take a
+    /// while to get going.
+    late: [f64; RECENT],
+    calls: usize,
 }
+const RECENT: usize = 12;
 impl Gate {
     pub fn new(begin: Begin) -> Self {
         Self {
             begin,
             first: None,
             asked: 0,
-            early: Duration::ZERO,
+            late: [f64::INFINITY; RECENT],
+            calls: 0,
         }
     }
     /// Frames until it begins, and the moment from when that counts. Negative
@@ -51,21 +56,29 @@ impl Gate {
         match self.begin {
             Begin::With(frame) => (frame as i64 - played as i64, now),
             Begin::At(_) | Begin::After(_) => {
-                let late = Duration::from_secs_f64(late as f64 / rate as f64);
+                // Everything in seconds after the first callback.
                 let first = *self.first.get_or_insert(now);
-                let due = Duration::from_secs_f64(self.asked as f64 / rate as f64);
-                let early = (first + due).saturating_duration_since(now);
-                self.early = self.early.max(early);
-                let now = first + due - self.early;
-                let at = match self.begin {
-                    Begin::At(at) => at.checked_sub(late).unwrap_or(at),
-                    // Nothing of it is left out if that has passed already.
-                    Begin::After(wait) => now.max(first + wait.saturating_sub(late)),
-                    Begin::With(_) => now,
+                let since = |t: Instant| {
+                    let behind = first.saturating_duration_since(t).as_secs_f64();
+                    t.saturating_duration_since(first).as_secs_f64() - behind
                 };
-                let ahead = at.saturating_duration_since(now).as_secs_f64();
-                let behind = now.saturating_duration_since(at).as_secs_f64();
-                (((ahead - behind) * rate as f64).round() as i64, now)
+                let delay = late as f64 / rate as f64;
+                let due = self.asked as f64 / rate as f64;
+                self.late[self.calls % RECENT] = since(now) + delay - due;
+                self.calls += 1;
+                // When the first frame of this callback is at the speakers.
+                let heard = due + self.late.iter().copied().fold(f64::INFINITY, f64::min);
+                let at = match self.begin {
+                    Begin::At(at) => since(at),
+                    // Nothing of it is left out if that has passed already.
+                    Begin::After(wait) => heard.max(wait.as_secs_f64()),
+                    Begin::With(_) => heard,
+                };
+                // The moment this callback should have come.
+                let late = (since(now) + delay - heard).max(0.);
+                let called = now.checked_sub(Duration::from_secs_f64(late));
+                let left = ((at - heard) * rate as f64).round() as i64;
+                (left, called.unwrap_or(now))
             }
         }
     }
@@ -158,6 +171,10 @@ impl Speaker {
         data: &mut [T],
         at: Instant,
     ) {
+        let frames = data.len() / self.channels;
+        let reported = self.stats.late.load(Relaxed);
+        let call = self.counter.call(frames, at, reported);
+        self.stats.pulse.tell(call);
         if self.gate.is_none() && self.relay.as_ref().is_none_or(|r| r.quiet()) {
             return self.sound(data, at, None);
         }
@@ -165,20 +182,22 @@ impl Speaker {
             // Nothing is told about the rate without one.
             return self.sound(data, at, None);
         };
-        self.relay_on(&mut relay, data, at);
+        self.relay_on(&mut relay, data, call);
         self.relay = Some(relay);
     }
     fn relay_on<T: SizedSample + FromSample<f32>>(
         &mut self,
         relay: &mut Relay,
         data: &mut [T],
-        at: Instant,
+        mut call: super::pulse::Call,
     ) {
         let (rate, channels) = (relay.rate, self.channels);
-        let later = |frames: usize| at + Duration::from_secs_f64(frames as f64 / rate as f64);
         let frames = data.len() / channels;
         // The very first one of a device waits for itself.
-        let mut from = match self.wait(at, rate, frames) {
+        let waited = self.wait(&mut call, rate, frames);
+        let at = call.at;
+        let later = |frames: usize| at + Duration::from_secs_f64(frames as f64 / rate as f64);
+        let mut from = match waited {
             Some(from) => {
                 self.gate = None;
                 from
@@ -191,6 +210,9 @@ impl Speaker {
         data[..from * channels].fill(T::from_sample(0f32));
         if relay.old.is_none() && relay.next.is_none() {
             relay.next = relay.inbox.pop().ok();
+        }
+        if let Some(next) = &relay.next {
+            next.stats.pulse.tell(call);
         }
         while from < frames {
             let mut to = frames;
@@ -234,6 +256,7 @@ impl Speaker {
                     next.gate = None;
                     // Who plays on the keys does not notice.
                     std::mem::swap(&mut self.keys, &mut next.keys);
+                    std::mem::swap(&mut self.counter, &mut next.counter);
                     std::mem::swap(self, &mut *next);
                     relay.old = Some((next, 0));
                 }
@@ -262,12 +285,14 @@ impl Speaker {
     }
     /// The frame of this callback that a playback without one before it begins
     /// with. None if that comes later.
-    fn wait(&mut self, at: Instant, rate: u32, frames: usize) -> Option<usize> {
+    /// Knows better than the callback itself when that should have come.
+    fn wait(&mut self, call: &mut super::pulse::Call, rate: u32, frames: usize) -> Option<usize> {
         let Some(gate) = &mut self.gate else {
             return Some(0);
         };
-        let late = self.stats.late.load(Relaxed);
-        let (left, at) = gate.left(at, rate, 0, late);
+        let (left, at) = gate.left(call.at, rate, 0, call.ahead);
+        call.at = at;
+        self.stats.pulse.tell(*call);
         gate.asked += frames as u64;
         self.ready(left, at, rate, frames)
     }

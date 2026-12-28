@@ -96,10 +96,6 @@ impl Output {
     pub fn fill(&mut self, data: &mut [f32]) {
         self.0.fill(data);
     }
-    /// Frames from here to the speakers, as a device would tell.
-    pub fn late(&self, frames: u32) {
-        self.0.stats.late.store(frames, Relaxed);
-    }
     /// The same at some moment.
     pub fn fill_at(&mut self, data: &mut [f32], at: Instant) {
         self.0.fill_at(data, at);

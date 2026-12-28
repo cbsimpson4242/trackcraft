@@ -1081,6 +1081,8 @@ struct Speaker {
     /// It has to begin at some moment, and others may follow it.
     gate: Option<handover::Gate>,
     relay: Option<Box<handover::Relay>>,
+    /// Goes with the device, not with the playback.
+    counter: pulse::Counter,
 }
 impl Speaker {
     fn new(rx: Consumer<Frame>, stats: Arc<Stats>) -> Self {
@@ -1095,6 +1097,7 @@ impl Speaker {
             second: None,
             gate: None,
             relay: None,
+            counter: Default::default(),
         }
     }
     /// The next frame, and how many of the mix it moves on by.
