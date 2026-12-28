@@ -126,13 +126,23 @@ fn a_curve_sounds_the_same_live_and_exported() -> Result<()> {
         for l in s.tracks.iter_mut().map(|t| &mut t.lane) {
             l.volume *= 0.04;
         }
-        let path = dir.path().join(format!("{seed}.wav"));
-        let all = mastering::Options::default();
-        mastering::render(&s, &path, all, &mastering::Progress::default())?;
-        let mut file = hound::WavReader::open(&path)?;
-        let spec = file.spec();
-        assert_eq!((spec.sample_rate, spec.bits_per_sample), (RATE, 32));
-        let file: Vec<f32> = file.samples::<f32>().collect::<Result<_, _>>()?;
+        let write = |s: &Session, name: String| -> Result<Vec<f32>> {
+            let path = dir.path().join(name);
+            let all = mastering::Options::default();
+            mastering::render(s, &path, all, &mastering::Progress::default())?;
+            let mut file = hound::WavReader::open(&path)?;
+            let spec = file.spec();
+            assert_eq!((spec.sample_rate, spec.bits_per_sample), (RATE, 32));
+            Ok(file.samples::<f32>().collect::<Result<_, _>>()?)
+        };
+        let peak = |file: &[f32]| file.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let mut file = write(&s, format!("{seed}.wav"))?;
+        // Chance may build a patch that is loud by nature, such as one over a
+        // wave. The master brings it below what a file is limited to.
+        if peak(&file) >= 1. {
+            s.master *= 0.5 / peak(&file);
+            file = write(&s, format!("{seed} lower.wav"))?;
+        }
         for threads in [1, 3] {
             pool::FORCED.set(threads);
             let (mut p, mut out) = Playback::simulated_mix(&s, 0, false)?;
@@ -143,7 +153,7 @@ fn a_curve_sounds_the_same_live_and_exported() -> Result<()> {
             }
             pool::FORCED.set(0);
             p.stop()?;
-            let loud = file.iter().fold(0f32, |m, x| m.max(x.abs()));
+            let loud = peak(&file);
             assert!(loud < 1., "seed {seed} is limited");
             heard += usize::from(loud > 1e-3);
             let apart = file.iter().zip(&live).position(|(a, b)| a != b);
