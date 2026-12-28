@@ -56,6 +56,8 @@ pub mod notefx;
 pub mod onsets;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
+#[allow(dead_code)] // Classic has no pointer tools.
+pub mod ranges;
 #[allow(dead_code)] // Classic keeps this but does not offer it.
 pub mod rest;
 pub mod saving;
