@@ -6,6 +6,7 @@ use crate::session::{
     events::{List, Reel, Tag, Turn, LEAD},
     stretch::GLIDE,
 };
+use std::borrow::Cow;
 
 /// What a clip holds that is a list of further ones.
 #[derive(Clone, Debug, Default)]
@@ -19,15 +20,24 @@ pub struct Inner {
 /// The events of a clip as a file holds them: each with the frame of the
 /// song's clock that it starts on. Ones that would start before that clock does
 /// lose what they have there. Also returns the content frame that stands at the
-/// start of the clock.
+/// start of the clock. A clip in a slot that repeats something has every round
+/// of it, as the loop of a slot is another one.
 pub fn placed(c: &Clip, slot: bool) -> (Vec<(usize, Clip, u64)>, i64) {
     let Some(r) = &c.reel else {
         return (vec![], 0);
     };
-    let first = r.repeat.map_or(c.offset, |t| t.from.min(c.offset));
+    let rounds = r.repeat.is_some() && slot;
+    let first = match r.repeat {
+        Some(t) if !slot => t.from.min(c.offset),
+        _ => c.offset,
+    };
     let start = if slot { 0 } else { c.start };
     let zero = c.offset as i64 - start.max(c.offset - first) as i64;
-    let all = r.list().iter().enumerate().filter_map(|(k, e)| {
+    let list = match rounds {
+        true => Cow::Owned(unrolled(r, c)),
+        false => Cow::Borrowed(r.list()),
+    };
+    let all = list.iter().enumerate().filter_map(|(k, e)| {
         let e = match zero > 0 {
             true => e.slice(zero as u64, u64::MAX)?,
             false => e.clone(),
@@ -36,6 +46,24 @@ pub fn placed(c: &Clip, slot: bool) -> (Vec<(usize, Clip, u64)>, i64) {
         (at + e.len <= MAX_FRAMES).then_some((k, e, at))
     });
     (all.collect(), zero)
+}
+/// What a clip plays of its events, round after round.
+fn unrolled(r: &Reel, c: &Clip) -> Vec<Clip> {
+    let mut out = vec![];
+    // Full, it stops early.
+    let _ = r.each((c.offset, c.offset + c.len), |p| {
+        if out.len() == crate::session::events::MAX_EVENTS {
+            return Err(());
+        }
+        out.push(Clip {
+            start: p.at,
+            offset: p.offset,
+            len: p.len,
+            ..r.list()[p.event].clone()
+        });
+        Ok(())
+    });
+    out
 }
 /// The level and pan of an event over the media frames where its lines have
 /// points, as formats can say them: with straight ways between them.
@@ -159,7 +187,8 @@ impl Builder<'_> {
                     near(a.from, b.from) && (a.frames() - b.frames()).abs() < 0.01
                 }
                 (None, None) => true,
-                _ => false,
+                // Its rounds were written one by one.
+                _ => slot && reel.repeat.is_none(),
             };
             turns && near(x.offset, c.offset) && near(x.len, c.len)
         });

@@ -110,3 +110,31 @@ fn clips_inside_clips_that_others_wrote_are_events() -> Result<()> {
     assert!(s.takes(0, Place::Clip(0)).is_err());
     Ok(())
 }
+
+/// The loop of a slot is another one than that of the clip in it, so a file has
+/// each round of the inner one.
+#[test]
+fn a_clip_that_repeats_plays_every_round_in_a_slot_elsewhere() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let files = crate::audio::stage_tests::files()?;
+    let (_, file) = files.into_iter().find(|f| f.0 == "events").context("none")?;
+    let path = dir.path().join("a.tcs");
+    std::fs::write(&path, file)?;
+    let s = Session::open(&path)?;
+    let back = round(&s, dir.path(), |files| files.retain(|f| f.0 != EXTRA))?;
+    let slot = |s: &Session| -> Result<(usize, Vec<f32>)> {
+        let t = s.tracks.iter().find(|t| t.lane.name == "Plain").context("none")?;
+        let c = t.lane.slots.iter().flatten().flatten().next().context("no slot")?;
+        let mut out = vec![0.; c.len as usize * 2];
+        let mut scratch = out.clone();
+        c.mix(&mut t.media.reader()?, c.offset, &mut out, &mut scratch)?;
+        Ok((c.events().map_or(0, <[_]>::len), out))
+    };
+    let ((few, x), (all, y)) = (slot(&s)?, slot(&back.session)?);
+    // Two of them in two rounds. A third is over before its first one.
+    assert_eq!((few, all), (2, 4));
+    assert!(power(&x[x.len() / 2..]) > 1e-6);
+    assert_eq!(x.len(), y.len());
+    assert!(x.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-5));
+    Ok(())
+}
