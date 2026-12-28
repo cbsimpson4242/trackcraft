@@ -180,7 +180,10 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         let mut groups: Vec<&str> = a.panel.tools.iter().map(|t| t.group).collect();
         groups.dedup();
         let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
-        assert_eq!(groups, [&want[..], &["Playing notes", "Help"]].concat());
+        assert_eq!(
+            groups,
+            [&want[..], &["Playing notes", "Help", "Displays"]].concat()
+        );
         let count = a.panel.tools.len();
         let all: Vec<Hit> = (0..count).map(|i| find(&a, Action::Tool(i))).collect();
         for (i, h) in all.iter().enumerate() {
