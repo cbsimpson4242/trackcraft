@@ -22,6 +22,12 @@ use std::{
 };
 
 #[allow(dead_code)] // Not used by the program so far.
+#[path = "sync/code.rs"]
+mod code;
+#[allow(dead_code)] // Not used by the program so far.
+#[path = "sync/filter.rs"]
+mod filter;
+#[allow(dead_code)] // Not used by the program so far.
 #[path = "sync/member.rs"]
 mod member;
 #[allow(dead_code)] // Not used by the program so far.
