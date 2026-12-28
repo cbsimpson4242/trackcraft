@@ -52,6 +52,9 @@ impl Lane {
     pub(crate) fn written_out(&self, c: &Clip) -> Clip {
         let mut out = c.clone();
         let cycle = self.cycle(c);
+        if !cycle.repeats() {
+            return out;
+        }
         for curve in out.curves.iter_mut().filter(|x| !x.points.is_empty()) {
             curve.points = cycle.lay(c, &curve.points);
         }

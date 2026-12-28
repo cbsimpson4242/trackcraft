@@ -297,9 +297,10 @@ fn high(r: &session::lanes::Row) -> f32 {
         false => f32::from(r.height),
     }
 }
-/// Where a curve over the clips begins, below their titles if they have some.
+/// Where a curve over the clips begins: below their titles, by which these are
+/// held. Rows too low for both leave everything to the curve.
 pub fn cover_top(own: f32) -> f32 {
-    match own < 40. {
+    match own < 36. {
         true => 2.,
         false => 18.,
     }

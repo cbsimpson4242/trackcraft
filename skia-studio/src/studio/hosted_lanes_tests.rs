@@ -48,6 +48,8 @@ fn still(a: &mut Studio) -> Result<()> {
     })?;
     let first = &mut a.now.session.tracks[0];
     (first.media, first.lane.clips) = (sound.media, sound.lane.clips);
+    // It is a track of audio now, and has none of the notes of the old one.
+    first.lane.notes.clear();
     a.now.session.tracks[1].lane.clips.clear();
     Ok(())
 }

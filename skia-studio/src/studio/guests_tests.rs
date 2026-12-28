@@ -526,13 +526,24 @@ fn a_clip_in_the_roll_has_the_names_of_the_plugin() -> Result<()> {
     let mut out = play(&mut a)?;
     until(&mut a, &mut Some(&mut out), "offers", |a| offers(a, 0))?;
     a.tab = Tab::Notes;
-    draw(&mut a, 1440., 900.)?;
-    let keys: Vec<_> = a.midi.roll.notes().iter().map(|n| (n.tick, n.key)).collect();
-    assert_eq!(keys, [(0, 36), (480, 38), (960, 41)]);
     let named = |a: &Studio, key: u8| {
         let mut all = a.midi.roll.tools.pads.iter();
         all.find(|p| p.0 == key).map(|p| p.1.clone())
     };
+    // The window hears of new names with its next step.
+    let mut told = |a: &mut Studio, name: &str| -> Result<()> {
+        let end = Instant::now() + std::time::Duration::from_secs(30);
+        while named(a, 36).as_deref() != Some(name) {
+            ensure!(Instant::now() < end, "{:?} for {name}", named(a, 36));
+            out.play(512, Instant::now());
+            a.tick()?;
+            draw(a, 1440., 900.)?;
+        }
+        Ok(())
+    };
+    told(&mut a, "Drum")?;
+    let keys: Vec<_> = a.midi.roll.notes().iter().map(|n| (n.tick, n.key)).collect();
+    assert_eq!(keys, [(0, 36), (480, 38), (960, 41)]);
     assert_eq!(named(&a, 36).as_deref(), Some("Drum"));
     assert_eq!(named(&a, 38).as_deref(), Some("Snare"));
     // An edit through the linked copy is heard in every round of both.
@@ -545,10 +556,5 @@ fn a_clip_in_the_roll_has_the_names_of_the_plugin() -> Result<()> {
     // Another name reaches the rows as well.
     let i = live::find(uid(&a, 0)).context("not running")?;
     i.set(1002, 1.);
-    until(&mut a, &mut Some(&mut out), "another name", |a| {
-        crate::workspace::hit_name(&a.now.session.tracks[0], 36).as_deref() == Some("Big drum")
-    })?;
-    draw(&mut a, 1440., 900.)?;
-    assert_eq!(named(&a, 36).as_deref(), Some("Big drum"));
-    Ok(())
+    told(&mut a, "Big drum")
 }

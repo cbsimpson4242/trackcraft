@@ -37,6 +37,7 @@ fn app() -> Result<Studio> {
         s.tracks
             .push(session::sequence_track(name, seq, voice, 0, &[])?);
         s.use_phrases(n)?;
+        s.tracks[n].lane.slots = Some(vec![]);
     }
     s.strands.follow = true;
     let line = |at, v| Point::new(at, v, Shape::Linear);
@@ -134,6 +135,9 @@ fn keys_of_lanes_and_of_clips_have_one_meaning_each() -> Result<()> {
     key(&mut a, "W")?;
     assert!(!shut(&a) && a.now.session.shelf(FIRST).rows.len() == rows);
     on_clips(&mut a);
+    // Its first press gives them the keys, the second one hides them.
+    key(&mut a, "Alt+1")?;
+    assert!(a.arrange.strands.focus && !shut(&a), "{}", a.status);
     key(&mut a, "Alt+1")?;
     assert!(shut(&a), "{}", a.status);
     Ok(())
@@ -245,8 +249,14 @@ fn a_row_with_loops_links_lanes_and_a_curve_over_it_is_drawn() -> Result<()> {
         let n = n.context("no curve over the clips")?;
         // The curve has what is below the title, and the title is the clip's.
         let h = find(&a, Action::Arrange(arrange::Part::Strand(Part::Graph(n as u16))));
-        let c = find(&a, Clip(0, 0));
-        assert!(h.y > c.y + 8. && h.y + h.h <= c.y + c.h + 6.);
+        let mut parts = a.hits.iter().filter(|h| h.action == Clip(0, 0)).copied();
+        let mut c = parts.next().context("no clip")?;
+        for p in parts {
+            let end = (c.y + c.h).max(p.y + p.h);
+            c.y = c.y.min(p.y);
+            c.h = end - c.y;
+        }
+        assert!(h.y > c.y + 8. && h.y + h.h <= c.y + c.h + 6., "{h:?} {c:?} {size:?}");
         assert_eq!(a.hit(c.x + 40., c.y + 5.).unwrap().action, Clip(0, 0));
         let edge = a.hit(c.x + 1., c.y + 5.).unwrap().action;
         assert_eq!(edge, Left(0, 0));
