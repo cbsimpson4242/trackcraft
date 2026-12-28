@@ -365,6 +365,9 @@ pub struct Exact {
     pub globals: Box<Globals>,
     #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
     pub tonal: Box<key::Tonal>,
+    /// Lanes of the project and its buses. Those of tracks are in `lane`.
+    #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
+    pub strands: Box<lanes::Shared>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -400,6 +403,7 @@ impl Exact {
             mappings,
             globals,
             tonal,
+            strands,
         } = s;
         Self {
             play: *play,
@@ -415,6 +419,7 @@ impl Exact {
             mappings: mappings.clone(),
             globals: globals.clone(),
             tonal: tonal.clone(),
+            strands: strands.clone(),
             ..Self::default()
         }
     }
@@ -826,9 +831,13 @@ pub fn straight(points: &[Point]) -> Vec<Point> {
     const PARTS: u64 = 16;
     let mut out: Vec<Point> = vec![];
     for (i, p) in points.iter().enumerate() {
+        if let (Shape::Smooth(..), Some(next)) = (p.shape, points.get(i + 1)) {
+            out.extend(eased(p, next, PARTS));
+            continue;
+        }
         let (Shape::Curve(bend), Some(next)) = (p.shape, points.get(i + 1)) else {
             let shape = match p.shape {
-                Shape::Curve(_) => Shape::Linear,
+                Shape::Curve(_) | Shape::Smooth(..) => Shape::Linear,
                 shape => shape,
             };
             out.push(Point { shape, ..*p });
@@ -852,6 +861,33 @@ pub fn straight(points: &[Point]) -> Vec<Point> {
         }));
     }
     out
+}
+/// An S as short straight lines: even steps in time and in value.
+fn eased(p: &Point, next: &Point, parts: u64) -> Vec<Point> {
+    let pair = [*p, *next];
+    let read = |at| automation::value(&pair, at).unwrap_or(p.value);
+    let span = next.at - p.at;
+    let rising = next.value >= p.value;
+    let mut at = vec![p.at];
+    for k in 1..parts {
+        at.push(p.at + (k as f64 / parts as f64 * span as f64) as u64);
+        let goal = p.value + (next.value - p.value) * k as f32 / parts as f32;
+        // It only rises or only falls.
+        let (mut low, mut high) = (p.at, next.at);
+        while low + 1 < high {
+            let middle = low + (high - low) / 2;
+            match (read(middle) < goal) == rising {
+                true => low = middle,
+                false => high = middle,
+            }
+        }
+        at.push(low);
+    }
+    at.sort_unstable();
+    at.dedup();
+    at.retain(|at| *at < next.at);
+    let line = |at| Point::new(at, read(at), Shape::Linear);
+    at.into_iter().map(line).collect()
 }
 /// A switch as the moments where it turns, which is all that formats with
 /// switches can say.
@@ -935,6 +971,9 @@ impl Builder<'_> {
             }
             if x.tonal.valid() {
                 s.tonal.clone_from(&x.tonal);
+            }
+            if x.strands.valid() {
+                s.strands.clone_from(&x.strands);
             }
         }
         if let Some(v) = song.master {
@@ -1776,6 +1815,7 @@ impl Builder<'_> {
                 notes,
                 voice,
                 swing,
+                strands,
             } = &x.lane;
             if clean(name) == l.name {
                 l.name.clone_from(name);
@@ -1790,6 +1830,9 @@ impl Builder<'_> {
             }
             l.midi = midi.clone();
             l.record = *record;
+            if strands.valid() {
+                l.strands.clone_from(strands);
+            }
             l.feed = *feed;
             (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
             (l.bus, l.duck) = (*bus, *duck);

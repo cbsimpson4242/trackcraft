@@ -721,7 +721,7 @@ impl Studio {
                     let up = (from - y) / h.h.max(1.) * 2.;
                     let rises = all.get(i + 1).is_some_and(|b| b.value >= all[i].value);
                     let by = if rises { -up } else { up };
-                    all[i].shape = Shape::bent(all[i].shape.amount() + by);
+                    all[i].shape = all[i].shape.turn(by);
                 }
                 all
             }
@@ -1192,7 +1192,7 @@ impl Studio {
         let mut amount = 0.;
         for p in all.iter_mut() {
             if chosen.contains(&p.at) {
-                p.shape = Shape::bent(p.shape.amount() + by);
+                p.shape = p.shape.turn(by);
                 amount = p.shape.amount();
             }
         }
@@ -1282,7 +1282,7 @@ impl Studio {
                 let kinds = &kinds[..if self.on_tempo() { 2 } else { 3 }];
                 let at = match now {
                     Some(Shape::Hold) => 1,
-                    Some(Shape::Curve(_)) => 2,
+                    Some(Shape::Curve(_) | Shape::Smooth(..)) => 2,
                     _ => 0,
                 };
                 let next = kinds[cycle(at, d, kinds.len())];
@@ -1569,6 +1569,7 @@ impl Studio {
             Shape::Hold => "Hold",
             Shape::Linear => "Linear",
             Shape::Curve(_) => "Curve",
+            Shape::Smooth(..) => "S-shape",
         }
         .into();
         page.bend = format!("{:+.0}%", shape.amount() * 100. + 0.);

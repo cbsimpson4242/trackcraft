@@ -1274,6 +1274,7 @@ impl Studio {
                             let empty = Clips {
                                 lanes: vec![(0, one, vec![])],
                                 len: 0,
+                                along: vec![],
                             };
                             s.drop_clips(&empty, 0, usize::MAX)?;
                             *i = s.tracks.len() - 1;

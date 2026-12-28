@@ -7,7 +7,7 @@ use super::{
     *,
 };
 use crate::audio::{
-    automation::Param,
+    automation::{Owner, Param},
     modulation,
     routing::{self, Bus, Key, Output},
 };
@@ -18,6 +18,8 @@ pub struct Clips {
     /// Position of a track below the first one, the track, and its clips.
     pub lanes: Vec<(usize, Track, Vec<Clip>)>,
     pub len: u64,
+    /// The curves above each of them, in the same order, if they go along.
+    pub along: Vec<super::lanes::Bundle>,
 }
 /// Whole tracks, with their folders and what they are routed to.
 #[derive(Clone)]
@@ -26,6 +28,8 @@ pub struct Tracks {
     folders: Vec<Folder>,
     /// Buses of the folders, which come along.
     own: Vec<Bus>,
+    /// Lanes with automation of those buses.
+    shelves: Vec<super::lanes::Shelf>,
     /// The other buses of the project, to find the same ones elsewhere.
     others: Vec<(u16, String)>,
 }
@@ -84,12 +88,16 @@ impl Session {
         sorted.dedup();
         let first = sorted.first().map_or(0, |c| c.0);
         let mut lanes: Vec<(usize, Track, Vec<Clip>)> = vec![];
+        let mut along = vec![];
         for (i, j) in sorted {
             let t = &self.tracks[i];
             let Some(c) = t.lane.clips.get(j).filter(|c| !c.is_blank()) else {
                 continue;
             };
             let mut c = c.clone();
+            if self.strands.follow {
+                along.push(self.bundle(i, (c.start, c.end())));
+            }
             c.start -= from;
             match lanes.last_mut().filter(|l| l.0 == i - first) {
                 Some(l) => l.2.push(c),
@@ -99,6 +107,7 @@ impl Session {
         Ok(Clips {
             lanes,
             len: to - from,
+            along,
         })
     }
     /// Put clips at a frame, on `track` and the ones below it. A track that
@@ -135,6 +144,7 @@ impl Session {
                     automation: vec![],
                     pan_curve: vec![],
                     curves: vec![],
+                    strands: Default::default(),
                     routing: Default::default(),
                     record: Default::default(),
                     folder: 0,
@@ -166,6 +176,11 @@ impl Session {
                 out.push((to, lane.clips.len() - 1));
             }
         }
+        for (&(i, j), b) in out.iter().zip(&clips.along) {
+            if self.strands.follow {
+                self.unpack(i, self.tracks[i].lane.clips[j].start, b)?;
+            }
+        }
         Ok(out)
     }
 
@@ -191,9 +206,11 @@ impl Session {
         );
         let is_own = |b: &&Bus| folders.iter().any(|f| f.bus == b.id);
         let buses = &self.routing.buses;
+        let shelf = |b: &Bus| self.strands.of(b.id).clone();
         Ok(Tracks {
             tracks,
             own: buses.iter().filter(is_own).cloned().collect(),
+            shelves: buses.iter().filter(is_own).map(shelf).collect(),
             others: buses.iter().map(|b| (b.id, b.name.clone())).collect(),
             folders,
         })
@@ -288,6 +305,11 @@ impl Session {
                 lost.push(name);
             }
         };
+        for (shelf, new) in what.shelves.iter().zip(&buses) {
+            let mut shelf = shelf.clone();
+            shelf.rename(|p| follow_bus(p, bus));
+            self.with_shelf(Owner::Bus(new.1), |l| *l = shelf);
+        }
         // Where things lead that fed something which did not come along.
         let outer = self.folder_output(around);
         for (old, new) in what.own.iter().zip(&buses) {
@@ -416,6 +438,7 @@ impl Session {
                 q.fx.relisten(there);
             }
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
+            l.strands.rename(|p| follow_bus(p, bus));
             for x in l.modulation.sends().filter(|x| bus(*x).is_none()) {
                 lose(x);
             }

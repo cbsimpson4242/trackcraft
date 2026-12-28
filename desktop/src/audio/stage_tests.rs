@@ -96,7 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 23] = [
+    let all: [(_, _, &[u32]); 24] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -124,6 +124,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("cues", header!("cues"), &[0, 1, 2, 3, 4]),
         ("bounces", header!("bounces"), &[104, 1, 1, 2]),
         ("bounced", header!("bounced"), &BOUNCED),
+        ("lanes", header!("lanes"), &[0, 1, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -509,6 +510,31 @@ fn a_project_with_a_tempo_curve_and_meters_is_unchanged() -> Result<()> {
     assert!(points[0].ramp && points[0].bpm == 101.25 && !points[2].ramp);
     assert_eq!((meters[1].over, meters[1].under), (7, 16));
     assert!(s.tracks[2].lane.clips[0].flow.is_some());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought lanes with automation: every way between
+/// two points, lanes of all sizes, a curve over the clips, curves that are off
+/// and a track whose curves are not read.
+#[test]
+fn a_project_with_lanes_and_bent_curves_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/lanes-header.json"),
+        include_bytes!("fixtures/lanes-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    use automation::{Owner, Param, Shape};
+    let first = s.shelf(Owner::Track(0));
+    assert_eq!((first.rows.len(), first.off.len()), (4, 1));
+    assert!(first.rows[1].folded && first.rows[2].height == 116);
+    assert_eq!(first.cover, Some(Param::Volume));
+    assert!(s.shelf(Owner::Track(1)).deaf && s.shelf(Owner::Track(2)).shut);
+    assert!(!s.reads(Owner::Track(0), &Param::Mute) && s.reads(Owner::Track(0), &Param::Volume));
+    assert_eq!((s.strands.follow, s.strands.tempo), (true, Some(true)));
+    let ways = s.tracks[0].lane.curves.iter().flat_map(|c| &c.points);
+    let bent = |p: &&automation::Point| matches!(p.shape, Shape::Smooth(..));
+    assert!(ways.filter(bent).count() > 4);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }
