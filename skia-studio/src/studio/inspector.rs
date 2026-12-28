@@ -1356,7 +1356,7 @@ impl Studio {
         }
         let label = self.inspect_label(f);
         self.editable()?;
-        let mut next = self.now.session.clone();
+        let mut next = self.now.session.phrased()?;
         self.inspect_edit(&mut next, f, &change)?;
         let strip = matches!(f, Field::Volume | Field::Pan | Field::Mute | Field::Solo);
         if strip && self.arrange.folder.is_none() {

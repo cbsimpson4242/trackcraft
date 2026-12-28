@@ -4,7 +4,10 @@
 use super::*;
 use crate::{
     session::{expression::Lane, key::note_name, PPQ},
-    studio::roll::{level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
+    studio::{
+        clips::Title,
+        roll::{level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
+    },
 };
 
 const GUTTER: f32 = 52.;
@@ -15,7 +18,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 50] = [
+const KEYS: [Line; 52] = [
     (&["notes.tools"], "Note tools"),
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
@@ -83,6 +86,11 @@ const KEYS: [Line; 50] = [
         "Operators, note effects",
     ),
     (&["notes.duplicate"], "Duplicate after"),
+    (
+        &["notes.previous-clip", "notes.next-clip"],
+        "Clip before or after",
+    ),
+    (&["notes.all-clips"], "All clips, or one"),
     (
         &["notes.copy", "notes.cut", "notes.paste"],
         "Copy, cut, paste",
@@ -239,7 +247,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let root = root.filter(|_| kind == Instrument::Sampler).map(|s| s.root);
 
     rows(d, roll, &f, c, drums, root);
-    notetools::ghosts(d, v, &f);
+    notetools::ghosts(d, v, &f, &roll.tools.ghosts);
+    notetools::ghosts(d, v, &f, &roll.around);
+    loops(d, roll, &f, c);
     notes(d, roll, &f, c, drums);
     notetools::key_names(d, roll, &f);
     notetools::plans(d, roll, &f, c);
@@ -380,8 +390,26 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
     d.rect(a.x, a.y, a.w, a.h, 0., VOID);
     // What the selected clip plays is lit. The rest of the sequence is dimmer.
     let end = f.x(roll.ticks() as f64).min(a.x + a.w);
-    let (from, to) = roll.window.map_or((a.x, end), |(p, q)| (f.x(p), f.x(q)));
-    let (from, to) = (from.clamp(a.x, end), to.clamp(a.x, end));
+    // Ahead of the first bar there is only room for the clip before.
+    let first = f.x(0.).clamp(a.x, end);
+    let place = |(p, q): (f64, f64)| (f.x(p).clamp(first, end), f.x(q).clamp(first, end));
+    let lit: Vec<(f32, f32)> = match &roll.parts[..] {
+        [] => vec![roll.window.map_or((first, end), place)],
+        all => all
+            .iter()
+            .copied()
+            .map(place)
+            .filter(|p| p.1 > p.0)
+            .collect(),
+    };
+    let mut spots = vec![];
+    let mut at = first;
+    for (l, r) in lit {
+        spots.push((at, l, false));
+        spots.push((l.max(at), r, true));
+        at = r.max(at);
+    }
+    spots.push((at, end, false));
     let pointed = roll.point.map(|p| p.1 as i32);
     let spans = notetools::spans(roll, f, end);
     for key in f.lines() {
@@ -398,19 +426,21 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
             base = mix(base, LIFT, 0.03);
         }
         let y = f.y(key);
-        for (l, r, lit) in [(a.x, from, false), (from, to, true), (to, end, false)] {
+        for &(l, r, lit) in &spots {
             for (p, q, tonal) in &spans {
                 let (l, r) = (l.max(*p), r.min(*q));
                 let base = tonal.map_or(base, |k| notetools::face(k, key));
                 let base = if lit { base } else { mix(base, SHADE, 0.42) };
-                d.rect(l, y, r - l, f.row, 0., base);
+                if r > l {
+                    d.rect(l, y, r - l, f.row, 0., base);
+                }
             }
         }
         // Octaves are always marked. Other rows need room for a rule.
         if key % 12 == 0 || f.row >= 10. {
             let ink = if key % 12 == 0 { OCTAVE } else { ROLL_LINE };
             let y = d.py(y + f.row) - uy;
-            d.rect(a.x, y, end - a.x, uy, 0., ink);
+            d.rect(first, y, end - first, uy, 0., ink);
         }
     }
     each_line(roll, f, |tick, x| {
@@ -425,6 +455,28 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
     d.restore();
 }
 
+/// Where the clip starts over, and the edges of clips if all are shown.
+fn loops(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32) {
+    let a = f.area;
+    let ux = d.unit().0;
+    d.clip(a.x, a.y, a.w, a.h);
+    if let Some((from, to)) = roll.turn {
+        for (tick, side) in [(from, 1.), (to, -1.)] {
+            let x = d.px(f.x(tick));
+            let ink = mix(WELL, mix(c, LIFT, 0.25), 0.8);
+            d.rect(x, a.y, 2. * ux, a.h, 0., ink);
+            let x = if side > 0. { x } else { x + 2. * ux };
+            d.poly(&[(x, a.y), (x + side * 7., a.y), (x, a.y + 7.)], ink);
+        }
+    }
+    for &(from, to) in &roll.parts {
+        for tick in [from, to] {
+            let x = d.px(f.x(tick));
+            d.rect(x, a.y, ux, a.h, 0., mix(WELL, c, 0.7));
+        }
+    }
+    d.restore();
+}
 fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
     let a = f.area;
     d.clip(a.x, a.y, a.w, a.h);
@@ -915,8 +967,9 @@ fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
         let ink = if bar { TEXT } else { DIM };
         d.text(x + 4., a.y + 8., 10., &label, ink);
     });
-    // The part of the sequence the selected clip plays, with solid ends.
-    if let Some((p, q)) = roll.window {
+    // The part of its content the clip plays, with solid ends, or all clips.
+    let one = roll.window.into_iter().filter(|_| roll.parts.is_empty());
+    for (p, q) in one.chain(roll.parts.iter().copied()) {
         let (l, r) = (d.px(f.x(p)), d.px(f.x(q)));
         let y = d.py(a.y + a.h) - 3. * uy;
         d.rect(l, y, r - l, 3. * uy, 0., mix(PANEL, c, 0.75));
@@ -924,6 +977,17 @@ fn heading(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
             d.rect(x, y - 4. * uy, 3. * ux, 7. * uy, 0., mix(c, LIFT, 0.3));
         }
     }
+    if let Some((p, q)) = roll.turn {
+        // What repeats, as a bracket at the top.
+        let (l, r) = (d.px(f.x(p)), d.px(f.x(q)));
+        let ink = mix(c, LIFT, 0.4);
+        d.rect(l, a.y, r - l, 2. * uy, 0., ink);
+        for x in [l, r - 2. * ux] {
+            d.rect(x, a.y, 2. * ux, 6. * uy, 0., ink);
+        }
+    }
+    let zero = f.x(0.);
+    d.rect(a.x, a.y, zero - a.x, a.h, 0., INK);
     let end = f.x(roll.ticks() as f64);
     d.rect(end, a.y, a.x + a.w - end, a.h, 0., INK);
     d.rect(end, a.y, 2. * ux, a.h, 0., MID);
@@ -972,12 +1036,36 @@ fn pane(
 ) {
     let roll = v.roll;
     let bars = roll.ticks() / BAR;
-    let title = if t.lane.sequence.is_some() {
-        "Sequence"
-    } else {
-        "Step pattern"
+    let sheet = v.studio.sheet_title();
+    // Steps to the clips beside this one, and to all of them.
+    let mut at = x + w;
+    let all = sheet == Title::All;
+    for (id, label, on, bw) in [
+        ("notes.all-clips", "All", all, 26.),
+        ("notes.next-clip", ">", false, 18.),
+        ("notes.previous-clip", "<", false, 18.),
+    ] {
+        at -= bw;
+        let a = Action::Command(commands::index(id) as u16);
+        key(d, at, y + 3., bw - 2., 18., on, LIT, heat(v, a));
+        let ink = if on { HOT } else { TEXT };
+        d.center(at + bw / 2. - 1., y + 12., 10., label, ink);
+        d.hit(a, at, y + 3., bw - 2., 18.);
+    }
+    let (title, linked) = match &sheet {
+        Title::All => ("All clips".to_string(), false),
+        Title::New => ("No clip".to_string(), false),
+        Title::Clip(name, linked) => match name.is_empty() {
+            true => ("Clip".to_string(), *linked),
+            false => (name.clone(), *linked),
+        },
     };
-    d.bold(x, y + 12., 12., title, TEXT);
+    let mut from = x;
+    if linked {
+        from += clips::link(d, x, y + 12., 11., TEXT, PANEL);
+    }
+    let title = fit(d, &title, 12., at - from - 6.);
+    d.bold(from, y + 12., 12., &title, TEXT);
     let long = if roll.meters != Default::default() {
         // Its length is in whole notes, whatever its bars are.
         format!("{} quarters", roll.ticks() / PPQ)
@@ -986,9 +1074,8 @@ fn pane(
     } else {
         format!("{bars} bars")
     };
-    d.right(x + w, y + 12., 11., &long, MID);
 
-    let mut lines: Vec<(&str, String)> = vec![];
+    let mut lines: Vec<(&str, String)> = vec![("Content", long)];
     let count = roll.count();
     let total = roll.notes().len();
     lines.push(("Selected", format!("{count} of {total}")));
@@ -1230,6 +1317,12 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Some((tick, key)) => format!("Hear {}", name(key, tick)),
             None => "Hear this key".into(),
         },
+        Part::Ruler if !roll.parts.is_empty() => {
+            "All clips of the track. Edits go to the clip under each note".into()
+        }
+        Part::Ruler if roll.turn.is_some() => {
+            "The bracket repeats. Click or drag to move the playhead".into()
+        }
         Part::Ruler => "Click or drag to move the playhead".into(),
         Part::TimeBar => "Drag to scroll through time".into(),
         Part::PitchBar => "Drag to scroll through keys".into(),

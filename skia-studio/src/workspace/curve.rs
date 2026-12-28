@@ -525,7 +525,7 @@ fn graph(
 
     // The lane's own clips sit behind the curve for timing.
     d.clip(x, top, w, tall);
-    for c in t.lane.clips.iter().filter(|_| !p.bus) {
+    for (c, end) in t.lane.clips.iter().zip(t.clip_ends()).filter(|_| !p.bus) {
         let (l, r) = (axis.at(c.start as f64), axis.at(c.end() as f64));
         let (l, r) = (l.max(x), r.min(x + w));
         if r <= l {
@@ -534,7 +534,7 @@ fn graph(
         let body = mix(WELL, hue, 0.09);
         d.rect(l, top, r - l, tall, 0., body);
         let ink = mix(body, hue, 0.13);
-        waveform(d, axis, t, c, (l, r), e.y, e.h, ink, true);
+        clips::ghost(d, axis, t, (c, end), (l, r), (e.y, e.h), ink);
     }
     let sections = v.session.sections();
     grid(d, axis, &sections, top, tall);

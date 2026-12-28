@@ -355,12 +355,14 @@ fn build(r: &mut Rows) {
     focus(r);
     help(r);
     arrangement(r);
+    contents::clips(r);
     recording(r);
     inspector(r);
     mixer(r);
     notes(r);
     note_tools(r);
     launcher(r);
+    contents::slots(r);
     curve(r);
     audio(r);
     sampler(r);
@@ -2751,6 +2753,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "clips/keys.rs"]
+mod contents;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

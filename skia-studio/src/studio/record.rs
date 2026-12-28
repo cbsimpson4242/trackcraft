@@ -1061,6 +1061,7 @@ impl Studio {
         shots: Vec<(usize, Vec<Shot>)>,
     ) -> Result<()> {
         let mut next = self.now.clone();
+        next.session.use_phrases_everywhere()?;
         let s = &mut next.session;
         let (mut takes, mut clips, mut names) = (0, vec![], vec![]);
         let mut raw = vec![];

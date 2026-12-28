@@ -22,6 +22,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/clips.rs"]
+mod clips;
 #[path = "workspace/comment.rs"]
 mod comment;
 #[path = "workspace/curve.rs"]
@@ -1413,7 +1415,7 @@ fn clip(
     axis: &Axis,
     (i, k): (usize, usize),
     t: &Track,
-    c: &Clip,
+    (c, end): (&Clip, u64),
     score: Option<&Score<'_>>,
     y: f32,
     h: f32,
@@ -1470,53 +1472,22 @@ fn clip(
     let (wy, wh) = (y + bar + 3., h - bar - 6.);
     d.clip(vl, y, vr - vl, h);
     let midi = score.is_some();
-    let wave = mix(body, hue, if midi { 0.24 } else { 0.72 });
-    waveform(
-        d,
-        axis,
-        t,
-        c,
-        (vl.max(l + 1.), vr.min(r - 2.)),
-        wy,
-        wh,
-        wave,
-        midi,
-    );
-    if let Some(score) = score {
-        let span = (score.high - score.low).max(11) as f32;
-        let nh = (wh / (span + 1.)).clamp(2., 6.);
-        let at = |f: f64| axis.at(c.start as f64 + f - c.offset as f64);
-        let source = |x: f32| axis.frame(x) - c.start as f64 + c.offset as f64;
-        let (first, last) = (source(vl), source(vr));
-        let budget = ((vr - vl) * 1.5) as usize + 16;
-        for n in score.visible(c, first, last, budget) {
-            let attack = score.frame(c, n.tick);
-            let from = attack.max(first).max(c.offset as f64);
-            let to = score
-                .frame(c, n.tick + n.len)
-                .min(last)
-                .min((c.offset + c.len) as f64);
-            let struck = attack >= from;
-            if to <= from || (score.kind == Instrument::Drums && !struck) {
-                continue;
-            }
-            let (x, nw) = (at(from), (at(to) - at(from) - 1.).max(1.));
-            let ny = wy + (wh - nh) * (1. - (n.key - score.low) as f32 / span);
-            let ink = mix(hue, LIFT, 0.1 + n.velocity as f32 / 127. * 0.45);
-            match score.kind {
-                // Drums are struck, so only the attack carries meaning.
-                Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
-                Instrument::Synth | Instrument::Patch => d.rect(x, ny, nw, nh, 1., ink),
-                // Sampler notes show a bright trigger and a softer body.
-                Instrument::Sampler => {
-                    d.rect(x, ny, nw, nh, 1., mix(body, ink, 0.7));
-                    if struck {
-                        d.rect(x, ny, nw.min(2.), nh, 0., mix(ink, LIFT, 0.5));
-                    }
-                }
-            }
-        }
-    }
+    let area = clips::Body {
+        l: vl.max(l + 1.),
+        r: vr.min(r - 2.),
+        y: wy,
+        h: wh,
+        body,
+        hue,
+    };
+    clips::content(d, axis, t, (c, end), score, &area);
+    let inner = clips::Body {
+        y: y + bar + by,
+        h: h - bar - 2. * by,
+        ..area
+    };
+    clips::covered(d, axis, (c, end), &inner);
+    clips::turns(d, axis, t, c, &inner);
     let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
     if on && !midi {
         audio::ticks(d, v, c, (vl, vr), (wy, wh), &at);
@@ -1551,16 +1522,21 @@ fn clip(
             Some(Instrument::Patch) => collected(t).unwrap_or(""),
             None => "",
         };
-        let name = fit(d, &name, size, max);
-        d.text(vl + 8., y + 1. + bar / 2., size, &name, ink_on(cap));
-        let mut used = d.measure(&name, size) + 12.;
+        let mid = y + 1. + bar / 2.;
+        let sign = match c.linked() && max > 40. {
+            true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
+            false => 0.,
+        };
+        let name = fit(d, &name, size, max - sign);
+        d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
+        let mut used = d.measure(&name, size) + sign + 12.;
         if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
             d.right(vr - 8., y + 1. + bar / 2., 10., tag, ink_on(cap));
             used += d.measure(tag, 10.) + 8.;
         }
         // Behind the name, or in a line of its own over the wave.
         let ink = mix(cap, ink_on(cap), 0.7);
-        let at = vl + 8. + d.measure(&name, size) + 12.;
+        let at = vl + 8. + sign + d.measure(&name, size) + 12.;
         comment::beside(d, &c.comment, at, y + 1. + bar / 2., max - used, ink);
     }
     comment::corner(d, &c.comment, vr - 1., y + uy, ink_on(cap));

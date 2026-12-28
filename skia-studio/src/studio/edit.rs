@@ -75,6 +75,7 @@ impl Studio {
             Some(r) => r,
             None => self.now.clone(),
         };
+        draft.session.use_phrases_everywhere()?;
         edit(&mut draft)?;
         let stale = draft.session.stale_frames();
         if stale > 0 || !draft.session.time_same(&self.now.session) {

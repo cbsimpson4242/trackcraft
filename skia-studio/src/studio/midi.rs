@@ -19,6 +19,8 @@ pub mod instrument;
 pub mod notefx;
 #[path = "notetools.rs"]
 pub mod notetools;
+#[path = "clips/sheet.rs"]
+pub mod sheet;
 use notefx::Page;
 use roll::tools::Act;
 
@@ -114,6 +116,8 @@ pub(super) struct MidiState {
     pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,
     desk: notetools::Desk,
+    /// Which clip the roll shows.
+    pub(super) sheet: sheet::Sheet,
     /// Key held by note preview, and when to let go of a brief one.
     voiced: Option<u8>,
     until: Option<Instant>,
@@ -176,6 +180,7 @@ impl Default for MidiState {
             inst: Default::default(),
             roll: Roll::default(),
             desk: Default::default(),
+            sheet: Default::default(),
             voiced: None,
             until: None,
             heard: None,
@@ -241,9 +246,11 @@ struct Clock {
 }
 impl Clock {
     fn new(t: &session::Track, ticks: u32) -> Self {
-        let frames = t.lane.sequence.as_ref().map(|s| s.frames());
+        // Classic patterns have one bar, as long as their audio.
+        let own = t.lane.sequence.as_ref().map(|s| (s.frames(), s.ticks()));
+        let (frames, all) = own.unwrap_or((t.media.frames, BAR));
         Self {
-            scale: frames.unwrap_or(t.media.frames).max(1) as f64 / ticks as f64,
+            scale: frames.max(1) as f64 / all as f64,
             swing: t.lane.swing as f64 / 100.,
             ticks: ticks as f64,
             groove: None,
@@ -257,6 +264,10 @@ impl Clock {
             flow: c.flow.clone(),
             ..self
         }
+    }
+    /// Frames in one tick at its tempo.
+    fn rate(&self) -> f64 {
+        self.scale
     }
     /// Each odd sixteenth is late by the swing, and time stretches between.
     fn frame(&self, tick: f64) -> u64 {
@@ -471,22 +482,11 @@ impl Studio {
 
     // Commit one undoable change to the selected track.
     fn expression_tools(&self) -> Vec<Tool> {
-        let lane = &self.now.session.tracks[self.now.track].lane;
-        let seq = lane.sequence.as_ref();
-        let count = seq.map_or(lane.notes.len(), |s| s.notes.len());
+        let seq = self.sheet_own();
+        let count = seq.as_ref().map_or(0, |s| s.notes.len());
         let k = self.midi.selected.min(count.saturating_sub(1));
-        let n = seq.and_then(|s| s.notes.get(k).copied()).or_else(|| {
-            lane.notes
-                .get(k)
-                .map(|&(step, key, velocity)| session::Note {
-                    tick: step as u32 * STEP,
-                    key,
-                    velocity,
-                    len: STEP,
-                    expression: Default::default(),
-                    ops: Default::default(),
-                })
-        });
+        let seq = seq.as_ref();
+        let n = seq.and_then(|s| s.notes.get(k).copied());
         let value = |v: Option<i32>| v.map_or("—".into(), |v| v.to_string());
         let mut all = vec![
             tool("Detail", "Back", "MIDI", false),
@@ -583,7 +583,7 @@ impl Studio {
             self.midi.expression = false;
             return Ok(());
         }
-        let seq = self.now.session.tracks[self.now.track].sequence()?;
+        let seq = self.sheet_notes()?;
         let mut k = self.midi.selected.min(seq.notes.len().saturating_sub(1));
         if i == 1 {
             k = cycle(k, seq.notes.len().max(1), d);
@@ -666,7 +666,9 @@ impl Studio {
     ) -> Result<()> {
         let base = self.now.clone();
         let end = self.now.session.end();
-        if let Err(e) = change(&mut self.now.session, self.now.track) {
+        let track = self.now.track;
+        let ready = self.now.session.use_phrases_everywhere();
+        if let Err(e) = ready.and_then(|_| change(&mut self.now.session, track)) {
             self.now = base;
             return Err(e);
         }
@@ -685,22 +687,21 @@ impl Studio {
         status: &str,
         change: impl FnOnce(&mut Sequence) -> Result<()>,
     ) -> Result<()> {
-        let track = &self.now.session.tracks[self.now.track];
-        let before = track.sequence()?;
-        let (voice, swing) = (track.lane.voice, track.lane.swing);
+        // What it says about notes is about those of the open clip.
+        let before = self.sheet_notes()?;
         let mut seq = before.clone();
         change(&mut seq)?;
         if seq == before {
             self.status = "Nothing to change".into();
             return Ok(());
         }
-        self.midi_apply(status, |s, i| s.resequence(i, seq, voice, swing))
+        self.sheet_set(status, seq, &[]).map(|_| ())
     }
     /// Render the instrument settings that controllers have moved.
     fn midi_settings(&mut self) -> Result<()> {
         let mut all = std::mem::take(&mut self.midi.setting);
         while let Some(track) = all.first().map(|s| s.0) {
-            let mut draft = self.now.session.clone();
+            let mut draft = self.now.session.phrased()?;
             for (_, param, v) in all.extract_if(.., |s| s.0 == track) {
                 // It may have gone in the meantime.
                 let _ = auto::write(&mut draft, Owner::Track(track), &param, v);
@@ -708,13 +709,18 @@ impl Studio {
             let Some(t) = draft.tracks.get(track) else {
                 continue;
             };
-            let seq = t.sequence()?;
+            // The settings of the track, and its notes as they are.
+            let (seq, voice, swing) = (t.sequence()?, t.lane.voice, t.lane.swing);
+            let old = &self.now.session.tracks[track];
+            if (&seq, voice, swing) == (&old.sequence()?, old.lane.voice, old.lane.swing) {
+                self.status = "Nothing to change".into();
+                continue;
+            }
             // Edits go to the selected track.
             let selected = std::mem::replace(&mut self.now.track, track);
             let clip = std::mem::take(&mut self.now.clip);
-            let done = self.midi_edit("Instrument updated", |s| {
-                *s = seq;
-                Ok(())
+            let done = self.midi_apply("Instrument updated", |s, i| {
+                s.resequence(i, seq, voice, swing)
             });
             (self.now.track, self.now.clip) = (selected, clip);
             done?;
@@ -726,14 +732,9 @@ impl Studio {
         if (lane.voice, lane.swing) == (voice, swing) {
             return Ok(());
         }
-        // Classic patterns stay classic until an edit needs more than one bar.
-        let notes = lane.sequence.is_none().then(|| lane.notes.clone());
-        self.midi_apply("Sound updated", |s, i| match notes {
-            Some(notes) => s.revoice(i, notes, voice, swing),
-            None => {
-                let seq = s.tracks[i].sequence()?;
-                s.resequence(i, seq, voice, swing)
-            }
+        self.midi_apply("Sound updated", |s, i| {
+            let seq = s.tracks[i].sequence()?;
+            s.resequence(i, seq, voice, swing)
         })
     }
     // Change the note just added, if it is still on the selected track.
@@ -742,11 +743,8 @@ impl Studio {
         let Some((tick, key)) = self.midi.last else {
             return Ok(());
         };
-        let found = self.now.session.tracks[self.now.track]
-            .lane
-            .sequence
-            .as_ref()
-            .and_then(|s| s.notes.iter().position(|n| (n.tick, n.key) == (tick, key)));
+        let own = self.sheet_notes()?.notes;
+        let found = own.iter().position(|n| (n.tick, n.key) == (tick, key));
         let Some(k) = found else { return Ok(()) };
         self.midi_edit("Last note updated", |s| {
             let end = s.ticks();
@@ -946,7 +944,8 @@ impl Studio {
                 };
             }
             15 => {
-                let seq = self.now.session.tracks[i].sequence()?;
+                // The notes of the open clip. The arrangement writes whole tracks.
+                let seq = self.sheet_notes()?;
                 ensure!(!seq.notes.is_empty(), "Add notes before exporting MIDI");
                 let path = output_path("mid")?;
                 let zone = (d < 0).then(Zone::default);
@@ -971,53 +970,6 @@ impl Studio {
 
     // ------------------------------------------------------------ piano roll
 
-    /// Bring the roll up to date with the selected track, clip and playhead.
-    pub(super) fn roll_sync(&mut self) {
-        let source = (self.now.id, self.now.track);
-        let track = self.now.session.tracks.get(self.now.track);
-        if self.midi.roll.source() != Some(source) {
-            // Same preconditions the session enforces before rendering notes.
-            let long =
-                |t: &&session::Track| t.lane.sequence.is_none() && t.media.frames > RATE as u64 * 8;
-            match track.filter(|t| !long(t)).map(|t| t.sequence()) {
-                Some(Ok(s)) => self.midi.roll.load(source, s.notes, s.bars * BAR),
-                _ => self.midi.roll.unload(),
-            }
-        }
-        let m = &mut self.midi;
-        m.roll.grid = GRIDS[m.grid].0;
-        m.roll.len = LENGTHS[m.length].0;
-        m.roll.velocity = m.velocity;
-        m.roll.snap = self.snap;
-        let Some(t) = track.filter(|_| m.roll.ready()) else {
-            return;
-        };
-        let lane = &t.lane;
-        let play = &self.now.session.play;
-        let ticks = m.roll.ticks();
-        let clock = |c| Clock::new(t, ticks).with(play.groove_of(t, c), c);
-        m.roll.playhead = lane
-            .clips
-            .iter()
-            .find(|c| c.start <= self.cursor && self.cursor < c.end())
-            .map(|c| clock(c).tick(c.offset + self.cursor - c.start));
-        m.roll.window = lane.clips.get(self.now.clip).map(|c| {
-            let time = clock(c);
-            (time.tick(c.offset), time.tick(c.offset + c.len))
-        });
-        let clip = lane.clips.get(self.now.clip);
-        let map = self.now.session.sections();
-        m.roll.meters = match clip {
-            Some(c) => {
-                let time = clock(c);
-                let tick = |frame: u64| time.tick(c.offset + frame - c.start);
-                roll::meters::Meters::under(&map, (c.start, c.end()), tick)
-            }
-            None => roll::meters::Meters::new(&[(0, map[0].meter, map[0].under)]),
-        };
-        m.roll.groove = clip.and_then(|c| play.groove_of(t, c));
-        self.tools_sync();
-    }
     /// Whether the roll takes keys and wheel movement now.
     pub fn roll_ready(&self) -> bool {
         // An audio clip puts its own editor in the same place.
@@ -1125,48 +1077,6 @@ impl Studio {
         };
         self.roll_hover(self.midi.pointer.0, self.midi.pointer.1);
         result
-    }
-    /// Render one finished edit and commit it as one undo step.
-    pub(super) fn roll_apply(&mut self, edit: Edit) -> Result<()> {
-        self.finish_write();
-        ensure!(edit.notes.len() <= MAX_NOTES, "This sequence is full");
-        let source = (self.now.id, self.now.track);
-        if edit.notes == self.midi.roll.notes() {
-            self.midi.roll.accept(source, edit);
-            self.status = "Nothing to change".into();
-            return Ok(());
-        }
-        let track = &self.now.session.tracks[self.now.track];
-        let (voice, swing) = (track.lane.voice, track.lane.swing);
-        let added = edit.notes.len() == self.midi.roll.notes().len() + 1;
-        // A one-bar pattern keeps the older format while its notes still fit.
-        let steps = |n: &session::Note| {
-            n.tick.is_multiple_of(STEP)
-                && n.len == STEP
-                && n.expression == Default::default()
-                && n.ops.is_default()
-        };
-        let classic = track.lane.sequence.is_none()
-            && edit.bars == 1
-            && !edit.notes.is_empty()
-            && edit.notes.iter().all(steps);
-        if classic {
-            let old = |n: &session::Note| ((n.tick / STEP) as u8, n.key, n.velocity);
-            let notes = edit.notes.iter().map(old).collect();
-            self.midi_apply(&edit.label, |s, i| s.revoice(i, notes, voice, swing))?;
-        } else {
-            let mut seq = track.sequence()?;
-            seq.notes = edit.notes.clone();
-            seq.bars = edit.bars;
-            if seq.seed == 0 && seq.notes.iter().any(|n| !n.ops.is_default()) {
-                seq.seed = self.fresh_seed();
-            }
-            self.midi_apply(&edit.label, |s, i| s.resequence(i, seq, voice, swing))?;
-        }
-        self.midi.last = added.then_some(edit.cursor);
-        let source = (self.now.id, self.now.track);
-        self.midi.roll.accept(source, edit);
-        Ok(())
     }
     /// Right click: delete the note under the pointer, or step a button back.
     pub fn secondary(&mut self, x: f32, y: f32) -> Result<()> {
@@ -1399,24 +1309,38 @@ impl Studio {
         }
         out + &format!("   •   {} selected", roll.count())
     }
-    /// Move the playhead to a sequence position inside the selected clip, or
-    /// inside the first clip that plays it.
+    /// Move the playhead to a tick of the open clip, in its first round.
     fn roll_locate(&mut self, tick: f64) -> Result<()> {
-        let t = &self.now.session.tracks[self.now.track];
-        let play = &self.now.session.play;
-        let clips = &t.lane.clips;
+        const ELSEWHERE: &str = "This clip does not play that position";
+        let t = self.sheet_track().context("Select a track")?;
+        let slot = matches!(
+            self.sheet_look(),
+            sheet::Look::Clip(session::takes::Place::Slot(_))
+        );
+        ensure!(
+            !slot,
+            "A clip in the launcher has no place in the arrangement"
+        );
         let place = |c: &session::Clip| {
-            let time = Clock::new(t, self.midi.roll.ticks()).with(play.groove_of(t, c), c);
-            let frame = time.frame(tick);
-            let inside = (c.offset..c.offset + c.len).contains(&frame);
-            inside.then(|| c.start + frame - c.offset)
+            let c = t.on_content(c).unwrap_or_else(|| c.clone());
+            let time = Clock::new(t, u32::MAX).with(self.now.session.play.groove_of(t, &c), &c);
+            let again = c.repeat().map_or(0., |r| r.len as f64);
+            let rounds = [tick, tick + again].into_iter();
+            rounds.map(|t| time.frame(t)).find_map(|frame| {
+                let inside = (c.offset..c.offset + c.len).contains(&frame);
+                inside.then(|| c.start + frame - c.offset)
+            })
         };
-        let at = clips
-            .get(self.now.clip)
+        let own = self.midi.sheet.clip.as_ref();
+        // Another one with the same notes may play what this one leaves out.
+        let selected = t.lane.clips.get(self.now.clip);
+        let mates = t.lane.clips.iter();
+        let mates = mates.filter(|c| selected.is_some_and(|own| own.shares(c)));
+        let at = own
             .into_iter()
-            .chain(clips)
+            .chain(mates)
             .find_map(place)
-            .context("No clip on this track plays that position")?;
+            .context(ELSEWHERE)?;
         self.finish_write();
         self.cursor = at;
         self.midi.roll.playhead = Some(tick);
@@ -2372,9 +2296,9 @@ mod tests {
     fn multi_bar_editing_and_undo() -> Result<()> {
         let mut a = Studio::new(None)?;
         let classic = a.now.session.tracks[0].lane.clone();
-        // A one-step edit keeps the older format.
+        // The first edit gives the notes to the clip.
         step(&mut a, 1, 61)?;
-        assert!(a.now.session.tracks[0].lane.sequence.is_none());
+        assert!(a.now.session.tracks[0].lane.phrased());
         a.action(Undo)?;
         a.midi_tool(1, 1)?;
         assert_eq!(sequence(&a).bars, 2);
@@ -2610,11 +2534,10 @@ mod tests {
     fn notes_changed_in_the_roll_survive_reopening() -> Result<()> {
         let mut a = Studio::new(None)?;
         roll_hits(&mut a);
-        // Whole steps keep the one-bar format, anything else needs a sequence.
+        // The first edit gives the notes to the clip.
         drag(&mut a, (40., 60), (160., 61), true)?;
-        assert!(a.now.session.tracks[0].lane.sequence.is_none());
+        assert!(a.now.session.tracks[0].lane.phrased());
         a.roll_command(Key::Transpose(12))?;
-        assert!(a.now.session.tracks[0].lane.sequence.is_none());
         a.roll_command(Key::LengthFine(1))?;
         assert_eq!(sequence(&a).notes[0].len, STEP + 5);
         a.roll_command(Key::All)?;

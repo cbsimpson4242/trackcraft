@@ -205,7 +205,8 @@ fn filled(app: &Studio, i: usize) -> Vec<usize> {
 #[test]
 fn slots_are_independent_of_the_arrangement() -> Result<()> {
     let mut app = Studio::new(None)?;
-    let before = app.now.session.tracks[0].lane.clips.clone();
+    // As they are after a first edit, which gives them notes of their own.
+    let before = app.now.session.phrased()?.tracks[0].lane.clips.clone();
     app.launch_tool(1, 1)?;
     app.launch_tool(3, -1)?;
     let lane = &app.now.session.tracks[0].lane;
@@ -699,18 +700,11 @@ fn notes_recorded_into_a_slot_loop_from_the_next_frame() -> Result<()> {
     assert_eq!(rig.state(2, 4), Now::Playing);
     let t = &rig.app.now.session.tracks[2];
     let clip = t.lane.slot(4).unwrap();
-    assert_eq!((clip.offset, clip.len), (192_000, 96_000));
-    let seq = t.sequence()?;
+    // The clip has notes of its own, wherever the track keeps them.
+    assert_eq!(clip.len, 96_000);
+    let seq = t.content(session::takes::Place::Slot(4))?;
     let got: Vec<_> = seq.notes.iter().map(|n| (n.tick, n.key, n.len)).collect();
-    let bar = session::BAR;
-    assert_eq!(
-        got,
-        [
-            (2 * bar, 60, 240),
-            (2 * bar + 480, 64, 240),
-            (2 * bar + 1_680, 67, 240)
-        ]
-    );
+    assert_eq!(got, [(0, 60, 240), (480, 64, 240), (1_680, 67, 240)]);
     // What sounds is the track's own rendering of it, from the first frame
     // after the take, and again a bar later. Old clips did not move.
     assert_eq!(t.lane.clips[0].len, 192_000);
@@ -1760,7 +1754,7 @@ fn settings_of_a_slot_are_as_long_as_what_it_plays() -> Result<()> {
     assert_eq!(value(&app, "Length"), "2 bars");
     assert_eq!(value(&app, "Loop for"), "2 bars");
     // Steps go from there as well, and the arrangement stays as it is.
-    let clips = app.now.session.tracks[2].lane.clips.clone();
+    let clips = app.now.session.phrased()?.tracks[2].lane.clips.clone();
     app.grid_knob(Knob::LoopFor, -1)?;
     assert_eq!(value(&app, "Loop for"), "31/16");
     app.grid_knob(Knob::Length, -1)?;

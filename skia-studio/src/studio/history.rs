@@ -184,6 +184,14 @@ impl History {
 
 /// What changed between two states, in a few words.
 pub(super) fn describe(a: &Session, b: &Session) -> String {
+    // The first edit of an old project also gives its notes to clips. That is
+    // not what the step is about.
+    let phrased = |s: &Session| {
+        let mut all = s.tracks.iter().filter_map(|t| t.lane.sequence.as_ref());
+        all.any(|q| !q.phrases.is_empty())
+    };
+    let own = (phrased(b) && !phrased(a)).then(|| a.phrased().ok());
+    let a = own.as_ref().and_then(Option::as_ref).unwrap_or(a);
     let named = |n: usize, one: &str, name: &str| match n {
         1 => format!("{one} {name}"),
         n => format!("{one}s: {n}"),

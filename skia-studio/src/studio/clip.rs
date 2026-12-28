@@ -235,6 +235,8 @@ struct Task {
 struct Running {
     handle: JoinHandle<Result<Apply>>,
     progress: Arc<Progress>,
+    /// Audio of the tracks as the work began.
+    media: Vec<Arc<session::Media>>,
     doing: &'static str,
     done: String,
     shown: Option<(Audio, Warp)>,
@@ -709,7 +711,8 @@ impl Studio {
             return Ok(());
         };
         let progress = Arc::new(Progress::default());
-        let (session, shared) = (self.now.session.clone(), progress.clone());
+        let (session, shared) = (self.now.session.phrased()?, progress.clone());
+        let media = session.tracks.iter().map(|t| t.media.clone()).collect();
         let work = task.work;
         let handle = std::thread::Builder::new()
             .name("clip edit".into())
@@ -717,6 +720,7 @@ impl Studio {
         self.wave.running = Some(Running {
             handle,
             progress,
+            media,
             doing: task.doing,
             done: task.done,
             shown: task.shown,
@@ -745,6 +749,15 @@ impl Studio {
         };
         let base = self.now.clone();
         let mut draft = base.clone();
+        draft.session.use_phrases_everywhere()?;
+        // Notes that were rendered anew for clips of their own are the same as
+        // those the work began with.
+        let tracks = draft.session.tracks.iter_mut().zip(&base.session.tracks);
+        for ((t, old), new) in tracks.zip(r.media) {
+            if !Arc::ptr_eq(&t.media, &old.media) {
+                t.media = new;
+            }
+        }
         if let Err(e) = apply(&mut draft) {
             self.wave.queue.clear();
             return Err(e);

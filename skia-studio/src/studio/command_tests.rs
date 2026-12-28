@@ -614,6 +614,7 @@ fn later(id: &str) -> bool {
         "comment.",
         "launcher.rest",
         "launcher.comment",
+        "clips.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -633,6 +634,12 @@ fn later(id: &str) -> bool {
             "control.learn-last",
             "go.cue",
             "notes.steps",
+            "notes.next-clip",
+            "notes.previous-clip",
+            "notes.all-clips",
+            "launcher.edit",
+            "launcher.link",
+            "launcher.unlink",
         ]
         .contains(&id)
         || canvas.contains(&id)

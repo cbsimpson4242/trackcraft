@@ -394,6 +394,14 @@ pub struct Roll {
     /// Playhead, and the part of the sequence the selected clip plays, in ticks.
     pub playhead: Option<f64>,
     pub window: Option<(f64, f64)>,
+    /// The part that repeats, in ticks.
+    pub turn: Option<(f64, f64)>,
+    /// Notes of other clips and later rounds, which cannot be touched here.
+    pub around: Vec<tools::Ghost>,
+    /// Room for them ahead of the first bar and behind the last one.
+    pub sides: (f64, f64),
+    /// Where clips lie, if all of them are shown.
+    pub parts: Vec<(f64, f64)>,
     /// Groove the selected clip plays with, drawn as guide lines.
     pub groove: Option<Groove>,
     /// The expression lane.
@@ -432,6 +440,10 @@ impl Default for Roll {
             point: None,
             playhead: None,
             window: None,
+            turn: None,
+            around: vec![],
+            sides: (0., 0.),
+            parts: vec![],
             groove: None,
             feel: Default::default(),
             follow: true,
@@ -498,6 +510,10 @@ impl Roll {
         self.playhead = None;
         self.window = None;
         self.groove = None;
+        self.turn = None;
+        self.around.clear();
+        self.sides = (0., 0.);
+        self.parts.clear();
     }
     /// Take the notes of a new revision. On the same track, notes that appear
     /// become the selection, so undo leaves what it restored selected. If none
@@ -570,7 +586,33 @@ impl Roll {
     fn clamp(&mut self) {
         self.span = self.span.clamp(MIN_SPAN, self.longest());
         let end = self.ticks as f64 - self.span * (1. - MARGIN);
-        self.start = self.start.clamp(0., end.max(0.));
+        let (before, behind) = self.sides;
+        self.start = self.start.clamp(-before, end.max(0.) + behind);
+    }
+    /// So many ticks at the start have gone.
+    pub fn shift(&mut self, by: u32) {
+        self.start = (self.start - by as f64).max(0.);
+    }
+    /// Look at the part that the clip plays, if that is somewhere else.
+    pub fn show_clip(&mut self) {
+        let Some((from, to)) = self.window else {
+            return;
+        };
+        if from >= self.start + self.span || to <= self.start {
+            self.go_to(from);
+        }
+    }
+    /// Begin the view at a tick, with the note cursor there.
+    pub fn go_to(&mut self, tick: f64) {
+        let tick = tick.max(0.);
+        self.start = tick;
+        self.cursor.0 = self
+            .meters
+            .floor(tick as u32, self.grid)
+            .min(self.last_line());
+        self.anchor = None;
+        self.follow = false;
+        self.clamp();
     }
     pub fn frame(&self, area: Area) -> Frame {
         let rows = area.h / self.row;

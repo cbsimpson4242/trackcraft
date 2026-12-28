@@ -279,6 +279,21 @@ pub struct Shown {
 }
 
 impl Studio {
+    /// Notes of an older kind have no instrument among the devices until they
+    /// get a clip of their own. The focus stays on the device it is on.
+    pub(in crate::studio) fn remote_follow(&mut self, old: &Session) {
+        let i = self.now.track;
+        let (Some(was), Some(is)) = (old.tracks.get(i), self.now.session.tracks.get(i)) else {
+            return;
+        };
+        if was.lane.sequence.is_some() != is.lane.sequence.is_some() {
+            let place = places(&was.lane).into_iter().nth(self.control.focus.device);
+            let now = places(&is.lane);
+            if let Some(at) = place.and_then(|p| now.iter().position(|q| q.0 == p.0)) {
+                self.control.focus.device = at;
+            }
+        }
+    }
     /// The device in focus, with its name.
     pub(super) fn remote_place(&self) -> Option<(Place, String)> {
         let l = &self.now.session.tracks.get(self.now.track)?.lane;

@@ -1583,3 +1583,87 @@ fn a_song_with_everything_is_recorded_saved_reopened_and_exported() -> Result<()
     }
     Ok(())
 }
+
+/// A pass becomes a clip of whole bars with notes of its own. One over a clip
+/// goes into that clip, and into those linked to it, but not into its copies.
+#[test]
+fn passes_become_clips_and_go_into_those_that_are_there() -> Result<()> {
+    const BAR: u64 = 4 * BEAT;
+    let mut r = Rig::new(vec![keys(), track("Long", 12 * BAR, |_| 0.)])?;
+    r.arm(&[0])?;
+    let pass = |r: &mut Rig, from: u64, to: u64, notes: &[(u64, u8)]| -> Result<()> {
+        (r.cursor, r.app.now.track) = (from, 0);
+        r.toggle_record()?;
+        ensure!(r.recording(), "{}", r.status);
+        for (at, key) in notes {
+            r.until(at + 2_048)?;
+            r.key(*at, *key, 100);
+            r.key(at + 9_000, *key, 0);
+        }
+        r.until(to)?;
+        r.finish()
+    };
+    let places = |r: &Rig| -> Vec<_> {
+        let clips = &r.now.session.tracks[0].lane.clips;
+        clips.iter().map(|c| (c.start, c.len)).collect()
+    };
+    let heard = |r: &Rig, from: u64| -> Vec<(u64, u8)> {
+        let t = &r.now.session.tracks[0];
+        let all = t.notes_between((from, from + 2 * BAR));
+        let beat = |x: u64| (x - from + BEAT / 2) / BEAT;
+        let mut all: Vec<_> = all
+            .iter()
+            .map(|n| (beat(n.1.start), n.1.note.key))
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    // From the middle of the first bar to the middle of the second.
+    pass(
+        &mut r,
+        2 * BEAT,
+        6 * BEAT,
+        &[(3 * BEAT, 60), (5 * BEAT, 62)],
+    )?;
+    assert_eq!(places(&r), [(0, 2 * BAR)]);
+    assert_eq!(heard(&r, 0), [(3, 60), (5, 62)]);
+    assert!(r.now.session.tracks[0].lane.clips[0].notes.is_some());
+    r.now
+        .session
+        .copy_clips(&[(0, 0)], 3 * BAR as i64, Some, true)?;
+    r.now
+        .session
+        .copy_clips(&[(0, 0)], 6 * BAR as i64, Some, false)?;
+    let save = |r: &Rig, name: &str| -> Result<Vec<u8>> {
+        let path = r._dir.path().join(name);
+        r.now.session.save(&path, false)?;
+        Ok(std::fs::read(path)?)
+    };
+    let before = save(&r, "before.tcs")?;
+    pass(&mut r, BEAT, 3 * BEAT, &[(2 * BEAT, 70)])?;
+    assert_eq!(places(&r), [0, 3, 6].map(|k| (k * BAR, 2 * BAR)));
+    let both = [(2, 70), (3, 60), (5, 62)];
+    assert_eq!(heard(&r, 0), both);
+    assert_eq!(heard(&r, 3 * BAR), both);
+    assert_eq!(heard(&r, 6 * BAR), [(3, 60), (5, 62)]);
+    let after = save(&r, "after.tcs")?;
+    let back = Session::open(&r._dir.path().join("after.tcs"))?;
+    back.save(&r._dir.path().join("again.tcs"), false)?;
+    assert!(std::fs::read(r._dir.path().join("again.tcs"))? == after);
+    r.app.action(Action::Undo)?;
+    assert!(save(&r, "undone.tcs")? == before);
+    // Rounds of a loop over a copy are takes of that copy, in its own notes.
+    r.arrange.cycle = Some((6 * BAR, 7 * BAR));
+    r.looping = true;
+    let from = 6 * BAR;
+    pass(
+        &mut r,
+        from,
+        from + BAR + 3 * BEAT,
+        &[(from, 80), (from + BAR + BEAT, 81)],
+    )?;
+    assert_eq!(takes(&r, 0, 2), 3, "{}", r.status);
+    assert_eq!(heard(&r, 3 * BAR), [(3, 60), (5, 62)]);
+    assert!(heard(&r, from).contains(&(1, 81)), "{:?}", heard(&r, from));
+    Ok(())
+}

@@ -16,6 +16,8 @@ pub mod arrange;
 mod bounce;
 #[path = "studio/clip.rs"]
 pub mod clip;
+#[path = "studio/clips.rs"]
+pub mod clips;
 #[path = "studio/commands.rs"]
 pub mod commands;
 #[path = "studio/comment.rs"]
@@ -667,6 +669,11 @@ impl Studio {
             self.now.session.settle_folders();
         }
         self.now.session.settle_plugins();
+        // Notes live in clips from the first edit on, whatever it was.
+        let s = &mut self.now.session;
+        if let Err(e) = s.use_phrases_everywhere().and_then(|()| s.tidy_phrases()) {
+            self.status = format!("{e:#}");
+        }
         self.arrange_follow(&base.session);
         self.undo.push(base, label);
         self.redo.clear();
@@ -809,7 +816,7 @@ impl Studio {
                     self.inspector.focus = false;
                     return self.head_press(session::folders::Row::Track(i), x, y);
                 }
-                Clip(..) | Left(..) | Right(..) if self.midi.roll.mods.alt => {
+                Clip(..) | Left(..) | Right(..) if mods.alt && !mods.ctrl => {
                     // Marks time over clips as well as beside them.
                     self.inspector.focus = false;
                     return self.arrange_press(arrange::Part::Field, x, y);
@@ -934,6 +941,10 @@ impl Studio {
             self.curve_motion(x, y);
             return;
         }
+        if self.clip_pull(x) {
+            return;
+        }
+        let Some(d) = &self.drag else { return };
         if matches!(a, Clip(..)) {
             self.arrange_drag(x, y);
             return;
@@ -949,32 +960,6 @@ impl Studio {
         let base = &d.base.session;
         match a {
             Seek => self.cursor = self.at(x),
-            Left(i, j) | Right(i, j) => {
-                let t = &base.tracks[i];
-                let c = &t.lane.clips[j];
-                let mut out = c.clone();
-                let (min, max) = c.elastic_bounds().unwrap_or((0, t.room(c)));
-                match a {
-                    Left(..) => {
-                        let start = self
-                            .grid(c.start as f64 + dt)
-                            .clamp(c.start.saturating_sub(c.offset - min), c.end() - 1);
-                        out.offset = c.offset + start - c.start;
-                        out.len = c.end() - start;
-                        out.start = start;
-                    }
-                    _ => {
-                        out.len = self
-                            .grid(c.end() as f64 + dt)
-                            .saturating_sub(c.start)
-                            .clamp(
-                                1,
-                                (max.saturating_sub(c.offset).max(1)).min(MAX_FRAMES - c.start),
-                            )
-                    }
-                }
-                self.now.session.tracks[i].lane.clips[j] = out;
-            }
             FadeIn(i, j) | FadeOut(i, j) => {
                 let c = &base.tracks[i].lane.clips[j];
                 let least = dt / dx as f64 * 6.;
@@ -1045,7 +1030,7 @@ impl Studio {
                 self.curve_release(d);
                 return Ok(());
             }
-            if self.hand_released(&d) || self.arrange_drop(&d)? {
+            if self.hand_released(&d) || self.clip_pulled(&d)? || self.arrange_drop(&d)? {
                 return Ok(());
             }
             let seek = matches!(a, Seek | Roll(_));
@@ -1487,10 +1472,11 @@ mod tests {
         let path = folder.path().join("demo.tcs");
         a.now.session.save(&path, false)?;
         let saved = Studio::new(Some(&path))?;
-        assert!(saved.now.session.tracks[0]
-            .lane
+        let notes = saved.now.session.tracks[0].content(session::takes::Place::Clip(0))?;
+        assert!(notes
             .notes
-            .contains(&(1, 61, 96)));
+            .iter()
+            .any(|n| (n.tick, n.key, n.velocity) == (session::STEP, 61, 96)));
         assert!(saved.now.session.tracks[1].lane.mute && saved.now.session.tracks[0].lane.solo);
         assert!(!saved.now.session.tracks[0].lane.chain[2].enabled);
         assert!(wave(&a, "edited")? == wave(&saved, "saved")?);

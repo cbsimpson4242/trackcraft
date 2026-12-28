@@ -669,7 +669,8 @@ fn newer_devices_patches_and_note_curves_are_carried_along() -> Result<()> {
         n.expression.draw(Lane::Pan, vec![(0, -500), (LIFE, 500)]);
     }
     a.tidy();
-    let want = a.now.session.tracks[keys_at].lane.clone();
+    // Copying is an edit where it lands, so the clips have their own notes there.
+    let want = a.now.session.phrased()?.tracks[keys_at].lane.clone();
     let ear_of = |l: &session::Lane| l.modular.node(ear).map(|n| n.params[0] as u16);
 
     // Two whole tracks. The patch goes on hearing the copy of the first.

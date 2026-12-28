@@ -628,15 +628,33 @@ impl Studio {
         status: &str,
         change: impl FnOnce(&mut Sequence, &mut Bank) -> Result<()>,
     ) -> Result<()> {
+        // Notes are those of the open clip.
+        let before = self.sheet_notes()?;
+        let place = self.sheet_place();
         let t = &self.now.session.tracks[self.now.track];
-        let before = t.sequence()?;
         let (mut seq, mut bank) = (before.clone(), t.bank.clone());
         change(&mut seq, &mut bank)?;
         if seq == before && bank.len() == t.bank.len() {
             self.status = "Nothing to change".into();
             return Ok(());
         }
-        self.midi_apply(status, |s, i| s.reinstrument(i, seq, bank))?;
+        self.midi_apply(status, |s, i| {
+            let old = s.tracks[i].sequence()?;
+            let whole = Sequence {
+                notes: old.notes,
+                phrases: old.phrases,
+                bars: old.bars,
+                ..seq.clone()
+            };
+            s.reinstrument(i, whole, bank)?;
+            if (&seq.notes, seq.bars) == (&before.notes, before.bars) {
+                return Ok(());
+            }
+            let place = place.context("Select a clip of this track first")?;
+            let l = &s.tracks[i].lane;
+            let (voice, swing) = (l.voice, l.swing);
+            midi::sheet::put(s, i, place, seq, voice, swing, &[]).map(|_| ())
+        })?;
         self.midi_arm();
         Ok(())
     }
@@ -702,7 +720,7 @@ impl Studio {
         // The older sampler hands its one sample on.
         let old = match (kind, seq.sample) {
             (Some(Kind::Sampler), Some(s)) => {
-                let data = session::sequence::read_frames(&t.media.path, seq.frames(), s.len)?;
+                let data = t.media.samples(seq.frames(), s.len)?;
                 Some((bank::keep(&data)?, s))
             }
             _ => None,
