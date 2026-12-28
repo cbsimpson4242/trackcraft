@@ -14,6 +14,8 @@ use std::{
 pub mod arrange;
 #[path = "studio/bounce.rs"]
 mod bounce;
+#[path = "studio/census.rs"]
+mod census;
 #[path = "studio/clip.rs"]
 pub mod clip;
 #[path = "studio/commands.rs"]

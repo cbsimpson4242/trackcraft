@@ -27,7 +27,10 @@ fn change(edit: impl FnOnce(&mut Vec<Shelved>)) -> Result<()> {
 
 /// Lists what is in a file, in a process of its own.
 pub fn scan(mark: &Mark) -> Result<Vec<Class>> {
-    let mut link = Link::spawn(None)?;
+    scan_in(Link::spawn(None)?, mark)
+}
+/// The same in this process.
+pub fn scan_in(mut link: Link, mark: &Mark) -> Result<Vec<Class>> {
     let reply = link.request(helper::SCAN, &serde_json::to_vec(mark)?, OPEN_TIMEOUT)?;
     let classes: Vec<Class> = serde_json::from_slice(reply)?;
     drop(link);

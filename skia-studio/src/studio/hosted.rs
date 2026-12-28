@@ -96,12 +96,14 @@ pub(super) struct Rack {
     recovered: HashMap<u64, (Instant, Plugin)>,
     pub(super) guests: guests::Guests,
     pub(super) windows: windows::Windows,
+    pub(super) census: census::Known,
     /// Settings on their way into a preset file, and since when.
     keeping: Option<(u64, Instant)>,
 }
 impl Rack {
     pub fn active(&self) -> bool {
         !self.due.is_empty()
+            || self.census.looking()
             || !self.asked.is_empty()
             || self.capture.is_some()
             || self.kept.iter().any(|k| {
@@ -637,7 +639,7 @@ impl Studio {
             }
         }
     }
-    fn sound_channel(&self) -> String {
+    pub(super) fn sound_channel(&self) -> String {
         match self.sound_owner() {
             Owner::Bus(id) => {
                 let bus = self.now.session.routing.bus(id);
@@ -1391,7 +1393,18 @@ impl Studio {
         ensure!(!self.live.running, commands::LIVE);
         ensure!(!self.capturing(), commands::TAKING);
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
-        let owner = self.sound_owner();
+        let here = self.plugin_here();
+        let name = self.sound_channel();
+        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.hosted.adding = Some(here);
+        if !self.mix_has_files() {
+            self.mix_find()?;
+        }
+        self.status = format!("Choose a file, then Trust & run puts it on {name}");
+        Ok(())
+    }
+    /// The channel on show, and the module there that a new one comes behind.
+    fn plugin_here(&self) -> (Owner, Option<u16>) {
         let after = match (self.hosted_open(), self.hosted_seat()) {
             (true, Some((seat, ..))) => match seat.spot {
                 Spot::Module(id) => Some(id),
@@ -1399,13 +1412,13 @@ impl Studio {
             },
             _ => None,
         };
-        let name = self.sound_channel();
-        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
-        self.hosted.adding = Some((owner, after));
-        if !self.mix_has_files() {
-            self.mix_find()?;
-        }
-        self.status = format!("Choose a file, then Trust & run puts it on {name}");
+        (self.sound_owner(), after)
+    }
+    /// Check one plug-in of a file, and put it on the channel on show.
+    pub(super) fn plugin_add_found(&mut self, path: PathBuf, id: String) -> Result<()> {
+        let here = self.plugin_here();
+        self.mix_check(path, id)?;
+        self.hosted.adding = Some(here);
         Ok(())
     }
     /// Where the plug-in that is being checked belongs.
@@ -1519,9 +1532,12 @@ impl Studio {
         let waiting = all.filter(|(_, _, p)| !p.approved()).map(|x| x.2.uid());
         self.hosted.waiting = waiting.collect();
     }
-    fn plays_notes(&self, owner: Owner) -> bool {
+    pub(super) fn plays_notes(&self, owner: Owner) -> bool {
         match owner {
-            Owner::Track(i) => self.now.session.tracks[i].sequence().is_ok(),
+            Owner::Track(i) => {
+                let track = self.now.session.tracks.get(i);
+                track.is_some_and(|t| t.sequence().is_ok())
+            }
             _ => false,
         }
     }
@@ -1641,6 +1657,7 @@ impl Studio {
         self.hosted.due.insert(uid, Instant::now() + REST);
     }
     pub(super) fn hosted_tick(&mut self) {
+        self.plugs_tick();
         let now = Instant::now();
         let look = self
             .hosted

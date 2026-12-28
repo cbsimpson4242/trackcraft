@@ -96,7 +96,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 23] = [
+    let all: [(_, _, &[u32]); 24] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -124,6 +124,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("cues", header!("cues"), &[0, 1, 2, 3, 4]),
         ("bounces", header!("bounces"), &[104, 1, 1, 2]),
         ("bounced", header!("bounced"), &BOUNCED),
+        ("guests", header!("guests"), &[0, 103, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -575,6 +576,32 @@ fn a_project_with_bounces_is_unchanged() -> Result<()> {
     assert_eq!((l.clips.len(), l.clips[1].len), (2, 10_000));
     assert!(l.slot(0).is_some_and(|c| c.cue().looped && c.len == 6_000));
     assert!(s.tracks[1].lane.mute && s.tracks[2].lane.name.ends_with("(audio)"));
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought processes for several plug-ins, layouts of
+/// channels, and windows that keep their size. None of the plug-ins is there.
+#[test]
+fn a_project_with_plugins_that_were_set_up_is_unchanged() -> Result<()> {
+    let dir = tempdir()?;
+    plugins::use_config(dir.path());
+    let s = check(
+        include_bytes!("fixtures/guests-header.json"),
+        include_bytes!("fixtures/guests-mix.json"),
+        &[0, 103, 2],
+        1e-6,
+    )?;
+    let all: Vec<_> = s.seats().into_iter().map(|x| x.2).collect();
+    assert_eq!(all.len(), 5);
+    // They were on, and wait for their files.
+    assert!(all.iter().all(|p| p.held && !p.approved()));
+    let with = |name: &str| *all.iter().find(|p| p.name() == name).expect("gone");
+    assert_eq!(with("Shapes").layout, Some(71));
+    assert_eq!(with("Purpose").sized, Some((640, 480)));
+    assert_eq!(with("Purpose").window, Some((40, 60)));
+    let asks = with("Asks");
+    assert!(asks.key.is_some() && asks.own_bypass().is_some_and(|x| x.value == 1.));
+    assert!(with("Kit").instrument() && with("Kit").ring == 10);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

@@ -273,7 +273,6 @@ fn declared(p: &audio::plugins::Plugin, place: Place) -> Vec<Page> {
             false => format!("{} {}", x.section, x.name),
         },
         slots: x.params.map(slot),
-        ..Page::default()
     };
     i.offered(|o| o.pages.iter().take(MAX_PAGES).map(page).collect())
 }

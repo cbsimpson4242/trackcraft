@@ -64,7 +64,7 @@ pub(super) fn message_of(text: &str) -> Result<Vec<u8>> {
         .collect();
     let hex = digits.is_ascii() && digits.chars().all(|c| c.is_ascii_hexdigit());
     ensure!(
-        hex && digits.len() % 2 == 0 && !digits.is_empty(),
+        hex && digits.len().is_multiple_of(2) && !digits.is_empty(),
         "Type pairs of the digits 0 to 9 and A to F, like F0 7E 7F 06 01 F7"
     );
     let byte = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16);

@@ -116,7 +116,7 @@ fn a_crash_takes_along_what_shares_the_process_and_nothing_else() -> Result<()> 
                 assert!(named && others.len() + 1 == gone.iter().filter(|g| **g).count());
                 assert_eq!(
                     why.contains("along, in the same process"),
-                    n == 0 && others.len() > 0
+                    n == 0 && !others.is_empty()
                 );
             }
             // The rest plays on, and so does the engine.

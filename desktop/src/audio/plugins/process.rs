@@ -103,9 +103,12 @@ impl Rules {
 }
 /// Replaces a file in the folder for settings as a whole.
 pub fn write_config(name: &str, data: &[u8]) -> Result<()> {
-    let dir = config()?;
-    fs::create_dir_all(&dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    write_in(&config()?, name, data)
+}
+/// The same for somebody who was told where the folder is.
+pub fn write_in(dir: &Path, name: &str, data: &[u8]) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(data)?;
     file.persist(dir.join(name))?;
     Ok(())

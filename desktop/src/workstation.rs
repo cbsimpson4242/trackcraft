@@ -171,6 +171,7 @@ fn run() -> Result<()> {
         .opengl()
         .build()?;
     app.main_window(studio::windows::x11_window(&window));
+    app.look_for_plugins();
     let mut fixed = app.fixed_scale();
     let room = |video: &sdl2::VideoSubsystem, window: &Window| {
         let at = window.display_index().unwrap_or(0);

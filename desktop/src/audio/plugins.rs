@@ -18,15 +18,16 @@
 //! instrument may have further outputs, and any plugin another input to listen
 //! with. Buses wider than stereo are folded, see `helper::fold`.
 //!
-//! There are two ways to run one. An export or a check opens a process of its
+//! There are two ways to run one. An export or a check opens an instance of its
 //! own, waits for every block and stops with an error. Playback shares one
-//! process per instance between the mixes that follow each other, and never
-//! waits long for it; see `live.rs`.
+//! instance between the mixes that follow each other, and never waits long for
+//! it; see `live.rs`. Which instances share a process is in `process.rs`.
 //!
 //! Notes with curves are followed while they are held, as note expressions, or
 //! as channels of their own in a plugin that takes MIDI or maps it.
 //!
-//! System-exclusive messages, MIDI 2 and 64-bit audio are not supported.
+//! System-exclusive messages go both ways, up to a size that `long.rs` names. A
+//! plugin that only knows 64-bit audio gets that. MIDI 2 is not supported.
 use super::{
     automation::{Dial, Line, Visit},
     notes::Touch,
@@ -49,6 +50,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[allow(dead_code)] // Classic has no list of plugins.
+pub mod census;
+#[cfg(test)]
+mod census_tests;
 mod clap;
 mod editor;
 #[cfg(test)]
@@ -515,6 +520,12 @@ impl Plugin {
         Self::inspect(path, None, false)
     }
 
+    /// As [`Self::approve`], for the one plugin of the file with this id.
+    #[allow(dead_code)] // Classic has no list to choose it from.
+    pub fn approve_one(path: &Path, id: &str) -> Result<Vec<Plugin>> {
+        Self::inspect(path, Some(id), true)
+    }
+
     /// Approves the plugin named by a received session and keeps the session's
     /// state and parameters. Requires the same explicit user action.
     pub fn approve_existing(&self) -> Result<()> {
@@ -622,6 +633,17 @@ impl Plugin {
     }
 }
 
+/// What a plugin or its helper said about why something cannot be. It was well
+/// enough to say so, unlike one that crashed or never answered.
+#[derive(Debug)]
+struct Refusal(String);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refusal {}
+
 /// Identity of an approved binary. The kernel maintains ctime, so an edited or
 /// replaced file needs a new approval even when its size and mtime are forged.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -688,8 +710,15 @@ fn binary(path: &Path) -> Result<PathBuf> {
         .context("The VST3 bundle has no Linux binary for this processor")
 }
 
-/// Installed plugin paths in a stable order. Only reads directories.
+/// Installed plugin paths in a stable order, also from the folders that the user
+/// has added. Only reads directories.
 pub fn candidates() -> Result<Vec<PathBuf>> {
+    let mut roots = usual_folders();
+    roots.extend(census::Census::load().folders);
+    Ok(find(&roots))
+}
+/// Where plugins of either format are put on this system.
+fn usual_folders() -> Vec<PathBuf> {
     let mut roots = vec![];
     for (kind, variable) in [("clap", "CLAP_PATH"), ("vst3", "VST3_PATH")] {
         if let Some(home) = std::env::var_os("HOME") {
@@ -703,7 +732,7 @@ pub fn candidates() -> Result<Vec<PathBuf>> {
             roots.extend(std::env::split_paths(&extra).filter(|p| p.is_absolute()));
         }
     }
-    Ok(find(&roots))
+    roots
 }
 
 fn find(roots: &[PathBuf]) -> Vec<PathBuf> {
@@ -748,6 +777,20 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn use_config(dir: &Path) {
     CONFIG.with(|c| *c.borrow_mut() = Some(dir.into()));
+}
+/// Work for another thread, which finds the same settings as this one. That
+/// only makes a difference in a test.
+#[allow(dead_code)] // Classic approves on the thread that asks.
+pub fn carried<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    #[cfg(test)]
+    let dir = config().ok();
+    move || {
+        #[cfg(test)]
+        if let Some(dir) = dir {
+            use_config(&dir);
+        }
+        work()
+    }
 }
 #[cfg(test)]
 fn config() -> Result<PathBuf> {
@@ -1463,7 +1506,7 @@ impl Link {
         self.reply.truncate(size);
         if status != 0 {
             self.told = true;
-            bail!("{}", String::from_utf8_lossy(&self.reply));
+            return Err(Refusal(String::from_utf8_lossy(&self.reply).into()).into());
         }
         Ok(())
     }

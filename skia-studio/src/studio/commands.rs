@@ -887,6 +887,12 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.bring-back", &[], "Bring back stopped plug-ins", "Start every plug-in again that has stopped, with the sound that it had", Call(Studio::plugins_bring_back)).when(|a| tracks(a).or_else(|| a.stopped_refusal()));
     r.add("plugin.controls", &[], "Plug-in parameters", "Show the parameters of the plug-in on show as controls of the program", Call(Studio::plugin_controls_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.bypass", &[], "Bypass plug-in", "Let through what the plug-in on show gets, by its own switch if it has one", Call(Studio::plugin_bypass_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.list", &[], "List of plug-ins", "Choose from the plug-ins of this computer and add one to the channel on show", Call(Studio::plugs_list)).when(tracks);
+    r.add("plugin.look", &[], "Look for plug-ins", "Find new and changed plug-ins. Each of them is run once, with your permissions", Call(Studio::plugs_look_now)).when(recording_or_live);
+    r.add("plugin.look-at-start", &[], "Look for plug-ins at start", "Whether new plug-ins are found by themselves whenever the program starts", Call(Studio::plugs_at_start));
+    r.add("plugin.troubles", &[], "Plug-ins that do not work", "See what is wrong with them, and try one again", Call(Studio::plugs_troubles)).when(|a| recording_or_live(a).or_else(|| a.plugs_well()));
+    r.add("plugin.folders", &[], "Folders with plug-ins", "See where plug-ins are looked for beside the usual places, and take a folder off the list", Call(Studio::plugs_folders));
+    r.add("plugin.add-folder", &[], "Add plug-in folder", "Type a folder to look for plug-ins in", Call(Studio::plugs_type_folder)).when(recording_or_live);
     r.add("plugin.presets", &[], "List plug-in presets", "Choose from all presets that the plug-in on show offers", Call(Studio::guest_presets)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
     r.add("plugin.programs", &[], "List plug-in programs", "Choose from the programs of the plug-in on show", Call(Studio::guest_programs)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
     r.add("plugin.menu", &[], "Plug-in's own menu", "Open the menu that the plug-in on show offers", Call(|a| a.guest_menu(None))).when(|a| tracks(a).or_else(|| a.guest_refusal()));

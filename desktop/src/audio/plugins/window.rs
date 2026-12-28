@@ -199,7 +199,7 @@ impl Press {
 
 /// The window of an editor.
 pub enum Window {
-    Framed(Editor),
+    Framed(Box<Editor>),
     /// Made by the plugin on Wayland.
     Own,
 }
@@ -211,7 +211,7 @@ impl Window {
             Ok(new)
         });
         match framed {
-            Ok(new) => Ok(Self::Framed(new)),
+            Ok(new) => Ok(Self::Framed(new.into())),
             Err(e) if !wayland() => Err(e),
             Err(e) => match own(title, effect) {
                 Ok(()) => Ok(Self::Own),

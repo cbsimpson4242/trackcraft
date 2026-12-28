@@ -40,7 +40,10 @@ pub fn x11_window(window: &sdl2::video::Window) -> Option<u64> {
         sys::SDL_GetVersion(&mut info.version);
         let known = sys::SDL_GetWindowWMInfo(window.raw(), &mut info);
         let x11 = info.subsystem == sys::SDL_SYSWM_TYPE::SDL_SYSWM_X11;
-        (known == sys::SDL_bool::SDL_TRUE && x11).then(|| info.info.x11.window as u64)
+        if known != sys::SDL_bool::SDL_TRUE || !x11 {
+            return None;
+        }
+        Some(info.info.x11.window as u64)
     }
 }
 /// A chord by the numbers of X11, which are the characters themselves for most.

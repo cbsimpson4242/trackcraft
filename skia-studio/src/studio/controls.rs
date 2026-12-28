@@ -400,6 +400,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("More files", "*", "=", "Select this file"),
             ("Rename track", "*", "=", "Type a track name. Enter renames and Esc cancels"),
             ("Rename project", "*", "=", "Type a project name. Enter renames and Esc cancels"),
+            ("Plug-in folder", "*", "=", "Type a folder with plug-ins. Enter adds it and Esc cancels"),
         ],
     ),
     (
@@ -920,7 +921,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
     (
         Sheet::Hosted,
         &[
-            ("Plug-in", "Page", "goes back one", "The plug-in itself, its parameters, what it is connected to, how it runs or what it offers"),
+            ("Plug-in", "Page", "goes back one", "The plug-in, its parameters, connections, process, ports, programs or messages"),
             ("Plug-in", "Device", "goes back one", "Choose a plug-in of this channel"),
             ("Plug-in", "Power", "=", "Turn this plug-in on or off"),
             ("Plug-in", "Own window", "=", "Open or close the plug-in's own window"),
@@ -962,7 +963,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Window", "Opens as", "goes back one", "Show its own window or its parameters on this page"),
             ("Window", "All open as", "=", "The same for every plug-in that has no choice of its own"),
             ("Window", "In front", "=", "Whether windows of plug-ins stay in front of TrackCraft"),
-            ("Window", "Keys", "goes back one", "Who gets the keys for play, stop, record and loop while its window has the keyboard"),
+            ("Window", "Keys", "goes back one", "Who gets play, stop, record and loop while its window has the keyboard"),
             ("Ports", "Channels", "goes back one", "Which of its sets of inputs and outputs the plug-in uses"),
             ("Ports", "Inputs", "=", "Name the inputs of the plug-in, with their channels"),
             ("Ports", "Outputs", "=", "Name the outputs of the plug-in, with their channels"),

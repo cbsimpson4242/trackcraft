@@ -26,6 +26,10 @@ pub enum Scope {
     PluginPrograms,
     PluginPresets,
     PluginWords,
+    /// Those of this computer, the ones that do not work, and where they are.
+    Plugins,
+    PluginTroubles,
+    PluginFolders,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -45,6 +49,9 @@ impl Scope {
             Self::PluginPrograms => "Programs of the plug-in   •   Enter chooses one",
             Self::PluginPresets => "Presets of the plug-in   •   Enter loads one",
             Self::PluginWords => "What the plug-in said, the last first",
+            Self::Plugins => "Plug-ins by name, maker or kind   •   Enter adds one here",
+            Self::PluginTroubles => "Plug-ins that do not work   •   Enter tries one again",
+            Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
         }
     }
     pub fn none(self) -> &'static str {
@@ -165,6 +172,9 @@ impl Studio {
                 s.cues.iter().enumerate().map(line).collect()
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
+            Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
+                self.plugs_entries(scope, why)
+            }
             _ => self.guest_entries(scope, why),
         }
     }
@@ -234,6 +244,9 @@ impl Studio {
                 self.flag_go(&f)
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
+            Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
+                self.plugs_run(scope, n, name)
+            }
             _ => self.guest_entry_run(scope, n, name),
         }
     }

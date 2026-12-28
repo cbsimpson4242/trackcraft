@@ -2098,7 +2098,8 @@ impl Effect for Vst3 {
         }
         // Lists that are taken out go back with their room, for the next block.
         let [mut events, mut heard] = std::mem::take(&mut voice.events);
-        (events.list.clear(), heard.list.clear());
+        events.list.clear();
+        heard.list.clear();
         heard.long.clear();
         let mut touches = std::mem::take(&mut voice.touches);
         let moving = voice.spread.on() || !touches.is_empty();

@@ -125,6 +125,8 @@ enum Field {
     Remote(bool),
     /// An exclusive message for a plug-in, by its instance.
     Message(u64),
+    /// A folder with plug-ins.
+    Plugins,
 }
 struct Edit {
     field: Field,
@@ -509,6 +511,11 @@ impl Studio {
                 String::new(),
                 "Type the bytes in hexadecimal, like 7E 7F 06 01 • Enter sends • Esc cancels",
             ),
+            8 => (
+                Some(Field::Plugins),
+                String::new(),
+                "Type or paste a folder • Enter looks there from now on • Esc cancels",
+            ),
             _ => anyhow::bail!("Unknown library page"),
         };
         if self.layout.mixing() {
@@ -565,6 +572,7 @@ impl Studio {
                 Field::Remote(false) => ("Rename page", "Name", "Rename"),
                 Field::Remote(true) => ("Rename knob", "Name", "Rename"),
                 Field::Message(_) => ("Send message", "Bytes", "Send"),
+                Field::Plugins => ("Plug-in folder", "Path", "Add"),
                 _ => ("Rename project", "Name", "Rename"),
             };
             return vec![
@@ -900,7 +908,7 @@ impl Studio {
             e.text.pop();
         } else {
             let limit = match e.field {
-                Field::Folder | Field::Message(_) => MAX_PATH,
+                Field::Folder | Field::Message(_) | Field::Plugins => MAX_PATH,
                 _ => MAX_NAME,
             };
             let mut new = text.chars().filter(|c| !c.is_control()).peekable();
@@ -1000,6 +1008,10 @@ impl Studio {
                 guests::message_of(&text)?;
                 self.library_close()?;
                 self.guest_send(uid, &text)?;
+            }
+            Field::Plugins => {
+                let path = expand(text.trim())?;
+                self.plugs_add_folder(&path)?;
             }
             Field::Project => {
                 let name = clean_name(&text)?;
