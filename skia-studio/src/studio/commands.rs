@@ -1419,7 +1419,7 @@ fn curve(r: &mut Rows) {
     r.section("Automation: controls", here, 0);
     let control = |c| Do(Auto(Piece::Do(c)));
     r.add("automation.mode", &[], "Automation write mode", "Cycle read, touch, latch and write", control(Control::Mode));
-    r.add("automation.shape", &[], "Shape after points", "Line, hold or curve after the selected points", control(Control::Shape));
+    r.add("automation.shape", &[], "Shape after points", "Line, hold, curve or S-shape after the selected points", control(Control::Shape));
     r.add("automation.clear", &[], "Remove automation curve", "Remove this curve with all of its points", control(Control::Remove));
     r.add("automation.learn", &[], "Learn controller for curve", "Move this parameter with a MIDI controller", control(Control::Learn));
     r.add("automation.forget", &[], "Forget controller of curve", "No controller moves this parameter any more", Call(|a| a.curve_part(Piece::Do(Control::Learn), -1)))
@@ -2221,6 +2221,11 @@ impl Studio {
     }
     /// Run one action as a single complete gesture.
     pub fn perform(&mut self, i: usize) -> Result<()> {
+        let done = self.perform_now(i);
+        self.strand_say_left();
+        done
+    }
+    fn perform_now(&mut self, i: usize) -> Result<()> {
         match registry().list[i].run {
             Run::Do(a) => self.action(a),
             Run::Note(k) => self.roll_command(k),

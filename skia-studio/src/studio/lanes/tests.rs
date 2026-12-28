@@ -105,7 +105,7 @@ fn lanes_open_from_the_list_and_are_kept_in_the_project() -> Result<()> {
     let mut a = app()?;
     a.arrange.focus = true;
     // The list opens for a track without any, takes text, and opens a lane.
-    key(&mut a, "W")?;
+    key(&mut a, "Alt+1")?;
     assert!(a.strand_choosing() && a.choosing());
     let all = a.strand_list().len();
     assert_eq!(all, auto::list(&a.now.session, FIRST).len());
@@ -165,7 +165,7 @@ fn lanes_open_from_the_list_and_are_kept_in_the_project() -> Result<()> {
     assert_eq!(a.now.session.shelf(FIRST).rows.len(), 1);
     // A lane for everything that has a curve.
     see(&mut a);
-    exact(&mut a, |a| key(a, "Shift+O"))?;
+    exact(&mut a, |a| key(a, "Alt+3"))?;
     assert_eq!(a.now.session.shelf(FIRST).rows.len(), 2);
     Ok(())
 }
@@ -311,7 +311,7 @@ fn everything_in_a_lane_has_a_key() -> Result<()> {
     );
     keys(&mut a, "Esc Esc")?;
     assert!(!a.strands_ready() && a.arrange.focus);
-    key(&mut a, "W")?;
+    key(&mut a, "Alt+1")?;
     assert!(a.strands_ready());
     Ok(())
 }
@@ -497,7 +497,7 @@ fn curves_go_along_with_clips_once_that_is_on() -> Result<()> {
     key(&mut a, "Ctrl+Right")?;
     assert_eq!(curve(&a, FIRST, &VOLUME), still);
     a.action(Undo)?;
-    exact(&mut a, |a| key(a, "Y"))?;
+    exact(&mut a, |a| key(a, "Alt+5"))?;
     assert!(a.now.session.strands.follow);
     clip(&mut a)?;
     let at = a.now.session.tracks[0].lane.clips[1].start;
@@ -550,7 +550,7 @@ fn one_curve_lies_over_the_clips() -> Result<()> {
     let mut a = app()?;
     set(&mut a, FIRST, &VOLUME, &RISE);
     a.arrange.focus = true;
-    exact(&mut a, |a| key(a, "O"))?;
+    exact(&mut a, |a| key(a, "Alt+4"))?;
     assert_eq!(a.now.session.shelf(FIRST).cover, Some(VOLUME));
     let n = a
         .arrange
@@ -569,7 +569,7 @@ fn one_curve_lies_over_the_clips() -> Result<()> {
     exact(&mut a, |a| key(a, "Up"))?;
     let c = find(&a, Clip(0, 0));
     assert_eq!(a.hit(c.x + 9., c.y + 5.).unwrap().action, Clip(0, 0));
-    exact(&mut a, |a| key(a, "O"))?;
+    exact(&mut a, |a| key(a, "Alt+4"))?;
     assert!(a.now.session.shelf(FIRST).cover.is_none());
     Ok(())
 }
@@ -630,7 +630,7 @@ fn a_hand_wins_over_a_curve_until_it_is_handed_back() -> Result<()> {
     a.action(Undo)?;
     exact(&mut a, |a| click(a, action(Part::Back(FIRST))))?;
     a.action(Undo)?;
-    exact(&mut a, |a| key(a, "Alt+Shift+Q"))?;
+    exact(&mut a, |a| key(a, "Alt+9"))?;
     assert!(a.now.session.reads(FIRST, &VOLUME));
     assert!(a.strand_now(FIRST, &VOLUME) < 0.3);
     drop(l);
@@ -660,7 +660,7 @@ fn a_curve_or_a_whole_track_is_switched_off_without_losing_anything() -> Result<
     assert_ne!(loud, bare);
     exact(&mut a, |a| key(a, "C"))?;
     assert_eq!(render(&a.now.session)?, loud);
-    exact(&mut a, |a| key(a, "Shift+E"))?;
+    exact(&mut a, |a| key(a, "Alt+6"))?;
     assert!(!a.now.session.reads(FIRST, &PAN));
     exact(&mut a, |a| click(a, action(Part::Reads(FIRST))))?;
     assert_eq!(render(&a.now.session)?, loud);

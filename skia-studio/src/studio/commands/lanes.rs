@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Keys of the lanes with automation in the arrangement. What each does is in
 //! `studio/lanes.rs` and the files beside it.
+//!
+//! In the arrangement letters are for clips. Alt with a number is for the
+//! automation of the selected track, from opening its lanes with 1 to handing
+//! everything back with 9.
 use super::*;
 use crate::{
     audio::automation::Owner,
@@ -50,26 +54,26 @@ pub(super) fn register(r: &mut Rows) {
     r.section("Automation lanes", Context::Global, 0);
     r.add("lanes.show-setting", &["Ctrl+Alt+5"], "Show this setting's lane", "Open the lane of the control with the focus, or of the one that was moved last", Call(Studio::strand_show_here))
         .when(|a| a.strand_aim().is_none().then_some("Move a control or give it the focus first"));
-    r.add("lanes.back-all", &["Alt+Shift+Q"], "Hand everything back to automation", "Every setting that was moved by hand follows its curve again", Call(Studio::strand_return_all)).when(stray);
+    r.add("lanes.back-all", &["Alt+9"], "Hand everything back to automation", "Every setting that was moved by hand follows its curve again", Call(Studio::strand_return_all)).when(stray);
     r.add("lanes.master", &[], "Automation lanes of the master", "Show or hide the lanes of the master below the ruler", Call(|a| a.strand_open(Owner::PROJECT)));
     r.add("lanes.master-choose", &[], "Find a setting of the master", "List every setting of the master and the project that can have a lane", Call(|a| a.strand_choose(Owner::PROJECT)));
 
     r.section("Arrangement: automation", Context::Arrange, 0);
-    r.add("lanes.open", &["W"], "Automation lanes", "Open the lanes of this track, give them the keys, or hide them", Call(Studio::strand_open_here)).when(some_host);
-    r.add("lanes.choose", &["E"], "Find a setting for a lane", "List everything of this track that can be automated, by where it lives", Call(Studio::strand_choose_here)).when(some_host);
-    r.add("lanes.every", &["Shift+O"], "A lane for every curve", "Open a lane for every setting of this track that has a curve", Call(|a| host(a, Studio::strand_every))).when(drawn);
-    r.add("lanes.cover", &["O"], "Curve over the clips", "Show one curve over the clips of this track, or no longer", Call(Studio::strand_cover))
+    r.add("lanes.open", &["Alt+1"], "Automation lanes", "Open the lanes of this track, give them the keys, or hide them", Call(Studio::strand_open_here)).when(some_host);
+    r.add("lanes.choose", &["Alt+2"], "Find a setting for a lane", "List everything of this track that can be automated, by where it lives", Call(Studio::strand_choose_here)).when(some_host);
+    r.add("lanes.every", &["Alt+3"], "A lane for every curve", "Open a lane for every setting of this track that has a curve", Call(|a| host(a, Studio::strand_every))).when(drawn);
+    r.add("lanes.cover", &["Alt+4"], "Curve over the clips", "Show one curve over the clips of this track, or no longer", Call(Studio::strand_cover))
         .when(|a| match a.strand_host() {
             None => Some(NO_TRACK),
             Some(o) => (o == Owner::PROJECT).then_some("The master has no clips to show a curve over"),
         });
-    r.add("lanes.carry", &["Y"], "Move automation with clips", "Take curves along when clips are moved, copied, split or deleted, or leave them", Call(Studio::strand_carry));
-    r.add("lanes.read", &["Shift+E"], "Read automation", "Let this track follow its curves, or leave its controls where they are", Call(|a| host(a, Studio::strand_listen))).when(some_host);
-    r.add("lanes.write", &["Shift+W"], "Write mode of this track", "Step through off, touch, latch and write for controls moved while playing", Call(|a| host(a, |a, o| {
+    r.add("lanes.carry", &["Alt+5"], "Move automation with clips", "Take curves along when clips are moved, copied, split or deleted, or leave them", Call(Studio::strand_carry));
+    r.add("lanes.read", &["Alt+6"], "Read automation", "Let this track follow its curves, or leave its controls where they are", Call(|a| host(a, Studio::strand_listen))).when(some_host);
+    r.add("lanes.write", &["Alt+7"], "Write mode of this track", "Step through off, touch, latch and write for controls moved while playing", Call(|a| host(a, |a, o| {
         a.strand_step_mode(o, 1);
         Ok(())
     }))).when(some_host);
-    r.add("lanes.back-track", &["U"], "Hand this track back to automation", "Settings of this track that were moved by hand follow their curves again", Call(|a| host(a, |a, o| a.strand_return(o, None)))).when(stray_here);
+    r.add("lanes.back-track", &["Alt+8"], "Hand this track back to automation", "Settings of this track that were moved by hand follow their curves again", Call(|a| host(a, |a, o| a.strand_return(o, None)))).when(stray_here);
 
     let ctx = Context::Strands;
     macro_rules! key {
