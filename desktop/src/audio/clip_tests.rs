@@ -492,7 +492,15 @@ fn projects_of_every_stage_sound_the_same_in_the_new_form() -> Result<()> {
         assert!(tests::render(&own)? == tests::render(&s)?, "{name}");
         own.save(&path("new"), false)?;
         let new = std::fs::read(path("new"))?;
-        assert_eq!(&new[..8], if any { b"TCSTUD02" } else { b"TCSTUD01" });
+        // Clips of audio with several events have a form of their own.
+        let events = s.tracks.iter().flat_map(|t| t.lane.all_clips()).any(|c| c.reel.is_some());
+        assert_eq!(events, name == "events");
+        let mark = match (events, any) {
+            (true, _) => b"TCSTUD03",
+            (_, true) => b"TCSTUD02",
+            _ => b"TCSTUD01",
+        };
+        assert_eq!(&new[..8], mark);
         Session::open(&path("new"))?.save(&path("again"), false)?;
         assert!(std::fs::read(path("again"))? == new, "{name}");
         count += usize::from(any);
