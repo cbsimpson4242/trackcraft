@@ -1000,6 +1000,15 @@ impl Clip {
     }
     /// First frame of the original recording this clip plays.
     pub fn source_start(&self) -> u64 {
+        if let Some(events) = self.events() {
+            let Some(e) = events.iter().find(|e| e.end() > self.offset) else {
+                return 0;
+            };
+            let cut = self.offset.saturating_sub(e.start);
+            let mut e = e.clone();
+            (e.offset, e.len) = (e.offset + cut, e.len - cut);
+            return e.source_start();
+        }
         match &self.elastic {
             Some(w) if !w.untouched() => w
                 .media_frame(w.source_at(self.offset as f64 - w.cache as f64))

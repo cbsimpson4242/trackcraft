@@ -638,7 +638,7 @@ fn a_project_with_events_in_its_clips_is_unchanged() -> Result<()> {
     )?;
     let clip = |i: usize| &s.tracks[i].lane.clips[0];
     let events = clip(0).events().context("no events")?;
-    assert_eq!(events.len(), 7);
+    assert_eq!((events.len(), clip(0).source_start()), (7, 2_000));
     let tag = |k: usize| events[k].tag.as_ref().unwrap();
     assert_eq!((&tag(1).name[..], tag(1).color), ("Up", 4));
     assert!(tag(2).onsets.is_some() && events[4].silent);

@@ -378,7 +378,7 @@ fn clicks_are_found_moved_and_cut_at() -> Result<()> {
     let hit = |i: u64| {
         let since = HITS.iter().filter(|h| **h <= i).map(|h| i - h).min();
         let x = since.map_or(0., |n| (-(n as f32) / 400.).exp() * 0.8);
-        let x = if i % 2 == 0 { x } else { -x };
+        let x = if i.is_multiple_of(2) { x } else { -x };
         [x, x]
     };
     let mut s = session(track(96_000, hit));

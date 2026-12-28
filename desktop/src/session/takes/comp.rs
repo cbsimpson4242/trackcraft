@@ -128,14 +128,14 @@ impl Takes {
         (e.start, e.len) = (start, end - start);
         e.offset = (start as i64 + by) as u64;
         let around = |at: u64, half: u64| (self.at + at - half, self.at + at + half);
-        let mut fades = (None, None);
+        let mut fades = [None, None];
         if !left {
             e.fade_in = None;
-            fades.0 = (n.left > 0).then(|| around(n.a, n.left));
+            fades[0] = (n.left > 0).then(|| around(n.a, n.left));
         }
         if !right {
             e.fade_out = None;
-            fades.1 = (n.right > 0).then(|| around(n.b, n.right));
+            fades[1] = (n.right > 0).then(|| around(n.b, n.right));
         }
         Some(Made {
             range: (from, from + take.len),
@@ -328,7 +328,7 @@ struct Made {
     /// The audio of its take.
     range: (u64, u64),
     wide: (u64, u64),
-    fades: (Option<(u64, u64)>, Option<(u64, u64)>),
+    fades: [Option<(u64, u64)>; 2],
 }
 impl Made {
     fn finish(self, t: &mut Track) -> Result<Clip> {
@@ -344,14 +344,14 @@ impl Made {
         let by = e.offset as i64 - e.start as i64;
         let media = |x: u64| (x as i64 + by).max(0) as u64;
         let fade = |f: (u64, u64)| Some((media(f.0), media(f.1))).filter(|f| f.0 < f.1);
-        if let Some(f) = self.fades.0.and_then(fade).filter(|f| f.1 > e.offset) {
+        if let Some(f) = self.fades[0].and_then(fade).filter(|f| f.1 > e.offset) {
             e.fade_in = Some(f);
             e.level.shape.0 = Fade::Power;
         }
         // It may end in the media only behind the last frame there.
         let end = t.media.frames;
         let last = |f: (u64, u64)| (f.0.min(end - 1), f.1.min(end));
-        if let Some(f) = self.fades.1.and_then(fade).filter(|f| f.0 < e.offset + e.len) {
+        if let Some(f) = self.fades[1].and_then(fade).filter(|f| f.0 < e.offset + e.len) {
             e.fade_out = Some(last(f));
             e.level.shape.1 = Fade::Power;
         }

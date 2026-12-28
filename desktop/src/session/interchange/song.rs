@@ -1749,7 +1749,7 @@ impl Builder<'_> {
         let zero = place.zero;
         let media =
             move |x: f64| (offset + place.time.at(x, clock) - zero).clamp(0., end.max(0.));
-        dress(c, job, &media, clock, whole);
+        dress(c, job, media, clock, whole);
         c.level.gain = a.gain.clamp(0., level::MAX_GAIN as f64) as f32;
         c.level.pan = a.pan.clamp(-1., 1.) as f32;
         if a.swell.iter().any(|p| p.1 > f64::from(MAX_POINT)) {

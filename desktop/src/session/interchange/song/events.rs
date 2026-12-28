@@ -39,7 +39,7 @@ pub fn placed(c: &Clip, slot: bool) -> (Vec<(usize, Clip, u64)>, i64) {
 }
 /// The level and pan of an event over the media frames where its lines have
 /// points, as formats can say them: with straight ways between them.
-pub fn lines(e: &Clip) -> (Vec<(u64, f64)>, Vec<(u64, f64)>) {
+pub fn lines(e: &Clip) -> [Vec<(u64, f64)>; 2] {
     let line = |param: Param, own: f64, scale: fn(f64) -> f64, both: fn(f64, f64) -> f64| {
         let curve = e.curves.iter().find(|c| c.param == param);
         let Some(points) = curve.map(|c| &c.points).filter(|p| !p.is_empty()) else {
@@ -68,9 +68,9 @@ pub fn lines(e: &Clip) -> (Vec<(u64, f64)>, Vec<(u64, f64)>) {
     if gain.is_empty() && !envelope.is_empty() {
         let own = f64::from(e.level.gain);
         let all = envelope.iter().map(|p| (p.0, f64::from(p.1) * own));
-        return (all.collect(), pan);
+        return [all.collect(), pan];
     }
-    (gain, pan)
+    [gain, pan]
 }
 
 /// How the content of a clip in a file lies in frames.
@@ -320,7 +320,7 @@ fn alike(
         _ => false,
     };
     let close = |a: f64, b: f64| (a - b).abs() <= 1e-4 * b.abs().max(1.);
-    let (gain, pan) = lines(e);
+    let [gain, pan] = lines(e);
     let ends = |seen: &[(f64, f64)], own: &[(u64, f64)], still: f64, value: f64| match own {
         [] => seen.is_empty() && close(still, value),
         // One value throughout is no line in a file.

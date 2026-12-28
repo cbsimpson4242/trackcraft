@@ -18,7 +18,7 @@ use crate::{
 fn wave(i: u64, seed: u64) -> f32 {
     let t = i as f64 / RATE as f64;
     let f = 170. + 40. * seed as f64 + 30. * (t * 1.3).sin();
-    let voice: f64 = (1..6).map(|k| (t * f * k as f64 * 6.283).sin() / (k * k) as f64).sum();
+    let voice: f64 = (1..6).map(|k| (t * f * k as f64 * std::f64::consts::TAU).sin() / (k * k) as f64).sum();
     let click = (-((i % 12_000) as f64) / 900.).exp();
     ((voice * 0.2 + ((i * (7 + seed)) % 211) as f64 / 1_000. * click) * 0.6) as f32
 }

@@ -145,7 +145,7 @@ impl Export<'_> {
     pub(super) fn event_lines(&self, e: &Clip, place: &dyn Fn(f64) -> f64) -> Vec<Expression> {
         let mut out: Vec<Expression> = vec![];
         let first = place(e.offset as f64);
-        let (gain, pan) = lines(e);
+        let [gain, pan] = lines(e);
         let line = |points: &[(u64, f64)], scale: fn(f64) -> f64| -> Vec<(f64, f64)> {
             let all = points.iter();
             all.map(|p| (place(p.0 as f64), scale(p.1))).collect()
