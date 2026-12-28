@@ -6,12 +6,15 @@
 use super::{
     super::kinds::{
         BLEND_HEAD, CORNERS, COUNT_HEAD, DRAWN_HEAD, FEEDS, PATH_HEAD, POINT_EACH, RESHAPE_HEAD,
-        SETS_HEAD, SIDES, VOICE_HEAD,
+        SETS_HEAD, SIDES, STACK_HEAD, VOICE_HEAD,
     },
     draw, frames, lerp, order, ranged, shape, soft, Hill, Kind, Lengths, Moment, Stage, State,
     Struck, FS, STAGE_EACH,
 };
-use crate::audio::automation::ease;
+use crate::audio::{
+    automation::ease,
+    modular::dsp::{Blend, Table},
+};
 
 /// What a track knows about a note besides its key and velocity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +58,7 @@ pub(super) struct More {
     count: i64,
     aux: [f32; 4],
     tag: Tag,
+    stack: [u8; 2],
     /// The one of several that counts now, and the one before.
     pick: [u8; 2],
     /// It has stood somewhere.
@@ -73,6 +77,7 @@ impl Default for More {
             count: 0,
             aux: [0.; 4],
             tag: Tag::default(),
+            stack: [0; 2],
             pick: [NONE; 2],
             begun: false,
             high: false,
@@ -105,12 +110,7 @@ pub fn curve(points: &[f32], count: usize, x: f32) -> f32 {
 /// A shape between those of a set, from -1 to 1. `t` is the place in its
 /// cycle, 0 to 1.
 pub fn scan(set: usize, position: f32, t: f32) -> f32 {
-    let last = match set {
-        0 => 3,
-        1 | 7 => 7,
-        2 => 4,
-        _ => 5,
-    };
+    let last = places(set);
     let at = position.clamp(0., 1.) * last as f32;
     let i = (at as usize).min(last - 1);
     let one = |k: usize| single(set, k, t);
@@ -119,6 +119,15 @@ pub fn scan(set: usize, position: f32, t: f32) -> f32 {
         one(i)
     } else {
         lerp(one(i), one(i + 1), part)
+    }
+}
+/// Steps from the first shape of a set to its last.
+fn places(set: usize) -> usize {
+    match set {
+        0 => 3,
+        1 | 7 => 7,
+        2 => 4,
+        _ => 5,
     }
 }
 fn single(set: usize, k: usize, t: f32) -> f32 {
@@ -478,6 +487,7 @@ impl State {
 
     pub(super) fn advance_later(
         &mut self,
+        table: Option<&Table>,
         kind: Kind,
         p: &[f32],
         now: &Moment,
@@ -501,7 +511,7 @@ impl State {
                 let (beats, rate) = Self::hertz(p[2], p[3], p[4]);
                 self.turn(now, dt, noted, beats, rate);
                 if p[8] > super::super::LEAST && (noted || !blind) {
-                    self.trail(self.scanned(p, now), p[8], dt);
+                    self.trail(self.scanned(table, p, now), p[8], dt);
                 }
             }
             Kind::Swung => {
@@ -641,9 +651,16 @@ impl State {
         let v = curve(&p[DRAWN_HEAD..], p[0] as usize + 1, at as f32);
         ranged(2. * v - 1., p[5])
     }
-    fn scanned(&self, p: &[f32], now: &Moment) -> f32 {
+    fn scanned(&self, table: Option<&Table>, p: &[f32], now: &Moment) -> f32 {
         let at = self.cycles(now, p[7] >= 0.5) + p[5] as f64;
-        ranged(scan(p[0] as usize, p[1], at.rem_euclid(1.) as f32), p[6])
+        let at = at.rem_euclid(1.) as f32;
+        let (set, how) = (p[0] as usize, Blend::of(p[9]));
+        let x = match table {
+            // Slow enough for every harmonic. They may meet above full scale.
+            Some(t) => t.blend(how, p[1], at, t.top(1e-6)).clamp(-1., 1.),
+            None => scan(set, how.share_among(places(set), p[1]), at),
+        };
+        ranged(x, p[6])
     }
     /// Work out one that takes others in. `x` has what they give, and `wired`
     /// whether there is anybody.
@@ -782,6 +799,7 @@ impl State {
     /// False for those that `read` works out.
     pub(super) fn give_later(
         &self,
+        table: Option<&Table>,
         kind: Kind,
         p: &[f32],
         now: &Moment,
@@ -802,7 +820,7 @@ impl State {
             Kind::Drawn if smooth(8) => each(self.level, &none),
             Kind::Drawn => each(self.drawn(p, now), &none),
             Kind::Scan if smooth(8) => each(self.level, &none),
-            Kind::Scan => each(self.scanned(p, now), &none),
+            Kind::Scan => each(self.scanned(table, p, now), &none),
             Kind::Swung => {
                 let noted = p[9] >= 0.5;
                 let grid = if p[4] >= 0.5 { 0.5 } else { 0.25 };
@@ -896,6 +914,21 @@ impl State {
                     }
                 });
             }
+            Kind::Stack => {
+                let [at, count] = self.more.stack.map(usize::from);
+                let v = match p[0] as usize {
+                    _ if count == 0 => 0.,
+                    0 if count == 1 => 0.,
+                    0 => 2. * at as f32 / (count - 1) as f32 - 1.,
+                    1 => {
+                        let note = if p[1] >= 0.5 { self.seed } else { 0 };
+                        let chosen = (p[2] as u32 + 1).wrapping_mul(0x9E37_79B9);
+                        draw(own ^ chosen ^ note, at as i64) * 2. - 1.
+                    }
+                    _ => amount(STACK_HEAD, at.min(SIDES - 1)),
+                };
+                each(v, &none);
+            }
             Kind::Song => {
                 let [share, beat, bpm, on] = self.more.aux;
                 let (playing, fill) = (on % 2., f32::from(on >= 2.));
@@ -931,8 +964,9 @@ impl State {
         }
         true
     }
-    pub(super) fn strike_later(&mut self, kind: Kind, p: &[f32], _note: &Struck) {
+    pub(super) fn strike_later(&mut self, kind: Kind, p: &[f32], note: &Struck) {
         match kind {
+            Kind::Stack => self.more.stack = note.stack,
             Kind::Drawn if p[6] >= 0.5 => self.phase = 0.,
             Kind::Scan if p[7] >= 0.5 => self.phase = 0.,
             Kind::Swung if p[9] >= 0.5 => self.phase = 0.,

@@ -552,6 +552,25 @@ fn playing(kind: Kind) -> Result<Studio> {
     assert_eq!(a.sheet(), Some(Sheet::Instrument));
     Ok(a)
 }
+/// Build the synth of parts from other types: the first of each list, the
+/// second of each and so on.
+fn build(a: &mut Studio, n: usize) -> Result<()> {
+    let mut seq = a.now.session.tracks[0].sequence()?;
+    let patch = seq.patch.as_mut().unwrap();
+    for id in [
+        "osc.type",
+        "filter.type",
+        "filter_form.type",
+        "amp_form.type",
+    ] {
+        let layout = patch.kind.layout();
+        let most = layout.param(layout.find(id).unwrap()).max;
+        assert!(patch.set(id, (n as f32).min(most)));
+    }
+    a.now.session.reinstrument(0, seq, vec![])?;
+    a.refresh_tools(740.);
+    Ok(())
+}
 /// Give the first pad of a drum machine another sound.
 fn sound(a: &mut Studio, engine: usize) -> Result<()> {
     let mut seq = a.now.session.tracks[0].sequence()?;
@@ -589,6 +608,27 @@ fn graph() -> Result<Studio> {
     a.refresh_tools(740.);
     a.device_tick();
     assert_eq!(a.layers()[0], Context::Device);
+    Ok(a)
+}
+/// An instrument container on the first track, with its page open.
+fn contained(kind: session::rig::Kind) -> Result<Studio> {
+    let mut a = match kind == session::rig::Kind::Pads {
+        true => playing(Kind::Drums)?,
+        false => fresh()?,
+    };
+    // Not printed anew, as nobody listens and this is done very often.
+    let t = &mut a.now.session.tracks[0];
+    t.lane.sequence = Some(t.sequence()?);
+    t.lane.notes.clear();
+    if kind.beside() {
+        t.add_rig(Default::default(), kind, 0)?;
+    } else {
+        t.enclose(kind)?;
+    }
+    a.desk.height = 740.;
+    a.open_container()?;
+    a.refresh_tools(740.);
+    assert_eq!(a.sheet(), Some(Sheet::Container));
     Ok(a)
 }
 fn notes() -> Result<Studio> {
@@ -637,6 +677,9 @@ fn later(id: &str) -> bool {
         "launcher.comment",
         "browser.",
         "preset.",
+        "nest.",
+        "window.",
+        "display.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -666,6 +709,8 @@ fn later(id: &str) -> bool {
             "control.learn-last",
             "go.cue",
             "notes.steps",
+            "instrument.patch",
+            "audio.waves",
         ]
         .contains(&id)
         || canvas.contains(&id)
@@ -1041,12 +1086,14 @@ fn no_page_takes_a_key_of_its_modulators() {
         Context::Mixer,
         Context::Device,
         Context::Devices,
+        Context::Tree,
         Context::Canvas,
         Context::ZoneMap,
         Context::Sample,
         Context::Drawn,
         Context::Sheet(Sheet::NoteFx),
         Context::Sheet(Sheet::Instrument),
+        Context::Sheet(Sheet::Container),
         Context::Sheet(Sheet::Detail),
         Context::Sheet(Sheet::Midi),
         Context::Sheet(Sheet::Remotes),
@@ -1188,7 +1235,7 @@ fn heavy(id: &str) -> bool {
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 27] = [
+    let states: [State; 29] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -1258,6 +1305,13 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             Ok(a)
         }),
         ("instrument", || playing(Kind::Organ)),
+        ("a container", || contained(session::rig::Kind::Selector)),
+        ("devices in a container", || {
+            let mut a = contained(session::rig::Kind::Layers)?;
+            a.tree_enter()?;
+            assert_eq!(a.layers()[0], Context::Tree);
+            Ok(a)
+        }),
         ("canvas", || on(11)),
         ("canvas with a patch", || {
             let mut a = on(11)?;
@@ -1361,8 +1415,14 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
                 }
                 None => {
                     free += 1;
+                    // Whether a sound has a pitch takes a while to find out, so
+                    // this one only says so afterwards, and changes nothing.
+                    let pitch = result.as_ref().is_err_and(|e| {
+                        let why = e.to_string();
+                        c.id == "audio.waves" && why.starts_with("No steady pitch was found")
+                    });
                     assert!(
-                        result.is_ok(),
+                        result.is_ok() || pitch && before == after,
                         "{} on {name}: {:#}",
                         c.id,
                         result.unwrap_err()
@@ -1500,12 +1560,40 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
                 );
             }
         }
+        for n in 0..7 * usize::from(kind == Kind::Parts) {
+            build(&mut a, n)?;
+            look(&a);
+            for _ in 0..5 {
+                a.adjust(0, 1)?;
+                a.refresh_tools(740.);
+                look(&a);
+            }
+        }
         for engine in 1..KNOBS.len() * usize::from(kind == Kind::Drums) {
             sound(&mut a, engine)?;
             look(&a);
         }
         for sheet in [Midi, Detail] {
             a.open_sheet(sheet)?;
+            look(&a);
+        }
+    }
+    // Containers of instruments, also without a layer and with those of pads.
+    for kind in session::rig::Kind::ALL {
+        let mut a = contained(kind)?;
+        look(&a);
+        if kind.room().contains(&0) {
+            let rig = a.now.session.tracks[0].lane.rig.as_mut().unwrap();
+            let cells = std::mem::take(&mut rig.cells);
+            a.refresh_tools(740.);
+            look(&a);
+            let t = &mut a.now.session.tracks[0];
+            t.lane.rig.as_mut().unwrap().cells = cells;
+            t.add_cell(Default::default(), None, session::Lane::cell("B".into()))?;
+            for c in &mut t.lane.rig.as_mut().unwrap().cells {
+                c.pad = (kind == session::rig::Kind::Pads).then_some(0);
+            }
+            a.refresh_tools(740.);
             look(&a);
         }
     }
@@ -1595,7 +1683,13 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
 
 #[test]
 fn the_palette_leads_to_every_control() -> Result<()> {
-    let mut a = notes()?;
+    let n = palette_finds(notes()?)?;
+    // An instrument container has a page of its own.
+    assert!(palette_finds(contained(session::rig::Kind::Selector)?)? > n);
+    Ok(())
+}
+fn palette_finds(mut a: Studio) -> Result<usize> {
+    let mut found_all = 0;
     a.exchange.last = Some(Default::default());
     a.desk.height = 740.;
     let undo = a.undo.len();
@@ -1632,8 +1726,9 @@ fn the_palette_leads_to_every_control() -> Result<()> {
         // Coming from another page only shows it.
         assert_eq!(a.undo.len(), undo, "{} changed the song", c.id);
         assert!(a.blocked_in(i, &a.layers()).is_none());
+        found_all += 1;
     }
-    Ok(())
+    Ok(found_all)
 }
 
 #[test]
@@ -2142,6 +2237,7 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
         "edit.duplicate",
         "notes.duplicate",
         "launcher.duplicate",
+        "tree.duplicate",
         "patch.duplicate",
     ];
     assert_eq!(found, want);
@@ -2357,6 +2453,14 @@ fn the_palette_leads_to_every_control_of_every_instrument() -> Result<()> {
                 continue;
             }
             a.action(Tab(Page::Devices))?;
+            if let (Kind::Parts, Some(why)) = (kind, a.missing(sheet, group, label)) {
+                assert!(why.contains("type"), "{why}");
+                let shown = (0..7).any(|n| {
+                    build(&mut a, n).unwrap();
+                    a.missing(sheet, group, label).is_none()
+                });
+                assert!(shown, "no type has {group} {label}");
+            }
             if let Some(why) = a.missing(sheet, group, label) {
                 assert!(why.contains("pad"), "{why}");
                 let engine = KNOBS.iter().position(|k| k.contains(&label));

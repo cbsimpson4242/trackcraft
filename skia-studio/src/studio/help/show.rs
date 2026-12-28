@@ -3,10 +3,12 @@
 //! controls, and never changes the project.
 use super::{article::thing, things::Thing, *};
 use crate::{
-    audio::instruments,
+    audio::{automation as auto, instruments},
+    session::{notefx, rig::Way},
     studio::{
         commands::{index, registry, Run},
         controls::{self, Sheet},
+        nest::tree::Item,
         patch::Key as Nodes,
     },
 };
@@ -157,12 +159,21 @@ impl Studio {
         match t {
             Thing::Device(kind) => {
                 ensure!(!none, commands::NO_TRACKS);
-                let lane = &self.now.session.tracks[self.now.track].lane;
-                let here = (0..lane.sound.len())
-                    .find(|i| lane.sound.module(*i).is_some_and(|m| m.kind == kind));
+                let here = self.help_find(|l| {
+                    let all = (0..l.sound.len()).filter_map(|i| l.sound.module(i));
+                    all.into_iter()
+                        .find(|m| m.kind == kind)
+                        .map(|m| Item::Module(m.id))
+                });
                 self.focus_panel();
-                if let Some(i) = here {
-                    return self.open_device(i);
+                if let Some(row) = here {
+                    return self.help_row_open(row);
+                }
+                if kind == crate::audio::sound::Kind::Layer {
+                    // It comes with the container that it is in.
+                    return self.help_new(crate::audio::sound::catalog::title(
+                        crate::audio::sound::Kind::Layers,
+                    ));
                 }
                 if kind == crate::audio::sound::Kind::Plugin {
                     return self.help_name(&registry().list[index("plugin.add")].name);
@@ -201,14 +212,20 @@ impl Studio {
             }
             Thing::NoteFx(kind) => {
                 self.focus_panel();
-                self.open_note_effects()?;
-                let lane = self.now.session.tracks.get(self.now.track).map(|t| &t.lane);
-                let fx = lane.and_then(|l| Some(&l.sequence.as_ref()?.fx));
-                if let Some(i) = fx.and_then(|c| c.0.iter().position(|d| d.kind == kind)) {
-                    self.choose_notefx(i);
+                let here = self.help_find(|l| {
+                    let all = l.sequence.as_ref()?.fx.all();
+                    let at = all.iter().position(|d| d.kind == kind)?;
+                    Some(Item::Notes(*auto::note_ids(l).get(at)?))
+                });
+                if let Some(row) = here {
+                    self.help_row_open(row)?;
                     self.show_control(Sheet::NoteFx, "Note effects", "Device")?;
                     return Ok(());
                 }
+                if kind == notefx::Kind::Layer {
+                    return self.help_new(notefx::Kind::Layers.name());
+                }
+                self.open_note_effects()?;
                 self.show_control(Sheet::NoteFx, "Chain", "Add or remove")?;
                 self.status = format!("Add an effect here, then choose the type {}", kind.name());
                 Ok(())
@@ -220,6 +237,18 @@ impl Studio {
                 }
                 self.help_choose(kind)
             }
+            Thing::Container(kind) => {
+                ensure!(!none, commands::NO_TRACKS);
+                self.focus_panel();
+                let here = self.help_find(|l| {
+                    let own = l.rig.as_ref().filter(|r| r.kind == kind);
+                    own.map(|_| Item::Rig)
+                });
+                match here {
+                    Some(row) => self.help_row_open(row),
+                    None => self.help_new(kind.name()),
+                }
+            }
             Thing::Way(_) => match self.help_plays(instruments::Kind::Sampler) {
                 true => self.help_point(Sheet::Instrument, "Playing", "Plays as"),
                 false => self.help_choose(instruments::Kind::Sampler),
@@ -229,6 +258,25 @@ impl Studio {
                 false => self.help_choose(instruments::Kind::Drums),
             },
         }
+    }
+    /// The first of something in the chain on show, or anywhere else on the
+    /// selected track.
+    fn help_find(&self, of: impl Fn(&session::Lane) -> Option<Item>) -> Option<(Way, Item)> {
+        let lane = &self.now.session.tracks.get(self.now.track)?.lane;
+        let here = self.lane().and_then(&of).map(|i| (self.way(), i));
+        let mut all = lane.walk().into_iter();
+        here.or_else(|| all.find_map(|(way, _, l)| Some((way, of(l)?))))
+    }
+    /// Open the page of a device, whatever it is in.
+    fn help_row_open(&mut self, (way, item): (Way, Item)) -> Result<()> {
+        self.tree_go(way, item);
+        self.nest_open()
+    }
+    /// The list of new devices with this one on show.
+    fn help_new(&mut self, name: &str) -> Result<()> {
+        self.nest_list(Default::default())?;
+        self.overlay_text(name);
+        Ok(())
     }
     /// The selected track plays this instrument.
     fn help_plays(&self, kind: instruments::Kind) -> bool {

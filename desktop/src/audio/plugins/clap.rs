@@ -3,8 +3,8 @@
 use super::{
     editor::{self, View},
     helper::{
-        fits, tell, text, Block, Bus, Clock, Effect, Library, Midi, News, Note, Opened, Output,
-        Wanted, EDITING, LAYOUT, MAX_BUSES, RATE,
+        fits, tell, text, Block, Bus, Clock, Effect, Library, Midi, News, Note, Nudge, Opened,
+        Output, Wanted, EDITING, LAYOUT, MAX_BUSES, RATE,
     },
     spread::Spread,
     *,
@@ -138,6 +138,8 @@ enum Played {
     Note(NoteEvent),
     Midi(MidiEvent),
     Expression(ExpressionEvent),
+    /// How far a parameter is moved for a note. It looks like a value.
+    Nudge(ParamValue),
 }
 impl Played {
     fn header(&self) -> &Header {
@@ -145,6 +147,7 @@ impl Played {
             Self::Note(e) => &e.header,
             Self::Midi(e) => &e.header,
             Self::Expression(e) => &e.header,
+            Self::Nudge(e) => &e.header,
         }
     }
 }
@@ -278,6 +281,23 @@ struct OutputStream {
 struct Frames {
     get: unsafe extern "C" fn(*const Raw) -> u32,
 }
+/// How many voices it has, and whether notes on one key overlap.
+#[repr(C)]
+struct Voices {
+    get: unsafe extern "C" fn(*const Raw, *mut VoiceInfo) -> Bool,
+}
+#[repr(C)]
+struct VoiceInfo {
+    count: u32,
+    capacity: u32,
+    flags: u64,
+}
+/// It plays a key again while it sounds, and tells both apart by number.
+const OVERLAPS: u64 = 1;
+/// What may move a parameter: anything, a note with a number, or a key.
+const MOVABLE: u32 = 1 << 10;
+const BY_NOTE: u32 = 1 << 11;
+const BY_KEY: u32 = 1 << 12;
 /// Offline work may take as long as it likes.
 #[repr(C)]
 struct RenderMode {
@@ -553,12 +573,18 @@ unsafe extern "C" fn event_at(list: *const InputEvents, i: u32) -> *const Header
         Some(&(true, n)) => events.notes[n].header(),
     }
 }
+/// Where events of the plugin go.
+struct Taken {
+    heard: *mut Vec<Midi>,
+    ended: *mut Vec<i32>,
+}
 /// Takes notes and controllers for the reply, and tells what moved a parameter.
 unsafe extern "C" fn take(list: *const OutputEvents, event: *const Header) -> Bool {
     let Some(h) = event.as_ref().filter(|h| h.space == 0) else {
         return 0;
     };
-    let out = (*list).context.cast::<Vec<Midi>>().as_mut();
+    let to = (*list).context.cast::<Taken>().as_ref();
+    let out = to.and_then(|t| t.heard.as_mut());
     let send = |data| {
         if let Some(out) = out {
             if out.len() < MAX_NOTES {
@@ -586,8 +612,16 @@ unsafe extern "C" fn take(list: *const OutputEvents, event: *const Header) -> Bo
             let e = &*event.cast::<ParamValue>();
             tell(News::Set(e.id, e.value));
         }
-        6 => tell(News::Begin((*event.cast::<GestureEvent>()).id)),
-        7 => tell(News::End((*event.cast::<GestureEvent>()).id)),
+        3 => {
+            let id = (*event.cast::<NoteEvent>()).note_id;
+            if let Some(ended) = to.and_then(|t| t.ended.as_mut()).filter(|_| id >= 0) {
+                if ended.len() < MAX_NOTES {
+                    ended.push(id);
+                }
+            }
+        }
+        7 => tell(News::Begin((*event.cast::<GestureEvent>()).id)),
+        8 => tell(News::End((*event.cast::<GestureEvent>()).id)),
         _ => return 0,
     }
     1
@@ -685,6 +719,7 @@ struct Voice {
     outputs: Vec<Bus>,
     events: Events,
     touches: Vec<Touch>,
+    nudges: Vec<Nudge>,
     /// Channels of notes that move, for a plugin that only takes MIDI.
     spread: Spread,
     active: bool,
@@ -782,7 +817,7 @@ impl Clap {
             return;
         }
         voice.events.arrange();
-        let (input, output) = events(&voice.events, null_mut());
+        let (input, output) = events(&voice.events, null());
         unsafe { ((*params).flush)(self.fx, &input, &output) };
         voice.events.clear();
     }
@@ -902,8 +937,8 @@ impl Clap {
     }
 }
 
-/// `heard` takes the notes that the plugin sends, unless it is null.
-fn events(list: &Events, heard: *mut Vec<Midi>) -> (InputEvents, OutputEvents) {
+/// `to` takes the notes that the plugin sends, unless it is null.
+fn events(list: &Events, to: *const Taken) -> (InputEvents, OutputEvents) {
     (
         InputEvents {
             list,
@@ -911,7 +946,7 @@ fn events(list: &Events, heard: *mut Vec<Midi>) -> (InputEvents, OutputEvents) {
             get: event_at,
         },
         OutputEvents {
-            context: heard.cast(),
+            context: to.cast_mut().cast(),
             push: take,
         },
     )
@@ -942,7 +977,7 @@ fn played(note: &Note, port: u16, dialect: u32) -> Played {
     if dialect == CLAP_NOTES {
         Played::Note(NoteEvent {
             header: header(size_of::<NoteEvent>(), if on { 0 } else { 1 }),
-            note_id: -1,
+            note_id: note.id,
             port: port as i16,
             channel: 0,
             key: note.key.into(),
@@ -982,6 +1017,7 @@ fn spoken(m: &Midi, port: u16, own: bool, also_midi: bool) -> Option<Played> {
                 at: m.at,
                 key: a,
                 velocity: if on { b } else { 0 },
+                id: -1,
             };
             let Played::Note(mut e) = played(&note, port, CLAP_NOTES) else {
                 return None;
@@ -1059,8 +1095,57 @@ fn changed(at: u16, id: u32, value: f64) -> ParamValue {
     }
 }
 
+/// The value of the parameter stays, and the note hears this much more.
+fn nudged(n: &Nudge, port: u16) -> Played {
+    let mut e = changed(n.at, n.id, n.amount);
+    e.header.kind = 6;
+    e.note_id = n.note;
+    e.port = port as i16;
+    e.channel = n.channel.into();
+    e.key = n.key.into();
+    Played::Nudge(e)
+}
+
+impl Clap {
+    /// Parameters that can be moved for a note, those for a key only, and the
+    /// voices if one key can have several.
+    fn voiced(&self) -> (Vec<u32>, Vec<u32>, u32) {
+        let (mut noted, mut keyed) = (vec![], vec![]);
+        // Numbers and movements are part of the format's own kind of notes.
+        if !self.instrument || self.notes.is_none_or(|n| n.1 != CLAP_NOTES) {
+            return (noted, keyed, 0);
+        }
+        if let Some(params) = self.extension::<Params>(c"clap.params") {
+            for i in 0..unsafe { ((*params).count)(self.fx) }.min(MAX_PARAMS as u32) {
+                let mut info: ParamInfo = unsafe { std::mem::zeroed() };
+                if unsafe { ((*params).info)(self.fx, i, &mut info) } == 0
+                    || info.flags & MOVABLE == 0
+                {
+                    continue;
+                }
+                if info.flags & BY_NOTE != 0 {
+                    noted.push(info.id);
+                } else if info.flags & BY_KEY != 0 {
+                    keyed.push(info.id);
+                }
+            }
+        }
+        let mut info = VoiceInfo {
+            count: 0,
+            capacity: 0,
+            flags: 0,
+        };
+        let known = self
+            .extension::<Voices>(c"clap.voice-info")
+            .is_some_and(|v| unsafe { ((*v).get)(self.fx, &mut info) } != 0);
+        let overlaps = known && info.flags & OVERLAPS != 0;
+        (noted, keyed, if overlaps { info.count } else { 0 })
+    }
+}
+
 impl Effect for Clap {
     fn describe(&self) -> Opened {
+        let (noted, keyed, voices) = self.voiced();
         Opened {
             latency: self.latency(),
             tail: self.tail(),
@@ -1072,11 +1157,17 @@ impl Effect for Clap {
             editor: self.extension::<Gui>(c"clap.gui").is_some(),
             presets: self.module.lists_presets(),
             outs: self.outs.clone(),
+            noted,
+            keyed,
+            voices,
         }
     }
 
     fn express(&self, touches: &[Touch]) {
         self.voice().touches.extend_from_slice(touches);
+    }
+    fn nudge(&self, nudges: &[Nudge]) {
+        self.voice().nudges.extend_from_slice(nudges);
     }
 
     fn instrument(&self) -> bool {
@@ -1161,6 +1252,12 @@ impl Effect for Clap {
                 }
                 list.sort_by_key(|p| p.header().time);
             }
+            if !voice.nudges.is_empty() {
+                // Behind the attacks on their frame, which they are about.
+                let all = voice.nudges.drain(..).filter(|_| dialect == CLAP_NOTES);
+                list.extend(all.map(|n| nudged(&n, port)));
+                list.sort_by_key(|p| p.header().time);
+            }
         }
         let fixed = (1i64 << 31) as f64;
         let time = |beats: f64| (beats * fixed).round() as i64;
@@ -1194,7 +1291,11 @@ impl Effect for Clap {
         let inputs = buffers(&mut voice.inputs);
         let mut outputs = buffers(&mut voice.outputs);
         voice.events.arrange();
-        let (in_events, out_events) = events(&voice.events, &mut *b.heard);
+        let taken = Taken {
+            heard: &mut *b.heard,
+            ended: &mut *b.ended,
+        };
+        let (in_events, out_events) = events(&voice.events, &taken);
         let process = Process {
             steady_time: clock.steady,
             frames: (b.pcm.len() / 2) as u32,

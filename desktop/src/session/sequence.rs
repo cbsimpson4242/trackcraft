@@ -1408,6 +1408,20 @@ impl Session {
     pub fn reinstrument(&mut self, track: usize, mut seq: Sequence, mut bank: Bank) -> Result<()> {
         let t = self.tracks.get(track).context("Select a sequence track")?;
         let (voice, swing) = (t.lane.voice, t.lane.swing);
+        if t.lane.rig.is_some() {
+            // The chains of its container play samples of the same bank.
+            let mut all = t.clone();
+            all.bank = bank;
+            all.lane.sequence = Some(seq);
+            all.compact_bank()?;
+            let before = std::mem::replace(&mut self.tracks[track].lane.rig, all.lane.rig);
+            let seq = all.lane.sequence.context("Missing notes")?;
+            let done = self.rewrite(track, seq, voice, swing, Some(all.bank));
+            if done.is_err() {
+                self.tracks[track].lane.rig = before;
+            }
+            return done;
+        }
         match &mut seq.patch {
             Some(p) => {
                 let used = p.compact();
@@ -1419,6 +1433,31 @@ impl Session {
             None => bank.clear(),
         }
         self.rewrite(track, seq, voice, swing, Some(bank))
+    }
+    /// Devices of a track were changed in place. Put the notes of its lane on
+    /// disk again where they are played from there. `old` is how it was.
+    #[allow(dead_code)] // Only the default editor changes devices so.
+    pub fn reprint(&mut self, track: usize, old: &Track) -> Result<()> {
+        let t = self.tracks.get_mut(track).context("Select a track")?;
+        let same = t.lane.rigged().is_some() == old.lane.rigged().is_some()
+            && t.lane.sequence == old.lane.sequence;
+        // The chains of a container are never played from disk.
+        if same || t.lane.rigged().is_some() {
+            return Ok(());
+        }
+        let Some(seq) = t.lane.sequence.clone() else {
+            return Ok(());
+        };
+        if old.lane.rigged().is_none() {
+            let bank = std::mem::replace(&mut t.bank, old.bank.clone());
+            t.lane.sequence = old.lane.sequence.clone();
+            t.lane.notes = old.lane.notes.clone();
+            return self.reinstrument(track, seq, bank);
+        }
+        let (voice, swing) = (t.lane.voice, t.lane.swing);
+        let next = render(t.lane.name.clone(), seq, voice, swing, &[], t.bank.clone())?;
+        (t.media, t.bank, t.lane.sequence) = (next.media, next.bank, next.lane.sequence);
+        Ok(())
     }
     fn rewrite(
         &mut self,

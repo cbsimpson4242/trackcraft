@@ -124,10 +124,10 @@ Undo reaches back up to 1000 steps, and the history lists them with their names.
 
 # page.settings
 title: Settings page
-see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
 The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
-Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser].
+Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program].
 Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
 ! go.settings view.theme
 
@@ -181,6 +181,10 @@ With “Folder sends” on, a folder or bus is taken together with the reverbs a
 ## Hardware and outputs
 What goes through a [device.HardwareFx|hardware effect] or a [device.HardwareSynth|hardware instrument] cannot be bounced faster than it plays. The program asks whether to play the song once from start to end, and bounces after that. If the song has just been played for an export, the bounce takes what was heard then. A slot of the launcher has no place in the song, so it cannot be bounced through hardware.
 A track that plays to an [panel.track-ports|output of its own] plays there after the bounce, too. The new track of a folder can only have one output. If the tracks in it use several, bounce them one by one.
+## Containers and receivers
+A track with [guide.devices-inside|containers] is bounced with every chain in them. In place, the container is then deactivated as a whole, and nothing in it is changed. A chain that stands for a pad of the drum machine is printed with its kit.
+What a [device.Receiver|receiver] or a [notefx.Receiver|note receiver] brings is part of the bounce, also where the track has no clip of its own. Whoever takes the sound of a bounced track hears the audio instead, which is the same.
+Notes cannot be taken from audio. If other tracks follow the notes of a track, it is not replaced; the program says so. Bounce it to a new track, and the old one goes on giving its notes.
 ## Recording the master
 While “Record master” is on, every run of the transport writes what leaves the master to a file, with all that you do by hand. This also works while you launch clips. “Add recording” puts the last one on a new muted track, at the place where it began.
 Only the master is recorded. The cue, previews, the metronome and tracks with an output of their own are not in it.
@@ -197,6 +201,11 @@ This is more than muting a track or switching a device off. What is deactivated 
 - <rest.device> works on the device with the focus: a sound device, an instrument, a note effect, a plug-in, a modular patch or a pad of the drum kit.
 - <rest.clip> works on the selected clips, or on the slot with the focus in the launcher.
 A device in a preset is deactivated there as well, and comes back that way.
+## Inside a container
+A [guide.devices-inside|container], one of its layers or a device in any chain is deactivated like everything else: choose it in the [page.device-list|list of devices] and press <rest.device>, or right-click its lamp. All that is in it rests along, and the rows say so. A part that rests by itself keeps doing so when the container comes back.
+The other chains go on as if nothing had happened. A split still cuts at the same places, so the band of a deactivated layer is silent and the others sound as before. A deactivated container of instruments plays nothing at all, and a split or a container of effects lets the sound through unchanged.
+## When others listen
+A [device.Receiver|receiver] hears nothing from a deactivated track, and neither does a device that is keyed by it. Its notes do not reach other tracks any more.
 ! rest.* arrange.rest
 
 # page.follow

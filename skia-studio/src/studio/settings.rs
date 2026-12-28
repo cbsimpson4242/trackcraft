@@ -152,6 +152,8 @@ pub struct Settings {
     pub toured: bool,
     /// Where presets are, and how the browser plays them.
     pub browser: browser::Wishes,
+    /// The windows of the program, see `displays.rs`.
+    pub(super) windows: displays::Store,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -183,6 +185,7 @@ impl Default for Settings {
             language: String::new(),
             toured: false,
             browser: Default::default(),
+            windows: Default::default(),
             other: Map::new(),
         }
     }
@@ -200,6 +203,7 @@ impl Settings {
             && self.low <= 9
             && help::WIDTHS.contains(&self.help_width)
             && self.browser.valid()
+            && self.windows.valid()
     }
     /// Takes every entry that makes sense and leaves the others at what they
     /// are by default. The second value counts those.
@@ -533,6 +537,9 @@ impl Studio {
             tool("Help", "Shortcuts", key("help.shortcuts"), false),
             tool("Help", "Tour", key("help.tour"), false),
         ]
+        .into_iter()
+        .chain(self.display_tools())
+        .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let what = self.panel.tools.get(k).map(|t| (t.group, t.label.clone()));
@@ -559,6 +566,8 @@ impl Studio {
                 return self.rows_preset(rows);
             }
             (_, "Back to session") => self.prefs.page = false,
+            (_, "Profile") => return self.profile_step(d),
+            (_, "Fewer displays") => self.display_fold(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();

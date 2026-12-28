@@ -5,7 +5,12 @@
 //!
 //! In a file every device is a [`Node`]: a tree, as devices that hold others
 //! have them as chains of nodes in `inside`. Splits do so today.
-use super::{named, ports::Ports, wire, Media};
+use super::{
+    named,
+    ports::Ports,
+    rig::{self, Rigged},
+    wire, Media,
+};
 use crate::{
     audio::{
         automation::{self, Owner, Param},
@@ -13,7 +18,7 @@ use crate::{
         modular,
         modulation::{Home, Modulators},
         plugins::{Plugin, Store},
-        sound,
+        sound, wavetable,
     },
     session::{
         self,
@@ -22,6 +27,7 @@ use crate::{
         hosted::{self, Player},
         notefx,
         rest::Rest,
+        rig::Kind,
         sequence::{Instrument, Sequence},
         Device, Lane, Session, Track,
     },
@@ -59,11 +65,12 @@ fn yes() -> bool {
     true
 }
 /// The sorts of devices there are, in the order sound passes them.
-pub const FAMILIES: [&str; 9] = [
+pub const FAMILIES: [&str; 10] = [
     "notes",
     "player",
     "instrument",
     "classic",
+    "container",
     "pad",
     "insert",
     "patch",
@@ -88,6 +95,9 @@ pub struct Rack {
     pub voice: Option<Voice>,
     /// One sound of the drum machine: a kit with nothing but its first pad.
     pub pad: Option<(Box<instruments::Patch>, Bank)>,
+    /// A container in place of the instrument or beside it, or, with a pad, the
+    /// chain that stands in for that.
+    pub rig: Option<Rigged>,
     pub chain: Vec<Device>,
     pub modular: modular::Patch,
     pub sound: sound::Patch,
@@ -110,10 +120,14 @@ pub struct Rack {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Which {
     All,
-    /// By position.
+    /// By position, where those in others come behind the one that holds them.
     Notes(usize),
     Player(usize),
+    /// What plays the notes: an instrument, with the chains of its pads, or a
+    /// container in its place.
     Voice,
+    /// The instrument container alone.
+    Rig,
     /// A pad of the drum machine.
     Pad(usize),
     Insert(usize),
@@ -125,8 +139,11 @@ pub enum Which {
     Modulator(u16),
 }
 
+/// Samplers of old play the audio of their track.
+pub(super) const OLD_SAMPLER: &str =
+    "This sampler plays the audio of its track. Turn it into a sampler instrument first";
 /// The settings of an instrument without its notes.
-fn bare(seq: &Sequence) -> Sequence {
+pub(super) fn bare(seq: &Sequence) -> Sequence {
     let mut s = Sequence::new(120, 1);
     s.instrument = seq.instrument;
     (s.attack, s.release, s.inside) = (seq.attack, seq.release, seq.inside);
@@ -180,7 +197,8 @@ impl Rack {
     }
     /// Devices, where a patch counts as one.
     pub fn count(&self) -> usize {
-        self.notes.0.len()
+        self.notes.all().len()
+            + self.held()
             + self.players.len()
             + usize::from(self.voice.is_some())
             + usize::from(self.pad.is_some())
@@ -194,6 +212,10 @@ impl Rack {
         let own = self.plugin.as_ref();
         self.voice.is_some()
             || self.pad.is_some()
+            || self
+                .rig
+                .as_ref()
+                .is_some_and(|r| r.0.kind != Kind::Replacer)
             || !self.notes.is_empty()
             || !self.players.is_empty()
             || own.is_some_and(|p| p.0.instrument())
@@ -208,8 +230,10 @@ impl Rack {
             l.chain.iter_mut().zip(ids).for_each(|(d, id)| d.id = id);
         }
         let seq = t.sequence().ok();
+        let rig = rig::lift(&l, &t.bank)?;
         let voice = match seq {
             None => None,
+            Some(_) if l.rigged().is_some() => None,
             Some(s) => Some(match s.patch.clone() {
                 Some(mut p) => {
                     let used = p.compact();
@@ -236,6 +260,7 @@ impl Rack {
             players: l.players,
             voice,
             pad: None,
+            rig,
             chain: l.chain,
             modular: l.modular,
             sound: l.sound,
@@ -269,26 +294,39 @@ impl Rack {
         match what {
             Which::All => {
                 out = all.clone();
-                homes.extend(all.notes.0.iter().map(|d| Home::Notes(d.id)));
+                homes.extend(all.notes.all().iter().map(|d| Home::Notes(d.id)));
                 homes.extend((0..all.players.len()).map(|i| Home::Player(i as u8)));
                 homes.extend(all.chain.iter().map(|d| Home::Insert(d.id)));
-                homes.extend([Home::Instrument, Home::Patch, Home::Plugin, Home::Track]);
+                homes.extend([
+                    Home::Instrument,
+                    Home::Patch,
+                    Home::Plugin,
+                    Home::Rig,
+                    Home::Track,
+                ]);
                 let list = all.sound.modules.iter();
                 list.for_each(|m| module_ids(m, &mut modules));
             }
             Which::Notes(i) => {
-                let d = all.notes.0.get(i).context(gone)?;
-                homes.push(Home::Notes(d.id));
+                let d = all.notes.get(i).context(gone)?;
                 out.notes.0.push(d.clone());
+                homes.extend(out.notes.all().iter().map(|d| Home::Notes(d.id)));
             }
             Which::Player(i) => {
                 homes.push(Home::Player(i as u8));
                 out.players.push(all.players.get(i).context(gone)?.clone());
             }
-            Which::Voice => {
+            Which::Voice if all.rigged().is_none() => {
                 homes.push(Home::Instrument);
                 out.voice = Some(all.voice.clone().context("Select a track with notes")?);
                 out.rest.instrument = all.rest.instrument;
+                let pads = |r: &&Rigged| r.0.kind == Kind::Pads;
+                out.rig = all.rig.as_ref().filter(pads).cloned();
+                homes.extend(out.rig.as_ref().map(|_| Home::Rig));
+            }
+            Which::Voice | Which::Rig => {
+                homes.push(Home::Rig);
+                out.rig = Some(all.rig.clone().context("There is no container here")?);
             }
             Which::Pad(i) => {
                 let Some(Voice::Collected(p, bank)) = &all.voice else {
@@ -301,6 +339,7 @@ impl Rack {
                 ensure!(p.pad_name(i).is_some(), "This pad is empty");
                 let (one, bank) = lone_pad(p, bank, i);
                 out.pad = Some((Box::new(one), bank));
+                out.rig = rig::of_pad(&all, i)?;
             }
             Which::Insert(i) => {
                 let d = all.chain.get(i).context(gone)?;
@@ -380,6 +419,7 @@ impl Rack {
             }
             Param::Plugin { .. } => has(Home::Plugin),
             Param::Player { at, .. } => has(Home::Player(at)),
+            Param::Rig(_) | Param::Edge { .. } | Param::Within { .. } => has(Home::Rig),
             // Those between modulators are looked after where they are copied.
             Param::Modulator { .. } | Param::Route { .. } => false,
             _ => whole,
@@ -405,6 +445,27 @@ impl Rack {
         if let Some((p, _)) = &mut self.plugin {
             f(p);
         }
+        self.lanes_mut(&mut |l| {
+            l.players.iter_mut().for_each(|p| f(&mut p.plugin));
+            hosted::modules_mut(&mut l.sound, f);
+            l.plugin.iter_mut().for_each(&mut *f);
+        });
+    }
+    /// Every wavetable of its own in it.
+    pub fn waves_mut(&mut self, f: &mut dyn FnMut(&mut wavetable::Own)) {
+        let notes = &mut self.notes;
+        notes.each_mut(&mut |d| wavetable::effect_waves(d, f));
+        let voice = match &mut self.voice {
+            Some(Voice::Collected(p, _)) => Some(p),
+            _ => None,
+        };
+        let pad = self.pad.as_mut().map(|p| &mut p.0);
+        let own = voice.into_iter().chain(pad);
+        own.flat_map(|p| p.waves.iter_mut().flatten())
+            .for_each(&mut *f);
+        wavetable::node_waves(&mut self.modular, f);
+        wavetable::movers(&mut self.modulation, f);
+        self.lanes_mut(&mut |l| wavetable::own_waves(l, f));
     }
     pub fn plugins(&self) -> Vec<Plugin> {
         let mut out = vec![];
@@ -420,11 +481,18 @@ impl Rack {
         });
         self.modular.relisten(|_| 0);
         self.notes.relisten(|_| 0);
-        self.unplug();
-        for m in &mut self.modulation.list {
-            m.port.clear();
-            m.key = 0;
-        }
+        hosted::taps_mut(&mut self.sound, &mut |t| *t = None);
+        rig::wired(self, &mut |_, m| rig::unplug(m));
+        let still = |all: &mut Modulators| {
+            for m in &mut all.list {
+                m.port.clear();
+                m.key = 0;
+            }
+        };
+        still(&mut self.modulation);
+        let cells = self.rig.iter_mut().flat_map(|r| &mut r.0.cells);
+        cells.for_each(|c| c.lane.forget_others());
+        self.lanes_mut(&mut |l| still(&mut l.modulation));
     }
     /// What its devices are called, each once.
     pub fn names(&self) -> Vec<String> {
@@ -434,7 +502,9 @@ impl Rack {
                 out.push(name);
             }
         };
-        self.notes.0.iter().for_each(|d| add(d.kind.name().into()));
+        let notes = self.notes.all().into_iter();
+        let own = notes.filter(|d| d.kind != notefx::Kind::Layer);
+        own.for_each(|d| add(d.kind.name().into()));
         self.players.iter().for_each(|p| add(p.plugin.name()));
         match &self.voice {
             Some(Voice::Collected(p, _)) => add(p.kind.name().into()),
@@ -447,13 +517,19 @@ impl Rack {
                 model => instruments::percussion::NAMES[model].into(),
             });
         }
+        self.names_inside(&mut add);
         self.chain.iter().for_each(|d| add(format!("{:?}", d.fx)));
         if !self.modular.nodes.is_empty() {
             add("Patch".into());
         }
         (0..self.sound.len())
             .filter_map(|i| self.sound.module(i))
-            .for_each(|m| add(m.title()));
+            .filter(|m| m.kind != sound::Kind::Layer)
+            // Not what the user calls it.
+            .for_each(|m| match &m.hosted {
+                Some(p) => add(p.name()),
+                None => add(m.kind.name().into()),
+            });
         if let Some((p, _)) = &self.plugin {
             add(p.name());
         }
@@ -502,7 +578,7 @@ impl Freight {
         list.into_iter().flatten().map(|x| self.find(x)).collect()
     }
 }
-fn tree(x: &impl Serialize) -> Result<Tree> {
+pub(super) fn tree(x: &impl Serialize) -> Result<Tree> {
     match serde_json::to_value(x)? {
         Value::Object(map) => Ok(map),
         _ => bail!("This device cannot be described"),
@@ -516,7 +592,7 @@ fn text(map: &mut Tree, key: &str) -> String {
 }
 /// A node from what a project would write of a device, whose settings have
 /// their names already.
-fn node(family: &str, mut map: Tree) -> Node {
+pub(super) fn node(family: &str, mut map: Tree) -> Node {
     Node {
         family: family.into(),
         kind: text(&mut map, "kind"),
@@ -536,7 +612,7 @@ fn node(family: &str, mut map: Tree) -> Node {
 }
 impl Node {
     /// The same again as a project has it.
-    fn map(self) -> Tree {
+    pub(super) fn map(self) -> Tree {
         let mut map = self.parts;
         map.insert("kind".into(), self.kind.into());
         map.insert("on".into(), self.on.into());
@@ -597,6 +673,40 @@ fn module(n: Node, freight: &Freight, unknown: &mut Vec<String>) -> Result<sound
     }
     Ok(m)
 }
+fn notes_node(d: &notefx::Device) -> Result<Node> {
+    let mut map = tree(&notefx::Device {
+        chains: vec![],
+        ..d.clone()
+    })?;
+    named::open(&mut map, "values", &named::notes(d.kind));
+    if let Some(Value::Object(p)) = map.get_mut("patch") {
+        named::open_nodes(p);
+    }
+    let mut out = node("notes", map);
+    for chain in &d.chains {
+        let inside = chain.0.iter().map(notes_node);
+        out.inside.push(inside.collect::<Result<_>>()?);
+    }
+    Ok(out)
+}
+fn notes_of(n: Node, unknown: &mut Vec<String>) -> Result<notefx::Device> {
+    let kind: notefx::Kind = named::known(&n.kind, "note effect")?;
+    let inside = n.inside.clone();
+    let mut map = n.map();
+    named::close(&mut map, "values", &named::notes(kind), "notes", unknown);
+    if let Some(Value::Object(p)) = map.get_mut("patch") {
+        named::close_nodes(p, unknown)?;
+    }
+    let mut out: notefx::Device = wire::read(Value::Object(map), unknown)?;
+    for chain in inside {
+        let all = chain.into_iter().map(|n| notes_of(n, unknown));
+        out.chains.push(notefx::Chain(all.collect::<Result<_>>()?));
+    }
+    if kind.holds() && out.chains.is_empty() {
+        out.chains.push(notefx::Chain::default());
+    }
+    Ok(out)
+}
 fn patch_tree(p: &modular::Patch) -> Result<Tree> {
     let mut map = tree(p)?;
     named::open_nodes(&mut map);
@@ -642,12 +752,7 @@ impl Rack {
     pub fn nodes(&self, freight: &mut Freight) -> Result<Vec<Node>> {
         let mut out = vec![];
         for d in &self.notes.0 {
-            let mut map = tree(d)?;
-            named::open(&mut map, "values", &named::notes(d.kind));
-            if let Some(Value::Object(p)) = map.get_mut("patch") {
-                named::open_nodes(p);
-            }
-            out.push(node("notes", map));
+            out.push(notes_node(d)?);
         }
         for p in &self.players {
             let mut map = Tree::new();
@@ -693,6 +798,9 @@ impl Rack {
                 .collect();
             out.push(n);
         }
+        if let Some(rig) = &self.rig {
+            out.push(rig::rig_node(rig, freight)?);
+        }
         for d in &self.chain {
             let mut map = tree(d)?;
             let settings: Tree = ["amount", "feedback", "mix"]
@@ -730,11 +838,22 @@ impl Rack {
     /// Everything of the rack: its devices, what moves them, and what a sound
     /// has apart from its devices.
     pub fn tree(&self, freight: &mut Freight) -> Result<Tree> {
+        // Long wavetables go behind the text, each once.
+        let mut all = self.clone();
+        let mut known = wavetable::Shared::default();
+        all.waves_mut(&mut |w| {
+            known.share(w);
+            wavetable::store(&mut freight.states, w);
+        });
+        let nodes = serde_json::to_value(all.nodes(freight)?)?;
         let mut out = Tree::new();
-        out.insert(
-            "devices".into(),
-            serde_json::to_value(self.nodes(freight)?)?,
-        );
+        out.insert("devices".into(), nodes);
+        out.extend(all.around()?);
+        Ok(out)
+    }
+    /// All of that but its devices.
+    pub(super) fn around(&self) -> Result<Tree> {
+        let mut out = Tree::new();
         let mut around = tree(&sound::Patch {
             modules: vec![],
             ..self.sound.clone()
@@ -768,6 +887,23 @@ impl Rack {
             Some(v) => wire::read(v, unknown)?,
             None => vec![],
         };
+        let mut out = Self::build(nodes, map, freight, unknown)?;
+        let mut whole = true;
+        out.waves_mut(&mut |w| {
+            wavetable::restore(&freight.states, w);
+            whole &= w.valid() && w.cycles() > 0;
+        });
+        ensure!(whole, "A wavetable of this preset is missing or damaged");
+        out.check()?;
+        Ok(out)
+    }
+    /// The same with the devices in `nodes`, and only the rest in `map`.
+    pub(super) fn build(
+        nodes: Vec<Node>,
+        map: &mut Tree,
+        freight: &Freight,
+        unknown: &mut Vec<String>,
+    ) -> Result<Self> {
         let mut out = Self::default();
         if let Some(v) = map.remove("sound") {
             out.sound = wire::read(v, unknown)?;
@@ -781,16 +917,8 @@ impl Rack {
                     .remove("off")
                     .is_some_and(|x| x == Value::Bool(true));
             match &*n.family {
-                "notes" => {
-                    let kind: notefx::Kind = named::known(&n.kind, "note effect")?;
-                    let mut map = n.map();
-                    let slots = named::notes(kind);
-                    named::close(&mut map, "values", &slots, "notes", unknown);
-                    if let Some(Value::Object(p)) = map.get_mut("patch") {
-                        named::close_nodes(p, unknown)?;
-                    }
-                    out.notes.0.push(wire::read(Value::Object(map), unknown)?);
-                }
+                "notes" => out.notes.0.push(notes_of(n, unknown)?),
+                "container" => out.rig = Some(rig::rig_of(n, freight, unknown)?),
                 "instrument" => {
                     let (p, bank) = instrument(n, "", freight, unknown)?;
                     out.voice = Some(Voice::Collected(Box::new(p), bank));
@@ -867,11 +995,11 @@ impl Rack {
         if let Some(v) = map.remove("ports") {
             out.ports = wire::read(v, unknown)?;
         }
-        out.check()?;
         Ok(out)
     }
     fn check(&self) -> Result<()> {
         self.modular.check()?;
+        self.check_rig()?;
         let mut l = blank();
         (l.chain, l.players) = (self.chain.clone(), self.players.clone());
         l.plugin = self.plugin.as_ref().map(|p| p.0.clone());
@@ -908,6 +1036,10 @@ pub enum Put {
     /// with `keep` also what modulates it, curves on it and controllers, as far
     /// as the new one has a setting of the same name.
     Instead { old: Which, keep: bool },
+    /// At the end of this chain of a device that holds others.
+    Inside(Which, usize),
+    /// Right behind the instrument, ahead of the other sound devices.
+    Front,
 }
 /// What became of it.
 #[derive(Clone, Debug, Default)]
@@ -942,8 +1074,11 @@ struct Moved {
     /// The macros of the sound came along.
     macros: bool,
     voice: bool,
+    rig: bool,
     patch: bool,
     buses: Ids,
+    /// What came as a layer and is none here, so it has other settings.
+    plain: Vec<u16>,
 }
 impl Moved {
     fn home(&self, h: Home) -> Option<Home> {
@@ -955,6 +1090,7 @@ impl Moved {
             Home::Plugin => self.own.map_or(h, Home::Module),
             Home::Instrument => return self.voice.then_some(h),
             Home::Patch => return self.patch.then_some(h),
+            Home::Rig => return self.rig.then_some(h),
             Home::Track => h,
         })
     }
@@ -963,12 +1099,16 @@ impl Moved {
         match &mut p {
             Param::Module { module, .. } | Param::Hosted { module, .. } => {
                 *module = new_of(&self.modules, *module)?;
+                if self.plain.contains(module) {
+                    return None;
+                }
             }
             Param::Insert { device, .. } => *device = new_of(&self.inserts, *device)?,
             Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => {
                 *effect = new_of(&self.notes, *effect)?;
             }
             Param::Player { at, .. } => *at = new_of(&self.players, (*at).into())? as u8,
+            Param::Rig(_) | Param::Edge { .. } | Param::Within { .. } if !self.rig => return None,
             Param::Macro(_) if !self.macros => return None,
             Param::Node { .. } if !self.patch => return None,
             Param::Patch { .. } | Param::Zone { .. } | Param::Voice(_) | Param::Instrument(_)
@@ -1095,6 +1235,8 @@ fn same_setting(p: &Param, old: &Rack, new: &Rack) -> Option<Param> {
             }
             _ => None,
         },
+        // Containers see to theirs when one takes the place of the other.
+        Param::Rig(_) | Param::Edge { .. } | Param::Within { .. } => None,
         Param::Node { node, kind, .. } => {
             let same = |r: &Rack| {
                 r.modular
@@ -1121,11 +1263,20 @@ fn is_on(p: &Param, l: &Lane, what: Which) -> bool {
             automation::device_ids(l).get(i) == Some(device)
         }
         (Param::Notes { effect, .. } | Param::NoteNode { effect, .. }, Which::Notes(i)) => {
-            automation::note_ids(l).get(i) == Some(effect)
+            // Those in it stand right behind it.
+            let fx = l.sequence.as_ref().map(|q| &q.fx);
+            let count = fx.and_then(|c| c.get(i)).map_or(0, |d| d.count());
+            let ids = automation::note_ids(l);
+            ids.iter().skip(i).take(count).any(|id| id == effect)
         }
+        (_, Which::Rig) => rig::of_rig(p),
+        (_, Which::Voice) if l.rigged().is_some() => rig::of_rig(p),
         (Param::Player { at, .. }, Which::Player(i)) => usize::from(*at) == i,
         (Param::Node { .. }, Which::Patch) | (Param::Plugin { .. }, Which::Plugin) => true,
-        (_, Which::Voice) => p.played(),
+        (_, Which::Voice) => {
+            let pads = l.rig.as_ref().map(|r| r.kind) == Some(Kind::Pads);
+            p.played() || pads && rig::of_rig(p)
+        }
         _ => false,
     }
 }
@@ -1150,6 +1301,8 @@ pub fn home_of(l: &Lane, what: Which) -> Home {
             ids.get(i).map_or(Home::Track, |id| Home::Insert(*id))
         }
         Which::Player(i) => Home::Player(i as u8),
+        Which::Rig => Home::Rig,
+        Which::Voice if l.rigged().is_some() => Home::Rig,
         Which::Voice | Which::Pad(_) => Home::Instrument,
         Which::Patch => Home::Patch,
         Which::Module(id) => Home::Module(id),
@@ -1160,34 +1313,21 @@ pub fn home_of(l: &Lane, what: Which) -> Home {
 }
 
 impl Session {
-    /// The devices of a track or bus as they are, or one of them.
-    pub fn rack(&self, owner: Owner, what: Which) -> Result<Rack> {
-        let all = match owner.host() {
-            Owner::Track(i) | Owner::Clip(i, _) => {
-                Rack::of(self.tracks.get(i).context("Select a track first")?)?
-            }
-            Owner::Bus(id) => Rack::of_bus(self.routing.bus(id).context("Choose a bus")?),
-        };
-        let mut out = all.only(what)?;
-        let sends: Vec<u16> = out.modulation.sends().collect();
-        let known = self.routing.buses.iter();
-        let known = known.filter(|b| sends.contains(&b.id));
-        out.buses = known.map(|b| (b.id, b.name.clone())).collect();
-        Ok(out)
-    }
-    /// Put devices on a track or bus. On an error, some of them may be there:
-    /// work on a copy, as every edit does.
-    pub fn put_rack(&mut self, owner: Owner, rack: &Rack, to: Put) -> Result<Done> {
+    /// Put devices on a track or bus, see `put_rack`.
+    pub(super) fn put_on(&mut self, owner: Owner, rack: &Rack, to: Put) -> Result<Done> {
         let owner = owner.host();
         let mut rack = rack.clone();
         let mut done = Done::default();
         done.lost.extend(rack.left.iter().cloned());
         let old = match to {
             Put::Instead { old, .. } => Some(old),
-            Put::After(_) => None,
+            _ => None,
         };
         let keep = matches!(to, Put::Instead { keep: true, .. });
         // What cannot be here.
+        if let Put::Inside(home, _) = to {
+            rack.squeeze(home, &mut done)?;
+        }
         let track = match owner {
             Owner::Track(i) => Some(i),
             _ => None,
@@ -1197,19 +1337,28 @@ impl Session {
         let keys = t.is_some_and(|t| t.takes_notes());
         if rack.wants_notes() && !keys {
             let rest = !rack.sound.is_empty()
-                || track.is_some() && (!rack.chain.is_empty() || !rack.modular.nodes.is_empty());
+                || track.is_some()
+                    && (!rack.chain.is_empty()
+                        || !rack.modular.nodes.is_empty()
+                        || rack
+                            .rig
+                            .as_ref()
+                            .is_some_and(|r| r.0.kind == Kind::Replacer));
             ensure!(rest, "This belongs on a track with notes");
             done.lost.push("what works on notes".into());
             (rack.voice, rack.pad) = (None, None);
+            rack.rig = rack.rig.filter(|r| r.0.kind == Kind::Replacer);
             rack.notes.0.clear();
             rack.players.clear();
             rack.plugin = rack.plugin.filter(|p| !p.0.instrument());
         }
-        if track.is_none() && !(rack.chain.is_empty() && rack.modular.nodes.is_empty()) {
+        let more = !(rack.chain.is_empty() && rack.modular.nodes.is_empty());
+        if track.is_none() && (more || rack.rig.is_some()) {
             ensure!(!rack.sound.is_empty(), "A bus takes sound devices only");
             done.lost.push("devices that a bus does not have".into());
             rack.chain.clear();
             rack.modular = Default::default();
+            rack.rig = None;
         }
         // Every copy runs as a plug-in of its own, and only once it may.
         rack.plugins_mut(&mut |p| {
@@ -1230,6 +1379,11 @@ impl Session {
         if let Some((p, on)) = &mut rack.plugin {
             *on &= !p.held;
         }
+        rack.lanes_mut(&mut |l| {
+            wait(&mut l.sound.modules);
+            l.players.iter_mut().for_each(|p| p.on &= !p.plugin.held);
+            l.bypass |= l.plugin.as_ref().is_some_and(|p| p.held);
+        });
         let mut moved = Moved::default();
         for (id, name) in &rack.buses {
             let mut all = self.routing.buses.iter();
@@ -1278,6 +1432,9 @@ impl Session {
                 let new = |p: &Param| {
                     let own = match p {
                         Param::Module { module, .. } => first == Home::Module(*module),
+                        Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => {
+                            first == Home::Notes(*effect)
+                        }
                         _ => true,
                     };
                     own.then(|| same_setting(p, &was, &rack)).flatten()
@@ -1373,8 +1530,19 @@ impl Session {
     /// Refuse anything a project could not hold.
     fn whole(&mut self, owner: Owner) -> Result<()> {
         self.settle_plugins();
+        self.share_waves();
         on_lane(self, owner, |l| {
+            l.sound.check()?;
             ensure!(l.sound.valid(), "These sound devices do not fit here");
+            let rig = l.rig.as_ref();
+            ensure!(
+                rig.is_none_or(|r| r.depth() <= notefx::nest::DEEP),
+                session::rig::LIMIT
+            );
+            ensure!(
+                rig.is_none_or(|r| r.valid()),
+                "This container does not fit here"
+            );
             ensure!(l.chain.len() <= 8, "Eight devices per chain");
             ensure!(
                 l.players.len() <= hosted::MAX_PLAYERS,
@@ -1382,7 +1550,7 @@ impl Session {
                 hosted::MAX_PLAYERS
             );
             let notes = l.sequence.as_ref().is_none_or(|s| s.fx.valid());
-            ensure!(notes, "Too many note effects");
+            ensure!(notes, notefx::Chain::FULL);
             ensure!(l.modulation.valid(), "These modulators do not fit here");
             l.modular.check()
         })
@@ -1396,6 +1564,8 @@ impl Session {
         moved: &mut Moved,
         done: &mut Done,
     ) -> Result<()> {
+        let before = self.tracks[i].clone();
+        let mut rig = rack.rig.take();
         if let Some((one, own)) = rack.pad.take() {
             let mut seq = self.tracks[i].sequence()?;
             let mut bank = self.tracks[i].bank.clone();
@@ -1413,9 +1583,37 @@ impl Session {
             ensure!(pad < PADS, "Select a pad");
             put_pad(kit, &mut bank, pad, (&one, &own));
             self.reinstrument(i, seq, bank)?;
+            self.put_chain(i, pad, rig.take())?;
             done.at = Some(Which::Pad(pad));
         }
         let plays = matches!(&rack.plugin, Some((p, _)) if p.instrument());
+        // What played the notes until now goes, with the chains of its pads.
+        let new = rig.as_ref().map(|r| r.0.kind);
+        let voiced = rack.voice.is_some();
+        let instead = plays || voiced || new.is_some_and(|k| !k.beside());
+        let there = before.lane.rig.as_ref().map(|r| r.kind);
+        let own = matches!(
+            to,
+            Put::Instead {
+                old: Which::All | Which::Rig | Which::Voice,
+                ..
+            }
+        );
+        let whole = matches!(
+            to,
+            Put::Instead {
+                old: Which::All | Which::Rig,
+                ..
+            }
+        );
+        let goes = |k| whole || instead && k != Kind::Replacer || new.is_some() && own;
+        if there.is_some_and(goes) {
+            self.unrig(i, new)?;
+        }
+        ensure!(
+            new.is_none() || self.tracks[i].lane.rig.is_none(),
+            "This track has a container already. Put this into one of its chains, or replace it"
+        );
         if plays {
             let (p, on) = rack.plugin.take().context("Choose a plug-in")?;
             let l = &mut self.tracks[i].lane;
@@ -1452,11 +1650,52 @@ impl Session {
             moved.voice = true;
             done.at = done.at.or(Some(Which::Voice));
         }
+        if let Some(rig) = rig {
+            self.put_rig(i, rig)?;
+            moved.rig = true;
+            done.at = done.at.or(Some(Which::Rig));
+        }
+        // What plays the notes stays deactivated when something else does.
+        let old = match to {
+            Put::Instead {
+                old: old @ (Which::Plugin | Which::Voice | Which::Rig),
+                ..
+            } => Some(old),
+            _ => None,
+        };
+        let l = &mut self.tracks[i].lane;
+        let beside = |l: &Lane| l.rig.as_ref().filter(|r| r.kind.beside()).map(|r| r.off);
+        match (beside(&before.lane), &mut l.rig) {
+            (Some(off), Some(r)) if old == Some(Which::Rig) => r.off = off,
+            _ if old.is_some() && instead => l.rest_voice(before.lane.voice_rests()),
+            _ => {}
+        }
+        let rigged = |t: &Track| t.lane.rigged().is_some();
+        if !voiced && rigged(&before) && !rigged(&self.tracks[i]) {
+            // Its notes are heard from the disk again.
+            self.reprint(i, &before)?;
+        }
         Ok(())
     }
     /// Let another instrument play the notes of a track. They stay, and so do
     /// its clips and note effects.
     pub fn set_voice(&mut self, i: usize, voice: Voice) -> Result<()> {
+        let t = self.tracks.get(i).context("Select a track with notes")?;
+        let kind = t.lane.rig.as_ref().map(|r| r.kind);
+        if kind.is_some_and(|k| k != Kind::Replacer) {
+            self.unrig(i, None)?;
+        }
+        // The samples of its chains are not those of the new instrument.
+        let l = &mut self.tracks[i];
+        let beside = rig::lift(&l.lane, &l.bank)?;
+        l.lane.rig = None;
+        self.voice_on(i, voice)?;
+        match beside {
+            Some(rig) => rig::mount(&mut self.tracks[i], rig),
+            None => Ok(()),
+        }
+    }
+    fn voice_on(&mut self, i: usize, voice: Voice) -> Result<()> {
         let t = self.tracks.get(i).context("Select a track with notes")?;
         let mut seq = t.sequence()?;
         let (name, swing) = (t.lane.name.clone(), t.lane.swing);
@@ -1518,8 +1757,10 @@ impl Session {
         on_lane(self, owner, |l| {
             l.clone_ids();
             let home = match to {
-                Put::After(Some(what)) | Put::Instead { old: what, .. } => home_of(l, what),
-                Put::After(None) => Home::Track,
+                Put::After(Some(what)) | Put::Instead { old: what, .. } | Put::Inside(what, _) => {
+                    home_of(l, what)
+                }
+                Put::After(None) | Put::Front => Home::Track,
             };
             let first = all.list.first().map(|m| m.id);
             let there = l.clone();
@@ -1655,7 +1896,7 @@ fn on_home(l: &Lane, home: Home, p: &Param, from: Home) -> Option<Param> {
         ) if *effect == old => {
             let ids = automation::note_ids(l);
             let at = ids.iter().position(|id| *id == new)?;
-            let to = l.sequence.as_ref()?.fx.0.get(at)?.kind;
+            let to = l.sequence.as_ref()?.fx.get(at)?.kind;
             let k = named::alike(&named::notes(*kind), (*param).into(), &named::notes(to))?;
             Some(Param::Notes {
                 effect: new,
@@ -1679,11 +1920,12 @@ impl Rack {
     fn settle(&mut self, l: &mut Lane, to: Put, moved: &mut Moved, done: &mut Done) -> Result<()> {
         let old = match to {
             Put::Instead { old, .. } => Some(old),
-            Put::After(_) => None,
+            _ => None,
         };
         let after = match to {
             Put::After(x) => x,
             Put::Instead { old, .. } => Some(old),
+            Put::Inside(..) | Put::Front => None,
         };
         let all = old == Some(Which::All);
         if all {
@@ -1715,40 +1957,59 @@ impl Rack {
         }
         // Note effects.
         if !self.notes.is_empty() {
-            let mut chain = self.notes.clone();
-            chain.0.iter_mut().zip(1..).for_each(|(d, n)| {
+            let fx = l.sequence.as_ref().map(|q| &q.fx);
+            let fx = fx.context("This belongs on a track with notes")?;
+            let kind = |i: usize| fx.get(i).map(|d| d.kind);
+            let layers = match (after, to) {
+                (Some(Which::Notes(i)), _) => kind(i) == Some(notefx::Kind::Layer),
+                (_, Put::Inside(Which::Notes(i), _)) => kind(i).is_some_and(notefx::Kind::layered),
+                _ => false,
+            };
+            let own = std::mem::take(&mut self.notes.0);
+            let mut chain = notefx::Chain(rig::layered_notes(own, layers));
+            let mut n = 60_000;
+            chain.each_mut(&mut |d| {
                 if d.id == 0 {
                     // Any number will do. It gets its own right away.
-                    d.id = 60_000 + n;
+                    n += 1;
+                    d.id = n;
                 }
             });
-            let before: Vec<u16> = chain.0.iter().map(|d| d.id).collect();
+            let ids = |c: &notefx::Chain| c.all().iter().map(|d| d.id).collect::<Vec<u16>>();
+            let before = ids(&chain);
             automation::rename_notes(l, &mut chain);
-            let list = &mut l
-                .sequence
-                .as_mut()
-                .context("This belongs on a track with notes")?
-                .fx
-                .0;
-            let mut at = match after {
-                Some(Which::Notes(i)) => (i + 1).min(list.len()),
-                _ => list.len(),
-            };
+            let fx = l.sequence.as_mut().map(|q| &mut q.fx);
+            let fx = fx.context("This belongs on a track with notes")?;
             if let Some(Which::Notes(i)) = old {
-                let was = list.get(i).context("This note effect is gone")?.clone();
+                let was = fx.get(i).context("This note effect is gone")?.clone();
                 let first = &mut chain.0[0];
                 (first.on, first.off) = (was.on, was.off);
                 rename_effect(first, was.id);
-                list.remove(i);
-                at = i;
             }
-            moved.notes = before
-                .iter()
-                .copied()
-                .zip(chain.0.iter().map(|d| d.id))
-                .collect();
-            done.at = done.at.or(Some(Which::Notes(at)));
-            list.splice(at..at, chain.0);
+            moved.notes = before.into_iter().zip(ids(&chain)).collect();
+            let id = chain.0[0].id;
+            match (after, to) {
+                (Some(Which::Notes(i)), _) => {
+                    let end = fx.0.len();
+                    match notefx::nest::locate(&mut fx.0, i) {
+                        Some((list, at)) if old.is_some() => {
+                            list.splice(at..=at, chain.0);
+                        }
+                        Some((list, at)) => {
+                            list.splice(at + 1..at + 1, chain.0);
+                        }
+                        None => {
+                            fx.0.splice(end..end, chain.0);
+                        }
+                    }
+                }
+                (_, Put::Inside(Which::Notes(i), _)) => {
+                    let list = fx.get_mut(i).and_then(|d| d.inside_mut());
+                    list.context("This effect holds no others")?.extend(chain.0);
+                }
+                _ => fx.0.extend(chain.0),
+            }
+            done.at = done.at.or(fx.place(id).map(Which::Notes));
         }
         // Plug-ins that change notes.
         if !self.players.is_empty() {
@@ -1842,8 +2103,21 @@ impl Rack {
             }
             moved.own = moved.own.and_then(|id| new_of(&moved.modules, id));
             let mut id = l.sound.modules[first].id;
-            if let Some(Which::Module(target)) = after {
-                let mut new: Vec<_> = l.sound.modules.drain(first..).collect();
+            if let Put::Inside(Which::Module(home), chain) = to {
+                let new: Vec<_> = l.sound.modules.drain(first..).collect();
+                let i = l.sound.index_of(home).context("This container is gone")?;
+                let kind = l.sound.module(i).map(|m| m.kind);
+                let layers = kind.is_some_and(sound::Kind::layered);
+                let new = rig::layered(&l.sound, new, layers, &mut moved.plain);
+                id = new[0].id;
+                let list = l.sound.module_mut(i).and_then(|m| m.room(chain));
+                list.context("This chain is gone")?.extend(new);
+            } else if let Some(Which::Module(target)) = after {
+                let new: Vec<_> = l.sound.modules.drain(first..).collect();
+                let i = l.sound.index_of(target).context("This device is gone")?;
+                let layers = l.sound.module(i).map(|m| m.kind) == Some(sound::Kind::Layer);
+                let mut new = rig::layered(&l.sound, new, layers, &mut moved.plain);
+                id = new[0].id;
                 let (list, at) =
                     spot(&mut l.sound.modules, target).context("This device is gone")?;
                 if old.is_some() {
@@ -1893,6 +2167,11 @@ impl Rack {
                 } else {
                     list.splice(at + 1..at + 1, new);
                 }
+            } else {
+                let new: Vec<_> = l.sound.modules.drain(first..).collect();
+                let new = rig::layered(&l.sound, new, false, &mut moved.plain);
+                let at = if to == Put::Front { 0 } else { first };
+                l.sound.modules.splice(at..at, new);
             }
             done.at = done.at.or(Some(Which::Module(id)));
         }

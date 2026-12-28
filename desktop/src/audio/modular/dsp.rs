@@ -252,6 +252,24 @@ const ROOM: f32 = 0.583;
 impl Bank {
     /// From the strengths of sine and cosine harmonics, the first at index 1.
     pub fn new(sines: &[f64], cosines: &[f64], normal: bool) -> Self {
+        let mut out = Self::sized(sines, cosines, (16, 8192));
+        if normal {
+            out.scale(1. / out.peak());
+        }
+        out
+    }
+    /// The loudest number of the richest wave.
+    pub fn peak(&self) -> f32 {
+        let loud = |w: &Wave| w.data.iter().fold(0f32, |a, x| a.max(x.abs()));
+        self.waves.last().map_or(1., loud).max(1e-6)
+    }
+    pub fn scale(&mut self, gain: f32) {
+        let all = self.waves.iter_mut().flat_map(|w| &mut w.data);
+        all.for_each(|x| *x *= gain);
+    }
+    /// The same with so many points for one turn of the highest harmonic, and
+    /// at most so many in all.
+    pub fn sized(sines: &[f64], cosines: &[f64], (fine, longest): (usize, usize)) -> Self {
         let most = sines.len() - 1;
         let mut tops = vec![];
         let mut top = 1.;
@@ -264,10 +282,10 @@ impl Bank {
             };
         }
         tops.push(most);
-        let mut waves: Vec<Wave> = tops
+        let waves: Vec<Wave> = tops
             .iter()
             .map(|&top| {
-                let n = (top * 16).next_power_of_two().clamp(256, 8192);
+                let n = (top * fine).next_power_of_two().clamp(256, longest);
                 let (mut re, mut im) = (vec![0.; n], vec![0.; n]);
                 for h in 1..=top {
                     // Half on each side of the spectrum.
@@ -282,12 +300,6 @@ impl Bank {
                 }
             })
             .collect();
-        if normal {
-            let loud = |w: &Wave| w.data.iter().fold(0f32, |a, x| a.max(x.abs()));
-            let gain = 1. / waves.last().map_or(1., loud).max(1e-6);
-            let all = waves.iter_mut().flat_map(|w| &mut w.data);
-            all.for_each(|x| *x *= gain);
-        }
         let pick = (0..=most)
             .map(|h| (tops.partition_point(|&t| t <= h.max(1)) - 1) as u8)
             .collect();
@@ -332,30 +344,154 @@ pub fn triangle() -> &'static Bank {
 /// Waves in one wavetable, and the harmonics each may have.
 pub const FRAMES: usize = 16;
 const RICH: usize = 256;
-pub struct Table(Vec<Bank>);
-impl Table {
-    /// All waves have the same harmonics, so one choice does for all.
+/// The strengths of the sine and cosine harmonics of one wave, the first at
+/// index 1.
+pub type Harmonics = (Vec<f64>, Vec<f64>);
+/// How a place between two waves of a table sounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Blend {
+    /// Both at once, one softer as the other gets louder.
+    #[default]
+    Crossfade,
+    /// The nearer one alone. The way over takes a sixteenth of the distance,
+    /// so that it does not click.
+    Step,
+    /// Every harmonic goes from its strength in one to that in the other.
+    Spectral,
+}
+pub const BLENDS: &[&str] = &["Crossfade", "Step", "Spectral"];
+impl Blend {
     #[inline(always)]
-    pub fn top(&self, step: f32) -> usize {
-        self.0[0].top(step)
+    pub fn of(setting: f32) -> Self {
+        match setting as usize {
+            1 => Self::Step,
+            2 => Self::Spectral,
+            _ => Self::Crossfade,
+        }
+    }
+    /// How much of the second one there is so far on the way to it.
+    #[inline(always)]
+    pub fn share(self, f: f32) -> f32 {
+        match self {
+            Self::Step => ((f - 0.5) * 16. + 0.5).clamp(0., 1.),
+            _ => f,
+        }
+    }
+    /// Where to look for a mix of two neighbours instead, among so many steps
+    /// from the first one to the last.
+    pub fn share_among(self, steps: usize, at: f32) -> f32 {
+        if self != Self::Step {
+            return at;
+        }
+        let x = at.clamp(0., 1.) * steps as f32;
+        let i = x.floor();
+        (i + self.share(x - i)) / steps as f32
+    }
+}
+pub struct Table {
+    waves: Vec<Bank>,
+    /// The same waves with each harmonic at one phase throughout, so that no
+    /// two of them ever cancel. None if they are like that already.
+    level: Option<Vec<Bank>>,
+}
+/// Turn each harmonic of all waves to the phase it has most of the time.
+pub fn aligned(all: &[Harmonics]) -> Option<Vec<Harmonics>> {
+    let mut out = all.to_vec();
+    let mut turned = false;
+    for h in 1..all[0].0.len() {
+        let of = |w: &Harmonics| (w.0[h], w.1[h]);
+        let size = |(a, b): (f64, f64)| (a * a + b * b).sqrt();
+        let loud = all.iter().map(|w| size(of(w))).fold(0., f64::max);
+        if loud <= 0. {
+            continue;
+        }
+        let sum = all
+            .iter()
+            .map(of)
+            .fold((0., 0.), |s, x| (s.0 + x.0 * size(x), s.1 + x.1 * size(x)));
+        // Where they point all ways, the loudest one leads.
+        let lead = if size(sum) > loud * loud * 0.1 {
+            sum
+        } else {
+            let first = all.iter().map(of).find(|x| size(*x) == loud);
+            first.unwrap_or(sum)
+        };
+        let (a, b) = (lead.0 / size(lead), lead.1 / size(lead));
+        for (w, new) in all.iter().zip(&mut out) {
+            let own = size(of(w));
+            turned |= (own * a - w.0[h]).abs().max((own * b - w.1[h]).abs()) > loud * 1e-6;
+            (new.0[h], new.1[h]) = (own * a, own * b);
+        }
+    }
+    turned.then_some(out)
+}
+impl Table {
+    /// Each wave as loud as the others, or all by one gain that brings the
+    /// loudest to full scale.
+    pub fn new(all: &[Harmonics], each: bool, size: (usize, usize)) -> Self {
+        let make = |all: &[Harmonics]| -> Vec<Bank> {
+            let banks = all.iter().map(|(s, c)| Bank::sized(s, c, size));
+            banks.collect()
+        };
+        let mut waves = make(all);
+        let mut level = aligned(all).map(|all| make(&all));
+        let loudest = waves.iter().map(Bank::peak).fold(0f32, f32::max);
+        for (i, w) in waves.iter_mut().enumerate() {
+            let gain = 1. / if each { w.peak() } else { loudest };
+            w.scale(gain);
+            if let Some(level) = &mut level {
+                level[i].scale(gain);
+            }
+        }
+        Self { waves, level }
+    }
+    pub fn frames(&self) -> usize {
+        self.waves.len()
+    }
+    /// How many numbers it takes.
+    pub fn size(&self) -> usize {
+        let banks = self.waves.iter().chain(self.level.iter().flatten());
+        banks.flat_map(|b| &b.waves).map(|w| w.data.len()).sum()
+    }
+    /// The two waves around a place, and how much of the second one is heard.
+    #[inline(always)]
+    pub fn pick(&self, how: Blend, at: f32, top: usize) -> (&Wave, &Wave, f32) {
+        let all = match (how, &self.level) {
+            (Blend::Spectral, Some(level)) => level,
+            _ => &self.waves,
+        };
+        let last = all.len() - 1;
+        let x = at.clamp(0., 1.) * last as f32;
+        let i = (x as usize).min(last.saturating_sub(1));
+        let next = &all[(i + 1).min(last)].waves[top];
+        (&all[i].waves[top], next, how.share(x - i as f32))
     }
     /// `at` runs from 0 to 1 through the waves. `top` comes from the step.
     #[inline(always)]
-    pub fn read(&self, at: f32, t: f32, top: usize) -> f32 {
-        let x = at.clamp(0., 1.) * (FRAMES - 1) as f32;
-        let i = (x as usize).min(FRAMES - 2);
-        let f = x - i as f32;
-        let a = self.0[i].waves[top].read(t);
-        a + (self.0[i + 1].waves[top].read(t) - a) * f
+    pub fn blend(&self, how: Blend, at: f32, t: f32, top: usize) -> f32 {
+        let (a, b, f) = self.pick(how, at, top);
+        let a = a.read(t);
+        if f == 0. {
+            return a;
+        }
+        a + (b.read(t) - a) * f
+    }
+    /// All waves have the same harmonics, so one choice does for all.
+    #[inline(always)]
+    pub fn top(&self, step: f32) -> usize {
+        self.waves[0].top(step)
     }
 }
 /// Factory wavetable by its position in `kinds::TABLES`, made on first use.
 pub fn table(i: usize) -> &'static Table {
     static ALL: [OnceLock<Table>; 8] = [const { OnceLock::new() }; 8];
     let i = i % ALL.len();
-    ALL[i].get_or_init(|| Table((0..FRAMES).map(|k| frame(i, k)).collect()))
+    ALL[i].get_or_init(|| {
+        let all: Vec<_> = (0..FRAMES).map(|k| frame(i, k)).collect();
+        Table::new(&all, true, (16, 8192))
+    })
 }
-fn frame(table: usize, k: usize) -> Bank {
+fn frame(table: usize, k: usize) -> Harmonics {
     let x = k as f64 / (FRAMES - 1) as f64;
     let (mut s, mut c) = (vec![0.; RICH + 1], vec![0.; RICH + 1]);
     let bump = |h: f64, at: f64, wide: f64| (-((h - at) / wide).powi(2)).exp();
@@ -425,7 +561,7 @@ fn frame(table: usize, k: usize) -> Bank {
             }
         }
     }
-    Bank::new(&s, &c, true)
+    (s, c)
 }
 
 /// Coefficients of a half-band filter made of two chains of all-passes, after

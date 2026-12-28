@@ -303,3 +303,47 @@ Sends notes out on another MIDI channel, for plug-ins and devices that expect a 
 see: page.modular, module.NoteIn, module.NoteOut
 A modular patch that takes notes and plays others. A new one passes every note on as it is; open the canvas and put something between Note in and Note out.
 Build echoes, chords, counters and random lines here that no ready-made effect offers.
+
+# notefx.Receiver
+see: notefx.Layers, device.Receiver, guide.devices-inside
+Brings the notes of another track here, so that one part can play several instruments. The other track plays on as before.
+The notes come with the clips and launches of that track. Note plug-ins over there are left out.
+= Track: The track whose notes are taken.
+= Take them: As played takes the notes behind the note effects of the other track, As written those that stand in its clips.
+= Velocity: How hard the notes of the other track are struck here.
+= Notes here: Whether this track plays its own notes as well, or only those that are taken.
+
+# notefx.Layers
+see: notefx.Layer, notefx.Selector, container.Layers
+Sends every note through several layers of note effects side by side. All that comes out goes on to the instrument together.
+Leave one layer empty to keep the played notes, and put a [notefx.Transpose|Transpose] or an arpeggiator into another.
+= Velocity: How hard all notes from the layers are struck.
+
+# notefx.Selector
+see: notefx.Layers, notefx.Layer, container.Selector
+Gives each note to one of its layers of note effects. A note stays in its layer until it ends.
+With In turn, every second note can get a strum or an echo; with Velocity, only hard notes do.
+= Choose by: What decides for a layer. By hand follows the setting Layer, In turn takes one after the other, Random any of them. Key range and Velocity go by the limits of the layers. Key switch and Controller are played.
+= Layer: Which layer gets the notes while By hand is chosen.
+= Held notes: Finish lets notes in the layer before end as they were played. Stop ends them with the change.
+= Seed: Picks another order for Random.
+= First switch: The lowest of the keys that choose a layer. There is one for every layer, and they are not heard.
+= Controller: Number of the controller that chooses while Choose by is set to Controller. 128 is pressure, 129 pitch bend and 130 the program.
+
+# notefx.Group
+see: notefx.Layers, device.Chain, container.Chain
+Several note effects one after the other, folded into one piece with a name. Notes pass through them as they would without it.
+Use it to switch a whole row of note effects on and off together, or to save it as one preset.
+= Velocity: How hard the notes behind the chain are struck.
+
+# notefx.Layer
+see: notefx.Layers, notefx.Selector, page.device-list
+One of the chains in a container of note effects. An empty layer passes its notes on as they are.
+With its four limits a layer takes only a part of the keyboard, or only soft or hard notes. Between the layers of a selector the limits decide who gets a note when it chooses by them.
+= Velocity: How hard the notes of this layer are struck.
+= Mute: This layer plays nothing.
+= Solo: Only the layers on solo play.
+= Lowest key: Notes below this key are not for this layer.
+= Highest key: Notes above this key are not for this layer.
+= Softest: Notes with less velocity than this are not for this layer.
+= Loudest: Notes with more velocity than this are not for this layer.

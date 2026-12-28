@@ -895,6 +895,7 @@ Without a return nothing comes back and only the untouched part of Mix is heard.
 see: guide.audio-hardware, page.audio-hardware, device.HardwareFx, page.track-midi, page.ports
 Plays an instrument outside of the computer with the notes of the track and brings its sound back into the chain, where the devices behind it can treat it.
 Choose the MIDI port with “Notes to port” under Slots, then the channel and the input that the instrument is connected to. Without a port no notes are sent. The notes leave early, by the delay that is set, so that the sound arrives on time.
+While it is on, the instrument of the track or chain that it stands in is silent. Each note is sent once, also where “Stacked voices” is set, because the voices are those of the hardware.
 Like any hardware it needs a pass in real time before an export.
 = Level: Loudness of the instrument as it comes back.
 = Layer: How much of the sound that arrives from the track or the devices before is laid under the instrument. At zero only the instrument is heard.
@@ -931,3 +932,75 @@ The bars in the graph are the echoes, with time in beats from left to right. The
 = Time: Beats between one echo and the next. 0.5 is an eighth note, and 0.75 a dotted eighth.
 = Feedback: How much of each echo goes round again. More of it makes the row of repeats longer; it can never grow louder.
 = Mix: Balance between the sound itself and its echoes. A quarter is plenty for most parts.
+
+# device.Layers
+see: device.Selector, device.Layer, device.Corners, container.Layers, guide.devices-inside
+Sends the sound through several layers side by side and adds them up. Each layer holds a chain of devices and has a strip with level, pan, mute and solo.
+An empty layer passes the sound unchanged, which makes a parallel chain: compress in one layer and leave the other alone. Two empty layers are twice as loud as one, so turn the levels down as you add more.
+= Mix
+= Gain: Level of the sum of all layers.
+
+# device.Selector
+see: device.Layers, device.Layer, container.Selector, modulator.Steps
+Holds several layers of effects and lets the sound pass through one of them at a time. A change fades from one to the other.
+Draw a curve for the setting Layer to change the effect with every part of the song, or let a modulator step through the layers.
+= Mix
+= Gain: Level of the layer that is heard.
+= Layer: Which layer the sound goes through. A number above the last one takes the last one.
+= Crossfade: How long the change from one layer to the next takes.
+= Tails: Keep lets echoes and reverb of the layer before ring out. Cut fades them together with the layer.
+
+# device.Layer
+see: device.Layers, device.Selector, guide.devices-inside
+One of the chains in a container of layers. It holds any number of devices, or none, and has a strip of its own.
+Layers are added, moved and named in the [page.device-list|list of devices]. Outside of a container of layers it becomes a plain chain.
+= Level: Volume of this layer in the sum.
+= Pan: Moves this layer to the left or right. The other side is folded over, so nothing gets lost.
+= Mute: Leaves this layer out.
+= Solo: Leaves out all layers beside it that are not on solo.
+
+# device.Chain
+see: device.Layers, container.Chain, notefx.Group
+Several devices one after the other, as one piece with a name. The sound is the same as without it until you move its two settings.
+Use it to fold a long row of devices away, to blend all of them with the dry sound at once, or to switch them together.
+= Mix: How much of what the whole chain makes you hear. The dry sound beside it waits for the devices, so both stay in step.
+= Gain: Level behind the last device of the chain.
+
+# device.TwoWay
+see: device.BandSplit, device.FreqSplit, device.Isolator, guide.devices-inside
+Divides the sound into a low and a high band, each with a chain of its own. While both chains are empty the bands add up to the sound that came in.
+Use it to distort only the treble of a bass, or to widen a pad without touching what lies below.
+= Crossover: The border between the two bands.
+= Slope: How sharply the two bands are divided. It is given in decibels per octave.
+= Phase: Minimum works at once and turns the phase around the border a little. Linear leaves the phase alone and delays the sound, which the program makes up for; Slope then does nothing.
+
+# device.MidSide
+see: device.LeftRight, device.Stereo, device.Split
+Two chains: Mid gets what both sides have in common, Side what is different between them. With empty chains the sound comes out as it went in.
+Brighten Side for a wider picture, or compress Mid to calm a voice in the middle of a finished mix.
+= Mix
+= Gain: Level behind both chains, after they are put together again.
+
+# device.LeftRight
+see: device.MidSide, device.Stereo, device.Split
+Two chains, one for the left side and one for the right. Each works on its own side only.
+Put two delays with different times into them, or an equalizer on one side that sounds duller than the other.
+= Mix
+= Gain: Level behind the left and the right chain.
+
+# device.Corners
+see: device.Layers, container.Corners, modulator.Pad
+Four chains of effects at the corners of a square. The sound goes through all of them, and a point between the corners sets how much of each you hear.
+Drag the point on the pad of its page. With empty chains the sound does not change, wherever the point is, as long as Blend is on Linear.
+= Mix
+= X: How far the point is to the right.
+= Y: How far the point is up.
+= Blend: Linear lets the shares of the corners add up to one. Equal power keeps effects that sound very different equally loud on the way between them.
+= Gain: Level of the four corners together.
+
+# device.Receiver
+see: guide.devices-inside, page.buses, notefx.Receiver, page.modulation
+Brings the sound of another track or bus into the chain at this place. The other track goes on playing where it did.
+Choose it under “Takes from”, and under “Taken” the place over there: after its fader, before it, or before all of its devices. Tracks that play to an output of their own can be taken as well. A track cannot take its own sound or that of a bus that it plays into, since that would go round in a circle.
+= Level: Volume of the sound that is brought here.
+= Mix: From only what was here already to only what is brought. In the middle both are heard in full.

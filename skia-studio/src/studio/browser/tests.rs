@@ -12,6 +12,9 @@ use crate::{
 };
 use session::{hosted, preset::rack::Which};
 
+#[path = "tests/nested.rs"]
+mod nested;
+
 /// One with settings of the factory.
 const REVERB: sound::Kind = sound::Kind::ReverbPlus;
 

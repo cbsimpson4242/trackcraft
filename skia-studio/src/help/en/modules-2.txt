@@ -592,6 +592,8 @@ What a player does to a note while it sounds, for each note by itself where the 
 > Pressure: How hard the key is pressed.
 > Timbre: How far the finger slides along the key.
 > Pan: Place of the note between the speakers.
+> Level: What the note was given to be louder or softer than the rest. It is one part of Pressure.
+> Touch: How hard the held key is leaned on. It is the other part of Pressure.
 
 # module.Release
 see: module.GateIn, modulator.Lift
@@ -635,6 +637,9 @@ Three waves that start together, each with a level. A little drift lets the pitc
 = Saw: Level of the saw.
 = Triangle: Level of the triangle.
 = Drift: How far the pitch wanders.
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -675,6 +680,9 @@ A sine that gets brighter without a filter, because parts of its cycle run faste
 = Keys
 = Way: The wave it moves toward.
 = Warp: How far it has gone from the sine.
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -904,7 +912,7 @@ Draw a few steps for a rhythm, or one long rise that drops at the end. A gate at
 > Out
 
 # module.TableLfo
-see: module.Lfo, module.Wavetable
+see: guide.wavetables, module.Lfo, module.Wavetable
 A slow wave taken from the wavetables. Move the position and the movement itself changes its shape.
 = Clock
 = Rate
@@ -913,6 +921,7 @@ A slow wave taken from the wavetables. Move the position and the movement itself
 = Range
 = Table
 = Position
+= Blend
 < Reset
 < Rate
 < Position

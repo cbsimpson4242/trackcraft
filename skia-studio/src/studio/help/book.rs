@@ -163,7 +163,7 @@ impl Studio {
     }
     /// Show the row of the topic that is open.
     fn book_locate(&mut self) {
-        let shown_in = self.desk.height;
+        let shown_in = self.windows.whole_height(self.desk.height);
         let g = &mut self.desk.help;
         let Some(m) = g.manual.as_mut().filter(|m| !m.keys) else {
             return;
@@ -185,7 +185,7 @@ impl Studio {
     }
     /// Make the list for what is typed.
     fn book_find(&mut self) {
-        let height = self.desk.height;
+        let height = self.windows.whole_height(self.desk.height);
         let (g, map) = (&mut self.desk.help, &self.desk.map);
         let Some(m) = &mut g.manual else { return };
         let blank = m.query.trim().is_empty();
@@ -252,7 +252,7 @@ impl Studio {
         }
     }
     pub(in crate::studio) fn book_key(&mut self, k: Key) -> Result<()> {
-        let height = self.desk.height;
+        let height = self.windows.whole_height(self.desk.height);
         let Some(m) = &mut self.desk.help.manual else {
             return Ok(());
         };
@@ -302,7 +302,7 @@ impl Studio {
     }
     /// Open or close a part of the contents.
     fn book_fold(&mut self, open: bool) -> Result<()> {
-        let height = self.desk.height;
+        let height = self.windows.whole_height(self.desk.height);
         let Some(m) = self.desk.help.manual.as_mut().filter(|m| !m.keys) else {
             return Ok(());
         };

@@ -3,13 +3,18 @@
 //! of strips follows the rows of the arrangement, so folders fold here too.
 //! Tracks keep the actions they have always had, `Action::Volume` and so on,
 //! and folders and buses get theirs here. Drawn by `workspace/mixer.rs`.
-use super::{arrange::On, inspector::Field, *};
+use super::{
+    arrange::On,
+    inspector::Field,
+    nest::tree::{self, Item},
+    *,
+};
 use crate::audio::{
     automation::{self as auto, Owner, Param},
     levels::Loud,
     routing::{self, Bus, Master, Output, Send, Side, MAX_SENDS},
 };
-use session::folders::Row;
+use session::{folders::Row, rig::Way as Path};
 
 /// What a strip is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +68,8 @@ pub enum Slot {
     /// A sound device, by its place among those outside of splits.
     Module(usize),
     Device(usize),
+    /// A device inside of another one, or an instrument container.
+    Nested(Path, Item),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Insert {
@@ -71,6 +78,8 @@ pub struct Insert {
     pub on: bool,
     /// Deactivated, which is more than switched off.
     pub off: bool,
+    /// How many devices it is inside of.
+    pub depth: u8,
 }
 #[derive(Clone, Debug)]
 pub struct Strip {
@@ -232,14 +241,57 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
         name: m.title(),
         on: m.on && sound.enabled,
         off: m.off,
+        depth: 0,
     });
     let chain = chain.iter().enumerate().map(|(k, d)| Insert {
         slot: Slot::Device(k),
         name: format!("{:?}", d.fx),
         on: d.enabled,
         off: d.off,
+        depth: 0,
     });
     modules.chain(chain).collect()
+}
+/// Put what is inside of containers behind them.
+fn nested(all: &mut Vec<Insert>, sound: &audio::sound::Patch, rows: Vec<tree::Row>) {
+    let mut at = None;
+    let deep: Vec<usize> = rows.iter().map(|r| r.depth).collect();
+    for (n, r) in rows.into_iter().enumerate() {
+        // Places without a device would only take room here.
+        let empty = deep.get(n + 1).is_none_or(|d| *d <= r.depth);
+        if matches!(r.item, Item::Chain(..)) && empty {
+            continue;
+        }
+        if r.depth == 0 {
+            // The container of instruments goes where the instrument is, which
+            // is ahead of the patch and the sound devices.
+            at = match r.item {
+                Item::Rig => {
+                    let first = |i: &Insert| !matches!(i.slot, Slot::Player(_) | Slot::Plugin);
+                    Some(all.iter().position(first).unwrap_or(all.len()))
+                }
+                Item::Module(id) => {
+                    let k = sound.modules.iter().position(|m| m.id == id);
+                    let own = |i: &Insert| Some(i.slot) == k.map(Slot::Module);
+                    all.iter().position(own).map(|i| i + 1)
+                }
+                _ => None,
+            };
+            if r.item != Item::Rig {
+                continue;
+            }
+        }
+        let Some(i) = &mut at else { continue };
+        let new = Insert {
+            slot: Slot::Nested(r.way, r.item),
+            name: r.name,
+            on: r.on,
+            off: r.off,
+            depth: r.depth.min(255) as u8,
+        };
+        all.insert(*i, new);
+        *i += 1;
+    }
 }
 
 impl Studio {
@@ -270,7 +322,12 @@ impl Studio {
             output: self.output_name(b.output),
             group: String::new(),
             sends: sends(&b.sends),
-            inserts: inserts_of(&[], &b.effects),
+            inserts: {
+                let mut inserts = inserts_of(&[], &b.effects);
+                let rows = tree::sound_rows(&b.effects, &|_, _, usual| usual);
+                nested(&mut inserts, &b.effects, rows);
+                inserts
+            },
         };
         let mut strips: Vec<Strip> = vec![];
         for l in &self.arrange.rows {
@@ -286,6 +343,7 @@ impl Studio {
                                 name: "Patch".into(),
                                 on: l_.modular.enabled,
                                 off: l_.rest.patch,
+                                depth: 0,
                             },
                         );
                     }
@@ -297,6 +355,7 @@ impl Studio {
                                 name: p.name(),
                                 on: !l_.bypass,
                                 off: l_.rest.plugin,
+                                depth: 0,
                             },
                         );
                     }
@@ -305,8 +364,12 @@ impl Studio {
                         name: p.plugin.name(),
                         on: p.on,
                         off: p.off,
+                        depth: 0,
                     });
                     inserts.splice(0..0, players);
+                    if l_.rig.is_some() || l_.sound.modules.iter().any(|m| m.contains()) {
+                        nested(&mut inserts, &l_.sound, self.tree_of(i));
+                    }
                     strips.push(Strip {
                         lane: Lane::Track(i),
                         name: l_.name.clone(),
@@ -426,7 +489,7 @@ impl Studio {
     /// Something in the mixer still moves by itself.
     pub(super) fn mixer_active(&self) -> bool {
         let live = |l: &Level| l.hold > 0.001;
-        self.mixer_shown()
+        (self.mixer_shown() || self.windows.others().any(|o| o.mixes()))
             && (live(&self.mixer.master)
                 || self.mixer.tracks.iter().any(live)
                 || self.mixer.buses.iter().any(|b| live(&b.1)))
@@ -1036,6 +1099,16 @@ impl Studio {
                         Ok(())
                     });
                 }
+                if let (Slot::Nested(way, item), Lane::Track(i)) = (slot, lane) {
+                    self.now.track = i;
+                    let row = self
+                        .tree()
+                        .into_iter()
+                        .find(|r| (r.way, r.item) == (way, item));
+                    self.nest_switch(vec![row.context("This insert is gone")?])?;
+                    self.mixer_say();
+                    return Ok(());
+                }
                 self.arrange_change("Insert on or off", |s| {
                     let (sound, track) = rack_of(s, lane)?;
                     match (slot, track) {
@@ -1045,6 +1118,13 @@ impl Studio {
                             // switched on together with them.
                             m.on = !(m.on && sound.enabled);
                             sound.enabled |= m.on;
+                        }
+                        (Slot::Nested(_, Item::Module(id)), None) => {
+                            let enabled = sound.enabled;
+                            let i = sound.index_of(id).context("This insert is gone")?;
+                            let m = sound.module_mut(i).context("This insert is gone")?;
+                            m.on = !(m.on && enabled);
+                            sound.enabled = true;
                         }
                         (Slot::Patch, Some((.., patch))) => patch.enabled = !patch.enabled,
                         (Slot::Device(k), Some((chain, ..))) => {
@@ -1061,7 +1141,20 @@ impl Studio {
                 let Spot::Insert(at) = self.mixer.spot else {
                     anyhow::bail!("Select an insert first");
                 };
-                let to = at as i32 + d;
+                let slot = strip
+                    .as_ref()
+                    .and_then(|s| Some((s.inserts.get(at)?.slot, s.lane)));
+                if let Some((Slot::Nested(way, item), Lane::Track(i))) = slot {
+                    self.now.track = i;
+                    self.tree_go(way, item);
+                    return self.nest_shift(d);
+                }
+                // Past what is inside of its neighbours.
+                let inserts = strip.as_ref().map_or(&[][..], |s| &s.inserts);
+                let mut to = at as i32 + d;
+                while inserts.get(to.max(0) as usize).is_some_and(|i| i.depth > 0) && to > 0 {
+                    to += d;
+                }
                 ensure!(to >= 0, "Already the first insert");
                 self.mixer_carry(n, at, to as usize)?;
                 self.mixer.spot = Spot::Insert(to as usize);
@@ -1088,7 +1181,14 @@ impl Studio {
                 self.mix.set_device(k);
                 self.action(Action::Tab(Tab::Devices))?;
             }
+            (Lane::Track(i), Slot::Nested(way, item)) => {
+                self.now.track = i;
+                self.tree_go(way, item);
+                let row = self.chosen_device().context("This insert is gone")?;
+                self.nest_show(&row)?;
+            }
             (Lane::Track(i), Slot::Module(k)) => {
+                self.walk_to(Path::default());
                 let s = &self.now.session.tracks[i].lane.sound;
                 self.open_device(outer(s, k)?)?;
             }
@@ -1105,10 +1205,14 @@ impl Studio {
             (Lane::Folder(_, id) | Lane::Bus(id), slot) => {
                 let b = self.now.session.routing.bus(id);
                 let b = b.context("This folder has no bus")?;
-                let Slot::Module(k) = slot else {
-                    anyhow::bail!("This insert is gone");
+                let at = match slot {
+                    Slot::Module(k) => outer(&b.effects, k)?,
+                    Slot::Nested(_, Item::Module(id) | Item::Chain(id, _)) => {
+                        let at = b.effects.index_of(id);
+                        at.context("This insert is gone")?
+                    }
+                    _ => anyhow::bail!("This insert is gone"),
                 };
-                let at = outer(&b.effects, k)?;
                 self.open_bus_device(id, at)?;
             }
         }
@@ -1132,6 +1236,9 @@ impl Studio {
                 (Slot::Device(a), Slot::Device(b), Some((chain, ..))) => {
                     let d = chain.remove(a);
                     chain.insert(b, d);
+                }
+                (Slot::Nested(..), ..) | (_, Slot::Nested(..), _) => {
+                    anyhow::bail!("Drag devices inside of others on the Devices tab")
                 }
                 _ => anyhow::bail!(words),
             }

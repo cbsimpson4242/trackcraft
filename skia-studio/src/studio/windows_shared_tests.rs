@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What other parts of the program do where there are several windows: the
+//! browser, the help, the audio page and the list of devices.
+use super::*;
+use crate::{
+    session::rig::Kind as Rig,
+    studio::{
+        browser::{
+            tests::{begin, search, settle},
+            Part as Found, Place as Spot,
+        },
+        nest::{edits::New, edits::Where, tree::Item, Part as Nested},
+    },
+};
+
+/// Which windows show something of this sort.
+fn having(a: &mut Studio, what: fn(&Action) -> bool) -> Vec<bool> {
+    seen(a);
+    let n = a.window_ids().len();
+    (0..n)
+        .map(|w| a.window_hits(w).iter().any(|h| what(&h.action)))
+        .collect()
+}
+fn browsers(a: &mut Studio) -> Vec<bool> {
+    having(a, |x| matches!(x, Action::Library(_)))
+}
+fn helps(a: &mut Studio) -> Vec<bool> {
+    having(a, |x| matches!(x, Action::Help(_)))
+}
+fn topic(a: &Studio) -> String {
+    let p = a.desk.help.panel.as_ref();
+    p.map_or(String::new(), |p| p.reader.place.topic.clone())
+}
+fn enter(a: &mut Studio, w: usize) {
+    a.window_enter(a.window_ids()[w]);
+}
+
+#[test]
+fn the_browser_goes_to_the_window_that_asks_for_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = with_windows(3)?;
+    begin(&mut a, dir.path());
+    assert_eq!(browsers(&mut a), [false; 3]);
+    press(&mut a, 0, "Ctrl+B")?;
+    assert_eq!(browsers(&mut a), [true, false, false]);
+    assert!(a.typing());
+    settle(&mut a)?;
+    // The same key in another window brings it there, beside the mixer.
+    a.window_pane(1, 0);
+    assert!(!a.typing(), "the other window has its own keys");
+    press(&mut a, 1, "Ctrl+B")?;
+    assert_eq!(browsers(&mut a), [false, true, false]);
+    search(&mut a, "reverb")?;
+    let n = a.browser.count();
+    assert!(n > 0);
+    // From the page below the mixer as well.
+    press(&mut a, 1, "Ctrl+B")?;
+    assert_eq!(browsers(&mut a), [false; 3]);
+    a.window_pane(1, 1);
+    press(&mut a, 1, "Ctrl+B")?;
+    assert_eq!(browsers(&mut a), [false, true, false]);
+    assert_eq!(a.window_seat(), (1, 0));
+    // A window with nothing but pages has it on top.
+    press(&mut a, 2, "Ctrl+B")?;
+    assert_eq!(browsers(&mut a), [false, false, true]);
+    enter(&mut a, 2);
+    assert!(a.browser_over());
+    enter(&mut a, 0);
+    assert!(!a.browser_over() && !a.typing());
+    press(&mut a, 2, "Esc")?;
+    assert_eq!(browsers(&mut a), [false; 3]);
+    // Closing its window brings the browser along to the main one.
+    a.window_pane(1, 0);
+    press(&mut a, 1, "Ctrl+B")?;
+    press(&mut a, 1, "Ctrl+Alt+Shift+0")?;
+    assert_eq!(browsers(&mut a), [true, false]);
+    // It uses what is chosen, wherever it is.
+    enter(&mut a, 0);
+    a.now.track = 2;
+    press(&mut a, 0, "Ctrl+B")?;
+    if !a.typing() {
+        press(&mut a, 0, "Ctrl+B")?;
+    }
+    search(&mut a, "echo")?;
+    let count = |a: &Studio| a.now.session.tracks[2].lane.sound.len();
+    let before = count(&a);
+    press(&mut a, 0, "Enter")?;
+    settle(&mut a)?;
+    assert!(count(&a) > before, "{}", a.status);
+    Ok(())
+}
+
+#[test]
+fn a_result_is_dragged_from_one_window_into_another() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = with_windows(2)?;
+    begin(&mut a, dir.path());
+    press(&mut a, 0, "Ctrl+B")?;
+    settle(&mut a)?;
+    search(&mut a, "echo")?;
+    let ids = a.window_ids();
+    let count = |a: &Studio, n: usize| a.now.session.tracks[n].lane.sound.len();
+    let before = count(&a, 4);
+    // Onto the strip of the fifth track in the mixer of the other window.
+    let carry = |a: &mut Studio, to: (f32, f32)| -> Result<()> {
+        seen(a);
+        let (x, y) = spot(a, 0, Action::Library(Found::Row(0)));
+        a.window_enter(ids[0]);
+        a.window_press(x, y)?;
+        a.window_motion(ids[0], x - 20., y);
+        a.window_motion(ids[0], 1500. + to.0, to.1);
+        seen(a);
+        // The head of the window over there takes nothing.
+        let there = a.windows.away.map(|w| w.0);
+        assert_eq!(there, (to.1 > 100.).then_some(1));
+        a.window_motion(ids[0], 1500. + to.0, to.1);
+        a.window_release()
+    };
+    let strip = spot(&mut a, 1, Mute(4));
+    carry(&mut a, strip)?;
+    settle(&mut a)?;
+    assert_eq!(count(&a, 4), before + 1, "{}", a.status);
+    // Where nothing takes it, nothing changes, and nothing is held any more.
+    let before = bytes(&a);
+    assert!(carry(&mut a, (700., 20.)).is_err());
+    settle(&mut a)?;
+    assert!(bytes(&a) == before);
+    assert!(a.browser.carry.is_none() && a.windows.away.is_none());
+    Ok(())
+}
+
+#[test]
+fn every_window_has_its_own_help_and_pinned_help_follows_from_afar() -> Result<()> {
+    let mut a = with_windows(2)?;
+    a.window_pane(1, 1);
+    press(&mut a, 1, "Shift+F1")?;
+    assert_eq!(helps(&mut a), [false, true]);
+    assert!(topic(&a).starts_with("page.launch"), "{}", topic(&a));
+    // The main window has none, and its keys are free.
+    enter(&mut a, 0);
+    assert!(a.desk.help.panel.is_none() && a.help_layer().is_none());
+    press(&mut a, 0, "Shift+F1")?;
+    assert_eq!(helps(&mut a), [true, true]);
+    press(&mut a, 0, "Esc")?;
+    assert_eq!(helps(&mut a), [false, true]);
+    // Pinned, the one over there tells about what is done here.
+    enter(&mut a, 1);
+    a.help_key(help::Key::Pin)?;
+    enter(&mut a, 0);
+    run(&mut a, "go.settings")?;
+    a.focus_panel();
+    let i = a.control(controls::Sheet::Settings, "Displays", "Profile");
+    a.panel.focus = i;
+    seen(&mut a);
+    enter(&mut a, 1);
+    assert_eq!(topic(&a), "page.settings");
+    // The manual lies over one window, and the other goes on.
+    press(&mut a, 1, "Shift+F8")?;
+    seen(&mut a);
+    assert!(a.typing());
+    enter(&mut a, 0);
+    assert!(!a.typing());
+    press(&mut a, 0, "L")?;
+    // With its window closed, the help is in the main one.
+    press(&mut a, 1, "Esc")?;
+    press(&mut a, 1, "Ctrl+Alt+Shift+0")?;
+    assert_eq!(helps(&mut a), [true]);
+    Ok(())
+}
+
+/// Notes about controls and the card of the tour are in one window only.
+#[test]
+fn notes_and_the_tour_are_where_the_user_is() -> Result<()> {
+    let mut a = with_windows(2)?;
+    a.desk.help.live = true;
+    let notes = |a: &mut Studio| -> Vec<Vec<u8>> {
+        let ids = a.window_ids();
+        ids.iter()
+            .map(|id| draw(a, *id, SIZES[0]))
+            .map(|b| b.peek_pixels().unwrap().bytes().unwrap().to_vec())
+            .collect()
+    };
+    // The pointer rests on a strip in the second window, while the main one
+    // has the keys.
+    enter(&mut a, 0);
+    let (x, y) = spot(&mut a, 1, Mute(3));
+    a.window_motion(a.window_ids()[1], x, y);
+    a.tick()?;
+    a.desk.help.hint.shown = None;
+    let before = notes(&mut a);
+    a.hint_wait_over();
+    a.tick()?;
+    assert_eq!(a.desk.help.hint.shown, Some(Mute(3)));
+    let after = notes(&mut a);
+    assert!(before[0] == after[0], "the main window shows a note");
+    assert!(before[1] != after[1], "the note is missing");
+    a.desk.help.tour = Some(help::tour::Tour::offer());
+    a.desk.help.hint.shown = None;
+    assert_eq!(helps(&mut a), [true, false]);
+    enter(&mut a, 1);
+    assert_eq!(helps(&mut a), [false, true]);
+    Ok(())
+}
+
+#[test]
+fn the_audio_page_and_containers_stay_on_a_screen_of_their_own() -> Result<()> {
+    let mut a = with_windows(2)?;
+    enter(&mut a, 0);
+    run(&mut a, "go.audio")?;
+    a.focus_panel();
+    press(&mut a, 0, "Ctrl+Alt+Shift+.")?;
+    seen(&mut a);
+    assert!(titles(&a)[1].contains("Audio"), "{:?}", titles(&a));
+    assert!(!titles(&a)[0].contains("Audio"), "{:?}", titles(&a));
+
+    let mut a = with_windows(2)?;
+    a.window_pane(1, 1);
+    run(&mut a, "go.audio")?;
+    seen(&mut a);
+    assert_eq!(titles(&a), ["Arrangement, Devices", "Mixer, Audio"]);
+    // The main window goes on to other pages, and the audio page stays.
+    enter(&mut a, 0);
+    run(&mut a, "go.settings")?;
+    run(&mut a, "go.notes")?;
+    seen(&mut a);
+    assert_eq!(titles(&a), ["Arrangement, Notes", "Mixer, Audio"]);
+    assert!(!a.wires.open);
+    assert!(a.windows.others().any(|o| o.listens()));
+
+    // The page of a container in one window, the list of devices in the other.
+    let mut a = with_windows(2)?;
+    enter(&mut a, 0);
+    a.now.session.tracks[1].lane.sequence = Some(crate::session::sequence::Sequence::new(120, 4));
+    a.now.track = 1;
+    a.nest_add(New::Rig(Rig::Layers), Where::Behind)?;
+    a.window_pane(1, 1);
+    a.open_container()?;
+    seen(&mut a);
+    a.windows_settle();
+    enter(&mut a, 1);
+    assert!(a.container_open(), "{:?}", titles(&a));
+    enter(&mut a, 0);
+    run(&mut a, "go.devices")?;
+    assert!(!a.container_open());
+    a.tree_enter()?;
+    seen(&mut a);
+    assert!(a.tree_ready());
+    let rows = |x: &Action| matches!(x, Action::Nest(Nested::Row(_)));
+    assert_eq!(having(&mut a, rows), [true, false]);
+    // The list has the keys in its own window only.
+    enter(&mut a, 1);
+    assert!(!a.tree_ready() && a.container_open());
+    // What is added there is in the list here.
+    let n = a.tree().len();
+    a.nest_add(New::Layer, Where::Behind)?;
+    seen(&mut a);
+    enter(&mut a, 0);
+    assert!(a.tree_ready() && a.tree().len() > n);
+    assert!(matches!(
+        a.chosen_device().map(|r| r.item),
+        Some(Item::Cell(_))
+    ));
+    Ok(())
+}
+
+/// Settings of a synth in one window, its wavetables in the other, and each
+/// of them stays on its page.
+#[test]
+fn instrument_pages_are_open_for_each_window_by_itself() -> Result<()> {
+    use crate::audio::instruments::Kind as Inst;
+    let mut a = with_windows(2)?;
+    enter(&mut a, 0);
+    a.now.session.tracks[1].lane.sequence = Some(crate::session::sequence::Sequence::new(120, 4));
+    a.now.track = 1;
+    run(&mut a, "go.notes")?;
+    let plays = |a: &mut Studio, kind: Inst| {
+        let q = a.now.session.tracks[1].lane.sequence.as_mut().unwrap();
+        q.play_with(crate::audio::instruments::Patch::new(kind));
+    };
+    plays(&mut a, Inst::Wavetable);
+    let title = |a: &Studio| {
+        let tools = a.midi_tools();
+        let of = |label: &str| tools.iter().find(|t| t.label == label);
+        let page = of("Page").map(|t| t.value.clone());
+        (page, of("Oscillator").map(|t| t.value.clone()))
+    };
+    let turn = |a: &mut Studio, want: &str| -> Result<()> {
+        for _ in 0..12 {
+            if title(a).0.as_deref() == Some(want) {
+                return Ok(());
+            }
+            a.midi_tool(0, 1)?;
+        }
+        panic!("no page {want}, only {:?}", title(a));
+    };
+    // The page with the stack here, that of the second oscillator there.
+    a.open_instrument()?;
+    let first = title(&a).0.unwrap();
+    turn(&mut a, "LFO 1, voices")?;
+    assert!(a.midi_tools().iter().any(|t| t.label == "Stacked voices"));
+    seen(&mut a);
+    a.window_pane(1, 1);
+    a.open_instrument()?;
+    assert_eq!(title(&a).0, Some(first), "it begins at the front");
+    turn(&mut a, "Wavetables")?;
+    let at = a.midi_tools();
+    let at = at.iter().position(|t| t.label == "Oscillator").unwrap();
+    a.midi_tool(at, 1)?;
+    seen(&mut a);
+    for _ in 0..2 {
+        enter(&mut a, 0);
+        assert_eq!(title(&a), (Some("LFO 1, voices".into()), None));
+        enter(&mut a, 1);
+        let there = (Some("Wavetables".into()), Some("2 of 2".into()));
+        assert_eq!(title(&a), there);
+        seen(&mut a);
+    }
+    // One instrument for both of them, whatever it becomes.
+    enter(&mut a, 0);
+    plays(&mut a, Inst::Parts);
+    seen(&mut a);
+    assert!(a.midi_tools().iter().any(|t| t.label == "Page"));
+    enter(&mut a, 1);
+    assert_eq!(a.inst().unwrap().patch.kind, Inst::Parts);
+    seen(&mut a);
+    Ok(())
+}
+
+/// Where the browser, the help and the audio page are comes back with a
+/// profile, also in the next run of the program.
+#[test]
+fn profiles_keep_where_the_browser_the_help_and_the_audio_page_are() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        begin(&mut a, dir.path());
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    let mut a = start()?;
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    // The browser beside the arrangement, the audio page in place of the
+    // devices, and the help over them.
+    press(&mut a, 0, "Ctrl+B")?;
+    press(&mut a, 0, "Esc")?;
+    a.window_pane(1, 1);
+    run(&mut a, "go.audio")?;
+    press(&mut a, 1, "Shift+F1")?;
+    seen(&mut a);
+    let told = topic(&a);
+    assert!(told.starts_with("page.audio"), "{told}");
+    let kept = titles(&a);
+    assert_eq!(kept, ["Arrangement", "Notes, Audio"]);
+    // Settings are looked at in between. They are not kept as the page.
+    run(&mut a, "go.settings")?;
+    a.windows_use("small")?;
+    assert_eq!((browsers(&mut a), helps(&mut a)).0.len(), 1);
+    a.windows_use("dual-edit")?;
+    let check = |a: &mut Studio| {
+        side_by_side(a);
+        assert_eq!(browsers(a), [true, false]);
+        assert_eq!(helps(a), [false, true]);
+        assert_eq!(a.windows.list[1].panes.len(), 2);
+        enter(a, 1);
+        assert_eq!(topic(a), told);
+        assert!(!a.typing());
+    };
+    check(&mut a);
+    a.windows_keep();
+    drop(a);
+    let mut b = start()?;
+    check(&mut b);
+    let pinned = |a: &Studio| a.desk.help.panel.as_ref().is_some_and(|p| p.pinned);
+    assert!(!pinned(&b));
+    b.help_key(help::Key::Pin)?;
+    b.windows_keep();
+    let mut b = start()?;
+    enter(&mut b, 1);
+    assert!(pinned(&b));
+    assert_eq!(titles(&b), kept);
+    // One window remembers the browser and the help, too.
+    b.windows_use("")?;
+    seen(&mut b);
+    if browsers(&mut b) != [true] {
+        press(&mut b, 0, "Ctrl+B")?;
+    }
+    b.windows_keep();
+    let mut c = start()?;
+    assert_eq!(browsers(&mut c), [true]);
+    assert_eq!(c.browser.shown, Some(Spot::Panel));
+    run(&mut c, "display.reset")?;
+    // What was kept by an earlier version still counts.
+    let old = r#"{"at":"dual-mixer","fold":false,"kept":{"dual-mixer":[
+        {"panels":[{"show":"both","page":"devices","share":1.0}]},
+        {"panels":[{"show":"upper","share":1.0},{"show":"lower","page":"library","share":2.0}]}
+    ]}}"#;
+    let old: displays::Store = serde_json::from_str(old)?;
+    assert!(old.valid());
+    c.prefer(|s| s.windows = old);
+    c.windows_start(TWO.to_vec());
+    seen(&mut c);
+    assert_eq!(c.window_ids().len(), 2);
+    Ok(())
+}
+
+/// A window that goes away while its browser tries a preset, or while a form
+/// is filled in, leaves neither half a change nor lost text.
+#[test]
+fn a_window_with_the_browser_on_top_closes_cleanly() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = with_windows(2)?;
+    begin(&mut a, dir.path());
+    enter(&mut a, 0);
+    a.now.track = 0;
+    a.nest_add(New::Module(crate::audio::sound::Kind::Echo), Where::Behind)?;
+    let before = bytes(&a);
+    a.window_pane(1, 1);
+    run(&mut a, "go.device")?;
+    press(&mut a, 1, "Ctrl+Shift+J")?;
+    settle(&mut a)?;
+    assert!(a.browser_over());
+    press(&mut a, 1, "Down")?;
+    settle(&mut a)?;
+    a.window_close(a.window_ids()[1])?;
+    assert!(!a.browser_over());
+    assert!(bytes(&a) == before, "the preset that was tried stayed");
+    // The form for a new preset goes on in the main window.
+    a.window_open(2)?;
+    side_by_side(&mut a);
+    a.window_pane(1, 1);
+    run(&mut a, "go.device")?;
+    press(&mut a, 1, "Ctrl+Shift+K")?;
+    a.type_text(" Harbour")?;
+    let ids = a.window_ids();
+    enter(&mut a, 0);
+    assert!(!a.browser_over());
+    a.window_close(ids[1])?;
+    seen(&mut a);
+    assert!(a.browser_over() && a.typing());
+    let form = a.browser.form.as_ref().context("no form")?;
+    assert!(form.fields.iter().any(|f| f.text.contains("Harbour")));
+    press(&mut a, 0, "Esc")?;
+    assert!(!a.browser_over());
+    Ok(())
+}
+
+/// The new parts fit into every profile and size, with the help and the
+/// browser open.
+#[test]
+fn help_and_browser_are_inside_every_window() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for id in PROFILES {
+        for size in [(1440, 900), (1160, 740), (990, 560)] {
+            let mut a = wide(12)?;
+            begin(&mut a, dir.path());
+            a.windows_start(TWO.to_vec());
+            a.windows_use(id)?;
+            side_by_side(&mut a);
+            all(&mut a, size);
+            for k in ["Ctrl+Shift+W", "Esc", "Ctrl+B", "Shift+F1", "Shift+F8"] {
+                press(&mut a, 0, k)?;
+                all(&mut a, size);
+                settle(&mut a)?;
+                for w in 0..a.window_ids().len() {
+                    for h in a.window_hits(w) {
+                        if !matches!(h.action, Action::Library(_) | Action::Help(_)) {
+                            continue;
+                        }
+                        let inside = h.x >= -0.5
+                            && h.y >= -0.5
+                            && h.x + h.w <= size.0 as f32 + 0.5
+                            && h.y + h.h <= size.1 as f32 + 0.5;
+                        let what = format!("{id} {size:?} {k}: {h:?}");
+                        assert!(inside || (size.1 < 700 && !a.touch()), "{what}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Another project comes into the same windows, with the browser, the help and
+/// the audio page where they are.
+#[test]
+fn projects_change_under_the_browser_the_help_and_the_audio_page() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = with_windows(3)?;
+    begin(&mut a, dir.path());
+    // A project without edits would make way for the next one.
+    tap(&mut a, 1, Mute(3))?;
+    let last = a.windows.list[2].panes.len() - 1;
+    a.window_pane(2, last);
+    run(&mut a, "go.audio")?;
+    press(&mut a, 2, "Shift+F1")?;
+    a.window_pane(1, 0);
+    press(&mut a, 1, "Ctrl+B")?;
+    press(&mut a, 1, "Esc")?;
+    enter(&mut a, 0);
+    let shown = titles(&a);
+    assert!(shown[2].contains("Audio"), "{shown:?}");
+    a.tab_open(wide(2)?)?;
+    a.windows_settle();
+    for (tab, tracks) in [(1, 2), (0, 12), (1, 2)] {
+        a.tab_show(tab)?;
+        a.windows_settle();
+        assert_eq!(browsers(&mut a), [false, true, false]);
+        assert_eq!(helps(&mut a), [false, false, true]);
+        assert_eq!(
+            (a.now.session.tracks.len(), titles(&a)),
+            (tracks, shown.clone())
+        );
+        // From any of the windows.
+        enter(&mut a, tab + 1);
+    }
+    // The browser works on the project that is here now.
+    a.now.track = 1;
+    let count = |a: &Studio| a.now.session.tracks[1].lane.sound.len();
+    let before = count(&a);
+    enter(&mut a, 0);
+    press(&mut a, 1, "Ctrl+B")?;
+    if !a.typing() {
+        press(&mut a, 1, "Ctrl+B")?;
+    }
+    search(&mut a, "echo")?;
+    press(&mut a, 1, "Enter")?;
+    settle(&mut a)?;
+    assert!(count(&a) > before, "{}", a.status);
+    Ok(())
+}
+
+/// The tools of the arrangement keep apart beside the browser, however small
+/// that leaves it.
+#[test]
+fn tools_beside_the_browser_do_not_overlap() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for id in ["", "small", "tablet"] {
+        for size in [(1440, 900), (1160, 740), (990, 560)] {
+            let mut a = wide(4)?;
+            begin(&mut a, dir.path());
+            a.windows_start(TWO.to_vec());
+            a.windows_use(id)?;
+            run(&mut a, "view.arrange")?;
+            all(&mut a, size);
+            press(&mut a, 0, "Ctrl+B")?;
+            all(&mut a, size);
+            let tools = [
+                Snap, Split, Duplicate, Delete, Previous, Next, ZoomOut, ZoomIn, Fit,
+            ];
+            let hits = a.window_hits(0);
+            let hits = hits.iter().filter(|h| tools.contains(&h.action));
+            // In one row, which leaves out the same in the bar for touch.
+            let mut row: Vec<_> = hits.filter(|h| h.h < 30.).collect();
+            row.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert!(row.len() >= 6, "{id} {size:?}: {row:?}");
+            for two in row.windows(2) {
+                let same = (two[0].y - two[1].y).abs() < 1.;
+                let apart = two[0].x + two[0].w <= two[1].x + 0.5;
+                assert!(!same || apart, "{id} {size:?}: {two:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The crossfader and the cue in one window, what is bounced in another, and
+/// a profile that remembers both.
+#[test]
+fn the_cue_page_and_the_bounce_page_stay_in_their_windows() -> Result<()> {
+    let mut a = with_windows(3)?;
+    a.window_pane(1, 1);
+    run(&mut a, "go.cue")?;
+    a.window_pane(2, 0);
+    run(&mut a, "bounce.page")?;
+    seen(&mut a);
+    let named = titles(&a);
+    assert!(named[1].ends_with("Cue"), "{named:?}");
+    assert!(named[2].contains("Bounce"), "{named:?}");
+    // The main window goes through the pages that these stand in for.
+    enter(&mut a, 0);
+    for (id, name) in [("go.session", "Session"), ("go.clip", "Clip")] {
+        run(&mut a, id)?;
+        seen(&mut a);
+        let now = titles(&a);
+        assert!(now[0].ends_with(name), "{now:?}");
+        assert_eq!(now[1..], named[1..]);
+        assert!(!a.phones.open && !a.printer.page);
+    }
+    // Each has its own tools, and they work on the one project.
+    enter(&mut a, 1);
+    assert!(a.phones.open && !a.printer.page);
+    press(&mut a, 1, "Tab")?;
+    press(&mut a, 1, "Right")?;
+    seen(&mut a);
+    enter(&mut a, 2);
+    assert!(a.printer.page && !a.phones.open);
+
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    let mut a = start()?;
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    a.window_pane(1, 1);
+    run(&mut a, "go.cue")?;
+    seen(&mut a);
+    let kept = titles(&a);
+    assert_eq!(kept, ["Arrangement", "Notes, Cue"]);
+    a.windows_use("small")?;
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    assert_eq!(titles(&a), kept);
+    // Settings are looked at in between, and are not kept as the page.
+    a.window_pane(1, 1);
+    run(&mut a, "go.settings")?;
+    a.windows_keep();
+    let mut a = start()?;
+    assert_eq!(titles(&a), kept);
+    a.window_pane(1, 0);
+    run(&mut a, "bounce.page")?;
+    seen(&mut a);
+    let kept = titles(&a);
+    assert!(
+        kept[1].contains("Bounce") && kept[1].contains("Cue"),
+        "{kept:?}"
+    );
+    a.windows_keep();
+    drop(a);
+    let a = start()?;
+    assert_eq!(titles(&a), kept);
+    Ok(())
+}
+/// A comment is written in one window while the others go on, and is lost with
+/// none of them.
+#[test]
+fn a_comment_is_written_in_one_window_and_the_others_go_on() -> Result<()> {
+    let mut a = with_windows(2)?;
+    enter(&mut a, 0);
+    a.pick_tracks(vec![1]);
+    (a.arrange.focus, a.arrange.on) = (true, arrange::On::Tracks);
+    press(&mut a, 0, "Ctrl+Alt+Q")?;
+    assert!(a.commenting());
+    a.type_text("Too loud")?;
+    let writes = |a: &mut Studio| having(a, |x| matches!(x, Action::Overlay(Spot::Field)));
+    use crate::bridge::Spot;
+    assert_eq!(writes(&mut a), [true, false]);
+    enter(&mut a, 1);
+    assert!(!a.commenting());
+    // Something else changes there, but not what the comment is about.
+    a.arrange_mark("Mute", |s| {
+        s.tracks[0].lane.mute ^= true;
+        Ok(())
+    })?;
+    seen(&mut a);
+    enter(&mut a, 0);
+    assert!(a.commenting());
+    press(&mut a, 0, "Ctrl+Enter")?;
+    assert_eq!(a.now.session.tracks[1].lane.comment, "Too loud");
+    // Another track in its place does not get what was meant for this one.
+    press(&mut a, 0, "Ctrl+Alt+Q")?;
+    a.type_text(" indeed")?;
+    enter(&mut a, 1);
+    a.arrange_mark("Remove", |s| {
+        s.tracks.remove(1);
+        Ok(())
+    })?;
+    seen(&mut a);
+    enter(&mut a, 0);
+    let said = press(&mut a, 0, "Ctrl+Enter").unwrap_err().to_string();
+    assert!(said.contains("another window"), "{said}");
+    assert!(a.commenting(), "the text is still there");
+    press(&mut a, 0, "Esc")?;
+    // The text goes to the main window when its own closes.
+    enter(&mut a, 1);
+    press(&mut a, 1, "Ctrl+Alt+Shift+Q")?;
+    a.type_text("Half a word")?;
+    let id = a.window_ids()[1];
+    a.window_close(id)?;
+    seen(&mut a);
+    enter(&mut a, 0);
+    assert!(a.commenting());
+    press(&mut a, 0, "Ctrl+Enter")?;
+    assert_eq!(a.now.session.info.comments, "Half a word");
+    Ok(())
+}

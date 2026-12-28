@@ -204,15 +204,19 @@ impl Graph {
     pub(in crate::audio) fn plug_in(&mut self) {
         let lead = self.lead() as i64;
         for s in &mut self.sources {
-            for tap in &mut s.outboard {
-                // A note has to leave as much earlier as the mix is behind, but
-                // what comes back waits for no device ahead of it.
-                tap.early = lead - s.rack.before(tap.module()) as i64;
-            }
+            s.each(Way::default(), &mut |way, s| {
+                for tap in &mut s.outboard {
+                    // A note has to leave as much earlier as the mix is behind,
+                    // but what comes back waits for no device ahead of it.
+                    tap.early = lead - s.rack.before(tap.module()) as i64;
+                    tap.way = way;
+                }
+            });
         }
         let Some(bay) = bay::current() else { return };
         for (i, s) in self.sources.iter_mut().enumerate() {
-            s.rack.plug(automation::Owner::Track(i), &bay);
+            let owner = automation::Owner::Track(i);
+            s.each(Way::default(), &mut |way, s| s.rack.plug(owner, way, &bay));
         }
         if let Some(router) = &mut self.router {
             router.plug(&bay);

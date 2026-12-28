@@ -12,7 +12,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
 };
-pub use wire::{Midi, Opened, Output, Wanted};
+pub use wire::{Midi, Nudge, Opened, Output, Wanted};
 
 pub const SCAN: u8 = 1;
 pub const OPEN: u8 = 2;
@@ -50,6 +50,9 @@ pub const PRESETS: u8 = 19;
 pub const PRESET: u8 = 20;
 /// What the plugin is and has, as `Opened`.
 pub const DESCRIBE: u8 = 21;
+/// Numbers the notes of the next block, and says how far parameters are moved
+/// for single notes in it. It goes ahead of all else that belongs to a block.
+pub const VOICED: u8 = 22;
 /// The number of the other connection, for `LIVE`.
 pub const SECOND: &str = "TRACKCRAFT_PLUGIN_SOCKET";
 /// The engine's rate, whatever the audio device runs at.
@@ -180,6 +183,9 @@ pub struct Note {
     pub at: u16,
     pub key: u8,
     pub velocity: u8,
+    /// Tells it apart from others on its key. None if it is below zero, and a
+    /// key that comes up then ends all of them.
+    pub id: i32,
 }
 
 /// One block of audio with everything around it.
@@ -197,6 +203,8 @@ pub struct Block<'a> {
     pub wanted: usize,
     /// Notes and controllers from the plugin.
     pub heard: &'a mut Vec<Midi>,
+    /// Numbers of notes that have fallen silent.
+    pub ended: &'a mut Vec<i32>,
 }
 impl Block<'_> {
     pub fn collect(&mut self, buses: &[Bus]) {
@@ -222,6 +230,9 @@ pub trait Effect: View + Send + Sync {
     /// What held notes do within the next block, in time order. What a note
     /// starts with comes on the frame of its attack.
     fn express(&self, touches: &[Touch]);
+    /// How far parameters are moved for single notes within the next block, in
+    /// time order. Only for what it says can be moved like that.
+    fn nudge(&self, _nudges: &[Nudge]) {}
     fn process(&self, block: &mut Block<'_>, clock: &Clock) -> Result<()>;
     fn instrument(&self) -> bool;
     fn set(&self, id: u32, value: f64);
@@ -470,6 +481,10 @@ pub struct Player {
     pub clock: Clock,
     outs: Vec<f32>,
     heard: Vec<Midi>,
+    ended: Vec<i32>,
+    /// Numbers of the notes in the next block, if they have any.
+    ids: Vec<i32>,
+    nudges: Vec<Nudge>,
 }
 
 /// Keys the plugin still holds. Not every plugin silences its voices when it is
@@ -487,15 +502,17 @@ impl Keys {
                 at: 0,
                 key,
                 velocity: 0,
+                id: -1,
             }));
     }
-    fn read(&mut self, data: &[u8], frames: usize) -> Result<()> {
+    fn read(&mut self, data: &[u8], frames: usize, ids: &[i32]) -> Result<()> {
         let mut last = 0;
-        for e in data.chunks_exact(4) {
+        for (i, e) in data.chunks_exact(4).enumerate() {
             let note = Note {
                 at: u16::from_ne_bytes([e[0], e[1]]),
                 key: e[2],
                 velocity: e[3],
+                id: ids.get(i).copied().unwrap_or(-1),
             };
             ensure!(
                 note.at >= last
@@ -534,6 +551,7 @@ impl Player {
             effect.set(id, value);
         }
         let began = Instant::now();
+        let numbered = op == VOICED;
         let mut reply = self.block(effect, op, data, &also)?;
         let frames = reply.len() / 8;
         let took = began.elapsed().as_secs_f64();
@@ -543,6 +561,7 @@ impl Player {
             latency: effect.latency(),
             tail: effect.tail(),
             load: (took * RATE / frames.max(1) as f64) as f32,
+            ended: numbered.then_some(&self.ended),
         };
         back.write(&mut reply);
         Ok(reply)
@@ -554,6 +573,16 @@ impl Player {
         data: &[u8],
         also: &wire::Also<'_>,
     ) -> Result<Vec<u8>> {
+        if op == VOICED {
+            let rest = wire::nudges(data, &mut self.ids, &mut self.nudges)?;
+            ensure!(effect.instrument(), "Invalid plugin notes");
+            effect.nudge(&self.nudges);
+            let (&op, rest) = rest.split_first().context("Invalid plugin block")?;
+            ensure!(op != VOICED, "Invalid plugin block");
+            let done = self.block(effect, op, rest, also);
+            self.ids.clear();
+            return done;
+        }
         if op == EXPRESS {
             let (count, rest) = data.split_at_checked(4).context("Invalid plugin block")?;
             let count = u32::from_ne_bytes(count.try_into()?) as usize;
@@ -628,7 +657,7 @@ impl Player {
                 && also.side.as_ref().is_none_or(|s| s.len() == pcm.len()),
             "Invalid plugin block"
         );
-        self.keys.read(notes, frames)?;
+        self.keys.read(notes, frames, &self.ids)?;
         for m in &also.midi {
             // Keys played by hand have to come up after a jump as well.
             let bit = 1 << (m.data[1] & 127);
@@ -639,6 +668,7 @@ impl Player {
             }
         }
         self.heard.clear();
+        self.ended.clear();
         effect.process(
             &mut Block {
                 pcm: &mut pcm,
@@ -648,6 +678,7 @@ impl Player {
                 outs: &mut self.outs,
                 wanted: also.outs,
                 heard: &mut self.heard,
+                ended: &mut self.ended,
             },
             &self.clock,
         )?;
@@ -676,6 +707,7 @@ impl Player {
                 outs: &mut self.outs,
                 wanted: 0,
                 heard: &mut self.heard,
+                ended: &mut self.ended,
             },
             &self.clock,
         );
@@ -810,7 +842,7 @@ impl Served {
         let effect = self.effect.as_ref().context("No plugin is open")?;
         let effect = effect.as_ref();
         match op {
-            PROCESS | AUTOMATE | EXPRESS | ALSO => {
+            PROCESS | AUTOMATE | EXPRESS | VOICED | ALSO => {
                 effect.tend()?;
                 self.player.play(effect, op, data)
             }

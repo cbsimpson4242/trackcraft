@@ -251,6 +251,9 @@ impl Graph {
                             }
                             if let Some(stage) = stage {
                                 stage.load(i, strip.stem(frames));
+                                if let Some(raw) = &mut source.raw {
+                                    stage.load_raw(i, raw.take(frames));
+                                }
                             }
                             if let Some(costs) = costs {
                                 costs.add(i, began);

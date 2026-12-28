@@ -203,7 +203,9 @@ impl Stage {
     }
     /// Devices as they would sound on the chosen track, or with a few notes.
     fn devices(&self, kind: Kind, rack: &Rack, bass: bool) -> Result<Show> {
-        let plays = rack.voice.is_some() || rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
+        let plays = rack.voice.is_some()
+            || rack.rigged().is_some()
+            || rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
         if let (Kind::Drum, Some((kit, bank))) = (kind, &rack.pad) {
             let rack = Rack {
                 voice: Some(Voice::Collected(kit.clone(), bank.clone())),
@@ -222,7 +224,7 @@ impl Stage {
         };
         let (s, len) = match own {
             Some((mut s, len)) => {
-                let put = match plays && rack.count() == 1 {
+                let put = match plays && (rack.count() == 1 || rack.count() == rack.held()) {
                     true => Put::Instead {
                         old: Which::Voice,
                         keep: false,
@@ -425,7 +427,7 @@ impl Studio {
             return Ok(());
         }
         if let (true, Some(goal)) = (self.trial_on(), &self.browser.goal) {
-            return self.hear_track(goal.owner);
+            return self.hear_track(goal.site.owner);
         }
         let item = self
             .browser

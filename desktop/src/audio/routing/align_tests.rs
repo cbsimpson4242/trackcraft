@@ -2,6 +2,7 @@
 //! Latency, sidechain keys and live edits through whole sessions.
 use super::{super::Graph, *};
 use crate::audio::sound::{impulse, presets, tap::Tap, Kind, Module, Patch};
+use crate::session::rig::Way;
 use hound::WavWriter;
 use std::sync::Arc;
 
@@ -326,10 +327,10 @@ fn running_sounds_take_new_values_and_show_themselves() -> Result<()> {
     let mut block = [[0.; 2]; BLOCK];
     let taps: Vec<_> = (0..2).map(|_| Arc::new(Tap::default())).collect();
     graph.watch(&vec![
-        (Place::Track(0), 0, taps[0].clone()),
-        (Place::Bus(0), 0, taps[1].clone()),
+        (Place::Track(0), Way::default(), 0, taps[0].clone()),
+        (Place::Bus(0), Way::default(), 0, taps[1].clone()),
         // Nothing there: ignored.
-        (Place::Bus(7), 0, taps[1].clone()),
+        (Place::Bus(7), Way::default(), 0, taps[1].clone()),
     ]);
     graph.block(&mut block)?;
     assert_eq!([taps[0].count(), taps[1].count()], [BLOCK as u64; 2]);
@@ -339,10 +340,12 @@ fn running_sounds_take_new_values_and_show_themselves() -> Result<()> {
     let change = |new: &Patch, old: &Patch| new.changes(old).unwrap();
     graph.set_sound(
         Place::Track(0),
+        Way::default(),
         &change(&s.tracks[0].lane.sound, &old.tracks[0].lane.sound),
     );
     graph.set_sound(
         Place::Bus(0),
+        Way::default(),
         &change(&s.routing.buses[0].effects, &old.routing.buses[0].effects),
     );
     for _ in 0..40 {

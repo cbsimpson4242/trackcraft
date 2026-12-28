@@ -198,9 +198,13 @@ pub fn needed(
 /// Whether a parameter acts ahead of the devices of a track, and so is part of
 /// what is printed there, `notes` if the track plays any.
 pub fn printed_with(p: &automation::Param, notes: bool) -> bool {
-    use automation::Param::{Node, NoteNode, Notes};
+    use automation::Param::{Edge, Node, NoteNode, Notes, Rig, Within};
     // The patch of a track with notes is its instrument.
-    p.played() || matches!(p, Notes { .. } | NoteNode { .. }) || notes && matches!(p, Node { .. })
+    p.played()
+        // Chains sound ahead of the devices of the track.
+        || matches!(p, Within { .. } | Rig(_) | Edge { .. })
+        || matches!(p, Notes { .. } | NoteNode { .. })
+        || notes && matches!(p, Node { .. })
 }
 /// Whether a track sounds without being switched on for a bounce.
 pub fn sounds(s: &Session, track: usize) -> bool {
@@ -264,6 +268,13 @@ impl Port {
         if let (Point::Strip, Some(i), Some(_)) = (tap.point, sole(s, tap), side(s, tap)) {
             return Ok(Self::Post(i));
         }
+        let bus = |g: &mut Graph, id: u16| -> Result<Self> {
+            let i = node(id).context("This bus is gone")?;
+            if let Some(router) = &mut g.router {
+                router.lay_bare(i);
+            }
+            Ok(Self::Bus(i))
+        };
         Ok(match (tap.spot, tap.point) {
             (Spot::Track(i), Point::Raw) => {
                 let source = g.sources.get_mut(i).context("Choose a track")?;
@@ -280,7 +291,9 @@ impl Port {
                 } else {
                     0
                 };
-                Self::Ear(i, late + fed)
+                // Chains that wait for other tracks are late as well.
+                let chains = source.rig.as_ref().map_or(0, |r| r.late as u64);
+                Self::Ear(i, late + fed + chains)
             }
             (Spot::Track(i), Point::Devices) => {
                 g.mixer.keep(i);
@@ -293,11 +306,9 @@ impl Port {
             }
             (Spot::Track(i), Point::Strip) => Self::Nodes(vec![i]),
             (Spot::Bus(id), Point::Strip) => Self::Nodes(vec![node(id).context("No such bus")?]),
-            (Spot::Bus(id), _) => Self::Bus(node(id).context("This bus is gone")?),
+            (Spot::Bus(id), _) => bus(g, id)?,
             (Spot::Folder(id), point) => match s.folder(id).map(|f| f.bus) {
-                Some(bus) if bus != 0 && point != Point::Strip => {
-                    Self::Bus(node(bus).context("This bus is gone")?)
-                }
+                Some(own) if own != 0 && point != Point::Strip => bus(g, own)?,
                 _ => Self::Nodes(folder_nodes(s, id)),
             },
         })
@@ -332,7 +343,7 @@ impl Port {
                 let Some(router) = &g.router else {
                     return first;
                 };
-                out.extend_from_slice(&router.pre(*i)[..len]);
+                out.extend_from_slice(&router.bare(*i)[..len]);
                 first - router.late(*i).0 as i64
             }
             Self::Post(i) => {
@@ -721,7 +732,9 @@ impl Graph {
         });
         let hosts = self.sources.iter().filter_map(|s| s.host.as_ref());
         let hosts = hosts.map(|h| h.latency() as u64).max().unwrap_or(0);
-        lead as u64 + hosts + 4 * BLOCK as u64
+        let rigs = self.sources.iter().filter_map(|s| s.rig.as_ref());
+        let rigs = rigs.map(|r| r.late as u64).max().unwrap_or(0);
+        lead as u64 + hosts + rigs + 4 * BLOCK as u64
     }
 }
 

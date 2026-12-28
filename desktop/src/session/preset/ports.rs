@@ -7,7 +7,7 @@
 //! the user's own word for what is connected there. That is what a preset keeps.
 //! Where it is loaded, a port that the user calls the same is taken. Without one
 //! the choice is open, as on a new device.
-use super::{content::Content, rack::Rack};
+use super::{content::Content, rig};
 use crate::audio::{
     io::{bay, Jack, Side},
     routing::Output,
@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Tie {
     pub device: u16,
+    /// The chains that lead to it, where it is in an instrument container.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub way: Vec<u16>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub send: String,
     #[serde(rename = "return", skip_serializing_if = "String::is_empty")]
@@ -45,29 +48,17 @@ impl Ports {
     }
 }
 /// Where a hardware device has its send and its return.
-fn places(kind: Kind) -> (Option<usize>, Option<usize>) {
+pub(super) fn places(kind: Kind) -> (Option<usize>, Option<usize>) {
     let at = |name: &str| kind.specs().iter().position(|s| s.name == name);
     match bay::hardware(kind) {
         true => (at("Send to"), at("Return")),
         false => (None, None),
     }
 }
-fn each(list: &mut [Module], f: &mut impl FnMut(&mut Module)) {
+pub(super) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
     for m in list {
         f(m);
         m.chains.iter_mut().for_each(|c| each(c, f));
-    }
-}
-impl Rack {
-    /// No device knows where it is connected.
-    pub(super) fn unplug(&mut self) {
-        each(&mut self.sound.modules, &mut |m| {
-            m.port = None;
-            let (send, back) = places(m.kind);
-            for at in [send, back].into_iter().flatten() {
-                m.params[at] = Jack::code(None);
-            }
-        });
     }
 }
 impl Content {
@@ -87,7 +78,7 @@ impl Content {
             t.unplug();
         }
         let Some(rack) = self.rack_mut() else { return };
-        each(&mut rack.sound.modules, &mut |m| {
+        rig::wired(rack, &mut |way, m| {
             let (send, back) = places(m.kind);
             let name = |side, at: Option<usize>| {
                 let jack = at.and_then(|at| Jack::of_code(m.params[at]));
@@ -95,6 +86,7 @@ impl Content {
             };
             let tie = Tie {
                 device: m.id,
+                way: way.to_vec(),
                 send: name(outputs, send),
                 back: name(inputs, back),
             };
@@ -102,7 +94,7 @@ impl Content {
                 ports.devices.push(tie);
             }
         });
-        rack.unplug();
+        rig::wired(rack, &mut |_, m| rig::unplug(m));
         rack.ports = ports;
     }
     /// Take the ports that have those names here. What is not here is left open
@@ -118,8 +110,9 @@ impl Content {
             }
             jack
         };
-        each(&mut rack.sound.modules, &mut |m| {
-            let Some(tie) = ports.devices.iter().find(|t| t.device == m.id) else {
+        rig::wired(rack, &mut |way, m| {
+            let mut ties = ports.devices.iter();
+            let Some(tie) = ties.find(|t| t.device == m.id && t.way == way) else {
                 return;
             };
             let (send, back) = places(m.kind);

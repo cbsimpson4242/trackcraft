@@ -5,10 +5,10 @@ use crate::{
         arrange, browser, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, help, inspector, launch, layout, mixer, modulation, pace, patch, piano,
-        projects,
+        device, envelope, help, inspector, launch, layout, mixer, modulation, nest, pace, patch,
+        piano, projects,
         roll::{self, Part},
-        sampler,
+        sampler, windows,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +43,7 @@ pub enum Action {
     Device(device::Part),   // sound devices
     Patch(patch::Part),     // patch canvas
     Sway(modulation::Part), // modulators
+    Nest(nest::Part),       // the list of all devices, and layers of containers
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),
@@ -54,6 +55,8 @@ pub enum Action {
     Project(projects::Part),
     Piano(piano::Part),
     Tempo(pace::Part),
+    /// What is around the panels where a program has several windows.
+    Window(windows::Part),
     Tool(usize),
     /// A pad or zone on an instrument page.
     Cell(usize),

@@ -22,7 +22,7 @@ use super::{
     *,
 };
 use automation::Owner;
-use session::control::Output;
+use session::{control::Output, rig::Way};
 use sound::{Kind, Module};
 use std::{
     cell::RefCell,
@@ -47,6 +47,8 @@ const RING: usize = (HEAD + LATEST + 4 * BLOCK).next_power_of_two();
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     pub owner: Owner,
+    /// The way to its chain, in the instrument containers of a track.
+    pub way: Way,
     pub module: u16,
     /// Where it sends its input, if it does.
     pub to: Option<Jack>,
@@ -65,7 +67,7 @@ fn setting(m: &Module, name: &str) -> f32 {
     at.and_then(|i| m.params.get(i)).copied().unwrap_or(0.)
 }
 impl Spot {
-    pub fn of(owner: Owner, m: &Module) -> Self {
+    pub fn of(owner: Owner, way: Way, m: &Module) -> Self {
         let notes = (m.kind == Kind::HardwareSynth).then(|| Output {
             port: m.port.clone().unwrap_or_default(),
             channel: (setting(m, "Channel").round() as u8).clamp(1, 16) - 1,
@@ -73,6 +75,7 @@ impl Spot {
         });
         Self {
             owner,
+            way,
             module: m.id,
             to: Jack::of_code(setting(m, "Send to")),
             from: Jack::of_code(setting(m, "Return")),
@@ -81,40 +84,55 @@ impl Spot {
         }
     }
 }
-/// Switch the hardware of a patch off, for a copy that plays by itself.
-pub fn silence(patch: &mut sound::Patch) {
+/// Switch the hardware of a track off, for a copy that plays by itself.
+pub fn silence(lane: &mut session::Lane) {
     fn walk(list: &mut [Module]) {
         for m in list {
             m.on &= !hardware(m.kind);
             m.chains.iter_mut().for_each(|c| walk(c));
         }
     }
-    walk(&mut patch.modules);
+    lane.lanes_mut(&mut |l| walk(&mut l.sound.modules));
 }
 /// Hardware devices of a patch that are on and not deactivated, wherever they
 /// are nested. Only these take up connectors.
-pub fn within(owner: Owner, patch: &sound::Patch) -> Vec<Spot> {
-    fn walk(owner: Owner, list: &[Module], all: &mut Vec<Spot>) {
+pub fn within(owner: Owner, way: Way, patch: &sound::Patch) -> Vec<Spot> {
+    fn walk(owner: Owner, way: Way, list: &[Module], all: &mut Vec<Spot>) {
         for m in list.iter().filter(|m| m.on && !m.off) {
             if hardware(m.kind) {
-                all.push(Spot::of(owner, m));
+                all.push(Spot::of(owner, way, m));
             }
-            m.chains.iter().for_each(|c| walk(owner, c, all));
+            m.chains.iter().for_each(|c| walk(owner, way, c, all));
         }
     }
     let mut all = vec![];
     if patch.enabled {
-        walk(owner, &patch.modules, &mut all);
+        walk(owner, way, &patch.modules, &mut all);
     }
+    all
+}
+/// Those of a track, also in the chains of its instrument containers.
+pub fn on_track(track: usize, lane: &session::Lane) -> Vec<Spot> {
+    fn walk(track: usize, way: Way, lane: &session::Lane, all: &mut Vec<Spot>) {
+        all.extend(within(Owner::Track(track), way, &lane.sound));
+        // An instrument outside plays instead of the container.
+        let rig = lane.rig.as_ref().filter(|_| lane.midi.output.is_none());
+        let cells = rig.into_iter().filter(|r| r.plays()).flat_map(|r| &r.cells);
+        for c in cells.filter(|c| c.plays()) {
+            walk(track, way.then(c.id), &c.lane, all);
+        }
+    }
+    let mut all = vec![];
+    walk(track, Way::default(), lane, &mut all);
     all
 }
 /// Those of a whole project.
 pub fn spots(s: &Session) -> Vec<Spot> {
     let tracks = s.tracks.iter().enumerate();
     let tracks = tracks.filter(|(_, t)| !t.lane.rest.track);
-    let tracks = tracks.flat_map(|(i, t)| within(Owner::Track(i), &t.lane.sound));
+    let tracks = tracks.flat_map(|(i, t)| on_track(i, &t.lane));
     let buses = s.routing.buses.iter().filter(|b| !b.off);
-    let buses = buses.flat_map(|b| within(Owner::Bus(b.id), &b.effects));
+    let buses = buses.flat_map(|b| within(Owner::Bus(b.id), Way::default(), &b.effects));
     tracks.chain(buses).collect()
 }
 /// What the user calls a track or a bus.
@@ -217,9 +235,9 @@ impl Bay {
         self.now.store(origin, Relaxed);
         self.origin.store(origin, Relaxed);
     }
-    pub fn find(&self, owner: Owner, module: u16) -> Option<Arc<Loop>> {
+    pub fn find(&self, owner: Owner, way: Way, module: u16) -> Option<Arc<Loop>> {
         let mut all = self.loops.iter();
-        all.find(|l| (l.spot.owner, l.spot.module) == (owner, module))
+        all.find(|l| (l.spot.owner, l.spot.way, l.spot.module) == (owner, way, module))
             .cloned()
     }
     /// Whether anything outside is sent notes.

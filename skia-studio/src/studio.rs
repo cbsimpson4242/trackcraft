@@ -28,6 +28,8 @@ mod control;
 pub mod controls;
 #[path = "studio/cue.rs"]
 pub mod cue;
+#[path = "studio/displays.rs"]
+pub mod displays;
 #[cfg(test)]
 #[path = "studio/draw_tests.rs"]
 mod draw_tests;
@@ -83,6 +85,8 @@ pub mod mixer;
 mod modular;
 #[path = "studio/modulation.rs"]
 pub mod modulation;
+#[path = "studio/nest.rs"]
+pub mod nest;
 #[path = "studio/tempo.rs"]
 pub mod pace;
 #[cfg(test)]
@@ -125,6 +129,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
+#[path = "studio/windows.rs"]
+pub mod windows;
 #[path = "studio/wires.rs"]
 mod wires;
 pub use midi::{
@@ -240,6 +246,7 @@ pub struct Studio {
     phones: cue::Listening,
     manners: manners::Manners,
     shelf: projects::Shelf,
+    windows: windows::Windows,
     layout: layout::Layout,
     arrange: arrange::Arrange,
     inspector: inspector::Inspector,
@@ -270,6 +277,7 @@ pub struct Studio {
     pub(crate) browser: browser::Browser,
     routing: routing::Editor,
     routes: bool,
+    nest: nest::Nest,
     modular: modular::Editor,
     patch: patch::Canvas,
     sway: modulation::Rig,
@@ -367,6 +375,7 @@ impl Studio {
             phones: Default::default(),
             manners: Default::default(),
             shelf: Default::default(),
+            windows: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
             inspector: Default::default(),
@@ -393,6 +402,7 @@ impl Studio {
             browser: Default::default(),
             routing: Default::default(),
             routes: false,
+            nest: Default::default(),
             modular: Default::default(),
             patch: Default::default(),
             sway: Default::default(),
@@ -525,6 +535,7 @@ impl Studio {
         session::expression::restock();
         self.panel_tick()?;
         self.bounce_tick()?;
+        self.tree_tick();
         self.mix_tick()?;
         self.hosted_tick();
         self.engine_tick();
@@ -572,6 +583,7 @@ impl Studio {
         self.wave_tick()?;
         self.roll_tick();
         self.piano_tick();
+        self.windows_tick();
         self.help_tick();
         self.midi_tick()
     }
@@ -737,6 +749,9 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            if let Action::Window(part) = hit.action {
+                return self.window_part(part, y);
+            }
             if let Action::Help(part) = hit.action {
                 return self.help_press(part, x);
             }
@@ -762,7 +777,8 @@ impl Studio {
                     return self.head_press(session::folders::Row::Track(i), x, y);
                 }
             }
-            let fine = [controls::Sheet::Instrument, controls::Sheet::Modulators];
+            use controls::Sheet;
+            let fine = [Sheet::Instrument, Sheet::Container, Sheet::Modulators];
             let steps = self.sway.assign || self.sheet().is_some_and(|s| fine.contains(&s));
             let wanted = mods.alt || mods.ctrl && !steps;
             if let (true, Some((owner, p))) = (wanted, self.parameter(hit.action)) {
@@ -802,6 +818,10 @@ impl Studio {
             if let Device(part) = hit.action {
                 self.focus_panel();
                 return self.device_press(part, x, y);
+            }
+            if let Action::Nest(part) = hit.action {
+                self.focus_panel();
+                return self.nest_press(part, hit, x, y);
             }
             if let Action::Sampler(part) = hit.action {
                 self.focus_panel();
@@ -921,6 +941,7 @@ impl Studio {
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
             || self.more_motion(x, y)
+            || self.nest_motion(x, y)
             || self.tab_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
@@ -1054,6 +1075,7 @@ impl Studio {
         self.grid_release()?;
         self.device_release()?;
         self.more_release()?;
+        self.nest_release()?;
         self.patch_release()?;
         if self.inspect_release()? || self.mixer_release()? || self.arrange_release()? {
             return Ok(());

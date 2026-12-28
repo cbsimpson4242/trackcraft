@@ -36,7 +36,8 @@ fn book_size(w: f32, h: f32) -> (f32, f32) {
 }
 /// Rows of the lists that a window this high has room for.
 pub fn book_rows(h: f32) -> usize {
-    let (_, h) = book_size(1160., h.max(560.));
+    // Before the first drawing nobody knows how high the window is.
+    let (_, h) = book_size(1160., if h < 300. { 560. } else { h });
     ((h - ABOVE - BELOW - 8.) / ROW).max(1.) as usize
 }
 pub fn key_rows(h: f32) -> usize {
@@ -420,9 +421,12 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let texts = &g.texts;
     let wide = width(v, w);
     // The browser at the right stays in view.
-    let right = w - v.studio.browser_width() - wide;
+    let right = w - v.studio.browser_side() - wide;
     let x = d.px(if p.right { right.max(0.) } else { 0. });
-    let (y, tall) = (TOP, h - TOP - FOOT);
+    let (y, tall) = match v.studio.touch() {
+        true => (window::ABOVE, h - window::ABOVE),
+        false => (TOP, h - TOP - FOOT),
+    };
     d.rect(x, y, wide, tall, 0., PANEL);
     put(d, Part::Panel, x, y, wide, tall);
     let edge = if p.right { x } else { x + wide - 1. };

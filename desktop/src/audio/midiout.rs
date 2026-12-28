@@ -10,7 +10,7 @@ use super::{
     notes::{Notes, Touch},
     *,
 };
-use session::{control::Output, expression::Lane};
+use session::{control::Output, expression::Lane, rig::Way};
 
 /// Frames between two looks at a controller that moves.
 const LOOK: u64 = 240;
@@ -53,6 +53,8 @@ pub struct Pulse {
     /// Zero for the track's own output, or one more than the address of the
     /// hardware instrument among its devices.
     pub device: u32,
+    /// The way to the chain with that instrument, inside containers.
+    pub way: Way,
     pub what: What,
 }
 
@@ -66,6 +68,7 @@ struct Dial {
 pub(super) struct Tap {
     track: usize,
     device: u32,
+    pub way: Way,
     /// Frames that the notes have to leave earlier.
     pub early: i64,
     dials: Vec<Dial>,
@@ -92,6 +95,7 @@ impl Tap {
             dials: dials.collect(),
             track,
             device: 0,
+            way: Way::default(),
             early: 0,
             out: Vec::with_capacity(1024),
             pulled: false,
@@ -104,7 +108,9 @@ impl Tap {
         if t.sequence().is_err() {
             return vec![];
         }
-        let all = io::bay::within(automation::Owner::Track(track), &t.lane.sound);
+        // Each chain of a container has its own, and is told its way later.
+        let way = Way::default();
+        let all = io::bay::within(automation::Owner::Track(track), way, &t.lane.sound);
         let all = all.into_iter().filter(|s| s.notes.is_some());
         all.map(|spot| Self {
             device: spot.module as u32 + 1,
@@ -129,6 +135,7 @@ impl Tap {
                 frame: frame as i64 - self.early,
                 track: self.track,
                 device: self.device,
+                way: self.way,
                 what,
             });
         }
@@ -198,10 +205,8 @@ impl performance::Board {
     /// Pass on what the tracks have sent in the last block.
     pub(super) fn collect(&self, graph: &mut Graph) {
         let now = graph.now;
-        let taps = graph.sources.iter_mut();
-        let taps = taps.flat_map(|s| s.external.iter_mut().chain(&mut s.outboard));
         let mut all = None;
-        for tap in taps {
+        let mut take = |tap: &mut Tap| {
             tap.close(now);
             if !tap.out.is_empty() {
                 let all = all.get_or_insert_with(|| self.midi.lock());
@@ -210,6 +215,12 @@ impl performance::Board {
                     _ => tap.out.clear(),
                 }
             }
+        };
+        for s in &mut graph.sources {
+            s.all(&mut |s| {
+                let taps = s.external.iter_mut().chain(&mut s.outboard);
+                taps.for_each(&mut take);
+            });
         }
     }
     /// Notes for the one thread that sends them.

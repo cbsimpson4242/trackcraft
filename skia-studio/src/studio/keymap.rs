@@ -137,6 +137,11 @@ impl Chord {
         };
         Some(Self { key, mods })
     }
+    /// The same key with more modifiers held.
+    pub fn with(mut self, shift: bool, ctrl: bool) -> Self {
+        self.mods |= if shift { SHIFT } else { 0 } | if ctrl { CTRL } else { 0 };
+        self
+    }
     fn letter(self) -> Option<char> {
         let code = self.key.into_i32();
         let c = char::from_u32(code as u32).filter(|_| code & SCANCODE == 0)?;

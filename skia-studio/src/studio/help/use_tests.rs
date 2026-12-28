@@ -376,6 +376,160 @@ fn the_panel_tells_about_whatever_is_under_the_pointer() -> Result<()> {
     Ok(())
 }
 
+/// A track with a selector of two instruments, the second of which goes through
+/// a split with a device in its upper band, and with effects on its notes.
+fn nested() -> Result<Studio> {
+    use crate::{
+        session::{notefx::Kind as Note, rig::Kind as Rig},
+        studio::nest::edits::{New, Where},
+    };
+    let mut a = song()?;
+    let own = a.now.session.tracks[0].sequence()?;
+    a.now.session.tracks[0].lane.sequence = Some(own);
+    a.now.track = 0;
+    a.tree_enter()?;
+    a.nest_add(New::Rig(Rig::Selector), Where::Behind)?;
+    a.nest_add(New::Layer, Where::Behind)?;
+    a.nest_add(New::Module(Sounds::TwoWay), Where::Behind)?;
+    let row = a.chosen_device().context("nothing was added")?;
+    let nest::tree::Item::Module(id) = row.item else {
+        anyhow::bail!("another device");
+    };
+    a.tree_go(row.way, nest::tree::Item::Chain(id, 1));
+    a.nest_add(New::Module(Sounds::Drive), Where::Inside)?;
+    a.tree_go(Default::default(), nest::tree::Item::Rig);
+    a.nest_add(New::Notes(Note::Layers), Where::Behind)?;
+    a.tree_enter()?;
+    see(&mut a);
+    Ok(a)
+}
+#[test]
+fn the_help_knows_devices_in_devices_at_any_depth() -> Result<()> {
+    use nest::{page::Knob, Part as Nested};
+    let mut a = nested()?;
+    a.now.session.tracks[0].lane.chain.clear();
+    see(&mut a);
+    // Every row of the list, with the keys and under the pointer.
+    let mut seen = BTreeSet::new();
+    keys(&mut a, "Home")?;
+    for i in 0..a.tree().len() {
+        assert_eq!(a.help_focus(), Some(Action::Nest(Nested::Row(i))));
+        assert_eq!(a.layers()[0], Context::Tree);
+        keys(&mut a, "Shift+F1")?;
+        let told = topic(&a).to_string();
+        assert!(english().topic(&told).is_some(), "{told}");
+        assert_eq!(a.help_of(Action::Nest(Nested::Row(i))).topic, told);
+        seen.insert(told);
+        keys(&mut a, "Esc Down")?;
+    }
+    for want in [
+        "container.Selector",
+        "device.TwoWay",
+        "device.Drive",
+        "notefx.Layers",
+        "page.midi",
+    ] {
+        assert!(seen.contains(want), "{want}: {seen:?}");
+    }
+    // A note comes for a row, and names the key of the list as it is now.
+    let about = a.nest_about(Nested::Row(0));
+    assert!(about.contains("Ctrl+Shift+1"), "{about}");
+    let i = index("nest.focus");
+    let chord = keymap::Chord::parse("Ctrl+Alt+Shift+F9").unwrap();
+    a.desk.map.bind(i, chord, false, keymap::Clash::Take)?;
+    let about = a.nest_about(Nested::Row(0));
+    assert!(about.contains("Ctrl+Alt+Shift+F9"), "{about}");
+    a.desk.map.reset(i, keymap::Clash::Take)?;
+    // The container page: its own settings, and those of a layer.
+    a.perform(index("nest.container"))?;
+    see(&mut a);
+    for (group, label, want, row) in [
+        (
+            "Mix and choice",
+            "Choose by",
+            "container.Selector",
+            "/Choose by",
+        ),
+        ("Mix and choice", "Gain", "container.Selector", "/Gain"),
+        ("Layer", "Level", "page.container", "container.layer.level"),
+        (
+            "Notes it plays",
+            "Highest key",
+            "page.container",
+            "container.notes-it-plays.highest-key",
+        ),
+        (
+            "Container",
+            "Type",
+            "page.container",
+            "container.container.type",
+        ),
+    ] {
+        a.show_control(Sheet::Container, group, label)?;
+        see(&mut a);
+        keys(&mut a, "Shift+F1")?;
+        assert_eq!((topic(&a), self::row(&a)), (want, Some(row)), "{label}");
+        see(&mut a);
+        keys(&mut a, "Esc")?;
+    }
+    for (knob, row) in [
+        (Knob::Name, "container.layer.layer"),
+        (Knob::Pan, "container.layer.pan"),
+        (Knob::Solo, "container.layer.solo"),
+    ] {
+        let place = a.help_of(Action::Nest(Nested::Strip(1, knob)));
+        assert_eq!(place, Place::row("page.container", row));
+    }
+    // Every spot of these pages has a text.
+    for id in [
+        "nest.focus",
+        "nest.container",
+        "go.note-effects",
+        "go.device",
+    ] {
+        a.perform(index(id))?;
+        see(&mut a);
+        for h in a.hits.clone() {
+            let place = a.help_of(h.action);
+            let there = english().topic(&place.topic).is_some();
+            assert!(there, "{id}: {:?} is told in {place:?}", h.action);
+        }
+    }
+    // Show me finds a device wherever it is.
+    let whole = bytes(&a)?;
+    for (id, name) in [
+        ("device.Drive", Sounds::Drive),
+        ("device.TwoWay", Sounds::TwoWay),
+    ] {
+        let mut b = nested()?;
+        b.tree_go(Default::default(), nest::tree::Item::Rig);
+        b.help_open(Place::topic(id));
+        keys(&mut b, "Ctrl+Enter")?;
+        let shown = b.sound_at().1.map(|m| m.kind);
+        assert_eq!((shown, b.tab), (Some(name), Page::Tools(6)), "{id}");
+        assert_eq!(b.way().path().len(), 1);
+    }
+    let mut b = nested()?;
+    b.help_open(Place::topic("container.Selector"));
+    keys(&mut b, "Ctrl+Enter")?;
+    assert!(b.container_open());
+    b.help_open(Place::topic("notefx.Layers"));
+    keys(&mut b, "Ctrl+Enter")?;
+    let shown = b.note_device().map(|d| d.device.kind);
+    assert_eq!(shown, Some(crate::session::notefx::Kind::Layers));
+    // One that is not there: the list of new devices has it ready.
+    b.help_open(Place::topic("container.Corners"));
+    keys(&mut b, "Ctrl+Enter")?;
+    let p = b.desk.palette.as_ref().context("no list")?;
+    assert_eq!(p.rows[p.at].name, "XY instrument");
+    keys(&mut b, "Esc")?;
+    b.help_open(Place::topic("page.device-list"));
+    keys(&mut b, "Ctrl+Enter")?;
+    assert!(b.tree_ready());
+    assert!(bytes(&a)? == whole);
+    Ok(())
+}
+
 /// Every spot of every page has a topic with a text, whatever is drawn there.
 #[test]
 fn no_spot_on_any_page_is_without_a_topic() -> Result<()> {

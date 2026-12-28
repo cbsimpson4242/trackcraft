@@ -73,6 +73,7 @@ impl Bench {
         let note = Struck {
             touch: [0.; 2],
             lift: None,
+            stack: [0; 2],
             key: key as f32,
             velocity: velocity as f32 / 127.,
             seed: key as u32 * 31,
@@ -928,5 +929,55 @@ fn every_kind_says_what_it_has() {
                 assert!(x.noted() == m.noted() || s.fixed, "{kind:?} {}", s.name);
             }
         }
+    }
+}
+#[test]
+fn voices_of_a_stack_have_places_of_their_own() {
+    let voice = |set: &[(&str, f32)], stack: [u8; 2], seed: u32| {
+        let mut b = Bench::new(unit(Kind::Stack, set));
+        let note = Struck {
+            touch: [0.; 2],
+            lift: None,
+            stack,
+            key: 60.,
+            velocity: 0.5,
+            seed,
+        };
+        b.s.strike(b.m.kind, &b.m.params, &note, 7);
+        let first = b.go(0);
+        // It stays there for as long as the voice sounds.
+        near(b.go(5_000), first);
+        first
+    };
+    for n in 2..=16u8 {
+        for i in 0..n {
+            near(voice(&[], [i, n], 1), i as f32 / (n - 1) as f32 * 2. - 1.);
+        }
+    }
+    assert_eq!(voice(&[], [0, 1], 1), 0.);
+    let always = [("Spread", 1.), ("Seed", 3.)];
+    let anew = [("Spread", 1.), ("Seed", 3.), ("Random", 1.)];
+    let all = |set: &[(&str, f32)], note: u32| -> Vec<f32> {
+        // Each voice of a stack has a seed of its own.
+        (0..16)
+            .map(|i| voice(set, [i, 16], note + i as u32))
+            .collect()
+    };
+    let first = all(&always, 100);
+    assert!(first.iter().all(|x| (-1. ..=1.).contains(x)));
+    assert!(first.iter().any(|x| *x > 0.4) && first.iter().any(|x| *x < -0.4));
+    for i in 0..16 {
+        assert!((0..i).all(|k| first[k] != first[i]), "{i}");
+    }
+    assert_eq!(first, all(&always, 9_000), "the same for each note");
+    assert_ne!(first, all(&[("Spread", 1.), ("Seed", 4.)], 100));
+    assert_ne!(all(&anew, 100), all(&anew, 9_000));
+    assert_eq!(all(&anew, 100), all(&anew, 100));
+    let drawn = [("Spread", 2.), ("Voice 1", 0.3), ("Voice 16", -0.8)];
+    assert_eq!(voice(&drawn, [0, 1], 1), 0.3);
+    assert_eq!(voice(&drawn, [15, 16], 1), -0.8);
+    // Where a whole track listens there is no stack.
+    for set in [&[][..], &always, &drawn] {
+        assert_eq!(voice(set, [0, 0], 1), 0.);
     }
 }

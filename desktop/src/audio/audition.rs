@@ -214,6 +214,7 @@ fn told(tempo: &Tempo) -> Option<Bpm> {
 /// by the interface and run by the audio callback, where it frees and
 /// allocates nothing.
 struct Effects {
+    chain: Chain,
     engine: Engine,
     /// Engine time in one device frame, for the frames since a place.
     pace: f64,
@@ -236,6 +237,7 @@ impl Effects {
         let mut engine = Engine::live(chain, seed, bpm);
         engine.listen(board);
         Self {
+            chain: chain.clone(),
             engine,
             pace: Self::pace(bpm, rate),
             from: 0.,
@@ -253,6 +255,13 @@ impl Effects {
     }
     fn pace(bpm: Bpm, rate: u32) -> f64 {
         bpm.f64() / 60. * PPQ_TIME as f64 / rate as f64
+    }
+    fn reset(&mut self) {
+        self.keys.clear();
+        self.input.clear();
+        self.sounding.clear();
+        self.pedal = [false; CHANNELS];
+        self.engine.reset();
     }
     fn push(&mut self, e: Event) {
         if self.input.len() < self.input.capacity() {
@@ -596,11 +605,7 @@ impl Reader {
             self.bank = Bank::new(self.bank.rate as u32);
             self.bank.player = player;
             if let Some(fx) = &mut self.effects {
-                fx.keys.clear();
-                fx.input.clear();
-                fx.sounding.clear();
-                fx.pedal = [false; CHANNELS];
-                fx.engine.reset();
+                fx.reset();
             }
             return;
         }
@@ -719,9 +724,7 @@ impl Cue {
             let player = match (&next, t) {
                 (Some(v), Some(t)) => {
                     let shared = (self.knobs.clone(), self.tempo.clone());
-                    let mut player = v.player(t, self.rate, shared)?;
-                    player.listen(self.board.clone());
-                    Some(Box::new(player))
+                    Some(Box::new(v.player(t, self.rate, shared, &self.board)?))
                 }
                 _ => None,
             };

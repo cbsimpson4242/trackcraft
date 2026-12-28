@@ -124,6 +124,8 @@ pub(super) struct Worker {
     /// The last progress shown, so that newer messages are left alone.
     status: String,
 }
+/// Where the focus was when the Bounce page was opened, and the bus.
+pub(super) type Meant = Option<(From, Option<Spot>)>;
 #[derive(Default)]
 pub(super) struct Printer {
     /// The page is shown in place of the Clip page.
@@ -135,7 +137,7 @@ pub(super) struct Printer {
     /// What hardware has played ends before it was silent.
     short: bool,
     /// A slot or bus that had the focus when the page was opened.
-    about: Option<(From, Option<Spot>)>,
+    pub(super) about: Meant,
     pub(super) master: master::Master,
 }
 

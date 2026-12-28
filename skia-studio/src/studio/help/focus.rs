@@ -9,11 +9,18 @@ use super::{
 };
 use crate::{
     audio::{
-        automation::{knob_scale, Param},
+        automation::{self as auto, knob_scale, Owner, Param},
         instruments,
+        sound::Kind as Sound,
     },
+    session::{notefx, rig::EDGES},
     studio::{
         commands::{registry, Context},
+        nest::{
+            page::Knob,
+            tree::{Item, Row},
+            Part as Nested,
+        },
         palette::Pick,
         patch::{At, Spot as Node},
     },
@@ -28,6 +35,11 @@ pub fn of_param(p: &Param) -> Option<Place> {
         })
     };
     let page = |id: &str| Some(Place::topic(id));
+    let layer = |group: &str, label: &str| {
+        let c = controls::find(controls::Sheet::Container, group, label);
+        c.map(|c| Place::row("page.container", c.id()))
+            .or_else(|| page("page.container"))
+    };
     match p {
         Param::Module { kind, param, .. } => {
             let spec = kind.specs().get(*param as usize);
@@ -75,6 +87,19 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Gain | Param::Pan => page("page.automation"),
         Param::Tempo => page("page.tempo"),
         Param::Crossfade | Param::CueLevel | Param::CueMix => page("page.cue"),
+        // The strip of a layer is on the page of its container.
+        Param::Within { param, .. } => match **param {
+            Param::Volume => layer("Layer", "Level"),
+            Param::Balance => layer("Layer", "Pan"),
+            Param::Mute => layer("Layer", "Mute"),
+            _ => of_param(param),
+        },
+        Param::Edge { edge, .. } => match EDGES.get(*edge as usize) {
+            Some(name) => layer("Notes it plays", name),
+            None => page("page.container"),
+        },
+        // What sort of container it is, only the project knows.
+        Param::Rig(_) => page("page.container"),
     }
 }
 /// An action on its own: the topic it belongs to, at its row.
@@ -138,6 +163,10 @@ impl Studio {
                     S::Law => M::Law,
                 },
             }));
+        }
+        if self.tree_ready() {
+            let rows = self.tree();
+            return (!rows.is_empty()).then(|| Action::Nest(Nested::Row(self.tree_at(&rows))));
         }
         if self.grid_ready() {
             use launch::Part as G;
@@ -203,8 +232,13 @@ impl Studio {
         if let Some(a) = self.help_focus() {
             return self.help_of(a);
         }
-        if let Some((_, p)) = self.device_focus() {
-            return of_param(&p).unwrap_or_else(|| Place::topic("page.device"));
+        if let Some((owner, p)) = self.device_focus() {
+            return self
+                .help_param(owner, &p)
+                .unwrap_or_else(|| Place::topic("page.device"));
+        }
+        if self.tree_ready() {
+            return Place::topic("page.device-list");
         }
         if self.tab == Page::Devices {
             return self.help_of(Tab(Page::Devices));
@@ -298,7 +332,7 @@ impl Studio {
             return Place::topic("panel.track-head");
         }
         let known = self.parameter(a);
-        if let Some(place) = known.and_then(|(_, p)| of_param(&p)) {
+        if let Some(place) = known.and_then(|(o, p)| self.help_param(o, &p)) {
             // What the page says about a control of its own is closer than a
             // general word about its curve.
             if place.row.is_some() || !matches!(a, Tool(_)) {
@@ -311,6 +345,7 @@ impl Studio {
             Action::Command(i) => of_command(i as usize),
             Tool(i) => self.help_tool(i),
             Tab(tab) => self.help_tab(tab),
+            Action::Nest(part) => self.help_nest(part),
             Action::Device(part) => {
                 let at = match part {
                     device::Part::Open(i) | device::Part::Power(i) => self.viewer.module(i),
@@ -350,6 +385,15 @@ impl Studio {
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),
             Action::Resize => command("view.dock-shorter"),
             Action::Project(_) => page("page.tabs".into()),
+            Action::Window(part) => page(
+                match part {
+                    windows::Part::Panel | windows::Part::Pane(_) | windows::Part::Divider(_) => {
+                        "page.windows"
+                    }
+                    _ => "panel.touch",
+                }
+                .into(),
+            ),
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
@@ -377,6 +421,87 @@ impl Studio {
                 },
             },
         }
+    }
+    /// A setting of the project, which knows the sort of a container.
+    fn help_param(&self, owner: Owner, p: &Param) -> Option<Place> {
+        if let (Owner::Track(i) | Owner::Clip(i, _), Param::Rig(k)) = (owner, p.inmost()) {
+            let mut lane = &self.now.session.tracks.get(i)?.lane;
+            let mut p = p;
+            while let Param::Within { cell, param } = p {
+                lane = &lane.rig.as_ref()?.cell(*cell)?.lane;
+                p = param;
+            }
+            let rig = lane.rig.as_ref()?;
+            let name = rig.specs().get(*k as usize).map(|s| s.name);
+            return Some(Place {
+                topic: Thing::Container(rig.kind).id(),
+                row: name.map(|n| setting_row(None, n)),
+            });
+        }
+        of_param(p)
+    }
+    /// A part of the list of devices, or of the page of a container.
+    fn help_nest(&self, part: Nested) -> Place {
+        let list = || Place::topic("page.device-list");
+        match part {
+            Nested::List | Nested::Fold(_) => list(),
+            Nested::Do(b) => of_command(commands::index(b.command())),
+            Nested::Row(i) | Nested::Power(i) => {
+                let rows = self.tree();
+                rows.get(i)
+                    .and_then(|r| self.help_row(r))
+                    .unwrap_or_else(list)
+            }
+            Nested::PadAdd => Place::topic("container.Pads"),
+            Nested::Pad => self.help_corners(),
+            // Level, place and mute are known as settings. The rest is here.
+            Nested::Strip(i, knob) => {
+                let item = self.strips().get(i).map(|s| s.item.1);
+                let layer = match item {
+                    Some(Item::Module(_)) => Thing::Device(Sound::Layer).id(),
+                    Some(Item::Notes(_)) => Thing::NoteFx(notefx::Kind::Layer).id(),
+                    _ => {
+                        let label = if knob == Knob::Solo { "Solo" } else { "Layer" };
+                        let c = controls::find(controls::Sheet::Container, "Layer", label);
+                        let page = || Place::topic("page.container");
+                        return c.map_or_else(page, |c| Place::row("page.container", c.id()));
+                    }
+                };
+                match knob {
+                    Knob::Solo => Place::row(layer, setting_row(None, "Solo")),
+                    _ => Place::topic(layer),
+                }
+            }
+        }
+    }
+    /// The square with a sound at every corner.
+    fn help_corners(&self) -> Place {
+        let of = |p: Param| self.help_param(Owner::Track(self.now.track), &p);
+        let own = self.corners().and_then(|[x, _]| of(x));
+        own.unwrap_or_else(|| Place::topic("page.container"))
+    }
+    /// What a row of the list of devices stands for.
+    fn help_row(&self, r: &Row) -> Option<Place> {
+        let l = self.lane_at(r.way).ok()?;
+        let q = l.sequence.as_ref();
+        let thing = match r.item {
+            Item::Notes(id) => {
+                let at = auto::note_ids(l).iter().position(|x| *x == id)?;
+                Thing::NoteFx(q?.fx.get(at)?.kind)
+            }
+            Item::Module(id) | Item::Chain(id, _) => {
+                Thing::Device(l.sound.module(l.sound.index_of(id)?)?.kind)
+            }
+            Item::Insert(i) => Thing::Insert(l.chain.get(i)?.fx),
+            Item::Rig | Item::Cell(_) => Thing::Container(l.rig.as_ref()?.kind),
+            Item::Instrument => match q.and_then(|q| q.patch.as_ref()) {
+                Some(p) => Thing::Instrument(p.kind),
+                None => return Some(Place::topic("page.midi")),
+            },
+            Item::Player(_) | Item::Plugin => return Some(Place::topic("page.plugins")),
+            Item::Patch => return Some(Place::topic("page.modular")),
+        };
+        Some(Place::topic(thing.id()))
     }
     /// A part of the browser.
     fn help_browser(&self, part: browser::Part) -> Place {
@@ -442,6 +567,7 @@ impl Studio {
             S::NoteFx => Thing::NoteFx(self.note_device()?.device.kind),
             S::Modulators => Thing::Modulator(self.sway_chosen()?.kind),
             S::Instrument => Thing::Instrument(self.inst()?.patch.kind),
+            S::Container => Thing::Container(self.container()?.1.kind),
             _ => return None,
         };
         Some(thing.id())

@@ -42,16 +42,23 @@ fn no_device_allocates_while_it_runs() {
 /// More than thirty-two devices in one sound, which older builds refused.
 #[test]
 fn sixty_four_devices_run_in_real_time() {
+    let kind = |i: usize| [Kind::EqPlus, Kind::Ladder, Kind::Tilt, Kind::Gain][i % 4];
     let mut p = Patch {
         enabled: true,
         ..Patch::default()
     };
-    for i in 0..MAX_MODULES {
-        let kind = [Kind::EqPlus, Kind::Ladder, Kind::Tilt, Kind::Gain][i % 4];
-        p.insert(None, Module::new(kind)).unwrap();
+    for i in 0..64 {
+        p.insert(None, Module::new(kind(i))).unwrap();
     }
-    assert_eq!((p.len(), MAX_MODULES), (64, 64));
-    assert!(p.valid() && p.insert(None, Module::new(Kind::Gain)).is_err());
+    let mut full = p.clone();
+    for i in 64..MAX_MODULES {
+        full.insert(None, Module::new(kind(i))).unwrap();
+    }
+    assert_eq!((p.len(), full.len(), MAX_MODULES), (64, 128, 128));
+    assert!(p.valid() && full.valid());
+    assert!(full.insert(None, Module::new(Kind::Gain)).is_err());
+    let back = Patch::from_json(&full.to_json().unwrap()).unwrap();
+    assert_eq!(back, full);
     let back = Patch::from_json(&p.to_json().unwrap()).unwrap();
     assert_eq!(back, p);
     let mut rack = Rack::new(&p, 120).unwrap();

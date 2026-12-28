@@ -121,6 +121,17 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         for kind in turns(&sound::Kind::ALL, 3, n, k) {
             p.insert(p.len().checked_sub(1), sound::Module::new(kind))?;
         }
+        for m in p
+            .modules
+            .iter_mut()
+            .filter(|m| m.kind == sound::Kind::Receiver)
+        {
+            m.tap = Some(plugins::Tap {
+                key: guide,
+                pre: false,
+                first: true,
+            });
+        }
         l.sound = p;
         l.modular = modules(d, &turns(modular::Kind::ALL, 11, n, k))?;
         let seq = l.sequence.as_mut().context("no notes")?;
@@ -132,6 +143,9 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
                     if let (Note::ChordFit, Key::Track(id)) = (kind, guide) {
                         fx.values[1] = id as i16;
                     }
+                    if let (Note::Receiver, Key::Track(id)) = (kind, guide) {
+                        fx.values[0] = id as i16;
+                    }
                     if kind == Note::Patch {
                         fx.patch = Program::new(modular::Patch::notes()).ok();
                     }
@@ -141,6 +155,12 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         );
         s.tracks.push(t);
     }
+    // And one with containers in containers, of every kind over all songs.
+    let kinds = session::rig::Kind::ALL;
+    let kind = Some(kinds[n % kinds.len()]);
+    let mut nested = crate::audio::rig::tests::nest(&mut |k| d.of(k), n == 1, kind)?;
+    nested.lane.volume = 0.5;
+    s.tracks.push(nested);
     for track in [first, first + 2] {
         hosted::insert(&mut s, Owner::Track(track), studio("octave"), None)?;
     }
@@ -150,6 +170,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     s.plugin_mut(seat).context("no plug-in")?.key = Some(plugins::Tap {
         key: guide,
         pre: true,
+        first: false,
     });
     // A group that nobody has touched is written as the 1 that it stands for.
     let groups = s.tracks.iter().map(|t| usize::from(t.lane.group)).max();
@@ -157,7 +178,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     s.extra_groups.resize(groups, 1.);
     // Curves and modulators on all of it, with values of patches among them.
     let keys = [guide];
-    for k in 0..MORE {
+    for k in 0..=MORE {
         let owner = Owner::Track(first + k);
         let mut some = curves(d, &s, owner, 9);
         some.retain(|c| modulation::refusal(&s, owner, &c.param).is_none());
@@ -238,7 +259,13 @@ fn winds(d: &mut Dice, s: &mut Session) -> Result<()> {
     s.refit_audio()?;
     s.check_whole()
 }
-fn mover(d: &mut Dice, s: &mut Session, owner: Owner, m: Modulator, n: usize) -> Result<()> {
+pub(super) fn mover(
+    d: &mut Dice,
+    s: &mut Session,
+    owner: Owner,
+    m: Modulator,
+    n: usize,
+) -> Result<()> {
     let outs = m.kind.outputs().len();
     let id = modulation::all_mut(s, owner).context("no place")?.add(m)?;
     let mut all = automation::list(s, owner);
@@ -462,28 +489,42 @@ pub(super) fn heard_live(s: &Session, n: usize) -> Result<()> {
 #[test]
 fn everything_together_plays_as_it_is_exported() -> Result<()> {
     let _dir = setup();
-    let dir = tempfile::tempdir()?;
     for n in 0..if SLOW { 1 } else { SONGS } {
-        let s = whole(n)?;
-        let path = dir.path().join(format!("{n}.tcs"));
-        s.save(&path, false)?;
-        let bytes = std::fs::read(&path)?;
-        let s = Session::open(&path)?;
-        let again = dir.path().join(format!("{n} again.tcs"));
-        s.save(&again, false)?;
-        assert!(std::fs::read(&again)? == bytes, "song {n} is saved anew");
+        let s = export_and_return(&whole(n)?, n)?;
         // Without optimization no song like this keeps up with the clock.
         if !SLOW {
             heard_live(&s, n)?;
         }
-        let opts = mastering::Options {
-            range: Some((0, if SLOW { 4_000 } else { 24_000 })),
-            ..Default::default()
-        };
-        let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 3, 4, 8] };
-        assert!(compare_exports(&s, &format!("song {n}"), opts, threads)? > 0);
     }
     Ok(())
+}
+/// Save a song twice and export it on any number of threads. Gives back what was
+/// opened again.
+pub(super) fn export_and_return(s: &Session, n: usize) -> Result<Session> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("one.tcs");
+    s.save(&path, false)?;
+    let bytes = std::fs::read(&path)?;
+    let s = Session::open(&path)?;
+    let again = dir.path().join("again.tcs");
+    s.save(&again, false)?;
+    assert!(std::fs::read(&again)? == bytes, "song {n} is saved anew");
+    let opts = mastering::Options {
+        range: Some((0, if SLOW { 4_000 } else { 24_000 })),
+        ..Default::default()
+    };
+    let threads: &[usize] = if SLOW { &[1, 4] } else { &[1, 2, 3, 4, 8] };
+    assert!(compare_exports(&s, &format!("song {n}"), opts, threads)? > 0);
+    Ok(s)
+}
+
+/// Passes over the notes of a track, those in its containers and those that it
+/// receives.
+fn passes_of(s: &Source, all: &mut Vec<Option<(u32, usize)>>) {
+    all.extend(s.notes.as_ref().map(|n| n.passes()));
+    s.guests.iter().for_each(|g| passes_of(&g.source, all));
+    let cells = s.rig.iter().flat_map(|r| &r.cells);
+    cells.for_each(|c| passes_of(&c.source, all));
 }
 
 /// The thread that makes the sound takes nothing from the heap, whatever is in
@@ -492,33 +533,37 @@ fn everything_together_plays_as_it_is_exported() -> Result<()> {
 fn everything_together_takes_nothing_from_the_heap() -> Result<()> {
     let _dir = setup();
     for n in 0..if SLOW { 1 } else { SONGS } {
-        let s = whole(n)?;
-        let mut g = Graph::new(&s, 0, false)?;
-        g.pool = pool::Pool::offline(1);
-        let mut buf = [[0.; 2]; BLOCK];
-        let passes = |g: &Graph| -> Vec<_> {
-            let all = g.sources.iter().filter_map(|s| s.notes.as_ref());
-            all.map(|n| n.passes()).collect()
-        };
-        let mut quiet = 0;
-        for block in 0..if SLOW { 60 } else { 300 } {
-            let (mut done, before) = (Ok(0), passes(&g));
-            let took = allocations(|| done = g.block(&mut buf));
-            if done? == 0 {
-                break;
-            }
-            // Nobody takes what is meant for instruments outside.
-            for tap in g.sources.iter_mut().filter_map(|s| s.external.as_mut()) {
-                tap.empty();
-            }
-            // The mix is made ahead of the sound, and makes the notes of a clip
-            // where that begins. Plug-ins come up with the first blocks.
-            if block >= 16 && before == passes(&g) {
-                assert!(took == 0, "song {n}, block {block}: {took}");
-                quiet += 1;
-            }
-        }
-        assert!(quiet > 30, "song {n}: {quiet}");
+        quiet(&whole(n)?, n)?;
     }
+    Ok(())
+}
+pub(super) fn quiet(s: &Session, n: usize) -> Result<()> {
+    let mut g = Graph::new(s, 0, false)?;
+    g.pool = pool::Pool::offline(1);
+    let mut buf = [[0.; 2]; BLOCK];
+    let passes = |g: &Graph| -> Vec<_> {
+        let mut all = vec![];
+        g.sources.iter().for_each(|s| passes_of(s, &mut all));
+        all
+    };
+    let mut quiet = 0;
+    for block in 0..if SLOW { 60 } else { 300 } {
+        let (mut done, before) = (Ok(0), passes(&g));
+        let took = allocations(|| done = g.block(&mut buf));
+        if done? == 0 {
+            break;
+        }
+        // Nobody takes what is meant for instruments outside.
+        for tap in g.sources.iter_mut().filter_map(|s| s.external.as_mut()) {
+            tap.empty();
+        }
+        // The mix is made ahead of the sound, and makes the notes of a clip
+        // where that begins. Plug-ins come up with the first blocks.
+        if block >= 16 && before == passes(&g) {
+            assert!(took == 0, "song {n}, block {block}: {took}");
+            quiet += 1;
+        }
+    }
+    assert!(quiet > 30, "song {n}: {quiet}");
     Ok(())
 }

@@ -6,7 +6,7 @@ use crate::audio::{
     automation::Owner,
     plugins::{self, Opened, Plugin, Store},
     routing::{self, Key, Output},
-    sound,
+    sound, wavetable,
 };
 use std::collections::HashSet;
 
@@ -47,6 +47,8 @@ pub enum Spot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seat {
     pub owner: Owner,
+    /// The chain of an instrument container that has it, on a track.
+    pub way: rig::Way,
     pub spot: Spot,
 }
 
@@ -68,8 +70,35 @@ pub fn modules_mut(p: &mut sound::Patch, f: &mut dyn FnMut(&mut Plugin)) {
     }
     walk(&mut p.modules, f);
 }
+/// Everything in a sound that can listen to another track or a bus.
+pub fn taps_mut(p: &mut sound::Patch, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
+    fn walk(list: &mut [sound::Module], f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
+        for m in list {
+            f(&mut m.tap);
+            m.hosted.iter_mut().for_each(|p| f(&mut p.key));
+            m.chains.iter_mut().for_each(|c| walk(c, f));
+        }
+    }
+    walk(&mut p.modules, f);
+}
+/// What the receivers of a sound take, and whether they are on.
+fn received(p: &sound::Patch) -> impl Iterator<Item = (bool, plugins::Tap)> + '_ {
+    (0..p.len()).filter_map(|i| {
+        let m = p.module(i)?;
+        Some((m.on && p.enabled, m.tap?))
+    })
+}
 impl Lane {
+    /// Everything on this track that can listen to another one, on all levels.
+    pub fn taps_mut(&mut self, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
+        self.lanes_mut(&mut |l| {
+            l.players.iter_mut().for_each(|p| f(&mut p.plugin.key));
+            l.plugin.iter_mut().for_each(|p| f(&mut p.key));
+            taps_mut(&mut l.sound, f);
+        });
+    }
     /// Every plug-in of the track in signal order, and whether it is in use.
+    /// Those in the chains of a container are not among them.
     pub fn hosted(&self) -> Vec<(Spot, bool, &Plugin)> {
         let players = self.players.iter().enumerate();
         let mut out: Vec<_> = players
@@ -86,10 +115,13 @@ impl Lane {
         }
         out
     }
+    /// All of them, also in chains.
     pub fn hosted_mut(&mut self, f: &mut dyn FnMut(&mut Plugin)) {
-        self.players.iter_mut().for_each(|p| f(&mut p.plugin));
-        self.plugin.iter_mut().for_each(&mut *f);
-        modules_mut(&mut self.sound, f);
+        self.lanes_mut(&mut |l| {
+            l.players.iter_mut().for_each(|p| f(&mut p.plugin));
+            l.plugin.iter_mut().for_each(&mut *f);
+            modules_mut(&mut l.sound, f);
+        });
     }
     /// The hosted instrument, if it is what plays the track's notes.
     pub fn instrument(&self) -> Option<&Plugin> {
@@ -104,18 +136,27 @@ impl Session {
         let mut out = vec![];
         for (i, t) in self.tracks.iter().enumerate() {
             let owner = Owner::Track(i);
-            let all = t.lane.hosted().into_iter();
-            out.extend(all.map(|(spot, on, p)| (Seat { owner, spot }, on, p)));
+            for (way, around, l) in t.lane.walk() {
+                let all = l.hosted().into_iter();
+                out.extend(all.map(|(spot, on, p)| (Seat { owner, way, spot }, around && on, p)));
+            }
         }
         for b in &self.routing.buses {
             let owner = Owner::Bus(b.id);
             let seat = |id| Seat {
                 owner,
+                way: rig::Way::default(),
                 spot: Spot::Module(id),
             };
             out.extend(modules(&b.effects).map(|(id, on, p)| (seat(id), on, p)));
         }
         out
+    }
+    pub fn taps_mut(&mut self, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
+        self.tracks.iter_mut().for_each(|t| t.lane.taps_mut(f));
+        for b in &mut self.routing.buses {
+            taps_mut(&mut b.effects, f);
+        }
     }
     pub fn hosted_mut(&mut self, f: &mut dyn FnMut(&mut Plugin)) {
         self.tracks.iter_mut().for_each(|t| t.lane.hosted_mut(f));
@@ -127,7 +168,7 @@ impl Session {
         let sound = match seat.owner.host() {
             Owner::Bus(id) => &self.routing.bus(id)?.effects,
             Owner::Track(i) | Owner::Clip(i, _) => {
-                let l = &self.tracks.get(i)?.lane;
+                let l = self.tracks.get(i)?.lane.within(seat.way.path())?;
                 match seat.spot {
                     Spot::Own => return l.plugin.as_ref(),
                     Spot::Player(n) => return l.players.get(n).map(|p| &p.plugin),
@@ -147,7 +188,7 @@ impl Session {
                 &mut self.routing.buses[at].effects
             }
             Owner::Track(i) | Owner::Clip(i, _) => {
-                let l = &mut self.tracks.get_mut(i)?.lane;
+                let l = self.tracks.get_mut(i)?.lane.within_mut(seat.way.path())?;
                 match seat.spot {
                     Spot::Own => return l.plugin.as_mut(),
                     Spot::Player(n) => return l.players.get_mut(n).map(|p| &mut p.plugin),
@@ -213,13 +254,15 @@ impl Session {
             }
         }
         for l in self.tracks.iter_mut().map(|t| &mut t.lane) {
-            for p in &mut l.players {
-                p.on = waits(&mut p.plugin, p.on);
-            }
-            if let Some(p) = &mut l.plugin {
-                l.bypass = !waits(p, !l.bypass);
-            }
-            walk(&mut l.sound.modules, &mut waits);
+            l.lanes_mut(&mut |l| {
+                for p in &mut l.players {
+                    p.on = waits(&mut p.plugin, p.on);
+                }
+                if let Some(p) = &mut l.plugin {
+                    l.bypass = !waits(p, !l.bypass);
+                }
+                walk(&mut l.sound.modules, &mut waits);
+            });
         }
         for b in &mut self.routing.buses {
             walk(&mut b.effects.modules, &mut waits);
@@ -230,20 +273,26 @@ impl Session {
     pub fn power_plugin(&mut self, seat: Seat, on: bool) -> Result<()> {
         const GONE: &str = "This plug-in is gone";
         self.plugin_mut(seat).context(GONE)?.held = false;
-        let sound = match (seat.spot, seat.owner.host()) {
-            (Spot::Own, Owner::Track(i)) => {
-                self.tracks[i].lane.bypass = !on;
-                return Ok(());
-            }
-            (Spot::Player(n), Owner::Track(i)) => {
-                self.tracks[i].lane.players[n].on = on;
-                return Ok(());
-            }
-            (_, Owner::Bus(id)) => {
+        let sound = match seat.owner.host() {
+            Owner::Bus(id) => {
                 let at = self.routing.index(id).context(GONE)?;
                 &mut self.routing.buses[at].effects
             }
-            (_, Owner::Track(i) | Owner::Clip(i, _)) => &mut self.tracks[i].lane.sound,
+            Owner::Track(i) | Owner::Clip(i, _) => {
+                let l = self.tracks[i].lane.within_mut(seat.way.path());
+                let l = l.context(GONE)?;
+                match seat.spot {
+                    Spot::Own => {
+                        l.bypass = !on;
+                        return Ok(());
+                    }
+                    Spot::Player(n) => {
+                        l.players[n].on = on;
+                        return Ok(());
+                    }
+                    Spot::Module(_) => &mut l.sound,
+                }
+            }
         };
         let Spot::Module(id) = seat.spot else {
             bail!(GONE);
@@ -254,10 +303,16 @@ impl Session {
         sound.module_mut(at).context(GONE)?.on = on;
         Ok(())
     }
-    /// Whether a plug-in listens to this track, so that its number is taken.
+    /// Whether a plug-in or a receiver listens to this track, so that its number is taken.
     pub fn is_heard(&self, id: u16) -> bool {
         let mut all = self.seats().into_iter();
+        let lanes = self.tracks.iter().flat_map(|t| t.lane.lanes());
+        let sounds = lanes.clone().map(|l| &l.sound);
+        let mut sounds = sounds.chain(self.routing.buses.iter().map(|b| &b.effects));
+        let mut notes = lanes.filter_map(|l| l.sequence.as_ref());
         all.any(|(_, _, p)| p.key.is_some_and(|t| t.key == Key::Track(id)))
+            || sounds.any(|p| received(p).any(|t| t.1.key == Key::Track(id)))
+            || notes.any(|q| q.fx.hears(id))
             || self
                 .tracks
                 .iter()
@@ -351,6 +406,7 @@ impl Session {
 
     pub(super) fn take_states(&mut self, store: &Store) {
         self.hosted_mut(&mut |p| store.take(p.state_mut()));
+        self.waves_mut(&mut |w| wavetable::restore(store, w));
     }
 }
 /// Take long states out of everything that a project file begins with.
@@ -360,6 +416,11 @@ pub(super) fn store_states(lanes: &mut [Lane], routing: &mut routing::Routing) -
     lanes.iter_mut().for_each(|l| l.hosted_mut(&mut put));
     let buses = routing.buses.iter_mut();
     buses.for_each(|b| modules_mut(&mut b.effects, &mut put));
+    let mut put = |w: &mut wavetable::Own| wavetable::store(&mut store, w);
+    let lanes = lanes.iter_mut();
+    lanes.for_each(|l| wavetable::lane_waves(l, &mut put));
+    let buses = routing.buses.iter_mut();
+    buses.for_each(|b| wavetable::movers(&mut b.modulation, &mut put));
     store
 }
 impl Lane {
@@ -380,10 +441,10 @@ impl Renamed<'_> {
     }
     /// Side-chains of a sound that was copied go on listening to the copies.
     pub fn sound(&self, p: &mut sound::Patch) {
-        modules_mut(p, &mut |p| self.plugin(p));
+        taps_mut(p, &mut |t| self.tap(t));
     }
-    fn plugin(&self, p: &mut Plugin) {
-        let Some(tap) = &mut p.key else { return };
+    fn tap(&self, place: &mut Option<plugins::Tap>) {
+        let Some(tap) = place else { return };
         let new = match tap.key {
             Key::Bus(id) => (self.bus)(id).map(Key::Bus),
             Key::Track(id) => self.track(id).map(Key::Track),
@@ -391,11 +452,11 @@ impl Renamed<'_> {
         };
         match new {
             Some(key) => tap.key = key,
-            None => p.key = None,
+            None => *place = None,
         }
     }
     pub fn lane(&self, l: &mut Lane) {
-        l.hosted_mut(&mut |p| self.plugin(p));
+        l.taps_mut(&mut |t| self.tap(t));
         l.feed = l.feed.and_then(|f| {
             let from = self.track(f.from)?;
             Some(Feed { from, ..f })
@@ -430,7 +491,11 @@ pub fn insert(
 ) -> Result<Seat> {
     plugin.renew();
     let owner = owner.host();
-    let seat = |spot| Seat { owner, spot };
+    let seat = |spot| Seat {
+        owner,
+        way: rig::Way::default(),
+        spot,
+    };
     let role = role(&plugin);
     let sound = match owner {
         Owner::Bus(id) => {
@@ -480,8 +545,10 @@ pub fn insert(
 /// Everything that listens for itself, so that a mix can order its work.
 pub fn keys(p: &sound::Patch) -> Vec<plugins::Tap> {
     let all = modules(p).filter(|(_, on, _)| *on);
+    let all = all.filter_map(|(_, _, p)| p.key.filter(|_| p.has().side));
+    let own = received(p).filter(|t| t.0).map(|t| t.1);
     let mut out = vec![];
-    for key in all.filter_map(|(_, _, p)| p.key.filter(|_| p.has().side)) {
+    for key in all.chain(own) {
         // Several that listen to the same get it once, and share it.
         if !out.contains(&key) {
             out.push(key);

@@ -42,6 +42,9 @@ order: 70
 = Fine: Moves the pitch by hundredths of a semitone.
 = Level: Loudness of the output.
 = Keys: Follow plays the notes of the track. Fixed starts from middle C, for drones and for pitches that are patched in whole.
+= Unison: How many copies of the wave sound for each note. One is the plain wave.
+= Detune: How far the outer copies are out of tune. At the top they lie a semitone away.
+= Spread: How far the copies are placed left and right.
 = Cutoff: Frequency the filter works at.
 = Resonance: Emphasis at the cutoff. Near the top the filter rings or sings.
 = Drive: Level into the module's distortion.
@@ -53,6 +56,7 @@ order: 70
 = Width: Share of the cycle that the wave or gate stays up.
 = Position: Place among the waves of the table.
 = Table: The set of waves to move through.
+= Blend: How a place between two waves of the table sounds. Crossfade fades from one to the other, Step waits until the next one is reached, and Spectral lines the overtones up before it fades, so that none of them get lost on the way.
 = Attack: Time of the rise.
 = Decay: Time of the fall.
 = Sustain: Level while the gate stays open.
@@ -275,6 +279,9 @@ One pure tone. Patch another oscillator to FM or Phase and it grows overtones; t
 = Fine
 = Level
 = Keys
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase: Pushes the place in the cycle. This is the gentle way to add overtones.
@@ -289,6 +296,9 @@ A soft tone, a little brighter than a sine. Good for flutes and for low notes th
 = Fine
 = Level
 = Keys
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -303,6 +313,9 @@ The wave for strings, brass and basses. It holds every overtone, so a filter beh
 = Fine
 = Level
 = Keys
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -318,6 +331,9 @@ A hollow wave whose tone depends on its width. In the middle it is a square; nea
 = Level
 = Keys
 = Width
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -327,14 +343,19 @@ A hollow wave whose tone depends on its width. In the middle it is a square; nea
 > Audio
 
 # module.Wavetable
-see: module.TableScan, module.PhaseTable, module.TableLfo
+see: guide.wavetables, module.TableScan, module.PhaseTable, module.TableLfo
 Holds a table of waves and glides from one to the next as Position moves. Let an envelope or a slow wave move it, and the tone changes while a note sounds.
+Press <patch.record> on it to give it a table from a file, from audio, or one that the project has already.
 = Tune
 = Fine
 = Level
 = Keys
 = Table
 = Position
+= Blend
+= Unison
+= Detune
+= Spread
 < Pitch
 < FM
 < Phase
@@ -386,11 +407,12 @@ Drive it from a Phasor module. Let a slow wave move the width for a sound that s
 > Audio
 
 # module.PhaseTable
-see: module.Phasor, module.Wavetable
+see: guide.wavetables, module.Phasor, module.Wavetable
 A wavetable that is read by a phase, so its waves can be bent, squeezed and synced on the way in.
 = Level
 = Table
 = Position
+= Blend
 < Phase
 < Level
 < Position

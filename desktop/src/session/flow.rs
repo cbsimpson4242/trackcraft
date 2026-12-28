@@ -70,6 +70,11 @@ impl Flow {
         out.settle();
         out
     }
+    /// That of notes that come at any time, from the start of the project on.
+    /// None at one tempo all along.
+    pub(super) fn whole(map: &Arc<[Section]>) -> Option<Self> {
+        (!even_map(map)).then(|| Self::new(0., EVEN, map.clone()))
+    }
     fn settle(&mut self) {
         self.origin = place(&self.map, self.zero()).round() as i64;
     }

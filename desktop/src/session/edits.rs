@@ -10,6 +10,7 @@ use super::{
 use crate::audio::{
     automation,
     instruments::{self, Kind, Pad, Patch, Zone},
+    wavetable::{self, Own},
 };
 use std::process::Command;
 use trackcraft_native::dsp::Meter;
@@ -369,6 +370,60 @@ impl Session {
         let bank = vec![bank::keep(&slices.source)?];
         let out = instrument_track(slices.name.clone(), seq, 0, bank)?;
         self.sliced(track, clip, out)
+    }
+    /// The marked region of a clip, or all of it.
+    fn marked(&self, track: usize, clip: usize) -> Result<Clip> {
+        let (_, c) = self.clip(track, clip)?;
+        let region = c.brace.and_then(|(a, b)| {
+            let at = |f: u64| c.place(f).max(0) as u64;
+            c.slice(at(a), at(b))
+        });
+        Ok(region.unwrap_or_else(|| c.clone()))
+    }
+    /// A wavetable from what a clip sounds like, and the pitch it was cut at.
+    pub fn clip_waves(&self, track: usize, clip: usize, count: usize) -> Result<(Own, f64)> {
+        self.written(track)?;
+        let t = self.tracks.get(track).context("Select a clip")?;
+        let c = self.marked(track, clip)?;
+        ensure!(!c.silent, "Select a clip that is not silenced");
+        ensure!(
+            c.len <= RATE as u64 * 60,
+            "A wavetable comes from up to one minute. Mark a shorter region"
+        );
+        let mut source = vec![0f32; c.len as usize * 2];
+        let mut scratch = source.clone();
+        c.mix(&mut t.media.reader()?, c.offset, &mut source, &mut scratch)?;
+        wavetable::cut(&t.lane.name, &source, count)
+    }
+    /// A track with a synth on such a table, and one note as long as the clip
+    /// at the pitch it had.
+    pub fn wave_track(&self, track: usize, clip: usize, count: usize) -> Result<Track> {
+        let (own, key) = self.clip_waves(track, clip, count)?;
+        let (t, c) = (&self.tracks[track], self.marked(track, clip)?);
+        let mut patch = Patch::new(Kind::Wavetable).with(&[("osc2.level", 0.)]);
+        patch.waves[0] = Some(own);
+        let map = self.sections();
+        let bpm = tempo::at(&map, c.start).bpm_at(c.start);
+        let beat = |at: u64| tempo::beat(&map, at as f64);
+        let ticks = (beat(c.end()) - beat(c.start)) * PPQ as f64;
+        let bars = (ticks as u32 + 1).div_ceil(BAR).max(1);
+        ensure!(bars <= MAX_BARS, "The clip is too long for one sequence");
+        let mut seq = Sequence::new(bpm, bars);
+        seq.notes.push(Note {
+            tick: 0,
+            key: key.round().clamp(0., 127.) as u8,
+            len: (ticks as u32).clamp(1, seq.ticks()),
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        });
+        seq.play_with(patch);
+        let name = format!("Waves {}", t.lane.name).chars().take(80).collect();
+        let mut out = instrument_track(name, seq, 0, vec![])?;
+        let new = &mut out.lane.clips[0];
+        new.start = c.start;
+        ensure!(new.end() <= MAX_FRAMES, "Clip exceeds timeline limit");
+        Ok(out)
     }
     /// As earlier builds made a kit: the recording once, behind the notes of a
     /// one-sample sampler that is cut into pads. Projects have them still.

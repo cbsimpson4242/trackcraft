@@ -214,14 +214,18 @@ fn as_live(
                 let hears = m.kind.listens() || m.kind == modulation::Kind::Offered;
                 m.on &= point != Point::Raw || !hears;
             }
-            // So does a patch that listens to its own track.
-            let (own, nodes) = (f32::from(l.routing.id), l.modular.nodes.iter_mut());
-            let ears = nodes.filter(|n| n.kind == modular::Kind::Sidechain);
-            for n in ears.filter(|n| point == Point::Raw && n.params[0] == own) {
-                n.params[0] = 0.;
+            // So does a patch that listens to its own track, or to one that has
+            // some of it on whatever way.
+            if point == Point::Raw && crate::audio::routing::upstream(&s, &[], &[i])?[i] {
+                let nodes = s.tracks[i].lane.modular.nodes.iter_mut();
+                let ears = nodes.filter(|n| n.kind == modular::Kind::Sidechain);
+                ears.for_each(|n| n.params[0] = 0.);
             }
         }
-        let got = one(&s, tap(spot, point, vec![whole(&s)]))?;
+        let mut got = one(&s, tap(spot, point, vec![whole(&s)]))?;
+        // The output of a playback ends at full scale, which few of them reach.
+        got.iter_mut()
+            .for_each(|x| *x = x.clamp(-1. / QUIET, 1. / QUIET));
         let there = heard_at(&s, spot, point)?;
         let mut want = live(&there, s.end())?;
         want.iter_mut().for_each(|x| *x /= QUIET);
@@ -234,7 +238,9 @@ fn as_live(
             // One more bus may change the order in which others are summed up,
             // and with it the last bit of what a track listens to. The bounce of
             // that very song still has to be exact.
-            let same = one(&there, tap(spot, point, vec![whole(&s)]))?;
+            let mut same = one(&there, tap(spot, point, vec![whole(&s)]))?;
+            same.iter_mut()
+                .for_each(|x| *x = x.clamp(-1. / QUIET, 1. / QUIET));
             let exact = differs(&same[..last], &want[..last]).is_none();
             if exact && got.iter().zip(&want).all(near) {
                 sums += 1;
@@ -602,7 +608,34 @@ fn a_bounce_that_is_cancelled_leaves_no_file() -> Result<()> {
     Ok(())
 }
 /// Frames that a track is behind the cursor in the mixer.
-pub(crate) fn late(s: &Session, track: usize) -> Result<usize> {
+pub(crate) fn late(s: &Session, node: usize) -> Result<usize> {
     let g = Graph::new(s, 0, false)?;
-    Ok(g.router.as_ref().map_or(0, |r| r.late(track).0))
+    Ok(g.router.as_ref().map_or(0, |r| r.late(node).0))
+}
+
+/// A mute that moves belongs to the strip, which the printed sound goes through
+/// again.
+#[test]
+fn a_bus_is_taken_ahead_of_a_mute_that_moves() -> Result<()> {
+    use crate::audio::automation::{Curve, Point as Knot, Shape};
+    let mut s = small()?;
+    let bus = s.routing.add("Both")?;
+    for t in &mut s.tracks {
+        t.lane.routing.output = Output::Bus(bus);
+    }
+    let at = |point| tap(Spot::Bus(bus), point, vec![whole(&s)]);
+    let [ahead, behind] = [Point::Devices, Point::Strip].map(at);
+    let open = [one(&s, ahead)?, one(&s, behind)?];
+    let points = [(0, 0.), (20_000, 1.), (40_000, 0.)];
+    s.routing.buses[0].curves = vec![Curve {
+        param: Param::Mute,
+        label: String::new(),
+        points: points.map(|(at, x)| Knot::new(at, x, Shape::Hold)).to_vec(),
+    }];
+    let at = |point| tap(Spot::Bus(bus), point, vec![whole(&s)]);
+    equal(&one(&s, at(Point::Devices))?, &open[0], "ahead");
+    let shut = one(&s, at(Point::Strip))?;
+    assert!(shut[60_000..70_000].iter().all(|x| *x == 0.));
+    equal(&shut[..40_000], &open[1][..40_000], "before");
+    Ok(())
 }

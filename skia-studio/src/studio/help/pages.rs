@@ -5,7 +5,7 @@ use super::things;
 use crate::studio::{
     commands::Context,
     controls::{Control, Sheet},
-    device, modulation,
+    device, modulation, nest,
     wires::Face,
 };
 
@@ -45,6 +45,7 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Modulators => "page.modulation",
         Sheet::Automation => "page.automation",
         Sheet::Audio => "page.audio-clip",
+        Sheet::Container => "page.container",
     }
 }
 /// The topic of a part of the audio page.
@@ -99,6 +100,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Browser => "page.browser",
         Context::Modules => "panel.modules",
         Context::List => "panel.palette",
+        Context::Tree => "page.device-list",
         Context::Help | Context::Manual => "guide.help",
     }
 }
@@ -118,10 +120,20 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
             }
             of_sheet(c.sheet)
         }
+        // They belong to the sort of container that has them.
+        (Sheet::Container, nest::page::SETTINGS, _) => return None,
+        (Sheet::Instrument, "Instrument", "Oscillator" | "Table" | "Remove table")
+        | (Sheet::Instrument, "From a file" | "From audio", _) => "guide.wavetables",
         (Sheet::Instrument, "Pad" | "Pad strip" | "Level" | "Character", _)
         | (Sheet::Instrument, "Sound", "Tune" | "Decay") => "page.pads",
+        // It only counts, and is no setting.
+        (Sheet::Instrument, "Voice stack", "Most voices") => "page.instruments",
         (Sheet::Instrument, "Instrument", "First key" | "Soft clip" | "Output") => "page.pads",
-        (Sheet::Instrument, "Instrument", "Page" | "Kind" | "Preset" | "Listen" | "Reset")
+        (
+            Sheet::Instrument,
+            "Instrument",
+            "Page" | "Kind" | "Preset" | "Listen" | "Reset" | "To a patch",
+        )
         | (
             Sheet::Instrument,
             "Factory sounds" | "More sounds" | "Your sounds" | "Even more sounds",
@@ -171,6 +183,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.project", "project.page"),
     ("page.settings", "go.settings"),
     ("page.exchange", "file.exchange"),
+    ("page.windows", "window.panels"),
+    ("page.displays", "display.choose"),
     ("page.browser", "file.library"),
     ("panel.browser-window", "browser.popup"),
     ("page.presets", "preset.replace"),
@@ -203,6 +217,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.devices", "go.devices"),
     ("page.sound", "go.sound"),
     ("page.device", "go.device"),
+    ("page.device-list", "nest.focus"),
+    ("page.container", "nest.container"),
     ("page.plugins", "plugin.page"),
     ("panel.plugin-approval", "plugin.add"),
     ("page.time", "go.time"),

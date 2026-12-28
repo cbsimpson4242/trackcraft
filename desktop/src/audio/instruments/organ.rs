@@ -158,6 +158,7 @@ impl Set {
             voices: self.voices,
             glide: 0.,
             bend: self.bend,
+            ..Rules::default()
         }
     }
 }

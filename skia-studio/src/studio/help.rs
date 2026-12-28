@@ -255,6 +255,33 @@ pub struct Panel {
     /// What it was opened for, or followed last.
     seen: Place,
 }
+impl Panel {
+    /// For the settings of the program, and back.
+    pub(super) fn kept(&self) -> displays::Reading {
+        displays::Reading {
+            topic: self.reader.place.topic.clone(),
+            pinned: self.pinned,
+            right: self.right,
+        }
+    }
+    pub(super) fn again(r: &displays::Reading) -> Self {
+        let place = Place::topic(r.topic.clone());
+        Self {
+            reader: Reader::at(place.clone()),
+            pinned: r.pinned,
+            right: r.right,
+            seen: place,
+            ..Self::default()
+        }
+    }
+    /// Go on to what has the focus, if it is pinned and nobody reads in it.
+    fn follow(&mut self, place: &Place) {
+        if self.pinned && !self.focus && self.seen != *place && !place.topic.is_empty() {
+            self.seen = place.clone();
+            self.reader.show(place.clone());
+        }
+    }
+}
 
 /// Everything the help remembers. It belongs to the program, like the
 /// shortcuts, and goes from tab to tab with them.
@@ -282,6 +309,12 @@ pub struct Guide {
     grab: Option<(f32, u16)>,
 }
 
+impl Guide {
+    /// The latest input was a key.
+    pub(super) fn keys_last(&self) -> bool {
+        self.keyed
+    }
+}
 pub const WIDTHS: std::ops::RangeInclusive<u16> = 300..=640;
 /// Width of the panel at first.
 pub const WIDTH: u16 = 380;
@@ -291,7 +324,7 @@ impl Studio {
 
     /// Explain what has the focus or is under the pointer. Again, it closes.
     pub(super) fn help_here(&mut self) -> Result<()> {
-        let place = self.help_place();
+        let place = self.windows_pointed(|a| a.help_place());
         if self.desk.help.manual.is_some() {
             // The manual has the text on show already.
             return Ok(());
@@ -340,7 +373,7 @@ impl Studio {
             return right;
         };
         // At the right it goes beside the browser.
-        let edge = whole - self.browser_width();
+        let edge = whole - self.browser_side();
         let at_right = h.x < edge && h.x + h.w > edge - wide;
         let at_left = h.x < wide;
         match (at_right, at_left) {
@@ -507,21 +540,25 @@ impl Studio {
     /// Follow the focus, and tell when a hint is due.
     pub(super) fn help_tick(&mut self) {
         if self.desk.help.panel.as_ref().is_some_and(|p| p.pinned) && self.drag.is_none() {
-            let free = !self.desk.help.panel.as_ref().is_some_and(|p| p.focus);
-            let place = self.help_place();
+            let place = self.windows_pointed(|a| a.help_place());
             let right = self.desk.help.panel.as_ref().is_some_and(|p| p.right);
             let side = self.help_side(right);
             if let Some(p) = &mut self.desk.help.panel {
-                if free && p.seen != place && !place.topic.is_empty() {
-                    p.seen = place.clone();
-                    p.reader.show(place);
-                }
+                p.follow(&place);
                 p.right = side;
             }
         }
         self.help_refresh();
         self.tour_tick();
-        self.hint_tick();
+        self.windows_pointed(Self::hint_tick);
+    }
+    /// The same for the help of another window, which is in place of this one's
+    /// for a moment.
+    pub(super) fn help_beside(&mut self, place: Option<&Place>) {
+        if let (Some(p), Some(place)) = (&mut self.desk.help.panel, place) {
+            p.follow(place);
+        }
+        self.help_refresh();
     }
     /// Put together what is on show, if its texts or keys have changed.
     fn help_refresh(&mut self) {

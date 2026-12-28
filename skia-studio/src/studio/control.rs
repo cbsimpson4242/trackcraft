@@ -106,7 +106,7 @@ pub struct Control {
     pub click: bool,
     /// What the threads for clock and instruments were told last.
     clocked: Vec<String>,
-    routed: Vec<((usize, u32), session::control::Output, u64, u32)>,
+    routed: Vec<((usize, Seat), session::control::Output, u64, u32)>,
     /// Counts openings of each port.
     opened: HashMap<String, u64>,
     /// A port for notes that vanished since this was last looked at.
@@ -161,17 +161,18 @@ impl Drop for Control {
     }
 }
 
+/// An instrument on a track, as `way` and `device` of a `Pulse`.
+type Seat = (session::rig::Way, u32);
 /// Everything outside of the computer that plays the notes of a track: its own
 /// output, and the hardware instruments among its devices.
 fn instruments(
     track: usize,
     t: &session::Track,
-) -> impl Iterator<Item = (u32, session::control::Output)> {
-    let own = t.lane.midi.output.clone().map(|o| (0, o));
-    let spots = audio::io::bay::within(audio::automation::Owner::Track(track), &t.lane.sound);
-    let devices = spots
-        .into_iter()
-        .filter_map(|s| Some((s.module as u32 + 1, s.notes?)));
+) -> impl Iterator<Item = (Seat, session::control::Output)> {
+    let own = t.lane.midi.output.clone();
+    let own = own.map(|o| ((session::rig::Way::default(), 0), o));
+    let spots = audio::io::bay::on_track(track, &t.lane).into_iter();
+    let devices = spots.filter_map(|s| Some(((s.way, s.module as u32 + 1), s.notes?)));
     own.into_iter().chain(devices)
 }
 impl Studio {
@@ -325,17 +326,18 @@ impl Studio {
         let mut want = vec![];
         let mut routes = vec![];
         let tracks = self.now.session.tracks.iter().enumerate();
-        for (i, (device, o)) in tracks.flat_map(|(i, t)| instruments(i, t).map(move |o| (i, o))) {
+        for (i, (seat, o)) in tracks.flat_map(|(i, t)| instruments(i, t).map(move |o| (i, o))) {
             let setup = control.ports.setups.get(&o.port);
             let latency = setup.map_or(0., |s| s.latency);
             let Some(out) = control.ports.out(&o.port) else {
                 continue;
             };
             let serial = control.opened.get(&o.port).copied().unwrap_or(0);
-            want.push(((i, device), o.clone(), serial, latency.to_bits()));
+            want.push(((i, seat), o.clone(), serial, latency.to_bits()));
             routes.push(external::Route {
                 track: i,
-                device,
+                way: seat.0,
+                device: seat.1,
                 output: o,
                 serial,
                 out,

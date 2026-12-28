@@ -3,7 +3,10 @@
 //! is offered and only set once it is taken, and the notes of a line that is
 //! cut where they change. All of it runs beside the window.
 use super::*;
-use crate::{audio::instruments::Pick, session::pitches};
+use crate::{
+    audio::instruments::Pick,
+    session::{pitches, rig::Way},
+};
 
 /// What cuts a sample.
 pub(super) const HOWS: [&str; 4] = ["Onsets", "Beats", "Equal parts", "Pitch changes"];
@@ -30,7 +33,8 @@ pub enum Ask {
 /// Pitches that wait to be taken as root keys.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
-    track: usize,
+    /// The track, and the chain of its containers with the sampler.
+    home: (usize, Way),
     ask: Ask,
     notes: Vec<Note>,
 }
@@ -52,7 +56,7 @@ fn show_root(p: Pitch) -> String {
     }
 }
 /// Listen to zones, several at once.
-fn listen(jobs: Vec<(usize, Zone, Arc<Media>)>, ask: Ask, track: usize) -> Result<Done> {
+fn listen(jobs: Vec<(usize, Zone, Arc<Media>)>, ask: Ask, home: (usize, Way)) -> Result<Done> {
     // Zones that play the same part of a sample are heard once.
     let mut parts: Vec<((u16, u64, u64), Arc<Media>)> = vec![];
     for (_, z, media) in &jobs {
@@ -92,24 +96,25 @@ fn listen(jobs: Vec<(usize, Zone, Arc<Media>)>, ask: Ask, track: usize) -> Resul
         let zone = *zone;
         notes.push(Note { zone, of, pitch });
     }
-    Ok(Done::Pitches(Offer { track, ask, notes }))
+    Ok(Done::Pitches(Offer { home, ask, notes }))
 }
 
 /// Zones that were chosen together, as long as there are as many as there were.
 #[derive(Default)]
 pub struct Chosen {
-    of: (usize, usize),
+    of: (usize, Way, usize),
     all: Vec<usize>,
 }
 impl Studio {
     /// The zones that were chosen together, in order. None for a single one.
     pub(in crate::studio) fn zones_chosen(&self) -> &[usize] {
         let c = &self.midi.inst.more.chosen;
-        let t = self.now.session.tracks.get(self.now.track);
-        let patch = t.and_then(|t| t.lane.sequence.as_ref()?.patch.as_deref());
+        let patch = self
+            .lane()
+            .and_then(|l| l.sequence.as_ref()?.patch.as_deref());
         match patch.map_or(0, |p| p.zones.len()) {
             0 => &[],
-            n if c.of == (self.now.track, n) => &c.all,
+            n if c.of == (self.now.track, self.way(), n) => &c.all,
             _ => &[],
         }
     }
@@ -122,7 +127,7 @@ impl Studio {
     }
     fn zones_choose(&mut self, all: Vec<usize>) {
         let count = self.inst().map_or(0, |s| s.patch.zones.len());
-        let of = (self.now.track, count);
+        let of = (self.now.track, self.way(), count);
         self.midi.inst.more.chosen = Chosen { of, all };
     }
     /// Add a zone to those that are chosen together, or take it away.
@@ -186,13 +191,14 @@ impl Studio {
             jobs.push((i, z.clone(), media.clone()));
         }
         ensure!(!jobs.is_empty(), "Add a sample first");
-        let track = self.now.track;
+        let (track, way) = (self.now.track, self.way());
         let count = plural(jobs.len(), "zone");
         self.midi.inst.more.offer = None;
         self.midi.inst.job = Some(Job {
-            worker: std::thread::spawn(move || listen(jobs, ask, track)),
+            worker: std::thread::spawn(move || listen(jobs, ask, (track, way))),
             target: Target::Zones,
             track,
+            way,
         });
         self.status = format!("Listening to {count}…");
         Ok(())
@@ -202,7 +208,7 @@ impl Studio {
         let o = self.midi.inst.more.offer.as_ref()?;
         let zones = &self.inst()?.patch.zones;
         let same = |n: &Note| zones.get(n.zone).is_some_and(|z| mark_of(z) == n.of);
-        let mine = (o.track, o.ask) == (self.now.track, ask);
+        let mine = (o.home, o.ask) == ((self.now.track, self.way()), ask);
         let about = || o.notes.iter().map(|n| n.zone).eq(self.asked(ask));
         (mine && about() && o.notes.iter().all(same)).then_some(o)
     }
@@ -297,6 +303,7 @@ impl Studio {
             }),
             target: Target::Zones,
             track: self.now.track,
+            way: self.way(),
         });
         self.status = about.into();
         Ok(())
@@ -304,19 +311,26 @@ impl Studio {
     /// What that came to, if the zone is still there.
     pub(in crate::studio) fn zone_heard(
         &mut self,
-        track: usize,
+        (track, way): (usize, Way),
         was: Zone,
         next: Zone,
         said: String,
     ) -> Result<()> {
         let mine = |a: &Self| {
-            let patch = a.now.session.tracks.get(track)?.lane.sequence.as_ref()?;
-            patch.patch.as_ref()?.zones.iter().position(|z| *z == was)
+            let lane = a.now.session.tracks.get(track)?.lane.within(way.path())?;
+            lane.sequence
+                .as_ref()?
+                .patch
+                .as_ref()?
+                .zones
+                .iter()
+                .position(|z| *z == was)
         };
         let i = mine(self).context("The zone changed in the meantime. Try again")?;
         if self.now.track != track {
             (self.now.track, self.now.clip) = (track, 0);
         }
+        self.walk_to(way);
         self.zone_change(i, "", |z| {
             *z = next;
             Ok(())

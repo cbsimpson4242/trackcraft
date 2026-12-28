@@ -233,33 +233,35 @@ fn synced_modulators_keep_to_the_curve() -> Result<()> {
     Ok(())
 }
 
+/// A sound device with everything it has set to beats, if it has any.
+fn synced(kind: sound::Kind) -> Option<sound::Module> {
+    let mut m = sound::Module::new(kind);
+    let mut synced = false;
+    for (x, spec) in m.params.iter_mut().zip(kind.specs()) {
+        match spec.unit {
+            sound::Unit::Switch if spec.name.ends_with("ync") => (*x, synced) = (1., true),
+            _ if spec.name.ends_with("LFO") => *x = 4.,
+            sound::Unit::Choice(all) => {
+                if let Some(i) = clocked(all) {
+                    (*x, synced) = (i as f32, true);
+                }
+            }
+            sound::Unit::Beats | sound::Unit::Bars => {
+                synced = true;
+                *x = spec.default.min(0.75);
+            }
+            _ if spec.name == "Beats" => *x = 0.5,
+            _ if spec.name == "Mix" => *x = 0.6,
+            _ => {}
+        }
+    }
+    synced.then_some(m)
+}
 #[test]
 fn synced_audio_effects_keep_to_the_curve() -> Result<()> {
     let mut v = Verdict::new("audio effects", 0.06);
     for kind in some(sound::Kind::ALL.into_iter()) {
-        let mut m = sound::Module::new(kind);
-        let mut synced = false;
-        for (x, spec) in m.params.iter_mut().zip(kind.specs()) {
-            match spec.unit {
-                sound::Unit::Switch if spec.name.ends_with("ync") => (*x, synced) = (1., true),
-                _ if spec.name.ends_with("LFO") => *x = 4.,
-                sound::Unit::Choice(all) => {
-                    if let Some(i) = clocked(all) {
-                        (*x, synced) = (i as f32, true);
-                    }
-                }
-                sound::Unit::Beats | sound::Unit::Bars => {
-                    synced = true;
-                    *x = spec.default.min(0.75);
-                }
-                _ if spec.name == "Beats" => *x = 0.5,
-                _ if spec.name == "Mix" => *x = 0.6,
-                _ => {}
-            }
-        }
-        if !synced {
-            continue;
-        }
+        let Some(m) = synced(kind) else { continue };
         let mut s = alone(bursts()?);
         s.tracks[0].lane.sound.enabled = true;
         s.tracks[0].lane.sound.insert(None, m)?;
@@ -274,7 +276,12 @@ fn note_effects_keep_to_the_curve() -> Result<()> {
     let mut v = Verdict::new("note effects", 0.04);
     for kind in some(notefx::Kind::ALL.into_iter()) {
         let mut q = tune()?;
-        q.fx = notefx::Chain(vec![notefx::Device::new(kind)]);
+        let mut fx = notefx::Device::new(kind);
+        if matches!(kind, notefx::Kind::Layers | notefx::Kind::Selector) {
+            // Without a layer they let nothing through.
+            fx.chains = vec![notefx::Chain(vec![notefx::Device::layer(vec![])])];
+        }
+        q.fx = notefx::Chain(vec![fx]);
         let s = alone(session::sequence_track(
             "Keys".into(),
             q,
@@ -285,6 +292,87 @@ fn note_effects_keep_to_the_curve() -> Result<()> {
         v.take(&format!("{kind:?}"), &s, false);
     }
     v.end(24);
+    Ok(())
+}
+
+/// What goes by the tempo does so in a layer of a split as well, however many
+/// containers are around it.
+#[test]
+fn effects_in_containers_keep_to_the_curve() -> Result<()> {
+    use sound::Kind;
+    let mut v = Verdict::new("effects in containers", 0.06);
+    let around = [Kind::BandSplit, Kind::MidSide, Kind::Selector, Kind::Chain];
+    let all = Kind::ALL.into_iter().filter_map(synced);
+    for (m, outer) in some(all.zip(around.into_iter().cycle())) {
+        let mut s = alone(bursts()?);
+        let p = &mut s.tracks[0].lane.sound;
+        p.enabled = true;
+        let at = p.insert(None, m.clone())?;
+        let id = p.module(at).context("no device")?.id;
+        p.wrap(at, 1, Kind::Layers)?;
+        let at = p.index_of(id).context("lost")?;
+        assert_eq!(p.path(at).len(), 2);
+        p.wrap(0, 1, outer)?;
+        let at = p.index_of(id).context("lost")?;
+        assert!(p.path(at).len() > 2);
+        v.take(&format!("{:?} in {outer:?}", m.kind), &s, false);
+    }
+    v.end(6);
+    Ok(())
+}
+/// The same for instruments in layers, with note effects ahead of them, and
+/// with a device and a modulator of their own.
+#[test]
+fn instruments_in_containers_keep_to_the_curve() -> Result<()> {
+    use instruments::{Kind, Patch};
+    let mut v = Verdict::new("instruments in containers", 0.05);
+    for kind in Kind::ALL {
+        if matches!(kind, Kind::Drum | Kind::Drums | Kind::Sampler) {
+            // Those need sounds of their own.
+            continue;
+        }
+        let layout = kind.layout();
+        let mut patch = Patch::new(kind);
+        for i in 0..layout.len() {
+            if let instruments::Unit::Choice(all) = layout.param(i).unit {
+                if let Some(at) = all.iter().position(|x| *x == "1/8") {
+                    patch.put(i, at as f32);
+                }
+            }
+        }
+        let mut q = tune()?;
+        q.play_with(patch);
+        let effects = [notefx::Kind::Echo, notefx::Kind::Arpeggiator];
+        let effects = effects.map(notefx::Device::new).to_vec();
+        let mut layers = notefx::Device::new(notefx::Kind::Layers);
+        layers.chains = vec![notefx::Chain(vec![notefx::Device::layer(effects)])];
+        q.fx = notefx::Chain(vec![layers]);
+        let mut t = session::sequence::instrument_track("Keys".into(), q, 0, vec![])?;
+        t.enclose(session::rig::Kind::Layers)?;
+        let l = &mut t.lane.rig.as_mut().context("no container")?.cells[0].lane;
+        l.sound.enabled = true;
+        let mut m = synced(sound::Kind::DelayPlus).context("no clock")?;
+        // The end of the notes is not to hide in echoes.
+        m.on = kind != Kind::Parts;
+        l.sound.insert(None, m)?;
+        let mut m = Modulator::new(Mover::Lfo, Home::Track);
+        for (x, spec) in m.params.iter_mut().zip(Mover::Lfo.specs()) {
+            if let sound::Unit::Choice(all) = spec.unit {
+                if let Some(i) = clocked(all) {
+                    *x = i as f32;
+                }
+            }
+        }
+        let id = l.modulation.add(m)?;
+        l.modulation
+            .connect(id, 0, Param::Volume, -0.7, String::new())?;
+        t.enclose(session::rig::Kind::Selector)?;
+        let mut s = alone(t);
+        s.check_whole()?;
+        s.tracks[0].lane.routing.id = 1;
+        v.take(&format!("{kind:?}"), &s, false);
+    }
+    v.end(5);
     Ok(())
 }
 

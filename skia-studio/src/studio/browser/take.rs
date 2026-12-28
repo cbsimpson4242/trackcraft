@@ -10,6 +10,7 @@ use crate::audio::{
     modulation::Home,
     plugins::{self, Plugin},
 };
+use crate::studio::nest::{edits::Where, tree::Item as Entry};
 use session::{
     elastic,
     folders::{self, Row},
@@ -17,13 +18,15 @@ use session::{
     preset::{
         content::{ClipSound, Content, Matter, Spot, TrackSound},
         rack::{Done, Put, Rack, Voice, Which},
+        Site,
     },
+    rig::Way,
 };
 
 /// The device that a result will take the place of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Goal {
-    pub owner: Owner,
+    pub site: Site,
     pub which: Which,
     /// What can be there.
     pub fits: Vec<Kind>,
@@ -45,8 +48,11 @@ pub enum Target {
     New(folders::Place, u64),
     Slot(usize, usize),
     /// In place of this device, or behind it if it is of another sort.
-    Device(Owner, Which),
-    Channel(Owner),
+    Device(Site, Which),
+    /// Behind the devices of a track, bus or chain.
+    Channel(Site),
+    /// Where this row of the list of devices is, on this track.
+    Row(usize, Way, Entry),
     /// The curve on the automation page.
     Curve,
 }
@@ -82,11 +88,21 @@ pub struct Taking {
     load: Option<Load>,
     trial: Option<Trial>,
     /// The device and the result that stepping through presets chose last.
-    step: Option<(Owner, Which, String)>,
+    step: Option<(Site, Which, String)>,
     /// Which of how many it is, while that is on its way.
     stepping: Option<(usize, usize, String)>,
     /// What plug-ins offered when that was written down last.
     offered: u64,
+}
+impl Target {
+    /// The track or bus it is on, if it is about its devices.
+    fn owner(self) -> Option<Owner> {
+        match self {
+            Self::Device(site, _) | Self::Channel(site) => Some(site.owner),
+            Self::Track(i, _) | Self::Row(i, ..) => Some(Owner::Track(i)),
+            _ => None,
+        }
+    }
 }
 impl Taking {
     pub(in crate::studio) fn active(&self) -> bool {
@@ -199,8 +215,86 @@ fn suits(kind: Kind, which: Which, instrument: bool) -> bool {
         Which::Pad(_) => kind == Kind::Drum,
         Which::Patch => kind == Kind::Patch,
         Which::Modulator(_) => kind == Kind::Modulator,
-        Which::All => kind == Kind::Chain,
+        Which::Rig if instrument => {
+            matches!(kind, Kind::Instrument | Kind::Kit | Kind::Plugin)
+        }
+        Which::All | Which::Rig => kind == Kind::Chain,
     }
+}
+/// Whether these devices play the notes of a track.
+fn plays(rack: &Rack) -> bool {
+    let own = rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
+    own || rack.voice.is_some() || rack.rigged().is_some()
+}
+/// The same without instruments that the program has itself.
+fn hosted(rack: &Rack) -> bool {
+    plays(rack) && rack.voice.is_none()
+}
+/// What a row of the list of devices is in a preset, and which chain it is in.
+fn which_at(l: &session::Lane, way: Way, item: Entry) -> Option<(Way, Which)> {
+    let which = match item {
+        // A chain is all that is in it.
+        Entry::Cell(id) => return Some((way.then(id), Which::All)),
+        Entry::Notes(id) => Which::Notes(auto::note_ids(l).iter().position(|x| *x == id)?),
+        Entry::Player(i) => Which::Player(i),
+        Entry::Instrument => Which::Voice,
+        Entry::Rig => Which::Rig,
+        Entry::Plugin => Which::Plugin,
+        Entry::Patch => Which::Patch,
+        Entry::Module(id) | Entry::Chain(id, _) => Which::Module(id),
+        Entry::Insert(i) => Which::Insert(i),
+    };
+    Some((way, which))
+}
+/// The row for a device that was put there.
+fn row_of(l: &session::Lane, which: Which) -> Option<Entry> {
+    Some(match which {
+        Which::Notes(i) => Entry::Notes(*auto::note_ids(l).get(i)?),
+        Which::Player(i) => Entry::Player(i),
+        Which::Voice if l.rigged().is_some() => Entry::Rig,
+        Which::Voice | Which::Pad(_) => Entry::Instrument,
+        Which::Rig => Entry::Rig,
+        Which::Plugin => Entry::Plugin,
+        Which::Patch => Entry::Patch,
+        Which::Module(id) => Entry::Module(id),
+        Which::Insert(i) => Entry::Insert(i),
+        Which::All | Which::Modulator(_) => return None,
+    })
+}
+/// Where devices go for this row, seen from the lane that it is in: into a
+/// chain, or behind a device of the same sort.
+fn row_put(l: &session::Lane, way: Way, item: Entry, rack: &Rack) -> (Way, Put) {
+    let effect = rack.plugin.as_ref().is_some_and(|p| !p.0.instrument());
+    let sounds = !rack.sound.is_empty() || effect;
+    let notes = !rack.notes.is_empty();
+    let moves = rack.count() == 0;
+    let only = sounds && rack.count() == rack.sound.len() + usize::from(effect);
+    let at = which_at(l, way, item);
+    let behind = |ok: bool| Put::After(at.filter(|_| ok).map(|x| x.1));
+    let put = match item {
+        Entry::Cell(id) => return (way.then(id), Put::After(None)),
+        Entry::Chain(id, n) if sounds => Put::Inside(Which::Module(id), n),
+        Entry::Module(id) => {
+            let m = l.sound.index_of(id).and_then(|i| l.sound.module(i));
+            match m.is_some_and(|m| m.kind == crate::audio::sound::Kind::Layer) && sounds {
+                true => Put::Inside(Which::Module(id), 0),
+                false => behind(sounds || moves),
+            }
+        }
+        Entry::Notes(id) => {
+            let i = auto::note_ids(l).iter().position(|x| *x == id);
+            let fx = l.sequence.as_ref().map(|q| &q.fx);
+            let d = i.and_then(|i| fx?.get(i));
+            match (i, d.is_some_and(|d| d.kind == session::notefx::Kind::Layer)) {
+                (Some(i), true) if notes => Put::Inside(Which::Notes(i), 0),
+                _ => behind(notes || moves),
+            }
+        }
+        Entry::Insert(_) => behind(true),
+        Entry::Instrument | Entry::Rig if only => Put::Front,
+        _ => behind(moves),
+    };
+    (way, put)
 }
 fn fits(which: Which, instrument: bool) -> Vec<Kind> {
     let all = Kind::ALL.into_iter();
@@ -221,14 +315,12 @@ impl Studio {
     // ------------------------------------------------- the device in focus
 
     /// What a page of devices is about, by the name its modulators have for it.
-    fn which_of(&self, owner: Owner, home: &Home) -> Option<Which> {
-        let lane = match owner.host() {
-            Owner::Track(i) | Owner::Clip(i, _) => Some(&self.now.session.tracks.get(i)?.lane),
-            Owner::Bus(_) => None,
-        };
+    fn which_of(&self, site: Site, home: &Home) -> Option<Which> {
+        let lane = self.lane_of(site);
         let place = |all: Vec<u16>, id: &u16| all.iter().position(|x| x == id);
         Some(match home {
             Home::Track => return None,
+            Home::Rig => Which::Rig,
             Home::Instrument => Which::Voice,
             Home::Notes(id) => Which::Notes(place(auto::note_ids(lane?), id)?),
             Home::Patch => Which::Patch,
@@ -238,23 +330,49 @@ impl Studio {
             Home::Insert(id) => Which::Insert(place(auto::device_ids(lane?), id)?),
         })
     }
+    fn lane_of(&self, site: Site) -> Option<&session::Lane> {
+        match site.owner.host() {
+            Owner::Track(i) | Owner::Clip(i, _) => {
+                let t = self.now.session.tracks.get(i)?;
+                t.lane.within(site.way.path())
+            }
+            Owner::Bus(_) => None,
+        }
+    }
+    /// The row that was chosen in the list of devices, if one was.
+    fn row_here(&self) -> Option<(Way, Entry)> {
+        self.nest.chosen(self.now.track)?;
+        self.chosen_device().map(|r| (r.way, r.item))
+    }
+    /// The track, bus or chain that the page is about.
+    pub(in crate::studio) fn site_here(&self) -> Option<Site> {
+        Some((self.sway_owner()?, self.sway_way()).into())
+    }
     /// The device that the page is about. On a page about a whole track it is
     /// what plays the notes, or else the first sound device.
-    pub(in crate::studio) fn device_here(&self) -> Option<(Owner, Which)> {
-        let owner = self.sway_owner()?;
+    pub(in crate::studio) fn device_here(&self) -> Option<(Site, Which)> {
+        let site = self.site_here()?;
+        let owner = site.owner;
         if self.tab == Tab::Tools(modulation::PAGE) {
             if let Some(m) = self.sway_chosen() {
-                return Some((owner, Which::Modulator(m.id)));
+                return Some((site, Which::Modulator(m.id)));
             }
         }
-        if let Some(which) = self.sway_subject().and_then(|h| self.which_of(owner, &h)) {
-            return Some((owner, which));
+        let listed = self.tab == Tab::Devices && !self.mixer_shown();
+        if let Some((way, item)) = self.row_here().filter(|_| listed) {
+            let l = self.lane_of((owner, way).into())?;
+            let (way, which) = which_at(l, way, item)?;
+            return Some(((owner, way).into(), which));
+        }
+        if let Some(which) = self.sway_subject().and_then(|h| self.which_of(site, &h)) {
+            return Some((site, which));
         }
         let s = &self.now.session;
-        let rack = s.rack(owner, Which::All).ok()?;
+        let rack = s.rack(site, Which::All).ok()?;
         let plugin = rack.plugin.as_ref().map(|p| p.0.instrument());
         let first = rack.sound.modules.first().map(|m| Which::Module(m.id));
         let which = match owner {
+            _ if rack.rigged().is_some() => Some(Which::Rig),
             _ if plugin == Some(true) => Some(Which::Plugin),
             Owner::Track(_) if matches!(rack.voice, Some(Voice::Collected(..))) => {
                 Some(Which::Voice)
@@ -264,13 +382,31 @@ impl Studio {
                 .or(plugin.map(|_| Which::Plugin))
                 .or(rack.voice.map(|_| Which::Voice)),
         };
-        which.map(|w| (owner, w))
+        which.map(|w| (site, w))
     }
     /// The chosen pad of a drum machine on show.
-    pub(in crate::studio) fn pad_here(&self) -> Option<(Owner, Which)> {
+    pub(in crate::studio) fn pad_here(&self) -> Option<(Site, Which)> {
         let kit = self.inst_kind() == Some(instruments::Kind::Drums);
         let pad = self.inst().filter(|_| kit)?.pad;
-        Some((Owner::Track(self.now.track), Which::Pad(pad)))
+        Some((self.site_of_track(), Which::Pad(pad)))
+    }
+    /// The chain on show of the selected track.
+    fn site_of_track(&self) -> Site {
+        (Owner::Track(self.now.track), self.way()).into()
+    }
+    /// What a track, bus or chain is called.
+    pub(in crate::studio) fn site_name(&self, site: Site) -> String {
+        let name = self.owner_name(site.owner);
+        match self.chain_name(site) {
+            Some(chain) => format!("{chain} of {name}"),
+            None => name,
+        }
+    }
+    fn chain_name(&self, site: Site) -> Option<String> {
+        let (out, id) = site.way.out()?;
+        let l = self.lane_of((site.owner, out).into())?;
+        let rig = l.rig.as_ref()?;
+        Some(crate::studio::nest::tree::cell_name(l, rig, rig.index(id)?))
     }
     pub(in crate::studio) fn owner_name(&self, owner: Owner) -> String {
         let s = &self.now.session;
@@ -282,20 +418,23 @@ impl Studio {
             Owner::Bus(id) => s.routing.bus(id).map_or(String::new(), |b| b.name.clone()),
         }
     }
-    fn goal_for(&self, (owner, which): (Owner, Which)) -> Result<Goal> {
-        let rack = self.now.session.rack(owner, which)?;
+    fn goal_for(&self, (site, which): (Site, Which)) -> Result<Goal> {
+        let rack = self.now.session.rack(site, which)?;
         ensure!(
             rack.count() > 0 || !rack.modulation.list.is_empty(),
             "Choose a device first"
         );
-        let instrument = rack.plugin.as_ref().is_some_and(|p| p.0.instrument());
         let names = rack.names();
+        let name = match which {
+            Which::All => self.chain_name(site),
+            _ => names.first().cloned(),
+        };
         Ok(Goal {
-            owner,
+            site,
             which,
-            fits: fits(which, instrument),
-            name: names.first().cloned().unwrap_or_else(|| "device".into()),
-            place: self.owner_name(owner),
+            fits: fits(which, hosted(&rack)),
+            name: name.unwrap_or_else(|| "device".into()),
+            place: self.site_name(site),
         })
     }
     /// The window over everything, to put something in place of the device in
@@ -352,11 +491,25 @@ impl Studio {
                 }
             }
             (_, Some(Kind::Instrument | Kind::Kit)) if !t.takes_notes() => new,
-            _ => match self.sway_owner() {
-                Some(owner @ Owner::Bus(_)) => Target::Channel(owner),
-                _ => on,
+            _ => match self.site_here() {
+                Some(site) if matches!(site.owner, Owner::Bus(_)) => Target::Channel(site),
+                _ => self.list_target(),
             },
         }
+    }
+    /// Where the list of devices is: at the device whose page is in front, or
+    /// the one that was chosen last, or else at the end of the chain on show.
+    fn list_target(&self) -> Target {
+        let track = self.now.track;
+        let layer = self.container().filter(|_| self.container_open());
+        let layer = layer.map(|(way, r, i)| {
+            let cell = r.cells.get(i).map(|c| Entry::Cell(c.id));
+            (way, cell.unwrap_or(Entry::Rig))
+        });
+        let at = layer.or(self.page_device()).or(self.row_here());
+        at.map_or(Target::Channel(self.site_of_track()), |(way, item)| {
+            Target::Row(track, way, item)
+        })
     }
     /// What lies under the pointer, with the part of the window to mark.
     pub(in crate::studio) fn drop_target(&self, x: f32, y: f32) -> Option<(Target, Hit)> {
@@ -422,7 +575,7 @@ impl Studio {
             Select(i) | Mute(i) | Solo(i) | Volume(i) | Pan(i) if i < s.tracks.len() => {
                 let track = match self.strip_under(x, y) {
                     Some(n) => match owner(n as u16) {
-                        Some(o @ Owner::Bus(_)) => return Some((Target::Channel(o), hit)),
+                        Some(o @ Owner::Bus(_)) => return Some((Target::Channel(o.into()), hit)),
                         Some(Owner::Track(i)) => i,
                         _ => i,
                     },
@@ -437,25 +590,42 @@ impl Studio {
                     P::Insert(n, _) | P::Power(n, _) | P::Send(n, _) | P::AddSend(n) => n,
                     _ => return None,
                 };
-                Some((Target::Channel(owner(n)?), hit))
+                Some((Target::Channel(owner(n)?.into()), hit))
             }
             Curve | Auto(_) => Some((Target::Curve, hit)),
             // One of the devices in the row, or the one on the page.
             Device(device::Part::Open(k) | device::Part::Power(k)) => {
                 let id = self.sound_patch()?.module(k)?.id;
-                Some((Target::Device(self.sound_owner(), Which::Module(id)), hit))
+                let way = match self.sound_bus() {
+                    Some(_) => Way::default(),
+                    None => self.way(),
+                };
+                let site = (self.sound_owner(), way).into();
+                Some((Target::Device(site, Which::Module(id)), hit))
+            }
+            // A device of the list, or a layer of the container on its page.
+            Action::Nest(nest::Part::Row(i)) => {
+                let row = self.tree().into_iter().nth(i)?;
+                Some((Target::Row(self.now.track, row.way, row.item), hit))
+            }
+            Action::Nest(nest::Part::List) => {
+                Some((Target::Channel(Owner::Track(self.now.track).into()), hit))
+            }
+            Action::Nest(nest::Part::Strip(i, _)) => {
+                let (way, r, _) = self.container()?;
+                let cell = Entry::Cell(r.cells.get(i)?.id);
+                Some((Target::Row(self.now.track, way, cell), hit))
             }
             ToggleFx(k) | Amount(k) | Mix(k) | Feedback(k) => Some((
-                Target::Device(Owner::Track(self.now.track), Which::Insert(k)),
+                Target::Device(Owner::Track(self.now.track).into(), Which::Insert(k)),
                 hit,
             )),
-            Cell(k) if self.pad_here().is_some() && k < instruments::PADS => Some((
-                Target::Device(Owner::Track(self.now.track), Which::Pad(k)),
-                hit,
-            )),
+            Cell(k) if self.pad_here().is_some() && k < instruments::PADS => {
+                Some((Target::Device(self.site_of_track(), Which::Pad(k)), hit))
+            }
             Tool(_) | Device(_) | Action::Sampler(_) | Action::Patch(_) | Sway(_) => {
-                let (owner, which) = self.device_here()?;
-                Some((Target::Device(owner, which), hit))
+                let (site, which) = self.device_here()?;
+                Some((Target::Device(site, which), hit))
             }
             _ => None,
         }
@@ -474,7 +644,7 @@ impl Studio {
             if on.is_some_and(|t| t.item.id == item.id) {
                 return self.trial_accept();
             }
-            let target = Target::Device(goal.owner, goal.which);
+            let target = Target::Device(goal.site, goal.which);
             return self.take_item(item, target);
         }
         let target = self.usual_target(&item, beside);
@@ -506,15 +676,20 @@ impl Studio {
             (What::Plugin, Some(path)) if !plugins::trusted(&path) => {
                 // Only the Mix page asks for trust.
                 self.browser_done()?;
-                let owner = match target {
-                    Target::Device(owner, _) | Target::Channel(owner) => owner,
-                    Target::Track(i, _) => Owner::Track(i),
-                    _ => Owner::Track(self.now.track),
-                };
-                return self.plugin_offer(path, owner);
+                let owner = target.owner().unwrap_or(Owner::Track(self.now.track));
+                self.plugin_offer(path, owner)?;
+                self.plugin_there(self.plugin_row(target));
+                return Ok(());
             }
             (What::Sample, Some(path)) => {
-                let sampler = matches!(target, Target::Device(_, Which::Voice | Which::Pad(_)));
+                let mut sampler = matches!(target, Target::Device(_, Which::Voice | Which::Pad(_)));
+                if let Target::Row(track, way, item @ (Entry::Instrument | Entry::Cell(_))) = target
+                {
+                    // It is played by the instrument of that chain.
+                    self.now.track = track;
+                    self.tree_go(way, item);
+                    sampler = true;
+                }
                 if sampler {
                     if let Target::Device(_, Which::Pad(k)) = target {
                         self.hover = Some(Cell(k));
@@ -595,8 +770,8 @@ impl Studio {
             Cargo::Content(c) => self.fresh_content(item, *c),
             Cargo::Plugins(list, id, preset) => {
                 // The plug-in that is there may be the one the preset is for.
-                if let (Target::Device(owner, which), Some(id), Some(p)) = (target, &id, &preset) {
-                    let here = self.now.session.rack(owner, which)?.plugins();
+                if let (Target::Device(site, which), Some(id), Some(p)) = (target, &id, &preset) {
+                    let here = self.now.session.rack(site, which)?.plugins();
                     if let Some(uid) = here.iter().find(|x| x.id() == id).map(Plugin::uid) {
                         self.browser_done()?;
                         self.browser_used(&item.id);
@@ -604,11 +779,7 @@ impl Studio {
                         return self.plugin_preset_load(uid, p.clone());
                     }
                 }
-                let owner = match target {
-                    Target::Device(owner, _) | Target::Channel(owner) => Some(owner),
-                    Target::Track(i, _) => Some(Owner::Track(i)),
-                    _ => None,
-                };
+                let owner = target.owner();
                 let suits = |p: &&Plugin| match (&id, owner) {
                     (Some(id), _) => p.id() == id,
                     (None, Some(owner)) => self.plugin_suits(owner, p),
@@ -617,6 +788,28 @@ impl Studio {
                 let found = list.iter().find(suits);
                 let found = found.or(list.first().filter(|_| id.is_none()));
                 let plugin = found.context("This plug-in is not in its file any more")?;
+                if let Some((track, way, row)) = self.plugin_row(target) {
+                    let mut plugin = plugin.clone();
+                    plugin.renew();
+                    let uid = plugin.uid();
+                    self.now.track = track;
+                    let label = format!("Insert {}", plugin.name());
+                    let done = self.nest_change(&label, |t, _| {
+                        t.put_plugin(way, row, Where::Behind, plugin).map(Some)
+                    });
+                    done?;
+                    self.browser_used(&item.id);
+                    let place = self.site_name(self.site_of_track());
+                    let status = format!("{} on {place}   •   Ctrl+Z to undo", item.about.name);
+                    if from_window {
+                        self.browser_close()?;
+                    }
+                    self.status = status;
+                    return match preset {
+                        Some(p) => self.plugin_preset_load(uid, p),
+                        None => Ok(()),
+                    };
+                }
                 later = preset;
                 let rack = Rack {
                     plugin: Some((plugin.clone(), true)),
@@ -694,11 +887,11 @@ impl Studio {
         self.status = status;
         self.preset_stepped(&item.id);
         if let (Some(preset), Some(which)) = (later, done.at) {
-            let owner = match target {
-                Target::Device(owner, _) | Target::Channel(owner) => owner,
-                _ => Owner::Track(self.now.track),
+            let site = match target {
+                Target::Device(site, _) | Target::Channel(site) => site,
+                _ => Owner::Track(self.now.track).into(),
             };
-            let there = self.now.session.rack(owner, which)?.plugins();
+            let there = self.now.session.rack(site, which)?.plugins();
             if let Some(p) = there.first() {
                 self.plugin_preset_load(p.uid(), preset)?;
             }
@@ -716,29 +909,39 @@ impl Studio {
         let label = |verb: &str| format!("{verb} {name}");
         let s = &self.now.session;
         let here = self.device_here();
-        let behind = |owner: Owner| {
+        let behind = |site: Site| {
             // Beside the device on the page if it is of the same sort.
-            let own = here.filter(|h| h.0 == owner).map(|h| h.1);
+            let own = here.filter(|h| h.0 == site).map(|h| h.1);
             own.filter(|w| kind == Kind::Modulator || suits(kind, *w, false))
         };
-        let (owner, put) = match target {
-            Target::Device(owner, which) => {
-                let old = s.rack(owner, which)?;
-                let instrument = old.plugin.is_some_and(|p| p.0.instrument());
+        let (site, put) = match target {
+            Target::Device(site, which) => {
+                let old = s.rack(site, which)?;
                 let keep = self.prefs.set.browser.keep;
-                match suits(kind, which, instrument) {
-                    true => (owner, Put::Instead { old: which, keep }),
+                match suits(kind, which, hosted(&old)) {
+                    true => (site, Put::Instead { old: which, keep }),
                     false => (
-                        owner,
+                        site,
                         Put::After(Some(which).filter(|_| kind == Kind::Modulator)),
                     ),
                 }
             }
             Target::Track(i, _) | Target::Slot(i, _) => {
-                let owner = Owner::Track(i);
-                (owner, Put::After(behind(owner)))
+                let site = Owner::Track(i).into();
+                (site, Put::After(behind(site)))
             }
-            Target::Channel(owner) => (owner, Put::After(behind(owner))),
+            Target::Channel(site) => (site, Put::After(behind(site))),
+            Target::Row(i, way, item) => {
+                let site = Site::from((Owner::Track(i), way));
+                let l = self.lane_of(site).context("This chain is gone")?;
+                // An instrument goes beside a layer, not in place of what it plays.
+                let beside = plays(rack) && matches!(item, Entry::Cell(_));
+                let (way, put) = match beside {
+                    true => (way, Put::After(None)),
+                    false => row_put(l, way, item, rack),
+                };
+                ((Owner::Track(i), way).into(), put)
+            }
             Target::Curve => anyhow::bail!("Only a curve goes there"),
             Target::New(to, _) => {
                 ensure!(
@@ -758,26 +961,74 @@ impl Studio {
         };
         let verb = match put {
             Put::Instead { .. } => "Load",
-            Put::After(_) => "Add",
+            _ => "Add",
         };
-        let mut done = self.arrange_change(&label(verb), |s| s.put_rack(owner, rack, put))?;
-        if let Owner::Track(i) = owner {
+        // Beside other layers an instrument becomes one more of them.
+        let layer = match (site.owner, put, self.lane_of(site)) {
+            (Owner::Track(i), Put::After(_), Some(l)) if plays(rack) => l
+                .rigged()
+                .map(|r| (i, r.cells.len() < *r.kind.room().end())),
+            _ => None,
+        };
+        let near = match (target, layer) {
+            (Target::Row(_, _, Entry::Cell(id)), _) => Some(id),
+            // Only one of its chains can take it.
+            (_, Some((_, false))) => self
+                .lane_of(site)
+                .and_then(|l| l.rigged()?.cells.first())
+                .map(|c| c.id),
+            _ => None,
+        };
+        let (site, mut done) = self.arrange_change(&label(verb), |s| {
+            let site = match layer {
+                Some((i, true)) => {
+                    let t = s.tracks.get_mut(i).context(commands::NO_TRACKS)?;
+                    let cell = session::Lane::cell(String::new());
+                    let id = t.add_cell(site.way, near, cell)?;
+                    (site.owner, site.way.then(id)).into()
+                }
+                Some((_, false)) => {
+                    let id = near.context("This layer is gone")?;
+                    (site.owner, site.way.then(id)).into()
+                }
+                None => site,
+            };
+            Ok((site, s.put_rack(site, rack, put)?))
+        })?;
+        if let Owner::Track(i) = site.owner {
             self.landed(i, Some(self.now.clip).filter(|_| i == self.now.track));
+            // The list goes on from what is new.
+            let l = self.lane_of(site);
+            let row = l.and_then(|l| row_of(l, done.at?));
+            if let Some(row) = row.filter(|_| layer.is_some() || matches!(target, Target::Row(..)))
+            {
+                self.tree_go(site.way, row);
+            }
         }
         self.browser.take.step = None;
         if let (Some(which), Put::Instead { .. }) = (done.at, put) {
-            self.browser.take.step = Some((owner, which, String::new()));
+            self.browser.take.step = Some((site, which, String::new()));
         }
         done.lost.dedup();
-        Ok((self.owner_name(owner), done))
+        Ok((self.site_name(site), done))
     }
     fn put_whole(&mut self, t: &TrackSound, name: &str, target: Target) -> Result<(String, Done)> {
         let to = match target {
             Target::New(to, _) => to,
             Target::Track(i, _)
             | Target::Slot(i, _)
-            | Target::Device(Owner::Track(i), _)
-            | Target::Channel(Owner::Track(i)) => folders::Place {
+            | Target::Row(i, ..)
+            | Target::Device(
+                Site {
+                    owner: Owner::Track(i),
+                    ..
+                },
+                _,
+            )
+            | Target::Channel(Site {
+                owner: Owner::Track(i),
+                ..
+            }) => folders::Place {
                 folder: self.now.session.tracks[i].lane.folder,
                 index: i + 1,
             },
@@ -813,7 +1064,7 @@ impl Studio {
             }
             Target::Track(i, at) => Spot::Song(Some(i), at.unwrap_or(self.cursor)),
             Target::New(_, at) => Spot::Song(None, at),
-            Target::Device(..) | Target::Channel(_) | Target::Curve => {
+            Target::Device(..) | Target::Channel(_) | Target::Row(..) | Target::Curve => {
                 Spot::Song(Some(self.now.track), self.cursor)
             }
         };
@@ -896,7 +1147,7 @@ impl Studio {
             keep,
         };
         let mut next = base.clone();
-        let done = next.session.put_rack(goal.owner, rack, put);
+        let done = next.session.put_rack(goal.site, rack, put);
         let done = done.and_then(|d| next.session.check_whole().map(|_| d));
         let done = match done {
             Ok(done) => done,
@@ -915,7 +1166,7 @@ impl Studio {
         self.browser.take.trial = Some(Trial { base, item, done });
         self.rebuild()?;
         if self.play.is_none() && self.prefs.set.browser.hear {
-            self.hear_track(goal.owner)?;
+            self.hear_track(goal.site.owner)?;
         }
         Ok(())
     }
@@ -951,7 +1202,7 @@ impl Studio {
         self.hear_stop();
         self.browser_close()?;
         if let (Some(goal), Some(which)) = (goal, t.done.at) {
-            self.browser.take.step = Some((goal.owner, which, t.item.id.clone()));
+            self.browser.take.step = Some((goal.site, which, t.item.id.clone()));
             self.status = format!(
                 "{} on {}{}   •   Ctrl+Z to undo",
                 t.item.about.name,
@@ -976,11 +1227,11 @@ impl Studio {
             self.browser.take.load.is_none(),
             "Wait for the last one to load"
         );
-        let (owner, which) = self
+        let (site, which) = self
             .device_here()
             .context("Open the page of a device first")?;
         self.browser_start();
-        let rack = self.now.session.rack(owner, which)?;
+        let rack = self.now.session.rack(site, which)?;
         let kind = session::preset::content::kind_of(&rack, which);
         let names = rack.names();
         let name = names.first().context("Choose a device first")?;
@@ -988,7 +1239,11 @@ impl Studio {
         let mine = |i: &&Arc<Item>| {
             i.what == What::Preset(kind)
                 && i.trouble.is_none()
-                && (i.devices.contains(name) || matches!(which, Which::Patch))
+                && match which {
+                    Which::Patch | Which::All => true,
+                    // A container also names what is in it.
+                    _ => i.devices.first() == Some(name),
+                }
         };
         let list: Vec<&Arc<Item>> = all.items.iter().filter(mine).collect();
         ensure!(
@@ -999,7 +1254,7 @@ impl Studio {
             }
         );
         let step = self.browser.take.step.as_ref();
-        let last = step.filter(|x| (x.0, x.1) == (owner, which));
+        let last = step.filter(|x| (x.0, x.1) == (site, which));
         let at = last.and_then(|x| list.iter().position(|i| i.id == x.2));
         let n = list.len() as i32;
         let next = match at {
@@ -1008,7 +1263,7 @@ impl Studio {
             None => n - 1,
         };
         let item = list[next as usize].clone();
-        self.take_item(item.clone(), Target::Device(owner, which))?;
+        self.take_item(item.clone(), Target::Device(site, which))?;
         self.browser.take.stepping = Some((next as usize + 1, n as usize, item.id.clone()));
         self.status = format!("{} of {n}   •   {}", next + 1, item.about.name);
         Ok(())
@@ -1025,6 +1280,18 @@ impl Studio {
     }
 
     // ----------------------------------------------------------- plug-ins
+
+    /// The row that a new plug-in goes behind, if it has one.
+    fn plugin_row(&self, target: Target) -> Option<(usize, Way, Entry)> {
+        match target {
+            Target::Row(i, way, item) => Some((i, way, item)),
+            Target::Channel(Site {
+                owner: Owner::Track(i),
+                way,
+            }) => way.out().map(|(out, id)| (i, out, Entry::Cell(id))),
+            _ => None,
+        }
+    }
 
     /// Write down what plug-ins that are running offer, so that it is in the
     /// library also while they are not.

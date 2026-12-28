@@ -14,6 +14,7 @@ use std::time::Instant;
 use tempfile::tempdir;
 use Jack::{Mono, Pair};
 
+mod nested;
 mod server;
 
 fn noise(i: usize) -> f32 {

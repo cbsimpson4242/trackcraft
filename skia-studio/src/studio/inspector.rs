@@ -10,6 +10,8 @@ use crate::audio::{
     modulation::{self, Modulator, Modulators},
     routing::{Master, Output, Side},
 };
+use nest::tree::Item;
+use session::rig::Way as Path;
 use session::{
     folders::{Row as Line, MAX_HUE},
     launcher::{Quantum, MAX_COLOR},
@@ -91,6 +93,9 @@ pub enum Field {
     /// modular patch.
     Sound,
     Module(u16),
+    /// A device of an instrument container, or a note effect of a chain that
+    /// has some inside of others.
+    Nested(Path, Item),
     Patch,
     Plugin,
     /// A modulator of the track, or of the folder's bus.
@@ -336,6 +341,10 @@ impl Session {
     }
 }
 
+/// A name that begins further to the right the more devices are around it.
+fn inset(name: &str, depth: usize) -> String {
+    "  ".repeat(depth.min(8)) + name
+}
 impl Studio {
     /// Which rows there are now, and what they say.
     pub(super) fn inspect_refresh(&mut self) {
@@ -731,14 +740,46 @@ impl Studio {
             let patch = t.lane.sequence.as_ref().map(|q| (q, q.patch.as_deref()));
             if let Some((q, patch)) = patch {
                 let name = match patch {
+                    _ if t.lane.rigged().is_some() => nest::tree::plays(&t.lane),
                     Some(p) => p.kind.name().to_string(),
                     None => format!("{:?}", q.instrument),
                 };
-                let name = resting(t.lane.rest.instrument, name);
+                let off = match t.lane.rigged() {
+                    Some(r) => r.off,
+                    None => t.lane.rest.instrument,
+                };
+                let name = resting(off, name);
                 row(D, Field::Instrument, "Plays", (name, false), false);
-                if let Some(p) = patch {
+                if let Some(p) = patch.filter(|_| t.lane.rigged().is_none()) {
                     let name = if p.name.is_empty() { "Own" } else { &p.name };
                     row(D, Field::Preset, "Preset", (name.into(), false), false);
+                }
+            }
+            // Everything in a container of instruments, step by step inwards.
+            let tree = self.tree_of(self.now.track);
+            let holds = |r: &nest::tree::Row| matches!(r.item, Item::Notes(_)) && r.depth > 0;
+            let deep = tree.iter().any(holds);
+            for r in &tree {
+                let listed = match r.item {
+                    Item::Rig | Item::Cell(_) => true,
+                    Item::Notes(_) => deep || !r.way.path().is_empty(),
+                    _ => !r.way.path().is_empty(),
+                };
+                if listed {
+                    let name = inset(&r.name, r.depth);
+                    let value = if r.power {
+                        on_off(r.on)
+                    } else {
+                        "Plays".into()
+                    };
+                    let value = resting(r.off, value);
+                    row(
+                        D,
+                        Field::Nested(r.way, r.item),
+                        &name,
+                        (value, false),
+                        false,
+                    );
                 }
             }
             if let Some(d) = t.lane.chain.get(self.device_at()) {
@@ -773,8 +814,8 @@ impl Studio {
                 );
                 row(D, Field::Sound, "Sound", (text, false), true);
                 // Those inside splits as well, in reading order.
-                for m in (0..sound.len()).filter_map(|i| sound.module(i)) {
-                    let name = m.title();
+                for (i, m) in (0..sound.len()).filter_map(|i| Some((i, sound.module(i)?))) {
+                    let name = inset(&m.title(), sound.path(i).len());
                     let text = resting(m.off, on_off(m.on));
                     row(D, Field::Module(m.id), &name, (text, false), false);
                 }
@@ -963,8 +1004,14 @@ impl Studio {
             Field::Device | Field::Power | Field::Amount => {
                 self.action(Action::Tab(Tab::Devices))?;
             }
+            Field::Nested(way, item) => {
+                self.tree_go(way, item);
+                let row = self.chosen_device().context("This device is gone")?;
+                self.nest_show(&row)?;
+            }
             Field::Sound => self.open_device(0)?,
             Field::Module(id) => {
+                self.walk_to(Path::default());
                 let at = self.now.session.tracks[track].lane.sound.index_of(id);
                 self.open_device(at.context("This device is gone")?)?;
             }
@@ -975,7 +1022,7 @@ impl Studio {
                 self.show_plugin(uid)?;
             }
             Field::Modulator(id) => {
-                self.show_modulator(self.inspected_owner(), id)?;
+                self.show_modulator(self.inspected_owner(), Default::default(), id)?;
             }
             Field::Player(i) => {
                 let p = self.now.session.tracks[track].lane.players.get(i);
@@ -983,7 +1030,12 @@ impl Studio {
                 self.show_plugin(uid)?;
             }
             Field::Knob(uid, _) => self.show_plugin(uid)?,
+            Field::Instrument if self.now.session.tracks[track].lane.rigged().is_some() => {
+                self.tree_go(Path::default(), Item::Rig);
+                self.open_container()?;
+            }
             Field::Instrument | Field::Preset => {
+                self.walk_to(Path::default());
                 let seq = self.now.session.tracks[track].lane.sequence.as_ref();
                 match seq.is_some_and(|s| s.patch.is_some()) {
                     true => self.open_instrument()?,
@@ -1119,6 +1171,7 @@ impl Studio {
                 | Field::Preset
                 | Field::Device
                 | Field::Module(_)
+                | Field::Nested(..)
                 | Field::Player(_)
                 | Field::Patch
                 | Field::Bus
@@ -1314,10 +1367,30 @@ impl Studio {
                 let (owner, part) = self.part_of_field(f).context("This device is gone")?;
                 return self.part_turn(owner, part);
             }
-            (Field::Preset, Some(d)) => return self.inst_preset(d),
+            (Field::Preset, Some(d)) => {
+                self.walk_to(Path::default());
+                return self.inst_preset(d);
+            }
+            (Field::Instrument, Some(_))
+                if self.now.session.tracks[self.now.track]
+                    .lane
+                    .rigged()
+                    .is_some() =>
+            {
+                self.tree_go(Path::default(), Item::Rig);
+                return self.open_container();
+            }
             (Field::Instrument, Some(d)) => {
+                self.walk_to(Path::default());
                 let k = self.show_control(controls::Sheet::Midi, "Instrument", "Instrument")?;
                 return self.adjust(k, d);
+            }
+            (Field::Nested(way, item), _) => {
+                let row = self
+                    .tree()
+                    .into_iter()
+                    .find(|r| (r.way, r.item) == (way, item));
+                return self.nest_switch(vec![row.context("This device is gone")?]);
             }
             (Field::Device, Some(d)) => {
                 let t = self.now.session.tracks.get(self.now.track);

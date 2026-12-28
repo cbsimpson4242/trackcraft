@@ -113,7 +113,7 @@ fn around(s: &mut [f32], x: f32, g: f32, k: f32, high: bool, clip: u8) -> (f32, 
     }
 }
 
-impl Proc {
+impl Work<'_> {
     pub(super) fn tone(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;
@@ -121,7 +121,7 @@ impl Proc {
         let c = &mut self.cells[io.slot];
         match self.kind {
             Kind::Quadrature => {
-                let Space::Numbers(all) = &mut self.space else {
+                let Space::Numbers(all) = &mut *self.space else {
                     return;
                 };
                 let s = all.of(io.slot);
@@ -180,7 +180,7 @@ impl Proc {
                 }
             }
             Kind::Smear => {
-                let Space::Numbers(all) = &mut self.space else {
+                let Space::Numbers(all) = &mut *self.space else {
                     return;
                 };
                 let s = all.of(io.slot);
@@ -234,10 +234,7 @@ impl Proc {
                 }
             }
             Kind::WarmLadder => {
-                let Space::Fast(fast) = &mut self.space else {
-                    return;
-                };
-                let rates = &mut fast[io.slot];
+                let rates = &mut self.fast[io.slot * 2..][..2];
                 let hz = corners(io, p[0], 1);
                 let mut last = (f32::NAN, 0.);
                 for i in r {

@@ -10,6 +10,8 @@ use std::{
 
 pub const FS: f32 = RATE as f32;
 /// Frames between two looks at slow changes, counted from a voice's start.
+/// Most unison lines of an oscillator.
+pub const WIDE: usize = 8;
 pub const TICK: usize = 16;
 
 pub fn hash(a: u32, b: u32) -> u32 {
@@ -102,7 +104,7 @@ pub fn level(share: f32) -> usize {
 }
 
 /// One waveform with fewer harmonics at each level.
-pub struct Mip(Vec<[f32; SIZE + 1]>);
+pub struct Mip(Vec<[f32; SIZE + 1]>, f32);
 impl Mip {
     /// From sine and cosine amplitudes of each harmonic, starting at the first.
     pub fn new(sine: &[f32; SIZE + 1], part: impl Fn(usize) -> (f32, f32)) -> Self {
@@ -124,13 +126,18 @@ impl Mip {
             out[level][..SIZE].copy_from_slice(&sum);
             out[level][SIZE] = sum[0];
         }
-        Self(out)
+        Self(out, 1.)
+    }
+    /// What it was scaled by.
+    pub fn gain(&self) -> f32 {
+        self.1
     }
     pub fn at(&self, level: usize) -> &[f32; SIZE + 1] {
         &self.0[level]
     }
     /// Scale every level by the same amount.
     pub fn scale(&mut self, gain: f32) {
+        self.1 *= gain;
         self.0.iter_mut().flatten().for_each(|x| *x *= gain);
     }
     pub fn peak(&self) -> f32 {
@@ -480,6 +487,10 @@ pub struct Adsr {
     pub release: f32,
     /// Whole frames at the top before it falls.
     pub hold: f32,
+    /// Bends of the way up and of both ways down, from -1 to 1. Above zero most
+    /// of the way is made early.
+    pub rise: f32,
+    pub bend: f32,
 }
 impl Adsr {
     /// Shortest rise and fall that do not click.
@@ -493,15 +504,48 @@ impl Adsr {
             sustain,
             release: frames(release, Self::FALL),
             hold: 0.,
+            ..Self::default()
         }
+    }
+    /// The same with other times, by factors for the attack and the rest.
+    pub fn scaled(&self, attack: f32, rest: f32) -> Self {
+        let frames = |x: f32, by: f32, least: f32| (x * by).round().max(least);
+        Self {
+            attack: frames(self.attack, attack, Self::RISE),
+            decay: frames(self.decay, rest, Self::FALL),
+            release: frames(self.release, rest, Self::FALL),
+            hold: (self.hold * rest).round(),
+            ..*self
+        }
+    }
+    /// Share of the attack that is climbed after a share of its time.
+    fn climbed(&self, x: f32) -> f32 {
+        if self.rise == 0. {
+            return x;
+        }
+        let k = -4. * self.rise;
+        (k * x).exp_m1() / k.exp_m1()
+    }
+    /// Speed of its falls.
+    fn speed(&self) -> f32 {
+        CURVE * 4f32.powf(self.bend)
+    }
+    /// What is left of a fall after a share of its time.
+    pub fn fallen(&self, x: f32) -> f32 {
+        if self.bend == 0. {
+            return fall(x);
+        }
+        let c = self.speed();
+        let end = (-c).exp();
+        ((-c * x.clamp(0., 1.)).exp() - end) / (1. - end)
     }
     /// Level `at` frames after the key went down, for drawing.
     pub fn level(&self, at: f32) -> f32 {
         if at < self.attack {
-            return at / self.attack;
+            return self.climbed(at / self.attack);
         }
         let at = (at - self.attack - self.hold).max(0.);
-        lerp(self.sustain, 1., fall(at / self.decay))
+        lerp(self.sustain, 1., self.fallen(at / self.decay))
     }
 }
 /// Speed of the exponential falls.
@@ -552,8 +596,11 @@ impl Env {
     /// Write the level of each frame.
     #[inline]
     pub fn fill(&mut self, p: &Adsr, out: &mut [f32]) {
-        const END: f32 = 0.006_737_947;
-        let decayed = |len: f32| (-CURVE / len).exp();
+        let (curve, end) = match p.bend {
+            0. => (CURVE, 0.006_737_947),
+            _ => (p.speed(), (-p.speed()).exp()),
+        };
+        let decayed = |len: f32| (-curve / len).exp();
         let mut i = 0;
         while i < out.len() {
             match self.stage {
@@ -561,7 +608,9 @@ impl Env {
                     let slope = 1. / p.attack;
                     while i < out.len() && self.at < p.attack {
                         self.at += 1.;
-                        out[i] = self.from + (1. - self.from) * (self.at * slope).min(1.);
+                        let up = (self.at * slope).min(1.);
+                        let up = if p.rise == 0. { up } else { p.climbed(up) };
+                        out[i] = self.from + (1. - self.from) * up;
                         i += 1;
                     }
                     self.level = if self.at >= p.attack {
@@ -584,11 +633,11 @@ impl Env {
                         i += 1;
                     }
                     let c = decayed(len);
-                    let scale = (high - low) / (1. - END);
+                    let scale = (high - low) / (1. - end);
                     while i < out.len() && self.at < len {
                         self.at += 1.;
                         self.run *= c;
-                        out[i] = low + (self.run - END).max(0.) * scale;
+                        out[i] = low + (self.run - end).max(0.) * scale;
                         i += 1;
                     }
                     if i > 0 {
@@ -635,11 +684,11 @@ impl Env {
             self.at += n;
             frames -= n;
             let x = (self.at / len).max(0.);
-            self.run = (-CURVE * x).exp();
+            self.run = (-p.speed() * x).exp();
             self.level = match self.stage {
-                Stage::Attack => lerp(self.from, 1., x),
-                Stage::Decay => lerp(p.sustain, 1., fall(x)),
-                _ => self.from * fall(x),
+                Stage::Attack => lerp(self.from, 1., p.climbed(x)),
+                Stage::Decay => lerp(p.sustain, 1., p.fallen(x)),
+                _ => self.from * p.fallen(x),
             };
             if self.at >= len {
                 let peak = self.stage == Stage::Attack;

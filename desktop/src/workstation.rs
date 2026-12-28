@@ -6,6 +6,8 @@ mod audio;
 mod bridge;
 #[path = "../../skia-studio/src/paint.rs"]
 mod paint;
+#[path = "../../skia-studio/src/screens.rs"]
+mod screens;
 #[allow(dead_code, unused_imports)]
 mod session;
 #[path = "../../skia-studio/src/studio.rs"]
@@ -57,11 +59,21 @@ impl Viewport {
     fn new(window: (u32, u32), drawable: (u32, u32)) -> Self {
         Self::scaled(window, drawable, None)
     }
-    /// `fixed` is the scale the user has chosen. It gives way where the window
-    /// is too small for it, as nothing may fall off the edge.
+    #[cfg(test)]
     fn scaled(window: (u32, u32), drawable: (u32, u32), fixed: Option<f32>) -> Self {
+        Self::least(window, drawable, fixed, LEAST)
+    }
+    /// `fixed` is the scale the user has chosen. It gives way where the window
+    /// is too small for it, as nothing may fall off the edge. `least` is the
+    /// smallest size of the interface at a scale of one.
+    fn least(
+        window: (u32, u32),
+        drawable: (u32, u32),
+        fixed: Option<f32>,
+        least: (f32, f32),
+    ) -> Self {
         let (w, h) = (window.0.max(1) as f32, window.1.max(1) as f32);
-        let most = (w / LEAST.0).min(h / LEAST.1);
+        let most = (w / least.0).min(h / least.1);
         let scale = match fixed {
             Some(s) => s.min(most).max(0.1),
             None => most.clamp(0.1, (w / 1440.).min(h / 900.).max(1.)),
@@ -96,14 +108,14 @@ fn render_target(ctx: &mut gpu::DirectContext, size: (u32, u32)) -> Result<Surfa
 }
 /// Keep the window as large as a fixed scale needs, as far as there is a screen
 /// for it. It grows at once if it is smaller.
-fn fit_window(window: &mut Window, fixed: Option<f32>, room: Option<Rect>) {
+fn fit_window(window: &mut Window, fixed: Option<f32>, room: Option<Rect>, all: (f32, f32)) {
     let want = |least: f32, small: u32, most: Option<u32>| {
         let n = fixed.map_or(small, |s| (least * s).ceil() as u32);
         n.min(most.unwrap_or(n))
             .max(small.min(most.unwrap_or(small)))
     };
-    let w = want(LEAST.0, SMALLEST.0, room.map(|r| r.width()));
-    let h = want(LEAST.1, SMALLEST.1, room.map(|r| r.height()));
+    let w = want(all.0, SMALLEST.0, room.map(|r| r.width()));
+    let h = want(all.1, SMALLEST.1, room.map(|r| r.height()));
     // Only a window that a program refuses to shrink would fail here.
     let (now_w, now_h) = window.size();
     let _ = window.set_minimum_size(w, h);
@@ -172,41 +184,7 @@ fn run() -> Result<()> {
     attrs.set_alpha_size(8);
     attrs.set_stencil_size(8);
     attrs.set_double_buffer(true);
-    let (w, h) = video
-        .display_usable_bounds(0)
-        .map(|b| (b.width().min(1440), b.height().saturating_sub(52).min(900)))
-        .unwrap_or((1280, 800));
-    let mut window = video
-        .window("TrackCraft • Skia Studio", w, h)
-        .position_centered()
-        .resizable()
-        .allow_highdpi()
-        .opengl()
-        .build()?;
-    let mut fixed = app.fixed_scale();
-    let room = |video: &sdl2::VideoSubsystem, window: &Window| {
-        let at = window.display_index().unwrap_or(0);
-        video.display_usable_bounds(at).ok()
-    };
-    let there = room(&video, &window);
-    fit_window(&mut window, fixed, there);
-    let mut title = String::new();
-    let _gl = window
-        .gl_create_context()
-        .map_err(|e| anyhow!("OpenGL 3.3 required: {e}"))?;
-    let _ = video.gl_set_swap_interval(1);
-    let interface = gpu::gl::Interface::new_load_with(|name| {
-        if name == "eglGetCurrentDisplay" {
-            std::ptr::null()
-        } else {
-            video.gl_get_proc_address(name).cast()
-        }
-    })
-    .context("No OpenGL interface")?;
-    let mut ctx = gpu::direct_contexts::make_gl(interface, None)
-        .context("Skia could not initialize OpenGL")?;
-    let mut size = window.drawable_size();
-    let mut surface = render_target(&mut ctx, size)?;
+    let mut screens = screens::Screens::open(&video, &mut app)?;
     let fonts = paint::Fonts::new()?;
     let cursors = [
         SystemCursor::Arrow,
@@ -233,16 +211,7 @@ fn run() -> Result<()> {
                 text_input.stop()
             }
         }
-        if fixed != app.fixed_scale() {
-            fixed = app.fixed_scale();
-            let there = room(&video, &window);
-            fit_window(&mut window, fixed, there);
-            redraw = true;
-        }
-        if app.window_title() != title {
-            title = app.window_title();
-            let _ = window.set_title(&title);
-        }
+        redraw |= screens.follow(&mut app)?;
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             if let Some(e) = pump.wait_event_timeout(if app.busy() { 50 } else { 350 }) {
@@ -250,23 +219,10 @@ fn run() -> Result<()> {
             }
         }
         events.extend(pump.poll_iter());
-        let window_size = window.size();
-        let next = window.drawable_size();
-        if next.0 > 0 && next.1 > 0 && next != size {
-            size = next;
-            surface = render_target(&mut ctx, size)?;
-            redraw = true;
-        }
-        let Viewport {
-            width,
-            height,
-            scale,
-            sx,
-            sy,
-        } = Viewport::scaled(window_size, size, fixed);
-        app.scaled(scale);
+        redraw |= screens.measure(&mut app);
         for e in events {
             redraw = true;
+            let (id, scale, width, height) = screens.aim(&mut app, &e);
             let m = sdl.keyboard().mod_state();
             app.modifiers(
                 m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD),
@@ -274,12 +230,18 @@ fn run() -> Result<()> {
                 m.intersects(Mod::LALTMOD | Mod::RALTMOD),
             );
             let r = match e {
+                // The panels of another window come back to the main one.
+                Event::Window {
+                    win_event: WindowEvent::Close,
+                    ..
+                } if id != app.window_ids()[0] => app.window_close(id),
                 Event::Quit { .. }
                 | Event::Window {
                     win_event: WindowEvent::Close,
                     ..
                 } => {
                     // Asks about unsaved projects first.
+                    app.window_enter(app.window_ids()[0]);
                     app.quit().map(|_| ())
                 }
                 // Alt with a key is a shortcut. AltGr, on the right, types.
@@ -290,9 +252,8 @@ fn run() -> Result<()> {
                 }
                 Event::DropFile { filename, .. } => {
                     // No motion is reported while something is dragged in.
-                    let (x, y) = pointer(&window);
-                    app.motion(x / scale, y / scale);
-                    app.offer(Path::new(&filename))
+                    let (x, y) = pointer(screens.sdl(id));
+                    app.window_drop(x / scale, y / scale, Path::new(&filename))
                 }
                 // Every key goes through the registry in studio/commands.rs.
                 // Letters that play notes are taken by their place instead.
@@ -313,7 +274,7 @@ fn run() -> Result<()> {
                     shortcut = m.intersects(Mod::LALTMOD | Mod::LCTRLMOD);
                     match keycode {
                         _ if app.piano_key(scancode, true, repeat, m.intersects(held)) => Ok(()),
-                        Some(key) => app.key(Chord::of(key, m), repeat),
+                        Some(key) => app.window_key(Chord::of(key, m), repeat),
                         None => Ok(()),
                     }
                 }
@@ -322,18 +283,18 @@ fn run() -> Result<()> {
                 } => {
                     shortcut = false;
                     app.piano_key(scancode, false, false, false);
-                    app.key_up(keycode)
+                    app.window_key_up(keycode)
                 }
                 // Two fingers on a touch screen or pad that reports them.
                 Event::MultiGesture { x, y, d_dist, .. } => {
-                    app.pinch(x * width, y * height, (d_dist * 5.).exp())
+                    app.window_pinch(x * width, y * height, (d_dist * 5.).exp())
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Right,
                     x,
                     y,
                     ..
-                } => app.secondary(x as f32 / scale, y as f32 / scale),
+                } => app.window_secondary(x as f32 / scale, y as f32 / scale),
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Middle,
                     x,
@@ -341,11 +302,7 @@ fn run() -> Result<()> {
                     ..
                 } if !app.overlay() && !app.browser_over() => {
                     sdl.mouse().capture(true);
-                    app.patch_middle(x as f32 / scale, y as f32 / scale)
-                }
-                Event::MouseWheel { y, .. } if app.overlay() => {
-                    app.overlay_wheel(y as f32);
-                    Ok(())
+                    app.window_middle(x as f32 / scale, y as f32 / scale)
                 }
                 Event::MouseWheel { y, .. } if app.commenting() => {
                     app.comment_wheel(y as f32);
@@ -359,15 +316,7 @@ fn run() -> Result<()> {
                     ..
                 } => {
                     let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
-                    if app.help_wheel(at.0, at.1, y as f32)
-                        || app.browser_wheel(at.0, at.1, y as f32)
-                        || app.wave_wheel(at.0, at.1, x as f32, y as f32)
-                        || app.shell_wheel(at.0, at.1, x as f32, y as f32)
-                    {
-                        Ok(())
-                    } else {
-                        app.wheel(at.0, at.1, x as f32, y as f32)
-                    }
+                    app.window_wheel(id, at, (x as f32, y as f32))
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
@@ -378,10 +327,17 @@ fn run() -> Result<()> {
                 } => {
                     sdl.mouse().capture(true);
                     app.wave_clicks(clicks);
-                    app.press(x as f32 / scale, y as f32 / scale)
+                    app.window_press(x as f32 / scale, y as f32 / scale)
                 }
                 Event::MouseMotion { x, y, .. } => {
-                    app.motion(x as f32 / scale, y as f32 / scale);
+                    app.window_motion(id, x as f32 / scale, y as f32 / scale);
+                    Ok(())
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } if app.window_held_beside(id) => {
+                    app.piano_blur();
                     Ok(())
                 }
                 Event::MouseButtonUp {
@@ -396,7 +352,7 @@ fn run() -> Result<()> {
                         app.piano_blur();
                     }
                     sdl.mouse().capture(false);
-                    app.release()
+                    app.window_release()
                 }
                 _ => Ok(()),
             };
@@ -409,6 +365,7 @@ fn run() -> Result<()> {
         if app.finished() {
             break;
         }
+        app.window_under();
         let cursor = match app.hover {
             _ if app.roll_pointer().or(app.wave_pointer()).is_some() => {
                 match app.roll_pointer().or(app.wave_pointer()) {
@@ -463,6 +420,7 @@ fn run() -> Result<()> {
             Some(_) => 1,
             None => 0,
         };
+        app.window_back();
         if current != cursor {
             if let Some(c) = &cursors[cursor] {
                 c.set()
@@ -480,29 +438,7 @@ fn run() -> Result<()> {
             std::thread::sleep(remaining)
         }
         last = Instant::now();
-        app.refresh_tools(height);
-        let canvas = surface.canvas();
-        canvas.clear(skia_safe::Color::BLACK);
-        canvas.save();
-        canvas.scale((sx, sy));
-        let mut hits = std::mem::take(&mut app.hits);
-        hits.clear();
-        workspace::draw(
-            &mut paint::Draw {
-                canvas,
-                fonts: &fonts,
-                hits: &mut hits,
-                sx,
-                sy,
-            },
-            &app.view(),
-            width,
-            height,
-        );
-        app.hits = hits;
-        canvas.restore();
-        ctx.flush_and_submit();
-        window.gl_swap_window();
+        screens.draw(&mut app, &fonts)?;
         redraw = false;
     }
     Ok(())

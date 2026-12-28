@@ -78,6 +78,7 @@ pub const FIRST: usize = 13;
 /// Settings of one pad.
 pub const PAD_SIZE: usize = PAD.len();
 /// Where some of them are.
+pub const CHOKING: usize = 9;
 pub const MODEL: usize = 13;
 pub const ACCENT: usize = 16;
 pub const MUTE: usize = 17;
@@ -154,8 +155,14 @@ pub struct Set {
     /// Pads that are deactivated.
     off: [bool; PADS],
     pads: [Settings; PADS],
+    /// Those that something else plays.
+    pub chained: u64,
 }
 impl Set {
+    pub fn outlet(&self, pad: usize) -> [f32; 2] {
+        let x = self.pads.get(pad).filter(|x| x.open);
+        x.map_or([0.; 2], |x| x.gain)
+    }
     pub fn new(pads: &[Pad]) -> Self {
         Self {
             base: 36,
@@ -163,6 +170,7 @@ impl Set {
             samples: from_fn(|i| pads.get(i).and_then(|p| p.sample)),
             off: from_fn(|i| pads.get(i).is_some_and(|p| p.off)),
             pads: [Settings::default(); PADS],
+            chained: 0,
         }
     }
     pub fn read(&mut self, r: &mut Reader) {
@@ -232,7 +240,10 @@ impl Set {
         let Some(pad) = key.checked_sub(self.base).map(usize::from) else {
             return 0;
         };
-        let most = if pad < PADS && self.pads[pad].open {
+        let most = if pad < PADS && self.pads[pad].open && self.chained >> pad & 1 != 0 {
+            // Only to choke the others of its group.
+            TICK as u64
+        } else if pad < PADS && self.pads[pad].open {
             self.length(waves, pad, lowest)
         } else {
             0
@@ -340,7 +351,10 @@ impl Voice for Sound {
             sweep: 1.,
             filter: Filter::default(),
             tape,
-            level: lerp(1., s.velocity, x.velocity) * stress(accent).0,
+            level: match set.chained >> pad & 1 {
+                0 => lerp(1., s.velocity, x.velocity) * stress(accent).0,
+                _ => 0.,
+            },
             pressure: 1.,
             hit: (x.strike.model > 0).then(|| Hit::new(&x.strike, s.seed)),
             punch: accent,

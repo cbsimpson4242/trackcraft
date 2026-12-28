@@ -315,6 +315,7 @@ fn pads_of_earlier_builds_sound_the_same_to_the_bit() {
             let velocity = draw(&mut n);
             let key = set.base.saturating_add(pad as u8).min(127);
             let start = Start {
+                place: [0, 1],
                 key,
                 channel: 0,
                 layer: pad as u16,

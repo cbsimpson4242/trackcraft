@@ -6,6 +6,7 @@ use crate::audio::{automation::Owner, instruments, modulation, sound};
 use session::preset::{
     content::{ClipSound, Content, Pattern, TrackSound},
     rack::Which,
+    Site,
 };
 
 /// One line of the form.
@@ -196,10 +197,10 @@ impl Studio {
         none.then_some("Choose a library folder in the settings first")
     }
     pub(in crate::studio) fn no_chain(&self) -> Option<&'static str> {
-        let Some(owner) = self.sway_owner() else {
+        let Some(site) = self.site_here() else {
             return Some(commands::NO_TRACKS);
         };
-        let rack = self.now.session.rack(owner, Which::All);
+        let rack = self.now.session.rack(site, Which::All);
         let none = rack.is_ok_and(|r| r.count() == 0);
         none.then_some("There are no devices here yet")
     }
@@ -314,8 +315,8 @@ impl Studio {
         let (content, name) = self.device_content(here)?;
         self.save_form(content, name)
     }
-    fn device_content(&self, (owner, which): (Owner, Which)) -> Result<(Content, String)> {
-        let rack = self.now.session.rack(owner, which)?;
+    fn device_content(&self, (site, which): (Site, Which)) -> Result<(Content, String)> {
+        let rack = self.now.session.rack(site, which)?;
         ensure!(
             rack.count() > 0 || !rack.modulation.list.is_empty(),
             "Choose a device first"
@@ -324,21 +325,27 @@ impl Studio {
         let names = rack.names();
         let named = match &rack.voice {
             Some(session::preset::rack::Voice::Collected(p, _)) => p.name.clone(),
-            _ => String::new(),
+            _ if which == Which::All => self.site_name(site),
+            // The name that the user gave a container.
+            _ => match (which, &rack.rig) {
+                (Which::Voice | Which::Rig, Some((rig, _))) => rig.name.clone(),
+                (Which::Notes(_), _) => rack.notes.0[0].name.clone(),
+                _ => String::new(),
+            },
         };
         let name = match (named.is_empty(), names.first()) {
             (true, Some(name)) => name.clone(),
-            (true, None) => self.owner_name(owner),
+            (true, None) => self.site_name(site),
             (false, _) => named,
         };
         Ok((Content::Rack(kind, Box::new(rack)), name))
     }
     pub(in crate::studio) fn chain_save(&mut self) -> Result<()> {
         self.settle_save()?;
-        let owner = self.sway_owner().context(commands::NO_TRACKS)?;
-        let rack = self.now.session.rack(owner, Which::All)?;
+        let site = self.site_here().context(commands::NO_TRACKS)?;
+        let rack = self.now.session.rack(site, Which::All)?;
         ensure!(rack.count() > 0, "There are no devices here yet");
-        let name = self.owner_name(owner);
+        let name = self.site_name(site);
         self.save_form(Content::Rack(Kind::Chain, Box::new(rack)), name)
     }
     pub(in crate::studio) fn track_save(&mut self) -> Result<()> {
@@ -388,7 +395,7 @@ impl Studio {
     // ------------------------------------------------------------- defaults
 
     /// What a default would hold, the name of its file and of the device.
-    fn default_here(&self, here: (Owner, Which)) -> Result<(Content, String, String)> {
+    fn default_here(&self, here: (Site, Which)) -> Result<(Content, String, String)> {
         let (content, _) = self.device_content(here)?;
         let kind = content.kind();
         ensure!(
@@ -397,6 +404,10 @@ impl Studio {
                 Kind::Device | Kind::Instrument | Kind::Kit | Kind::Notes | Kind::Modulator
             ),
             "Only devices of the program can have defaults"
+        );
+        ensure!(
+            content.rack().is_none_or(|r| r.rig.is_none()),
+            "Containers of instruments always begin empty. Save this one as a preset"
         );
         let old = |r: &session::preset::rack::Rack| {
             !r.chain.is_empty()
@@ -420,6 +431,13 @@ impl Studio {
             .context("Open the page of a device first")?;
         let (mut content, stem, device) = self.default_here(here)?;
         if let Some(rack) = content.rack_mut() {
+            // Of a container only its own settings count, not what is in it.
+            for m in &mut rack.sound.modules {
+                m.chains = sound::Module::new(m.kind).chains;
+            }
+            for d in &mut rack.notes.0 {
+                d.chains = session::notefx::Device::new(d.kind).chains;
+            }
             // What moves it, or what it moves, is chosen anew each time.
             match rack.notes.is_empty() && rack.count() == 0 {
                 true => rack.modulation.list.iter_mut().for_each(|m| {
@@ -507,20 +525,18 @@ impl Studio {
             if there.is_some_and(|x| x.kind == kind) || *m != plain {
                 continue;
             }
-            let own = self.default_of(Kind::Device, kind.name());
-            let own = own.map(|r| Content::Rack(Kind::Device, Box::new(r.clone())));
-            let own = own.map(|c| self.ports_find(c));
-            let own = own.as_ref().and_then(Content::rack);
-            let own = own.and_then(|r| r.sound.modules.first());
-            if let Some(own) = own.filter(|o| o.kind == kind && o.chains.iter().all(Vec::is_empty))
-            {
-                *m = sound::Module {
-                    id,
-                    on,
-                    ..own.clone()
-                };
+            if let Some(own) = self.fresh_module(kind) {
+                *m = sound::Module { id, on, ..own };
             }
         }
+    }
+    pub(in crate::studio) fn fresh_module(&self, kind: sound::Kind) -> Option<sound::Module> {
+        let own = self.default_of(Kind::Device, kind.name())?;
+        let own = Content::Rack(Kind::Device, Box::new(own.clone()));
+        let own = self.ports_find(own);
+        let own = own.rack()?.sound.modules.first()?;
+        let empty = own.chains.iter().flatten().all(|m| m.chains == [vec![]]);
+        (own.kind == kind && empty).then(|| own.clone())
     }
     /// The user's default in place of a device as the factory has it, and the
     /// ports of this machine that have the names in it.

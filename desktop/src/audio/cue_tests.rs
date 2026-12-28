@@ -42,7 +42,7 @@ fn song(frames: u64) -> Result<Session> {
     s.tracks.push(track(frames, |_| 0.125)?);
     Ok(s)
 }
-fn listen(s: &Session, apart: bool) -> Result<(Playback, Output)> {
+pub(super) fn listen(s: &Session, apart: bool) -> Result<(Playback, Output)> {
     let roll = takes::Roll {
         phones: Setup {
             apart,
@@ -53,7 +53,7 @@ fn listen(s: &Session, apart: bool) -> Result<(Playback, Output)> {
     Playback::simulated_roll(s, 0, false, RATE, None, roll)
 }
 /// Blocks of a device with so many outputs, one list for each output.
-fn hear(out: &mut Output, outputs: usize, blocks: usize) -> Vec<Vec<f32>> {
+pub(super) fn hear(out: &mut Output, outputs: usize, blocks: usize) -> Vec<Vec<f32>> {
     let mut all = vec![vec![]; outputs];
     for _ in 0..blocks {
         for frame in out.wide(512, outputs).chunks_exact(outputs) {
@@ -458,7 +458,7 @@ const SOME: usize = if cfg!(debug_assertions) { 4 } else { 1 };
 
 /// Turn something off and on again: off it is as good as `without`, and on it
 /// is what it was, also after a file has been in between.
-fn rests(
+pub(super) fn rests(
     s: &mut Session,
     without: &Session,
     what: &str,

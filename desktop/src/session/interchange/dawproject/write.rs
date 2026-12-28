@@ -529,6 +529,7 @@ impl<'a> Export<'a> {
         lane.modulation = Default::default();
         lane.sound = Default::default();
         lane.plugin = None;
+        lane.rig = None;
         lane.players.clear();
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {
@@ -663,6 +664,7 @@ impl<'a> Export<'a> {
         };
         let loaded = lane.is_none_or(|l| match unit {
             Unit::Instrument => !l.rest.instrument,
+            Unit::Container => !l.rig.as_ref().is_some_and(|r| r.off),
             Unit::Modular => !l.rest.patch,
             Unit::Insert(i) => !l.chain.get(i).is_some_and(|d| d.off),
             _ => true,

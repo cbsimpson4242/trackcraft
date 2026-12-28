@@ -6,7 +6,7 @@
 use super::wire;
 use crate::{
     audio::{instruments, modular, modulation, sound},
-    session::notefx,
+    session::{notefx, rig::Kind as Rigs},
 };
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
@@ -39,6 +39,17 @@ fn told_apart<'a>(all: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 pub fn sound(kind: sound::Kind) -> Vec<Slot> {
     let all = kind.specs();
+    let names = told_apart(all.iter().map(|s| s.name));
+    let one = |(name, s): (String, &'static sound::Spec)| Slot {
+        name,
+        default: s.default,
+        fit: Box::new(|v| v.clamp(s.min, s.max)),
+    };
+    names.into_iter().zip(all).map(one).collect()
+}
+/// Settings of an instrument container.
+pub fn rig(kind: Rigs) -> Vec<Slot> {
+    let all = crate::audio::rig::specs(kind);
     let names = told_apart(all.iter().map(|s| s.name));
     let one = |(name, s): (String, &'static sound::Spec)| Slot {
         name,
@@ -232,6 +243,9 @@ mod tests {
         }
         for &k in modular::Kind::ALL {
             check(format!("{k:?}"), node(k), k.info().params.len());
+        }
+        for k in Rigs::ALL {
+            check(format!("{k:?}"), rig(k), crate::audio::rig::specs(k).len());
         }
         for k in notefx::Kind::ALL {
             check(format!("{k:?}"), notes(k), k.specs().len());

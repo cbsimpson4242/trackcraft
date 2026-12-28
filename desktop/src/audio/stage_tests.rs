@@ -62,9 +62,12 @@ const SILENT: [(u32, u32); 3] = [(102, 192_000), (103, 96_000), (108, 10_240)];
 /// The tracks of what the last build of each line wrote.
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
+/// Three tracks, and behind them the sample that the first one strikes.
+const NESTED: [u32; 4] = [0, 103, 103, 4];
 const CANVAS: [u32; 13] = [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 0, 1, 2];
 const TOGETHER: [u32; 6] = [0, 1, 103, 103, 103, 5];
 const BOUNCED: [u32; 5] = [0, 107, 105, 106, 108];
+const PARTS: [u32; 6] = [0, 1, 103, 103, 103, 103];
 /// The audio of a track, by a number of its own.
 fn media(i: u32) -> Result<Vec<u8>> {
     let mut wav = std::io::Cursor::new(vec![]);
@@ -99,7 +102,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 26] = [
+    let all: [(_, _, &[u32]); 31] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -130,6 +133,11 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("outside", header!("outside"), &[0, 1, 2]),
         ("merged", header!("merged"), &[0, 1, 102]),
         ("deeper", header!("deeper"), &[0, 1, 2, 3, 4, 5, 7, 8, 5, 6]),
+        ("containers", header!("containers"), &NESTED),
+        ("line-nested", header!("line-nested"), &NESTED),
+        ("parts", header!("parts"), &PARTS),
+        ("stacked-layers", header!("stacked-layers"), &[0, 103]),
+        ("asleep", header!("asleep"), &[0, 103]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -641,6 +649,208 @@ fn a_project_with_all_that_came_together_later_is_unchanged() -> Result<()> {
     assert_eq!(l(1).routing.output, routing::Output::Port(Jack::Pair(6)));
     assert_eq!(l(1).record.input, session::takes::Input::Mono(3));
     assert_eq!(l(2).comment, "Later in the bar");
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+
+/// Containers of instruments, sound devices and note effects in each other, with
+/// chains of pads, a replacer, receivers of both kinds and places in devices.
+/// Curves and modulators reach into them.
+#[test]
+fn a_project_with_devices_inside_devices_is_unchanged() -> Result<()> {
+    use crate::audio::{automation::Param, sound::Kind as Fx};
+    use session::{notefx::Kind as Note, rig::Kind};
+    let s = check(
+        include_bytes!("fixtures/containers-header.json"),
+        include_bytes!("fixtures/containers-mix.json"),
+        &NESTED,
+        1e-6,
+    )?;
+    let lanes: Vec<_> = s.tracks.iter().flat_map(|t| t.lane.lanes()).collect();
+    let rigs: Vec<_> = lanes.iter().filter_map(|l| l.rig.as_ref()).collect();
+    for kind in Kind::ALL {
+        assert!(rigs.iter().any(|r| r.kind == kind), "{kind:?}");
+    }
+    assert!(rigs.iter().any(|r| r.depth() == 2));
+    let mut sounds = vec![];
+    for p in lanes.iter().map(|l| &l.sound) {
+        sounds.extend((0..p.len()).filter_map(|i| p.module(i)));
+    }
+    let more = [Fx::Receiver, Fx::DelayPlus, Fx::Reverb];
+    for kind in Fx::ALL.into_iter().filter(|k| k.splits()).chain(more) {
+        let one = sounds.iter().find(|m| m.kind == kind);
+        // The oldest one that holds devices has fixtures of its own.
+        assert!(one.is_some() || kind == Fx::Split, "{kind:?}");
+        assert!(one.is_none_or(|m| kind == Fx::Receiver || !m.chains[0].is_empty()));
+    }
+    let mut notes = vec![];
+    for q in lanes.iter().filter_map(|l| l.sequence.as_ref()) {
+        notes.extend(q.fx.all().into_iter().map(|d| d.kind));
+    }
+    for kind in [
+        Note::Group,
+        Note::Layers,
+        Note::Selector,
+        Note::Layer,
+        Note::Receiver,
+    ] {
+        assert!(notes.contains(&kind), "{kind:?}");
+    }
+    for t in &s.tracks {
+        let inside =
+            |p: &Param| matches!(p, Param::Within { .. } | Param::Rig(_) | Param::Edge { .. });
+        assert!(t.lane.curves.iter().filter(|c| inside(&c.param)).count() > 2);
+        let routes = t.lane.modulation.list.iter().flat_map(|m| &m.routes);
+        assert!(routes.filter(|r| inside(&r.to)).count() > 1);
+    }
+    let deep = s.tracks[1].lane.within(&[1, 2]).context("no such chain")?;
+    assert_eq!(deep.modulation.list.len(), 1);
+    assert!(s.routing.buses.iter().any(|b| b.effects.len() > 3));
+    Ok(())
+}
+/// The same after the browser, the audio page and those containers met:
+/// hardware in chains and bands, a container that came from a preset, and a
+/// receiver of a track with an output of its own.
+#[test]
+fn a_project_with_presets_and_hardware_in_containers_is_unchanged() -> Result<()> {
+    use crate::audio::sound::Kind as Fx;
+    use io::Jack;
+    use session::rig::Kind;
+    let s = check(
+        include_bytes!("fixtures/line-nested-header.json"),
+        include_bytes!("fixtures/line-nested-mix.json"),
+        &NESTED,
+        1e-6,
+    )?;
+    let far = routing::Output::Port(Jack::Pair(2));
+    assert_eq!(s.tracks[0].lane.routing.output, far);
+    let key = routing::Key::Track(s.tracks[0].lane.routing.id);
+    let spots = io::bay::spots(&s);
+    assert_eq!(spots.len(), 3);
+    assert_eq!(spots.iter().filter(|x| !x.way.path().is_empty()).count(), 2);
+    assert!(spots.iter().any(|x| x.notes.is_some()));
+    let own = &s.tracks[0].lane.sound;
+    let split = own.modules.iter().rfind(|m| m.kind == Fx::TwoWay);
+    let low = &split.context("no split")?.chains[0][0];
+    assert_eq!(low.kind, Fx::HardwareFx);
+    let heard = |l: &session::Lane| {
+        let all = (0..l.sound.len()).filter_map(|i| l.sound.module(i));
+        all.into_iter()
+            .any(|m| m.tap.as_ref().is_some_and(|t| t.key == key))
+    };
+    assert!(s.tracks[2].lane.lanes().into_iter().any(heard));
+    // What a preset brought is the same as where it was saved.
+    let kinds = |i: usize| -> Vec<Kind> {
+        let lanes = s.tracks[i].lane.lanes();
+        lanes
+            .iter()
+            .filter_map(|l| Some(l.rig.as_ref()?.kind))
+            .collect()
+    };
+    assert!(
+        kinds(2).ends_with(&kinds(1)),
+        "{:?} {:?}",
+        kinds(1),
+        kinds(2)
+    );
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build with synths of chosen parts, wavetables of the
+/// project, combined oscillators and stacks of voices.
+#[test]
+fn a_project_with_chosen_parts_tables_and_stacks_is_unchanged() -> Result<()> {
+    use instruments::Kind;
+    let _dir = tempdir()?;
+    plugins::use_config(_dir.path());
+    let s = check(
+        include_bytes!("fixtures/parts-header.json"),
+        include_bytes!("fixtures/parts-mix.json"),
+        &PARTS,
+        1e-6,
+    )?;
+    let patch = |i: usize| s.tracks[i].lane.sequence.as_ref().unwrap().patch.as_deref();
+    let [parts, tables, pairs] = [2, 3, 4].map(|i| patch(i).unwrap());
+    assert_eq!(
+        [parts.kind, tables.kind, pairs.kind],
+        [Kind::Parts, Kind::Wavetable, Kind::Polysynth]
+    );
+    let stacks = [parts, tables, pairs].map(|p| p.get("stack.voices"));
+    assert_eq!(stacks, [Some(4.), Some(2.), Some(1.)]);
+    assert_eq!(pairs.get("pair.how"), Some(3.));
+    // The long table stands behind the audio, and is as long as it was.
+    let long = tables.waves[0].as_ref().unwrap();
+    assert_eq!((long.size(), long.cycles()), (1024, 150));
+    assert_eq!(s.waves().len(), 2);
+    let p = s.tracks[5].lane.plugin.as_ref().unwrap();
+    assert!(p.stack == 3 && p.has().moves_notes(7) && !p.approved());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build with those synths and containers together: a
+/// stacked synth of parts, a stacked one with wavetables and a synth that
+/// became a patch, in the layers of one container.
+#[test]
+fn a_project_with_stacks_in_layers_is_unchanged() -> Result<()> {
+    use instruments::{room, Kind};
+    use session::rig;
+    let s = check(
+        include_bytes!("fixtures/stacked-layers-header.json"),
+        include_bytes!("fixtures/stacked-layers-mix.json"),
+        &[0, 103],
+        1e-6,
+    )?;
+    let l = &s.tracks[1].lane;
+    let r = l.rig.as_ref().context("no container")?;
+    assert_eq!((r.kind, r.cells.len()), (rig::Kind::Layers, 3));
+    let plays = |i: usize| {
+        let q = r.cells[i].lane.sequence.as_ref();
+        let p = q.and_then(|q| q.patch.as_ref()).unwrap();
+        (p.kind, room(p).1)
+    };
+    assert_eq!(plays(0), (Kind::Parts, 4));
+    assert_eq!(plays(1), (Kind::Wavetable, 4));
+    assert!(r.cells[2].lane.modular.active());
+    let into = l.modulation.list.iter().flat_map(|m| &m.routes);
+    assert!(into.filter(|r| !r.to.split().0.path().is_empty()).count() > 1);
+    assert!(!l.curves[0].param.split().0.path().is_empty());
+    assert_eq!(s.waves().len(), 2);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the first build that could deactivate parts of containers: a
+/// layer with an echo on the beat in a band of a split, one in a layer of an
+/// instrument, and a whole layer with its synth, along a ramp and a change of
+/// meter, with a cue, a side of the crossfader and comments.
+#[test]
+fn a_project_with_deactivated_layers_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/asleep-header.json"),
+        include_bytes!("fixtures/asleep-mix.json"),
+        &[0, 103],
+        1e-6,
+    )?;
+    assert_eq!((s.points().len(), s.meters().len()), (2, 2));
+    assert!(s.points()[0].ramp && s.meters()[1].over == 5);
+    let [a, b] = [0, 1].map(|i| &s.tracks[i].lane);
+    assert!(a.routing.cue && b.routing.side == Some(master::Side::B));
+    assert_eq!(a.comment, "Echo in the lows only");
+    assert_eq!(s.info.comments, "Two parts, one of them asleep");
+    let rests = |p: &sound::Patch| {
+        let all = (0..p.len()).filter_map(|i| p.module(i));
+        let off = all.filter(|m| m.off).map(|m| m.kind);
+        off.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rests(&a.sound),
+        [sound::Kind::Layer, sound::Kind::DelayPlus]
+    );
+    let r = b.rig.as_ref().context("no container")?;
+    assert_eq!(
+        r.cells.iter().map(|c| c.off).collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    assert_eq!(rests(&r.cells[0].lane.sound), [sound::Kind::Layer]);
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

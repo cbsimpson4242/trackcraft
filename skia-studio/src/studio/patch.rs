@@ -5,13 +5,14 @@
 //! `Canvas` holds what the editor looks at and works on copies of a patch. It
 //! knows nothing of windows, sound or undo, so tests can use it directly. The
 //! second half ties it to the project.
-use super::{envelope::Hold, modular::turn, roll::Mods, *};
+use super::{envelope::Hold, midi::instrument::waves::Goal, modular::turn, roll::Mods, *};
 use crate::audio::automation::{self as auto, Owner, Param};
 use crate::audio::modular::{
     self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Node, Patch, Picture, Sample,
     Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
     MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
+use crate::audio::wavetable::Own;
 use session::preset;
 use std::{collections::HashMap, fs, sync::OnceLock};
 
@@ -27,6 +28,13 @@ mod tests;
 
 pub const INTRO: &str =
     "A adds a module • Drag from port to port • Tab and arrows move the focus • H lists all keys";
+
+/// Why W has nothing to do.
+const TAKES: &str = "Move the focus to a Sample or wavetable module first";
+/// Whether a kind plays audio or tables of the project.
+fn takes(kind: Kind) -> bool {
+    kind.records() || kind.tabled().is_some()
+}
 
 /// Frames until a canvas that changes its size is there.
 const SETTLE: u8 = 2;
@@ -463,7 +471,7 @@ struct Drag {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Pick {
+pub enum Pick {
     Kind(Kind),
     Factory(usize),
     Open(PathBuf),
@@ -473,7 +481,10 @@ enum Pick {
     /// Audio of a clip, by track and position.
     Clip(usize, usize),
     Track(usize),
-    /// Take the recording or the track away again.
+    /// A table of the project, and one that a file has.
+    Table(usize),
+    File,
+    /// Take the recording, table or track away again.
     Nothing,
 }
 pub struct Row {
@@ -489,6 +500,7 @@ enum Ask {
     Save,
     Rename(u16),
     Record(u16),
+    Waves(u16),
     Listen(u16),
     Into(Cable),
     Swap(u16),
@@ -537,7 +549,7 @@ impl Popup {
     }
     /// Still without the rows that the project knows.
     fn waits(&self) -> bool {
-        matches!(self.ask, Ask::Record(_) | Ask::Listen(_)) && self.all.is_empty()
+        matches!(self.ask, Ask::Record(_) | Ask::Waves(_) | Ask::Listen(_)) && self.all.is_empty()
     }
     /// The marked module, if this is a list of modules.
     pub fn kind(&self) -> Option<Kind> {
@@ -628,14 +640,16 @@ pub enum Outcome {
     Store(PathBuf, bool),
     Record(u16, usize, usize),
     Listen(u16, usize),
+    /// A table for a module, by its row in the list.
+    Waves(u16, Pick),
 }
 fn edit(label: &'static str, p: Patch) -> Outcome {
     Outcome::Edit(label, Box::new(p))
 }
 
 /// Settings of the whole patch, in the column beside the canvas.
-pub const SETTINGS: [&str; 7] = [
-    "Patch", "Voices", "Stack", "Detune", "Spread", "Glide", "Rate",
+pub const SETTINGS: [&str; 9] = [
+    "Patch", "Voices", "Stack", "Detune", "Spread", "Glide", "Legato", "Ends", "Rate",
 ];
 pub fn setting(p: &Patch, i: usize) -> String {
     match i {
@@ -650,6 +664,17 @@ pub fn setting(p: &Patch, i: usize) -> String {
         3 => format!("{:.0} ct", p.detune),
         4 => format!("{:.0}%", p.spread * 100.),
         5 => format!("{:.0} ms", p.glide_ms),
+        6 => if p.legato { "On" } else { "Off" }.into(),
+        7 => match p.closer().and_then(|id| p.node(id)) {
+            Some(n) => n
+                .title()
+                .chars()
+                .take(12)
+                .collect::<String>()
+                .trim_end()
+                .into(),
+            None => "Last envelope".into(),
+        },
         _ => format!("{} kHz", p.oversample as u32 * 48),
     }
 }
@@ -699,6 +724,27 @@ fn change_setting(p: &mut Patch, i: usize, d: i32) -> &'static str {
                 (g, false) if g <= 10. => 0.,
                 (g, false) => (g / 2.).max(10.),
             }
+        }
+        6 => {
+            p.legato = !p.legato;
+            return match (p.legato, p.voices) {
+                (true, 2..) => "Legato on. It needs a patch with a single voice",
+                (true, _) => "Legato on",
+                (false, _) => "Legato off",
+            };
+        }
+        7 => {
+            // All of them, then each one.
+            let all: Vec<u16> = p.closers().map(|n| n.id).collect();
+            let at = p.closer().and_then(|id| all.iter().position(|x| *x == id));
+            let at = at.map_or(0, |i| i + 1) as i32 + d;
+            let at = at.rem_euclid(all.len() as i32 + 1) as usize;
+            p.closes = at.checked_sub(1).map(|i| all[i]);
+            return match (p.closes, all.is_empty()) {
+                (_, true) => "This patch has no envelope to end its notes",
+                (None, _) => "A note ends when all of its envelopes have closed",
+                (Some(_), _) => "A note ends as soon as this envelope has closed",
+            };
         }
         _ => {
             p.oversample = match (p.oversample, d > 0) {
@@ -757,6 +803,35 @@ pub struct Canvas {
     click: Option<(Instant, f32, f32)>,
     /// The track on show, and the frames until its patch is fitted into view.
     seen: Option<(usize, u8)>,
+}
+/// The part of the canvas that is in view.
+pub struct Sight {
+    view: View,
+    area: Area,
+    seen: Option<(usize, u8)>,
+    full: bool,
+    pointer: Option<(f32, f32)>,
+    hover: Option<Spot>,
+    levels: Vec<f32>,
+}
+impl Default for Sight {
+    fn default() -> Self {
+        let c = Canvas::default();
+        Self {
+            view: c.view,
+            area: c.area,
+            seen: None,
+            full: false,
+            pointer: None,
+            hover: None,
+            levels: vec![],
+        }
+    }
+}
+impl Sight {
+    pub fn settles(&self) -> bool {
+        self.seen.is_none_or(|s| s.1 > 0)
+    }
 }
 impl Default for Canvas {
     fn default() -> Self {
@@ -958,9 +1033,7 @@ impl Canvas {
                 let any = p.cables.iter().any(mine);
                 (!any).then_some("Nothing is connected here")
             }
-            Key::Record if !kind.is_some_and(Kind::records) => {
-                Some("Move the focus to a Sample module first")
-            }
+            Key::Record if !kind.is_some_and(takes) => Some(TAKES),
             Key::Enter if self.panel.is_some_and(|k| k < SETTINGS.len()) => None,
             Key::Enter => match (self.setting_at(p), self.wire) {
                 _ if kind.is_none() && self.panel.is_none() => Some(NODE),
@@ -1951,10 +2024,15 @@ impl Canvas {
             Key::Record => {
                 let id = self.focus.filter(|id| {
                     let kind = p.node(*id).map(|n| n.kind);
-                    kind.is_some_and(Kind::records)
+                    kind.is_some_and(takes)
                 });
-                let id = id.context("Move the focus to a Sample module first")?;
-                self.ask(Ask::Record(id), "Recording for this module", vec![]);
+                let id = id.context(TAKES)?;
+                let tabled = p.node(id).is_some_and(|n| n.kind.tabled().is_some());
+                let (ask, title) = match tabled {
+                    true => (Ask::Waves(id), "Wavetable for this module"),
+                    false => (Ask::Record(id), "Recording for this module"),
+                };
+                self.ask(ask, title, vec![]);
             }
             Key::Rename => {
                 let id = self.focus.context("Move the focus to a node first")?;
@@ -2172,6 +2250,17 @@ impl Canvas {
     pub fn take_copied(&mut self, from: &mut Self) {
         self.clip = from.clip.take();
         self.library = from.library.take();
+    }
+    /// What every window that shows the canvas has for itself.
+    pub fn trade(&mut self, s: &mut Sight) {
+        use std::mem::swap;
+        swap(&mut self.view, &mut s.view);
+        swap(&mut self.area, &mut s.area);
+        swap(&mut self.seen, &mut s.seen);
+        swap(&mut self.full, &mut s.full);
+        swap(&mut self.pointer, &mut s.pointer);
+        swap(&mut self.hover, &mut s.hover);
+        swap(&mut self.levels, &mut s.levels);
     }
     /// Let go of a gesture, an open list and everything that was heard.
     pub fn rest(&mut self) {
@@ -2496,6 +2585,7 @@ impl Canvas {
                 self.unless_same("Node renamed", p, next)
             }
             (Ask::Record(id), Pick::Clip(track, clip)) => Outcome::Record(id, track, clip),
+            (Ask::Waves(id), pick) => Outcome::Waves(id, pick),
             (Ask::Listen(id), Pick::Track(track)) => Outcome::Listen(id, track),
             (Ask::Listen(id), _) => {
                 let mut next = p.clone();
@@ -2588,6 +2678,9 @@ pub fn knob_text(n: &Node, i: usize) -> String {
     let s = &n.kind.info().params[i];
     if given(n, i) {
         return "Project".into();
+    }
+    if let Some(own) = n.waves.as_ref().filter(|_| n.kind.tabled() == Some(i)) {
+        return own.name.chars().take(15).collect();
     }
     if n.kind == Kind::Sidechain && i == 0 {
         return if n.params[0] == 0. {
@@ -2729,7 +2822,7 @@ pub(super) fn recall(path: &Path) -> Result<Patch> {
 
 // ---------------------------------------------------------------- project
 
-const PAGE: Tab = Tab::Tools(11);
+pub(super) const PAGE: Tab = Tab::Tools(11);
 impl Studio {
     /// The canvas is on show.
     pub fn patch_ready(&self) -> bool {
@@ -2741,6 +2834,7 @@ impl Studio {
     /// The view is still to be fitted, so another frame is needed.
     pub(super) fn patch_settles(&self) -> bool {
         self.patch_ready() && self.patch.seen.is_none_or(|s| s.1 > 0)
+            || self.windows.others().any(|o| o.patch().1)
     }
     /// Letters go to a list on the canvas.
     pub fn patch_typing(&self) -> bool {
@@ -2760,12 +2854,9 @@ impl Studio {
         let kind = self.patch_now().ok()?.node(node)?.kind;
         let address = match self.patch_home() {
             Home::Track => Param::Node { node, kind, param },
-            Home::Notes(k) => {
-                let l = &self.now.session.tracks.get(self.now.track)?.lane;
-                auto::note_node(l, k, node, param)?
-            }
+            Home::Notes(k) => auto::note_node(self.lane()?, k, node, param)?,
         };
-        Some((Owner::Track(self.now.track), address))
+        Some((Owner::Track(self.now.track), self.on_track(address)))
     }
     /// The parameter that a part of the page sets: a macro knob, or the setting
     /// under the pointer.
@@ -2798,14 +2889,17 @@ impl Studio {
     fn patch_heard(&self) -> Option<Patch> {
         let owner = Owner::Track(self.now.track);
         let curves = auto::curves(&self.now.session, owner).iter();
-        let l = &self.now.session.tracks.get(self.now.track)?.lane;
+        let (l, way) = (self.lane()?, self.way());
         let effect = match self.patch_home() {
             Home::Track => None,
             Home::Notes(k) => Some(*auto::note_ids(l).get(k)?),
         };
         let mut out: Option<Patch> = None;
         for c in curves.filter(|c| !c.points.is_empty()) {
-            let (node, param) = match c.param {
+            let Some(own) = c.param.past(way) else {
+                continue;
+            };
+            let (node, param) = match *own {
                 Param::Node { node, param, .. } if effect.is_none() => (node, param),
                 Param::NoteNode {
                     effect: id,
@@ -2830,14 +2924,14 @@ impl Studio {
         out
     }
     fn patch_now(&self) -> Result<&Patch> {
-        let track = self.now.session.tracks.get(self.now.track);
-        Ok(shown_of(
-            track.context("Select a track first")?,
-            self.patch.home,
-        ))
+        let lane = self.lane().context("Select a track first")?;
+        Ok(shown_of(lane, self.patch.home))
     }
     /// Height of the dock, which the canvas uses as far as it can.
     pub(super) fn dock_want(&self) -> f32 {
+        if let Some(all) = self.windows.dock() {
+            return all;
+        }
         match self.patch_ready() {
             true if self.patch.full => f32::INFINITY,
             true if self.panel.dock == 0. => f32::MAX,
@@ -2869,29 +2963,29 @@ impl Studio {
         let settled = self.patch_area();
         if let Some(p) = &self.play {
             let own = shown && self.patch_home() == Home::Track;
-            p.tap().watch(own.then_some(self.now.track));
+            // Another window may show it while this one does not.
+            if own || !self.windows.others().any(|o| o.patch().0) {
+                p.tap().watch(own.then(|| self.way().seat(self.now.track)));
+            }
         }
-        let Some(track) = self
-            .now
-            .session
-            .tracks
-            .get(self.now.track)
-            .filter(|_| shown)
-        else {
+        let heard = self.patch_heard();
+        let seat = self.way().seat(self.now.track);
+        let t = self.now.session.tracks.get(self.now.track);
+        let lane = t.and_then(|t| t.lane.within(self.way().path()));
+        let Some(lane) = lane.filter(|_| shown) else {
             return;
         };
-        let heard = self.patch_heard();
-        let p = shown_of(track, self.patch.home);
+        let p = shown_of(lane, self.patch.home);
         let c = &mut self.patch;
         c.heard = heard;
-        if c.seen.is_none_or(|s| s.0 != self.now.track) {
+        if c.seen.is_none_or(|s| s.0 != seat) {
             // Another track starts from a view of its whole patch.
             c.escape();
             (c.chosen, c.focus, c.at) = (vec![], None, At::Body);
             // The track may have a patch of its own among its effects.
             (c.home, c.mark) = (Home::Track, None);
             (c.wire, c.cable, c.panel) = (None, None, None);
-            c.seen = Some((self.now.track, SETTLE));
+            c.seen = Some((seat, SETTLE));
         }
         if let Some((track, left)) = c.seen.filter(|s| s.1 > 0) {
             // A new size shows one frame after it was asked for.
@@ -2950,8 +3044,9 @@ impl Studio {
                 let to = to.filter(|(o, p)| auto::fixed(&self.now.session, *o, p).is_none());
                 if let Some((owner, address)) = to {
                     // The curve gets the movement, and the setting stays.
-                    let (Param::Node { kind, .. } | Param::NoteNode { kind, .. }) = address else {
-                        return Ok(());
+                    let kind = match address.inmost() {
+                        Param::Node { kind, .. } | Param::NoteNode { kind, .. } => *kind,
+                        _ => return Ok(()),
                     };
                     let v = kind.info().params[param as usize].norm(value);
                     self.take_hold(owner, address, v, Hold::Drag);
@@ -2960,7 +3055,7 @@ impl Studio {
                     // A note patch changes once the knob is let go.
                 } else if let Some(p) = self.play.as_ref().filter(|p| !p.done()) {
                     // Heard at once. The edit follows when the knob is let go.
-                    p.tweak(self.now.track, node, param as usize, value)?;
+                    p.tweak(self.now.track, self.way(), node, param as usize, value)?;
                 }
             }
             Outcome::Edit(label, next) => {
@@ -2975,9 +3070,10 @@ impl Studio {
                     self.status = format!("{label} • Ctrl+Z to undo");
                     return Ok(());
                 }
-                let track = self.now.track;
+                let (track, way) = (self.now.track, self.way());
                 let base = self.now.clone();
-                self.now.session.tracks[track].lane.modular = *next;
+                let lane = self.now.session.tracks[track].lane.within_mut(way.path());
+                lane.context("This layer is gone")?.modular = *next;
                 self.commit(base);
                 self.rebuild()?;
                 self.status = format!("{label} • Ctrl+Z to undo");
@@ -3004,6 +3100,7 @@ impl Studio {
                     !self.recording() && !self.midi_recording(),
                     "Stop recording first"
                 );
+                let way = self.way();
                 let base = self.now.clone();
                 let name = self.now.session.tracks.get(track);
                 let name = name.context("Missing track")?.lane.name.clone();
@@ -3013,11 +3110,27 @@ impl Studio {
                     self.now = base;
                     anyhow::bail!("This track cannot be listened to");
                 };
-                let own = &mut self.now.session.tracks[self.now.track].lane.modular;
-                put(own, node, 0, id as f32);
+                let own = &mut self.now.session.tracks[self.now.track].lane;
+                let own = own.within_mut(way.path()).context("This layer is gone")?;
+                put(&mut own.modular, node, 0, id as f32);
                 self.commit(base);
                 self.rebuild()?;
                 self.status = format!("Listening to {name}, one block late • Ctrl+Z to undo");
+            }
+            Outcome::Waves(node, pick) => {
+                let home = self.patch_home();
+                let goal = Goal::Module(self.now.track, self.way(), home, node);
+                match pick {
+                    Pick::File => self.waves_browse(goal)?,
+                    Pick::Clip(track, clip) => self.waves_cut(goal, track, clip)?,
+                    Pick::Table(i) => {
+                        let all = self.now.session.waves();
+                        let own = all.get(i).context("The list changed")?;
+                        let own = (*own).clone();
+                        self.waves_put(goal, Some(own))?;
+                    }
+                    _ => self.waves_put(goal, None)?,
+                }
             }
             Outcome::Record(node, track, clip) => {
                 let t = self
@@ -3039,6 +3152,22 @@ impl Studio {
             }
         }
         Ok(())
+    }
+    /// Give a module a table and show it, or take its table away.
+    pub(in crate::studio) fn patch_waves(
+        &mut self,
+        home: Home,
+        node: u16,
+        own: Option<Own>,
+    ) -> Result<()> {
+        if self.tab != Tab::Tools(11) {
+            self.action(Action::Tab(Tab::Tools(11)))?;
+        }
+        self.patch.home = home;
+        let mut next = self.patch_now()?.clone();
+        let n = next.node_mut(node).context("This module is gone")?;
+        n.waves = own;
+        self.patch_do(edit("Wavetable changed", next))
     }
     /// Run an edit of the canvas model against the current patch.
     fn patch_with(&mut self, f: impl FnOnce(&mut Canvas, &Patch) -> Result<Outcome>) -> Result<()> {
@@ -3098,8 +3227,8 @@ impl Studio {
         let (node, param) = (*node, *param);
         let now = self.patch_address(node, param);
         let now = now.and_then(|(owner, p)| Some((self.curve_now(owner, &p)?, p)));
-        let kind = match now {
-            Some((v, Param::Node { kind, .. } | Param::NoteNode { kind, .. })) => Some((v, kind)),
+        let kind = match now.as_ref().map(|(v, p)| (*v, p.inmost())) {
+            Some((v, Param::Node { kind, .. } | Param::NoteNode { kind, .. })) => Some((v, *kind)),
             _ => None,
         };
         if let (Some((v, kind)), Some(d)) = (kind, &mut self.patch.drag) {
@@ -3123,7 +3252,23 @@ impl Studio {
             side: String::new(),
             pick: Pick::Nothing,
         };
-        let rows = if matches!(ask, Ask::Listen(_)) {
+        let rows = if matches!(ask, Ask::Waves(_)) {
+            let mut rows = vec![none("Built-in tables")];
+            let row = |label: String, side: String, pick| Row { label, side, pick };
+            rows.push(row(
+                "Load a file".into(),
+                "Cycles in a row".into(),
+                Pick::File,
+            ));
+            for (i, w) in self.now.session.waves().into_iter().enumerate() {
+                let side = format!("{} cycles", w.cycles());
+                rows.push(row(w.name.clone(), side, Pick::Table(i)));
+            }
+            for (track, clip, name) in self.waves_clips() {
+                rows.push(row(name, "Cut from audio".into(), Pick::Clip(track, clip)));
+            }
+            rows
+        } else if matches!(ask, Ask::Listen(_)) {
             let others = tracks.filter(|(i, _)| *i != self.now.track);
             let row = |(i, t): (usize, &session::Track)| Row {
                 label: t.lane.name.clone(),
@@ -3282,23 +3427,46 @@ impl Studio {
         if !play.carries(s) || base.tracks.len() != s.tracks.len() {
             return Ok(());
         }
-        let pairs = base.tracks.iter().zip(&s.tracks).enumerate();
-        let changed = pairs.filter(|(_, (a, b))| a.lane.modular != b.lane.modular);
-        let changed: Vec<usize> = changed.map(|c| c.0).collect();
+        // Every chain of every track may have one.
+        let mut changed: Vec<(usize, session::rig::Way)> = vec![];
+        for (i, (a, b)) in base.tracks.iter().zip(&s.tracks).enumerate() {
+            let (a, b) = (a.lane.walk(), b.lane.walk());
+            if !a.iter().map(|x| x.0).eq(b.iter().map(|x| x.0)) {
+                return Ok(());
+            }
+            let pairs = a.iter().zip(&b).filter(|(a, b)| a.2.modular != b.2.modular);
+            changed.extend(pairs.map(|(a, _)| (i, a.0)));
+        }
         if changed.is_empty() {
             return Ok(());
         }
         let mut next = base.clone();
-        for &i in &changed {
-            next.tracks[i].lane.modular = s.tracks[i].lane.modular.clone();
+        for &(i, way) in &changed {
+            let from = s.tracks[i].lane.within(way.path());
+            let to = next.tracks[i].lane.within_mut(way.path());
+            if let Some((to, from)) = to.zip(from) {
+                to.modular = from.modular.clone();
+            }
         }
         if !launch::launcher_only(&next, s) {
             return Ok(());
         }
-        for &i in &changed {
+        let patch = |s: &Session, i: usize, way: session::rig::Way| {
+            let l = s.tracks[i].lane.within(way.path());
+            l.map(|l| l.modular.clone()).unwrap_or_default()
+        };
+        // One in a chain is only turned while it plays.
+        let inside = |&(i, way): &(usize, session::rig::Way)| {
+            let (a, b) = (patch(base, i, way), patch(&next, i, way));
+            way.out().is_some() && !a.sounds_like(&b)
+        };
+        if changed.iter().any(inside) {
+            return Ok(());
+        }
+        for &(i, way) in changed.iter().filter(|c| c.1.out().is_none()) {
             let (old, new) = (&base.tracks[i], &next.tracks[i]);
-            let (a, b) = (&old.lane.modular, &new.lane.modular);
-            if a.sounds_like(b) {
+            let (a, b) = (patch(base, i, way), patch(&next, i, way));
+            if a.sounds_like(&b) {
                 continue;
             }
             if a.active() != b.active() {

@@ -239,7 +239,11 @@ fn patches_with_curves_change_while_they_play() -> Result<()> {
             if out.len() == at * BLOCK * 2 {
                 let mut next = s.clone();
                 edit(&mut next.tracks[0].lane.modular);
-                graph.patch(0, patching::Change::of(&next, 0)?);
+                graph.patch(
+                    0,
+                    crate::session::rig::Way::default(),
+                    patching::Change::of(&next, 0)?,
+                );
             }
             let n = graph.block(&mut block)?;
             if n == 0 {

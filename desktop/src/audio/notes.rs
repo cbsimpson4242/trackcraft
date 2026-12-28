@@ -13,12 +13,13 @@
 use super::{
     deck::Ramp,
     instruments::{Act, Host, Program, Shape, LAST},
+    order::settle,
     *,
 };
 use session::{
     expression::Lane,
     launcher::{Lap, Round, BLEND},
-    notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span},
+    notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span, Told},
     sequence::{Alone, Expression, Moving, Second, Sequence, Strike, Tone},
     Clip, MAX_FRAMES,
 };
@@ -92,12 +93,16 @@ fn sounds(x: &Expression) -> bool {
     let rest = Expression { lift: None, ..*x };
     rest != Expression::default()
 }
+/// The controller by which the gate of a pad says that another one chokes it.
+pub(super) const CUT: u8 = session::notefx::nest::CUT;
 /// Most note events one block may carry to an instrument.
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
 /// Voices that a pass has room for from the start.
 const ROOM: usize = 64;
+/// How many of them have modulators of their own ready before they are struck.
+const SOLOS: usize = 64;
 /// Stages whose modulators are kept ready.
 const STAGES: usize = 3;
 /// They come and go by their boxes, which are never made anew.
@@ -135,6 +140,8 @@ pub(super) struct Notes {
     /// Controllers that note effects send in this block: offset, number and
     /// value.
     pub controls: Vec<(u16, u8, u8)>,
+    /// Where another pad chokes this one, and where it plays again.
+    pub cuts: Vec<(u16, bool)>,
     /// Attacks of this block that belong to notes from before it, as when
     /// playback starts inside a note.
     pub carried: Vec<(u16, u8)>,
@@ -154,6 +161,8 @@ pub(super) struct Notes {
     /// How far the performance is ahead of the timeline, on which automation
     /// lies.
     pub shift: u64,
+    /// Every note of this block, for a track that takes them, if one does.
+    pub told: Option<Vec<Told>>,
 }
 impl Notes {
     /// Which pass began last, and how many there are. Where one begins or ends,
@@ -181,6 +190,42 @@ impl Notes {
             || modulation::listens(&t.lane)
             || modulation::overheard(s, t.lane.routing.id);
         Ok(wanted.then(|| Self::new(t)))
+    }
+    /// The notes of a track for another one that takes them. Nothing sounds.
+    pub fn telling(
+        s: &Session,
+        t: &session::Track,
+        sections: Arc<[session::Section]>,
+    ) -> Result<Self> {
+        let plan = Plan::always(s, t, sections)?;
+        Ok(Self {
+            live: Some(Box::new(Live::new(plan, t, true)?)),
+            told: Some(Vec::with_capacity(CROWD)),
+            ..Self::roomy()
+        })
+    }
+    /// Notes come from elsewhere, too, whatever clips there are.
+    pub fn open(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.open = true;
+        }
+    }
+    /// The strip of a pad of the drum machine, as it stands now, from its left
+    /// to its right side.
+    pub fn outlet(&self, pad: usize) -> [f32; 2] {
+        let live = self.live.as_ref();
+        let program = live.and_then(|l| {
+            let last = l.stages.last().map(|s| &s.host.program);
+            last.map(|p| &**p).or(l.player.program.as_ref())
+        });
+        program.map_or([1.; 2], |p| p.outlet(pad))
+    }
+    /// Play a note from elsewhere, on a frame of the block that has begun, from
+    /// the receiver at this place on or from the first device.
+    pub fn give(&mut self, place: Option<usize>, t: &Told) {
+        if let Some(live) = &mut self.live {
+            live.give(place, t);
+        }
     }
     /// The notes are played here, so the rendered audio must stay silent.
     pub fn live(&self) -> bool {
@@ -229,6 +274,9 @@ impl Notes {
                 m.sway(tide.clone());
             }
             live.furnish();
+            if let Some(next) = &mut live.next {
+                next.furnish();
+            }
         }
     }
     /// Add what a built-in instrument plays from `begin` to `finish`.
@@ -249,6 +297,7 @@ impl Notes {
             touches: room(),
             lifts: room(),
             controls: room(),
+            cuts: room(),
             carried: room(),
             channels: room(),
             feels: room(),
@@ -277,6 +326,7 @@ impl Notes {
         self.touches.clear();
         self.lifts.clear();
         self.controls.clear();
+        self.cuts.clear();
         self.carried.clear();
         self.channels.clear();
         self.struck.clear();
@@ -291,6 +341,9 @@ impl Notes {
         } else if let Some(keys) = loose {
             self.events.extend(keys.into_iter().map(|key| (0, key, 0)));
             self.chase = Some(start);
+        }
+        if let Some(told) = &mut self.told {
+            told.clear();
         }
         if let Some(live) = &mut self.live {
             live.shift = self.shift;
@@ -436,8 +489,20 @@ impl Notes {
                 &mut self.tells,
                 &mut self.channels,
             );
-            live.finish(self.base, end, &mut self.events, news);
+            live.finish(self.base, end, &mut self.events, news, self.told.as_mut());
             live.aside(self.base, end, &mut self.controls, &mut self.touches);
+            if self.controls.iter().any(|c| c.1 == CUT) {
+                let cuts = self.controls.iter().filter(|c| c.1 == CUT);
+                self.cuts.extend(cuts.map(|c| (c.0, c.2 == 0)));
+                // A plug-in is told to be silent before it plays on.
+                self.controls.retain_mut(|c| {
+                    let own = c.1 == CUT;
+                    if own {
+                        *c = (c.0, 120, 0);
+                    }
+                    !own || self.cuts.contains(&(c.0, false))
+                });
+            }
         } else {
             self.flush(end, false);
             self.events
@@ -448,7 +513,7 @@ impl Notes {
     /// Follow the curves of the notes that are held in this block.
     fn feel(&mut self, end: u64) {
         if self.feels.is_empty() && self.struck.is_empty() {
-            return self.touches.sort_by_key(|t| t.at);
+            return settle(&mut self.touches, &|t| t.at);
         }
         let (base, whole) = (self.base, self.whole);
         for &(at, key, velocity) in &self.events {
@@ -473,7 +538,7 @@ impl Notes {
             f.tell(whole, base, end, &mut self.touches);
         }
         self.struck.clear();
-        self.touches.sort_by_key(|t| t.at);
+        settle(&mut self.touches, &|t| t.at);
     }
 }
 
@@ -502,6 +567,8 @@ impl Voice {
             seed: session::notefx::hash(self.id, 0) as u32,
             touch: [0.; 2],
             lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
+            // The older instruments have no stacks.
+            stack: [0; 2],
         }
     }
 }
@@ -512,6 +579,8 @@ enum Source {
     Part(usize, u64),
     /// Start, source frames and number of a round, and its groove.
     Round(u64, (u64, u64), u32, bool),
+    /// Whatever comes from elsewhere.
+    Open,
 }
 impl Source {
     fn round(c: &Clip, (start, r): (i64, Round)) -> Self {
@@ -522,6 +591,7 @@ impl Source {
     fn is(self, other: Self) -> bool {
         match (self, other) {
             (Self::Part(i, a), Self::Part(j, b)) => (i, a) == (j, b),
+            (Self::Open, Self::Open) => true,
             // Loops that keep a tempo differ by a frame now and then, and are
             // counted from another round after a scene was moved.
             (Self::Round(a, f, i, g), Self::Round(b, k, j, h)) => {
@@ -641,13 +711,13 @@ impl Stage {
         if let Some(map) = tempo {
             self.host.program.pulse(map, place);
         }
-        self.events.sort_by_key(instruments::Event::order);
+        settle(&mut self.events, &instruments::Event::order);
         let mut next = self.events.iter().peekable();
         let mut from = 0;
         while from < out.len() {
             let now = base + from as u64;
             if let Some((at, mut past)) = self.past.take_if(|p| p.0 <= now) {
-                past.sort_by_key(instruments::Event::order);
+                settle(&mut past, &instruments::Event::order);
                 let turn = |p: &mut Program, at: u64| {
                     if let Some(m) = moving {
                         m.turn_at(p, place + at as i64);
@@ -734,6 +804,8 @@ struct Live {
     spares: Spares<modulation::voices::Solo>,
     /// The same for voices of whole stages.
     guides: Spares<modulation::voices::Guide>,
+    /// It has a pass that takes notes from elsewhere.
+    open: bool,
     /// Pass and note that own each key of a hosted instrument.
     owners: [Option<(u32, u64)>; 128],
     cues: Cues,
@@ -770,6 +842,10 @@ impl Live {
             true => None,
             false => seq.program(&t.bank)?,
         };
+        let program = program.map(|mut p| {
+            p.chain(session::rig::chained(&t.lane));
+            p
+        });
         let player = Player {
             voice: t.lane.voice,
             seq,
@@ -797,6 +873,7 @@ impl Live {
         Ok(Self {
             reach: plan.tail() + ring,
             keys,
+            open: plan.receives(),
             plan,
             player: Arc::new(player),
             moving: None,
@@ -814,7 +891,7 @@ impl Live {
             turned: None,
             next: None,
             loose: None,
-            spares: vec![],
+            spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
             cues: Vec::with_capacity(4 * ROOM),
@@ -835,6 +912,13 @@ impl Live {
                     break;
                 };
                 self.guides.push(g);
+            }
+        }
+        let older = self.moving.as_ref().and_then(Moving::older);
+        if let Some(older) = older.filter(|_| !self.hosted && self.player.program.is_none()) {
+            self.spares.retain(|s| older.serves(s));
+            while self.spares.len() < SOLOS {
+                self.spares.push(older.solo(Default::default(), None));
             }
         }
     }
@@ -901,6 +985,47 @@ impl Live {
             self.turned = None;
             self.jumped = true;
         }
+        if self.open && !self.playing(Source::Open) {
+            self.enter_open(start + EPOCH);
+        }
+    }
+    /// Begin the pass that takes notes from elsewhere.
+    fn enter_open(&mut self, at: u64) {
+        self.serial += 1;
+        let zero = self.shift + EPOCH;
+        let stage = self.stage(Source::Open, at, false);
+        self.running.push(Running {
+            pass: Some(self.plan.open(zero, at)),
+            source: Some(Source::Open),
+            old: false,
+            serial: self.serial,
+            material: Span {
+                start: zero,
+                from: 0,
+                to: 2 * MAX_FRAMES,
+                cycle: 0,
+                straight: true,
+                song: Song::default(),
+            },
+            stage,
+            player: self.player.clone(),
+            voices: Vec::with_capacity(64),
+            asides: Vec::with_capacity(64),
+            shapes: vec![],
+            origin: 0,
+            end: u64::MAX / 2,
+            hush: None,
+            rise: None,
+            fall: None,
+        });
+    }
+    fn give(&mut self, place: Option<usize>, t: &Told) {
+        let open = |r: &&mut Running| matches!(r.source, Some(Source::Open));
+        let run = self.running.iter_mut().find(open);
+        if let Some(pass) = run.and_then(|r| r.pass.as_mut()) {
+            let frame = t.frame + EPOCH;
+            pass.give(place, &Told { frame, ..*t });
+        }
     }
     /// Go on with another version of the notes. What plays now is started
     /// again in the state it would have here, and both cross over.
@@ -937,6 +1062,7 @@ impl Live {
                 (self.parts, self.index) = (next.parts, next.index);
                 (self.dials, self.keys) = (next.dials, next.keys);
                 (self.turns, self.moving) = (next.turns, next.moving);
+                self.spares = next.spares;
                 self.reach = next.reach;
                 return;
             }
@@ -991,6 +1117,7 @@ impl Live {
             let same = |s: Source| match s {
                 // What was given back just now. No others are left here.
                 Source::Part(..) => matches!(next, Next::Back(_)),
+                Source::Open => true,
                 s => joins.is_some_and(|j| s.is(j)),
             };
             if r.source.is_some_and(same) {
@@ -1083,7 +1210,8 @@ impl Live {
                 // Settings of the clip that were changed as it plays.
                 let mut old = false;
                 for r in &mut self.running {
-                    if r.source.is_some() && r.end > at + 1 {
+                    let clip = !matches!(r.source, None | Some(Source::Open));
+                    if clip && r.end > at + 1 {
                         r.source = None;
                         r.fade(at, true, &mut self.cues, &mut self.stages);
                         old = true;
@@ -1250,7 +1378,14 @@ impl Live {
         }
         self.running.push(r);
     }
-    fn finish(&mut self, base: u64, end: u64, events: &mut Vec<Event>, news: News) {
+    fn finish(
+        &mut self,
+        base: u64,
+        end: u64,
+        events: &mut Vec<Event>,
+        news: News,
+        mut tell: Option<&mut Vec<Told>>,
+    ) {
         let (struck, carried, tells, channels) = news;
         let (base, end) = (base + EPOCH, end + EPOCH);
         let jumped = std::mem::take(&mut self.jumped);
@@ -1289,6 +1424,22 @@ impl Live {
         self.cues.sort_unstable();
         for (frame, on, key, velocity, serial, id) in self.cues.drain(..) {
             let at = frame.clamp(base, end - 1).saturating_sub(base) as u16;
+            if let Some(tell) = tell.as_deref_mut().filter(|t| t.len() < CROWD) {
+                let running = self.running.iter().find(|r| r.serial == serial);
+                let voice = running.and_then(|r| r.voices.iter().find(|v| v.id == id));
+                let (expression, _, glide) =
+                    voice.map_or((Expression::default(), 0, 1), |v| v.strike.feel());
+                tell.push(Told {
+                    frame: base + at as u64 - EPOCH,
+                    id: session::notefx::hash(id, serial as u64),
+                    on,
+                    key,
+                    velocity,
+                    channel: voice.map_or(0, |v| v.channel),
+                    expression,
+                    glide,
+                });
+            }
             let owner = &mut self.owners[key as usize & 127];
             let me = Some((serial, id));
             if on && events.len() < CROWD {
@@ -1360,7 +1511,7 @@ impl Live {
                 }
             }
         }
-        controls.sort_by_key(|c| c.0);
+        settle(controls, &|c| c.0);
     }
     /// Forget voices and passes that are silent from `end` on.
     fn sweep(&mut self, end: u64) {
@@ -1369,7 +1520,7 @@ impl Live {
             let spares = &mut self.spares;
             r.voices.retain_mut(|v| {
                 let on = v.held || (!mute && v.strike.stop > end);
-                if !on {
+                if !on && spares.len() < spares.capacity() {
                     spares.extend(v.solo.take());
                 }
                 on
@@ -1520,6 +1671,20 @@ impl Running {
         pass.led(before, look, sink, |a| asides.push(a));
         // An instrument of the collection moves its own notes.
         for a in &self.asides[from..] {
+            if a.event.act == Said::Control && (a.event.key, a.event.velocity) == (CUT, 0) {
+                if let Some(events) = events.as_deref_mut() {
+                    events.push(instruments::Event {
+                        at: a.frame,
+                        act: Act::Cut,
+                        channel: 0,
+                        tag: serial,
+                        id: 0,
+                    });
+                }
+                for v in voices.iter_mut() {
+                    v.strike.stop = v.strike.stop.min(a.frame + super::rig::Cut::FALL);
+                }
+            }
             let Some((lane, value)) = a.event.moved() else {
                 continue;
             };

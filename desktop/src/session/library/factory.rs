@@ -26,6 +26,8 @@ pub enum Thing {
     /// Several sound devices in a row.
     Row(usize),
     Instrument(instruments::Kind, Option<usize>),
+    /// A container of instruments, with the plain synthesizer in it.
+    Rig(rig::Kind),
     /// A sound for a pad.
     Drum(usize),
     Notes(notefx::Kind),
@@ -86,6 +88,7 @@ impl Thing {
             let all = 0..instruments::factory(kind).len();
             out.extend(all.map(|i| Self::Instrument(kind, Some(i))));
         }
+        out.extend(rig::Kind::ALL.map(Self::Rig));
         out.extend((1..percussion::NAMES.len()).map(Self::Drum));
         out.extend(notefx::Kind::ALL.map(Self::Notes));
         out.extend((0..notefx::Chain::FACTORY.len()).map(Self::NoteRow));
@@ -120,6 +123,20 @@ impl Thing {
                 match kind {
                     instruments::Kind::Drums => Kind::Kit,
                     _ => Kind::Instrument,
+                }
+            }
+            Self::Rig(kind) => {
+                let mut one = rig::Rig::new(kind);
+                if one.cells.is_empty() {
+                    one.add(crate::session::Lane::cell(String::new()));
+                }
+                if kind == rig::Kind::Pads {
+                    one.cells[0].pad = Some(0);
+                }
+                rack.rig = Some((Box::new(one), vec![]));
+                match kind.beside() {
+                    true => Kind::Chain,
+                    false => Kind::Instrument,
                 }
             }
             Self::Drum(model) => {
@@ -164,6 +181,7 @@ impl Thing {
         match self {
             Self::Module(..) | Self::Row(_) | Self::NoteRow(_) => Which::All,
             Self::Instrument(..) => Which::Voice,
+            Self::Rig(_) => Which::Rig,
             Self::Drum(_) => Which::Pad(0),
             Self::Notes(_) => Which::Notes(0),
             Self::Patch(i) if modular::preset_is_notes(i) => Which::Notes(0),
@@ -175,7 +193,11 @@ impl Thing {
     pub fn plain(self) -> bool {
         matches!(
             self,
-            Self::Module(_, None) | Self::Instrument(_, None) | Self::Notes(_) | Self::Modulator(_)
+            Self::Module(_, None)
+                | Self::Instrument(_, None)
+                | Self::Rig(_)
+                | Self::Notes(_)
+                | Self::Modulator(_)
         )
     }
     /// What a plain device is. Of the others their content knows.
@@ -184,6 +206,8 @@ impl Thing {
             Self::Module(..) => Kind::Device,
             Self::Instrument(instruments::Kind::Drums, _) => Kind::Kit,
             Self::Instrument(..) => Kind::Instrument,
+            Self::Rig(kind) if kind.beside() => Kind::Chain,
+            Self::Rig(_) => Kind::Instrument,
             Self::Drum(_) => Kind::Drum,
             Self::Notes(_) => Kind::Notes,
             Self::Patch(_) => Kind::Patch,
@@ -197,6 +221,7 @@ impl Thing {
             Self::Module(kind, Some(i)) => presets::list(kind)[i].0.into(),
             Self::Row(i) => sound::PRESETS[i].into(),
             Self::Instrument(kind, None) => kind.name().into(),
+            Self::Rig(kind) => kind.name().into(),
             Self::Instrument(kind, Some(i)) => {
                 let all = instruments::factory(kind);
                 all.get(i).map_or(String::new(), |p| p.name.clone())
@@ -217,6 +242,7 @@ impl Thing {
             Self::Row(_) => "chain".into(),
             Self::Instrument(kind, None) => return format!("{FROM}instrument:{kind:?}"),
             Self::Instrument(kind, _) => format!("instrument:{kind:?}"),
+            Self::Rig(kind) => return format!("{FROM}container:{kind:?}"),
             Self::Drum(_) => "drum".into(),
             Self::Notes(kind) => return format!("{FROM}notes:{kind:?}"),
             Self::NoteRow(_) => "notes".into(),
@@ -245,6 +271,7 @@ impl Thing {
             Self::Instrument(instruments::Kind::Organ, _) => "Organ",
             Self::Instrument(instruments::Kind::Drum, _) => "Percussion",
             Self::Instrument(_, None) => "",
+            Self::Rig(_) => "Container",
             Self::Instrument(..) => told(&self.name()),
             Self::Drum(_) => {
                 let name = self.name().to_lowercase();
@@ -272,6 +299,7 @@ impl Thing {
                     N::Echo | N::Repeats | N::Bounce | N::Reflect | N::Delay => "Rhythm",
                     N::Velocity | N::Humanize | N::Length | N::Latch | N::Quantize => "Feel",
                     N::Transpose | N::Scale | N::NoteMap | N::Retune => "Scale",
+                    N::Layers | N::Selector => "Container",
                     _ => "Creative",
                 }
             }

@@ -337,6 +337,8 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             continue;
         };
         let a = part(Part::Insert(id, k as u8));
+        // Names inside of others step to the right, as far as there is room.
+        let step = (i.depth as f32 * 6.).min(iw * 0.3);
         let ink = if i.on && !i.off { TEXT } else { DIM };
         let carried = m.carried().filter(|c| c.0 == id);
         let faded = carried.is_some_and(|c| c.1 as usize == k);
@@ -345,7 +347,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             d,
             v,
             a,
-            (ix + 14., ly, iw - 14.),
+            (ix + 14. + step, ly, iw - 14. - step),
             &i.name,
             None,
             focus(Spot::Insert(k)),

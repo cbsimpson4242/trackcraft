@@ -9,7 +9,7 @@ use super::{
     motion::{self, Bending, Cutting, Cycling, Grains, Lease, Motion, Pool, View, Way},
     params::*,
     partials::{Partials, PARTIALS},
-    parts::{self, Part, Pick, Piece, HIGHEST, KNOB},
+    pieces::{self, Part, Pick, Piece, HIGHEST, KNOB},
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
     Program, Wave, MAX_VOICES,
 };
@@ -640,7 +640,7 @@ impl Set {
         let all = zones.iter().zip(&*cuts);
         Self {
             zones: zones.to_vec(),
-            parts: all.map(|(z, cuts)| parts::parts(z, cuts)).collect(),
+            parts: all.map(|(z, cuts)| pieces::parts(z, cuts)).collect(),
             cuts,
             ..Self::default()
         }
@@ -992,7 +992,7 @@ impl Voice for Sound {
         let (mut path, mut blend, mut wait) = (Path::Tape, 1., 0);
         let (mut part, mut shift) = (0, 0.);
         if let Some(z) = set.zones.get(zone) {
-            part = parts::part_of(z, set.slices(zone).len(), set.place, s);
+            part = pieces::part_of(z, set.slices(zone).len(), set.place, s);
         }
         if let Some(z) = &set.piece(zone, part) {
             if z.stays(part) {

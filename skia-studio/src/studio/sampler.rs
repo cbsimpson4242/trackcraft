@@ -762,6 +762,10 @@ impl Studio {
                 let layout = s.patch.kind.layout();
                 let show = |i: usize| layout.param(at(i)).show(s.patch.at(at(i)));
                 let changed = |i: usize| s.patch.at(at(i)) != layout.param(at(i)).default;
+                let chain = self.pad_chain_name(s.pad);
+                let on = chain.is_some();
+                let chain = chain.unwrap_or("Add".into());
+                out.push(tool("Instrument", "Chain", chain, on));
                 let name = format!("Pad {}", s.pad + 1);
                 out.push(tool("Pad strip", "Strip", name, false));
                 for (i, name) in STRIP {
@@ -779,13 +783,14 @@ impl Studio {
         let (page, zone, pad, count) = (s.page, s.zone, s.pad, s.patch.zones.len());
         if page == Page::Mixer {
             return match i {
-                0 => {
+                0 => self.pad_chain(d),
+                1 => {
                     self.midi.inst.pad = cycle(pad, PADS, d);
                     self.inst_hear();
                     Ok(())
                 }
                 _ => {
-                    let k = STRIP.get(i - 1).context("Control changed")?.0;
+                    let k = STRIP.get(i - 2).context("Control changed")?.0;
                     let at = crate::audio::instruments::pad_place(pad, k);
                     self.inst_param(i + 2, at, d, fine)
                 }
@@ -890,7 +895,7 @@ impl Studio {
     }
     /// The setting behind a control of these pages. `i` counts as above.
     pub(super) fn more_target(&self, s: Shown<'_>, i: usize) -> Option<usize> {
-        let k = STRIP.get(i.checked_sub(1)?)?.0;
+        let k = STRIP.get(i.checked_sub(2)?)?.0;
         (s.page == Page::Mixer).then(|| crate::audio::instruments::pad_place(s.pad, k))
     }
 
@@ -909,7 +914,8 @@ impl Studio {
         let kind = self.inst()?.patch.kind;
         let at = crate::audio::instruments::pad_place(pad as usize, k);
         let id = kind.layout().id(at);
-        let (owner, param) = (Owner::Track(self.now.track), Param::Patch { kind, id });
+        let param = self.on_track(Param::Patch { kind, id });
+        let owner = Owner::Track(self.now.track);
         auto::info(&self.now.session, owner, &param).map(|_| (owner, param))
     }
 
@@ -1095,7 +1101,8 @@ impl Studio {
         let bars = ((beats / 4.).ceil() as u32).max(1);
         ensure!(bars <= session::MAX_BARS, "The loop is too long for a clip");
         self.midi.inst.last = None;
-        self.inst_edit("", |seq, _| {
+        // The clips of a track are what every chain on it plays.
+        self.midi_edit("", |seq| {
             if seq.bars < bars {
                 seq.resize(bars);
             }
@@ -1688,8 +1695,8 @@ impl Studio {
     }
     fn sampler_save_in(&mut self, dir: PathBuf) -> Result<()> {
         ensure!(!self.midi.inst.loading(), "Wait for the last samples");
-        let s = self.inst().context("Control changed")?;
-        let (patch, bank) = (s.patch.clone(), s.bank.clone());
+        let (seq, bank) = self.own_sequence()?;
+        let patch = seq.patch.context("Control changed")?;
         ensure!(!patch.zones.is_empty(), "Add a sample first");
         let fine = |c: char| c.is_alphanumeric() || " -_#".contains(c);
         let name: String = patch.name.chars().filter(|c| fine(*c)).take(40).collect();
@@ -1713,6 +1720,7 @@ impl Studio {
             }),
             target: Target::Sound,
             track,
+            way: self.way(),
         });
         self.status = "Writing the sampler file…".into();
         Ok(())
@@ -1730,6 +1738,7 @@ impl Studio {
             worker: std::thread::spawn(move || load(&files, Target::Sound, program)),
             target: Target::Sound,
             track,
+            way: self.way(),
         });
         self.status = "Loading samples…".into();
         Ok(())

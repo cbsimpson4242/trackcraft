@@ -3,103 +3,174 @@
 //! of single devices. What a deactivated part means for the engine is in
 //! `session/rest.rs`. Here a device is found from whatever has the focus, and
 //! plug-ins are asked for their settings before they are let go.
-use super::{inspector::Field, *};
-use crate::audio::{automation::Owner, sound};
+use super::{
+    inspector::Field,
+    nest::tree::{note_at, Item},
+    *,
+};
+use crate::audio::{
+    automation::{self, Owner},
+    sound,
+};
 use anyhow::bail;
-use session::hosted::{Seat, Spot};
+use session::{
+    hosted::{Seat, Spot},
+    rig::Way,
+};
 
 /// A device that can be deactivated by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// The program's own instrument.
+    /// What plays the notes: the program's own instrument or a container.
     Instrument,
     /// The plug-in slot, the modular patch, and a player by position.
     Plugin,
     Patch,
     Player(usize),
-    /// A note effect by position, and a pad of the drum kit.
+    /// A note effect by its place among all, those in others as well, and a pad
+    /// of the drum kit.
     Notes(usize),
     Pad(usize),
     /// One of the plain devices, by position.
     Device(usize),
-    /// A sound device by its lasting address, also inside of splits.
+    /// A sound device by its lasting address, also inside of others.
     Module(u16),
+    /// A device in a chain of a container, the container, or such a chain, as
+    /// the list of devices names them. And a pad of a drum kit in there.
+    Within(Way, Item),
+    PadIn(Way, usize),
 }
 impl Part {
-    /// Whether the notes of the track are printed anew without it.
-    fn printed(self) -> bool {
-        matches!(self, Part::Notes(_) | Part::Pad(_))
+    /// The same thing on another chain of the track.
+    fn under(self, way: Way, l: &session::Lane) -> Self {
+        if way == Way::default() {
+            return self;
+        }
+        let item = match self {
+            Part::Instrument => Item::Instrument,
+            Part::Plugin => Item::Plugin,
+            Part::Patch => Item::Patch,
+            Part::Player(n) => Item::Player(n),
+            Part::Notes(n) => match automation::note_ids(l).get(n) {
+                Some(id) => Item::Notes(*id),
+                None => return self,
+            },
+            Part::Pad(n) => return Part::PadIn(way, n),
+            Part::Device(n) => Item::Insert(n),
+            Part::Module(id) => Item::Module(id),
+            Part::Within(..) | Part::PadIn(..) => return self,
+        };
+        Part::Within(way, item)
+    }
+    /// The chain it is in, and what it is there.
+    fn split(self) -> (Way, Self) {
+        match self {
+            Part::Within(way, item) => (
+                way,
+                match item {
+                    Item::Instrument => Part::Instrument,
+                    Item::Plugin => Part::Plugin,
+                    Item::Patch => Part::Patch,
+                    Item::Player(n) => Part::Player(n),
+                    Item::Insert(n) => Part::Device(n),
+                    Item::Module(id) => Part::Module(id),
+                    _ => self,
+                },
+            ),
+            Part::PadIn(way, n) => (way, Part::Pad(n)),
+            _ => (Way::default(), self),
+        }
     }
 }
 const NONE: &str = "Move the focus to a device first";
+const GONE: &str = "This device is gone";
 
-/// The switch of a device.
-fn switch(s: &mut Session, owner: Owner, part: Part) -> Option<&mut bool> {
-    fn module(p: &mut sound::Patch, id: u16) -> Option<&mut bool> {
-        let at = p.index_of(id)?;
-        Some(&mut p.module_mut(at)?.off)
-    }
-    match (owner, part) {
-        (Owner::Bus(id), Part::Module(m)) => {
-            let at = s.routing.index(id)?;
-            module(&mut s.routing.buses[at].effects, m)
-        }
-        (Owner::Track(i) | Owner::Clip(i, _), part) => {
-            let l = &mut s.tracks.get_mut(i)?.lane;
-            match part {
-                Part::Instrument => l.sequence.is_some().then_some(&mut l.rest.instrument),
-                Part::Plugin => l.plugin.is_some().then_some(&mut l.rest.plugin),
-                Part::Patch => (!l.modular.nodes.is_empty()).then_some(&mut l.rest.patch),
-                Part::Player(n) => Some(&mut l.players.get_mut(n)?.off),
-                // Those have a way of their own, as notes are printed anew.
-                Part::Notes(_) | Part::Pad(_) => None,
-                Part::Device(n) => Some(&mut l.chain.get_mut(n)?.off),
-                Part::Module(id) => module(&mut l.sound, id),
-            }
-        }
-        _ => None,
-    }
+fn module(p: &mut sound::Patch, id: u16) -> Option<&mut bool> {
+    let at = p.index_of(id)?;
+    Some(&mut p.module_mut(at)?.off)
 }
-
-/// The switch of what the notes of a track go through.
-fn turn_notes(s: &mut session::Sequence, part: Part) -> Option<()> {
-    match part {
-        Part::Notes(n) => {
-            let d = s.fx.0.get_mut(n)?;
-            d.off = !d.off;
-        }
+/// Whether a device of a chain is deactivated, by itself.
+fn state(l: &session::Lane, part: Part) -> Option<bool> {
+    Some(match part {
+        Part::Instrument => match l.rigged() {
+            Some(r) => r.off,
+            None => l.sequence.is_some().then_some(l.rest.instrument)?,
+        },
+        Part::Plugin => l.plugin.is_some().then_some(l.rest.plugin)?,
+        Part::Patch => (!l.modular.nodes.is_empty()).then_some(l.rest.patch)?,
+        Part::Player(n) => l.players.get(n)?.off,
+        Part::Notes(n) => l.sequence.as_ref()?.fx.get(n)?.off,
         Part::Pad(n) => {
-            let p = s.patch.as_mut()?;
-            p.rest_pad(n, !p.pad_off(n));
+            let patch = l.sequence.as_ref()?.patch.as_ref()?;
+            let kit = patch.kind == audio::instruments::Kind::Drums;
+            kit.then(|| patch.pad_off(n))?
         }
-        _ => return None,
-    }
+        Part::Device(n) => l.chain.get(n)?.off,
+        Part::Module(id) => l.sound.module(l.sound.index_of(id)?)?.off,
+        Part::Within(_, Item::Notes(id)) => return state(l, Part::Notes(note_at(l, id)?)),
+        Part::Within(_, Item::Rig) => l.rig.as_ref()?.off,
+        Part::Within(_, Item::Cell(id)) => l.rig.as_ref()?.cell(id)?.off,
+        Part::Within(..) | Part::PadIn(..) => return None,
+    })
+}
+/// Switch it over.
+fn turn(l: &mut session::Lane, part: Part, off: bool) -> Option<()> {
+    let old = match part {
+        Part::Instrument => match l.rig.as_mut().filter(|r| !r.kind.beside()) {
+            Some(r) => &mut r.off,
+            None => l.sequence.is_some().then_some(&mut l.rest.instrument)?,
+        },
+        Part::Plugin => l.plugin.is_some().then_some(&mut l.rest.plugin)?,
+        Part::Patch => (!l.modular.nodes.is_empty()).then_some(&mut l.rest.patch)?,
+        Part::Player(n) => &mut l.players.get_mut(n)?.off,
+        Part::Notes(n) => &mut l.sequence.as_mut()?.fx.get_mut(n)?.off,
+        Part::Pad(n) => {
+            l.sequence.as_mut()?.patch.as_mut()?.rest_pad(n, off);
+            return Some(());
+        }
+        Part::Device(n) => &mut l.chain.get_mut(n)?.off,
+        Part::Module(id) => module(&mut l.sound, id)?,
+        Part::Within(_, Item::Notes(id)) => {
+            let at = note_at(l, id)?;
+            return turn(l, Part::Notes(at), off);
+        }
+        Part::Within(_, Item::Rig) => &mut l.rig.as_mut()?.off,
+        Part::Within(_, Item::Cell(id)) => &mut l.rig.as_mut()?.cell_mut(id)?.off,
+        Part::Within(..) | Part::PadIn(..) => return None,
+    };
+    *old = off;
     Some(())
+}
+/// The same for any owner. Notes that are kept as audio are printed anew.
+fn turn_in(s: &mut Session, owner: Owner, part: Part, off: bool) -> Result<()> {
+    let i = match (owner, part) {
+        (Owner::Bus(id), Part::Module(m)) => {
+            let at = s.routing.index(id).context(GONE)?;
+            *module(&mut s.routing.buses[at].effects, m).context(GONE)? = off;
+            return Ok(());
+        }
+        (Owner::Track(i) | Owner::Clip(i, _), _) => i,
+        _ => bail!(GONE),
+    };
+    let old = s.tracks.get(i).context(GONE)?.clone();
+    let (way, part) = part.split();
+    let l = s.tracks[i].lane.within_mut(way.path()).context(GONE)?;
+    turn(l, part, off).context(GONE)?;
+    s.reprint(i, &old)
 }
 
 impl Studio {
     /// Whether a device is deactivated, if there is one.
     fn part_state(&self, owner: Owner, part: Part) -> Option<bool> {
         let s = &self.now.session;
-        let module = |p: &sound::Patch, id| Some(p.module(p.index_of(id)?)?.off);
         match (owner, part) {
-            (Owner::Bus(id), Part::Module(m)) => module(&s.routing.bus(id)?.effects, m),
+            (Owner::Bus(id), Part::Module(m)) => {
+                let p = &s.routing.bus(id)?.effects;
+                Some(p.module(p.index_of(m)?)?.off)
+            }
             (Owner::Track(i) | Owner::Clip(i, _), part) => {
-                let l = &s.tracks.get(i)?.lane;
-                match part {
-                    Part::Instrument => l.sequence.is_some().then_some(l.rest.instrument),
-                    Part::Plugin => l.plugin.is_some().then_some(l.rest.plugin),
-                    Part::Patch => (!l.modular.nodes.is_empty()).then_some(l.rest.patch),
-                    Part::Player(n) => Some(l.players.get(n)?.off),
-                    Part::Notes(n) => Some(l.sequence.as_ref()?.fx.0.get(n)?.off),
-                    Part::Pad(n) => {
-                        let patch = l.sequence.as_ref()?.patch.as_ref()?;
-                        let kit = patch.kind == audio::instruments::Kind::Drums;
-                        kit.then(|| patch.pad_off(n))
-                    }
-                    Part::Device(n) => Some(l.chain.get(n)?.off),
-                    Part::Module(id) => module(&l.sound, id),
-                }
+                let (way, part) = part.split();
+                state(s.tracks.get(i)?.lane.within(way.path())?, part)
             }
             _ => None,
         }
@@ -107,21 +178,37 @@ impl Studio {
     pub(super) fn part_off(&self, owner: Owner, part: Part) -> bool {
         self.part_state(owner, part) == Some(true)
     }
-    /// A hosted plug-in that is deactivated, by itself or with its track.
+    /// A hosted plug-in that is deactivated, by itself or with what it is in.
     pub(super) fn seat_off(&self, seat: Seat) -> bool {
-        let s = &self.now.session;
-        let whole = match seat.owner.host() {
-            Owner::Bus(id) => s.routing.bus(id).is_some_and(|b| b.off),
-            Owner::Track(i) | Owner::Clip(i, _) => {
-                s.tracks.get(i).is_some_and(|t| t.lane.rest.track)
-            }
-        };
+        self.now.session.plugin_rests(seat)
+    }
+    /// A device of the chain on show.
+    fn on_show(&self, part: Part) -> Part {
+        match self.lane() {
+            Some(l) => part.under(self.way(), l),
+            None => part,
+        }
+    }
+    fn seat_part(&self, seat: Seat) -> Part {
         let part = match seat.spot {
             Spot::Own => Part::Plugin,
             Spot::Player(n) => Part::Player(n),
             Spot::Module(id) => Part::Module(id),
         };
-        whole || self.part_off(seat.owner.host(), part)
+        match self.lane_at(seat.way) {
+            Ok(l) => part.under(seat.way, l),
+            Err(_) => part,
+        }
+    }
+    /// The rows of the list of devices that are chosen, if the focus is there.
+    fn rows_aimed(&self) -> Vec<Part> {
+        let chosen = self.tree_ready() || self.tab == Tab::Devices && self.tree_cursor().is_some();
+        let away = self.inspector.focus || self.mixer_ready();
+        if !chosen || away {
+            return vec![];
+        }
+        let rows = self.chosen_devices().into_iter();
+        rows.map(|r| Part::Within(r.way, r.item)).collect()
     }
     /// The device with the focus, wherever that is.
     pub(super) fn part_here(&self) -> Option<(Owner, Part)> {
@@ -130,8 +217,7 @@ impl Studio {
     }
     fn part_aimed(&self) -> Option<(Owner, Part)> {
         let track = Owner::Track(self.now.track);
-        let lane = self.now.session.tracks.get(self.now.track);
-        let lane = lane.map(|t| &t.lane);
+        let lane = self.lane();
         if self.inspector.focus {
             return self.part_of_field(self.inspector.rows.get(self.inspector.at)?.field);
         }
@@ -145,13 +231,28 @@ impl Studio {
         match self.tab {
             Tab::Tools(6) if self.hosted_open() => {
                 let seat = self.hosted_seat()?.0;
-                Some((seat.owner.host(), spot_part(seat.spot)))
+                Some((seat.owner.host(), self.seat_part(seat)))
             }
-            Tab::Tools(6) => Some((self.sound_owner(), Part::Module(self.sound_here()?))),
+            Tab::Tools(6) => {
+                let part = Part::Module(self.sound_here()?);
+                Some(match self.sound_owner() {
+                    Owner::Bus(id) => (Owner::Bus(id), part),
+                    owner => (owner, self.on_show(part)),
+                })
+            }
             Tab::Tools(11) => match self.patch_home() {
-                super::patch::Home::Track => Some((track, Part::Patch)),
-                super::patch::Home::Notes(k) => Some((track, Part::Notes(k))),
+                super::patch::Home::Track => Some((track, self.on_show(Part::Patch))),
+                super::patch::Home::Notes(k) => Some((track, self.on_show(Part::Notes(k)))),
             },
+            Tab::Tools(3) if self.container_open() => {
+                let (way, r, at) = self.container()?;
+                let cell = matches!(self.tree_cursor(), Some(Item::Cell(_)));
+                let item = match r.cells.get(at).filter(|_| cell) {
+                    Some(c) => Item::Cell(c.id),
+                    None => Item::Rig,
+                };
+                Some((track, Part::Within(way, item)))
+            }
             Tab::Tools(3) => {
                 let pad = self.inst().filter(|s| {
                     use super::midi::instrument::Page;
@@ -162,10 +263,13 @@ impl Studio {
                     (_, Some(s)) => Part::Pad(s.pad),
                     _ => Part::Instrument,
                 };
-                Some((track, part))
+                Some((track, self.on_show(part)))
+            }
+            Tab::Devices if !self.rows_aimed().is_empty() => {
+                Some((track, *self.rows_aimed().first()?))
             }
             Tab::Devices if lane.is_some_and(|l| !l.chain.is_empty()) => {
-                Some((track, Part::Device(self.device_at())))
+                Some((track, self.on_show(Part::Device(self.device_at()))))
             }
             _ => None,
         }
@@ -179,6 +283,7 @@ impl Studio {
             Field::Patch => Part::Patch,
             Field::Plugin => Part::Plugin,
             Field::Player(n) => Part::Player(n),
+            Field::Nested(way, item) => Part::Within(way, item),
             Field::Knob(uid, _) => return self.part_of(uid),
             _ => return None,
         };
@@ -187,7 +292,7 @@ impl Studio {
     }
     fn part_of(&self, uid: u64) -> Option<(Owner, Part)> {
         let seat = self.now.session.seat_of(uid)?;
-        Some((seat.owner.host(), spot_part(seat.spot)))
+        Some((seat.owner.host(), self.seat_part(seat)))
     }
     /// The device behind an insert of a strip.
     pub(super) fn insert_part(&self, n: usize, slot: mixer::Slot) -> Option<(Owner, Part)> {
@@ -204,42 +309,55 @@ impl Studio {
             Slot::Patch => Part::Patch,
             Slot::Module(k) => Part::Module(sound.modules.get(k)?.id),
             Slot::Device(k) => Part::Device(k),
+            Slot::Nested(way, item) => Part::Within(way, item),
         };
         Some((owner, part))
     }
     pub(super) fn part_turn(&mut self, owner: Owner, part: Part) -> Result<()> {
+        self.parts_turn(owner, &[part])
+    }
+    pub(super) fn item_rest(&mut self, way: Way, item: Item, off: bool) -> Result<()> {
+        let part = Part::Within(way, item);
+        self.parts_rest(Owner::Track(self.now.track), &[part], off)
+    }
+    /// Rows of the list of devices.
+    pub(super) fn rows_rest(&mut self, rows: &[nest::tree::Row], off: bool) -> Result<()> {
+        let parts: Vec<_> = rows.iter().map(|r| Part::Within(r.way, r.item)).collect();
+        self.parts_rest(Owner::Track(self.now.track), &parts, off)
+    }
+    /// Deactivate devices or bring them back. They all follow the first.
+    fn parts_turn(&mut self, owner: Owner, parts: &[Part]) -> Result<()> {
+        let first = *parts.first().context(NONE)?;
+        let off = self.part_state(owner, first).context(NONE)?;
+        self.parts_rest(owner, parts, !off)
+    }
+    fn parts_rest(&mut self, owner: Owner, parts: &[Part], off: bool) -> Result<()> {
         self.restable()?;
-        let on = self.part_off(owner, part);
+        let (on, parts) = (!off, parts.to_vec());
         self.rest_change(
             if on {
                 "Reactivate device"
             } else {
                 "Deactivate device"
             },
-            |s| {
-                const GONE: &str = "This device is gone";
-                if let (Owner::Track(i) | Owner::Clip(i, _), true) = (owner, part.printed()) {
-                    let t = s.tracks.get(i).context(GONE)?;
-                    let (voice, swing) = (t.lane.voice, t.lane.swing);
-                    let mut seq = t.sequence()?;
-                    turn_notes(&mut seq, part).context(GONE)?;
-                    return s.resequence(i, seq, voice, swing);
-                }
-                let off = switch(s, owner, part).context(GONE)?;
-                *off = !*off;
-                Ok(())
-            },
+            |s| parts.iter().try_for_each(|p| turn_in(s, owner, *p, off)),
         )?;
-        self.status = match on {
-            true => "Device active again, as it was",
-            false => "Device deactivated   •   It takes no processing and keeps its settings",
-        }
-        .into();
+        self.status = match (parts.len(), on) {
+            (1, true) => "Device active again, as it was".into(),
+            (1, false) => {
+                "Device deactivated   •   It takes no processing and keeps its settings".into()
+            }
+            (n, true) => format!("{n} devices active again, as they were"),
+            (n, false) => format!("{n} devices deactivated   •   They keep their settings"),
+        };
         Ok(())
     }
     pub(super) fn part_turn_here(&mut self) -> Result<()> {
         let (owner, part) = self.part_here().context(NONE)?;
-        self.part_turn(owner, part)
+        match self.rows_aimed() {
+            rows if rows.first() == Some(&part) => self.parts_turn(owner, &rows),
+            _ => self.part_turn(owner, part),
+        }
     }
     pub(super) fn part_refusal(&self) -> Option<&'static str> {
         let none = || self.part_here().is_none().then_some(NONE);
@@ -381,14 +499,6 @@ impl Studio {
         Ok(())
     }
 }
-fn spot_part(spot: Spot) -> Part {
-    match spot {
-        Spot::Own => Part::Plugin,
-        Spot::Player(n) => Part::Player(n),
-        Spot::Module(id) => Part::Module(id),
-    }
-}
-
 #[cfg(test)]
 #[path = "rest_tests.rs"]
 mod tests;

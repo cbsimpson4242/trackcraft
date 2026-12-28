@@ -295,6 +295,7 @@ impl Studio {
         self.wave.rest();
         self.viewer.rest();
         self.patch.rest();
+        self.nest.rest();
         self.desk = Default::default();
         for t in &self.now.session.tracks {
             t.rest();
@@ -304,6 +305,7 @@ impl Studio {
     }
     /// Hand over what belongs to the program and not to one project.
     pub(super) fn pass_to(&mut self, next: &mut Self) {
+        self.windows_pass(next);
         next.shelf = std::mem::take(&mut self.shelf);
         next.library = std::mem::take(&mut self.library);
         next.browser = std::mem::take(&mut self.browser);
@@ -387,6 +389,7 @@ impl Studio {
     }
     /// The project now on show has been away, or is new.
     fn arrive(&mut self) {
+        self.windows_arrive();
         self.tidy();
         self.arrange_refresh();
         self.meter_time = Instant::now();
@@ -657,6 +660,7 @@ impl Studio {
         self.exchange_quit();
         self.journal_close();
         self.note_open();
+        self.windows_keep();
         self.done = true;
         Ok(true)
     }

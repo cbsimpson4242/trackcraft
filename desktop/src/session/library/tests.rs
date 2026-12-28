@@ -233,7 +233,8 @@ fn the_factory_has_every_device_and_all_of_it_can_be_used() {
     let devices = crate::audio::sound::Kind::ALL.len()
         + crate::audio::instruments::Kind::ALL.len()
         + notefx::Kind::ALL.len()
-        + crate::audio::modulation::Kind::ALL.len();
+        + crate::audio::modulation::Kind::ALL.len()
+        + crate::session::rig::Kind::ALL.len();
     assert_eq!(plain, devices, "every kind once");
     for i in &all {
         let Origin::Factory(thing) = i.origin else {
@@ -457,6 +458,24 @@ const SECOND: Duration = Duration::from_secs(30);
 const SEARCH: Duration = Duration::from_secs(2);
 #[test]
 fn a_hundred_thousand_files_are_no_trouble() {
+    // Other tests start plug-ins meanwhile. Each start copies the page tables of
+    // this process, which stops all of its threads for longer than is allowed
+    // here once a thousand tests have filled the memory. So the measurement has
+    // a process for itself.
+    const ALONE: &str = "TRACKCRAFT_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let (_, here) = module_path!().split_once("::").unwrap();
+        let name = format!("{here}::a_hundred_thousand_files_are_no_trouble");
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--include-ignored", "--nocapture"])
+            .env(ALONE, "yes")
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&run.stdout);
+        println!("{told}{}", String::from_utf8_lossy(&run.stderr));
+        assert!(run.status.success() && told.contains("1 passed"));
+        return;
+    }
     const FILES: usize = 100_000;
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");

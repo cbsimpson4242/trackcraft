@@ -7,10 +7,10 @@ use super::text::Kind as Mark;
 use crate::{
     audio::{
         automation::{knob_scale, Knob},
-        instruments::{self, percussion, ENGINES, KNOBS, PADS, PAD_SIZE},
+        instruments::{self, percussion, ENGINES, KNOBS, PADS},
         modular, modulation, sound,
     },
-    session::{self, notefx, Fx},
+    session::{self, notefx, rig, Fx},
 };
 use std::{collections::HashSet, sync::OnceLock};
 
@@ -23,6 +23,8 @@ pub enum Thing {
     Module(modular::Kind),
     NoteFx(notefx::Kind),
     Instrument(instruments::Kind),
+    /// What holds instruments, each with devices of its own.
+    Container(rig::Kind),
     /// A way in which the sampler plays a zone.
     Way(instruments::Way),
     /// A sound that a pad had from the start, and one of the later voices.
@@ -71,8 +73,12 @@ impl Thing {
         all.extend(instruments::Way::ALL.map(Self::Way));
         all.extend((0..ENGINES.len()).map(Self::Pad));
         all.extend((1..percussion::NAMES.len()).map(Self::Voice));
+        all.extend(rig::Kind::ALL.map(Self::Container));
         all.extend(notefx::Kind::ALL.map(Self::NoteFx));
+        // It is only ever in a container, so no menu has it.
+        all.push(Self::NoteFx(notefx::Kind::Layer));
         all.extend(sound::Kind::ALL.map(Self::Device));
+        all.push(Self::Device(sound::Kind::Layer));
         all.push(Self::Device(sound::Kind::Plugin));
         all.extend([Fx::Filter, Fx::Drive, Fx::Delay].map(Self::Insert));
         all.extend(modulation::Kind::ALL.map(Self::Modulator));
@@ -88,6 +94,7 @@ impl Thing {
             Self::Module(k) => format!("module.{k:?}"),
             Self::NoteFx(k) => format!("notefx.{k:?}"),
             Self::Instrument(k) => format!("instrument.{k:?}"),
+            Self::Container(k) => format!("container.{k:?}"),
             Self::Way(w) => format!("sampler-mode.{w:?}"),
             Self::Pad(i) => format!("drum.{}", slug(ENGINES[i])),
             Self::Voice(i) => format!("drum.{}", slug(percussion::NAMES[i])),
@@ -105,6 +112,7 @@ impl Thing {
             Self::Module(k) => k.name(),
             Self::NoteFx(k) => k.name(),
             Self::Instrument(k) => k.name(),
+            Self::Container(k) => k.name(),
             Self::Way(w) => w.name(),
             Self::Pad(i) => ENGINES[i],
             Self::Voice(i) => percussion::NAMES[i],
@@ -169,16 +177,17 @@ impl Thing {
             Self::Instrument(k) => {
                 let layout = k.layout();
                 // The pads of the drum machine are alike, and one stands for all.
-                let count = match k {
-                    instruments::Kind::Drums => layout.len() - (PADS - 1) * PAD_SIZE,
-                    _ => layout.len(),
+                let others = |i: &usize| {
+                    let pads = instruments::pad_place(1, 0)..instruments::pad_place(PADS, 0);
+                    k != instruments::Kind::Drums || !pads.contains(i)
                 };
                 let row = |i| Fact {
                     group: Some(layout.title(i).into()),
                     ..setting(layout.param(i).name, of_instrument(layout.param(i)))
                 };
-                (0..count).map(row).collect()
+                (0..layout.len()).filter(others).map(row).collect()
             }
+            Self::Container(k) => sounds(rig::Rig::new(k).specs()),
             Self::Way(_) => vec![],
             Self::Pad(i) => {
                 let knobs = KNOBS[i].iter().enumerate();

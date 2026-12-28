@@ -233,7 +233,11 @@ fn side_chains_hear_tracks_and_buses_around_their_faders() -> Result<()> {
     close(&own, &render(&s)?, 0.);
     let key = routing::track_key(&mut s, 0)?;
     for (pre, by) in [(false, 1.), (true, 2.)] {
-        s.plugin_mut(seat).unwrap().key = Some(Tap { key, pre });
+        s.plugin_mut(seat).unwrap().key = Some(Tap {
+            key,
+            pre,
+            first: false,
+        });
         routing::check(&s)?;
         close(&sum(by), &render(&s)?, 1e-6);
     }
@@ -254,6 +258,7 @@ fn side_chains_hear_tracks_and_buses_around_their_faders() -> Result<()> {
     s.plugin_mut(other).unwrap().key = Some(Tap {
         key: Key::Bus(bus),
         pre: false,
+        first: false,
     });
     let want: Vec<f32> = sum(2.).iter().zip(&third).map(|(x, y)| x + y).collect();
     close(&want, &render(&s)?, 1e-6);
@@ -266,6 +271,7 @@ fn side_chains_hear_tracks_and_buses_around_their_faders() -> Result<()> {
     t.plugin_mut(seat).unwrap().key = Some(Tap {
         key: Key::Bus(bus),
         pre: true,
+        first: false,
     });
     let want: Vec<f32> = own.iter().zip(&third).map(|(x, y)| x + y).collect();
     close(&want, &render(&t)?, 1e-6);
@@ -273,6 +279,7 @@ fn side_chains_hear_tracks_and_buses_around_their_faders() -> Result<()> {
     t.plugin_mut(seat).unwrap().key = Some(Tap {
         key: Key::Bus(group),
         pre: false,
+        first: false,
     });
     let error = routing::check(&t).unwrap_err().to_string();
     assert!(error.contains("feed back"), "{error}");
@@ -282,6 +289,7 @@ fn side_chains_hear_tracks_and_buses_around_their_faders() -> Result<()> {
     s.plugin_mut(back).unwrap().key = Some(Tap {
         key: Key::Bus(bus),
         pre: false,
+        first: false,
     });
     assert!(routing::check(&s).is_err() && Graph::new(&s, 0, false).is_err());
     // A key that goes away lets go.
@@ -415,7 +423,11 @@ fn a_mix_full_of_plugins_is_the_same_on_any_number_of_threads() -> Result<()> {
     let key = routing::track_key(&mut s, 0)?;
     let listens = |s: &mut Session, to: Owner, key: Key, pre: bool| -> Result<()> {
         let seat = put(s, to, &studio("listen"))?;
-        s.plugin_mut(seat).context("gone")?.key = Some(Tap { key, pre });
+        s.plugin_mut(seat).context("gone")?.key = Some(Tap {
+            key,
+            pre,
+            first: false,
+        });
         Ok(())
     };
     // Two on one track that listen to the same get it once each.
@@ -860,7 +872,11 @@ fn connections_go_along_with_copied_tracks() -> Result<()> {
     let mut s = song(2, 1000)?;
     let seat = put(&mut s, track(1), &studio("listen"))?;
     let key = routing::track_key(&mut s, 0)?;
-    s.plugin_mut(seat).unwrap().key = Some(Tap { key, pre: true });
+    s.plugin_mut(seat).unwrap().key = Some(Tap {
+        key,
+        pre: true,
+        first: false,
+    });
     s.tracks.push(notes(&[(0, 60, 10, 1)])?);
     put(&mut s, track(2), &studio("multi"))?;
     s.spread_outputs(2)?;

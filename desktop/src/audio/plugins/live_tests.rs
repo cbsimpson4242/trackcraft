@@ -497,7 +497,11 @@ fn vst3_plugins_do_all_of_this_as_well() -> Result<()> {
     let sum = render(&other)?;
     let seat = put(&mut s, track(1), &listen)?;
     let key = routing::track_key(&mut s, 0)?;
-    s.plugin_mut(seat).unwrap().key = Some(Tap { key, pre: false });
+    s.plugin_mut(seat).unwrap().key = Some(Tap {
+        key,
+        pre: false,
+        first: false,
+    });
     close(&sum, &render(&s)?, 1e-6);
 
     // Notes for every output, and a wheel that moves.

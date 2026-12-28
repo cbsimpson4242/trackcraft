@@ -3,7 +3,7 @@ order: 0
 
 # guide.window
 title: The window
-see: guide.sound-path, guide.first-song, page.arranger, page.transport, page.tabs, guide.keyboard, panel.inspector, page.mixer
+see: guide.sound-path, guide.first-song, page.arranger, page.transport, page.tabs, guide.keyboard, panel.inspector, page.mixer, guide.screens
 At the top is a row of open projects, and below it the transport. The arrangement fills the middle: tracks from top to bottom, time from left to right. The lower panel shows one page at a time, such as notes, devices or settings. The line at the very bottom says what is under the pointer and what has just happened.
 Three layouts share out the room. <view.arrange> shows the arrangement above a panel, <view.mix> gives the whole window to the mixer, and <view.edit> makes the panel tall for notes, clips and devices.
 ## How it works
@@ -11,6 +11,7 @@ Three layouts share out the room. <view.arrange> shows the arrangement above a p
 - The tabs on the divider and the keys <go.session> to <go.patch> choose a page. Many pages have several sheets, and the control “Page” goes through them.
 - The [panel.inspector|inspector] at the left shows the properties of whatever is selected.
 - <view.scale-down> draws everything smaller, <view.scale-up> larger. Usually the size follows the window.
+- With a second screen, panels can go to [guide.screens|windows of their own].
 ## Layouts and sizes
 ! view.arrange view.mix view.edit view.switch
 ! view.dock-* view.scale-up view.scale-down view.scale-auto
@@ -130,6 +131,19 @@ If you want to keep the notes on show, use <bounce.new-track>. The new track is 
 Undo takes the bounce back. If that is long ago, bring the devices back with <rest.device>, one after the other. After a bounce to a new track, delete that one, press <rest.track> on the old one and take its mute away.
 ## Free the computer without bouncing
 Anything that is only a try-out, such as a second instrument or an old idea, can be deactivated as it is. It stays in the project and uses nothing.
+
+# guide.wavetables
+title: Wavetables of your own
+see: instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, page.audio
+A wavetable is a row of single cycles. An oscillator repeats one of them at the pitch of the note, and moving through the row changes the tone. Beside the built-in tables you can use your own; they are kept inside the project.
+- On the Wavetables page of an instrument, “Load file” takes a WAV, AIFF or FLAC file with one cycle after the other. Most have 2048 or 256 samples in each cycle; for others set “Row length”. A file with a single cycle works too.
+- “Cut a table” makes one from any clip. It finds the pitch, goes along the sound, and turns each place into a cycle. Mark a region of the clip first to use only that part. It needs a sound with one clear note.
+- The picture shows the cycles behind each other, and the bright one is what plays at the present position.
+- A table that is in the project can be used in several places. A click on “Table” goes through all of them. One that nothing uses any more leaves the project; undo brings it back.
+- A preset carries the tables that it uses. Loading it brings them into the project, and a table that is there already is not kept twice.
+- In the patch canvas, <patch.record> gives a table to the module that has the focus. The Shape scan modulator has “Own table” for the same.
+Every table is made ready for low and high notes, so bright cycles stay clean up to the top of the keyboard.
+! audio.waves
 
 # guide.help
 title: Using the help

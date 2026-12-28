@@ -20,10 +20,16 @@ impl Bench {
     /// Tie the patches of a mix that is about to start to this end.
     pub fn connect(&self, sources: &mut [Source]) {
         for (track, s) in sources.iter_mut().enumerate() {
-            let (tx, rx) = RingBuffer::new(BIN);
-            s.synth.attach(self.tap.clone(), track);
-            s.synth.discard_to(tx);
-            self.bins.borrow_mut().push(rx);
+            s.each(Way::default(), &mut |way, s| {
+                s.synth.attach(self.tap.clone(), way.seat(track));
+            });
+        }
+        for s in sources {
+            s.all(&mut |s| {
+                let (tx, rx) = RingBuffer::new(BIN);
+                s.synth.discard_to(tx);
+                self.bins.borrow_mut().push(rx);
+            });
         }
     }
     fn sweep(&self) {
@@ -45,11 +51,11 @@ pub(super) fn key(s: &Session, patch: &Patch) -> Option<usize> {
 /// fader, which a router may have taken over from the mixer.
 pub(super) fn feed(sources: &mut [Source], mixer: &BlockMixer, router: Option<&routing::Router>) {
     for s in sources {
-        let Some(k) = s.key else { continue };
-        match router {
-            Some(router) => s.synth.feed(router.track(k)),
-            None => s.synth.feed(mixer.stem(k).unwrap_or(&[])),
-        }
+        s.all(&mut |s| match (s.key, router) {
+            (Some(k), Some(router)) => s.synth.feed(router.track(k)),
+            (Some(k), None) => s.synth.feed(mixer.stem(k).unwrap_or(&[])),
+            _ => {}
+        });
     }
 }
 
@@ -79,50 +85,55 @@ impl Change {
     }
 }
 impl Graph {
-    pub(super) fn patch(&mut self, track: usize, change: Change) {
-        let Some(s) = self.sources.get_mut(track) else {
-            return;
-        };
+    pub(super) fn patch(&mut self, track: usize, way: Way, change: Change) {
+        let s = self.sources.get_mut(track);
+        if let Some(s) = s.and_then(|s| s.within(way.path())) {
+            s.change(change);
+        }
+    }
+}
+impl Source {
+    pub(super) fn change(&mut self, change: Change) {
         match change {
             Change::Whole(engine, key) => {
-                s.synth.replace(engine);
-                s.key = key;
+                self.synth.replace(engine);
+                self.key = key;
                 // Its curves have to follow what plays, and as late as it is.
-                s.told = None;
-                s.settle();
-                s.tie_again();
+                self.told = None;
+                self.settle();
+                self.tie_again();
             }
-            Change::Setting(node, param, value) => s.synth.tweak(node, param, value),
-            Change::Control(channel, cc, value) => {
+            Change::Setting(node, param, value) => self.synth.tweak(node, param, value),
+            Change::Control(channel, cc, value) => self.all(&mut |s| {
                 s.synth.control(0, channel, cc, value);
                 if let Some(notes) = &mut s.notes {
                     notes.control(channel, cc, value);
                 }
-            }
+            }),
         }
     }
 }
 #[allow(dead_code)] // Classic has no patch editor.
 impl Playback {
-    fn change(&self, track: usize, change: Change) -> Result<()> {
+    fn change(&self, track: usize, way: Way, change: Change) -> Result<()> {
         self.patches.sweep();
         ensure!(!self.done(), "Playback has stopped");
         self.changes
-            .send(Update::Patch(track, change))
+            .send(Update::Patch(track, way, change))
             .map_err(|_| anyhow!("Playback already rendered"))
     }
     /// Cross over to another patch on one track. The caller makes sure that
     /// the track's notes reach it.
     pub fn patch(&self, s: &Session, track: usize) -> Result<()> {
-        self.change(track, Change::of(s, track)?)
+        self.change(track, Way::default(), Change::of(s, track)?)
     }
     /// Move one setting of a patch while a knob is turned.
-    pub fn tweak(&self, track: usize, node: u16, param: usize, value: f32) -> Result<()> {
-        self.change(track, Change::Setting(node, param, value))
+    pub fn tweak(&self, track: usize, way: Way, node: u16, param: usize, value: f32) -> Result<()> {
+        self.change(track, way, Change::Setting(node, param, value))
     }
     /// A controller arrives for the patches of a track.
     pub fn control(&self, track: usize, channel: u8, cc: u8, value: u8) -> Result<()> {
-        self.change(track, Change::Control(channel, cc, value))
+        self.change(track, Way::default(), Change::Control(channel, cc, value))
     }
     /// Levels and traces of the watched track's patch.
     pub fn tap(&self) -> &Tap {
@@ -167,7 +178,7 @@ mod tests {
         let mut worst = 0f32;
         for i in 0..12 {
             // A knob, then a node more or less.
-            play.tweak(2, 4, 1, 300. + 200. * i as f32)?;
+            play.tweak(2, Way::default(), 4, 1, 300. + 200. * i as f32)?;
             let mut p = Patch::preset(3);
             p.nodes[4].params[1] = 300. + 200. * i as f32;
             if i % 2 == 0 {
@@ -191,7 +202,7 @@ mod tests {
         assert!(trace.peak > 0.);
         // The versions that faded out are waiting to be freed here.
         assert!(play.patches.bins.borrow()[2].slots() > 0);
-        play.tweak(2, 4, 1, 500.)?;
+        play.tweak(2, Way::default(), 4, 1, 500.)?;
         assert_eq!(play.patches.bins.borrow()[2].slots(), 0);
         assert!(play.patch(&s, 9).is_err());
         Ok(())

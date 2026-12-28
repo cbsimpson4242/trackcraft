@@ -59,6 +59,8 @@ pub enum Context {
     Device,
     /// The row of devices on the Devices tab.
     Devices,
+    /// The list of every device of a track, on the same tab.
+    Tree,
     /// Nodes and cables on the patch canvas.
     Canvas,
     /// The arrangement, once it was clicked or given the keys.
@@ -107,6 +109,7 @@ impl Context {
             Self::Audio => "Audio clip editor",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
+            Self::Tree => "List of devices",
             Self::Canvas => "Patch canvas",
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
@@ -141,6 +144,7 @@ impl Context {
             Self::Audio => "Open Notes on an audio clip first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
+            Self::Tree => "Give the list of devices the keys first",
             Self::Canvas => "Open the patch canvas first",
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
@@ -370,6 +374,7 @@ fn build(r: &mut Rows) {
     ahead::comments(r);
     bounces(r);
     views(r);
+    windows(r);
     pages(r);
     controllers(r);
     keys(r);
@@ -387,6 +392,7 @@ fn build(r: &mut Rows) {
     audio(r);
     sampler(r);
     devices(r);
+    nested::all(r);
     canvas(r);
     modulators(r);
     library(r);
@@ -930,6 +936,47 @@ fn views(r: &mut Rows) {
         .when(|a| a.scale_beside(-1).is_none().then_some("This is the smallest scale"));
     r.add("view.scale-auto", &["Ctrl+Alt+0"], "Automatic interface scale", "Let the size of everything follow the window", Call(Studio::scale_auto));
     r.add("view.theme", &[], "Next theme", "Go from dark to light to high contrast", Call(|a| a.theme_step(1)));
+}
+/// The windows of the program. See `windows.rs` and `displays.rs`.
+#[rustfmt::skip]
+fn windows(r: &mut Rows) {
+    use Run::Call;
+    fn alone(a: &Studio) -> Option<&'static str> {
+        (a.window_count() < 2).then_some("No other window is open")
+    }
+    fn missing(a: &Studio) -> Option<&'static str> {
+        (a.window_count() < 2).then_some("Open the second window first")
+    }
+    r.section("Windows", Context::Global, 0);
+    r.add("window.open-2", &["Ctrl+Alt+Shift+2"], "Open second window", "Another window for this program, with the mixer and the launcher or whatever is not on show yet", Call(|a| a.window_open(2)))
+        .when(|a| (a.window_count() > 1).then_some("This window is open already"));
+    r.add("window.open-3", &["Ctrl+Alt+Shift+3"], "Open third window", "A second and a third window for this program", Call(|a| a.window_open(3)))
+        .when(|a| (a.window_count() > 2).then_some("This window is open already"));
+    r.add("window.send", &["Ctrl+Alt+Shift+."], "Send panel to next window", "Move the panel with the keys to the next window, or to a new one", Call(|a| a.window_send(None)));
+    r.add("window.send-2", &[], "Send panel to second window", "Move the panel with the keys to the second window, or to a new one", Call(|a| a.window_send(Some(1))));
+    r.add("window.send-3", &[], "Send panel to third window", "Move the panel with the keys to the third window", Call(|a| a.window_send(Some(2)))).when(missing);
+    r.add("window.bring", &["Ctrl+Alt+Shift+1"], "Bring panel back", "Move the panel with the keys to the main window, or fetch one from there", Call(Studio::window_bring)).when(alone);
+    r.add("window.swap", &["Ctrl+Alt+Shift+/"], "Swap windows", "This window and the next change what they show", Call(Studio::window_swap)).when(alone);
+    r.add("window.close", &["Ctrl+Alt+Shift+0"], "Close window", "Close an extra window. Its panels return to the main one", Call(Studio::window_close_here))
+        .when(|a| alone(a).or_else(|| (a.window_focus() == a.window_ids()[0]).then_some("This is the main window. It closes with the program")));
+    r.add("window.next", &["Ctrl+Alt+Shift+,"], "Keys to next window", "Go to the next window of this program", Call(Studio::window_next)).when(alone);
+    r.add("window.full", &["Ctrl+Alt+Shift+9"], "Full screen", "Let this window fill its display, or make it an ordinary one again", Call(Studio::window_full))
+        .when(|a| a.window_unplaced().then_some("The window has no place yet"));
+    r.add("window.panels", &["Ctrl+Alt+Shift+4"], "Panels and windows", "List everything that can be done with the windows and the panel with the keys", Call(|a| a.show_list(lists::Scope::Panels)));
+    r.add("display.choose", &["Ctrl+Alt+Shift+5"], "Choose display profile", "List every arrangement of windows, built in or your own", Call(|a| a.show_list(lists::Scope::Displays)));
+    r.add("display.next", &["Ctrl+Alt+Shift+7"], "Next display profile", "Go on to the next arrangement of windows", Call(|a| a.profile_step(1)));
+    r.add("display.previous", &["Ctrl+Alt+Shift+6"], "Previous display profile", "Go back to the arrangement of windows before", Call(|a| a.profile_step(-1)));
+    r.add("display.save", &["Ctrl+Alt+Shift+8"], "Save windows under a name", "Keep the windows, their panels and places as an arrangement of your own", Call(Studio::profile_save));
+    r.add("display.rename", &[], "Rename window arrangement", "Give your own arrangement of windows another name", Call(Studio::profile_rename)).when(|a| a.profile_refusal());
+    r.add("display.delete", &[], "Delete window arrangement", "Forget your own arrangement on show and go back to one window", Call(Studio::profile_delete)).when(|a| a.profile_refusal());
+    r.add("display.reset", &[], "Reset display profile", "Put a built-in profile back to how it came", Call(Studio::profile_reset)).when(|a| a.profile_reset_refusal());
+    r.add("display.large", &[], "Single display, large", "Arrangement or mixer above a page, in one window", Call(|a| a.windows_use("")));
+    r.add("display.small", &[], "Single display, small", "One window with one panel at a time in all of it", Call(|a| a.windows_use("small")));
+    r.add("display.tablet", &[], "Tablet", "One window with large buttons and keys on the screen", Call(|a| a.windows_use("tablet")));
+    r.add("display.dual-mixer", &[], "Dual display, arranger and mixer", "Arrangement with devices, and a window with mixer and launcher", Call(|a| a.windows_use("dual-mixer")));
+    r.add("display.dual-edit", &[], "Dual display, edit", "Arrangement, and a window with clip editor and devices", Call(|a| a.windows_use("dual-edit")));
+    r.add("display.dual-studio", &[], "Dual display, studio", "Arrangement with launcher and inspector, and a window with mixer, devices and editor", Call(|a| a.windows_use("dual-studio")));
+    r.add("display.triple", &[], "Triple display", "Arrangement, a window with mixer and launcher, and one with editor and devices", Call(|a| a.windows_use("triple")));
 }
 #[rustfmt::skip]
 fn pages(r: &mut Rows) {
@@ -1667,6 +1714,9 @@ fn audio(r: &mut Rows) {
     r.add("audio.sampler-markers", &["Shift+Y"], "Slice to sampler at markers", "Make a sampler track with a key for each part between markers", Run::Call(|a| a.slice_to_sampler(Slices::Markers)))
         .when(|a| a.wave_refusal(Audio::Kit(Slices::Markers)));
 
+    r.add("audio.waves", &["Alt+W"], "Wavetable from clip", "Make a wavetable synth track from this clip or its marked region, cut at its pitch", Run::Call(Studio::wave_table))
+        .when(|a| recording_or_live(a).or_else(|| a.wave_table_refusal()));
+
     r.section("Audio clip: level and pitch", here, 0);
     r.add("audio.lane-next", &["E"], "Edit warp, gain or pitch", "Choose what clicks on the waveform edit", W(Audio::Lane(1)));
     r.add("audio.lane-previous", &["Shift+E"], "Edit pitch, gain or warp", "Choose what clicks on the waveform edit, the other way", W(Audio::Lane(-1)));
@@ -1774,7 +1824,7 @@ fn canvas(r: &mut Rows) {
     r.add("patch.unplug", &["X"], "Unplug", "Remove the picked cable, or every cable of this port", P(Nodes::Unplug)).loose(SHIFT);
     r.add("patch.power", &["B"], "Bypass nodes", "Switch the chosen nodes off, or on again", P(Nodes::Power)).loose(SHIFT);
     r.add("patch.name", &["N"], "Name node", "Give the node with the focus a name of its own", P(Nodes::Rename)).loose(SHIFT);
-    r.add("patch.record", &["W"], "Take a clip into a Sample module", "Choose a clip whose audio this module plays", P(Nodes::Record)).loose(SHIFT);
+    r.add("patch.record", &["W"], "Take audio or waves into a module", "Choose a clip for a Sample module, or a table for one that reads tables", P(Nodes::Record)).loose(SHIFT);
     r.add("patch.nudge-left", &["Ctrl+Left"], "Move nodes left", "Move the chosen nodes one grid step to the left", P(Nodes::Nudge(-1, 0)));
     r.add("patch.nudge-right", &["Ctrl+Right"], "Move nodes right", "Move the chosen nodes one grid step to the right", P(Nodes::Nudge(1, 0)));
     r.add("patch.nudge-up", &["Ctrl+Up"], "Move nodes up", "Move the chosen nodes one grid step up", P(Nodes::Nudge(0, -1)));
@@ -1812,18 +1862,24 @@ fn canvas(r: &mut Rows) {
         "How far the outer copies are out of tune, in cents",
         "How far apart the copies are, from left to right",
         "Time a voice takes to reach a new note",
+        "With a single voice, a new key moves the note on instead of striking it again",
+        "The envelope that ends a note once it has closed, or all of them",
         "Rate the patch runs at. Higher ones make distortion cleaner",
     ];
     for (k, (name, about)) in WHOLE.into_iter().zip(about).enumerate() {
         for d in [1, -1] {
-            // Power and rate go around with one click.
-            if d < 0 && k == 0 {
+            // Power and legato go around with one click.
+            if d < 0 && matches!(k, 0 | 6) {
                 continue;
             }
             let row = r.add("", &[], "", about, P(Nodes::Set(k, d)));
             let id = name.to_lowercase();
             (row.id, row.name) = match (k, d) {
                 (0, _) => ("patch.set.power".into(), "Patch on or off".into()),
+                (6, _) => (
+                    "patch.set.legato".into(),
+                    "Let a patch with a single voice play legato, on or off".into(),
+                ),
                 (_, 1) => (format!("patch.set.{id}").into(), format!("Patch {id}").into()),
                 _ => (format!("patch.set.{id}.lower").into(), format!("Patch {id}, lower").into()),
             };
@@ -1911,6 +1967,8 @@ fn instrument(r: &mut Rows) {
         .when(focused);
     r.add("instrument.lower-finely", &["Ctrl+Shift+Enter", "Ctrl+Shift+Keypad Enter"], "Lower focused control finely", "Make a small step down, like a right click with Ctrl held", Call(|a| a.fine_step(-1)))
         .when(focused);
+    r.add("instrument.patch", &["Ctrl+Shift+2"], "Turn instrument into a patch", "Put a patch that sounds the same in the place of the parts synth, ready to be wired in other ways", Call(|a| a.unfold_instrument()))
+        .when(|a| recording_or_live(a).or_else(|| a.unfold_refusal()));
 }
 /// Pictures of the sampler. See `sampler.rs`.
 #[rustfmt::skip]
@@ -1996,6 +2054,7 @@ fn page_controls(r: &mut Rows) {
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
             Sheet::Wires => "Audio device page",
+            Sheet::Container => "Container page",
             s => match s.page() {
                 0 => "Session page",
                 1 => "Takes page",
@@ -2170,6 +2229,12 @@ pub struct Desk {
     /// They were copied just now, and the shared clipboard has yet to get them.
     pub(super) lends: bool,
 }
+impl Desk {
+    /// It is held down in one window.
+    pub(super) fn holds(&mut self) -> &mut Option<sdl2::keyboard::Keycode> {
+        &mut self.held
+    }
+}
 
 impl Studio {
     /// Read the user's shortcuts. Only the program itself calls this, so tests
@@ -2217,6 +2282,7 @@ impl Studio {
             3 => match first {
                 Some("Note effects") => Sheet::NoteFx,
                 Some("Instrument") if self.panel.tools[0].label == "Page" => Sheet::Instrument,
+                Some("Container") => Sheet::Container,
                 Some("Detail") => Sheet::Detail,
                 _ => Sheet::Midi,
             },
@@ -2275,6 +2341,7 @@ impl Studio {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
             _ if self.mixer_ready() => Some(Context::Mixer),
+            _ if self.tree_ready() => Some(Context::Tree),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
@@ -2582,7 +2649,8 @@ impl Studio {
     /// The selected track has no instrument with pages of its own.
     fn unplayed(&self) -> Option<&'static str> {
         let t = self.now.session.tracks.get(self.now.track);
-        let patch = t.and_then(|t| t.lane.sequence.as_ref()?.patch.as_ref());
+        let own = self.lane().filter(|l| l.rigged().is_none());
+        let patch = own.and_then(|l| l.sequence.as_ref()?.patch.as_ref());
         match t {
             None => Some(NO_TRACKS),
             _ => patch
@@ -2596,10 +2664,14 @@ impl Studio {
         let own = match (sheet, group, label) {
             (Sheet::Instrument, ..) => {
                 return self.unplayed().or_else(|| {
-                    let t = self.now.session.tracks.get(self.now.track)?;
-                    let patch = t.lane.sequence.as_ref()?.patch.as_ref()?;
+                    let patch = self.lane()?.sequence.as_ref()?.patch.as_ref()?;
                     if !controls::plays(patch.kind, group, label) {
                         return Some("The instrument of this track has no such control");
+                    }
+                    if patch.kind == audio::instruments::Kind::Parts {
+                        let id = controls::setting(patch.kind, group, label)?;
+                        return (!audio::instruments::shows(patch, &id))
+                            .then_some("The chosen type has no such setting");
                     }
                     let knob = group == "Sound" && !matches!(label, "Tune" | "Decay");
                     let pad = self.midi.inst.pad;
@@ -2608,6 +2680,7 @@ impl Studio {
                 })
             }
             (Sheet::Hosted, ..) => return self.hosted_missing(group, label),
+            (Sheet::Container, ..) => return self.container_missing(group, label),
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
@@ -2747,6 +2820,7 @@ impl Studio {
             Sheet::Wires => self.open_audio()?,
             Sheet::NoteFx => self.open_note_effects()?,
             Sheet::Instrument => self.open_instrument()?,
+            Sheet::Container => self.open_container()?,
             Sheet::Ports => self.open_control(control::pages::Kind::Ports)?,
             Sheet::Mappings => self.open_control(control::pages::Kind::Mappings)?,
             Sheet::Remotes => self.open_control(control::pages::Kind::Remote)?,
@@ -2906,6 +2980,9 @@ fn action_of(a: Action) -> Option<usize> {
     if let Action::Library(part) = a {
         return part.command().and_then(|id| registry().find(id));
     }
+    if let Action::Nest(nest::Part::Do(b)) = a {
+        return registry().find(b.command());
+    }
     use mixer::Part as M;
     let strip = match a {
         Strip(M::Mute(_)) => Some(Desk_::Mute),
@@ -2920,6 +2997,7 @@ fn action_of(a: Action) -> Option<usize> {
         _ => None,
     };
     let named = match a {
+        Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),
         Action::Project(projects::Part::Recent) => Some("project.recent"),
@@ -3024,6 +3102,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "nest/keys.rs"]
+mod nested;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

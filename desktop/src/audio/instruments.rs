@@ -14,7 +14,11 @@
 //! Everything runs at 48 kHz. A voice looks at slow changes every
 //! [`dsp::TICK`] frames of its own life, and starts and ends on any frame, so
 //! the size of a block changes nothing.
-use super::automation::{self, Place};
+use super::{
+    automation::{self, Place},
+    modular::dsp::Table,
+    wavetable::Own as Waves,
+};
 use crate::session::{self, control::Book, sequence::Sequence, tempo, Bpm, Section, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -28,6 +32,7 @@ mod analog;
 mod bins;
 mod character;
 mod classic;
+mod deeper;
 mod drums;
 pub mod dsp;
 mod groups;
@@ -39,6 +44,7 @@ mod partials;
 mod parts;
 pub mod percussion;
 pub mod pictures;
+mod pieces;
 mod presets;
 mod sampler;
 mod score;
@@ -46,16 +52,22 @@ mod single;
 mod voices;
 pub mod zones;
 pub use drums::{
-    knob_at, place as pad_place, ACCENT, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE, SAMPLE, SOLO,
+    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE,
+    SAMPLE, SOLO,
 };
 pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
-pub use parts::Pick;
+pub use parts::{
+    convert, draw as parts_picture, shows, unfold, Converted, Unfolded, STACKED, TABLED,
+};
+pub use pieces::Pick;
 pub use presets::factory;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
-pub use voices::{still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_VOICES};
+pub use voices::{
+    still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_STACK, MAX_VOICES,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -68,9 +80,11 @@ pub enum Kind {
     Drums,
     /// One drum on every key.
     Drum,
+    /// Oscillator, filter and envelopes of a chosen type each.
+    Parts,
 }
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Polysynth,
         Self::Fm,
         Self::Wavetable,
@@ -79,6 +93,7 @@ impl Kind {
         Self::Sampler,
         Self::Drums,
         Self::Drum,
+        Self::Parts,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -90,26 +105,34 @@ impl Kind {
             Self::Sampler => "Multi sampler",
             Self::Drums => "Drum machine",
             Self::Drum => "Drum voice",
+            Self::Parts => "Parts synth",
         }
     }
     /// Every parameter in order. The order may grow; ids stay.
     pub fn layout(self) -> &'static Layout {
-        static ALL: [OnceLock<Layout>; 8] = [const { OnceLock::new() }; 8];
-        ALL[self as usize].get_or_init(|| match self {
-            Self::Polysynth => Layout::new(analog::POLYSYNTH),
-            Self::Wavetable => Layout::new(analog::WAVETABLE),
-            Self::Fm => Layout::new(operators::FM),
-            Self::Phase => Layout::new(operators::PHASE),
-            Self::Organ => Layout::new(organ::GROUPS),
-            Self::Sampler => Layout::new(sampler::GROUPS),
-            Self::Drums => drums::layout(),
-            Self::Drum => Layout::new(single::GROUPS),
+        static ALL: [OnceLock<Layout>; 9] = [const { OnceLock::new() }; 9];
+        ALL[self as usize].get_or_init(|| {
+            let all = match self {
+                Self::Polysynth => Layout::new(analog::POLYSYNTH),
+                Self::Wavetable => Layout::new(analog::WAVETABLE),
+                Self::Fm => Layout::new(operators::FM),
+                Self::Phase => Layout::new(operators::PHASE),
+                Self::Organ => Layout::new(organ::GROUPS),
+                Self::Sampler => Layout::new(sampler::GROUPS),
+                Self::Drums => drums::layout(),
+                Self::Drum => Layout::new(single::GROUPS),
+                Self::Parts => Layout::new(parts::GROUPS),
+            };
+            all.common()
         })
     }
     /// Whether a setting came after the others. Files that count the settings
     /// of a device have it at the end, so that older files stay readable.
     pub fn added(self, id: &str) -> bool {
         let layout = self.layout();
+        if self.latest(id) {
+            return true;
+        }
         match self {
             Self::Drums => layout
                 .find(id)
@@ -121,6 +144,21 @@ impl Kind {
                 !first.iter().any(|g| g.prefix == group)
             }
             _ => false,
+        }
+    }
+    /// The same for those of the last round alone.
+    pub fn latest(self, id: &str) -> bool {
+        let group = id.split('.').next().unwrap_or_default();
+        let paired = matches!(self, Self::Polysynth | Self::Wavetable);
+        group == "stack" || paired && (group == "waves" || deeper::GROUPS.contains(&group))
+    }
+    /// The settings that choose a wavetable. Each oscillator can have one of
+    /// the user's own instead.
+    pub fn tables(self) -> &'static [&'static str] {
+        match self {
+            Self::Wavetable => &["osc1.table", "osc2.table"],
+            Self::Parts => &["wave.table"],
+            _ => &[],
         }
     }
 }
@@ -162,6 +200,8 @@ pub struct Patch {
     values: Vec<f32>,
     pub zones: Vec<Zone>,
     pub pads: Vec<Pad>,
+    /// Wavetables of the user's own, by oscillator.
+    pub waves: [Option<Waves>; 2],
     /// Pages of remote controls, where they are not the usual ones.
     pub remotes: Book,
 }
@@ -178,8 +218,13 @@ struct Stored {
     zones: Vec<Zone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pads: Vec<Pad>,
+    #[serde(default, skip_serializing_if = "waveless")]
+    waves: [Option<Waves>; 2],
     #[serde(default, skip_serializing_if = "Book::is_empty")]
     remotes: Book,
+}
+fn waveless(x: &[Option<Waves>; 2]) -> bool {
+    *x == [None, None]
 }
 impl From<Patch> for Stored {
     fn from(p: Patch) -> Self {
@@ -194,6 +239,7 @@ impl From<Patch> for Stored {
             values,
             zones: p.zones,
             pads: p.pads,
+            waves: p.waves,
             remotes: p.remotes,
         }
     }
@@ -212,7 +258,14 @@ impl TryFrom<Stored> for Patch {
             p.values[i] = value;
         }
         (p.name, p.zones, p.pads) = (s.name, s.zones, s.pads);
-        p.remotes = s.remotes;
+        (p.remotes, p.waves) = (s.remotes, s.waves);
+        let tables = p.kind.tables().len();
+        let own = p.waves.iter().enumerate();
+        ensure!(
+            own.filter_map(|(i, w)| Some((i, w.as_ref()?)))
+                .all(|(i, w)| i < tables && w.valid()),
+            "Bad wavetable"
+        );
         ensure!(
             p.remotes.valid()
                 && p.name.chars().count() <= 80
@@ -234,6 +287,7 @@ impl Patch {
             values: (0..layout.len()).map(|i| layout.param(i).default).collect(),
             zones: vec![],
             pads: vec![],
+            waves: [None, None],
             remotes: Book::default(),
         }
     }
@@ -357,7 +411,7 @@ impl Patch {
         (engine > 0).then(|| own.unwrap_or_else(|| ENGINES[engine % ENGINES.len()].into()))
     }
     /// Samples that are used, for a check against the bank.
-    fn samples(&self) -> impl Iterator<Item = u16> + '_ {
+    pub(crate) fn samples(&self) -> impl Iterator<Item = u16> + '_ {
         let pads = self.pads.iter().filter_map(|p| p.sample);
         self.zones.iter().map(|z| z.sample).chain(pads)
     }
@@ -366,13 +420,16 @@ impl Patch {
         let mut used: Vec<u16> = self.samples().collect();
         used.sort_unstable();
         used.dedup();
-        let place = |i: u16| used.binary_search(&i).unwrap_or(0) as u16;
+        self.renumber(|i| used.binary_search(&i).unwrap_or(0) as u16);
+        used
+    }
+    /// Let it play other samples of its bank.
+    pub(crate) fn renumber(&mut self, place: impl Fn(u16) -> u16) {
         self.zones
             .iter_mut()
             .for_each(|z| z.sample = place(z.sample));
         let pads = self.pads.iter_mut().filter_map(|p| p.sample.as_mut());
         pads.for_each(|i| *i = place(*i));
-        used
     }
     /// Whether this patch can play from sources of these lengths in frames.
     pub fn fits(&self, sources: &[u64]) -> bool {
@@ -411,6 +468,7 @@ enum Set {
     Drums(Box<drums::Set>),
     Single(single::Set),
     Classic(Box<classic::Set>),
+    Parts(Box<parts::Set>),
 }
 /// A patch made ready to play.
 #[derive(Clone)]
@@ -422,6 +480,8 @@ pub struct Program {
     bpm: f32,
     pulse: Option<Pulse>,
     waves: Vec<Wave>,
+    /// Wavetables of the user's own, by oscillator.
+    tables: [Option<Arc<Table>>; 2],
     set: Set,
 }
 /// How the tempo runs under voices while it changes.
@@ -446,6 +506,10 @@ impl Program {
             Kind::Sampler => Set::Sampler(sampler::Set::new(&patch.zones)),
             Kind::Drums => Set::Drums(Box::new(drums::Set::new(&patch.pads))),
             Kind::Drum => Set::Single(Default::default()),
+            Kind::Parts => {
+                parts::prepare();
+                Set::Parts(Default::default())
+            }
         };
         let mut out = Self {
             kind: Some(patch.kind),
@@ -454,6 +518,7 @@ impl Program {
             bpm,
             pulse: None,
             waves,
+            tables: [0, 1].map(|i| patch.waves[i].as_ref().and_then(Waves::table)),
             set,
         };
         out.refresh();
@@ -471,6 +536,7 @@ impl Program {
             bpm: seq.bpm.f32(),
             pulse: None,
             waves: vec![source],
+            tables: [None, None],
             set: Set::Classic(Box::new(classic::Set::new(seq, voice))),
         }
     }
@@ -527,6 +593,20 @@ impl Program {
     }
     pub fn kind(&self) -> Option<Kind> {
         self.kind
+    }
+    /// Pads of the drum machine that have chains of their own. They are silent
+    /// here, but still choke the others.
+    pub(in crate::audio) fn chain(&mut self, pads: u64) {
+        if let Set::Drums(s) = &mut self.set {
+            s.chained = pads;
+        }
+    }
+    /// The strip of a pad, closed if that is.
+    pub(in crate::audio) fn outlet(&self, pad: usize) -> [f32; 2] {
+        match &self.set {
+            Set::Drums(s) => s.outlet(pad),
+            _ => [1.; 2],
+        }
     }
     /// Turn one parameter while voices play. Allocates nothing, except for a
     /// wavetable that nothing has used yet.
@@ -608,9 +688,19 @@ impl Program {
         match (layout.prefix(i), param.id) {
             (_, "release" | "decay" | "hold") => high,
             ("grains", "size") => high,
+            (_, "attack") if kind == Kind::Parts => high,
             (_, "tune" | "fine") => low,
             // A playhead takes longest where it all but stands still.
             ("motion", "speed") => param.norm(0.).clamp(low, high),
+            // High keys get longer times on one side, and low ones on the other.
+            ("play", "key_time") => {
+                let long = |x: f32| (param.plain(x) * 5.).max(param.plain(x) * -5.6);
+                if long(low) > long(high) {
+                    low
+                } else {
+                    high
+                }
+            }
             // These bend the pitch down as far as up.
             ("pitch_env", "depth") | ("lfo1_to", "pitch") if sampler => {
                 let far = |x: f32| param.plain(x).abs();
@@ -686,6 +776,9 @@ impl Program {
     }
     /// Longest time a note rings after its key while these settings move.
     pub(crate) fn longest(&self, dials: &[Spot]) -> u64 {
+        if self.kind == Some(Kind::Parts) {
+            return self.longest_of_types(dials);
+        }
         // Any one of them may lengthen it, at either end of its range.
         let all = [0., 1.].map(|end| {
             let mut p = self.clone();
@@ -701,6 +794,26 @@ impl Program {
         });
         all.into_iter().chain(each).fold(self.tail(), u64::max)
     }
+    /// The same where a type that moves decides which of the others count.
+    fn longest_of_types(&self, dials: &[Spot]) -> u64 {
+        let mut p = self.clone();
+        for d in dials {
+            p.turn(std::iter::once((*d, self.longest_at(*d, 1., (0., 1.)))));
+        }
+        let types = Kind::Parts.layout().find("amp_form.type");
+        let moves = dials
+            .iter()
+            .find(|d| types.is_some_and(|i| **d == Spot::Value(i)));
+        let Some(&spot) = moves else {
+            return p.tail().max(self.tail());
+        };
+        let each = parts::ENVELOPES.iter().enumerate().map(|(i, _)| {
+            let at = i as f32 / (parts::ENVELOPES.len() - 1) as f32;
+            p.turn(std::iter::once((spot, at)));
+            p.tail()
+        });
+        each.fold(self.tail(), u64::max)
+    }
     fn refresh(&mut self) {
         let mut r = params::Reader::new(&self.values, self.bpm).winding(self.pulse.is_some());
         match &mut self.set {
@@ -710,22 +823,34 @@ impl Program {
             Set::Sampler(s) => s.read(&mut r),
             Set::Drums(s) => s.read(&mut r),
             Set::Single(s) => s.read(&mut r),
+            Set::Parts(s) => s.read(&mut r),
             Set::Classic(_) => {}
         }
     }
+    /// Voices that each note starts, as it is set.
+    fn stack(&self) -> usize {
+        let last = self.kind.and(self.values.last());
+        last.map_or(1, |x| *x as usize).clamp(1, MAX_STACK)
+    }
     fn rules(&self) -> voices::Rules {
-        match &self.set {
+        let rules = match &self.set {
             Set::Analog(s) => s.rules,
             Set::Operators(s) => s.rules,
             Set::Organ(s) => s.rules(),
             Set::Sampler(s) => s.rules,
             Set::Single(s) => s.rules,
+            Set::Parts(s) => s.rules,
             _ => voices::Rules {
                 bend: 2.,
                 ..Default::default()
             },
+        };
+        voices::Rules {
+            stack: self.stack(),
+            ..rules
         }
     }
+
     /// What happens to the sum of all voices.
     pub fn finish(&self, out: &mut [[f32; 2]]) {
         let soft = match &self.set {
@@ -750,23 +875,22 @@ impl Program {
             Set::Drums(s) => s.tail(&self.waves),
             Set::Single(s) => s.tail(),
             Set::Sampler(s) => s.tail(&self.waves),
-            Set::Analog(s) => s.amp.release as u64 + 1,
+            Set::Analog(s) => s.tail(),
             Set::Operators(s) => s.tail(),
             Set::Organ(s) => s.release as u64 + 1,
+            Set::Parts(s) => s.tail(),
         }
     }
 }
 
 /// Whether another wavetable is among what these places set.
 pub(super) fn chooses_tables(kind: Kind, mut spots: impl Iterator<Item = Spot>) -> bool {
-    let table = |i| kind.layout().param(i).id == "table";
+    let table = |i| matches!(kind.layout().param(i).id, "table" | "blend");
     kind == Kind::Wavetable && spots.any(|s| matches!(s, Spot::Value(i) if table(i)))
 }
 /// Make every wavetable, so that none has to be made while notes play.
 pub(super) fn warm() {
-    (0..analog::WAVETABLES.len()).for_each(|i| {
-        analog::wavetable(i);
-    });
+    analog::warm();
 }
 
 /// Whether a source file can be used from where it is. Longer ones are read
@@ -789,6 +913,19 @@ pub(crate) fn follows_key(l: &session::Lane) -> bool {
         || super::modulation::reached(l).any(|p| snap(&p))
 }
 const SNAP: &str = "partials.snap";
+/// How many notes can sound at once, and with how many voices each. Keys of a
+/// sampler that start several layers take more of them.
+pub fn room(p: &Patch) -> (usize, usize) {
+    let get = |id: &str| p.get(id).map(|x| x as usize);
+    let rules = voices::Rules {
+        voices: get("voice.count").or(get("keys.count")).unwrap_or(0),
+        stack: get("stack.voices").unwrap_or(1).max(1),
+        ..Default::default()
+    };
+    let alone = get("voice.mode").is_some_and(|m| m > 0);
+    let notes = if alone { 1 } else { rules.most() / rules.stack };
+    (notes, rules.stack)
+}
 
 /// Ids and settings for tools that list or automate parameters.
 pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)> + '_ {
@@ -799,11 +936,17 @@ pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)
 type Index = HashMap<String, usize>;
 
 #[cfg(test)]
+mod before_tests;
+#[cfg(test)]
+mod deeper_tests;
+#[cfg(test)]
 mod depth_tests;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
 mod percussion_tests;
+#[cfg(test)]
+mod stack_tests;
 #[cfg(test)]
 mod steady_tests;
 #[cfg(test)]

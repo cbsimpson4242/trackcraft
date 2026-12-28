@@ -573,6 +573,7 @@ impl Studio {
             Device(part) => self.device_param(part),
             Action::Patch(part) => self.patch_param(part),
             Sway(part) => self.sway_part(part),
+            Action::Nest(part) => self.nest_param(part),
             Tool(i) => {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {

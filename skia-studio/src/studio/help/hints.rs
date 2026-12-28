@@ -53,6 +53,7 @@ impl Studio {
                     | Action::Grid(launch::Part::Area)
                     | Action::Strip(mixer::Part::Master)
                     | Action::Device(device::Part::Row | device::Part::Plot)
+                    | Action::Nest(nest::Part::List | nest::Part::Pad)
                     | Action::Curve
                     | Action::Seek
                     | Action::Clip(..)

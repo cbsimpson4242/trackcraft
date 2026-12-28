@@ -15,6 +15,7 @@ mod modulated;
 mod offers;
 mod patches;
 mod players;
+mod stacked;
 mod swift;
 mod voiced;
 
@@ -277,6 +278,16 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
                 0.35
             };
             let v = if now > 0.5 { now - far } else { now + far };
+            if let (Param::Node { kind, param: n, .. }, true) =
+                (&param, super::fixed(&base, owner, &param).is_some())
+            {
+                // The patch is wired by it. A curve leaves it where it is.
+                assert!(kind.settled(*n as usize), "{what}");
+                let mut kept = base.clone();
+                store(&mut kept, owner, &param, pts(&[(0, v, LINE)]))?;
+                assert!(render(&kept)? == plain, "{what}");
+                continue;
+            }
             let mut fixed = base.clone();
             turn(&mut fixed, owner, &param, v)?;
             // Whole settings land on their nearest step.

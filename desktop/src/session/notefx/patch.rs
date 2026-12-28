@@ -27,6 +27,12 @@ impl Program {
     pub fn patch(&self) -> &Patch {
         &self.0
     }
+    /// Its wavetables, which are no part of what was checked.
+    pub fn waves_mut(&mut self, f: &mut dyn FnMut(&mut crate::audio::wavetable::Own)) {
+        if self.0.nodes.iter().any(|n| n.waves.is_some()) {
+            crate::audio::wavetable::node_waves(Arc::make_mut(&mut self.0), f);
+        }
+    }
     /// Change a setting of the node at a place. False, and nothing else, if it
     /// is not a value of that setting.
     pub fn set(&mut self, node: usize, param: usize, value: f32) -> bool {

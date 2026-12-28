@@ -219,7 +219,7 @@ fn warp_all<const WAY: u8>(
     }
 }
 
-impl Proc {
+impl Work<'_> {
     pub(super) fn wave(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;
@@ -264,10 +264,7 @@ impl Proc {
                         _ => warp_all::<5>(r.clone(), part, a, &mut raw),
                     }
                 }
-                let Space::Fast(fast) = &mut self.space else {
-                    return;
-                };
-                let rates = &mut fast[io.slot][0];
+                let rates = &mut self.fast[io.slot * 2];
                 let mut y = [0.; N];
                 for i in r {
                     y[i] = rates.down(&raw[i]);
@@ -280,7 +277,7 @@ impl Proc {
                 let mut t = [0.; N];
                 self.turns(io, &mut t, &mut inc);
                 let mut y = [0.; N];
-                if let Space::Waves(all) = &self.space {
+                if let Space::Waves(all) = &*self.space {
                     let last = all.len() - 1;
                     for i in r {
                         let at = (self.p[5] + x[5][0][i]).clamp(0., 1.) * last as f32;
@@ -396,10 +393,7 @@ impl Proc {
         let p = &self.p;
         let mut inc = [0.; N];
         steps(io, p[0], p[1], &mut inc);
-        let Space::Fast(fast) = &mut self.space else {
-            return;
-        };
-        let rates = &mut fast[io.slot][0];
+        let rates = &mut self.fast[io.slot * 2];
         let c = &mut self.cells[io.slot];
         let (sa, sb, sync) = (p[4] as u8, p[5] as u8, p[7] > 0.);
         let mut y = [0.; N];

@@ -17,6 +17,7 @@ use crate::audio::{
     mastering::Progress,
     modulation::{self, Home},
     routing::{Key, Output, Side},
+    sound::Kind,
 };
 
 /// What follows the end of the chosen material.
@@ -142,6 +143,54 @@ impl Session {
         };
         parts.iter().enumerate().map(cut).collect()
     }
+    /// Whether a track sounds where it has no clips: from what another track
+    /// plays, in any of its chains.
+    fn fed(&self, track: usize) -> bool {
+        let Some(t) = self.tracks.get(track).map(Track::awake) else {
+            return false;
+        };
+        let receives = |l: &&Lane| {
+            let notes = l.sequence.as_ref();
+            let notes = notes.is_some_and(|q| !q.fx.posts().is_empty());
+            let sound = (0..l.sound.len()).filter_map(|i| l.sound.module(i));
+            let mut sound = sound.filter(|m| m.on && m.kind == Kind::Receiver);
+            notes && t.sequence().is_ok() || l.sound.enabled && sound.any(|m| m.tap.is_some())
+        };
+        t.lane.feed.is_some() || t.lane.lanes().iter().any(receives)
+    }
+    /// Whether a note effect, a receiver or a modulator elsewhere goes by the
+    /// notes of a track.
+    fn followed(&self, track: usize) -> bool {
+        let id = self.tracks[track].lane.routing.id;
+        let follows = |(i, o): (usize, &Track)| {
+            let o = o.awake();
+            let chords = o
+                .lane
+                .lanes()
+                .into_iter()
+                .filter_map(|l| l.sequence.as_ref());
+            let mut all = chords.flat_map(|q| q.fx.all());
+            let chord = id != 0 && all.any(|d| d.plays() && notefx::source(d) == Some(id));
+            let there = i != track && !o.lane.rest.track;
+            chord || there && self.posts(i).iter().any(|p| p.0 == track)
+        };
+        let mut all = self.tracks.iter().enumerate();
+        all.any(follows) || modulation::overheard(self, id)
+    }
+    /// Whether anything listens to a track ahead of its fader, or even ahead of
+    /// its devices.
+    fn tapped(&self, track: usize) -> (bool, bool) {
+        let id = self.tracks[track].lane.routing.id;
+        let mut out = (false, false);
+        let mut all = self.clone();
+        all.taps_mut(&mut |tap| {
+            if let Some(t) = tap.filter(|t| id != 0 && t.key == Key::Track(id)) {
+                out.0 |= t.pre;
+                out.1 |= t.first;
+            }
+        });
+        out
+    }
     /// Whether a channel is deactivated as a whole.
     fn rests(&self, spot: Spot) -> bool {
         let bus = |id| self.routing.bus(id).is_some_and(|b| b.off);
@@ -201,7 +250,12 @@ impl Session {
                 || !l.modulation.list.is_empty()
                 || l.routing.dynamics.key != Key::None
         };
-        t.sequence().is_ok() || point == Point::Strip || point == Point::Devices && devices()
+        // Chains beside the clips are heard ahead of the devices.
+        let beside = l.rig.as_ref().is_some_and(|r| r.on);
+        t.sequence().is_ok()
+            || beside
+            || point == Point::Strip
+            || point == Point::Devices && devices()
     }
     fn jobs(&self, order: &Order, inside: bool) -> Result<Vec<Job>> {
         let Order { point, tail, .. } = *order;
@@ -282,7 +336,7 @@ impl Session {
                     let within = |i: &usize| {
                         let l = &self.tracks[*i].lane;
                         let heard = |c: &Clip| c.heard() && c.start < to && c.end() > from;
-                        !l.rest.track && (l.feed.is_some() || l.clips.iter().any(heard))
+                        !l.rest.track && (self.fed(*i) || l.clips.iter().any(heard))
                     };
                     if !tracks.iter().any(within) {
                         ensure!(spots.len() > 1, "Nothing plays here to bounce");
@@ -390,6 +444,10 @@ impl Session {
                     done.push(i);
                     let lane = &self.tracks[i].lane;
                     let mut all = stretches(lane.clips.iter().filter(|c| c.heard()));
+                    if self.fed(i) {
+                        // It may sound anywhere.
+                        all = vec![(0, self.end())];
+                    }
                     if let What::Spots(_, Some((from, to))) = order.what {
                         // The range becomes one clip, and the rest stays apart.
                         let cut = |&(a, b): &(u64, u64)| [(a, b.min(from)), (a.max(to), b)];
@@ -589,15 +647,21 @@ impl Session {
         );
         self.sends_on(Spot::Track(track), point)?;
         self.moves_on(track, point)?;
-        let id = l.routing.id;
-        let guided = |o: &Track| {
-            let mut fx = o.lane.sequence.iter().flat_map(|q| &q.fx.0);
-            id != 0 && fx.any(|d| d.plays() && notefx::source(d) == Some(id))
-        };
-        let others = self.tracks.iter().any(guided) || modulation::overheard(self, id);
+        let others = self.followed(track);
         ensure!(
             t.sequence().is_err() || !others,
             "Other tracks follow the notes of {}. Bounce it to a new track",
+            l.name
+        );
+        let (pre, first) = self.tapped(track);
+        ensure!(
+            point == Point::Raw || !first,
+            "Other tracks listen to {} ahead of its devices. Bounce it to a new track",
+            l.name
+        );
+        ensure!(
+            point != Point::Strip || !pre,
+            "Other tracks listen to {} ahead of its fader. Bounce it before the fader instead",
             l.name
         );
         ensure!(
@@ -892,7 +956,9 @@ impl Session {
                 // Whoever listens to the source goes on with the new track, if
                 // all of it is there. Its further outputs need the instrument.
                 let whole = take.clips.is_empty() && take.slot.is_none() && take.range.is_none();
-                if source == Source::Keep || !whole || self.outs_of(i) > 0 {
+                // So does whoever goes by its notes.
+                let stays = self.outs_of(i) > 0 || self.followed(i);
+                if source == Source::Keep || !whole || stays {
                     new.routing.id = 0;
                 }
             }
@@ -940,7 +1006,7 @@ impl Session {
         let mute = |l: &mut Lane| (l.mute, l.solo) = (true, false);
         match spot {
             Spot::Track(i) => {
-                let feeds = self.outs_of(i) > 0;
+                let feeds = self.outs_of(i) > 0 || self.followed(i);
                 let l = &mut self.tracks[i].lane;
                 for take in own.iter().filter(|t| t.slot.is_none()) {
                     if let Some((from, to)) = take.range {
@@ -1165,6 +1231,10 @@ impl Lane {
             (self.bypass, self.rest.plugin) = (true, true);
         }
         self.players.iter_mut().for_each(|p| p.off = true);
+        // A container goes as a whole, and what is in it stays as it was.
+        if let Some(r) = &mut self.rig {
+            r.off = true;
+        }
         let patch = self.modular != Default::default();
         self.rest.patch |= patch && notes;
         if point != Point::Raw {

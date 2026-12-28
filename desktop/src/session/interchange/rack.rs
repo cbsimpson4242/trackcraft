@@ -22,6 +22,8 @@ pub enum Unit {
     /// Hosted plug-ins that change notes ahead of the instrument.
     Players,
     Instrument,
+    /// Chains in the place of the instrument, or beside it, with all in them.
+    Container,
     /// An instrument outside of the computer, with the port it is behind.
     External,
     Plugin,
@@ -46,6 +48,7 @@ impl Unit {
             Self::NoteFx => "note-effects",
             Self::Players => "note-plug-ins",
             Self::Instrument => "instrument",
+            Self::Container => "container",
             Self::External => "external-instrument",
             Self::Plugin => "plug-in",
             Self::Controls => "plug-in-controllers",
@@ -67,6 +70,7 @@ impl Unit {
             Self::NoteFx,
             Self::Players,
             Self::Instrument,
+            Self::Container,
             Self::External,
             Self::Controls,
             Self::Modular,
@@ -88,7 +92,7 @@ impl Unit {
         match self {
             Self::NoteFx | Self::Players => "noteFX",
             Self::Instrument | Self::External => "instrument",
-            Self::Modular if played => "instrument",
+            Self::Modular | Self::Container if played => "instrument",
             _ => "audioFX",
         }
     }
@@ -96,6 +100,7 @@ impl Unit {
         match (self, p) {
             (Self::Instrument, p) => p.played(),
             (Self::NoteFx, Param::Notes { .. } | Param::NoteNode { .. })
+            | (Self::Container, Param::Within { .. } | Param::Rig(_) | Param::Edge { .. })
             | (Self::Plugin, Param::Plugin { .. })
             | (Self::Players, Param::Player { .. })
             | (Self::External | Self::Controls, Param::Control(_))
@@ -127,8 +132,14 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
     }
     all.retain(|p| unit.holds(lane, p));
     // Files count these. Those of earlier builds end before the settings that
-    // came later.
-    let added = |p: &Param| matches!(p, Param::Patch { kind, id } if kind.added(id));
+    // came later. Chains of containers came between two rounds of such
+    // settings, and have the first of them where they are.
+    let added = |p: &Param| match p.inmost() {
+        Param::Patch { kind, id } if matches!(p, Param::Within { .. }) => kind.latest(id),
+        Param::Patch { kind, id } => kind.added(id),
+        Param::Node { kind, param, .. } => *param as usize >= kind.first_settings(),
+        _ => false,
+    };
     let (late, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(added);
     all.extend(late);
     all
@@ -146,6 +157,9 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
             out.push((Unit::Players, true));
         }
         out.push((Unit::Instrument, true));
+    }
+    if let Some(rig) = &l.rig {
+        out.push((Unit::Container, rig.on));
     }
     if l.midi.output.is_some() {
         out.push((Unit::External, true));
@@ -222,6 +236,10 @@ pub fn name(t: Option<&Track>, unit: Unit) -> String {
             });
             format!("TrackCraft {own}")
         }
+        Unit::Container => {
+            let kind = l.and_then(|l| l.rig.as_ref()).map(|r| r.kind.name());
+            format!("TrackCraft {}", kind.unwrap_or("Container"))
+        }
         Unit::Players => "TrackCraft Note Plug-ins".into(),
         Unit::Controls => "TrackCraft Plug-in Controllers".into(),
         Unit::External => "TrackCraft External Instrument".into(),
@@ -262,6 +280,7 @@ pub fn state(t: &Track, unit: Unit, samples: &[String], source: Option<&str>) ->
                 "source": source,
             })
         }
+        Unit::Container => json!({ "container": l.rig }),
         Unit::External => json!({ "output": l.midi.output }),
         Unit::Players => json!({ "players": l.players }),
         Unit::Plugin | Unit::Controls => json!({}),
@@ -368,6 +387,14 @@ pub fn restore(l: &mut Lane, unit: Unit, on: bool, state: &Value) -> Result<()> 
             let mut test = l.clone();
             test.players = players;
             ensure!(test.valid_plugins(), "Invalid note plug-ins");
+            *l = test;
+        }
+        Unit::Container => {
+            let mut rig: Box<rig::Rig> = serde_json::from_value(get("container"))?;
+            rig.on = on;
+            let mut test = l.clone();
+            test.rig = Some(rig);
+            ensure!(test.valid_studio_settings(), "Invalid container");
             *l = test;
         }
         Unit::External => {

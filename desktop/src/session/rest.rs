@@ -6,7 +6,7 @@
 //! deactivated part taken out and nothing else changed.
 use super::*;
 use crate::audio::{
-    automation,
+    automation, instruments,
     modulation::{self, Home},
     routing, sound,
 };
@@ -58,6 +58,24 @@ fn rests(p: &sound::Patch, id: u16) -> bool {
     }
     within(&p.modules, id, false)
 }
+/// The same for the note effect at this place among all, counted as
+/// `notefx::Chain::all` does.
+pub(super) fn note_rests(fx: &notefx::Chain, at: usize) -> bool {
+    fn within(list: &[notefx::Device], off: bool, left: &mut usize) -> Option<bool> {
+        for d in list {
+            let off = off || d.off;
+            if *left == 0 {
+                return Some(off);
+            }
+            *left -= 1;
+            if let Some(found) = within(d.inside(), off, left) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    within(&fx.0, false, &mut { at }) == Some(true)
+}
 fn sleeps(p: &sound::Patch) -> bool {
     fn any(list: &[sound::Module]) -> bool {
         list.iter()
@@ -75,13 +93,113 @@ fn settle(p: &mut sound::Patch) {
     }
     walk(&mut p.modules);
 }
+/// The same for note effects. What is in a layer or group that is deactivated
+/// listens to nobody.
+fn settle_notes(list: &mut [notefx::Device], off: bool) {
+    for d in list {
+        let off = off || d.off;
+        d.on &= !off;
+        d.chains
+            .iter_mut()
+            .for_each(|c| settle_notes(&mut c.0, off));
+    }
+}
+impl rig::Rig {
+    /// Whether anything in it is deactivated, or all of it. `kit` is the drum
+    /// machine whose pads these chains stand in for.
+    fn drowsy(&self, kit: Option<&instruments::Patch>) -> bool {
+        let one = |c: &rig::Cell| c.off || c.rests_with(kit) || c.lane.drowsy();
+        self.off || self.cells.iter().any(one)
+    }
+    /// A deactivated container or chain keeps its place, its number and its
+    /// strip, with nothing in it. So a selector goes on counting it, and no
+    /// other chain gets its notes.
+    fn wake(&mut self, kit: Option<&instruments::Patch>) {
+        self.on &= !self.off;
+        for c in &mut self.cells {
+            if self.off || c.off || c.rests_with(kit) {
+                c.on = false;
+                c.lane = Lane {
+                    volume: c.lane.volume,
+                    pan: c.lane.pan,
+                    ..Lane::cell(std::mem::take(&mut c.lane.name))
+                };
+            } else {
+                c.lane.wake();
+            }
+        }
+    }
+}
+impl rig::Cell {
+    /// The pad it stands in for is deactivated.
+    fn rests_with(&self, kit: Option<&instruments::Patch>) -> bool {
+        let pad = self.pad.map(usize::from);
+        pad.zip(kit).is_some_and(|(pad, kit)| kit.pad_off(pad))
+    }
+}
 impl Lane {
+    /// Whether what plays its notes is deactivated.
+    pub fn voice_rests(&self) -> bool {
+        match (self.rigged(), self.instrument()) {
+            (Some(r), _) => r.off,
+            (_, Some(_)) => self.rest.plugin,
+            _ => self.rest.instrument,
+        }
+    }
+    pub fn rest_voice(&mut self, off: bool) {
+        let plays = self.instrument().is_some();
+        match self.rig.as_mut().filter(|r| !r.kind.beside()) {
+            Some(r) => r.off = off,
+            None if plays => self.rest.plugin = off,
+            None => self.rest.instrument = off,
+        }
+    }
+    /// The drum machine on this track.
+    fn kit(&self) -> Option<&instruments::Patch> {
+        let p = self.sequence.as_ref()?.patch.as_deref()?;
+        (p.kind == instruments::Kind::Drums).then_some(p)
+    }
+    /// Whether a chain is deactivated, with the pad it stands in for, or with
+    /// any container around it.
+    pub fn chain_rests(&self, way: rig::Way) -> bool {
+        let mut l = self;
+        way.path().iter().any(|id| {
+            let kit = l.kit();
+            let Some((r, c)) = l.rig.as_ref().and_then(|r| Some((r, r.cell(*id)?))) else {
+                return true;
+            };
+            l = &c.lane;
+            r.off || c.off || c.rests_with(kit)
+        })
+    }
+    /// Its container as the engine sees it.
+    pub(crate) fn rig_awake(&self) -> Option<Box<rig::Rig>> {
+        let mut rig = self.rig.clone()?;
+        if rig.drowsy(self.kit()) {
+            rig.wake(self.kit());
+        }
+        Some(rig)
+    }
     /// Nothing of the track sounds for the notes it plays: neither a hosted
     /// instrument nor the program's own. Notes that were printed to audio need
     /// no instrument.
     pub fn hollow(&self) -> bool {
-        let printed = self.has_appended_audio || self.effect_print.is_some();
-        self.rest.instrument && !printed && self.instrument().is_none()
+        let own = match self.rigged() {
+            Some(r) => r.off,
+            None => self.rest.instrument && self.instrument().is_none(),
+        };
+        own && !self.printed()
+    }
+    /// Its clips are audio, whatever notes and instrument it still has.
+    pub(crate) fn printed(&self) -> bool {
+        self.has_appended_audio || self.effect_print.is_some()
+    }
+    /// The container that the engine plays. An instrument outside of the
+    /// computer plays instead of one, and so does audio, unless the container
+    /// goes beside it.
+    pub(crate) fn rig_played(&self) -> Option<&rig::Rig> {
+        let rig = self.rig.as_deref().filter(|_| self.midi.output.is_none());
+        rig.filter(|r| r.kind.beside() || !self.printed())
     }
     /// Whether any part of the track is deactivated.
     fn drowsy(&self) -> bool {
@@ -89,12 +207,14 @@ impl Lane {
             || self.chain.iter().any(|d| d.off)
             || self.players.iter().any(|p| p.off)
             || self.effects().iter().any(|d| d.off)
+            || self.rig.as_ref().is_some_and(|r| r.drowsy(self.kit()))
             || sleeps(&self.sound)
             || self.clips.iter().any(|c| c.off)
             || self.slots.iter().flatten().flatten().any(|c| c.off)
     }
-    fn effects(&self) -> &[notefx::Device] {
-        self.sequence.as_ref().map_or(&[], |s| &s.fx.0)
+    /// Those in others as well.
+    fn effects(&self) -> Vec<&notefx::Device> {
+        self.sequence.as_ref().map_or(vec![], |s| s.fx.all())
     }
     /// Whether the device that a modulator lives in, or reads, is deactivated.
     pub(super) fn homeless(&self, m: &modulation::Modulator) -> bool {
@@ -111,9 +231,13 @@ impl Lane {
             Home::Module(id) => rests(&self.sound, id),
             Home::Insert(id) => automation::devices(self).any(|(own, d)| own == id && d.off),
             Home::Notes(id) => {
-                let mut all = automation::note_ids(self).into_iter().zip(self.effects());
-                all.any(|(own, d)| own == id && d.off)
+                let at = automation::note_ids(self)
+                    .into_iter()
+                    .position(|own| own == id);
+                let fx = self.sequence.as_ref().map(|s| &s.fx);
+                at.zip(fx).is_some_and(|(at, fx)| note_rests(fx, at))
             }
+            Home::Rig => self.rig.as_ref().is_some_and(|r| r.off),
         }
     }
     fn wake(&mut self) {
@@ -140,12 +264,13 @@ impl Lane {
         let list = self.modulation.list.iter_mut();
         list.zip(gone).for_each(|(m, gone)| m.on &= !gone);
         if let Some(seq) = &mut self.sequence {
-            seq.fx.0.iter_mut().for_each(|d| d.on &= !d.off);
+            settle_notes(&mut seq.fx.0, false);
         }
         self.chain.iter_mut().for_each(|d| d.enabled &= !d.off);
         self.players.iter_mut().for_each(|p| p.on &= !p.off);
         settle(&mut self.sound);
         self.modular.enabled &= !self.rest.patch;
+        self.rig = self.rig_awake();
         if self.rest.plugin {
             let plays = self.instrument().is_some();
             self.bypass = true;
@@ -173,6 +298,7 @@ impl Lane {
         self.sound = Default::default();
         self.modular = Default::default();
         self.sequence = None;
+        self.rig = None;
         self.feed = None;
         self.midi = Default::default();
         self.modulation = Default::default();
@@ -218,6 +344,34 @@ impl Track {
     }
 }
 impl Session {
+    /// Whether a hosted plug-in is deactivated, by itself or with anything that
+    /// it is in.
+    #[allow(dead_code)] // Classic hosts no plug-ins.
+    pub fn plugin_rests(&self, seat: hosted::Seat) -> bool {
+        use hosted::Spot;
+        match (seat.owner.host(), seat.spot) {
+            (automation::Owner::Bus(id), Spot::Module(m)) => {
+                let bus = self.routing.bus(id);
+                bus.is_none_or(|b| b.off || rests(&b.effects, m))
+            }
+            (automation::Owner::Bus(_), _) => true,
+            (automation::Owner::Track(i) | automation::Owner::Clip(i, _), spot) => {
+                let Some(t) = self.tracks.get(i) else {
+                    return true;
+                };
+                let Some(l) = t.lane.within(seat.way.path()) else {
+                    return true;
+                };
+                t.lane.rest.track
+                    || t.lane.chain_rests(seat.way)
+                    || match spot {
+                        Spot::Own => l.rest.plugin,
+                        Spot::Player(n) => l.players.get(n).is_none_or(|p| p.off),
+                        Spot::Module(id) => rests(&l.sound, id),
+                    }
+            }
+        }
+    }
     /// The project as the engine sees it. Tracks, buses, clips and slots keep
     /// their places.
     pub fn awake(&self) -> Cow<'_, Self> {
@@ -253,6 +407,29 @@ impl Marks {
             let all = (0..p.len()).filter_map(|i| p.module(i));
             all.filter(|m| m.off).for_each(|m| m.id.hash(hash));
         };
+        // Every chain in a container, with the way to it by the order in which
+        // they come.
+        fn within(hash: &mut DefaultHasher, l: &Lane, own: &dyn Fn(&mut DefaultHasher, &Lane)) {
+            own(hash, l);
+            let Some(r) = &l.rig else { return };
+            ("container", r.off).hash(hash);
+            for c in &r.cells {
+                (c.id, c.off, c.lane.rest.instrument, c.lane.rest.plugin).hash(hash);
+                c.lane.rest.patch.hash(hash);
+                for (i, _) in c.lane.players.iter().enumerate().filter(|p| p.1.off) {
+                    ("player", i).hash(hash);
+                }
+                within(hash, &c.lane, own);
+            }
+        }
+        let inside = |hash: &mut DefaultHasher, l: &Lane| {
+            within(hash, l, &|hash, l| {
+                for (i, _) in l.effects().iter().enumerate().filter(|d| d.1.off) {
+                    ("notes", i).hash(hash);
+                }
+                devices(hash, &l.sound);
+            });
+        };
         let track = |t: &Track| {
             let (l, mut hash) = (&t.lane, DefaultHasher::new());
             if !l.drowsy() {
@@ -265,10 +442,7 @@ impl Marks {
             for (i, _) in l.players.iter().enumerate().filter(|p| p.1.off) {
                 ("player", i).hash(&mut hash);
             }
-            for (i, _) in l.effects().iter().enumerate().filter(|d| d.1.off) {
-                ("notes", i).hash(&mut hash);
-            }
-            devices(&mut hash, &l.sound);
+            inside(&mut hash, l);
             for c in l.clips.iter().filter(|c| c.off) {
                 (c.start, c.offset, c.len).hash(&mut hash);
             }

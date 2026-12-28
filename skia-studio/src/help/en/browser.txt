@@ -85,7 +85,7 @@ Presets in the numbered slots of earlier versions are taken into the library onc
 # guide.presets
 title: What a preset holds
 see: guide.sounds, panel.preset-form, page.presets, panel.track-ports
-A preset is one file that holds everything it needs: all settings, the modulators that belong to it, and its samples. It works in any project and on any computer. A project that uses a preset has its own copy, so you can change or delete the preset later.
+A preset is one file that holds everything it needs: all settings, the modulators that belong to it, its samples and its [guide.wavetables|wavetables]. It works in any project and on any computer. A project that uses a preset has its own copy, so you can change or delete the preset later.
 - The devices of a channel keep their order, and splits keep what is inside of them.
 - A track is saved with its mixer settings, sends and color, but without clips. Sends find buses of the same name.
 - Plug-ins are not in the file, only their settings. If a plug-in is missing, the browser says so. One that is not approved yet stays off until you approve it.

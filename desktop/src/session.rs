@@ -59,6 +59,7 @@ pub mod preset;
 pub mod range;
 #[allow(dead_code)] // Classic keeps this but does not offer it.
 pub mod rest;
+pub mod rig;
 pub mod saving;
 #[allow(dead_code)]
 pub(crate) mod sequence;
@@ -272,6 +273,9 @@ pub struct Lane {
     pub rest: rest::Rest,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// Instruments side by side that play its notes in place of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<Box<rig::Rig>>,
 }
 
 pub struct Media {
@@ -375,22 +379,10 @@ struct Manifest {
     tonal: Box<key::Tonal>,
 }
 
-impl Track {
-    /// All of some audio, which other tracks may share.
-    pub(crate) fn whole(name: String, media: Arc<Media>) -> Self {
-        Self::shared(name, media, 0)
-    }
-    fn new(name: String, media: Media, start: u64) -> Self {
-        Self::shared(name, Arc::new(media), start)
-    }
-    fn shared(name: String, media: Arc<Media>, start: u64) -> Self {
-        let clip = Clip {
-            start,
-            offset: 0,
-            len: media.frames,
-            ..Clip::default()
-        };
-        let lane = Lane {
+impl Lane {
+    /// With every setting where it is on a new track, and nothing to play.
+    pub(crate) fn blank(name: String) -> Self {
+        Self {
             modular: Default::default(),
             routing: Default::default(),
             has_appended_audio: false,
@@ -411,7 +403,7 @@ impl Track {
             voice: Voice::Sine,
             swing: 0,
             name,
-            clips: vec![clip],
+            clips: vec![],
             volume: 0.75,
             pan: 0.,
             mute: false,
@@ -434,6 +426,29 @@ impl Track {
             record: Default::default(),
             rest: Default::default(),
             comment: String::new(),
+            rig: None,
+        }
+    }
+}
+
+impl Track {
+    /// All of some audio, which other tracks may share.
+    pub(crate) fn whole(name: String, media: Arc<Media>) -> Self {
+        Self::shared(name, media, 0)
+    }
+    fn new(name: String, media: Media, start: u64) -> Self {
+        Self::shared(name, Arc::new(media), start)
+    }
+    fn shared(name: String, media: Arc<Media>, start: u64) -> Self {
+        let clip = Clip {
+            start,
+            offset: 0,
+            len: media.frames,
+            ..Clip::default()
+        };
+        let lane = Lane {
+            clips: vec![clip],
+            ..Lane::blank(name)
         };
         Self {
             lane,
@@ -818,6 +833,7 @@ impl Session {
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
                     && crate::audio::automation::valid(&lane.curves)
                     && lane.modulation.valid()
+                    && lane.rig.as_ref().is_none_or(|r| r.valid())
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"

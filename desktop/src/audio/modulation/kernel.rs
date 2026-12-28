@@ -6,7 +6,7 @@
 //! the size of a block never changes the outcome.
 use super::{kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
 use crate::{
-    audio::automation::ease,
+    audio::{automation::ease, modular::dsp::Table},
     session::{notefx, RATE},
 };
 
@@ -331,6 +331,18 @@ impl State {
     /// Move on by `dt` frames, up to `now`. `heard` has the peaks of these
     /// frames for a follower.
     pub fn advance(&mut self, kind: Kind, p: &[f32], now: &Moment, dt: f32, heard: &[f32]) {
+        self.advance_on(None, kind, p, now, dt, heard);
+    }
+    /// The same with a wavetable, for the kind that can read one.
+    pub fn advance_on(
+        &mut self,
+        table: Option<&Table>,
+        kind: Kind,
+        p: &[f32],
+        now: &Moment,
+        dt: f32,
+        heard: &[f32],
+    ) {
         self.age += dt as f64;
         match kind {
             Kind::Lfo => {
@@ -408,7 +420,7 @@ impl State {
             }
             Kind::Pressure => self.glide(self.touch[0].clamp(0., 1.), p[1], dt),
             Kind::Timbre => self.glide(self.touch[1].clamp(-1., 1.), p[0], dt),
-            _ => self.advance_later(kind, p, now, dt, heard),
+            _ => self.advance_later(table, kind, p, now, dt, heard),
         }
     }
     /// Move towards a value, two thirds of the way in `ms`.
@@ -457,8 +469,21 @@ impl State {
         }
     }
     /// Everything it gives now.
+    #[allow(dead_code)] // Classic draws no pictures of them.
     pub fn give(&self, kind: Kind, p: &[f32], now: &Moment, own: u32, out: &mut [f32]) {
-        if !self.give_later(kind, p, now, own, out) {
+        self.give_on(None, kind, p, now, own, out);
+    }
+    /// The same with a wavetable, for the kind that can read one.
+    pub fn give_on(
+        &self,
+        table: Option<&Table>,
+        kind: Kind,
+        p: &[f32],
+        now: &Moment,
+        own: u32,
+        out: &mut [f32],
+    ) {
+        if !self.give_later(table, kind, p, now, own, out) {
             for (y, x) in out.iter_mut().zip(self.read(kind, p, now, own)) {
                 *y = x;
             }
@@ -534,7 +559,7 @@ impl State {
             Kind::Button | Kind::Gate | Kind::Midi | Kind::Maths => one(self.level),
             _ => {
                 let mut out = [0.; OUTS];
-                self.give_later(kind, p, now, own, &mut out);
+                self.give_later(None, kind, p, now, own, &mut out);
                 [out[0], out[1]]
             }
         }
@@ -622,4 +647,7 @@ pub struct Struck {
     pub touch: [f32; 2],
     /// How fast the key comes up in the end, 0 to 1, if that is known.
     pub lift: Option<f32>,
+    /// Place of the voice in the stack of its note, and how many there are.
+    /// None at all where a whole track listens.
+    pub stack: [u8; 2],
 }

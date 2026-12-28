@@ -17,6 +17,8 @@ use crate::{
 use std::io::Cursor;
 
 mod curves;
+#[path = "tests/nest.rs"]
+mod nest;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
     Note {
@@ -747,13 +749,20 @@ fn with_plugins() -> Result<Session> {
     }
     let mut synth = hosted("Synth", true, &[9; 40])?;
     synth.controls = vec![(1, 12), (129, 64)];
+    synth.stack = 3;
     l.plugin = Some(synth);
     l.bypass = false;
     let routing::Key::Track(from) = routing::track_key(&mut s, keys)? else {
         unreachable!()
     };
     s.tracks[0].lane.feed = Some(Feed { from, out: 0 });
-    let listens = |p: &mut plugins::Plugin, key| p.key = Some(plugins::Tap { key, pre: true });
+    let listens = |p: &mut plugins::Plugin, key| {
+        p.key = Some(plugins::Tap {
+            key,
+            pre: true,
+            first: false,
+        })
+    };
     let sound = &mut s.tracks[1].lane.sound;
     sound.enabled = true;
     let mut far = hosted("Squeeze", false, &long)?;
@@ -925,7 +934,17 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
         let printed = ["exchange", "takes", "line-main"].contains(&name);
-        assert!(printed || part(&back)? == sound, "{name}");
+        if name == "parts" {
+            // That is so for the track whose plug-in is off, and for no other.
+            let without = |s: &Session| {
+                let mut s = s.clone();
+                s.tracks[5].lane.mute = true;
+                part(&s)
+            };
+            assert!(without(&back)? == without(&s)?, "{name}");
+        } else {
+            assert!(printed || part(&back)? == sound, "{name}");
+        }
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;
         let back = super::super::open(&folder, &Progress::default())?.session;

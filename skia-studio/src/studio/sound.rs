@@ -13,6 +13,7 @@ use crate::{
         },
     },
     bridge::Tool,
+    session::rig::Way,
 };
 
 #[path = "device.rs"]
@@ -60,16 +61,20 @@ pub(super) struct Editor {
     /// The bus whose sound the pages are for, instead of the track's.
     bus: Option<u16>,
 }
-/// The sound of a track, or the effects of a bus.
-fn sound_of(s: &session::Session, place: Place) -> Option<&Patch> {
+/// The sound of a track or of a chain in its instrument container, or the
+/// effects of a bus.
+fn sound_of(s: &session::Session, place: Place, way: Way) -> Option<&Patch> {
     match place {
-        Place::Track(i) => Some(&s.tracks.get(i)?.lane.sound),
+        Place::Track(i) => Some(&s.tracks.get(i)?.lane.within(way.path())?.sound),
         Place::Bus(i) => Some(&s.routing.buses.get(i)?.effects),
     }
 }
-fn sound_mut(s: &mut session::Session, place: Place) -> Option<&mut Patch> {
+pub(super) fn sound_mut(s: &mut session::Session, place: Place, way: Way) -> Option<&mut Patch> {
     match place {
-        Place::Track(i) => Some(&mut s.tracks.get_mut(i)?.lane.sound),
+        Place::Track(i) => {
+            let l = s.tracks.get_mut(i)?.lane.within_mut(way.path())?;
+            Some(&mut l.sound)
+        }
         Place::Bus(i) => Some(&mut s.routing.buses.get_mut(i)?.effects),
     }
 }
@@ -181,9 +186,16 @@ impl Studio {
         let bus = bus.and_then(|id| self.now.session.routing.index(id));
         bus.map_or(Place::Track(self.now.track), Place::Bus)
     }
+    /// The chain of the track that the pages are about.
+    pub(super) fn sound_way(&self) -> Way {
+        match self.sound_place() {
+            Place::Track(_) => self.way(),
+            Place::Bus(_) => Way::default(),
+        }
+    }
     pub(super) fn sound_patch(&self) -> Option<&Patch> {
         self.now.session.tracks.get(self.now.track)?;
-        sound_of(&self.now.session, self.sound_place())
+        sound_of(&self.now.session, self.sound_place(), self.sound_way())
     }
 
     /// Have the sound pages show this bus, or the selected track.
@@ -199,15 +211,24 @@ impl Studio {
         let at = p.and_then(|p| self.sound.focus(p).module);
         (at.unwrap_or(0), p.zip(at).and_then(|(p, at)| p.module(at)))
     }
+    /// The part of the chosen split that new devices go into.
+    pub(super) fn sound_chain(&self) -> usize {
+        self.sound_patch().map_or(0, |p| self.sound.focus(p).chain)
+    }
     /// Why the pages have no such control, for those that come and go.
     pub(super) fn sound_missing(&self, group: &str, label: &str) -> Option<&'static str> {
         let m = self.sound_at().1;
         let split = m.is_some_and(|m| m.kind == Kind::Split);
         let synth = m.is_some_and(|m| m.kind == Kind::HardwareSynth);
+        let receives = m.is_some_and(|m| m.kind == Kind::Receiver);
         let bus = self.tab == Tab::Tools(6) && self.sound_place() != Place::Track(self.now.track);
         let wrong = match (group, label) {
             ("Sound", "Track sound") => bus,
             ("Sound", "Bus sound") => !bus,
+            ("Chain", "Takes from" | "Taken") => !receives,
+            ("Chain", "Edit chain" | "Add inside") if self.sound.page % PAGES.len() == DEVICE => {
+                receives
+            }
             ("Slots", "Split routing") => !split,
             ("Slots", "Notes to port") => !synth,
             ("Slots", "Impulse file") => split || synth,
@@ -228,6 +249,8 @@ impl Studio {
             "Split routing" => "Only a split has a routing",
             "Notes to port" => "Only a hardware instrument sends notes",
             _ if synth => "A hardware instrument takes no impulse file",
+            "Takes from" | "Taken" => "Only a receiver takes the sound of another channel",
+            "Edit chain" | "Add inside" => "A receiver holds no devices",
             _ => "A split takes no impulse file",
         })
     }
@@ -249,7 +272,10 @@ impl Studio {
         let f = self.sound.focus(p);
         let m = f.module.and_then(|i| p.module(i));
         let param = match (self.sound.page % PAGES.len(), i) {
-            (1, 12..=15) => return Some((self.sound_owner(), Param::Macro(i as u8 - 12))),
+            (1, 12..=15) => {
+                let knob = Param::Macro(i as u8 - 12).under(self.sound_way());
+                return Some((self.sound_owner(), knob));
+            }
             (DEVICE, _) => {
                 let n = i.checked_sub(device::FIXED)?;
                 device::param(m?, self.sound.set, n)?
@@ -257,7 +283,8 @@ impl Studio {
             (_, 3) | (0, 8..=10) => f.param,
             _ => return None,
         };
-        Some((self.sound_owner(), address(m?, param)))
+        let param = address(m?, param).under(self.sound_way());
+        Some((self.sound_owner(), param))
     }
 
     pub(super) fn sound_tools(&self) -> Vec<Tool> {
@@ -513,6 +540,9 @@ impl Studio {
         if let Some(pull) = self.sound_pull(i) {
             return self.sound_slot(pull, p);
         }
+        if self.sound.page % PAGES.len() == DEVICE && self.receiver_tool(i) {
+            return self.receiver_turn(i, d);
+        }
         let fine = self.midi.roll.mods.ctrl;
         let e = &mut self.sound;
         e.page %= PAGES.len();
@@ -574,7 +604,10 @@ impl Studio {
 
     fn sound_name(&self) -> String {
         match self.sound_place() {
-            Place::Track(i) => format!("Track {}", i + 1),
+            Place::Track(i) => match self.way().out() {
+                Some(_) => self.way_name().chars().take(12).collect(),
+                None => format!("Track {}", i + 1),
+            },
             Place::Bus(i) => {
                 let name = &self.now.session.routing.buses[i].name;
                 name.chars().take(12).collect()
@@ -655,14 +688,14 @@ impl Studio {
         self.status = note.into();
         Ok(())
     }
-    fn sound_apply(&mut self, p: Patch) -> Result<()> {
-        ensure!(p.valid(), "Limit reached: 32 devices and 4 nested levels");
+    pub(super) fn sound_apply(&mut self, p: Patch) -> Result<()> {
+        ensure!(p.valid(), crate::audio::sound::nest::FULL);
         if self.sound_patch() == Some(&p) {
             return Ok(());
         }
         let base = self.now.clone();
-        let place = self.sound_place();
-        *sound_mut(&mut self.now.session, place).context("This channel is gone")? = p;
+        let (place, way) = (self.sound_place(), self.sound_way());
+        *sound_mut(&mut self.now.session, place, way).context("This channel is gone")? = p;
         self.commit(base);
         self.rebuild()
     }

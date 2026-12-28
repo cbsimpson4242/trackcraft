@@ -65,7 +65,7 @@ fn colour(kind: u8, x: f32, d: f32) -> f32 {
     }
 }
 
-impl Proc {
+impl Work<'_> {
     pub(super) fn bend(&mut self, io: &Io, out: &mut [Buf]) {
         let r = io.a..io.b;
         let x = io.x;
@@ -147,10 +147,7 @@ impl Proc {
             }
             _ => {
                 let drawn = self.kind == Kind::DrawnShape;
-                let Space::Fast(fast) = &mut self.space else {
-                    return;
-                };
-                let rates = &mut fast[io.slot];
+                let rates = &mut self.fast[io.slot * 2..][..2];
                 let curve = drawn.then(|| Curve::new(&p[4..]));
                 let below = p[1] as u8;
                 let rest = curve.map_or(0., |c| match below {

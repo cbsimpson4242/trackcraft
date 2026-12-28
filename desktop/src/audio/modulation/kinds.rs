@@ -32,6 +32,7 @@ pub const BLEND_HEAD: usize = 4;
 pub const SETS_HEAD: usize = 5;
 pub const COUNT_HEAD: usize = 5;
 pub const VOICE_HEAD: usize = 3;
+pub const STACK_HEAD: usize = 3;
 
 macro_rules! numbered {
     ($what:literal: $($n:literal)*) => { [$(concat!($n, " ", $what)),*] };
@@ -188,6 +189,7 @@ const SCAN: &[Spec] = &[
     BOTH,
     START,
     time("Smooth", 1_000., LEAST),
+    pick("Blend", crate::audio::modular::dsp::BLENDS, 0),
 ];
 const VIBRATO: &[Spec] = &[
     pick("Style", &["Vibrato", "Tremolo"], 0),
@@ -349,6 +351,22 @@ const NUMBER: &[Spec] = &{
     }
     out
 };
+/// The first voices lie far apart, however few there are.
+const STACKED: &[Spec] = &{
+    let mut out = [const { amount("", 0.) }; STACK_HEAD + SIDES];
+    out[0] = pick("Spread", &["Even", "Random", "Drawn"], 0);
+    out[1] = pick("Random", &["Always the same", "New each note"], 0);
+    out[2] = pick("Seed", count(100), 0);
+    const LEVELS: [f32; SIDES] = [
+        -1., 1., 0., -0.5, 0.5, -0.75, 0.75, -0.25, 0.25, -0.9, 0.9, -0.6, 0.6, -0.4, 0.4, 0.1,
+    ];
+    let mut i = 0;
+    while i < SIDES {
+        out[STACK_HEAD + i] = amount(VOICE[i], LEVELS[i]);
+        i += 1;
+    }
+    out
+};
 /// Knobs of the project that every track can read.
 pub const KNOBS: usize = 8;
 const GLOBAL: &[Spec] = &[
@@ -460,6 +478,7 @@ impl Kind {
             Kind::Count => row("Step", COUNT_HEAD, SIDES, LEVEL),
             Kind::Channel => row("Channel", 0, SIDES, LEVEL),
             Kind::Voice => row("Voice", VOICE_HEAD, SIDES, LEVEL),
+            Kind::Stack => row("Voice", STACK_HEAD, SIDES, LEVEL),
             _ => None,
         }
     }
@@ -601,6 +620,11 @@ impl Kind {
                 "What a Value out module of the track's patch offers",
                 OFFERED,
             ),
+            Kind::Stack => (
+                "Stack position",
+                "A value of its own for each stacked voice",
+                STACKED,
+            ),
             _ => return None,
         })
     }
@@ -631,7 +655,7 @@ impl Modulator {
     pub fn fed(&self) -> impl Iterator<Item = Input> + '_ {
         self.inputs.iter().chain(&self.more).copied().flatten()
     }
-    pub(super) fn fed_mut(&mut self) -> impl Iterator<Item = &mut Option<Input>> + '_ {
+    pub(crate) fn fed_mut(&mut self) -> impl Iterator<Item = &mut Option<Input>> + '_ {
         self.inputs.iter_mut().chain(&mut self.more)
     }
     /// How many of the settings that repeat are in use.
@@ -640,7 +664,7 @@ impl Modulator {
             return 0;
         };
         match self.kind {
-            Kind::Pitches | Kind::Channel => rows.most,
+            Kind::Pitches | Kind::Channel | Kind::Stack => rows.most,
             Kind::Blend => [4, 8][usize::from(self.param(0) >= 0.5)],
             Kind::Voice => self.param(1) as usize + 1,
             _ => (self.param(0) as usize + 1).min(rows.most),
@@ -651,7 +675,7 @@ impl Modulator {
         let is = |i: usize, v: f32| self.param(i) == v;
         match self.kind {
             Kind::Vibrato | Kind::After | Kind::Pitches | Kind::Count => true,
-            Kind::Channel | Kind::Voice => true,
+            Kind::Channel | Kind::Voice | Kind::Stack => true,
             Kind::Drawn => !is(6, 0.),
             Kind::Path => !is(11, 2.),
             Kind::Scan => is(7, 1.),
@@ -684,7 +708,7 @@ impl Modulator {
             Kind::Reshape | Kind::Song => two(3),
             Kind::Signal => two(4),
             Kind::Vibrato | Kind::Blend | Kind::Sets | Kind::Pitches => true,
-            Kind::Channel | Kind::Voice | Kind::Voicing => true,
+            Kind::Channel | Kind::Voice | Kind::Voicing | Kind::Stack => true,
             Kind::Hold | Kind::Select | Kind::Mix => true,
             _ => false,
         }

@@ -80,6 +80,10 @@ pub fn kind_of(rack: &Rack, what: Which) -> Kind {
     use crate::audio::instruments::Kind as Sound;
     match what {
         Which::All => Kind::Chain,
+        Which::Rig => match rack.rigged() {
+            Some(_) => Kind::Instrument,
+            None => Kind::Chain,
+        },
         Which::Notes(_) => Kind::Notes,
         Which::Player(_) | Which::Plugin => Kind::Plugin,
         Which::Voice => match &rack.voice {
@@ -242,6 +246,7 @@ impl TrackSound {
         let mut lane = Lane {
             clips: vec![],
             // Devices are in the rack.
+            rig: None,
             modular: Default::default(),
             sound: Default::default(),
             plugin: None,

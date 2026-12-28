@@ -79,6 +79,8 @@ pub struct Writing {
     /// The other end of the selection.
     pub mark: usize,
     about: Option<About>,
+    /// The state of the project that it was opened in, and what was there.
+    of: (u64, String),
     /// Where the cursor would like to be while it goes up and down.
     goal: Option<f32>,
     laid: RefCell<Laid>,
@@ -573,7 +575,10 @@ impl Studio {
         self.hover = None;
         let title = self.comment_title(&about);
         let text = self.comment_of(&about).unwrap_or_default().to_string();
-        self.desk.comment = Some(Writing::new(about, title, text));
+        let of = (self.now.id, text.clone());
+        let mut field = Writing::new(about, title, text);
+        field.of = of;
+        self.desk.comment = Some(field);
         Ok(())
     }
     pub(super) fn comment_edit(&mut self) -> Result<()> {
@@ -582,6 +587,18 @@ impl Studio {
     pub(super) fn marker_here(&self) -> Option<About> {
         let f = self.now.session.cues.get(self.flag_here()?)?;
         Some(About::Marker(f.frame))
+    }
+    /// Other windows go on while a comment is written. What it is about may not
+    /// be there any more, or something else in its place.
+    fn comment_meant(&self, w: &Writing, about: &About) -> Result<()> {
+        let same = w.of.0 == self.now.id
+            || self.comment_title(about) == w.title
+                && self.comment_of(about) == Some(w.of.1.as_str());
+        ensure!(
+            same,
+            "The project was changed in another window. Copy the text or press Esc"
+        );
+        Ok(())
     }
     fn comment_set(&mut self, about: &About, text: &str) -> Result<()> {
         if self.comment_of(about) == Some(text) {
@@ -677,7 +694,8 @@ impl Studio {
             Key::Keep => {
                 let w = self.desk.comment.take().unwrap();
                 let about = w.about.clone().unwrap_or(About::Project);
-                let done = self.comment_set(&about, w.text.trim_end());
+                let done = self.comment_meant(&w, &about);
+                let done = done.and_then(|_| self.comment_set(&about, w.text.trim_end()));
                 if done.is_err() {
                     // A refused text stays for another try.
                     self.desk.comment = Some(w);

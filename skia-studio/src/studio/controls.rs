@@ -11,7 +11,7 @@
 //!
 //! Settings of the instrument collection are not listed one by one. They come
 //! from the lists the instruments keep themselves, and `SOUND` describes them.
-use super::{clip, device, envelope, modulation, patch};
+use super::{clip, device, envelope, modulation, nest, patch};
 use crate::{
     audio::instruments::{Kind, Unit, KNOBS},
     bridge::Action,
@@ -45,6 +45,8 @@ pub enum Sheet {
     Detail,
     NoteFx,
     Instrument,
+    /// An instrument container and its layers.
+    Container,
     /// MIDI ports, mappings, remote controls and the connections of a track.
     Ports,
     Mappings,
@@ -81,6 +83,7 @@ impl Sheet {
             Self::Takes | Self::Recording => 1,
             Self::Clip | Self::Stretch | Self::Bounce => 2,
             Self::Midi | Self::Detail | Self::NoteFx | Self::Instrument => 3,
+            Self::Container => 3,
             Self::Ports | Self::Mappings | Self::Remotes | Self::TrackMidi => 3,
             Self::Launch => 4,
             Self::Mix | Self::Buses => 5,
@@ -114,6 +117,7 @@ impl Sheet {
             Self::Detail => "Note detail page",
             Self::NoteFx => "Note effect pages",
             Self::Instrument => "Instrument pages",
+            Self::Container => "Container page",
             Self::Ports => "MIDI ports page",
             Self::Mappings => "Mappings page",
             Self::Remotes => "Remote controls page",
@@ -150,6 +154,7 @@ impl Sheet {
             Self::Stretch => "stretch",
             Self::Midi => "midi",
             Self::Detail => "note",
+            Self::Container => "container",
             Self::NoteFx => "notefx",
             Self::Instrument => "instrument",
             Self::Ports => "ports",
@@ -467,6 +472,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Piano panel", "=", "@keys.panel"),
             ("Playing notes", "Lowest key", "", "Where the keys of the piano panel begin"),
             ("Playing notes", "Octaves shown", "", "How many octaves the piano panel shows"),
+            ("Displays", "Profile", "goes back one", "Which windows there are and what each shows"),
+            ("Displays", "Fewer displays", "=", "What becomes of windows that have no display of their own"),
             ("Help", "Hints", "goes back one", "How soon a note about the control under the pointer or focus appears"),
             ("Help", "Help panel", "goes back one", "Where the help panel opens: opposite the focus, or always on one side"),
             ("Help", "Language", "goes back one", "Language of the help. Others are folders of text files beside the settings"),
@@ -845,12 +852,49 @@ const TABLE: &[(Sheet, &[Row])] = &[
         ],
     ),
     (
+        Sheet::Container,
+        &[
+            ("Container", "Container", "goes back one", "Go to the next instrument container of this track"),
+            ("Container", "Type", "goes back one", "Choose what the container does with its layers"),
+            ("Container", "Use container", "=", "Play its chains, or let all of them be silent"),
+            ("Container", "Unwrap", "=", "Put the only layer in the place of the container"),
+            ("Layer", "Layer", "goes back one", "Choose the next layer"),
+            ("Layer", "Use layer", "=", "Turn this layer on or off"),
+            ("Layer", "Level", "", "Level of this layer"),
+            ("Layer", "Pan", "", "Place this layer to the left or right"),
+            ("Layer", "Mute", "", "Silence this layer"),
+            ("Layer", "Solo", "=", "Hear only this layer and others that are solo"),
+            ("Layer", "Add layer", "=", "The first layer, with an instrument of its own"),
+            ("Notes it plays", "Lowest key", "", "First key that this layer plays"),
+            ("Notes it plays", "Highest key", "", "Last key that this layer plays"),
+            ("Notes it plays", "Softest", "", "Softest velocity that this layer plays"),
+            ("Notes it plays", "Loudest", "", "Loudest velocity that this layer plays"),
+            ("Notes it plays", "Pad", "goes back one", "Pad of the drum machine that plays this chain"),
+            ("Chain", "Instrument", "=", "Open the page of what plays in this layer"),
+            ("Chain", "Show devices", "=", "Show the chain of this layer on the Devices tab"),
+            ("Chain", "Add layer", "=", "One more layer with an instrument of its own"),
+            ("Chain", "Remove layer", "=", "Take this layer away with everything in it"),
+            ("Chain", "Move earlier", "=", "Change places with the layer before"),
+            ("Chain", "Move later", "=", "Change places with the layer behind"),
+        ],
+    ),
+    (
         Sheet::Instrument,
         &[
             ("Instrument", "Page", "goes back one", "Next page of this instrument"),
             ("Instrument", "Kind", "goes back one", "Play this track's notes with the next instrument"),
             ("Instrument", "Preset", "goes back one", "Load the next factory sound"),
             ("Instrument", "Listen", "=", "Play a note with this sound"),
+            ("Instrument", "To a patch", "=", "@instrument.patch"),
+            ("Instrument", "Oscillator", "goes back one", "Show the table of the other oscillator"),
+            ("Instrument", "Table", "goes back one", "Read the next table of this project, or the built-in ones"),
+            ("Instrument", "Remove table", "=", "Read the built-in tables again"),
+            ("From a file", "Load file", "=", "Choose a file of single cycles. It can be dropped here too"),
+            ("From a file", "File holds", "goes back one", "How the file says where one cycle ends and the next begins"),
+            ("From a file", "Row length", "", "Samples in one cycle, for files with rows of another length"),
+            ("From audio", "Clip", "goes back one", "The clip to cut. Of a marked region only that part counts"),
+            ("From audio", "Most cycles", "halves them", "How many cycles are cut at most"),
+            ("From audio", "Cut a table", "=", "Find the pitch of the clip and make a cycle of each place in it"),
             ("Instrument", "First key", "", "Key that plays pad 1. The others follow"),
             ("Instrument", "Soft clip", "=", "Round off the loudest peaks of the kit"),
             ("Instrument", "Output", "", "Level of the whole kit"),
@@ -859,6 +903,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Instrument", "Map by names", "=", "Lay the zones out over the keys that their names say"),
             ("Instrument", "Remove zone", "=", "Take the selected zone away"),
             ("Instrument", "Reset", "=", "Put every setting back to its default. Samples stay"),
+            ("Voice stack", "Most voices", "=", "How many notes can sound at once, and with how many voices each"),
             ("Pad", "Bank", "goes back one", "Go to the next sixteen pads"),
             ("Pad", "Pad", "goes back one", "Select the next pad and hear it"),
             ("Pad", "Sound", "goes back one", "What this pad plays, a drum voice or a sample"),
@@ -954,6 +999,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Pad strip", "Accent", "", "How much louder and brighter the hardest hits are"),
             ("Pad strip", "Mute", "=", "Silence this pad"),
             ("Pad strip", "Solo", "=", "Hear only this pad and other solos"),
+            ("Instrument", "Chain", "takes it away", "Have a chain with any instrument play this pad, or show it"),
             ("Character", "*", "", "Shapes this drum voice. Each sound has knobs of its own"),
         ],
     ),
@@ -1051,6 +1097,9 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Controllers", "Curve", "=", "Show the curve of this controller"),
             ("Controllers", "All sent", "=", "List the controllers that this instrument is sent"),
             ("Controllers", "Resting value", "", "Value of this controller where it has no curve"),
+            ("Voice stack", "Stacked voices", "goes back one", "Voices of the plug-in that each note starts"),
+            ("Voice stack", "Most voices", "=", "How many notes can sound at once, as the plug-in tells it"),
+            ("Voice stack", "Moved per note", "=", "List the settings that modulators can move for each note by itself"),
         ],
     ),
     (
@@ -1134,6 +1183,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Chain", "Move", "moves it earlier", "Move this device later in the chain"),
             ("Chain", "Edit chain", "goes back one", "Choose the part of this split to work on"),
             ("Chain", "Add inside", "=", "Add a device to the chosen part of this split"),
+            ("Chain", "Takes from", "goes back one", "Choose the track or bus whose sound this receiver brings here"),
+            ("Chain", "Taken", "goes back one", "After its fader, before it, or before all of its devices"),
             ("Slots", "Slot", "goes back one", "Choose a slot to save or load one device"),
             ("Slots", "Save device", "=", "Store this device in an empty slot"),
             ("Slots", "Load device", "=", "Replace this device with the stored one"),
@@ -1223,6 +1274,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Canvas", "Detune", "", "@patch.set.detune"),
             ("Canvas", "Spread", "", "@patch.set.spread"),
             ("Canvas", "Glide", "", "@patch.set.glide"),
+            ("Canvas", "Legato", "=", "@patch.set.legato"),
+            ("Canvas", "Ends", "goes back one", "@patch.set.ends"),
             ("Canvas", "Rate", "", "@patch.set.rate"),
             ("Canvas", "Macro knob", "puts it back", "@patch.raise"),
             ("Modular", "Page", "goes back one", "Nodes, cables or library, and on to the canvas"),
@@ -1370,6 +1423,39 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Sound", "Sweep time", "How long the pitch takes to fall"),
     ("Sound", "Click", "Level of the click at the start"),
     ("Sound", "", "Shapes the sound of this pad"),
+    // The synth of parts. Its headings begin like those of others.
+    ("Oscillator", "Type", "Kind of oscillator. What two kinds share stays as it is"),
+    ("Wave", "Width", "Width of the pulse"),
+    ("Wave", "Drift", "How far the pitch wanders by itself"),
+    ("Wave", "Warp to", "Shape that the sine is bent toward"),
+    ("Wave", "Warp", "How far the sine is bent"),
+    ("Wave", "Table", "Set of waves the oscillator reads"),
+    ("Wave", "Position", "Where in the table the wave is read"),
+    ("Wave", "Blend", "How a place between two waves of the table sounds"),
+    ("Wave", "", "How much of this wave is in the blend"),
+    ("Unison", "Lines", "Copies of the oscillator for every note"),
+    ("Sub", "Shape", "Waveform of the tone below the note"),
+    ("Sub", "Octave", "How far the sub tone lies below"),
+    ("Sub", "Level", "Level of the sub tone"),
+    ("Noise", "Colour", "Which part of the noise is strongest"),
+    ("Noise", "Level", "Level of the noise"),
+    ("Filter character", "Pass", "What this filter lets through"),
+    ("Filter character", "Slope", "How steep the edge of the filter is"),
+    ("Filter character", "Ladder mode", "What the ladder lets through"),
+    ("Filter character", "Pole mode", "Which taps of the filter are added up"),
+    ("Filter character", "Model", "What passes, and how steeply"),
+    ("Filter character", "Clips", "How the filter gives way when it gets loud"),
+    ("Filter character", "Warmth", "Add soft overtones after the filter"),
+    ("Filter character", "Peaks from", "What lies under the sharp peaks"),
+    ("Filter character", "Bright", "Move the peaks against the cutoff"),
+    ("Filter character", "Peaks move", "How the peaks travel with Bright"),
+    ("Filter envelope type", "Type", "Kind of envelope that opens the filter"),
+    ("Amp envelope type", "Type", "Kind of envelope for the loudness"),
+    ("", "Rise curve", "Bend the way up"),
+    ("", "Fall curve", "Bend the way down"),
+    ("", "Repeat", "Start the envelope over when it has ended"),
+    ("Filter envelope", "Hold", "Time at the top before the envelope falls"),
+    ("Amp envelope", "Hold", "Time at the top before the sound falls"),
     ("Oscillator", "Shape", "Waveform of this oscillator, blended from one to the next"),
     ("Oscillator", "Pulse width", "Width of the pulse, where the shape is one"),
     ("Oscillator", "Table", "Set of waves this oscillator reads"),
@@ -1377,6 +1463,24 @@ const SOUND: &[(&str, &str, &str)] = &[
     ("Oscillator", "Tune", "Pitch of this oscillator in semitones"),
     ("Oscillator", "Fine", "Detune this oscillator"),
     ("Oscillator", "Level", "Level of this oscillator"),
+    ("Voice stack", "Stacked voices", "Voices that each note starts, for the modulator Stack position to set apart"),
+    ("Pair", "Combine", "What the second oscillator does to the first"),
+    ("Pair", "Balance", "From oscillator 1 alone to what the second one makes of it"),
+    ("Pair", "Unison 2", "Copies of the second oscillator, like the first or a number of its own"),
+    ("Pair", "Detune 2", "How far those copies are detuned"),
+    ("Pair", "Spread 2", "Place those copies between left and right"),
+    ("Filter paths", "Filters", "Both filters in turn, side by side, or one oscillator to each"),
+    ("Filter paths", "Filter balance", "Which filter is heard more when they stand side by side"),
+    ("Envelope curves", "Amp attack", "Rise quickly first, or slowly first"),
+    ("Envelope curves", "Amp fall", "Fall quickly first, or slowly first"),
+    ("Envelope curves", "Filter attack", "Bend the attack of the filter envelope"),
+    ("Envelope curves", "Filter fall", "Bend the decay and release of the filter envelope"),
+    ("Envelope 3 to", "", "How far the third envelope moves this"),
+    ("Keys and force", "Hard to cutoff", "How far a hard note opens both filters"),
+    ("Keys and force", "Hard to shape", "How far a hard note moves the waveform"),
+    ("Keys and force", "Hard to attack", "How much faster a hard note rises"),
+    ("Keys and force", "Key to times", "How much shorter the envelopes of high keys are"),
+    ("Keys and force", "Key to level", "How much louder high keys are than low ones"),
     ("Mixer", "Sync 2 to 1", "Restart the second oscillator with the first"),
     ("Mixer", "Sub level", "Level of the oscillator below the others"),
     ("Mixer", "Sub shape", "Waveform of the sub oscillator"),
@@ -1484,11 +1588,14 @@ const SOUND: &[(&str, &str, &str)] = &[
 /// Headings and labels of an instrument's own settings, as its pages draw them.
 fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, bool)> {
     let layout = kind.layout();
-    // The drum machine shows its settings pad by pad, with rows of their own.
-    let count = if kind == Kind::Drums { 0 } else { layout.len() };
-    (0..count).filter_map(|i| {
+    (0..layout.len()).filter_map(move |i| {
         let id = layout.id(i);
         let prefix = id.split('.').next()?;
+        // The drum machine shows its settings pad by pad, with rows of their
+        // own, but for the one that every instrument has.
+        if kind == Kind::Drums && prefix != "stack" {
+            return None;
+        }
         let group = layout.groups().iter().find(|g| g.prefix == prefix)?;
         let param = layout.param(i);
         // Knobs of a drum are called after what they do for it.
@@ -1502,6 +1609,12 @@ fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, boo
             Cow::Owned(_) => None,
         }
     })
+}
+/// The setting of an instrument behind a control of its pages.
+pub fn setting(kind: Kind, group: &str, label: &str) -> Option<String> {
+    let layout = kind.layout();
+    let mine = |i: &usize| layout.title(*i) == group && layout.param(*i).name == label;
+    (0..layout.len()).find(mine).map(|i| layout.id(i))
 }
 /// Knobs of the drum voices. Which of them a pad has depends on its sound.
 fn knobs() -> impl Iterator<Item = &'static str> {
@@ -1517,6 +1630,10 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
     };
     match (group, label) {
         ("Instrument", "First key" | "Soft clip" | "Output") => kind == Kind::Drums,
+        ("Instrument", "To a patch") => kind == Kind::Parts,
+        ("Voice stack", "Most voices") => true,
+        ("Instrument", "Oscillator" | "Table" | "Remove table")
+        | ("From a file" | "From audio", _) => !kind.tables().is_empty(),
         ("Instrument", "Add sample" | "Add folder" | "Map by names" | "Remove zone") => {
             kind == Kind::Sampler
         }
@@ -1524,7 +1641,7 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         | ("Instrument", "Find pitch" | "Normalize")
         | ("Marker" | "Playing" | "Blend" | "Choke" | "Own envelope" | "Cut", _)
         | ("To keys" | "Together" | "Sampler file", _) => kind == Kind::Sampler,
-        ("Pad strip" | "Even more sounds", _) => kind == Kind::Drums,
+        ("Instrument", "Chain") | ("Pad strip" | "Even more sounds", _) => kind == Kind::Drums,
         ("Character", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Instrument" | "Factory sounds" | "More sounds" | "Your sounds", _) => true,
         _ if settings(kind).any(|s| (s.0, s.1) == (group, label)) => true,
@@ -1575,6 +1692,10 @@ fn table() -> &'static [Control] {
             let about = Box::leak(about.into_boxed_str());
             all.push(row(Sheet::Sound, &(device::GROUP, label, right, about)));
         }
+        for (group, label, right) in nest::page::settings() {
+            let about = "Setting of an instrument container";
+            all.push(row(Sheet::Container, &(group, label, right, about)));
+        }
         // And those of every kind of modulator.
         for setting in modulation::settings() {
             all.push(row(Sheet::Modulators, &setting));
@@ -1607,10 +1728,8 @@ pub fn row_of(a: Action) -> Option<Control> {
         Action::Curve => (Sheet::Automation, "Graph"),
         Action::Patch(patch::Part::Setting(k)) => {
             // As they stand beside the canvas.
-            let names = [
-                "Power", "Voices", "Stack", "Detune", "Spread", "Glide", "Rate",
-            ];
-            (Sheet::Patch, *names.get(k)?)
+            let name = *patch::SETTINGS.get(k)?;
+            (Sheet::Patch, if k == 0 { "Power" } else { name })
         }
         Action::Patch(patch::Part::Macro(_)) => (Sheet::Patch, "Macro knob"),
         Action::Device(part) => (
