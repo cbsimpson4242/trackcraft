@@ -21,6 +21,16 @@ use std::{
     time::Duration,
 };
 
+#[allow(dead_code)] // Not used by the program so far.
+#[path = "sync/member.rs"]
+mod member;
+#[allow(dead_code)] // Not used by the program so far.
+#[path = "sync/net.rs"]
+mod net;
+#[allow(dead_code)] // Not used by the program so far.
+#[path = "sync/wire.rs"]
+mod wire;
+
 /// Ticks in a quarter note, and in the sixteenths song positions count.
 const PPQN: f64 = 24.;
 const PER_STEP: u64 = 6;
