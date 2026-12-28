@@ -55,6 +55,8 @@ mod editor;
 pub(crate) mod guest_tests;
 mod helper;
 mod house;
+#[cfg(test)]
+mod latency_tests;
 #[allow(dead_code)] // Classic plays instances but shows nothing of them.
 pub mod live;
 #[cfg(test)]

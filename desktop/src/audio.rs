@@ -161,6 +161,8 @@ struct Source {
     hollow: bool,
     /// A bounce that wants what the instrument plays, ahead of the devices.
     ear: Option<Box<bounce::Ear>>,
+    /// Without any length: how it begins where it goes on at another moment.
+    soft: sound::Wait,
 }
 
 impl Source {
@@ -197,6 +199,7 @@ impl Source {
         if let Some(inserts) = &mut self.inserts {
             inserts.process(dst, start);
         }
+        self.soft.run(dst);
         Ok(())
     }
     /// Something on this track listens to another one.
@@ -488,7 +491,7 @@ impl Graph {
     /// over from a graph that has already run so far ahead.
     fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
         hosted::neighbours(s);
-        let marks = rest::Marks::of(s);
+        let mut marks = rest::Marks::of(s);
         let s = &*s.awake();
         let end = s.end();
         ensure!(start < end, "Move the cursor inside the arrangement");
@@ -680,6 +683,7 @@ impl Graph {
                 asleep: lane.rest.track,
                 hollow,
                 ear: None,
+                soft: sound::Wait::default(),
             });
         }
         let p = Project {
@@ -711,6 +715,10 @@ impl Graph {
             // The outputs leave in time with the rack that the main one goes to.
             let ahead = s.rack.ahead();
             s.outs.iter_mut().for_each(|o| o.hold(ahead));
+        }
+        for (i, s) in sources.iter().enumerate() {
+            let host = s.host.as_ref().map_or(0, |h| h.latency() as usize);
+            marks.pace(i, [s.rack.delay(), s.rack.ahead(), host]);
         }
         let tail = hosted::longest(s, cycle);
         if tail > 0 {
@@ -1413,7 +1421,8 @@ impl Playback {
                                 Some(turning) => turning,
                                 None => {
                                     let turning = replacement.marks.against(&graph.marks);
-                                    if startup.is_none() && !turning.is_empty() {
+                                    let leaps = startup.is_none() && graph.finish(&mut replacement);
+                                    if startup.is_none() && !turning.is_empty() || leaps {
                                         graph.veil(&turning, [1., 0.]);
                                         next = Some((replacement, media, turning));
                                         break;
@@ -1432,11 +1441,7 @@ impl Playback {
                                     .cursor
                                     .seek(frame)
                                     .map_err(|_| anyhow!("Replacement cursor outside project"))?;
-                                if let (Some(new), Some(old)) =
-                                    (&mut replacement.router, &mut graph.router)
-                                {
-                                    new.adopt(old);
-                                }
+                                replacement.adopt_router(&mut graph);
                                 replacement.inherit(&graph);
                                 replacement.watch(&watched);
                                 replacement.crew_from(&mut graph);

@@ -689,6 +689,9 @@ impl Graph {
                 std::mem::swap(&mut new.mouth, &mut old.mouth);
                 new.mouth.iter_mut().for_each(|m| m.resume());
             }
+            if !new.rack.take_over(&mut old.rack) {
+                new.soft.begin(new.rack.delay() + BLOCK);
+            }
             // Curves go on from where they are, on the same parameters.
             new.synth.adopt(&mut old.synth);
             let mut lines = vec![];

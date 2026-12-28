@@ -298,6 +298,15 @@ impl Turning {
     }
 }
 impl Marks {
+    /// How late the devices of a track are, which has to be another track for
+    /// the listener as well: it goes on at another moment.
+    pub fn pace(&mut self, track: usize, late: [usize; 3]) {
+        if late != [0; 3] {
+            let mut hash = DefaultHasher::new();
+            (self.tracks[track], late).hash(&mut hash);
+            self.tracks[track] = hash.finish();
+        }
+    }
     /// Where this state differs from another one.
     pub fn against(&self, old: &Self) -> Turning {
         let pairs = self.tracks.iter().zip(&old.tracks).enumerate();

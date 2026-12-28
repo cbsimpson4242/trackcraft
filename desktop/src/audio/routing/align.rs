@@ -36,27 +36,44 @@ pub(super) struct Waits {
 }
 
 impl Waits {
-    /// Take over what is under way where the same wait goes on.
-    pub fn adopt(&mut self, old: &mut Self) {
+    /// Every wait beside the one that it takes the place of, and how many frames
+    /// more than before are run ahead of what comes out of it. `more` are those
+    /// of the whole mix, which only its last waits are behind.
+    fn pairs(
+        &mut self,
+        old: &mut Self,
+        more: usize,
+        f: &mut dyn FnMut(&mut Wait, &mut Wait, usize),
+    ) {
         let ([a, b], [c, d]) = (&mut old.early, &mut self.early);
-        let pairs = [
+        let within = [
             (c, a),
             (d, b),
             (&mut self.out, &mut old.out),
             (&mut self.key, &mut old.key),
             (&mut self.hear, &mut old.hear),
-            (&mut self.stem, &mut old.stem),
-            (&mut self.cue, &mut old.cue),
         ];
-        for (new, old) in pairs
-            .into_iter()
-            .chain(self.sends.iter_mut().zip(&mut old.sends))
-            .chain(self.ears.iter_mut().zip(&mut old.ears))
-        {
-            if new.frames() == old.frames() {
-                std::mem::swap(new, old);
+        let within = within.into_iter();
+        let within = within.chain(self.sends.iter_mut().zip(&mut old.sends));
+        let within = within.chain(self.ears.iter_mut().zip(&mut old.ears));
+        within.for_each(|(new, old)| f(new, old, 0));
+        f(&mut self.stem, &mut old.stem, more);
+        f(&mut self.cue, &mut old.cue, more);
+    }
+    /// Take over what is under way.
+    pub fn adopt(&mut self, old: &mut Self, more: usize) {
+        self.pairs(old, more, &mut |new, old, more| new.adopt(old, more));
+    }
+    /// End softly wherever the sound will leap. True if it does anywhere.
+    pub fn finish(&mut self, new: &mut Self, more: usize) -> bool {
+        let mut any = false;
+        new.pairs(self, more, &mut |new, old, more| {
+            if new.leaps(old, more) {
+                old.finish();
+                any = true;
             }
-        }
+        });
+        any
     }
 }
 
@@ -355,6 +372,27 @@ impl Ahead {
     }
 }
 impl Graph {
+    /// How many frames more than `old` this one runs ahead of what is heard.
+    fn more(&self, old: &Self) -> usize {
+        let known = old.ahead.blocks.iter().flatten().count();
+        self.ahead.blocks.len().saturating_sub(known) * BLOCK
+    }
+    /// Before another graph takes over, end softly wherever it goes on at
+    /// another moment than this one. True if it does anywhere.
+    pub(in crate::audio) fn finish(&mut self, new: &mut Self) -> bool {
+        let more = new.more(self);
+        match (&mut self.router, &mut new.router) {
+            (Some(old), Some(new)) => old.finish(new, more),
+            _ => false,
+        }
+    }
+    /// What is under way on the buses goes on in this graph.
+    pub(in crate::audio) fn adopt_router(&mut self, old: &mut Self) {
+        let more = self.more(old);
+        if let (Some(new), Some(old)) = (&mut self.router, &mut old.router) {
+            new.take_over(old, more);
+        }
+    }
     /// Frames of the mix that are under way behind the cursor.
     pub(in crate::audio) fn lead(&self) -> usize {
         self.ahead.blocks.len() * BLOCK
