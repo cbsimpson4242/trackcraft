@@ -22,6 +22,8 @@ pub mod commands;
 mod control;
 #[path = "studio/controls.rs"]
 pub mod controls;
+#[path = "studio/displays.rs"]
+pub mod displays;
 #[cfg(test)]
 #[path = "studio/draw_tests.rs"]
 mod draw_tests;
@@ -114,6 +116,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
+#[path = "studio/windows.rs"]
+pub mod windows;
 #[path = "studio/wires.rs"]
 mod wires;
 pub use midi::{
@@ -233,6 +237,7 @@ pub struct Studio {
     playing: piano::Piano,
     manners: manners::Manners,
     shelf: projects::Shelf,
+    windows: windows::Windows,
     layout: layout::Layout,
     arrange: arrange::Arrange,
     inspector: inspector::Inspector,
@@ -358,6 +363,7 @@ impl Studio {
             playing: Default::default(),
             manners: Default::default(),
             shelf: Default::default(),
+            windows: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
             inspector: Default::default(),
@@ -588,6 +594,7 @@ impl Studio {
         self.wave_tick()?;
         self.roll_tick();
         self.piano_tick();
+        self.windows_tick();
         self.help_tick();
         self.midi_tick()
     }
@@ -748,6 +755,9 @@ impl Studio {
         if let Some(hit) = self.hit(x, y) {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
+            }
+            if let Action::Window(part) = hit.action {
+                return self.window_part(part, y);
             }
             if let Action::Help(part) = hit.action {
                 return self.help_press(part, x);

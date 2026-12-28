@@ -618,7 +618,7 @@ impl Studio {
     /// Width that the panel takes at the right.
     pub fn browser_width(&self) -> f32 {
         match self.browser.shown {
-            Some(Place::Panel) => crate::workspace::browser::PANEL,
+            Some(Place::Panel) if self.windows.works() => crate::workspace::browser::PANEL,
             _ => 0.,
         }
     }
@@ -647,6 +647,7 @@ impl Studio {
         self.trial_end();
         self.desk.palette = None;
         self.desk.editor = None;
+        let place = self.browser_seat(place);
         self.browser_takes_keys();
         self.browser_start();
         let b = &mut self.browser;
@@ -722,7 +723,7 @@ impl Studio {
         self.browser_ask();
     }
     fn browser_shown_rows(&self) -> usize {
-        let h = self.desk.height;
+        let h = self.windows.whole_height(self.desk.height);
         match self.browser.shown {
             Some(Place::Popup) => popup_rows(h),
             _ => panel_rows(self.panel_height()),
@@ -741,7 +742,8 @@ impl Studio {
     pub(super) fn browser_tick(&mut self) -> Result<()> {
         if let Some(l) = &self.browser.library {
             l.quiet(self.play.is_some() || self.busy());
-            if self.browser.shown.is_some() && self.browser.listed != l.number() {
+            let shown = self.browser.shown.is_some() || self.windows.browses();
+            if shown && self.browser.listed != l.number() {
                 self.browser_again();
             }
         }
@@ -933,8 +935,9 @@ impl Studio {
                     ensure!(!self.capturing(), commands::TAKING);
                 }
                 self.trial_end();
+                let place = self.browser_seat(place);
                 self.browser.goal = None;
-                self.browser.shown = Some(place);
+                (self.browser.shown, self.browser.keys) = (Some(place), true);
                 self.status = opened(place).into();
                 self.browser_step();
                 self.browser.settled = None;

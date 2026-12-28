@@ -23,6 +23,9 @@ pub enum Scope {
     Ghosts,
     /// Devices and containers that can be put into a chain.
     Devices,
+    /// Where a panel can go, and the display profiles.
+    Panels,
+    Displays,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -38,6 +41,8 @@ impl Scope {
             Self::Keys => "Key at the playhead   •   Type a root and a scale, like D Dorian",
             Self::KeyHere => "Key from the playhead on   •   Type a root and a scale",
             Self::Devices => "Devices and containers   •   Enter adds one",
+            Self::Panels => "Windows   •   Enter moves the panel with the keys",
+            Self::Displays => "Display profiles   •   Enter shows one",
             Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
         }
     }
@@ -160,6 +165,7 @@ impl Studio {
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
             Scope::Devices => self.nest_entries(why),
+            Scope::Panels | Scope::Displays => self.window_entries(scope),
         }
     }
     /// The row to begin on.
@@ -177,6 +183,7 @@ impl Studio {
             }
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
             Scope::Devices => self.nest_start(),
+            Scope::Displays => self.window_entry_start(),
             _ => 0,
         }
     }
@@ -230,6 +237,7 @@ impl Studio {
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
             Scope::Devices => self.nest_run(n),
+            Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
         }
     }
 }

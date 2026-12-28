@@ -293,6 +293,37 @@ fn armed_tracks_record_their_own_inputs_where_they_were_played() -> Result<()> {
     Ok(())
 }
 
+/// A window that closes, is lost or changes its panels is no reason to stop.
+#[test]
+fn windows_come_and_go_while_a_take_is_recorded() -> Result<()> {
+    let mut r = Rig::new(vec![track("Voice", 192_000, |_| 0.4)])?;
+    r.now.session.tracks[0].lane.record.input = Input::Mono(0);
+    r.window_open(3)?;
+    let ids = r.window_ids();
+    r.window_enter(ids[0]);
+    r.arm(&[0])?;
+    r.toggle_record()?;
+    r.until(30_000)?;
+    r.window_close(ids[2])?;
+    r.until(60_000)?;
+    r.window_enter(ids[1]);
+    r.window_lost(ids[1]);
+    assert!(r.recording() && r.window_ids().len() == 1);
+    r.until(90_000)?;
+    r.window_open(2)?;
+    r.windows_use("triple")?;
+    r.until(120_000)?;
+    assert!(r.recording());
+    let end = r.play.as_ref().unwrap().performed();
+    r.finish()?;
+    let x = r.plays(0, 0, 192_000);
+    for at in 300..end - 300 {
+        assert_eq!(x[at as usize], sung(at as i64), "at {at}");
+    }
+    assert_eq!(r.undo.len(), 1);
+    Ok(())
+}
+
 #[test]
 fn nobody_armed_makes_a_new_track_and_the_song_goes_on_past_its_end() -> Result<()> {
     let mut r = Rig::new(vec![])?;

@@ -71,7 +71,25 @@ struct Turn {
     step: Option<u64>,
 }
 
+/// What every window that shows the list has for itself. What is chosen in it
+/// is the same in all of them.
+#[derive(Default)]
+pub struct Sight {
+    focus: bool,
+    scroll: usize,
+    fits: std::cell::Cell<usize>,
+    seen: Option<(usize, Option<(Way, Item)>)>,
+    held: Option<panel::Held>,
+}
 impl Nest {
+    pub(super) fn trade(&mut self, s: &mut Sight) {
+        use std::mem::swap;
+        swap(&mut self.focus, &mut s.focus);
+        swap(&mut self.scroll, &mut s.scroll);
+        swap(&mut self.fits, &mut s.fits);
+        swap(&mut self.seen, &mut s.seen);
+        swap(&mut self.held, &mut s.held);
+    }
     /// What was chosen in the list for this track, once something was.
     pub(super) fn chosen(&self, track: usize) -> Option<Item> {
         self.cursor.filter(|_| self.of == track).map(|c| c.1)

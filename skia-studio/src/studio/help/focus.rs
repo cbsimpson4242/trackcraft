@@ -381,6 +381,15 @@ impl Studio {
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),
             Action::Resize => command("view.dock-shorter"),
             Action::Project(_) => page("page.tabs".into()),
+            Action::Window(part) => page(
+                match part {
+                    windows::Part::Panel | windows::Part::Pane(_) | windows::Part::Divider(_) => {
+                        "page.windows"
+                    }
+                    _ => "panel.touch",
+                }
+                .into(),
+            ),
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),

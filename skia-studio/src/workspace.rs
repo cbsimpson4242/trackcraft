@@ -67,6 +67,8 @@ mod sampler;
 mod tabs;
 #[path = "workspace/takes.rs"]
 mod takes;
+#[path = "workspace/window.rs"]
+pub mod window;
 
 /// Track identity, shared by headers, clips, mixer and notes.
 const COLORS: [u32; 6] = [ORANGE, TEAL, BLUE, VIOLET, PINK, GREEN];
@@ -112,6 +114,23 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     // The piano keys take their room from everything but the status line.
     let whole = h;
     let h = h - if v.piano.panel { PIANO } else { 0. };
+    panels(d, v, w, h);
+    tabs::draw(d, v, w);
+    below(d, PROJECTS, |d| header(d, v, w));
+    if v.piano.panel {
+        piano::draw(d, v, 0., h - FOOT, w, PIANO);
+    }
+    let h = whole;
+    footer(d, v, w, h - FOOT);
+    browser::over(d, v, w, h);
+    browser::carried(d, v);
+    // The help explains what lies below it, also the window of the browser.
+    help::draw(d, v, w, h);
+    entry::draw(d, v, w, h);
+    palette::draw(d, v, w, h);
+}
+/// What lies between the header and the status line.
+fn panels(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let left = v.layout.left();
     // The browser takes its room at the right of the work.
     let side = v.studio.browser_width();
@@ -123,6 +142,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             modulation::page_marks(d, v, first);
             modulation::strip(d, v, x, w - x - side, h - FOOT - row);
         }
+        window::button(d, v, w - 34. - side, TOP + 10.);
         inspector::draw(d, v, TOP, h - FOOT - TOP);
     } else {
         let split = h - FOOT - dock(h, v.dock_height, v.layout.least());
@@ -131,22 +151,13 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             rows::arrangement(d, v, left + 1., TOP, w - left - 1. - side, split - TOP);
             inspector::draw(d, v, TOP, split - TOP);
         }
-        lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
-        divider(d, v, w, split);
+        // A window may have its pages elsewhere.
+        if split < h - FOOT {
+            lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
+            divider(d, v, w, split);
+        }
     }
     browser::panel(d, v, w);
-    tabs::draw(d, v, w);
-    below(d, PROJECTS, |d| header(d, v, w));
-    if v.piano.panel {
-        piano::draw(d, v, 0., h - FOOT, w, PIANO);
-    }
-    let h = whole;
-    footer(d, v, w, h - FOOT);
-    browser::over(d, v, w, h);
-    // The help explains what lies below it, also the window of the browser.
-    help::draw(d, v, w, h);
-    entry::draw(d, v, w, h);
-    palette::draw(d, v, w, h);
 }
 /// Draw something further down, by whole pixels so that it stays sharp.
 fn below(d: &mut Draw<'_>, by: f32, draw: impl FnOnce(&mut Draw<'_>)) {
@@ -159,11 +170,14 @@ fn below(d: &mut Draw<'_>, by: f32, draw: impl FnOnce(&mut Draw<'_>)) {
     d.hits[first..].iter_mut().for_each(|h| h.y += by);
 }
 /// Dock height including its divider. Zero asks for the automatic size, less
-/// for so much more than that, and infinity for all there is. Otherwise the
-/// arrangement keeps `least`.
+/// for so much more than that, and infinity for all there is, or for none if it
+/// is negative. Otherwise the arrangement keeps `least`.
 pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     if want == f32::INFINITY {
         return h - FOOT - TOP;
+    }
+    if want == f32::NEG_INFINITY {
+        return 0.;
     }
     let most = (h - FOOT - TOP - least).max(DOCK_MIN);
     let want = if want > 0. {
@@ -772,11 +786,14 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.shade(0., 0., w, HEADER - 1., HEADER_TOP, HEADER_LOW);
     d.rect(0., 0., w, 1., 0., BAR_SHINE);
     d.rect(0., HEADER - 1., w, 1., 0., INK);
-    d.rect(12., 14., 24., 24., 5., INK);
-    d.rect(12., 13., 24., 24., 5., HOT);
-    d.rect(12., 14., 24., 23., 5., RED);
-    for (x, h) in [(17., 7.), (20., 14.), (23., 5.), (26., 11.), (29., 7.)] {
-        d.rect(x, 25.5 - h / 2., 2., h, 1., LOGO_INK);
+    // The transport needs its place in the smallest window.
+    if w >= 1024. {
+        d.rect(12., 14., 24., 24., 5., INK);
+        d.rect(12., 13., 24., 24., 5., HOT);
+        d.rect(12., 14., 24., 23., 5., RED);
+        for (x, h) in [(17., 7.), (20., 14.), (23., 5.), (26., 11.), (29., 7.)] {
+            d.rect(x, 25.5 - h / 2., 2., h, 1., LOGO_INK);
+        }
     }
 
     // Right group first, so the transport can yield to it.
@@ -937,6 +954,9 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     }
 
     let room = left - 14. - 46.;
+    if room < 74. {
+        return;
+    }
     d.bold(46., 19., 13., "TrackCraft", TEXT);
     let title = fit(d, v.title, 11., room - 14.);
     d.text(46., 35., 11., &title, MID);
@@ -1084,7 +1104,8 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         button(d, v, a, at, cy, bw, h, label, lit, on);
         at += bw + if a == Action::Snap { 12. } else { 4. };
     }
-    let mut rx = x + w - 8. - 28. * 5. - 20.;
+    window::button(d, v, x + w - 34., y + 5.);
+    let mut rx = x + w - 38. - 28. * 5. - 20.;
     at += rows::key_button(d, v, at + 8., cy, h, rx - at - 24.);
     if let Some(c) = clip {
         let info = match v.arrange.range.filter(|_| timed) {
@@ -1666,16 +1687,17 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.rect(0., y, w, 1., 0., BAR_EDGE);
     d.rect(0., y + 30., w, 1., 0., INK);
     let end = tabs(d, v, w, y);
-    if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 88.) {
+    if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 116.) {
         let mut label = t.lane.name.clone();
         if let Some(range) = device::range(v, w).filter(|_| v.tab == Tab::Devices) {
             label = format!("{range}, {label}");
         }
-        let name = fit(d, &label, 11., (w - end - 48.).min(320.));
-        let x = w - 14. - d.measure(&name, 11.);
+        let name = fit(d, &label, 11., (w - end - 76.).min(320.));
+        let x = w - 42. - d.measure(&name, 11.);
         d.text(x, y + 16., 11., &name, TEXT);
         d.rect(x - 14., y + 12., 8., 8., 2., hue(v, i));
     }
+    window::button(d, v, w - 34., y + 4.);
     let (y, h) = (y + 31., h - 31.);
     let row = v.studio.sway_strip();
     let h = if row { h - STRIP } else { h };
@@ -1697,7 +1719,7 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
     // Long keys stay out of the narrow tabs. The status line names them.
     let short = |tab| {
         let key = key_of(v, Action::Tab(tab));
-        if key.chars().count() > 3 {
+        if key.chars().count() > 3 || w < 1100. {
             String::new()
         } else {
             key
@@ -2296,6 +2318,7 @@ fn hint(a: Action) -> &'static str {
         Action::Arrange(part) => rows::describe(part),
         Action::Strip(part) => mixer::describe(part),
         Action::Project(part) => tabs::describe(part),
+        Action::Window(part) => crate::studio::windows::describe(part),
         Action::Piano(part) => piano::describe(part),
         Action::Inspect(part) => inspector::describe(part),
         _ => "Use this control",

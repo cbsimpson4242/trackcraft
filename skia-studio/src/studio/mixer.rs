@@ -453,7 +453,7 @@ impl Studio {
     /// Something in the mixer still moves by itself.
     pub(super) fn mixer_active(&self) -> bool {
         let live = |l: &Level| l.hold > 0.001;
-        self.mixer_shown()
+        (self.mixer_shown() || self.windows.others().any(|o| o.mixes()))
             && (live(&self.mixer.master)
                 || self.mixer.tracks.iter().any(live)
                 || self.mixer.buses.iter().any(|b| live(&b.1)))

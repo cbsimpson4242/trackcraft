@@ -37,7 +37,9 @@ pub fn panel_rows(h: f32) -> usize {
     ((h - HEAD_PANEL - details(h) - 2.) / ROW).max(1.) as usize
 }
 fn popup_height(h: f32) -> f32 {
-    (h.max(LEAST) - 48.).min(820.)
+    // Before the first drawing nobody knows how high the window is.
+    let h = if h < 300. { LEAST } else { h };
+    (h - 48.).min(820.)
 }
 pub fn popup_rows(h: f32) -> usize {
     ((popup_height(h) - HEAD_POPUP - FOOT_POPUP - 4.) / ROW).max(1.) as usize
@@ -49,7 +51,7 @@ pub fn value_rows() -> usize {
 
 /// The panel at the right, below the header.
 pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
-    if v.studio.browser.shown != Some(Place::Panel) {
+    if v.studio.browser.shown != Some(Place::Panel) || v.studio.browser_width() == 0. {
         return;
     }
     let (x, y, h) = (d.px(w - PANEL), TOP, v.studio.panel_height());
@@ -161,7 +163,12 @@ pub(super) fn over(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         cover(d, w, h);
         fields(d, v, form, room, h);
     }
-    if let Some(c) = b.carry.as_ref().filter(|c| c.begun) {
+}
+/// A result on its way, over the panel that it would be put in.
+pub(super) fn carried(d: &mut Draw<'_>, v: &View<'_>) {
+    let b = &v.studio.browser;
+    let here = v.studio.carried_here();
+    if let Some(c) = b.carry.as_ref().filter(|c| c.begun && here) {
         if let Some((_, h)) = c.goal {
             d.rect(h.x, h.y, h.w, 2., 0., RED);
             d.rect(h.x, h.y + h.h - 2., h.w, 2., 0., RED);

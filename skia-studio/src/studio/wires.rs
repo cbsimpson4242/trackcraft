@@ -707,7 +707,7 @@ impl Studio {
             }
         }
         self.pass_tick()?;
-        if self.wires.open && self.tab == Tab::Tools(0) {
+        if self.wires_shown() {
             self.wires_look();
         }
         let report = self.wires.rig.report();
@@ -749,11 +749,15 @@ impl Studio {
     pub(super) fn wires_active(&self) -> bool {
         self.wires.stirred || self.wires.probe.is_some()
     }
+    /// The page is on show in some window.
+    fn wires_shown(&self) -> bool {
+        self.wires.open && self.tab == Tab::Tools(0) || self.windows.others().any(|o| o.listens())
+    }
     fn wires_stir(&mut self) {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut all = DefaultHasher::new();
         self.status.hash(&mut all);
-        if self.wires.open && self.tab == Tab::Tools(0) {
+        if self.wires_shown() {
             for t in self.wires_tools() {
                 (t.label, t.value, t.active).hash(&mut all);
             }
