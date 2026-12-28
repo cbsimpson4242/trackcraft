@@ -113,7 +113,7 @@ Go to the place where the slowing begins, and add a point. Then add another one 
 Put the playhead in the bar that is different and press <meter.add>. Type 7/8, for example. All bars from here on have this length, so add another change where the old meter returns.
 ## What to check afterwards
 - Recordings keep their speed unless they follow the tempo. Turn that on for loops, with “Fit to tempo” on the [page.stretch|Stretch markers page].
-- Echoes, modulators and other timings that are set in beats follow the curve by themselves.
+- Echoes, modulators and other timings that are set in beats follow the curve by themselves. Those in milliseconds or hertz, such as an arpeggio in free time, take as long as before.
 - Undo takes each step back, with everything that moved along.
 
 # guide.bounce

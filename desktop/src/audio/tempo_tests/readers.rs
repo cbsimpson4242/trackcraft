@@ -288,9 +288,41 @@ fn note_effects_keep_to_the_curve() -> Result<()> {
     Ok(())
 }
 
+/// The settings that came later, away from where they rest.
+#[test]
+fn later_ways_of_note_effects_keep_to_the_curve() -> Result<()> {
+    use notefx::Kind;
+    let all: [(Kind, &[(&str, i16)]); 10] = [
+        (Kind::Arpeggiator, &[("Timing", 1), ("Step time", 90)]),
+        (Kind::Arpeggiator, &[("Timing", 2), ("Speed", 90)]),
+        (Kind::Arpeggiator, &[("More orders", 4), ("Vary time", 40)]),
+        (Kind::Chord, &[("Spread", 80), ("Spread order", 2)]),
+        (Kind::Echo, &[("Next gap", 60), ("Vary time", 30)]),
+        (Kind::Echo, &[("Next gap", 150), ("Endless", 2)]),
+        (Kind::Repeats, &[("Timing", 1), ("Step time", 90)]),
+        (Kind::Repeats, &[("Accents", 1), ("Stop after", 5)]),
+        (Kind::Length, &[("Start", 1), ("Mode", 1)]),
+        (Kind::Latch, &[("One at a time", 1)]),
+    ];
+    let mut v = Verdict::new("ways of note effects", 0.05);
+    for (kind, settings) in some(all.into_iter()) {
+        let mut d = notefx::Device::new(kind);
+        for (name, value) in settings {
+            let at = kind.specs().iter().position(|s| s.name == *name);
+            d.values[at.with_context(|| format!("no {name}"))?] = *value;
+        }
+        let mut q = tune()?;
+        q.fx = notefx::Chain(vec![d]);
+        let t = session::sequence_track("Keys".into(), q, Voice::Saw, 0, &[])?;
+        v.take(&format!("{kind:?} {settings:?}"), &alone(t), false);
+    }
+    v.end(10);
+    Ok(())
+}
+
 #[test]
 fn instruments_keep_to_the_curve() -> Result<()> {
-    use instruments::{Kind, Patch, Way, Zone};
+    use instruments::{Kind, Patch, Pick, Way, Zone};
     let mut v = Verdict::new("instruments", 0.04);
     for kind in some(Kind::ALL.into_iter()) {
         let layout = kind.layout();
@@ -315,7 +347,10 @@ fn instruments_keep_to_the_curve() -> Result<()> {
         } else {
             &[Way::Repitch]
         };
-        for &way in ways {
+        // A zone plays all of its loop, or one of its slices after the other.
+        let turns = if kind == Kind::Sampler { 2 } else { 1 };
+        let ways = (0..turns).flat_map(|k| ways.iter().map(move |way| (*way, k == 1)));
+        for (way, slices) in ways {
             let (mut patch, mut bank) = (patch.clone(), vec![]);
             if kind == Kind::Sampler {
                 let sound: Vec<f32> = (0..RATE as usize * 4)
@@ -328,6 +363,10 @@ fn instruments_keep_to_the_curve() -> Result<()> {
                 patch.set("motion.tempo", 1.);
                 let mut z = Zone::new("Loop".into(), 0, RATE as u64 * 2, 57);
                 (z.way, z.beats) = (way, 4.);
+                if slices {
+                    z.pick = Pick::Turn;
+                    z.marks = (1..4).map(|i| i * RATE as u64 / 2).collect();
+                }
                 patch.zones = vec![z];
             }
             let mut q = tune()?;
@@ -337,7 +376,7 @@ fn instruments_keep_to_the_curve() -> Result<()> {
             }
             q.play_with(patch);
             let t = session::sequence::instrument_track("Notes".into(), q, 0, bank)?;
-            v.take(&format!("{kind:?} {way:?}"), &alone(t), false);
+            v.take(&format!("{kind:?} {way:?} {slices}"), &alone(t), false);
         }
     }
     v.end(6);

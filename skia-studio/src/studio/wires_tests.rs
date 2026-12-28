@@ -952,3 +952,122 @@ fn a_pass_in_real_time_writes_aiff() -> Result<()> {
     }
     Ok(())
 }
+
+/// An evening with all of it: a tempo that winds, a cue and a preview on the
+/// headphones while the song plays, a bounce in place, and a file that opens as
+/// what was heard.
+#[test]
+fn a_song_that_winds_is_cued_previewed_bounced_saved_and_opened_again() -> Result<()> {
+    use crate::session::{
+        notefx::{Chain, Device, Kind as Effect},
+        tempo::{parts, Meter, Point},
+        Sequence, Voice,
+    };
+    let d = Double::new(8, 4);
+    d.bench().tape = Some(vec![]);
+    let mut seq = Sequence::new(120, 2);
+    for i in 0..8 {
+        seq.toggle(i * 480, 50 + i as u8, 460, 100)?;
+    }
+    // Steps in milliseconds, echoes on beats and slower ones after them.
+    let mut fx = [Device::new(Effect::Arpeggiator), Device::new(Effect::Echo)];
+    for (d, name, value) in [(0, "Timing", 1), (0, "Step time", 90), (1, "Next gap", 130)] {
+        let d: &mut Device = &mut fx[d];
+        let at = d.kind.specs().iter().position(|s| s.name == name);
+        d.values[at.unwrap()] = value;
+    }
+    seq.fx = Chain(fx.into());
+    let keys = session::sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
+    let song = vec![track("Song", 200_000, |n| noise(n) / 4.), keys];
+    let mut a = desk(d, song)?;
+    let point = |beat: f64, bpm: f64, ramp: bool| Point {
+        at: parts(beat),
+        bpm: bpm.into(),
+        ramp,
+    };
+    let meter = |beat: f64, over: u8, under: u8| Meter {
+        at: parts(beat),
+        over,
+        under,
+    };
+    let s = &mut a.app.now.session;
+    s.retime(
+        &[
+            point(0., 90., true),
+            point(4., 160., true),
+            point(6., 110., false),
+        ],
+        &[meter(0., 3, 4), meter(3., 5, 8)],
+    )?;
+    s.refit_audio()?;
+    s.tracks[1].lane.routing.cue = true;
+    assert!(s.tracks[1].flows());
+
+    // The cue goes to the headphones, and the song to the speakers alone.
+    a.app.open_monitors()?;
+    a.press("Headphones", "Heard", 1)?;
+    let phones = a.section().phones.jack;
+    while a.section().cue != Some(phones) {
+        a.press("For all", "Preview on", 1)?;
+    }
+    a.press("Headphones", "Heard", 1)?;
+    assert!(!a.section().phones.on);
+    a.app.start_playing()?;
+    a.run(20_000)?;
+    let there = a.tape(phones.first());
+    assert!(there.iter().any(|x| x.abs() > 1e-4), "no cue");
+    // A preview joins it on the next beat, and leaves the speakers alone.
+    a.app.hear_track(audio::automation::Owner::Track(0))?;
+    let until = Instant::now() + Duration::from_secs(30);
+    while a.app.hearing().is_none_or(|h| h.1 <= 0.) {
+        assert!(Instant::now() < until, "never heard: {}", a.status);
+        std::thread::sleep(Duration::from_millis(5));
+        a.run(1_024)?;
+    }
+    a.app.pause()?;
+    let heard = a.tape(0);
+    let whole = a.mix()?;
+    let from = heard.iter().position(|x| *x != 0.).unwrap();
+    let first = whole.iter().step_by(2).position(|x| *x != 0.).unwrap();
+    for n in 0..18_000 {
+        let (x, y) = (heard[from + n], whole[2 * (first + n)]);
+        assert!((x - y).abs() < 1e-5, "{n}: {x} is not {y}");
+    }
+
+    // In place, it is as it was: neither the cue nor the preview is in it.
+    a.app.show_track(1)?;
+    a.app.arrange.on = arrange::On::Tracks;
+    a.app.bounce_go(bounce::Way::Inside)?;
+    a.through()?;
+    assert_eq!(a.undo.len(), 1, "{}", a.status);
+    let t = &a.now.session.tracks[1];
+    assert!(t.lane.routing.cue && !t.flows());
+    // An export ends with the last clip, which now has the last echoes as well.
+    let print = a.mix()?;
+    assert!(print.len() >= whole.len());
+    alike(&print[..whole.len()], &whole);
+
+    // Saved, gone without a word, and opened again.
+    let file = a.dir.path().join("Evening.tcs");
+    a.now.session.save(&file, false)?;
+    let (last, mix) = (a.now.session.clone(), a.mix()?);
+    let mut b = Studio::from_session(Session::open(&file)?, "Again".into());
+    b.tick()?;
+    let new = &b.now.session;
+    assert_eq!((new.points(), new.meters()), (last.points(), last.meters()));
+    assert!(new
+        .tracks
+        .iter()
+        .zip(&last.tracks)
+        .all(|(a, b)| a.lane == b.lane));
+    let out = a.dir.path().join("again.wav");
+    render(new, &out, Options::default(), &Default::default())?;
+    let again: Vec<f32> = hound::WavReader::open(&out)?
+        .samples::<f32>()
+        .collect::<Result<_, _>>()?;
+    assert!(again == mix, "the file sounds different");
+    let other = a.dir.path().join("Again.tcs");
+    new.save(&other, false)?;
+    assert!(std::fs::read(&file)? == std::fs::read(&other)?);
+    Ok(())
+}

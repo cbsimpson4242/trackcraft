@@ -267,6 +267,12 @@ fn a_sampler_brings_its_samples_whichever_way_it_plays() {
         (p.zones[0].high, p.zones[1].low) = (60, 61);
         p.zones[0].repeat = Some((4000, 9000));
         p.zones.iter_mut().for_each(|z| z.way = way);
+        // Slices with their pitches, and a group with settings of its own.
+        let z = &mut p.zones[1];
+        (z.pick, z.tuned, z.group) = (instruments::Pick::Turn, true, 2);
+        z.marks = vec![5_000, 9_000];
+        z.tones = vec![(z.start, 5_730), (5_000, 6_215)];
+        assert!(p.set("group2.level", -4.) && p.set("partials.snap", 50.));
         let s = plays(p, bank.clone());
         voice_returns(&s, &format!("{way:?}"));
         let new = moved(&s, Which::Voice, silent_like(&s), "samples");
@@ -363,6 +369,7 @@ fn every_note_effect_comes_back_with_every_setting() {
         }
         for (k, s) in d.pattern().iter_mut().enumerate() {
             s.velocity = 20 + k as u8;
+            s.skip = kind == notefx::Kind::Arpeggiator && k % 3 == 1;
         }
         if kind == notefx::Kind::Retune {
             d.scale = Some(notefx::ScaleFile {

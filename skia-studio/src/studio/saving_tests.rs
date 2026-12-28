@@ -730,3 +730,37 @@ fn projects_of_every_stage_are_saved_back_to_the_same_bytes() -> Result<()> {
     }
     Ok(())
 }
+
+/// Whoever only looks around has nothing to lose, so nothing is kept for them.
+#[test]
+fn an_untouched_start_leaves_nothing_to_recover() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut a = home(root, true)?;
+    let copies = root.join("music/Recovery");
+    for page in [
+        "go.cue",
+        "bounce.page",
+        "go.launcher",
+        "help.manual",
+        "go.audio",
+    ] {
+        a.perform(commands::index(page))?;
+        a.refresh_tools(740.);
+        autosave(&mut a)?;
+        assert!(!a.dirty() && names(&copies).is_empty(), "{page}");
+    }
+    // The same for a project that was only opened.
+    let file = root.join("Song.tcs");
+    wide(3)?.now.session.save(&file, false)?;
+    let before = fs::read(&file)?;
+    a.open_project(&file)?;
+    settle(&mut a)?;
+    autosave(&mut a)?;
+    assert!(!a.dirty() && names(&copies).is_empty());
+    drop(a);
+    assert!(fs::read(&file)? == before);
+    let b = home(root, true)?;
+    assert!(b.desk.ask.is_none());
+    Ok(())
+}
