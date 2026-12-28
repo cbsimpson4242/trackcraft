@@ -597,17 +597,14 @@ impl Studio {
             tool(
                 "Displays",
                 "Profile",
-                self.profile_name(),
+                // The heading says what they are about.
+                self.profile_name().replacen(" display", "", 1),
                 !self.windows.name.is_empty(),
             ),
             tool(
                 "Displays",
                 "Fewer displays",
-                if fold {
-                    "Fold into main"
-                } else {
-                    "Keep windows"
-                },
+                if fold { "Fold in" } else { "Keep" },
                 fold,
             ),
         ]

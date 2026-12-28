@@ -29,6 +29,10 @@ pub(super) fn deepen(d: &mut Dice, p: &mut Patch) {
 }
 /// Songs of nothing else, under a key that changes, with one way to play each.
 fn sliced(seed: u64) -> Result<(Session, usize)> {
+    sliced_with(seed, |_| ())
+}
+/// The same with something else about their samplers.
+fn sliced_with(seed: u64, change: impl Fn(&mut Patch)) -> Result<(Session, usize)> {
     let d = &mut Dice::new(seed);
     let mut s = Session::default();
     s.tonal.set(0, Some(session::key::Key::new(0, 0)));
@@ -42,6 +46,7 @@ fn sliced(seed: u64) -> Result<(Session, usize)> {
         deepen(d, &mut p);
         p.zones.iter_mut().for_each(|z| z.way = way);
         p.set("partials.snap", 80.);
+        change(&mut p);
         let live = d.one(2);
         let mut seq = notes(d, live);
         seq.play_with(p);
@@ -80,27 +85,77 @@ fn slices_and_groups_sound_the_same_live_exported_and_on_any_threads() -> Result
 #[test]
 fn slices_and_groups_take_nothing_from_the_heap() -> Result<()> {
     for seed in 80..if SLOW { 81 } else { 86 } {
-        let (s, _) = sliced(seed)?;
-        let mut g = Graph::new(&s, 0, false)?;
-        g.pool = Pool::offline(1);
-        let mut buf = [[0.; 2]; BLOCK];
-        let passes = |g: &Graph| -> Vec<_> {
-            let all = g.sources.iter().filter_map(|s| s.notes.as_ref());
-            all.map(|n| n.passes()).collect()
-        };
-        let mut quiet = 0;
-        for block in 0..100 {
-            let (mut done, before) = (Ok(0), passes(&g));
-            let took = allocations(|| done = g.block(&mut buf));
-            if done? == 0 {
-                break;
-            }
-            if block >= 2 && before == passes(&g) {
-                assert_eq!(took, 0, "seed {seed}, block {block}");
-                quiet += 1;
-            }
-        }
-        assert!(quiet > 20, "seed {seed}: {quiet}");
+        stays_off_the_heap(&sliced(seed)?.0, seed)?;
     }
+    Ok(())
+}
+#[test]
+fn stacks_of_a_sampler_have_all_their_playheads_ready() -> Result<()> {
+    let all = [(90, 5., 16.), (91, 2., 8.), (92, 16., 1.), (93, 16., 64.)];
+    for (seed, stack, keys) in all.into_iter().take(if SLOW { 1 } else { 4 }) {
+        let (s, _) = sliced_with(seed, |p| {
+            p.set("stack.voices", stack);
+            p.set("voice.count", keys);
+        })?;
+        stays_off_the_heap(&s, seed)?;
+    }
+    Ok(())
+}
+/// A curve can ask for more voices than there were at first.
+#[test]
+fn a_sampler_has_room_for_as_many_voices_as_its_curves_ask_for() -> Result<()> {
+    let all = [
+        (94, "stack.voices"),
+        (95, "voice.count"),
+        (96, "more.layers"),
+    ];
+    for (seed, id) in all.into_iter().take(if SLOW { 1 } else { 3 }) {
+        let (mut s, _) = sliced_with(seed, |p| {
+            p.set("voice.count", if id == "voice.count" { 1. } else { 32. });
+            p.set("stack.voices", 1.);
+            p.set("more.layers", 1.);
+            p.zones.iter_mut().for_each(|z| {
+                (z.low, z.high, z.turn, z.chance) = (0, 127, 0, None);
+            });
+            p.set("amp_env.release", 5_000.);
+        })?;
+        for t in &mut s.tracks {
+            t.lane.curves = vec![Curve {
+                param: automation::Param::Patch {
+                    kind: I::Sampler,
+                    id: id.into(),
+                },
+                label: String::new(),
+                points: vec![
+                    Point::new(0, 0., Shape::Linear),
+                    Point::new(6_000, 1., Shape::Hold),
+                ],
+            }];
+        }
+        stays_off_the_heap(&s, seed)?;
+    }
+    Ok(())
+}
+fn stays_off_the_heap(s: &Session, seed: u64) -> Result<()> {
+    let mut g = Graph::new(s, 0, false)?;
+    g.pool = Pool::offline(1);
+    let mut buf = [[0.; 2]; BLOCK];
+    let passes = |g: &Graph| -> Vec<_> {
+        let all = g.sources.iter().filter_map(|s| s.notes.as_ref());
+        all.map(|n| n.passes()).collect()
+    };
+    let mut quiet = 0;
+    for block in 0..100 {
+        let (mut done, before) = (Ok(0), passes(&g));
+        let took = allocations(|| done = g.block(&mut buf));
+        if done? == 0 {
+            break;
+        }
+        if block >= 2 && before == passes(&g) {
+            assert_eq!(took, 0, "seed {seed}, block {block}");
+            quiet += 1;
+        }
+    }
+    assert!(quiet > 20, "seed {seed}: {quiet}");
     Ok(())
 }

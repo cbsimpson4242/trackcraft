@@ -1570,6 +1570,15 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             }
         }
         for engine in 1..KNOBS.len() * usize::from(kind == Kind::Drums) {
+            // The knobs of a sound are on the page of the pads.
+            for _ in 0..4 {
+                if a.panel.tools[0].value.contains("Pads") {
+                    break;
+                }
+                a.adjust(0, 1)?;
+                a.refresh_tools(740.);
+            }
+            assert!(a.panel.tools[0].value.contains("Pads"));
             sound(&mut a, engine)?;
             look(&a);
         }

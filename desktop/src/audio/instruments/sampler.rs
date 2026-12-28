@@ -10,7 +10,7 @@ use super::{
     params::*,
     partials::{Partials, PARTIALS},
     pieces::{self, Part, Pick, Piece, HIGHEST, KNOB},
-    voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
+    voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS, POOL},
     Program, Wave, MAX_VOICES,
 };
 use crate::{
@@ -645,8 +645,9 @@ impl Set {
             ..Self::default()
         }
     }
-    /// Make what voices need, once the settings are known.
-    pub fn prepare(&mut self) {
+    /// Make what voices need, once the settings are known. Each note starts
+    /// `stack` voices for every zone it plays.
+    pub fn prepare(&mut self, stack: usize) {
         let uses = |way: Way| self.zones.iter().any(|z| z.way == way);
         if self.zones.iter().all(|z| z.way == Way::Repitch) {
             return;
@@ -658,9 +659,15 @@ impl Set {
         });
         // As many as can sound. The chord before may still fade out, and one
         // that is struck at once starts all of its layers before it ends any.
-        let voices = self.rules.voices.clamp(8, MAX_VOICES);
-        let count = voices + voices.max(CHORD * self.overlap()) + CHORD;
+        let voices = (self.rules.voices * stack).clamp(8, MAX_VOICES);
+        let chord = CHORD * self.overlap() * stack;
+        // A host never has more than its pool at once.
+        let count = (voices + voices.max(chord)).min(POOL) + CHORD;
         self.pool = Some(Pool::new(count, bins));
+    }
+    /// Have what was made for more voices.
+    pub fn take_room(&mut self, wide: &mut Self) {
+        self.pool = wide.pool.take();
     }
     /// Most zones that one key can start.
     fn overlap(&self) -> usize {

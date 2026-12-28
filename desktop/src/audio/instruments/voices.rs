@@ -20,7 +20,7 @@ pub const MAX_VOICES: usize = 64;
 /// Most voices that one note can start of each of its layers.
 pub const MAX_STACK: usize = 16;
 /// Voices with room for those that are fading out after losing their place.
-const POOL: usize = 128;
+pub const POOL: usize = 128;
 /// Samples or pads one key can start.
 pub const LAYERS: usize = 8;
 /// Notes a mono instrument remembers while their keys are down.

@@ -522,8 +522,9 @@ impl Program {
             set,
         };
         out.refresh();
+        let stack = out.stack();
         if let Set::Sampler(s) = &mut out.set {
-            s.prepare();
+            s.prepare(stack);
         }
         Ok(out)
     }
@@ -756,6 +757,28 @@ impl Program {
     pub(crate) fn tune(&mut self, key: Option<session::key::Key>) {
         if let Set::Sampler(s) = &mut self.set {
             s.tune(key);
+        }
+    }
+    /// Have what voices need for as many as there can be while these settings
+    /// move, before anything plays.
+    pub(crate) fn make_room(&mut self, moved: &[Spot]) {
+        let layout = match self.kind {
+            Some(Kind::Sampler) => Kind::Sampler.layout(),
+            _ => return,
+        };
+        let counts = ["voice.count", "more.layers", "stack.voices"];
+        let counts = counts.map(|id| layout.find(id).map(Spot::Value));
+        let moved = moved.iter().filter(|s| counts.contains(&Some(**s)));
+        let most: Vec<_> = moved.map(|s| (*s, 1.)).collect();
+        if most.is_empty() {
+            return;
+        }
+        let mut wide = self.clone();
+        wide.turn(most.into_iter());
+        let stack = wide.stack();
+        if let (Set::Sampler(own), Set::Sampler(wide)) = (&mut self.set, &mut wide.set) {
+            wide.prepare(stack);
+            own.take_room(wide);
         }
     }
     /// Go on after a program whose voices still sound under this one.

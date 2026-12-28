@@ -939,8 +939,13 @@ impl Live {
         moving.guide(program, EPOCH as i64)
     }
     fn steer(&mut self, moving: Moving) {
+        let spots = moving.spots();
+        // Nothing plays yet, so nobody else has it.
+        if let Some(player) = Arc::get_mut(&mut self.player) {
+            player.program.iter_mut().for_each(|p| p.make_room(&spots));
+        }
         let ring = match &self.player.program {
-            Some(p) => p.longest(&moving.spots()),
+            Some(p) => p.longest(&spots),
             None => self.player.tone(Some(&moving), 0).ring(),
         };
         self.reach = self.plan.tail() + ring;
