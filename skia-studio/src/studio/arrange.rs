@@ -35,6 +35,8 @@ pub enum Part {
     Clear,
     /// Lanes with the takes of a track.
     Takes(takes::Part),
+    /// Lanes with automation, and everything about them.
+    Strand(strands::Part),
 }
 /// What the keys and menus of the arrangement do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,6 +292,7 @@ pub struct Arrange {
     /// The part of each height that is for the row itself, above its takes.
     pub own: Vec<f32>,
     pub lanes_of: takes::Lanes,
+    pub strands: strands::Lanes,
     /// Usual row height against the automatic one.
     pub zoom: f32,
     /// Height of the lanes in view.
@@ -320,6 +323,7 @@ impl Default for Arrange {
             heights: vec![],
             own: vec![],
             lanes_of: Default::default(),
+            strands: Default::default(),
             zoom: 1.,
             room: 240.,
             filter: String::new(),
@@ -382,10 +386,10 @@ impl Arrange {
                 left >= 0.
             })
             .count();
-        self.heights.len() - fit
+        (self.heights.len() - fit).min(self.heights.len().saturating_sub(1))
     }
 }
-pub(super) fn count(n: usize, what: &str) -> String {
+pub fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 /// Lowest automatic row, which still shows a clip and its name.
@@ -438,6 +442,9 @@ impl Studio {
         };
         let below: Vec<f32> = a.rows.iter().map(below).collect();
         a.heights = a.own.iter().zip(below).map(|(h, b)| h + b).collect();
+        a.heights = a
+            .strands
+            .arrange(s, &a.rows, self.tempo.height(), &a.own, &a.heights);
         self.first = self.first.min(self.arrange.last());
     }
     pub(super) fn last_row(&self) -> usize {
@@ -464,8 +471,9 @@ impl Studio {
     pub(super) fn reveal_row(&mut self, row: Row) {
         self.arrange_refresh();
         let Some(at) = self.row_of(row) else { return };
-        if at < self.first {
+        if at <= self.first {
             self.first = at;
+            self.arrange.strands.whole_row();
         }
         let a = &self.arrange;
         while self.first < at && self.first + a.shown(self.first) <= at {
@@ -553,6 +561,11 @@ impl Studio {
             }
             self.arrange.lanes_of.open = open;
         }
+        if !still {
+            let to: Vec<_> = (0..old.tracks.len()).map(track).collect();
+            self.strand_follow(&|i| to.get(i).copied().flatten());
+        }
+        let s = &self.now.session;
         let a = &mut self.arrange;
         a.clips = if clips.len() > 1 { clips } else { vec![] };
         a.tracks = if tracks.len() > 1 { tracks } else { vec![] };
@@ -792,7 +805,7 @@ impl Studio {
                 ensure!(dt != 0, "Already at the start");
                 let words = if d < 0 { "earlier" } else { "later" };
                 let label = format!("Move {} {words}", count(clips.len(), "clip"));
-                self.arrange_change(&label, |s| s.move_clips(&clips, dt, Some, false))?;
+                self.arrange_change(&label, |s| s.move_clips_along(&clips, dt, Some, false))?;
                 Ok(())
             }
             Key::Carry(d) => {
@@ -1126,7 +1139,7 @@ impl Studio {
         ensure!(!clips.is_empty(), "Select a clip first");
         let label = format!("{word} {}", count(clips.len(), "clip"));
         let last = clips[0];
-        self.arrange_change(&label, |s| s.delete_clips(&clips))?;
+        self.arrange_change(&label, |s| s.delete_clips_along(&clips))?;
         self.arrange.clips.clear();
         self.now.track = last.0;
         let left = self.now.session.tracks[last.0].lane.clips.len();
@@ -1158,7 +1171,7 @@ impl Studio {
             .context("Select a clip first")?;
         let label = format!("Duplicate {}", count(clips.len(), "clip"));
         let dt = (b - a) as i64;
-        let new = self.arrange_change(&label, |s| s.move_clips(&clips, dt, Some, true))?;
+        let new = self.arrange_change(&label, |s| s.move_clips_along(&clips, dt, Some, true))?;
         self.pick_new(new);
         Ok(())
     }
@@ -1183,7 +1196,7 @@ impl Studio {
         let new = self.arrange_change("Split clips", |s| {
             let mut clips = clips;
             for at in places {
-                let (next, n) = s.split_clips(&clips, at)?;
+                let (next, n) = s.split_clips_along(&clips, at)?;
                 (clips, cuts) = (next, cuts + n);
             }
             ensure!(cuts > 0, "Move the playhead inside a selected clip");
@@ -1214,7 +1227,7 @@ impl Studio {
     ) -> Result<()> {
         let word = if copy { "Copy" } else { "Move" };
         let label = format!("{word} {}", count(clips.len(), "clip"));
-        let new = self.arrange_change(&label, |s| s.move_clips(clips, dt, to, copy))?;
+        let new = self.arrange_change(&label, |s| s.move_clips_along(clips, dt, to, copy))?;
         self.pick_new(new);
         self.reveal_row(Row::Track(self.now.track));
         Ok(())
@@ -1395,7 +1408,7 @@ impl Studio {
 
     // ------------------------------------------------------------ pointer
 
-    fn field(&self) -> Option<Hit> {
+    pub(super) fn field(&self) -> Option<Hit> {
         let field = Action::Arrange(Part::Field);
         self.hits.iter().find(|h| h.action == field).copied()
     }
@@ -1407,7 +1420,8 @@ impl Studio {
         };
         let t = self.start as f64 + ((x - h.x) / h.w.max(1.)) as f64 * self.span as f64;
         let top = self.field().map_or(0., |f| y - f.y);
-        (t.max(0.), top + self.arrange.above(self.first))
+        let above = self.arrange.above(self.first) + self.arrange.strands.inside(self.first);
+        (t.max(0.), top + above)
     }
     /// A press on a clip. True if the drag that follows is about clips.
     pub(super) fn arrange_press_clip(&mut self, a: Action, i: usize, j: usize) -> bool {
@@ -1416,6 +1430,7 @@ impl Studio {
         let meant = self.arrange.focus && self.arrange.on == On::Clips;
         self.arrange.focus = true;
         self.arrange.lanes_of.focus = false;
+        self.arrange.strands.focus = false;
         let whole = matches!(a, Clip(..));
         self.arrange.folder = None;
         if whole && mods.shift && (i, j) != (self.now.track, self.now.clip) {
@@ -1593,6 +1608,10 @@ impl Studio {
     }
     pub(super) fn arrange_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
+        if let Part::Strand(p) = part {
+            return self.strand_press(p, x, y);
+        }
+        self.arrange.strands.focus = false;
         if let Part::Takes(p) = part {
             return self.lanes_press(p, x);
         }
@@ -1689,6 +1708,7 @@ impl Studio {
     /// A press on the name of a track or folder.
     pub(super) fn head_press(&mut self, row: Row, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
+        self.arrange.strands.focus = false;
         let mods = self.midi.roll.mods;
         let s = &self.now.session;
         match row {
@@ -1734,7 +1754,7 @@ impl Studio {
     }
     /// The pointer moved while something of the arrangement is held.
     pub(super) fn arrange_motion(&mut self, x: f32, y: f32) -> bool {
-        if self.lanes_motion(x) {
+        if self.strand_motion(x, y) || self.lanes_motion(x) {
             return true;
         }
         if self.arrange.held.is_none() || self.drag.is_some() {
@@ -1880,7 +1900,7 @@ impl Studio {
     }
     /// The pointer was let go. False if the arrangement held nothing.
     pub(super) fn arrange_release(&mut self) -> Result<bool> {
-        if self.lanes_release()? {
+        if self.strand_release()? || self.lanes_release()? {
             return Ok(true);
         }
         if self.drag.is_some() {
@@ -1973,6 +1993,9 @@ impl Studio {
     }
     /// Let go of a drag and undo what it did.
     pub(super) fn arrange_cancel(&mut self) -> bool {
+        if self.strand_cancel() {
+            return true;
+        }
         let clip = |d: &Drag| {
             matches!(
                 d.hit.action,
@@ -2000,9 +2023,10 @@ impl Studio {
         true
     }
     /// The right button on the arrangement.
-    pub(super) fn arrange_secondary(&mut self, part: Part) -> Result<()> {
+    pub(super) fn arrange_secondary(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
         match part {
+            Part::Strand(p) => self.strand_secondary(p, x, y),
             Part::Takes(p) => self.lanes_secondary(p),
             Part::Flag(i) => {
                 self.arrange.flag = self.now.session.cues.get(i).map(|f| f.frame);
@@ -2095,11 +2119,11 @@ impl Studio {
     }
     /// Something is held that scrolls by itself.
     pub(super) fn arrange_active(&self) -> bool {
-        self.arrange.held.is_some()
+        self.arrange.held.is_some() || self.arrange.strands.how().is_some()
     }
     /// The wheel over the arrangement: tracks over their names, time with
     /// Shift, row height with Alt. Without a key it zooms, as it always has.
-    pub(super) fn arrange_wheel(&mut self, heads: bool, across: f32, up: f32) -> bool {
+    pub(super) fn arrange_wheel(&mut self, heads: bool, y: f32, across: f32, up: f32) -> bool {
         let m = self.midi.roll.mods;
         let last = self.song().saturating_sub(self.span);
         let slide = |a: &mut Self, by: f32| {
@@ -2116,6 +2140,7 @@ impl Studio {
             self.zoom_rows(if up > 0. { 1 } else { -1 });
         } else if m.shift {
             slide(self, -up);
+        } else if heads && self.strand_wheel(y, up) {
         } else if heads {
             let to = self.first as i64 - (up * 2.).round() as i64;
             self.first = to.clamp(0, self.arrange.last() as i64) as usize;

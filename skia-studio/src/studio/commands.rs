@@ -64,6 +64,8 @@ pub enum Context {
     Arrange,
     /// The lanes with the takes of a clip.
     Takes,
+    /// The lanes with automation.
+    Strands,
     /// The panel at the left.
     Inspector,
     Mixer,
@@ -104,6 +106,7 @@ impl Context {
             Self::Canvas => "Patch canvas",
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
+            Self::Strands => "Automation lanes",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
@@ -135,6 +138,7 @@ impl Context {
             Self::Canvas => "Open the patch canvas first",
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
+            Self::Strands => "Open an automation lane first",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
@@ -356,6 +360,7 @@ fn build(r: &mut Rows) {
     help(r);
     arrangement(r);
     recording(r);
+    lanes::register(r);
     inspector(r);
     mixer(r);
     notes(r);
@@ -2030,6 +2035,9 @@ impl Studio {
             // Everything else in the arrangement stays in reach.
             return vec![Context::Takes, Context::Arrange, Context::Global];
         }
+        if self.strands_ready() && !self.inspector.focus {
+            return vec![Context::Strands, Context::Arrange, Context::Global];
+        }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
@@ -2751,6 +2759,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "commands/lanes.rs"]
+mod lanes;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

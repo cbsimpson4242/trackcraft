@@ -827,7 +827,7 @@ impl Studio {
         self.sway.wheels.retain(|w| w.0 != from);
         self.sway.wheels.push((from, v));
         for (owner, param) in moved {
-            if self.armed() {
+            if self.strand_writes(owner) {
                 self.controller(owner, param, v, ago);
             } else if let Some(play) = &self.play {
                 play.tweak_modulator(owner, &param, v);

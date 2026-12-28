@@ -11,7 +11,7 @@ use std::time::Duration;
 
 #[path = "envelope/record.rs"]
 mod record;
-pub(super) use record::Hold;
+pub(super) use record::{one_move, Hold};
 
 pub const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];
 /// What a curve of tempo cannot do.
@@ -259,7 +259,7 @@ fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
 /// Every word of the filter is somewhere in the text.
-fn matches(filter: &str, text: &str) -> bool {
+pub(super) fn matches(filter: &str, text: &str) -> bool {
     let text = text.to_lowercase();
     filter
         .to_lowercase()
@@ -267,7 +267,7 @@ fn matches(filter: &str, text: &str) -> bool {
         .all(|w| text.contains(w))
 }
 /// A value the parameter can really take.
-fn land(scale: Option<Scale>, v: f32) -> f32 {
+pub(super) fn land(scale: Option<Scale>, v: f32) -> f32 {
     let v = v.clamp(0., 1.);
     match scale {
         Some(s) if s.steps() > 0 => s.norm(s.plain(v)),
@@ -339,7 +339,7 @@ impl Studio {
         auto::info(&self.now.session, self.curve_owner(), &param).map(|i| i.scale)
     }
     /// What the curve gives at a frame, or the control without points.
-    fn curve_at(&self, owner: Owner, param: &Param, frame: u64) -> f32 {
+    pub(super) fn curve_at(&self, owner: Owner, param: &Param, frame: u64) -> f32 {
         if *param == Param::Tempo {
             return self.tempo_value(frame);
         }
@@ -347,6 +347,7 @@ impl Studio {
             return v;
         }
         auto::points(&self.now.session, owner, param)
+            .filter(|_| self.now.session.reads(owner, param))
             .and_then(|p| auto::value(&p, frame))
             .or_else(|| auto::read(&self.now.session, owner, param))
             .unwrap_or(0.)
@@ -356,7 +357,7 @@ impl Studio {
         let s = &self.now.session;
         let moves = || auto::points(s, owner, param).is_some_and(|p| !p.is_empty());
         let held = self.hand_on(owner, param).is_some();
-        (held || moves() && auto::fixed(s, owner, param).is_none())
+        (held || s.reads(owner, param) && moves() && auto::fixed(s, owner, param).is_none())
             .then(|| self.curve_at(owner, param, self.cursor))
     }
     /// The shape a new point gets: like the one before it.
@@ -596,7 +597,8 @@ impl Studio {
         let base = self.now.clone();
         let mut changed = false;
         let on_clip = matches!(self.curve_owner(), Owner::Clip(..));
-        let grab = if self.armed() && !on_clip && !self.on_tempo() {
+        let writes = self.strand_writes(self.curve_owner());
+        let grab = if writes && !on_clip && !self.on_tempo() {
             Grab::Hand
         } else if mods.shift {
             let keep = self.envelope.selected.clone();
@@ -721,6 +723,10 @@ impl Studio {
                     let up = (from - y) / h.h.max(1.) * 2.;
                     let rises = all.get(i + 1).is_some_and(|b| b.value >= all[i].value);
                     let by = if rises { -up } else { up };
+                    let by = match all[i].shape {
+                        Shape::Smooth(..) => up,
+                        _ => by,
+                    };
                     all[i].shape = all[i].shape.turn(by);
                 }
                 all
@@ -810,13 +816,16 @@ impl Studio {
     }
     /// Whether the parameter chooser takes text.
     pub fn choosing(&self) -> bool {
-        self.curve_ready() && self.envelope.finder.is_some()
+        self.curve_ready() && self.envelope.finder.is_some() || self.strand_choosing()
     }
     pub fn curve_key(&mut self, k: Key, repeat: bool) -> Result<()> {
         if repeat && !k.repeats() {
             return Ok(());
         }
         self.release()?;
+        if self.strand_choosing() {
+            return self.strand_find_key(k);
+        }
         if self.choosing() {
             return self.finder_key(k);
         }
@@ -1385,6 +1394,10 @@ impl Studio {
             .collect()
     }
     pub fn choose_text(&mut self, text: &str) -> Result<()> {
+        if self.strand_choosing() {
+            self.strand_find(text);
+            return Ok(());
+        }
         if let Some(f) = &mut self.envelope.finder {
             f.filter.extend(text.chars().filter(|c| !c.is_control()));
             f.filter = f.filter.chars().take(60).collect();
@@ -1465,7 +1478,7 @@ impl Studio {
                 let follows = |p: &Param| {
                     let mut all = auto::curves(s, owner).iter();
                     let used = all.any(|c| c.param == *p && !c.points.is_empty());
-                    used || self.hand_on(owner, p).is_some()
+                    used && s.reads(owner, p) || self.hand_on(owner, p).is_some()
                 };
                 if !follows(&Param::Volume) && !follows(&Param::Balance) {
                     return None;
@@ -1481,7 +1494,7 @@ impl Studio {
             let owner = Owner::Track(self.now.track);
             let moving: Vec<_> = auto::curves(s, owner)
                 .iter()
-                .filter(|c| inserts(c) && !c.points.is_empty())
+                .filter(|c| inserts(c) && !c.points.is_empty() && s.reads(owner, &c.param))
                 .map(|c| (c.param.clone(), self.curve_at(owner, &c.param, at)))
                 .collect();
             if !moving.is_empty() {

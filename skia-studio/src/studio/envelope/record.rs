@@ -146,7 +146,14 @@ pub(super) struct Pass {
 impl Studio {
     /// Moves are written to curves now.
     pub(in crate::studio) fn armed(&self) -> bool {
-        self.envelope.mode > 0 && self.play.is_some() && !self.recording() && !self.midi_recording()
+        (self.envelope.mode > 0 || self.strand_arms())
+            && self.play.is_some()
+            && !self.recording()
+            && !self.midi_recording()
+    }
+    /// The same for the settings of one track or bus.
+    pub(in crate::studio) fn strand_writes(&self, owner: Owner) -> bool {
+        self.armed() && self.strand_mode(owner) > 0
     }
     pub(in crate::studio) fn envelope_writing(&self) -> bool {
         self.envelope.pass.is_some()
@@ -166,7 +173,7 @@ impl Studio {
     }
     /// As `take_hold`, at any place. `base` is what undo goes back to.
     fn hold(&mut self, base: Revision, owner: Owner, param: Param, v: f32, how: Hold, at: u64) {
-        if !self.armed() || auto::fixed(&self.now.session, owner, &param).is_some() {
+        if !self.strand_writes(owner) || auto::fixed(&self.now.session, owner, &param).is_some() {
             return;
         }
         let Some(scale) = auto::info(&self.now.session, owner, &param).map(|i| i.scale) else {
@@ -248,20 +255,20 @@ impl Studio {
     }
     /// The pointer let go. Latched values stay until playback stops.
     pub(in crate::studio) fn let_go(&mut self) {
-        if self.envelope.mode != 1 {
-            return;
-        }
         let now = Instant::now();
-        if let Some(pass) = &mut self.envelope.pass {
+        if let Some(mut pass) = self.envelope.pass.take() {
             for h in pass.hands.iter_mut().filter(|h| h.until.is_none()) {
-                h.until = Some(now);
+                if self.strand_mode(h.owner) == 1 {
+                    h.until = Some(now);
+                }
             }
+            self.envelope.pass = Some(pass);
         }
         self.write_tick();
     }
     /// The same for one parameter, whose own hand let go elsewhere.
     pub(in crate::studio) fn let_go_of(&mut self, owner: Owner, param: &Param) {
-        if self.envelope.mode != 1 {
+        if self.strand_mode(owner) != 1 {
             return;
         }
         if let Some(pass) = &mut self.envelope.pass {
@@ -317,11 +324,17 @@ impl Studio {
                 }
             }
         }
+        for (owner, param) in self.strand_rewrites() {
+            if self.hand_on(owner, &param).is_none() {
+                let v = self.curve_at(owner, &param, at);
+                let base = self.now.clone();
+                self.hold(base, owner, param, v, Hold::Drag, at);
+            }
+        }
         let Some(mut pass) = self.envelope.pass.take() else {
             return;
         };
         let now = Instant::now();
-        let touch = self.envelope.mode == 1;
         let shift = self.live_ahead(at);
         pass.hands.retain_mut(|h| {
             if at < h.last {
@@ -350,6 +363,7 @@ impl Studio {
                 });
             }
             let stored = auto::store(&mut self.now.session, h.owner, &h.param, curve).is_ok();
+            let touch = self.strand_mode(h.owner) == 1;
             let keep = stored && !(touch && h.until.is_some_and(|t| now >= t));
             if !keep {
                 self.hand_off(h);
@@ -388,6 +402,9 @@ impl Studio {
         let Some((owner, param)) = self.parameter(a) else {
             return;
         };
+        if !self.strand_writes(owner) {
+            return;
+        }
         let used = auto::points(&self.now.session, owner, &param).is_some_and(|p| !p.is_empty());
         if used {
             let v = self.curve_at(owner, &param, self.cursor);
@@ -407,6 +424,9 @@ impl Studio {
         let Some((owner, param)) = self.parameter(d.hit.action) else {
             return false;
         };
+        if before.is_none() && !self.strand_writes(owner) {
+            return false;
+        }
         let base = before.as_ref().unwrap_or(&d.base).clone();
         let mut written = self.hand_on(owner, &param).is_some();
         let v = auto::read(&self.now.session, owner, &param);
@@ -436,6 +456,9 @@ impl Studio {
             return false;
         };
         let s = &self.now.session;
+        if !self.strand_writes(owner) {
+            return false;
+        }
         if auto::fixed(s, owner, &param).is_some() {
             self.finish_write();
             return false;
@@ -481,7 +504,7 @@ impl Studio {
 }
 
 /// The only difference between two sessions, if that is one parameter.
-fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
+pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
     if old.tracks.len() != new.tracks.len()
         || old.routing.buses.len() != new.routing.buses.len()
         || !old.time_same(new)

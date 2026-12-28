@@ -686,6 +686,7 @@ impl Studio {
         };
         let v = (old + by * fine).clamp(0., 1.);
         let _ = auto::write(&mut self.now.session, owner, &param, v);
+        self.strand_touch(owner, &param);
         let level = matches!(param, Param::Volume | Param::Balance);
         if level && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT {
             self.update_mix();
