@@ -64,7 +64,7 @@ impl Studio {
     /// One tap of the tempo. From the second on, the section under the
     /// playhead follows, and all taps in a row are one step to undo.
     pub fn tap_tempo(&mut self) -> Result<()> {
-        ensure!(!self.following(), pace::FOLLOWING);
+        ensure!(!self.tempo_led(), pace::FOLLOWING);
         self.tap_at(Instant::now())
     }
     pub(super) fn tap_at(&mut self, now: Instant) -> Result<()> {

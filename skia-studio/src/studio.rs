@@ -538,6 +538,7 @@ impl Studio {
                 self.status = format!("Playing   •   {under} buffer underruns")
             }
             if p.done() && !self.recording() {
+                self.sync.meet.ended = true;
                 self.pause()?;
                 self.cursor = 0;
                 self.status = "Stopped".into();
@@ -630,7 +631,7 @@ impl Studio {
             self.cursor = 0;
             return Ok(());
         }
-        if self.play.is_some() {
+        if self.play.is_some() && !self.meet_rebuild()? {
             self.pause()?;
             self.time_resume();
             self.start_playing()?
@@ -1255,6 +1256,7 @@ impl Studio {
                 self.shelf.page = false;
                 self.prefs.page = false;
                 self.phones.open = false;
+                self.sync.open = false;
                 self.tape.page = false;
                 self.printer.page = false;
                 self.arrange.focus = false;

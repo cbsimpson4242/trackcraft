@@ -48,6 +48,8 @@ enum Step {
     Speed,
     Meter,
     Curve(Key),
+    /// The tempo of others, as it changes.
+    Others,
 }
 
 /// What the lane and the transport show, brought up to date once per frame.
@@ -105,7 +107,7 @@ fn signature(text: &str, under: u8) -> Option<(u8, u8)> {
 
 impl Studio {
     /// The project with tempo changes that still wait for their audio.
-    fn time_base(&self) -> &Session {
+    pub(super) fn time_base(&self) -> &Session {
         let waiting = self.wave.coming_tempo(self.now.id);
         waiting.map_or(&self.now.session, |r| &r.session)
     }
@@ -242,8 +244,19 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         Ok(())
     }
+    /// Take over the tempo of a shared session. All in a row are one step.
+    pub(super) fn tempo_taken(&mut self, bpm: Bpm) -> Result<()> {
+        let one = tempo::Point {
+            at: 0,
+            bpm,
+            ramp: false,
+        };
+        self.tempo_edit(Some(Step::Others), "Tempo of the session", |s| {
+            s.retime(&[one], &s.meters()).map(drop)
+        })
+    }
     fn tempo_free(&self) -> Result<()> {
-        ensure!(!self.following(), FOLLOWING);
+        ensure!(!self.tempo_led(), FOLLOWING);
         Ok(())
     }
     /// Set the tempo in force at a frame.
@@ -715,7 +728,7 @@ impl Studio {
             return false;
         }
         let up = f64::from(d.y - y);
-        if (!d.changed && up.abs() < 2.) || self.following() {
+        if (!d.changed && up.abs() < 2.) || self.tempo_led() {
             return true;
         }
         let s = &d.base.session;

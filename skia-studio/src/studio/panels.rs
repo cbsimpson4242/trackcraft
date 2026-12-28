@@ -362,6 +362,7 @@ impl Studio {
             0 if self.engine.open => self.engine_tools(),
             0 if self.prefs.page => self.settings_tools(),
             0 if self.phones.open => self.cue_tools(),
+            0 if self.sync.open => self.sync_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
                 tool("Project", "Open or import", key("file.browse"), false),
@@ -560,7 +561,7 @@ impl Studio {
             !self.live.running
                 || matches!(page, 4 | 7)
                 || self.engine_control(page, i)
-                || page == 0 && (self.prefs.page || self.phones.open)
+                || page == 0 && (self.prefs.page || self.phones.open || self.sync.open)
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -594,6 +595,7 @@ impl Studio {
             (0, k) if self.engine.open => self.engine_tool(k, d)?,
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
+            (0, k) if self.sync.open => self.sync_tool(k, d)?,
             (0, 27) => self.open_cue()?,
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,

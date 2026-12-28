@@ -334,7 +334,7 @@ impl Studio {
         self.control_connect()
     }
     /// Only one port leads the transport, and only while it is asked to.
-    fn clock_role(&mut self, id: &str, on: bool) -> Result<()> {
+    pub(in crate::studio) fn clock_role(&mut self, id: &str, on: bool) -> Result<()> {
         if on {
             for (other, s) in &mut self.control.ports.setups {
                 if other != id {

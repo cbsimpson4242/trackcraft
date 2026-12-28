@@ -346,6 +346,7 @@ fn build(r: &mut Rows) {
     ahead::cue(r);
     ahead::rest(r);
     ahead::comments(r);
+    sync::sync(r);
     bounces(r);
     views(r);
     pages(r);
@@ -392,7 +393,7 @@ fn transport(r: &mut Rows) {
 fn tempo(r: &mut Rows) {
     use Run::Call;
     fn free(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a).or_else(|| a.following().then_some(super::pace::FOLLOWING))
+        recording_or_live(a).or_else(|| a.tempo_led().then_some(super::pace::FOLLOWING))
     }
     fn song(a: &Studio) -> &Session {
         &a.now.session
@@ -1975,6 +1976,8 @@ impl Studio {
             0 if self.engine.open => Sheet::Engine,
             0 if self.prefs.page => Sheet::Settings,
             0 if self.phones.open => Sheet::Cue,
+            0 if self.sync.open && self.sync.midi => Sheet::SyncMidi,
+            0 if self.sync.open => Sheet::Sync,
             0 => Sheet::Session,
             1 if self.tape.page => Sheet::Recording,
             1 => Sheet::Takes,
@@ -2489,6 +2492,8 @@ impl Studio {
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
             Sheet::Cue => self.open_cue()?,
+            Sheet::Sync => self.open_sync()?,
+            Sheet::SyncMidi => self.open_sync_midi()?,
             Sheet::Recording => self.open_recording()?,
             Sheet::Bounce => self.open_bounce()?,
             _ => {
@@ -2751,6 +2756,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "command_sync.rs"]
+mod sync;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

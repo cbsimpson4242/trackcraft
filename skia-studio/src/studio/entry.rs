@@ -36,6 +36,8 @@ pub enum What {
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
     Bounces,
+    /// Time code of the first bar.
+    CodeStart,
 }
 pub struct Entry {
     pub what: What,
@@ -171,6 +173,7 @@ impl Studio {
             What::Knob(k) => self.sway_knob_name(*k, text),
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
+            What::CodeStart => self.code_start_typed(text),
             What::Bounces => self.bounce_folder_set(text),
         }
     }

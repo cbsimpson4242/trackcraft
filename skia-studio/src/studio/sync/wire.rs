@@ -24,7 +24,7 @@
 //! The check is the CRC-32 with the polynomial `EDB88320` (reflected, all ones
 //! at the start and inverted at the end) of everything before it.
 //!
-//! | byte | size | hello, 132 bytes in all |
+//! | byte | size | hello, 140 bytes in all |
 //! |-----:|-----:|-------|
 //! |   36 |   16 | version of the timeline: a counter and the member who set it |
 //! |   52 |    4 | tempo in millionths of a beat per minute |

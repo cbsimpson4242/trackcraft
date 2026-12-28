@@ -31,6 +31,10 @@ pub enum Sheet {
     Settings,
     /// The crossfader and the cue.
     Cue,
+    /// Shared sessions, and clocks from outside.
+    Sync,
+    /// MIDI clock and time code, both ways.
+    SyncMidi,
     Exchange,
     Library,
     Takes,
@@ -73,6 +77,8 @@ impl Sheet {
             | Self::Project
             | Self::Settings
             | Self::Cue
+            | Self::Sync
+            | Self::SyncMidi
             | Self::Exchange
             | Self::Library => 0,
             Self::Takes | Self::Recording => 1,
@@ -99,6 +105,8 @@ impl Sheet {
             Self::Project => "Project page",
             Self::Settings => "Settings page",
             Self::Cue => "Cue page",
+            Self::Sync => "Sync page",
+            Self::SyncMidi => "Sync page, MIDI",
             Self::Exchange => "Import and export page",
             Self::Library => "Library",
             Self::Bounce => "Bounce page",
@@ -136,6 +144,8 @@ impl Sheet {
             Self::Project => "project-page",
             Self::Settings => "settings",
             Self::Cue => "cue-page",
+            Self::Sync => "sync-page",
+            Self::SyncMidi => "sync-midi-page",
             Self::Exchange => "exchange",
             Self::Library => "library-page",
             Self::Bounce => "bounce",
@@ -296,6 +306,51 @@ const TABLE: &[(Sheet, &[Row])] = &[
         ],
     ),
     (
+        Sheet::Sync,
+        &[
+            ("Shared session", "Take part", "=", "@sync.session"),
+            ("Shared session", "Reach", "=", "Who can be in the session: copies on this computer, or on the local network as well"),
+            ("Shared session", "Start together", "=", "@sync.together"),
+            ("Shared session", "Tempo map", "goes back one", "Whether the session follows the tempo map of this song while it plays"),
+            ("Shared session", "MIDI clock and code", "=", "@go.sync-midi"),
+            ("Shared session", "Back to session", "=", "Return to the Session page"),
+            ("In the session", "Members", "=", "Copies that take part, with this one"),
+            ("In the session", "Session tempo", "", "Tempo of everyone in the session. A click raises it"),
+            ("In the session", "Led by", "=", "Whose tempo map the session follows"),
+            ("In the session", "Song is off by", "=", "How far this song is from the beat of the session"),
+            ("Clocks", "Offset", "=", "How far the clocks of the others are from this one"),
+            ("Clocks", "Jitter", "=", "How much single measurements of the clocks vary"),
+            ("Clocks", "Round trip", "=", "The quickest way to another member and back"),
+            ("Clocks", "Ignored packets", "=", "Packets that were damaged, foreign, old or not asked for. Click for each"),
+            ("Clocks", "Network", "=", "Whether the network carries the session. Click for more"),
+        ],
+    ),
+    (
+        Sheet::SyncMidi,
+        &[
+            ("Follow", "Follow a port", "goes back one", "The MIDI port whose clock or time code leads the transport, or none"),
+            ("Follow", "Takes", "goes back one", "What comes from the other device: tempo, position, or both"),
+            ("Follow", "Locked to", "=", "What the port gives that is followed"),
+            ("Follow", "State", "=", "What following is doing now"),
+            ("Follow", "Incoming tempo", "=", "Measured tempo of the clock that comes in"),
+            ("Follow", "Incoming code", "=", "Time code that comes in"),
+            ("Follow", "Incoming jitter", "=", "How much single messages miss their place"),
+            ("Follow", "Off by", "=", "How far this song is ahead of the other device"),
+            ("Time code", "Rate", "goes back one", "Frames a second of time code, sent and followed"),
+            ("Time code", "Song begins at", "=", "Type the time code at which the first bar lies"),
+            ("Time code", "Dropout", "", "Frames of time code that may be missing before playback stops"),
+            ("Port", "For port", "goes back one", "The port that the choices below are for"),
+            ("Port", "Direction", "=", "Whether they are for sending to the port or for following it"),
+            ("Port", "In use", "=", "Send to the port, or follow it"),
+            ("Port", "Clock", "=", "24 ticks a beat"),
+            ("Port", "Transport", "=", "Start, stop, continue and song position"),
+            ("Port", "Time code", "=", "MIDI time code: quarter frames while it runs, and whole ones after a jump"),
+            ("Port", "Clock offset", "", "Milliseconds after the beat at the speakers. Below zero is before it"),
+            ("Port", "While stopped", "=", "Whether the clock goes on while the transport is stopped"),
+            ("Shared session", "Back to Sync", "=", "@go.sync"),
+        ],
+    ),
+    (
         Sheet::Engine,
         &[
             ("Engine", "Page", "goes back one", "Show the next tracks and buses"),
@@ -371,6 +426,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing", "Follow playhead", "goes back one", "Turn the page when the playhead leaves the view, keep it in the middle, or stay"),
             ("Playing", "Snap at first", "=", "Whether projects start with snap to grid"),
             ("Playing", "Loop at first", "=", "Whether projects start with loop turned on"),
+            ("Playing", "Sync", "=", "@go.sync"),
             ("Editing", "Double-click clip", "goes back one", "What a double-click on a clip of the arrangement does"),
             ("Editing", "Double-click track", "goes back one", "What a double-click on the name of a track does"),
             ("Editing", "Note grid", "goes back one", "Grid of the piano roll"),

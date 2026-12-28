@@ -1643,6 +1643,72 @@ fn a_project_opens_the_port_it_names_and_the_clock_goes_to_every_receiver() -> R
 }
 
 #[test]
+fn the_sync_page_says_what_each_port_is_sent_and_which_one_leads() -> Result<()> {
+    let mut r = outside(vec![note(0, 60, 100)], Output::default())?;
+    r.desk.plug("tape", "Tape");
+    r.control.ports.refresh();
+    r.perform(commands::index("go.sync-midi"))?;
+    let press = |r: &mut Rig, label: &str, d: i32| -> Result<()> {
+        r.refresh_tools(900.);
+        let k = r.panel.tools.iter().position(|t| t.label == label);
+        r.adjust(k.with_context(|| format!("no {label}"))?, d)?;
+        r.refresh_tools(900.);
+        Ok(())
+    };
+    let value = |r: &Rig, label: &str| {
+        let t = r.panel.tools.iter().find(|t| t.label == label);
+        t.map(|t| t.value.clone()).unwrap_or_default()
+    };
+    r.refresh_tools(900.);
+    while value(&r, "For port") != "Tape" {
+        press(&mut r, "For port", 1)?;
+    }
+    for label in ["Clock", "Time code", "In use"] {
+        press(&mut r, label, 1)?;
+    }
+    for (label, want) in [
+        ("Clock", "Off"),
+        ("Transport", "On"),
+        ("Time code", "On"),
+        ("In use", "On"),
+    ] {
+        assert_eq!(value(&r, label), want, "{label}");
+    }
+    press(&mut r, "Clock offset", -1)?;
+    assert_eq!(value(&r, "Clock offset"), "-1 ms");
+    assert!(r.sync.enabled());
+    r.play()?;
+    r.run(24_000)?;
+    r.pause()?;
+    let bytes = r.back_from("tape");
+    assert!(bytes.contains(&0xf1) && bytes.contains(&0xfa) && !bytes.contains(&0xf8));
+    // A port that is sent to cannot lead, nor can any other by then.
+    press(&mut r, "Direction", 1)?;
+    assert_eq!(value(&r, "Direction"), "Following");
+    assert!(press(&mut r, "In use", 1).is_err());
+    press(&mut r, "Direction", 1)?;
+    press(&mut r, "In use", 1)?;
+    press(&mut r, "Direction", 1)?;
+    press(&mut r, "In use", 1)?;
+    assert!(r.following() && !r.sync.enabled());
+    assert_eq!(value(&r, "Follow a port"), "Tape");
+    // What the port sends arrives, whole time codes as well.
+    press(&mut r, "Time code", 1)?;
+    r.send_from("tape", &[0xf0, 0x7f, 0x7f, 1, 1, 0x20, 0, 1, 5, 0xf7])?;
+    r.refresh_tools(900.);
+    assert_eq!(value(&r, "Incoming code"), "00:00:01:05");
+    assert_eq!(r.cursor, 48_000 * 6 / 5);
+    assert_eq!(
+        r.sync_mark().map(|m| (m.name, m.locked)),
+        Some(("Code", false))
+    );
+    press(&mut r, "Follow a port", -1)?;
+    press(&mut r, "Follow a port", -1)?;
+    assert!(r.following() || value(&r, "Follow a port") == "Off");
+    Ok(())
+}
+
+#[test]
 fn the_metronome_is_heard_and_stays_out_of_the_mix() -> Result<()> {
     // The track plays an instrument outside, so it is silent itself.
     let mut r = outside(vec![note(0, 60, 100)], Output::default())?;

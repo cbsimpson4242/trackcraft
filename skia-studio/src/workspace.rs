@@ -60,6 +60,8 @@ mod roll;
 mod rows;
 #[path = "workspace/sampler.rs"]
 mod sampler;
+#[path = "workspace/sync_mark.rs"]
+mod sync_mark;
 #[path = "workspace/tabs.rs"]
 mod tabs;
 #[path = "workspace/takes.rs"]
@@ -904,6 +906,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.rect(x + 96., 13., 1., 24., 0., RULE);
     d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
+    sync_mark::draw(d, v, x + 184., 36.);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
     tempo_lane::values(d, v, x + 189.);
     if v.recording {
@@ -2346,6 +2349,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let focus = v.focus.filter(|_| page).map(Action::Tool);
     if let Some(a) = v.active.or(v.hover).or(focus) {
         let mut text = match a {
+            _ if sync_mark::at(a) => sync_mark::describe(v),
             // These are registered actions, which say it better.
             Action::Command(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
