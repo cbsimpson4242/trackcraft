@@ -16,6 +16,9 @@ use crate::session::{
 };
 use std::{cell::RefCell, collections::VecDeque, sync::Arc, time::Duration};
 
+#[path = "tools/wave.rs"]
+pub(super) mod strokes;
+
 pub const INTRO: &str =
     "Double-click for a warp marker   •   Drag to mark a region   •   H lists the keys";
 /// Closest zoom, in frames.
@@ -279,6 +282,8 @@ pub struct Wave {
     pub help: bool,
     pub hover: Option<f64>,
     pub grid: usize,
+    /// Quarter notes of the grid that all editors share, in place of its own.
+    pub(super) step: Option<f64>,
     pub strength: u8,
     /// Strength when its drag began.
     pub(super) before: u8,
@@ -320,6 +325,7 @@ impl Default for Wave {
             help: false,
             hover: None,
             grid: 4,
+            step: None,
             strength: 100,
             before: 100,
             looping: false,
@@ -376,12 +382,22 @@ impl Wave {
     }
     pub(super) fn grid_step(&mut self, d: i32) {
         self.grid = (self.grid as i32 + d).clamp(0, GRIDS.len() as i32 - 1) as usize;
+        self.step = None;
     }
-    pub fn grid_name(&self) -> &'static str {
-        GRIDS[self.grid].1
+    /// Go by the grid that all editors share.
+    pub(super) fn grid_take(&mut self, beats: f64) {
+        self.step = Some(beats);
+        let same = |g: &(f64, &str)| (g.0 - beats).abs() < 1e-6;
+        self.grid = GRIDS.iter().position(same).unwrap_or(self.grid);
+    }
+    pub fn grid_name(&self) -> String {
+        match self.step {
+            Some(b) => super::tools::grid::step_name(session::ranges::Step::Beats(b)),
+            None => GRIDS[self.grid].1.into(),
+        }
     }
     pub fn grid_beats(&self) -> f64 {
-        GRIDS[self.grid].0
+        self.step.unwrap_or(GRIDS[self.grid].0)
     }
     /// The map to draw: a drag or a pending edit first, then the clip's own.
     pub fn map(&self, c: &Audio) -> Option<Warp> {
@@ -672,8 +688,9 @@ impl Studio {
             region,
         })
     }
-    fn wave_area(&self) -> Area {
-        let found = |h: &&Hit| h.action == Wave(Part::Wave);
+    pub(super) fn wave_area(&self) -> Area {
+        let own = [Wave(Part::Wave), Action::Event(events::Part::Area)];
+        let found = |h: &&Hit| own.contains(&h.action);
         self.hits.iter().find(found).map_or(
             Area {
                 x: 0.,
@@ -699,8 +716,13 @@ impl Studio {
         if at < 0. {
             return t.round();
         }
-        let line = self.now.session.grid_line(at, self.wave.grid_beats());
-        line as f64 - c.start as f64
+        let line = self.now.session.step_line(at, self.wave_grid());
+        let f = self.wave.frame(self.wave_area());
+        self.held_in(at, line, f.span / f.area.w.max(1.) as f64) as f64 - c.start as f64
+    }
+    /// The grid of the editor.
+    pub(super) fn wave_grid(&self) -> session::ranges::Step {
+        session::ranges::Step::Beats(self.wave.grid_beats())
     }
 
     // ------------------------------------------------------- background work
@@ -2239,6 +2261,7 @@ impl Studio {
             },
             Key::Grid(d) => {
                 self.wave.grid_step(i32::from(d));
+                self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Quantize => {

@@ -4,6 +4,9 @@
 use super::*;
 use crate::studio::roll::Area;
 
+#[path = "../tools/events.rs"]
+pub(in crate::studio) mod strokes;
+
 /// Pointer reach around edges, points and handles.
 const REACH: f32 = 5.;
 /// The upper edge of an event, which sets its gain.
@@ -583,7 +586,7 @@ impl Studio {
         let one = || e.clone().context("Choose an event first");
         let picks = g.picks.clone();
         // Where something that was at `from` goes, on the grid if that is on.
-        let to = |a: &Self, from: u64| a.events_snap(&s, from as f64 + by) - from as i64;
+        let to = |a: &Self, from: u64| a.events_from(&s, from, from as f64 + by) - from as i64;
         match g.hold {
             Hold::Scrub => {
                 self.events_seek(&s, g.stage.at(x));

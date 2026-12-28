@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 #[path = "desk.rs"]
 pub mod desk;
+#[path = "../tools/notes.rs"]
+pub mod strokes;
 #[cfg(test)]
 #[path = "tool_tests.rs"]
 mod tests;
@@ -50,6 +52,8 @@ pub enum Tool {
     /// Draw or select, as the roll's own button says.
     #[default]
     Plain,
+    /// Mark time, and select the notes in it.
+    Time,
     Knife,
     Glue,
     Eraser,
@@ -345,6 +349,8 @@ pub struct Tools {
     pub top: usize,
 
     pub tool: Tool,
+    /// The knife cuts at every grid line, and the eraser takes only a part.
+    pub second: bool,
     pub brush: bool,
     pub ratio: usize,
     pub chord: usize,
@@ -398,6 +404,7 @@ impl Default for Tools {
             row: 0,
             top: 0,
             tool: Tool::Plain,
+            second: false,
             brush: false,
             ratio: 8,
             chord: 0,
@@ -570,6 +577,21 @@ pub enum Drag {
     Glue {
         hit: Vec<bool>,
         last: (f32, f32),
+    },
+    /// Two corners: a cut at every grid line between them, or the part of the
+    /// notes there that goes.
+    Slice {
+        from: (f64, f32),
+        to: (f64, f32),
+    },
+    Rub {
+        from: (f64, f32),
+        to: (f64, f32),
+    },
+    /// Ticks from where time is marked to where.
+    Time {
+        from: f64,
+        to: f64,
     },
     /// The selection from its start, by the ratio of two lengths.
     Stretch {
@@ -771,6 +793,20 @@ impl Roll {
         let last = (x, y);
         Some(match self.tools.tool {
             Tool::Plain => return None,
+            Tool::Time => {
+                self.cursor.0 = self.marks(tick, tick).0.min(self.last_line());
+                Drag::Time {
+                    from: tick,
+                    to: tick,
+                }
+            }
+            Tool::Knife | Tool::Eraser if self.tools.second => {
+                let from = (tick, Self::height(f, y));
+                match self.tools.tool {
+                    Tool::Knife => Drag::Slice { from, to: from },
+                    _ => Drag::Rub { from, to: from },
+                }
+            }
             Tool::Knife => {
                 let from = (tick, Self::height(f, y));
                 Drag::Knife { from, to: from }
@@ -844,7 +880,14 @@ impl Roll {
     ) {
         let tick = f.tick(x);
         match drag {
-            Drag::Knife { to, .. } => *to = (tick, Self::height(f, y)),
+            Drag::Knife { to, .. } | Drag::Slice { to, .. } | Drag::Rub { to, .. } => {
+                *to = (tick, Self::height(f, y))
+            }
+            Drag::Time { from, to } => {
+                *to = tick;
+                let range = self.marks(*from, *to);
+                self.pick_time(range);
+            }
             Drag::Erase { gone: hit, last } | Drag::Glue { hit, last } => {
                 // Whatever lies between two places of a fast pointer counts.
                 let (dx, dy) = (x - last.0, y - last.1);
@@ -912,6 +955,15 @@ impl Roll {
                 let cuts = self.crossings(*from, if moved { *to } else { *from });
                 (!cuts.is_empty()).then(|| self.split(&cuts).ok())?
             }
+            Drag::Slice { from, to } => {
+                let cuts = self.slices(*from, if moved { *to } else { *from });
+                (!cuts.is_empty()).then(|| self.sliced(&cuts).ok())?
+            }
+            Drag::Rub { from, to } => {
+                let (all, range) = self.rubs(*from, if moved { *to } else { *from });
+                self.rubbed(&all, range).ok()
+            }
+            Drag::Time { .. } => None,
             Drag::Erase { gone, .. } => {
                 let kept = (0..self.notes.len()).filter(|i| !gone[*i]);
                 let kept: Vec<_> = kept.map(|i| (self.notes[i], self.picked[i])).collect();

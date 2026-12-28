@@ -129,7 +129,9 @@ pub(super) struct MidiState {
     drifted: Option<Instant>,
     velocity: u8,
     length: usize,
-    grid: usize,
+    pub(super) grid: usize,
+    /// Ticks of the grid that all editors share, if `GRIDS` has none of them.
+    pub(super) step: Option<u32>,
     // Last note added, as (tick, key). Velocity and length also adjust it.
     pub(super) last: Option<(u32, u8)>,
     take: Option<Take>,
@@ -189,6 +191,7 @@ impl Default for MidiState {
             velocity: 96,
             length: 1,
             grid: 3,
+            step: None,
             last: None,
             take: None,
             target: 0,
@@ -821,6 +824,8 @@ impl Studio {
             }
             4 if d < 0 => {
                 self.midi.grid = cycle(self.midi.grid, GRIDS.len(), 1);
+                self.midi.step = None;
+                self.snap_follow(GRIDS[self.midi.grid].0);
                 self.status = format!("Quantize grid {}", GRIDS[self.midi.grid].1);
             }
             4 => {
@@ -983,7 +988,7 @@ impl Studio {
         self.hits.iter().find(found).copied()
     }
     /// Rectangle of the note grid as last drawn.
-    fn roll_grid(&self) -> Area {
+    pub(super) fn roll_grid(&self) -> Area {
         self.roll_part(Part::Grid).map_or(
             Area {
                 x: 0.,
@@ -1070,6 +1075,10 @@ impl Studio {
         self.midi.drifted = None;
         if self.midi.until.is_none() {
             self.roll_voice(None, 0);
+        }
+        if let Some((a, b)) = self.midi.roll.marked() {
+            self.midi.roll.release();
+            return self.notes_mark(a, b);
         }
         let result = match self.midi.roll.release() {
             Some(edit) => self.roll_apply(edit),
@@ -1225,7 +1234,9 @@ impl Studio {
         match k {
             Key::Grid(d) => {
                 self.midi.grid = cycle(self.midi.grid, GRIDS.len(), d as i32);
+                self.midi.step = None;
                 self.midi.roll.grid = GRIDS[self.midi.grid].0;
+                self.snap_follow(GRIDS[self.midi.grid].0);
                 self.status = format!("Grid {}", GRIDS[self.midi.grid].1);
             }
             Key::Locate => {
@@ -1311,6 +1322,14 @@ impl Studio {
     }
     /// Move the playhead to a tick of the open clip, in its first round.
     fn roll_locate(&mut self, tick: f64) -> Result<()> {
+        let at = self.roll_frame(tick)?;
+        self.finish_write();
+        self.cursor = at;
+        self.midi.roll.playhead = Some(tick);
+        Ok(())
+    }
+    /// Where a tick of the open clip is heard in the arrangement.
+    pub(super) fn roll_frame(&self, tick: f64) -> Result<u64> {
         const ELSEWHERE: &str = "This clip does not play that position";
         let t = self.sheet_track().context("Select a track")?;
         let slot = matches!(
@@ -1336,15 +1355,10 @@ impl Studio {
         let selected = t.lane.clips.get(self.now.clip);
         let mates = t.lane.clips.iter();
         let mates = mates.filter(|c| selected.is_some_and(|own| own.shares(c)));
-        let at = own
-            .into_iter()
+        own.into_iter()
             .chain(mates)
             .find_map(place)
-            .context(ELSEWHERE)?;
-        self.finish_write();
-        self.cursor = at;
-        self.midi.roll.playhead = Some(tick);
-        Ok(())
+            .context(ELSEWHERE)
     }
     fn roll_scrub(&mut self, x: f32) {
         let grid = self.roll_grid();
@@ -1373,7 +1387,8 @@ impl Studio {
     }
     /// Modifier keys, read before each event.
     pub fn modifiers(&mut self, shift: bool, ctrl: bool, alt: bool) {
-        let mods = roll::Mods { shift, ctrl, alt };
+        let mut mods = roll::Mods { shift, ctrl, alt };
+        self.tool_mask(&mut mods);
         if self.midi.roll.mods == mods {
             return;
         }

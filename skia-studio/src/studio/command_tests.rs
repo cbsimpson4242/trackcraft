@@ -615,6 +615,9 @@ fn later(id: &str) -> bool {
         "launcher.rest",
         "launcher.comment",
         "clips.",
+        "tool.",
+        "snap.",
+        "range.",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [

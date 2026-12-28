@@ -183,7 +183,7 @@ impl Studio {
             self.sheet_load(look, source);
         }
         let m = &mut self.midi;
-        m.roll.grid = GRIDS[m.grid].0;
+        m.roll.grid = m.step.unwrap_or(GRIDS[m.grid].0);
         m.roll.len = LENGTHS[m.length].0;
         m.roll.velocity = m.velocity;
         // Words about a clip follow to the next one.
@@ -229,10 +229,20 @@ impl Studio {
         let map = self.now.session.sections();
         let tick = |frame: u64| time.tick(c.offset + frame - c.start);
         let meters = roll::meters::Meters::under(&map, (c.start, c.end()), tick);
+        let within = |at: &u64| arranged && (c.start..=c.end()).contains(at);
+        let cues = self.now.session.cues.iter().map(|f| f.frame);
+        let marks = cues.filter(within).map(|at| fold(tick(at))).collect();
+        let a = &self.arrange;
+        let lanes = a.lanes.as_ref().is_none_or(|l| l.contains(&self.now.track));
+        let range = a
+            .range
+            .filter(|r| lanes && arranged && r.0 < c.end() && r.1 > c.start);
+        let range = range.map(|(a, b)| (tick(a.max(c.start)), tick(b.min(c.end()))));
         let around = (self.midi.sheet.known != Some(known)).then(|| self.sheet_beside(look));
         let roll = &mut self.midi.roll;
         (roll.playhead, roll.window, roll.turn) = (playhead, window, turn);
         (roll.meters, roll.groove) = (meters, groove);
+        (roll.hold.marks, roll.range) = (marks, range);
         if let Some(around) = around {
             let before = around.iter().any(|g| g.tick < 0.);
             let behind = around.iter().any(|g| g.tick >= ticks as f64);

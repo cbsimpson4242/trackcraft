@@ -78,7 +78,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     }
     d.restore();
     d.clip(axis.x, top + FLAGS, axis.w, bottom - top - FLAGS);
-    grid(d, &axis, &sections, lanes, tall);
+    hands::grid(d, v, &axis, &sections, lanes, tall);
     d.restore();
     // Empty lane space and ruler share one horizontal scale.
     d.hit(Action::Arrange(Part::Field), axis.x, lanes, axis.w, tall);
@@ -132,6 +132,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         d.rect(x, below, HEAD, bottom - below, 0., BASE);
     }
     over(d, v, &axis, &places, lanes, tall);
+    hands::lanes(d, v, &axis, &places);
     d.restore();
     d.rect(axis.x - 1., top, 1., h - TOOLS, 0., INK);
     if v.session.tracks.is_empty() {

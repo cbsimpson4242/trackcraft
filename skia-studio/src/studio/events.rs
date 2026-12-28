@@ -28,6 +28,7 @@ use std::{
 
 #[path = "events/pointer.rs"]
 mod pointer;
+pub(super) use pointer::strokes;
 pub use pointer::{fade_len, Stage, Zone, GRIP};
 #[cfg(test)]
 #[path = "events/tests.rs"]
@@ -535,8 +536,19 @@ impl Studio {
         if !self.snap || self.midi.roll.mods.alt || song < 0. {
             return at.round() as i64;
         }
-        let beats = self.wave.grid_beats();
-        self.now.session.grid_line(song, beats) as i64 - s.zero()
+        let line = self.now.session.step_line(song, self.wave_grid());
+        let area = self.wave_area();
+        let per = self.wave.span.max(256.) / area.w.max(1.) as f64;
+        self.held_in(song, line, per) as i64 - s.zero()
+    }
+    /// The same for something that is dragged there from another frame.
+    fn events_from(&self, s: &Scene, from: u64, at: f64) -> i64 {
+        let song = s.zero() + from as i64;
+        if !self.snap_settings().relative || !self.snap || self.midi.roll.mods.alt || song < 0 {
+            return self.events_snap(s, at);
+        }
+        let to = s.zero() as f64 + at;
+        self.now.session.step_from(song as u64, to, self.wave_grid()) as i64 - s.zero()
     }
     pub(super) fn events_tick(&mut self) -> Result<()> {
         if let Some(picks) = self.events.coming.lock().ok().and_then(|mut c| c.take()) {
@@ -1403,6 +1415,7 @@ impl Studio {
             }
             Key::Grid(d) => {
                 self.wave.grid_step(turn(d));
+                self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Zoom(d) => {

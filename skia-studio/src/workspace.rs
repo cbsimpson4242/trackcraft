@@ -36,6 +36,8 @@ mod entry;
 mod events;
 #[path = "workspace/exchange.rs"]
 mod exchange;
+#[path = "workspace/tools.rs"]
+mod hands;
 #[path = "workspace/hosted.rs"]
 mod hosted;
 #[path = "workspace/inspector.rs"]
@@ -141,6 +143,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         piano::draw(d, v, 0., h - FOOT, w, PIANO);
     }
     let h = whole;
+    hands::mark(d, v, w, h);
     footer(d, v, w, h - FOOT);
     entry::draw(d, v, w, h);
     comment::draw(d, v, w, h);
@@ -1052,32 +1055,39 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     // The engine splits inside a clip only.
     let inside =
         several > 1 || timed || clip.is_some_and(|c| c.start < v.cursor && v.cursor < c.end());
-    let mut at = x + 8.;
-    for (a, label, bw, lit, on) in [
-        (Action::Snap, "Snap", 64., v.snap, true),
-        (Action::Split, "Split", 62., false, inside),
-        (Action::Duplicate, "Duplicate", 92., false, has),
-        (Action::Delete, "Delete", 72., false, has),
-    ] {
-        button(d, v, a, at, cy, bw, h, label, lit, on);
-        at += bw + if a == Action::Snap { 12. } else { 4. };
-    }
+    let mut at = hands::arrange(d, v, x + 8., cy, h);
     let mut rx = x + w - 8. - 28. * 5. - 20.;
+    // Marked time has edits of its own in this place.
+    let range = v.arrange.range.filter(|_| timed);
+    if range.is_some() {
+        at = hands::range(d, v, at, cy, h, rx - 20.);
+    }
+    // Names have to give way to the tools in a narrow window.
+    let named = w > 1180.;
+    let own = [
+        (Action::Split, "Split", 62., inside),
+        (Action::Duplicate, "Duplicate", 92., has),
+        (Action::Delete, "Delete", 72., has),
+    ];
+    for (a, label, bw, on) in own.into_iter().filter(|_| range.is_none()) {
+        let (label, bw) = if named { (label, bw) } else { ("", 28.) };
+        button(d, v, a, at, cy, bw, h, label, false, on);
+        at += bw + 4.;
+    }
     at += rows::key_button(d, v, at + 8., cy, h, rx - at - 24.);
-    if let Some(c) = clip {
-        let info = match v.arrange.range.filter(|_| timed) {
-            Some((a, b)) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
-            None if several > 1 => format!("{several} clips selected"),
-            None => format!(
-                "Clip {}  {} to {}",
-                v.clip + 1,
-                bars(v, c.start),
-                bars(v, c.end())
-            ),
-        };
-        if d.measure(&info, 11.) < rx - at - 24. {
-            d.text(at + 12., y + 17.5, 11., &info, MID);
-        }
+    let info = match (range, clip) {
+        (Some((a, b)), _) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
+        (None, Some(_)) if several > 1 => format!("{several} clips selected"),
+        (None, Some(c)) => format!(
+            "Clip {}  {} to {}",
+            v.clip + 1,
+            bars(v, c.start),
+            bars(v, c.end())
+        ),
+        _ => String::new(),
+    };
+    if d.measure(&info, 11.) < rx - at - 24. {
+        d.text(at + 12., y + 17.5, 11., &info, MID);
     }
     for a in [
         Action::Previous,
@@ -1687,6 +1697,8 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let row = v.studio.sway_strip();
     let h = if row { h - STRIP } else { h };
     let first = d.hits.len();
+    let bar = hands::strip(d, v, w, y, h);
+    let (y, h) = (y + bar, h - bar);
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
@@ -2257,6 +2269,7 @@ fn hint(a: Action) -> &'static str {
         Action::Piano(part) => piano::describe(part),
         Action::Tempo(part) => tempo_lane::describe(part),
         Action::Inspect(part) => inspector::describe(part),
+        Action::Hand(part) => hands::describe(part),
         _ => "Use this control",
     }
 }
@@ -2352,6 +2365,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             // These are registered actions, which say it better.
             Action::Command(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
+            Action::Hand(_) => String::new(),
             a => spoken(v, a),
         };
         if let Some(help) = commands::explain(v, a) {

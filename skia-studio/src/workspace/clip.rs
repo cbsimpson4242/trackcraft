@@ -205,6 +205,18 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     if v.wave.lane != Lane::Warp {
         envelope(d, v, &f, c, &map, hue);
     }
+    let own = (area.x, area.y, area.w, area.h);
+    if let Some((a, b)) = v
+        .arrange
+        .range
+        .filter(|_| v.arrange.on == arrange::On::Time)
+    {
+        hands::marked(d, (axis.at(a as f64), axis.at(b as f64)), own);
+    }
+    if let Some((all, knife)) = v.studio.wave_mark() {
+        let all: Vec<f32> = all.into_iter().map(|t| f.x(t)).collect();
+        hands::plan(d, &all, knife, own);
+    }
     cursors(d, v, &f, ruler, c);
     working(d, v, ruler);
     put(d, Part::Ruler, ruler);
@@ -835,7 +847,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
             map.cents() != 0 && !raw,
         ),
         (Part::Knob(Knob::Sense), "Onsets", onsets, false),
-        (go(Key::Grid(1)), "Grid", v.wave.grid_name().into(), false),
+        (go(Key::Grid(1)), "Grid", v.wave.grid_name(), false),
         (
             Part::Knob(Knob::Strength),
             "Strength",

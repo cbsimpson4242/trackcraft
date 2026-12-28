@@ -347,6 +347,7 @@ fn build(r: &mut Rows) {
     files(r);
     projects(r);
     editing(r);
+    hands::tools(r);
     markers(r);
     project_key(r);
     tracks(r);
@@ -2142,6 +2143,9 @@ impl Studio {
         if self.capture(chord, repeat) {
             return Ok(());
         }
+        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+            return Ok(());
+        }
         let Some(i) = self.resolve(chord) else {
             return Ok(());
         };
@@ -2698,6 +2702,7 @@ fn action_of(a: Action) -> Option<usize> {
     };
     match a {
         Action::Command(i) => Some(i as usize),
+        Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
         _ => registry().list.iter().position(same),
     }
 }
@@ -2774,6 +2779,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 mod ahead;
 #[path = "clips/keys.rs"]
 mod contents;
+#[path = "tools/keys.rs"]
+mod hands;
 #[path = "events/keys.rs"]
 mod inside;
 #[cfg(test)]

@@ -38,6 +38,8 @@ pub enum What {
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
     Bounces,
+    /// How often the marked time comes again.
+    Rounds,
 }
 pub struct Entry {
     pub what: What,
@@ -175,6 +177,7 @@ impl Studio {
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
             What::Bounces => self.bounce_folder_set(text),
+            What::Rounds => self.marked_repeat(text),
         }
     }
 

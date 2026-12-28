@@ -14,6 +14,9 @@ use session::{
     transfer::{Clips, Tracks},
 };
 
+#[path = "tools/lanes.rs"]
+pub(super) mod strokes;
+
 /// Parts of the arrangement that can be pointed at, besides clips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -635,7 +638,7 @@ impl Studio {
         a.on = On::Clips;
     }
     /// Clips that touch a stretch of time on some rows.
-    fn clips_within(
+    pub(super) fn clips_within(
         &self,
         (a, b): (u64, u64),
         tracks: impl Fn(usize) -> bool,
@@ -682,7 +685,7 @@ impl Studio {
         if fine {
             return RATE as u64 / 1000;
         }
-        self.now.session.stretch_of(at, 0.25).round() as u64
+        self.now.session.stretch_of(at, self.snap_beats(at)).round() as u64
     }
     pub(super) fn editable(&self) -> Result<()> {
         ensure!(!self.live.running, "Stop the performance before editing");
@@ -795,17 +798,7 @@ impl Studio {
                 // The first step of a loose clip goes to the grid.
                 let to = match fine || !self.snap {
                     true => from as i64 + d as i64 * step as i64,
-                    false => {
-                        let line = self.grid(from as f64);
-                        match (line.cmp(&from), d > 0) {
-                            (std::cmp::Ordering::Greater, true) => line as i64,
-                            (std::cmp::Ordering::Less, false) => line as i64,
-                            _ => {
-                                let next = from as f64 + d as f64 * step as f64;
-                                self.grid(next) as i64
-                            }
-                        }
-                    }
+                    false => self.snap_beside(from, d) as i64,
                 };
                 let dt = to.max(0) - from as i64;
                 ensure!(dt != 0, "Already at the start");
@@ -1512,7 +1505,7 @@ impl Studio {
             false => vec![(i, j)],
         };
         let (first, last) = base.session.clip_span(&clips).unwrap_or((c.start, c.end()));
-        let start = self.grid((c.start as f64 + dt).max(0.)) as i64;
+        let start = self.snap_from(c.start, (c.start as f64 + dt).max(0.)) as i64;
         let dt = (start - c.start as i64)
             .max(-(first as i64))
             .min((MAX_FRAMES - last) as i64);
@@ -1909,12 +1902,10 @@ impl Studio {
                 self.say_range();
             }
             Grab::Draw { from, row, .. } => {
+                // A new clip may lie behind the end of the song.
+                let to = self.grid(spot.0);
                 let held = self.arrange.held.as_mut().unwrap();
-                held.grab = Grab::Draw {
-                    from,
-                    to: frame,
-                    row,
-                };
+                held.grab = Grab::Draw { from, to, row };
             }
             Grab::Flag(at) => {
                 let base = self.arrange.held.as_ref().unwrap().base.as_ref();

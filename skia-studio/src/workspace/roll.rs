@@ -253,6 +253,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     notes(d, roll, &f, c, drums);
     notetools::key_names(d, roll, &f);
     notetools::plans(d, roll, &f, c);
+    hands::notes(d, v, &f);
     velocities(d, roll, &f, lane, c, v.playing);
     if let Some(a) = release {
         notetools::releases(d, roll, &f, a, c);
@@ -1160,13 +1161,10 @@ fn pane(
     };
     let tool = if roll.select { "Select" } else { "Draw" };
     control(Key::Tool, x, 0., &format!("Tool {tool}"), roll.select);
+    let step = crate::session::ranges::Step::Beats(roll.grid as f64 / PPQ as f64);
     let grid = match roll.grid {
-        480 => "1/4",
-        240 => "1/8",
-        160 => "1/8 T",
-        120 => "1/16",
-        80 => "1/16 T",
-        _ => "1/32",
+        BAR => "Bar".into(),
+        _ => crate::studio::tools::grid::step_name(step),
     };
     let label = format!("{grid} {}", if roll.snap { "snap" } else { "free" });
     control(Key::Grid(1), right, 0., &label, false);

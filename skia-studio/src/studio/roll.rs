@@ -379,6 +379,11 @@ pub struct Roll {
     /// Bars and beats where the selected clip lies.
     pub meters: meters::Meters,
     pub snap: bool,
+    /// Moves go by whole steps, so notes stay as far beside the grid as they are.
+    pub relative: bool,
+    pub hold: tools::strokes::Hold,
+    /// Time that is marked in the arrangement, on ticks of this clip.
+    pub range: Option<(f64, f64)>,
     /// Defaults for new notes.
     pub len: u32,
     pub velocity: u8,
@@ -429,6 +434,9 @@ impl Default for Roll {
             grid: STEP,
             meters: Default::default(),
             snap: true,
+            relative: false,
+            hold: Default::default(),
+            range: None,
             len: STEP,
             velocity: 96,
             select: false,
@@ -806,10 +814,21 @@ impl Roll {
     /// Nearest grid line, or nearest tick without snapping.
     fn near(&self, tick: f64) -> i64 {
         if self.snap && !self.mods.fine() {
-            self.meters.near(tick, self.step())
+            self.held(tick, self.meters.near(tick, self.step()))
         } else {
             tick.round() as i64
         }
+    }
+    /// Where something at `from` goes that is dragged to a place.
+    fn near_from(&self, from: u32, to: f64) -> i64 {
+        if !self.relative || !self.snap || self.mods.fine() {
+            return self.near(to);
+        }
+        let step = self.step() as f64;
+        let steps = ((to - from as f64) / step).round();
+        // Not ahead of the first tick, by whole steps.
+        let steps = steps.max(-(from as f64 / step).floor());
+        from as i64 + (steps * step) as i64
     }
     /// Topmost note under a point. Selected notes lie on top.
     pub fn touch(&self, f: &Frame, x: f32, y: f32) -> Option<(usize, Zone)> {
@@ -993,8 +1012,8 @@ impl Roll {
     pub fn pointer(&self, part: Part) -> Pointer {
         let resting = match part {
             Part::Grid => match self.hover {
+                _ if self.tools.tool != tools::Tool::Plain && !self.mods.ctrl => Pointer::Draw,
                 _ if self.mods.add() && self.hover.is_none() => Pointer::Arrow,
-                _ if self.tools.tool != tools::Tool::Plain && !self.mods.add() => Pointer::Draw,
                 Some((_, Zone::Body)) => Pointer::Move,
                 Some(_) => Pointer::Resize,
                 None if self.select => Pointer::Arrow,
@@ -1038,7 +1057,7 @@ impl Roll {
         let at = (f.tick(x), f.key(y));
         let mut click = None;
         let gesture = match part {
-            Part::Grid if self.tools.tool != tools::Tool::Plain && !self.mods.add() => {
+            Part::Grid if self.tools.tool != tools::Tool::Plain && !self.mods.ctrl => {
                 match self.tool_press(&f, x, y) {
                     Some(drag) => Gesture::Tool(drag),
                     None => return,
@@ -1257,7 +1276,7 @@ impl Roll {
                 let want = if still {
                     0
                 } else {
-                    self.near(n.tick as f64 + tick - h.from.0) - n.tick as i64
+                    self.near_from(n.tick, n.tick as f64 + tick - h.from.0) - n.tick as i64
                 };
                 if let Some((back, on, low, high)) = self.room() {
                     *ticks = want.clamp(-back, on);
@@ -1278,7 +1297,7 @@ impl Roll {
             } => {
                 let n = self.notes[*at];
                 let edge = n.tick + if *zone == Zone::End { n.len } else { 0 };
-                *ticks = self.near(edge as f64 + tick - h.from.0) - edge as i64;
+                *ticks = self.near_from(edge, edge as f64 + tick - h.from.0) - edge as i64;
                 *floor = if snaps { self.step() } else { SHORTEST };
             }
             Gesture::Band { to, add } => {

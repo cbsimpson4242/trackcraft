@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[path = "envelope/record.rs"]
 mod record;
+#[path = "tools/curve.rs"]
+pub(super) mod strokes;
 pub(super) use record::Hold;
 
 pub const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];

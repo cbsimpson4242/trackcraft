@@ -378,6 +378,7 @@ pub(super) fn state(roll: &Roll) -> Option<&'static str> {
     let t = &roll.tools;
     Some(match t.tool {
         _ if t.steps.on => "Step input",
+        Pick::Time => "Time",
         Pick::Knife => "Knife",
         Pick::Glue => "Glue",
         Pick::Eraser => "Eraser",

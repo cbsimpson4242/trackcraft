@@ -123,6 +123,8 @@ mod sync;
 pub mod takes;
 #[path = "studio/timeline.rs"]
 mod timeline;
+#[path = "studio/tools.rs"]
+pub mod tools;
 #[path = "studio/tracks.rs"]
 mod tracks;
 pub use midi::{
@@ -242,6 +244,7 @@ pub struct Studio {
     shelf: projects::Shelf,
     layout: layout::Layout,
     arrange: arrange::Arrange,
+    hands: tools::Hands,
     inspector: inspector::Inspector,
     mixer: mixer::Mixer,
     /// Words for the next undo step, where comparing would say less.
@@ -368,6 +371,7 @@ impl Studio {
             shelf: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
+            hands: Default::default(),
             inspector: Default::default(),
             mixer: Default::default(),
             saying: None,
@@ -521,6 +525,7 @@ impl Studio {
     pub fn tick(&mut self) -> Result<()> {
         session::expression::restock();
         self.panel_tick()?;
+        self.snap_tick();
         self.bounce_tick()?;
         self.mix_tick()?;
         self.hosted_tick();
@@ -712,10 +717,10 @@ impl Studio {
     }
     fn grid(&self, frames: f64) -> u64 {
         let x = frames.clamp(0., MAX_FRAMES as f64);
-        if !self.snap {
+        if !self.snap || self.tool_free() {
             return x.round() as u64;
         }
-        self.now.session.grid_line(x, 0.25).min(MAX_FRAMES)
+        self.snap_to(x)
     }
     fn ruler(&self) -> Option<Hit> {
         self.hits.iter().find(|h| h.action == Seek).copied()
@@ -788,6 +793,9 @@ impl Studio {
                     ),
                 "Stop the performance before editing"
             );
+            if self.tool_press(hit, x, y)? {
+                return Ok(());
+            }
             if let Action::Event(part) = hit.action {
                 return self.events_press(part, hit, x, y);
             }
@@ -917,6 +925,7 @@ impl Studio {
             || self.device_motion(x, y)
             || self.more_motion(x, y)
             || self.tab_motion(x, y)
+            || self.tool_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
             || self.arrange_motion(x, y)
@@ -1031,6 +1040,9 @@ impl Studio {
         self.device_release()?;
         self.more_release()?;
         self.patch_release()?;
+        if self.tool_release()? {
+            return Ok(());
+        }
         if self.inspect_release()? || self.mixer_release()? || self.arrange_release()? {
             return Ok(());
         }
@@ -1131,6 +1143,7 @@ impl Studio {
     pub fn action(&mut self, a: Action) -> Result<()> {
         match a {
             Action::Command(i) => return self.perform(i as usize),
+            Action::Hand(part) => return self.tool_action(part),
             Overlay(spot) => return self.overlay_press(spot, 1),
             Tab(tab) if tab != Tab::Mixer && self.layout.mixing() => {
                 // The page needs the panel that the mixer has taken.
