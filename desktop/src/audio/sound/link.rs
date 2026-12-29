@@ -273,14 +273,17 @@ pub(super) struct NoteLog {
     count: usize,
     now: u64,
     late: usize,
+    /// All there is to know, for a sound with a device that asks for it.
+    pub full: Option<Box<volts::score::Score>>,
 }
 impl NoteLog {
-    pub fn new() -> Self {
+    pub fn new(full: Option<Box<volts::score::Score>>) -> Self {
         Self {
             log: vec![(0, Keys::default()); LOG].into(),
             count: 0,
             now: 0,
             late: 0,
+            full,
         }
     }
     fn play(&mut self, events: &[(u16, u8, u8)]) {
@@ -372,6 +375,17 @@ impl<'a> Cue<'a> {
             },
         }
     }
+    /// The performance frame of frame `i` of this call.
+    pub fn due(&self, i: usize) -> i64 {
+        self.past.map_or(0, |(past, late)| {
+            let pos = past.pos as i64 + (self.from + i) as i64;
+            pos + past.shift - (late + self.lag) as i64
+        })
+    }
+    /// The scene that was launched last, and the performance frame of that.
+    pub fn scene(&self) -> Option<(i64, u16)> {
+        self.past.and_then(|p| p.0.scene)
+    }
     pub fn behind(self, lag: usize) -> Self {
         Self { lag, ..self }
     }
@@ -390,5 +404,13 @@ impl<'a> Cue<'a> {
     }
     pub fn keys(&self) -> Keys {
         self.notes.at(self.lag)
+    }
+    /// The frame of the notes that belongs to the first one of this call.
+    pub fn moment(&self) -> i64 {
+        self.notes.now as i64 + self.from as i64 - (self.lag + self.notes.late) as i64
+    }
+    /// The next thing in the notes before frame `end` that was not seen yet.
+    pub fn heard(&self, seen: &mut u64, end: i64) -> Option<(i64, volts::score::Say)> {
+        self.notes.full.as_ref()?.next(seen, end)
     }
 }

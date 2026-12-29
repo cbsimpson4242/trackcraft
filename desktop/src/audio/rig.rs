@@ -724,8 +724,10 @@ impl Source {
         self.rack.ears().next().is_some() || cells.any(|c| c.source.eared())
     }
     /// Any device in here stands for hardware.
-    fn outboards(&self) -> bool {
-        self.rack.outboard() || cells_of(self.rig.iter()).any(|c| c.source.outboards())
+    pub(super) fn outboards(&self) -> bool {
+        self.rack.outboard()
+            || self.synth.wired()
+            || cells_of(self.rig.iter()).any(|c| c.source.outboards())
     }
     /// A replacer in here plays hardware, so the track cannot be read ahead.
     pub(super) fn prompts(&self) -> bool {

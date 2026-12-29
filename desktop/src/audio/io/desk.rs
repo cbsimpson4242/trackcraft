@@ -116,7 +116,10 @@ impl Desk {
         let lead = graph.lead() as u64;
         // A note at the very start has to get to its port before it is due.
         let early = if crane.bay.plays() { NOTICE } else { 0 };
-        let whole = intro.max(lead + early);
+        // Nor is a voltage lost that a late plug-in has made ahead of it.
+        let wired = graph.sources.iter().filter(|s| !s.hubs.is_empty());
+        let ahead = wired.map(|s| s.ahead()).max().unwrap_or(0);
+        let whole = intro.max(lead + early.max(ahead));
         crane.bay.begin(whole - lead);
         graph.crane = Some(crane);
         (lead, whole)
@@ -230,12 +233,23 @@ impl Graph {
         let Some(bay) = bay::current() else { return };
         for (i, s) in self.sources.iter_mut().enumerate() {
             let owner = automation::Owner::Track(i);
+            // A plug-in with a latency has its whole track read ahead.
+            let lead = lead + s.ahead() as i64;
+            s.hubs = bay.volts.of(owner);
             s.each(Way::default(), &mut |way, s| {
+                s.synth
+                    .plug(owner, way, &bay, lead as usize, s.rack.lateness());
                 s.rack.plug(owner, way, &bay, lead as usize);
+                if let Some(m) = &mut s.modulation {
+                    m.plug(owner, way, &bay);
+                }
             });
         }
         if let Some(router) = &mut self.router {
             router.plug(&bay, lead as usize);
+        }
+        if let Some(m) = &mut self.desk.engine {
+            m.plug(automation::Owner::PROJECT, Way::default(), &bay);
         }
     }
     /// The next block cannot be made yet, because its returns are on their way.

@@ -8,20 +8,20 @@ use crate::session::{
 use sound::Kind;
 
 /// A device of any kind with some settings by name.
-fn made(kind: Kind, id: u16, all: &[(&str, f32)]) -> Module {
+pub(super) fn made(kind: Kind, id: u16, all: &[(&str, f32)]) -> Module {
     let mut m = Module::new(kind);
     m.id = id;
     all.iter().for_each(|(name, v)| set(&mut m, name, *v));
     m
 }
-fn chain(modules: Vec<Module>) -> sound::Patch {
+pub(super) fn chain(modules: Vec<Module>) -> sound::Patch {
     sound::Patch {
         enabled: true,
         modules,
         ..Default::default()
     }
 }
-fn to(n: u8) -> f32 {
+pub(super) fn to(n: u8) -> f32 {
     Jack::code(Some(Mono(n)))
 }
 const COMMON: Meter = Meter {
@@ -30,7 +30,7 @@ const COMMON: Meter = Meter {
     under: 4,
 };
 /// A track that clicks every `apart` frames, with devices on it.
-fn guide(frames: u32, apart: u32, modules: Vec<Module>) -> Track {
+pub(super) fn guide(frames: u32, apart: u32, modules: Vec<Module>) -> Track {
     let mut t = track(
         "Guide",
         frames,
@@ -46,12 +46,12 @@ fn guide(frames: u32, apart: u32, modules: Vec<Module>) -> Track {
     t
 }
 /// One channel of all that was played.
-fn wire(d: &Double, c: usize) -> Vec<f32> {
+pub(super) fn wire(d: &Double, c: usize) -> Vec<f32> {
     let b = d.bench();
     channel(b.tape.as_ref().expect("no tape"), b.outs, c)
 }
 /// Frames where a voltage goes up, and for how long it stays there.
-fn pulses(x: &[f32]) -> Vec<(usize, usize)> {
+pub(super) fn pulses(x: &[f32]) -> Vec<(usize, usize)> {
     let mut all = vec![];
     let mut from = None;
     for (i, v) in x.iter().enumerate() {
@@ -67,11 +67,17 @@ fn pulses(x: &[f32]) -> Vec<(usize, usize)> {
     all.extend(from.map(|a| (a, x.len() - a)));
     all
 }
-fn starts(x: &[f32]) -> Vec<usize> {
+pub(super) fn starts(x: &[f32]) -> Vec<usize> {
     pulses(x).into_iter().map(|p| p.0).collect()
 }
 /// Play `frames` of a song and tell where performance frame 0 was.
-fn heard(d: &Double, s: &Session, from: u64, cycle: bool, frames: usize) -> Result<usize> {
+pub(super) fn heard(
+    d: &Double,
+    s: &Session,
+    from: u64,
+    cycle: bool,
+    frames: usize,
+) -> Result<usize> {
     let rig = d.rig();
     let p = Playback::on(&rig, s, from, cycle, None, Default::default())?;
     d.run(frames);

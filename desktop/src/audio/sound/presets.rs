@@ -1306,9 +1306,64 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Swung", &[("Pulses", 4.), ("Swing", 0.62)]),
             ("One per bar", &[("Rate by", 1.), ("Note", 0.)]),
         ],
+        Kind::VoltSynth => &[
+            ("Volt per octave", &[]),
+            (
+                "Hertz per volt",
+                &[("Scale", 1.), ("Base key", 24.), ("Gate volts", 5.)],
+            ),
+            ("Legato slides", &[("Glide", 80.), ("Priority", 1.)]),
+        ],
+        Kind::VoltOut => &[
+            ("Upwards", &[]),
+            ("Both ways", &[("Goes", 1.), ("Value", 0.5)]),
+            ("Slow", &[("Smooth", 400.)]),
+        ],
+        Kind::MidiControl => &[
+            ("Filter and envelope", &FILTER_KNOBS),
+            (
+                "Wheel, bend and pressure",
+                &[
+                    ("1 Number", 1.),
+                    ("2 Sends", 5.),
+                    ("Knob 2", 0.5),
+                    ("3 Sends", 6.),
+                ],
+            ),
+            (
+                "Fine sweeps",
+                &[("1 Sends", 2.), ("1 Number", 1.), ("At most", 300.)],
+            ),
+        ],
+        Kind::MidiProgram => &[
+            ("Program alone", &[]),
+            ("With a bank", &[("Bank", 2.)]),
+            ("Only when it changes", &[("On load", 0.), ("On start", 0.)]),
+        ],
+        Kind::MidiSong => &[
+            ("One song", &[]),
+            ("A song for each scene", &[("Follow", 1.)]),
+            ("With start and stop", &[("Transport", 1.)]),
+        ],
+        Kind::MidiClock => &[
+            ("Standard", &[]),
+            ("Half speed", &[("Ticks", 1.)]),
+            ("Double speed", &[("Ticks", 3.)]),
+            ("Ticks alone", &[("Transport", 0.)]),
+        ],
         _ => &[],
     }
 }
+/// The usual controllers of a filter with its envelope, a reverb and a chorus.
+const FILTER_KNOBS: [(&str, f32); 7] = [
+    ("Knob 1", 0.5),
+    ("2 Sends", 1.),
+    ("3 Sends", 1.),
+    ("4 Sends", 1.),
+    ("Knob 4", 0.5),
+    ("5 Sends", 1.),
+    ("6 Sends", 1.),
+];
 /// Give a module one of its factory settings. Its address, chains, power and
 /// loaded impulse stay. The number wraps around.
 pub fn apply(m: &mut Module, i: usize) -> Option<&'static str> {

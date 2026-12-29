@@ -3,6 +3,8 @@
 //! runs on another, and a pulse that sets a sequencer back on a third.
 use super::{pulses::Pace, *};
 
+/// Position of the offset.
+pub const OFFSET_AT: usize = 11;
 const COUNTS: &[&str] = &["Pulses", "Note value"];
 const NOTES: &[&str] = &[
     "1/1", "1/2", "1/2T", "1/4.", "1/4", "1/4T", "1/8.", "1/8", "1/8T", "1/16.", "1/16", "1/16T",
@@ -171,7 +173,7 @@ impl Device for Clock {
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
         self.wait.run(buf);
         let frames = buf.len() / 2;
-        let Some((hub, at, first)) = self.line.open() else {
+        let Some((hub, at, first)) = self.line.open(frames) else {
             return;
         };
         if first && self.line.takes_over {

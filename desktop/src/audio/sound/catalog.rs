@@ -60,6 +60,12 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Passive => passive::SPECS,
         Kind::Mids => mids::SPECS,
         Kind::VoltClock => volts::clock::SPECS,
+        Kind::VoltSynth => volts::synth::SPECS,
+        Kind::VoltOut => volts::out::SPECS,
+        Kind::MidiControl => midi_out::control::SPECS,
+        Kind::MidiProgram => midi_out::program::PROGRAM,
+        Kind::MidiSong => midi_out::program::SONG,
+        Kind::MidiClock => midi_out::clock::SPECS,
         _ => &[],
     }
 }
@@ -87,6 +93,12 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::Offset
             | Kind::Clipper
             | Kind::VoltClock
+            | Kind::VoltSynth
+            | Kind::VoltOut
+            | Kind::MidiControl
+            | Kind::MidiProgram
+            | Kind::MidiSong
+            | Kind::MidiClock
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -147,7 +159,8 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         Kind::Contour => contour::latency(p),
         Kind::Clipper => clipper::latency(p),
         Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
-        Kind::VoltClock => volts::latency(kind, p),
+        Kind::VoltClock | Kind::VoltSynth => volts::latency(kind, p),
+        Kind::MidiClock => midi_out::latency(p),
         _ => 0,
     }
 }
@@ -164,6 +177,7 @@ pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
 pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
     match kind {
         Kind::Resonator => kit::choice(p[2]) > 0,
+        Kind::VoltSynth => true,
         Kind::Vocoder => kit::choice(p[4]) > 0,
         Kind::Crusher => fx::crush::follows(p),
         Kind::Ladder | Kind::FilterPair | Kind::Comb => filters::follows(kind, p),
@@ -225,6 +239,12 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Passive => Box::new(passive::Passive::new()),
         Kind::Mids => Box::new(mids::Mids::new()),
         Kind::VoltClock => Box::new(volts::clock::Clock::new(m)),
+        Kind::VoltSynth => Box::new(volts::synth::Synth::new(m)),
+        Kind::VoltOut => Box::new(volts::out::Out::new()),
+        Kind::MidiControl => Box::new(midi_out::control::Control::new()),
+        Kind::MidiProgram => Box::new(midi_out::program::Program::new()),
+        Kind::MidiSong => Box::new(midi_out::program::Setlist::new()),
+        Kind::MidiClock => Box::new(midi_out::clock::MidiClock::new(m)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -353,6 +373,12 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::HardwareFx,
             Kind::HardwareSynth,
             Kind::VoltClock,
+            Kind::VoltSynth,
+            Kind::VoltOut,
+            Kind::MidiControl,
+            Kind::MidiProgram,
+            Kind::MidiSong,
+            Kind::MidiClock,
             Kind::Receiver,
         ],
     ),
@@ -421,6 +447,12 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::Passive => "Passive low and high equalizer",
         Kind::Mids => "Passive mid equalizer",
         Kind::VoltClock => "Voltage clock",
+        Kind::VoltSynth => "Voltage instrument",
+        Kind::VoltOut => "Voltage out",
+        Kind::MidiControl => "Controller sender",
+        Kind::MidiProgram => "Program change",
+        Kind::MidiSong => "Song select",
+        Kind::MidiClock => "MIDI clock",
         kind => kind.name(),
     }
 }

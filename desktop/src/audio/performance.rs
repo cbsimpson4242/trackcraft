@@ -71,6 +71,8 @@ pub struct Board {
     tap: Mutex<VecDeque<Launch>>,
     /// Notes for instruments outside.
     pub(super) midi: Mutex<VecDeque<midiout::Pulse>>,
+    /// Messages of devices in the chains.
+    pub(super) letters: Mutex<VecDeque<(midiout::letters::Seat, midiout::letters::Letter)>>,
     /// What plug-ins sent, for a recording of it.
     pub(super) heard: Mutex<VecDeque<hosted::Sent>>,
     pub recording: AtomicBool,
@@ -154,6 +156,10 @@ impl Bank {
         let mut notes = notes::Notes::prepare(s, new, hosted, s.sections().into())?;
         if let Some(notes) = notes.as_mut().filter(|_| external) {
             notes.whole = true;
+        }
+        if let Some(notes) = notes.as_mut() {
+            notes.ends =
+                sound::volts::score::asked(&new.lane.sound).then(|| Vec::with_capacity(1024));
         }
         // `s` may have another state of this track. Its settings are what
         // moves, so they come from the one that is about to play.
@@ -809,6 +815,7 @@ impl Source {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
+            self.hubs.iter().for_each(|h| h.run_up(delay as u64));
             while at < span.start + delay {
                 let n = (span.start + delay - at).min(BLOCK as i64);
                 let buf = &mut scratch[..n as usize * 2];
@@ -833,6 +840,7 @@ impl Source {
         if self.played != Some(from + delay) {
             let mut scratch = [0f32; BLOCK * 2];
             let mut at = 0;
+            self.hubs.iter().for_each(|h| h.run_up(delay));
             (self.next, self.played) = (None, None);
             while at < delay {
                 let n = (delay - at).min(BLOCK as u64);
@@ -1083,7 +1091,9 @@ impl Source {
         self.rack.section(section);
         if let Some(notes) = &self.notes {
             self.rack.play(&notes.events);
+            self.rack.score(notes);
         }
+        self.rack.stamp(start + shift);
         self.rack.process(dst, start);
         self.rack.trouble()
     }

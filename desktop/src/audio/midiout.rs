@@ -12,6 +12,8 @@ use super::{
 };
 use session::{control::Output, expression::Lane, rig::Way};
 
+pub mod letters;
+
 /// Frames between two looks at a controller that moves.
 const LOOK: u64 = 240;
 /// Pulses kept for a track that nobody collects from.
@@ -222,6 +224,8 @@ impl performance::Board {
                 taps.for_each(&mut take);
             });
         }
+        drop(all);
+        self.collect_letters(graph);
     }
     /// Notes for the one thread that sends them.
     pub fn pulses(&self) -> Vec<Pulse> {

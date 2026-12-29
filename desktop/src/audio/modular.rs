@@ -31,6 +31,7 @@ use std::{
 pub(super) mod dsp;
 mod engine;
 mod factory;
+pub mod gear;
 mod kinds;
 #[cfg(test)]
 mod legacy;
@@ -97,6 +98,9 @@ pub struct Node {
     /// Takes root and scale from the key of the project, for the modules that
     /// have any.
     pub tonal: bool,
+    /// What the gear behind it was measured to need, for a pitch that leaves as
+    /// a voltage.
+    pub tuning: Option<super::sound::volts::tuning::Tuning>,
 }
 /// The same in a file. Settings that a kind has gained are only written where
 /// they do something.
@@ -117,6 +121,8 @@ struct Stored {
     waves: Option<Own>,
     #[serde(default, skip_serializing_if = "is_default")]
     tonal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tuning: Option<super::sound::volts::tuning::Tuning>,
 }
 impl From<Stored> for Node {
     fn from(s: Stored) -> Self {
@@ -136,6 +142,7 @@ impl From<Stored> for Node {
             sample: s.sample,
             waves: s.waves,
             tonal: s.tonal,
+            tuning: s.tuning,
         }
     }
 }
@@ -158,6 +165,7 @@ impl From<Node> for Stored {
             sample: n.sample,
             waves: n.waves,
             tonal: n.tonal,
+            tuning: n.tuning,
         }
     }
 }
@@ -173,6 +181,7 @@ impl Node {
             sample: None,
             waves: None,
             tonal: false,
+            tuning: None,
         }
     }
     pub fn title(&self) -> &str {
@@ -349,7 +358,9 @@ impl Patch {
                     && n.waves
                         .as_ref()
                         .is_none_or(|w| n.kind.tabled().is_some() && w.valid())
-                    && (!n.tonal || n.kind.tonal()),
+                    && (!n.tonal || n.kind.tonal())
+                    && (n.tuning.as_ref())
+                        .is_none_or(|t| n.kind == Kind::PitchVoltsOut && t.valid()),
                 "{} cannot be shown",
                 n.kind.name()
             );
@@ -619,7 +630,7 @@ impl Patch {
         let mut keep = vec![false; self.nodes.len()];
         let output = |i: &usize| {
             let kind = self.nodes[*i].kind;
-            kind == Kind::Output || kind.speaks()
+            kind == Kind::Output || kind.speaks() || kind.feeds_gear()
         };
         let mut next: Vec<usize> = (0..self.nodes.len()).filter(output).collect();
         while let Some(i) = next.pop() {

@@ -8,7 +8,7 @@ use crate::{
     audio::{
         io::{
             bay::{self, Print, Spot},
-            claims::Who,
+            claims::{self, Who},
             loopback::{Found, Probe},
             Book, Jack, Kind, Lost, Machine, Monitor, News, Place, Port, Report, Rig, Section,
         },
@@ -96,13 +96,13 @@ enum Route {
     Bus(u16),
     Input(usize),
     /// The send or the return of a hardware device.
-    Module((auto::Owner, Way), u16, bool),
+    Gear(Who),
 }
 use audio::automation as auto;
 
 pub(super) struct Wires {
     rig: Rig,
-    book: Book,
+    pub(super) book: Book,
     path: Option<PathBuf>,
     /// As in the file, to see changes.
     saved: Kept,
@@ -133,6 +133,7 @@ pub(super) struct Wires {
     played: bool,
     rolled: Option<bool>,
     told: Option<(bool, Instant)>,
+    pub tuner: volts::Tuner,
     /// What was passed over in the choice of a connector, to be told behind it.
     note: Option<String>,
     /// The project that was looked through for missing routes.
@@ -170,6 +171,7 @@ impl Default for Wires {
             played: false,
             rolled: None,
             told: None,
+            tuner: Default::default(),
             note: None,
             seen: None,
             broke: None,
@@ -318,6 +320,7 @@ impl Studio {
     pub(super) fn ports_find(&self, mut content: Content) -> Content {
         let (io, book) = (self.device(), &self.wires.book);
         content.find_ports(&book.inputs(&io), &book.outputs(&io));
+        content.find_tunings(&book.tunings);
         content
     }
     /// The name of a port, or its numbers, and whether it is there.
@@ -474,11 +477,23 @@ impl Studio {
         for b in &s.routing.buses {
             look(false, port(b.output), &b.name, Route::Bus(b.id));
         }
-        for spot in bay::spots(s) {
-            let name = bay::name(s, spot.owner).unwrap_or_default();
-            let at = |back| Route::Module((spot.owner, spot.way), spot.module, back);
-            look(false, spot.to, &format!("{name}, sent"), at(false));
-            look(true, spot.from, &format!("{name}, back"), at(true));
+        for input in [false, true] {
+            for c in claims::gear(s, input) {
+                let (owner, what) = match (c.who, c.volts) {
+                    (Who::Device { owner, .. }, true) => (owner, "volts"),
+                    (Who::Device { owner, .. }, _) => (owner, if input { "back" } else { "sent" }),
+                    (Who::Modulator { owner, .. }, _) => (owner, "volts"),
+                    (Who::Node { owner, .. }, _) => (owner, "patch"),
+                    _ => continue,
+                };
+                let name = bay::name(s, owner).unwrap_or_default();
+                look(
+                    input,
+                    Some(c.jack),
+                    &format!("{name}, {what}"),
+                    Route::Gear(c.who),
+                );
+            }
         }
         all
     }
@@ -486,7 +501,9 @@ impl Studio {
     fn gone_learn(&mut self) {
         let s = &self.now.session;
         let spots = bay::spots(s);
-        let outs = !audio::io::desk::ports(s).is_empty() || spots.iter().any(|x| x.to.is_some());
+        let outs = !audio::io::desk::ports(s).is_empty()
+            || spots.iter().any(|x| x.to.is_some())
+            || !audio::io::volts::leads(s).is_empty();
         let other = |t: &session::Track| {
             !t.takes_notes()
                 && t.lane.record.input != Input::default()
@@ -514,8 +531,11 @@ impl Studio {
     }
     /// Give a route up for good, for something that is there.
     fn gone_mend(&mut self, g: &Gone) -> Result<()> {
+        self.route_end(g, "Missing route")
+    }
+    fn route_end(&mut self, g: &Gone, label: &str) -> Result<()> {
         let from = g.from;
-        self.arrange_mark("Missing route", move |s| {
+        self.arrange_mark(label, move |s| {
             match from {
                 Route::Track(i) => s.tracks[i].lane.routing.output = Output::Master,
                 Route::Input(i) => s.tracks[i].lane.record.input = Input::default(),
@@ -524,11 +544,35 @@ impl Studio {
                     let b = all.find(|b| b.id == id).context("This bus is gone")?;
                     b.output = Output::Master;
                 }
-                Route::Module(owner, id, back) => {
-                    let m = module_mut(s, owner, id).context("This device is gone")?;
-                    let name = if back { "Return" } else { "Send to" };
-                    let at = m.kind.specs().iter().position(|x| x.name == name);
-                    m.params[at.context("No such setting")?] = Jack::code(None);
+                Route::Gear(who) => {
+                    let at = match who {
+                        Who::Device {
+                            owner,
+                            way,
+                            module,
+                            param,
+                        } => {
+                            let m = module_mut(s, (owner, way), module);
+                            m.context("This device is gone")?.params.get_mut(param)
+                        }
+                        Who::Modulator { owner, way, id } => {
+                            let all = audio::modulation::all_mut_in(s, owner, way);
+                            let m = all.and_then(|all| all.get_mut(id));
+                            let at = audio::modulation::volts::INPUT;
+                            m.context("This modulator is gone")?.params.get_mut(at)
+                        }
+                        Who::Node { owner, way, id } => {
+                            let track = match owner {
+                                auto::Owner::Track(i) => s.tracks.get_mut(i),
+                                _ => None,
+                            };
+                            let lane = track.and_then(|t| t.lane.within_mut(way.path()));
+                            let n = lane.and_then(|l| l.modular.node_mut(id));
+                            n.context("This module is gone")?.params.get_mut(0)
+                        }
+                        _ => None,
+                    };
+                    *at.context("No such setting")? = Jack::code(None);
                 }
             }
             Ok(())
@@ -594,7 +638,7 @@ impl Studio {
             self.key_text("file.export")
         );
         let missing = self.gone();
-        let cut = |g: &&Gone| matches!(g.from, Route::Module(..));
+        let cut = |g: &&Gone| matches!(g.from, Route::Gear(..));
         if let Some(g) = missing.iter().find(cut) {
             anyhow::bail!("{} {} is not on this device", g.name, g.wants);
         }
@@ -749,6 +793,7 @@ impl Studio {
         }
         self.wires.report = report;
         self.probe_tick();
+        self.tuner_tick();
         if self.wires.seen != Some(self.key) {
             self.wires.seen = Some(self.key);
             self.gone_learn();
@@ -769,7 +814,7 @@ impl Studio {
     }
     /// Whether the window has to be drawn again for the device.
     pub(super) fn wires_active(&self) -> bool {
-        self.wires.stirred || self.wires.probe.is_some()
+        self.wires.stirred || self.wires.probe.is_some() || self.tuner_active()
     }
     /// The page is on show in some window.
     fn wires_shown(&self) -> bool {
@@ -908,9 +953,15 @@ impl Studio {
             .copied()
             .context("Measure a round trip first")
     }
+    /// Devices with hardware behind them, without what else reads an input.
+    fn hard(&self) -> Vec<Spot> {
+        let mut all = bay::spots(&self.now.session);
+        all.retain(|x| x.seat == bay::Seat::Device);
+        all
+    }
     /// Hardware devices of the project, and the one the page is about.
     fn chosen_spot(&self) -> (usize, Option<Spot>) {
-        let mut all = bay::spots(&self.now.session);
+        let mut all = self.hard();
         let at = self.wires.spot.min(all.len().saturating_sub(1));
         let spot = (at < all.len()).then(|| all.swap_remove(at));
         (at, spot)
@@ -1243,7 +1294,7 @@ impl Studio {
         all.push(tool(g, "Recording offset", self.recorder().offset, false));
         let g = "Hardware devices";
         let (at, spot) = self.chosen_spot();
-        let count = bay::spots(&self.now.session).len();
+        let count = self.hard().len();
         let name = spot.as_ref().map(|x| {
             let name = bay::name(&self.now.session, x.owner).unwrap_or_default();
             format!("{} of {count} • {name}", at + 1)
@@ -1340,10 +1391,28 @@ impl Studio {
         self.wires_noted();
     }
     fn gone_show(&mut self, g: &Gone) -> Result<()> {
-        match g.from {
+        self.route_show(g.from)?;
+        self.status = format!("{} {}, which is not on this device", g.name, g.wants);
+        Ok(())
+    }
+    /// Go to what wants a connector.
+    fn route_show(&mut self, from: Route) -> Result<()> {
+        match from {
             Route::Track(i) | Route::Input(i) => self.show_track(i)?,
             Route::Bus(_) => self.open_routing()?,
-            Route::Module((owner, way), id, _) => match owner.host() {
+            Route::Gear(Who::Modulator { owner, way, .. }) => match owner.host() {
+                auto::Owner::Track(i) => {
+                    self.show_track(i)?;
+                    self.walk_to(way);
+                }
+                _ => self.open_routing()?,
+            },
+            Route::Gear(Who::Device {
+                owner,
+                way,
+                module: id,
+                ..
+            }) => match owner.host() {
                 auto::Owner::Bus(bus) => {
                     let b = self.now.session.routing.bus(bus);
                     let at = b.and_then(|b| b.effects.index_of(id)).unwrap_or(0);
@@ -1358,8 +1427,15 @@ impl Studio {
                 }
                 _ => {}
             },
+            Route::Gear(Who::Node { owner, way, id }) => {
+                if let auto::Owner::Track(i) = owner {
+                    self.show_track(i)?;
+                    self.walk_to(way);
+                    self.patch_module(id)?;
+                }
+            }
+            Route::Gear(_) => {}
         }
-        self.status = format!("{} {}, which is not on this device", g.name, g.wants);
         Ok(())
     }
     fn idle(&self) -> Result<()> {
@@ -1370,6 +1446,7 @@ impl Studio {
     /// Let go of the device after a change of its settings.
     fn device_changed(&mut self) {
         (self.wires.probe, self.wires.found) = (None, None);
+        self.tuner_stop();
         self.midi.idle_cue = None;
         self.wires.tried = None;
         self.wires.report = Report::default();
@@ -1626,7 +1703,7 @@ impl Studio {
                 self.status = format!("Recording offset   •   {}", self.recorder().offset);
             }
             "Device" => {
-                let count = bay::spots(&self.now.session).len() as i32;
+                let count = self.hard().len() as i32;
                 ensure!(count > 0, "No track or bus has a hardware device");
                 let at = self.chosen_spot().0 as i32;
                 self.wires.spot = (at + d).rem_euclid(count) as usize;
@@ -1660,7 +1737,7 @@ impl Studio {
     }
 }
 /// A device of a track or a bus, wherever it is nested.
-fn module_mut(
+pub(super) fn module_mut(
     s: &mut Session,
     (owner, way): (auto::Owner, Way),
     id: u16,

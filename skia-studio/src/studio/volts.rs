@@ -14,6 +14,10 @@ use crate::{
     session::rig::Way,
 };
 
+#[path = "volts/tune.rs"]
+mod tune;
+pub(super) use tune::Tuner;
+
 impl Studio {
     /// Everything that plays to an output of the device, with its rights to it.
     pub(super) fn claimed(&self) -> Vec<Claim> {
@@ -79,6 +83,10 @@ impl Studio {
         if !volts::sends(m.kind) {
             return None;
         }
+        if let Some(n) = self.tuner_at((owner, way, m.id)) {
+            let text = format!("Calibrating, {n}%. The gear plays a row of tones, twice");
+            return Some((text, false));
+        }
         let claimed = self.claimed();
         let mut open = true;
         for (i, c) in claimed.iter().enumerate() {
@@ -106,17 +114,34 @@ impl Studio {
                 return Some((text, true));
             }
         }
-        Some(match open {
-            true => (
-                "Choose an output. It has to be DC-coupled, and never a loudspeaker".into(),
-                false,
-            ),
-            false => (
-                "A voltage. It needs DC-coupled outputs, and is only sent while the song plays"
-                    .into(),
-                false,
-            ),
-        })
+        if let Some(t) = m.tuning.as_ref().filter(|t| t.points.is_empty()) {
+            let text = format!("The calibration {} is not on this computer", t.name);
+            return Some((text, true));
+        }
+        let text = match open {
+            true => "Choose an output. It has to be DC-coupled, and never a loudspeaker",
+            false => "A voltage. It needs DC-coupled outputs, and is only sent while the song plays",
+        };
+        Some((text.into(), false))
+    }
+    /// The input that a modulator reads, by the user's name for it.
+    pub(super) fn gauge_text(&self, code: f32) -> String {
+        match Jack::of_code(code) {
+            Some(jack) => self.jack_name(true, jack),
+            None => "None".into(),
+        }
+    }
+    /// The next one. A voltage comes from one channel.
+    pub(super) fn gauge_step(&mut self, code: f32, d: i32) -> f32 {
+        let count = self.ask_channels(true).unwrap_or(2) as i32;
+        // Where it stands on a larger device is not one of them.
+        let now = (code as i32).min(count + 1);
+        let next = (now + d.signum()).rem_euclid(count + 1) as f32;
+        self.wires_note(Some(
+            "A voltage needs an input that is DC-coupled. It moves things a sixth of a second later"
+                .into(),
+        ));
+        next
     }
     /// Whether a setting is a connector of the device that plays, not listens.
     pub(super) fn is_output(m: &Module, param: usize) -> bool {
@@ -127,4 +152,4 @@ impl Studio {
 
 #[cfg(test)]
 #[path = "volts_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -310,6 +310,7 @@ pub(super) fn graph(
         } => tuning::offset(d, &p, (*moved, *wanted, *room), accent, labels),
         Picture::Pad { x, y } => pad(d, &p, (*x, *y), &s.module, accent, small),
         Picture::Parts(parts) => part_list(d, &p, parts, &s.module, accent, small),
+        Picture::Bars(all) => bars(d, &p, all, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
             Kind::Vector => vector(d, s, &p, accent, labels),
@@ -888,6 +889,26 @@ fn part_list(
         let size = if small { 9. } else { 11. };
         if d.measure(&text, size) < room {
             d.right(p.r - 4., y, size, &text, if lit { MID } else { DIM });
+        }
+    }
+}
+
+/// Knobs side by side, each as high as it stands.
+fn bars(d: &mut Draw<'_>, p: &Plot, all: &[Option<f32>], accent: u32, small: bool) {
+    let foot = if small { 0. } else { 14. };
+    let step = (p.r - p.l) / all.len().max(1) as f32;
+    let (top, bottom) = (d.py(p.t), d.py(p.b - foot));
+    for (i, x) in all.iter().enumerate() {
+        let middle = p.l + (i as f32 + 0.5) * step;
+        let (left, wide) = (d.px(middle - step * 0.3), d.px(step * 0.6).max(2.));
+        d.rect(left, top, wide, bottom - top, 2., WELL);
+        if let Some(x) = x {
+            let high = ((bottom - top) * x.clamp(0., 1.)).max(1.);
+            d.rect(left, bottom - high, wide, high, 2., accent);
+        }
+        if !small {
+            let ink = if x.is_some() { TEXT } else { DIM };
+            d.center(middle, p.b - 5., 10., &(i + 1).to_string(), ink);
         }
     }
 }

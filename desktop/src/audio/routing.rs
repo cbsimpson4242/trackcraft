@@ -1517,6 +1517,13 @@ impl Router {
             _ => None,
         }
     }
+    /// Go to the devices of every bus.
+    pub(super) fn racks(&mut self, f: &mut dyn FnMut(Owner, &mut super::sound::Rack)) {
+        for n in &mut self.nodes {
+            let owner = Owner::Bus(n.id);
+            n.rack.iter_mut().for_each(|r| f(owner, &mut r.1));
+        }
+    }
     /// Connect hardware on buses.
     pub(super) fn plug(&mut self, bay: &super::io::bay::Bay, lead: usize) {
         for n in &mut self.nodes {
@@ -1525,6 +1532,9 @@ impl Router {
             n.rack
                 .iter_mut()
                 .for_each(|r| r.1.plug(owner, way, bay, lead));
+            if let Some(m) = &mut n.modulation {
+                m.plug(owner, way, bay);
+            }
         }
     }
     /// What the node passes to its output: silence when soloed away.

@@ -17,6 +17,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 pub mod bay;
+pub mod calibrate;
 pub mod claims;
 pub mod desk;
 pub mod direct;
@@ -85,6 +86,9 @@ pub struct Book {
     /// Start and stop with the transport of a server, and make it do the same.
     pub follow: bool,
     pub lead: bool,
+    /// What oscillators outside need to be in tune, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tunings: Vec<sound::volts::tuning::Tuning>,
 }
 impl Book {
     pub fn sane(mut self) -> Self {
@@ -93,6 +97,7 @@ impl Book {
             m.outputs = std::mem::take(&mut m.outputs).sane();
             m.section = m.section.sane();
         }
+        self.tunings.retain(|t| t.valid() && !t.name.is_empty());
         self
     }
     /// What a device is remembered by.

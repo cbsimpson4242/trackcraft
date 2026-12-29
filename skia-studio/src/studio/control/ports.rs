@@ -363,6 +363,10 @@ impl Ports {
     pub fn setup_mut(&mut self, id: &str) -> &mut Setup {
         self.setups.entry(id.into()).or_default()
     }
+    /// Whether a port was there at the last look.
+    pub fn present(&self, id: &str) -> bool {
+        self.known.iter().any(|p| p.id == id)
+    }
     /// Every port that is here or has settings, with whether it is here.
     pub fn all(&self) -> Vec<(String, String, bool)> {
         let mut all: Vec<_> = self

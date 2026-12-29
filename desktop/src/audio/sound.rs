@@ -36,6 +36,7 @@ mod hosted;
 pub mod impulse;
 mod kit;
 mod link;
+pub mod midi_out;
 mod mids;
 pub mod nest;
 mod offset;
@@ -379,6 +380,16 @@ pub enum Kind {
     Mids,
     /// A clock that leaves as pulses of a voltage.
     VoltClock,
+    /// An instrument outside that is played with voltages.
+    VoltSynth,
+    /// One knob as a voltage.
+    VoltOut,
+    /// Knobs that are sent as controllers to a MIDI port.
+    MidiControl,
+    /// A program, a song and a clock for a MIDI port.
+    MidiProgram,
+    MidiSong,
+    MidiClock,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -389,7 +400,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 80] = [
+    pub const ALL: [Kind; 86] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -456,6 +467,12 @@ impl Kind {
         Kind::Passive,
         Kind::Mids,
         Kind::VoltClock,
+        Kind::VoltSynth,
+        Kind::VoltOut,
+        Kind::MidiControl,
+        Kind::MidiProgram,
+        Kind::MidiSong,
+        Kind::MidiClock,
         Kind::BandSplit,
         Kind::Layers,
         Kind::Selector,
@@ -555,6 +572,12 @@ impl Kind {
             Kind::Passive => "Broad EQ",
             Kind::Mids => "Mid EQ",
             Kind::VoltClock => "CV clock",
+            Kind::VoltSynth => "CV synth",
+            Kind::VoltOut => "CV out",
+            Kind::MidiControl => "CC send",
+            Kind::MidiProgram => "Program",
+            Kind::MidiSong => "Song sel",
+            Kind::MidiClock => "MIDI clk",
         }
     }
     /// Positions are part of the file format.
@@ -710,6 +733,8 @@ pub struct Module {
     pub tap: Option<super::plugins::Tap>,
     /// What the user calls it, above all a layer. Empty if nothing.
     pub name: String,
+    /// What the oscillator behind it needs to be in tune.
+    pub tuning: Option<volts::tuning::Tuning>,
 }
 impl Module {
     pub fn new(kind: Kind) -> Self {
@@ -729,6 +754,7 @@ impl Module {
             port: None,
             tap: None,
             name: String::new(),
+            tuning: None,
         }
     }
     fn count(&self) -> usize {
@@ -946,8 +972,12 @@ impl Patch {
                         && (m.impulse.is_none() || m.kind == Kind::Convolver)
                         && hosted::valid(m)
                         && m.port.as_ref().is_none_or(|p| {
-                            m.kind == Kind::HardwareSynth && p.len() <= outboard::PORT
+                            (m.kind == Kind::HardwareSynth || midi_out::sends(m.kind))
+                                && p.len() <= outboard::PORT
                         })
+                        && m.tuning
+                            .as_ref()
+                            .is_none_or(|t| m.kind == Kind::VoltSynth && t.valid())
                         && m.params.len() == specs.len()
                         && m.params
                             .iter()
@@ -1460,6 +1490,10 @@ trait Device: Send {
     fn plug(&mut self, _way: &Arc<super::io::bay::Loop>) {}
     /// The same for the connectors that take its voltages.
     fn wire(&mut self, _hub: &Arc<super::io::volts::Hub>) {}
+    /// The messages it wrote for a MIDI port, if it is one that does.
+    fn letters(&mut self) -> Option<&mut Vec<super::midiout::letters::Letter>> {
+        None
+    }
 }
 
 struct Mod {
@@ -2022,6 +2056,10 @@ struct Past {
     section: Section,
     begun: bool,
     pos: u64,
+    /// From there to the frames of the performance, and the scene that was
+    /// launched last with the frame it begins on.
+    shift: i64,
+    scene: Option<(i64, u16)>,
 }
 impl Past {
     fn new(bpm: Bpm) -> Self {
@@ -2041,6 +2079,8 @@ impl Past {
             section,
             begun: false,
             pos: 0,
+            shift: 0,
+            scene: None,
         }
     }
     fn section(&mut self, s: crate::session::Section) {
@@ -2131,8 +2171,9 @@ pub struct Rack {
     /// Holds the whole sound back until its sidechain key has arrived.
     held: Wait,
     tied: bool,
-    /// Some of its devices stand for hardware.
+    /// Some of its devices stand for hardware, and some write to MIDI ports.
     outboard: bool,
+    writes: bool,
     /// How late the signal already is when it gets here.
     late: usize,
     /// The follower and the macros at the last ticks, for modules behind a
@@ -2159,6 +2200,7 @@ impl Rack {
             held: Wait::default(),
             tied: false,
             outboard: outboard::any(patch),
+            writes: midi_out::any(patch),
             late: 0,
             // With plug-ins, all ticks of a block are worked out at once.
             trail: vec![
@@ -2171,7 +2213,7 @@ impl Rack {
             ticks: 0,
             hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
-            notes: NoteLog::new(),
+            notes: NoteLog::new(volts::score::of(patch)),
             active,
             past: Past::new(bpm),
             modules: if active {

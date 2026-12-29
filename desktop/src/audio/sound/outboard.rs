@@ -31,7 +31,8 @@ static CHANNELS: Grid = Grid {
 const fn jack(name: &'static str) -> Spec {
     lin(name, 0., Jack::CODES, 0., Unit::Jack).fixed()
 }
-const DELAY: Spec = lin("Delay", 0., bay::LATEST as f32, 0., Unit::Steps(&FRAMES)).fixed();
+pub(super) const DELAY: Spec =
+    lin("Delay", 0., bay::LATEST as f32, 0., Unit::Steps(&FRAMES)).fixed();
 pub(super) const EFFECT: &[Spec] = &[
     MIX,
     lin("Send", -60., 24., 0., Db),
@@ -69,13 +70,22 @@ pub(super) struct Outboard {
 }
 impl Outboard {
     pub fn new(m: &Module) -> Self {
-        let effect = m.kind == Kind::HardwareFx;
+        match m.kind == Kind::HardwareFx {
+            true => Self {
+                effect: true,
+                ..Self::laid(0)
+            },
+            false => Self::laid(latency(&m.params)),
+        }
+    }
+    /// An instrument over what comes in, which waits for it so long.
+    pub fn laid(late: usize) -> Self {
         Self {
-            effect,
+            effect: false,
             way: None,
             began: u64::MAX,
             done: 0,
-            layer: Wait::new(if effect { 0 } else { latency(&m.params) }),
+            layer: Wait::new(late),
         }
     }
 }
@@ -140,6 +150,10 @@ impl Rack {
                 }
             });
         }
+    }
+    /// Frames that the signal is late when it gets here.
+    pub(in crate::audio) fn lateness(&self) -> usize {
+        self.late
     }
     /// Frames that the signal is late when it gets to a device.
     pub(in crate::audio) fn before(&mut self, module: u16) -> usize {

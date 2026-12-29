@@ -29,6 +29,18 @@ pub enum Who {
         module: u16,
         param: usize,
     },
+    /// A modulator that reads a voltage.
+    Modulator {
+        owner: Owner,
+        way: Way,
+        id: u16,
+    },
+    /// A module of a patch.
+    Node {
+        owner: Owner,
+        way: Way,
+        id: u16,
+    },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Claim {
@@ -39,7 +51,7 @@ pub struct Claim {
     pub volts: bool,
 }
 /// What a device is called in a list, with the track or bus it is on.
-fn called(s: &Session, owner: Owner, m: &sound::Module) -> String {
+pub fn called(s: &Session, owner: Owner, m: &sound::Module) -> String {
     let title = m.title();
     match bay::name(s, owner) {
         Some(name) => format!("{name}, {title}"),
@@ -69,6 +81,45 @@ fn devices(s: &Session, input: bool, all: &mut Vec<Claim>) {
             }));
         }
     });
+    for spot in bay::spots(s).into_iter().filter(|_| input) {
+        let who = match spot.seat {
+            bay::Seat::Device | bay::Seat::Node => continue,
+            bay::Seat::Modulator => Who::Modulator {
+                owner: spot.owner,
+                way: spot.way,
+                id: spot.module,
+            },
+        };
+        let name = bay::name(s, spot.owner).unwrap_or_default();
+        all.extend(spot.from.map(|jack| Claim {
+            jack,
+            who,
+            name: format!("{name}, voltage in"),
+            volts: true,
+        }));
+    }
+    bay::nodes(s, &mut |owner, way, n, jack| {
+        if n.kind.hears_gear() != input {
+            return;
+        }
+        let name = bay::name(s, owner).unwrap_or_default();
+        all.push(Claim {
+            jack,
+            who: Who::Node {
+                owner,
+                way,
+                id: n.id,
+            },
+            name: format!("{name}, {}", n.title()),
+            volts: !matches!(n.kind, modular::Kind::GearIn | modular::Kind::GearOut),
+        });
+    });
+}
+/// Only what has gear behind it.
+pub fn gear(s: &Session, input: bool) -> Vec<Claim> {
+    let mut all = vec![];
+    devices(s, input, &mut all);
+    all
 }
 /// Everything that plays to an output, in the order in which it has the right
 /// to one.

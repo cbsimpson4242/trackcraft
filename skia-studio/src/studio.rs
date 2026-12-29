@@ -114,6 +114,8 @@ pub mod roll;
 mod routing;
 #[path = "studio/saving.rs"]
 mod saving;
+#[path = "studio/senders.rs"]
+mod senders;
 #[path = "studio/settings.rs"]
 pub mod settings;
 #[cfg(test)]

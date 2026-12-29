@@ -4,25 +4,25 @@ use super::*;
 use crate::audio::{io::double::Double, routing::Output, sound::Kind};
 use wires::tests::{desk, Desk, Face};
 
-fn place(kind: Kind, name: &str) -> usize {
+pub(in crate::studio) fn place(kind: Kind, name: &str) -> usize {
     let at = kind.specs().iter().position(|s| s.name == name);
     at.unwrap_or_else(|| panic!("{kind:?} has no {name}"))
 }
-fn made(kind: Kind, set: &[(&str, f32)]) -> Module {
+pub(in crate::studio) fn made(kind: Kind, set: &[(&str, f32)]) -> Module {
     let mut m = Module::new(kind);
     set.iter()
         .for_each(|(name, v)| m.params[place(kind, name)] = *v);
     m
 }
-fn to(n: u8) -> f32 {
+pub(in crate::studio) fn to(n: u8) -> f32 {
     Jack::code(Some(Jack::Mono(n)))
 }
 /// An editor with one track that has these devices, on its page of the first.
 fn with(all: Vec<Module>) -> Result<Desk> {
-    let mut a = desk(
-        Double::new(8, 6),
-        vec![wires::tests::track("Gear", 90_000, |_| 0.)],
-    )?;
+    with_on(Double::new(8, 6), all)
+}
+pub(in crate::studio) fn with_on(d: Double, all: Vec<Module>) -> Result<Desk> {
+    let mut a = desk(d, vec![wires::tests::track("Gear", 90_000, |_| 0.)])?;
     let p = &mut a.now.session.tracks[0].lane.sound;
     p.enabled = true;
     for m in all {
@@ -32,7 +32,7 @@ fn with(all: Vec<Module>) -> Result<Desk> {
     a.tick()?;
     Ok(a)
 }
-fn note(a: &Desk) -> (String, bool) {
+pub(in crate::studio) fn note(a: &Desk) -> (String, bool) {
     let shown = a.viewer.shown.first().expect("nothing on show");
     shown.note.clone().expect("no note")
 }
@@ -93,5 +93,20 @@ fn a_project_with_a_conflict_says_so_on_the_device() -> Result<()> {
     a.tick()?;
     let (text, wrong) = note(&a);
     assert!(wrong && text.contains("missing"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_missing_output_of_a_voltage_is_listed_and_given_up() -> Result<()> {
+    let mut a = with(vec![made(Kind::VoltOut, &[("Volts to", to(20))])])?;
+    a.face(Face::Missing)?;
+    let tools = a.wires_tools();
+    let row = tools
+        .iter()
+        .position(|t| t.label.contains("volts") || t.value.contains("volts"));
+    let row = row.context("not listed")?;
+    a.app.adjust(row, -1)?;
+    let p = &a.now.session.tracks[0].lane.sound.modules[0].params;
+    assert_eq!(p[place(Kind::VoltOut, "Volts to")], 0.);
     Ok(())
 }

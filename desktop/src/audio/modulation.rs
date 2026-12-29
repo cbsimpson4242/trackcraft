@@ -30,6 +30,7 @@ mod link;
 pub mod run;
 pub mod rush;
 pub mod voices;
+pub mod volts;
 pub use cues::Mouth;
 pub use follow::Ear;
 pub use run::Scope;
@@ -103,6 +104,8 @@ pub enum Kind {
     Offered,
     /// The place of a voice in the stack of its note.
     Stack,
+    /// A voltage from gear.
+    VoltIn,
 }
 
 /// The numbers as text, for settings that count something.
@@ -343,7 +346,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -388,6 +391,7 @@ impl Kind {
         Self::Voicing,
         Self::Offered,
         Self::Stack,
+        Self::VoltIn,
     ];
     pub fn name(self) -> &'static str {
         match self {

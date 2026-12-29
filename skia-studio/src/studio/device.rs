@@ -4,7 +4,7 @@
 //! and spectra whenever its tap has something new.
 use super::{hosted::Feed, *};
 use crate::audio::sound::{
-    catalog, contour, eq, impulse,
+    catalog, contour, eq, impulse, midi_out,
     picture::{self, Handle, Picture},
     pitch, presets,
     tap::{Tap, LEVELS, VIEW},
@@ -618,6 +618,15 @@ impl Studio {
                     let name = port.unwrap_or_else(none);
                     tool("Slots", "Notes to port", name, m.port.is_some())
                 }
+                Some(m) if midi_out::sends(m.kind) => {
+                    let port = m.port.as_ref().map(|p| self.port_name(p));
+                    let name = port.unwrap_or_else(none);
+                    tool("Slots", "To port", name, m.port.is_some())
+                }
+                Some(m) if m.kind == Kind::VoltSynth => {
+                    let name = m.tuning.as_ref().map_or_else(none, |t| t.name.clone());
+                    tool("Slots", "Name tuning", name, m.tuning.is_some())
+                }
                 Some(m) if m.kind == Kind::EqPlus => {
                     let other = self.viewer.other.as_ref();
                     let name = other.map_or_else(none, |o| o.name.clone());
@@ -642,6 +651,14 @@ impl Studio {
             out[TAKES] = tool("Chain", "Takes from", self.key_name(key), m.tap.is_some());
             let place = m.tap.map_or("—", |t| TAKEN[taken(&t)]);
             out[TAKES + 1] = tool("Chain", "Taken", place, false);
+        }
+        if m.kind == Kind::VoltSynth {
+            // Nor has it any chains, but an oscillator that wants to be in tune.
+            let name = m.tuning.as_ref().map_or_else(none, |t| t.name.clone());
+            out[TAKES] = tool("Chain", "Tuned by", name, m.tuning.is_some());
+            let at = self.tuner_active();
+            let state = if at { "Stop" } else { "Start" };
+            out[TAKES + 1] = tool("Chain", "Calibrate", state, at);
         }
         if let Some((name, _, _, count)) = picture::sets(m) {
             let set = e.set.min(count - 1);
@@ -672,8 +689,13 @@ impl Studio {
         let Some(m) = p.module_mut(at) else {
             return false;
         };
-        if i == FIXED - 1 && m.kind == Kind::HardwareSynth {
+        let ported = m.kind == Kind::HardwareSynth || midi_out::sends(m.kind);
+        if i == FIXED - 1 && ported {
             m.port = self.note_port(m.port.as_deref(), d);
+            return true;
+        }
+        if m.kind == Kind::VoltSynth && i == 4 + TAKES {
+            self.tuning_step(m, d);
             return true;
         }
         let n = i.checked_sub(FIXED);
@@ -688,6 +710,16 @@ impl Studio {
         true
     }
 
+    /// What the controls for a calibration do. False for all others.
+    pub(super) fn tuner_tool(&mut self, i: usize) -> Option<Result<()>> {
+        let own = self.sound_at().1.is_some_and(|m| m.kind == Kind::VoltSynth);
+        match i {
+            _ if !own => None,
+            i if i == 4 + TAKES + 1 => Some(self.tuner_press()),
+            i if i == FIXED - 1 => Some(self.tuning_ask()),
+            _ => None,
+        }
+    }
     /// Whether this control is one of the two that receivers have.
     pub(super) fn receiver_tool(&self, i: usize) -> bool {
         let receives = self.sound_at().1.is_some_and(|m| m.kind == Kind::Receiver);
@@ -837,7 +869,8 @@ impl Studio {
         let owner = self.sound_owner();
         let note = |i: &usize| {
             let m = patch.as_ref()?.module(*i)?;
-            self.volts_note(owner, way, m)
+            let volts = self.volts_note(owner, way, m);
+            volts.or_else(|| self.sender_note(owner, way, m))
         };
         let mut notes: Vec<_> = wanted.iter().map(note).collect();
         // A track that was moved is found again by its name.

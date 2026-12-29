@@ -56,7 +56,16 @@ struct Feel {
 }
 impl Feel {
     /// Add what happens until frame `to` of the block that begins at `base`.
-    fn tell(&mut self, whole: bool, base: u64, to: u64, out: &mut Vec<Touch>) {
+    /// Without `whole`, lanes that have no curve only go to `ends`, if that is
+    /// there.
+    fn tell(
+        &mut self,
+        whole: bool,
+        base: u64,
+        to: u64,
+        out: &mut Vec<Touch>,
+        mut ends: Option<&mut Vec<Touch>>,
+    ) {
         let from = self.since.max(base);
         if to <= from {
             return;
@@ -68,10 +77,12 @@ impl Feel {
             _ => from,
         };
         let x = &self.expression;
-        let lanes = Lane::ALL
-            .into_iter()
-            .filter(|&l| whole || x.curves.line(l).is_some());
-        for lane in lanes {
+        for lane in Lane::ALL {
+            let out = match &mut ends {
+                _ if whole || x.curves.line(lane).is_some() => &mut *out,
+                Some(ends) => &mut **ends,
+                None => continue,
+            };
             let mut at = first;
             while at < to && out.len() < CROWD * 4 {
                 let t = at.saturating_sub(self.start) as f64 / self.glide.max(1) as f64;
@@ -165,10 +176,15 @@ pub(super) struct Notes {
     /// Also send the older end points and settings. Plug-ins and patches
     /// have never had them, and older projects sound as they did.
     pub whole: bool,
+    /// The same for a device that asks for them, without anyone else getting
+    /// them.
+    pub ends: Option<Vec<Touch>>,
     base: u64,
     chase: Option<u64>,
     /// Keys to let go with the next block, after the way of playing changed.
     loose: Option<Vec<u8>>,
+    /// This block does not follow the last one, and nothing is held any more.
+    pub fresh: bool,
     /// How far the performance is ahead of the timeline, on which automation
     /// lies.
     pub shift: u64,
@@ -197,6 +213,7 @@ impl Notes {
         }
         let wanted = hosted
             || t.lane.modular.active()
+            || t.lane.modular.reaches()
             || t.lane.sound.follows()
             || modulation::listens(&t.lane)
             || modulation::overheard(s, t.lane.routing.id);
@@ -335,6 +352,7 @@ impl Notes {
         self.events.clear();
         self.tells.clear();
         self.touches.clear();
+        self.ends.iter_mut().for_each(Vec::clear);
         self.lifts.clear();
         self.controls.clear();
         self.cuts.clear();
@@ -344,7 +362,7 @@ impl Notes {
         if jump {
             self.feels.clear();
         }
-        self.base = start;
+        (self.base, self.fresh) = (start, jump);
         self.chase = jump.then_some(start);
         let loose = self.loose.take();
         if jump {
@@ -412,6 +430,7 @@ impl Notes {
                     notes: next.notes,
                     moves: next.moves,
                     whole: next.whole,
+                    ends: next.ends,
                     loose: Some(keys),
                     shift: self.shift,
                     ..Self::default()
@@ -533,7 +552,7 @@ impl Notes {
             // The key is let go, or struck again.
             if let Some(i) = self.feels.iter().position(|f| f.key == key) {
                 let mut old = self.feels.remove(i);
-                old.tell(whole, base, now, &mut self.touches);
+                old.tell(whole, base, now, &mut self.touches, self.ends.as_mut());
             }
             if velocity > 0 {
                 let mine = |s: &(u16, Feel)| (s.0, s.1.key) == (at, key);
@@ -547,7 +566,10 @@ impl Notes {
             }
         }
         for f in &mut self.feels {
-            f.tell(whole, base, end, &mut self.touches);
+            f.tell(whole, base, end, &mut self.touches, self.ends.as_mut());
+        }
+        if let Some(ends) = &mut self.ends {
+            settle(ends, &|t| t.at);
         }
         self.struck.clear();
         settle(&mut self.touches, &|t| t.at);

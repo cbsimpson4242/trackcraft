@@ -919,9 +919,6 @@ impl Engine {
         let mut modules: Vec<(u16, Arc<Ear>)> = vec![];
         let mut ears = vec![];
         // One that hears the sound itself hears it where others hear its peaks.
-        // An input of the audio device, as for control voltages, would be one
-        // more place that writes into an ear: `listener` below is made for it,
-        // and nothing behind it knows where the frames come from.
         let waves = plan.lanes > 0;
         let mut offers = vec![];
         for (n, u) in plan.units.iter().enumerate() {
@@ -931,6 +928,10 @@ impl Engine {
                 let ear = Arc::new(Ear::new(false));
                 offers.push((m.offered(), ear.clone()));
                 ears.push((n as u16, Listener::new(ear, None, false)));
+                continue;
+            }
+            if u.kind == Kind::VoltIn {
+                ears.push((n as u16, Listener::of_gear(m.id)));
                 continue;
             }
             if !u.kind.listens() {
@@ -1005,6 +1006,17 @@ impl Engine {
             held: 0,
             scope: None,
         }))
+    }
+    /// Connect those that read a voltage to the device.
+    pub(in crate::audio) fn plug(
+        &mut self,
+        owner: Owner,
+        way: Way,
+        bay: &crate::audio::io::bay::Bay,
+    ) {
+        for g in self.ears.iter_mut().filter_map(|e| e.1.gauge()) {
+            g.plug(owner, way, bay);
+        }
     }
     /// Whether another track is listened to.
     pub fn tied(&self) -> bool {

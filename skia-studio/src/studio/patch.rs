@@ -12,10 +12,12 @@ use crate::audio::modular::{
     Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
     MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
-use crate::audio::wavetable::Own;
+use crate::audio::{io::Jack, wavetable::Own};
 use session::preset;
 use std::{collections::HashMap, fs, sync::OnceLock};
 
+#[path = "patch/gear.rs"]
+mod gear;
 #[path = "patch/marks.rs"]
 mod marks;
 pub use marks::{
@@ -30,10 +32,10 @@ pub const INTRO: &str =
     "A adds a module • Drag from port to port • Tab and arrows move the focus • H lists all keys";
 
 /// Why W has nothing to do.
-const TAKES: &str = "Move the focus to a Sample or wavetable module first";
-/// Whether a kind plays audio or tables of the project.
+const TAKES: &str = "Move the focus to a Sample, wavetable or Pitch volts out module first";
+/// Whether a kind plays audio or tables of the project, or uses a calibration.
 fn takes(kind: Kind) -> bool {
-    kind.records() || kind.tabled().is_some()
+    kind.records() || kind.tabled().is_some() || kind == Kind::PitchVoltsOut
 }
 
 /// Frames until a canvas that changes its size is there.
@@ -484,7 +486,9 @@ pub enum Pick {
     /// A table of the project, and one that a file has.
     Table(usize),
     File,
-    /// Take the recording, table or track away again.
+    /// A connector of the audio device.
+    Port(Jack),
+    /// Take the recording, table, track or connector away again.
     Nothing,
 }
 pub struct Row {
@@ -502,6 +506,9 @@ enum Ask {
     Record(u16),
     Waves(u16),
     Listen(u16),
+    /// A connector of the audio device, and a calibration of what is there.
+    Connect(u16),
+    Tune(u16),
     Into(Cable),
     Swap(u16),
     /// A text to change, or a new one for this place.
@@ -549,7 +556,10 @@ impl Popup {
     }
     /// Still without the rows that the project knows.
     fn waits(&self) -> bool {
-        matches!(self.ask, Ask::Record(_) | Ask::Waves(_) | Ask::Listen(_)) && self.all.is_empty()
+        matches!(
+            self.ask,
+            Ask::Record(_) | Ask::Waves(_) | Ask::Listen(_) | Ask::Connect(_) | Ask::Tune(_)
+        ) && self.all.is_empty()
     }
     /// The marked module, if this is a list of modules.
     pub fn kind(&self) -> Option<Kind> {
@@ -640,6 +650,9 @@ pub enum Outcome {
     Store(PathBuf, bool),
     Record(u16, usize, usize),
     Listen(u16, usize),
+    Connect(u16, Option<Jack>),
+    /// A calibration for a module, by its row in the list.
+    Tune(u16, Pick),
     /// A table for a module, by its row in the list.
     Waves(u16, Pick),
 }
@@ -657,6 +670,7 @@ pub fn setting(p: &Patch, i: usize) -> String {
             (false, _) => "Off".into(),
             (true, true) => "On".into(),
             (true, false) if p.speaks() => "Notes".into(),
+            (true, false) if p.reaches() => "To gear".into(),
             (true, false) => "No output".into(),
         },
         1 => p.voices.to_string(),
@@ -934,9 +948,10 @@ pub(super) fn instead(old: &Patch, new: Patch) -> Result<Patch> {
     next.insert(&new, [0, 0])?;
     Ok(next)
 }
-/// The setting that names a track, which is chosen from a list.
+/// The setting that names a track or a connector, which is chosen from a list.
 fn listens(p: &Patch, id: u16, param: u8) -> bool {
-    param == 0 && p.node(id).is_some_and(|n| n.kind == Kind::Sidechain)
+    let named = |k: Kind| k == Kind::Sidechain || k.gear();
+    param == 0 && p.node(id).is_some_and(|n| named(n.kind))
 }
 fn snap(v: f32) -> i16 {
     (v / GRID)
@@ -1020,7 +1035,10 @@ impl Canvas {
             Key::Adjust(..) | Key::Reset => match self.setting_at(p) {
                 _ if self.given_here(p) => Some(GIVEN),
                 (Some(id), Some(i)) if k != Key::Reset && listens(p, id, i) => {
-                    Some("Enter lists the tracks to listen to")
+                    Some(match kind.is_some_and(Kind::gear) {
+                        true => "Enter lists the connectors of the audio device",
+                        false => "Enter lists the tracks to listen to",
+                    })
                 }
                 (Some(_), Some(_)) => None,
                 _ => self.current(p).is_none().then_some(SETTING),
@@ -1398,7 +1416,7 @@ impl Canvas {
                 }
                 if listens(p, id, i) {
                     self.begin(p, Grab::Done, x, y);
-                    self.ask_track(id);
+                    self.ask_source(p, id);
                 } else {
                     self.turn_from(p, id, i, x, y);
                 }
@@ -2028,7 +2046,9 @@ impl Canvas {
                 });
                 let id = id.context(TAKES)?;
                 let tabled = p.node(id).is_some_and(|n| n.kind.tabled().is_some());
+                let gear = p.node(id).is_some_and(|n| n.kind.gear());
                 let (ask, title) = match tabled {
+                    _ if gear => (Ask::Tune(id), "Calibration of the gear"),
                     true => (Ask::Waves(id), "Wavetable for this module"),
                     false => (Ask::Record(id), "Recording for this module"),
                 };
@@ -2220,7 +2240,7 @@ impl Canvas {
                     return Ok(Outcome::Nothing);
                 };
                 if listens(p, id, param) {
-                    self.ask_track(id);
+                    self.ask_source(p, id);
                     return Ok(Outcome::Nothing);
                 }
                 let n = p.node(id).context("Missing node")?;
@@ -2439,8 +2459,14 @@ impl Canvas {
             popup.pick = popup.rows.len().min(2) - 1;
         }
     }
-    fn ask_track(&mut self, id: u16) {
-        self.ask(Ask::Listen(id), "Track to listen to", vec![]);
+    fn ask_source(&mut self, p: &Patch, id: u16) {
+        let kind = p.node(id).map(|n| n.kind);
+        let (ask, title) = match kind.filter(|k| k.gear()) {
+            Some(k) if k.hears_gear() => (Ask::Connect(id), "Input of the audio device"),
+            Some(_) => (Ask::Connect(id), "Output of the audio device"),
+            None => (Ask::Listen(id), "Track to listen to"),
+        };
+        self.ask(ask, title, vec![]);
     }
     pub fn text(&mut self, text: &str) {
         let Some(popup) = &mut self.popup else { return };
@@ -2587,6 +2613,9 @@ impl Canvas {
             (Ask::Record(id), Pick::Clip(track, clip)) => Outcome::Record(id, track, clip),
             (Ask::Waves(id), pick) => Outcome::Waves(id, pick),
             (Ask::Listen(id), Pick::Track(track)) => Outcome::Listen(id, track),
+            (Ask::Connect(id), Pick::Port(jack)) => Outcome::Connect(id, Some(jack)),
+            (Ask::Connect(id), _) => Outcome::Connect(id, None),
+            (Ask::Tune(id), pick) => Outcome::Tune(id, pick),
             (Ask::Listen(id), _) => {
                 let mut next = p.clone();
                 put(&mut next, id, 0, 0.);
@@ -2681,6 +2710,10 @@ pub fn knob_text(n: &Node, i: usize) -> String {
     }
     if let Some(own) = n.waves.as_ref().filter(|_| n.kind.tabled() == Some(i)) {
         return own.name.chars().take(15).collect();
+    }
+    if n.kind.gear() && i == 0 && n.params[0] != 0. {
+        let way = if n.kind.hears_gear() { "In" } else { "Out" };
+        return format!("{way} {}", s.show(n.params[0]));
     }
     if n.kind == Kind::Sidechain && i == 0 {
         return if n.params[0] == 0. {
@@ -3117,6 +3150,8 @@ impl Studio {
                 self.rebuild()?;
                 self.status = format!("Listening to {name}, one block late • Ctrl+Z to undo");
             }
+            Outcome::Connect(node, jack) => self.patch_connect(node, jack)?,
+            Outcome::Tune(node, pick) => self.patch_tune(node, pick)?,
             Outcome::Waves(node, pick) => {
                 let home = self.patch_home();
                 let goal = Goal::Module(self.now.track, self.way(), home, node);
@@ -3268,6 +3303,10 @@ impl Studio {
                 rows.push(row(name, "Cut from audio".into(), Pick::Clip(track, clip)));
             }
             rows
+        } else if let Ask::Connect(id) = ask {
+            self.connectors(id)
+        } else if matches!(ask, Ask::Tune(_)) {
+            self.calibrations()
         } else if matches!(ask, Ask::Listen(_)) {
             let others = tracks.filter(|(i, _)| *i != self.now.track);
             let row = |(i, t): (usize, &session::Track)| Row {

@@ -10,8 +10,9 @@
 use super::{content::Content, rig};
 use crate::audio::{
     io::{bay, volts, Jack, Side},
+    modular::{gear::PORT, Patch},
     routing::Output,
-    sound::{Kind, Module},
+    sound::{volts::tuning::Tuning, Kind, Module},
 };
 use crate::session::takes::Input;
 use serde::{Deserialize, Serialize};
@@ -32,12 +33,23 @@ pub struct Tie {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub volts: Vec<String>,
 }
+/// The connector of one module of a patch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Knot {
+    pub module: u16,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub way: Vec<u16>,
+    pub name: String,
+}
 /// Every port of a preset that has a name of the user's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ports {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Tie>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<Knot>,
     /// What the track records.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub input: String,
@@ -68,6 +80,14 @@ fn single(side: &Side, name: &str) -> Option<Jack> {
 pub(super) fn outlets(kind: Kind) -> impl Iterator<Item = usize> {
     let count = volts::outlets(kind).len();
     (0..count).filter_map(move |slot| volts::place(kind, slot))
+}
+/// No module knows where it is connected, and a calibration has only its name.
+pub(super) fn loosen(p: &mut Patch) {
+    for n in p.nodes.iter_mut().filter(|n| n.kind.gear()) {
+        n.params[PORT] = Jack::code(None);
+        n.tuning.iter_mut().for_each(|t| t.points.clear());
+        n.tuning = n.tuning.take().filter(|t| !t.name.is_empty());
+    }
 }
 pub(super) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
     for m in list {
@@ -116,7 +136,38 @@ impl Content {
             }
         });
         rig::wired(rack, &mut |_, m| rig::unplug(m));
+        rig::patched(rack, &mut |way, p| {
+            for n in p.nodes.iter().filter(|n| n.kind.gear()) {
+                let side = if n.kind.hears_gear() { inputs } else { outputs };
+                let jack = Jack::of_code(n.params[PORT]);
+                let name = jack.map_or(String::new(), |j| named(side, j));
+                if !name.is_empty() {
+                    ports.modules.push(Knot {
+                        module: n.id,
+                        way: way.to_vec(),
+                        name,
+                    });
+                }
+            }
+            loosen(p);
+        });
         rack.ports = ports;
+    }
+    /// Take the calibrations of those names that this computer has.
+    pub fn find_tunings(&mut self, all: &[Tuning]) {
+        let Some(rack) = self.rack_mut() else { return };
+        let find = |t: &mut Option<Tuning>| {
+            let Some(t) = t.as_mut().filter(|t| t.points.is_empty()) else {
+                return;
+            };
+            if let Some(own) = all.iter().find(|x| x.name == t.name) {
+                *t = own.clone();
+            }
+        };
+        rig::wired(rack, &mut |_, m| find(&mut m.tuning));
+        rig::patched(rack, &mut |_, p| {
+            p.nodes.iter_mut().for_each(|n| find(&mut n.tuning));
+        });
     }
     /// Take the ports that have those names here. What is not here is left open
     /// and listed with what else had to be left out.
@@ -147,6 +198,19 @@ impl Content {
                 // Half of a pair has the name of the pair, and which side.
                 let jack = single(outputs, name).or_else(|| find(outputs, name, "output"));
                 m.params[at] = Jack::code(jack.filter(|j| j.width() == 1));
+            }
+        });
+        rig::patched(rack, &mut |way, p| {
+            for k in ports.modules.iter().filter(|k| k.way == way) {
+                let node = p.node_mut(k.module).filter(|n| n.kind.gear());
+                let Some(n) = node else { continue };
+                let (side, what) = match n.kind.hears_gear() {
+                    true => (inputs, "input"),
+                    false => (outputs, "output"),
+                };
+                let jack = single(side, &k.name).or_else(|| find(side, &k.name, what));
+                let most = n.kind.info().params[PORT].max;
+                n.params[PORT] = Some(Jack::code(jack)).filter(|c| *c <= most).unwrap_or(0.);
             }
         });
         let input = find(inputs, &ports.input, "input");

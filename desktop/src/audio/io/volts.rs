@@ -11,10 +11,17 @@
 //! No loudspeaker may ever get one of these. `wiring::ways` leaves a voltage out
 //! wherever anything that is heard plays to its channel, and of two devices that
 //! want one channel only the first in the project has it; see `claims`.
-use super::{bay, ports::Jack, *};
+use super::{
+    bay::{self, Seat},
+    ports::Jack,
+    *,
+};
 use automation::Owner;
 use session::rig::Way;
-use sound::{Kind, Module};
+use sound::{
+    volts::{clock, synth},
+    Kind, Module,
+};
 use std::sync::OnceLock;
 
 /// Most connectors of one device.
@@ -27,6 +34,8 @@ pub const SHIFT: usize = RATE as usize / 10;
 pub fn outlets(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::VoltClock => &["Clock to", "Run to", "Reset to"],
+        Kind::VoltSynth => &["Pitch to", "Gate to", "Velocity to", "Extra to"],
+        Kind::VoltOut => &["Volts to"],
         _ => &[],
     }
 }
@@ -41,9 +50,12 @@ pub fn sends(kind: Kind) -> bool {
 }
 /// Frames that the voltages of a device are to be later than the mix.
 fn shift(m: &Module) -> i32 {
-    let at = m.kind.specs().iter().position(|s| s.name == "Offset");
-    let ms = at.and_then(|i| m.params.get(i)).copied().unwrap_or(0.);
-    frames(ms)
+    match m.kind {
+        Kind::VoltClock => frames(m.params[clock::OFFSET_AT]),
+        // It writes everything that much behind the notes.
+        Kind::VoltSynth => -(synth::gap(&m.params) as i32),
+        _ => 0,
+    }
 }
 /// An offset in milliseconds as whole frames.
 pub fn frames(ms: f32) -> i32 {
@@ -56,10 +68,19 @@ pub fn frames(ms: f32) -> i32 {
 pub struct Lead {
     pub owner: Owner,
     pub way: Way,
+    pub seat: Seat,
     pub module: u16,
     pub slot: u8,
+    /// The setting that says where it goes.
+    pub param: usize,
     pub jack: Jack,
     pub shift: i32,
+    /// It does not wait for the mix, as what it makes comes back from outside
+    /// and is late enough by then.
+    pub ahead: bool,
+    /// It is a sound, of which the slot has one side. It may share its
+    /// connector with others.
+    pub sound: bool,
 }
 /// All voltages of a project that have a connector, in order.
 pub fn leads(s: &Session) -> Vec<Lead> {
@@ -71,20 +92,43 @@ pub fn leads(s: &Session) -> Vec<Lead> {
             all.extend(code.and_then(Jack::of_code).map(|jack| Lead {
                 owner,
                 way,
+                seat: Seat::Device,
                 module: m.id,
                 slot: slot as u8,
+                param: at.unwrap_or(0),
                 jack,
                 shift: shift(m),
+                ahead: m.kind == Kind::VoltSynth && synth::hears(&m.params),
+                sound: false,
             }));
         }
+    });
+    bay::nodes(s, &mut |owner, way, n, jack| {
+        let sound = !n.kind.sends_volts();
+        let sides = if sound { 0..2 } else { 0..1 };
+        all.extend(sides.filter(|_| n.kind.feeds_gear()).map(|slot| Lead {
+            owner,
+            way,
+            seat: Seat::Node,
+            module: n.id,
+            slot,
+            param: modular::gear::PORT,
+            jack,
+            shift: 0,
+            ahead: false,
+            sound,
+        }));
     });
     all
 }
 /// Which of them have their connector. One that an earlier voltage has already
 /// is left out.
 pub fn kept(all: &[Lead]) -> Vec<bool> {
-    let taken = |i: usize| all[..i].iter().any(|l| meet(l.jack, all[i].jack));
-    (0..all.len()).map(|i| !taken(i)).collect()
+    let taken = |i: usize| {
+        let mut first = all[..i].iter().filter(|l| !l.sound);
+        first.any(|l| meet(l.jack, all[i].jack))
+    };
+    (0..all.len()).map(|i| all[i].sound || !taken(i)).collect()
 }
 /// Whether two connectors have a channel in common.
 pub fn meet(a: Jack, b: Jack) -> bool {
@@ -95,6 +139,9 @@ pub fn meet(a: Jack, b: Jack) -> bool {
 struct Wire {
     jack: Jack,
     shift: i32,
+    ahead: bool,
+    /// The side that it is of a sound.
+    side: Option<usize>,
     /// Frames until the mix has come to what the device works on.
     early: AtomicU64,
     /// The next frame that is taken out.
@@ -106,29 +153,55 @@ struct Wire {
 pub struct Hub {
     owner: Owner,
     way: Way,
+    seat: Seat,
     module: u16,
     wires: [Option<Wire>; SLOTS],
     now: Arc<AtomicU64>,
+    /// How far the track went back for a run-up, and in which block.
+    up: AtomicU64,
+    since: AtomicU64,
     /// The frame that is written next, zero before the first.
     mark: AtomicU64,
     /// What the device leaves for one that goes on in its place.
     keep: [AtomicU64; 4],
 }
 impl Hub {
-    /// Frames made before the block that is worked on.
+    fn seat(&self) -> (Owner, Way, Seat, u16) {
+        (self.owner, self.way, self.seat, self.module)
+    }
+    /// Frames made before what is worked on now: the block, or the run-up that
+    /// a plug-in with a latency takes in front of it.
     pub fn now(&self) -> u64 {
-        self.now.load(Relaxed)
+        let now = self.now.load(Relaxed);
+        match self.since.load(Relaxed) == now {
+            true => now.wrapping_sub(self.up.load(Relaxed)),
+            false => now,
+        }
+    }
+    /// The track is about to make so many frames ahead of its next ones, which
+    /// may be in the middle of a block where a loop starts over.
+    pub fn run_up(&self, frames: u64) {
+        let now = self.now.load(Relaxed);
+        let part = self.mark.load(Relaxed).wrapping_sub(now);
+        let part = if part < BLOCK as u64 { part } else { 0 };
+        self.up.store(frames.wrapping_sub(part), Relaxed);
+        self.since.store(now, Relaxed);
     }
     /// The mix is `lead` frames behind the song that is read, and the device
     /// `before`.
     pub fn hold(&self, lead: usize, before: usize) {
         for w in self.wires.iter().flatten() {
-            let early = lead as i64 - before as i64 + w.shift as i64;
-            w.early.store(early.max(0) as u64, Relaxed);
-            w.ring.get_or_init(|| {
-                let n = (lead + SHIFT + 4 * BLOCK).next_power_of_two();
+            let early = match w.ahead {
+                true => 0,
+                false => lead as i64 - before as i64 + w.shift as i64,
+            };
+            // With room for a plug-in that takes longer from now on.
+            let ring = w.ring.get_or_init(|| {
+                let n = (lead + SHIFT + bay::HEAD).next_power_of_two();
                 (0..n).map(|_| AtomicU32::new(0)).collect()
             });
+            let most = ring.len() - 2 * BLOCK;
+            w.early.store(early.clamp(0, most as i64) as u64, Relaxed);
         }
     }
     /// Whether a slot goes anywhere.
@@ -137,9 +210,17 @@ impl Hub {
     }
     /// The voltage at frame `at`, as a share of the full range.
     pub fn send(&self, slot: usize, at: u64, x: f32) {
-        let ring = self.wires[slot].as_ref().and_then(|w| w.ring.get());
-        if let Some(ring) = ring {
-            ring[at as usize & (ring.len() - 1)].store(x.clamp(-1., 1.).to_bits(), Relaxed);
+        let Some(w) = &self.wires[slot] else { return };
+        // What should have left already is dropped.
+        let there = at.wrapping_sub(w.read.load(Relaxed)) as i64 >= 0;
+        if let Some(ring) = w.ring.get().filter(|_| there) {
+            // Sounds are kept in bounds where they are added up.
+            let x = if w.side.is_some() {
+                x
+            } else {
+                x.clamp(-1., 1.)
+            };
+            ring[at as usize & (ring.len() - 1)].store(x.to_bits(), Relaxed);
         }
     }
     /// A device has written everything before frame `at`.
@@ -149,6 +230,11 @@ impl Hub {
     /// Whether the device goes on at `at` where one before it has stopped.
     pub fn follows(&self, at: u64) -> bool {
         at > 0 && self.mark.load(Relaxed) == at
+    }
+    /// Whether one before it has written what the device is about to.
+    pub fn has(&self, at: u64) -> bool {
+        let mark = self.mark.load(Relaxed);
+        mark > 0 && mark.wrapping_sub(at) as i64 > 0
     }
     pub fn leave(&self, n: usize, x: u64) {
         self.keep[n].store(x, Relaxed);
@@ -174,7 +260,10 @@ impl Wire {
         let skipped = out.len() - (at - first) as usize;
         for (at, y) in (first..at).zip(&mut out[skipped..]) {
             let x = f32::from_bits(place(at).swap(0, Relaxed));
-            *y = [y[0] + x, y[1] + x];
+            match self.side {
+                Some(side) => y[side] += x,
+                None => *y = [y[0] + x, y[1] + x],
+            }
         }
     }
 }
@@ -189,16 +278,19 @@ impl Volts {
         let leads = leads(s);
         let mut hubs: Vec<Hub> = vec![];
         for (l, kept) in leads.iter().zip(kept(&leads)) {
-            let same = |h: &Hub| (h.owner, h.way, h.module) == (l.owner, l.way, l.module);
+            let same = |h: &Hub| h.seat() == (l.owner, l.way, l.seat, l.module);
             let hub = match hubs.iter().position(same) {
                 Some(i) => &mut hubs[i],
                 None => {
                     hubs.push(Hub {
                         owner: l.owner,
                         way: l.way,
+                        seat: l.seat,
                         module: l.module,
                         wires: Default::default(),
                         now: now.clone(),
+                        up: AtomicU64::new(0),
+                        since: AtomicU64::new(u64::MAX),
                         mark: AtomicU64::new(0),
                         keep: Default::default(),
                     });
@@ -208,6 +300,8 @@ impl Volts {
             hub.wires[l.slot as usize] = kept.then(|| Wire {
                 jack: l.jack,
                 shift: l.shift,
+                ahead: l.ahead,
+                side: l.sound.then_some(l.slot as usize),
                 early: AtomicU64::new(0),
                 read: AtomicU64::new(0),
                 ring: OnceLock::new(),
@@ -225,22 +319,38 @@ impl Volts {
         self.leads == leads(s)
     }
     pub fn find(&self, owner: Owner, way: Way, module: u16) -> Option<Arc<Hub>> {
+        self.find_at(owner, way, Seat::Device, module)
+    }
+    pub fn find_at(&self, owner: Owner, way: Way, seat: Seat, id: u16) -> Option<Arc<Hub>> {
         let mut all = self.hubs.iter();
-        all.find(|h| (h.owner, h.way, h.module) == (owner, way, module))
-            .cloned()
+        all.find(|h| h.seat() == (owner, way, seat, id)).cloned()
+    }
+    /// All of a track, with its containers.
+    pub fn of(&self, owner: Owner) -> Vec<Arc<Hub>> {
+        let all = self.hubs.iter().filter(|h| h.owner == owner);
+        all.cloned().collect()
     }
     fn wires(&self) -> impl Iterator<Item = &Wire> {
         self.hubs.iter().flat_map(|h| h.wires.iter().flatten())
     }
     /// The strands that they go out on.
     pub fn feeds(&self) -> impl Iterator<Item = Feed> + '_ {
-        self.wires().map(|w| Feed::Volts(w.jack))
+        self.wires().map(|w| match w.side {
+            Some(_) => Feed::Send(w.jack),
+            None => Feed::Volts(w.jack),
+        })
     }
     /// Add what goes to a connector with the block from frame `from` on.
     pub fn take(&self, jack: Jack, from: u64, out: &mut [Frame]) {
-        for w in self.wires().filter(|w| w.jack == jack) {
-            w.take(from, out);
-        }
+        let all = self.wires().filter(|w| w.jack == jack);
+        all.filter(|w| w.side.is_none())
+            .for_each(|w| w.take(from, out));
+    }
+    /// The same for sounds, which are heard there.
+    pub fn sounds(&self, jack: Jack, from: u64, out: &mut [Frame]) {
+        let all = self.wires().filter(|w| w.jack == jack);
+        all.filter(|w| w.side.is_some())
+            .for_each(|w| w.take(from, out));
     }
 }
 
@@ -253,11 +363,14 @@ mod tests {
         let hub = Hub {
             owner: Owner::Track(0),
             way: Way::default(),
+            seat: Seat::Device,
             module: 1,
             wires: [
                 Some(Wire {
                     jack: Jack::Mono(3),
                     shift: -5,
+                    ahead: false,
+                    side: None,
                     early: Default::default(),
                     read: Default::default(),
                     ring: OnceLock::new(),
@@ -267,6 +380,8 @@ mod tests {
                 None,
             ],
             now: Default::default(),
+            up: Default::default(),
+            since: AtomicU64::new(u64::MAX),
             mark: Default::default(),
             keep: Default::default(),
         };
@@ -296,10 +411,14 @@ mod tests {
         let lead = |module, jack| Lead {
             owner: Owner::Track(0),
             way: Way::default(),
+            seat: Seat::Device,
             module,
             slot: 0,
+            param: 0,
             jack,
             shift: 0,
+            ahead: false,
+            sound: false,
         };
         let all = [
             lead(1, Jack::Mono(3)),
@@ -308,5 +427,11 @@ mod tests {
             lead(4, Jack::Mono(5)),
         ];
         assert_eq!(kept(&all), [true, false, false, true]);
+        // A sound shares its connector, and is never in the way of itself.
+        let all = all.map(|l| Lead {
+            sound: l.module < 4,
+            ..l
+        });
+        assert_eq!(kept(&all), [true; 4]);
     }
 }

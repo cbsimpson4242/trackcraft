@@ -984,7 +984,7 @@ Like any hardware it needs a pass in real time before an export.
 = Delay: Time from a note being sent to its sound coming back, in samples. Raise it if the instrument sounds late against the other tracks.
 
 # device.VoltClock
-see: page.audio, page.audio-connectors, page.ports, device.HardwareFx
+see: page.audio, page.audio-connectors, page.ports, device.HardwareFx, device.VoltSynth
 Sends a clock to synthesizers and sequencers that are patched with cables: short pulses of a constant voltage out of an output of the audio device. The sound of the track goes through unchanged.
 The outputs have to be DC-coupled, which means that they can hold a constant voltage. Many are not; the manual of the audio device says so. Never connect such an output to a loudspeaker or to headphones. The program does its part: it sends no voltage to an output on which anything is heard, and no sound to one that carries a voltage.
 Every pulse is on its beat, to the sample, also while the tempo changes, in a loop and after a jump. It leaves together with what the mix plays at that moment. A clock runs only while the song plays. An export leaves it out, and does not wait for it.
@@ -1000,6 +1000,93 @@ Every pulse is on its beat, to the sample, also while the tempo changes, in a lo
 = Run to: Output that is high for as long as the song plays, for gear that starts and stops by a gate.
 = Reset to: Output for the pulse that sends a sequencer back to its first step.
 = Offset: Sends everything sooner or later than the mix, for gear that reacts late. To send something sooner, the program holds the sound back by that much.
+
+# device.VoltSynth
+see: page.audio, page.audio-hardware, device.HardwareSynth, device.VoltClock, device.VoltOut
+Plays a synthesizer that is patched with cables: a voltage for the pitch, a gate that is high while a key is held, and voltages for the velocity and for one more expression of the note. It plays one voice. Its sound comes back into the chain through an input of the audio device, where the devices behind it can treat it.
+The outputs have to be DC-coupled, which means that they can hold a constant voltage. The manual of the audio device says whether they are. Never connect such an output to a loudspeaker or to headphones.
+Set “Full scale” to the volts that the loudest signal has at the output. With no Return the voltages leave together with the mix. With one, everything else waits for the way out and back, whose length you measure on the [page.audio-hardware|audio page], and an export needs a pass in real time first.
+Few oscillators are in tune over their whole range. Connect the output of the gear to the input under Return, let it play one plain tone, stop the song and press “Calibrate” under Chain. The program plays a row of voltages, listens to the pitch of each and makes a table of corrections. Then it plays a second row with the table and tells how far off it still is. Press again to stop; nothing is changed then. A table has a name, and other voltage instruments find it under “Tuned by”. Measure again after you have turned the tuning of the gear or changed Scale, Full scale or Base key.
+A preset keeps the name of the table, but not the table.
+= Level: Loudness of the gear as it comes back.
+= Layer: How much of the sound that arrives from the track or the devices before is laid under the gear. At zero only the gear is heard.
+= Return: Input of the audio device that the gear is connected to. None if you hear it elsewhere.
+= Pitch to: Output for the pitch. It stays where it is after a note, so that the note can fade.
+= Gate to: Output for the gate.
+= Velocity to: Output for how hard the key was struck. It stays until the next note.
+= Extra to: Output for the expression under Extra is.
+= Extra is: What the fourth output follows while a note is held. The bend of a note always moves the pitch.
+= Scale: One volt more for an octave, which most gear wants, or twice the voltage for an octave.
+= Full scale: Volts of the output at the loudest signal. A high number is the careful choice: the voltages are then rather too small.
+= Base key: The key at zero volts, or at one volt where the voltage doubles with each octave.
+= Tune: Moves all keys up or down, in hundredths of a semitone.
+= Stretch: Makes all intervals wider or narrower.
+= Gate volts: Voltage of the gate while a key is held. Some gear wants it below zero.
+= Velo volts: Voltage of the hardest stroke.
+= Extra volts: Voltage of the expression at its most.
+= Retrigger: The gate falls for this long before a note that follows without a pause, so that the gear hears a new one. The note begins in time, and the one before gives way. At zero the gate stays up from note to note.
+= Glide: Time from one pitch to the next. At one millisecond there is none.
+= Priority: Which of several held keys sounds. When it is let go, another held one comes back without a new stroke.
+= Delay: Time from a voltage being sent to its sound coming back, in samples. A measurement finds the right number.
+
+# device.VoltOut
+see: device.VoltClock, device.VoltSynth, page.audio, page.audio-connectors
+Turns one knob into a constant voltage at an output of the audio device, for the filter or any other input of gear that is patched with cables. Automate the knob, or let a modulator move it, and the gear follows. The sound of the track goes through unchanged.
+The output has to be DC-coupled, which means that it can hold a constant voltage. The manual of the audio device says so. Never connect it to a loudspeaker or to headphones. The voltage is only there while the song plays, and an export leaves it out.
+The picture shows the voltage from one end of the knob to the other, as a share of the most that the output can give.
+= Value: The knob. Everything that can move a setting can move it.
+= Range: How far the voltage goes at the end of the knob, as a share of the most that the output can give.
+= Goes: Whether the knob begins at zero volts, or has zero in its middle and goes to both sides.
+= Offset: Added to the voltage, wherever the knob stands.
+= Smooth: How slowly the voltage follows. At the lowest setting it follows at once.
+= Volts to: Output of the audio device that the gear is connected to.
+
+# device.MidiControl
+see: page.ports, device.MidiProgram, device.HardwareSynth, page.automation
+Moves settings of a synthesizer or an effect outside of the computer with eight knobs. Each knob sends a message of its own kind to a MIDI port. Automate the knobs, or let modulators move them, and the gear follows in time with the song.
+Choose the port of the gear with “To port” under Slots. A preset does not keep it. The device passes the sound of the track on unchanged, and an export leaves its messages out.
+A message is only sent when the value has changed. While nothing plays, a knob that you turn is sent at once.
+= Knob 1, Knob 2, Knob 3, Knob 4, Knob 5, Knob 6, Knob 7, Knob 8: Where the gear's setting stands. What it moves there is chosen with the settings of the same number below.
+= # Sends: What this knob sends. A controller has 128 steps. A 14-bit pair sends two controllers for one fine value. Registered and unregistered numbers reach settings that have no controller. A pitch bend stands in the middle at 50%.
+= # Number: Which controller, pair or numbered setting it is. The manual of the gear lists them. Controllers go up to 119 and pairs up to 31; a higher number counts as the highest.
+= Channel: MIDI channel of the gear.
+= At most: Messages in a second for each knob. What moves faster is thinned out, but where it comes to rest is always sent. Lower it for gear that stutters.
+= Resend: Sends all knobs again whenever playback starts, so that the gear is where the song wants it.
+
+# device.MidiProgram
+see: page.ports, device.MidiControl, device.MidiSong, device.HardwareSynth
+Calls up a stored sound in gear outside of the computer. Automate Program to change the sound in the middle of the song.
+“To port” under Slots says where the gear is; presets leave that open. Nothing changes in the sound of the track, and nothing is sent during an export.
+A program is sent ahead of controllers and notes that are due at the same moment. Gear that takes time to load a sound wants the change a little before the first note.
+= Program: Number of the sound, from 1 to 128. Some gear counts from 0; choose one more there.
+= Bank: Whether a bank is sent ahead of the program: none, the high part alone, or both parts. The manual of the gear says what it wants.
+= Bank high: Controller 0 of the bank.
+= Bank low: Controller 32 of the bank.
+= Channel: MIDI channel of the gear.
+= On load: Sends the program when the project is opened and whenever the port is connected.
+= On start: Sends it every time playback starts.
+= On change: Sends it when the program or the bank changes, while playing as well as while stopped.
+
+# device.MidiSong
+see: page.ports, device.MidiProgram, device.MidiClock, page.launcher
+Chooses a song in a sequencer, a drum machine or a looper outside of the computer, and starts and stops it if you like.
+The gear hangs on the port that “To port” under Slots names, which is not part of a preset. What the track plays goes on as it is. An export sends no songs.
+= Song: Number of the song, from 1 to 128. Automate it to go through several.
+= Follow: With Scenes, every scene that you launch chooses a song. The first scene takes the number under Song, the second one the next, and so on.
+= On load: Sends the song when the project is opened and whenever the port is connected.
+= On start: Sends it every time playback starts.
+= On change: Sends it when the number changes.
+= Transport: Starts the gear when playback starts and stops it at the end. In the middle of the song, and when a loop goes back, it is told the place first and goes on from the next sixteenth.
+
+# device.MidiClock
+see: page.ports, page.transport, device.VoltClock, device.MidiSong
+Sends a clock to one MIDI port, with a rate and an offset of its own. The clock of the program, which you switch on for a port on the [page.ports|MIDI ports page], always has 24 ticks in a quarter note and leaves with the mix. Take this device where gear needs another rate or reacts late.
+Pick the port with “To port” under Slots, as presets have none. The track sounds the same with it and without it, and an export does not tick.
+A port gets one clock. If the program sends it one already, or another of these devices does, this one stays silent and says so.
+Every tick follows the tempo of the song, also while that changes.
+= Ticks: Ticks in a quarter note. 24 is what gear expects; with 12 it runs at half speed, with 48 at twice the speed.
+= Transport: Also starts and stops the gear, and tells it the place when playback begins in the middle or a loop goes back. It then goes on from the next sixteenth.
+= Offset: Sends the clock sooner or later than the mix. To send it sooner, the program holds the sound back by that much.
 
 # device.Blur
 see: device.ReverbPlus, device.Convolver, device.Comb

@@ -9,7 +9,11 @@ use super::{
 };
 
 pub mod clock;
+pub mod out;
 pub mod pulses;
+pub mod score;
+pub mod synth;
+pub mod tuning;
 
 /// A voltage goes to a single channel.
 const LAST: f32 = super::super::io::ports::MOST as f32;
@@ -27,9 +31,14 @@ const OFFSET: Spec = lin("Offset", -100., 100., 0., Unit::Steps(&OFFSETS)).fixed
 /// Frames that a device keeps the sound back, so that what it sends can leave
 /// ahead of it.
 pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
-    let at = kind.specs().iter().position(|s| s.name == OFFSET.name);
-    let late = at.map_or(0, |i| super::super::io::volts::frames(p[i]));
-    kit::whole((-late).max(0) as usize)
+    match kind {
+        Kind::VoltSynth => synth::latency(p),
+        Kind::VoltClock => {
+            let late = super::super::io::volts::frames(p[clock::OFFSET_AT]);
+            kit::whole((-late).max(0) as usize)
+        }
+        _ => 0,
+    }
 }
 /// Where a device has a connector for a voltage, if any is set.
 pub fn plugged(m: &Module) -> bool {
@@ -46,6 +55,8 @@ pub(super) struct Line {
     hub: Option<Arc<Hub>>,
     began: u64,
     done: u64,
+    /// Nothing was worked on yet.
+    fresh: bool,
     /// It went on where another one had stopped.
     pub takes_over: bool,
 }
@@ -54,19 +65,25 @@ impl Line {
         *self = Self {
             hub: Some(hub.clone()),
             began: u64::MAX,
+            fresh: true,
             ..Self::default()
         };
     }
-    /// The hub, and the first of the frames that are worked on now. True in
+    /// The hub, and the first of `frames` that are worked on now. True in
     /// front of the first ones ever.
-    pub fn open(&mut self) -> Option<(Arc<Hub>, u64, bool)> {
+    pub fn open(&mut self, frames: usize) -> Option<(Arc<Hub>, u64, bool)> {
         let hub = self.hub.clone()?;
-        let first = self.began == u64::MAX;
         let now = hub.now();
         if now != self.began {
             (self.began, self.done) = (now, 0);
         }
-        let at = now + self.done;
+        let at = now.wrapping_add(self.done);
+        if self.fresh && hub.has(at) {
+            // The one before it did this run-up as part of the song.
+            self.done += frames as u64;
+            return None;
+        }
+        let first = std::mem::take(&mut self.fresh);
         if first {
             self.takes_over = hub.follows(at);
         }
@@ -74,6 +91,6 @@ impl Line {
     }
     pub fn close(&mut self, hub: &Hub, frames: usize) {
         self.done += frames as u64;
-        hub.written(self.began + self.done);
+        hub.written(self.began.wrapping_add(self.done));
     }
 }

@@ -3,11 +3,17 @@
 //! all tracks. The mixing thread hands them over with the frame they belong
 //! to; this one keeps an estimate of the audio clock, as the MIDI clock does,
 //! and lets each go when the device has played that far. A port whose
-//! instrument is late gets its notes so much earlier.
-use super::{ports::Out, *};
+//! instrument is late gets its notes so much earlier. Messages of devices in
+//! the chains take the same way, and what is due for one frame goes out in one
+//! order, which `midiout::letters::rank` states.
+use super::{
+    ports::Out,
+    posts::{self, Post},
+    *,
+};
 use crate::{
     audio::{
-        midiout::{Pulse, What},
+        midiout::{letters::rank_of, Pulse, What},
         performance::Clock,
     },
     session::{
@@ -49,14 +55,14 @@ impl Route {
 enum Order {
     Play(Clock),
     Stop,
-    Routes(Vec<Route>),
+    Routes(Vec<Route>, Vec<posts::Route>),
     /// A key played by hand, on the track it is heard with.
     Thru(usize, LiveMidi),
     Panic,
 }
 
 /// One track's notes on their way.
-struct Line {
+pub(super) struct Line {
     route: Route,
     spread: Spreader,
     waiting: VecDeque<Pulse>,
@@ -67,7 +73,7 @@ struct Line {
     down: Vec<u8>,
 }
 impl Line {
-    fn new(route: Route) -> Self {
+    pub(super) fn new(route: Route) -> Self {
         let o = &route.output;
         let channels = match o.members {
             0 => Channels::One {
@@ -189,12 +195,19 @@ impl Line {
             What::Control { cc, value } => out.extend([0xb0 | self.channel(), cc, value]),
         }
     }
-    /// Send everything up to a frame.
-    fn run(&mut self, until: f64) {
+    /// Controllers of a block are written ahead of its notes.
+    pub(super) fn push(&mut self, p: Pulse) {
+        let at = self.waiting.partition_point(|x| x.frame <= p.frame);
+        self.waiting.insert(at, p);
+    }
+    /// The frame at which the next pulse is due, and its rank.
+    fn next(&self) -> Option<(f64, u8)> {
+        let p = self.waiting.front()?;
+        Some((p.frame as f64 - self.lead(), rank_of(&p.what)))
+    }
+    /// Everything up to a frame is sent.
+    fn close(&mut self, until: f64) {
         let mut out = vec![];
-        while let Some(p) = self.waiting.pop_front_if(|p| p.frame as f64 <= until) {
-            self.act(&mut out, p);
-        }
         if !self.doubt.is_empty() && self.since as f64 + 1. < until {
             self.settle(&mut out);
         }
@@ -268,9 +281,9 @@ impl External {
             self.send(Order::Stop);
         }
     }
-    pub fn routes(&mut self, all: Vec<Route>) {
-        if self.running() || !all.is_empty() {
-            self.send(Order::Routes(all));
+    pub fn routes(&mut self, all: Vec<Route>, posts: Vec<posts::Route>) {
+        if self.running() || !all.is_empty() || !posts.is_empty() {
+            self.send(Order::Routes(all, posts));
         }
     }
     pub fn thru(&mut self, track: usize, m: LiveMidi) {
@@ -294,10 +307,54 @@ impl Drop for External {
     }
 }
 
+/// Send everything that is due by a frame, for all ports in one order: by the
+/// frame, then by its rank, then devices in the chains before instruments, and
+/// each of those as they are in the project.
+pub(super) fn sweep(lines: &mut [Line], posts: &mut [Post], here: f64) {
+    let mut batch: Option<(String, Out, Vec<u8>)> = None;
+    loop {
+        let own = posts.iter().map(Post::next).enumerate();
+        let notes = lines.iter().map(Line::next).enumerate();
+        let own = own.filter_map(|(i, x)| Some((x?, (0, i))));
+        let all = own.chain(notes.filter_map(|(i, x)| Some((x?, (1, i)))));
+        let first =
+            all.min_by(|((a, r), i), ((b, s), j)| a.total_cmp(b).then(r.cmp(s)).then(i.cmp(j)));
+        let Some((_, (kind, i))) = first.filter(|((due, _), _)| *due <= here) else {
+            break;
+        };
+        let (port, out) = match kind {
+            0 => (&posts[i].route.port, &posts[i].route.out),
+            _ => (&lines[i].route.output.port, &lines[i].route.out),
+        };
+        if batch.as_ref().is_none_or(|b| b.0 != *port) {
+            let next = (port.clone(), out.clone(), vec![]);
+            if let Some((_, out, bytes)) = batch.replace(next) {
+                out.now(bytes);
+            }
+        }
+        let Some((.., bytes)) = &mut batch else { break };
+        match kind {
+            0 => posts[i].act(bytes),
+            _ => {
+                if let Some(p) = lines[i].waiting.pop_front() {
+                    lines[i].act(bytes, p);
+                }
+            }
+        }
+    }
+    if let Some((_, out, bytes)) = batch {
+        out.now(bytes);
+    }
+    for l in lines {
+        l.close(here + l.lead());
+    }
+}
+
 fn run(orders: &mpsc::Receiver<Order>) {
     /// How often to look for new notes while playing.
     const POLL: Duration = Duration::from_millis(1);
     let mut lines: Vec<Line> = vec![];
+    let mut posts: Vec<Post> = vec![];
     let mut now: Option<(Clock, Option<sync::Glide>)> = None;
     loop {
         let order = match &mut now {
@@ -311,7 +368,12 @@ fn run(orders: &mpsc::Receiver<Order>) {
                         .iter_mut()
                         .find(|l| l.route.seat() == (p.track, p.way, p.device))
                     {
-                        l.waiting.push_back(p);
+                        l.push(p);
+                    }
+                }
+                for (seat, letter) in clock.board.letters() {
+                    if let Some(p) = posts.iter_mut().find(|p| p.route.seat == seat) {
+                        p.push(letter);
                     }
                 }
                 let mut wait = POLL;
@@ -321,13 +383,10 @@ fn run(orders: &mpsc::Receiver<Order>) {
                     let moment = Instant::now();
                     if glide.alive(moment) {
                         let here = glide.frame_at(moment);
-                        for l in &mut lines {
-                            l.run(here + l.lead());
-                        }
-                        let next = lines
-                            .iter()
-                            .filter_map(|l| Some(l.waiting.front()?.frame as f64 - l.lead()));
-                        let next = next.fold(f64::INFINITY, f64::min);
+                        sweep(&mut lines, &mut posts, here);
+                        let next = lines.iter().filter_map(Line::next);
+                        let next = next.chain(posts.iter().filter_map(Post::next));
+                        let next = next.map(|n| n.0).fold(f64::INFINITY, f64::min);
                         if next.is_finite() {
                             let due = glide.when(next);
                             wait = wait.min(due.saturating_duration_since(moment));
@@ -345,13 +404,31 @@ fn run(orders: &mpsc::Receiver<Order>) {
             None => {}
             Some(Order::Play(clock)) => {
                 lines.iter_mut().for_each(Line::quiet);
+                posts.iter_mut().for_each(Post::play);
                 now = Some((clock, None));
             }
             Some(Order::Stop) => {
                 now = None;
                 lines.iter_mut().for_each(Line::quiet);
+                posts.iter_mut().for_each(Post::stop);
             }
-            Some(Order::Routes(all)) => {
+            Some(Order::Routes(all, devices)) => {
+                let mut old = std::mem::take(&mut posts);
+                for route in devices {
+                    let same = |p: &Post| {
+                        let r = &p.route;
+                        (r.seat, &r.port, r.serial) == (route.seat, &route.port, route.serial)
+                    };
+                    match old.iter().position(same) {
+                        Some(i) => {
+                            let mut post = old.remove(i);
+                            post.turn(route, now.is_some());
+                            posts.push(post);
+                        }
+                        None => posts.push(Post::new(route)),
+                    }
+                }
+                old.iter_mut().for_each(Post::stop);
                 let same = |a: &Route, b: &Route| {
                     let plain = |o: &Output| Output {
                         controls: vec![],
@@ -391,4 +468,5 @@ fn run(orders: &mpsc::Receiver<Order>) {
         }
     }
     lines.iter_mut().for_each(Line::quiet);
+    posts.iter_mut().for_each(Post::stop);
 }

@@ -43,6 +43,11 @@ impl Scenes {
     pub fn seed(&mut self, seed: u64) {
         self.seed = seed;
     }
+    /// The scene that was launched last, and the frame it begins on.
+    pub fn latest(&self) -> Option<(i64, u16)> {
+        let run = self.running.as_ref()?;
+        Some((run.at as i64, run.scene as u16))
+    }
     /// Nothing follows any more.
     pub fn end(&mut self) {
         self.running = None;
@@ -108,6 +113,10 @@ impl Graph {
     /// Queue what follows the scene, if that comes before the end of the next
     /// block. Tracks with a latency are that much further already.
     pub(super) fn turn_scenes(&mut self) {
+        self.turn_scene();
+        self.stamp();
+    }
+    fn turn_scene(&mut self) {
         if self.scenes.running.is_none() {
             return;
         }

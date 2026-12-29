@@ -14,6 +14,8 @@ pub enum Unit {
     Whole,
     /// A MIDI key, shown as a note.
     Key,
+    /// Channels of the audio device, as `Jack::code` has them.
+    Port,
     /// Whole numbers that select one of these names.
     Choice(&'static [&'static str]),
 }
@@ -75,7 +77,7 @@ impl Spec {
     pub fn whole(&self) -> bool {
         matches!(
             self.unit,
-            Unit::Choice(_) | Unit::Whole | Unit::Key | Unit::Semitones | Unit::Cents
+            Unit::Choice(_) | Unit::Whole | Unit::Key | Unit::Semitones | Unit::Cents | Unit::Port
         )
     }
     pub fn show(&self, v: f32) -> String {
@@ -93,6 +95,7 @@ impl Spec {
             Unit::Number => format!("{v:.2}"),
             Unit::Whole => format!("{v:.0}"),
             Unit::Key => key_name(v),
+            Unit::Port => crate::audio::io::Jack::of_code(v).map_or("None".into(), |j| j.label()),
             Unit::Choice(names) => names.get(v as usize).copied().unwrap_or("None").into(),
         }
     }

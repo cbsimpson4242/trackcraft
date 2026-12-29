@@ -14,6 +14,9 @@ use std::time::Instant;
 use tempfile::tempdir;
 use Jack::{Mono, Pair};
 
+mod gear;
+mod letters;
+mod modules;
 mod nested;
 mod server;
 mod volts;

@@ -484,3 +484,14 @@ With one voice the even spread is zero, so nothing moves. In a container it reac
 = Random: Whether chance chooses the same places for every note, or new ones each time. Playing the song again gives the same notes the same places.
 = Seed: Chooses other places at random. The same number always gives the same ones.
 = Voice #: Amount of this voice of the stack while the spread is drawn.
+
+# modulator.VoltIn
+see: device.VoltOut, device.VoltSynth, page.audio
+Moves settings with a voltage from outside, for example from a sequencer, a slow oscillator or a joystick of analogue gear. It reads one input of the audio device. The input has to be DC-coupled: others only let sound through, and a voltage that stands still fades to nothing in them.
+What comes in belongs to what is heard at that moment, while the mix is made ahead. It therefore moves things about a sixth of a second later. It only reads while the song plays, and a project with one of these needs a pass in real time before it can be exported.
+= Input: Input channel that it reads. A preset does not keep it.
+= Reads: Voltage follows it up and down. Level follows how loud a sound is, and never goes below zero.
+= Gain: Makes the movement larger or smaller. A negative gain turns it round.
+= Offset: Moves the point that stands for no voltage.
+= Smooth: Time to follow what goes up, and in Voltage what goes down as well. More of it calms a noisy input.
+= Fall: Time to come down again while it reads the level.

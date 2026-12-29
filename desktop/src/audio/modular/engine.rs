@@ -161,6 +161,8 @@ pub(super) struct Proc {
     /// Notes and controllers it has sent. Without room it sends none.
     pub said: Vec<Said>,
     probe: Probe,
+    /// What it needs to reach out of the computer.
+    gear: Option<Box<gear::Gear>>,
 }
 /// The keys of a project, by the frame from which each holds.
 pub type Keys = std::sync::Arc<[(u64, Option<Key>)]>;
@@ -225,6 +227,7 @@ impl Proc {
     fn reset(&mut self) {
         self.cells.fill(Cell::NEW);
         self.space.reset();
+        self.gear.iter_mut().for_each(|g| g.reset());
     }
     /// Move a setting towards a new value without a step.
     fn turn(&mut self, param: usize, to: f32, frames: usize) {
@@ -646,6 +649,10 @@ pub struct Engine {
     /// Next frame expected, once running. Only kept while anything moves.
     next: Option<u64>,
     moves: bool,
+    /// It only sends to gear, so what comes in goes on as it is.
+    passes: bool,
+    /// Where it is connected.
+    place: Option<gear::Place>,
 }
 
 /// Groups of nodes that hear each other, sources first.
@@ -758,7 +765,7 @@ impl Engine {
     /// `pans` makes room for notes that move from side to side, which costs
     /// work and changes nothing for others.
     pub fn wide(patch: &Patch, bpm: impl Into<Bpm>, pans: bool) -> Result<Self> {
-        Self::build(patch, bpm.into(), pans, patch.active())
+        Self::build(patch, bpm.into(), pans, patch.active() || patch.reaches())
     }
     /// As a note effect, which takes notes and gives other ones. See `said`.
     pub fn speaking(patch: &Patch, bpm: impl Into<Bpm>) -> Result<Self> {
@@ -842,6 +849,8 @@ impl Engine {
             trash: None,
             next: None,
             moves: false,
+            passes: !patch.active(),
+            place: None,
         };
         if !active {
             return Ok(out);
@@ -973,6 +982,7 @@ impl Engine {
             picture: None,
             said: vec![],
             probe: Probe::new(lane, n.id, n.kind),
+            gear: gear::Gear::of(n),
         }
     }
 
@@ -1115,6 +1125,8 @@ impl Engine {
         (self.now.bpm, self.now.origin) = (old.now.bpm, old.now.origin);
         (self.now.meter, self.now.bar) = (old.now.meter, old.now.bar);
         self.now.section = old.now.section;
+        let place = self.place.take().or_else(|| old.place.clone());
+        self.settle_in(place);
         if !self.active || !old.active {
             return;
         }
@@ -1159,6 +1171,9 @@ impl Engine {
             let count = p.cells.len().min(o.cells.len()).min(slots);
             p.cells[..count].copy_from_slice(&o.cells[..count]);
             p.space.copy(&o.space, count);
+            if let (Some(new), Some(old)) = (&mut p.gear, &o.gear) {
+                new.adopt(old);
+            }
             for slot in 0..count {
                 let (a, b) = (p.base + slot * p.width, o.base + slot * o.width);
                 self.outs[a..a + p.width].copy_from_slice(&old.outs[b..b + o.width]);
@@ -1186,6 +1201,26 @@ impl Engine {
         }
     }
 
+    /// Something in it uses a connector of the audio device.
+    pub(in crate::audio) fn wired(&self) -> bool {
+        let mut all = self.procs.iter().filter(|p| p.on && p.gear.is_some());
+        all.any(|p| crate::audio::io::Jack::of_code(p.p[gear::PORT]).is_some())
+    }
+    /// The modules that reach out of the computer.
+    pub(super) fn geared(&self) -> impl Iterator<Item = u16> + '_ {
+        let all = self.procs.iter().filter(|p| p.gear.is_some());
+        all.map(|p| p.id)
+    }
+    pub(super) fn settle_in(&mut self, place: Option<gear::Place>) {
+        if let Some(place) = &place {
+            for p in &mut self.procs {
+                if let Some(gear) = &mut p.gear {
+                    gear.plug(p.kind, place.seat, p.id, &place.bay);
+                }
+            }
+        }
+        self.place = place;
+    }
     /// The track that the sidechain listens to, by its routing identity.
     pub fn sidechain(&self) -> Option<u16> {
         self.source.filter(|_| self.active)
@@ -1535,6 +1570,8 @@ impl Engine {
         if !self.active {
             return self.offer(pcm.len() / 2, false);
         }
+        let gear = self.procs.iter_mut().filter_map(|p| p.gear.as_mut());
+        gear.for_each(|g| g.begin());
         self.now.tempo = self.now.bpm.f64() / (60. * RATE as f64);
         let mut events = events.iter().peekable();
         let (mut moved, mut dialled) = (0, 0);
@@ -1659,7 +1696,11 @@ impl Engine {
         }
         self.finish(whole);
         self.offer(pcm.len() / 2, true);
-        self.speak(pcm);
+        if !self.passes {
+            self.speak(pcm);
+        }
+        let gear = self.procs.iter_mut().filter_map(|p| p.gear.as_mut());
+        gear.for_each(|g| g.end(pcm.len() / 2));
         self.show(n);
         self.before = n;
         self.now.since += n as u64;
@@ -1926,7 +1967,9 @@ impl Engine {
                 rate: RATE * self.times as f32,
             };
             let outs = &mut self.outs[p.base + slot * p.width..][..p.width];
-            if p.on {
+            if let Some(gear) = p.gear.as_mut().filter(|_| p.on) {
+                gear.run(p.kind, &p.p, &io, outs);
+            } else if p.on {
                 p.run(&io, outs);
             } else {
                 outs.iter_mut().for_each(|o| o[a..b].fill(0.));
@@ -1947,7 +1990,7 @@ impl Engine {
     }
     /// Add up what reaches the inputs of a node.
     fn gather(&mut self, k: usize, slot: usize, a: usize, b: usize) {
-        if self.procs[k].kind == Kind::Flatten {
+        if matches!(self.procs[k].kind, Kind::Flatten | Kind::PitchVoltsOut) {
             return self.flatten(k, a, b);
         }
         let p = &self.procs[k];
@@ -2036,7 +2079,10 @@ impl Engine {
     fn flatten(&mut self, k: usize, a: usize, b: usize) {
         let p = &self.procs[k];
         let chans = 1 + usize::from(p.stereo);
-        let how = p.p[0] as u8;
+        // A pitch that goes out is that of the newest voice.
+        let out = p.kind == Kind::PitchVoltsOut;
+        let how = if out { 0 } else { p.p[0] as u8 };
+        let sung = !out || p.wires.iter().any(|w| w.voiced);
         for i in a..b {
             // A voice counts for as long as it can be heard, to the frame.
             let there = || {
@@ -2067,7 +2113,7 @@ impl Engine {
                 };
                 self.ins[0][ch][i] = y + sum(None);
             }
-            self.ins[1][0][i] = count as f32;
+            self.ins[1][0][i] = if sung { count as f32 } else { 1. };
         }
     }
 }
