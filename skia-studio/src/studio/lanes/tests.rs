@@ -935,3 +935,6 @@ fn the_modes_that_write_leave_the_tempo_as_it_is_drawn() -> Result<()> {
     assert!(!a.status.contains("drawn, not"), "{}", a.status);
     Ok(())
 }
+
+#[path = "kinds_tests.rs"]
+mod kinds;

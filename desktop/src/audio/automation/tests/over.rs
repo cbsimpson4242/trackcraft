@@ -482,3 +482,123 @@ fn relative_curves_never_allocate() -> Result<()> {
     }
     Ok(())
 }
+/// One curve in the place of many is heard the same, and says little where
+/// little moves.
+#[test]
+fn flattened_curves_sound_as_before() -> Result<()> {
+    let steps = pts(&[(0, 0.9, HOLD), (2_200, 0.4, HOLD), (4_100, 0.7, HOLD)]);
+    let swing = pts(&[(0, 0.8, Shape::smooth(0.5)), (5_000, 0.35, LINE)]);
+    let mut most = 0f32;
+    for own in [vec![], base(), steps.clone(), swing.clone()] {
+        for more in [vec![], up(), steps.clone()] {
+            for less in [vec![], down(), steps.clone(), swing.clone()] {
+                for clip in [false, true] {
+                    let mut s = steady(LEN)?;
+                    s.tracks[0].lane.pan = 0.;
+                    let c = &mut s.tracks[0].lane.clips;
+                    let mut late = c[0].slice(2_000, 5_500).unwrap();
+                    late.start = 2_000;
+                    c[0].len = 2_000;
+                    c.push(late);
+                    for (p, points) in [
+                        (None, &own),
+                        (Some(Layer::Add), &more),
+                        (Some(Layer::Scale), &less),
+                    ] {
+                        store(&mut s, TRACK, &Param::Gain.kind(p), points.clone())?;
+                        if clip && !points.is_empty() {
+                            let mut inner = points.clone();
+                            inner.iter_mut().for_each(|p| p.value = 1. - p.value);
+                            store(&mut s, Owner::Clip(0, 1), &Param::Gain.kind(p), inner)?;
+                        }
+                    }
+                    let before = heard(&s)?;
+                    let had = s.clone();
+                    let any = !(more.is_empty() && less.is_empty());
+                    assert_eq!(s.flatten(TRACK, &Param::Gain)?, any);
+                    let after = heard(&s)?;
+                    for (i, (a, b)) in before.iter().zip(&after).enumerate() {
+                        if (a - b).abs() > most.max(1e-5) {
+                            println!("{i}: {a} {b} {own:?} {more:?} {less:?} {clip}");
+                        }
+                        most = most.max((a - b).abs());
+                    }
+                    assert!(!s.layered_for_tests());
+                    // For other programs the whole project is like that.
+                    if any {
+                        assert_eq!(heard(&had.flattened().unwrap())?, after);
+                    }
+                }
+            }
+        }
+    }
+    assert!(most < 1e-5, "{most}");
+    // A bent way that is only moved up stays one bent way.
+    let mut s = steady(LEN)?;
+    store(&mut s, TRACK, &Param::Volume, base())?;
+    let up = pts(&[(0, 0.6, LINE)]);
+    store(&mut s, TRACK, &add(Param::Volume), up)?;
+    s.flatten(TRACK, &Param::Volume)?;
+    let now = points(&s, TRACK, &Param::Volume).unwrap();
+    let shapes: Vec<_> = now.iter().map(|p| (p.at, p.shape)).collect();
+    let old: Vec<_> = base().iter().map(|p| (p.at, p.shape)).collect();
+    assert_eq!(shapes, old);
+    assert!((now[1].value - 0.8).abs() < 1e-6);
+    // What is off is not lost by it.
+    store(&mut s, TRACK, &add(Param::Volume), base())?;
+    s.tracks[0].lane.strands.off.push(add(Param::Volume));
+    assert!(s.flatten(TRACK, &Param::Volume).is_err());
+    Ok(())
+}
+/// Steps come where they came.
+#[test]
+fn flattened_steps_are_the_same_steps() -> Result<()> {
+    let mut s = steady(LEN)?;
+    store(
+        &mut s,
+        TRACK,
+        &Param::Mute,
+        pts(&[(0, 0., HOLD), (3_000, 1., HOLD)]),
+    )?;
+    let more = pts(&[(0, 0.5, LINE), (2_000, 1., LINE), (5_000, 0., LINE)]);
+    store(&mut s, TRACK, &add(Param::Mute), more)?;
+    let before = heard(&s)?;
+    assert!(before.contains(&0.) && before.contains(&0.5));
+    s.flatten(TRACK, &Param::Mute)?;
+    assert_eq!(heard(&s)?, before);
+    let steps = points(&s, TRACK, &Param::Mute).unwrap();
+    assert!(steps.len() < 16, "{steps:?}");
+    Ok(())
+}
+/// A curve that is split into a flat one and an offset is heard the same.
+#[test]
+fn curves_made_relative_sound_as_before() -> Result<()> {
+    let steps = pts(&[(0, 0.9, HOLD), (2_200, 0.4, HOLD), (4_100, 0.7, HOLD)]);
+    for of in [Param::Volume, Param::Gain, Param::Pan] {
+        for own in [base(), steps.clone()] {
+            let mut s = steady(LEN)?;
+            store(&mut s, TRACK, &of, own)?;
+            let before = heard(&s)?;
+            s.make_relative(TRACK, &of)?;
+            assert_eq!(points(&s, TRACK, &of).unwrap().len(), 1);
+            let most = heard(&s)?
+                .iter()
+                .zip(&before)
+                .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+            assert!(most < 1e-6, "{of:?}: {most}");
+            // It is refused where it would change something.
+            assert!(s.make_relative(TRACK, &of).is_err());
+        }
+    }
+    let mut s = steady(LEN)?;
+    let mute = pts(&[(0, 0., HOLD), (3_000, 1., HOLD)]);
+    store(&mut s, TRACK, &Param::Mute, mute)?;
+    let before = heard(&s)?;
+    s.make_relative(TRACK, &Param::Mute)?;
+    assert_eq!(heard(&s)?, before);
+    let mut s = steady(LEN)?;
+    store(&mut s, TRACK, &Param::Gain, base())?;
+    store(&mut s, Owner::Clip(0, 0), &Param::Gain, base())?;
+    assert!(s.make_relative(TRACK, &Param::Gain).is_err());
+    Ok(())
+}

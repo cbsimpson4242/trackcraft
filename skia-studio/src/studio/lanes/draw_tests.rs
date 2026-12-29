@@ -62,7 +62,7 @@ fn stage() -> Result<Studio> {
     Ok(a)
 }
 type Scene = (&'static str, fn(&mut Studio) -> Result<()>);
-const SCENES: [Scene; 9] = [
+const SCENES: [Scene; 10] = [
     ("points", |_| Ok(())),
     ("a cover", |a| {
         a.strand_leave()?;
@@ -108,6 +108,16 @@ const SCENES: [Scene; 9] = [
         let all = auto::list(&a.now.session, Owner::PROJECT);
         let other = all.into_iter().find(|p| *p != Param::Tempo);
         a.strand_show(Owner::PROJECT, other.unwrap())
+    }),
+    ("other kinds", |a| {
+        for (k, layer) in auto::Layer::ALL.into_iter().enumerate() {
+            let p = Param::Volume.kind(Some(layer));
+            a.strand_kind_here(Some(layer))?;
+            auto::store(&mut a.now.session, FIRST, &p, wave(k as u64 + 5, 9))?;
+        }
+        a.strand_write_here()?;
+        a.arrange_refresh();
+        Ok(())
     }),
     ("write modes", |a| {
         a.strand_set_mode(FIRST, 2);

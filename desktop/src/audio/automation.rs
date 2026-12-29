@@ -38,10 +38,13 @@ use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 use trackcraft_native::dsp::{lowpass, Effect};
 
+#[path = "automation/merge.rs"]
+mod merge;
 #[path = "automation/relative.rs"]
 pub mod relative;
 #[path = "automation/tempo.rs"]
 pub mod song;
+pub use merge::{merged, merged_clip, soft};
 pub use relative::Layer;
 
 /// Most curves one track or bus can hold.
@@ -2461,7 +2464,9 @@ pub struct Written {
 /// their own there. Theirs would come first, but it was the hand that was
 /// heard. The slots they come from keep what they have.
 pub fn handed(clips: &mut [Clip], track: usize, written: &[Written]) {
-    for w in written.iter().filter(|w| w.owner == Owner::Track(track)) {
+    // A relative curve of the track is heard along with that of a clip.
+    let own = |w: &&Written| w.owner == Owner::Track(track) && w.param.layer().is_none();
+    for w in written.iter().filter(own) {
         let (from, to) = (w.from + w.shift, w.to + w.shift + 1);
         for c in clips.iter_mut().filter(|c| !c.trails()) {
             let (a, b) = (from.max(c.start), to.min(c.end()));

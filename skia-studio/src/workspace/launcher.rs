@@ -549,6 +549,14 @@ fn slot(
         } else {
             0.
         };
+        let kinds = c.curve_signs();
+        let own = match !kinds.is_empty() && r - l - own > 40. {
+            true => {
+                d.text(l + own, y + 8.5, 10., &kinds, ink);
+                own + d.measure(&kinds, 10.) + 4.
+            }
+            false => own,
+        };
         say(d, &texts, l + own, y + 8.5, r - l - own, ink);
     }
     ring(d);

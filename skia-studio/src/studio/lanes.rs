@@ -26,6 +26,8 @@ mod clips_tests;
 mod draw_tests;
 #[path = "lanes/edit.rs"]
 mod edit;
+#[path = "lanes/kinds.rs"]
+mod kinds;
 #[path = "lanes/pointer.rs"]
 mod pointer;
 #[cfg(test)]
@@ -122,6 +124,10 @@ pub enum Part {
     Shut(u16),
     Power(u16),
     Device(u16),
+    /// The lane of the next kind of curve.
+    Kind(u16),
+    /// Controls write into this curve.
+    Into(u16),
     Edge(u16),
     Graph(u16),
     /// The list of settings.
@@ -227,6 +233,9 @@ pub struct Lanes {
     /// Write modes of tracks and buses. They are not saved, so that no project
     /// opens ready to write over itself.
     pub modes: Vec<(Owner, usize)>,
+    /// Relative curves that controls write into, in place of the setting's own
+    /// curve. Not saved either.
+    pub(super) into: Vec<(Owner, Param)>,
     /// The setting that was moved by hand last.
     pub touched: Option<(Owner, Param)>,
     /// The point that the last click added. A double-click on it is no wish to
@@ -271,6 +280,7 @@ impl Default for Lanes {
             held: None,
             finder: None,
             modes: vec![],
+            into: vec![],
             touched: None,
             fresh: None,
             scrolled: None,
@@ -545,6 +555,7 @@ impl Studio {
         let l = &mut self.arrange.strands;
         l.modes.retain(|m| m.1 > 0 && known(m.0));
         l.marked.retain(|m| known(m.0));
+        l.into.retain(|m| known(m.0));
         if l.marked.is_empty() {
             l.mark = None;
         }
@@ -587,6 +598,7 @@ impl Studio {
             .retain_mut(|c| to(c.owner).map(|o| c.owner = o).is_some());
         l.marked.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
         l.modes.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
+        l.into.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
         l.touched = l.touched.take().and_then(|t| Some((to(t.0)?, t.1)));
         l.at = l.at.take().and_then(|p| {
             Some(Place {
@@ -985,6 +997,7 @@ impl Studio {
         all.flat_map(|m| {
             let rows = self.now.session.shelf(m.0).shown().iter();
             let open = rows.filter(|r| !r.folded && r.param != Param::Tempo);
+            let open = open.filter(|r| self.strand_written(m.0, &r.param));
             open.map(|r| (m.0, r.param.clone()))
         })
         .collect()
@@ -1117,7 +1130,7 @@ impl Studio {
         self.strand_select(owner);
         let s = &self.now.session;
         let lane = |i: usize| &s.tracks[i].lane;
-        match (owner.host(), param) {
+        match (owner.host(), param.base()) {
             (Owner::Track(_), Param::Insert { .. }) => self.action(Action::Tab(Tab::Devices))?,
             (Owner::Track(i), Param::Module { module, .. } | Param::Hosted { module, .. }) => {
                 let at = lane(i).sound.index_of(*module);
@@ -1158,7 +1171,7 @@ impl Studio {
             (Owner::PROJECT, Param::Global(_)) => self.perform(commands::index("go.modulators"))?,
             _ => self.action(Action::Tab(Tab::Mixer))?,
         }
-        self.hosted_find(owner, param);
+        self.hosted_find(owner, param.base());
         let (group, name) = self.strand_name(owner, param);
         self.status = format!("{group}   •   {name}");
         Ok(())

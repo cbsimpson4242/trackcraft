@@ -19,6 +19,7 @@ use std::io::Cursor;
 mod clips;
 mod curves;
 mod events;
+mod layers;
 mod strands;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {

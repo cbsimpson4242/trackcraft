@@ -48,6 +48,8 @@ pub enum Key {
     Order(i32),
     Size(i32),
     Fold,
+    /// The next kind of curve of this setting, or the one before.
+    Kind(i32),
     Close,
     Escape,
 }
@@ -586,6 +588,7 @@ impl Studio {
             Key::Order(d) => return self.strand_shift(&place, d),
             Key::Size(d) => return self.strand_size(&place, d),
             Key::Fold => return self.strand_fold(&place),
+            Key::Kind(d) => return self.strand_kind_step(&place, d),
             Key::Close => return self.strand_close(&place),
             Key::Escape => {
                 let l = &mut self.arrange.strands;

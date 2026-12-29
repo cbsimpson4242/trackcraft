@@ -1539,6 +1539,15 @@ fn clip(
             true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
             false => 0.,
         };
+        // Its own curves, by what they do to those of the track.
+        let kinds = c.curve_signs();
+        if !kinds.is_empty() && max > 60. {
+            d.text(vl + 8. + sign, mid, size, &kinds, ink_on(cap));
+        }
+        let sign = match !kinds.is_empty() && max > 60. {
+            true => sign + d.measure(&kinds, size) + 5.,
+            false => sign,
+        };
         let name = fit(d, &name, size, max - sign);
         d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
         let mut used = d.measure(&name, size) + sign + 12.;

@@ -1420,6 +1420,8 @@ fn curve(r: &mut Rows) {
     let control = |c| Do(Auto(Piece::Do(c)));
     r.add("automation.mode", &[], "Automation write mode", "Cycle read, touch, latch and write", control(Control::Mode));
     r.add("automation.shape", &[], "Shape after points", "Line, hold, curve or S-shape after the selected points", control(Control::Shape));
+    r.add("automation.kind", &[], "Kind of curve", "Whether this curve is the value itself, moves it up and down, or scales it", control(Control::Kind));
+    r.add("automation.flatten", &[], "Flatten the curves of this setting", "Put the curves over this setting into its own", control(Control::Flatten));
     r.add("automation.clear", &[], "Remove automation curve", "Remove this curve with all of its points", control(Control::Remove));
     r.add("automation.learn", &[], "Learn controller for curve", "Move this parameter with a MIDI controller", control(Control::Learn));
     r.add("automation.forget", &[], "Forget controller of curve", "No controller moves this parameter any more", Call(|a| a.curve_part(Piece::Do(Control::Learn), -1)))

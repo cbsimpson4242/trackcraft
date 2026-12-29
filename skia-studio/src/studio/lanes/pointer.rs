@@ -315,6 +315,14 @@ impl Studio {
                 let p = self.strand_place(n)?;
                 self.strand_device(p.owner, &p.param)
             }
+            Part::Kind(n) => {
+                let place = self.strand_place(n)?;
+                self.strand_kind_step(&place, 1)
+            }
+            Part::Into(n) => {
+                let p = self.strand_place(n)?;
+                self.strand_write_into(p.owner, &p.param)
+            }
             Part::Edge(n) => {
                 let place = self.strand_place(n)?;
                 let h = self.arrange.strands.seen[usize::from(n)].h;
@@ -692,7 +700,7 @@ impl Studio {
             }
             How::Hand => {
                 let v = land(scale, v);
-                self.take_hold(owner, param.clone(), v, Hold::Drag);
+                self.take_hold_in(owner, param.clone(), v, Hold::Drag);
                 self.status = self.strand_value(owner, &param, v);
                 return;
             }
@@ -1116,6 +1124,10 @@ impl Studio {
                 Ok(())
             }
             Part::Do(what) => self.strand_do(what, -1),
+            Part::Kind(n) => {
+                let place = self.strand_place(n)?;
+                self.strand_kind_step(&place, -1)
+            }
             Part::Name(n) | Part::Edge(n) => {
                 let place = self.strand_place(n)?;
                 self.strand_give(place.clone());

@@ -42,6 +42,10 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Shut(_) => "Remove this lane. Its curve stays",
         Part::Power(_) => "Switch this curve off or on, or hand its setting back to it",
         Part::Device(_) => "Open what this setting belongs to",
+        Part::Kind(_) => {
+            "Open the lane of another kind of curve: the value itself, one that moves it up and down, or one that scales it"
+        }
+        Part::Into(_) => "Let the control of this setting write into this curve",
         Part::Edge(_) => "Drag to change the height of this lane, right-click for the next usual one",
         Part::Graph(_) => "Edit this curve",
         Part::Pick(_) => "Open the lane of this setting",
@@ -65,7 +69,13 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
             let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
             format!("{group} • {name}   •   {}", l.tool.about())
         }
-        Part::Name(n) | Part::Fold(n) | Part::Shut(n) | Part::Power(n) | Part::Device(n) => {
+        Part::Name(n)
+        | Part::Fold(n)
+        | Part::Shut(n)
+        | Part::Power(n)
+        | Part::Device(n)
+        | Part::Kind(n)
+        | Part::Into(n) => {
             let Some(s) = l.seen.get(usize::from(n)) else {
                 return String::new();
             };
@@ -91,6 +101,15 @@ fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
             .map(|k| rows::folder_hue(v, k))
             .filter(|c| *c != rows::NEUTRAL)
             .unwrap_or(COOL_BLUE),
+    }
+}
+/// The three kinds of curve have a colour each. That of a setting's own curve
+/// is the one of its track.
+fn kind_ink(kind: Option<auto::Layer>, own: u32) -> u32 {
+    match kind {
+        None => own,
+        Some(auto::Layer::Add) => CURVE_ADD,
+        Some(auto::Layer::Scale) => CURVE_SCALE,
     }
 }
 /// A small key with a word on it.
@@ -444,6 +463,19 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
         _ => HOT,
     };
     d.center(at, q, 10., word, ink);
+    if *param != Param::Tempo {
+        let kind = param.layer();
+        let at = small(d, Part::Kind(id), 16., kind.is_some(), INK);
+        d.center(at, q, 11., kind.map_or("=", |k| k.sign()), kind_ink(kind, MID));
+        if v.studio.strand_several(owner, param) {
+            let on = v.studio.strand_written(owner, param);
+            let at = small(d, Part::Into(id), 14., false, LIT);
+            d.circle(at, q, 3.5, if on { RED } else { FAINT });
+            if !on {
+                d.circle(at, q, 2., KEY);
+            }
+        }
+    }
     let group = fit(d, &group, 10., right - x - 28.);
     d.text(x + 25., q, 10., &group, DIM);
     // The lower edge sets the height.
@@ -528,9 +560,31 @@ fn curve_in(
     let ink = match (on_air, points.is_empty()) {
         (false, _) => FAINT,
         (_, true) => DIM,
-        _ => mix(ink_of(v, owner), LIFT, 0.25 + hot * 0.25),
+        _ => mix(
+            kind_ink(param.layer(), ink_of(v, owner)),
+            LIFT,
+            0.25 + hot * 0.25,
+        ),
     };
     let line = e.trace(axis, d.sx);
+    if let Some(layer) = param.layer() {
+        // Filled from where it changes nothing, which a value never is.
+        let zero = d.py(e.at(layer.neutral()));
+        let mut area = line.clone();
+        if let (Some(a), Some(b)) = (line.first(), line.last()) {
+            area.extend([(b.0, zero), (a.0, zero)]);
+            d.glaze(&area, ink, if on_air { 0.28 } else { 0.1 });
+        }
+        let (step, long) = match layer {
+            auto::Layer::Add => (9., 5.),
+            auto::Layer::Scale => (4., 2.),
+        };
+        let mut x = axis.x;
+        while x < axis.x + axis.w && !s.folded {
+            d.rect(x, zero, long, 1., 0., mix(WELL, ink, 0.75));
+            x += step;
+        }
+    }
     if s.folded {
         d.path(&line, 1.2, ink);
         return;
@@ -555,7 +609,8 @@ fn curve_in(
     working(d, v, axis, &e, (n, s), y);
 }
 /// Where a clip has a curve of its own for a setting, that one is heard and
-/// the one of the track rests. It is drawn with every repeat of its clip.
+/// the one of the track rests, unless it is a relative one. It is drawn with
+/// every repeat of its clip.
 fn own_curves(
     d: &mut Draw<'_>,
     v: &View<'_>,
@@ -589,7 +644,10 @@ fn own_curves(
         let Some(all) = auto::heard(&t.lane, c, param, (seen.0, seen.1.min(end)), most) else {
             continue;
         };
-        d.wash(part.x, y, part.w, h, WELL, 120);
+        // One that is laid over the track's goes on beside it.
+        if param.layer().is_none() {
+            d.wash(part.x, y, part.w, h, WELL, 120);
+        }
         for at in all.turns.iter().filter(|_| all.points.is_some()) {
             let x = d.px(axis.at(*at as f64));
             d.rect(x, y, ux, h, 0., mix(WELL, ink, 0.4));

@@ -90,6 +90,8 @@ struct Hand {
     original: Vec<Point>,
     rest: f32,
     value: f32,
+    /// Where the hand wants the setting itself, for a relative curve.
+    want: Option<f32>,
     from: u64,
     last: u64,
     trail: Trail,
@@ -190,14 +192,68 @@ impl Studio {
         let on = |h: &&Hand| h.owner == owner && h.param == *param;
         hands.iter().find(on).map(|h| h.value)
     }
-    /// Move a parameter by hand at the place that is heard now.
+    /// Move a control by hand at the place that is heard now.
     pub(in crate::studio) fn take_hold(&mut self, owner: Owner, param: Param, v: f32, how: Hold) {
         if let Some(at) = self.play.as_ref().map(|p| p.position()) {
             let base = self.now.clone();
-            self.hold(base, owner, param, v, how, at);
+            self.hold_control(base, owner, param, v, how, at);
         }
     }
-    /// As `take_hold`, at any place. `base` is what undo goes back to.
+    /// Draw into one curve by hand, whichever its control writes into.
+    pub(in crate::studio) fn take_hold_in(
+        &mut self,
+        owner: Owner,
+        curve: Param,
+        v: f32,
+        how: Hold,
+    ) {
+        if let Some(at) = self.play.as_ref().map(|p| p.position()) {
+            let base = self.now.clone();
+            self.hold(base, owner, curve, v, how, at);
+        }
+    }
+    /// A control was moved to a value. That goes into its own curve, or into the
+    /// relative one that was chosen: this then gets what brings the setting to
+    /// that value where it is heard now, and keeps it until the next move.
+    fn hold_control(
+        &mut self,
+        base: Revision,
+        owner: Owner,
+        param: Param,
+        v: f32,
+        how: Hold,
+        at: u64,
+    ) {
+        let to = self.strand_into(owner, &param);
+        let Some(layer) = to.layer() else {
+            return self.hold(base, owner, param, v, how, at);
+        };
+        let hands = self.envelope.pass.iter().flat_map(|p| &p.hands);
+        let mine = |h: &&Hand| h.owner == owner && h.param == to;
+        let hand = { hands }.find(mine).filter(|h| h.want == Some(v));
+        let value = hand.map(|h| h.value).or_else(|| {
+            let below = self.curve_at(owner, &param, at);
+            let others = self.strand_sum(owner, &param, at, Some(layer));
+            let others = others.unwrap_or(auto::relative::Sum::NONE);
+            let mix = auto::relative::mix(&self.now.session, owner, &param)?;
+            Some(mix.needed(layer, below, others, v))
+        });
+        let Some(value) = value else { return };
+        self.hold(base, owner, to.clone(), value, how, at);
+        let hands = self.envelope.pass.iter_mut().flat_map(|p| &mut p.hands);
+        if let Some(h) = { hands }.find(|h| h.owner == owner && h.param == to) {
+            h.want = Some(v);
+        }
+    }
+    /// Where a control begins that is moved to write.
+    fn hand_start(&self, owner: Owner, param: &Param, at: u64) -> f32 {
+        let v = self.curve_at(owner, param, at);
+        match self.strand_into(owner, param).layer() {
+            Some(_) => self.strand_lands_at(owner, param, v, at).unwrap_or(v),
+            None => v,
+        }
+    }
+    /// As `take_hold_in`, at any place. `base` is what undo goes back to.
     fn hold(&mut self, base: Revision, owner: Owner, param: Param, v: f32, how: Hold, at: u64) {
         if !self.strand_writes(owner) || auto::fixed(&self.now.session, owner, &param).is_some() {
             return;
@@ -244,6 +300,7 @@ impl Studio {
                 original,
                 rest,
                 value: v,
+                want: None,
                 from: at,
                 last: at,
                 trail: Trail {
@@ -297,6 +354,7 @@ impl Studio {
         if self.strand_mode(owner) != 1 {
             return;
         }
+        let param = &self.strand_into(owner, param);
         if let Some(pass) = &mut self.envelope.pass {
             let mine = |h: &&mut Hand| h.owner == owner && h.param == *param;
             for h in pass.hands.iter_mut().filter(mine) {
@@ -330,7 +388,7 @@ impl Studio {
                 let mut clean = self.now.session.clone();
                 auto::restore(&mut clean, &base.session, owner, &param);
                 let dragged = std::mem::replace(&mut self.now.session, clean);
-                self.hold(base, owner, param.clone(), v, Hold::Drag, at);
+                self.hold_control(base, owner, param.clone(), v, Hold::Drag, at);
                 auto::restore(&mut self.now.session, &dragged, owner, &param);
             }
         }
@@ -427,9 +485,10 @@ impl Studio {
         if !self.strand_writes(owner) {
             return;
         }
-        let used = auto::points(&self.now.session, owner, &param).is_some_and(|p| !p.is_empty());
+        let used = auto::points(&self.now.session, owner, &param).is_some_and(|p| !p.is_empty())
+            || self.strand_into(owner, &param).layer().is_some();
         if used {
-            let v = self.curve_at(owner, &param, self.cursor);
+            let v = self.hand_start(owner, &param, self.cursor);
             let before = self.now.clone();
             if auto::write(&mut self.now.session, owner, &param, v).is_ok() {
                 self.envelope.before = Some(before);
@@ -450,13 +509,14 @@ impl Studio {
             return false;
         }
         let base = before.as_ref().unwrap_or(&d.base).clone();
-        let mut written = self.hand_on(owner, &param).is_some();
+        let into = self.strand_into(owner, &param);
+        let mut written = self.hand_on(owner, &into).is_some();
         let v = auto::read(&self.now.session, owner, &param);
         auto::restore(&mut self.now.session, &base.session, owner, &param);
         if d.changed && !written {
             // Over before it was first looked at.
             if let (Some(v), Some(at)) = (v, self.play.as_ref().map(|p| p.position())) {
-                self.hold(base, owner, param, v, Hold::Drag, at);
+                self.hold_control(base, owner, param, v, Hold::Drag, at);
                 written = true;
             }
         }
@@ -489,19 +549,21 @@ impl Studio {
         let (Some(old), Some(new)) = (read(&base.session), read(s)) else {
             return false;
         };
+        let into = self.strand_into(owner, &param);
         let used = auto::points(s, owner, &param).is_some_and(|p| !p.is_empty())
+            || into.layer().is_some()
             || self.hand_on(owner, &param).is_some();
         let steps = auto::info(s, owner, &param).map_or(0, |i| i.scale.steps());
         let at = self.play.as_ref().map_or(0, |p| p.position());
         // Clicks step from where the curve is, not from the resting control.
-        let v = match used.then(|| self.curve_at(owner, &param, at)) {
+        let v = match used.then(|| self.hand_start(owner, &param, at)) {
             None => new,
             Some(v) if steps == 1 => 1. - v.round(),
             Some(v) => (v + new - old).clamp(0., 1.),
         };
         self.now.session = base.session.clone();
         self.envelope.quiet = param != Param::Mute;
-        self.hold(base.clone(), owner, param, v, Hold::Brief, at);
+        self.hold_control(base.clone(), owner, param, v, Hold::Brief, at);
         true
     }
     /// Whether the graph already has what an edit changed.
@@ -521,7 +583,7 @@ impl Studio {
         };
         let late = (ago.as_secs_f64() * RATE as f64) as u64;
         let base = self.now.clone();
-        self.hold(base, owner, param, v, Hold::Brief, at.saturating_sub(late));
+        self.hold_control(base, owner, param, v, Hold::Brief, at.saturating_sub(late));
     }
 }
 

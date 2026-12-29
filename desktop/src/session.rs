@@ -47,7 +47,7 @@ mod key_tests;
 pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
-mod layers;
+pub mod layers;
 pub mod level;
 mod media;
 #[allow(dead_code)]

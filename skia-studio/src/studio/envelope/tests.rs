@@ -18,17 +18,17 @@ fn graph() -> Hit {
         h: 200.,
     }
 }
-fn app() -> Result<Studio> {
+pub(super) fn app() -> Result<Studio> {
     let mut a = Studio::new(None)?;
     a.keyboard(PAGE)?;
     a.snap = false;
     a.hits = vec![graph()];
     Ok(a)
 }
-fn keys(a: &mut Studio, list: &[Key]) -> Result<()> {
+pub(super) fn keys(a: &mut Studio, list: &[Key]) -> Result<()> {
     list.iter().try_for_each(|k| a.curve_key(*k, false))
 }
-fn lane(a: &Studio, owner: Owner, p: &Param) -> Vec<Point> {
+pub(super) fn lane(a: &Studio, owner: Owner, p: &Param) -> Vec<Point> {
     auto::points(&a.now.session, owner, p).expect("a curve")
 }
 fn times(p: &[Point]) -> Vec<u64> {
@@ -37,7 +37,7 @@ fn times(p: &[Point]) -> Vec<u64> {
 fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 2e-3, "{a} is not {b}");
 }
-const TRACK: Owner = Owner::Track(0);
+pub(super) const TRACK: Owner = Owner::Track(0);
 
 #[test]
 fn edit_move_delete_undo() -> Result<()> {
@@ -264,7 +264,10 @@ fn the_chooser_filters_adds_and_removes_curves() -> Result<()> {
         a.curve_key(Key::Erase, false)?;
     }
     a.curve_refresh();
-    assert_eq!(a.curve_page().chooser.as_ref().unwrap().items.len(), all);
+    // Settings that have a curve by now can have others laid over it.
+    let mut items = a.curve_page().chooser.clone().unwrap().items;
+    items.retain(|i| !(i.name.ends_with("offset") || i.name.ends_with("scale")));
+    assert_eq!(items.len(), all);
     keys(&mut a, &[Key::Escape])?;
     assert!(!a.choosing());
     // A bus has its own list.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Curves that are laid over a setting instead of giving its value.
 //!
 //! A setting can have three curves at once, each under an address of its own:
@@ -459,34 +460,34 @@ impl Line {
 }
 
 /// What the curves over a setting do at a frame of the timeline, if there are
-/// any that count.
-pub fn sum(s: &Session, owner: Owner, param: &Param, frame: u64) -> Option<Sum> {
-    sum_but(s, owner, param, frame, None)
-}
-/// The same without the track's own curve of one kind.
-pub fn sum_but(
+/// any that count. `own` may give another value for the track's curve of a kind
+/// than the one that is drawn, or none.
+pub fn sum_by(
     s: &Session,
     owner: Owner,
     param: &Param,
     frame: u64,
-    but: Option<Layer>,
+    own: impl Fn(Layer, Option<f32>) -> Option<f32>,
 ) -> Option<Sum> {
     let host = owner.host();
     let base = param.base();
     let mut out: Option<Sum> = None;
     let mut mix = None;
     for layer in Layer::ALL {
-        let own = |c: &Curve| c.param.layer() == Some(layer) && c.param.base() == base;
-        let on = |c: &Curve| own(c) && !c.points.is_empty();
-        let list = curves(s, host);
-        let track = list.iter().find(|c| on(c)).filter(|_| but != Some(layer));
+        let mine = |c: &Curve| c.param.layer() == Some(layer) && c.param.base() == base;
+        let on = |c: &Curve| mine(c) && !c.points.is_empty();
+        let track = curves(s, host).iter().find(|c| on(c));
+        let track = track.and_then(|c| value(&c.points, frame));
+        let track = track.filter(|_| s.reads(host, &base.kind(Some(layer))));
+        let track = own(layer, track);
         let i = match host {
             Owner::Track(i) => Some(i),
             _ => None,
         };
         let lane = track_of(s, host);
         let clips = lane.is_some_and(|l| l.clips.iter().any(|c| c.curves.iter().any(on)));
-        if track.is_none() && !clips || !s.reads(host, &base.kind(Some(layer))) {
+        let clips = clips && s.reads(host, &base.kind(Some(layer)));
+        if track.is_none() && !clips {
             continue;
         }
         if !takes(s, host, layer, base) {
@@ -496,7 +497,7 @@ pub fn sum_but(
             super::info(s, host, base).map_or(Mix::default(), |i| Mix::of(&i.scale))
         });
         let sum = out.get_or_insert(Sum::NONE);
-        if let Some(v) = track.and_then(|c| value(&c.points, frame)) {
+        if let Some(v) = track {
             mix.join(sum, layer, v);
         }
         if let (true, Some(i)) = (clips, i) {
