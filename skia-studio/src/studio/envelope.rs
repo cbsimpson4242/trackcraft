@@ -281,7 +281,11 @@ pub(super) fn land(scale: Option<Scale>, v: f32) -> f32 {
 }
 /// The points with some of them at other places. Times stay unique: what is
 /// moved replaces what it lands on.
-fn moved(all: &[Point], chosen: &[u64], f: impl Fn(&Point) -> Point) -> (Vec<Point>, Vec<u64>) {
+pub(super) fn moved(
+    all: &[Point],
+    chosen: &[u64],
+    f: impl Fn(&Point) -> Point,
+) -> (Vec<Point>, Vec<u64>) {
     let mut now: Vec<_> = all
         .iter()
         .filter(|p| chosen.contains(&p.at))
@@ -853,7 +857,9 @@ impl Studio {
     }
     /// Whether the parameter chooser takes text.
     pub fn choosing(&self) -> bool {
-        self.curve_ready() && self.envelope.finder.is_some() || self.strand_choosing()
+        self.curve_ready() && self.envelope.finder.is_some()
+            || self.strand_choosing()
+            || self.carried_choosing()
     }
     pub fn curve_key(&mut self, k: Key, repeat: bool) -> Result<()> {
         if repeat && !k.repeats() {
@@ -862,6 +868,9 @@ impl Studio {
         self.release()?;
         if self.strand_choosing() {
             return self.strand_find_key(k);
+        }
+        if self.carried_choosing() {
+            return self.carried_find_key(k);
         }
         if self.choosing() {
             return self.finder_key(k);
@@ -1440,6 +1449,10 @@ impl Studio {
     pub fn choose_text(&mut self, text: &str) -> Result<()> {
         if self.strand_choosing() {
             self.strand_find(text);
+            return Ok(());
+        }
+        if self.carried_choosing() {
+            self.carried_find(text);
             return Ok(());
         }
         if let Some(f) = &mut self.envelope.finder {

@@ -123,7 +123,7 @@ pub(super) fn events(r: &mut Rows) {
 
     r.section("Events: chance and repeats", here, 0);
     let act = |a: Act, d: i8, fine: bool| E(Key::Dial(Dial::Act(a), d, fine));
-    r.add("events.panel", &["/", "Keypad /"], "Next page beside the events", "Show the values of the chosen events, or their operators", E(Key::Panel(1))).loose(SHIFT);
+    r.add("events.panel", &["/", "Keypad /"], "Next page beside the events", "Show the values of the chosen events, their operators, or what they move on the track", E(Key::Panel(1))).loose(SHIFT);
     r.add("events.chance-up", &["Alt+L"], "Events play more often", "Raise the chance of the chosen events by a tenth", act(Act::Chance, 1, false));
     r.add("events.chance-down", &["Alt+Shift+L"], "Events play less often", "Lower the chance of the chosen events by a tenth", act(Act::Chance, -1, false));
     r.add("events.when-next", &["Alt+W"], "Next condition of events", "Always, first pass or not, on fills or not, or by whether the event before played", E(Key::When(1)));

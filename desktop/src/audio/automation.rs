@@ -1046,7 +1046,7 @@ fn named(l: &Lane) -> impl Iterator<Item = &Param> {
     let shown = l.strands.params();
     // Nothing to look for where there are no devices or zones to tell apart.
     let any = !l.chain.is_empty() || l.sequence.is_some();
-    let carried = any.then(|| l.carried()).unwrap_or_default();
+    let carried = if any { l.carried() } else { vec![] };
     stored(l)
         .map(|c| &c.param)
         .chain(routes.map(|r| &r.to))

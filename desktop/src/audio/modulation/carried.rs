@@ -101,6 +101,16 @@ pub fn extended(s: &Session, owner: Owner) -> Option<Cow<'_, Modulators>> {
     Some(Cow::Owned(all))
 }
 
+/// The settings that notes and events of a track move, in the order in which
+/// the engine shows them behind its own modulators, and how far they go.
+#[allow(dead_code)] // Classic draws no rings.
+pub fn settings(s: &Session, owner: Owner) -> Vec<(Param, f32)> {
+    let own = super::all(s, owner).map_or(0, |all| all.list.len());
+    let all = extended(s, owner);
+    let new = all.iter().flat_map(|all| all.list.iter().skip(own));
+    new.filter_map(|m| Some((m.routes.first()?.to.clone(), m.params[0]))).collect()
+}
+
 /// An event of audio, or one attack of it, between two performance frames.
 #[derive(Clone, Copy, Debug)]
 pub struct Sounding {

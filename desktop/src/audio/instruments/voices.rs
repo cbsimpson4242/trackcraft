@@ -406,7 +406,7 @@ impl Allocator {
                         glide,
                         strike,
                         curves,
-                carry,
+                        carry,
                     },
                 );
             }
@@ -449,7 +449,7 @@ impl Allocator {
             glide,
             alone,
             curves,
-                carry,
+            carry,
             wheels: self.wheels[e.channel as usize % CHANNELS],
             left: 0,
         };

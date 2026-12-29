@@ -77,6 +77,8 @@ pub mod lists;
 mod looper;
 #[path = "studio/manners.rs"]
 mod manners;
+#[path = "studio/carried.rs"]
+pub mod carried;
 #[path = "studio/mastering.rs"]
 mod mastering;
 #[path = "studio/midi.rs"]
@@ -289,6 +291,7 @@ pub struct Studio {
     live: launch::Live,
     wave: clip::Wave,
     events: events::Events,
+    carried: carried::Desk,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -411,6 +414,7 @@ impl Studio {
             live: Default::default(),
             wave: Default::default(),
             events: Default::default(),
+            carried: Default::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -579,6 +583,7 @@ impl Studio {
         self.wave_tick()?;
         self.events_tick()?;
         self.roll_tick();
+        self.carried_tick()?;
         self.piano_tick();
         self.midi_tick()
     }
@@ -751,7 +756,7 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
-            if self.strand_finder_shut(hit.action) {
+            if self.strand_finder_shut(hit.action) || self.carried_finder_shut(hit.action) {
                 return Ok(());
             }
             if let Action::Piano(part) = hit.action {
@@ -810,6 +815,10 @@ impl Studio {
                     ),
                 "Stop the performance before editing"
             );
+            if let Action::Carried(part) = hit.action {
+                return self.carried_press(part, x, y);
+            }
+            self.carried.focus = false;
             if let Action::Event(part) = hit.action {
                 return self.events_press(part, hit, x, y);
             }
@@ -936,6 +945,7 @@ impl Studio {
         if self.comment_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
+            || self.carried_motion(x, y)
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
             || self.more_motion(x, y)
@@ -1056,6 +1066,7 @@ impl Studio {
         self.piano_release();
         self.tab_release();
         self.sway_release()?;
+        self.carried_release()?;
         self.grid_release()?;
         self.device_release()?;
         self.more_release()?;
@@ -1195,6 +1206,7 @@ impl Studio {
                 || matches!(a, Roll(Part::Do(k)) if k.views())
                 || matches!(a, Wave(clip::Part::Do(k)) if k.views())
                 || matches!(a, Action::Event(events::Part::Do(k)) if k.views())
+                || matches!(a, Action::Carried(carried::Part::Do(k)) if k.views())
                 || a == Undo && self.live_can_restore(self.undo.last().as_ref())
                 || a == Redo && self.live_can_restore(self.redo.last().as_ref()),
             "Stop the performance before editing"
@@ -1246,6 +1258,7 @@ impl Studio {
             Roll(Part::Do(k)) => return self.roll_command(k),
             Wave(clip::Part::Do(k)) => return self.wave_command(k),
             Action::Event(events::Part::Do(k)) => return self.events_command(k),
+            Action::Carried(carried::Part::Do(k)) => return self.carried_command(k),
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),

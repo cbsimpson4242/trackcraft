@@ -11,6 +11,8 @@ use crate::session::{
 };
 use anyhow::{ensure, Context, Result};
 
+#[path = "roll/carry.rs"]
+mod carry;
 #[path = "roll/feel.rs"]
 pub mod feel;
 #[path = "roll/meters.rs"]

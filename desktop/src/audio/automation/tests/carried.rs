@@ -201,7 +201,7 @@ fn notes_add_up_on_a_setting_of_the_whole_track() -> Result<()> {
         let q = s.tracks[0].lane.sequence.as_mut().unwrap();
         q.notes.iter_mut().zip(all).for_each(|(n, c)| n.expression.carry = c);
     };
-    notes(&mut s, [carry(&[up.clone()]), carry(&[down])]);
+    notes(&mut s, [carry(std::slice::from_ref(&up)), carry(&[down])]);
     s.check_whole()?;
     let out = render(&s)?;
     let mut seen = 0;
@@ -226,7 +226,7 @@ fn notes_add_up_on_a_setting_of_the_whole_track() -> Result<()> {
     assert!(seen > 500, "{seen}");
     // The sum stays inside the range.
     let far = trace(&Param::Volume, 1., 480, &[(0, 1., LINE)]);
-    notes(&mut s, [carry(&[far.clone()]), carry(&[far])]);
+    notes(&mut s, [carry(std::slice::from_ref(&far)), carry(std::slice::from_ref(&far))]);
     let out = render(&s)?;
     let y = share(&out, &plain, 30_011).or(share(&out, &plain, 30_023)).unwrap();
     assert!((y - 2.).abs() < 1e-3, "{y}");
@@ -542,11 +542,64 @@ fn still_curves_change_nothing() -> Result<()> {
         for i in 0..with.tracks.len() {
             let flat = trace(&Param::Volume, 1., 480, &[(0, 0.5, LINE)]);
             for n in with.tracks[i].lane.sequence.iter_mut().flat_map(|q| &mut q.notes) {
-                n.expression.carry = carry(&[flat.clone()]);
+                n.expression.carry = carry(std::slice::from_ref(&flat));
             }
         }
         let (a, b) = (render(&s)?, render(&with)?);
         assert!(apart(&a, &b) < 1e-4, "seed {seed}: {}", apart(&a, &b));
     }
+    Ok(())
+}
+
+/// What 500 notes with curves cost, beside the same notes without any and with
+/// a modulator that does the same to all of them.
+#[test]
+#[ignore = "measures the speed of notes with curves"]
+fn hundreds_of_notes_with_curves_are_quick() -> Result<()> {
+    use crate::audio::event_tests::timed;
+    let cutoff = setting(instruments::Kind::Polysynth, "filter.cutoff");
+    let notes: Vec<_> = (0..500u32)
+        .map(|i| (i / 4 * 15, 40 + (i % 4 * 5 + i / 4 % 3) as u8, 60, 90))
+        .collect();
+    let base = phrase(&patch(instruments::Kind::Polysynth), &notes)?;
+    let mut all = vec![];
+    for (name, to) in [
+        ("none", vec![]),
+        ("one for every voice", vec![cutoff.clone()]),
+        ("one for the track", vec![Param::Volume]),
+        ("both", vec![cutoff.clone(), Param::Volume]),
+        ("none, but a modulator in every voice", vec![]),
+    ] {
+        let mut s = base.clone();
+        if name.ends_with("voice") && to.is_empty() {
+            // Moves the filter all the time, as the curves do.
+            let own = Modulator::new(Kind::Adsr, Home::Instrument).with(&[("Attack", 400.)]);
+            on(&mut s, own, &[(cutoff.clone(), 0.4)])?;
+        }
+        let q = s.tracks[0].lane.sequence.as_mut().context("no notes")?;
+        for (i, n) in q.notes.iter_mut().enumerate() {
+            let top = i as f32 / 500.;
+            let one = |to| trace(to, 0.4, 60, &[(0, 0.5, LINE), (30, top, LINE), (60, 0.5, LINE)]);
+            let traces: Vec<Trace> = to.iter().map(one).collect();
+            n.expression.carry = carry(&traces);
+        }
+        let ready = timed(9, || Graph::new(&s, s.end() / 2, true).map(drop))?;
+        let round = || -> Result<f64> {
+            let mut graph = Graph::new(&s, 0, true)?;
+            let mut out = [[0.; 2]; BLOCK];
+            let blocks = s.end() as usize / BLOCK;
+            let began = std::time::Instant::now();
+            for _ in 0..blocks {
+                graph.block(&mut out)?;
+            }
+            Ok(began.elapsed().as_secs_f64() * 1e6 / blocks as f64)
+        };
+        let mut each: Vec<f64> = (0..9).map(|_| round()).collect::<Result<_>>()?;
+        each.sort_by(f64::total_cmp);
+        println!("500 notes, curves: {name}: ready in {ready:.2} ms, a block of {BLOCK} in {:.2} us", each[4]);
+        all.push(each[4]);
+    }
+    // Curves in the voices cost what a modulator there does.
+    assert!(all[1] < all[4] * 1.5 + 20. && all[2] < all[0] * 1.5 + 400., "{all:?}");
     Ok(())
 }

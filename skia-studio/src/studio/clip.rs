@@ -1465,7 +1465,7 @@ impl Studio {
     /// Cursor shape over, or dragging in, the editor: see `run` in the shell.
     pub fn wave_pointer(&self) -> Option<roll::Pointer> {
         use roll::Pointer::*;
-        if let Some(p) = self.events_pointer() {
+        if let Some(p) = self.carried_pointer().or_else(|| self.events_pointer()) {
             return Some(p);
         }
         let held = self.drag.as_ref().map(|d| d.hit.action);

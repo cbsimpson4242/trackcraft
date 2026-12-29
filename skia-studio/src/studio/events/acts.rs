@@ -18,13 +18,16 @@ pub enum Side {
     #[default]
     Event,
     Operators,
+    /// Curves for settings of the track, see `studio/carried.rs`.
+    Curves,
 }
 impl Side {
-    pub const ALL: [Self; 2] = [Self::Event, Self::Operators];
+    pub const ALL: [Self; 3] = [Self::Event, Self::Operators, Self::Curves];
     pub fn name(self) -> &'static str {
         match self {
             Self::Event => "Event",
             Self::Operators => "Operators",
+            Self::Curves => "Curves",
         }
     }
 }
@@ -165,8 +168,10 @@ impl Studio {
                 self.status = match self.events.panel {
                     Side::Event => INTRO,
                     Side::Operators => "When the chosen events play, and how often",
+                    Side::Curves => "",
                 }
                 .into();
+                self.carried_turned();
             }
             Key::Pass(d) => {
                 self.events.pass = (i32::from(self.events.pass) + i32::from(d)).rem_euclid(8) as u8;

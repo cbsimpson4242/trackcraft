@@ -33,7 +33,7 @@ const TALL: f32 = 34.;
 const MOST: usize = 4_000;
 
 /// Key list, shown over the events. Keys come from the registry.
-const KEYS: [roll::Line; 74] = [
+const KEYS: [roll::Line; 75] = [
     (&["events.left", "events.right"], "Cursor by the grid"),
     (&["events.start", "events.end"], "Cursor to start or end"),
     (&["events.locate"], "Playhead to the cursor"),
@@ -86,7 +86,8 @@ const KEYS: [roll::Line; 74] = [
     (&["events.add", "events.bend"], "Add a point, bend behind it"),
     (&["events.point-up", "events.point-down"], "Raise or lower a point"),
     (&["events.point-up-fine", "events.point-down-fine"], "By a small step"),
-    (&["events.panel"], "Values or operators"),
+    (&["events.panel"], "Values, operators or curves"),
+    (&["events.curves"], "Curves for settings of the track"),
     (&["events.chance-up", "events.chance-down"], "Chance"),
     (&["events.when-next", "events.when-previous"], "Condition"),
     (&["events.passes-more", "events.passes-fewer"], "Passes in the pattern"),
@@ -171,11 +172,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     waves(d, v, &stage, &s, t, hue);
     signs::attacks(d, v, &stage, &s, &sections);
     tops(d, own, &stage, &s, hue);
-    if own.lane.curved() {
+    let carried = own.panel == Side::Curves;
+    if own.lane.curved() && !carried {
         curves(d, own, &stage, &s, hue);
     }
     outside(d, &stage, &s);
-    if own.lane.curved() {
+    if own.lane.curved() && !carried {
         scale(d, own.lane, &stage);
     }
     ghost(d, own, &stage);
@@ -186,6 +188,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     put(d, Part::Ruler, ruler);
     put(d, Part::Marks, marks);
     put(d, Part::Area, area);
+    if carried {
+        d.clip(area.x, area.y, area.w, area.h);
+        super::carried::over(d, v, area);
+        d.restore();
+        super::carried::focus(d, v, area);
+    }
     let bar = Area {
         y: foot,
         h: THUMB,
@@ -195,6 +203,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     audio::thumb(d, v, thumb, bar, Action::Event(Part::Bar));
     put(d, Part::Bar, bar);
     pane(d, v, own, &s, (w - 14. - PANE, y, PANE, h));
+    super::carried::chooser(d, v, w - 10. - PANE, y, h);
 }
 
 /// The ground with the grid, lighter where the clip plays.
@@ -367,8 +376,12 @@ fn tops(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
         }
         let (on, ink) = (own.is_picked(k), ink_of(e, hue));
         fades(d, g, e, mix(ink, LIFT, 0.6));
-        if own.lane == Lane::Events {
+        let whole = own.lane == Lane::Events && own.panel != Side::Curves;
+        if whole {
             handles(d, g, k, e, on, hover);
+        }
+        if !e.carry().is_empty() && r - l > 16. {
+            super::carried::sign(d, r.min(a.x + a.w) - 3., a.y + a.h - 3.);
         }
         let (vl, vr) = (l.max(a.x), r.min(a.x + a.w));
         if vr - vl > 18. {
@@ -382,7 +395,7 @@ fn tops(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
             }
         }
         // Below the squares for the fades of a chosen event, or beside them.
-        let held = own.lane == Lane::Events && on;
+        let held = whole && on;
         signs::row(d, e, (vl, vr), a.y + if held { GRIP + 2. } else { 0. });
     }
 }
@@ -685,6 +698,9 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     let (y, h) = signs::pages(d, v, own, (x, y, w, h));
     if own.panel == Side::Operators {
         return signs::pane(d, v, own, s, (x, y, w, h));
+    }
+    if own.panel == Side::Curves {
+        return super::carried::page(d, v, (x, y, w, h));
     }
     let e = own.picks.first().and_then(|k| s.events().get(*k));
     let map = e.and_then(|e| e.elastic.as_ref());

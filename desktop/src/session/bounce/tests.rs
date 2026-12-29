@@ -1005,3 +1005,57 @@ fn the_room_is_not_left_behind_a_sidechain() -> Result<()> {
     }
     Ok(())
 }
+/// Curves that notes carry are gone with the notes, so what they move has to be
+/// in the sound that takes their place.
+#[test]
+fn curves_that_notes_carry_are_in_the_bounce_or_it_is_refused() -> Result<()> {
+    use crate::{audio::automation::Point as Mark, session::carried::Trace};
+    let mut s = song()?;
+    let l = &mut s.tracks[1].lane;
+    l.sound.insert(None, Module::new(Kind::Compressor))?;
+    l.sound.enabled = true;
+    let ratio = Param::Module {
+        module: l.sound.modules[0].id,
+        kind: Kind::Compressor,
+        param: 1,
+    };
+    let plain = render(&s)?;
+    let with = |to: &Param| -> Result<Session> {
+        let mut s = s.clone();
+        let mut q = s.tracks[1].sequence()?;
+        let ends = [(0, 0.9), (200, 0.1)].map(|(at, v)| Mark::new(at, v, Shape::Linear));
+        let t = Trace {
+            amount: 0.6,
+            points: ends.to_vec(),
+            len: 200,
+            ..Trace::new(to.clone(), String::new())
+        };
+        let c = crate::session::carried::Carry::new(vec![t], false)?;
+        q.notes.iter_mut().for_each(|n| n.expression.carry = c);
+        let l = &s.tracks[1].lane;
+        let (voice, swing) = (l.voice, l.swing);
+        s.resequence(1, q, voice, swing)?;
+        Ok(s)
+    };
+    // The first point that has all of it, and whatever is behind that.
+    for (to, first) in [(ratio, Point::Devices), (Param::Volume, Point::Strip)] {
+        let s = with(&to)?;
+        let was = render(&s)?;
+        assert!(was.iter().zip(&plain).any(|(a, b)| (a - b).abs() > 1e-3), "{to:?}");
+        let mut there = false;
+        for point in Point::ALL {
+            there |= point == first;
+            let o = order(What::Spots(vec![Spot::Track(1)], None), point, Tail::Silent);
+            match s.bounce_length(&o, true) {
+                Ok(_) => assert!(there, "{to:?} {point:?}"),
+                Err(why) => {
+                    let why = why.to_string();
+                    assert!(!there && why.contains("Event curves of Keys move"), "{why}");
+                    continue;
+                }
+            }
+            near(&render(&inside(&s, &o)?)?, &was, 1e-5, &format!("{to:?}, {point:?}"));
+        }
+    }
+    Ok(())
+}

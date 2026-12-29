@@ -562,7 +562,7 @@ impl Studio {
         (on - s.zero()).max(0) as u64
     }
     /// A content frame on the grid, unless that is off or Alt is held.
-    fn events_snap(&self, s: &Scene, at: f64) -> i64 {
+    pub(super) fn events_snap(&self, s: &Scene, at: f64) -> i64 {
         let song = s.zero() as f64 + at;
         if !self.snap || self.midi.roll.mods.alt || song < 0. {
             return at.round() as i64;
@@ -711,7 +711,7 @@ impl Studio {
     }
     /// Edit as one undo step: at once if that needs no audio to be read or
     /// written, and otherwise away from the window.
-    fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
+    pub(super) fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
         let (track, place) = self.events_host().context("Select an audio clip first")?;
         if !self.wave.working() && steps.iter().all(|s| light(&s.1)) {
             self.editable()?;
@@ -1849,6 +1849,7 @@ fn light(op: &Op) -> bool {
             | Op::Name(_)
             | Op::Color(_)
             | Op::Act(_)
+            | Op::Carry(_)
             | Op::Reseed
     )
 }

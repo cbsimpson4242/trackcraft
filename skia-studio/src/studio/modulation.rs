@@ -632,7 +632,22 @@ impl Studio {
                 chosen: self.sway.assign && chosen == Some(m.id) && r.output == self.sway_output(),
             }
         };
-        let ways: Vec<_> = all.reaching(param).map(way).collect();
+        let mut ways: Vec<_> = all.reaching(param).map(way).collect();
+        // Curves of notes and events, which the engine has behind the others.
+        if let Owner::Track(i) = owner {
+            let moved = self.carried_moved(i);
+            if let Some(k) = moved.iter().position(|m| m.0 == *param) {
+                let live = self.sway.live.get(all.list.len() + k).filter(|_| mine);
+                ways.push(Way {
+                    hue: crate::theme::CARRIED,
+                    amount: moved[k].1,
+                    both: true,
+                    on: true,
+                    live: live.map_or(0., |v| v[0]),
+                    chosen: false,
+                });
+            }
+        }
         let open = self.sway.assign && mine && self.sway_refused(owner, param).is_none();
         let open = open.then(|| chosen.map(hue)).flatten();
         if ways.is_empty() && open.is_none() {
@@ -699,6 +714,10 @@ impl Studio {
             self.sway.assign = false;
         }
         let count = self.sway_all().map_or(0, |all| all.list.len());
+        let count = match owner {
+            Some(Owner::Track(i)) => count + self.carried_moved(i).len(),
+            _ => count,
+        };
         let Some((play, owner)) = self.play.as_ref().zip(owner) else {
             self.sway.live.clear();
             self.sway.trail.clear();
