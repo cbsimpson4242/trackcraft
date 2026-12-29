@@ -16,8 +16,10 @@ use std::{
 };
 
 pub(super) mod cells;
+mod periods;
 mod pieces;
 mod similar;
+pub(super) mod tracker;
 mod vocoder;
 use cells::Cell;
 
@@ -35,16 +37,19 @@ pub enum Mode {
     Slice,
     /// Phase vocoders for each register that carry held notes across attacks.
     Mix,
+    /// Periods of one voice, repeated or left out.
+    Voice,
     /// Long copies, joined where the waveform is alike.
     Light,
 }
 impl Mode {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Stretch,
         Self::Raw,
         Self::Slice,
         Self::Grain,
         Self::Mix,
+        Self::Voice,
         Self::Light,
     ];
     pub fn name(self) -> &'static str {
@@ -54,6 +59,7 @@ impl Mode {
             Self::Raw => "Raw",
             Self::Slice => "Slice",
             Self::Mix => "Mix",
+            Self::Voice => "Voice",
             Self::Light => "Light",
         }
     }
@@ -65,6 +71,7 @@ impl Mode {
             Self::Slice => "Drums. Moves slices unstretched",
             Self::Grain => "One voice, as in earlier projects",
             Self::Mix => "Songs and chords. Slow to render",
+            Self::Voice => "One voice or line. Formants stay",
             Self::Light => "Many clips at once. Quick to render",
         }
     }
@@ -74,7 +81,7 @@ impl Mode {
     }
     /// Resonances can be moved by themselves.
     pub fn shapes(self) -> bool {
-        matches!(self, Self::Stretch | Self::Mix)
+        matches!(self, Self::Stretch | Self::Mix | Self::Voice)
     }
     /// Pitch changes can leave resonances where they are, if asked.
     pub fn holds_formants(self) -> bool {
@@ -897,6 +904,8 @@ pub(super) struct Recipe {
     pub throat: Vec<Point>,
     /// For the modes that render cells, after `settle`.
     pub cells: Vec<Cell>,
+    /// For Voice: the periods of what the clip plays.
+    pub voice: Option<Arc<tracker::Voice>>,
 }
 /// Cents either way at the ends of a pitch curve and of one of resonances.
 pub const GLIDE: f64 = 2400.;
@@ -1029,6 +1038,7 @@ impl Recipe {
             anywhere: mix,
             at_markers: mix,
             least: match self.style.mode {
+                Mode::Voice => periods::least(RATE),
                 Mode::Light => similar::sizes(RATE).least,
                 _ => vocoder::sizes(RATE).least,
             },
@@ -1237,6 +1247,11 @@ impl Renderer {
                     self.stretch(recipe, &piece, &mut emit)?;
                 }
                 Ok(())
+            }
+            Mode::Voice => {
+                let cell = recipe.cell(part).context("Missing cell")?;
+                let voice = recipe.voice.as_ref().context("Missing periods")?;
+                self.voice(recipe, cell, voice, progress, emit)
             }
             Mode::Light => self.light(recipe, recipe.cell(part).context("Missing cell")?, emit),
         }

@@ -1315,6 +1315,7 @@ impl<'a> Export<'a> {
                     Mode::Slice => "slice",
                     Mode::Grain => "grain",
                     Mode::Mix => "mix",
+                    Mode::Voice => "voice",
                     Mode::Light => "light",
                 },
             );

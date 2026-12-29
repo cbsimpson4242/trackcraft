@@ -6,7 +6,9 @@
 #![allow(dead_code)]
 use super::{
     onsets::{analyze, Analysis, Tempo},
-    stretch::{at, Feed, Mode, Part, Progress, Recipe, Renderer, Style, Tail},
+    stretch::{
+        at, tracker::listen, Feed, Mode, Part, Progress, Recipe, Renderer, Style, Tail,
+    },
     *,
 };
 use crate::audio::automation::{self, Point};
@@ -133,7 +135,7 @@ impl Edit {
     }
 }
 
-const SHAPED: &str = "Formants move in Stretch and Mix mode only";
+const SHAPED: &str = "Formants move in Stretch, Mix and Voice mode only";
 /// Points of a curve in order and in range.
 fn drawn(points: &[Point]) -> bool {
     let curve = automation::Curve {
@@ -976,6 +978,7 @@ impl Warp {
             glide: self.glide.clone(),
             throat: self.throat.clone(),
             cells: vec![],
+            voice: None,
         }
     }
     /// The parts this map is made of, cut where its mode wants that.
@@ -988,6 +991,9 @@ impl Warp {
         };
         if !wanted {
             return Ok(recipe.settle(&self.anchors, &[], |_| vec![]));
+        }
+        if self.style.mode == Mode::Voice {
+            recipe.voice = Some(listen(media, self.region(), progress)?);
         }
         let heard = analyze(media, self.region(), progress)?;
         // Onsets as this map counts source frames.

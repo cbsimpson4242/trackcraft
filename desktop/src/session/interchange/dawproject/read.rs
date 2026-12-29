@@ -1298,6 +1298,7 @@ impl<'a> Read<'a> {
                     _ if has(&["slice", "beats"]) => Mode::Slice,
                     _ if algorithm == "grain" => Mode::Grain,
                     _ if algorithm == "mix" => Mode::Mix,
+                    _ if algorithm == "voice" => Mode::Voice,
                     _ if algorithm == "light" => Mode::Light,
                     _ => Mode::Stretch,
                 };
