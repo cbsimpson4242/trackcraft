@@ -117,6 +117,13 @@ pub fn of_command(at: usize) -> Place {
 }
 
 impl Studio {
+    /// Lanes, events and takes have keys of their own while a clip or a track
+    /// stays selected. The help is about them then.
+    fn help_within(&self) -> Option<Place> {
+        let first = *self.layers_below().first()?;
+        let own = matches!(first, Context::Strands | Context::Events | Context::Takes);
+        own.then(|| Place::topic(pages::of_context(first)))
+    }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
         if self.overlay() || self.desk.help.manual.is_some() {
@@ -130,6 +137,9 @@ impl Studio {
             return Some(Action::Inspect(inspector::Part::Row(row)));
         }
         if self.arrange.focus {
+            if self.help_within().is_some() {
+                return None;
+            }
             let j = self.now.clip;
             let lane = &self.now.session.tracks.get(self.now.track)?.lane;
             let clip = lane.clips.get(j).is_some_and(|c| !c.is_blank());
@@ -224,6 +234,9 @@ impl Studio {
         }
         if self.browsing() {
             return self.help_browser(self.browser_spot());
+        }
+        if let Some(p) = self.help_within() {
+            return p;
         }
         // The canvas and the graph of a device have a focus of their own.
         if self.patch_ready() && !self.arrange.focus && !self.inspector.focus {

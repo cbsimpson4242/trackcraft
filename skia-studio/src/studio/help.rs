@@ -293,7 +293,7 @@ pub struct Guide {
     pub tour: Option<tour::Tour>,
     pub hint: Hint,
     /// The latest input was a key, so the focus counts and not the pointer.
-    keyed: bool,
+    pub(super) keyed: bool,
     /// The program runs for somebody, so hints appear.
     pub live: bool,
     /// There were no settings yet when it started.

@@ -129,6 +129,27 @@ fn the_key_reference_has_the_keys_of_events_and_of_a_lane() -> Result<()> {
     Ok(())
 }
 
+/// The clip that is selected does not hide what has the keys. The pointer still
+/// goes first, on whatever it is.
+#[test]
+fn help_is_about_the_lane_or_the_events_that_have_the_keys() -> Result<()> {
+    let topics = ["page.clips", "page.lanes", "page.events", "page.events", "page.sync"];
+    for ((what, _, go), topic) in PLACES.into_iter().zip(topics) {
+        let mut a = app()?;
+        go(&mut a)?;
+        see(&mut a);
+        a.hover = None;
+        assert_eq!(a.help_place().topic, topic, "{what}");
+        // By name, from the palette, it is the same.
+        a.desk.help.keyed = true;
+        a.hover = Some(Play);
+        assert_eq!(a.help_place().topic, topic, "{what}");
+        a.desk.help.keyed = false;
+        assert_eq!(a.help_place().topic, "page.transport", "{what}");
+    }
+    Ok(())
+}
+
 /// Songs with every device, and some of their tracks in containers.
 fn everything(n: usize) -> Result<Session> {
     use session::rig::Kind as Rig;
