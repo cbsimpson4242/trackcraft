@@ -494,6 +494,11 @@ impl Live {
             band,
         })
     }
+    /// Instruments that were made so far, each where a clip begins.
+    #[cfg(test)]
+    pub fn made(&self) -> usize {
+        self.band.as_ref().map_or(0, |b| b.heads.len())
+    }
     pub fn visit(&mut self, f: Visit) {
         self.moving.visit(f);
     }

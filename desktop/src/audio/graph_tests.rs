@@ -258,6 +258,9 @@ fn movers(
                 *v = spec.land(d.real());
             }
         }
+        if m.kind == Mover::VoltIn {
+            m.params[modulation::volts::INPUT] = 0.;
+        }
         if m.kind.listens() && m.kind != Mover::Cue && d.one(2) {
             m.params[0] = 1.;
         }
@@ -634,6 +637,9 @@ fn wired(d: &mut Dice) -> Result<modular::Patch> {
                 n.params[k] = spec.value(d.real());
             }
         }
+        if n.kind.gear() {
+            n.params[modular::gear::PORT] = 0.;
+        }
         n.tonal = n.kind.tonal() && d.one(2);
         p.add(n)?;
     }
@@ -736,6 +742,10 @@ fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
                 if d.one(if n < first { 4 } else { 2 }) {
                     *v = spec.land(d.real());
                 }
+            }
+            // Nothing is connected, as for the devices of any project.
+            for (n, _) in io::claims::sockets(m.kind) {
+                m.params[n] = 0.;
             }
             let parts = m.chains.len();
             l.sound.enabled = true;
@@ -929,7 +939,7 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     let mut keys = [0; 16];
     let mut playing = std::collections::HashSet::new();
     let mut kinds = std::collections::HashSet::new();
-    for seed in 1..=if SLOW { 4 } else { 16 } {
+    for seed in 1..=if SLOW { 4 } else { 24 } {
         let s = song(seed)?;
         let g = Graph::new(&s, 0, false)?;
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);

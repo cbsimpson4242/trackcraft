@@ -113,12 +113,12 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         };
         t.lane.volume = 0.5;
         let l = &mut t.lane;
-        // Devices, three at a time, and a patch of its own.
+        // Devices, four at a time, and a patch of its own.
         let mut p = sound::Patch {
             enabled: true,
             ..Default::default()
         };
-        for kind in turns(&sound::Kind::ALL, 3, n, k) {
+        for kind in turns(&sound::Kind::ALL, 4, n, k) {
             p.insert(p.len().checked_sub(1), sound::Module::new(kind))?;
         }
         for m in p
@@ -523,6 +523,8 @@ pub(super) fn export_and_return(s: &Session, n: usize) -> Result<Session> {
 /// receives.
 fn passes_of(s: &Source, all: &mut Vec<Option<(u32, usize)>>) {
     all.extend(s.notes.as_ref().map(|n| n.passes()));
+    // A track that nothing else hears the notes of plays them by itself.
+    all.push(Some((0, s.reel.made())));
     s.guests.iter().for_each(|g| passes_of(&g.source, all));
     let cells = s.rig.iter().flat_map(|r| &r.cells);
     cells.for_each(|c| passes_of(&c.source, all));

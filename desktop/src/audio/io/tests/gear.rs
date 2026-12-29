@@ -129,11 +129,7 @@ fn a_pitch_glides_bends_and_is_corrected() -> Result<()> {
     });
     let right = |key: f32| (0.2 + (key - 35.) / 12. * 1.2) / 5.;
     let s = song(vec![melody(
-        vec![
-            held,
-            note(2400, 480, 36, 100),
-            note(2880, 480, 48, 100),
-        ],
+        vec![held, note(2400, 480, 36, 100), note(2880, 480, 48, 100)],
         vec![m],
     )]);
     let back = serde_json::to_string(&s.tracks[0].lane.sound)?;
@@ -529,6 +525,50 @@ fn a_voltage_that_comes_in_moves_a_setting() -> Result<()> {
         let dir = tempdir()?;
         let e = export(&s, &dir.path().join("mix.wav")).unwrap_err();
         assert!(e.to_string().contains("real time"), "{e}");
+    }
+    Ok(())
+}
+
+/// A sound that moves the knob does so on every single frame.
+#[test]
+fn a_sound_moves_a_voltage_on_every_frame() -> Result<()> {
+    use crate::audio::{
+        automation::{Owner, Param},
+        modulation::{self, Home, Kind as Mover, Modulator},
+        routing,
+    };
+    let set = [("Volts to", to(4)), ("Smooth", 0.1), ("Value", 0.5)];
+    let knob = made(Kind::VoltOut, 3, &set);
+    let place = knob.kind.specs().iter().position(|s| s.name == "Value");
+    let value = Param::Module {
+        module: 3,
+        kind: Kind::VoltOut,
+        param: place.context("no knob")? as u8,
+    };
+    let mut other = track("Mover", 90_000, |n| [0.9, -0.9, 0.9, 0.][n as usize % 4]);
+    other.lane.routing.output = Output::Off;
+    let mut s = song(vec![guide(90_000, 6_000, vec![knob]), other]);
+    let mut m = Modulator::new(Mover::Signal, Home::Track).with(&[("Listen to", 1.)]);
+    if let routing::Key::Track(id) = routing::track_key(&mut s, 1)? {
+        m.key = id;
+    }
+    let to = Owner::Track(0);
+    let all = modulation::all_mut(&mut s, to).context("no place")?;
+    let id = all.add(m)?;
+    modulation::assign(&mut s, to, id, 0, &value, 0.4)?;
+    let d = taped(8, 2, 256);
+    let at = heard(&d, &s, 0, false, 60_000)?;
+    let x = &wire(&d, 4)[at + 10_000..at + 40_000];
+    let (low, high) = x
+        .iter()
+        .fold((1f32, -1f32), |a, x| (a.0.min(*x), a.1.max(*x)));
+    // The two sides of that track make a quarter of it together.
+    let wide = 1.8 / 4. * 0.4 * 0.5;
+    assert!((high - low - wide).abs() < 1e-3, "{low} {high}");
+    let first = x.iter().position(|x| near(*x, low)).context("never low")?;
+    for (n, x) in x.iter().enumerate().skip(first) {
+        let want = [low, high, (low + high) / 2., high][(n - first) % 4];
+        assert!((x - want).abs() < 1e-4, "{n} {x} {want}");
     }
     Ok(())
 }

@@ -98,7 +98,8 @@ fn no_module_allocates_while_it_plays() {
 /// runs away, and once it is quiet nothing but true silence is left.
 #[test]
 fn hard_driven_modules_settle() {
-    for &kind in Kind::ALL.iter().filter(|k| k.second() && !k.speaks()) {
+    let out = |k: &&Kind| k.speaks() || k.feeds_gear();
+    for &kind in Kind::ALL.iter().filter(|k| k.second() && !out(k)) {
         let info = kind.info();
         // Some make sound or values of their own, and some keep what they had.
         let quiet = matches!(info.family, Family::Filter | Family::Shaper | Family::Mix)

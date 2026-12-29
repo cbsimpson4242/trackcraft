@@ -79,6 +79,11 @@ impl Reel {
     pub fn new(media: session::Reader, live: Option<session::Live>) -> Self {
         Self { media, live }
     }
+    /// See `Live::made`.
+    #[cfg(test)]
+    pub fn made(&self) -> usize {
+        self.live.as_ref().map_or(0, |l| l.made())
+    }
     pub fn visit(&mut self, f: automation::Visit) {
         if let Some(live) = &mut self.live {
             live.visit(f);
