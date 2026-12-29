@@ -355,14 +355,11 @@ fn a_clips_curve_of_each_kind_works_with_those_of_the_track() -> Result<()> {
     // kind of curve apart. So does the next one on the lane.
     let c = &mut all.tracks[0].lane.clips;
     c[2].start = 3_000;
-    let flat = |v| {
-        vec![Curve {
-            param: add(Param::Gain),
-            label: String::new(),
-            points: pts(&[(0, v, LINE)]),
-        }]
-    };
-    c[2].curves = flat(0.45);
+    c[2].curves = vec![Curve {
+        param: add(Param::Gain),
+        label: String::new(),
+        points: pts(&[(0, 0.45, LINE)]),
+    }];
     let p = laid(&all, 0, &add(of.clone())).unwrap();
     assert!((value(&p, 2_900).unwrap() - on(0.6, 0.45, 2_900)).abs() < 1e-6);
     assert_eq!(value(&p, 3_100), Some(0.45));
