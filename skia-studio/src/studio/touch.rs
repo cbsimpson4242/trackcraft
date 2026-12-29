@@ -13,6 +13,7 @@ use super::*;
 use crate::touch::{Claim, Contact, Density, Gesture, Gestures, Id, Kind, Phase};
 use crate::touch::{feed::Fed, gestures::SLOP};
 use sdl2::event::Event;
+use settings::Barrel;
 use std::time::Duration;
 
 #[path = "touch/aim.rs"]
@@ -27,6 +28,11 @@ mod glass;
 mod grips;
 #[path = "touch/held.rs"]
 pub mod held;
+#[path = "touch/ink.rs"]
+mod ink;
+#[cfg(test)]
+#[path = "touch/ink_tests.rs"]
+mod ink_tests;
 #[path = "touch/page.rs"]
 mod page;
 #[cfg(test)]
@@ -149,6 +155,7 @@ pub struct Touch {
     /// The mouse has finished a gesture.
     spent: bool,
     dial: Option<held::Dial>,
+    ink: ink::Ink,
     /// A finger rests on a control to see what it does.
     asks: Option<Id>,
     /// The settings for fingers and pens are on show.
@@ -247,11 +254,16 @@ impl Studio {
         self.touch.now = self.touch.now.max(c.at);
         // A pen goes with either.
         self.touch.finger |= c.kind == Kind::Finger;
+        if c.kind.pen() {
+            self.touch.ink.erases = c.kind == Kind::Eraser && c.phase != Phase::Away;
+        }
         let mut gestures = std::mem::take(&mut self.touch.gestures);
         let all = gestures.feed(c, |c| self.touch_claim(c));
         self.touch.gestures = gestures;
         let done = self.touch_all(all);
         if matches!(c.phase, Phase::Up | Phase::Cancel) {
+            // Above the glass it says so itself.
+            self.touch.ink.erases &= !c.kind.pen();
             self.touch.spots.retain(|s| s.id != c.id);
             if self.touch.asks.take_if(|id| *id == c.id).is_some() {
                 self.hover = None;
@@ -308,7 +320,16 @@ impl Studio {
             return Claim::Nothing;
         };
         let pad = hit.action == Action::Patch(patch::Part::Canvas) && self.pad_at(at).is_some();
+        let side = self.ink_barrel(c);
         let what = match self.touch_what(&hit) {
+            // The side button of a pen opens the ring, or takes hold of the view.
+            what @ (What::Tool(_) | What::List(_) | What::Grip) if side.is_some() => {
+                match (side, what) {
+                    (Some(Barrel::Pan), What::Tool(v)) if v != views::View::None => What::List(v),
+                    (Some(Barrel::Pan), what) => what,
+                    _ => What::Grip,
+                }
+            }
             _ if pad => What::Grip,
             What::Tool(_) | What::List(_) if caught => What::Caught,
             what => what,
@@ -406,10 +427,7 @@ impl Studio {
                 Ok(())
             }
             Gesture::Hover(c) => {
-                if !self.touch.busy() {
-                    self.motion(c.x, c.y);
-                }
-                Ok(())
+                self.ink_hover(&c)
             }
         }
     }
@@ -431,8 +449,11 @@ impl Studio {
         self.touch.did = true;
         self.motion(s.at.0, s.at.1);
         self.wave_clicks(count);
+        self.ink_before(contact);
         let done = self.press(s.at.0, s.at.1);
+        self.ink_after(contact);
         let done = done.and(self.release());
+        self.ink_over();
         self.wave_clicks(1);
         self.hover = None;
         if let (Tool(i), true) = (s.hit.action, contact.kind == Kind::Finger && done.is_ok()) {
@@ -457,8 +478,10 @@ impl Studio {
         });
         self.motion(s.at.0, s.at.1);
         self.wave_clicks(1);
+        self.ink_before(now);
         if let Err(e) = self.press(s.at.0, s.at.1) {
             self.touch.lone = None;
+            self.ink_over();
             return Err(e);
         }
         self.touch_follow(now);
@@ -471,7 +494,9 @@ impl Studio {
         if let Some(l) = self.touch.lone.as_mut().filter(|l| l.id == c.id) {
             let (x, y) = (c.x + l.off.0, c.y + l.off.1);
             l.at = (x, y);
+            self.ink_before(c);
             self.motion(x, y);
+            self.ink_after(c);
         }
     }
     fn touch_end(&mut self, c: &Contact) -> Result<()> {
@@ -482,6 +507,7 @@ impl Studio {
             return Ok(());
         };
         let done = self.release();
+        self.ink_over();
         let still = (l.at.0 - l.from.0).hypot(l.at.1 - l.from.1) < self.touch.mm(SLOP);
         if l.frames && still {
             // It framed nothing, so it asks what can be done here.
@@ -597,6 +623,7 @@ impl Studio {
         let redo = std::mem::take(&mut self.redo);
         self.motion(l.from.0, l.from.1);
         let done = self.release();
+        self.ink_over();
         if self.now.id != l.before.id && self.step_history(true, 1).is_some() {
             self.settle_history()?;
         }

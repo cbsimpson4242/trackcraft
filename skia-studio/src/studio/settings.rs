@@ -134,6 +134,22 @@ choices! {
         Even "Even",
     }
 }
+choices! {
+    /// What of a pen says how much.
+    Source {
+        #[default] Pressure "Pressure",
+        /// From upright to lying.
+        Tilt "Tilt",
+        Off "Off",
+    }
+}
+choices! {
+    /// What the button at the side of a pen does.
+    Barrel {
+        #[default] Ring "Ring of actions",
+        Pan "Moves the view",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
 pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -183,6 +199,14 @@ pub struct Settings {
     /// Commands in the ring that are not the usual ones, by what it is for and
     /// by place.
     pub ring: std::collections::BTreeMap<String, std::collections::BTreeMap<u8, String>>,
+    /// Pens: where the velocity of drawn notes and the level of drawn curves come
+    /// from, how pressure is taken, the side button, and whether leaning it
+    /// changes the timbre of a touched key.
+    pub notes: Source,
+    pub curves: Source,
+    pub feel: crate::touch::pen::Feel,
+    pub barrel: Barrel,
+    pub tilt: bool,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -217,6 +241,11 @@ impl Default for Settings {
             slides: true,
             keys: true,
             ring: Default::default(),
+            notes: Default::default(),
+            curves: Source::Off,
+            feel: Default::default(),
+            barrel: Default::default(),
+            tilt: false,
             other: Map::new(),
         }
     }

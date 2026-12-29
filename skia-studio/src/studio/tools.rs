@@ -346,7 +346,10 @@ impl Studio {
             ctrl: m.ctrl,
             alt: m.alt,
         };
-        let own = self.tool_of(editor)?;
+        let own = match self.touch_erases() {
+            true => Tool::Eraser,
+            false => self.tool_of(editor)?,
+        };
         if editor == Editor::Lane && own == Tool::Time && self.lane_takes_along(a, held) {
             return Some((editor, own, false));
         }

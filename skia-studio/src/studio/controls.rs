@@ -464,6 +464,11 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Keys page", "Slides", "=", "@keys.slides"),
             ("Keys page", "Velocity", "goes back one", "By the place on a key, by pressure where the screen has it, or that of the letters"),
             ("Keys page", "Open", "=", "@go.keys"),
+            ("Pen", "Note velocity", "goes back one", "Drawn notes get it from how hard or how flat a pen is held, or from neither"),
+            ("Pen", "Curve level", "goes back one", "What sets the level of a curve that a pen draws. Off takes the place of its tip"),
+            ("Pen", "Pressure", "goes back one", "How hard a pen has to be pressed for the most"),
+            ("Pen", "Side button", "goes back one", "Its side button opens the ring of actions, or takes hold of the view"),
+            ("Pen", "Tilt on keys", "=", "Leaning a pen on the Keys page changes the timbre of its note"),
         ],
     ),
     (

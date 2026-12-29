@@ -188,7 +188,7 @@ impl Studio {
     }
     fn board_loud(&self, by_place: u8, c: &Contact) -> u8 {
         use settings::Strike;
-        match (self.prefs.set.strike, c.pressure) {
+        match (self.prefs.set.strike, self.ink_strike(c)) {
             (Strike::Pressure, Some(p)) => (LOUD.0 + p * (LOUD.1 - LOUD.0)).round() as u8,
             (Strike::Even, _) => self.playing.velocity,
             _ => by_place,
@@ -239,6 +239,7 @@ impl Studio {
         let still = self.touch.mm(STILL);
         let cents = board.bend(p.from, way(c.x - p.from.0, still));
         let timbre = way(p.from.1 - c.y, still) / self.touch.mm(RISE) * 1000.;
+        let timbre = self.ink_timbre(c).map_or(timbre, |v| v * 1000.);
         let press = c.pressure.map_or(0., |p| p * 1000.);
         for (lane, was, now) in [
             (Lane::Pitch, &mut p.cents, cents),

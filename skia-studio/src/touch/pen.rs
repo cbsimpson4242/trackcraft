@@ -8,7 +8,7 @@
 //! the other end are not passed on, so a pen is a precise pointer there. The
 //! layer above takes everything this file describes from any source that has
 //! it, through `Contact`.
-use super::{Contact, Kind, Phase};
+use super::{Contact, Phase};
 use std::time::Duration;
 
 /// Fingers are taken for the ball of the hand for so long after a pen was
@@ -42,13 +42,6 @@ impl Pen {
         let here = self.down || c.phase == Phase::Hover;
         here || now.saturating_sub(c.at) < NEAR
     }
-    /// The tip hovers here and shows where it would land.
-    pub fn hovers(&self) -> Option<&Contact> {
-        self.seen.as_ref().filter(|c| c.phase == Phase::Hover)
-    }
-    pub fn erases(&self) -> bool {
-        self.seen.is_some_and(|c| c.kind == Kind::Eraser)
-    }
 }
 
 /// How hard a pen has to be pressed for the most.
@@ -62,6 +55,14 @@ pub enum Feel {
     Firm,
 }
 impl Feel {
+    pub const ALL: &'static [Self] = &[Self::Soft, Self::Even, Self::Firm];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Soft => "Light hand",
+            Self::Even => "Even",
+            Self::Firm => "Firm hand",
+        }
+    }
     /// What a pressure stands for, from 0 to 1.
     pub fn shape(self, pressure: f32) -> f32 {
         let p = ((pressure - FAINT) / (1. - FAINT)).clamp(0., 1.);

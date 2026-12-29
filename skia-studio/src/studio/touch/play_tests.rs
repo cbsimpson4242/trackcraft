@@ -103,7 +103,7 @@ fn a_note_is_as_loud_as_its_place_or_as_pressure_or_always_the_same() -> Result<
     assert!(soft < 25 && loud > 122, "{soft} {loud}");
     a.prefs.set.strike = Strike::Pressure;
     assert_eq!(play(&mut a, 200, top, "1")?, 127);
-    assert!((play(&mut a, 300, low, "0.5")? as i32 - 74).abs() <= 1);
+    assert!((play(&mut a, 300, low, "0.5")? as i32 - 72).abs() <= 1);
     // Where a screen tells none, the place counts.
     assert_eq!(play(&mut a, 400, top, "")?, soft);
     a.prefs.set.strike = Strike::Even;

@@ -3,7 +3,7 @@
 //! to the settings of the program, so none of it is part of a project.
 use super::super::settings::{on, turn, DOTS};
 use super::*;
-use crate::bridge::Tool as Row;
+use crate::{bridge::Tool as Row, touch::pen::Feel};
 
 impl Studio {
     pub(in crate::studio) fn open_touch(&mut self) -> Result<()> {
@@ -67,6 +67,11 @@ impl Studio {
             tool("Keys page", "Slides", on(s.slides), s.slides),
             tool("Keys page", "Velocity", s.strike.name(), false),
             tool("Keys page", "Open", self.key_text("go.keys"), false),
+            tool("Pen", "Note velocity", s.notes.name(), false),
+            tool("Pen", "Curve level", s.curves.name(), false),
+            tool("Pen", "Pressure", s.feel.name(), false),
+            tool("Pen", "Side button", s.barrel.name(), false),
+            tool("Pen", "Tilt on keys", on(s.tilt), s.tilt),
         ]
     }
     pub(in crate::studio) fn touch_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -100,6 +105,11 @@ impl Studio {
                 self.status = format!("{}   •   The usual actions", under.name());
                 return Ok(());
             }
+            (_, "Note velocity") => self.prefer(|s| s.notes.step(d)),
+            (_, "Curve level") => self.prefer(|s| s.curves.step(d)),
+            (_, "Pressure") => self.prefer(|s| s.feel = turn(Feel::ALL, s.feel, d)),
+            (_, "Side button") => self.prefer(|s| s.barrel.step(d)),
+            (_, "Tilt on keys") => self.prefer(|s| s.tilt = !s.tilt),
             (_, "Layout") => return self.board_step(d),
             (_, "Slides") => return self.board_slides(),
             (_, "Velocity") => return self.board_strike(d),

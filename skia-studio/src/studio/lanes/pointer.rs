@@ -841,7 +841,7 @@ impl Studio {
                 let v = match self.midi.roll.mods.ctrl {
                     // Level for as long as Ctrl is held.
                     true => stroke.samples().last().map_or(v, |s| s.1),
-                    false => land(scale, v),
+                    false => land(scale, self.touch_level().unwrap_or(v)),
                 };
                 stroke.to(whole, v);
                 let inner = draw::freehand(stroke.samples(), close, steps);

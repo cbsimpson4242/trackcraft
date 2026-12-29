@@ -185,6 +185,12 @@ impl Studio {
         let all = &self.touch.grips.all;
         let on = |g: &Grip| matches!(g.held, Held::Turn { action, .. } if action == s.hit.action);
         let held = match s.hit.action {
+            _ if self.ink_barrel(&c) == Some(settings::Barrel::Ring) => {
+                match self.ring_open(&s.hit, s.at, Some(c.id))? {
+                    true => Held::Ring,
+                    false => return Ok(()),
+                }
+            }
             a if all.iter().any(on) => Held::Fine(a),
             Action::Touch(Part::Mod(m)) => {
                 self.mod_down(m);

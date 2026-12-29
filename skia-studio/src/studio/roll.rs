@@ -23,6 +23,8 @@ use deck::{is_hit, order, Deck};
 pub use feel::Way;
 #[path = "roll/fold.rs"]
 pub mod fold;
+#[path = "roll/press.rs"]
+mod press;
 #[path = "roll/tools.rs"]
 pub mod tools;
 use tools::{level_of, put_level, Act, Drag};

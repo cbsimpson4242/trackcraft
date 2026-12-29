@@ -73,6 +73,7 @@ impl Studio {
             Tool::Pencil => {
                 for (x, y) in way {
                     let (at, value) = self.curve_spot(s.hit, x, y);
+                    let value = self.curve_inked(value);
                     s.drawn.insert(at, value);
                 }
                 let first = s.drawn.keys().next().copied().unwrap_or(a);

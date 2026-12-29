@@ -599,6 +599,14 @@ impl Studio {
         }
         (at, land(self.curve_scale(), low + up * (high - low)))
     }
+    /// A level by the pressure of a pen, if that is what draws curves.
+    pub(super) fn curve_inked(&self, value: f32) -> f32 {
+        let (low, high) = self.curve_range();
+        match self.touch_level() {
+            Some(v) => land(self.curve_scale(), low + v * (high - low)),
+            None => value,
+        }
+    }
     pub(super) fn curve_press(&mut self, h: Hit, x: f32, y: f32, remove: bool) -> Result<()> {
         self.curve_ready_to_edit()?;
         self.envelope.focus = Some(Control::Graph);
