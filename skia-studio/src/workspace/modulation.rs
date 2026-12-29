@@ -968,6 +968,9 @@ fn routes(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32,
             };
             name = format!("{name}, {how}");
         }
+        if l.around == Some(true) {
+            name = format!("{name}, comes round");
+        }
         let name = fit(d, &name, 11., from - x - 18.);
         d.text(x + 10., cy, 11., &name, ink);
         put(

@@ -1930,6 +1930,7 @@ fn modulators(r: &mut Rows) {
     key!("modulator.earlier", ["Alt+Shift+["], "Move modulator earlier", "Move the chosen modulator to the left in its row", Sway::Move(-1));
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
     key!("modulator.output", ["Alt+Shift+P"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
+    r.add("modulator.around", &[], "Route comes round or stops", "Let the chosen route of a modulator go on around the ends of a phase or a root, or stop there", Call(Studio::sway_around)).when(Studio::sway_around_refusal);
     r.add("modulator.name-knob", &[], "Name project knob", "Name the knob of the project that this modulator reads", Call(Studio::sway_knob_ask)).when(Studio::sway_knob_refusal);
     for kind in crate::audio::modulation::Kind::ALL {
         // One action for each kind, to be found by name.

@@ -106,6 +106,10 @@ Follows how loud something is: the device it belongs to, or another track. Let t
 = Attack: How fast it follows a rising level.
 = Release: How fast it follows a falling one.
 = Gain: Level before it is measured. Raise it for quiet sources until the movement uses its whole range.
+= Low cut: Sound below this is not measured. At its lowest it takes nothing away.
+= High cut: Sound above this is not measured. At its highest it takes nothing away. Together they let it follow only the bass drum of a loop, or only its cymbals.
+= Averaging: Peak follows the highest points of the wave. Mean takes the average of its size and Root mean square that of its power, which is closer to how loud it seems. The louder of the two sides counts.
+= Averaged over: How much time the average looks back on.
 
 # modulator.Macro
 see: modulator.Global, modulator.Button, page.modulation
@@ -372,6 +376,7 @@ Spreads the notes of a chord apart, for example over the stereo field. The first
 = Voices: How many different values there are before it repeats.
 = Spread: How the values lie: from the bottom up, to both sides, each half of the last, as fractions of one, or drawn below.
 = Voice #: Amount of this voice.
+= Spreads over: The notes of a chord, the stacked voices of each note, or both, so that the stacked voices of a note divide what lies between it and the next one.
 > Value: The value of the voice that plays.
 > Voice #: Follows only this voice.
 

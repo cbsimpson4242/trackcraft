@@ -357,7 +357,9 @@ const CHANNELS: &[Spec] = &{
     out
 };
 const NUMBER: &[Spec] = &{
-    let mut out = [const { amount("", 1.) }; VOICE_HEAD + SIDES];
+    let mut out = [const { amount("", 1.) }; VOICE_HEAD + SIDES + 1];
+    const OVER: &[&str] = &["Notes", "Stacked voices", "Both"];
+    out[VOICE_HEAD + SIDES] = pick("Spreads over", OVER, 0);
     out[0] = pick("Counts", &["Place in the chord", "Notes in turn"], 0);
     out[1] = pick("Voices", count(SIDES), 3);
     out[2] = pick(

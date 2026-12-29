@@ -151,10 +151,11 @@ title: Modulator page
 see: panel.modulators, panel.assigning, page.automation, page.sound
 One modulator with its settings and its routes. A modulator is a small source of movement, such as an LFO, an envelope or a knob, that moves any number of settings on top of where their knobs stand.
 A route goes from a modulator to one setting and has an amount, up or down. Several modulators can move one setting; their movements add up. Amounts and the settings of modulators can be moved by other modulators in turn.
+Some settings end where they begin, such as the phase of a slow wave, the root of a scale or an angle. For these a route has “Past the end”: with “Comes round”, a movement past one end goes on from the other one. <modulator.around> switches it for the chosen route.
 In a built-in instrument each note can have a movement of its own. Elsewhere there is one movement for the whole track.
 A drawn modulator shows its curve or steps. Click for a point and drag it, and right-click to remove it. “Edit curve” opens the [panel.curves|curve window], with more room, a grid and pictures of other curves.
 ! go.modulators
-! modulator.point-add modulator.point-remove modulator.name-knob
+! modulator.point-add modulator.point-remove modulator.name-knob modulator.around
 ## Kinds to add
 ! modulator.new.*
 

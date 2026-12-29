@@ -1387,6 +1387,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Route", "Active", "=", "Turn this route on or off"),
             ("Route", "Add route or remove", "removes this route", "Add a route. Assigning on a device page is quicker"),
             ("Route", "Uses", "goes back one", "Which of the values of the modulator this route takes"),
+            ("Route", "Past the end", "=", "Whether a phase or a root that is moved past its end stops there or comes in at the other end"),
             ("Route", "Acts", "=", "Whether the setting follows a sound on every frame, or on every sixteenth"),
             ("Route", "Amount at step", "", "How far the step on show moves what this route moves"),
         ],

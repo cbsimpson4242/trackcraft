@@ -28,14 +28,18 @@ pub(super) mod follow;
 pub mod kernel;
 pub mod kinds;
 mod link;
+pub mod round;
 pub mod run;
 pub mod rush;
+mod sift;
 pub mod voices;
 pub use cues::Mouth;
 pub use follow::Ear;
 pub use run::Scope;
 #[cfg(test)]
 mod later_tests;
+#[cfg(test)]
+mod newer_tests;
 #[cfg(test)]
 mod tests;
 
@@ -312,6 +316,11 @@ const FOLLOWER: &[Spec] = &[
     time("Attack", 1_000., 5.),
     time("Release", 5_000., 120.),
     lin("Gain", -24., 48., 0., Unit::Db),
+    // At their ends the filters are out of the way.
+    log("Low cut", 20., 2_000., 20., Unit::Hz),
+    log("High cut", 200., 20_000., 20_000., Unit::Hz),
+    pick("Averaging", &["Peak", "Mean", "Root mean square"], 0),
+    time("Averaged over", 1_000., 10.),
 ];
 const MACRO: &[Spec] = &[share("Value", 0.), ONE];
 const BUTTON: &[Spec] = &[
@@ -514,6 +523,9 @@ pub struct Route {
     /// The parameter's name when it was last known, for one that is gone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// Past the end of a setting whose ends meet it comes in at the other one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub around: bool,
 }
 /// Another modulator that a maths modulator takes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1011,6 +1023,7 @@ impl Modulators {
                     on: true,
                     output,
                     label: label.chars().take(200).collect(),
+                    around: false,
                 });
             }
         })?;

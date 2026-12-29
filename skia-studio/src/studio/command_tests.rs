@@ -1681,6 +1681,28 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         assert_eq!(a.sheet(), Some(Modulators));
         look(&a);
     }
+    // A route to a phase may go on around its ends.
+    use crate::audio::{
+        automation::{Owner, Param},
+        modulation,
+    };
+    let mut a = fresh()?;
+    a.sway_add(modulation::Kind::Lfo)?;
+    a.sway_add(modulation::Kind::Macro)?;
+    let owner = Owner::Track(a.now.track);
+    let all = &a.now.session.tracks[a.now.track].lane.modulation.list;
+    let mut specs = modulation::Kind::Lfo.specs().iter();
+    let phase = specs.position(|s| s.name == "Phase");
+    let to = Param::Modulator {
+        modulator: all[all.len() - 2].id,
+        kind: modulation::Kind::Lfo,
+        param: phase.unwrap() as u8,
+    };
+    let from = all[all.len() - 1].id;
+    modulation::assign(&mut a.now.session, owner, from, 0, &to, 0.2)?;
+    a.open_modulators()?;
+    a.refresh_tools(740.);
+    look(&a);
     for mode in 2..=3 {
         let mut a = fresh()?;
         a.library_open(mode)?;

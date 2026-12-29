@@ -639,6 +639,29 @@ impl State {
             _ => {}
         }
     }
+    /// A follower that takes the mean of what it hears, or of its power, before
+    /// it goes up or down with that.
+    pub(super) fn averaged(&mut self, p: &[f32], heard: &[f32]) {
+        let pole = |ms: f32| match frames(ms) {
+            n if n > 0. => 1. - (-1. / n).exp(),
+            _ => 1.,
+        };
+        let rates = [pole(p[1]), pole(p[2])];
+        let (over, power) = (pole(p[7]), p[6] >= 1.5);
+        for x in heard {
+            let x = if power { x * x } else { *x };
+            let mean = &mut self.more.aux[0];
+            *mean += (x - *mean) * over;
+            let x = if power { mean.sqrt() } else { *mean };
+            let rate = rates[usize::from(x <= self.level)];
+            self.level += (x - self.level) * rate;
+        }
+        for x in [&mut self.level, &mut self.more.aux[0]] {
+            if *x < 1e-15 {
+                *x = 0.;
+            }
+        }
+    }
     /// The sound itself goes through gain, filter and rectifier, frame by frame.
     pub fn wave(&mut self, p: &[f32], heard: &[f32], mut each: impl FnMut(usize, f32)) {
         let gain = 10f32.powf(p[1] / 20.);
@@ -926,6 +949,14 @@ impl State {
                 } else {
                     self.nth() as usize % (last + 1)
                 };
+                // Stacked voices take the place of notes, or divide what lies
+                // between them.
+                let [layer, layers] = self.more.stack.map(usize::from);
+                let (at, last) = match p[VOICE_HEAD + SIDES] as usize {
+                    0 => (at, last),
+                    1 => (layer, layers.max(1) - 1),
+                    _ => (at * layers.max(1) + layer, (last + 1) * layers.max(1) - 1),
+                };
                 let part = at as f32 / last.max(1) as f32;
                 let v = match p[2] as usize {
                     0 => part,
@@ -933,10 +964,10 @@ impl State {
                     1 => 2. * part - 1.,
                     2 => (-(at as f32)).exp2(),
                     3 => 1. / (at + 1) as f32,
-                    _ => amount(VOICE_HEAD, at),
+                    _ => amount(VOICE_HEAD, at % SIDES),
                 };
                 each(v, &|i| {
-                    if i == at {
+                    if i == at % SIDES {
                         amount(VOICE_HEAD, i)
                     } else {
                         0.
@@ -995,7 +1026,7 @@ impl State {
     }
     pub(super) fn strike_later(&mut self, kind: Kind, p: &[f32], note: &Struck) {
         match kind {
-            Kind::Stack => self.more.stack = note.stack,
+            Kind::Stack | Kind::Voice => self.more.stack = note.stack,
             Kind::Drawn if p[6] >= 0.5 => self.phase = 0.,
             Kind::Scan if p[7] >= 0.5 => self.phase = 0.,
             Kind::Swung if p[9] >= 0.5 => self.phase = 0.,

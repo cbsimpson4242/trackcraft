@@ -2699,7 +2699,7 @@ impl Line {
     /// frame. The sum stays within the range.
     fn swayed(&self, v: f32, frame: i64) -> f32 {
         match &self.sway {
-            Some(sway) => self.within_range(v, sway.at(frame)),
+            Some(sway) => sway.round(self.within_range(v, sway.at(frame)), frame),
             None => v,
         }
     }
@@ -3074,7 +3074,10 @@ impl Line {
             }
         });
         match &self.sway {
-            Some(sway) => self.within_range(base, sway.past(at - late as i64)),
+            Some(sway) => {
+                let at = at - late as i64;
+                sway.round_past(self.within_range(base, sway.past(at)), at)
+            }
             None => base,
         }
     }
@@ -3132,7 +3135,9 @@ impl Line {
         match &mut self.sway {
             Some(sway) => {
                 let add = sway.next(now);
-                self.within_range(v, add)
+                let sway = self.sway.as_ref();
+                let v = self.within_range(v, add);
+                sway.map_or(v, |s| s.round(v, now))
             }
             None => v,
         }

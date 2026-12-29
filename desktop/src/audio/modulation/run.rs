@@ -15,6 +15,7 @@ use super::{
     follow::{Ear, Listener},
     kernel::{Moment, State, Struck, Tag},
     kinds::{FEEDS, OUTS},
+    round,
     rush::{self, Reach, Waves},
     voices::Seat,
     Home, Kind, Modulator, Modulators, Part, AMOUNT,
@@ -73,6 +74,8 @@ pub(super) struct Unit {
 pub(super) struct Setting {
     pub spec: &'static Spec,
     pub wires: Vec<u16>,
+    /// Those that go on around its ends.
+    pub around: Vec<u16>,
 }
 pub(super) struct Wire {
     pub from: u16,
@@ -84,6 +87,8 @@ pub(super) struct Wire {
     /// It moves its target on every frame. Then only its amount is worked out
     /// on ticks.
     pub quick: Option<Reach>,
+    /// It goes on around the ends of what it moves, which are so far apart.
+    pub around: Option<f32>,
     route: u16,
 }
 #[derive(Clone, Copy)]
@@ -97,6 +102,9 @@ pub(super) struct Target {
     pub wires: Vec<u16>,
     /// The same for those that move it on every frame.
     pub quick: Vec<u16>,
+    /// Those that go on around its ends, and how far apart these are.
+    pub around: Vec<u16>,
+    pub turn: f32,
     /// Every voice works it out for itself.
     pub seat: Option<Seat>,
 }
@@ -230,6 +238,7 @@ impl Plan {
                 out.settings.push(Setting {
                     spec,
                     wires: vec![],
+                    around: vec![],
                 });
                 out.rest.push(spec.norm(*v));
             }
@@ -239,6 +248,7 @@ impl Plan {
                 out.settings.push(Setting {
                     spec: &WAY,
                     wires: vec![],
+                    around: vec![],
                 });
                 out.rest.push(WAY.norm(v));
             }
@@ -253,6 +263,12 @@ impl Plan {
                         let from = from.filter(|_| r.on && known(&r.to))?;
                         let quick = m.kind == Kind::Signal;
                         let quick = quick.then(|| rush::reach(lane, &r.to)).flatten();
+                        let info = || automation::info(s, owner, &r.to);
+                        let around = (r.around && round::meets(&r.to))
+                            .then(info)
+                            .flatten()
+                            .map(|i| round::turn(&i.scale));
+                        let quick = quick.filter(|_| around.is_none());
                         out.wires.push(Wire {
                             from,
                             output: r.output,
@@ -260,6 +276,7 @@ impl Plan {
                             wires: vec![],
                             noted: false,
                             quick,
+                            around,
                             route: r.id,
                         });
                         out.rest.push(AMOUNT.norm(r.amount));
@@ -275,7 +292,9 @@ impl Plan {
                     let unit = &out.units[u as usize];
                     // Whatever a note moves is that note's own as well.
                     let settings = &out.settings[unit.first..][..unit.count];
-                    let mut moved = settings.iter().flat_map(|x| &x.wires);
+                    let mut moved = settings
+                        .iter()
+                        .flat_map(|x| x.wires.iter().chain(&x.around));
                     let noted = moved.any(|w| out.wires[*w as usize].noted);
                     let input = unit.inputs.iter().flatten();
                     let fed = input.clone().any(|x| out.units[x.0 as usize].noted);
@@ -300,7 +319,11 @@ impl Plan {
                                 let unit = &mut out.units[j as usize];
                                 unit.moved = true;
                                 let at = unit.first + param as usize;
-                                out.settings[at].wires.push(w);
+                                let to = &mut out.settings[at];
+                                match out.wires[w as usize].around {
+                                    Some(_) => to.around.push(w),
+                                    None => to.wires.push(w),
+                                }
                             }
                         }
                         Param::Route { modulator, route } => {
@@ -314,6 +337,7 @@ impl Plan {
                         }
                         param => {
                             let quick = out.wires[w as usize].quick.is_some();
+                            let around = out.wires[w as usize].around;
                             let mut known = out.targets.iter();
                             let at = known.position(|t| t.param == param);
                             let at = at.unwrap_or_else(|| {
@@ -321,12 +345,20 @@ impl Plan {
                                     param,
                                     wires: vec![],
                                     quick: vec![],
+                                    around: vec![],
+                                    turn: 1.,
                                     seat: None,
                                 });
                                 out.targets.len() - 1
                             });
                             let t = &mut out.targets[at];
-                            if quick { &mut t.quick } else { &mut t.wires }.push(w);
+                            t.turn = around.unwrap_or(t.turn);
+                            match (quick, around) {
+                                (true, _) => &mut t.quick,
+                                (_, Some(_)) => &mut t.around,
+                                _ => &mut t.wires,
+                            }
+                            .push(w);
                         }
                     }
                 }
@@ -350,7 +382,7 @@ impl Plan {
     fn share(&mut self, l: &crate::session::Lane, alone: bool, guest: Option<&Opened>) {
         let mut needed = vec![false; self.wires.len()];
         for t in &mut self.targets {
-            let mut all = t.wires.iter().chain(&t.quick);
+            let mut all = t.wires.iter().chain(&t.quick).chain(&t.around);
             let noted = all.any(|w| self.wires[*w as usize].noted);
             // Single frames only reach the voices.
             let own = |w: &u16| self.wires[*w as usize].quick != Some(Reach::Line);
@@ -410,7 +442,8 @@ impl Plan {
                         }
                     }
                     for i in unit.first..unit.first + unit.count {
-                        for w in &self.settings[i].wires {
+                        let to = &self.settings[i];
+                        for w in to.wires.iter().chain(&to.around) {
                             needed[*w as usize] = true;
                         }
                         self.bases.push(i);
@@ -443,7 +476,12 @@ impl Plan {
     /// Values in one tick of a tide: every target, and what voices take from
     /// their track.
     fn width(&self) -> usize {
-        self.quicks() + self.quick.len()
+        self.quicks() + self.quick.len() + self.rounds().count()
+    }
+    /// Targets with routes that go on around their ends. Their sums come last.
+    fn rounds(&self) -> impl Iterator<Item = (usize, &Target)> {
+        let all = self.targets.iter().enumerate();
+        all.filter(|(_, t)| !t.around.is_empty())
     }
     /// The first place of the amounts that act on every frame.
     fn quicks(&self) -> usize {
@@ -466,6 +504,16 @@ impl Plan {
             Some((unit.lane? as usize, first + at))
         });
         all.collect()
+    }
+    /// Where the sum of the routes of a target is that go on around its ends,
+    /// among the early values too, and how far apart these are.
+    fn round_of(&self, target: usize) -> Option<Round> {
+        let at = self.rounds().position(|(i, _)| i == target)?;
+        Some(Round {
+            slot: self.quicks() + self.quick.len() + at,
+            early: self.targets.len() + at,
+            turn: self.targets[target].turn,
+        })
     }
     fn base(&self, param: &Param) -> Option<usize> {
         match param {
@@ -555,6 +603,11 @@ impl Cells {
             let mut v = self.bases[i];
             for w in &setting.wires {
                 v += self.gives[*w as usize];
+            }
+            if let Some(w) = setting.around.first() {
+                let all = setting.around.iter().map(|w| self.gives[*w as usize]);
+                let turn = plan.wires[*w as usize].around.unwrap_or(1.);
+                v = round::wrap(v.clamp(0., 1.) + all.sum::<f32>(), turn);
             }
             if self.norms[i] != v {
                 self.norms[i] = v;
@@ -672,7 +725,9 @@ impl Tide {
             first: AtomicI64::new(0),
             last: AtomicI64::new(0),
             since: AtomicI64::new(0),
-            early: plan.targets.iter().map(|_| AtomicU32::new(0)).collect(),
+            early: (0..plan.targets.len() + plan.rounds().count())
+                .map(|_| AtomicU32::new(0))
+                .collect(),
             waves: Waves::new(plan.lanes, frames),
             log: Log::new(plan.tagged),
         }
@@ -714,6 +769,14 @@ impl Tide {
         a + (b - a) * (frame.rem_euclid(TICK as i64) + 1) as f32 / TICK as f32
     }
 }
+/// What goes on around the ends of a setting.
+#[derive(Clone, Copy)]
+struct Round {
+    slot: usize,
+    early: usize,
+    /// How far apart the ends are.
+    turn: f32,
+}
 /// What a line adds to its knob or curve.
 #[derive(Clone)]
 pub struct Sway {
@@ -722,6 +785,7 @@ pub struct Sway {
     slot: Option<usize>,
     /// Sounds that move it on every frame, each with the place of its amount.
     quick: Option<Arc<[(usize, usize)]>>,
+    around: Option<Round>,
     /// The tick that was read last, with the values around it.
     near: (i64, f32, f32),
 }
@@ -733,6 +797,24 @@ impl Sway {
     pub fn at(&self, frame: i64) -> f32 {
         let slow = self.slot.map_or(0., |slot| self.tide.at(slot, frame));
         slow + self.rush(frame)
+    }
+    /// Lead a value on by what goes around the ends of its range.
+    #[inline]
+    pub fn round(&self, v: f32, frame: i64) -> f32 {
+        match self.around {
+            Some(r) => round::wrap(v + self.tide.at(r.slot, frame), r.turn),
+            None => v,
+        }
+    }
+    /// The same as `past` does it.
+    pub fn round_past(&self, v: f32, frame: i64) -> f32 {
+        match self.around {
+            Some(r) if frame < self.tide.since.load(Relaxed) => {
+                let first = f32::from_bits(self.tide.early[r.early].load(Relaxed));
+                round::wrap(v + first, r.turn)
+            }
+            _ => self.round(v, frame),
+        }
     }
     /// The same for whoever asks ahead of the block that is worked out. From
     /// before the last jump it is what modulators begin with after it, however
@@ -934,6 +1016,9 @@ impl Engine {
         // more place that writes into an ear: `listener` below is made for it,
         // and nothing behind it knows where the frames come from.
         let waves = plan.lanes > 0;
+        // A follower may take out what is too low or too high.
+        let sides = plan.units.iter().any(|u| u.kind == Kind::Follower);
+        let ear = || Arc::new(Ear::made(waves, sides));
         let mut offers = vec![];
         for (n, u) in plan.units.iter().enumerate() {
             let m = &all.list[u.place];
@@ -955,7 +1040,7 @@ impl Engine {
                 continue;
             }
             if m.param(0) >= 0.5 {
-                ears.push((n as u16, listener(Arc::new(Ear::new(waves)), key)));
+                ears.push((n as u16, listener(ear(), key)));
                 continue;
             }
             let tap = match m.home {
@@ -966,14 +1051,14 @@ impl Engine {
                 Home::Module(id) => {
                     let known = modules.iter().find(|x| x.0 == id).map(|x| x.1.clone());
                     let ear = known.unwrap_or_else(|| {
-                        modules.push((id, Arc::new(Ear::new(waves))));
+                        modules.push((id, ear()));
                         modules[modules.len() - 1].1.clone()
                     });
                     ears.push((n as u16, listener(ear, None)));
                     continue;
                 }
             };
-            let ear = taps[tap as usize].get_or_insert_with(|| Arc::new(Ear::new(waves)));
+            let ear = taps[tap as usize].get_or_insert_with(ear);
             ears.push((n as u16, listener(ear.clone(), None)));
         }
         let units = || plan.units.iter().enumerate();
@@ -1040,11 +1125,13 @@ impl Engine {
         let at = plan.targets.iter().position(|t| t.param == line.param);
         let slot = plan.slot(&line.param);
         let quick = at.map(|at| plan.quick_of(at)).filter(|q| !q.is_empty());
-        let some = slot.is_some() || quick.is_some();
+        let around = at.and_then(|at| plan.round_of(at));
+        let some = slot.is_some() || quick.is_some() || around.is_some();
         line.sway = some.then(|| Sway {
             tide: self.tide.clone(),
             slot,
             quick,
+            around,
             near: (i64::MIN, 0., 0.),
         });
     }
@@ -1173,6 +1260,9 @@ impl Engine {
                 let old = was.targets.iter().position(|o| o.param == t.param);
                 if let Some(j) = old {
                     tide.put(tick, i, past.get(tick, j));
+                    if let Some((new, old)) = plan.round_of(i).zip(was.round_of(j)) {
+                        tide.put(tick, new.slot, past.get(tick, old.slot));
+                    }
                 }
             }
         }
@@ -1206,6 +1296,7 @@ impl Engine {
     }
     fn reset(&mut self) {
         self.cells.states.fill(State::default());
+        self.ears.iter_mut().for_each(|e| e.1.forget());
         self.held = 0;
         self.since = 0.;
         if !self.counted {
@@ -1296,6 +1387,9 @@ impl Engine {
             let u = &self.plan.units[*n as usize];
             self.cells.settle(&self.plan, *n as usize);
             let p = &self.cells.plain[u.first..u.first + u.count];
+            if u.kind == Kind::Follower {
+                l.between([p[4], p[5]], from, to);
+            }
             let heard = &l.now[from..to];
             let state = &mut self.cells.states[*n as usize];
             if u.kind == Kind::Offered {
@@ -1334,6 +1428,11 @@ impl Engine {
         self.cells.work(&plan, &plan.order, &now, 0., 0.);
         for (x, t) in self.tide.early.iter().zip(&plan.targets) {
             let all = t.wires.iter().map(|w| self.cells.gives[*w as usize]);
+            x.store(all.sum::<f32>().to_bits(), Relaxed);
+        }
+        let early = self.tide.early.iter().skip(plan.targets.len());
+        for (x, (_, t)) in early.zip(plan.rounds()) {
+            let all = t.around.iter().map(|w| self.cells.gives[*w as usize]);
             x.store(all.sum::<f32>().to_bits(), Relaxed);
         }
     }
@@ -1518,7 +1617,12 @@ impl Engine {
         let quick = plan.quick.iter().map(|n| cells.gives[*n as usize]);
         let gives = plan.gives.iter().map(|n| cells.gives[*n as usize]);
         let bases = plan.bases.iter().map(|n| cells.bases[*n]);
+        let rounds = plan.rounds().map(|(_, t)| {
+            let all = t.around.iter().map(|w| cells.gives[*w as usize]);
+            all.sum::<f32>()
+        });
         let all = targets.chain(outs).chain(gives).chain(bases).chain(quick);
+        let all = all.chain(rounds);
         for (i, v) in all.enumerate() {
             tide.put(tick, i, v);
         }

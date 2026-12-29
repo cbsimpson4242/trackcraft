@@ -387,6 +387,7 @@ impl State {
                     (self.stage, self.t, self.from) = (path.next(self), 0., at);
                 }
             }
+            Kind::Follower if p[6] >= 0.5 => self.averaged(p, heard),
             Kind::Follower => {
                 let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
                 let rates = [pole(p[1]), pole(p[2])];
