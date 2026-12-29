@@ -125,6 +125,7 @@ When a song gets too heavy for the processor, turn finished parts into audio. Yo
 Open the [page.engine|engine page] with <go.engine>, play the busiest part of the song and look for the tracks at the top. A track with large plug-ins or many voices gives most back.
 ## Bounce in place
 Select the track and press <bounce.in-place>. Its clips are audio now, and the instrument and the devices that they went through are deactivated. Volume, pan and what comes behind the tap point still work.
+A track holds notes or audio, not both. So all clips of a track with notes are printed, also if you selected only one. Each becomes an audio clip of its own at the same place, with every repeat of its loop, and linked clips are separate from then on. Muted clips are not printed. If you still need them, unmute them first.
 ## Bounce beside it
 If you want to keep the notes on show, use <bounce.new-track>. The new track is below the old one, which is muted. Then press <rest.track> on the old one, as a muted track still works in the background.
 ## Go back

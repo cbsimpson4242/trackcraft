@@ -31,6 +31,7 @@ const FILES: &[(&str, &str)] = &[
     ("editors", include_str!("../../help/en/editors.txt")),
     ("sound", include_str!("../../help/en/sound.txt")),
     ("control", include_str!("../../help/en/control.txt")),
+    ("sync", include_str!("../../help/en/sync.txt")),
     ("instruments", include_str!("../../help/en/instruments.txt")),
     ("drums", include_str!("../../help/en/drums.txt")),
     ("notefx", include_str!("../../help/en/notefx.txt")),

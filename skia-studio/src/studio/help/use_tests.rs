@@ -1030,6 +1030,10 @@ fn listed(rows: &[Entry]) -> Vec<usize> {
     };
     rows.iter().filter_map(one).collect()
 }
+/// The commands that the key reference has on show.
+pub(in crate::studio) fn rows(a: &Studio) -> Vec<usize> {
+    listed(&book(a).rows)
+}
 #[test]
 fn the_key_reference_is_the_registry_with_the_keys_of_now() -> Result<()> {
     let mut a = song()?;

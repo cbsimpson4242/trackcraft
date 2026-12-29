@@ -173,7 +173,7 @@ see: guide.bounce, page.rest, page.export, page.audio-hardware, page.clip
 Turns what is played live into audio: clips, a marked time, whole tracks, folders, buses, or a slot of the launcher. The result has everything that the sound went through.
 “Source” says what is bounced. Usually that is whatever you selected last; the other choices always take clips, the marked time, tracks or slots. “Tap point” says where the sound is taken: ahead of the devices, ahead of the fader, or behind volume and pan.
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
-- “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Folders and buses have no clips of their own and go to a new track.
+- “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. On a track with notes all clips are printed. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
 - “Join selected” makes one clip out of several. Notes stay notes.
 “Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars.
@@ -201,6 +201,7 @@ This is more than muting a track or switching a device off. What is deactivated 
 - <rest.device> works on the device with the focus: a sound device, an instrument, a note effect, a plug-in, a modular patch or a pad of the drum kit.
 - <rest.clip> works on the selected clips, or on the slot with the focus in the launcher.
 A device in a preset is deactivated there as well, and comes back that way.
+The [page.lanes|lanes] of a deactivated device stay, with their curves, and rest until it comes back. A linked clip rests by itself; its copies go on.
 ## Inside a container
 A [guide.devices-inside|container], one of its layers or a device in any chain is deactivated like everything else: choose it in the [page.device-list|list of devices] and press <rest.device>, or right-click its lamp. All that is in it rests along, and the rows say so. A part that rests by itself keeps doing so when the container comes back.
 The other chains go on as if nothing had happened. A split still cuts at the same places, so the band of a deactivated layer is silent and the others sound as before. A deactivated container of instruments plays nothing at all, and a split or a container of effects lets the sound through unchanged.
@@ -249,7 +250,7 @@ A point on the curve holds a tempo. From one point to the next the tempo jumps o
 The tempo goes from 20 to 666.
 ## What moves along
 Notes, automation and markers keep their beats. So do audio clips that follow the tempo, which are stretched again. Other audio keeps its speed; only its start stays on its beat.
-While “Clock in” is on, the tempo comes from outside and cannot be changed here.
+While “Clock in” is on, the tempo comes from outside and cannot be changed here. In a shared [page.sync|session] a song with one tempo takes over that of the others, and a change here is one for all.
 ! tempo.*
 ! meter.*
 

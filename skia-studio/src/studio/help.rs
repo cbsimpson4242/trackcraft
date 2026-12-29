@@ -662,4 +662,4 @@ impl Studio {
 mod text_tests;
 #[cfg(test)]
 #[path = "help/use_tests.rs"]
-mod use_tests;
+pub(super) mod use_tests;

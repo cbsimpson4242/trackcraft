@@ -47,7 +47,7 @@ Everything on the selected track from top to bottom, in the order in which notes
 ## What goes where
 Note effects stand ahead of the instrument, sound devices behind it, and a device never goes where it cannot work. Containers of instruments fit into each other eight levels deep. A chain in one of them holds an instrument with effects of its own. An instrument in a chain has the same pages as on a track, with its own voices and its own stack.
 <rest.device> deactivates all chosen rows, whatever level they are on. Their names are struck through, and so are those of all that rests with them.
-A device keeps its curves, modulators and controllers when it moves. Copied devices can be pasted on another track or in another project.
+A device keeps its curves, modulators and controllers when it moves. Its [page.lanes|lanes] go along as well. Copied devices can be pasted on another track or in another project. A copy has all settings but no curves and no lanes, as those belong to a place in the song.
 ## Anywhere
 ! nest.*
 ## While the list has the keys

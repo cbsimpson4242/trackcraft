@@ -1,0 +1,30 @@
+area: In step with others
+order: 28
+
+# page.sync
+title: Sync page
+see: page.sync-midi, page.network, page.tempo, page.launcher, page.transport
+Keeps several copies of the program at one tempo and on one beat: two windows on this computer, or the computers of a band in one local network. It is off until you turn on “Take part”.
+Nobody has to be the leader. Whoever joins takes over the tempo that is there, and a change of tempo by one is a change for all. What you start begins on a bar line of the others. Launched clips wait for their usual point of the grid, and the bars of the session decide where that is.
+“Start together” also starts and stops playback along with those who have chosen it as well. Without it, only tempo and beat are shared.
+## Songs that change their tempo
+A song with a [page.tempo|tempo map] cannot take over the tempo of others. With “Tempo map” on automatic it leads the session while it plays, and the others follow its changes. If somebody leads already, the song plays its own map. Where that has another tempo than the session the two drift apart, and “Song is off by” says how far.
+## Who can take part
+“Reach” chooses between copies on this computer and the local network. Packets go to the networks that this computer is directly part of and no further; routers do not pass them on. They hold tempo, beat, and start and stop. No names, files or sounds are sent, and nobody can change your project with them except for its tempo.
+If the others do not appear, look at “Network”. A firewall may hold back the UDP ports 36420 to 36427. This has nothing to do with [page.network|network control], which has a port and a switch of its own and never takes one of these ports.
+## What goes on without the session
+An export or a bounce never waits for anyone and has the tempo of the song. The cue and previews are heard at once. A recording waits with playback for the bar line.
+! go.sync sync.session sync.together sync.lead
+
+# page.sync-midi
+title: MIDI clock and time code
+see: page.sync, page.ports, page.launch, page.tempo
+Playing together with drum machines, recorders and video players over MIDI. The page says which port this program follows, how well that goes, and what is sent to each port.
+## Following a device
+Choose the port with “Follow a port” and what to take from it with “Takes”: its tempo, its position, or both. A clock tells beats, so it can set the tempo. Time code tells hours, minutes, seconds and frames, so it says where the song is but not how fast it goes; the bars come from the tempo map of the song. If a port has both, time code leads.
+Playback stays with the device by running a very little faster or slower. If the device jumps, the song goes on from the new place.
+## Time code
+“Rate” has to be the same on both sides. “Song begins at” is the time code of the first bar; recorders often begin at one hour. “Dropout” says how many frames may be missing before playback stops.
+## Sending
+Choose a port under “For port”, then what it gets: the clock, start and stop, and time code, each by itself. “Clock offset” sends to a port earlier or later, for a device that is slow to answer. The program follows a device or sends to others, not both at once: two clocks would chase each other.
+! go.sync-midi sync.follow sync.send
