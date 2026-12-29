@@ -896,6 +896,37 @@ fn songs_with_everything_in_them_return_exactly() -> Result<()> {
     assert!(comps > 0 && knobs > 0, "{comps} {knobs}");
     Ok(())
 }
+/// Clips with content of their own in the arrangement and in slots, on tracks
+/// with containers, lanes, curves that reach into them, sides of the
+/// crossfader, parts that are deactivated and a tempo map.
+#[test]
+fn songs_of_clips_with_everything_beside_them_return_exactly() -> Result<()> {
+    use crate::audio::clip_tests::joint::joined;
+    let dir = tempfile::tempdir()?;
+    let (mut lanes, mut linked) = (0, 0);
+    for seed in 161..=if cfg!(debug_assertions) { 161 } else { 170 } {
+        let s = joined(seed)?;
+        for (i, t) in s.tracks.iter().enumerate() {
+            lanes += s.shelf(Owner::Track(i)).rows.len();
+            linked += t.lane.all_clips().filter(|c| c.linked()).count();
+        }
+        let sound = part(&s)?;
+        let folder = dir.path().join(format!("folder {seed}"));
+        super::super::write_folder(&s, "x", &folder, &Progress::default())?;
+        let file = round(&s, dir.path(), |_| {}).with_context(|| format!("song {seed}"))?;
+        let other = super::super::open(&folder, &Progress::default())?;
+        for back in [file.session, other.session] {
+            same(&s, &back);
+            for i in 0..s.tracks.len() {
+                let of = Owner::Track(i);
+                assert!(s.shelf(of) == back.shelf(of), "song {seed}, track {i}");
+            }
+            assert!(part(&back)? == sound, "song {seed}");
+        }
+    }
+    assert!(lanes > 0 && linked > 0, "{lanes} {linked}");
+    Ok(())
+}
 /// Another program may leave out what TrackCraft added to the file. Modulators
 /// are still there, but no route leads to a bus that only looks right.
 #[test]

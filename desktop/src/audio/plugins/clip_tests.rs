@@ -51,7 +51,7 @@ fn keys(bars: u32, notes: Vec<session::Note>) -> Result<Session> {
     })
 }
 /// One bar three times, and the same again as a linked copy.
-fn turning() -> Result<Session> {
+pub(super) fn turning() -> Result<Session> {
     let bar = vec![
         note(0, 60, PPQ, 100),
         note(PPQ + 60, 64, PPQ / 2, 70),
@@ -67,7 +67,7 @@ fn turning() -> Result<Session> {
     Ok(s)
 }
 /// The same notes in one clip that does nothing.
-fn written() -> Result<Session> {
+pub(super) fn written() -> Result<Session> {
     let one = turning()?.tracks[0].lane.sequence.clone().unwrap();
     let bar: Vec<_> = one.notes.iter().filter(|n| n.tick < BAR).cloned().collect();
     assert_eq!(bar.len(), 3);

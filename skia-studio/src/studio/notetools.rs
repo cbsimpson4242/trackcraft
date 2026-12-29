@@ -745,7 +745,7 @@ impl Studio {
     }
     /// Played notes become steps now. A recording and its count-in take them
     /// for themselves, and a track that is only armed leaves them to the steps.
-    pub(super) fn stepping(&self) -> bool {
+    pub(in crate::studio) fn stepping(&self) -> bool {
         let busy = self.live.running || self.capturing() || self.drag.is_some();
         self.midi.roll.tools.steps.on && !busy && self.roll_ready()
     }

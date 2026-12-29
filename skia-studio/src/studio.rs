@@ -68,6 +68,9 @@ pub mod inspector;
 mod interchange;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
+#[cfg(test)]
+#[path = "studio/joint_tests.rs"]
+mod joint_tests;
 #[path = "studio/launch.rs"]
 pub mod launch;
 #[cfg(test)]

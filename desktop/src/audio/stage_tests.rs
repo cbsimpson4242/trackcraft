@@ -11,6 +11,8 @@ use tempfile::tempdir;
 
 #[path = "stage_tests/deeper.rs"]
 mod deeper;
+#[path = "stage_tests/joint.rs"]
+mod joint;
 
 const FRAMES: u32 = 38_400;
 /// Audio that a comp has put behind that of a track, as the stretches of it
@@ -111,7 +113,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 38] = [
+    let all: [(_, _, &[u32]); 39] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -154,6 +156,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("clips", header!("clips"), &[109, 110, 2]),
         ("events", header!("events"), &[111, 112, 2, 1]),
         ("rounds", header!("rounds"), &[109, 2]),
+        ("joint", header!("joint"), &joint::TRACKS),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()

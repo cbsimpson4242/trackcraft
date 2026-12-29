@@ -1191,7 +1191,11 @@ impl Studio {
                 let v = self.strand_now(p.owner, &p.param);
                 let v = self.strand_value(p.owner, &p.param, v);
                 let n = arrange::count(points.len(), "point");
-                format!("{group} • {name}   •   {v}   •   {n}")
+                let more = match self.now.session.setting_rests(p.owner, &p.param) {
+                    true => "   •   Rests while its device is deactivated",
+                    false => "",
+                };
+                format!("{group} • {name}   •   {v}   •   {n}{more}")
             }
             _ => format!("{all} points selected"),
         };

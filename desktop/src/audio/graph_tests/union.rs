@@ -424,7 +424,7 @@ fn at_one_latency(s: &Session) -> Session {
     s
 }
 /// What is played live is what the graph makes, on one thread and on eight.
-pub(super) fn heard_live(s: &Session, n: usize) -> Result<()> {
+pub(in crate::audio) fn heard_live(s: &Session, n: usize) -> Result<()> {
     let s = &at_one_latency(s);
     let blocks = 60;
     let once = |threads: usize| -> Result<Option<Vec<f32>>> {
@@ -501,7 +501,7 @@ fn everything_together_plays_as_it_is_exported() -> Result<()> {
 }
 /// Save a song twice and export it on any number of threads. Gives back what was
 /// opened again.
-pub(super) fn export_and_return(s: &Session, n: usize) -> Result<Session> {
+pub(in crate::audio) fn export_and_return(s: &Session, n: usize) -> Result<Session> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("one.tcs");
     s.save(&path, false)?;
@@ -523,6 +523,7 @@ pub(super) fn export_and_return(s: &Session, n: usize) -> Result<Session> {
 /// receives.
 fn passes_of(s: &Source, all: &mut Vec<Option<(u32, usize)>>) {
     all.extend(s.notes.as_ref().map(|n| n.passes()));
+    all.push(s.reel.opened().map(|n| (0, n)));
     s.guests.iter().for_each(|g| passes_of(&g.source, all));
     let cells = s.rig.iter().flat_map(|r| &r.cells);
     cells.for_each(|c| passes_of(&c.source, all));
@@ -538,7 +539,7 @@ fn everything_together_takes_nothing_from_the_heap() -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn quiet(s: &Session, n: usize) -> Result<()> {
+pub(in crate::audio) fn quiet(s: &Session, n: usize) -> Result<()> {
     let mut g = Graph::new(s, 0, false)?;
     g.pool = pool::Pool::offline(1);
     let mut buf = [[0.; 2]; BLOCK];

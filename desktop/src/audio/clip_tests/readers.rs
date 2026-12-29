@@ -29,7 +29,7 @@ fn line(live: bool, notes: Vec<Note>, bars: u32) -> Result<Track> {
     }
     session::sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])
 }
-fn alone(t: Track) -> Session {
+pub(super) fn alone(t: Track) -> Session {
     Session {
         tracks: vec![t],
         bpm: BPM.into(),
@@ -40,7 +40,7 @@ fn alone(t: Track) -> Session {
 /// The first bar over and over for three bars, with something on top from the
 /// middle of the third on; and the same linked, a beat further on in its
 /// content. A muted copy lies between them.
-fn clips(live: bool) -> Result<Session> {
+pub(super) fn clips(live: bool) -> Result<Session> {
     let mut s = alone(line(live, tune(), 2)?);
     s.use_phrases(0)?;
     s.tracks[0].lane.clips[0].len = FULL;
@@ -61,7 +61,7 @@ fn beats() -> Vec<(u32, u8)> {
     let last = (0..12).map(|k| (16 + k, 48 + (k as u8 + 1) % 4));
     first.chain(top).chain(last).collect()
 }
-fn plain(live: bool) -> Result<Session> {
+pub(super) fn plain(live: bool) -> Result<Session> {
     let notes = beats().into_iter().map(|(b, key)| note(b * PPQ, key, 200));
     Ok(alone(line(live, notes.collect(), BARS as u32)?))
 }
@@ -75,7 +75,7 @@ fn both(live: bool) -> Result<[Session; 2]> {
     Ok([a, b])
 }
 #[track_caller]
-fn near(a: &[f32], b: &[f32], most: f32, what: &str) {
+pub(super) fn near(a: &[f32], b: &[f32], most: f32, what: &str) {
     let len = a.len().min(b.len());
     let rest = a[len..].iter().chain(&b[len..]);
     let far = a.iter().zip(b).map(|(a, b)| (a - b).abs());

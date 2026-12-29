@@ -15,6 +15,7 @@ use session::{
     Clip, Note, Sequence, Track, Voice, BAR, PPQ,
 };
 
+pub(crate) mod joint;
 mod readers;
 
 /// Without optimization there is only time for a few of them.
@@ -494,7 +495,7 @@ fn projects_of_every_stage_sound_the_same_in_the_new_form() -> Result<()> {
         let new = std::fs::read(path("new"))?;
         // Clips of audio with several events have a form of their own.
         let events = s.tracks.iter().flat_map(|t| t.lane.all_clips()).any(|c| c.reel.is_some());
-        assert_eq!(events, matches!(name, "events" | "rounds"));
+        assert_eq!(events, matches!(name, "events" | "rounds" | "joint"));
         let mark = match (events, any) {
             (true, _) => b"TCSTUD03",
             (_, true) => b"TCSTUD02",

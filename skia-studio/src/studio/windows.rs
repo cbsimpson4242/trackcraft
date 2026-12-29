@@ -97,7 +97,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 15],
+    open: [bool; 18],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -122,6 +122,10 @@ const LIBRARY: usize = 9;
 const AUDIO: usize = 11;
 const CUE: usize = 13;
 const BOUNCE: usize = 14;
+const PLUGINS: usize = 10;
+const SYNC: usize = 15;
+const SYNC_MIDI: usize = 16;
+const EVENTS: usize = 17;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,6 +135,12 @@ pub(super) enum Inset {
     Audio,
     Cue,
     Bounce,
+    Sync,
+    /// The part of the Sync page that is about MIDI ports.
+    Clock,
+    Plugins,
+    /// Clips of audio are shown as events in the editor.
+    Events,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
 }
@@ -139,7 +149,9 @@ impl Inset {
     pub fn tab(self) -> Option<Tab> {
         match self {
             Self::None => None,
-            Self::Audio | Self::Cue => Some(Tab::Tools(0)),
+            Self::Audio | Self::Cue | Self::Sync | Self::Clock => Some(Tab::Tools(0)),
+            Self::Plugins => Some(Tab::Tools(6)),
+            Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
             Self::Control(_) => Some(Tab::Tools(3)),
         }
@@ -150,14 +162,25 @@ impl Inset {
             Self::Audio => Some("Audio"),
             Self::Cue => Some("Cue"),
             Self::Bounce => Some("Bounce"),
+            Self::Sync => Some("Sync"),
+            Self::Clock => Some("MIDI clock"),
+            Self::Plugins => Some("Plug-ins"),
+            Self::Events => Some("Events"),
             Self::Control(kind) => Some(kind.title()),
         }
     }
     pub fn all() -> impl Iterator<Item = Self> {
         let control = control::pages::KINDS.map(Self::Control);
-        [Self::Audio, Self::Cue, Self::Bounce]
-            .into_iter()
-            .chain(control)
+        let own = [
+            Self::Audio,
+            Self::Cue,
+            Self::Bounce,
+            Self::Sync,
+            Self::Clock,
+            Self::Plugins,
+            Self::Events,
+        ];
+        own.into_iter().chain(control)
     }
     /// The one on show, by the flags of the pages that are open. Others may lie
     /// above it for a moment.
@@ -167,16 +190,25 @@ impl Inset {
             Tab::Tools(0) if open(AUDIO) => Self::Audio,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
+            Tab::Tools(0) if open(SYNC) && open(SYNC_MIDI) => Self::Clock,
+            Tab::Tools(0) if open(SYNC) => Self::Sync,
+            Tab::Tools(6) if open(PLUGINS) => Self::Plugins,
+            Tab::Notes if open(EVENTS) => Self::Events,
             Tab::Tools(2) if open(BOUNCE) => Self::Bounce,
             _ => Self::None,
         }
     }
-    fn place(self) -> Option<usize> {
+    /// The flags that open it.
+    fn places(self) -> &'static [usize] {
         match self {
-            Self::None | Self::Control(_) => None,
-            Self::Audio => Some(AUDIO),
-            Self::Cue => Some(CUE),
-            Self::Bounce => Some(BOUNCE),
+            Self::None | Self::Control(_) => &[],
+            Self::Audio => &[AUDIO],
+            Self::Cue => &[CUE],
+            Self::Bounce => &[BOUNCE],
+            Self::Sync => &[SYNC],
+            Self::Clock => &[SYNC, SYNC_MIDI],
+            Self::Plugins => &[PLUGINS],
+            Self::Events => &[EVENTS],
         }
     }
 }
@@ -194,7 +226,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 15],
+            open: [false; 18],
             bounced: None,
             back: None,
             note: None,
@@ -220,6 +252,9 @@ pub(super) struct State {
     dock: [f32; 3],
     resize: Option<(f32, f32)>,
     focus: bool,
+    /// The lanes below the rows, and whether they or events have the keys.
+    lanes: strands::Sight,
+    events: bool,
     rows: Vec<session::folders::Line>,
     heights: Vec<f32>,
     own: Vec<f32>,
@@ -245,6 +280,8 @@ impl Default for State {
             dock: [0.; 3],
             resize: None,
             focus: false,
+            lanes: Default::default(),
+            events: false,
             rows: vec![],
             heights: vec![],
             own: vec![],
@@ -629,6 +666,9 @@ impl Studio {
             container,
             &mut self.phones.open,
             &mut self.printer.page,
+            &mut self.sync.open,
+            &mut self.sync.midi,
+            &mut self.events.open,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -662,6 +702,8 @@ impl Studio {
         swap(&mut self.panel.limit, &mut o.dock[2]);
         swap(&mut self.panel.resize, &mut o.resize);
         swap(&mut self.arrange.focus, &mut o.focus);
+        self.arrange.strands.trade(&mut o.lanes);
+        swap(&mut self.events.focus, &mut o.events);
         swap(&mut self.arrange.rows, &mut o.rows);
         swap(&mut self.arrange.heights, &mut o.heights);
         swap(&mut self.arrange.own, &mut o.own);
@@ -827,6 +869,10 @@ impl Studio {
             SETTINGS => self.prefs.page,
             CUE => self.phones.open,
             BOUNCE => self.printer.page,
+            SYNC => self.sync.open,
+            SYNC_MIDI => self.sync.midi,
+            PLUGINS => self.hosted.shown(),
+            EVENTS => self.events.open,
             _ => false,
         })
     }
@@ -883,6 +929,10 @@ impl Studio {
                 self.wires.open = inset == Inset::Audio;
                 self.phones.open = inset == Inset::Cue;
                 self.printer.page = inset == Inset::Bounce;
+                self.sync.open = matches!(inset, Inset::Sync | Inset::Clock);
+                self.sync.midi = inset == Inset::Clock;
+                *self.hosted.opened() = inset == Inset::Plugins;
+                self.events.open = inset == Inset::Events;
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,
@@ -2488,8 +2538,8 @@ impl Pane {
             _ => tab.unwrap_or((Tab::Devices, Inset::None)),
         };
         let mut out = Self::new(p.show, p.layout.kind, tab);
-        if let Some(k) = inset.place() {
-            out.own.page.open[k] = true;
+        for k in inset.places() {
+            out.own.page.open[*k] = true;
         }
         if let Inset::Control(kind) = inset {
             out.own.page.control = Some(kind);

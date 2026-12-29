@@ -17,8 +17,6 @@ typedef struct {
 typedef struct { uint64_t flags; char name[256]; clap_color_t color; int32_t audio_channel_count; const char *audio_port_type; } clap_track_info_t;
 typedef struct { void (*changed)(const clap_plugin_t *); } clap_plugin_track_info_t;
 typedef struct { bool (*get)(const clap_host_t *, clap_track_info_t *); } clap_host_track_info_t;
-typedef struct { uint32_t voice_count, voice_capacity; uint64_t flags; } clap_voice_info_t;
-typedef struct { bool (*get)(const clap_plugin_t *, clap_voice_info_t *); } clap_plugin_voice_info_t;
 typedef struct { void (*changed)(const clap_host_t *); } clap_host_voice_info_t;
 typedef struct { void (*exec)(const clap_plugin_t *, uint32_t); } clap_plugin_thread_pool_t;
 typedef struct { bool (*request_exec)(const clap_host_t *, uint32_t); } clap_host_thread_pool_t;

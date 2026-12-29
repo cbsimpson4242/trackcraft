@@ -76,6 +76,11 @@ pub(super) struct Reel {
     live: Option<session::Live>,
 }
 impl Reel {
+    /// How often the notes of a clip were opened. See `Notes::passes`.
+    #[cfg(test)]
+    pub fn opened(&self) -> Option<usize> {
+        self.live.as_ref().map(|l| l.opened())
+    }
     pub fn new(media: session::Reader, live: Option<session::Live>) -> Self {
         Self { media, live }
     }

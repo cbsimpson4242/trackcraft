@@ -922,3 +922,140 @@ fn layers_of_an_instrument_are_deactivated_on_their_page() -> Result<()> {
     assert!(a.now.session.tracks[0].lane == before.lane);
     Ok(())
 }
+
+/// Lanes of settings at any depth: opened from the card of a nested device,
+/// heard where they are, at rest with their device, and gone along with it.
+#[test]
+fn settings_in_containers_have_lanes_like_any_other() -> Result<()> {
+    let mut a = studio()?;
+    let track = Owner::Track(0);
+    a.tree_go(Way::default(), Item::Instrument);
+    a.nest_add(New::Rig(Rig::Layers), Where::Around)?;
+    let cell = a.now.session.tracks[0].lane.rig.as_ref().unwrap().cells[0].id;
+    a.tree_go(Way::default(), Item::Cell(cell));
+    a.nest_add(New::Module(Sound::Split), Where::Behind)?;
+    let split = chosen(&a);
+    let Item::Module(outer) = split.item else {
+        panic!("no split: {:?}", list(&a))
+    };
+    a.tree_go(split.way, Item::Chain(outer, 0));
+    a.nest_add(New::Module(Sound::Gain), Where::Behind)?;
+    let deep = chosen(&a);
+    let Item::Module(id) = deep.item else {
+        panic!("no gain: {:?}", list(&a))
+    };
+    assert_ne!(id, outer);
+    // Everything about the track that has a curve can have a lane.
+    let all = auto::list(&a.now.session, track);
+    let within = |p: &&Param| matches!(p, Param::Within { .. });
+    let kinds: Vec<_> = all.iter().filter(within).collect();
+    assert!(kinds.len() > 8, "{kinds:?}");
+    for p in all.iter().filter(|p| !matches!(p, Param::Tempo)) {
+        if auto::fixed(&a.now.session, track, p).is_some() {
+            continue;
+        }
+        let before = a.now.session.clone();
+        a.strand_show(track, p.clone())?;
+        let shelf = a.now.session.shelf(track);
+        assert!(shelf.rows.iter().any(|r| r.param == *p), "{p:?}");
+        // The way back to it, from the lane.
+        a.strand_device(track, p).with_context(|| format!("{p:?}"))?;
+        a.now.session = before;
+    }
+    // From the page of the nested device its own setting is shown.
+    let gain = Param::Module {
+        module: id,
+        kind: Sound::Gain,
+        param: 0,
+    };
+    let deep_gain = gain.clone().under(deep.way);
+    a.param_moved(track, deep_gain.clone(), 0.25)?;
+    a.arrange.strands.touched = None;
+    a.strand_device(track, &deep_gain)?;
+    a.arrange.focus = false;
+    draw(&mut a, 1440., 900.)?;
+    // Its knob has the focus.
+    let knob = (0..200).find(|i| {
+        a.panel.focus = Some(*i);
+        a.focused().is_some_and(|f| f.1 == deep_gain)
+    });
+    knob.context("no control for it on its page")?;
+    a.perform(commands::index("lanes.show-setting"))
+        .context(a.status.clone())?;
+    a.panel.focus = None;
+    let at = a.arrange.strands.at.clone().context("no lane")?;
+    let own = Some((id, deep.way));
+    let shown = match at.param.split() {
+        (way, Param::Module { module, .. }) => Some((*module, way)),
+        _ => None,
+    };
+    assert_eq!(shown, own, "{:?}", at.param);
+    // A point is heard where the device is.
+    a.arrange_change("Curve", |s| {
+        let all = vec![
+            auto::Point::new(0, 0., auto::Shape::Hold),
+            auto::Point::new(48_000, 0.9, auto::Shape::Hold),
+        ];
+        auto::store(s, track, &deep_gain, all)
+    })?;
+    let dir = tempfile::tempdir()?;
+    let heard = |s: &Session, name: &str| -> Result<Vec<u8>> {
+        let path = dir.path().join(name);
+        crate::audio::export(s, &path)?;
+        Ok(std::fs::read(path)?)
+    };
+    let with = heard(&a.now.session, "with.wav")?;
+    let mut deaf = a.now.session.clone();
+    deaf.with_shelf(track, |f| f.deaf = true);
+    assert!(heard(&deaf, "deaf.wav")? != with);
+    // With its device, or anything around it, the lane rests and is kept.
+    let rests = |a: &Studio| a.now.session.setting_rests(track, &deep_gain);
+    assert!(!rests(&a));
+    for (way, item) in [
+        (deep.way, deep.item),
+        (split.way, split.item),
+        (Way::default(), Item::Cell(cell)),
+        (Way::default(), Item::Rig),
+    ] {
+        a.item_rest(way, item, true)?;
+        assert!(rests(&a), "{item:?}: {}", a.status);
+        draw(&mut a, 1440., 900.)?;
+        assert!(auto::points(&a.now.session, track, &deep_gain).is_some());
+        // The strip of the track has nothing to do with it.
+        assert!(!a.now.session.setting_rests(track, &Param::Volume));
+        a.item_rest(way, item, false)?;
+        assert!(!rests(&a), "{item:?}");
+    }
+    assert!(heard(&a.now.session, "again.wav")? == with);
+    // Out of its container it takes curve and lane along.
+    let steps = a.undo.len();
+    a.tree_go(deep.way, deep.item);
+    a.nest_out()?;
+    let now = chosen(&a);
+    let Item::Module(id) = now.item else { panic!() };
+    let p = Param::Module {
+        module: id,
+        kind: Sound::Gain,
+        param: 0,
+    };
+    let p = p.under(now.way);
+    assert_eq!(auto::points(&a.now.session, track, &p).map(|p| p.len()), Some(2));
+    let rows = &a.now.session.shelf(track).rows;
+    assert!(rows.iter().any(|r| r.param == p), "{rows:?}");
+    // A copy has the settings and no curve.
+    a.nest_copy()?;
+    a.nest_paste()?;
+    let copy = chosen(&a);
+    let Item::Module(new) = copy.item else { panic!() };
+    assert_ne!(new, id);
+    let p = Param::Module {
+        module: new,
+        kind: Sound::Gain,
+        param: 0,
+    };
+    assert!(auto::points(&a.now.session, track, &p.under(copy.way)).is_none());
+    let n = a.undo.len() - steps;
+    undo_all(&mut a, n)?;
+    assert!(heard(&a.now.session, "last.wav")? == with);
+    Ok(())
+}

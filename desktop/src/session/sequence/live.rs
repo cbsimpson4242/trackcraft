@@ -456,6 +456,12 @@ pub struct Live {
     band: Option<Band>,
 }
 impl Live {
+    /// Places that an instrument of the collection has been ready for so far.
+    /// The thread that mixes ahead makes those where a clip needs one more.
+    #[cfg(test)]
+    pub(crate) fn opened(&self) -> usize {
+        self.band.as_ref().map_or(0, |b| b.heads.len())
+    }
     pub(crate) fn new(t: &Track, moving: Moving) -> Result<Self> {
         let mut seq = t.sequence()?;
         let band = seq.program(&t.bank)?.map(|program| Band {

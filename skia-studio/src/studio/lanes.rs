@@ -281,6 +281,39 @@ impl Default for Lanes {
         }
     }
 }
+/// What one window shows of the lanes. Curves, selection and tools are the same
+/// in all of them.
+#[derive(Default)]
+pub struct Sight {
+    focus: bool,
+    at: Option<Place>,
+    seen: Vec<Seen>,
+    bars: Vec<Bar>,
+    head: f32,
+    all: f32,
+    slid: f32,
+    inner: (usize, f32),
+    over: Option<(usize, u64, f32)>,
+    zone: Option<Zone>,
+    finder: Option<chooser::Finder>,
+}
+impl Lanes {
+    /// Another window has the seat.
+    pub(super) fn trade(&mut self, o: &mut Sight) {
+        use std::mem::swap;
+        swap(&mut self.focus, &mut o.focus);
+        swap(&mut self.at, &mut o.at);
+        swap(&mut self.seen, &mut o.seen);
+        swap(&mut self.bars, &mut o.bars);
+        swap(&mut self.head, &mut o.head);
+        swap(&mut self.all, &mut o.all);
+        swap(&mut self.slid, &mut o.slid);
+        swap(&mut self.inner, &mut o.inner);
+        swap(&mut self.over, &mut o.over);
+        swap(&mut self.zone, &mut o.zone);
+        swap(&mut self.finder, &mut o.finder);
+    }
+}
 /// The track or bus of a row.
 pub fn owner_of(s: &Session, row: Row) -> Option<Owner> {
     match row {
@@ -1123,6 +1156,14 @@ impl Studio {
             Param::Edge { cell, .. } => {
                 self.tree_go(way, nest::tree::Item::Cell(*cell));
                 return self.open_container();
+            }
+            // The strip of a layer is on the page of its container.
+            Param::Volume | Param::Balance | Param::Mute => {
+                if let Some((outer, id)) = way.out() {
+                    self.walk_to(outer);
+                    self.tree_go(outer, nest::tree::Item::Cell(id));
+                    return self.open_container();
+                }
             }
             _ => {}
         }

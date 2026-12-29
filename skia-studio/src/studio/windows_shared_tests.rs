@@ -769,3 +769,132 @@ fn the_controllers_and_the_network_page_stay_in_their_windows() -> Result<()> {
     }
     Ok(())
 }
+
+/// Lanes in two windows: one project, but each window has its own keys, its
+/// own list and its own place in what it shows.
+#[test]
+fn a_lane_is_edited_in_one_window_and_drawn_in_both() -> Result<()> {
+    use crate::audio::automation::{self as auto, Owner, Param};
+    use arrange::Part as A;
+    let mut a = with_windows(2)?;
+    enter(&mut a, 1);
+    run(&mut a, "view.arrange")?;
+    let graph = |x: &Action| matches!(x, Action::Arrange(A::Strand(strands::Part::Graph(_))));
+    assert_eq!(having(&mut a, graph), [false, false]);
+    a.strand_show(Owner::Track(0), Param::Volume)?;
+    assert_eq!(having(&mut a, graph), [true, true]);
+    let points = |a: &Studio| {
+        let all = auto::points(&a.now.session, Owner::Track(0), &Param::Volume);
+        all.unwrap_or_default().len()
+    };
+    // The lane has the keys in the window where it was opened, and only there.
+    enter(&mut a, 1);
+    assert!(a.strands_ready(), "{}", a.status);
+    enter(&mut a, 0);
+    assert!(!a.strands_ready());
+    let before = points(&a);
+    press(&mut a, 1, "N")?;
+    assert_eq!(points(&a), before + 1, "{}", a.status);
+    // The same key means something else in the other window.
+    enter(&mut a, 0);
+    (a.arrange.focus, a.inspector.focus) = (true, false);
+    let _ = press(&mut a, 0, "N");
+    assert_eq!(points(&a), before + 1);
+    // A click in the main window gives it the lane there, too.
+    seen(&mut a);
+    let n = a.window_hits(0).iter().find_map(|h| match h.action {
+        Action::Arrange(A::Strand(p @ strands::Part::Name(_))) => Some(p),
+        _ => None,
+    });
+    tap(&mut a, 0, Action::Arrange(A::Strand(n.context("no lane")?)))?;
+    enter(&mut a, 0);
+    assert!(a.strands_ready());
+    press(&mut a, 0, "Ctrl+A")?;
+    press(&mut a, 0, "Delete")?;
+    assert_eq!(points(&a), 0, "{}", a.status);
+    // The list of settings opens in the window that asks.
+    press(&mut a, 1, "Esc")?;
+    press(&mut a, 1, "Alt+2")?;
+    assert!(a.strand_choosing(), "{}", a.status);
+    enter(&mut a, 0);
+    assert!(!a.strand_choosing());
+    // The lane of a control on a page elsewhere opens from its own window.
+    press(&mut a, 1, "Esc")?;
+    run(&mut a, "go.mix")?;
+    Ok(())
+}
+
+/// The pages of the sync line, of plug-ins and of events are kept by the
+/// window that they were opened in.
+#[test]
+fn sync_plugins_and_events_are_pages_of_their_window() -> Result<()> {
+    let mut a = with_windows(3)?;
+    a.window_pane(1, 1);
+    run(&mut a, "go.sync")?;
+    a.window_pane(2, 0);
+    run(&mut a, "go.sync-midi")?;
+    seen(&mut a);
+    let named = titles(&a);
+    assert!(named[1].ends_with("Sync"), "{named:?}");
+    assert!(named[2].contains("MIDI clock"), "{named:?}");
+    enter(&mut a, 0);
+    run(&mut a, "go.session")?;
+    seen(&mut a);
+    let now = titles(&a);
+    assert!(now[0].ends_with("Session") && !a.sync.open, "{now:?}");
+    assert_eq!(now[1..], named[1..]);
+    enter(&mut a, 1);
+    assert!(a.sync.open && !a.sync.midi);
+    enter(&mut a, 2);
+    assert!(a.sync.open && a.sync.midi);
+    // Events are opened in one editor. The other one shows a waveform.
+    let sound = |c: &session::Clip| !c.is_blank() && c.notes.is_none();
+    let all = &a.now.session.tracks;
+    let i = all.iter().position(|t| !t.takes_notes() && t.lane.clips.iter().any(sound));
+    let i = i.context("no audio")?;
+    enter(&mut a, 0);
+    a.now.track = i;
+    a.now.clip = a.now.session.tracks[i].lane.clips.iter().position(sound).unwrap();
+    for w in [0, 1] {
+        enter(&mut a, w);
+        run(&mut a, "go.notes")?;
+    }
+    enter(&mut a, 1);
+    a.arrange.focus = false;
+    run(&mut a, "audio.events")?;
+    assert!(a.events.open, "{}", a.status);
+    seen(&mut a);
+    enter(&mut a, 0);
+    assert!(!a.events.open);
+    let context = |a: &Studio| a.layers_below().first().copied();
+    a.arrange.focus = false;
+    assert_eq!(context(&a), Some(commands::Context::Audio));
+    enter(&mut a, 1);
+    assert_eq!(context(&a), Some(commands::Context::Events));
+
+    // A profile remembers all of them.
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    for id in ["go.sync", "go.sync-midi"] {
+        let mut a = start()?;
+        a.windows_use("dual-edit")?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        a.window_pane(1, 1);
+        run(&mut a, id)?;
+        seen(&mut a);
+        let kept = titles(&a);
+        a.windows_keep();
+        let a = start()?;
+        assert_eq!(titles(&a), kept, "{id}");
+    }
+    Ok(())
+}
