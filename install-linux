@@ -50,6 +50,7 @@ Categories=AudioVideo;Audio;Sequencer;
 Exec="$escaped/$binary" %f
 Icon=trackcraft
 Terminal=false
+StartupWMClass=$binary
 DESKTOP
 }
 write_menu
