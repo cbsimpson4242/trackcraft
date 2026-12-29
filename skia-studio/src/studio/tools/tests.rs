@@ -112,7 +112,7 @@ pub fn heard(a: &Studio, i: usize) -> Vec<(f64, u8)> {
 pub fn settle(a: &mut Studio) {
     for _ in 0..30_000 {
         a.tick().unwrap();
-        if !a.wave_active() && !a.events_active() {
+        if !a.wave_active() && !a.events_active() && a.bounce.is_none() {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));

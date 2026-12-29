@@ -290,6 +290,11 @@ impl Studio {
 
     /// Why nothing can be bounced now, as the palette tells it.
     pub(super) fn bounce_refusal(&self) -> Option<&'static str> {
+        let lanes = || self.lanes_only().then_some(tools::NO_CLIPS);
+        self.print_refusal().or_else(lanes)
+    }
+    /// The same for clips that are selected, whatever is marked.
+    fn print_refusal(&self) -> Option<&'static str> {
         if self.live.running {
             return Some(commands::LIVE);
         }
@@ -299,13 +304,10 @@ impl Studio {
         if self.now.session.tracks.is_empty() {
             return Some(commands::NO_TRACKS);
         }
-        if self.lanes_only() {
-            return Some(tools::NO_CLIPS);
-        }
         self.busy().then_some(commands::BUSY)
     }
     fn bounce_ready(&mut self) -> Result<()> {
-        if let Some(why) = self.bounce_refusal() {
+        if let Some(why) = self.print_refusal() {
             anyhow::bail!(why);
         }
         self.release()?;
@@ -315,6 +317,7 @@ impl Studio {
     }
     /// Bounce what is selected with the settings of the page.
     pub(super) fn bounce_go(&mut self, way: Way) -> Result<()> {
+        ensure!(!self.lanes_only(), tools::NO_CLIPS);
         self.bounce_ready()?;
         let (what, name) = self.bounce_what()?;
         let set = self.bouncer();
@@ -437,6 +440,11 @@ impl Studio {
     /// on every track. A single clip goes the way of its editor.
     pub(super) fn consolidate(&mut self) -> Result<()> {
         ensure!(!self.lanes_only(), tools::NO_CLIPS);
+        self.join_clips()
+    }
+    /// The same for clips that are named as such, also while time is marked in
+    /// lanes.
+    pub(super) fn join_clips(&mut self) -> Result<()> {
         let time = self.arrange.on == On::Time;
         let range = self.arrange.range.filter(|_| time);
         let clips = self.picked();

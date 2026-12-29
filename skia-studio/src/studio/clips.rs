@@ -166,7 +166,7 @@ impl Studio {
                     self.pick_clips(vec![(i, j), (i, next)]);
                 }
                 self.arrange.on = On::Clips;
-                self.consolidate()
+                self.join_clips()
             }
             Key::Loop => {
                 let s = &self.now.session;

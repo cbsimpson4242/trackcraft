@@ -603,6 +603,16 @@ fn marked_lanes_alone_leave_every_clip_as_it_is() -> Result<()> {
         ensure!(a.consolidate().is_err(), "it joins clips");
         Ok(())
     })?;
+    // One that is about clips and not about time joins them all the same.
+    let mut b = ready()?;
+    ensure!(b.lanes_only(), "a lane has the mark");
+    let count = |a: &Studio| a.now.session.tracks[KEYS].lane.clips.len();
+    let was = count(&b);
+    b.pick_clips(vec![(KEYS, 0), (KEYS, 1)]);
+    once(&mut b, "join clips", |a| {
+        a.perform(commands::index("clips.join"))
+    })?;
+    assert_eq!(count(&b), was - 1);
     // Marking time on a track lets go of the lanes, and the other way round.
     let (p, q) = (at(&a, BEAT, KEYS), at(&a, 2 * BEAT, KEYS));
     stroke(&mut a, "", p, q)?;
