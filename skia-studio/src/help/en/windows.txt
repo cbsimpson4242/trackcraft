@@ -49,7 +49,7 @@ A profile says which windows there are, where they stand and which panels they s
 - “Tablet” is the same with a [panel.touch|layout for fingers].
 - Three profiles are for two displays: one with the mixer and the launcher in the second window, one with notes and devices there, and one with mixer, devices and notes there.
 - “Triple display” has a window for the arrangement, one for mixer and launcher and one for notes and devices.
-Changes to a profile are kept with it: places, sizes, pages, and where the browser and the help are. The audio page, the cue and the Bounce page count as pages. <display.reset> puts a built-in profile back. With one window, the project decides which page is on show.
+Changes to a profile are kept with it: places, sizes, pages, and where the browser and the help are. The audio page, the cue, the Bounce page, and the pages for ports, mappings, controllers and network control count as pages. <display.reset> puts a built-in profile back. With one window, the project decides which page is on show.
 <display.save> keeps the windows as an arrangement of your own. It can get another name later, or be deleted.
 ## When a display is missing
 Windows whose display is gone move to one that is there. “Fewer displays” on the [page.settings|settings page] can fold them into the main window instead. They come back with the display.

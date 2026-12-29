@@ -303,6 +303,8 @@ impl Studio {
     /// Keep frames coming while hardware or a pending change needs attention.
     pub(super) fn midi_active(&self) -> bool {
         self.control.ports.active()
+            || self.control.stations.busy()
+            || self.control.net.busy()
             || self.midi.rebuild_at.is_some()
             || self.tempo.turned.is_some()
             || self.midi.inst.loading()

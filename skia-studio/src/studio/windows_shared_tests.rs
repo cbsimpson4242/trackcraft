@@ -698,3 +698,74 @@ fn a_comment_is_written_in_one_window_and_the_others_go_on() -> Result<()> {
     assert_eq!(a.now.session.info.comments, "Half a word");
     Ok(())
 }
+/// The controllers in one window and the network page in another, each with its
+/// own tools and its own place in the list.
+#[test]
+fn the_controllers_and_the_network_page_stay_in_their_windows() -> Result<()> {
+    use control::pages::Kind;
+    let mut a = with_windows(3)?;
+    for (w, id) in [(1, "go.controllers"), (2, "go.network")] {
+        a.window_pane(w, 0);
+        run(&mut a, id)?;
+    }
+    seen(&mut a);
+    let named = titles(&a);
+    assert!(named[1].ends_with("Controllers"), "{named:?}");
+    assert!(named[2].contains("Network control"), "{named:?}");
+    enter(&mut a, 0);
+    for id in ["go.session", "go.clip", "go.mixer"] {
+        run(&mut a, id)?;
+        seen(&mut a);
+        assert_eq!(titles(&a)[1..], named[1..]);
+        assert_eq!(a.control_page(), None);
+    }
+    for (w, kind) in [(1, Kind::Controllers), (2, Kind::Network)] {
+        enter(&mut a, w);
+        assert_eq!(a.control_page(), Some(kind));
+        a.control.page.station.back = w;
+        // The keys of the page reach it in its own window.
+        press(&mut a, w, "Tab")?;
+        press(&mut a, w, "Tab")?;
+        assert_eq!(a.control_page(), Some(kind));
+    }
+    for w in [1, 2, 0] {
+        enter(&mut a, w);
+        assert_eq!(a.control.page.station.back, w);
+    }
+
+    // A profile remembers the page like any other.
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    for id in ["go.controllers", "go.network"] {
+        let mut a = start()?;
+        a.windows_use("dual-edit")?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        a.window_pane(1, 1);
+        run(&mut a, id)?;
+        seen(&mut a);
+        let kept = titles(&a);
+        a.windows_use("small")?;
+        a.windows_use("dual-edit")?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        assert_eq!(titles(&a), kept);
+        a.windows_keep();
+        drop(a);
+        let a = start()?;
+        assert_eq!(titles(&a), kept);
+        assert!(a.controls_shown(match id {
+            "go.network" => Kind::Network,
+            _ => Kind::Controllers,
+        }));
+    }
+    Ok(())
+}

@@ -1,0 +1,72 @@
+# A pedal or a box of buttons for the transport. Each button works as a
+# controller and as a key, whichever the device sends.
+
+name "Pedals and buttons for the transport"
+about "Up to six buttons or pedals, each with something of the transport to do"
+
+setting first = 64 from 0 to 114 "First button, as a CC"
+setting first_key = 0 from 0 to 122 "First button, as a key"
+setting latching = off "Pedals that stay down"
+setting job_1 = "Play" of "Play", "Stop", "Record", "Loop", "Click", "Tap", "Punch", "Undo", "Nothing" "Button 1"
+setting job_2 = "Record" of "Play", "Stop", "Record", "Loop", "Click", "Tap", "Punch", "Undo", "Nothing" "Button 2"
+setting job_3 = "Stop" of "Play", "Stop", "Record", "Loop", "Click", "Tap", "Punch", "Undo", "Nothing" "Button 3"
+setting job_4 = "Loop" of "Play", "Stop", "Record", "Loop", "Click", "Tap", "Punch", "Undo", "Nothing" "Button 4"
+setting job_5 = "Click" of "Play", "Stop", "Record", "Loop", "Click", "Tap", "Punch", "Undo", "Nothing" "Button 5"
+setting job_6 = "Tap" of "Play", "Stop", "Record", "Loop", "Click", "Tap", "Punch", "Undo", "Nothing" "Button 6"
+
+button pedal[6] cc first + i - 1
+button push[6] note first_key + i - 1
+light pedal values 0 to 127
+light push values 0 to 127
+
+function job(n)
+  return [job_1, job_2, job_3, job_4, job_5, job_6][n]
+end
+function do_job(what)
+  if what == "Play"
+    transport.play()
+  elif what == "Stop"
+    transport.stop()
+  elif what == "Record"
+    transport.recording = not transport.recording
+  elif what == "Loop"
+    transport.loop = not transport.loop
+  elif what == "Click"
+    transport.click = not transport.click
+  elif what == "Tap"
+    transport.tap()
+  elif what == "Punch"
+    transport.punch = not transport.punch
+  elif what == "Undo"
+    history.undo()
+  end
+end
+function is_on(what)
+  if what == "Play"
+    return transport.playing
+  elif what == "Record"
+    return transport.recording
+  elif what == "Loop"
+    return transport.loop
+  elif what == "Click"
+    return transport.click
+  elif what == "Punch"
+    return transport.punch
+  end
+  return off
+end
+
+on pedal[i] pressed(v)
+  do_job(job(i))
+end
+# A pedal that stays down comes up with the next step, which counts as well.
+on pedal[i] released
+  if latching
+    do_job(job(i))
+  end
+end
+on push[i] pressed(v)
+  do_job(job(i))
+end
+show pedal[i] = is_on(job(i))
+show push[i] = is_on(job(i))

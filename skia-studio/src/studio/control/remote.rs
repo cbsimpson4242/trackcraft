@@ -51,7 +51,7 @@ pub enum Inner {
 }
 impl Place {
     /// The chain it is in, and what it is there.
-    fn split(self) -> (Way, Self) {
+    pub(super) fn split(self) -> (Way, Self) {
         let Self::Within(way, inner) = self else {
             return (Way::default(), self);
         };
@@ -106,6 +106,35 @@ pub fn places(l: &session::Lane) -> Vec<(Place, String)> {
     let mut out = vec![];
     walk(l, Way::default(), "", &mut out);
     out
+}
+/// A focus is a number in the list of devices. This is which one it was on, and
+/// in which version of the project.
+#[derive(Debug, Default)]
+pub struct Stay {
+    /// Version, track and number.
+    of: Option<(u64, usize, usize)>,
+    on: Option<Place>,
+}
+impl Stay {
+    /// The number of the same device in this version. It stays as it is where
+    /// that is gone, or where the focus was moved.
+    pub fn find(&mut self, s: &Session, id: u64, track: usize, device: usize) -> usize {
+        if self.of == Some((id, track, device)) {
+            return device;
+        }
+        let all = s.tracks.get(track).map_or(vec![], |t| places(&t.lane));
+        let of = |on: Place| all.iter().position(|p| p.0 == on);
+        let same = self.of.is_some_and(|x| (x.1, x.2) == (track, device));
+        let at = self.on.filter(|_| same).and_then(of).unwrap_or(device);
+        self.of = Some((id, track, at));
+        let last = all.len().saturating_sub(1);
+        self.on = all.get(at.min(last)).map(|p| p.0);
+        at
+    }
+    /// The track is another one by its number only.
+    pub fn moved(&mut self, track: usize) {
+        self.of.iter_mut().for_each(|of| of.1 = track);
+    }
 }
 /// The devices on one level.
 fn own(l: &session::Lane) -> Vec<(Place, String)> {
@@ -199,7 +228,7 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
     all
 }
 /// Whose parameter it is: the track's, or the project's.
-fn owner_of(track: usize, param: &Param) -> Owner {
+pub fn owner_of(track: usize, param: &Param) -> Owner {
     match param {
         p if p.project() => Owner::PROJECT,
         _ => Owner::Track(track),
@@ -396,6 +425,12 @@ impl Studio {
         let all = places(l);
         let at = self.control.focus.device.min(all.len().checked_sub(1)?);
         all.into_iter().nth(at)
+    }
+    /// Keep the focus on its device where others came or went ahead of it.
+    pub(super) fn remote_stay(&mut self) {
+        let (s, control) = (&self.now, &mut self.control);
+        let at = control.focus.device;
+        control.focus.device = control.stay.find(&s.session, s.id, s.track, at);
     }
     pub(super) fn remote_pages(&self) -> Vec<Page> {
         let place = self.remote_place().map(|p| p.0);

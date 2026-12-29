@@ -22,19 +22,41 @@ pub mod external;
 pub mod mapping;
 #[path = "control/mcu.rs"]
 pub mod mcu;
+#[path = "control/net.rs"]
+pub mod net;
 #[path = "control/pages.rs"]
 pub mod pages;
+#[cfg(test)]
+#[path = "control/place_tests.rs"]
+mod place_tests;
+#[path = "control/places.rs"]
+pub mod places;
 #[path = "control/ports.rs"]
 pub mod ports;
 #[path = "control/profile.rs"]
 pub mod profile;
+#[path = "control/reach.rs"]
+pub mod reach;
+#[path = "control/reference.rs"]
+pub mod reference;
 #[path = "control/remote.rs"]
 pub mod remote;
+#[path = "control/script.rs"]
+pub mod script;
+#[path = "control/station_pages.rs"]
+pub mod station_pages;
+#[cfg(test)]
+#[path = "control/station_tests.rs"]
+mod station_tests;
+#[path = "control/stations.rs"]
+pub mod stations;
 #[path = "control/surface.rs"]
 pub mod surface;
 #[cfg(test)]
 #[path = "control/tests.rs"]
 mod tests;
+#[path = "control/walk.rs"]
+pub mod walk;
 
 use mapping::{Assembler, Grip, Move, Probe, Value};
 use ports::{Change, Heard, Ports};
@@ -99,10 +121,15 @@ pub struct Control {
     learn: Option<Learn>,
     fresh: Option<Fresh>,
     pub focus: remote::Focus,
+    stay: remote::Stay,
     /// The page of the device in focus while surfaces are brought up to date,
     /// which look at it many times.
     glance: Option<(session::control::Page, usize, usize)>,
     pub page: pages::Page,
+    /// Addresses of settings, as scripts and the network name them.
+    book: reach::Book,
+    pub stations: stations::Stations,
+    pub net: net::host::Net,
     pub click: bool,
     /// What the threads for clock and instruments were told last.
     clocked: Vec<String>,
@@ -131,8 +158,12 @@ impl Default for Control {
             learn: None,
             fresh: None,
             focus: Default::default(),
+            stay: Default::default(),
             glance: None,
             page: Default::default(),
+            book: Default::default(),
+            stations: Default::default(),
+            net: Default::default(),
             click: false,
             clocked: vec![],
             routed: vec![],
@@ -151,12 +182,17 @@ impl Control {
         self.fresh = None;
         self.glance = None;
         self.focus = Default::default();
+        self.stay = Default::default();
         self.grips.retain(|spot, _| spot.scope != Scope::Project);
         self.units.iter_mut().for_each(surface::Unit::moved_on);
+        self.book = Default::default();
+        self.stations.moved_on();
+        self.net.moved_on();
     }
 }
 impl Drop for Control {
     fn drop(&mut self) {
+        self.stations.leave();
         self.units.iter_mut().for_each(surface::Unit::leave);
     }
 }
@@ -198,6 +234,7 @@ impl Studio {
                 }
             }
         }
+        self.stations_load();
         self.control.ports.watch();
     }
     fn control_file(&self) -> Option<PathBuf> {
@@ -254,6 +291,7 @@ impl Studio {
     /// Bring ports, clock, instruments and surfaces in line with their
     /// settings and with what is plugged in.
     pub(super) fn control_connect(&mut self) -> Result<()> {
+        self.stations_ports();
         let changes = self.control.ports.sync();
         for change in changes {
             match change {
@@ -279,6 +317,7 @@ impl Studio {
             self.follow_begin();
         }
         self.instruments_connect();
+        self.stations_connect();
         self.surfaces_connect();
         Ok(())
     }
@@ -407,17 +446,24 @@ impl Studio {
         }
         let heard = self.control.ports.drain();
         let mut notes = vec![];
+        self.stations_system();
         for h in heard {
             let (roles, id) = {
                 let p = &self.control.ports;
                 (p.role(h.slot), p.id_of(h.slot).to_string())
             };
-            let learning = self.control.learn.is_some() && (roles.surface || roles.notes);
+            let scripted = self.control.stations.hears(&id);
+            let mine = roles.surface || roles.notes || scripted;
+            let learning = self.control.learn.is_some() && mine;
             if !learning {
                 self.sway_midi(h.message, &id, h.at.elapsed());
             }
             let used = (roles.surface || learning) && self.control_message(&h, &id);
-            if used || !roles.notes {
+            // A mapping goes before a script, and a script before the notes.
+            let used = used || (scripted && self.station_message(&h, &id));
+            let played = self.stations_notes().into_iter();
+            notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
+            if used || !(roles.notes || self.control.stations.plays(&id)) {
                 continue;
             }
             self.control
@@ -428,7 +474,12 @@ impl Studio {
             // Keys of a port that has gone would sound for ever.
             self.midi_hush();
         }
+        self.remote_stay();
+        let far = self.net_tick();
+        self.stations_tick();
         self.surfaces_show();
+        let played = self.stations_notes().into_iter().chain(far);
+        notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
         notes.extend(self.playing.drain());
         notes
     }

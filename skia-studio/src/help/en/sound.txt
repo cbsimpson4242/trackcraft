@@ -174,8 +174,8 @@ With the keyboard, <modulator.target-next> goes from knob to knob, and <modulato
 
 # page.controllers
 title: Controllers and learning
-see: page.ports, page.mappings, page.remotes, page.track-midi
-Knobs, faders, pads and keys of MIDI devices can play notes, move settings and run the transport. What a message does is looked up in this order: a mapping of the project, one for all projects, one of the port’s profile, then the profile itself. What is left over plays notes.
+see: page.ports, page.mappings, page.remotes, page.track-midi, page.stations, guide.controller
+Knobs, faders, pads and keys of MIDI devices can play notes, move settings and run the transport. What a message does is looked up in this order: a mapping of the project, one for all projects, one of the port’s profile, then the profile itself or the [page.stations|script] that drives the device. What is left over plays notes.
 To learn a control, put the focus on a setting, press <control.learn>, and move a knob on the device. For a plug-in, turn the parameter in its own window first and use <control.learn-last>.
 If notes hang, <midi.panic> lets go of all of them, here and on instruments outside.
 ! control.* midi.panic

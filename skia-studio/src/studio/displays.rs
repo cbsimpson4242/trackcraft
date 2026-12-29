@@ -220,7 +220,7 @@ pub(super) fn page_name(tab: Tab, inset: Inset) -> String {
 /// A page of a later version is left out.
 pub(super) fn page_of(name: &str) -> Option<(Tab, Inset)> {
     let named = |i: &Inset| i.name().is_some_and(|n| n.to_lowercase() == name);
-    if let Some(inset) = Inset::ALL.into_iter().find(named) {
+    if let Some(inset) = Inset::all().find(named) {
         return Some((inset.tab()?, inset));
     }
     let tab = match name {

@@ -478,6 +478,22 @@ impl Studio {
         let base = self.now.clone();
         self.hold(base, owner, param, v, Hold::Brief, at.saturating_sub(late));
     }
+    /// The same for a control that knows when a finger is on it. It holds on
+    /// until `let_go_of`.
+    pub(in crate::studio) fn controller_held(
+        &mut self,
+        owner: Owner,
+        param: Param,
+        v: f32,
+        ago: Duration,
+    ) {
+        let Some(at) = self.play.as_ref().map(|p| p.position()) else {
+            return;
+        };
+        let late = (ago.as_secs_f64() * RATE as f64) as u64;
+        let base = self.now.clone();
+        self.hold(base, owner, param, v, Hold::Drag, at.saturating_sub(late));
+    }
 }
 
 /// The only difference between two sessions, if that is one parameter.

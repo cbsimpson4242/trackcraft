@@ -9,7 +9,7 @@ const LINE: f32 = 16.;
 const TAG: f32 = 104.;
 
 /// Words in lines of a width. A word that is too long gets a line of its own.
-fn wrap(d: &Draw<'_>, text: &str, width: f32) -> Vec<String> {
+pub(super) fn wrap(d: &Draw<'_>, text: &str, width: f32) -> Vec<String> {
     let mut out = vec![String::new()];
     for word in text.split_whitespace() {
         let last = out.last_mut().unwrap();

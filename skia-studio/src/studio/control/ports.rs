@@ -314,6 +314,8 @@ pub struct Ports {
     /// In a lasting order: channels of notes are counted by position.
     open: Vec<Option<Open>>,
     lost: bool,
+    /// Ports that scripts read and write, whatever their roles.
+    pub scripted: BTreeMap<String, (bool, bool)>,
 }
 impl Default for Ports {
     fn default() -> Self {
@@ -329,6 +331,7 @@ impl Ports {
             setups: BTreeMap::new(),
             open: vec![],
             lost: false,
+            scripted: BTreeMap::new(),
         }
     }
     /// Look for ports from now on, away from the interface.
@@ -441,21 +444,25 @@ impl Ports {
                 o.trouble = Some(("Disconnected".into(), Instant::now()));
                 (o.input, o.out) = (None, None);
             }
-            if !roles.any() {
+            let own = self.scripted.get(&o.id).copied().unwrap_or_default();
+            let (reads, writes) = (roles.reads() || own.0, roles.writes() || own.1);
+            if !reads && !writes {
                 *slot = None;
                 continue;
             }
-            if !roles.reads() {
+            if !reads {
                 o.input = None;
             }
-            if !roles.writes() {
+            if !writes {
                 o.out = None;
             }
         }
         for p in self.known.clone() {
             let setup = self.setup(&p.id);
             let roles = setup.roles;
-            let want = (roles.reads() && p.input, roles.writes() && p.output);
+            let own = self.scripted.get(&p.id).copied().unwrap_or_default();
+            let (reads, writes) = (roles.reads() || own.0, roles.writes() || own.1);
+            let want = (reads && p.input, writes && p.output);
             if want == (false, false) {
                 continue;
             }
@@ -623,6 +630,12 @@ pub mod memory {
         received: Vec<(Instant, Vec<u8>)>,
         /// Counts how often it was plugged in. Old cables stay dead.
         plugged: usize,
+        /// Whoever reads has come back for more since the last bytes, and found
+        /// none. By then it is done with them.
+        done: bool,
+        /// How long a reader is kept after it has taken bytes, as on a machine
+        /// that is busy with other things.
+        slow: Duration,
     }
     /// The far ends of all cables.
     #[derive(Clone, Default)]
@@ -638,13 +651,18 @@ pub mod memory {
     }
     impl Read for End {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            self.with(|d| {
+            let (n, slow) = self.with(|d| {
                 let n = buf.len().min(d.sent.len());
                 for (to, from) in buf.iter_mut().zip(d.sent.drain(..n)) {
                     *to = from;
                 }
-                n
-            })
+                d.done |= n == 0;
+                (n, d.slow)
+            })?;
+            if n > 0 && !slow.is_zero() {
+                std::thread::sleep(slow);
+            }
+            Ok(n)
         }
     }
     impl Write for End {
@@ -669,11 +687,17 @@ pub mod memory {
         }
         pub fn send(&self, id: &str, bytes: &[u8]) {
             let mut all = self.0.lock().unwrap();
-            all.get_mut(id).unwrap().sent.extend(bytes);
+            let d = all.get_mut(id).unwrap();
+            d.sent.extend(bytes);
+            d.done = false;
         }
-        /// Bytes from the device that nobody has read yet.
-        pub fn pending(&self, id: &str) -> usize {
-            self.0.lock().unwrap()[id].sent.len()
+        /// Whether whoever reads has taken every byte and handed on what they
+        /// mean. A cable that nobody reads is never done.
+        pub fn done(&self, id: &str) -> bool {
+            self.0.lock().unwrap()[id].done
+        }
+        pub fn slow(&self, id: &str, by: Duration) {
+            self.0.lock().unwrap().get_mut(id).unwrap().slow = by;
         }
         /// Every byte the device has been sent since the last call.
         pub fn take(&self, id: &str) -> Vec<u8> {

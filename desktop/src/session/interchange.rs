@@ -56,7 +56,7 @@ fn closest(all: impl Iterator<Item = u32>, rgb: u32) -> u8 {
 }
 
 /// The colour of a track or folder: the one it chose, or that of its position.
-fn hue_rgb(choice: u8, place: usize) -> u32 {
+pub fn hue_rgb(choice: u8, place: usize) -> u32 {
     let own = usize::from(choice);
     match own.checked_sub(PALETTE.len() + 1) {
         _ if own == 0 => TRACKS[place % TRACKS.len()],
@@ -65,7 +65,7 @@ fn hue_rgb(choice: u8, place: usize) -> u32 {
     }
 }
 /// The closest colour that a track or folder can choose.
-fn nearest_hue(rgb: u32) -> u8 {
+pub fn nearest_hue(rgb: u32) -> u8 {
     closest((1..=folders::MAX_HUE).map(|c| hue_rgb(c, 0)), rgb)
 }
 

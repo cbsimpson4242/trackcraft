@@ -49,6 +49,12 @@ pub enum What {
     Device(session::rig::Way, nest::tree::Item),
     /// Name of an arrangement of windows. True for another in place of the old.
     Displays(bool),
+    /// Network addresses that a controller script may use.
+    Allowed(u64),
+    /// Text for a setting of a controller script.
+    Station(u64, usize),
+    /// Port that network control listens at.
+    Listen,
 }
 pub struct Entry {
     pub what: What,
@@ -95,6 +101,7 @@ impl Studio {
             | What::Manual
             | What::LibraryFolder
             | What::MoreFolder => 1024,
+            What::Allowed(_) => 400,
             _ => 80,
         };
         self.desk.entry = Some(Entry {
@@ -197,6 +204,7 @@ impl Studio {
             What::Creator => self.creator_set(text),
             What::Device(way, item) => self.nest_name(*way, *item, text),
             What::Displays(again) => self.profile_named(*again, text),
+            What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
         }
     }
 

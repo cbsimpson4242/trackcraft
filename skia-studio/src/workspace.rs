@@ -26,6 +26,8 @@ mod audio;
 pub mod browser;
 #[path = "workspace/comment.rs"]
 mod comment;
+#[path = "workspace/controllers.rs"]
+mod controllers;
 #[path = "workspace/curve.rs"]
 mod curve;
 #[path = "workspace/device.rs"]
@@ -1821,6 +1823,9 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
+            if let Some(p) = v.studio.control_panel() {
+                return controllers::draw(d, v, &p, w, y, h);
+            }
             if let Some(n) = v.note.as_ref().filter(|n| notefx::draws(n)) {
                 return notefx::draw(d, v, n, w, y, h);
             }
@@ -1848,7 +1853,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
-    tiles(d, v, w, y, h, NARROW);
+    tiles(d, v, w, y, h, NARROW, MANY);
 }
 /// Height of a control and of the cards that hold them.
 fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
@@ -1859,11 +1864,11 @@ fn row_height(v: &View<'_>, h: f32) -> (f32, f32) {
 }
 /// The controls of a page over a width that starts at the left edge.
 fn cards(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
-    tiles(d, v, w, y, h, 0.);
+    tiles(d, v, w, y, h, 0., MANY);
 }
 /// The same with cards that share a column where they would be narrower than
-/// `least`.
-fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
+/// `least`, as long as there are more columns than `many`.
+fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32, many: usize) {
     // Consecutive tools with one heading share a card, keeping their indices.
     let mut groups: Vec<Vec<(usize, &Tool)>> = vec![];
     for (i, tool) in v.tools.iter().enumerate() {
@@ -1879,7 +1884,7 @@ fn tiles(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32, least: f32) {
     let most = columns.iter().map(|c| rows(c)).max().unwrap_or(0);
     // What is left for a row below so many headings.
     let share = |cards: usize, rows: usize| (h - 6. - 42. * cards as f32) / rows as f32;
-    while columns.len() > MANY && wide(columns.len()) < least {
+    while columns.len() > many && wide(columns.len()) < least {
         let both = |i: &usize| rows(&columns[*i]) + rows(&columns[*i + 1]);
         let cards = |i: &usize| columns[*i].len() + columns[*i + 1].len();
         let fits = |i: &usize| both(i) <= most || share(cards(i), both(i)) >= LOW;

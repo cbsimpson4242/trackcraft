@@ -261,6 +261,11 @@ pub enum Pad {
     Recording,
     Stopping,
 }
+impl Pad {
+    pub fn name(self) -> &'static str {
+        PADS[self as usize]
+    }
+}
 const PADS: [&str; 7] = [
     "empty",
     "armed",

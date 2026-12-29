@@ -64,10 +64,10 @@ impl Studio {
     /// One tap of the tempo. From the second on, the section under the
     /// playhead follows, and all taps in a row are one step to undo.
     pub fn tap_tempo(&mut self) -> Result<()> {
-        ensure!(!self.following(), pace::FOLLOWING);
         self.tap_at(Instant::now())
     }
     pub(super) fn tap_at(&mut self, now: Instant) -> Result<()> {
+        ensure!(!self.following(), pace::FOLLOWING);
         let Some(bpm) = self.manners.taps.tap(now) else {
             self.status = "Tap on, at least once more".into();
             return Ok(());

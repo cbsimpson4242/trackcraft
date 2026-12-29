@@ -114,6 +114,14 @@ impl Taking {
     }
 }
 
+pub(super) const HERE: &str =
+    "This starts plug-ins or opens files, so it is used at the computer itself";
+/// Whether a result can be used by somebody who is not here: a preset without
+/// plug-ins, or a sample.
+pub(super) fn harmless(i: &Item) -> bool {
+    let kind = matches!(i.what, What::Preset(_) | What::Sample);
+    kind && i.needs.is_empty() && !matches!(i.origin, Origin::Offered(..))
+}
 /// Read what an entry stands for. `timed` are the sections of the song and the
 /// frame it is for, if a sample is to follow them.
 fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
@@ -444,8 +452,22 @@ impl Studio {
         let here = self
             .device_here()
             .context("Open the page of a device first")?;
+        self.browser_replace_at(here)
+    }
+    pub(in crate::studio) fn browser_replace_at(&mut self, here: (Site, Which)) -> Result<()> {
+        self.editable()?;
         let goal = self.goal_for(here)?;
         self.browser_show(Place::Popup, Some(goal))
+    }
+    /// A row of the list of devices of any track.
+    pub(in crate::studio) fn device_in(
+        &self,
+        track: usize,
+        (way, item): (Way, Entry),
+    ) -> Option<(Site, Which)> {
+        let owner = Owner::Track(track);
+        let (way, which) = which_at(self.lane_of((owner, way).into())?, way, item)?;
+        Some(((owner, way).into(), which))
     }
     pub fn browser_replace_pad(&mut self) -> Result<()> {
         self.editable()?;
@@ -1222,14 +1244,24 @@ impl Studio {
 
     /// The next or previous preset for the device in focus.
     pub fn preset_step(&mut self, d: i32) -> Result<()> {
+        let here = self
+            .device_here()
+            .context("Open the page of a device first")?;
+        self.preset_step_at(here, d, false)
+    }
+    /// The same for any device. Somebody who is not here, over the network, only
+    /// comes by presets without plug-ins.
+    pub(in crate::studio) fn preset_step_at(
+        &mut self,
+        (site, which): (Site, Which),
+        d: i32,
+        far: bool,
+    ) -> Result<()> {
         self.editable()?;
         ensure!(
             self.browser.take.load.is_none(),
             "Wait for the last one to load"
         );
-        let (site, which) = self
-            .device_here()
-            .context("Open the page of a device first")?;
         self.browser_start();
         let rack = self.now.session.rack(site, which)?;
         let kind = session::preset::content::kind_of(&rack, which);
@@ -1239,6 +1271,7 @@ impl Studio {
         let mine = |i: &&Arc<Item>| {
             i.what == What::Preset(kind)
                 && i.trouble.is_none()
+                && (!far || harmless(i))
                 && match which {
                     Which::Patch | Which::All => true,
                     // A container also names what is in it.

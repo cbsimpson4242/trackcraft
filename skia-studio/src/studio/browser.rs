@@ -233,6 +233,9 @@ pub struct Browser {
     listed: u64,
     /// The result to stay on when the next answer comes.
     stay: Option<String>,
+    /// The result was chosen by somebody who is not here, over the network. No
+    /// plug-in starts for it.
+    pub(super) far: bool,
     /// The result that was heard or tried last.
     pub(super) heard: Option<String>,
     settled: Option<Instant>,
@@ -287,6 +290,7 @@ impl Default for Browser {
             hear: Default::default(),
             keep: Default::default(),
             slots: Default::default(),
+            far: false,
         }
     }
 }
@@ -676,6 +680,12 @@ impl Studio {
         self.trial_end();
         self.hear_stop();
         let b = &mut self.browser;
+        if b.goal.is_some() {
+            // What fits one place would hide everything else the next time.
+            b.filter = Default::default();
+            b.marked.clear();
+            (b.at, b.top, b.stay) = (0, 0, None);
+        }
         (b.shown, b.keys, b.goal, b.carry) = (None, false, None, None);
         self.status = "Browser closed".into();
         Ok(())
@@ -778,7 +788,7 @@ impl Studio {
         kept
     }
     /// The chosen result is another one.
-    fn browser_step(&mut self) {
+    pub(super) fn browser_step(&mut self) {
         self.browser.sure = None;
         let shown = self.browser_shown_rows();
         let b = &mut self.browser;
@@ -792,14 +802,89 @@ impl Studio {
         let Some(item) = self.browser.item().cloned() else {
             return Ok(());
         };
-        if self.browser.shown == Some(Place::Popup) && self.browser.goal.is_some() {
-            self.browser.heard = Some(item.id.clone());
-            return self.trial_begin(item);
+        let tries = self.browser_tries();
+        if !tries && !self.prefs.set.browser.hear {
+            return Ok(());
         }
-        if self.prefs.set.browser.hear {
-            self.hear_item(item)?;
+        ensure!(!self.browser.far || take::harmless(&item), take::HERE);
+        match tries {
+            true => {
+                self.browser.heard = Some(item.id.clone());
+                self.trial_begin(item)
+            }
+            false => self.hear_item(item),
         }
+    }
+    /// Whether what is chosen sits in place of a device for a try.
+    fn browser_tries(&self) -> bool {
+        self.browser.shown == Some(Place::Popup) && self.browser.goal.is_some()
+    }
+
+    // ---------------------------------------------- from scripts and clients
+
+    /// Have it on show for a controller, which leaves the keys to whoever
+    /// types. `far` is for somebody who is not here.
+    pub(super) fn browser_reach(&mut self, far: bool) -> Result<()> {
+        ensure!(
+            self.browser.form.is_none(),
+            "Finish what is being typed in the browser first"
+        );
+        if self.browser.shown.is_none() {
+            self.browser_show(Place::Panel, None)?;
+            self.browser.keys = false;
+        }
+        self.browser.far = far;
         Ok(())
+    }
+    /// Search for a text in place of what was searched for.
+    pub(super) fn browser_look_for(&mut self, text: &str) {
+        let new: String = text.chars().filter(|c| !c.is_control()).collect();
+        let new: String = new.trim().chars().take(LONGEST).collect();
+        self.browser.fresh = false;
+        self.browser.focus = RESULTS;
+        if new != self.browser.filter.text {
+            self.browser.filter.text = new;
+            self.browser_asks_anew();
+        }
+    }
+    /// Choose a result by its place in the list.
+    pub(super) fn browser_choose(&mut self, at: usize) {
+        self.browser.focus = RESULTS;
+        let last = self.browser.count().saturating_sub(1);
+        if at.min(last) != self.browser.at {
+            self.browser.at = at.min(last);
+            self.browser_step();
+        }
+    }
+    /// Hear the chosen result, or have it in place of the device that the window
+    /// was opened for.
+    pub(super) fn browser_try(&mut self) -> Result<()> {
+        let item = self.browser.item().cloned();
+        let item = item.context("Choose a result first")?;
+        ensure!(!self.browser.far || take::harmless(&item), take::HERE);
+        self.browser.settled = None;
+        self.browser.heard = Some(item.id.clone());
+        match self.browser_tries() {
+            true => self.trial_begin(item),
+            false => self.hear_item(item),
+        }
+    }
+    /// Use it. The panel stays.
+    pub(super) fn browser_commit(&mut self) -> Result<()> {
+        let item = self.browser.item();
+        let safe = item.is_none_or(|i| take::harmless(i));
+        ensure!(!self.browser.far || safe, take::HERE);
+        self.browser_use(false)
+    }
+    /// Put back what was there, or stop what is heard.
+    pub(super) fn browser_cancel(&mut self) -> Result<()> {
+        match self.browser.shown {
+            Some(Place::Popup) => self.browser_key(Key::Close),
+            _ => {
+                self.hear_stop();
+                Ok(())
+            }
+        }
     }
 
     // ----------------------------------------------------------------- keys
@@ -809,6 +894,7 @@ impl Studio {
             self.form_type(text);
             return Ok(());
         }
+        self.browser.far = false;
         let before = self.browser.filter.text.clone();
         if std::mem::take(&mut self.browser.fresh) {
             self.browser.filter.text.clear();
@@ -826,6 +912,7 @@ impl Studio {
             return self.form_key(k);
         }
         ensure!(self.browser.shown.is_some(), "Open the browser first");
+        self.browser.far = false;
         let fresh = std::mem::take(&mut self.browser.fresh);
         let page = self.browser_shown_rows().max(2) as i32 - 1;
         let columns = self.browser.focus < RESULTS;
@@ -1065,6 +1152,7 @@ impl Studio {
 
     pub(super) fn browser_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
         self.browser_takes_keys();
+        self.browser.far = false;
         if self.browser.form.is_some() {
             return self.form_press(part);
         }

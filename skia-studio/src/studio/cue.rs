@@ -278,6 +278,14 @@ impl Studio {
         let bus = buses.first().and_then(|id| s.routing.bus(*id));
         let now = first.or(bus.map(|b| b.side));
         let side = Side::next(now.context("Select a strip first")?, d);
+        self.side_set((tracks, buses), side)
+    }
+    /// Put these on a side of the crossfader, or on neither.
+    pub(super) fn side_set(
+        &mut self,
+        (tracks, buses): (&[usize], &[u16]),
+        side: Option<Side>,
+    ) -> Result<()> {
         self.strips_change("Crossfader side", |s| {
             for i in tracks {
                 if let Some(t) = s.tracks.get_mut(*i) {

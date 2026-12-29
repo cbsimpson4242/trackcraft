@@ -1,0 +1,79 @@
+area: Controllers
+order: 27
+
+# page.stations
+title: Controllers page
+see: guide.controller, guide.script-language, guide.script-functions, guide.places, page.network, page.controllers, page.ports
+Devices that a script drives. A script is a text file that says what the buttons, knobs, faders and pads of a device send, what they do here, and what its lights, motors and displays show. The program has five of them for common kinds of device, and you can write your own: see [guide.controller|Teach the program your controller].
+“Add” takes the next MIDI port that has none. Choose the script that fits the device with “Script”, and the ports with “Listens to” and “Speaks to”. Several controllers can run at once, with the same script or with others.
+“Looks at” says what a script finds under the cursor track. At first that is the selected track and the device in focus. With its own, a controller has a track that nothing else moves, and those that are set to share one go together.
+“Match ports” gives a script to a new port by itself, if the script says that it knows the device. The scripts of the program know none, so they are always chosen by hand. A controller that you remove is not matched again.
+## When something is wrong
+Errors are on the right, with the line of the script. A script that you change is read again as soon as you save it. If there is a mistake in it, the one before goes on until it is mended. What goes wrong while a script runs ends only what it was about to do. A script that never comes to an end is stopped, and starts again with “Reload”. Nothing that a script does can stop the sound.
+Below the errors are the messages that come in and go out, and what the script has written to the log. “Lines” chooses some of them, “Hold” keeps them still, and “Scroll” goes back.
+## Settings of a script
+A script can have settings of its own, such as the number of its first knob. They are under “Settings of the script”, take effect at once, and are kept with the settings of the program.
+## Together with learned controls
+A control that you have learned goes first, also on a port with a script. What the script has no use for plays notes if “Notes” is on for the port, or if the script says so. A port with a script has no other profile while it runs.
+! go.controllers controllers.reload
+
+# page.network
+title: Network control page
+see: guide.addresses, guide.places, page.stations, guide.command-ids
+Other programs, and tablets with a layout of buttons and faders, can move this program with Open Sound Control. Messages are sent to a port of this computer, over UDP. It is off until you turn on “Listen”.
+At first only programs on this computer are heard. Turn “Who may reach it” to any computer for a tablet or another machine.
+## Before you let other computers in
+There is no password. Every computer and phone in the same network can then play, stop, change and delete things in your open projects, and nobody is asked first. Do this only in a network that you trust, never in a public one, and turn it off afterwards. Messages can never open or write project files, start plug-ins that a preset brings, or change these settings. In the browser they can use samples and presets without plug-ins. Anything else is used at the computer itself.
+## Finding an address
+Move a setting anywhere in the program, then press “Last moved”: its address appears at the foot of the window. All others are in [guide.places|What scripts and messages can reach].
+## When nothing happens
+“Packets” counts what was understood. If it stays at zero, the messages go to another port or computer, or something between the two holds them back. “Ignored” counts packets that are malformed or too large. An address that does not exist is answered with /error and the reason. If “State” says that listening is not possible, another program has the port: choose another number.
+! go.network network.toggle
+
+# guide.controller
+title: Teach the program your controller
+see: page.stations, guide.script-language, guide.script-functions, guide.places, page.ports, page.controllers
+For a few knobs, learning is enough: see [page.controllers|Controllers and learning]. Write a script when a device has lights or a display, when its buttons change what others do, or when it should always work, in every project. It takes a text editor and no knowledge of programming to begin.
+## See what the device sends
+- Connect the device and open the controllers page with <go.controllers>.
+- Choose “Add”, and the port of the device under “Listens to”.
+- Move each control once and watch the lines on the right. A knob may show CC 20 with a value, a pad a note that goes down and up.
+- Write down the number of each control. If a knob shows only 1 and 127, or 65 and 63, it has no ends: it is an encoder.
+## Begin with a script that works
+- Choose the script that is nearest to your device under “Script”. The eight knobs are the shortest.
+- Press “Edit a copy”. The copy is a file in the folder “controllers” beside the settings of the program, and its place is said at the foot of the window.
+- Open that file in any text editor. Change the numbers to those that you wrote down, and save. The program reads it at once.
+## A small script
+This one has four knobs for the volumes of four tracks, buttons that mute them and light up, and a button that plays. Lines that begin with # are notes for people.
+- name "My small desk"
+- match port "small desk"
+- knob volume[4] cc 20 + i
+- button silence[4] note 35 + i
+- light silence
+- button go note 48
+- bind volume[i] to bank.track[i].level
+- bind silence[i] to bank.track[i].mute
+- bind go to transport.play
+A name with a number in brackets is a row of controls. In its line, i counts from 1 to that number, so the knobs send CC 21 to 24. The word match lets the program find the device by a part of its port name.
+A line with bind ties a control to something in the program, both ways: the light of a button shows whether the track is muted, whoever muted it.
+## Do more than one thing
+When a line with bind is not enough, say what should happen:
+- on go pressed(velocity)
+- notify("Off we go")
+- end
+Everything between on and end is done from top to bottom. All words, controls and events are in [guide.script-language|The language of scripts], and all places in the program in [guide.places|What scripts and messages can reach].
+## Give buttons a second meaning
+Put lines into a mode, and change it with enter. A layer holds for as long as something does, such as a button that is down. Whatever a mode or layer says goes before the lines outside of it.
+## Lights, rings, motors and displays
+Say what a light is told with show: a number, on or off, or a name from a table of colors. The program works the line out again all the time and sends it when the value changes. For messages that only this device knows, write its bytes with sysex. They are in the manual of the device, often under the name of system exclusive messages.
+## Devices within devices
+The cursor device can go into a container and out again. device.into and device.out do that, device.next_beside stays in the same chain, and device.next_chain goes to the next layer. The knobs follow, so the same eight work at any depth.
+A line such as bind go to device.into is all that a button needs for it.
+## Choose sounds without the mouse
+device.next_preset changes the sound of the cursor device. For a choice, device.replace opens the browser: turn through the results with browser.next, and each is tried in place. browser.commit keeps it, and browser.cancel brings the old sound back.
+## A window for the pages
+With several windows, window.pages = 2 lets every page that the script asks for open in the second one. The other windows stay as they are.
+## Knobs that stand somewhere else
+A knob without a motor or lights does not know when you choose another track. With takeover you say what happens then: jump goes there at once, pickup waits until the knob comes by, and scale lets both meet at the end.
+## If it does not work
+Read the error at the top right of the page. It has the number of the line, and often what may have been meant. With log you can write any value among the messages.

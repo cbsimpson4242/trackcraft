@@ -23,7 +23,7 @@ pub mod commands;
 #[path = "studio/comment.rs"]
 pub mod comment;
 #[path = "studio/control.rs"]
-mod control;
+pub(crate) mod control;
 #[path = "studio/controls.rs"]
 pub mod controls;
 #[path = "studio/cue.rs"]

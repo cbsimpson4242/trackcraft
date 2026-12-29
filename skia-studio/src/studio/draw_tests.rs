@@ -473,7 +473,6 @@ fn newer_pages_fit_every_layout_with_and_without_the_inspector() -> Result<()> {
         modular,
         sound::{self, Kind as Sound},
     };
-    use control::pages::Kind as Page;
     for size in ALL {
         let mut a = stage()?;
         let t = 2;
@@ -488,7 +487,7 @@ fn newer_pages_fit_every_layout_with_and_without_the_inspector() -> Result<()> {
                 if a.layout.side_open() != side {
                     a.layout_side()?;
                 }
-                for page in [Page::Ports, Page::Mappings, Page::Remote, Page::Track] {
+                for page in control::pages::KINDS {
                     a.open_control(page)?;
                     look(&mut a, size);
                     inside(&a, size);

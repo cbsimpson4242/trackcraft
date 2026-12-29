@@ -1,0 +1,230 @@
+# Sixty-four pads in eight rows: clips, notes in a scale, or drums. A row of
+# eight buttons above changes between them, and a column on the right launches
+# scenes.
+
+name "Grid of 64 pads"
+about "Launches clips, plays notes in a scale, or plays the drum machine, with colors for all of it"
+
+setting numbering = "Rows of ten" of "Rows of ten", "In a row" "Numbers of the pads"
+setting first = 36 from 0 to 64 "First pad, if in a row"
+setting layout = "Fourths" of "Fourths", "Thirds", "Only the scale" "Layout of notes"
+setting from_project = on "Key of the project"
+setting own_root = 0 from 0 to 11 "Root without it"
+setting own_scale = "Minor" "Scale without it"
+setting lean = on "Pressure plays"
+
+# Pads are counted from the top left, as they are read.
+function column(n)
+  return (n - 1) % 8 + 1
+end
+function row(n)
+  return floor((n - 1) / 8) + 1
+end
+function pad_note(n)
+  if numbering == "Rows of ten"
+    return 10 * (9 - row(n)) + column(n)
+  end
+  return first + 8 * (8 - row(n)) + column(n) - 1
+end
+
+pad square[64] note pad_note(i) pressure
+button scene_key[8] cc 10 * (9 - i) + 9
+button up_key cc 91
+button down_key cc 92
+button left_key cc 93
+button right_key cc 94
+button to_clips cc 95
+button to_notes cc 96
+button to_drums cc 97
+button stop_key cc 98
+
+# Numbers of colors that many grids share. Those without a color of their own
+# only have a name. On channel 2 a pad blinks, on channel 3 it glows.
+colors shades
+  off = 0
+  dim = 1
+  white = 3 "#ffffff"
+  red = 5 "#ff0000"
+  orange = 9 "#ff7f00"
+  yellow = 13 "#ffff00"
+  lime = 17 "#7fff00"
+  green = 21 "#00ff00"
+  mint = 29 "#00ff7f"
+  cyan = 37 "#00ffff"
+  sky = 41 "#007fff"
+  blue = 45 "#0000ff"
+  violet = 49 "#7f00ff"
+  pink = 53 "#ff00ff"
+  rose = 57 "#ff007f"
+  playing = 21 channel 3
+  queued = 21 channel 2
+  recording = 5 channel 3
+  stopping = 5 channel 2
+  armed = 7
+  on = 21
+end
+light square colors shades
+light scene_key colors shades
+light up_key colors shades
+light down_key colors shades
+light left_key colors shades
+light right_key colors shades
+light to_clips colors shades
+light to_notes colors shades
+light to_drums colors shades
+light stop_key colors shades
+
+show to_clips = choose(mode_name() == "clips", "white", "dim")
+show to_notes = choose(mode_name() == "keys_played", "white", "dim")
+show to_drums = choose(mode_name() == "drums_played", "white", choose(drums.ready, "dim", "off"))
+show stop_key = "red"
+on to_clips pressed(v)
+  enter clips
+end
+on to_notes pressed(v)
+  enter keys_played
+end
+on to_drums pressed(v)
+  enter drums_played
+end
+bind stop_key to grid.stop
+bind scene_key[i] to grid.row[i].launch
+show scene_key[i] = clip_light(grid.row[i].state, "dim")
+
+# ------------------------------------------------------------------- clips
+
+function clip_light(state, color)
+  if state == "loaded"
+    return color
+  elif state == "empty" or state == none
+    return "off"
+  end
+  return state
+end
+mode clips
+  bind square[i] to grid.cell[column(i)][row(i)].press
+  show square[i] = clip_light(grid.cell[column(i)][row(i)].state, grid.cell[column(i)][row(i)].color)
+  on up_key pressed(v)
+    grid.move(0, -1)
+  end
+  on down_key pressed(v)
+    grid.move(0, 1)
+  end
+  on left_key pressed(v)
+    grid.move(-1, 0)
+  end
+  on right_key pressed(v)
+    grid.move(1, 0)
+  end
+  show up_key = choose(grid.scene > 1, "white", "off")
+  show down_key = choose(grid.scene + 8 <= scenes.count, "white", "off")
+  show left_key = choose(grid.track > 1, "white", "off")
+  show right_key = choose(grid.track + 8 <= tracks.count, "white", "off")
+end
+
+# ------------------------------------------------------------------- notes
+
+let start = 36
+# The key that each pad began, which is what it lets go of later on.
+let held = list(64, none)
+
+function root_now()
+  if from_project and key.root != none
+    return key.root
+  end
+  return own_root
+end
+function scale_now()
+  if from_project and key.scale != none
+    return key.scale
+  end
+  return own_scale
+end
+function pad_key(n)
+  let how = "fourths"
+  if layout == "Thirds"
+    how = "thirds"
+  elif layout == "Only the scale"
+    how = "in_scale"
+  end
+  return grid_key(column(n), 9 - row(n), start, root_now(), scale_now(), how)
+end
+function let_go(n)
+  if held[n] != none
+    notes.stop(held[n])
+    held[n] = none
+  end
+end
+function key_light(n)
+  let k = pad_key(n)
+  if k == none
+    return "off"
+  elif find(held, k) > 0
+    return "green"
+  elif k % 12 == root_now()
+    return "violet"
+  elif in_scale(k, root_now(), scale_now())
+    return "white"
+  end
+  return "off"
+end
+mode keys_played
+  on square[i] pressed(v)
+    let_go(i)
+    let k = pad_key(i)
+    if k != none
+      held[i] = k
+      notes.play(k, v)
+    end
+  end
+  on square[i] released
+    let_go(i)
+  end
+  on square[i] leaned(x)
+    if lean and held[i] != none
+      notes.pressure(x, held[i])
+    end
+  end
+  show square[i] = key_light(i)
+  on up_key pressed(v)
+    start = min(start + 12, 84)
+  end
+  on down_key pressed(v)
+    start = max(start - 12, 0)
+  end
+  on left_key pressed(v)
+    start = max(start - 1, 0)
+  end
+  on right_key pressed(v)
+    start = min(start + 1, 84)
+  end
+  show up_key = choose(start < 84, "white", "off")
+  show down_key = choose(start > 0, "white", "off")
+  show left_key = choose(start > 0, "white", "off")
+  show right_key = choose(start < 84, "white", "off")
+end
+on mode keys_played left
+  for n = 1 to 64
+    let_go(n)
+  end
+end
+
+# ------------------------------------------------------------------- drums
+
+# Squares of four by four, the first one at the bottom left.
+function drum(n)
+  return grid_key(column(n), 9 - row(n), 1, 0, "Major", "drums")
+end
+function drum_light(n)
+  let d = drum(n)
+  if drums.pad[d].name == none
+    return "off"
+  elif drums.pad[d].lit
+    return "green"
+  end
+  return "yellow"
+end
+mode drums_played
+  bind square[i] to drums.pad[drum(i)].hit
+  show square[i] = drum_light(i)
+end

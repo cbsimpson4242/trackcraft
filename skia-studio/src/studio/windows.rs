@@ -105,6 +105,8 @@ struct Page {
     /// The page of the instrument, and the oscillator on that of wavetables.
     instrument: (usize, usize),
     control: Option<control::pages::Kind>,
+    /// The script that is looked at, and how far its messages are scrolled.
+    station: control::station_pages::Chosen,
     tools: Vec<crate::bridge::Tool>,
     focus: Option<usize>,
     browser: Option<Browser>,
@@ -129,6 +131,8 @@ pub(super) enum Inset {
     Audio,
     Cue,
     Bounce,
+    /// Ports, mappings, controllers and the others of their kind.
+    Control(control::pages::Kind),
 }
 impl Inset {
     /// The page that it is shown in place of.
@@ -137,6 +141,7 @@ impl Inset {
             Self::None => None,
             Self::Audio | Self::Cue => Some(Tab::Tools(0)),
             Self::Bounce => Some(Tab::Tools(2)),
+            Self::Control(_) => Some(Tab::Tools(3)),
         }
     }
     pub fn name(self) -> Option<&'static str> {
@@ -145,13 +150,20 @@ impl Inset {
             Self::Audio => Some("Audio"),
             Self::Cue => Some("Cue"),
             Self::Bounce => Some("Bounce"),
+            Self::Control(kind) => Some(kind.title()),
         }
     }
-    pub const ALL: [Self; 3] = [Self::Audio, Self::Cue, Self::Bounce];
+    pub fn all() -> impl Iterator<Item = Self> {
+        let control = control::pages::KINDS.map(Self::Control);
+        [Self::Audio, Self::Cue, Self::Bounce]
+            .into_iter()
+            .chain(control)
+    }
     /// The one on show, by the flags of the pages that are open. Others may lie
     /// above it for a moment.
-    fn of(tab: Tab, open: impl Fn(usize) -> bool) -> Self {
+    fn of(tab: Tab, control: Option<control::pages::Kind>, open: impl Fn(usize) -> bool) -> Self {
         match tab {
+            Tab::Tools(3) => control.map_or(Self::None, Self::Control),
             Tab::Tools(0) if open(AUDIO) => Self::Audio,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
@@ -161,7 +173,7 @@ impl Inset {
     }
     fn place(self) -> Option<usize> {
         match self {
-            Self::None => None,
+            Self::None | Self::Control(_) => None,
             Self::Audio => Some(AUDIO),
             Self::Cue => Some(CUE),
             Self::Bounce => Some(BOUNCE),
@@ -170,7 +182,7 @@ impl Inset {
 }
 impl Page {
     fn inset(&self) -> Inset {
-        Inset::of(self.tab, |k| self.open[k])
+        Inset::of(self.tab, self.control, |k| self.open[k])
     }
     /// Looked at and left again. The audio page and the cue are some to keep on
     /// a screen.
@@ -188,6 +200,7 @@ impl Default for Page {
             note: None,
             instrument: (0, 0),
             control: None,
+            station: Default::default(),
             tools: vec![],
             focus: None,
             browser: None,
@@ -628,6 +641,7 @@ impl Studio {
         swap(page, &mut o.instrument.0);
         swap(oscillator, &mut o.instrument.1);
         swap(&mut self.control.page.open, &mut o.control);
+        swap(&mut self.control.page.station, &mut o.station);
         swap(&mut self.panel.tools, &mut o.tools);
         swap(&mut self.panel.focus, &mut o.focus);
         swap(&mut self.panel.browser, &mut o.browser);
@@ -808,7 +822,7 @@ impl Studio {
     /// The page on show that is there in place of a usual one, if it is one to
     /// keep on a screen.
     fn inset(&self) -> Inset {
-        Inset::of(self.tab, |k| match k {
+        Inset::of(self.tab, self.control.page.open, |k| match k {
             AUDIO => self.wires.open,
             SETTINGS => self.prefs.page,
             CUE => self.phones.open,
@@ -869,6 +883,10 @@ impl Studio {
                 self.wires.open = inset == Inset::Audio;
                 self.phones.open = inset == Inset::Cue;
                 self.printer.page = inset == Inset::Bounce;
+                self.control.page.open = match inset {
+                    Inset::Control(kind) => Some(kind),
+                    _ => None,
+                };
             }
             (Show::Lower, _) => {}
         }
@@ -2343,6 +2361,45 @@ impl Studio {
         self.status = format!("Window {}   •   {}", w + 1, self.names(w).join(", "));
         Ok(())
     }
+    /// Whether a page about controllers is on show anywhere.
+    pub(super) fn controls_shown(&self, kind: control::pages::Kind) -> bool {
+        let there = self.windows.others().any(|s| s.page.control == Some(kind));
+        there || self.control.page.open == Some(kind)
+    }
+    /// The number of the window with the keys, from 0 for the main one.
+    pub(super) fn window_at(&self) -> usize {
+        self.windows.focus
+    }
+    /// Give the keys to a window, by its number. For a `page` they go to a pane
+    /// there that shows pages, if there is one.
+    pub(super) fn window_to(&mut self, w: usize, page: bool) -> Result<()> {
+        ensure!(w < self.windows.list.len(), "This window is not open");
+        let (here, mixing) = (self.windows.here(), self.layout.mixing());
+        let win = &self.windows.list[w];
+        let shows = |k: usize| {
+            let p = &win.panes[k];
+            let mixes = match (w, k) == here {
+                true => mixing,
+                false => p.own.layout.mixing(),
+            };
+            p.show != Show::Upper && !mixes
+        };
+        let p = match page && !shows(win.pane) {
+            true => (0..win.panes.len()).find(|k| shows(*k)),
+            false => None,
+        };
+        let to = (w, p.unwrap_or(win.pane));
+        if to
+            != (
+                self.windows.focus,
+                self.windows.list[self.windows.focus].pane,
+            )
+        {
+            self.release()?;
+            self.go_to(to.0, to.1);
+        }
+        Ok(())
+    }
     pub(super) fn window_unplaced(&self) -> bool {
         self.windows.list[self.windows.focus].place.is_none()
     }
@@ -2433,6 +2490,9 @@ impl Pane {
         let mut out = Self::new(p.show, p.layout.kind, tab);
         if let Some(k) = inset.place() {
             out.own.page.open[k] = true;
+        }
+        if let Inset::Control(kind) = inset {
+            out.own.page.control = Some(kind);
         }
         // Settings can be on top of it when it is kept again.
         out.usual = (p.show != Show::Upper).then_some((tab, inset));

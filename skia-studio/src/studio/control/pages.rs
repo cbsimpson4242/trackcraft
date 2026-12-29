@@ -16,8 +16,18 @@ pub enum Kind {
     Mappings,
     Remote,
     Track,
+    /// Devices that a script drives.
+    Controllers,
+    Network,
 }
-const KINDS: [Kind; 4] = [Kind::Ports, Kind::Mappings, Kind::Remote, Kind::Track];
+pub const KINDS: [Kind; 6] = [
+    Kind::Ports,
+    Kind::Mappings,
+    Kind::Remote,
+    Kind::Track,
+    Kind::Controllers,
+    Kind::Network,
+];
 impl Kind {
     /// The first heading of the page, which names it.
     pub fn title(self) -> &'static str {
@@ -26,6 +36,8 @@ impl Kind {
             Self::Mappings => "Mappings",
             Self::Remote => "Remote controls",
             Self::Track => "Track MIDI",
+            Self::Controllers => station_pages::TITLE,
+            Self::Network => station_pages::NETWORK,
         }
     }
 }
@@ -38,6 +50,7 @@ pub struct Page {
     target: usize,
     /// Position among the controllers of an outside instrument.
     cc: usize,
+    pub station: station_pages::Chosen,
 }
 /// Mappings listed at once.
 const ROWS: usize = 8;
@@ -95,7 +108,8 @@ impl Studio {
         ensure!(!self.midi_recording(), commands::TAKING);
         self.action(Action::Tab(Tab::Tools(3)))?;
         self.control.page.open = Some(kind);
-        if kind == Kind::Ports {
+        self.control.page.station.back = 0;
+        if matches!(kind, Kind::Ports | Kind::Controllers) {
             self.control.ports.refresh();
         }
         self.status = match kind {
@@ -103,6 +117,8 @@ impl Studio {
             Kind::Mappings => "Every control that has been learned   •   Learn binds a new one",
             Kind::Remote => "Eight knobs for the device in focus   •   Alt+click automates one",
             Kind::Track => "Where the notes of the selected track come from and go to",
+            Kind::Controllers => "Devices with a script, and what they send and are told",
+            Kind::Network => "Other programs and tablets can move this one, if you let them",
         }
         .into();
         Ok(())
@@ -147,6 +163,8 @@ impl Studio {
             Kind::Mappings => self.mapping_tools(&mut all),
             Kind::Remote => self.remote_tools(&mut all),
             Kind::Track => self.track_tools(&mut all),
+            Kind::Controllers => self.station_tools(&mut all),
+            Kind::Network => self.network_tools(&mut all),
         }
         Some(all)
     }
@@ -156,6 +174,8 @@ impl Studio {
             Kind::Mappings => "Mappings",
             Kind::Remote => "Remotes",
             Kind::Track => "Track",
+            Kind::Controllers => "Controllers",
+            Kind::Network => "Network",
         }
     }
     fn port_tools(&self, all: &mut Vec<Tool>) {
@@ -1007,6 +1027,8 @@ impl Studio {
             Kind::Mappings => self.mapping_tool(k, d),
             Kind::Remote => self.remote_tool(k, d),
             Kind::Track => self.track_tool(k, d),
+            Kind::Controllers => self.station_tool(k, d),
+            Kind::Network => self.network_tool(k, d),
         }
     }
     /// The parameter behind a control of these pages.

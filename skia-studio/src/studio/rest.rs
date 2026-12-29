@@ -161,7 +161,7 @@ fn turn_in(s: &mut Session, owner: Owner, part: Part, off: bool) -> Result<()> {
 
 impl Studio {
     /// Whether a device is deactivated, if there is one.
-    fn part_state(&self, owner: Owner, part: Part) -> Option<bool> {
+    pub(super) fn part_state(&self, owner: Owner, part: Part) -> Option<bool> {
         let s = &self.now.session;
         match (owner, part) {
             (Owner::Bus(id), Part::Module(m)) => {
@@ -331,7 +331,7 @@ impl Studio {
         let off = self.part_state(owner, first).context(NONE)?;
         self.parts_rest(owner, parts, !off)
     }
-    fn parts_rest(&mut self, owner: Owner, parts: &[Part], off: bool) -> Result<()> {
+    pub(super) fn parts_rest(&mut self, owner: Owner, parts: &[Part], off: bool) -> Result<()> {
         self.restable()?;
         let (on, parts) = (!off, parts.to_vec());
         self.rest_change(

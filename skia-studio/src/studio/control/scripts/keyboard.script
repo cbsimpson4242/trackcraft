@@ -1,0 +1,46 @@
+# A keyboard with eight knobs and eight pads. Keys, wheels and pedals play as
+# usual, since no control below takes them.
+
+name "Keyboard with 8 knobs and 8 pads"
+about "Keys play notes, knobs move a device or the mixer, and pads launch scenes, play drums or choose tracks"
+
+keys
+
+setting first_knob = 21 from 1 to 112 "First knob, as a CC"
+setting first_pad = 36 from 0 to 120 "First pad, as a key"
+setting pad_channel = 10 from 1 to 16 "Channel of the pads"
+setting knobs_do = "Device" of "Device", "Levels", "Pans", "Sends" "Knobs move"
+setting pads_do = "Drums" of "Drums", "Scenes", "Tracks", "Mutes" "Pads do"
+
+knob dial[8] cc first_knob + i - 1 takeover scale
+pad square[8] note first_pad + i - 1 channel pad_channel pressure
+light square
+
+layer knobs_device when knobs_do == "Device"
+  bind dial[i] to device.knob[i]
+end
+layer knobs_levels when knobs_do == "Levels"
+  bind dial[i] to bank.track[i].level taper
+end
+layer knobs_pans when knobs_do == "Pans"
+  bind dial[i] to bank.track[i].pan
+end
+layer knobs_sends when knobs_do == "Sends"
+  bind dial[i] to bank.track[i].send[1]
+end
+
+layer pads_drums when pads_do == "Drums" and drums.ready
+  bind square[i] to drums.pad[i].hit
+  show square[i] = drums.pad[i].lit
+end
+layer pads_scenes when pads_do == "Scenes"
+  bind square[i] to grid.row[i].launch
+  show square[i] = grid.row[i].state == "playing"
+end
+layer pads_tracks when pads_do == "Tracks"
+  bind square[i] to bank.track[i].select
+  show square[i] = bank.track[i].selected == on
+end
+layer pads_mutes when pads_do == "Mutes"
+  bind square[i] to bank.track[i].mute
+end

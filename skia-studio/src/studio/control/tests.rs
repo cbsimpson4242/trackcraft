@@ -14,11 +14,13 @@ use crate::{
 };
 use launch::Now;
 
-struct Rig {
-    a: Studio,
-    desk: Desk,
+pub(super) struct Rig {
+    pub a: Studio,
+    pub desk: Desk,
     /// The audio device, and frames it has played.
-    out: Option<Device>,
+    pub out: Option<Device>,
+    /// What it played, the left side.
+    pub heard: Vec<f32>,
     _dir: tempfile::TempDir,
 }
 impl std::ops::Deref for Rig {
@@ -33,7 +35,7 @@ impl std::ops::DerefMut for Rig {
     }
 }
 impl Rig {
-    fn new(mut a: Studio, ports: &[(&str, &str)]) -> Result<Self> {
+    pub fn new(mut a: Studio, ports: &[(&str, &str)]) -> Result<Self> {
         let desk = Desk::default();
         for (id, name) in ports {
             desk.plug(id, name);
@@ -47,11 +49,12 @@ impl Rig {
             a,
             desk,
             out: None,
+            heard: vec![],
             _dir: dir,
         })
     }
     /// The demo song with one controller that runs a profile.
-    fn surface(profile: &str) -> Result<Self> {
+    pub fn surface(profile: &str) -> Result<Self> {
         let mut r = Self::new(Studio::new(None)?, &[("dev", "Device")])?;
         let s = r.control.ports.setup_mut("dev");
         (s.roles.surface, s.roles.notes) = (true, true);
@@ -61,36 +64,36 @@ impl Rig {
         Ok(r)
     }
     /// Send bytes and let the program take them in.
-    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+    pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.send_from("dev", bytes)
     }
-    fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
+    pub fn send_from(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
         self.desk.send(id, bytes);
         // The input thread looks every two milliseconds, or later on a machine
-        // that is busy with other things.
+        // that is busy with other things. That the bytes are gone is not enough:
+        // it may not have handed them on yet.
         let began = Instant::now();
-        while self.desk.pending(id) > 0 && began.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(2));
+        while !self.desk.done(id) && began.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(Duration::from_millis(12));
         self.tick()
     }
     /// What the device was sent since the last time.
-    fn back(&mut self) -> Vec<u8> {
+    pub fn back(&mut self) -> Vec<u8> {
         self.back_from("dev")
     }
-    fn back_from(&mut self, id: &str) -> Vec<u8> {
+    pub fn back_from(&mut self, id: &str) -> Vec<u8> {
         std::thread::sleep(Duration::from_millis(8));
         self.desk.take(id)
     }
-    fn play(&mut self) -> Result<()> {
+    pub fn play(&mut self) -> Result<()> {
         self.a.live.desk = Some(vec![]);
         self.action(Play)?;
         self.out = self.a.live.desk.as_mut().and_then(Vec::pop);
         Ok(())
     }
     /// Let the device play on, without waiting for real time.
-    fn run(&mut self, frames: usize) -> Result<()> {
+    pub fn run(&mut self, frames: usize) -> Result<()> {
         let mut left = frames;
         while left > 0 {
             let n = left.min(480);
@@ -98,7 +101,7 @@ impl Rig {
                 self.out = Some(d);
             }
             if let Some(out) = &mut self.out {
-                out.play(n, Instant::now());
+                self.heard.extend(out.play(n, Instant::now()));
             }
             left -= n;
             self.tick()?;
@@ -109,10 +112,10 @@ impl Rig {
         Ok(())
     }
 }
-fn at(a: &Studio, track: usize, p: &Param) -> f32 {
+pub(super) fn at(a: &Studio, track: usize, p: &Param) -> f32 {
     auto::read(&a.now.session, Owner::Track(track), p).unwrap()
 }
-fn near(a: f32, b: f32) {
+pub(super) fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 2e-3, "{a} is not {b}");
 }
 
@@ -408,7 +411,7 @@ fn a_keyboard_with_knobs_and_faders_runs_the_mixer_and_the_device() -> Result<()
 }
 
 /// More tracks than a surface has strips.
-fn wide() -> Result<Studio> {
+pub(super) fn wide() -> Result<Studio> {
     let mut a = Studio::new(None)?;
     for i in 0..14 {
         let mut t = a.now.session.tracks[i % 6].clone();
@@ -852,7 +855,7 @@ fn a_focused_control_goes_to_a_free_knob_of_its_device() -> Result<()> {
 }
 
 /// A project whose first track has a sound with a device of this kind.
-fn racked(kind: audio::sound::Kind) -> Result<Studio> {
+pub(super) fn racked(kind: audio::sound::Kind) -> Result<Studio> {
     let mut a = Studio::new(None)?;
     let mut p = audio::sound::Patch {
         enabled: true,
@@ -1004,6 +1007,27 @@ fn every_device_and_module_can_be_moved_by_a_learned_control() -> Result<()> {
         near(at(&r, 0, p), 1.);
     }
     assert!(r.now.session.tracks[0].lane.modular.valid());
+    Ok(())
+}
+
+/// A thread that is kept from its work between taking bytes and handing on what
+/// they mean makes them late, and nothing gets lost.
+#[test]
+fn an_input_thread_that_is_held_up_loses_nothing() -> Result<()> {
+    let mut r = Rig::new(racked(audio::sound::Kind::Saturator)?, &[("keys", "Keys")])?;
+    r.control.ports.setup_mut("keys").roles.surface = true;
+    r.tick()?;
+    let id = r.now.session.tracks[0].lane.sound.module(0).unwrap().id;
+    let param = remote::params(&r.now.session, 0, Place::Module(id))[0].clone();
+    r.learn(Owner::Track(0), param.clone(), 1)?;
+    r.send_from("keys", &[0xb0, 20, 60])?;
+    let spot = r.mapping_spots()[0].clone();
+    r.mapping_change(&spot, |m| m.takeover = Takeover::Jump);
+    r.desk.slow("keys", Duration::from_millis(40));
+    for (sent, want) in [(0, 0.), (127, 1.), (0, 0.)] {
+        r.send_from("keys", &[0xb0, 20, sent])?;
+        near(at(&r, 0, &param), want);
+    }
     Ok(())
 }
 
@@ -1231,7 +1255,7 @@ fn outside(notes: Vec<Note>, output: Output) -> Result<Rig> {
     r.tick()?;
     Ok(r)
 }
-fn mix(s: &Session) -> Result<Vec<f32>> {
+pub(super) fn mix(s: &Session) -> Result<Vec<f32>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("mix.wav");
     audio::export(s, &path)?;
