@@ -16,6 +16,8 @@ use std::{
 };
 
 pub(super) mod cells;
+mod pieces;
+mod similar;
 mod vocoder;
 use cells::Cell;
 
@@ -33,14 +35,17 @@ pub enum Mode {
     Slice,
     /// Phase vocoders for each register that carry held notes across attacks.
     Mix,
+    /// Long copies, joined where the waveform is alike.
+    Light,
 }
 impl Mode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Stretch,
         Self::Raw,
         Self::Slice,
         Self::Grain,
         Self::Mix,
+        Self::Light,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -49,6 +54,7 @@ impl Mode {
             Self::Raw => "Raw",
             Self::Slice => "Slice",
             Self::Mix => "Mix",
+            Self::Light => "Light",
         }
     }
     /// What it suits, in one line.
@@ -59,6 +65,7 @@ impl Mode {
             Self::Slice => "Drums. Moves slices unstretched",
             Self::Grain => "One voice, as in earlier projects",
             Self::Mix => "Songs and chords. Slow to render",
+            Self::Light => "Many clips at once. Quick to render",
         }
     }
     /// Pitch can follow a curve.
@@ -1022,6 +1029,7 @@ impl Recipe {
             anywhere: mix,
             at_markers: mix,
             least: match self.style.mode {
+                Mode::Light => similar::sizes(RATE).least,
                 _ => vocoder::sizes(RATE).least,
             },
         }
@@ -1230,6 +1238,7 @@ impl Renderer {
                 }
                 Ok(())
             }
+            Mode::Light => self.light(recipe, recipe.cell(part).context("Missing cell")?, emit),
         }
     }
 
