@@ -642,9 +642,9 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "events.quantize",
         "modulator.around",
         "shape.edit",
-        "shape.choose",
         "board.up",
-        "board.sort",
+        "board.line",
+        "board.remove",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -697,7 +697,12 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "lanes.device",
         "events.bounce",
         "shape.save",
+        "shape.choose",
         "board.save",
+        "board.add",
+        "board.pictures",
+        "board.sort",
+        "board.sort-back",
         "preset.save-curve",
         "plugin.look",
         "plugin.look-at-start",
