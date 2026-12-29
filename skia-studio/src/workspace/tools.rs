@@ -512,6 +512,12 @@ pub(super) fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &crate::studio::roll::Fra
     }
     d.restore();
 }
+/// What the tool in hand would do with something. The pointer leaves that to
+/// the thing itself.
+pub(super) fn use_of(v: &View<'_>, a: Action) -> Option<&'static str> {
+    let (editor, tool, _) = v.studio.tool_at(a)?;
+    (tool != Hand::Pointer && editor != Editor::Notes).then(|| hint(editor, tool))
+}
 pub(super) fn describe(part: Part) -> &'static str {
     use crate::studio::clips::Switch;
     match part {

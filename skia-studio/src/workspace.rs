@@ -2372,7 +2372,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             Action::Command(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
             Action::Hand(p) if p != crate::studio::tools::Part::Strip => String::new(),
-            a => spoken(v, a),
+            a => hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into),
         };
         if let Some(help) = commands::explain(v, a) {
             let tool = matches!(a, Action::Tool(_));

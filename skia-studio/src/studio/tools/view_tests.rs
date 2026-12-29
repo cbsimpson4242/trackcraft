@@ -337,3 +337,25 @@ fn the_strip_is_drawn_in_every_theme_and_scale() -> Result<()> {
     assert_eq!(all_looks(&mut a, "a short view"), [""; 0]);
     Ok(())
 }
+
+#[test]
+fn the_hint_is_that_of_the_tool_in_hand() -> Result<()> {
+    use super::{hint, Tool};
+    let mut a = studio()?;
+    let said = |a: &mut Studio| {
+        crate::paint::audit::begin();
+        see(a);
+        let all = crate::paint::audit::end();
+        all.into_iter().map(|t| t.0).collect::<Vec<_>>().join("\n")
+    };
+    let p = at(&a, BAR / 2, 0);
+    a.motion(p.0, p.1);
+    for tool in [Tool::Knife, Tool::Eraser] {
+        a.tool_pick(Editor::Arrange, tool)?;
+        let start = &hint(Editor::Arrange, tool)[..20];
+        assert!(said(&mut a).contains(start), "{tool:?}");
+    }
+    a.tool_pick(Editor::Arrange, Tool::Pointer)?;
+    assert!(said(&mut a).contains("Drag to move"));
+    Ok(())
+}

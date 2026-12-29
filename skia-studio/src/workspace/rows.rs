@@ -484,6 +484,8 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
             LIFT,
             24,
         );
+        // A bar below the times shows it more clearly than a wash could.
+        d.rect(l, y + h - 3., r - l, 2., 0., MID);
     }
     d.restore();
     if let Some((a, b)) = v.arrange.range {
