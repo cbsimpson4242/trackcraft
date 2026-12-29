@@ -558,8 +558,12 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
     let title = title.map_or(String::new(), |c| c.title);
     d.bold(x + 9., y + 11., 11., &title, c);
     let used = d.measure_bold(&title, 11.) + 24.;
-    let note = fit(d, m.kind.about(), 10., w - used - 10.);
-    d.right(x + w - 9., y + 11., 10., &note, DIM);
+    let mut end = x + w - 9.;
+    if crate::audio::curves::places::modulator_limits(m).is_some() {
+        end = curves::opener(d, v, end, y + 2.) - 8.;
+    }
+    let note = fit(d, m.kind.about(), 10., end - x - used - 1.);
+    d.right(end, y + 11., 10., &note, DIM);
     let (l, t, r, b) = (x + 10., y + 24., x + w - 10., y + h - 9.);
     let (pw, ph) = (r - l, b - t);
     let now = s.sway_now();
@@ -790,7 +794,6 @@ fn curve(
     (l, t, w, h): (f32, f32, f32, f32),
     c: u32,
 ) {
-    let Some(rows) = m.kind.rows() else { return };
     let (n, chosen) = (m.used(), v.studio.sway_at());
     for i in 1..4 {
         let k = i as f32 / 4.;
@@ -802,7 +805,7 @@ fn curve(
     let mut line = Vec::with_capacity(steps + 1 + n);
     for i in 0..=steps {
         let x = i as f32 / steps as f32;
-        line.push(place(x, kernel::curve(&m.params[rows.head..], n, x)));
+        line.push(place(x, m.traced(x)));
     }
     let mut body = line.clone();
     let base = t + h * if m.both() { 0.5 } else { 1. };

@@ -952,6 +952,8 @@ impl Engine {
             seed: n.id as u64,
             p: (n.params.iter().zip(info.params))
                 .map(|(v, s)| prepared(n.kind, s, *v, rate))
+                // Behind the settings, as the engine only reads them there.
+                .chain(n.ways.codes())
                 .collect(),
             wires: vec![],
             patched: 0,

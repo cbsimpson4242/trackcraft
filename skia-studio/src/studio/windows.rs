@@ -338,6 +338,8 @@ struct Shell {
     entry: Option<entry::Entry>,
     /// A comment that is being written.
     comment: Option<comment::Writing>,
+    /// The window for drawn curves.
+    board: Option<curves::Board>,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
     scale: f32,
@@ -683,6 +685,7 @@ impl Studio {
         swap(&mut self.desk.editor, &mut o.editor);
         swap(&mut self.desk.entry, &mut o.entry);
         swap(&mut self.desk.comment, &mut o.comment);
+        swap(&mut self.desk.board, &mut o.board);
         swap(self.desk.holds(), &mut o.held);
         swap(&mut self.playing.panel, &mut o.piano);
         swap(&mut self.prefs.shown, &mut o.scale);
@@ -752,6 +755,7 @@ impl Studio {
             w.over.clear();
             w.shell.entry = None;
             w.shell.comment = None;
+            w.shell.board = None;
             w.shell.manual = None;
             w.shell.form = None;
             w.shell.popup = false;
@@ -1827,6 +1831,7 @@ impl Studio {
             }
             if a.help_wheel(x, y, up)
                 || a.browser_wheel(x, y, up)
+                || a.curves_wheel(x, y, up)
                 || a.wave_wheel(x, y, across, up)
                 || a.shell_wheel(x, y, across, up)
             {

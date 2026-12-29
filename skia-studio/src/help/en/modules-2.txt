@@ -700,6 +700,7 @@ Drag the points on the card, or set their place, level and bend below. Fewer poi
 = Level
 = Keys
 = Points
+= More points: Points beyond the sixteen of the setting above, up to 64 in all.
 = # at
 = # level
 = # bend
@@ -849,6 +850,7 @@ Use it for a slow change over a whole part, such as a filter that opens over eig
 = Length: Beats from the start of the curve to its end while no phase is patched.
 = Range
 = Points
+= More points: Points beyond the sixteen of the setting above, up to 64 in all.
 = # at
 = # level
 = # bend
@@ -903,6 +905,7 @@ Draw a few steps for a rhythm, or one long rise that drops at the end. A gate at
 = Range
 = Smooth
 = Points
+= More points: Points beyond the sixteen of the setting above, up to 64 in all.
 = # at
 = # level
 = # bend
@@ -937,6 +940,9 @@ An envelope with as many stages as you need. While the key is down it can stop a
 = Hold at: Point where it stops, or where the repeated stretch ends.
 = Loop at: Point where the repeated stretch begins.
 = Points
+= More points: Points beyond the sixteen of the setting above, up to 64 in all.
+= Hold later: Points to add to Hold at, for one beyond the sixteenth.
+= Loop later: Points to add to Loop at, for one beyond the sixteenth.
 = # at
 = # level
 = # bend

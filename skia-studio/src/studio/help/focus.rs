@@ -222,6 +222,9 @@ impl Studio {
         if let Some(a) = pointed {
             return self.help_of(a);
         }
+        if self.drawing() {
+            return Place::topic("panel.curves");
+        }
         if self.browsing() {
             return self.help_browser(self.browser_spot());
         }
@@ -396,6 +399,7 @@ impl Studio {
             ),
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
+            Action::Curves(_) => page("panel.curves".into()),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
             Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),

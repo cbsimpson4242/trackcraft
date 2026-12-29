@@ -2,7 +2,7 @@
 //! What modules show beyond traces and knobs, and what is written around them.
 use super::*;
 use crate::{
-    audio::modular::{curve::Curve, key_name, spectrum, Picture, POINT},
+    audio::modular::{key_name, spectrum, Picture, POINT},
     studio::patch::{frame_area, lines, text_area, Mark, BAR, CORNER, LINE_H},
 };
 
@@ -99,7 +99,7 @@ pub(super) fn curve(
     d.bezel(x - 1., y - 1., w + 2., h + 2., 2., INK, WELL);
     let grey = mix(WELL, MID, 0.2);
     d.rect(x, d.py(y + h / 2.), w, 1., 0., grey);
-    let Some(from) = n.kind.drawn() else {
+    let Some(curve) = n.curve() else {
         // A pad.
         d.rect(d.px(x + w / 2.), y, 1., h, 0., grey);
         let (px, py) = (x + w * n.params[0], y + h * (1. - n.params[1]));
@@ -115,7 +115,6 @@ pub(super) fn curve(
     for k in 1..4 {
         d.rect(d.px(x + w * k as f32 / 4.), y, 1., h, 0., grey);
     }
-    let curve = Curve::new(&n.params[from..]);
     let count = ((w / 2.) as usize).clamp(24, 240);
     let at = |t: f32, level: f32| (x + w * t, y + h * (0.5 - level * 0.48));
     let mut line: Vec<(f32, f32)> = vec![];
@@ -126,6 +125,9 @@ pub(super) fn curve(
         let steps = (((b.0 - a.0) * count as f32) as usize).max(1);
         let inner = (1..steps).map(|i| a.0 + (b.0 - a.0) * i as f32 / steps as f32);
         line.extend(inner.map(|t| at(t, curve.read(t))));
+        if curve.holds(k) {
+            line.push(at(b.0, a.1));
+        }
     }
     let end = curve.place(curve.count() - 1);
     line.push(at(end.0, end.1));
@@ -137,9 +139,11 @@ pub(super) fn curve(
             let px = at(curve.place(k).0, 0.).0;
             d.rect(d.px(px), y, 2., h, 0., HOT);
         };
-        mark(d, n.params[4]);
+        let later = [1, 2].map(|i| n.params[n.params.len() - i]);
+        let (hold, from) = (n.params[4] + later[1], n.params[5] + later[0]);
+        mark(d, hold);
         if n.params[3] > 1. {
-            mark(d, n.params[5].min(n.params[4]));
+            mark(d, from.min(hold));
         }
     }
     for k in 0..curve.count() {

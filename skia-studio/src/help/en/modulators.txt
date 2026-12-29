@@ -188,8 +188,9 @@ Multiplying a wave by an envelope lets the wave fade in with each note.
 
 # modulator.Drawn
 see: modulator.Lfo, modulator.Path, modulator.Reshape
-Repeats a curve that you draw from up to 32 points. Click in the picture to add a point, drag to move it.
+Repeats a curve that you draw from up to 64 points. Click in the picture to add a point, drag to move it, or edit it in the [panel.curves|curve window].
 = Points: Number of points in use.
+= More points: Points beyond the 32 of the setting above.
 = Clock
 = Rate
 = Length
@@ -204,8 +205,11 @@ Repeats a curve that you draw from up to 32 points. Click in the picture to add 
 
 # modulator.Path
 see: modulator.Stages, modulator.Drawn
-The longest envelope: up to 24 segments with a time, a level and a bend each. A stretch of them can loop, also forward and back.
+The longest envelope: up to 63 segments with a time, a level and a bend each. A stretch of them can loop, also forward and back.
 = Segments: Number of segments in use.
+= More segments: Segments beyond the 24 of the setting above.
+= Loop from later: Segments to add to Loop from, for one beyond the 24th.
+= Loop to later: Segments to add to Loop to, for one beyond the 24th.
 = Start level: Where the first segment begins.
 = Times: As written keeps the times in milliseconds. With the tempo takes them as written for 120 beats a minute and scales them with the song.
 = Time scale: Makes all segments longer or shorter together.
@@ -375,6 +379,7 @@ Spreads the notes of a chord apart, for example over the stereo field. The first
 see: modulator.Maths, modulator.Drawn, modulator.Key
 Sends a value through a curve you draw: another modulator, the key or the velocity. It can turn a straight movement into steps, or raise only the loudest notes.
 = Points: Number of points in use.
+= More points: Points beyond the 32 of the setting above, up to 64 in all.
 = Take in: What goes into the curve.
 = Reads: Whether the input is read from its lowest negative value on, or only from nothing upwards.
 = Range

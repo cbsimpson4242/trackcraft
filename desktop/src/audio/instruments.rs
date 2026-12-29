@@ -965,6 +965,8 @@ mod deeper_tests;
 #[cfg(test)]
 mod depth_tests;
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
 mod percussion_tests;

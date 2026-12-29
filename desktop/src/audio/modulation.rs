@@ -13,6 +13,7 @@
 #![allow(dead_code)] // Classic plays modulators but has no page for them.
 use super::{
     automation::{self, Owner, Param, Scale},
+    curves::Ways,
     sound::{lin, log, pick, Spec, Unit},
 };
 use crate::{
@@ -539,6 +540,8 @@ pub struct Modulator {
     pub port: String,
     /// A wavetable of the user's own, for one that scans shapes.
     pub waves: Option<Own>,
+    /// How the lines of a drawn curve go, where not as they usually do.
+    pub ways: Ways,
     /// The first two of the others it takes in, and the rest.
     pub inputs: [Option<Input>; 2],
     pub more: [Option<Input>; 2],
@@ -565,6 +568,8 @@ struct Stored {
     port: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waves: Option<Own>,
+    #[serde(default, skip_serializing_if = "Ways::is_empty")]
+    ways: Ways,
     #[serde(default, skip_serializing_if = "unwired")]
     inputs: [Option<Input>; 2],
     #[serde(default, skip_serializing_if = "unwired")]
@@ -608,6 +613,7 @@ impl From<Modulator> for Stored {
             key: m.key,
             port: m.port,
             waves: m.waves,
+            ways: m.ways,
             inputs: m.inputs,
             more: m.more,
             routes: m.routes,
@@ -631,6 +637,7 @@ impl TryFrom<Stored> for Modulator {
             key: s.key,
             port: s.port,
             waves: s.waves,
+            ways: s.ways,
             inputs: s.inputs,
             more: s.more,
             routes: s.routes,
@@ -649,6 +656,7 @@ impl Modulator {
             key: 0,
             port: String::new(),
             waves: None,
+            ways: Ways::default(),
             inputs: [None; 2],
             more: [None; 2],
             routes: vec![],
@@ -707,6 +715,7 @@ impl Modulator {
                 .waves
                 .as_ref()
                 .is_none_or(|w| self.kind == Kind::Scan && w.valid())
+            && (self.ways.is_empty() || self.kind.lined() && self.ways.valid())
             && self.params.len() == specs.len()
             && self
                 .params
@@ -931,6 +940,7 @@ impl Modulators {
         (m.kind, m.params, m.key) = (kind, fresh.params, 0);
         (m.inputs, m.more) = ([None; 2], [None; 2]);
         m.port.clear();
+        (m.waves, m.ways) = (None, Ways::default());
         let outputs = kind.outputs().len() as u8;
         for r in &mut m.routes {
             r.output = r.output.min(outputs - 1);

@@ -12,7 +12,7 @@ use crate::{
 
 mod later;
 #[allow(unused_imports)] // Classic draws no pictures of them.
-pub use later::{corner, curve, scan, Tag};
+pub use later::{corner, curve, lined, scan, Tag};
 
 const FS: f64 = RATE as f64;
 

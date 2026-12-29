@@ -252,9 +252,16 @@ const fn steps(third: Spec, step: Spec) -> [Spec; STEP_HEAD + STEPS] {
 
 /// Most points of a drawn curve, and settings of each: where it is, its level
 /// and how the line to the next one bends.
-pub const POINTS: usize = 16;
+pub const POINTS: usize = 64;
 pub const POINT: usize = 3;
-const DRAWN: usize = 1 + POINTS * POINT;
+/// As many as the first of the two settings that count them goes up to.
+pub const FEW: usize = 16;
+/// The number of points, each of them, and how many more there are than the
+/// number says.
+const DRAWN: usize = 1 + POINTS * POINT + 1;
+/// The same with the points of an envelope that hold and loop.
+const DRAWN_ENV: usize = DRAWN + 2;
+#[rustfmt::skip]
 const POINT_NAMES: [[&str; POINT]; POINTS] = [
     ["1 at", "1 level", "1 bend"],
     ["2 at", "2 level", "2 bend"],
@@ -272,6 +279,54 @@ const POINT_NAMES: [[&str; POINT]; POINTS] = [
     ["14 at", "14 level", "14 bend"],
     ["15 at", "15 level", "15 bend"],
     ["16 at", "16 level", "16 bend"],
+    ["17 at", "17 level", "17 bend"],
+    ["18 at", "18 level", "18 bend"],
+    ["19 at", "19 level", "19 bend"],
+    ["20 at", "20 level", "20 bend"],
+    ["21 at", "21 level", "21 bend"],
+    ["22 at", "22 level", "22 bend"],
+    ["23 at", "23 level", "23 bend"],
+    ["24 at", "24 level", "24 bend"],
+    ["25 at", "25 level", "25 bend"],
+    ["26 at", "26 level", "26 bend"],
+    ["27 at", "27 level", "27 bend"],
+    ["28 at", "28 level", "28 bend"],
+    ["29 at", "29 level", "29 bend"],
+    ["30 at", "30 level", "30 bend"],
+    ["31 at", "31 level", "31 bend"],
+    ["32 at", "32 level", "32 bend"],
+    ["33 at", "33 level", "33 bend"],
+    ["34 at", "34 level", "34 bend"],
+    ["35 at", "35 level", "35 bend"],
+    ["36 at", "36 level", "36 bend"],
+    ["37 at", "37 level", "37 bend"],
+    ["38 at", "38 level", "38 bend"],
+    ["39 at", "39 level", "39 bend"],
+    ["40 at", "40 level", "40 bend"],
+    ["41 at", "41 level", "41 bend"],
+    ["42 at", "42 level", "42 bend"],
+    ["43 at", "43 level", "43 bend"],
+    ["44 at", "44 level", "44 bend"],
+    ["45 at", "45 level", "45 bend"],
+    ["46 at", "46 level", "46 bend"],
+    ["47 at", "47 level", "47 bend"],
+    ["48 at", "48 level", "48 bend"],
+    ["49 at", "49 level", "49 bend"],
+    ["50 at", "50 level", "50 bend"],
+    ["51 at", "51 level", "51 bend"],
+    ["52 at", "52 level", "52 bend"],
+    ["53 at", "53 level", "53 bend"],
+    ["54 at", "54 level", "54 bend"],
+    ["55 at", "55 level", "55 bend"],
+    ["56 at", "56 level", "56 bend"],
+    ["57 at", "57 level", "57 bend"],
+    ["58 at", "58 level", "58 bend"],
+    ["59 at", "59 level", "59 bend"],
+    ["60 at", "60 level", "60 bend"],
+    ["61 at", "61 level", "61 bend"],
+    ["62 at", "62 level", "62 bend"],
+    ["63 at", "63 level", "63 bend"],
+    ["64 at", "64 level", "64 bend"],
 ];
 /// Settings that end in a drawn curve. The first point always lies at the
 /// start and the last one in use at the end.
@@ -279,7 +334,7 @@ const fn drawn<const H: usize, const N: usize>(
     head: [Spec; H],
     points: &[[f32; POINT]],
 ) -> [Spec; N] {
-    let mut out = [lin("Points", 2., POINTS as f32, points.len() as f32, Whole); N];
+    let mut out = [lin("Points", 2., FEW as f32, points.len() as f32, Whole); N];
     let mut i = 0;
     while i < H {
         out[i] = head[i];
@@ -297,6 +352,14 @@ const fn drawn<const H: usize, const N: usize>(
         out[at + 1] = lin(POINT_NAMES[k][1], -1., 1., p[1], Number);
         out[at + 2] = lin(POINT_NAMES[k][2], -1., 1., p[2], Number);
         k += 1;
+    }
+    const MORE: f32 = (POINTS - FEW) as f32;
+    let at = H + 1 + POINTS * POINT;
+    out[at] = lin("More points", 0., MORE, 0., Whole);
+    // Only an envelope has any behind that.
+    if at + 2 < N {
+        out[at + 1] = lin("Hold later", 0., MORE, 0., Whole);
+        out[at + 2] = lin("Loop later", 0., MORE, 0., Whole);
     }
     out
 }
@@ -1017,7 +1080,7 @@ kinds! {
             DETUNE,
             SPREAD
         ];
-    DrawnWave "Drawn wave" Oscillator "One cycle drawn with up to sixteen points"
+    DrawnWave "Drawn wave" Oscillator "One cycle drawn with up to 64 points"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
         drawn::<4, { 4 + DRAWN }>(
             [TUNE, FINE, LEVEL, KEYS],
@@ -1097,7 +1160,7 @@ kinds! {
     AccentSteps "Accent steps" Sequence "Pattern of plain and accented hits on two outputs"
         [phase("Phase")] [gate("Plain"), gate("Accent"), phase("Phase")]
         steps(lin("Width", 0.02, 0.98, 0.5, Percent), choice("", &["Off", "Plain", "Accent"]));
-    DrawnPhase "Drawn curve" Sequence "Curve of up to sixteen points, read by a phase or the song"
+    DrawnPhase "Drawn curve" Sequence "Curve of up to 64 points, read by a phase or the song"
         [phase("Phase")] [ctl("Out")]
         drawn::<2, { 2 + DRAWN }>(
             [LENGTH, choice("Range", RANGE)],
@@ -1128,7 +1191,7 @@ kinds! {
         ];
 
     // ------------------------------------ slow waves and drawn envelopes
-    DrawnLfo "Drawn LFO" Clock "Slow wave drawn with up to sixteen points"
+    DrawnLfo "Drawn LFO" Clock "Slow wave drawn with up to 64 points"
         [gate("Reset"), pitch("Rate"), phase("Phase")] [ctl("Out")]
         drawn::<6, { 6 + DRAWN }>(
             [
@@ -1153,9 +1216,9 @@ kinds! {
             POSITION,
             BLEND
         ];
-    DrawnEnv "Drawn env" Envelope "Envelope of up to sixteen points that can hold or loop"
+    DrawnEnv "Drawn env" Envelope "Envelope of up to 64 points that can hold or loop"
         [NOTE_GATE] [ctl("Out"), gate("End")]
-        drawn::<6, { 6 + DRAWN }>(
+        drawn::<6, { 6 + DRAWN_ENV }>(
             [
                 choice("Clock", &["Time", "Tempo"]),
                 log("Length", 1., 60000., 1000., Ms),
@@ -1282,7 +1345,7 @@ kinds! {
             lin("Quiet skew", -1., 1., 0., Number),
             MIX
         ];
-    DrawnShape "Drawn shape" Shaper "Level out for level in, drawn with up to sixteen points"
+    DrawnShape "Drawn shape" Shaper "Level out for level in, drawn with up to 64 points"
         [AUDIO, ctl("Drive")] [AUDIO]
         drawn::<4, { 4 + DRAWN }>(
             [
@@ -1734,6 +1797,10 @@ impl Kind {
             Kind::DrawnLfo | Kind::DrawnEnv => 6,
             _ => return None,
         })
+    }
+    /// Settings up to the last point that every file has.
+    fn first_drawn(self) -> Option<usize> {
+        Some(self.drawn()? + 1 + FEW * POINT)
     }
     /// Has a root, and may take that of the project with its scale.
     pub fn tonal(self) -> bool {

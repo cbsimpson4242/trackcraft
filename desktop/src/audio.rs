@@ -66,6 +66,8 @@ pub mod automation;
 pub mod bounce;
 mod click;
 mod crew;
+#[allow(dead_code)] // Classic plays drawn curves but has no page for them.
+pub mod curves;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
 mod graph;

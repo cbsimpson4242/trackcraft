@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     audio::modular::{
-        self, Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
+        Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
     },
     studio::patch::{
         along, curve, describe as tell, given, has_meter, knob_text, macros, mark_text, places,
@@ -220,6 +220,12 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
         d.hit(a, at, y, bw, 20.);
         at += bw + 5.;
     }
+    if focus.is_some_and(|n| crate::audio::curves::places::node_limits(n).is_some()) {
+        let wide = d.measure("Edit curve", 10.) + 16.;
+        let right = (at + wide).min(x + w);
+        curves::opener(d, v, right, y + 1.);
+        at = right + 5.;
+    }
     let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let text = format!(
         "{}, {}",
@@ -414,9 +420,10 @@ fn canvas(
                     let a = s.knobs[k as usize];
                     Some((k as usize, a.x + a.w / 2., a.y + a.h))
                 }
-                At::Param(k) => s.curve.zip(n.kind.drawn()).map(|(a, from)| {
+                At::Param(k) => s.curve.zip(n.curve()).map(|(a, curve)| {
+                    let from = n.kind.drawn().unwrap_or(0);
                     let point = (k as usize - from - 1) / POINT;
-                    let q = modular::curve::Curve::new(&n.params[from..]).place(point);
+                    let q = curve.place(point);
                     let y = a.y + a.h * (0.5 - q.1 * 0.48);
                     (k as usize, a.x + a.w * q.0, y.max(a.y + 14.))
                 }),

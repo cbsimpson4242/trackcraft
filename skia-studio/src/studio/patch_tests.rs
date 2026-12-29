@@ -198,10 +198,12 @@ fn every_part_of_every_module_can_be_hit() {
             }
             assert_eq!(find(d.on(0, -30., -20.)), Spot::Empty);
         }
-        // Knobs, steps and points together are all of its settings.
+        // Knobs, steps and points together are all of its settings. The knobs
+        // for a number of points go on with a setting of their own.
+        let on = (0..shape(kind).knobs.len() as u8).filter(|i| beyond(kind, *i).is_some());
         let rest = match kind.drawn() {
             _ if kind.sequence() => STEPS,
-            Some(_) => modular::POINTS * POINT,
+            Some(_) => modular::POINTS * POINT + 1 + on.count(),
             None => 0,
         };
         assert_eq!(shape(kind).knobs.len() + rest, kind.info().params.len());

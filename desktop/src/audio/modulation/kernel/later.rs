@@ -5,14 +5,15 @@
 //! by `join`. Until then `advance` only keeps count of the time.
 use super::{
     super::kinds::{
-        BLEND_HEAD, CORNERS, COUNT_HEAD, DRAWN_HEAD, FEEDS, PATH_HEAD, POINT_EACH, RESHAPE_HEAD,
-        SETS_HEAD, SIDES, STACK_HEAD, VOICE_HEAD,
+        BLEND_HEAD, CORNERS, COUNT_HEAD, DRAWN_HEAD, FEEDS, PATH_HEAD, POINTS, POINT_EACH,
+        RESHAPE_HEAD, SEGMENTS, SETS_HEAD, SIDES, STACK_HEAD, VOICE_HEAD,
     },
     draw, frames, lerp, order, ranged, shape, soft, Hill, Kind, Lengths, Moment, Stage, State,
     Struck, FS, STAGE_EACH,
 };
 use crate::audio::{
     automation::ease,
+    curves::modulated,
     modular::dsp::{Blend, Table},
 };
 
@@ -91,13 +92,19 @@ impl Default for More {
 /// the next one. Its ends extend to both sides, and a place that lies before
 /// the last one counts as that.
 pub fn curve(points: &[f32], count: usize, x: f32) -> f32 {
+    lined(points, &[], count, x)
+}
+/// The same with the ways of its lines, see `Ways::codes`.
+pub fn lined(points: &[f32], ways: &[f32], count: usize, x: f32) -> f32 {
     let mut last: Option<[f32; 3]> = None;
-    for q in points.chunks_exact(POINT_EACH).take(count) {
+    for (i, q) in points.chunks_exact(POINT_EACH).take(count).enumerate() {
         let place = last.map_or(q[0], |a| q[0].max(a[0]));
         if place > x {
             return match last {
                 Some([from, level, bend]) => {
-                    lerp(level, q[1], ease((x - from) / (place - from), bend))
+                    let way = ways.get(i - 1).copied().unwrap_or(0.);
+                    let part = modulated(way, (x - from) / (place - from), bend);
+                    lerp(level, q[1], part)
                 }
                 None => q[1],
             };
@@ -105,6 +112,13 @@ pub fn curve(points: &[f32], count: usize, x: f32) -> f32 {
         last = Some([place, q[1], q[2]]);
     }
     last.map_or(0., |a| a[1])
+}
+
+/// The curve of a modulator whose points begin at `head`, from all it is set to.
+fn traced(kind: Kind, p: &[f32], head: usize, x: f32) -> f32 {
+    let end = head + POINTS * POINT_EACH;
+    let count = p[0] as usize + 1 + p[end] as usize;
+    lined(&p[head..end], &p[kind.specs().len()..], count, x)
 }
 
 /// A shape between those of a set, from -1 to 1. `t` is the place in its
@@ -196,8 +210,18 @@ impl<'a> Long<'a> {
             slow: slow / p[3].max(1e-3),
         }
     }
+    /// How many more than the first settings say: segments, and those that the
+    /// loop begins and ends with.
+    fn more(&self, i: usize) -> usize {
+        self.p[PATH_HEAD + SEGMENTS * STAGE_EACH + i] as usize
+    }
     fn last(&self) -> usize {
-        self.p[0] as usize
+        (self.p[0] as usize + self.more(0)).min(SEGMENTS - 1)
+    }
+    /// How far the way through a segment has got.
+    fn way(&self, i: usize, t: f32) -> f32 {
+        let way = self.p.get(Kind::Path.specs().len() + i);
+        modulated(way.copied().unwrap_or(0.), t, self.each(i)[2])
     }
     fn each(&self, i: usize) -> &[f32] {
         &self.p[PATH_HEAD + i * STAGE_EACH..][..STAGE_EACH]
@@ -219,7 +243,8 @@ impl<'a> Long<'a> {
         (frames(self.each(i)[0]) * self.slow).max(1.) as f64
     }
     fn ends(&self) -> (usize, usize) {
-        (self.p[6] as usize, (self.p[7] as usize).min(self.last()))
+        let [from, to] = [1, 2].map(|i| self.p[5 + i] as usize + self.more(i));
+        (from, to.min(self.last()))
     }
     fn looped(&self, s: &State) -> bool {
         let on = match self.p[4] as usize {
@@ -236,9 +261,13 @@ impl<'a> Long<'a> {
             Stage::Run(i) => {
                 let e = self.each(i as usize);
                 if s.more.back {
-                    lerp(self.before(i as usize), e[1], ease(1. - s.t, e[2]))
+                    lerp(
+                        self.before(i as usize),
+                        e[1],
+                        self.way(i as usize, 1. - s.t),
+                    )
                 } else {
-                    lerp(s.from, e[1], ease(s.t, e[2]))
+                    lerp(s.from, e[1], self.way(i as usize, s.t))
                 }
             }
             Stage::Held => self.each(self.last())[1],
@@ -648,7 +677,7 @@ impl State {
                 way.min(2. - way)
             }
         };
-        let v = curve(&p[DRAWN_HEAD..], p[0] as usize + 1, at as f32);
+        let v = traced(Kind::Drawn, p, DRAWN_HEAD, at as f32);
         ranged(2. * v - 1., p[5])
     }
     fn scanned(&self, table: Option<&Table>, p: &[f32], now: &Moment) -> f32 {
@@ -734,7 +763,7 @@ impl State {
                     1 => self.key / 127.,
                     _ => self.velocity,
                 };
-                let v = curve(&p[RESHAPE_HEAD..], p[0] as usize + 1, at.clamp(0., 1.));
+                let v = traced(kind, p, RESHAPE_HEAD, at.clamp(0., 1.));
                 self.level = ranged(2. * v - 1., p[3]);
             }
             Kind::Hold => {

@@ -70,9 +70,11 @@ pub enum Kind {
     Pattern,
     /// The shape of a curve.
     Curve,
+    /// A curve drawn for a modulator, a module or a device.
+    Shape,
 }
 impl Kind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Device,
         Self::Instrument,
         Self::Kit,
@@ -86,6 +88,7 @@ impl Kind {
         Self::Clip,
         Self::Pattern,
         Self::Curve,
+        Self::Shape,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -102,6 +105,7 @@ impl Kind {
             Self::Clip => "Clip",
             Self::Pattern => "Drum pattern",
             Self::Curve => "Curve",
+            Self::Shape => "Drawn curve",
         }
     }
     /// Categories to choose from. Any other text will do as well.
@@ -199,6 +203,7 @@ impl Kind {
                 "Effect",
             ],
             Self::Curve => &["Rise", "Fall", "Pulse", "Wave", "Steps"],
+            Self::Shape => crate::audio::curves::built_in::CATEGORIES,
         }
     }
 }
@@ -302,7 +307,12 @@ pub struct Facts {
     pub notes: u32,
     #[serde(skip_serializing_if = "nil")]
     pub samples: u32,
+    /// Heights of a curve from 0 to 255, for a small picture.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub picture: Vec<u8>,
 }
+/// How many heights a picture has.
+pub const PICTURE: usize = 49;
 fn slow(x: &f64) -> bool {
     *x == 0.
 }

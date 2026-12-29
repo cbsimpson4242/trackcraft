@@ -86,6 +86,8 @@ pub enum Context {
     Text,
     /// The field for comments, with several lines.
     Comment,
+    /// The window for drawn curves.
+    Board,
     /// The list that finds a parameter to automate.
     Chooser,
     /// The browser, while it takes the text.
@@ -124,6 +126,7 @@ impl Context {
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
+            Self::Board => "Curve window",
             Self::Chooser => "Parameter list",
             Self::Browser => "Browser",
             Self::Modules => "Lists on the patch canvas",
@@ -153,6 +156,7 @@ impl Context {
             Self::Modulators => "Open a page of a device or track first",
             Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
+            Self::Board => "Open the curve window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Library => "Open the library first",
@@ -233,6 +237,8 @@ pub enum Run {
     Text(&'static str),
     /// A key of the field for comments.
     Write(comment::Key),
+    /// A key of the window for drawn curves.
+    Board(curves::Key),
     List(Step),
     /// A key of the help panel, the manual or the tour.
     Help(Pages),
@@ -372,6 +378,7 @@ fn build(r: &mut Rows) {
     ahead::cue(r);
     ahead::rest(r);
     ahead::comments(r);
+    drawn::all(r);
     bounces(r);
     views(r);
     windows(r);
@@ -2239,6 +2246,8 @@ pub struct Desk {
     held: Option<sdl2::keyboard::Keycode>,
     /// A comment being written, and words copied from one.
     pub comment: Option<comment::Writing>,
+    /// The window for drawn curves.
+    pub board: Option<curves::Board>,
     pub(super) copied: Option<String>,
     /// They were copied just now, and the shared clipboard has yet to get them.
     pub(super) lends: bool,
@@ -2349,6 +2358,9 @@ impl Studio {
     }
     /// The same without the palette and text fields.
     pub(super) fn layers_below(&self) -> Vec<Context> {
+        if self.drawing() {
+            return vec![Context::Board, Context::Global];
+        }
         if self.lanes_ready() && !self.inspector.focus {
             // Everything else in the arrangement stays in reach.
             return vec![Context::Takes, Context::Arrange, Context::Global];
@@ -2456,6 +2468,13 @@ impl Studio {
                 i.filter(|i| HELP.contains(&&*registry().list[*i].id))
             });
         }
+        if layers[0] == Context::Board {
+            // Nothing behind the window changes by a key that is meant for it.
+            return map.find(&layers[..1], chord).or_else(|| {
+                let i = map.find(&layers[1..], chord);
+                i.filter(|i| drawn::through(&registry().list[*i]))
+            });
+        }
         if !layers[0].fixed() {
             return map.find(&layers, chord);
         }
@@ -2548,6 +2567,7 @@ impl Studio {
                 self.adjust(k, d)
             }
             Run::Write(k) => self.comment_key(k),
+            Run::Board(k) => self.curves_key(k),
             Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
@@ -2573,6 +2593,7 @@ impl Studio {
             Run::Grid(_) | Run::Knob(..) if self.capturing() => Some(TAKING),
             Run::Grid(k) => self.grid_refusal(k),
             Run::Knob(k, _) => self.knob_refusal(k),
+            Run::Board(k) => self.curves_block(k),
             Run::Control(sheet, group, label, _) => self.missing(sheet, group, label),
             _ => None,
         };
@@ -3120,6 +3141,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "command_curves.rs"]
+mod drawn;
 #[path = "nest/keys.rs"]
 mod nested;
 #[cfg(test)]

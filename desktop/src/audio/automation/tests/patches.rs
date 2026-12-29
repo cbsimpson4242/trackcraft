@@ -139,7 +139,12 @@ fn every_setting_of_every_module_follows_a_curve_or_says_why_not() -> Result<()>
                 still += 1;
                 continue;
             }
-            moved += 1;
+            // Nothing is heard of points that the curve does not have.
+            let spare = kind.drawn().is_some_and(|from| {
+                let points = Node::new(kind).points() * modular::POINT;
+                (from + 1 + points..from + 1 + modular::POINTS * modular::POINT).contains(&n)
+            });
+            moved += usize::from(!spare);
             let far = if info(&base, TRACK, &param).unwrap().scale.steps() > 0 {
                 0.6
             } else {
@@ -161,6 +166,7 @@ fn every_setting_of_every_module_follows_a_curve_or_says_why_not() -> Result<()>
                 wrong.push(format!("{what}: {error}"));
             }
             if apart(&a, &plain) > 1e-6 {
+                assert!(!spare, "{what}");
                 heard += 1;
             }
             let points = [(0, 0., LINE), (2000, 1., HOLD), (3500, 0.4, LINE)];

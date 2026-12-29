@@ -8,9 +8,9 @@
 use super::{envelope::Hold, midi::instrument::waves::Goal, modular::turn, roll::Mods, *};
 use crate::audio::automation::{self as auto, Owner, Param};
 use crate::audio::modular::{
-    self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Node, Patch, Picture, Sample,
-    Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
-    MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
+    self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Node, Patch, Picture,
+    Sample, Signal, Trace, Unit, FEW, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE,
+    MAX_SECONDS, MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
 use crate::audio::wavetable::Own;
 use session::preset;
@@ -943,14 +943,29 @@ fn snap(v: f32) -> i16 {
         .round()
         .clamp(-MAX_PLACE as f32, MAX_PLACE as f32) as i16
 }
+/// The setting that goes on where a point beyond the sixteenth is meant.
+pub fn beyond(kind: Kind, param: u8) -> Option<usize> {
+    let count = kind.info().params.len();
+    match param {
+        4 if kind == Kind::DrawnEnv => Some(count - 2),
+        5 if kind == Kind::DrawnEnv => Some(count - 1),
+        _ => None,
+    }
+}
 /// Move a setting and keep the patch valid.
 fn put(p: &mut Patch, id: u16, param: u8, v: f32) -> Option<f32> {
     let n = p.node_mut(id)?;
     let s = n.kind.info().params.get(param as usize)?;
     let v = if s.whole() { v.round() } else { v }.clamp(s.min, s.max);
     if n.kind.drawn() == Some(param as usize) {
-        // Points come and go without bending the curve.
-        marks::repoint(n, param as usize, v as usize);
+        // Points come and go without bending the curve. The highest number
+        // stands for more of them as well.
+        let few = v as usize;
+        marks::repoint(n, if few < FEW { few } else { n.points().max(FEW) });
+        return Some(v);
+    }
+    if let Some(k) = beyond(n.kind, param).filter(|_| v < FEW as f32) {
+        n.params[k] = 0.;
     }
     n.params[param as usize] = v;
     Some(v)
@@ -1099,7 +1114,7 @@ impl Canvas {
             At::Step(i) => kind.sequence() && (i as usize) < STEPS,
             At::Param(i) => kind.drawn().is_some_and(|from| {
                 let id = self.focus.unwrap_or_default();
-                let count = p.node(id).map_or(0, |n| n.params[from] as usize);
+                let count = p.node(id).map_or(0, Node::points);
                 (from + 1..=from + count * POINT).contains(&(i as usize))
             }),
         };
@@ -1224,10 +1239,9 @@ impl Canvas {
                 return Spot::Step(n.id, i.min(STEPS - 1) as u8);
             }
             if let Some(a) = s.curve.filter(|a| a.has(x, y)) {
-                let Some(from) = n.kind.drawn() else {
+                let Some(curve) = n.curve() else {
                     return Spot::Pad(n.id);
                 };
-                let curve = modular::curve::Curve::new(&n.params[from..]);
                 let off = |k: &usize| {
                     let q = curve.place(*k);
                     let (px, py) = (a.x + a.w * q.0, a.y + a.h * (0.5 - q.1 / 2.));
@@ -1727,7 +1741,7 @@ impl Canvas {
                 let steps = if kind.sequence() { STEPS } else { 0 };
                 let steps = (0..steps).map(|i| At::Step(i as u8));
                 let from = kind.drawn().unwrap_or(0);
-                let points = kind.drawn().map_or(0, |k| n.params[k] as usize * POINT);
+                let points = n.points() * POINT;
                 let points = (from + 1..=from + points).map(|i| At::Param(i as u8));
                 let all = std::iter::once(At::Body).chain(ins).chain(knobs);
                 all.chain(points).chain(steps).chain(outs).collect()
@@ -2131,7 +2145,7 @@ impl Canvas {
         if let (At::Param(i), Some(from)) = (self.at, kind.and_then(Kind::drawn)) {
             if dx != 0 {
                 // The same setting of the point beside this one.
-                let count = p.node(id).map_or(2, |n| n.params[from] as i32);
+                let count = p.node(id).map_or(2, |n| n.points() as i32);
                 let at = i as i32 - from as i32 - 1;
                 let (k, part) = (at / POINT as i32, at % POINT as i32);
                 let k = (k + dx).clamp(0, count - 1);
@@ -2302,7 +2316,25 @@ impl Canvas {
             let n = p.node(id).context("Missing node")?;
             let s = &n.kind.info().params[param as usize];
             let v = turn(s, n.params[param as usize], d, !fine);
-            put(&mut next, id, param, v);
+            if n.kind.drawn() == Some(param.into()) && n.points() + d.max(0) as usize > FEW {
+                // It goes on beyond what the setting can say.
+                let count = n.points().saturating_add_signed(d.signum() as isize);
+                if let Some(n) = next.node_mut(id) {
+                    marks::repoint(n, count);
+                }
+            } else if let Some(k) = beyond(n.kind, param).filter(|k| {
+                let all = n.params[param as usize] + n.params[*k];
+                n.params[*k] > 0. || all as i32 + d.signum() > FEW as i32
+            }) {
+                let all = n.params[param as usize] + n.params[k] + d.signum() as f32;
+                if let Some(n) = next.node_mut(id) {
+                    n.params[param as usize] = FEW as f32;
+                    n.params[k] = all.min(n.points() as f32) - FEW as f32;
+                    n.params[k] = n.params[k].max(0.);
+                }
+            } else {
+                put(&mut next, id, param, v);
+            }
             return Ok(self.unless_same("Setting changed", p, next));
         }
         let c = self
@@ -2681,6 +2713,12 @@ pub fn knob_text(n: &Node, i: usize) -> String {
     }
     if let Some(own) = n.waves.as_ref().filter(|_| n.kind.tabled() == Some(i)) {
         return own.name.chars().take(15).collect();
+    }
+    if n.kind.drawn() == Some(i) {
+        return n.points().to_string();
+    }
+    if let Some(k) = beyond(n.kind, i as u8) {
+        return s.show(n.params[i] + n.params[k]);
     }
     if n.kind == Kind::Sidechain && i == 0 {
         return if n.params[0] == 0. {

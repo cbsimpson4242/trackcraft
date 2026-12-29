@@ -282,7 +282,7 @@ fn summary(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     d.text(x + 1., y + 10., 11., &text, MID);
     small(d, v, Key::Order(1), x + w - kw, y, kw, &label, false);
 }
-fn thumb(
+pub(super) fn thumb(
     d: &mut Draw<'_>,
     (x, y, h): (f32, f32, f32),
     top: usize,
@@ -382,7 +382,7 @@ fn hue_of(what: What) -> u32 {
         What::Device => MID,
         What::Preset(K::Instrument | K::Patch) => TEAL,
         What::Preset(K::Kit | K::Drum | K::Pattern) => ORANGE,
-        What::Preset(K::Notes | K::Modulator | K::Curve) => VIOLET,
+        What::Preset(K::Notes | K::Modulator | K::Curve | K::Shape) => VIOLET,
         What::Preset(K::Track | K::Clip) => PINK,
         What::Preset(_) => BLUE,
         What::Sample | What::Midi => GREEN,
@@ -490,6 +490,14 @@ fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: us
             stars = d.measure(&text, 10.) + 6.;
             d.right(end - 25., ry + 11., 10., &text, DIM);
         }
+        let mut room = room;
+        if !i.facts.picture.is_empty() {
+            // Below the star, a small picture of a curve.
+            let wide = 40.;
+            let area = (end - 25. - stars - wide, ry + 6., wide, ROW - 14.);
+            curves::picture(d, &i.facts.picture, area, hue);
+            room -= wide + 8.;
+        }
         let ink = if i.trouble.is_some() { DIM } else { TEXT };
         let name = fit(d, &i.about.name, 12., room - 52. - stars);
         d.text(x + 23., ry + 11., 12., &name, ink);
@@ -545,6 +553,14 @@ fn about(
     d.bold(x, ty, title, &name, TEXT);
     ty += if tight { 16. } else { 23. };
     let a = &i.about;
+    if !i.facts.picture.is_empty() && end - ty > 60. {
+        let tall = if tight { 34f32 } else { 84. }.min(end - ty - 40.);
+        let wide = w.min(if tight { 90. } else { 220. });
+        screen(d, x, ty, wide, tall);
+        let area = (x + 6., ty + 5., wide - 12., tall - 10.);
+        curves::picture(d, &i.facts.picture, area, VIOLET);
+        ty += tall + if tight { 8. } else { 14. };
+    }
     let mut lines: Vec<(String, u32)> = vec![];
     if let Some(why) = &i.trouble {
         lines.push((why.clone(), HOT));

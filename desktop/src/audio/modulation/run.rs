@@ -36,6 +36,8 @@ use std::sync::{
     Arc,
 };
 
+/// The way of a line, as a setting that nobody sees.
+static WAY: Spec = super::pick("Way", &["Own", "Hold", "Smooth", "Other"], 0);
 /// Ticks over which a setting that is moved by hand gets there.
 const GLIDE: u32 = 30;
 /// Most modulators whose outputs are shown.
@@ -218,7 +220,7 @@ impl Plan {
                 place: i,
                 seed: hash(m.id as u64, 0x5EED) as u32,
                 first: out.settings.len(),
-                count: m.params.len(),
+                count: m.params.len() + m.ways.codes().count(),
                 inputs,
                 noted: m.noted(),
                 moved: false,
@@ -230,6 +232,15 @@ impl Plan {
                     wires: vec![],
                 });
                 out.rest.push(spec.norm(*v));
+            }
+            // Behind its settings, where the kernel reads them. Nothing has an
+            // address for them.
+            for v in m.ways.codes() {
+                out.settings.push(Setting {
+                    spec: &WAY,
+                    wires: vec![],
+                });
+                out.rest.push(WAY.norm(v));
             }
         }
         let mut wired: Vec<Vec<Option<u16>>> = vec![];
@@ -465,7 +476,7 @@ impl Plan {
             } => {
                 let mut units = self.units.iter();
                 let u = units.find(|u| (u.id, u.kind) == (*modulator, *kind))?;
-                ((*param as usize) < u.count).then_some(u.first + *param as usize)
+                ((*param as usize) < u.kind.specs().len()).then_some(u.first + *param as usize)
             }
             Param::Route { modulator, route } => {
                 let mine =
@@ -1122,7 +1133,8 @@ impl Engine {
             let o = &was.units[m];
             let outs = &old.cells.outs[o.out..o.out + o.outs];
             self.cells.outs[u.out..u.out + u.outs].copy_from_slice(outs);
-            for i in 0..u.count {
+            // The ways of lines behind the settings change at once.
+            for i in 0..u.kind.specs().len() {
                 let (new, old) = (u.first + i, old.cells.bases[was.units[m].first + i]);
                 self.glide(new, old);
             }

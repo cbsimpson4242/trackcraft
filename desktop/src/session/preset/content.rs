@@ -7,6 +7,7 @@ use super::{
 };
 use crate::audio::{
     automation::{self, Curve, Owner, Point, Shape},
+    curves::Drawing,
     instruments::PADS,
     routing::{Key, Output},
 };
@@ -65,6 +66,7 @@ pub enum Content {
     Clip(Box<ClipSound>),
     Pattern(Pattern),
     Curve(Drawn),
+    Shape(Drawing),
 }
 /// Where a clip goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,6 +402,12 @@ impl Drawn {
     }
 }
 
+/// The heights of a drawn curve for a list.
+pub fn picture(d: &Drawing) -> Vec<u8> {
+    let all = d.picture(PICTURE).into_iter();
+    all.map(|v| (v * 255.).round() as u8).collect()
+}
+
 fn tree(x: &impl Serialize) -> Result<Tree> {
     match serde_json::to_value(x)? {
         Value::Object(map) => Ok(map),
@@ -425,6 +433,7 @@ impl Content {
             Self::Clip(_) => Kind::Clip,
             Self::Pattern(_) => Kind::Pattern,
             Self::Curve(_) => Kind::Curve,
+            Self::Shape(_) => Kind::Shape,
         }
     }
     pub fn rack(&self) -> Option<&Rack> {
@@ -469,6 +478,7 @@ impl Content {
                 out.notes = p.notes.len() as u32;
             }
             Self::Curve(d) => out.beats = d.beats,
+            Self::Shape(d) => out.picture = picture(d),
             _ => {}
         }
         out
@@ -501,6 +511,7 @@ impl Content {
             }
             Self::Pattern(p) => tree(p)?,
             Self::Curve(d) => tree(d)?,
+            Self::Shape(d) => tree(d)?,
         })
     }
     pub(super) fn read(
@@ -606,6 +617,11 @@ impl Content {
                 let d: Drawn = wire::read(Value::Object(std::mem::take(&mut map)), unknown)?;
                 ensure!(d.valid(), "Points of this curve are out of range");
                 Self::Curve(d)
+            }
+            Kind::Shape => {
+                let d: Drawing = wire::read(Value::Object(std::mem::take(&mut map)), unknown)?;
+                d.check()?;
+                Self::Shape(d)
             }
             kind => {
                 let rack = Rack::read(&mut map, freight, unknown)?;

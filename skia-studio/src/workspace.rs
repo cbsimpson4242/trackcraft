@@ -30,6 +30,8 @@ mod comment;
 mod controllers;
 #[path = "workspace/curve.rs"]
 mod curve;
+#[path = "workspace/curves.rs"]
+mod curves;
 #[path = "workspace/device.rs"]
 mod device;
 #[path = "workspace/entry.rs"]
@@ -131,6 +133,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     let h = whole;
     footer(d, v, w, h - FOOT);
+    curves::draw(d, v, w, h);
     browser::over(d, v, w, h);
     browser::carried(d, v);
     // The help explains what lies below it, also the window of the browser.
@@ -2419,6 +2422,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Wave(part) => audio::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Overlay(_) => String::new(),
+        Action::Curves(part) => curves::describe(v, part),
         Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
     }

@@ -17,10 +17,13 @@ pub const FEEDS: usize = 4;
 
 /// Points of a drawn curve, each with its place, level and the bend of the way
 /// to the next one.
-pub const POINTS: usize = 32;
+pub const POINTS: usize = 64;
+/// As many as the first of the two settings that count them goes up to.
+pub const FEW: usize = 32;
 pub const POINT_EACH: usize = 3;
 /// Segments of the looped path, each with its time, level and bend.
-pub const SEGMENTS: usize = 24;
+pub const SEGMENTS: usize = 63;
+pub const FEW_SEGMENTS: usize = 24;
 /// Steps of the step amounts and of the note counter.
 pub const SIDES: usize = 16;
 pub const CORNERS: usize = 8;
@@ -43,12 +46,17 @@ macro_rules! named {
 macro_rules! points {
     ($what:literal) => {
         numbered!($what: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
-            17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+            17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+            33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48
+            49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64)
     };
 }
 macro_rules! segments {
     ($what:literal) => {
-        numbered!($what: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)
+        numbered!($what: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+            17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+            33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48
+            49 50 51 52 53 54 55 56 57 58 59 60 61 62 63)
     };
 }
 macro_rules! sixteen {
@@ -88,10 +96,18 @@ const BLEND_OUTS: [&str; 9] = after("Blend", &CORNER);
 const fn amount(name: &'static str, default: f32) -> Spec {
     lin(name, -1., 1., default, Unit::Percent)
 }
+/// From zero up to `n`.
+const fn upto(n: usize) -> &'static [&'static str] {
+    NUMBERS.split_at(n + 1).0
+}
 /// How a curve is drawn when nobody has drawn it yet: a peak, or a line from
 /// one corner to the other.
+///
+/// Behind the points stands how many more of them there are than the first
+/// setting says.
 const fn curve<const N: usize>(mut out: [Spec; N], peak: bool) -> [Spec; N] {
-    let skip = N - POINTS * POINT_EACH;
+    let skip = N - 1 - POINTS * POINT_EACH;
+    out[N - 1] = pick("More points", upto(POINTS - FEW), 0);
     let mut i = 0;
     while i < POINTS {
         let (place, level) = match (i, peak) {
@@ -108,8 +124,8 @@ const fn curve<const N: usize>(mut out: [Spec; N], peak: bool) -> [Spec; N] {
     out
 }
 const DRAWN: &[Spec] = &{
-    let mut out = [const { share("", 0.) }; DRAWN_HEAD + POINTS * POINT_EACH];
-    out[0] = pick("Points", count(POINTS), 2);
+    let mut out = [const { share("", 0.) }; DRAWN_HEAD + POINTS * POINT_EACH + 1];
+    out[0] = pick("Points", count(FEW), 2);
     out[1] = CLOCK;
     out[2] = RATE;
     out[3] = LENGTH;
@@ -126,23 +142,23 @@ const DRAWN: &[Spec] = &{
     curve(out, true)
 };
 const RESHAPE: &[Spec] = &{
-    let mut out = [const { share("", 0.) }; RESHAPE_HEAD + POINTS * POINT_EACH];
-    out[0] = pick("Points", count(POINTS), 1);
+    let mut out = [const { share("", 0.) }; RESHAPE_HEAD + POINTS * POINT_EACH + 1];
+    out[0] = pick("Points", count(FEW), 1);
     out[1] = pick("Take in", &["Another modulator", "The key", "Velocity"], 0).fixed();
     out[2] = pick("Reads", &["Both sides", "One side"], 0);
     out[3] = BOTH;
     curve(out, false)
 };
 const PATH: &[Spec] = &{
-    let mut out = [const { share("", 0.) }; PATH_HEAD + SEGMENTS * STAGE_EACH];
-    out[0] = pick("Segments", count(SEGMENTS), 3);
+    let mut out = [const { share("", 0.) }; PATH_HEAD + SEGMENTS * STAGE_EACH + 3];
+    out[0] = pick("Segments", count(FEW_SEGMENTS), 3);
     out[1] = share("Start level", 0.);
     out[2] = pick("Times", &["As written", "With the tempo"], 0);
     out[3] = log("Time scale", 0.05, 20., 1., Unit::Number);
     out[4] = pick("Loop", &["Off", "While held", "Always"], 0);
     out[5] = pick("Loop way", &["Forward", "There and back"], 0);
-    out[6] = pick("Loop from", count(SEGMENTS), 0);
-    out[7] = pick("Loop to", count(SEGMENTS), 3);
+    out[6] = pick("Loop from", count(FEW_SEGMENTS), 0);
+    out[7] = pick("Loop to", count(FEW_SEGMENTS), 3);
     out[8] = pick("Key up", &["Release", "Play on"], 0);
     out[9] = time("Release", 20_000., 300.);
     out[10] = bend("Release bend", -0.5);
@@ -166,6 +182,11 @@ const PATH: &[Spec] = &{
         out[at + 2] = bend(PART_BEND[i], 0.);
         i += 1;
     }
+    let at = PATH_HEAD + SEGMENTS * STAGE_EACH;
+    let more = upto(SEGMENTS - FEW_SEGMENTS);
+    out[at] = pick("More segments", more, 0);
+    out[at + 1] = pick("Loop from later", more, 0);
+    out[at + 2] = pick("Loop to later", more, 0);
     out
 };
 /// Families of shapes that the scan goes through.
@@ -486,6 +507,10 @@ impl Kind {
     pub fn drawn(self) -> bool {
         matches!(self, Kind::Drawn | Kind::Reshape)
     }
+    /// Each line of its curve can go a way of its own.
+    pub fn lined(self) -> bool {
+        self.drawn() || self == Kind::Path
+    }
     /// Names of the others it takes in.
     pub fn feeds(self) -> &'static [&'static str] {
         match self {
@@ -513,12 +538,12 @@ impl Kind {
         Some(match self {
             Kind::Drawn => (
                 "Drawn LFO",
-                "Repeats a curve of up to 32 points that you draw",
+                "Repeats a curve of up to 64 points that you draw",
                 DRAWN,
             ),
             Kind::Path => (
                 "Path",
-                "Up to 24 segments with times, levels and bends, looped or not",
+                "Up to 63 segments with times, levels and bends, looped or not",
                 PATH,
             ),
             Kind::Scan => (
@@ -628,6 +653,16 @@ impl Kind {
             _ => return None,
         })
     }
+    /// Settings that it had before those of the last round.
+    pub fn known_settings(self) -> usize {
+        self.specs().len()
+            - match self {
+                Kind::Drawn | Kind::Reshape | Kind::Voice => 1,
+                Kind::Path => 3,
+                Kind::Follower => 4,
+                _ => 0,
+            }
+    }
     pub fn outputs(self) -> &'static [&'static str] {
         match self {
             Kind::Pad => &["Across", "Up"],
@@ -667,6 +702,10 @@ impl Modulator {
             Kind::Pitches | Kind::Channel | Kind::Stack => rows.most,
             Kind::Blend => [4, 8][usize::from(self.param(0) >= 0.5)],
             Kind::Voice => self.param(1) as usize + 1,
+            Kind::Drawn | Kind::Reshape | Kind::Path => {
+                let more = self.param(rows.head + rows.each * rows.most) as usize;
+                (self.param(0) as usize + 1 + more).min(rows.most)
+            }
             _ => (self.param(0) as usize + 1).min(rows.most),
         }
     }
@@ -715,6 +754,35 @@ impl Modulator {
     }
     // ------------------------------------------------------- points of a curve
 
+    /// Say how many points or segments there are. What nobody sees goes back to
+    /// where it began, and is not stored.
+    pub(crate) fn use_points(&mut self, n: usize) {
+        let few = match self.kind {
+            Kind::Path => FEW_SEGMENTS,
+            _ => FEW,
+        };
+        let Some(rows) = self.kind.rows() else {
+            return;
+        };
+        let end = rows.head + rows.each * rows.most;
+        self.params[0] = n.clamp(1, few) as f32 - 1.;
+        self.params[end] = n.saturating_sub(few) as f32;
+        let specs = self.kind.specs();
+        let all = self.params.iter_mut().zip(specs);
+        for (v, s) in all.take(end).skip(rows.head + rows.each * n) {
+            *v = s.default;
+        }
+        self.ways.cut(n);
+    }
+    /// The curve that goes through its points, at a place.
+    pub fn traced(&self, x: f32) -> f32 {
+        let head = self.kind.rows().map_or(0, |r| r.head);
+        let mut ways = [0.; POINTS];
+        for (to, way) in ways.iter_mut().zip(self.ways.codes()) {
+            *to = way;
+        }
+        super::kernel::lined(&self.params[head..], &ways, self.used(), x)
+    }
     /// Place, level and bend of a point.
     pub fn point(&self, i: usize) -> [f32; 3] {
         let head = self.kind.rows().map_or(0, |r| r.head) + i * POINT_EACH;
@@ -729,7 +797,7 @@ impl Modulator {
             return None;
         }
         let place = place.clamp(0., 1.);
-        let here = super::kernel::curve(&self.params[rows.head..], n, place);
+        let here = self.traced(place);
         let at = (0..n).position(|i| self.point(i)[0] > place).unwrap_or(n);
         let from = rows.head + at * POINT_EACH;
         let end = rows.head + n * POINT_EACH;
@@ -737,7 +805,8 @@ impl Modulator {
         self.params[from] = place;
         self.params[from + 1] = level.unwrap_or(here).clamp(0., 1.);
         self.params[from + 2] = 0.;
-        self.params[0] = n as f32;
+        self.ways.insert(at);
+        self.use_points(n + 1);
         Some(at)
     }
     /// Take a point out. A curve keeps two of them.
@@ -752,12 +821,8 @@ impl Modulator {
         let from = rows.head + i * POINT_EACH;
         let end = rows.head + n * POINT_EACH;
         self.params[from..end].rotate_left(POINT_EACH);
-        // What nobody sees goes back to where it began, and is not stored.
-        let specs = self.kind.specs();
-        for (k, spec) in specs.iter().enumerate().take(end).skip(end - POINT_EACH) {
-            self.params[k] = spec.default;
-        }
-        self.params[0] = (n - 2) as f32;
+        self.ways.remove(i);
+        self.use_points(n - 1);
         true
     }
     /// Move a point, between those beside it.

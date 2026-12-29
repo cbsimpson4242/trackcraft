@@ -142,7 +142,7 @@ impl Work<'_> {
 
             // ----------------------------------------------- sequences
             Kind::DrawnPhase => {
-                let curve = Curve::new(&p[2..]);
+                let curve = Curve::of(self.kind, p);
                 for i in r {
                     let y = curve.read(within(io, i, p[0]));
                     out[0][i] = if p[1] > 0. { (y + 1.) / 2. } else { y };
@@ -213,7 +213,7 @@ impl Work<'_> {
 
             // ----------------------------------------------- slow waves
             Kind::DrawnLfo => {
-                let curve = Curve::new(&p[6..]);
+                let curve = Curve::of(self.kind, p);
                 let k = if p[5] > 0.1 * io.rate / 1000. {
                     reach(p[5])
                 } else {
@@ -258,7 +258,7 @@ impl Work<'_> {
             out[0][r.clone()].fill(c.level);
             return out[2][r].fill(gate(c.n[2] == 1));
         }
-        let curve = Curve::new(&p[6..]);
+        let curve = Curve::of(self.kind, p);
         let step = if p[0] > 0. {
             io.now.tempo / io.now.times() / p[2] as f64
         } else {
@@ -266,8 +266,9 @@ impl Work<'_> {
         };
         let mode = p[3] as u8;
         let last = curve.count() - 1;
-        let hold = (p[4] as usize - 1).min(last);
-        let from = (p[5] as usize - 1).min(hold);
+        let [more, later] = [0, 1].map(|i| p[6 + 1 + POINTS * POINT + 1 + i] as usize);
+        let hold = (p[4] as usize - 1 + more).min(last);
+        let from = (p[5] as usize - 1 + later).min(hold);
         let (hold, from) = (curve.place(hold).0 as f64, curve.place(from).0 as f64);
         // What a jump leaves behind fades within 5 ms.
         let fade = 1. / (240. * io.now.times() as f32);
