@@ -23,6 +23,8 @@ mod pieces;
 mod similar;
 pub(super) mod tracker;
 mod vocoder;
+#[cfg(test)]
+mod quality;
 use cells::Cell;
 pub use cyclic::Loop;
 pub use hits::{After, Cutting};

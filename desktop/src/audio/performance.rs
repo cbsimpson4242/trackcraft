@@ -713,7 +713,7 @@ impl Graph {
             let (fresh, deck) = (&mut old.deck, &mut new.deck);
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
-            deck.install(slots, follow, None, None, false);
+            deck.restretch(slots, follow, &mut old.reel, (&mut old.clips, &new.clips));
             if let (Some(new), Some(old)) = (&mut new.modulation, &mut old.modulation) {
                 new.adopt(old);
             }

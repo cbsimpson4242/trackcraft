@@ -72,12 +72,21 @@ fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
 /// What a track's clips play from: its stored audio, or its notes as they are
 /// written while settings of its instrument move.
 pub(super) struct Reel {
-    media: session::Reader,
+    /// None once another graph has taken it over.
+    media: Option<session::Reader>,
     live: Option<session::Live>,
 }
 impl Reel {
     pub fn new(media: session::Reader, live: Option<session::Live>) -> Self {
+        let media = Some(media);
         Self { media, live }
+    }
+    /// The same, for a hand-over away from it. Nothing is left here.
+    pub fn leave(&mut self) -> Self {
+        Self {
+            media: self.media.take(),
+            live: self.live.take(),
+        }
     }
     pub fn visit(&mut self, f: automation::Visit) {
         if let Some(live) = &mut self.live {
@@ -112,7 +121,10 @@ impl Reel {
             let shape = |i: u64, gain: f32| faded(ramps, done + i, gain);
             let live = self.live.as_mut();
             if !live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
-                clip.lay(&mut self.media, offset + done, dst, &mut scratch, shape)?;
+                let Some(media) = &mut self.media else {
+                    continue;
+                };
+                clip.lay(media, offset + done, dst, &mut scratch, shape)?;
             }
         }
         Ok(())
@@ -267,6 +279,8 @@ struct Tail {
     rise: Option<u64>,
     /// The file it reads, where the track has a new one.
     reel: Option<Reel>,
+    /// The clips it played from that, where the arrangement has others now.
+    clips: Option<Vec<Clip>>,
     even: bool,
 }
 
@@ -495,6 +509,7 @@ impl Deck {
             since: at,
             rise: self.rise.filter(|_| !self.even),
             reel,
+            clips: None,
             even,
         });
         self.rise = Some(at);
@@ -829,7 +844,7 @@ impl Deck {
                 range: (from, end),
                 shift: self.shift,
                 lap: None,
-                clips,
+                clips: tail.clips.as_deref().unwrap_or(clips),
                 reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
                 take: if old { None } else { span.take.as_deref_mut() },
                 audio,
@@ -854,6 +869,33 @@ impl Deck {
             .filter(|&k| holds(self.slot(k)) && !holds(before(k)))
             .min_by_key(|k| k.abs_diff(slot))
             .unwrap_or(slot)
+    }
+    /// Change the slots as `install` does, and hand over from the clips and the
+    /// file of another graph where the stretch of a sound has changed.
+    pub fn restretch(
+        &mut self,
+        bank: Vec<Option<Arc<Clip>>>,
+        follow: u8,
+        reel: &mut Reel,
+        clips: (&mut Vec<Clip>, &[Clip]),
+    ) {
+        let other = |a: &Clip, b: &Clip| {
+            let (a, b) = (a.pieces(), b.pieces());
+            a.len() == b.len() && a.iter().zip(b).any(|(a, b)| a.elastic != b.elastic)
+        };
+        let slots = self.bank.iter().zip(&bank);
+        let changed = clips.0.len() == clips.1.len()
+            && clips.0.iter().zip(clips.1).any(|(a, b)| other(a, b))
+            || slots.flat_map(|(a, b)| a.as_ref().zip(b.as_ref())).any(|(a, b)| other(a, b));
+        if !changed {
+            return self.install(bank, follow, None, None, false);
+        }
+        let at = self.time;
+        self.install(bank, follow, None, Some(reel.leave()), false);
+        let last = self.tails.last_mut();
+        if let Some(t) = last.filter(|t| t.since == at && t.reel.is_some()) {
+            t.clips = Some(std::mem::take(clips.0));
+        }
     }
     /// Change the slots under whatever plays. `old` is the file that was read
     /// until now, if there is a new one. `same` promises that the new one still
