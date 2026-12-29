@@ -1301,6 +1301,7 @@ impl<'a> Read<'a> {
                     _ if algorithm == "voice" => Mode::Voice,
                     _ if algorithm == "light" => Mode::Light,
                     _ if algorithm == "cycle" => Mode::Cycle,
+                    _ if algorithm == "hits" => Mode::Hits,
                     _ => Mode::Stretch,
                 };
                 let sound = Sound {

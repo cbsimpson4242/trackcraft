@@ -384,6 +384,7 @@ impl Warp {
             && self.mirror.is_none()
             && self.bend.iter().all(|b| b.1 == 0)
             && self.unshaped()
+            && !self.style.gates()
             && self.cache == first
             && self.anchors.iter().all(|&(s, t)| s - first == t)
     }

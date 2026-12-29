@@ -17,6 +17,7 @@ use std::{
 
 pub(super) mod cells;
 mod cyclic;
+mod hits;
 mod periods;
 mod pieces;
 mod similar;
@@ -24,6 +25,7 @@ pub(super) mod tracker;
 mod vocoder;
 use cells::Cell;
 pub use cyclic::Loop;
+pub use hits::{After, Cutting};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -45,9 +47,11 @@ pub enum Mode {
     Light,
     /// A short window that repeats as it moves on.
     Cycle,
+    /// Slices with a tail of their own.
+    Hits,
 }
 impl Mode {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Stretch,
         Self::Raw,
         Self::Slice,
@@ -56,6 +60,7 @@ impl Mode {
         Self::Voice,
         Self::Light,
         Self::Cycle,
+        Self::Hits,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -67,6 +72,7 @@ impl Mode {
             Self::Voice => "Voice",
             Self::Light => "Light",
             Self::Cycle => "Cycle",
+            Self::Hits => "Hits",
         }
     }
     /// What it suits, in one line.
@@ -80,6 +86,7 @@ impl Mode {
             Self::Voice => "One voice or line. Formants stay",
             Self::Light => "Many clips at once. Quick to render",
             Self::Cycle => "An effect. Loops a short window",
+            Self::Hits => "Drums. Slices with tails and gates",
         }
     }
     /// Pitch can follow a curve.
@@ -161,6 +168,9 @@ pub struct Style {
     /// The repeated window of Cycle.
     #[serde(default, skip_serializing_if = "is")]
     pub cycle: Loop,
+    /// What Hits does with a slice.
+    #[serde(default, skip_serializing_if = "is")]
+    pub cutting: Cutting,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -171,6 +181,7 @@ impl Default for Style {
             fade: 5,
             sense: 50,
             cycle: Loop::default(),
+            cutting: Cutting::default(),
         }
     }
 }
@@ -179,11 +190,15 @@ impl Style {
         self.fade <= 2000
             && self.sense <= 100
             && self.cycle.valid()
-
+            && self.cutting.valid()
     }
     /// Says something that versions with the first four modes cannot read.
     pub(super) fn added(&self) -> bool {
-        self.mode.added() || !is(&self.cycle)
+        self.mode.added() || !is(&self.cycle) || !is(&self.cutting)
+    }
+    /// Leaves gaps in a sound that keeps its speed, too.
+    pub(super) fn gates(&self) -> bool {
+        self.mode == Mode::Hits && self.cutting.keep < 100
     }
     /// For clips that have not been warped before.
     pub fn fresh() -> Self {
@@ -203,6 +218,9 @@ pub enum Knob {
     /// Percent of a cycle.
     Blend(u8),
     Follow(bool),
+    After(After),
+    /// Percent of a slice.
+    Keep(u8),
 }
 impl Style {
     pub fn turn(&mut self, knob: Knob) {
@@ -211,6 +229,8 @@ impl Style {
             Knob::Note(x) => self.cycle.note = x,
             Knob::Blend(x) => self.cycle.blend = x,
             Knob::Follow(x) => self.cycle.follow = x,
+            Knob::After(x) => self.cutting.after = x,
+            Knob::Keep(x) => self.cutting.keep = x,
         }
     }
 }
@@ -1004,6 +1024,7 @@ impl Recipe {
             && !self.tuned(part)
             && !self.shaped(part)
             && self.cell(part).is_none_or(Cell::even)
+            && !self.style.gates()
     }
     fn cell(&self, part: &Part) -> Option<&Cell> {
         let i = self
@@ -1060,7 +1081,7 @@ impl Recipe {
             any: &any,
             paced,
         };
-        let sliced = self.style.mode == Mode::Cycle;
+        let sliced = matches!(self.style.mode, Mode::Cycle | Mode::Hits);
         let pins = cells::pins(anchors, &heard, sliced);
         self.cells = match sliced {
             true => cells::slices(&pins),
@@ -1254,6 +1275,7 @@ impl Renderer {
         };
         let changed = recipe.tuned(part)
             || recipe.shaped(part)
+            || recipe.style.gates()
             || !recipe.cell(part).is_none_or(Cell::even);
         if part.span() == part.len() && !changed && recipe.style.mode != Mode::Grain {
             let mut block = vec![0.; CHUNK * 2];
@@ -1292,6 +1314,7 @@ impl Renderer {
             }
             Mode::Light => self.light(recipe, recipe.cell(part).context("Missing cell")?, emit),
             Mode::Cycle => self.cycle(recipe, recipe.cell(part).context("Missing cell")?, emit),
+            Mode::Hits => self.hits(recipe, part, emit),
         }
     }
 
