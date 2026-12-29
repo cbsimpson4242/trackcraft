@@ -82,6 +82,11 @@ fn work(dir: &Path) -> Result<()> {
 
 #[test]
 fn a_session_with_events_survives_a_kill_and_exports_the_same() -> Result<()> {
+    killed(work)
+}
+/// Do this in a second process, kill it, and look at what is left. For a test
+/// that does nothing else.
+pub(super) fn killed(work: fn(&Path) -> Result<()>) -> Result<()> {
     if let Some(dir) = std::env::var_os(ROOM) {
         return work(Path::new(&dir));
     }

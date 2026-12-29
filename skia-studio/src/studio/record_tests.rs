@@ -7,6 +7,8 @@ use audio::simulated::{Mouth, Output};
 
 #[path = "events/session_tests.rs"]
 mod events;
+#[path = "record/joint_session_tests.rs"]
+mod joint;
 
 const N: u64 = 512;
 const BEAT: u64 = 24_000;

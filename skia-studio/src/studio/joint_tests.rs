@@ -189,7 +189,7 @@ fn every_setting_there_is_has_a_lane_that_is_kept() -> Result<()> {
                 auto::store(&mut s, owner, p, line)?;
                 assert!(s.with_shelf(owner, |f| f.open(p)).is_some(), "{p:?}");
                 let kept = auto::points(&s, owner, p).with_context(|| format!("{p:?}"))?;
-                assert!((auto::value(&kept, 5_000).unwrap_or(9.) - 0.25).abs() < 0.13, "{p:?}");
+                assert!((auto::value(&kept, 5_000).unwrap_or(9.) - 0.25).abs() < 0.13, "{p:?} {kept:?}");
                 assert!(s.setting_rests(owner, p) == whole.setting_rests(owner, p), "{p:?}");
             }
             s.check_whole()?;

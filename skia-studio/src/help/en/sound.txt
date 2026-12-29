@@ -67,7 +67,7 @@ The delay of a plug-in is made up for on all other tracks.
 Some CLAP instruments let a setting move for one note alone. Modulators that follow notes, such as an envelope or Stack position, then move it for each note by itself, and the knob stays where it is. “Moved per note” lists these settings. Other plug-ins are moved as a whole.
 “Stacked voices” starts several voices for each note, where the plug-in can play one key more than once.
 ## Finding plug-ins
-<plugin.list> shows the plug-ins of this computer. New ones are looked for with <plugin.look>, and at every start if you turn that on. To learn about a plug-in it is run once, with your permissions, so only keep plug-ins that you trust in those folders. What does not work is listed under <plugin.troubles> and is not tried again by itself.
+<plugin.list> shows the plug-ins of this computer. New ones are looked for with <plugin.look>, and at every start if you turn that on. To learn about a plug-in it is run once, with your permissions, so only keep plug-ins that you trust in those folders. What does not work is listed under <plugin.troubles> and is left alone until its file changes.
 ## Presets and programs
 “All presets” lists the presets that the plug-in brings along, where it tells of them. Once they have been listed here, the [page.browser|browser] has them as well and can load the plug-in with one of them. “All programs” does the same for plug-ins with lists of programs.
 ## Exclusive messages

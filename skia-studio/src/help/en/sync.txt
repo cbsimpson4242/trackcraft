@@ -13,7 +13,7 @@ A song with a [page.tempo|tempo map] cannot take over the tempo of others. With 
 “Reach” chooses between copies on this computer and the local network. Packets go to the networks that this computer is directly part of and no further; routers do not pass them on. They hold tempo, beat, and start and stop. No names, files or sounds are sent, and nobody can change your project with them except for its tempo.
 If the others do not appear, look at “Network”. A firewall may hold back the UDP ports 36420 to 36427. This has nothing to do with [page.network|network control], which has a port and a switch of its own and never takes one of these ports.
 ## What goes on without the session
-An export or a bounce never waits for anyone and has the tempo of the song. The cue and previews are heard at once. A recording waits with playback for the bar line.
+An export or a bounce never waits for anyone and has the tempo of the song. The cue and previews are heard at once. A recording waits with playback for the bar line. While one is running, also of the master, another tempo waits until it ends.
 ! go.sync sync.session sync.together sync.lead
 
 # page.sync-midi
