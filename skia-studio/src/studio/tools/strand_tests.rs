@@ -112,10 +112,15 @@ fn clips_and_lanes_have_one_tool_in_hand() -> Result<()> {
     click(&mut a, Action::Hand(Pick::Pick(Editor::Arrange, Tool::Eraser)))?;
     assert_eq!(a.strand_hand_tool(), lanes::Tool::Erase);
     assert_eq!(a.tool_of(Editor::Audio), Some(Tool::Pointer));
-    // In a project that was opened anew it is still in hand, and no file has it.
+    // No file has any of it, and in the next project it is still in hand.
     let before = bytes(&a.now.session)?;
     key(&mut a, "5")?;
     assert_eq!(bytes(&a.now.session)?, before);
+    key(&mut a, "6")?;
+    a.action(New)?;
+    see(&mut a);
+    assert_eq!(a.strand_hand_tool(), lanes::Tool::Line);
+    assert_eq!(a.tool_of(Editor::Arrange), Some(Tool::Pencil));
     Ok(())
 }
 
@@ -775,5 +780,66 @@ fn lanes_go_by_the_grid_of_the_song_and_by_edges() -> Result<()> {
     // Clips do not go by points of lanes that are not in use.
     a.arrange.strands.focus = false;
     assert_ne!(a.grid(near(point)), point);
+    Ok(())
+}
+
+#[test]
+fn the_switch_decides_for_curves_that_are_not_marked() -> Result<()> {
+    use crate::session::ranges::curves::{timed, Time};
+    type Edit = fn(&mut Studio) -> Result<()>;
+    // What moves time moves everything on it. The others go by the switch.
+    let edits: [(&str, Edit, Time, bool); 8] = [
+        ("delete", |a| a.action(Delete), Time::Clear, false),
+        ("cut", |a| a.arrange_do(arrange::Key::Cut), Time::Clear, false),
+        ("split", |a| a.action(Split), Time::Cut, false),
+        ("reverse", |a| a.marked_turn(), Time::Reverse, false),
+        (
+            "close the gap",
+            |a| a.arrange_do(arrange::Key::DeleteTime),
+            Time::Delete,
+            true,
+        ),
+        (
+            "silence",
+            |a| a.arrange_do(arrange::Key::InsertTime),
+            Time::Insert,
+            true,
+        ),
+        (
+            "duplicate",
+            |a| a.arrange_do(arrange::Key::DuplicateTime),
+            Time::Again(1),
+            true,
+        ),
+        ("repeat", |a| a.marked_repeat("3"), Time::Again(3), true),
+    ];
+    for follow in [true, false] {
+        for (what, edit, time, always) in edits {
+            let mut a = open()?;
+            a.now.session.strands.follow = follow;
+            let was = all(&a);
+            key(&mut a, "5")?;
+            see(&mut a);
+            // On the first track, from beginning to end.
+            let (p, q) = (at(&a, BEAT, KEYS), at(&a, 3 * BEAT, KEYS));
+            stroke(&mut a, "", p, q)?;
+            assert!(a.arrange.curves.is_empty(), "{what}");
+            assert_eq!(a.arrange.lanes, Some(vec![KEYS]));
+            once(&mut a, what, edit)?;
+            let now = all(&a);
+            for (n, (now, was)) in now.iter().zip(&was).enumerate() {
+                let what = format!("{what}, switch {follow}, curve {n}");
+                let goes = n < 2 && (follow || always);
+                let want = match goes {
+                    true => timed(was, (BEAT, 3 * BEAT), time),
+                    false => was.clone(),
+                };
+                let to = if what.starts_with("repeat") { 14 } else { 10 };
+                // A point at the very end may be one frame apart.
+                alike(&heights(now, 0, to), &heights(&want, 0, to), &what);
+                assert!(goes || now == was, "{what}");
+            }
+        }
+    }
     Ok(())
 }

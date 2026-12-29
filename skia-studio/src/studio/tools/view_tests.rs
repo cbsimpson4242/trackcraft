@@ -359,3 +359,52 @@ fn the_hint_is_that_of_the_tool_in_hand() -> Result<()> {
     assert!(said(&mut a).contains("Drag to move"));
     Ok(())
 }
+
+#[test]
+fn the_strip_and_the_lane_of_the_tempo_have_room_of_their_own() -> Result<()> {
+    use crate::audio::automation::{Owner, Param};
+    use crate::studio::strands::{self, Place};
+    let mut a = studio()?;
+    a.now.session.strands.tempo = Some(true);
+    a.tempo_refresh();
+    a.strand_show(Owner::PROJECT, Param::Crossfade)?;
+    see(&mut a);
+    let apart = |a: &Studio, what: &str| {
+        // From top to bottom, and none reaches into the next one.
+        let strip = find(a, Action::Hand(Part::Strip));
+        let ruler = find(a, Seek);
+        let graph = |h: &&Hit| {
+            let lane = arrange::Part::Strand(strands::Part::Graph(1));
+            h.action == Action::Tempo(pace::Part::Graph) || h.action == Action::Arrange(lane)
+        };
+        let mut all = vec![strip, ruler];
+        all.extend(a.hits.iter().filter(graph).copied());
+        all.push(find(a, Action::Arrange(arrange::Part::Field)));
+        for pair in all.windows(2) {
+            let end = pair[0].y + pair[0].h;
+            assert!(end <= pair[1].y + 0.5, "{what}: {pair:?}");
+        }
+        all.len()
+    };
+    for rows in ["Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4"] {
+        a.arrange.strands.focus = false;
+        key(&mut a, rows)?;
+        a.strand_give(Place::new(Owner::PROJECT, Param::Tempo));
+        for round in 0..4 {
+            for size in SIZES {
+                look(&mut a, size);
+                apart(&a, &format!("{rows}, height {round}, {size:?}"));
+            }
+            see(&mut a);
+            key(&mut a, "Z")?;
+        }
+        // Folded it is a strip of its own.
+        key(&mut a, "V")?;
+        see(&mut a);
+        apart(&a, rows);
+        key(&mut a, "V")?;
+    }
+    see(&mut a);
+    assert!(apart(&a, "open") > 3, "the lane is on show");
+    Ok(())
+}

@@ -437,3 +437,66 @@ fn layers_fit_every_window() -> Result<()> {
     assert!(find(&a, Action::Roll(Roll::Grid)).h > tall);
     Ok(())
 }
+
+#[test]
+fn notes_of_many_layers_leave_curves_as_they_are() -> Result<()> {
+    use crate::audio::automation::{self as auto, Curve as Line, Owner, Param, Point, Shape};
+    let mut a = stage()?;
+    let clips = [(KEYS, 0), (BASS, 0), (KIT, 0)];
+    let s = &mut a.now.session;
+    // Curves go along with clips here, and still not with notes.
+    s.strands.follow = true;
+    let line = |at, v| Point::new(at, v, Shape::Linear);
+    for (n, &(i, j)) in clips.iter().enumerate() {
+        s.tracks[i].lane.clips[j].curves = vec![Line {
+            param: Param::Gain,
+            label: "Gain".into(),
+            points: vec![line(0, 0.2 + 0.1 * n as f32), line(BAR / 2, 0.5)],
+        }];
+        let all = vec![line(0, 0.3), line(BAR, 0.7)];
+        auto::store(s, Owner::Track(i), &Param::Pan, all)?;
+    }
+    a.rebuild()?;
+    a.now.session.check_whole()?;
+    together(&mut a, &clips)?;
+    let curves = |a: &Studio| {
+        let s = &a.now.session;
+        // Counted from where the clip begins, as its notes may be laid anew.
+        let own = clips.map(|(i, j)| {
+            let c = &s.tracks[i].lane.clips[j];
+            let at = |p: &Point| p.at as i64 - c.offset as i64;
+            let points = c.curves.iter().flat_map(|l| &l.points);
+            let points = points.map(|p| (at(p), p.value, p.shape));
+            (c.start, points.collect::<Vec<_>>())
+        });
+        let all = clips.map(|(i, _)| auto::points(s, Owner::Track(i), &Param::Pan));
+        (own, all)
+    };
+    let was = curves(&a);
+    let notes = rows(&a);
+    for (what, k) in [("later", "Ctrl+Right"), ("up", "Ctrl+Up"), ("copies", "Ctrl+D")] {
+        once(&mut a, what, |a| {
+            key(a, "Ctrl+A")?;
+            key(a, k)?;
+            a.key_up(None)
+        })?;
+        assert_eq!(curves(&a), was, "{what}");
+        assert_ne!(rows(&a), notes, "{what}");
+        a.action(Undo)?;
+    }
+    once(&mut a, "delete", |a| {
+        key(a, "Ctrl+A")?;
+        key(a, "Delete")
+    })?;
+    assert_eq!(curves(&a), was);
+    a.action(Undo)?;
+    // The automation page has the curves of the active layer.
+    a.envelope.clip = true;
+    let first = a.curve_owner();
+    assert_eq!(first, Owner::Clip(a.now.track, a.now.clip));
+    a.layers_step(1)?;
+    see(&mut a);
+    assert_ne!(a.curve_owner(), first);
+    assert_eq!(a.curve_owner(), Owner::Clip(a.now.track, a.now.clip));
+    Ok(())
+}

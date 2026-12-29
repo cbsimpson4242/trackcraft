@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The row of a folder: its blocks stand for the clips of all its tracks,
 //! whatever is done to them.
-use super::super::{arrange::Part as Lanes, shell_tests::*, *};
+use super::super::{
+    arrange::{On, Part as Lanes},
+    shell_tests::*,
+    *,
+};
 use super::tests::*;
 use super::Tool;
 use crate::session::{clips::Looping, folders::Place as Home};
@@ -201,5 +205,102 @@ fn loops_and_links_are_blocks_like_others() -> Result<()> {
         look(&mut a, size);
         find(&a, block(0));
     }
+    Ok(())
+}
+
+#[test]
+fn lanes_of_the_tracks_go_along_with_their_blocks() -> Result<()> {
+    use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+    let tracks = [KEYS, BASS];
+    let ready = |follow: bool| -> Result<Studio> {
+        let mut a = stage()?;
+        for i in tracks {
+            let o = Owner::Track(i);
+            let line = |at, v| Point::new(at, v, Shape::Curve(0.4));
+            let all = [(0, 0.2), (BEAT, 0.9), (3 * BEAT, 0.4), (10 * BEAT, 0.6)];
+            let all = all.map(|p| line(p.0 + i as u64 * 100, p.1)).to_vec();
+            auto::store(&mut a.now.session, o, &Param::Pan, all)?;
+            a.strand_show(o, Param::Pan)?;
+        }
+        a.now.session.strands.follow = follow;
+        a.now.session.folders[0].folded = true;
+        a.arrange.strands.focus = false;
+        a.arrange.focus = true;
+        a.rebuild()?;
+        a.undo.clear();
+        see(&mut a);
+        Ok(a)
+    };
+    let lanes = |a: &Studio| {
+        let seen = a.arrange.strands.seen.iter();
+        let own = |o: Owner| tracks.contains(&match o {
+            Owner::Track(i) => i,
+            _ => usize::MAX,
+        });
+        seen.filter(|s| own(s.place.owner)).count()
+    };
+    let curves = |s: &Session| tracks.map(|i| auto::points(s, Owner::Track(i), &Param::Pan));
+    // A folder that is folded draws its blocks and no lane of its tracks.
+    let mut a = ready(true)?;
+    assert_eq!(lanes(&a), 0);
+    assert!(a.hits.iter().any(|h| h.action == block(0)));
+    a.now.session.folders[0].folded = false;
+    see(&mut a);
+    assert_eq!(lanes(&a), 2);
+
+    // Whatever is done to a block is done to the curves as it is for clips.
+    type Edit = fn(&mut Studio) -> Result<()>;
+    type Plain = fn(&mut Session) -> Result<()>;
+    const ALL: [(usize, usize); 2] = [(KEYS, 0), (BASS, 0)];
+    let edits: [(&str, Edit, Plain); 5] = [
+        ("move", |a| pull(a, 0, 4 * BAR, ""), |s| {
+            s.move_clips_along(&ALL, 4 * BAR as i64, Some, false).map(|_| ())
+        }),
+        ("copy", |a| pull(a, 0, 4 * BAR, "Ctrl"), |s| {
+            s.copy_clips_along(&ALL, 4 * BAR as i64, Some, false).map(|_| ())
+        }),
+        ("link", |a| pull(a, 0, 4 * BAR, "Ctrl+Shift"), |s| {
+            s.copy_clips_along(&ALL, 4 * BAR as i64, Some, true).map(|_| ())
+        }),
+        ("cut", |a| {
+            a.tool_choose(Tool::Knife)?;
+            tap(a, "", 2 * BEAT, 0)
+        }, |s| s.split_clips_along(&ALL, 2 * BEAT).map(|_| ())),
+        ("delete", |a| {
+            a.tool_choose(Tool::Eraser)?;
+            tap(a, "", 1_000, 0)
+        }, |s| s.delete_clips_along(&ALL).map(|_| ())),
+    ];
+    for follow in [true, false] {
+        for (what, edit, plain) in edits {
+            let mut a = ready(follow)?;
+            let was = curves(&a.now.session);
+            let mut same = a.now.session.clone();
+            plain(&mut same)?;
+            once(&mut a, what, edit)?;
+            assert_eq!(curves(&a.now.session), curves(&same), "{what} {follow}");
+            assert_eq!(curves(&a.now.session) == was, !follow, "{what} {follow}");
+        }
+    }
+    // A curve over the row of a folder leaves the top of a block free.
+    let mut a = ready(true)?;
+    let id = a.now.session.folders[0].id;
+    a.arrange.folder = Some(id);
+    a.arrange.on = On::Tracks;
+    a.strand_cover()?;
+    see(&mut a);
+    let h = find(&a, block(0));
+    let under = |a: &Studio, y: f32| {
+        let x = h.x + h.w / 2.;
+        let on = |t: &&Hit| x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h;
+        a.hits.iter().rev().find(on).map(|t| t.action)
+    };
+    assert_eq!(under(&a, h.y + 3.), Some(block(0)));
+    let curve = under(&a, h.y + h.h - 4.);
+    let lane = matches!(
+        curve,
+        Some(Action::Arrange(Lanes::Strand(strands::Part::Graph(_))))
+    );
+    assert!(lane, "{curve:?}");
     Ok(())
 }

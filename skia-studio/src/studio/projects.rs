@@ -328,6 +328,7 @@ impl Studio {
         next.panel.listen = self.panel.listen;
         next.midi.take_over(&mut self.midi);
         next.hands.take_over(&self.hands);
+        next.arrange.strands.take_over(&self.arrange.strands);
         next.sway.wheels = std::mem::take(&mut self.sway.wheels);
         next.prefs = std::mem::take(&mut self.prefs);
         next.playing = std::mem::take(&mut self.playing);

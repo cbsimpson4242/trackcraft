@@ -32,7 +32,8 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let face = mix(VIEW_THUMB, LIFT, 0.05 + hot * 0.08);
     d.rect(from, y + 1., to - from, h - 3., 0., face);
     material(d, v, y, h, wide, &at);
-    if let Some((p, q)) = v.arrange.range {
+    let lanes = v.arrange.strands.mark.filter(|_| v.studio.strands_ready());
+    if let Some((p, q)) = v.arrange.range.or(lanes) {
         let (l, r) = (at(p as f64), at(q as f64));
         d.wash(l, y + 1., (r - l).max(1.), h - 3., LIFT, 60);
     }

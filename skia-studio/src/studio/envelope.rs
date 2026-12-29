@@ -211,7 +211,7 @@ pub(super) struct Editor {
     pub mode: usize,
     pub(super) bus: Option<u16>,
     /// The selected clip's own curves instead of its track's.
-    clip: bool,
+    pub(super) clip: bool,
     pub(super) param: Param,
     pub(super) selected: Vec<u64>,
     copied: Vec<Point>,
@@ -300,7 +300,7 @@ fn moved(all: &[Point], chosen: &[u64], f: impl Fn(&Point) -> Point) -> (Vec<Poi
 
 impl Studio {
     /// The track or bus whose curves are shown.
-    fn curve_owner(&self) -> Owner {
+    pub(super) fn curve_owner(&self) -> Owner {
         // The project itself counts as the bus without a number.
         let known = |id: &u16| *id == 0 || self.now.session.routing.index(*id).is_some();
         match self.envelope.bus.filter(known) {

@@ -6,6 +6,12 @@
 //! active, and which are hidden or locked. The active one is the clip that the
 //! arrangement has the focus on: new notes go there, and its track is heard.
 //!
+//! The roll has notes and what belongs to single notes. Curves with automation
+//! that clips have of their own are not drawn on it, of no layer: the
+//! automation page shows those of the active one. An edit of notes, in one
+//! layer or over all of them, leaves every such curve and every lane as it is.
+//! Curves go along with clips and with marked time, never with notes.
+//!
 //! What is hidden or locked is no part of the project. It is kept for a clip as
 //! long as that is found again by its notes and its place.
 use super::*;

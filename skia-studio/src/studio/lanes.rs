@@ -328,6 +328,12 @@ pub fn cover_top(own: f32) -> f32 {
     }
 }
 impl Lanes {
+    /// Draw in another project as in this one.
+    pub(super) fn take_over(&mut self, from: &Self) {
+        (self.draws, self.wave, self.period) = (from.draws, from.wave, from.period);
+        (self.depth, self.anchor, self.seed) = (from.depth, from.anchor, from.seed);
+        self.close = from.close;
+    }
     /// How far the first row in view is scrolled out of it.
     pub fn inside(&self, first: usize) -> f32 {
         match self.inner.0 == first {
