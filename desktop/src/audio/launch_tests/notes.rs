@@ -95,9 +95,28 @@ pub(super) fn assert_prints_within(
     what: &str,
     (skip, bound): (u64, f32),
 ) -> Result<Session> {
+    // The same performance over clips that have their notes to themselves.
+    let events = rig.events();
+    let mut own = s.clone();
+    own.use_phrases_everywhere()?;
+    own.capture_laps(&events, end, cycle)?;
+    own.tidy_phrases()?;
     let mut printed = s.clone();
-    printed.capture_laps(&rig.events(), end, cycle)?;
-    let mix: Vec<f32> = render(&printed)?.into_iter().step_by(2).collect();
+    printed.capture_laps(&events, end, cycle)?;
+    for (print, what) in [(&own, format!("{what}, clips")), (&printed, what.into())] {
+        assert_heard(s, rig, print, (end, cycle), &what, (skip, bound))?;
+    }
+    Ok(printed)
+}
+fn assert_heard(
+    s: &Session,
+    rig: &Rig,
+    printed: &Session,
+    (end, cycle): (u64, bool),
+    what: &str,
+    (skip, bound): (u64, f32),
+) -> Result<()> {
+    let mix: Vec<f32> = render(printed)?.into_iter().step_by(2).collect();
     // Echoes after the last printed clip are beyond the end of the song.
     for (n, x) in rig.heard[..end.min(printed.end()) as usize]
         .iter()
@@ -109,7 +128,7 @@ pub(super) fn assert_prints_within(
         }
         assert!((x - y).abs() < bound, "{what}, frame {n}: {x} {y}");
     }
-    Ok(printed)
+    Ok(())
 }
 
 #[test]

@@ -13,7 +13,10 @@
 
 enum kind { LATE, LISTEN, MULTI, OCTAVE, MANY, BIG, HAND, BREAK, RING, PLACE, MONO, WIDE, MIDI, PRESETS, FLOAT, CHOIR, KEYED, KINDS };
 static const char *const effect[] = {"audio-effect", NULL}, *const synth[] = {"instrument", NULL}, *const notes[] = {"note-effect", NULL};
-#define CLASS(id, name, features) {{1, 2, 0}, "org.trackcraft.studio." id, name, "TrackCraft", "", "", "", "1", "", features}
+#ifndef MAKER
+#define MAKER "TrackCraft"
+#endif
+#define CLASS(id, name, features) {{1, 2, 0}, "org.trackcraft.studio." id, name, MAKER, "", "", "", "1", "", features}
 static const clap_plugin_descriptor_t classes[KINDS] = {
     CLASS("late", "Late", effect), CLASS("listen", "Listen", effect), CLASS("multi", "Multi", synth), CLASS("octave", "Octave", notes),
     CLASS("many", "Many", effect), CLASS("big", "Big", effect), CLASS("hand", "Hand", effect), CLASS("break", "Break", effect),

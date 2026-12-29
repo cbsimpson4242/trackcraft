@@ -283,7 +283,7 @@ fn an_edit_that_needs_audio_offers_to_bounce_first_and_goes_on() -> Result<()> {
     // Into a slot of a track with audio, a clip is printed on the way.
     let c = a.now.session.tracks[1].lane.clips[0].clone();
     a.a.now.session.put_slot(1, 0, Some(c))?;
-    let source = a.now.session.tracks[1].clone();
+    let source = a.now.session.phrased()?.tracks[1].clone();
     a.action(Tab(Tab::Tools(9)))?;
     (a.now.track, a.live.slot) = (1, 0);
     a.grid_command(launch::Key::Copy)?;

@@ -414,6 +414,42 @@ fn curves_and_plugins_are_in_the_bounce_once() -> Result<()> {
     }
     Ok(())
 }
+/// What a plug-in goes on with behind its input is in the bounce, for as long as
+/// it says.
+#[test]
+fn a_plugin_rings_out_in_a_bounce() -> Result<()> {
+    let _dir = crate::audio::plugins::tests::setup();
+    let mut s = Session {
+        master: 1.,
+        ..Session::default()
+    };
+    s.tracks = vec![tone("Short", 0.031)?];
+    s.tracks[0].lane.clips = vec![clip(0, 0, 5_000)];
+    let owner = automation::Owner::Track(0);
+    let ring = crate::audio::plugins::guest_tests::guest("rings");
+    let seat = crate::session::hosted::insert(&mut s, owner, ring, None)?;
+    for frames in [4_800, 90_000] {
+        let p = s.plugin_mut(seat).context("gone")?;
+        p.set(1000, frames.into())?;
+        *p = p.refresh()?;
+        assert_eq!(p.has().tail, frames);
+        p.ring = 10;
+        let was = render(&s)?;
+        assert_eq!(was.len(), (5_000 + frames as usize) * 2);
+        assert_ne!(was[was.len() - 4], 0.);
+        let o = order(
+            What::Spots(vec![Spot::Track(0)], None),
+            Point::Devices,
+            Tail::Silent,
+        );
+        for new in [beside(&s, &o)?, inside(&s, &o)?] {
+            let now = render(&new)?;
+            assert!(now.len() + 8 >= was.len(), "{} of {}", now.len(), was.len());
+            near(&now, &was, 1e-5, &format!("{frames} frames"));
+        }
+    }
+    Ok(())
+}
 #[test]
 fn what_cannot_sound_the_same_is_refused() -> Result<()> {
     let s = song()?;

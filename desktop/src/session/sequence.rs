@@ -18,6 +18,7 @@ use std::{
 };
 
 mod live;
+mod tape;
 pub use live::Live;
 pub(crate) use live::{Alone, Moving, Second};
 
@@ -27,6 +28,8 @@ pub const BAR: u32 = PPQ * 4;
 pub const STEP: u32 = PPQ / 4;
 pub const MAX_BARS: u32 = 1024;
 pub const MAX_NOTES: usize = 16384;
+/// All clips of a track together.
+pub const MAX_TAPE_NOTES: usize = MAX_NOTES * 4;
 pub const MAX_SAMPLE: u64 = RATE as u64 * 30;
 // Total voice time a single render may use. Keeps edits responsive.
 const MAX_WORK: u64 = RATE as u64 * 7200;
@@ -240,6 +243,9 @@ pub struct Sequence {
     /// The program a MIDI file asked for, from zero. Written back on export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<u8>,
+    /// Which bars belong to one phrase, for clips with notes of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrases: Vec<clips::Phrase>,
 }
 /// Longest source that is cut into pads.
 pub const MAX_KIT: u64 = RATE as u64 * 240;
@@ -274,6 +280,7 @@ impl Sequence {
             patch: None,
             remotes: Default::default(),
             program: None,
+            phrases: vec![],
         }
     }
     /// Notes are hits on pads or drum keys.
@@ -339,6 +346,37 @@ impl Sequence {
     pub fn ticks(&self) -> u32 {
         self.bars * BAR
     }
+    /// Leave the instrument alone. Bars of phrases go with their notes.
+    pub fn clear_notes(&mut self) {
+        self.notes.clear();
+        if !self.phrases.is_empty() {
+            self.phrases.clear();
+            self.bars = 1;
+        }
+    }
+    /// Bars it may have. Phrases of many clips lie one after the other.
+    pub fn most_bars(&self) -> u32 {
+        match self.phrases.is_empty() {
+            true => MAX_BARS,
+            false => clips::MAX_TAPE,
+        }
+    }
+    /// Refuse more notes than it may have.
+    pub(super) fn holds(&self, more: usize) -> Result<()> {
+        let most = self.most_notes();
+        ensure!(
+            self.notes.len() + more <= most,
+            "This track holds {most} notes"
+        );
+        Ok(())
+    }
+    /// Notes it may have, in one clip or in all of them.
+    pub fn most_notes(&self) -> usize {
+        match self.phrases.is_empty() {
+            true => MAX_NOTES,
+            false => MAX_TAPE_NOTES,
+        }
+    }
     pub fn frames(&self) -> u64 {
         let bpm = self.bpm.micros() as u128;
         let bars = self.bars as u128 * RATE as u128 * 240_000_000;
@@ -346,12 +384,13 @@ impl Sequence {
     }
     pub(super) fn valid(&self) -> bool {
         self.bpm.playable()
-            && (1..=MAX_BARS).contains(&self.bars)
+            && (1..=self.most_bars()).contains(&self.bars)
+            && self.valid_phrases()
             && self.frames() + self.sample.map_or(0, |s| s.len.min(MAX_MEDIA)) <= MAX_MEDIA
             && self.osc_mix <= 100
             && self.osc_interval.unsigned_abs() <= 24
             && self.fm <= 100
-            && self.notes.len() <= MAX_NOTES
+            && self.notes.len() <= self.most_notes()
             && self
                 .notes
                 .windows(2)
@@ -1261,6 +1300,7 @@ impl Track {
     /// return the first new frame. Clips keep their place and sound the same.
     /// Only the new part is rendered, to the samples a full render would give.
     pub(super) fn extend(&mut self, bars: u32, notes: Vec<Note>) -> Result<u64> {
+        ensure!(!self.lane.phrased(), "Give these notes a clip of their own");
         let before = self.sequence()?;
         let mut after = before.clone();
         after.bars += bars;
@@ -1486,6 +1526,15 @@ impl Session {
             Some(s) => t.media.samples(previous.frames(), s.len)?,
             None => vec![],
         };
+        if t.lane.sequence.is_some()
+            && !fresh
+            && (t.lane.voice, t.lane.swing) == (voice, swing)
+            && (t.lane.phrased() || t.media.pieced())
+            && previous.sounds_like(&seq)
+            && seq.bars >= previous.bars
+        {
+            return t.retape(seq);
+        }
         // Editing a few notes of a long sequence only renders around them.
         // These never change the rendered audio.
         let settings = |s: &Sequence| Sequence {
@@ -1511,6 +1560,19 @@ impl Session {
         let ticks = (previous.ticks(), seq.ticks());
         let next = render(t.lane.name.clone(), seq, voice, swing, &source, bank)?;
         let new = next.lane.clips[0].len;
+        if !next
+            .lane
+            .sequence
+            .as_ref()
+            .is_some_and(|s| s.phrases.is_empty())
+        {
+            // Clips with phrases of their own do not follow the tape.
+            t.media = next.media;
+            t.bank = next.bank;
+            t.lane.sequence = next.lane.sequence;
+            (t.lane.voice, t.lane.swing) = (voice, swing);
+            return Ok(());
+        }
         let mut starts: Vec<_> = t.lane.clips.iter().map(|c| c.start).collect();
         starts.sort_unstable();
         let mut clips: Vec<Clip> = t

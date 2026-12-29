@@ -24,7 +24,7 @@ use std::{
 
 /// Players and listeners at one time.
 const SLOTS: usize = 8;
-/// Frames that are worked on at a time, however many a device asks for.
+/// Frames of an input that are worked on at a time, however many a device has.
 pub const CHUNK: usize = 512;
 /// How long a device that nobody uses stays open.
 const REST: Duration = Duration::from_secs(3);
@@ -108,30 +108,23 @@ struct Route {
 /// Something that plays: the engine, a monitor or a test signal.
 pub(in crate::audio) struct Player {
     speaker: Speaker,
-    /// Strands side by side in its queue.
-    width: usize,
-    /// The strand that notes played by hand and previews join.
-    cue: usize,
     routes: Vec<Route>,
-    /// Tells hardware returns where silence took the place of the queue.
-    holes: Vec<Holes>,
     /// An empty queue is a dropout.
     strict: bool,
 }
 impl Player {
     /// With the ways that its strands take on a device with so many channels.
     pub fn new(
-        speaker: Speaker,
+        mut speaker: Speaker,
         feeds: &mut Vec<Feed>,
         section: &Section,
         channels: usize,
         holes: Vec<Holes>,
         strict: bool,
     ) -> Result<(Self, Vec<Way>)> {
-        let width = feeds.len();
-        let cue = feeds.iter().position(|f| *f == Feed::Cue);
-        // Without a strand of its own the preview gets the one behind the last.
-        if cue.is_none() {
+        speaker.cue = Self::joins(feeds);
+        speaker.holes = holes;
+        if speaker.cue == feeds.len() {
             feeds.push(Feed::Cue);
         }
         ensure!(feeds.len() < STRANDS, "Too many outputs are in use");
@@ -142,31 +135,26 @@ impl Player {
         };
         let player = Self {
             speaker,
-            width,
-            cue: cue.unwrap_or(width),
             routes: all.iter().map(route).collect(),
-            holes,
             strict,
         };
         Ok((player, all))
+    }
+    /// The strand for notes that are played by hand and for previews. Without
+    /// one of its own it is the one behind the last.
+    pub fn joins(feeds: &[Feed]) -> usize {
+        let cue = feeds.iter().position(|f| *f == Feed::Cue);
+        cue.unwrap_or(feeds.len())
     }
     #[cfg(test)]
     pub fn speaker(&self) -> &Speaker {
         &self.speaker
     }
-    #[cfg(test)]
-    pub fn width(&self) -> usize {
-        self.width
-    }
     /// One callback of a device that nobody else plays on.
     #[cfg(test)]
-    pub fn turn(&mut self, out: &mut [f32], channels: usize) {
-        let stats = self.speaker.stats.clone();
-        stats.pulse.beat(stats.frames.load(Relaxed));
+    pub fn turn(&mut self, out: &mut [f32], channels: usize, at: Instant) {
         out.fill(0.);
-        let frames = out.len() / channels;
-        let n = self.add(out, channels, 0);
-        self.settle(0, frames, n, &Health::default());
+        self.add(out, channels, None, at);
         out.iter_mut().for_each(|x| *x = x.clamp(-1., 1.));
     }
     fn rewire(&mut self, mut routes: Vec<Route>) -> Vec<Route> {
@@ -181,48 +169,14 @@ impl Player {
         std::mem::replace(&mut self.routes, routes)
     }
     /// Add the next frames to a block of all channels, which begins with frame
-    /// `at` of the device. Returns how many of them came from the queue.
-    pub fn add(&mut self, out: &mut [f32], channels: usize, at: u64) -> usize {
-        let stats = self.speaker.stats.clone();
-        stats.sit(at);
-        if let Some(k) = &mut self.speaker.keys {
-            k.drain();
-        }
-        // A preview begins on a beat of the song, so it counts the frames that
-        // the queue has given.
-        let total = stats.frames.load(Relaxed);
-        if let Some(g) = &mut self.speaker.guest {
-            g.drain(total);
-        }
-        // Hardware gives back what it was sent frame by frame, so the song stays
-        // at the speed of the device then.
-        let speed = match self.holes.is_empty() {
-            true => f64::from(stats.steer.load(Relaxed)) * 1e-9,
-            false => 0.,
-        };
-        let mut strands = [[0f32; 2]; STRANDS];
-        let (mut n, mut moved, mut dry) = (0, 0, false);
-        let mut peak = 0f32;
-        let width = self.width;
-        for frame in out.chunks_exact_mut(channels) {
-            strands[..=width].fill([0.; 2]);
-            let now = total + moved as u64;
-            // What arrives in the middle of a block that ran dry is for the next.
-            if !dry {
-                match self.speaker.pull(speed, &mut strands[..width]) {
-                    Some(by) => (n, moved) = (n + 1, moved + by),
-                    None => dry = true,
-                }
-            }
-            let keys = self.speaker.keys.as_mut().map(|k| k.frame());
-            let guest = self.speaker.guest.as_mut().map(|g| g.frame(now));
-            for own in keys.into_iter().chain(guest) {
-                let s = &mut strands[self.cue];
-                *s = [s[0] + own[0], s[1] + own[1]];
-            }
-            let [l, r] = strands[0];
-            peak = peak.max(l.abs()).max(r.abs());
-            for r in &mut self.routes {
+    /// `sat` of the device. True if a queue ran dry.
+    pub fn add(&mut self, out: &mut [f32], channels: usize, sat: Option<u64>, at: Instant) -> bool {
+        let routes = &mut self.routes;
+        let mut frames = out.chunks_exact_mut(channels);
+        let count = frames.len();
+        self.speaker.turn(count, at, sat, &mut |strands| {
+            let Some(frame) = frames.next() else { return };
+            for r in &mut *routes {
                 let goal = r.way.gain;
                 if r.now != goal {
                     r.now = match (goal - r.now).abs() <= RAMP {
@@ -245,34 +199,7 @@ impl Player {
                     frame[right] += b * r.now;
                 }
             }
-        }
-        stats.advance(moved, peak);
-        n
-    }
-    /// What is left to say once a block is done, of which `n` frames came from
-    /// the queue.
-    fn settle(&mut self, at: u64, frames: usize, n: usize, health: &Health) {
-        let s = &mut self.speaker;
-        if n >= frames {
-            return;
-        }
-        if s.rx.is_abandoned() && s.rx.slots() < self.width {
-            if s.drained {
-                s.stats.finished.store(true, Relaxed);
-            }
-            s.drained = true;
-            return;
-        }
-        s.stats.underruns.fetch_add(1, Relaxed);
-        let missing = (frames - n) as u64;
-        // Everything after it is heard so much later.
-        s.stats.zero.fetch_add(missing, Relaxed);
-        for hole in &mut self.holes {
-            let _ = hole.push((at + n as u64, missing));
-        }
-        if self.strict {
-            health.drop_out();
-        }
+        })
     }
 }
 
@@ -327,7 +254,8 @@ impl Outlet {
                 0 => 0,
                 _ => 64,
             };
-            rx.is_abandoned() || rx.slots() >= (frames + more) * p.width
+            let width = p.speaker.steer.width();
+            rx.is_abandoned() || rx.slots() >= (frames + more) * width
         };
         self.seats.iter().flatten().all(|p| full(p))
     }
@@ -348,15 +276,10 @@ impl Outlet {
         }
         let late = h.late_out.load(Relaxed);
         for p in self.seats.iter_mut().flatten() {
-            let stats = p.speaker.stats.clone();
-            let total = stats.frames.load(Relaxed);
-            stats.pulse.set(total, began);
-            stats.late.store(late, Relaxed);
-            let mut n = 0;
-            for (i, part) in out.chunks_mut(CHUNK * ch).enumerate() {
-                n += p.add(part, ch, self.at + (i * CHUNK) as u64);
+            p.speaker.stats.late.store(late, Relaxed);
+            if p.add(out, ch, Some(self.at), began) && p.strict {
+                h.drop_out();
             }
-            p.settle(self.at, frames, n, &h);
         }
         for x in out {
             *x = x.clamp(-1., 1.);
@@ -385,7 +308,7 @@ impl Lane {
     fn hear(&mut self, data: &[f32], channels: usize, at: i64) {
         if self.zero.is_none() {
             // Where the queue began, before anything was missing in it.
-            self.zero = self.stats.born().map(|z| z as i64);
+            self.zero = self.stats.born();
         }
         let Some(mut zero) = self.zero else { return };
         for (i, f) in data.chunks_exact(channels).enumerate() {
@@ -523,7 +446,7 @@ impl Intake {
         for seat in self.seats.iter_mut().flatten() {
             match &mut **seat {
                 Listener::Ear(ear) => {
-                    ear.stats.sit(self.at);
+                    ear.stats.sit(self.at, 0);
                     let last = frames.div_ceil(CHUNK).max(1) - 1;
                     for (i, part) in data.chunks(CHUNK * ch).enumerate() {
                         let n = (part.len() / ch) as u64;

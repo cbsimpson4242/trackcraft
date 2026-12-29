@@ -55,7 +55,7 @@ fn play(rig: &Rig, s: &Session) -> Result<Playback> {
 }
 /// The device frame that performance frame 0 was played at.
 fn zero(p: &Playback) -> usize {
-    (p.stats.zero().expect("nothing was played") + p.intro) as usize
+    (p.stats.zero().expect("nothing was played") + p.intro as i64) as usize
 }
 /// Two channels of everything that was played since the device was opened.
 fn pair(d: &Double, first: usize) -> Vec<Frame> {

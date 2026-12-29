@@ -20,6 +20,7 @@ use super::{
     device::Key as Points,
     envelope::{Control, Key as Curves, Part as Piece},
     help::Key as Pages,
+    events::{self, Key as Inside},
     keymap::{Chord, Keymap, ALT, ANY, CTRL, SHIFT},
     launch::{Key as Clips, Knob},
     layout::Kind,
@@ -55,6 +56,8 @@ pub enum Context {
     Curve,
     /// The editor of an audio clip.
     Audio,
+    /// The events inside a clip, in the editor and in the arrangement.
+    Events,
     /// The graph of the device page.
     Device,
     /// The row of devices on the Devices tab.
@@ -67,6 +70,8 @@ pub enum Context {
     Arrange,
     /// The lanes with the takes of a clip.
     Takes,
+    /// The lanes with automation.
+    Strands,
     /// The panel at the left.
     Inspector,
     Mixer,
@@ -107,12 +112,14 @@ impl Context {
             Self::Launcher => "Clip launcher",
             Self::Curve => "Automation page",
             Self::Audio => "Audio clip editor",
+            Self::Events => "Events in a clip",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
             Self::Tree => "List of devices",
             Self::Canvas => "Patch canvas",
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
+            Self::Strands => "Automation lanes",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
@@ -142,12 +149,14 @@ impl Context {
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
             Self::Audio => "Open Notes on an audio clip first",
+            Self::Events => "Show the events of an audio clip first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
             Self::Tree => "Give the list of devices the keys first",
             Self::Canvas => "Open the patch canvas first",
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
+            Self::Strands => "Open an automation lane first",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
@@ -214,6 +223,8 @@ pub enum Run {
     Curve(Curves),
     /// A key of the audio clip editor.
     Wave(Audio),
+    /// A key of the events in a clip.
+    Event(Inside),
     /// A key of the device page or of the row of devices.
     Device(Points),
     /// A key of the patch canvas, or of a list on it.
@@ -372,6 +383,7 @@ fn build(r: &mut Rows) {
     ahead::cue(r);
     ahead::rest(r);
     ahead::comments(r);
+    sync::sync(r);
     bounces(r);
     views(r);
     windows(r);
@@ -383,14 +395,19 @@ fn build(r: &mut Rows) {
     focus(r);
     help(r);
     arrangement(r);
+    contents::clips(r);
     recording(r);
+    lanes::register(r);
     inspector(r);
     mixer(r);
     notes(r);
     note_tools(r);
     launcher(r);
+    contents::slots(r);
     curve(r);
     audio(r);
+    inside::ways(r);
+    inside::events(r);
     sampler(r);
     devices(r);
     nested::all(r);
@@ -422,7 +439,7 @@ fn transport(r: &mut Rows) {
 fn tempo(r: &mut Rows) {
     use Run::Call;
     fn free(a: &Studio) -> Option<&'static str> {
-        recording_or_live(a).or_else(|| a.following().then_some(super::pace::FOLLOWING))
+        recording_or_live(a).or_else(|| a.tempo_led().then_some(super::pace::FOLLOWING))
     }
     fn song(a: &Studio) -> &Session {
         &a.now.session
@@ -1091,6 +1108,20 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.add", &["Ctrl+Alt+Shift+X"], "Add plug-in", "Choose a CLAP or VST3 file for this track or bus", Call(Studio::add_plugin)).when(tracks);
     r.add("plugin.window", &["Ctrl+Alt+W"], "Plug-in's own window", "Open or close the window of the plug-in on show", Call(Studio::plugin_window_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.reload", &["Ctrl+Alt+Shift+W"], "Reload plug-in", "Start the plug-in on show again with the settings of the project", Call(Studio::plugin_reload_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.bring-back", &[], "Bring back stopped plug-ins", "Start every plug-in again that has stopped, with the sound that it had", Call(Studio::plugins_bring_back)).when(|a| tracks(a).or_else(|| a.stopped_refusal()));
+    r.add("plugin.controls", &[], "Plug-in parameters", "Show the parameters of the plug-in on show as controls of the program", Call(Studio::plugin_controls_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.bypass", &[], "Bypass plug-in", "Let through what the plug-in on show gets, by its own switch if it has one", Call(Studio::plugin_bypass_now)).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
+    r.add("plugin.list", &[], "List of plug-ins", "Choose from the plug-ins of this computer and add one to the channel on show", Call(Studio::plugs_list)).when(tracks);
+    r.add("plugin.look", &[], "Look for plug-ins", "Find new and changed plug-ins. Each of them is run once, with your permissions", Call(Studio::plugs_look_now)).when(recording_or_live);
+    r.add("plugin.look-at-start", &[], "Look for plug-ins at start", "Whether new plug-ins are found by themselves whenever the program starts", Call(Studio::plugs_at_start));
+    r.add("plugin.troubles", &[], "Plug-ins that do not work", "See what is wrong with them, and try one again", Call(Studio::plugs_troubles)).when(|a| recording_or_live(a).or_else(|| a.plugs_well()));
+    r.add("plugin.folders", &[], "Folders with plug-ins", "See where plug-ins are looked for beside the usual places, and take a folder off the list", Call(Studio::plugs_folders));
+    r.add("plugin.add-folder", &[], "Add plug-in folder", "Type a folder to look for plug-ins in", Call(Studio::plugs_type_folder)).when(recording_or_live);
+    r.add("plugin.presets", &[], "List plug-in presets", "Choose from all presets that the plug-in on show offers", Call(Studio::guest_presets)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.programs", &[], "List plug-in programs", "Choose from the programs of the plug-in on show", Call(Studio::guest_programs)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.menu", &[], "Plug-in's own menu", "Open the menu that the plug-in on show offers", Call(|a| a.guest_menu(None))).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.parameter-menu", &[], "Menu of a plug-in parameter", "What can be done with the parameter that has the focus or was touched last", Call(Studio::touched_menu)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
+    r.add("plugin.send-message", &[], "Send message to plug-in", "Type an exclusive MIDI message for the plug-in on show", Call(Studio::guest_message)).when(|a| tracks(a).or_else(|| a.guest_refusal()));
     r.add("plugin.next-preset", &["Ctrl+Alt+."], "Next plug-in preset", "Load the next preset that the plug-in on show offers", Call(|a| a.plugin_preset_now(1))).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.previous-preset", &["Ctrl+Alt+,"], "Previous plug-in preset", "Load the preset before", Call(|a| a.plugin_preset_now(-1))).when(|a| tracks(a).or_else(|| a.hosted_refusal()));
     r.add("plugin.outputs", &["Ctrl+Alt+T"], "Tracks for plug-in outputs", "Add a track for every further output of this track's plug-in instrument", Call(Studio::plugin_outputs)).when(|a| tracks(a).or_else(|| a.outputs_refusal()));
@@ -1505,7 +1536,7 @@ fn recording(r: &mut Rows) {
     r.add("takes.fade-longer", &["]"], "Longer crossfades", "Fade longer from one take to the next", Call(|a| a.lanes_fade(1)));
     r.add("takes.fade-shorter", &["["], "Shorter crossfades", "Fade shorter from one take to the next", Call(|a| a.lanes_fade(-1)));
     r.add("takes.remove", &["Delete", "Backspace"], "Remove take", "Take the chosen take away. Its regions go to the one above", Call(Studio::lanes_remove));
-    r.add("takes.flatten", &["W"], "Flatten comp", "Write the comp into an ordinary clip. Again, let go of its takes", Call(Studio::lanes_flatten));
+    r.add("takes.flatten", &["W"], "Flatten comp", "Keep what the comp plays and let go of its takes. Notes let go of them the second time", Call(Studio::lanes_flatten));
     r.add("takes.leave", &["Esc"], "Leave take lanes", "Drop a drag, or give the keys back to the arrangement", Call(Studio::lanes_leave));
     r.add("takes.help", &["H"], "List take keys", "List the keys of the take lanes, and change them", Call(|a| a.show_keys("Take lanes")));
 }
@@ -1657,7 +1688,7 @@ fn curve(r: &mut Rows) {
     r.section("Automation: controls", here, 0);
     let control = |c| Do(Auto(Piece::Do(c)));
     r.add("automation.mode", &[], "Automation write mode", "Cycle read, touch, latch and write", control(Control::Mode));
-    r.add("automation.shape", &[], "Shape after points", "Line, hold or curve after the selected points", control(Control::Shape));
+    r.add("automation.shape", &[], "Shape after points", "Line, hold, curve or S-shape after the selected points", control(Control::Shape));
     r.add("automation.clear", &[], "Remove automation curve", "Remove this curve with all of its points", control(Control::Remove));
     r.add("automation.learn", &[], "Learn controller for curve", "Move this parameter with a MIDI controller", control(Control::Learn));
     r.add("automation.forget", &[], "Forget controller of curve", "No controller moves this parameter any more", Call(|a| a.curve_part(Piece::Do(Control::Learn), -1)))
@@ -2281,6 +2312,8 @@ impl Studio {
             0 if self.wires.open => Sheet::Wires,
             0 if self.prefs.page => Sheet::Settings,
             0 if self.phones.open => Sheet::Cue,
+            0 if self.sync.open && self.sync.midi => Sheet::SyncMidi,
+            0 if self.sync.open => Sheet::Sync,
             0 => Sheet::Session,
             1 if self.tape.page => Sheet::Recording,
             1 => Sheet::Takes,
@@ -2353,6 +2386,12 @@ impl Studio {
             // Everything else in the arrangement stays in reach.
             return vec![Context::Takes, Context::Arrange, Context::Global];
         }
+        if self.events_focused() && !self.inspector.focus {
+            return vec![Context::Events, Context::Arrange, Context::Global];
+        }
+        if self.strands_ready() && !self.inspector.focus {
+            return vec![Context::Strands, Context::Arrange, Context::Global];
+        }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
@@ -2360,6 +2399,7 @@ impl Studio {
             _ if self.tree_ready() => Some(Context::Tree),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
+            Page::Notes if self.events_shown() => Some(Context::Events),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
             _ if self.grid_ready() => Some(Context::Launcher),
             _ if self.curve_ready() => Some(Context::Curve),
@@ -2485,6 +2525,7 @@ impl Studio {
                 | Run::Grid(_)
                 | Run::Curve(_)
                 | Run::Wave(_)
+                | Run::Event(_)
                 | Run::Patch(_)
                 | Run::Arrange(_)
                 | Run::Mixer(_)
@@ -2496,6 +2537,7 @@ impl Studio {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
             Run::Wave(k) => self.wave_key(k, repeat),
+            Run::Event(k) => self.events_key(k, repeat),
             Run::Patch(k) => self.patch_key(k, repeat),
             Run::Grid(k) => {
                 if let (Clips::Enter(_), false) = (k, repeat) {
@@ -2512,6 +2554,7 @@ impl Studio {
     /// A key was let go, whatever it had done.
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
         let notes = self.wave_key_up().and(self.roll_key_up());
+        let notes = self.events_key_up().and(notes);
         if self.desk.held.take_if(|held| Some(*held) == key).is_some() {
             return notes.and(self.grid_key_up());
         }
@@ -2526,6 +2569,11 @@ impl Studio {
     }
     /// Run one action as a single complete gesture.
     pub fn perform(&mut self, i: usize) -> Result<()> {
+        let done = self.perform_now(i);
+        self.strand_say_left();
+        done
+    }
+    fn perform_now(&mut self, i: usize) -> Result<()> {
         match registry().list[i].run {
             Run::Do(a) => self.action(a),
             Run::Note(k) => self.roll_command(k),
@@ -2535,6 +2583,7 @@ impl Studio {
                 self.curve_key(k, false)
             }
             Run::Wave(k) => self.wave_command(k),
+            Run::Event(k) => self.events_command(k),
             Run::Device(k) => self.device_key(k),
             Run::Patch(k) => self.patch_key(k, false),
             Run::Arrange(k) => self.arrange_do(k),
@@ -2564,6 +2613,7 @@ impl Studio {
             Run::Do(a) => self.refusal(a),
             Run::Curve(k) => self.curve_refusal(k),
             Run::Wave(k) => self.wave_refusal(k),
+            Run::Event(k) => self.events_refusal(k),
             Run::Device(k) => self.device_refusal(k),
             Run::Patch(k) => self.patch_refusal(k),
             Run::Arrange(k) => self.arrange_refusal(k),
@@ -2700,7 +2750,7 @@ impl Studio {
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
-                    let warp = c.elastic.as_ref();
+                    let warp = c.stretch();
                     warp.is_some_and(|w| w.style().mode == Mode::Slice)
                 };
                 let t = self.now.session.tracks.get(self.now.track)?;
@@ -2848,6 +2898,8 @@ impl Studio {
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
             Sheet::Cue => self.open_cue()?,
+            Sheet::Sync => self.open_sync()?,
+            Sheet::SyncMidi => self.open_sync_midi()?,
             Sheet::Recording => self.open_recording()?,
             Sheet::Bounce => self.open_bounce()?,
             _ => {
@@ -3038,6 +3090,7 @@ fn action_of(a: Action) -> Option<usize> {
     let same = |c: &Command| match c.run {
         Run::Do(b) => a == b,
         Run::Wave(k) => a == Wave(clip::Part::Do(k)),
+        Run::Event(k) => a == Action::Event(events::Part::Do(k)),
         Run::Patch(k) => a == Action::Patch(patch::Part::Do(k)),
         Run::Mixer(k) => strip == Some(k),
         Run::Note(k) => a == Roll(Part::Do(k)),
@@ -3122,6 +3175,14 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 mod ahead;
 #[path = "nest/keys.rs"]
 mod nested;
+#[path = "clips/keys.rs"]
+mod contents;
+#[path = "events/keys.rs"]
+mod inside;
+#[path = "commands/lanes.rs"]
+mod lanes;
+#[path = "command_sync.rs"]
+mod sync;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

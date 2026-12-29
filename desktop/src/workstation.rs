@@ -173,6 +173,7 @@ fn run() -> Result<()> {
     app.load_engine(keys.as_ref().map(|p| p.with_file_name("engine.json")));
     app.load_audio(keys.as_ref().map(|p| p.with_file_name("audio.json")));
     app.load_listening(keys.as_ref().map(|p| p.with_file_name("listening.json")));
+    app.load_sync(keys.as_ref().map(|p| p.with_file_name("sync.json")));
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     app.help_welcome();
@@ -185,6 +186,7 @@ fn run() -> Result<()> {
     attrs.set_stencil_size(8);
     attrs.set_double_buffer(true);
     let mut screens = screens::Screens::open(&video, &mut app)?;
+    app.look_for_plugins();
     let fonts = paint::Fonts::new()?;
     let cursors = [
         SystemCursor::Arrow,
@@ -214,7 +216,8 @@ fn run() -> Result<()> {
         redraw |= screens.follow(&mut app)?;
         let mut events = Vec::new();
         if !redraw && !app.animating() {
-            if let Some(e) = pump.wait_event_timeout(if app.busy() { 50 } else { 350 }) {
+            let often = app.busy() || app.in_session();
+            if let Some(e) = pump.wait_event_timeout(if often { 50 } else { 350 }) {
                 events.push(e)
             }
         }
@@ -427,7 +430,7 @@ fn run() -> Result<()> {
             }
             current = cursor;
         }
-        redraw |= app.animating() || app.busy();
+        redraw |= app.animating() || app.busy() || app.in_session();
         let r = app.tick();
         report(&mut app, r);
         if !redraw {
@@ -817,8 +820,10 @@ mod pixel_tests {
             // land where they are dropped as one undo step.
             let (from, to) = (Part::Cell(3, 4), Part::Cell(3, 7));
             let (a, b) = (find(&app, from), find(&app, to));
-            let held = app.view().session.tracks[3].lane.slot(4).cloned();
-            let there = app.view().session.tracks[3].lane.slot(7).cloned();
+            // The first edit gives the clips of this older song their notes.
+            let own = app.view().session.phrased()?;
+            let held = own.tracks[3].lane.slot(4).cloned();
+            let there = own.tracks[3].lane.slot(7).cloned();
             app.press(a.x + a.w - 8., a.y + 8.)?;
             for k in 1..=8 {
                 let t = k as f32 / 8.;

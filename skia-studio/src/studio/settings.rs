@@ -503,6 +503,12 @@ impl Studio {
             ),
             tool("Playing", "Snap at first", on(s.snap), s.snap),
             tool("Playing", "Loop at first", on(s.looping), s.looping),
+            tool(
+                "Playing",
+                "Sync",
+                self.sync_mark().map_or("Off", |m| m.name),
+                self.sync_mark().is_some(),
+            ),
             tool("Editing", "Double-click clip", s.on_clip.name(), false),
             tool("Editing", "Double-click track", s.on_track.name(), false),
             tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
@@ -581,6 +587,7 @@ impl Studio {
             }
             (_, "Snapshots") => return self.show_list(lists::Scope::Versions),
             (_, "Open last projects") => return self.toggle_reopen(),
+            (_, "Sync") => return self.open_sync(),
             (_, "Shortcuts") => return self.perform(commands::index("help.shortcuts")),
             (_, "Space") => self.prefer(|s| s.pause.step(d)),
             (_, "Stop") => self.prefer(|s| s.stop.step(d)),

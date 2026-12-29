@@ -54,6 +54,18 @@ impl Desk {
             holes: vec![],
         }
     }
+    /// The same for another playback that goes on in the same queue, if it can.
+    pub fn twin(&self, s: &Session) -> Option<Self> {
+        (!self.bound() && self.fits(s)).then(|| Self {
+            feeds: self.feeds.clone(),
+            stats: Default::default(),
+            ports: self.ports.clone(),
+            fold: self.fold,
+            crane: None,
+            bay: None,
+            holes: vec![],
+        })
+    }
     /// Hand the cue on beside the mix.
     pub fn part_cue(&mut self) {
         self.feeds.extend([Feed::Cue, Feed::Blend]);
@@ -263,9 +275,11 @@ impl Playback {
             bay::BLOCKS * speed(shape.rate)
         );
         let buffer = shape.block as usize * 4;
-        let (mut p, speaker) =
+        let (mut p, mut speaker) =
             Self::prime_on(s, start, cycle, shape.rate, buffer, opening, roll, desk)?;
         let feeds = p.desk.feeds.clone();
+        speaker.cue = rig::Player::joins(&feeds);
+        p.hand = Some(speaker.relayed(shape.rate, buffer));
         let holes = std::mem::take(&mut p.desk.holes);
         p.plug = Some(rig.play(speaker, feeds, true, holes)?);
         Ok(p)

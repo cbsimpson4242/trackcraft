@@ -200,9 +200,12 @@ impl Cell {
             && l.midi == Default::default()
             && l.record == Default::default()
             && l.comment.is_empty()
-            && !l.rest.track;
+            && !l.rest.track
+            && l.strands.is_default();
         let plays = l.sequence.as_ref().is_some_and(|s| {
-            s.notes.is_empty() && s.sample.is_none() && s.pads.is_empty() && s.valid()
+            s.notes.is_empty()
+                && s.phrases.is_empty()
+                && s.sample.is_none() && s.pads.is_empty() && s.valid()
         });
         self.id != 0
             && low.max(high) < 128
@@ -423,6 +426,7 @@ pub(crate) fn cell(outer: &Track, id: u16, way: &dyn Fn(&Param) -> Option<Param>
             bpm: around.bpm,
             bars: around.bars,
             notes: around.notes,
+            phrases: around.phrases,
             seed: around.seed,
             straight: around.straight,
             ..own
@@ -433,6 +437,8 @@ pub(crate) fn cell(outer: &Track, id: u16, way: &dyn Fn(&Param) -> Option<Param>
     lane.routing.id = outer.lane.routing.id;
     lane.follow = outer.lane.follow;
     lane.curves = led(&outer.lane.curves, way);
+    lane.strands = outer.lane.strands.clone();
+    lane.strands.rename(|p| way(p).map(|own| *p = own).is_some());
     let clip = |c: &Clip| Clip {
         curves: led(&c.curves, way),
         ..c.clone()

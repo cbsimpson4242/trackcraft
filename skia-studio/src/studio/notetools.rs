@@ -34,8 +34,8 @@ const CHANNEL: u8 = 14;
 #[derive(Default)]
 pub(in crate::studio) struct Desk {
     /// Revision, track, clip and tracks that the ghosts are for.
-    ghosts: Option<(u64, usize, usize, Vec<usize>)>,
-    pads: Option<(u64, usize)>,
+    ghosts: Option<(u64, usize, super::sheet::Look, Vec<usize>)>,
+    pub(super) pads: Option<(u64, usize)>,
     ring: Vec<u8>,
     until: Option<Instant>,
     /// Keys that are down, by channel, and the notes they became.
@@ -460,17 +460,16 @@ impl Studio {
             return;
         };
         let source = (self.now.id, self.now.track);
-        let clip = t.lane.clips.get(self.now.clip);
-        let ticks = self.midi.roll.ticks();
+        let clip = self.midi.sheet.clip.as_ref();
         let play = &s.play;
-        let clock = |t, c, ticks| Clock::new(t, ticks).with(play.groove_of(t, c), c);
+        let clock = |t, c| Clock::new(t, u32::MAX).with(play.groove_of(t, c), c);
         // Keys by the ticks where the selected clip plays them.
         let mut keys: Vec<(u32, Option<ProjectKey>)> = vec![];
         if !s.tonal.is_default() {
             let from = clip.map_or(self.cursor, |c| c.start);
             keys.push((0, s.tonal.at(from)));
             if let Some(c) = clip {
-                let time = clock(t, c, ticks);
+                let time = clock(t, c);
                 let inside = |m: &&key::Mark| c.start < m.frame && m.frame < c.end();
                 for m in s.tonal.marks.iter().filter(inside) {
                     let tick = time.tick(c.offset + m.frame - c.start).round() as u32;
@@ -485,35 +484,28 @@ impl Studio {
             (0..128).filter_map(name).filter(|_| drums).collect()
         });
         let others = self.ghost_tracks();
-        let wanted = (self.now.id, self.now.track, self.now.clip, others);
+        let wanted = (self.now.id, self.now.track, self.sheet_look(), others);
         let ghosts = (self.midi.desk.ghosts.as_ref() != Some(&wanted)).then(|| {
             let mut out = vec![];
             let Some(c) = clip else { return out };
-            let mine = clock(t, c, ticks);
+            let mine = clock(t, c);
             for &i in &wanted.3 {
-                let other = &s.tracks[i];
-                let Ok(seq) = other.sequence() else { continue };
-                let clips = other.lane.clips.iter();
-                for b in clips.filter(|b| b.start < c.end() && b.end() > c.start && !b.silent) {
-                    let theirs = clock(other, b, seq.ticks());
-                    for n in &seq.notes {
-                        let place = |tick: u32| {
-                            let frame = theirs.frame(tick as f64);
-                            let at = frame.clamp(b.offset, b.offset + b.len) - b.offset;
-                            (b.start + at).clamp(c.start, c.end())
-                        };
-                        let (on, off) = (place(n.tick), place(n.tick + n.len));
-                        if on >= off || n.ops.mute || out.len() == GHOSTS {
-                            continue;
-                        }
-                        let tick = mine.tick(c.offset + on - c.start);
-                        out.push(Ghost {
-                            track: i,
-                            key: n.key,
-                            tick,
-                            len: mine.tick(c.offset + off - c.start) - tick,
-                        });
+                // Every note where it is heard, within this clip.
+                for (_, x) in s.tracks[i].notes_between((c.start, c.end())) {
+                    if out.len() == GHOSTS {
+                        break;
                     }
+                    let (on, off) = (x.start.max(c.start), x.end.min(c.end()));
+                    if on >= off || x.note.ops.mute {
+                        continue;
+                    }
+                    let tick = mine.tick(c.offset + on - c.start);
+                    out.push(Ghost {
+                        track: i,
+                        key: x.note.key,
+                        tick,
+                        len: mine.tick(c.offset + off - c.start) - tick,
+                    });
                 }
             }
             out

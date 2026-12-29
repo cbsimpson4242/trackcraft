@@ -85,6 +85,10 @@ impl Steer {
             after: 0,
         }
     }
+    /// Strands side by side.
+    pub fn width(&self) -> usize {
+        self.past.len()
+    }
     /// Take the next frame of every strand, or none if they are not all there.
     fn take(&mut self, rx: &mut Consumer<Frame>) -> bool {
         if self.past.len() > 1 && rx.slots() < self.past.len() {

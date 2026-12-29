@@ -10,6 +10,8 @@ use crate::bridge::Spot;
 pub enum What {
     /// Name of the selected clips.
     Clips,
+    /// Name of the chosen events in a clip.
+    Events,
     /// Name of a folder, and of its bus.
     Folder(u16),
     /// Name of the marker at this frame.
@@ -55,6 +57,10 @@ pub enum What {
     Station(u64, usize),
     /// Port that network control listens at.
     Listen,
+    /// Value and time of points in an automation lane, or how often one repeats.
+    Strand(strands::Ask),
+    /// Time code of the first bar.
+    CodeStart,
 }
 pub struct Entry {
     pub what: What,
@@ -178,6 +184,7 @@ impl Studio {
     fn entry_done(&mut self, what: &What, text: &str) -> Result<()> {
         match what {
             What::Clips => self.arrange_name(text),
+            What::Events => self.events_named(text),
             What::Folder(id) => self.folder_name(*id, text),
             What::Flag(at) => self.flag_name(*at, text),
             What::Filter => {
@@ -197,6 +204,7 @@ impl Studio {
             What::Knob(k) => self.sway_knob_name(*k, text),
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
+            What::CodeStart => self.code_start_typed(text),
             What::Bounces => self.bounce_folder_set(text),
             What::Port(input, jack) => self.port_named(*input, *jack, text),
             What::LibraryFolder => self.library_choose(text),
@@ -205,6 +213,7 @@ impl Studio {
             What::Device(way, item) => self.nest_name(*way, *item, text),
             What::Displays(again) => self.profile_named(*again, text),
             What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
+            What::Strand(ask) => self.strand_typed(*ask, text),
         }
     }
 

@@ -1286,12 +1286,11 @@ impl Studio {
                             let sample = |px: f32| {
                                 ((px - rect.left()).max(0.) / scale) as usize + c.offset as usize
                             };
-                            let a = sample(x as f32) / PEAK;
-                            let b = (sample(x as f32 + 1.) / PEAK + 1).min(t.media.peaks.len());
-                            if a >= b {
+                            let (a, b) = (sample(x as f32), sample(x as f32 + 1.));
+                            if c.reel.is_none() && a / PEAK >= t.media.peaks.len() {
                                 continue;
                             }
-                            let peak = t.media.peaks[a..b].iter().copied().fold(0f32, f32::max);
+                            let peak = c.crest(&t.media, (a as u64, b as u64));
                             let extent = (peak * 1.7).clamp(0.012, 1.)
                                 * (rect.height() - title - 6.).max(16.)
                                 * 0.5;

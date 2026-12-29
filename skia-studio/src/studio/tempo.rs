@@ -48,15 +48,18 @@ enum Step {
     Speed,
     Meter,
     Curve(Key),
+    /// The tempo of others, as it changes.
+    Others,
 }
 
 /// What the lane and the transport show, brought up to date once per frame.
 #[derive(Default)]
 pub struct Lane {
-    /// Shown or hidden by hand. Without that it is there once anything changes
-    /// on the way.
-    choice: Option<bool>,
+    /// Shown or hidden by hand, as the project says. Without that it is there
+    /// once anything changes on the way.
     pub shown: bool,
+    /// Height of the lane while it is shown.
+    tall: f32,
     pub points: Vec<Point>,
     pub selected: Vec<u64>,
     /// Range of the graph, as values of the parameter.
@@ -83,7 +86,7 @@ impl Lane {
     /// Room the lane takes below the ruler.
     pub fn height(&self) -> f32 {
         match self.shown {
-            true => LANE,
+            true => self.tall,
             false => 0.,
         }
     }
@@ -105,19 +108,27 @@ fn signature(text: &str, under: u8) -> Option<(u8, u8)> {
 
 impl Studio {
     /// The project with tempo changes that still wait for their audio.
-    fn time_base(&self) -> &Session {
+    pub(super) fn time_base(&self) -> &Session {
         let waiting = self.wave.coming_tempo(self.now.id);
         waiting.map_or(&self.now.session, |r| &r.session)
     }
+    /// The curve is in the hand of the pointer.
+    fn tempo_held(&self) -> bool {
+        self.drag.is_some() || self.arrange.strands.how().is_some()
+    }
+    /// Points that were being dragged.
+    pub(super) fn tempo_drafted(&mut self) -> Option<Vec<Point>> {
+        self.tempo.draft.take()
+    }
     pub(super) fn tempo_points(&self) -> Vec<Point> {
         match &self.tempo.draft {
-            Some(p) if self.drag.is_some() => p.clone(),
+            Some(p) if self.tempo_held() => p.clone(),
             _ => auto::points(self.time_base(), Owner::PROJECT, &Param::Tempo).unwrap_or_default(),
         }
     }
     /// The value of the tempo curve at a frame, also while it is dragged.
     pub(super) fn tempo_value(&self, frame: u64) -> f32 {
-        if self.tempo.draft.is_none() || self.drag.is_none() {
+        if self.tempo.draft.is_none() || !self.tempo_held() {
             return song::at(&self.now.session, frame);
         }
         let map = self.now.session.sections();
@@ -129,7 +140,8 @@ impl Studio {
     }
     pub(super) fn tempo_refresh(&mut self) {
         let points = self.tempo_points();
-        if self.drag.is_none() {
+        self.tempo.tall = self.strand_tempo();
+        if !self.tempo_held() {
             self.tempo.draft = None;
             self.tempo.speed = self.tempo.turned.map(|t| t.0);
             let speeds = points.iter().map(|p| song::plain(p.value));
@@ -153,10 +165,13 @@ impl Studio {
             _ => self.tempo.held = None,
         }
         let moves = points.len() > 1 || meters.len() > 1;
-        self.tempo.shown = self.tempo.choice.unwrap_or(moves);
+        self.tempo.shown = s.strands.tempo.unwrap_or(moves);
         self.tempo.selected = match self.on_tempo() {
             true => self.envelope.selected.clone(),
-            false => vec![],
+            false => {
+                let chosen = &self.arrange.strands;
+                chosen.times(Owner::PROJECT, &Param::Tempo).to_vec()
+            }
         };
         self.tempo.points = points;
         self.tempo.followed = self.sync.follower.as_ref().and_then(sync::Follower::bpm);
@@ -190,6 +205,7 @@ impl Studio {
         for at in &mut self.envelope.selected {
             *at = m.to(*at);
         }
+        self.strand_retime(&|x| m.to(x));
         self.tempo.moved = self.play.is_some().then_some(m);
     }
     /// Playback stopped at this frame of the project before its tempo changed.
@@ -242,8 +258,19 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         Ok(())
     }
-    fn tempo_free(&self) -> Result<()> {
-        ensure!(!self.following(), FOLLOWING);
+    /// Take over the tempo of a shared session. All in a row are one step.
+    pub(super) fn tempo_taken(&mut self, bpm: Bpm) -> Result<()> {
+        let one = tempo::Point {
+            at: 0,
+            bpm,
+            ramp: false,
+        };
+        self.tempo_edit(Some(Step::Others), "Tempo of the session", |s| {
+            s.retime(&[one], &s.meters()).map(drop)
+        })
+    }
+    pub(super) fn tempo_free(&self) -> Result<()> {
+        ensure!(!self.tempo_led(), FOLLOWING);
         Ok(())
     }
     /// Set the tempo in force at a frame.
@@ -501,9 +528,13 @@ impl Studio {
         Ok(())
     }
     pub fn tempo_lane_toggle(&mut self) -> Result<()> {
-        self.tempo.choice = Some(!self.tempo.shown);
-        self.status = match self.tempo.choice {
-            Some(true) => "Tempo and meter shown below the ruler",
+        let on = !self.tempo.shown;
+        self.strand_mark("Tempo lane", |s| {
+            s.strands.tempo = Some(on);
+            Some(())
+        })?;
+        self.status = match on {
+            true => "Tempo and meter shown below the ruler",
             _ => "Tempo and meter hidden. They still count",
         }
         .into();
@@ -626,6 +657,9 @@ impl Studio {
     pub(super) fn tempo_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
         match part {
             Part::Graph => {
+                if self.strand_on_tempo(x, y)? {
+                    return Ok(());
+                }
                 self.envelope_song();
                 self.curve_press(hit, x, y, false)
             }
@@ -715,7 +749,7 @@ impl Studio {
             return false;
         }
         let up = f64::from(d.y - y);
-        if (!d.changed && up.abs() < 2.) || self.following() {
+        if (!d.changed && up.abs() < 2.) || self.tempo_led() {
             return true;
         }
         let s = &d.base.session;

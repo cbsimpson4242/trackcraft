@@ -35,6 +35,8 @@ pub enum Part {
     Clear,
     /// Lanes with the takes of a track.
     Takes(takes::Part),
+    /// Lanes with automation, and everything about them.
+    Strand(strands::Part),
 }
 /// What the keys and menus of the arrangement do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub struct Ghost {
     /// Track and clip, and the track each would go to.
     pub clips: Vec<(usize, usize, usize)>,
     pub copy: bool,
+    /// The copies share their notes with the originals.
+    pub linked: bool,
     /// Every clip can be played where it would go.
     pub fits: bool,
 }
@@ -96,6 +100,12 @@ pub enum Grab {
         from: u64,
         /// Rows the drag began on, if it is about some tracks only.
         row: Option<usize>,
+    },
+    /// A new clip on a row.
+    Draw {
+        from: u64,
+        to: u64,
+        row: usize,
     },
     Flag(u64),
     /// A key change, by its place among them.
@@ -292,6 +302,7 @@ pub struct Arrange {
     /// The part of each height that is for the row itself, above its takes.
     pub own: Vec<f32>,
     pub lanes_of: takes::Lanes,
+    pub strands: strands::Lanes,
     /// Usual row height against the automatic one.
     pub zoom: f32,
     /// Height of the lanes in view.
@@ -299,11 +310,13 @@ pub struct Arrange {
     pub filter: String,
     pub ghost: Option<Ghost>,
     pub drop: Option<Drop>,
+    /// Edges or content of clips that follow the pointer.
+    pub(super) pull: Option<clips::Pull>,
     /// A selected clip that a click with Ctrl may take out.
     toggled: Option<(usize, usize)>,
     held: Option<Held>,
     /// Where the pointer was last, for scrolling at the edges.
-    pointer: (f32, f32),
+    pub(super) pointer: (f32, f32),
     scrolled: Option<Instant>,
 }
 impl Default for Arrange {
@@ -322,11 +335,13 @@ impl Default for Arrange {
             heights: vec![],
             own: vec![],
             lanes_of: Default::default(),
+            strands: Default::default(),
             zoom: 1.,
             room: 240.,
             filter: String::new(),
             ghost: None,
             drop: None,
+            pull: None,
             toggled: None,
             held: None,
             pointer: (0., 0.),
@@ -335,6 +350,10 @@ impl Default for Arrange {
     }
 }
 impl Arrange {
+    /// Forget what the pointer holds.
+    pub(super) fn let_go(&mut self) {
+        self.held = None;
+    }
     pub fn picked(&self, track: usize, clip: usize) -> bool {
         self.clips.binary_search(&(track, clip)).is_ok()
     }
@@ -388,7 +407,7 @@ impl Arrange {
                 left >= 0.
             })
             .count();
-        self.heights.len() - fit
+        (self.heights.len() - fit).min(self.heights.len().saturating_sub(1))
     }
 }
 pub fn count(n: usize, what: &str) -> String {
@@ -444,6 +463,9 @@ impl Studio {
         };
         let below: Vec<f32> = a.rows.iter().map(below).collect();
         a.heights = a.own.iter().zip(below).map(|(h, b)| h + b).collect();
+        a.heights = a
+            .strands
+            .arrange(s, &a.rows, self.tempo.height(), &a.own, &a.heights);
         self.first = self.first.min(self.arrange.last());
     }
     pub(super) fn last_row(&self) -> usize {
@@ -470,8 +492,9 @@ impl Studio {
     pub(super) fn reveal_row(&mut self, row: Row) {
         self.arrange_refresh();
         let Some(at) = self.row_of(row) else { return };
-        if at < self.first {
+        if at <= self.first {
             self.first = at;
+            self.arrange.strands.whole_row();
         }
         let a = &self.arrange;
         while self.first < at && self.first + a.shown(self.first) <= at {
@@ -481,6 +504,7 @@ impl Studio {
     /// Keep the selection on the same clips and tracks after a change, or let
     /// go of what is gone.
     pub(super) fn arrange_follow(&mut self, old: &Session) {
+        self.remote_keep(old);
         self.time_follow(old);
         use std::sync::Arc;
         let s = &self.now.session;
@@ -559,6 +583,11 @@ impl Studio {
             }
             self.arrange.lanes_of.open = open;
         }
+        if !still {
+            let to: Vec<_> = (0..old.tracks.len()).map(track).collect();
+            self.strand_follow(&|i| to.get(i).copied().flatten());
+        }
+        let s = &self.now.session;
         let a = &mut self.arrange;
         a.clips = if clips.len() > 1 { clips } else { vec![] };
         a.tracks = if tracks.len() > 1 { tracks } else { vec![] };
@@ -599,6 +628,8 @@ impl Studio {
         clips.sort_unstable();
         clips.dedup();
         let here = (self.now.track, self.now.clip);
+        // The piano roll goes from a slot to what is selected here.
+        self.midi.sheet.slot = None;
         if let Some(first) = clips.first() {
             if !clips.contains(&here) {
                 if first.0 != self.now.track {
@@ -677,6 +708,15 @@ impl Studio {
         ensure!(!self.capturing(), commands::TAKING);
         Ok(())
     }
+    /// The pointer holds a part of the song, or a hand is written to a curve.
+    /// Both know the song as it was, so nobody else changes its time meanwhile.
+    pub(super) fn holding(&self) -> bool {
+        self.drag.is_some()
+            || self.arrange.held.is_some()
+            || self.arrange.strands.held.is_some()
+            || self.envelope_writing()
+            || self.hosted_held()
+    }
     /// One undoable change, with a name for the history.
     pub(super) fn arrange_change<T>(
         &mut self,
@@ -699,7 +739,10 @@ impl Studio {
         self.release()?;
         self.finish_write();
         let mut next = self.now.clone();
+        next.session.use_phrases_everywhere()?;
         let out = edit(&mut next.session)?;
+        // Notes that are somewhere else keep their beats at the tempo there.
+        next.session.conform()?;
         next.session.settle_folders();
         next.session.check_whole()?;
         next.track = next.track.min(next.session.tracks.len().saturating_sub(1));
@@ -798,7 +841,7 @@ impl Studio {
                 ensure!(dt != 0, "Already at the start");
                 let words = if d < 0 { "earlier" } else { "later" };
                 let label = format!("Move {} {words}", count(clips.len(), "clip"));
-                self.arrange_change(&label, |s| s.move_clips(&clips, dt, Some, false))?;
+                self.arrange_change(&label, |s| s.move_clips_along(&clips, dt, Some, false))?;
                 Ok(())
             }
             Key::Carry(d) => {
@@ -810,7 +853,7 @@ impl Studio {
                     line.get(usize::try_from(at as i64 + d as i64).ok()?)
                         .copied()
                 };
-                self.carry_clips(&clips, 0, to, false)
+                self.carry_clips(&clips, 0, to, None)
             }
             Key::Track(d) => self.step_row(d, false),
             Key::MoreTracks(d) => self.step_row(d, true),
@@ -1123,7 +1166,7 @@ impl Studio {
         if let (On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
             let lanes = self.arrange.lanes.clone();
             return self.arrange_change(&format!("{word} marked time"), |s| {
-                let some = s.clear_range(range, lanes.as_deref())?;
+                let some = s.clear_range_along(range, lanes.as_deref())?;
                 ensure!(some, "Nothing in the marked time");
                 Ok(())
             });
@@ -1132,7 +1175,7 @@ impl Studio {
         ensure!(!clips.is_empty(), "Select a clip first");
         let label = format!("{word} {}", count(clips.len(), "clip"));
         let last = clips[0];
-        self.arrange_change(&label, |s| s.delete_clips(&clips))?;
+        self.arrange_change(&label, |s| s.delete_clips_along(&clips))?;
         self.arrange.clips.clear();
         self.now.track = last.0;
         let left = self.now.session.tracks[last.0].lane.clips.len();
@@ -1164,7 +1207,7 @@ impl Studio {
             .context("Select a clip first")?;
         let label = format!("Duplicate {}", count(clips.len(), "clip"));
         let dt = (b - a) as i64;
-        let new = self.arrange_change(&label, |s| s.move_clips(&clips, dt, Some, true))?;
+        let new = self.arrange_change(&label, |s| s.copy_clips_along(&clips, dt, Some, false))?;
         self.pick_new(new);
         Ok(())
     }
@@ -1189,7 +1232,7 @@ impl Studio {
         let new = self.arrange_change("Split clips", |s| {
             let mut clips = clips;
             for at in places {
-                let (next, n) = s.split_clips(&clips, at)?;
+                let (next, n) = s.split_clips_along(&clips, at)?;
                 (clips, cuts) = (next, cuts + n);
             }
             ensure!(cuts > 0, "Move the playhead inside a selected clip");
@@ -1200,7 +1243,7 @@ impl Studio {
         }
         Ok(())
     }
-    fn pick_new(&mut self, clips: Vec<(usize, usize)>) {
+    pub(super) fn pick_new(&mut self, clips: Vec<(usize, usize)>) {
         if let Some(first) = clips.first() {
             (self.now.track, self.now.clip) = *first;
         }
@@ -1216,11 +1259,15 @@ impl Studio {
         clips: &[(usize, usize)],
         dt: i64,
         to: impl Fn(usize) -> Option<usize>,
-        copy: bool,
+        // Linked copies or not. None moves them.
+        copy: Option<bool>,
     ) -> Result<()> {
-        let word = if copy { "Copy" } else { "Move" };
+        let word = if copy.is_some() { "Copy" } else { "Move" };
         let label = format!("{word} {}", count(clips.len(), "clip"));
-        let new = self.arrange_change(&label, |s| s.move_clips(clips, dt, to, copy))?;
+        let new = self.arrange_change(&label, |s| match copy {
+            Some(linked) => s.copy_clips_along(clips, dt, to, linked),
+            None => s.move_clips_along(clips, dt, to, false),
+        })?;
         self.pick_new(new);
         self.reveal_row(Row::Track(self.now.track));
         Ok(())
@@ -1284,6 +1331,7 @@ impl Studio {
                             let empty = Clips {
                                 lanes: vec![(0, one, vec![])],
                                 len: 0,
+                                along: vec![],
                             };
                             s.drop_clips(&empty, 0, usize::MAX)?;
                             *i = s.tracks.len() - 1;
@@ -1416,7 +1464,8 @@ impl Studio {
         };
         let t = self.start as f64 + ((x - h.x) / h.w.max(1.)) as f64 * self.span as f64;
         let top = self.field().map_or(0., |f| y - f.y);
-        (t.max(0.), top + self.arrange.above(self.first))
+        let above = self.arrange.above(self.first) + self.arrange.strands.inside(self.first);
+        (t.max(0.), top + above)
     }
     /// A press on a clip. True if the drag that follows is about clips.
     pub(super) fn arrange_press_clip(&mut self, a: Action, i: usize, j: usize) -> bool {
@@ -1425,9 +1474,11 @@ impl Studio {
         let meant = self.arrange.focus && self.arrange.on == On::Clips;
         self.arrange.focus = true;
         self.arrange.lanes_of.focus = false;
+        self.arrange.strands.focus = false;
+        self.midi.sheet.slot = None;
         let whole = matches!(a, Clip(..));
         self.arrange.folder = None;
-        if whole && mods.shift && (i, j) != (self.now.track, self.now.clip) {
+        if whole && mods.shift && !mods.ctrl && (i, j) != (self.now.track, self.now.clip) {
             // Everything between the last clip and this one.
             let (k, l) = (self.now.track, self.now.clip);
             let tracks = &self.now.session.tracks;
@@ -1457,9 +1508,11 @@ impl Studio {
             self.envelope.mode = 0;
         }
         let picked = self.arrange.picked(i, j);
-        let kept = whole && (picked || mods.ctrl);
-        self.arrange.toggled = (whole && mods.ctrl && picked).then_some((i, j));
-        if whole && mods.ctrl && !picked {
+        let edge = matches!(a, Left(..) | Right(..));
+        let adds = whole && mods.ctrl && !mods.alt;
+        let kept = (whole || edge) && picked || adds;
+        self.arrange.toggled = (adds && picked).then_some((i, j));
+        if adds && !picked {
             let mut clips = if meant { self.picked() } else { vec![] };
             clips.push((i, j));
             self.arrange.clips.clear();
@@ -1478,6 +1531,12 @@ impl Studio {
     /// as copies when they are let go.
     pub(super) fn arrange_drag(&mut self, x: f32, y: f32) {
         self.arrange.pointer = (x, y);
+        if self.drag.as_ref().is_some_and(|d| !d.changed) {
+            // Clips of notes cover each other as they will once they are there.
+            if let Err(e) = self.now.session.use_phrases_everywhere() {
+                self.status = format!("{e:#}");
+            }
+        }
         let Some(d) = &self.drag else { return };
         let Clip(i, j) = d.hit.action else { return };
         let base = &d.base;
@@ -1519,6 +1578,7 @@ impl Studio {
             dy = dy.clamp(-low, line.len() as i64 - 1 - high);
         }
         let copy = self.midi.roll.mods.ctrl;
+        let linked = copy && self.midi.roll.mods.shift;
         let ghost = (copy || dy != 0).then(|| {
             let s = &base.session;
             let to = |i: usize| {
@@ -1528,6 +1588,7 @@ impl Studio {
             Ghost {
                 dt,
                 copy,
+                linked,
                 fits: clips.iter().all(|c| s.fits(to(c.0), &s.tracks[c.0])),
                 clips: clips.iter().map(|&(i, j)| (i, j, to(i))).collect(),
             }
@@ -1557,6 +1618,9 @@ impl Studio {
         let Clip(i, j) = d.hit.action else {
             return Ok(false);
         };
+        if d.changed && self.clip_to_slot(d, (i, j))? {
+            return Ok(true);
+        }
         if let Some(g) = ghost {
             self.now = d.base.clone();
             ensure!(
@@ -1565,7 +1629,30 @@ impl Studio {
             );
             let clips: Vec<_> = g.clips.iter().map(|c| (c.0, c.1)).collect();
             let to = |i: usize| g.clips.iter().find(|c| c.0 == i).map(|c| c.2);
-            self.carry_clips(&clips, g.dt, to, g.copy)?;
+            self.carry_clips(&clips, g.dt, to, g.copy.then_some(g.linked))?;
+            return Ok(true);
+        }
+        if d.changed {
+            // Along its own track: the same as with the keys.
+            let start = |s: &Session| s.tracks[i].lane.clips[j].start as i64;
+            let dt = start(&self.now.session) - start(&d.base.session);
+            self.now = d.base.clone();
+            if dt != 0 {
+                let clips = match self.arrange.clips.contains(&(i, j)) {
+                    true => self.arrange.clips.clone(),
+                    false => vec![(i, j)],
+                };
+                let label = format!("Move {}", count(clips.len(), "clip"));
+                let new = self.arrange_change(&label, |s| {
+                    s.move_clips_along(&clips, dt, Some, false)
+                })?;
+                self.pick_clips(new);
+            }
+            return Ok(true);
+        }
+        let mods = self.midi.roll.mods;
+        if mods.ctrl && mods.alt {
+            self.clip_cut(i, j, self.at(d.x))?;
             return Ok(true);
         }
         if !d.changed {
@@ -1602,6 +1689,10 @@ impl Studio {
     }
     pub(super) fn arrange_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
+        if let Part::Strand(p) = part {
+            return self.strand_press(p, x, y);
+        }
+        self.arrange.strands.focus = false;
         if let Part::Takes(p) = part {
             return self.lanes_press(p, x);
         }
@@ -1638,6 +1729,28 @@ impl Studio {
             Part::Field if mods.alt => {
                 let row = self.arrange.row_at(spot.1);
                 self.arrange.held.as_mut().unwrap().grab = Grab::Range { from: frame, row };
+            }
+            Part::Field if mods.ctrl || held.twice => {
+                let row = self.arrange.row_at(spot.1);
+                let own = row.filter(|r| {
+                    matches!(self.arrange.rows[*r].row, Row::Track(i)
+                        if self.now.session.tracks[i].takes_notes())
+                });
+                let Some(row) = own else { return Ok(()) };
+                self.editable()?;
+                if mods.ctrl {
+                    self.arrange.held.as_mut().unwrap().grab = Grab::Draw {
+                        from: frame,
+                        to: frame,
+                        row,
+                    };
+                    return Ok(());
+                }
+                self.arrange.held = None;
+                let Row::Track(i) = self.arrange.rows[row].row else {
+                    return Ok(());
+                };
+                return self.clip_in_bar(i, spot.0 as u64);
             }
             Part::Field if mods.shift => held.keep = self.arrange.clips.clone(),
             Part::Edge(late) => {
@@ -1698,6 +1811,7 @@ impl Studio {
     /// A press on the name of a track or folder.
     pub(super) fn head_press(&mut self, row: Row, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
+        self.arrange.strands.focus = false;
         let mods = self.midi.roll.mods;
         let s = &self.now.session;
         match row {
@@ -1743,7 +1857,7 @@ impl Studio {
     }
     /// The pointer moved while something of the arrangement is held.
     pub(super) fn arrange_motion(&mut self, x: f32, y: f32) -> bool {
-        if self.lanes_motion(x) {
+        if self.strand_motion(x, y) || self.lanes_motion(x) {
             return true;
         }
         if self.arrange.held.is_none() || self.drag.is_some() {
@@ -1838,6 +1952,14 @@ impl Studio {
                 }
                 self.say_range();
             }
+            Grab::Draw { from, row, .. } => {
+                let held = self.arrange.held.as_mut().unwrap();
+                held.grab = Grab::Draw {
+                    from,
+                    to: frame,
+                    row,
+                };
+            }
             Grab::Flag(at) => {
                 let base = self.arrange.held.as_ref().unwrap().base.as_ref();
                 let Some(base) = base else { return };
@@ -1889,7 +2011,7 @@ impl Studio {
     }
     /// The pointer was let go. False if the arrangement held nothing.
     pub(super) fn arrange_release(&mut self) -> Result<bool> {
-        if self.lanes_release()? {
+        if self.strand_release()? || self.lanes_release()? {
             return Ok(true);
         }
         if self.drag.is_some() {
@@ -1950,6 +2072,13 @@ impl Studio {
                     }
                 }
             }
+            Grab::Draw { from, to, row } => {
+                let (a, b) = (from.min(to), from.max(to));
+                let row = self.arrange.rows.get(row).map(|l| l.row);
+                if let (true, Some(Row::Track(i))) = (a < b, row) {
+                    self.clip_draw(&[i], a, b)?;
+                }
+            }
             Grab::Flag(_) | Grab::KeyMark(_) | Grab::Height { .. } => {
                 if let Some(base) = h.base {
                     let keys = base.session.tonal != self.now.session.tonal;
@@ -1982,6 +2111,9 @@ impl Studio {
     }
     /// Let go of a drag and undo what it did.
     pub(super) fn arrange_cancel(&mut self) -> bool {
+        if self.strand_cancel() {
+            return true;
+        }
         let clip = |d: &Drag| {
             matches!(
                 d.hit.action,
@@ -1991,6 +2123,7 @@ impl Studio {
         if self.drag.as_ref().is_some_and(clip) {
             let d = self.drag.take().unwrap();
             self.now = d.base;
+            self.arrange.pull = None;
             self.arrange.ghost = None;
             self.arrange.held = None;
             return true;
@@ -2009,9 +2142,10 @@ impl Studio {
         true
     }
     /// The right button on the arrangement.
-    pub(super) fn arrange_secondary(&mut self, part: Part) -> Result<()> {
+    pub(super) fn arrange_secondary(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         self.arrange.focus = true;
         match part {
+            Part::Strand(p) => self.strand_secondary(p, x, y),
             Part::Takes(p) => self.lanes_secondary(p),
             Part::Flag(i) => {
                 self.arrange.flag = self.now.session.cues.get(i).map(|f| f.frame);
@@ -2051,6 +2185,7 @@ impl Studio {
                 h.grab,
                 Grab::Band(..)
                     | Grab::Range { .. }
+                    | Grab::Draw { .. }
                     | Grab::Flag(_)
                     | Grab::KeyMark(_)
                     | Grab::Row(_)
@@ -2104,11 +2239,11 @@ impl Studio {
     }
     /// Something is held that scrolls by itself.
     pub(super) fn arrange_active(&self) -> bool {
-        self.arrange.held.is_some()
+        self.arrange.held.is_some() || self.arrange.strands.how().is_some()
     }
     /// The wheel over the arrangement: tracks over their names, time with
     /// Shift, row height with Alt. Without a key it zooms, as it always has.
-    pub(super) fn arrange_wheel(&mut self, heads: bool, across: f32, up: f32) -> bool {
+    pub(super) fn arrange_wheel(&mut self, heads: bool, y: f32, across: f32, up: f32) -> bool {
         let m = self.midi.roll.mods;
         let last = self.song().saturating_sub(self.span);
         let slide = |a: &mut Self, by: f32| {
@@ -2125,6 +2260,7 @@ impl Studio {
             self.zoom_rows(if up > 0. { 1 } else { -1 });
         } else if m.shift {
             slide(self, -up);
+        } else if heads && self.strand_wheel(y, up) {
         } else if heads {
             let to = self.first as i64 - (up * 2.).round() as i64;
             self.first = to.clamp(0, self.arrange.last() as i64) as usize;

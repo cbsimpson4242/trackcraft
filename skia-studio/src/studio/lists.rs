@@ -26,6 +26,15 @@ pub enum Scope {
     /// Where a panel can go, and the display profiles.
     Panels,
     Displays,
+    /// About the plug-in on show: a menu that it opened, and what it offers.
+    PluginMenu,
+    PluginPrograms,
+    PluginPresets,
+    PluginWords,
+    /// Those of this computer, the ones that do not work, and where they are.
+    Plugins,
+    PluginTroubles,
+    PluginFolders,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -44,6 +53,13 @@ impl Scope {
             Self::Panels => "Windows   •   Enter moves the panel with the keys",
             Self::Displays => "Display profiles   •   Enter shows one",
             Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
+            Self::PluginMenu => "Menu   •   Enter does what it says",
+            Self::PluginPrograms => "Programs of the plug-in   •   Enter chooses one",
+            Self::PluginPresets => "Presets of the plug-in   •   Enter loads one",
+            Self::PluginWords => "What the plug-in said, the last first",
+            Self::Plugins => "Plug-ins by name, maker or kind   •   Enter adds one here",
+            Self::PluginTroubles => "Plug-ins that do not work   •   Enter tries one again",
+            Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
         }
     }
     pub fn none(self) -> &'static str {
@@ -166,6 +182,10 @@ impl Studio {
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
             Scope::Devices => self.nest_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
+            Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
+                self.plugs_entries(scope, why)
+            }
+            _ => self.guest_entries(scope, why),
         }
     }
     /// The row to begin on.
@@ -238,6 +258,10 @@ impl Studio {
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
             Scope::Devices => self.nest_run(n),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
+            Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
+                self.plugs_run(scope, n, name)
+            }
+            _ => self.guest_entry_run(scope, n, name),
         }
     }
 }

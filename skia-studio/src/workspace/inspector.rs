@@ -150,7 +150,15 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             Some(Instrument::Synth) => format!("{:?} synth", t.lane.voice).to_lowercase(),
         };
         if let Some(s) = &t.lane.sequence {
-            kind += &format!(", {} bar{}", s.bars, if s.bars == 1 { "" } else { "s" });
+            let (n, what) = match t.lane.phrased() {
+                // Bars of the tape are in no order that anyone knows.
+                true => (
+                    t.lane.clips.iter().filter(|c| !c.is_blank()).count(),
+                    "clip",
+                ),
+                false => (s.bars as usize, "bar"),
+            };
+            kind += &format!(", {n} {what}{}", if n == 1 { "" } else { "s" });
         }
         let kind = format!("Track {}, {kind}", i + 1);
         (t.lane.name.clone(), kind, hue(v, i), peak(v, i))

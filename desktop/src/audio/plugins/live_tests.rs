@@ -12,20 +12,20 @@ use crate::{
     session::Session,
 };
 
-const LONG: Duration = Duration::from_secs(30);
+pub(super) const LONG: Duration = Duration::from_secs(30);
 /// Play this many blocks of a device and return the left channel.
-fn hear(out: &mut Speakers, blocks: usize) -> Vec<f32> {
+pub(super) fn hear(out: &mut Speakers, blocks: usize) -> Vec<f32> {
     let mut all = vec![];
     for _ in 0..blocks {
         all.extend(out.play(512, Instant::now()));
     }
     all
 }
-fn left(pcm: &[f32]) -> Vec<f32> {
+pub(super) fn left(pcm: &[f32]) -> Vec<f32> {
     pcm.iter().step_by(2).copied().collect()
 }
 /// Collect what an instance says until something in it is what we wait for.
-fn until(i: &Instance, done: impl Fn(&[Word]) -> bool) -> Vec<Word> {
+pub(super) fn until(i: &Instance, done: impl Fn(&[Word]) -> bool) -> Vec<Word> {
     let end = Instant::now() + LONG;
     let mut all = vec![];
     loop {
@@ -37,14 +37,14 @@ fn until(i: &Instance, done: impl Fn(&[Word]) -> bool) -> Vec<Word> {
         thread::sleep(Duration::from_millis(2));
     }
 }
-fn failed(i: &Instance) -> String {
+pub(super) fn failed(i: &Instance) -> String {
     let all = until(i, |w| w.iter().any(|w| matches!(w, Word::Failed(_))));
     let Status::Failed(why) = i.status() else {
         panic!("{all:?}");
     };
     why
 }
-fn plugin(s: &Session, seat: crate::session::hosted::Seat) -> &Plugin {
+pub(super) fn plugin(s: &Session, seat: crate::session::hosted::Seat) -> &Plugin {
     s.plugin(seat).unwrap()
 }
 
@@ -382,7 +382,7 @@ fn presets_come_from_inside_and_from_files() -> Result<()> {
     // A file of ours is the plug-in's state, and goes in the same way.
     let p = plugin(&s, seat).clone();
     let ours = dir.path().join("Ours.clap-preset");
-    fs::write(&ours, p.preset_file()?)?;
+    fs::write(&ours, p.preset_file(None)?)?;
     let presets::Loaded::State(state) = p.read_preset(&ours)? else {
         panic!("a state");
     };
@@ -543,7 +543,7 @@ fn vst3_plugins_do_all_of_this_as_well() -> Result<()> {
     assert_eq!(names, ["Soft", "Medium", "Full"]);
     // Presets are files of the format's own.
     let file = dir.path().join("Half.vstpreset");
-    fs::write(&file, multi.preset_file()?)?;
+    fs::write(&file, multi.preset_file(None)?)?;
     assert!(
         matches!(multi.read_preset(&file)?, presets::Loaded::State(x) if x == multi.state().bytes()?)
     );

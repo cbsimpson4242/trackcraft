@@ -60,6 +60,10 @@ impl PartialEq for Flow {
     }
 }
 impl Flow {
+    /// Notes that count from the start of the project, beat for beat.
+    pub fn along(map: &[Section]) -> Self {
+        Self::new(0., EVEN, map.into())
+    }
     fn new(zero: f64, pace: u64, map: Arc<[Section]>) -> Self {
         let mut out = Self {
             beat: (zero * QUARTER as f64).round() as i64,
@@ -84,6 +88,18 @@ impl Flow {
     /// Quarter notes of the project in one tick.
     fn step(&self) -> f64 {
         self.pace as f64 / EVEN as f64 / PPQ
+    }
+    /// The same notes so many of their ticks later in the project.
+    pub(super) fn later(&self, ticks: f64) -> Self {
+        Self::new(
+            self.zero() + ticks * self.step(),
+            self.pace,
+            self.map.clone(),
+        )
+    }
+    /// Timeline frame of the first tick, which may lie before the start.
+    pub(super) fn origin(&self) -> i64 {
+        self.origin
     }
     /// The source frame of a tick.
     pub fn frame(&self, tick: f64) -> u64 {
@@ -166,18 +182,18 @@ impl Flow {
 }
 
 /// Source frames of a clip of notes against ticks, without swing.
-struct Axis<'a> {
-    scale: f64,
-    flow: Option<&'a Flow>,
+pub(super) struct Axis<'a> {
+    pub(super) scale: f64,
+    pub(super) flow: Option<&'a Flow>,
 }
 impl Axis<'_> {
-    fn of<'a>(seq: Bpm, flow: Option<&'a Flow>) -> Axis<'a> {
+    pub fn of<'a>(seq: Bpm, flow: Option<&'a Flow>) -> Axis<'a> {
         Axis {
             scale: seq.beat() / PPQ,
             flow,
         }
     }
-    fn frame(&self, tick: f64) -> u64 {
+    pub fn frame(&self, tick: f64) -> u64 {
         match self.flow {
             Some(f) => f.frame(tick),
             None => (tick * self.scale).round().max(0.) as u64,
@@ -191,7 +207,7 @@ impl Axis<'_> {
     }
     /// The tick that a source frame stands for: a whole one if that falls on the
     /// frame, with the swing of the notes or without.
-    fn whole(&self, frame: u64, swing: u8) -> f64 {
+    pub fn whole(&self, frame: u64, swing: u8) -> f64 {
         let t = self.tick(frame);
         let on = |x: &f64| *x >= 0. && self.frame(*x) == frame;
         let swung = || {
@@ -227,7 +243,7 @@ impl Clip {
     }
     /// This clip after its source has been laid out anew. `f` gives the new
     /// place of every source frame.
-    fn recast(&self, f: impl Fn(u64) -> u64) -> Self {
+    pub(super) fn recast(&self, f: impl Fn(u64) -> u64) -> Self {
         let mut c = self.clone();
         let (zero, first) = (self.offset, f(self.offset));
         // Lengths within the clip.
@@ -385,7 +401,7 @@ impl Clip {
 
 impl takes::Takes {
     /// The comp begins at `at` now, and `f` moves every frame counted from it.
-    fn recast(&mut self, at: u64, f: impl Fn(u64) -> u64) {
+    pub(super) fn recast(&mut self, at: u64, f: impl Fn(u64) -> u64) {
         self.at = at;
         self.len = f(self.len).max(1);
         for t in &mut self.takes {
@@ -407,6 +423,9 @@ impl takes::Takes {
 impl Track {
     /// Source frames that a clip of this track can show.
     pub fn room(&self, c: &Clip) -> u64 {
+        if c.repeat().is_some() || c.reel.is_some() {
+            return MAX_FRAMES * 2;
+        }
         match (&c.flow, &self.lane.sequence) {
             (Some(f), Some(seq)) => f.frame(seq.ticks() as f64),
             _ => self.source_frames(),
@@ -516,6 +535,9 @@ impl Session {
         if moved.changed() {
             self.carry_notes(&moved)?;
             self.carry(&|x| moved.to(x), None)?;
+            for t in &mut self.tracks {
+                t.lane.carry_events(&|x| moved.to(x), true);
+            }
             self.check_times()?;
         }
         Ok(moved)
@@ -582,7 +604,7 @@ impl Session {
             let whole = seq.frames();
             let slots = t.lane.slots.iter_mut().flatten().flatten();
             for c in t.lane.clips.iter_mut().chain(slots) {
-                if c.flow.is_none() {
+                if c.flow.is_none() && c.repeat().is_none() {
                     c.offset = c.offset.min(whole - 1);
                     c.len = c.len.min(whole - c.offset);
                 }
@@ -610,6 +632,9 @@ impl Session {
             let t = &mut self.tracks[i];
             let notes = t.sequence().is_ok();
             let lane = &mut t.lane;
+            if !notes {
+                lane.carry_events(to, false);
+            }
             for c in &mut lane.clips {
                 if let Some(song) = c.turn.as_mut().and_then(|t| t.song.as_mut()) {
                     song.at = to(song.at.max(0) as u64) as i64 + song.at.min(0);

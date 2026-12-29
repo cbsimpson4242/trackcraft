@@ -4,10 +4,14 @@
 use super::{
     editor::{self, View},
     helper::{
-        fits, tell, wake, Block, Bus, Clock, Effect, Library, Midi, News, Note, Opened, Output,
+        fits, in_order, Block, Bus, Clock, Effect, Library, Midi, News, Note, Opened, Output,
         Wanted, LAYOUT, MAX_BUSES, RATE,
     },
+    long::Long,
+    offers::{Item, Offers, Purpose, Tell},
+    room::Room,
     spread::Spread,
+    window::{Chord, Press},
     *,
 };
 use std::{
@@ -17,7 +21,8 @@ use std::{
     marker::PhantomData,
     os::fd::RawFd,
     ptr::{null, null_mut},
-    sync::atomic::{fence, AtomicBool, AtomicU32, Ordering::*},
+    rc::{Rc, Weak},
+    sync::atomic::{fence, AtomicU32, Ordering::*},
 };
 
 type Code = i32;
@@ -78,10 +83,17 @@ struct Unknown {
 #[repr(C)]
 struct Factory {
     base: Unknown,
-    info: unsafe extern "C" fn(This, *mut c_void) -> Code,
+    info: unsafe extern "C" fn(This, *mut FactoryInfo) -> Code,
     count: unsafe extern "C" fn(This) -> i32,
     class: unsafe extern "C" fn(This, i32, *mut ClassInfo) -> Code,
     create: unsafe extern "C" fn(This, *const Uid, *const Uid, *mut This) -> Code,
+}
+#[repr(C)]
+struct FactoryInfo {
+    vendor: [u8; 64],
+    url: [u8; 256],
+    email: [u8; 128],
+    flags: i32,
 }
 #[repr(C)]
 struct ClassInfo {
@@ -263,6 +275,13 @@ struct Units {
     lists: unsafe extern "C" fn(This) -> i32,
     list: unsafe extern "C" fn(This, i32, *mut ListInfo) -> Code,
     program: unsafe extern "C" fn(This, i32, i32, *mut u16) -> Code,
+    about_program: unsafe extern "C" fn(This, i32, i32, *const c_char, *mut u16) -> Code,
+    has_pitch_names: unsafe extern "C" fn(This, i32, i32) -> Code,
+    pitch_name: unsafe extern "C" fn(This, i32, i32, i16, *mut u16) -> Code,
+    selected: unsafe extern "C" fn(This) -> i32,
+    select: unsafe extern "C" fn(This, i32) -> Code,
+    by_bus: unsafe extern "C" fn(This, i32, i32, i32, i32, *mut i32) -> Code,
+    set_data: unsafe extern "C" fn(This, i32, i32, This) -> Code,
 }
 #[repr(C)]
 struct UnitInfo {
@@ -398,14 +417,28 @@ macro_rules! query {
         }
     };
 }
-query!(query_app, HOST_APPLICATION);
+
 query!(query_changes2, HANDLER2);
-query!(query_stream, STREAM);
 query!(query_changes, PARAMETER_CHANGES);
 query!(query_queue, VALUE_QUEUE);
 query!(query_events, EVENT_LIST);
 query!(query_message, MESSAGE);
 query!(query_attributes, ATTRIBUTES);
+
+unsafe extern "C" fn query_app(this: This, id: *const Uid, out: *mut This) -> Code {
+    if let Some(part) = more::app_part(&*id) {
+        *out = part;
+        return OK;
+    }
+    answer(this, id, out, &HOST_APPLICATION)
+}
+unsafe extern "C" fn query_stream(this: This, id: *const Uid, out: *mut This) -> Code {
+    if let Some(part) = more::stream_part(this.cast(), &*id) {
+        *out = part;
+        return OK;
+    }
+    answer(this, id, out, &STREAM)
+}
 
 #[repr(C)]
 struct AppVtable {
@@ -457,7 +490,7 @@ struct HandlerVtable {
     end: unsafe extern "C" fn(This, u32) -> Code,
     restart: unsafe extern "C" fn(This, i32) -> Code,
 }
-static HANDLER: &HandlerVtable = &HandlerVtable {
+static HANDLER: HandlerVtable = HandlerVtable {
     base: Unknown {
         query: query_handler,
         add: fixed,
@@ -468,9 +501,65 @@ static HANDLER: &HandlerVtable = &HandlerVtable {
     end: end_edit,
     restart: restart_component,
 };
+/// Everything that is offered to one plugin. Each interface is a pointer to its
+/// functions, and is found by its place in here.
+#[repr(C)]
+struct Office {
+    handler: &'static HandlerVtable,
+    second: &'static SecondVtable,
+    third: &'static more::ThirdVtable,
+    unit: &'static more::UnitVtable,
+    unit2: &'static more::Unit2Vtable,
+    frame: &'static FrameVtable,
+    run: &'static LoopVtable,
+    room: Arc<Room>,
+    /// Parameter changes for the next block, at most one per id.
+    edits: Mutex<Vec<(u32, f64)>>,
+    popped: Mutex<Option<more::Popped>>,
+}
+impl Office {
+    fn new(room: Arc<Room>) -> Box<Self> {
+        Box::new(Self {
+            handler: &HANDLER,
+            second: &SECOND,
+            third: &more::THIRD,
+            unit: &more::UNIT,
+            unit2: &more::UNIT2,
+            frame: &FRAME,
+            run: &LOOP,
+            room,
+            edits: Mutex::new(Vec::with_capacity(256)),
+            popped: Mutex::default(),
+        })
+    }
+    fn edit(&self, id: u32, value: f64) {
+        if value.is_finite() {
+            let mut list = locked(&self.edits);
+            list.retain(|e| e.0 != id);
+            list.push((id, value.clamp(0., 1.)));
+        }
+    }
+}
+/// The office behind one of its interfaces.
+macro_rules! office {
+    ($this:expr, $field:ident) => {
+        &*$this
+            .byte_sub(std::mem::offset_of!(Office, $field))
+            .cast::<Office>()
+    };
+}
+/// One of its interfaces, for the plugin.
+macro_rules! desk {
+    ($office:expr, $field:ident) => {
+        (&raw const (*$office).$field).cast_mut().cast::<c_void>()
+    };
+}
+#[path = "vst3_more.rs"]
+mod more;
 unsafe extern "C" fn query_handler(this: This, id: *const Uid, out: *mut This) -> Code {
-    if *id == HANDLER2 {
-        *out = (&raw const SECOND).cast_mut().cast();
+    let office: *const Office = office!(this, handler);
+    if let Some(part) = more::office_part(office, &*id) {
+        *out = part;
         return OK;
     }
     answer(this, id, out, &COMPONENT_HANDLER)
@@ -483,7 +572,7 @@ struct SecondVtable {
     start_group: unsafe extern "C" fn(This) -> Code,
     finish_group: unsafe extern "C" fn(This) -> Code,
 }
-static SECOND: &SecondVtable = &SecondVtable {
+static SECOND: SecondVtable = SecondVtable {
     base: Unknown {
         query: query_changes2,
         add: fixed,
@@ -494,9 +583,9 @@ static SECOND: &SecondVtable = &SecondVtable {
     start_group: group,
     finish_group: group,
 };
-unsafe extern "C" fn set_dirty(_: This, on: u8) -> Code {
+unsafe extern "C" fn set_dirty(this: This, on: u8) -> Code {
     if on != 0 {
-        tell(News::Dirty);
+        office!(this, second).room.tell(News::Dirty);
     }
     OK
 }
@@ -506,57 +595,54 @@ unsafe extern "C" fn refuse_editor(_: This, _: *const c_char) -> Code {
 unsafe extern "C" fn group(_: This) -> Code {
     OK
 }
-/// Parameter changes for the next block, at most one per id.
-static EDITS: Mutex<Vec<(u32, f64)>> = Mutex::new(vec![]);
-static RESTART: AtomicBool = AtomicBool::new(false);
-fn edit(id: u32, value: f64) {
-    if value.is_finite() {
-        let mut list = EDITS.lock().unwrap_or_else(|e| e.into_inner());
-        list.retain(|e| e.0 != id);
-        list.push((id, value.clamp(0., 1.)));
-    }
-}
-unsafe extern "C" fn begin_edit(_: This, id: u32) -> Code {
-    tell(News::Begin(id));
+unsafe extern "C" fn begin_edit(this: This, id: u32) -> Code {
+    office!(this, handler).room.tell(News::Begin(id));
     OK
 }
-unsafe extern "C" fn end_edit(_: This, id: u32) -> Code {
-    tell(News::End(id));
+unsafe extern "C" fn end_edit(this: This, id: u32) -> Code {
+    office!(this, handler).room.tell(News::End(id));
     OK
 }
-unsafe extern "C" fn perform_edit(_: This, id: u32, value: f64) -> Code {
-    edit(id, value);
+unsafe extern "C" fn perform_edit(this: This, id: u32, value: f64) -> Code {
+    let office = office!(this, handler);
+    office.edit(id, value);
     if value.is_finite() {
-        tell(News::Set(id, value.clamp(0., 1.)));
+        office.room.tell(News::Set(id, value.clamp(0., 1.)));
     }
     OK
 }
-unsafe extern "C" fn restart_component(_: This, flags: i32) -> Code {
-    // Reload, bus and latency changes take effect by reactivating.
-    if flags & 0b1011 != 0 {
-        RESTART.store(true, SeqCst);
-        wake();
+unsafe extern "C" fn restart_component(this: This, flags: i32) -> Code {
+    let room = &office!(this, handler).room;
+    // Reload, bus, latency and prefetching changes take effect by reactivating.
+    if flags & 0b1_0000_1011 != 0 {
+        room.ask(&room.restart);
+    }
+    if flags & 1 << 7 != 0 {
+        // The names of its ports.
+        room.tell(News::Shape);
+    }
+    if flags & 1 << 10 != 0 {
+        room.tell(News::Offers);
     }
     if flags & 0b10001 != 0 {
-        tell(News::Rescan);
+        room.tell(News::Rescan);
     } else if flags & 0b100 != 0 {
-        tell(News::Values);
+        room.tell(News::Values);
     }
-    if flags & 0b100000 != 0 {
-        MAPPED.store(true, SeqCst);
-        wake();
+    if flags & 0b1100000 != 0 {
+        // Other parameters are behind the MIDI controllers now, or notes move
+        // in other ways.
+        room.ask(&room.mapped);
     }
     OK
 }
-/// The plugin has other parameters behind MIDI controllers now.
-static MAPPED: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
 struct FrameVtable {
     base: Unknown,
     resize: unsafe extern "C" fn(This, This, *mut Rect) -> Code,
 }
-static FRAME: &FrameVtable = &FrameVtable {
+static FRAME: FrameVtable = FrameVtable {
     base: Unknown {
         query: query_frame,
         add: fixed,
@@ -566,14 +652,14 @@ static FRAME: &FrameVtable = &FrameVtable {
 };
 unsafe extern "C" fn query_frame(this: This, id: *const Uid, out: *mut This) -> Code {
     if *id == RUN_LOOP {
-        *out = (&raw const LOOP).cast_mut().cast();
+        *out = desk!(office!(this, frame) as *const Office, run);
         return OK;
     }
     answer(this, id, out, &PLUG_FRAME)
 }
 thread_local!(static RESIZING: Cell<bool> = const { Cell::new(false) });
 /// The window follows as soon as control returns to the editor's loop.
-unsafe extern "C" fn frame_resize(_: This, view: This, rect: *mut Rect) -> Code {
+unsafe extern "C" fn frame_resize(this: This, view: This, rect: *mut Rect) -> Code {
     if view.is_null() || rect.is_null() {
         return INVALID;
     }
@@ -581,7 +667,7 @@ unsafe extern "C" fn frame_resize(_: This, view: This, rect: *mut Rect) -> Code 
     let Some((width, height)) = rect.size() else {
         return INVALID;
     };
-    editor::request_size(width, height);
+    office!(this, frame).room.requests().resize(width, height);
     // Some views ask again from within `on_size`.
     if !RESIZING.replace(true) {
         let view = Com::<PlugView>::share(view);
@@ -600,7 +686,7 @@ struct LoopVtable {
     remove_timer: unsafe extern "C" fn(This, This) -> Code,
 }
 query!(query_loop, RUN_LOOP);
-static LOOP: &LoopVtable = &LoopVtable {
+static LOOP: LoopVtable = LoopVtable {
     base: Unknown {
         query: query_loop,
         add: fixed,
@@ -622,26 +708,36 @@ unsafe fn forget(handler: This, registrations: usize) -> Code {
         FALSE
     }
 }
-unsafe extern "C" fn loop_add_handler(_: This, handler: This, fd: c_int) -> Code {
-    if handler.is_null() || !editor::add_watch(handler as usize, fd, true, false) {
+unsafe extern "C" fn loop_add_handler(this: This, handler: This, fd: c_int) -> Code {
+    let requests = || office!(this, run).room.requests();
+    if handler.is_null() || !requests().add_watch(handler as usize, fd, true, false) {
         return INVALID;
     }
     std::mem::forget(Com::<Unknown>::share(handler));
     OK
 }
-unsafe extern "C" fn loop_remove_handler(_: This, handler: This) -> Code {
-    forget(handler, editor::remove_watch(handler as usize, None))
+unsafe extern "C" fn loop_remove_handler(this: This, handler: This) -> Code {
+    let mut requests = office!(this, run).room.requests();
+    let count = requests.remove_watch(handler as usize, None);
+    drop(requests);
+    forget(handler, count)
 }
-unsafe extern "C" fn loop_add_timer(_: This, handler: This, milliseconds: u64) -> Code {
+unsafe extern "C" fn loop_add_timer(this: This, handler: This, milliseconds: u64) -> Code {
     if handler.is_null() {
         return INVALID;
     }
-    editor::add_timer(handler as usize, milliseconds);
+    let requests = &office!(this, run).room;
+    requests
+        .requests()
+        .add_timer(handler as usize, milliseconds);
     std::mem::forget(Com::<Unknown>::share(handler));
     OK
 }
-unsafe extern "C" fn loop_remove_timer(_: This, handler: This) -> Code {
-    forget(handler, editor::remove_timer(handler as usize))
+unsafe extern "C" fn loop_remove_timer(this: This, handler: This) -> Code {
+    let mut requests = office!(this, run).room.requests();
+    let count = requests.remove_timer(handler as usize);
+    drop(requests);
+    forget(handler, count)
 }
 
 #[repr(C)]
@@ -655,8 +751,16 @@ struct StreamVtable {
 #[repr(C)]
 struct Stream {
     vtable: &'static StreamVtable,
+    about: &'static more::AboutVtable,
     data: Vec<u8>,
     at: usize,
+    /// What it is for, for a plugin that asks.
+    attributes: This,
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        unsafe { attributes_release(self.attributes) };
+    }
 }
 static STREAM_VTABLE: StreamVtable = StreamVtable {
     base: Unknown {
@@ -673,8 +777,10 @@ impl Stream {
     fn new(data: &[u8]) -> Self {
         Self {
             vtable: &STREAM_VTABLE,
+            about: &more::ABOUT,
             data: data.into(),
             at: 0,
+            attributes: Attributes::create(),
         }
     }
     fn this(&mut self) -> This {
@@ -739,7 +845,41 @@ struct ChangesVtable {
 #[repr(C)]
 struct Changes {
     vtable: &'static ChangesVtable,
+    /// Those of earlier blocks stay behind the ones in use, with their room.
     queues: Vec<Queue>,
+    used: usize,
+}
+impl Changes {
+    fn new(queues: usize, points: usize) -> Self {
+        let queue = |_| Queue {
+            vtable: &QUEUE_VTABLE,
+            id: 0,
+            points: Vec::with_capacity(points),
+        };
+        Self {
+            vtable: &CHANGES_VTABLE,
+            queues: (0..queues).map(queue).collect(),
+            used: 0,
+        }
+    }
+    /// An empty queue behind the others.
+    fn next(&mut self, id: u32) -> &mut Queue {
+        if self.used == self.queues.len() {
+            self.queues.push(Queue {
+                vtable: &QUEUE_VTABLE,
+                id,
+                points: vec![],
+            });
+        }
+        self.used += 1;
+        let queue = &mut self.queues[self.used - 1];
+        queue.id = id;
+        queue.points.clear();
+        queue
+    }
+    fn all(&self) -> &[Queue] {
+        &self.queues[..self.used]
+    }
 }
 #[repr(C)]
 struct QueueVtable {
@@ -778,12 +918,11 @@ static QUEUE_VTABLE: QueueVtable = QueueVtable {
     add: queue_add,
 };
 unsafe extern "C" fn changes_count(this: This) -> i32 {
-    let queues = &(*this.cast::<Changes>()).queues;
-    queues.len() as i32
+    (*this.cast::<Changes>()).used as i32
 }
 unsafe extern "C" fn changes_get(this: This, i: i32) -> This {
-    let queues = &mut (*this.cast::<Changes>()).queues;
-    queues
+    let all = &mut *this.cast::<Changes>();
+    all.queues[..all.used]
         .get_mut(i as usize)
         .map_or(null_mut(), |q| (q as *mut Queue).cast())
 }
@@ -793,16 +932,12 @@ unsafe extern "C" fn changes_add(this: This, id: *const u32, index: *mut i32) ->
     }
     let all = &mut *this.cast::<Changes>();
     // Pointers to earlier queues have to last, so there is room for only so many.
-    let i = match all.queues.iter().position(|q| q.id == *id) {
+    let i = match all.all().iter().position(|q| q.id == *id) {
         Some(i) => i,
-        None if all.queues.len() == all.queues.capacity() => return null_mut(),
+        None if all.used == all.queues.len() => return null_mut(),
         None => {
-            all.queues.push(Queue {
-                vtable: &QUEUE_VTABLE,
-                id: *id,
-                points: vec![],
-            });
-            all.queues.len() - 1
+            all.next(*id);
+            all.used - 1
         }
     };
     if !index.is_null() {
@@ -849,6 +984,8 @@ struct EventsVtable {
 struct Events {
     vtable: &'static EventsVtable,
     list: Vec<Event>,
+    /// Messages from the plugin, which only lends their bytes for the call.
+    long: Long,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -869,6 +1006,7 @@ union EventData {
     pressure: PolyPressure,
     expression: Expression,
     legacy: Legacy,
+    long: LongData,
     full: [u64; 3],
 }
 #[repr(C)]
@@ -905,6 +1043,15 @@ struct Expression {
     id: i32,
     value: f64,
 }
+/// An exclusive message, from its first byte to its last.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LongData {
+    size: u32,
+    /// Zero, the only kind there is.
+    what: u32,
+    bytes: *const u8,
+}
 /// A controller from a plugin, numbered as in the MIDI mapping.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -915,6 +1062,25 @@ struct Legacy {
     second: i8,
 }
 const _: () = assert!(size_of::<Event>() == 48);
+impl Events {
+    fn new() -> Self {
+        Self {
+            vtable: &EVENTS_VTABLE,
+            list: Vec::with_capacity(MAX_NOTES),
+            long: Long::default(),
+        }
+    }
+}
+impl Default for Events {
+    /// Without room, to stand in for a list that is taken out.
+    fn default() -> Self {
+        Self {
+            vtable: &EVENTS_VTABLE,
+            list: vec![],
+            long: Long::none(),
+        }
+    }
+}
 static EVENTS_VTABLE: EventsVtable = EventsVtable {
     base: Unknown {
         query: query_events,
@@ -938,9 +1104,19 @@ unsafe extern "C" fn events_get(this: This, i: i32, out: *mut Event) -> Code {
     OK
 }
 unsafe extern "C" fn events_add(this: This, event: *mut Event) -> Code {
-    let list = &mut (*this.cast::<Events>()).list;
+    let Events { list, long, .. } = &mut *this.cast::<Events>();
     if event.is_null() || list.len() >= MAX_NOTES {
         return FALSE;
+    }
+    if (*event).kind == 2 {
+        let LongData { size, what, bytes } = (*event).data.long;
+        if what != 0 || bytes.is_null() || size as usize > long::LONGEST {
+            long.dropped += 1;
+            return FALSE;
+        }
+        let at = (*event).offset.clamp(0, MAX_FRAMES as i32 - 1) as u16;
+        let kept = long.push(at, std::slice::from_raw_parts(bytes, size as usize));
+        return if kept { OK } else { FALSE };
     }
     list.push(*event);
     OK
@@ -1030,12 +1206,17 @@ fn placed(at: u16, kind: u16, data: EventData, clock: &Clock) -> Event {
     }
 }
 /// One movement of a note, if the plugin has a use for it.
-fn expressed(t: &Touch, channel: i16, known: [bool; 4], clock: &Clock) -> Option<Event> {
+fn expressed(
+    t: &Touch,
+    channel: i16,
+    (known, moves): ([bool; 4], more::Moves),
+    clock: &Clock,
+) -> Option<Event> {
     let value = t.value as f64;
     let mut data = EventData { full: [0; 3] };
     let id = t.key.into();
     let (what, value) = match t.lane {
-        Lane::Pressure => {
+        Lane::Pressure if moves[0].is_none() => {
             data.pressure = PolyPressure {
                 channel,
                 pitch: t.key.into(),
@@ -1047,9 +1228,18 @@ fn expressed(t: &Touch, channel: i16, known: [bool; 4], clock: &Clock) -> Option
         Lane::Gain => (0, value / 4.),
         Lane::Pan => (1, (value + 1.) / 2.),
         Lane::Pitch => (2, value / 240. + 0.5),
-        Lane::Timbre => (5, (value + 1.) / 2.),
+        Lane::Pressure => (moves[0]? as usize, value),
+        Lane::Timbre => match moves[1] {
+            Some(what) => (what as usize, (value + 1.) / 2.),
+            None => (5, (value + 1.) / 2.),
+        },
     };
-    known[what.min(3)].then(|| {
+    let own = match t.lane {
+        Lane::Pressure => true,
+        Lane::Timbre if moves[1].is_some() => true,
+        _ => false,
+    };
+    (own || known[what.min(3)]).then(|| {
         data.expression = Expression {
             what: what as u32,
             id,
@@ -1270,7 +1460,24 @@ pub struct Module {
     /// Always present once opened; taken before the module's exit function.
     factory: Option<Com<Factory>>,
 }
+thread_local! {
+    /// Files that are open. Each is to be started once, however many of its
+    /// plugins live here.
+    static OPEN: RefCell<Vec<(Mark, Weak<Module>)>> = const { RefCell::new(vec![]) };
+}
 impl Module {
+    fn shared(mark: &Mark) -> Result<Rc<Self>> {
+        let known = OPEN.with_borrow_mut(|all| {
+            all.retain(|m| m.1.strong_count() > 0);
+            all.iter().find(|m| m.0 == *mark)?.1.upgrade()
+        });
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let new = Rc::new(Self::open(mark)?);
+        OPEN.with_borrow_mut(|all| all.push((mark.clone(), Rc::downgrade(&new))));
+        Ok(new)
+    }
     fn open(mark: &Mark) -> Result<Self> {
         let library = Library::open(&mark.binary)?;
         let get = library.symbol(c"GetPluginFactory")?;
@@ -1298,6 +1505,25 @@ impl Module {
     }
 }
 impl Module {
+    /// Who made a class, or else the whole file.
+    fn maker(&self, i: i32) -> String {
+        let Some(f) = &self.factory else {
+            return String::new();
+        };
+        if let Some(f) = f.query::<Factory2>(&FACTORY2) {
+            let mut info: ClassInfo2 = unsafe { std::mem::zeroed() };
+            let code = unsafe { (f.v().class)(f.0, i, &mut info) };
+            let maker = ascii(&info.vendor);
+            if code == OK && !maker.is_empty() {
+                return maker;
+            }
+        }
+        let mut info: FactoryInfo = unsafe { std::mem::zeroed() };
+        match unsafe { (f.v().info)(f.0, &mut info) } {
+            OK => ascii(&info.vendor),
+            _ => String::new(),
+        }
+    }
     /// Whether the plugin calls itself an instrument.
     fn instrument(&self, id: &Uid) -> bool {
         let Some(f) = self
@@ -1351,6 +1577,7 @@ pub fn scan(mark: &Mark) -> Result<(Vec<Class>, Module)> {
             out.push(Class {
                 id: format!("{:032X}", u128::from_be_bytes(info.cid)),
                 name: ascii(&info.name),
+                maker: module.maker(i),
             });
         }
     }
@@ -1362,9 +1589,23 @@ struct Voice {
     inputs: Vec<Bus>,
     outputs: Vec<Bus>,
     active: bool,
+    /// What the format wants to know of them, written anew for each block.
+    buffers: [Vec<Buffers>; 2],
     /// Parameter changes within the next block: id, frame and value.
     changes: Vec<(u32, i32, f64)>,
+    /// The same as the plugin gets them, and those that it sends.
+    queues: [Changes; 2],
+    /// Where the queue of a parameter is, for the parameters of this block.
+    known: HashMap<u32, usize>,
+    /// Notes to the plugin and from it.
+    events: [Events; 2],
+    /// Messages for a plugin whose notes have channels of their own.
+    bent: Vec<(u16, [u8; 3])>,
     feel: Feel,
+    moves: more::Moves,
+    /// Works in 64 bits, with buffers of its own for that.
+    doubles: bool,
+    wide: [Vec<more::Wide>; 2],
     touches: Vec<Touch>,
     spread: Spread,
     /// The parameter behind each controller of each channel.
@@ -1406,18 +1647,20 @@ pub struct Vst3 {
     view: RefCell<Option<Com<PlugView>>>,
     /// The view was given a window.
     attached: Cell<bool>,
-    _module: Module,
+    office: Box<Office>,
+    _module: Rc<Module>,
 }
 // As in CLAP, the processor belongs to the thread that holds `voice`, and
 // everything else to the main thread.
 unsafe impl Send for Vst3 {}
 unsafe impl Sync for Vst3 {}
 impl Vst3 {
-    pub fn open(mark: &Mark, id: &str, saved: &[u8], changes: &[(u32, f64)]) -> Result<Self> {
+    pub fn open(request: &OpenRequest, saved: &[u8], room: Arc<Room>) -> Result<Self> {
+        let (mark, id, changes) = (&request.mark, &request.id, &request.changes);
         let id = u128::from_str_radix(id, 16)
             .context("Invalid VST3 class")?
             .to_be_bytes();
-        let module = Module::open(mark)?;
+        let module = Module::shared(mark)?;
         let component: Com<Component> = module
             .create(&id, &COMPONENT)
             .context("The file no longer contains this plugin")?;
@@ -1435,9 +1678,17 @@ impl Vst3 {
                 inputs: vec![],
                 outputs: vec![],
                 active: false,
-                changes: vec![],
+                buffers: [Vec::with_capacity(MAX_BUSES), Vec::with_capacity(MAX_BUSES)],
+                changes: Vec::with_capacity(2048),
+                queues: [Changes::new(256, 32), Changes::new(256, 32)],
+                known: HashMap::with_capacity(1024),
+                events: [Events::new(), Events::new()],
+                bent: Vec::with_capacity(1024),
                 feel: Feel::Pressure,
-                touches: vec![],
+                moves: [None; 2],
+                doubles: false,
+                wide: [vec![], vec![]],
+                touches: Vec::with_capacity(1024),
                 spread: Spread::default(),
                 maps: vec![],
                 program: None,
@@ -1446,20 +1697,20 @@ impl Vst3 {
             wanted: Cell::default(),
             late: AtomicU32::new(0),
             rings: AtomicU32::new(0),
-            behind: Mutex::default(),
+            behind: Mutex::new(HashMap::with_capacity(1024)),
             view: RefCell::new(None),
             attached: Cell::new(false),
+            office: Office::new(room),
             _module: module,
         };
         p.processor = p.component.query(&PROCESSOR);
         p.connect_controller()?;
-        p.restore(saved)?;
+        p.restore(saved, Purpose::Project)?;
         p.instrument =
             p.buses(EVENT, 0) > 0 && (p.buses(AUDIO, 0) == 0 || p._module.instrument(&id));
         {
             let mut voice = p.voice();
             p.arrange_buses(&mut voice)?;
-            voice.feel = p.feeling();
             p.learn(&mut voice);
         }
         for &(id, value) in changes {
@@ -1484,6 +1735,11 @@ impl Vst3 {
     fn learn(&self, voice: &mut Voice) {
         voice.maps.clear();
         voice.program = None;
+        voice.feel = self.feeling();
+        voice.moves = match self.instrument {
+            true => self.moves(),
+            false => [None; 2],
+        };
         let Some(e) = &self.controller else { return };
         if let Some(m) = e.query::<Mapping>(&MIDI_MAPPING) {
             let all = (0..16).flat_map(|c| (0..CONTROLS).map(move |n| (c, n)));
@@ -1509,7 +1765,7 @@ impl Vst3 {
     }
     /// Let the controller catch up with what the processor was told.
     fn settle(&self) {
-        let behind = std::mem::take(&mut *self.behind.lock().unwrap_or_else(|e| e.into_inner()));
+        let behind: Vec<_> = locked(&self.behind).drain().collect();
         if let Some(e) = &self.controller {
             for (id, value) in behind {
                 unsafe { (e.v().set)(e.0, id, value) };
@@ -1545,7 +1801,7 @@ impl Vst3 {
                     }
                 }
             }
-            if known != [false; 4] {
+            if known != [false; 4] || self.moves() != [None; 2] {
                 return Feel::Notes(known);
             }
         }
@@ -1590,7 +1846,7 @@ impl Vst3 {
         }
         let e = self.controller.as_ref().unwrap();
         unsafe {
-            (e.v().set_handler)(e.0, (&raw const HANDLER).cast_mut().cast());
+            (e.v().set_handler)(e.0, desk!(self.office, handler));
             if let Some((a, b)) = &self.links {
                 (a.v().connect)(a.0, b.0);
                 (b.v().connect)(b.0, a.0);
@@ -1599,8 +1855,8 @@ impl Vst3 {
         Ok(())
     }
 
-    fn component_state(&self) -> Result<Option<Stream>> {
-        let mut s = Stream::new(&[]);
+    fn component_state(&self, what: Purpose) -> Result<Option<Stream>> {
+        let mut s = Stream::meant(&[], what);
         let code = unsafe { (self.component.v().get_state)(self.component.0, s.this()) };
         ensure!(
             matches!(code, OK | UNIMPLEMENTED),
@@ -1611,15 +1867,15 @@ impl Vst3 {
     }
 
     /// Saved layout: component state length, component state, controller state.
-    fn restore(&self, saved: &[u8]) -> Result<()> {
-        let mut state = self.component_state()?;
+    fn restore(&self, saved: &[u8], what: Purpose) -> Result<()> {
+        let mut state = self.component_state(what)?;
         let mut own: &[u8] = &[];
         if !saved.is_empty() {
             let (component, controller) = presets::halves(saved)?;
             own = controller;
             state = None;
             if !component.is_empty() {
-                let mut s = Stream::new(component);
+                let mut s = Stream::meant(component, what);
                 ensure!(
                     unsafe { (self.component.v().set_state)(self.component.0, s.this()) } == OK,
                     "The plugin rejected its saved state"
@@ -1637,7 +1893,7 @@ impl Vst3 {
                 (e.v().set_component_state)(e.0, s.this());
             }
             if !own.is_empty() {
-                (e.v().set_state)(e.0, Stream::new(own).this());
+                (e.v().set_state)(e.0, Stream::meant(own, what).this());
             }
         }
         Ok(())
@@ -1685,13 +1941,14 @@ impl Vst3 {
                     list.push(Bus::new(channels)?);
                 }
             }
+            voice.doubles = (p.v().can_process)(p.0, 0) != OK;
             ensure!(
-                (p.v().can_process)(p.0, 0) == OK,
-                "The plugin cannot process 32-bit audio"
+                !voice.doubles || (p.v().can_process)(p.0, 1) == OK,
+                "The plugin processes neither 32-bit nor 64-bit audio"
             );
             let mut setup = Setup {
                 mode: if wanted.offline { 2 } else { 0 },
-                sample_size: 0,
+                sample_size: voice.doubles.into(),
                 max_frames: MAX_FRAMES as i32,
                 rate: RATE,
             };
@@ -1714,13 +1971,17 @@ impl Vst3 {
                     (c.v().activate_bus)(c.0, EVENT, direction, 0, 1);
                 }
             }
+            voice.wide = match voice.doubles {
+                true => [more::Wide::new(&buses[0]), more::Wide::new(&buses[1])],
+                false => [vec![], vec![]],
+            };
             [voice.inputs, voice.outputs] = buses;
         }
         Ok(())
     }
 
     fn start(&self, voice: &mut Voice) -> Result<()> {
-        RESTART.store(false, SeqCst);
+        self.office.room.restart.store(false, SeqCst);
         unsafe {
             let code = (self.component.v().set_active)(self.component.0, 1);
             ensure!(
@@ -1748,18 +2009,19 @@ impl Vst3 {
     }
 }
 
-fn buffers(buses: &mut [Bus]) -> Vec<Buffers> {
-    buses
-        .iter_mut()
-        .map(|b| Buffers {
-            channels: b.data.len() as i32,
-            silence: 0,
-            data: b.pointers(),
-        })
-        .collect()
+fn buffers(buses: &mut [Bus], out: &mut Vec<Buffers>) {
+    out.clear();
+    out.extend(buses.iter_mut().map(|b| Buffers {
+        channels: b.data.len() as i32,
+        silence: 0,
+        data: b.pointers(),
+    }));
 }
 
 impl Effect for Vst3 {
+    fn room(&self) -> &Arc<Room> {
+        &self.office.room
+    }
     fn describe(&self) -> Opened {
         let info = |direction, i| self.bus(AUDIO, direction, i);
         let outs = (1..self.buses(AUDIO, 1)).filter_map(|i| info(1, i));
@@ -1795,28 +2057,31 @@ impl Effect for Vst3 {
 
     fn tend(&self) -> Result<()> {
         self.settle();
-        if MAPPED.swap(false, SeqCst) {
+        if self.office.room.mapped.swap(false, SeqCst) {
             self.learn(&mut self.voice());
+            self.office.room.tell(News::Offers);
         }
-        if RESTART.swap(false, SeqCst) {
-            let mut voice = self.voice();
-            self.stop(&mut voice);
-            self.arrange_buses(&mut voice)?;
-            self.start(&mut voice)?;
+        if self.office.room.restart.swap(false, SeqCst) {
+            self.anew()?;
+            self.office.room.tell(News::Shape);
         }
         Ok(())
     }
     fn restless(&self) -> bool {
-        !EDITS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        !locked(&self.office.edits).is_empty()
     }
     fn arrange(&self, wanted: Wanted) -> Result<()> {
-        let mut voice = self.voice();
-        if self.wanted.replace(wanted) == wanted {
+        if self.wanted.get() == wanted {
             return Ok(());
         }
+        let _change = self.office.room.change();
+        let mut voice = self.voice();
         self.stop(&mut voice);
+        self.wanted.set(wanted);
         self.arrange_buses(&mut voice)?;
-        self.start(&mut voice)
+        self.start(&mut voice)?;
+        self.office.room.reopen(self.latency());
+        Ok(())
     }
 
     fn process(&self, b: &mut Block<'_>, clock: &Clock) -> Result<()> {
@@ -1833,18 +2098,19 @@ impl Effect for Vst3 {
         if let (Some(bus), Some(side)) = (voice.inputs.get_mut(1), b.side) {
             bus.load(side);
         }
-        let mut events = Events {
-            vtable: &EVENTS_VTABLE,
-            list: vec![],
-        };
-        let touches = std::mem::take(&mut voice.touches);
+        // Lists that are taken out go back with their room, for the next block.
+        let [mut events, mut heard] = std::mem::take(&mut voice.events);
+        events.list.clear();
+        heard.list.clear();
+        heard.long.clear();
+        let mut touches = std::mem::take(&mut voice.touches);
         let moving = voice.spread.on() || !touches.is_empty();
         if voice.feel == Feel::Channels && moving {
-            let mut all = vec![];
+            let mut all = std::mem::take(&mut voice.bent);
             voice.spread.run(b.notes, &touches, |at, data| {
                 all.push((at, [data[0], data[1], data.get(2).copied().unwrap_or(0)]));
             });
-            for (at, [status, x, y]) in all {
+            for (at, [status, x, y]) in all.drain(..) {
                 let channel = (status & 15).into();
                 let (controller, value) = match status >> 4 {
                     0x8 | 0x9 => {
@@ -1864,23 +2130,28 @@ impl Effect for Vst3 {
                 };
                 voice.control(at, channel, controller, value);
             }
+            voice.bent = all;
         } else {
             let known = match voice.feel {
                 Feel::Notes(known) => known,
                 _ => [false; 4],
             };
-            let id = |key: u8| if known == [false; 4] { -1 } else { key.into() };
+            let moves = voice.moves;
+            let tied = known != [false; 4] || moves != [None; 2];
+            let id = |key: u8| if tied { key.into() } else { -1 };
             let list = &mut events.list;
             // An attack comes ahead of what its note starts with.
-            let mut touches = touches.iter().peekable();
+            let mut rest = touches.iter().peekable();
             for n in b.notes {
-                while let Some(t) = touches.next_if(|t| t.at < n.at) {
-                    list.extend(expressed(t, 0, known, clock));
+                while let Some(t) = rest.next_if(|t| t.at < n.at) {
+                    list.extend(expressed(t, 0, (known, moves), clock));
                 }
                 list.push(event(n, 0, id(n.key), clock));
             }
-            list.extend(touches.filter_map(|t| expressed(t, 0, known, clock)));
+            list.extend(rest.filter_map(|t| expressed(t, 0, (known, moves), clock)));
         }
+        touches.clear();
+        voice.touches = touches;
         for m in b.midi {
             let [status, x, y] = m.data;
             let channel = (status & 15).into();
@@ -1914,42 +2185,42 @@ impl Effect for Vst3 {
                 _ => {}
             }
         }
-        if !b.midi.is_empty() {
-            events.list.sort_by_key(|e| e.offset);
+        for (at, bytes) in b.long.iter() {
+            let mut data = EventData { full: [0; 3] };
+            data.long = LongData {
+                size: bytes.len() as u32,
+                what: 0,
+                bytes: bytes.as_ptr(),
+            };
+            events.list.push(placed(at, 2, data, clock));
         }
-        let edits = std::mem::take(&mut *EDITS.lock().unwrap_or_else(|e| e.into_inner()));
-        let edits = edits.into_iter().map(|(id, value)| (id, 0, value));
-        voice.changes.sort_by_key(|c| c.1);
-        let mut changes = Changes {
-            vtable: &CHANGES_VTABLE,
-            queues: vec![],
-        };
-        let mut known: HashMap<u32, usize> = HashMap::new();
-        for (id, at, value) in edits.chain(voice.changes.drain(..)) {
-            let queues = &mut changes.queues;
-            let i = *known.entry(id).or_insert_with(|| {
-                queues.push(Queue {
-                    vtable: &QUEUE_VTABLE,
-                    id,
-                    points: vec![],
-                });
-                queues.len() - 1
+        let frames = b.pcm.len() / 2;
+        let spoken = !b.midi.is_empty() || !b.long.is_empty();
+        if spoken {
+            in_order(&mut events.list, |e| e.offset);
+        }
+        in_order(&mut voice.changes, |c| c.1);
+        {
+            // Ahead of the others. The plugin may leave more from within a block.
+            let mut edits = locked(&self.office.edits);
+            let edits = edits.drain(..).map(|(id, value)| (id, 0, value));
+            voice.changes.splice(0..0, edits);
+        }
+        let [changes, output_changes] = &mut voice.queues;
+        (changes.used, output_changes.used) = (0, 0);
+        voice.known.clear();
+        for (id, at, value) in voice.changes.drain(..) {
+            let i = *voice.known.entry(id).or_insert_with(|| {
+                changes.next(id);
+                changes.used - 1
             });
-            let points = &mut queues[i].points;
+            let points = &mut changes.queues[i].points;
             // One point per frame. The curve is what counts.
             if points.last().is_some_and(|p| p.0 == at) {
                 points.pop();
             }
             points.push((at, value));
         }
-        let mut output_changes = Changes {
-            vtable: &CHANGES_VTABLE,
-            queues: Vec::with_capacity(256),
-        };
-        let mut heard = Events {
-            vtable: &EVENTS_VTABLE,
-            list: vec![],
-        };
         let (from, to) = clock.cycle.unwrap_or_default();
         let mut context = Context3 {
             // Playing, loop on, recording; project beats, tempo, bar, loop,
@@ -1975,12 +2246,21 @@ impl Effect for Vst3 {
             denominator: clock.under.into(),
             ..Default::default()
         };
-        let mut inputs = buffers(&mut voice.inputs);
-        let mut outputs = buffers(&mut voice.outputs);
+        let [inputs, outputs] = &mut voice.buffers;
+        buffers(&mut voice.inputs, inputs);
+        buffers(&mut voice.outputs, outputs);
+        for (raw, bus) in inputs.iter_mut().zip(&voice.inputs) {
+            raw.silence = more::quiet(bus, frames);
+        }
+        if voice.doubles {
+            let [a, b] = &mut voice.wide;
+            more::Wide::enter(a, &voice.inputs, frames, inputs);
+            more::Wide::enter(b, &voice.outputs, frames, outputs);
+        }
         let mut data = Data {
             mode: if self.offline() { 2 } else { 0 },
-            sample_size: 0,
-            frames: (b.pcm.len() / 2) as i32,
+            sample_size: voice.doubles.into(),
+            frames: frames as i32,
             input_count: inputs.len() as i32,
             output_count: outputs.len() as i32,
             inputs: if inputs.is_empty() {
@@ -1993,9 +2273,9 @@ impl Effect for Vst3 {
             } else {
                 outputs.as_mut_ptr()
             },
-            changes: (&raw mut changes).cast(),
-            output_changes: (&raw mut output_changes).cast(),
-            events: if self.instrument || !b.midi.is_empty() {
+            changes: (&raw mut *changes).cast(),
+            output_changes: (&raw mut *output_changes).cast(),
+            events: if self.instrument || spoken {
                 (&raw mut events).cast()
             } else {
                 null_mut()
@@ -2006,20 +2286,33 @@ impl Effect for Vst3 {
         let p = self.processor()?;
         let code = unsafe { (p.v().process)(p.0, &mut data) };
         ensure!(code == OK, "The plugin reported a processing error");
+        if voice.doubles {
+            more::Wide::leave(&voice.wide[1], &mut voice.outputs, frames);
+        }
+        for (raw, bus) in outputs.iter().zip(&mut voice.outputs) {
+            more::hush(bus, raw.silence, frames);
+        }
+        // A change of the tail has no call of its own.
+        let tail = unsafe { (p.v().tail)(p.0) };
+        if self.rings.swap(tail, SeqCst) != tail {
+            self.office.room.tell(News::Tail(tail));
+        }
+        b.said.add(&heard.long, None);
         b.collect(&voice.outputs);
         b.heard.extend(heard.list.iter().filter_map(sent));
-        b.heard.sort_by_key(|m| m.at);
-        for q in &output_changes.queues {
+        in_order(b.heard, |m| m.at);
+        for q in output_changes.all() {
             if let Some((_, value)) = q.points.last() {
                 self.later(q.id, *value);
-                tell(News::Set(q.id, value.clamp(0., 1.)));
+                self.office.room.tell(News::Set(q.id, value.clamp(0., 1.)));
             }
         }
+        voice.events = [events, heard];
         Ok(())
     }
 
     fn set(&self, id: u32, value: f64) {
-        edit(id, value);
+        self.office.edit(id, value);
         self.later(id, value);
     }
 
@@ -2101,9 +2394,23 @@ impl Effect for Vst3 {
     }
 
     fn save(&self) -> Result<Vec<u8>> {
+        self.save_for(Purpose::Project)
+    }
+    fn offers(&self) -> Offers {
         self.settle();
-        let component = self.component_state()?.map_or(vec![], |s| s.data);
-        let mut own = Stream::new(&[]);
+        self.offered()
+    }
+    fn told(&self, what: &Tell) -> Result<()> {
+        self.hear(what)
+    }
+    fn menu(&self, param: Option<u32>) -> Result<Vec<Item>> {
+        Ok(self.entries(param))
+    }
+    fn save_for(&self, what: Purpose) -> Result<Vec<u8>> {
+        self.settle();
+        let component = self.component_state(what)?;
+        let component = component.map_or(vec![], |mut s| std::mem::take(&mut s.data));
+        let mut own = Stream::meant(&[], what);
         if let Some(e) = &self.controller {
             if unsafe { (e.v().get_state)(e.0, own.this()) } != OK {
                 own.data.clear();
@@ -2112,8 +2419,11 @@ impl Effect for Vst3 {
         Ok(presets::whole(&component, &own.data))
     }
     fn load(&self, state: &[u8]) -> Result<()> {
+        self.load_for(Purpose::Project, state)
+    }
+    fn load_for(&self, what: Purpose, state: &[u8]) -> Result<()> {
         self.settle();
-        self.restore(state)
+        self.restore(state, what)
     }
     fn presets(&self) -> Result<Vec<presets::Preset>> {
         Ok(self.programs(false).collect())
@@ -2123,11 +2433,21 @@ impl Effect for Vst3 {
             bail!("This plugin loads preset files only");
         };
         self.set(id, value);
-        tell(News::Values);
+        self.office.room.tell(News::Values);
         Ok(())
     }
 }
 impl Vst3 {
+    /// Stops, takes in whatever it changed about itself, and starts again.
+    fn anew(&self) -> Result<()> {
+        let _change = self.office.room.change();
+        let mut voice = self.voice();
+        self.stop(&mut voice);
+        self.arrange_buses(&mut voice)?;
+        self.start(&mut voice)?;
+        self.office.room.reopen(self.latency());
+        Ok(())
+    }
     fn offline(&self) -> bool {
         // Read and written only by whoever holds `voice`.
         self.wanted.get().offline
@@ -2215,7 +2535,7 @@ impl View for Vst3 {
             unsafe { (view.v().supported)(view.0, X11.as_ptr()) } == OK,
             "The plugin's editor cannot be embedded in an X11 window"
         );
-        unsafe { (view.v().set_frame)(view.0, (&raw const FRAME).cast_mut().cast()) };
+        unsafe { (view.v().set_frame)(view.0, desk!(self.office, frame)) };
         if let (Some(scale), Some(s)) = (scale, view.query::<Scale>(&SCALE)) {
             unsafe { (s.v().set)(s.0, scale as f32) };
         }
@@ -2225,7 +2545,21 @@ impl View for Vst3 {
             .context("The plugin's editor has no size")
     }
 
-    fn float(&self, _: &CStr) -> Result<()> {
+    fn key(&self, press: Press) -> bool {
+        let view = self.view.borrow();
+        let Some(view) = view.as_ref().filter(|_| self.attached.get()) else {
+            return false;
+        };
+        let bit = |mask, to: i16| if press.chord.mods & mask != 0 { to } else { 0 };
+        let mods = bit(Chord::SHIFT, 1) | bit(Chord::ALT, 2) | bit(Chord::CTRL, 4);
+        let call = match press.down {
+            true => view.v().key_down,
+            false => view.v().key_up,
+        };
+        unsafe { call(view.0, press.char, press.code, mods) == OK }
+    }
+
+    fn float(&self, _: &CStr, _: Option<c_ulong>) -> Result<()> {
         bail!("VST3 editors do not float")
     }
 
@@ -2298,7 +2632,8 @@ impl View for Vst3 {
             }
             (view.v().set_frame)(view.0, null_mut());
             drop(view);
-            for key in editor::clear() {
+            let keys = self.office.room.requests().clear();
+            for key in keys {
                 forget(key as This, 1);
             }
         }
@@ -2308,6 +2643,8 @@ impl View for Vst3 {
 impl Drop for Vst3 {
     fn drop(&mut self) {
         self.detach();
+        // What is left of a menu belongs to the plugin.
+        drop(locked(&self.office.popped).take());
         self.stop(&mut self.voice());
         unsafe {
             if let Some((a, b)) = self.links.take() {

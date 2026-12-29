@@ -8,7 +8,10 @@ use super::{
     *,
 };
 use crate::audio::{automation, Launch};
-use std::io::{Seek, SeekFrom};
+use std::{
+    borrow::Cow,
+    io::{Seek, SeekFrom},
+};
 
 /// Scenes a project shows until some are added or removed.
 pub const SCENES: usize = 16;
@@ -735,6 +738,9 @@ impl Track {
     /// Record `bars` of notes behind this track's own, and return the clip
     /// that plays the first `len` frames of them.
     pub fn append_notes(&mut self, notes: Vec<Note>, len: u64) -> Result<Clip> {
+        if self.lane.phrased() {
+            return self.new_clip(notes, len);
+        }
         let bar = Sequence::new(self.sequence()?.bpm, 1).frames();
         let bars = len.saturating_sub(1) / bar + 1;
         let offset = self.extend(u32::try_from(bars)?, notes)?;
@@ -778,6 +784,19 @@ impl Track {
     }
     /// Bring a clip of `from` onto this track, with its audio or its notes.
     pub(super) fn graft(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
+        self.graft_with(from, c, (0, &mut clips::Carry::default()))
+    }
+    /// The same for one of several clips that come along together.
+    pub(super) fn graft_with(
+        &mut self,
+        from: &Track,
+        c: &Clip,
+        carry: (usize, &mut clips::Carry),
+    ) -> Result<Clip> {
+        if from.takes_notes() && self.takes_notes() && (from.lane.phrased() || self.lane.phrased())
+        {
+            return self.graft_phrase(from, c, carry);
+        }
         let loose;
         let c = match from.sequence() {
             // Other notes lie at one tempo, until the clip has its place.
@@ -787,6 +806,9 @@ impl Track {
             }
             _ => c,
         };
+        if c.reel.is_some() {
+            return self.graft_events(from, c, carry);
+        }
         if let Some(clip) = self.graft_takes(from, c)? {
             return Ok(clip);
         }
@@ -909,7 +931,7 @@ impl Session {
     }
     /// A track's slots, one per scene. Until the first change they follow its
     /// arrangement clips.
-    fn bank(&mut self, track: usize) -> Result<&mut Vec<Option<Clip>>> {
+    pub(super) fn bank(&mut self, track: usize) -> Result<&mut Vec<Option<Clip>>> {
         let count = self.scene_count();
         let lane = &mut self.tracks.get_mut(track).context("Choose a track")?.lane;
         if lane.slots.is_none() {
@@ -949,6 +971,17 @@ impl Session {
     /// Put a clip that belongs to `from` into a slot, on any track that can
     /// play it.
     pub fn paste_slot(&mut self, from: &Track, c: &Clip, track: usize, slot: usize) -> Result<()> {
+        self.bring_slot(from, c, track, slot, false)
+    }
+    /// The same for a clip that goes away where it was. It stays `linked`.
+    pub fn bring_slot(
+        &mut self,
+        from: &Track,
+        c: &Clip,
+        track: usize,
+        slot: usize,
+        linked: bool,
+    ) -> Result<()> {
         let count = self.scene_count();
         ensure!(slot < count, "Choose a slot from 1 to {count}");
         let live = self.played(from);
@@ -957,6 +990,7 @@ impl Session {
             bail!(notefx::Unplayed(from.lane.name.clone(), why));
         }
         let clip = t.graft(from, c)?;
+        let clip = if linked { clip } else { clip.unlinked() };
         self.put_slot(track, slot, Some(clip))
     }
     /// Add notes to a track that keeps its length, as after an overdub.
@@ -987,7 +1021,7 @@ impl Session {
         self.insert_scene(at + 1)?;
         self.launcher.scenes[at + 1] = self.launcher.scenes[at].clone();
         for bank in self.freeze() {
-            bank[at + 1] = bank[at].clone();
+            bank[at + 1] = bank[at].clone().map(Clip::unlinked);
         }
         Ok(())
     }
@@ -1022,6 +1056,9 @@ impl Session {
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let c = t.lane.launched(slot).context("This slot is empty")?;
         let c = c.into_owned();
+        if t.lane.phrased() || !t.takes_notes() && c.launch.is_some() && c.whole_loop() {
+            return self.arrange_clip(track, &c, at);
+        }
         let motion = Motion::new(&c, bpm);
         let len = if c.cue().looped {
             let (a, b) = c.loop_range();
@@ -1291,6 +1328,14 @@ impl Heard {
             }
             Self::Silence => Ok(()),
             Self::Clip(c, motion, from) => {
+                let mut add = |part: Clip, place| {
+                    // Copies of the clip in the slot, which goes on without them.
+                    let mut part = part.unlinked();
+                    if c.notes.is_some() {
+                        part.called_like(c);
+                    }
+                    add(part, place)
+                };
                 pieces(c, motion, *from, a, a - since, b - a, keys, &mut add)
             }
         }
@@ -1340,32 +1385,50 @@ impl Session {
         for (i, t) in next.tracks.iter_mut().enumerate() {
             let lane = &self.tracks[i].lane;
             let keys = self.tracks[i].takes_notes();
+            // As it is played: repeats one by one, and nothing that is covered.
+            // Clips with events stay what they are, and parts of them are windows.
+            let own = match lane.has_events() {
+                true => Cow::Borrowed(&lane.clips[..]),
+                false => self.tracks[i].laid_out(true),
+            };
             let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
             // Which play of its notes each clip of the arrangement is.
             let places: Vec<Option<Place>> = if score.is_some() {
-                let (parts, places) = Plan::places(&lane.clips);
+                let (parts, places) = Plan::places(&own);
                 let place = |p: Option<usize>| p.map(|p| Place::of(&parts[p]));
                 places.into_iter().map(place).collect()
             } else {
-                vec![None; lane.clips.len()]
+                vec![None; own.len()]
             };
             let (unrolled, moved): (Vec<Clip>, Vec<Option<Place>>);
             // What lies behind the performance stays.
-            let later = |c: &Clip| c.slice(end, MAX_FRAMES);
-            let later: Vec<_> = lane
-                .clips
-                .iter()
-                .zip(&places)
-                .filter_map(|(c, place)| Some((later(c)?, *place)))
-                .collect();
+            let later: Vec<_> = {
+                let mut rest = Cow::Borrowed(&self.tracks[i]);
+                if lane.phrased() {
+                    rest.to_mut().cut_covered((0, end));
+                }
+                let place = |c: &Clip| {
+                    let same = |x: &Clip| (x.start, x.offset) == (c.start, c.offset);
+                    places[own.iter().position(same)?]
+                };
+                let all = rest.lane.clips.iter().enumerate();
+                let all = all.filter_map(|(k, c)| {
+                    let place = match lane.phrased() {
+                        true => place(c).filter(|_| c.repeat().is_none()),
+                        false => places[k],
+                    };
+                    Some((c.slice(end, MAX_FRAMES)?, place))
+                });
+                all.collect()
+            };
             let (original, places) = if laps > 1 {
                 ensure!(
-                    lane.clips.len() as u64 * laps <= MAX_PRINTED as u64,
+                    own.len() as u64 * laps <= MAX_PRINTED as u64,
                     "Performance too long to capture"
                 );
                 (unrolled, moved) = (0..laps)
                     .flat_map(|k| {
-                        let all = lane.clips.iter().zip(&places);
+                        let all = own.iter().zip(&places);
                         all.filter_map(move |(c, place)| {
                             let begin = if k == 0 { 0 } else { lap.from };
                             let mut c = c.slice(begin, lap.to)?;
@@ -1378,11 +1441,11 @@ impl Session {
                         })
                     })
                     .unzip();
-                (&unrolled, &moved)
+                (&unrolled[..], &moved)
             } else {
-                (&lane.clips, &places)
+                (&own[..], &places)
             };
-            let source = (original.as_slice(), places.as_slice());
+            let source = (original, places.as_slice());
             let mut clips = Vec::new();
             let mut add = |part: Clip, place: Option<Place>, score: &mut Option<Score>| {
                 count += 1;
@@ -1456,7 +1519,7 @@ impl Session {
                 continue;
             }
             if !changed {
-                clips = original.clone();
+                clips = original.to_vec();
                 if let Some(score) = &mut score {
                     score.heard.clear();
                     places.iter().for_each(|p| score.add(*p));
@@ -1923,7 +1986,8 @@ mod tests {
             c.name = "Hook".into();
         });
         s.put_slot(0, 2, Some(c))?;
-        // The way in and one cycle: 3000 and 6000 frames.
+        // The way in and one cycle, 3000 and 6000 frames, in one clip that keeps
+        // what it is called and how it is launched.
         assert_eq!(s.arrange_slot(0, 2, 20_000)?, 29_000);
         let parts: Vec<_> = s.tracks[0]
             .lane
@@ -1935,11 +1999,11 @@ mod tests {
             parts,
             [
                 (1_000, 0, 19_000),
-                (20_000, 61_000, 3_000),
-                (23_000, 64_000, 6_000),
+                (20_000, 61_000, 9_000),
                 (29_000, 28_000, 22_000)
             ]
         );
+        assert_eq!(s.tracks[0].lane.clips[1].name(), "Hook");
         assert!(s.arrange_slot(0, 5, 0).is_err());
         assert!(s.arrange_slot(0, 2, MAX_FRAMES - 10).is_err());
         Ok(())

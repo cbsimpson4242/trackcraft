@@ -88,6 +88,37 @@ impl Score {
         }
         (from < to).then_some((from, to))
     }
+    /// All stretches in which two scores can differ. Those that are not
+    /// further apart than `near` count as one.
+    pub fn changes(&self, next: &Self, near: u64) -> Vec<(u64, u64)> {
+        let mut all: Vec<(u64, u64)> = vec![];
+        let (a, b) = (&self.scripts, &next.scripts);
+        let place = |s: &Script| (s.at, s.start.key, s.start.layer);
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() || j < b.len() {
+            let s = match (a.get(i), b.get(j)) {
+                (Some(x), Some(y)) if x == y => {
+                    (i, j) = (i + 1, j + 1);
+                    continue;
+                }
+                (Some(x), y) if y.is_none_or(|y| place(x) <= place(y)) => {
+                    i += 1;
+                    x
+                }
+                (_, Some(y)) => {
+                    j += 1;
+                    y
+                }
+                _ => break,
+            };
+            match all.last_mut() {
+                Some(last) if s.at <= last.1 + near => last.1 = last.1.max(s.end),
+                _ if s.at < s.end => all.push((s.at, s.end)),
+                _ => {}
+            }
+        }
+        all
+    }
     /// Render between two frames. What comes out does not depend on where a
     /// render starts.
     pub fn render(

@@ -5,8 +5,8 @@ use crate::{
         arrange, browser, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, help, inspector, launch, layout, mixer, modulation, nest, pace, patch,
-        piano, projects,
+        device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest, pace,
+        patch, piano, projects,
         roll::{self, Part},
         sampler, windows,
     },
@@ -100,6 +100,7 @@ pub enum Action {
     Right(usize, usize), // track, clip
     Roll(Part),          // piano roll
     Wave(clip::Part),    // audio clip editor
+    Event(events::Part), // events inside a clip
     FadeIn(usize, usize),
     FadeOut(usize, usize), // handles on a clip
     ScrollUp,

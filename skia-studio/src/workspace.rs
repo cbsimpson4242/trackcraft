@@ -24,6 +24,8 @@ use std::borrow::Cow;
 mod audio;
 #[path = "workspace/browser.rs"]
 pub mod browser;
+#[path = "workspace/clips.rs"]
+mod clips;
 #[path = "workspace/comment.rs"]
 mod comment;
 #[path = "workspace/controllers.rs"]
@@ -34,6 +36,8 @@ mod curve;
 mod device;
 #[path = "workspace/entry.rs"]
 mod entry;
+#[path = "workspace/events.rs"]
+mod events;
 #[path = "workspace/exchange.rs"]
 mod exchange;
 #[path = "workspace/help.rs"]
@@ -68,6 +72,10 @@ mod roll;
 mod rows;
 #[path = "workspace/sampler.rs"]
 mod sampler;
+#[path = "workspace/lanes.rs"]
+mod strands;
+#[path = "workspace/sync_mark.rs"]
+mod sync_mark;
 #[path = "workspace/tabs.rs"]
 mod tabs;
 #[path = "workspace/takes.rs"]
@@ -217,7 +225,7 @@ fn color(i: usize) -> u32 {
 }
 /// A chosen colour. Zero goes by position, the last six are the colours that
 /// positions give, and those between are the colours of clips.
-fn tint(choice: u8, place: usize) -> u32 {
+pub fn tint(choice: u8, place: usize) -> u32 {
     match choice {
         0 => color(place),
         n if n <= MAX_COLOR => launcher::swatch(n),
@@ -333,8 +341,16 @@ fn drum_name(key: u8) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Height of the title of a clip that is so high. None if it is all title.
+pub fn title_of(h: f32) -> Option<f32> {
+    (h >= 25.).then(|| 15f32.min(h * 0.45))
+}
 /// What a key of this track strikes, if its instrument has names for them.
 pub fn hit_name(t: &Track, key: u8) -> Option<String> {
+    // A plug-in that plays it knows best.
+    if let Some(name) = crate::studio::guests::key_called(t, key) {
+        return Some(name);
+    }
     let s = t.lane.sequence.as_ref()?;
     match &s.patch {
         Some(p) => p.pad_of(key).and_then(|i| p.pad_name(i)),
@@ -940,6 +956,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
     d.rect(x + 96., 13., 1., 24., 0., RULE);
     d.text(x + 106., 20., 13., &clock(v.cursor), TEXT);
     d.text(x + 106., 36., 10., "Time", DIM);
+    sync_mark::draw(d, v, x + 184., 36.);
     d.rect(x + 188., 13., 1., 24., 0., RULE);
     tempo_lane::values(d, v, x + 189.);
     if v.recording {
@@ -1011,6 +1028,7 @@ fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32) {
 
 // ------------------------------------------------------------ arrangement
 
+#[derive(Clone)]
 struct Axis {
     x: f32,
     w: f32,
@@ -1458,7 +1476,7 @@ fn clip(
     axis: &Axis,
     (i, k): (usize, usize),
     t: &Track,
-    c: &Clip,
+    (c, end): (&Clip, u64),
     score: Option<&Score<'_>>,
     y: f32,
     h: f32,
@@ -1503,11 +1521,7 @@ fn clip(
         d.rect(sl + bx, sy + by, w - 2. * bx, sh - 2. * by, rad - 1., body);
     }
     // A low clip is all title.
-    let bar = if h < 25. {
-        h - 2. * by
-    } else {
-        15f32.min(h * 0.45)
-    };
+    let bar = title_of(h).unwrap_or(h - 2. * by);
     let cap = mix(hue, LIFT, if on { 0.18 } else { hot * 0.12 });
     if w > 2. * bx {
         d.rect(sl + bx, sy + by, w - 2. * bx, bar, 1., cap);
@@ -1515,53 +1529,22 @@ fn clip(
     let (wy, wh) = (y + bar + 3., h - bar - 6.);
     d.clip(vl, y, vr - vl, h);
     let midi = score.is_some();
-    let wave = mix(body, hue, if midi { 0.24 } else { 0.72 });
-    waveform(
-        d,
-        axis,
-        t,
-        c,
-        (vl.max(l + 1.), vr.min(r - 2.)),
-        wy,
-        wh,
-        wave,
-        midi,
-    );
-    if let Some(score) = score {
-        let span = (score.high - score.low).max(11) as f32;
-        let nh = (wh / (span + 1.)).clamp(2., 6.);
-        let at = |f: f64| axis.at(c.start as f64 + f - c.offset as f64);
-        let source = |x: f32| axis.frame(x) - c.start as f64 + c.offset as f64;
-        let (first, last) = (source(vl), source(vr));
-        let budget = ((vr - vl) * 1.5) as usize + 16;
-        for n in score.visible(c, first, last, budget) {
-            let attack = score.frame(c, n.tick);
-            let from = attack.max(first).max(c.offset as f64);
-            let to = score
-                .frame(c, n.tick + n.len)
-                .min(last)
-                .min((c.offset + c.len) as f64);
-            let struck = attack >= from;
-            if to <= from || (score.kind == Instrument::Drums && !struck) {
-                continue;
-            }
-            let (x, nw) = (at(from), (at(to) - at(from) - 1.).max(1.));
-            let ny = wy + (wh - nh) * (1. - (n.key - score.low) as f32 / span);
-            let ink = mix(hue, LIFT, 0.1 + n.velocity as f32 / 127. * 0.45);
-            match score.kind {
-                // Drums are struck, so only the attack carries meaning.
-                Instrument::Drums => d.rect(x, ny, nw.min(3.), nh, 0., ink),
-                Instrument::Synth | Instrument::Patch => d.rect(x, ny, nw, nh, 1., ink),
-                // Sampler notes show a bright trigger and a softer body.
-                Instrument::Sampler => {
-                    d.rect(x, ny, nw, nh, 1., mix(body, ink, 0.7));
-                    if struck {
-                        d.rect(x, ny, nw.min(2.), nh, 0., mix(ink, LIFT, 0.5));
-                    }
-                }
-            }
-        }
-    }
+    let area = clips::Body {
+        l: vl.max(l + 1.),
+        r: vr.min(r - 2.),
+        y: wy,
+        h: wh,
+        body,
+        hue,
+    };
+    clips::content(d, axis, t, (c, end), score, &area);
+    let inner = clips::Body {
+        y: y + bar + by,
+        h: h - bar - 2. * by,
+        ..area
+    };
+    clips::covered(d, axis, (c, end), &inner);
+    clips::turns(d, axis, t, c, &inner);
     let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
     if on && !midi {
         audio::ticks(d, v, c, (vl, vr), (wy, wh), &at);
@@ -1597,21 +1580,30 @@ fn clip(
             Some(Instrument::Patch) => collected(t).unwrap_or(""),
             None => "",
         };
-        let name = fit(d, &name, size, max);
-        d.text(vl + 8., y + 1. + bar / 2., size, &name, ink_on(cap));
-        let mut used = d.measure(&name, size) + 12.;
+        let mid = y + 1. + bar / 2.;
+        let sign = match c.linked() && max > 40. {
+            true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
+            false => 0.,
+        };
+        let name = fit(d, &name, size, max - sign);
+        d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
+        let mut used = d.measure(&name, size) + sign + 12.;
         if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
             d.right(vr - 8., y + 1. + bar / 2., 10., tag, ink_on(cap));
             used += d.measure(tag, 10.) + 8.;
         }
         // Behind the name, or in a line of its own over the wave.
         let ink = mix(cap, ink_on(cap), 0.7);
-        let at = vl + 8. + d.measure(&name, size) + 12.;
+        let at = vl + 8. + sign + d.measure(&name, size) + 12.;
         comment::beside(d, &c.comment, at, y + 1. + bar / 2., max - used, ink);
     }
     comment::corner(d, &c.comment, vr - 1., y + uy, ink_on(cap));
     d.restore();
     d.hit(Action::Clip(i, k), vl, y, vr - vl, h);
+    let events = !midi && events::tall(v, (i, k), c, inner.h);
+    if events {
+        events::strip(d, v, axis, (i, k), c, &inner);
+    }
 
     // Trim grips: only where the real edge is in view.
     let grip = 8f32.min((r - l) / 4.);
@@ -1641,6 +1633,8 @@ fn clip(
             );
         }
         let a0 = x0.max(axis.x);
+        // Below the title the edges are those of the events.
+        let h = if events { bar } else { h };
         d.hit(a, a0, y, (x0 + grip).min(axis.x + axis.w) - a0, h);
     }
     let alone = on && !several;
@@ -1667,6 +1661,17 @@ fn waveform(
     let bin = axis.px(PEAK as f64);
     // One sample per physical column, and a silent line of whole pixels.
     let step = 1. / d.sx;
+    if c.reel.is_some() && bin > step {
+        // Close up, every event has a wave of its own.
+        let window = |x: f32| axis.frame(x).max(0.) as u64;
+        let parts = c.stretches((window(l), window(r) + 1), (r - l) as usize + 2);
+        for e in parts.unwrap_or_default() {
+            let l = l.max(axis.at(e.start as f64));
+            let r = r.min(axis.at(e.end() as f64));
+            waveform(d, axis, t, &e, (l, r), y, h, ink, ghost);
+        }
+        return;
+    }
     let from = (l * d.sx).floor();
     let n = (r * d.sx - from).ceil() as usize;
     let thin = d.unit().1 / 2.;
@@ -1675,7 +1680,9 @@ fn waveform(
     let mut core = Vec::with_capacity(n * 2 + 2);
     for i in 0..=n {
         let x = ((from + i as f32) * step).clamp(l, r);
-        let p = if bin > step {
+        let p = if c.reel.is_some() {
+            c.crest(&t.media, (src(x) as u64, src(x + step) as u64))
+        } else if bin > step {
             // Zoomed past the peak resolution: join bin centres.
             let f = (src(x) / PEAK as f64 - 0.5).max(0.);
             let a = (f as usize).min(peaks.len() - 1);
@@ -1740,6 +1747,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
+        Tab::Notes if v.studio.events_shown() => events::draw(d, v, w, y, h),
         Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
         Tab::Tools(page) => tools(d, v, page, w, y, h),
@@ -1766,7 +1774,11 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
         (
             Tab::Notes,
             short(Tab::Notes),
-            if audio::shown(v) { "Audio" } else { "Notes" },
+            if audio::shown(v) || v.studio.events_shown() {
+                "Audio"
+            } else {
+                "Notes"
+            },
         ),
     ];
     for (i, page) in v.pages.iter().enumerate() {
@@ -2417,7 +2429,9 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
+        Action::Event(part) => events::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
+        Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),
         Action::Library(part) => browser::describe(part),
         a => hint(a).into(),
@@ -2489,6 +2503,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let focus = v.focus.filter(|_| page).map(Action::Tool);
     if let Some(a) = v.active.or(v.hover).or(focus) {
         let mut text = match a {
+            _ if sync_mark::at(a) => sync_mark::describe(v),
             // These are registered actions, which say it better.
             Action::Command(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),

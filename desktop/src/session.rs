@@ -17,11 +17,13 @@ pub mod analysis;
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
 pub mod decode;
 pub mod edits;
 pub mod elastic;
+pub mod events;
 #[allow(dead_code)] // Classic plays curves but does not edit them.
 pub mod expression;
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
@@ -41,6 +43,8 @@ pub mod join;
 pub mod key;
 #[cfg(test)]
 mod key_tests;
+#[allow(dead_code)] // Classic hears which curves are on, but has no lanes.
+pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
 pub mod level;
@@ -88,7 +92,8 @@ pub use midi::{
 };
 #[allow(unused_imports)]
 pub use sequence::{
-    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+    sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES,
+    MAX_TAPE_NOTES, PPQ, STEP,
 };
 pub use studio::{synth, Device, Voice};
 
@@ -103,6 +108,12 @@ pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 12;
 /// which stereo float at 48 kHz fills after three hours and six minutes.
 pub const MAX_MEDIA: u64 = RATE as u64 * 3600 * 3;
 const MAGIC: &[u8; 8] = b"TCSTUD01";
+/// A project whose clips have notes of their own. Earlier versions cannot read
+/// that, and say so when they see this. Later forms count on.
+const PHRASED: &[u8; 8] = b"TCSTUD02";
+/// A project with clips of audio that hold several events. It may have phrases
+/// as well.
+const EVENTED: &[u8; 8] = b"TCSTUD03";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 const MAX_HEADER: u64 = 32 << 20;
 
@@ -160,6 +171,23 @@ pub struct Clip {
     pub off: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// The phrase it plays, on a track whose notes are kept in phrases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Box<clips::View>>,
+    /// Events of its own, for a clip of audio. Without them it plays one stretch
+    /// of its track's audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reel: Option<Box<events::Reel>>,
+    /// What it has as one of the events of a clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<Box<events::Tag>>,
+    /// Frames that its fades and envelope are ahead of its source, for one of
+    /// the stretches that a clip was laid out in. Never kept.
+    #[serde(skip)]
+    pub along: u64,
+    /// The clip that a stretch laid out from an event is part of. Never kept.
+    #[serde(skip)]
+    pub over: Option<events::Over>,
 }
 impl Clip {
     pub fn end(&self) -> u64 {
@@ -276,6 +304,9 @@ pub struct Lane {
     /// Instruments side by side that play its notes in place of one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rig: Option<Box<rig::Rig>>,
+    /// Its automation lanes, and which curves are off.
+    #[serde(default, skip_serializing_if = "lanes::Shelf::is_default")]
+    pub strands: lanes::Shelf,
 }
 
 pub struct Media {
@@ -329,6 +360,8 @@ pub struct Session {
     pub globals: Box<globals::Globals>,
     /// Its key, and where that changes.
     pub tonal: Box<key::Tonal>,
+    /// Automation lanes of the buses and of the project.
+    pub strands: Box<lanes::Shared>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -377,6 +410,8 @@ struct Manifest {
     globals: Box<globals::Globals>,
     #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
     tonal: Box<key::Tonal>,
+    #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
+    strands: Box<lanes::Shared>,
 }
 
 impl Lane {
@@ -426,6 +461,7 @@ impl Lane {
             record: Default::default(),
             rest: Default::default(),
             comment: String::new(),
+            strands: Default::default(),
             rig: None,
         }
     }
@@ -617,6 +653,7 @@ impl Default for Session {
             mappings: vec![],
             globals: Default::default(),
             tonal: Default::default(),
+            strands: Default::default(),
         }
     }
 }
@@ -717,12 +754,16 @@ impl Session {
             mappings,
             globals,
             tonal,
+            strands,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
         let mut routing = routing.clone();
+        plain.iter_mut().for_each(Lane::thin);
         // Long states of plug-ins go behind everything else.
         let states = hosted::store_states(&mut plain, &mut routing);
+        let mut strands = strands.clone();
+        strands.rounds = tracks.iter().any(|t| t.lane.rounds_curves());
         let manifest = Manifest {
             mappings: mappings.clone(),
             samples,
@@ -743,6 +784,7 @@ impl Session {
             info: info.clone(),
             globals: globals.clone(),
             tonal: tonal.clone(),
+            strands,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -765,7 +807,11 @@ impl Session {
             header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
             "Edit list too large"
         );
-        out.write_all(MAGIC)?;
+        out.write_all(match (self.has_events(), self.has_phrases()) {
+            (true, _) => EVENTED,
+            (_, true) => PHRASED,
+            _ => MAGIC,
+        })?;
         out.write_all(&(header.len() as u64).to_le_bytes())?;
         out.write_all(&header)?;
         for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
@@ -786,7 +832,14 @@ impl Session {
         if &buf == b"TRKCRF01" {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
-        ensure!(&buf == MAGIC, "Not a TrackCraft desktop session");
+        ensure!(
+            !buf.starts_with(b"TCSTUD") || [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            "This project was saved by a newer version of TrackCraft"
+        );
+        ensure!(
+            [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            "Not a TrackCraft desktop session"
+        );
         input.read_exact(&mut buf)?;
         let size = u64::from_le_bytes(buf);
         ensure!(size <= MAX_HEADER, "Manifest too large");
@@ -805,6 +858,7 @@ impl Session {
                 && m.globals.valid()
                 && timing::valid(&m.markers)
                 && m.tonal.valid()
+                && m.strands.valid()
                 && m.tempo.valid(m.bpm)
                 && (m.markers.is_empty() || m.tempo.is_default())
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
@@ -813,6 +867,8 @@ impl Session {
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
         );
+        let mut strands = m.strands;
+        strands.rounds = false;
         let mut session = Self {
             play: m.play,
             launcher: m.launcher,
@@ -833,6 +889,7 @@ impl Session {
             mappings: m.mappings,
             globals: m.globals,
             tonal: m.tonal,
+            strands,
         };
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -863,6 +920,7 @@ impl Session {
                     && crate::audio::automation::valid(&lane.curves)
                     && lane.modulation.valid()
                     && lane.rig.as_ref().is_none_or(|r| r.valid())
+                    && lane.strands.valid()
                     && edits::valid_notes(&lane.notes)
                     && (30.0..=20000.0).contains(&lane.cutoff),
                 "Invalid track settings"
@@ -889,6 +947,7 @@ impl Session {
                 false => Default::default(),
             };
             lane.clips.iter_mut().for_each(|c| c.attach(&map));
+            ensure!(lane.fill(), "Linked clips have different events");
             let held = available;
             for c in lane
                 .clips
@@ -897,16 +956,23 @@ impl Session {
             {
                 // Along a changing tempo it has the length that this gives it.
                 let room = match (&c.flow, &lane.sequence) {
+                    // Repeats may go on for as long as the timeline does.
+                    (_, Some(_)) if c.repeat().is_some() => MAX_FRAMES * 2,
+                    // So may a clip whose events have a timeline of their own.
+                    (_, None) if c.reel.is_some() => MAX_FRAMES * 2,
                     (Some(f), Some(seq)) if held < media.frames || seq.sample.is_none() => {
                         f.frame(seq.ticks() as f64)
                     }
                     (Some(_), _) => 0,
                     (None, _) => held,
                 };
-                let most = if c.flow.is_some() { room } else { media.frames };
+                let most = match c.flow.is_some() || c.repeat().is_some() || c.reel.is_some() {
+                    true => room,
+                    false => media.frames,
+                };
                 ensure!(
                     c.len > 0
-                        && crate::audio::automation::valid(&c.curves)
+                        && crate::audio::automation::valid_to(room, &c.curves)
                         && c.level.valid()
                         && c.brace.is_none_or(|(a, b)| a < b)
                         && c.elastic.as_ref().is_none_or(|w| w.valid(c, media.frames))
@@ -919,6 +985,9 @@ impl Session {
                         && c.offset <= room - c.len
                         && c.start <= MAX_FRAMES - c.len
                         && c.valid_launch()
+                        && c.valid_view(lane.sequence.as_ref(), lane.swing)
+                        && c.valid_reel(media.frames)
+                        && (c.reel.is_none() || lane.sequence.is_none())
                         && rest::fits(&c.comment),
                     "Invalid clip placement"
                 );

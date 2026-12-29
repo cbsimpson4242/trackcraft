@@ -67,7 +67,7 @@ impl Studio {
         self.tap_at(Instant::now())
     }
     pub(super) fn tap_at(&mut self, now: Instant) -> Result<()> {
-        ensure!(!self.following(), pace::FOLLOWING);
+        ensure!(!self.tempo_led(), pace::FOLLOWING);
         let Some(bpm) = self.manners.taps.tap(now) else {
             self.status = "Tap on, at least once more".into();
             return Ok(());
@@ -333,6 +333,7 @@ impl Studio {
                 h.action,
                 Seek | Curve
                     | Action::Arrange(arrange::Part::Field | arrange::Part::Time)
+                    | Action::Arrange(arrange::Part::Strand(strands::Part::Graph(_)))
                     | Action::Tempo(pace::Part::Graph | pace::Part::Strip)
             );
             lanes && x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h
@@ -362,6 +363,9 @@ impl Studio {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => self.roll_pinch(factor, x),
             Some(Wave(p)) if !matches!(p, clip::Part::Do(_) | clip::Part::Knob(_)) => {
                 self.wave_pinch(factor, x)
+            }
+            Some(Action::Event(events::Part::Area | events::Part::Ruler | events::Part::Marks)) => {
+                self.events_zoom(factor, x)
             }
             Some(Action::Patch(patch::Part::Canvas)) => {
                 self.patch.zoom(1. / factor as f32, x, y);

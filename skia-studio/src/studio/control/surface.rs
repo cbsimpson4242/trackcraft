@@ -43,6 +43,12 @@ pub struct Unit {
     mackie: Option<Box<Mackie>>,
 }
 impl Unit {
+    /// It asks with exclusive messages of its own.
+    pub fn answers(&self) -> bool {
+        self.mackie.is_some()
+    }
+}
+impl Unit {
     /// Another project is on show. Its tracks are found and shown afresh.
     pub fn moved_on(&mut self) {
         self.selected = None;
@@ -381,7 +387,7 @@ impl Studio {
         };
         self.seek_to(to.min(self.now.session.end()));
     }
-    pub(super) fn seek_to(&mut self, to: u64) {
+    pub(in crate::studio) fn seek_to(&mut self, to: u64) {
         let playing = self.play.is_some();
         let done = (|| {
             if playing {

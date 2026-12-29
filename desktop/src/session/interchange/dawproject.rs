@@ -8,7 +8,7 @@
 use super::{
     super::*,
     rack::{self, Unit},
-    song::{Clock, Exact, Extra},
+    song::{Clock, Exact, Extra, Tape},
     xml::{Document, Writer},
     zip::{Archive, Builder as Zip},
     Report,

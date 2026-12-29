@@ -616,7 +616,14 @@ impl Studio {
         }
         play
     }
-    fn tape_rolling(&mut self, s: &Session, at: u64, cycle: bool, roll: Roll) -> Result<Playback> {
+    fn tape_rolling(
+        &mut self,
+        s: &Session,
+        at: u64,
+        cycle: bool,
+        mut roll: Roll,
+    ) -> Result<Playback> {
+        roll.begin = self.meet_start(roll.intro, true);
         #[cfg(test)]
         if let Some(desk) = &mut self.live.desk {
             let (play, out) = Playback::simulated_roll(s, at, cycle, RATE, None, roll)?;
@@ -664,6 +671,7 @@ impl Studio {
         if let Some(p) = &self.play {
             p.replace_graph(&view, p.lap().is_some())?;
         }
+        self.hold_on();
         Ok(())
     }
     fn pass_view(&self, notes: &[(usize, Vec<Shot>)]) -> Result<Session> {
@@ -1021,6 +1029,7 @@ impl Studio {
         if let Some(p) = &self.play {
             p.replace_graph(&view, true)?;
         }
+        self.hold_on();
         if let Some(pass) = &mut self.tape.pass {
             pass.rounds = done as usize;
         }
@@ -1084,6 +1093,7 @@ impl Studio {
         shots: Vec<(usize, Vec<Shot>)>,
     ) -> Result<()> {
         let mut next = self.now.clone();
+        next.session.use_phrases_everywhere()?;
         let s = &mut next.session;
         let (mut takes, mut clips, mut names) = (0, vec![], vec![]);
         let mut raw = vec![];
@@ -1169,6 +1179,7 @@ impl Studio {
         });
         self.commit(base);
         self.saying = None;
+        self.write_on();
         if !raw.is_empty() {
             // Nothing but this program has the notes, so a copy is made soon.
             self.panel.soon();

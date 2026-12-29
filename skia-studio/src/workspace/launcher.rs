@@ -11,7 +11,7 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = TAPE;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [roll::Line; 31] = [
+const KEYS: [roll::Line; 33] = [
     (
         &[
             "launcher.previous",
@@ -57,6 +57,11 @@ const KEYS: [roll::Line; 31] = [
         "Copy, cut, paste",
     ),
     (&["launcher.duplicate"], "Duplicate"),
+    (
+        &["launcher.link", "launcher.unlink"],
+        "Duplicate as linked, make unique",
+    ),
+    (&["launcher.edit"], "Notes of the slot"),
     (&["launcher.clear"], "Clear slot, remove scene"),
     (
         &[
@@ -187,8 +192,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     for i in rows.clone() {
         let ry = l.line(i - top);
         label(d, v, i, l.x, ry, l.row - 3.);
+        let notes = score(&s.tracks[i]);
         for j in cols.clone() {
-            slot(d, v, (i, j), l.col(j - left), ry, l.cell - 3., l.row - 3.);
+            let at = (l.col(j - left), ry, l.cell - 3., l.row - 3.);
+            slot(d, v, (i, j), notes.as_ref(), at);
         }
     }
     bars_of(d, v, &l, (left, scenes), (top, s.tracks.len()));
@@ -377,7 +384,13 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     }
 }
 
-fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, w: f32, h: f32) {
+fn slot(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    (i, j): (usize, usize),
+    score: Option<&Score<'_>>,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
     let (t, live) = (&v.session.tracks[i], v.live);
     let part = Part::Cell(i, j);
     let hot = warm(v, part).max(warm(v, Part::Play(i, j)));
@@ -495,7 +508,10 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         if lit { ink } else { hue },
         if lit { 0.45 } else { 0.7 },
     );
-    waveform(d, &axis, t, &c, (l, r), wy, wh, wave, true);
+    match score.filter(|_| c.notes.is_some()) {
+        Some(score) => clips::small(d, &axis, &c, score, (l, r, wy, wh), wave),
+        None => waveform(d, &axis, t, &c, (l, r), wy, wh, wave, true),
+    }
 
     // The way round the clip: a rail with its loop, and the current place.
     let rail = y + h - 4.;
@@ -528,7 +544,12 @@ fn slot(d: &mut Draw<'_>, v: &View<'_>, (i, j): (usize, usize), x: f32, y: f32, 
         } else {
             [format!("{n} bar{}", if n == "1" { "" } else { "s" }), n]
         };
-        say(d, &texts, l, y + 8.5, r - l, ink);
+        let own = if c.linked() {
+            clips::link(d, l, y + 8.5, 9., ink, face)
+        } else {
+            0.
+        };
+        say(d, &texts, l + own, y + 8.5, r - l - own, ink);
     }
     ring(d);
 }

@@ -571,7 +571,7 @@ impl Line {
         Ok(line)
     }
     /// The device frame at which the first one was heard here.
-    pub(super) fn zero(&self) -> Option<u64> {
+    pub(super) fn zero(&self) -> Option<i64> {
         self.stats.zero()
     }
     /// Take some channels out for something else than a recording.
@@ -656,7 +656,7 @@ impl Line {
     fn beside(&self, clock: &performance::Clock) -> Option<f64> {
         let (_, rig) = self.plug.as_ref()?;
         let gap = rig.health().gap()?;
-        let heard = self.stats.zero()? as i64 + gap;
+        let heard = self.stats.zero()? + gap;
         clock.beside(heard, self.rate)
     }
 }
@@ -822,6 +822,9 @@ pub struct Roll {
     pub beat: phones::Beat,
     /// Keep what hardware devices give back, for exports.
     pub print: Option<Arc<io::bay::Print>>,
+    /// When the first frame has to be heard. Without it that is as soon as the
+    /// device is ready.
+    pub begin: Option<super::Begin>,
 }
 
 #[cfg(test)]

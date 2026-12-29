@@ -48,6 +48,8 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Automation => "page.automation",
         Sheet::Audio => "page.audio-clip",
         Sheet::Container => "page.container",
+        Sheet::Sync => "page.sync",
+        Sheet::SyncMidi => "page.sync-midi",
     }
 }
 /// The topic of a part of the audio page.
@@ -83,11 +85,13 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Launcher => "page.launcher",
         Context::Curve => "page.automation",
         Context::Audio => "page.audio-clip",
+        Context::Events => "page.events",
         Context::Device => "page.device",
         Context::Devices => "page.devices",
         Context::Canvas => "page.modular",
         Context::Arrange => "page.arranger",
         Context::Takes => "panel.take-lanes",
+        Context::Strands => "page.lanes",
         Context::Inspector => "panel.inspector",
         Context::Mixer => "page.mixer",
         Context::Modulators => "panel.modulators",

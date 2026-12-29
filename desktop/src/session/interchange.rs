@@ -26,7 +26,7 @@ mod zip;
 #[allow(unused_imports)]
 pub use self::{
     dawproject::write as write_dawproject,
-    export::{write_clips, write_parts},
+    export::{write_clips, write_note_clips, write_parts, write_track_midi},
     folder::write as write_folder,
     smf::{read as read_midi, read_as as read_midi_as, write as write_midi, Music, Split, Tempos},
 };

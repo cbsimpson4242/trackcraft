@@ -57,7 +57,10 @@ fn press(a: &mut Studio, keys: &str) -> Result<()> {
 fn plays(a: &Studio, at: &[u64]) -> Vec<f32> {
     let t: &Track = &a.now.session.tracks[1];
     let c = &t.lane.clips[0];
-    let x = t.media.samples(c.offset, c.len).unwrap();
+    let mut x = vec![0.; c.len as usize * 2];
+    let mut scratch = x.clone();
+    let mut media = t.media.reader().unwrap();
+    c.mix(&mut media, c.offset, &mut x, &mut scratch).unwrap();
     at.iter().map(|at| x[*at as usize * 2]).collect()
 }
 
@@ -103,13 +106,14 @@ fn a_comp_is_made_with_the_keyboard_alone() -> Result<()> {
     press(&mut a, "Down Shift+Enter Shift+Delete")?;
     assert_eq!(plays(&a, &[10, 66_000, 90_000]), [0.; 3]);
     a.action(Undo)?;
-    // Written out it is an ordinary clip, and the takes are still there.
+    // Flattened it plays the same events, and its takes and lanes are gone.
     press(&mut a, "W")?;
-    assert!(a.comp()?.1.flat);
-    press(&mut a, "W")?;
+    let c = &a.now.session.tracks[1].lane.clips[0];
+    assert!(c.takes.is_none() && c.events().is_some_and(|e| !e.is_empty()));
     assert!(a.comp().is_err() && a.layers()[0] == commands::Context::Arrange);
     assert_eq!(plays(&a, &[10, 66_000]), [0.2; 2]);
     a.action(Undo)?;
+    assert_eq!(a.comp()?.1.takes.len(), 3);
     press(&mut a, "V")?;
     assert!(!a.arrange.lanes_of.is_open(1) && a.arrange.heights[1] == low);
     Ok(())

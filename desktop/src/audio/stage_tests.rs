@@ -17,7 +17,7 @@ const FRAMES: u32 = 38_400;
 /// that it plays. `REST` is silence. The first number stands for the track.
 type Comp = (u32, u32, &'static [(u32, u32)]);
 const REST: u32 = u32::MAX;
-const COMPS: [Comp; 5] = [
+const COMPS: [Comp; 7] = [
     (
         100,
         0,
@@ -53,12 +53,21 @@ const COMPS: [Comp; 5] = [
         ],
     ),
     (106, 2, &[(6_000, 8_000)]),
+    // Stretched and tuned events of a clip, and two takes with one more.
+    (111, 0, &[(500, 23_800)]),
+    (112, 1, &[(700, 46_480)]),
 ];
 /// A track that has nothing but what was bounced to it: its number, the track
 /// that comes from, and the parts.
 const ALONE: Comp = (107, 0, &[(2_000, 9_000), (500, 12_000)]);
 /// Tracks that are silent for so many frames, as notes may be printed.
-const SILENT: [(u32, u32); 3] = [(102, 192_000), (103, 96_000), (108, 10_240)];
+const SILENT: [(u32, u32); 5] = [
+    (102, 192_000),
+    (103, 96_000),
+    (108, 10_240),
+    (109, 38_400 * 8),
+    (110, 38_400),
+];
 /// The tracks of what the last build of each line wrote.
 const MAIN: [u32; 11] = [0, 103, 2, 3, 100, 101, 102, 0, 1, 2, 3];
 const VOICES: [u32; 10] = [0, 1, 0, 1, 2, 0, 1, 2, 5, 6];
@@ -102,7 +111,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 32] = [
+    let all: [(_, _, &[u32]); 38] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -139,13 +148,27 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("stacked-layers", header!("stacked-layers"), &[0, 103]),
         ("asleep", header!("asleep"), &[0, 103]),
         ("effects", header!("effects"), &[0, 1, 2, 3, 4, 5, 6]),
+        ("lanes", header!("lanes"), &[0, 1, 2]),
+        ("guests", header!("guests"), &[0, 103, 2]),
+        ("parameters", header!("parameters"), &[0, 103, 2]),
+        ("clips", header!("clips"), &[109, 110, 2]),
+        ("events", header!("events"), &[111, 112, 2, 1]),
+        ("rounds", header!("rounds"), &[109, 2]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
 }
 /// The whole file, from its edit list and the numbers of its tracks.
-fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
-    let mut file = b"TCSTUD01".to_vec();
+pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
+    // Clips with notes of their own came with the second form of the file, and
+    // clips that hold several events with the third.
+    let has = |word: &[u8]| header.windows(word.len()).any(|x| x == word);
+    let mut file = match () {
+        _ if has(b"\"reel\"") => *b"TCSTUD03",
+        _ if has(b"\"phrases\"") => *b"TCSTUD02",
+        _ => *b"TCSTUD01",
+    }
+    .to_vec();
     file.extend((header.len() as u64).to_le_bytes());
     file.extend(header);
     for &i in tracks {
@@ -527,6 +550,31 @@ fn a_project_with_a_tempo_curve_and_meters_is_unchanged() -> Result<()> {
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }
+/// Written by the build that brought lanes with automation: every way between
+/// two points, lanes of all sizes, a curve over the clips, curves that are off
+/// and a track whose curves are not read.
+#[test]
+fn a_project_with_lanes_and_bent_curves_is_unchanged() -> Result<()> {
+    let s = check(
+        include_bytes!("fixtures/lanes-header.json"),
+        include_bytes!("fixtures/lanes-mix.json"),
+        &[0, 1, 2],
+        1e-6,
+    )?;
+    use automation::{Owner, Param, Shape};
+    let first = s.shelf(Owner::Track(0));
+    assert_eq!((first.rows.len(), first.off.len()), (4, 1));
+    assert!(first.rows[1].folded && first.rows[2].height == 116);
+    assert_eq!(first.cover, Some(Param::Volume));
+    assert!(s.shelf(Owner::Track(1)).deaf && s.shelf(Owner::Track(2)).shut);
+    assert!(!s.reads(Owner::Track(0), &Param::Mute) && s.reads(Owner::Track(0), &Param::Volume));
+    assert_eq!((s.strands.follow, s.strands.tempo), (true, Some(true)));
+    let ways = s.tracks[0].lane.curves.iter().flat_map(|c| &c.points);
+    let bent = |p: &&automation::Point| matches!(p.shape, Shape::Smooth(..));
+    assert!(ways.filter(bent).count() > 4);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
 /// Written by the build that brought the cue, the crossfader, follow actions
 /// of scenes, comments, and tracks, devices and clips that are deactivated.
 #[test]
@@ -885,6 +933,162 @@ fn a_project_with_deeper_devices_is_unchanged() -> Result<()> {
     assert!(all.iter().filter(more).count() > 15);
     let spaces = all.iter().filter_map(|m| m.impulse.as_ref());
     assert_eq!(spaces.filter(|i| i.four()).count(), 1);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought processes for several plug-ins, layouts of
+/// channels, and windows that keep their size. None of the plug-ins is there.
+#[test]
+fn a_project_with_plugins_that_were_set_up_is_unchanged() -> Result<()> {
+    let dir = tempdir()?;
+    plugins::use_config(dir.path());
+    let s = check(
+        include_bytes!("fixtures/guests-header.json"),
+        include_bytes!("fixtures/guests-mix.json"),
+        &[0, 103, 2],
+        1e-6,
+    )?;
+    let all: Vec<_> = s.seats().into_iter().map(|x| x.2).collect();
+    assert_eq!(all.len(), 5);
+    // They were on, and wait for their files.
+    assert!(all.iter().all(|p| p.held && !p.approved()));
+    let with = |name: &str| *all.iter().find(|p| p.name() == name).expect("gone");
+    assert_eq!(with("Shapes").layout, Some(71));
+    assert_eq!(with("Purpose").sized, Some((640, 480)));
+    assert_eq!(with("Purpose").window, Some((40, 60)));
+    let asks = with("Asks");
+    assert!(asks.key.is_some() && asks.own_bypass().is_some_and(|x| x.value == 1.));
+    assert!(with("Kit").instrument() && with("Kit").ring == 10);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build in which lanes and plug-ins came together: parameters
+/// of plug-ins with curves in lanes, one of them over the clips and one that is
+/// off. The plug-ins are not there, and their curves wait for them.
+#[test]
+fn a_project_with_plugin_parameters_in_lanes_is_unchanged() -> Result<()> {
+    use automation::{Owner, Param};
+    let dir = tempdir()?;
+    plugins::use_config(dir.path());
+    let s = check(
+        include_bytes!("fixtures/parameters-header.json"),
+        include_bytes!("fixtures/parameters-mix.json"),
+        &[0, 103, 2],
+        1e-6,
+    )?;
+    let hosted = |p: &Param| matches!(p, Param::Hosted { .. } | Param::Plugin { .. });
+    for i in [0, 2] {
+        let (owner, shelf) = (Owner::Track(i), s.shelf(Owner::Track(i)));
+        let row = shelf.rows.iter().find(|r| hosted(&r.param));
+        let param = &row.expect("no lane").param;
+        let points = automation::points(&s, owner, param).expect("no curve");
+        assert_eq!(points.len(), 4);
+        // Its name and range are known without the plug-in.
+        let info = automation::info(&s, owner, param).expect("no such parameter");
+        assert!(!info.group.is_empty() && !info.name.is_empty());
+        assert_eq!(s.reads(owner, param), i == 0);
+    }
+    let first = s.shelf(Owner::Track(0));
+    assert!(first.cover.as_ref().is_some_and(hosted));
+    assert!(s.shelf(Owner::Track(2)).rows[0].height == 116);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that gave clips their own notes, with the first header
+/// that earlier ones refuse: loops, links, a clip that rings on, one that is
+/// muted, some that lie on each other, and slots.
+#[test]
+fn a_project_with_clips_of_their_own_notes_is_unchanged() -> Result<()> {
+    use session::takes::Place;
+    let s = check(
+        include_bytes!("fixtures/clips-header.json"),
+        include_bytes!("fixtures/clips-mix.json"),
+        &[109, 110, 2],
+        1e-6,
+    )?;
+    let l = |i: usize| &s.tracks[i].lane;
+    assert!(l(0).phrased() && l(1).phrased() && !l(2).phrased());
+    let clips = &l(0).clips;
+    let repeats: Vec<_> = clips.iter().filter_map(|c| c.repeat()).collect();
+    assert!(repeats.len() == 3 && repeats.iter().all(|r| (r.from, r.len) == (480, 960)));
+    assert_eq!((clips[0].name(), clips[0].cue().plays), ("Turn", 2));
+    assert_eq!(l(0).links(Place::Clip(0)), 1);
+    assert_eq!(l(0).links(Place::Slot(0)), 1);
+    assert!(clips.iter().any(|c| c.rings()) && clips.iter().any(|c| c.silent));
+    // Two that an older project had on each other are heard together.
+    let over = |c: &&session::Clip| c.notes.as_ref().is_some_and(|v| v.over);
+    assert_eq!(l(1).clips.iter().filter(over).count(), 1);
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build that brought several events in one clip of audio, with
+/// the third header, which earlier ones refuse: events with every setting, a
+/// comp of takes, a loop with a linked copy and a slot, and one plain clip.
+#[test]
+fn a_project_with_events_in_its_clips_is_unchanged() -> Result<()> {
+    use session::takes::Place;
+    let s = check(
+        include_bytes!("fixtures/events-header.json"),
+        include_bytes!("fixtures/events-mix.json"),
+        &[111, 112, 2, 1],
+        1e-6,
+    )?;
+    let clip = |i: usize| &s.tracks[i].lane.clips[0];
+    let events = clip(0).events().context("no events")?;
+    assert_eq!((events.len(), clip(0).source_start()), (7, 2_000));
+    let tag = |k: usize| events[k].tag.as_ref().unwrap();
+    assert_eq!((&tag(1).name[..], tag(1).color), ("Up", 4));
+    assert!(tag(2).onsets.is_some() && events[4].silent);
+    assert!(events[0].curves.len() == 1 && events[2].curves.len() == 1);
+    let warp = |k: usize| events[k].elastic.as_ref().unwrap();
+    assert!(warp(1).cents() == 350 && warp(3).reversed());
+    assert!(warp(5).glide().len() == 2 && warp(5).source_len() != warp(5).len());
+    assert!(warp(6).formant() == -300 && warp(6).throat().len() == 2);
+    // The comp and the events are the same regions.
+    let comp = s.takes(1, Place::Clip(0))?;
+    assert_eq!((comp.takes.len(), clip(1).events().map(<[_]>::len)), (2, Some(3)));
+    let l = &s.tracks[2].lane;
+    assert!(l.clips[0].loops() && l.clips[0].events() == l.clips[1].events());
+    assert!(l.slot(1).is_some_and(|c| c.events().is_some() && c.cue().looped));
+    assert!(clip(3).events().is_none());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build in which lanes and clips came together: a clip of notes
+/// and one of audio with events, each in a loop with a linked copy and with a
+/// curve of its own that repeats, on tracks with two lanes, and automation that
+/// goes along with clips. Builds that know only one of the two refuse it.
+#[test]
+fn a_project_with_repeating_curves_under_lanes_is_unchanged() -> Result<()> {
+    use automation::{Owner, Param};
+    let s = check(
+        include_bytes!("fixtures/rounds-header.json"),
+        include_bytes!("fixtures/rounds-mix.json"),
+        &[109, 2],
+        1e-6,
+    )?;
+    assert!(s.strands.follow);
+    assert_eq!(s.shelf(Owner::Track(0)).cover, Some(Param::Pan));
+    for i in 0..2 {
+        let l = &s.tracks[i].lane;
+        assert_eq!(s.shelf(Owner::Track(i)).rows.len(), 2);
+        let c = &l.clips[0];
+        assert!(c.loops() && c.linked() && l.cycle(c).rounds(c).len() > 1);
+        assert_eq!((c.events().is_some(), c.notes.is_some()), (i == 1, i == 0));
+        // Every round has the points of the first one.
+        let heard = automation::heard(l, c, &Param::Pan, (0, session::MAX_FRAMES), 200);
+        let heard = heard.context("no curve")?;
+        let points = heard.points.context("too many")?;
+        assert_eq!(c.curves[0].points.len(), 3);
+        let high = points.iter().filter(|p| (p.value - 0.8).abs() < 1e-3).count();
+        assert!(!heard.turns.is_empty() && high >= heard.turns.len(), "{points:?}");
+        // The lanes below have an S, and are cut by no clip.
+        for p in [Param::Volume, Param::Balance] {
+            let points = automation::points(&s, Owner::Track(i), &p).context("no lane")?;
+            assert_eq!(points.len(), 4);
+            assert!(matches!(points[0].shape, automation::Shape::Smooth(..)));
+        }
+    }
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
     Ok(())
 }

@@ -199,7 +199,7 @@ impl Studio {
             return true;
         }
         y < split
-            && (self.arrange_wheel(x < left + 1. + HEAD, across, up)
+            && (self.arrange_wheel(x < left + 1. + HEAD, y, across, up)
                 || self.arrange_zoom(x, y, 1.5f64.powf(-up as f64)))
     }
     /// Give the keys to the arrangement, or back to the panel below.

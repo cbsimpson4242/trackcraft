@@ -340,6 +340,9 @@ impl routing::Bus {
 impl Track {
     /// The track as the engine sees it.
     pub fn awake(&self) -> Cow<'_, Self> {
+        Self::heard(self.woken())
+    }
+    fn woken(&self) -> Cow<'_, Self> {
         if !self.lane.drowsy() {
             return Cow::Borrowed(self);
         }
@@ -380,6 +383,10 @@ impl Session {
     /// The project as the engine sees it. Tracks, buses, clips and slots keep
     /// their places.
     pub fn awake(&self) -> Cow<'_, Self> {
+        Self::heard(self.woken())
+    }
+    /// The same with every curve, whether it is listened to or not.
+    pub fn woken(&self) -> Cow<'_, Self> {
         let mut buses = self.routing.buses.iter();
         if !buses.any(|b| b.off || sleeps(&b.effects))
             && !self.tracks.iter().any(|t| t.lane.drowsy())
@@ -477,6 +484,15 @@ impl Turning {
     }
 }
 impl Marks {
+    /// How late the devices of a track are, which has to be another track for
+    /// the listener as well: it goes on at another moment.
+    pub fn pace(&mut self, track: usize, late: [usize; 3]) {
+        if late != [0; 3] {
+            let mut hash = DefaultHasher::new();
+            (self.tracks[track], late).hash(&mut hash);
+            self.tracks[track] = hash.finish();
+        }
+    }
     /// Where this state differs from another one.
     pub fn against(&self, old: &Self) -> Turning {
         let pairs = self.tracks.iter().zip(&old.tracks).enumerate();

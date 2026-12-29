@@ -492,7 +492,7 @@ impl Studio {
             _ => None,
         };
         let title = self.title.clone();
-        let session = self.now.session.clone();
+        let session = self.now.session.phrased()?;
         let progress = Arc::new(Progress::default());
         let gauge = Gauge::Render(progress.clone());
         let work = move || {
@@ -583,7 +583,7 @@ impl Studio {
                 s.joinable(*i)?;
             }
         }
-        let session = s.clone();
+        let session = s.phrased()?;
         let progress = Arc::new(stretch::Progress::default());
         let gauge = Gauge::Edit(progress.clone());
         let work = move || {
@@ -602,7 +602,7 @@ impl Studio {
         again: impl FnOnce(&mut Studio) -> Result<()> + 'static,
     ) -> Result<bool> {
         let i = self.now.track;
-        let Err(why) = self.now.session.written(i) else {
+        let Err(why) = self.now.session.flat(i) else {
             return Ok(false);
         };
         if !why.is::<Unplayed>() || self.bounce_refusal().is_some() {
@@ -617,7 +617,11 @@ impl Studio {
             matter: entry::Matter::Bounce,
             title: format!("Bounce {name} first?"),
             lines: vec![
-                "This edit works on audio. The notes of this track play live.".into(),
+                match self.now.session.written(i) {
+                    Ok(()) => "This edit works on audio. Clips repeat or cover others here.",
+                    Err(_) => "This edit works on audio. The notes of this track play live.",
+                }
+                .into(),
                 "Its clips become audio, and the edit goes on. Undo brings the".into(),
                 "notes and the instrument back.".into(),
             ],

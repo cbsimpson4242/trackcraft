@@ -361,11 +361,57 @@ pub fn pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
             slot.param = slot.param.clone().under(way);
         }
     }
-    if own.is_empty() {
-        made(s, track, place)
-    } else {
-        own
+    if !own.is_empty() {
+        return own;
     }
+    // Then those that a plug-in has arranged itself.
+    let declared = guest_of(l, place).map_or(vec![], |p| declared(p, place));
+    match declared.is_empty() {
+        true => made(s, track, place),
+        false => declared,
+    }
+}
+/// The plug-in in a place, if there is one.
+fn guest_of(l: &session::Lane, place: Place) -> Option<&audio::plugins::Plugin> {
+    let (way, place) = place.split();
+    let l = l.within(way.path())?;
+    match place {
+        Place::Plugin => l.plugin.as_ref(),
+        Place::Player(i) => l.players.get(i as usize).map(|p| &p.plugin),
+        Place::Module(id) => l.sound.module(l.sound.index_of(id)?)?.hosted.as_deref(),
+        _ => None,
+    }
+}
+/// The pages that a running plug-in offers for its own parameters.
+fn declared(p: &audio::plugins::Plugin, place: Place) -> Vec<Page> {
+    let Some(i) = audio::plugins::live::find(p.uid()) else {
+        return vec![];
+    };
+    let (way, place) = place.split();
+    let param = |id: u32| match place {
+        Place::Player(at) => Param::Player { at, id },
+        Place::Module(module) => Param::Hosted { module, id },
+        _ => Param::Plugin {
+            plugin: p.id().into(),
+            id,
+        },
+    };
+    let slot = |id: Option<u32>| {
+        let id = id.filter(|id| p.params().iter().any(|x| x.id == *id))?;
+        Some(Slot {
+            name: String::new(),
+            param: param(id).under(way),
+        })
+    };
+    let page = |x: &audio::plugins::offers::Page| Page {
+        module: module_of(place),
+        name: match x.section.is_empty() {
+            true => x.name.clone(),
+            false => format!("{} {}", x.section, x.name),
+        },
+        slots: x.params.map(slot),
+    };
+    i.offered(|o| o.pages.iter().take(MAX_PAGES).map(page).collect())
 }
 /// Change the pages of a device. What was made for it so far becomes its own.
 fn change(
@@ -419,6 +465,21 @@ pub struct Shown {
 }
 
 impl Studio {
+    /// Notes of an older kind have no instrument among the devices until they
+    /// get a clip of their own. The focus stays on the device it is on.
+    pub(in crate::studio) fn remote_keep(&mut self, old: &Session) {
+        let i = self.now.track;
+        let (Some(was), Some(is)) = (old.tracks.get(i), self.now.session.tracks.get(i)) else {
+            return;
+        };
+        if was.lane.sequence.is_some() != is.lane.sequence.is_some() {
+            let place = places(&was.lane).into_iter().nth(self.control.focus.device);
+            let now = places(&is.lane);
+            if let Some(at) = place.and_then(|p| now.iter().position(|q| q.0 == p.0)) {
+                self.control.focus.device = at;
+            }
+        }
+    }
     /// The device in focus, with its name.
     pub(super) fn remote_place(&self) -> Option<(Place, String)> {
         let l = &self.now.session.tracks.get(self.now.track)?.lane;
@@ -432,7 +493,7 @@ impl Studio {
         let at = control.focus.device;
         control.focus.device = control.stay.find(&s.session, s.id, s.track, at);
     }
-    pub(super) fn remote_pages(&self) -> Vec<Page> {
+    pub(in crate::studio) fn remote_pages(&self) -> Vec<Page> {
         let place = self.remote_place().map(|p| p.0);
         place.map_or(vec![], |p| pages(&self.now.session, self.now.track, p))
     }
@@ -469,6 +530,15 @@ impl Studio {
             value,
         })
     }
+    /// How many steps ahead the last plug-in of the track is.
+    #[cfg(test)]
+    pub(in crate::studio) fn remote_devices_for_test(&self) -> usize {
+        let l = &self.now.session.tracks[self.now.track].lane;
+        let all = places(l);
+        all.iter()
+            .rposition(|p| guest_of(l, p.0).is_some())
+            .unwrap_or(0)
+    }
     pub(in crate::studio) fn remote_device(&mut self, d: i32) -> Result<()> {
         let t = self.now.session.tracks.get(self.now.track);
         let n = t.map_or(0, |t| places(&t.lane).len());
@@ -480,6 +550,21 @@ impl Studio {
         };
         self.remote_says();
         Ok(())
+    }
+    /// A plug-in asks for one of the pages that it has arranged. The knobs
+    /// follow if they are on that plug-in, and on its own pages.
+    pub(in crate::studio) fn remote_follow(&mut self, uid: u64, page: usize) {
+        let l = self.now.session.tracks.get(self.now.track).map(|t| &t.lane);
+        let place = self.remote_place().map(|p| p.0);
+        let on = l.zip(place).is_some_and(|(l, place)| {
+            let own =
+                book(l, place).is_none_or(|b| b.0.iter().all(|p| p.module != module_of(place)));
+            own && guest_of(l, place).is_some_and(|p| p.uid() == uid)
+        });
+        if on && self.control.focus.page != page {
+            self.control.focus.page = page;
+            self.remote_says();
+        }
     }
     pub(in crate::studio) fn remote_turn(&mut self, d: i32) -> Result<()> {
         let n = self.remote_pages().len();

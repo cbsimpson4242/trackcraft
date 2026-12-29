@@ -21,6 +21,7 @@ struct Step {
     tracks: Vec<Arc<Track>>,
     track: usize,
     clip: usize,
+    chosen: Vec<usize>,
     id: u64,
     label: String,
     data: u64,
@@ -44,6 +45,8 @@ fn weigh(t: &Track) -> u64 {
     let slots = l.slots.iter().flatten().flatten();
     let points = |c: &Region| c.curves.iter().map(|c| c.points.len()).sum::<usize>();
     let clips = l.clips.iter().chain(slots);
+    // Events weigh as much as the clips they would be.
+    let clips = clips.flat_map(|c| [c].into_iter().chain(c.events().unwrap_or(&[])));
     let clips: usize = clips
         .map(|c| std::mem::size_of::<Region>() + points(c) * 16)
         .sum();
@@ -105,6 +108,7 @@ impl History {
             tracks: packed,
             track: r.track,
             clip: r.clip,
+            chosen: r.chosen,
             id: r.id,
             label,
             data,
@@ -128,6 +132,7 @@ impl History {
             session,
             track: s.track,
             clip: s.clip,
+            chosen: s.chosen.clone(),
             id: s.id,
         }
     }
@@ -184,6 +189,14 @@ impl History {
 
 /// What changed between two states, in a few words.
 pub(super) fn describe(a: &Session, b: &Session) -> String {
+    // The first edit of an old project also gives its notes to clips. That is
+    // not what the step is about.
+    let phrased = |s: &Session| {
+        let mut all = s.tracks.iter().filter_map(|t| t.lane.sequence.as_ref());
+        all.any(|q| !q.phrases.is_empty())
+    };
+    let own = (phrased(b) && !phrased(a)).then(|| a.phrased().ok());
+    let a = own.as_ref().and_then(Option::as_ref).unwrap_or(a);
     let named = |n: usize, one: &str, name: &str| match n {
         1 => format!("{one} {name}"),
         n => format!("{one}s: {n}"),
@@ -269,6 +282,7 @@ fn kind(a: &Track, b: &Track) -> &'static str {
             std::cmp::Ordering::Less => "Add clips",
             std::cmp::Ordering::Greater => "Remove clips",
             _ if l.is_blank() != m.is_blank() => "Edit clips",
+            _ if differ(|x, y| x.events() != y.events()) => "Edit events",
             _ if differ(|x, y| x.elastic != y.elastic) => "Stretch clip",
             _ if differ(|x, y| (x.len, x.offset) != (y.len, y.offset)) => "Trim clip",
             _ if differ(|x, y| x.start != y.start) => "Move clip",
@@ -368,6 +382,7 @@ impl Studio {
     }
     pub(super) fn settle_history(&mut self) -> Result<()> {
         self.tidy();
+        self.events_recall();
         self.reveal_row(Row::Track(self.now.track));
         self.rebuild()
     }

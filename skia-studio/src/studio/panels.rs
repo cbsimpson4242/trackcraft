@@ -260,7 +260,8 @@ impl Studio {
                 Action::Library(part) => return self.browser_secondary(part),
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
-                Action::Arrange(part) => return self.arrange_secondary(part),
+                Action::Event(part) => return self.events_secondary(part, x, y),
+                Action::Arrange(part) => return self.arrange_secondary(part, x, y),
                 Action::Tempo(part) => return self.tempo_secondary(part, hit, x, y, d),
                 Strip(part) => return self.mixer_secondary(part),
                 Solo(i) => return self.solo_safe(Some(i), None),
@@ -299,7 +300,7 @@ impl Studio {
         self.panel.effective = crate::workspace::dock(height, self.dock_want(), least);
         self.tempo_refresh();
         let room = crate::workspace::lanes(height, self.panel.effective);
-        self.arrange.room = (room - self.tempo.height()).max(22.);
+        self.arrange.room = (room - self.strand_head(room)).max(22.);
         self.arrange_refresh();
         self.mixer_refresh();
         self.inspect_refresh();
@@ -365,6 +366,7 @@ impl Studio {
             0 if self.wires.open => self.wires_tools(),
             0 if self.prefs.page => self.settings_tools(),
             0 if self.phones.open => self.cue_tools(),
+            0 if self.sync.open => self.sync_tools(),
             0 => vec![
                 tool("Project", "New session", key("file.new"), false),
                 tool("Project", "Open or import", key("file.browse"), false),
@@ -590,7 +592,8 @@ impl Studio {
             !self.live.running
                 || matches!(page, 4 | 7)
                 || self.engine_control(page, i)
-                || page == 0 && (self.prefs.page || self.phones.open || self.wires.open)
+                || page == 0
+                    && (self.prefs.page || self.phones.open || self.wires.open || self.sync.open)
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -625,6 +628,7 @@ impl Studio {
             (0, k) if self.wires.open => self.wires_tool(k, d)?,
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
+            (0, k) if self.sync.open => self.sync_tool(k, d)?,
             (0, 27) => self.open_cue()?,
             (0, 0) if d < 0 => self.open_project_page()?,
             (0, k) if k >= engine::FIRST => self.engine_row(k - engine::FIRST, d)?,

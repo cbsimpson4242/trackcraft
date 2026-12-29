@@ -452,6 +452,20 @@ fn cell(
     draw_icon(p, Icon::Play, rect.left_center() + vec2(12., 0.), 5., ink);
     // Thumbnail from a bounded number of peaks, however long the clip is.
     let wave = Rect::from_min_max(rect.min + vec2(24., 5.), rect.max - vec2(6., 5.));
+    if c.reel.is_some() {
+        let n = ((wave.width() / 2.) as u64).max(1);
+        let ink = if playing { BG } else { RED.gamma_multiply(0.85) };
+        for k in 0..n {
+            let part = (c.offset + c.len * k / n, c.offset + c.len * (k + 1) / n);
+            let half = (c.crest(&t.media, part) * 1.6).clamp(0.04, 1.) * wave.height() / 2.;
+            p.vline(
+                wave.left() + k as f32 * 2.,
+                wave.center().y - half..=wave.center().y + half,
+                Stroke::new(1., ink),
+            );
+        }
+        return;
+    }
     let first = c.offset as usize / PEAK;
     let last = ((c.offset + c.len) as usize / PEAK + 1).min(t.media.peaks.len());
     if first >= last {

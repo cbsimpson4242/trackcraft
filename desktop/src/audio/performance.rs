@@ -179,7 +179,7 @@ impl Bank {
         Ok(Self {
             track,
             slots: bank(&new.lane),
-            clips: new.lane.clips.clone(),
+            clips: new.laid().into_owned(),
             follow: new.lane.follow,
             reel,
             notes,
@@ -430,6 +430,19 @@ pub(super) fn filled_slots(lane: &session::Lane) -> Vec<bool> {
         .collect()
 }
 
+/// A frame, and when it is at the speakers.
+#[derive(Clone, Copy, Debug)]
+pub struct Heard {
+    /// Performance frame. Keeps its fraction at any device rate.
+    pub frame: f64,
+    /// All that the device has asked for until then, whoever played, in frames
+    /// at the rate of the session. Nothing but the device moves this.
+    pub device: f64,
+    pub at: std::time::Instant,
+    /// Performance frames for each frame of the device.
+    pub pace: f64,
+}
+
 /// The frames a device has consumed, with the moment it asked for them.
 #[derive(Clone)]
 pub struct Clock {
@@ -455,8 +468,27 @@ impl Clock {
     /// the playback is on one.
     pub(super) fn beside(&self, at: i64, rate: u32) -> Option<f64> {
         let zero = self.stats.zero().filter(|_| self.rate == rate)?;
-        let frames = (at - zero as i64) as f64 * RATE as f64 / rate as f64;
+        let frames = (at - zero) as f64 * RATE as f64 / rate as f64;
         Some(self.start as f64 + frames - self.intro as f64)
+    }
+    /// The same frame, and when it is at the speakers, as the device tells.
+    #[allow(dead_code)]
+    pub fn heard(&self) -> Option<Heard> {
+        let (frames, at, call) = self.stats.pulse.read_call()?;
+        let (rate, own) = (self.rate as f64, RATE as f64);
+        let since = at.saturating_duration_since(call.at).as_secs_f64();
+        Some(Heard {
+            frame: self.start as f64 + frames as f64 * own / rate - self.intro as f64,
+            device: call.asked as f64 * own / rate + since * own,
+            at: at + std::time::Duration::from_secs_f64(call.ahead as f64 / rate),
+            pace: 1. + self.stats.steer.load(Relaxed) as f64 * 1e-9,
+        })
+    }
+    /// Seconds of sound that the device has got already, but not played.
+    #[allow(dead_code)]
+    pub fn ahead(&self) -> f64 {
+        let call = self.stats.pulse.read_call();
+        call.map_or(0., |(_, _, c)| c.ahead as f64 / self.rate as f64)
     }
     /// The same at some moment near now, also before the start.
     pub fn count_at(&self, at: std::time::Instant) -> Option<f64> {
@@ -1016,10 +1048,11 @@ impl Source {
             let notes = self.notes.as_mut().context("Missing notes")?;
             if self.instrument {
                 dst.fill(0.);
-                let midi = self.heard.take(start, end, &self.players);
+                let (midi, long) = self.heard.take(start, end, &self.players);
                 let host = self.host.as_mut().context("Missing instrument host")?;
                 let feed = plugins::Feed {
                     midi,
+                    long,
                     lifts: &notes.lifts,
                     now: (start + shift) as i64,
                     ..Default::default()

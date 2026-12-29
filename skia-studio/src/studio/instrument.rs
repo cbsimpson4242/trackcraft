@@ -752,9 +752,45 @@ impl Studio {
         status: &str,
         change: impl FnOnce(&mut Sequence, &mut Bank) -> Result<()>,
     ) -> Result<()> {
-        if self.own_edit(status, change)? {
-            self.midi_arm();
+        if !self.way().path().is_empty() {
+            // A chain has an instrument of its own, and none of the notes.
+            if self.own_edit(status, change)? {
+                self.midi_arm();
+            }
+            return Ok(());
         }
+        // Notes are those of the open clip.
+        let (now, own) = self.own_sequence()?;
+        let before = Sequence {
+            // Its samples are numbered as they are in `own`.
+            patch: now.patch,
+            ..self.sheet_notes()?
+        };
+        let place = self.sheet_place();
+        let (mut seq, mut bank) = (before.clone(), own.clone());
+        change(&mut seq, &mut bank)?;
+        if seq == before && bank.len() == own.len() {
+            self.status = "Nothing to change".into();
+            return Ok(());
+        }
+        self.midi_apply(status, |s, i| {
+            let old = s.tracks[i].sequence()?;
+            let whole = Sequence {
+                notes: old.notes,
+                phrases: old.phrases,
+                bars: old.bars,
+                ..seq.clone()
+            };
+            s.put_own(i, session::rig::Way::default(), whole, bank)?;
+            if (&seq.notes, seq.bars) == (&before.notes, before.bars) {
+                return Ok(());
+            }
+            let place = place.context("Select a clip of this track first")?;
+            let l = &s.tracks[i].lane;
+            let (voice, swing) = (l.voice, l.swing);
+            midi::sheet::put(s, i, place, seq, voice, swing, &[]).map(|_| ())
+        })?;
+        self.midi_arm();
         Ok(())
     }
     fn patch_edit(
@@ -820,7 +856,7 @@ impl Studio {
         // The older sampler hands its one sample on.
         let old = match (kind, seq.sample) {
             (Some(Kind::Sampler), Some(s)) => {
-                let data = session::sequence::read_frames(&t.media.path, seq.frames(), s.len)?;
+                let data = t.media.samples(seq.frames(), s.len)?;
                 Some((bank::keep(&data)?, s))
             }
             _ => None,

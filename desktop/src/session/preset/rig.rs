@@ -541,6 +541,7 @@ impl Session {
                 bpm: q.bpm,
                 bars: q.bars,
                 notes: std::mem::take(&mut q.notes),
+                phrases: std::mem::take(&mut q.phrases),
                 fx: std::mem::take(&mut q.fx),
                 seed: q.seed,
                 straight: q.straight,

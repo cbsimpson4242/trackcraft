@@ -212,8 +212,9 @@ fn every_control_takes_focus_and_both_directions() -> Result<()> {
     a.envelope.selected.clear();
     a.envelope.param = Param::Gain;
     a.envelope.bus = None;
-    for (n, want) in ["Hold", "Curve", "Linear", "Curve"].iter().enumerate() {
-        a.curve_control(Control::Shape, if n < 3 { 1 } else { -1 })?;
+    let shapes = ["Hold", "Curve", "S-shape", "Linear", "S-shape"];
+    for (n, want) in shapes.iter().enumerate() {
+        a.curve_control(Control::Shape, if n < 4 { 1 } else { -1 })?;
         a.curve_refresh();
         assert_eq!(a.curve_page().shape, *want, "after {gain:?}");
     }
@@ -223,6 +224,8 @@ fn every_control_takes_focus_and_both_directions() -> Result<()> {
 #[test]
 fn the_chooser_filters_adds_and_removes_curves() -> Result<()> {
     let mut a = app()?;
+    // The instrument of the notes has curves as well once they are in clips.
+    a.now.session = a.now.session.phrased()?;
     a.now.session.tracks[0].lane.sound = sound::Patch::preset(2);
     let bus = a.now.session.routing.add("Verb")?;
     keys(&mut a, &[Key::Choose])?;
@@ -770,5 +773,110 @@ fn a_clip_has_curves_of_its_own() -> Result<()> {
     a.curve_control(Control::Remove, 1)?;
     a.curve_refresh();
     assert!(a.curve_page().rows.is_empty());
+    Ok(())
+}
+
+/// A bar of notes that goes round four times, from the second bar on.
+fn turning() -> Result<Studio> {
+    const FULL: u64 = 96_000;
+    let mut seq = session::Sequence::new(120, 2);
+    let note = |k: u32| session::Note {
+        tick: k * session::PPQ,
+        key: 60 + k as u8,
+        len: 400,
+        velocity: 100,
+        expression: Default::default(),
+        ops: Default::default(),
+    };
+    seq.notes = (0..4).map(note).collect();
+    let t = session::sequence_track("Keys".into(), seq, session::Voice::Saw, 0, &[])?;
+    let mut s = Session {
+        tracks: vec![t],
+        bpm: 120.into(),
+        ..Session::default()
+    };
+    s.use_phrases(0)?;
+    let turn = session::clips::Looping::Ticks(0, session::BAR);
+    s.loop_clips(&[(0, 0)], turn)?;
+    let c = &mut s.tracks[0].lane.clips[0];
+    (c.start, c.offset, c.len) = (FULL, 0, FULL * 4);
+    let mut a = Studio::from_session(s, "Turning".into());
+    a.keyboard(PAGE)?;
+    a.snap = false;
+    (a.start, a.span) = (0, FULL * 8);
+    a.hits = vec![graph()];
+    a.envelope.clip = true;
+    let p = vec![
+        Point::new(FULL, 0.2, Shape::Linear),
+        Point::new(FULL * 3 / 2, 0.8, Shape::Linear),
+    ];
+    auto::store(&mut a.now.session, Owner::Clip(0, 0), &Param::Pan, p)?;
+    a.envelope.param = Param::Pan;
+    Ok(a)
+}
+#[test]
+fn a_clip_that_repeats_is_edited_in_its_first_round_wherever_it_is_touched() -> Result<()> {
+    const FULL: u64 = 96_000;
+    let mut a = turning()?;
+    let clip = Owner::Clip(0, 0);
+    let now = |a: &Studio| lane(a, clip, &Param::Pan);
+    a.curve_refresh();
+    let all = a.envelope.page.heard.clone().expect("repeats");
+    assert_eq!(all.again, Some(FULL * 2));
+    assert_eq!(all.turns, [FULL * 2, FULL * 3, FULL * 4]);
+    // The value under the playhead is the one that is heard.
+    for round in 1..5 {
+        near(a.curve_at(clip, &Param::Pan, round * FULL + FULL / 4), 0.5);
+    }
+    // A hundred pixels are a bar. The third round has the point in its middle.
+    let y = |v: f32| 200. * (1. - v);
+    a.press(350., y(0.8))?;
+    assert_eq!(a.envelope.selected, [FULL * 3 / 2]);
+    a.motion(375., y(0.6));
+    a.release()?;
+    assert_eq!(times(&now(&a)), [FULL, FULL * 7 / 4]);
+    near(now(&a)[1].value, 0.6);
+    assert_eq!(a.undo.len(), 1);
+    a.curve_refresh();
+    // No point leaves the round that it can be seen in.
+    a.press(375., y(0.6))?;
+    a.motion(700., y(0.6));
+    a.release()?;
+    assert_eq!(times(&now(&a)), [FULL, FULL * 2 - 1]);
+    a.action(Undo)?;
+    a.envelope.selected.clear();
+    a.curve_refresh();
+    // A click in the fourth round adds a point, and N does at the playhead.
+    a.press(450., y(0.9))?;
+    a.release()?;
+    assert_eq!(times(&now(&a)), [FULL, FULL * 3 / 2, FULL * 7 / 4]);
+    a.cursor = FULL * 4 + FULL / 4;
+    keys(&mut a, &[Key::Insert])?;
+    assert_eq!(a.envelope.selected, [FULL * 5 / 4]);
+    assert_eq!(now(&a).len(), 4);
+    // The point under the playhead is the one of the first round.
+    a.envelope.selected.clear();
+    keys(&mut a, &[Key::Raise(1), Key::Delete])?;
+    assert_eq!(now(&a).len(), 3);
+    a.press(449., y(0.9))?;
+    a.release()?;
+    a.adjust_at(450., y(0.9), -1)?;
+    assert_eq!(times(&now(&a)), [FULL, FULL * 7 / 4]);
+    Ok(())
+}
+#[test]
+fn an_s_is_one_of_the_shapes_to_choose() -> Result<()> {
+    let mut a = turning()?;
+    a.envelope.selected = vec![96_000];
+    let mut seen = vec![];
+    for _ in 0..4 {
+        a.curve_control(Control::Shape, 1)?;
+        a.curve_refresh();
+        seen.push(a.envelope.page.shape.clone());
+    }
+    assert_eq!(seen, ["Hold", "Curve", "S-shape", "Linear"]);
+    a.curve_control(Control::Shape, -1)?;
+    let first = lane(&a, Owner::Clip(0, 0), &Param::Pan)[0].shape;
+    assert_eq!(first, Shape::Smooth(0.5, 0., 1.));
     Ok(())
 }

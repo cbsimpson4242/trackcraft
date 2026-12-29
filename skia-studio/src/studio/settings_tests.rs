@@ -54,6 +54,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Other folders",
             "Remove folder",
             "Creator",
+            "Sync",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;

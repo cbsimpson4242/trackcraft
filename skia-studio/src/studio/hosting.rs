@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The page about how a plug-in runs: what it shares its process with, and how
+//! it is brought back.
+use super::*;
+use crate::{
+    audio::plugins::{
+        live::{self, Status},
+        Apart, Plugin, Rules,
+    },
+    bridge::Tool,
+};
+
+const WAIT: &str = "Stop playback first: plug-ins start again for this";
+
+/// The names of some plug-ins, or how many there are of them.
+fn few(names: &[String]) -> String {
+    match names {
+        [] => "Nothing".into(),
+        [a] => a.clone(),
+        [a, b] => format!("{a}, {b}"),
+        all => format!("{} others", all.len()),
+    }
+}
+/// The one before or after, with ends that meet.
+pub(super) fn turned<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+    let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
+    all[(at + d).rem_euclid(all.len() as i32) as usize]
+}
+
+impl Studio {
+    /// How plug-ins are kept apart here. Read once, as only this changes it.
+    pub(super) fn plugin_rules(&self) -> &Rules {
+        self.hosted.rules.get_or_init(Rules::load)
+    }
+    /// Plug-ins of the project that have stopped.
+    pub(super) fn plugins_stopped(&self) -> Vec<u64> {
+        let all = self.now.session.seats().into_iter().map(|x| x.2.uid());
+        all.filter(|uid| live::find(*uid).is_some_and(|i| matches!(i.status(), Status::Failed(_))))
+            .collect()
+    }
+    pub(super) fn hosting_tools(&self, p: &Plugin, out: &mut Vec<Tool>) {
+        let rules = self.plugin_rules();
+        let own = rules.own(p);
+        let others = live::find(p.uid()).map_or(vec![], |i| i.others());
+        let others: Vec<String> = others.into_iter().map(|o| o.1).collect();
+        let stopped = self.plugins_stopped().len();
+        out.extend([
+            tool(
+                "Process",
+                "This plug-in",
+                own.map_or("As all others".into(), |a| a.name().to_string()),
+                own.is_some(),
+            ),
+            tool("Process", "All others", rules.all.name(), false),
+            tool("Process", "Shared with", few(&others), !others.is_empty()),
+            tool(
+                "Process",
+                "Bring back",
+                match stopped {
+                    0 => "None stopped".into(),
+                    n => format!("{n} stopped"),
+                },
+                stopped > 0,
+            ),
+            tool(
+                "Playing",
+                "Bypass",
+                match (self.plugin_bypassed(p), p.own_bypass()) {
+                    (true, Some(_)) => "On, by itself",
+                    (true, None) => "On",
+                    (false, _) => "Off",
+                },
+                self.plugin_bypassed(p),
+            ),
+        ]);
+        self.window_tools(p, out);
+    }
+    /// Whether a plug-in lets through what it gets: by its own switch, or
+    /// because it is switched off here.
+    fn plugin_bypassed(&self, p: &Plugin) -> bool {
+        let s = &self.now.session;
+        let seat = s.seat_of(p.uid());
+        let off = s.seats().iter().any(|x| Some(x.0) == seat && !x.1);
+        let own = p.own_bypass().zip(seat).and_then(|(x, seat)| {
+            let param = hosted::address(seat, p, x.id);
+            self.param_now(seat.owner, &param)
+        });
+        off || own.is_some_and(|x| x >= 0.5)
+    }
+    /// Bypass a plug-in, or let it work again. One with a switch of its own does
+    /// that itself: it goes on running and is as late as ever, so that nothing
+    /// moves. Any other is switched off, and the mix no longer waits for it.
+    pub(super) fn plugin_bypass(&mut self, uid: u64) -> Result<()> {
+        let s = &self.now.session;
+        let seat = s.seat_of(uid).context("This plug-in is gone")?;
+        let p = s.plugin(seat).context("This plug-in is gone")?.clone();
+        let on = s.seats().iter().any(|x| x.0 == seat && x.1);
+        let now = self.plugin_bypassed(&p);
+        match p.own_bypass() {
+            Some(x) if on => {
+                let param = hosted::address(seat, &p, x.id);
+                self.param_moved(seat.owner, param, f32::from(!now))?;
+            }
+            _ => self.plugin_power(seat, !on)?,
+        }
+        self.status = match (now, p.own_bypass().is_some() && on) {
+            (true, _) => format!("{} works again", p.name()),
+            (false, true) => format!("{} bypasses itself and keeps its latency", p.name()),
+            (false, false) => format!("{} is switched off", p.name()),
+        };
+        Ok(())
+    }
+    pub(super) fn plugin_bypass_now(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let shown = self.hosted_seat().context(hosted::NONE)?.2.uid();
+        self.plugin_bypass(shown)
+    }
+    pub(super) fn hosting_tool(&mut self, p: &Plugin, k: usize, d: i32) -> Result<()> {
+        match k {
+            2 => {
+                let mut all = vec![None];
+                all.extend(Apart::ALL.map(Some));
+                let to = turned(&all, self.plugin_rules().own(p), d);
+                self.plugin_apart(Some(p), to)
+            }
+            3 => {
+                let to = turned(&Apart::ALL, self.plugin_rules().all, d);
+                self.plugin_apart(None, Some(to))
+            }
+            4 => {
+                let others = live::find(p.uid()).map_or(vec![], |i| i.others());
+                let names: Vec<_> = others.into_iter().map(|o| o.1).collect();
+                self.status = match names.is_empty() {
+                    true => format!("{} shares its process with nothing else", p.name()),
+                    false => format!("In the same process: {}", names.join(", ")),
+                };
+                Ok(())
+            }
+            5 => self.plugins_bring_back(),
+            6 => self.plugin_bypass(p.uid()),
+            7..=10 => self.window_tool(p, k - 7, d),
+            _ => anyhow::bail!("Unknown control"),
+        }
+    }
+    /// Choose what plug-ins share their processes with: one of them, or all that
+    /// have no choice of their own. Those that run start again where they
+    /// belong, with the settings that they had.
+    pub(super) fn plugin_apart(&mut self, p: Option<&Plugin>, to: Option<Apart>) -> Result<()> {
+        ensure!(self.play.is_none(), WAIT);
+        let before = self.plugin_rules().clone();
+        let now = match p {
+            Some(p) => Rules::set_own(p, to),
+            None => Rules::set_all(to.unwrap_or_default()),
+        }
+        .context("The choice could not be kept")?;
+        let seats = self.now.session.seats();
+        let other = seats.iter().filter(|x| before.of(x.2) != now.of(x.2));
+        let other: Vec<u64> = other.map(|x| x.2.uid()).collect();
+        let other: Vec<u64> = other
+            .into_iter()
+            .filter(|uid| live::find(*uid).is_some())
+            .collect();
+        self.hosted_flush();
+        self.hosted.rules = now.into();
+        self.plugins_again(&other)?;
+        let rules = self.plugin_rules();
+        let means = p.map_or(rules.all, |p| rules.of(p));
+        self.status = format!("{}   •   {}", means.name(), means.risk());
+        Ok(())
+    }
+    /// Start every plug-in again that has stopped.
+    pub(super) fn plugins_bring_back(&mut self) -> Result<()> {
+        ensure!(!self.live.running, commands::LIVE);
+        ensure!(!self.capturing(), commands::TAKING);
+        let all = self.plugins_stopped();
+        ensure!(!all.is_empty(), "No plug-in has stopped");
+        self.plugins_restore(&all)?;
+        self.plugins_again(&all)?;
+        self.status = format!("{} loading again", arrange::count(all.len(), "plug-in"));
+        Ok(())
+    }
+    pub(super) fn stopped_refusal(&self) -> Option<&'static str> {
+        self.plugins_stopped()
+            .is_empty()
+            .then_some("No plug-in has stopped")
+    }
+}

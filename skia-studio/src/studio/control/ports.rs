@@ -546,6 +546,10 @@ impl Ports {
         all.sort_by_key(|h| h.at);
         all
     }
+    /// The places of the ports, whether something is there or not.
+    pub fn slots(&self) -> std::ops::Range<usize> {
+        0..self.open.len()
+    }
     /// Exclusive messages of one port.
     pub fn system(&self, slot: usize) -> Vec<Vec<u8>> {
         let open = self.open.get(slot).and_then(Option::as_ref);

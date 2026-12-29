@@ -708,7 +708,7 @@ fn note_effects_and_pads_are_deactivated_on_their_pages() -> Result<()> {
     a.midi_effects_for_test([Effect::Echo])?;
     let (mix, lane) = (
         render(&a.now.session)?,
-        a.now.session.tracks[0].lane.clone(),
+        a.now.session.phrased()?.tracks[0].lane.clone(),
     );
     assert!(mix.iter().any(|x| *x != 0.));
     a.midi.fx.page = Some(super::super::notefx::Page::Devices);

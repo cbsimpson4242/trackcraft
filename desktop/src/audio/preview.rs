@@ -115,6 +115,15 @@ impl Port {
             }
         }
     }
+    /// The output counts its frames in another way from here on. What waits for
+    /// a beat does so at the place where that was.
+    pub fn recount(&mut self, was: u64, is: u64) {
+        let there = |at: u64| at.saturating_sub(was) + is;
+        if let Some(g) = &mut self.now {
+            g.at = there(g.at);
+            g.later = g.later.map(there);
+        }
+    }
     /// Wait for so many frames of what sounds now. A test asks for them faster
     /// than any output.
     #[cfg(test)]

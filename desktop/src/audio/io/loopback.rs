@@ -188,10 +188,10 @@ impl Probe {
             Stage::Listen { player, _plug } => {
                 ensure!(!player.failed.load(Relaxed), "The output was lost");
                 let place = || {
-                    let ear = self.line.zero()? as i64 + self.drain.began()? as i64;
+                    let ear = self.line.zero()? + self.drain.began()? as i64;
                     // Where the first frame that went out would be in what came
                     // in, if it took no time at all.
-                    Some(player.born()? as i64 - gap? - ear)
+                    Some(player.born()? - gap? - ear)
                 };
                 match place() {
                     Some(from)

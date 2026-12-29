@@ -24,6 +24,9 @@ const CLOSEST: f64 = 256.;
 const REACH: f32 = 6.;
 /// Most source frames read at once for drawing. Wider views use peaks.
 const DETAIL: u64 = 1 << 19;
+/// Samples, and pieces of audio, that are kept for drawing at most.
+const HELD: usize = 1 << 23;
+const PIECES: usize = 2_048;
 const GRIDS: [(f64, &str); 7] = [
     (4., "1/1"),
     (1., "1/4"),
@@ -34,7 +37,7 @@ const GRIDS: [(f64, &str); 7] = [
     (0.125, "1/32"),
 ];
 /// Loudness targets in LUFS.
-const TARGET: f64 = -14.;
+pub(super) const TARGET: f64 = -14.;
 
 const FITTING: &str = "Fitting audio to the tempo";
 
@@ -222,19 +225,21 @@ enum Grab {
 /// session only if what it was made from is still there.
 type Apply = Box<dyn FnOnce(&mut Revision) -> Result<()> + Send>;
 type Work = Box<dyn FnOnce(&Session, &Progress) -> Result<Apply> + Send>;
-struct Task {
-    work: Work,
+pub(super) struct Task {
+    pub work: Work,
     /// For the progress line, and for the status once it is done.
-    doing: &'static str,
-    done: String,
+    pub doing: &'static str,
+    pub done: String,
     /// The clip as it was, and the map to show for it until then.
-    shown: Option<(Audio, Warp)>,
+    pub shown: Option<(Audio, Warp)>,
     /// An arrangement whose tempo its audio is being fitted to.
-    tempo: Option<Revision>,
+    pub tempo: Option<Revision>,
 }
 struct Running {
     handle: JoinHandle<Result<Apply>>,
     progress: Arc<Progress>,
+    /// Audio of the tracks as the work began.
+    media: Vec<Arc<session::Media>>,
     doing: &'static str,
     done: String,
     shown: Option<(Audio, Warp)>,
@@ -264,7 +269,7 @@ pub struct Wave {
     pub start: f64,
     pub span: f64,
     /// The view covers the whole clip and keeps doing so.
-    whole: bool,
+    pub(super) whole: bool,
     pub cursor: f64,
     /// Selected warp marker, as its source frame.
     pub marker: Option<u64>,
@@ -276,7 +281,7 @@ pub struct Wave {
     pub grid: usize,
     pub strength: u8,
     /// Strength when its drag began.
-    before: u8,
+    pub(super) before: u8,
     /// Repeat the marked region while looping.
     pub looping: bool,
     /// Consecutive clips of a track that range edits cover: (track, from, to).
@@ -298,7 +303,8 @@ pub struct Wave {
     /// How long an edit may hold up the window before it moves to the
     /// background.
     pub patience: Duration,
-    samples: RefCell<Samples>,
+    /// The last pieces of audio that were drawn, newest last.
+    samples: RefCell<VecDeque<Samples>>,
 }
 impl Default for Wave {
     fn default() -> Self {
@@ -367,6 +373,9 @@ impl Wave {
             start: self.start,
             span: self.span.max(CLOSEST),
         }
+    }
+    pub(super) fn grid_step(&mut self, d: i32) {
+        self.grid = (self.grid as i32 + d).clamp(0, GRIDS.len() as i32 - 1) as usize;
     }
     pub fn grid_name(&self) -> &'static str {
         GRIDS[self.grid].1
@@ -463,28 +472,42 @@ impl Wave {
         if low >= high {
             return out;
         }
-        let mut kept = self.samples.borrow_mut();
+        let mut all = self.samples.borrow_mut();
         let fine = high - low <= DETAIL;
         if fine {
-            let have = kept.from..kept.from + kept.data.len() as u64 / 2;
-            let same = kept.media.as_ref().is_some_and(|m| Arc::ptr_eq(m, media));
-            if !same || !have.contains(&low) || high > have.end {
+            let has = |s: &Samples| {
+                let have = s.from..s.from + s.data.len() as u64 / 2;
+                let same = s.media.as_ref().is_some_and(|m| Arc::ptr_eq(m, media));
+                same && have.contains(&low) && high <= have.end
+            };
+            // Every event of a clip has a piece of its own.
+            if let Some(i) = all.iter().rposition(has) {
+                if let Some(s) = all.remove(i) {
+                    all.push_back(s);
+                }
+            } else {
                 // Some room on both sides, so scrolling reads rarely.
                 let room = ((high - low) / 2).min(DETAIL / 4);
                 let from = low.saturating_sub(room);
                 let len = (high + room).min(media.frames) - from;
                 match media.samples(from, len) {
                     Ok(data) => {
-                        *kept = Samples {
+                        all.push_back(Samples {
                             media: Some(media.clone()),
                             from,
                             data,
+                        });
+                        let mut held: usize = all.iter().map(|s| s.data.len()).sum();
+                        while all.len() > 1 && (held > HELD || all.len() > PIECES) {
+                            held -= all.pop_front().map_or(0, |s| s.data.len());
                         }
                     }
                     Err(_) => return out,
                 }
             }
         }
+        let none = Samples::default();
+        let kept = all.back().unwrap_or(&none);
         for (i, y) in out.iter_mut().enumerate() {
             let (a, b) = (edges[i].min(edges[i + 1]), edges[i].max(edges[i + 1]));
             if b <= 0. || a >= media.frames as f64 {
@@ -530,20 +553,20 @@ impl Wave {
             ((self.start + self.span - a) / all).clamp(0., 1.),
         )
     }
-    fn clamp(&mut self, (a, b): (f64, f64)) {
+    pub(super) fn clamp(&mut self, (a, b): (f64, f64)) {
         let room = (b - a) * 0.02;
         let (a, b) = (a - room, b + room);
         self.span = self.span.clamp(CLOSEST, (b - a).max(CLOSEST));
         self.start = self.start.clamp(a, (b - self.span).max(a));
     }
-    fn zoom(&mut self, factor: f64, at: f64, limits: (f64, f64)) {
+    pub(super) fn zoom(&mut self, factor: f64, at: f64, limits: (f64, f64)) {
         let share = (at - self.start) / self.span;
         self.span = (self.span * factor).max(CLOSEST);
         self.start = at - share * self.span;
         self.whole = false;
         self.clamp(limits);
     }
-    fn reveal(&mut self, t: f64, limits: (f64, f64)) {
+    pub(super) fn reveal(&mut self, t: f64, limits: (f64, f64)) {
         if t < self.start || t > self.start + self.span {
             self.start = t - self.span * 0.2;
             self.clamp(limits);
@@ -613,7 +636,7 @@ struct Scene {
 impl Studio {
     /// Whether the Notes tab shows this editor instead of notes.
     pub fn wave_shown(&self) -> bool {
-        self.tab == Tab::Notes && self.wave_clip().is_some()
+        self.tab == Tab::Notes && (self.wave_clip().is_some() || self.events_shown())
     }
     /// Whether it takes keys now.
     pub fn wave_ready(&self) -> bool {
@@ -683,7 +706,7 @@ impl Studio {
     // ------------------------------------------------------- background work
 
     /// Run work away from the window. Short work is done when this returns.
-    fn wave_submit(&mut self, task: Task) -> Result<()> {
+    pub(super) fn wave_submit(&mut self, task: Task) -> Result<()> {
         ensure!(!self.live.running, "Stop the performance before editing");
         ensure!(
             !self.recording() && !self.midi_recording(),
@@ -709,7 +732,8 @@ impl Studio {
             return Ok(());
         };
         let progress = Arc::new(Progress::default());
-        let (session, shared) = (self.now.session.clone(), progress.clone());
+        let (session, shared) = (self.now.session.phrased()?, progress.clone());
+        let media = session.tracks.iter().map(|t| t.media.clone()).collect();
         let work = task.work;
         let handle = std::thread::Builder::new()
             .name("clip edit".into())
@@ -717,6 +741,7 @@ impl Studio {
         self.wave.running = Some(Running {
             handle,
             progress,
+            media,
             doing: task.doing,
             done: task.done,
             shown: task.shown,
@@ -745,6 +770,15 @@ impl Studio {
         };
         let base = self.now.clone();
         let mut draft = base.clone();
+        draft.session.use_phrases_everywhere()?;
+        // Notes that were rendered anew for clips of their own are the same as
+        // those the work began with.
+        let tracks = draft.session.tracks.iter_mut().zip(&base.session.tracks);
+        for ((t, old), new) in tracks.zip(r.media) {
+            if !Arc::ptr_eq(&t.media, &old.media) {
+                t.media = new;
+            }
+        }
         if let Err(e) = apply(&mut draft) {
             self.wave.queue.clear();
             return Err(e);
@@ -813,7 +847,9 @@ impl Studio {
         done: impl Into<String>,
     ) -> Result<()> {
         let done = done.into();
-        self.any_clip()?;
+        if self.any_clip()?.reel.is_some() || self.events_shown() {
+            return self.events_warp(edit, doing, done);
+        }
         if edit != Edit::Reset {
             let (edit, done) = (edit.clone(), done.clone());
             if self.print_first(move |a| a.wave_warp(edit, doing, done))? {
@@ -836,8 +872,11 @@ impl Studio {
         let (track, clip) = (self.now.track, self.now.clip);
         self.wave_submit(Task {
             work: Box::new(move |s, progress| {
+                let turned = edit == Edit::Reverse;
                 let done = s.warped(track, clip, &[edit], progress)?;
-                Ok(Box::new(move |r: &mut Revision| r.session.adopt(done)))
+                Ok(Box::new(move |r: &mut Revision| {
+                    r.session.adopt_along(done, (track, clip), turned)
+                }))
             }),
             doing,
             done,
@@ -930,7 +969,8 @@ impl Studio {
             // What was under the pointer left with the clip.
             self.hover = self.hover.filter(|h| !matches!(h, Wave(_)));
         }
-        if let Ok(s) = self.wave_scene() {
+        let scene = self.wave_scene().ok().filter(|_| !self.events_shown());
+        if let Some(s) = scene {
             let len = s.w.len() as f64;
             if self.wave.whole {
                 let room = len * 0.01;
@@ -1368,6 +1408,9 @@ impl Studio {
     }
     /// Wheel over the editor. False if the pointer is elsewhere.
     pub fn wave_wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> bool {
+        if self.events_wheel(x, y, across, up) {
+            return true;
+        }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Wave(p)) if !matches!(p, Part::Do(_) | Part::Knob(_)) => p,
             _ => return false,
@@ -1422,6 +1465,9 @@ impl Studio {
     /// Cursor shape over, or dragging in, the editor: see `run` in the shell.
     pub fn wave_pointer(&self) -> Option<roll::Pointer> {
         use roll::Pointer::*;
+        if let Some(p) = self.events_pointer() {
+            return Some(p);
+        }
         let held = self.drag.as_ref().map(|d| d.hit.action);
         let Some(Wave(part)) = held.or(self.hover) else {
             return None;
@@ -1577,15 +1623,19 @@ impl Studio {
     }
     /// The same on the sampler, where every key plays a part of one sample.
     pub(super) fn wave_kit_as(&mut self, how: Slices, sampler: bool) -> Result<()> {
+        self.wave_kit_of(self.wave_cut(how), sampler)
+    }
+    /// The same, cut wherever is said.
+    pub(super) fn wave_kit_of(&mut self, cut: Cut, sampler: bool) -> Result<()> {
         self.any_clip()?;
-        if self.print_first(move |a| a.wave_kit_as(how, sampler))? {
+        if self.print_first(move |a| a.wave_kit_of(cut, sampler))? {
             return Ok(());
         }
         ensure!(
             self.now.session.tracks.len() < session::MAX_TRACKS,
             "Track limit reached"
         );
-        let (track, clip, cut) = (self.now.track, self.now.clip, self.wave_cut(how));
+        let (track, clip) = (self.now.track, self.now.clip);
         self.wave_submit(Task {
             work: Box::new(move |s, progress| {
                 let mut s = s.clone();
@@ -2220,8 +2270,7 @@ impl Studio {
                 _ => anyhow::bail!("Formants need Stretch mode, gap filling needs Slice"),
             },
             Key::Grid(d) => {
-                self.wave.grid =
-                    (self.wave.grid as i32 + d as i32).clamp(0, GRIDS.len() as i32 - 1) as usize;
+                self.wave.grid_step(i32::from(d));
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Quantize => {

@@ -71,6 +71,8 @@ impl Lane {
         for list in self.curve_lists() {
             list.retain_mut(|c| turn(&mut c.param));
         }
+        // Lanes go along. One without a curve is no loss.
+        self.strands.rename(|p| to(p).map(|new| *p = new).is_some());
         for m in &mut self.modulation.list {
             m.routes.retain_mut(|r| turn(&mut r.to));
         }
@@ -120,6 +122,7 @@ impl Track {
         let mut new = outer.clone();
         let Self { mut lane, bank, .. } = inner;
         unlead(&mut new.lane.curves, id, std::mem::take(&mut lane.curves));
+        new.lane.strands.unlead(id, std::mem::take(&mut lane.strands));
         let clips = std::mem::take(&mut lane.clips);
         for (to, from) in new.lane.clips.iter_mut().zip(clips) {
             unlead(&mut to.curves, id, from.curves);
@@ -133,7 +136,7 @@ impl Track {
         // What it only had from around it.
         let (q, old) = (lane.sequence.as_mut(), was.sequence.as_ref());
         let (q, old) = q.zip(old).context("This layer has no instrument")?;
-        q.notes.clear();
+        q.clear_notes();
         (q.bpm, q.bars, q.seed, q.straight) = (old.bpm, old.bars, old.seed, old.straight);
         lane.swing = was.swing;
         lane.routing = was.routing;
@@ -214,7 +217,7 @@ impl Track {
         let mut inner = Lane::cell(name);
         inner.voice = std::mem::take(&mut l.voice);
         let mut own = q.clone();
-        own.notes.clear();
+        own.clear_notes();
         own.fx = Default::default();
         own.program = None;
         inner.sequence = Some(own);
@@ -321,6 +324,7 @@ impl Track {
             bpm: q.bpm,
             bars: q.bars,
             notes: std::mem::take(&mut q.notes),
+            phrases: std::mem::take(&mut q.phrases),
             seed: q.seed,
             straight: q.straight,
             program: q.program,

@@ -34,8 +34,14 @@ fn file() -> &'static Path {
 }
 /// One of them, approved for this test.
 pub(crate) fn studio(name: &str) -> Plugin {
-    let id = format!("org.trackcraft.studio.{name}");
-    let mut found = Plugin::inspect(file(), Some(&id), true).unwrap();
+    studio_of(file(), name)
+}
+pub(super) fn studio_of(file: &Path, name: &str) -> Plugin {
+    let id = match name.contains('.') || name.len() == 32 {
+        true => name.to_string(),
+        false => format!("org.trackcraft.studio.{name}"),
+    };
+    let mut found = Plugin::inspect(file, Some(&id), true).unwrap();
     let mut plugin = found.remove(0);
     plugin.renew();
     plugin

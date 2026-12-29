@@ -572,6 +572,7 @@ impl Engine {
             buf.fill(0.);
             c.source.deck.shift = shift;
             c.source.read(span.clone(), buf)?;
+            c.source.soft.run(buf);
             for (i, (y, x)) in dst.chunks_exact_mut(2).zip(buf.chunks_exact(2)).enumerate() {
                 let at = start + i as u64;
                 let m = c.strip.matrix(at, shift);
@@ -836,6 +837,16 @@ impl Source {
             }
         }
     }
+    /// How late the plug-ins and devices of the chains are, in all. Where that
+    /// changes the track goes on at another moment.
+    pub(super) fn tardiness(&mut self) -> usize {
+        let own = |s: &Source| {
+            let host = s.host.as_ref().map_or(0, plugins::Host::latency);
+            s.rack.latency() + host as usize
+        };
+        let cells = self.inner();
+        cells.map(|c| own(&c.source) + c.source.tardiness()).sum()
+    }
     /// How far ahead of the mix anything here reads the song.
     pub(super) fn foremost(&self) -> u64 {
         let cells = self.rig.iter().flat_map(|r| &r.cells);
@@ -912,6 +923,9 @@ impl Source {
             std::mem::swap(&mut self.mouth, &mut old.mouth);
             self.mouth.iter_mut().for_each(|m| m.resume());
         }
+        if !self.rack.take_over(&mut old.rack) {
+            self.soft.begin(self.rack.delay() + BLOCK);
+        }
         // Curves go on from where they are, on the same parameters.
         self.synth.adopt(&mut old.synth);
         let mut lines = vec![];
@@ -924,6 +938,12 @@ impl Source {
             }
         }
         let Some(rig) = &mut self.rig else { return };
+        for (ear, wait) in &mut rig.keys {
+            let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);
+            if let Some((_, o)) = before.find(|o| o.0 == *ear) {
+                wait.adopt(o, 0);
+            }
+        }
         for c in &mut rig.cells {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.cells);
             if let Some(o) = before.find(|o| o.id == c.id) {
@@ -932,6 +952,7 @@ impl Source {
                     .visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
                 c.strip.visit(&mut |l| automation::follow(l, &mut lines));
                 c.strip.gate = o.strip.gate;
+                c.wait.adopt(&mut o.wait, 0);
                 c.source.adopt(&mut o.source);
             } else {
                 // It joins what the track is playing.

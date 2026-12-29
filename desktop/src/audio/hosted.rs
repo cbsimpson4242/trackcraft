@@ -9,7 +9,7 @@
 use super::{
     automation::{Line, Param, Visit},
     notes::Notes,
-    plugins::{live, Host, Midi, Wanted},
+    plugins::{live, long::Long, Host, Midi, Wanted},
     sound::Wait,
     *,
 };
@@ -210,6 +210,8 @@ pub(super) struct Heard {
     /// Played by hand since the last block.
     live: Vec<[u8; 3]>,
     midi: Vec<Midi>,
+    /// Exclusive messages of the note effects.
+    long: Long,
     sent: Vec<Sent>,
 }
 impl Heard {
@@ -231,6 +233,10 @@ impl Heard {
             knobs: knobs.collect(),
             live: Vec::with_capacity(256),
             midi: Vec::with_capacity(MOST),
+            long: match lane.players.is_empty() {
+                true => Long::none(),
+                false => Long::default(),
+            },
             sent: Vec::with_capacity(MOST),
         }
     }
@@ -241,7 +247,7 @@ impl Heard {
         self.knobs.iter_mut().for_each(|k| k.last = None);
     }
     /// Everything besides notes for the timeline frames from `start` on.
-    pub fn take(&mut self, start: u64, end: u64, players: &[Player]) -> &[Midi] {
+    pub fn take(&mut self, start: u64, end: u64, players: &[Player]) -> (&[Midi], Option<&Long>) {
         self.midi.clear();
         self.midi
             .extend(self.live.drain(..).map(|data| Midi { at: 0, data }));
@@ -276,7 +282,13 @@ impl Heard {
             self.midi.extend_from_slice(&p.midi);
         }
         self.midi.sort_unstable_by_key(|m| m.at);
-        &self.midi
+        self.long.clear();
+        for p in players {
+            // What did not fit was counted where it came from.
+            self.long.add(p.host.said(), None);
+        }
+        let long = Some(&self.long).filter(|l| !l.is_empty());
+        (&self.midi, long)
     }
     /// Remember what a plug-in sent in the block from performance frame `base`.
     pub fn note(&mut self, host: &Host, base: u64) {
@@ -411,10 +423,26 @@ pub(super) fn longest(s: &Session, cycle: bool) -> u64 {
     }
     let all = s.seats().into_iter().filter(|x| x.1);
     let most = all.map(|(_, _, p)| p.rings()).max().unwrap_or(0);
-    most.min(MAX_FRAMES.saturating_sub(s.end()))
+    // Notes may ring on behind the last clip.
+    let held = s.tracks.iter().map(|t| t.overhang()).max().unwrap_or(0);
+    (most + held).min(MAX_FRAMES.saturating_sub(s.end()))
+}
+/// Tell which plug-ins are on the same track, for those that share a process
+/// with their neighbours.
+pub(super) fn neighbours(s: &Session) {
+    let mut last = None;
+    let mut all: Vec<Vec<u64>> = vec![];
+    for (seat, _, p) in s.seats() {
+        if last.replace(seat.owner) != Some(seat.owner) {
+            all.push(vec![]);
+        }
+        all.last_mut().into_iter().for_each(|t| t.push(p.uid()));
+    }
+    super::plugins::neighbours(all.into_iter());
 }
 /// Load every plug-in that is in use, all at once.
 pub(super) fn load(s: &Session) -> Vec<Arc<live::Instance>> {
+    neighbours(s);
     let seats = s.seats().into_iter().filter(|x| x.1);
     live::prepare(seats.map(|(seat, _, p)| {
         let track = match (seat.owner, seat.spot) {

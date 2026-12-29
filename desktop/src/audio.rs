@@ -39,9 +39,13 @@ const BLOCK: usize = 256;
 type Frame = [f32; 2];
 
 #[cfg(test)]
+mod clip_tests;
+#[cfg(test)]
 mod cue_tests;
 #[cfg(test)]
 pub(crate) mod device_tests;
+#[cfg(test)]
+pub(crate) mod event_tests;
 #[cfg(test)]
 mod follow_tests;
 #[cfg(test)]
@@ -51,6 +55,8 @@ mod launch_tests;
 #[cfg(test)]
 #[allow(dead_code)] // Classic has no tests of its editor.
 pub mod simulated;
+#[cfg(test)]
+mod repeat_tests;
 #[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
@@ -70,6 +76,7 @@ mod crew;
 mod deck;
 mod graph;
 mod guests;
+mod handover;
 #[allow(dead_code)] // Classic records nothing from plug-ins.
 pub mod hosted;
 #[allow(dead_code, unused_imports)]
@@ -114,6 +121,8 @@ mod stems;
 pub mod takes;
 pub mod wavetable;
 pub use deck::Launch;
+#[allow(unused_imports)]
+pub use handover::{Begin, BLEND};
 #[allow(unused_imports)]
 pub use hosted::Sent;
 pub use performance::automation as curve_value;
@@ -221,6 +230,8 @@ struct Source {
     prompt: bool,
     /// Another pad has choked it.
     cut: rig::Cut,
+    /// Without any length: how it begins where it goes on at another moment.
+    soft: sound::Wait,
 }
 
 impl Source {
@@ -353,7 +364,7 @@ impl Source {
             duck: false,
             told: None,
             reel: deck::Reel::new(media, live),
-            clips: lane.clips.clone(),
+            clips: t.laid().into_owned(),
             outside: None,
             asleep: lane.rest.track,
             hollow,
@@ -365,6 +376,7 @@ impl Source {
             base: 0,
             prompt: false,
             cut: rig::Cut::default(),
+            soft: sound::Wait::default(),
         }))
     }
     /// Everything that follows the song does so with the sound that is there:
@@ -408,6 +420,7 @@ impl Source {
         if let Some(inserts) = &mut self.inserts {
             inserts.process(dst, start);
         }
+        self.soft.run(dst);
         Ok(())
     }
     /// Something on this track listens to another one.
@@ -707,7 +720,8 @@ impl Graph {
     /// The same with a mix at least `lead` frames behind the cursor, for taking
     /// over from a graph that has already run so far ahead.
     fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
-        let marks = rest::Marks::of(s);
+        hosted::neighbours(s);
+        let mut marks = rest::Marks::of(s);
         let s = &*s.awake();
         let end = s.end();
         ensure!(start < end, "Move the cursor inside the arrangement");
@@ -845,6 +859,11 @@ impl Graph {
             // The outputs leave in time with the rack that the main one goes to.
             let ahead = s.rack.ahead();
             s.outs.iter_mut().for_each(|o| o.hold(ahead));
+        }
+        for (i, s) in sources.iter_mut().enumerate() {
+            let host = s.host.as_ref().map_or(0, |h| h.latency() as usize);
+            let host = host + s.tardiness();
+            marks.pace(i, [s.rack.delay(), s.rack.ahead(), host]);
         }
         let tail = hosted::longest(s, cycle);
         if tail > 0 {
@@ -1014,23 +1033,34 @@ struct Stats {
     full: AtomicBool,
     /// Device frames between a callback and the sound, as the device tells.
     late: AtomicU32,
-    /// One more than the frame of a shared device at which frame 0 was played
-    /// or heard. `zero` moves on with every frame that was missing since.
+    /// The frame of a shared device at which frame 0 was played or heard, and
+    /// `BIAS` more. `zero` moves on with every frame that was missing since.
     born: AtomicU64,
     zero: AtomicU64,
 }
 impl Stats {
-    fn sit(&self, at: u64) {
+    /// Frame `gone` of it is frame `at` of the device. Counts only once.
+    fn sit(&self, at: u64, gone: u64) {
         if self.born.load(Relaxed) == 0 {
-            self.zero.store(at + 1, Relaxed);
-            self.born.store(at + 1, Relaxed);
+            let zero = (at + Self::BIAS).saturating_sub(gone).max(1);
+            self.zero.store(zero, Relaxed);
+            self.born.store(zero, Relaxed);
         }
     }
-    fn born(&self) -> Option<u64> {
-        self.born.load(Relaxed).checked_sub(1)
+    /// All that has been played until now ends ahead of frame `at`.
+    fn moved(&self, at: u64) {
+        let zero = (at + Self::BIAS).saturating_sub(self.frames.load(Relaxed));
+        self.zero.store(zero.max(1), Relaxed);
     }
-    fn zero(&self) -> Option<u64> {
-        self.zero.load(Relaxed).checked_sub(1)
+    /// A playback that began late has its first frame before the device had.
+    const BIAS: u64 = 1 << 40;
+    fn born(&self) -> Option<i64> {
+        let born = self.born.load(Relaxed);
+        (born > 0).then(|| born as i64 - Self::BIAS as i64)
+    }
+    fn zero(&self) -> Option<i64> {
+        let zero = self.zero.load(Relaxed);
+        (zero > 0).then(|| zero as i64 - Self::BIAS as i64)
     }
     fn advance(&self, n: usize, peak: f32) {
         self.frames.fetch_add(n as u64, Relaxed);
@@ -1217,6 +1247,15 @@ struct Speaker {
     convert: Option<Resampler>,
     steer: steer::Steer,
     drained: bool,
+    /// The strand that notes played by hand and previews join.
+    cue: usize,
+    /// Tells hardware returns where silence took the place of the queue.
+    holes: Vec<io::rig::Holes>,
+    /// It has to begin at some moment, and others may follow it.
+    gate: Option<handover::Gate>,
+    relay: Option<Box<handover::Relay>>,
+    /// Goes with the device, not with the playback.
+    counter: pulse::Counter,
 }
 impl Speaker {
     /// `width` strands lie side by side in the queue.
@@ -1229,6 +1268,11 @@ impl Speaker {
             convert: None,
             steer: steer::Steer::new(width),
             drained: false,
+            cue: 0,
+            holes: vec![],
+            gate: None,
+            relay: None,
+            counter: Default::default(),
         }
     }
     /// The next frame of every strand, and how many of the mix it moves on by.
@@ -1244,44 +1288,106 @@ impl Speaker {
             convert.push(self.rx.pop().ok()?);
         }
     }
-    fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
-        let total = self.stats.frames.load(Relaxed);
-        self.stats.pulse.beat(total);
+    /// Hardware gives back what it was sent frame by frame, so the song stays
+    /// at the speed of the device then.
+    fn speed(&self) -> f64 {
+        match self.holes.is_empty() {
+            true => f64::from(self.stats.steer.load(Relaxed)) * 1e-9,
+            false => 0.,
+        }
+    }
+    /// What is played by hand or listened to joins its strand. A preview begins
+    /// at a frame of the mix, however fast that goes.
+    fn join(&mut self, now: u64, strands: &mut [Frame]) {
+        let keys = self.keys.as_mut().map(|k| k.frame());
+        let guest = self.guest.as_mut().map(|g| g.frame(now));
+        for own in keys.into_iter().chain(guest) {
+            let s = &mut strands[self.cue];
+            *s = [s[0] + own[0], s[1] + own[1]];
+        }
+    }
+    /// Before a stretch of a callback, with the frames of the mix until then.
+    fn attend(&mut self, total: u64) {
         if let Some(k) = &mut self.keys {
             k.drain();
         }
-        let speed = f64::from(self.stats.steer.load(Relaxed)) * 1e-9;
         if let Some(g) = &mut self.guest {
             g.drain(total);
         }
-        let (mut n, mut moved) = (0, 0);
+    }
+    /// Some frames in a row, over what is on its way out. `each` gets every
+    /// strand of one after another. Their first is frame `sat` of the device.
+    /// True if the queue ran dry before its end.
+    fn sound(
+        &mut self,
+        frames: usize,
+        at: std::time::Instant,
+        sat: u64,
+        mut fade: Option<handover::Fade>,
+        each: &mut dyn FnMut(&[Frame]),
+    ) -> bool {
+        let stats = self.stats.clone();
+        stats.sit(sat, 0);
+        let total = stats.frames.load(Relaxed);
+        stats.pulse.set(total, at);
+        self.attend(total);
+        let speed = self.speed();
+        let width = self.steer.width();
+        let mut strands = [[0f32; 2]; io::wiring::STRANDS];
+        let (mut n, mut moved, mut dry) = (0, 0, false);
         let mut peak = 0f32;
-        for pair in data.chunks_exact_mut(2) {
-            let mut mix = [[0.; 2]];
-            // A preview begins at a frame of the mix, however fast that goes.
-            let at = total + moved as u64;
-            if let Some(by) = self.pull(speed, &mut mix) {
-                (n, moved) = (n + 1, moved + by);
-            };
-            let keys = self.keys.as_mut().map_or([0.; 2], |k| k.frame());
-            let guest = self.guest.as_mut().map_or([0.; 2], |g| g.frame(at));
-            for (((x, s), key), guest) in pair.iter_mut().zip(mix[0]).zip(keys).zip(guest) {
-                let s = s + key + guest;
-                peak = peak.max(s.abs());
+        for _ in 0..frames {
+            strands[..=width].fill([0.; 2]);
+            let now = total + moved as u64;
+            // What arrives in the middle of a block that ran dry is for the next.
+            if !dry {
+                match self.pull(speed, &mut strands[..width]) {
+                    Some(by) => (n, moved) = (n + 1, moved + by),
+                    None => dry = true,
+                }
+            }
+            if let Some(fade) = &mut fade {
+                fade.mix(&mut strands[..width]);
+            }
+            self.join(now, &mut strands);
+            let [l, r] = strands[0];
+            peak = peak.max(l.abs()).max(r.abs());
+            each(&strands[..=width]);
+        }
+        stats.advance(moved, peak);
+        if let Some(fade) = fade {
+            fade.end();
+        }
+        if dry && self.rx.is_abandoned() && self.rx.slots() < width {
+            if self.drained {
+                stats.finished.store(true, Relaxed);
+            }
+            self.drained = true;
+            return false;
+        }
+        // Everything after a gap is heard so much later.
+        stats.moved(sat + frames as u64);
+        if dry {
+            stats.underruns.fetch_add(1, Relaxed);
+            for hole in &mut self.holes {
+                let _ = hole.push((sat + n as u64, (frames - n) as u64));
+            }
+        }
+        dry
+    }
+    /// One callback of a device with two channels.
+    fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+        self.fill_at(data, std::time::Instant::now());
+    }
+    fn fill_at<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T], at: std::time::Instant) {
+        let mut pairs = data.chunks_exact_mut(2);
+        let frames = pairs.len();
+        self.turn(frames, at, None, &mut |strands| {
+            let pair = pairs.next().into_iter().flatten();
+            for (x, s) in pair.zip(strands[0]) {
                 *x = T::from_sample(s.clamp(-1., 1.));
             }
-        }
-        self.stats.advance(moved, peak);
-        if n < data.len() / 2 {
-            if self.rx.is_abandoned() && self.rx.slots() == 0 {
-                if self.drained {
-                    self.stats.finished.store(true, Relaxed);
-                }
-                self.drained = true;
-            } else {
-                self.stats.underruns.fetch_add(1, Relaxed);
-            }
-        }
+        });
     }
     fn open(self, d: &Device, c: &StreamConfig, format: SampleFormat) -> Result<Stream> {
         match format {
@@ -1380,6 +1486,10 @@ pub struct Playback {
     crew: crew::Crew,
     /// Tells its plug-in instances from those of other playbacks.
     tenant: u64,
+    /// Lets another one follow on the same device, whose errors the first one
+    /// of all is told.
+    hand: Option<handover::Hand>,
+    origin: Option<Arc<Stats>>,
 }
 impl Playback {
     pub fn start(s: &Session, start: u64, cycle: bool) -> Result<Self> {
@@ -1409,8 +1519,9 @@ impl Playback {
             cpal::BufferSize::Fixed(n) => n as usize,
             cpal::BufferSize::Default => 0,
         };
-        let (mut p, speaker) =
+        let (mut p, mut speaker) =
             Self::prime(s, start, cycle, c.sample_rate.0, buffer, opening, roll)?;
+        p.hand = Some(speaker.relayed(p.rate, buffer));
         // ALSA can invoke the callback during construction, before play().
         p.stream = Some(speaker.open(&d, &c, format)?);
         p.stream.as_ref().unwrap().play()?;
@@ -1457,6 +1568,7 @@ impl Playback {
             phones: mut setup,
             click: beating,
             beat,
+            begin,
             ..
         } = roll;
         let tenant = plugins::live::fresh();
@@ -1574,7 +1686,8 @@ impl Playback {
                                 Some(turning) => turning,
                                 None => {
                                     let turning = replacement.marks.against(&graph.marks);
-                                    if startup.is_none() && !turning.is_empty() {
+                                    let leaps = startup.is_none() && graph.finish(&mut replacement);
+                                    if startup.is_none() && !turning.is_empty() || leaps {
                                         graph.veil(&turning, [1., 0.]);
                                         next = Some((replacement, media, turning));
                                         break;
@@ -1593,11 +1706,7 @@ impl Playback {
                                     .cursor
                                     .seek(frame)
                                     .map_err(|_| anyhow!("Replacement cursor outside project"))?;
-                                if let (Some(new), Some(old)) =
-                                    (&mut replacement.router, &mut graph.router)
-                                {
-                                    new.adopt(old);
-                                }
+                                replacement.adopt_router(&mut graph);
                                 replacement.inherit(&graph);
                                 replacement.watch(&watched);
                                 replacement.crew_from(&mut graph);
@@ -1731,6 +1840,8 @@ impl Playback {
             lead: lead.into(),
             crew,
             tenant,
+            hand: None,
+            origin: None,
         };
         if primed.recv_timeout(Duration::from_secs(3)).is_err() {
             drop(rx);
@@ -1740,6 +1851,7 @@ impl Playback {
         let mut speaker = Speaker::new(rx, p.stats.clone(), width);
         speaker.keys = Some(keys);
         speaker.guest = Some(port);
+        speaker.gate = begin.map(handover::Gate::new);
         Ok((p, speaker))
     }
     /// Replace a prepared render graph on the next block without reopening the device.
@@ -1775,7 +1887,12 @@ impl Playback {
     /// must have been there when the graph was made, if only without points.
     pub fn curve(&self, s: &Session, owner: automation::Owner, param: &automation::Param) {
         let owner = owner.host();
-        let data = automation::Data::of(&s.awake(), owner, param);
+        // What is not listened to is sent without points. That is known without
+        // a copy of the project that leaves them out.
+        let data = match s.reads(owner, param) {
+            true => automation::Data::of(&s.woken(), owner, param),
+            false => automation::Data::default(),
+        };
         let _ = self.changes.send(Update::Line(owner, param.clone(), data));
     }
     /// Hold a parameter at a value, 0 to 1, until released with None.
@@ -1875,7 +1992,14 @@ impl Playback {
         let _ = self.changes.send(Update::Mix(tap));
     }
     pub fn done(&self) -> bool {
-        self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
+        self.stats.finished.load(Relaxed) || self.broken()
+    }
+    fn broken(&self) -> bool {
+        let first = self.origin.as_ref();
+        if first.is_some_and(|s| s.failed.load(Relaxed)) {
+            self.stats.failed.store(true, Relaxed);
+        }
+        self.stats.failed.load(Relaxed)
     }
     pub fn track_peak(&self, i: usize) -> f32 {
         self.peaks
@@ -1905,7 +2029,7 @@ impl Playback {
         if let Some(w) = self.worker.take() {
             w.join().map_err(|_| anyhow!("Playback worker failed"))??;
         }
-        ensure!(!self.stats.failed.load(Relaxed), "Audio output interrupted");
+        ensure!(!self.broken(), "Audio output interrupted");
         Ok(())
     }
 }

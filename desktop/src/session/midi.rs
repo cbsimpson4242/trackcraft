@@ -841,6 +841,10 @@ pub enum Beat {
     Continue,
     Stop,
     Position(u16),
+    /// One of the eight parts of a time code, as it came.
+    Quarter(u8),
+    /// A time code at once: hours with the rate, minutes, seconds and frames.
+    Code([u8; 4]),
 }
 /// Picks the transport out of the same byte stream. Realtime bytes may stand
 /// between any others.
@@ -849,6 +853,11 @@ struct Wire {
     /// Data bytes of a song position still to come, and the first of them.
     left: u8,
     low: u8,
+    /// The next data byte is part of a time code.
+    quarter: bool,
+    /// The beginning of an exclusive message, and its length so far.
+    long: [u8; 8],
+    inside: Option<usize>,
 }
 impl Wire {
     fn feed(&mut self, byte: u8) -> Option<Beat> {
@@ -858,8 +867,28 @@ impl Wire {
             0xFB => return Some(Beat::Continue),
             0xFC => return Some(Beat::Stop),
             0xF9.. => {}
-            0xF2 => self.left = 2,
-            0x80.. => self.left = 0,
+            0x80.. => {
+                let long = self.inside.take();
+                (self.left, self.quarter) = (if byte == 0xF2 { 2 } else { 0 }, byte == 0xF1);
+                if byte == 0xF0 {
+                    self.inside = Some(0);
+                }
+                // "Universal, realtime, for any device: whole time code".
+                if let (0xF7, Some(8), [0x7F, _, 1, 1, code @ ..]) = (byte, long, self.long) {
+                    return Some(Beat::Code(code));
+                }
+            }
+            _ if self.quarter => {
+                self.quarter = false;
+                return Some(Beat::Quarter(byte));
+            }
+            _ if self.inside.is_some() => {
+                let n = self.inside.unwrap_or(0);
+                if let Some(at) = self.long.get_mut(n) {
+                    *at = byte;
+                }
+                self.inside = Some((n + 1).min(9));
+            }
             _ if self.left == 2 => (self.low, self.left) = (byte, 1),
             _ if self.left == 1 => {
                 self.left = 0;
@@ -943,8 +972,9 @@ impl Parser {
     }
 }
 
-/// Longest exclusive message that is passed on. Dumps are of no use here.
-const EXCLUSIVE: usize = 1024;
+/// Longest exclusive message that is passed on: a dump of the sounds of an
+/// instrument, as plug-ins take them as well.
+const EXCLUSIVE: usize = 1 << 16;
 
 /// Raw ALSA MIDI ports, in a stable order.
 pub fn midi_inputs() -> Vec<PathBuf> {
@@ -1189,6 +1219,41 @@ mod tests {
             Stop,
         ];
         assert_eq!(found, want);
+    }
+
+    #[test]
+    fn time_code_is_found_whole_and_in_pieces() {
+        let mut wire = Wire::default();
+        let mut read =
+            |bytes: &[u8]| -> Vec<Beat> { bytes.iter().filter_map(|&b| wire.feed(b)).collect() };
+        use Beat::*;
+        // Realtime bytes may stand inside of both.
+        assert_eq!(
+            read(&[0xf1, 0x05, 0xf1, 0xf8, 0x72]),
+            [Quarter(5), Tick, Quarter(0x72)]
+        );
+        let whole = [0xf0, 0x7f, 0x7f, 1, 0xf8, 1, 0x61, 37, 52, 16, 0xf7];
+        assert_eq!(read(&whole), [Tick, Code([0x61, 37, 52, 16])]);
+        // For one device only is meant for this one as well.
+        assert_eq!(
+            read(&[0xf0, 0x7f, 3, 1, 1, 0, 0, 0, 1, 0xf7]),
+            [Code([0, 0, 0, 1])]
+        );
+        // Anything else that is exclusive, cut short or longer is not one.
+        for not in [
+            &[0xf0, 0x7e, 0x7f, 1, 1, 0, 0, 0, 1, 0xf7][..],
+            &[0xf0, 0x7f, 0x7f, 1, 2, 0, 0, 0, 1, 0xf7],
+            &[0xf0, 0x7f, 0x7f, 1, 1, 0, 0, 0, 0xf7],
+            &[0xf0, 0x7f, 0x7f, 1, 1, 0, 0, 0, 1, 2, 0xf7],
+            &[0xf0, 0x7f, 0x7f, 1, 1, 0, 0x90, 0, 1, 0xf7],
+            &[0x7f, 0x7f, 1, 1, 0, 0, 0, 1, 0xf7],
+        ] {
+            assert_eq!(read(not), [], "{not:x?}");
+        }
+        assert_eq!(
+            read(&[0xf2, 1, 0, 0xf1, 0x10]),
+            [Position(1), Quarter(0x10)]
+        );
     }
 
     #[test]

@@ -100,7 +100,7 @@ impl Level {
             && self
                 .envelope
                 .iter()
-                .all(|p| p.0 <= MAX_MEDIA * 2 && (0.0..=MAX_POINT).contains(&p.1))
+                .all(|p| p.0 <= MAX_FRAMES * 2 && (0.0..=MAX_POINT).contains(&p.1))
     }
     /// Envelope value between points, and the end values beyond them.
     pub fn envelope_at(&self, frame: u64) -> f32 {
@@ -124,10 +124,15 @@ impl Clip {
     /// The same for a silenced clip as if it could be heard, for drawing.
     pub fn shade(&self, frame: u64) -> f32 {
         let level = self.slope(frame);
-        self.blend.iter().fold(level, |g, e| g * e.gain(frame))
+        let level = self.blend.iter().fold(level, |g, e| g * e.gain(frame));
+        match &self.over {
+            Some(o) => level * o.host.shade(o.content(frame)),
+            None => level,
+        }
     }
     /// Fades, gain and envelope without printed hand-overs.
     pub fn slope(&self, frame: u64) -> f32 {
+        let frame = frame + self.along;
         let ramp = |(a, b): (u64, u64)| {
             (frame.saturating_sub(a) as f32 / (b - a).saturating_sub(1).max(1) as f32).min(1.)
         };
@@ -139,7 +144,12 @@ impl Clip {
         } else {
             self.level.envelope_at(frame)
         };
-        fade * self.level.gain * envelope
+        let level = fade * self.level.gain * envelope;
+        match self.tag {
+            // An event may have a curve of its own.
+            Some(_) => level * self.lifted(frame),
+            None => level,
+        }
     }
     /// Add this clip's sound from media frame `at` on to interleaved `out`.
     /// `scratch` is working space of at least the same length.
@@ -161,6 +171,12 @@ impl Clip {
         scratch: &mut [f32],
         shape: impl Fn(u64, f32) -> f32,
     ) -> Result<()> {
+        if let Some(reel) = &self.reel {
+            return self.lay_events(reel, media, at, out, scratch, shape);
+        }
+        if self.tag.is_some() || self.over.is_some() {
+            return self.pour(None, media, at, out, scratch, shape);
+        }
         let input = &mut scratch[..out.len()];
         media.read(at, input)?;
         let [left, right] = self.level.sides();

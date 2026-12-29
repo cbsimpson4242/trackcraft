@@ -6,6 +6,7 @@
 //! tempo map is settled first and everything else is placed on it.
 use super::{
     super::{
+        clips::{self, Phrase, Repeat, View, LEAST, MAX_TAPE},
         elastic::{Chart, Edit},
         expression::{self, LIFE},
         folders::{Folder, Look, MAX_FOLDERS},
@@ -27,6 +28,11 @@ use crate::audio::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
+
+#[path = "song/clips.rs"]
+mod notes;
+#[path = "song/events.rs"]
+pub mod events;
 
 const FRAMES: f64 = RATE as f64;
 /// Pieces one looped clip may be repeated in.
@@ -185,6 +191,8 @@ pub struct Piece {
     pub lines: Vec<Line>,
     /// What TrackCraft kept about this very clip.
     pub exact: Option<Box<Clip>>,
+    /// Where that one ended when it was written, as another lay on it.
+    pub end: Option<u64>,
 }
 impl Piece {
     pub fn new(at: f64, len: f64, body: Body) -> Self {
@@ -203,6 +211,7 @@ impl Piece {
             stop: None,
             lines: vec![],
             exact: None,
+            end: None,
         }
     }
     /// A looped clip of an arrangement as clips that play one after another.
@@ -241,8 +250,10 @@ impl Piece {
 pub enum Body {
     Audio(Box<Sound>),
     Notes(Arc<Vec<Tone>>),
+    /// Further clips of audio.
+    Events(Box<events::Inner>),
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sound {
     pub file: String,
     /// Content time is in beats. Otherwise it is in seconds.
@@ -258,6 +269,8 @@ pub struct Sound {
     pub swell: Vec<(f64, f64)>,
     /// Content time and cents.
     pub bend: Vec<(f64, f64)>,
+    /// Content time and pan, if it moves.
+    pub sweep: Vec<(f64, f64)>,
 }
 /// A note in content beats.
 #[derive(Clone, Debug, PartialEq)]
@@ -283,6 +296,9 @@ pub struct Extra {
     /// In the order of the clips in the file.
     pub clips: Vec<Clip>,
     pub slots: Option<Vec<Option<Clip>>>,
+    /// How they share the notes of the track, if they have notes of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tape: Option<Box<Tape>>,
     /// Tick, key and playing conditions of notes that have any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<(u32, u8, notefx::Operators)>,
@@ -312,6 +328,19 @@ pub struct Extra {
     /// The gain curve stands on the fader in the file, and the pan curve too.
     #[serde(default)]
     pub on_fader: (bool, bool),
+}
+/// Where the notes of each clip are on the tape of a track.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tape {
+    pub bars: u32,
+    pub phrases: Vec<Phrase>,
+    /// The frame where each clip of the arrangement ends in the file, as others
+    /// may lie on it here.
+    pub ends: Vec<u64>,
+    /// Every clip came with the notes that it plays only.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub part: bool,
 }
 fn is_none(id: &u16) -> bool {
     *id == 0
@@ -365,6 +394,9 @@ pub struct Exact {
     pub globals: Box<Globals>,
     #[serde(default, skip_serializing_if = "key::Tonal::is_default")]
     pub tonal: Box<key::Tonal>,
+    /// Lanes of the project and its buses. Those of tracks are in `lane`.
+    #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
+    pub strands: Box<lanes::Shared>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -400,6 +432,7 @@ impl Exact {
             mappings,
             globals,
             tonal,
+            strands,
         } = s;
         Self {
             play: *play,
@@ -415,6 +448,7 @@ impl Exact {
             mappings: mappings.clone(),
             globals: globals.clone(),
             tonal: tonal.clone(),
+            strands: strands.clone(),
             ..Self::default()
         }
     }
@@ -787,7 +821,10 @@ impl Job {
     fn window(&self) -> (f64, f64) {
         let p = &self.piece;
         if self.slot.is_none() {
-            return (p.from, p.from + p.len);
+            return match p.cycle {
+                Some((a, b)) => (a.min(p.from), b),
+                None => (p.from, p.from + p.len),
+            };
         }
         let (a, b) = p.cycle.unwrap_or((p.from, p.from + p.len));
         let lo = p.begin.unwrap_or(p.from).min(a).min(p.from);
@@ -826,9 +863,13 @@ pub fn straight(points: &[Point]) -> Vec<Point> {
     const PARTS: u64 = 16;
     let mut out: Vec<Point> = vec![];
     for (i, p) in points.iter().enumerate() {
+        if let (Shape::Smooth(..), Some(next)) = (p.shape, points.get(i + 1)) {
+            out.extend(eased(p, next, PARTS));
+            continue;
+        }
         let (Shape::Curve(bend), Some(next)) = (p.shape, points.get(i + 1)) else {
             let shape = match p.shape {
-                Shape::Curve(_) => Shape::Linear,
+                Shape::Curve(_) | Shape::Smooth(..) => Shape::Linear,
                 shape => shape,
             };
             out.push(Point { shape, ..*p });
@@ -852,6 +893,33 @@ pub fn straight(points: &[Point]) -> Vec<Point> {
         }));
     }
     out
+}
+/// An S as short straight lines: even steps in time and in value.
+fn eased(p: &Point, next: &Point, parts: u64) -> Vec<Point> {
+    let pair = [*p, *next];
+    let read = |at| automation::value(&pair, at).unwrap_or(p.value);
+    let span = next.at - p.at;
+    let rising = next.value >= p.value;
+    let mut at = vec![p.at];
+    for k in 1..parts {
+        at.push(p.at + (k as f64 / parts as f64 * span as f64) as u64);
+        let goal = p.value + (next.value - p.value) * k as f32 / parts as f32;
+        // It only rises or only falls.
+        let (mut low, mut high) = (p.at, next.at);
+        while low + 1 < high {
+            let middle = low + (high - low) / 2;
+            match (read(middle) < goal) == rising {
+                true => low = middle,
+                false => high = middle,
+            }
+        }
+        at.push(low);
+    }
+    at.sort_unstable();
+    at.dedup();
+    at.retain(|at| *at < next.at);
+    let line = |at| Point::new(at, read(at), Shape::Linear);
+    at.into_iter().map(line).collect()
 }
 /// A switch as the moments where it turns, which is all that formats with
 /// switches can say.
@@ -935,6 +1003,9 @@ impl Builder<'_> {
             }
             if x.tonal.valid() {
                 s.tonal.clone_from(&x.tonal);
+            }
+            if x.strands.valid() {
+                s.strands.clone_from(&x.strands);
             }
         }
         if let Some(v) = song.master {
@@ -1152,10 +1223,33 @@ impl Builder<'_> {
         let (mut notes, mut audio) = (vec![], vec![]);
         let mut put = |job: Job| match job.piece.body {
             Body::Notes(_) => notes.push(job),
-            Body::Audio(_) => audio.push(job),
+            Body::Audio(_) | Body::Events(_) => audio.push(job),
         };
         let mut all = true;
+        // Clips of notes loop by themselves.
+        let phrased = Self::phrased(strip);
         for p in &strip.clips {
+            if phrased && matches!(p.body, Body::Notes(_)) {
+                self.pieces += 1;
+                put(Job {
+                    piece: p.clone(),
+                    slot: None,
+                });
+                continue;
+            }
+            // So do those that hold events.
+            if let Body::Events(e) = &p.body {
+                self.pieces += 1 + e.list.len();
+                ensure!(
+                    self.pieces <= MAX_PIECES,
+                    "The project has more clips than can be used"
+                );
+                put(Job {
+                    piece: p.clone(),
+                    slot: None,
+                });
+                continue;
+            }
             let (pieces, whole) = p.unrolled();
             all &= whole;
             self.pieces += pieces.len();
@@ -1272,13 +1366,29 @@ impl Builder<'_> {
         };
         let mut rest = jobs;
         let mut part = 1;
+        let phrased = Self::phrased(strip);
         loop {
-            let (now, later) = self.fit(&player, rest, clock)?;
+            let (now, later) = match phrased {
+                true => (None, vec![]),
+                false => {
+                    let (now, later) = self.fit(&player, std::mem::take(&mut rest), clock)?;
+                    (Some(now), later)
+                }
+            };
             let name = match part {
                 1 => name.to_string(),
                 n => format!("{} {n}", name.chars().take(74).collect::<String>()),
             };
-            self.one_of_notes(s, strip, &name, &player, now, &bank, &source, clock)?;
+            let later = match now {
+                Some(now) => {
+                    self.one_of_notes(s, strip, &name, &player, now, &bank, &source, clock)?;
+                    later
+                }
+                None => {
+                    let jobs = std::mem::take(&mut rest);
+                    self.clips_of_notes(s, strip, &name, &player, jobs, &bank, &source, clock)?
+                }
+            };
             if later.is_empty() {
                 break;
             }
@@ -1463,31 +1573,45 @@ impl Builder<'_> {
             let mut files: Vec<(String, u64, Arc<Media>)> = vec![];
             let mut end = 0;
             let (mut now, mut later) = (vec![], vec![]);
-            for job in rest {
-                let Body::Audio(a) = &job.piece.body else {
-                    continue;
-                };
-                if !files.iter().any(|f| f.0 == a.file) {
-                    let media = match (self.fetch)(&a.file) {
+            let mut missing: std::collections::HashSet<String> = Default::default();
+            'jobs: for job in rest {
+                let mut more: Vec<(String, u64, Arc<Media>)> = vec![];
+                let mut last = end;
+                for file in Self::needs(&job.piece) {
+                    if files.iter().chain(&more).any(|f| f.0 == *file) || missing.contains(file) {
+                        continue;
+                    }
+                    let media = match (self.fetch)(file) {
                         Ok(m) => m,
                         Err(e) if self.progress.cancelled() => return Err(e),
                         Err(e) => {
-                            let file = a.file.rsplit('/').next().unwrap_or_default();
+                            let name = file.rsplit('/').next().unwrap_or_default();
                             self.report.of(
                                 Fate::Dropped,
                                 format!("Audio was left out, because {e:#}"),
-                                file,
+                                name,
                             );
+                            missing.insert(file.to_string());
                             continue;
                         }
                     };
-                    if end > 0 && end + media.frames > MAX_MEDIA {
+                    if last > 0 && last + media.frames > MAX_MEDIA {
+                        if files.is_empty() {
+                            // Not even a track of its own could hold them all.
+                            self.report.lost(format!(
+                                "Audio of clip {:?}, which needs more than one track holds",
+                                job.piece.name
+                            ));
+                            continue;
+                        }
                         later.push(job);
-                        continue;
+                        continue 'jobs;
                     }
-                    files.push((a.file.clone(), end, media.clone()));
-                    end += media.frames;
+                    more.push((file.to_string(), last, media.clone()));
+                    last += media.frames;
                 }
+                files.append(&mut more);
+                end = last;
                 now.push(job);
             }
             let mut t = match &files[..] {
@@ -1542,92 +1666,24 @@ impl Builder<'_> {
         for job in jobs {
             self.progress.step(0)?;
             let p = &job.piece;
+            if let Body::Events(e) = &p.body {
+                let made = self.whole(s, &mut desk, strip, &job, e, files, &mut known, clock, ours)?;
+                match (job.slot, made) {
+                    (Some(i), Some(c)) => slots.push((i, c)),
+                    (None, Some(c)) => desk.tracks[0].lane.clips.push(c),
+                    _ => {}
+                }
+                continue;
+            }
             let Body::Audio(a) = &p.body else { continue };
-            let Some((_, base, media)) = files.iter().find(|f| f.0 == a.file) else {
-                continue;
-            };
-            let Some(mut place) = lie(&job, a, clock, *base, media.frames) else {
-                self.report
-                    .lost(format!("Clip {:?}, which lies outside of its file", p.name));
-                continue;
-            };
-            if job.slot.is_some() {
-                place.clip.start = 0;
-            }
-            let start = place.clip.start;
             let exact = p.exact.as_deref().filter(|_| ours);
-            let warp = exact.and_then(|x| x.elastic.as_ref());
-            let mut c = place.clip.clone();
-            if let Some(chart) = &mut place.chart {
-                let held = warp.filter(|w| {
-                    let whole = exact.is_some_and(|x| {
-                        w.valid(x, media.frames)
-                            && x.offset + x.len <= media.frames
-                            && x.len.abs_diff(chart.anchors[chart.anchors.len() - 1].1) <= 1
-                    });
-                    whole && follows(w, exact, chart)
-                });
-                if let (Some(w), Some(x)) = (held, exact) {
-                    // The stretched audio is in the file already.
-                    (c.offset, c.len) = (x.offset, x.len);
-                    c.elastic = Some(w.clone());
-                } else if let Some((_, k)) = known.iter().find(|k| k.0 == *chart) {
-                    (c.offset, c.len, c.elastic) = (k.offset, k.len, k.elastic.clone());
-                } else {
-                    if chart.style.mode == Mode::Raw && chart.cents != 0 {
-                        chart.cents = 0;
-                        self.report
-                            .rough("Clips that change pitch with speed lost their transposition");
-                    }
-                    let lane = &mut desk.tracks[0].lane;
-                    lane.clips.push(c.clone());
-                    let last = lane.clips.len() - 1;
-                    let edit = Edit::Chart(Box::new(chart.clone()));
-                    let made = desk
-                        .warped(0, last, &[edit], self.progress)
-                        .and_then(|d| desk.adopt(d));
-                    let back = desk.tracks[0].lane.clips.pop().context("Missing clip")?;
-                    match made {
-                        Ok(()) => {
-                            c = back;
-                            known.push((chart.clone(), c.clone()));
-                        }
-                        Err(e) if self.progress.cancelled() => return Err(e),
-                        Err(e) => self
-                            .report
-                            .rough(format!("Clip {:?} is not stretched: {e:#}", p.name)),
-                    }
-                }
-            } else if let (Some(w), Some(x)) = (warp, exact) {
-                // Reversed, or bent in ways the format cannot say. The file
-                // plays what was rendered, and the clip can still be edited.
-                let inside = x.offset + x.len <= media.frames && w.valid(x, media.frames);
-                if inside && (x.offset, x.len) == (c.offset, c.len) {
-                    c.elastic = Some(w.clone());
-                }
-            }
+            let made = self.stretch(&mut desk, &job, files, &mut known, clock, exact, false)?;
+            let Some((mut c, place, start)) = made else {
+                continue;
+            };
             c.start = start;
-            c.silent = p.silent;
-            c.comment.clone_from(&p.comment);
-            let (offset, end) = (c.offset as f64, (c.offset + c.len) as f64);
-            let zero = place.zero;
-            let media = |x: f64| (offset + place.time.at(x, clock) - zero).clamp(0., end.max(0.));
             let whole = desk.tracks[0].media.frames;
-            dress(&mut c, &job, media, clock, whole);
-            c.level.gain = a.gain.clamp(0., level::MAX_GAIN as f64) as f32;
-            c.level.pan = a.pan.clamp(-1., 1.) as f32;
-            if a.swell.iter().any(|p| p.1 > f64::from(MAX_POINT)) {
-                self.report
-                    .rough("Gain curves inside clips reach +12 dB at most");
-            }
-            for (at, v) in &a.swell {
-                let at = media(*at).round() as u64;
-                let v = v.clamp(0., MAX_POINT.into()) as f32;
-                let points = &mut c.level.envelope;
-                if points.last().is_none_or(|p| p.0 < at) && points.len() < level::MAX_POINTS {
-                    points.push((at, v));
-                }
-            }
+            let media = self.clothe(&mut c, &place, &job, a, clock, whole);
             c.curves = self.inner(s, strip, p, media);
             if let Some(x) = exact {
                 adopt(&mut c, x, whole, job.slot.is_some());
@@ -1639,6 +1695,127 @@ impl Builder<'_> {
         }
         let t = desk.tracks.pop().context("Missing track")?;
         self.finish(s, t, strip, slots)
+    }
+
+    /// A clip of audio in its place, stretched if it is. The last one is where
+    /// it starts. An event gets the pitch curve that events have.
+    #[allow(clippy::too_many_arguments)]
+    fn stretch(
+        &mut self,
+        desk: &mut Session,
+        job: &Job,
+        files: &[(String, u64, Arc<Media>)],
+        known: &mut Vec<(Chart, Clip)>,
+        clock: &Clock,
+        exact: Option<&Clip>,
+        event: bool,
+    ) -> Result<Option<(Clip, Lay, u64)>> {
+        let p = &job.piece;
+        let Body::Audio(a) = &p.body else {
+            return Ok(None);
+        };
+        let Some((_, base, media)) = files.iter().find(|f| f.0 == a.file) else {
+            return Ok(None);
+        };
+        let Some(mut place) = lie(job, a, clock, *base, media.frames) else {
+            self.report
+                .lost(format!("Clip {:?}, which lies outside of its file", p.name));
+            return Ok(None);
+        };
+        if job.slot.is_some() {
+            place.clip.start = 0;
+        }
+        let start = place.clip.start;
+        let warp = exact.and_then(|x| x.elastic.as_ref());
+        let mut c = place.clip.clone();
+        if let Some(chart) = &mut place.chart {
+            let held = warp.filter(|w| {
+                let whole = exact.is_some_and(|x| {
+                    w.valid(x, media.frames)
+                        && x.offset + x.len <= media.frames
+                        && x.len.abs_diff(chart.anchors[chart.anchors.len() - 1].1) <= 1
+                });
+                whole && follows(w, exact, chart)
+            });
+            if let (Some(w), Some(x)) = (held, exact) {
+                // The stretched audio is in the file already.
+                (c.offset, c.len) = (x.offset, x.len);
+                c.elastic = Some(w.clone());
+            } else if let Some((_, k)) = known.iter().find(|k| k.0 == *chart) {
+                (c.offset, c.len, c.elastic) = (k.offset, k.len, k.elastic.clone());
+            } else {
+                if chart.style.mode == Mode::Raw && chart.cents != 0 {
+                    chart.cents = 0;
+                    self.report
+                        .rough("Clips that change pitch with speed lost their transposition");
+                }
+                let lane = &mut desk.tracks[0].lane;
+                lane.clips.push(c.clone());
+                let last = lane.clips.len() - 1;
+                let edits = match event {
+                    true => apart(chart),
+                    false => vec![Edit::Chart(Box::new(chart.clone()))],
+                };
+                let made = desk
+                    .warped(0, last, &edits, self.progress)
+                    .and_then(|d| desk.adopt(d));
+                let back = desk.tracks[0].lane.clips.pop().context("Missing clip")?;
+                match made {
+                    Ok(()) => {
+                        c = back;
+                        known.push((chart.clone(), c.clone()));
+                    }
+                    Err(e) if self.progress.cancelled() => return Err(e),
+                    Err(e) => self
+                        .report
+                        .rough(format!("Clip {:?} is not stretched: {e:#}", p.name)),
+                }
+            }
+        } else if let (Some(w), Some(x)) = (warp, exact) {
+            // Reversed, or bent in ways the format cannot say. The file
+            // plays what was rendered, and the clip can still be edited.
+            let inside = x.offset + x.len <= media.frames && w.valid(x, media.frames);
+            if inside && (x.offset, x.len) == (c.offset, c.len) {
+                c.elastic = Some(w.clone());
+            }
+        }
+        Ok(Some((c, place, start)))
+    }
+
+    /// Name, fades and levels of a clip of audio. Returns the media frame of a
+    /// moment of its content.
+    fn clothe<'c>(
+        &mut self,
+        c: &mut Clip,
+        place: &'c Lay,
+        job: &Job,
+        a: &Sound,
+        clock: &'c Clock,
+        whole: u64,
+    ) -> impl Fn(f64) -> f64 + use<'c> {
+        let p = &job.piece;
+        c.silent = p.silent;
+        c.comment.clone_from(&p.comment);
+        let (offset, end) = (c.offset as f64, (c.offset + c.len) as f64);
+        let zero = place.zero;
+        let media =
+            move |x: f64| (offset + place.time.at(x, clock) - zero).clamp(0., end.max(0.));
+        dress(c, job, media, clock, whole);
+        c.level.gain = a.gain.clamp(0., level::MAX_GAIN as f64) as f32;
+        c.level.pan = a.pan.clamp(-1., 1.) as f32;
+        if a.swell.iter().any(|p| p.1 > f64::from(MAX_POINT)) {
+            self.report
+                .rough("Gain curves inside clips reach +12 dB at most");
+        }
+        for (at, v) in &a.swell {
+            let at = media(*at).round() as u64;
+            let v = v.clamp(0., MAX_POINT.into()) as f32;
+            let points = &mut c.level.envelope;
+            if points.last().is_none_or(|p| p.0 < at) && points.len() < level::MAX_POINTS {
+                points.push((at, v));
+            }
+        }
+        media
     }
 
     /// Automation inside a clip. Its targets are settled with the track's.
@@ -1789,6 +1966,7 @@ impl Builder<'_> {
                 notes,
                 voice,
                 swing,
+                strands,
             } = &x.lane;
             if clean(name) == l.name {
                 l.name.clone_from(name);
@@ -1803,6 +1981,9 @@ impl Builder<'_> {
             }
             l.midi = midi.clone();
             l.record = *record;
+            if strands.valid() {
+                l.strands.clone_from(strands);
+            }
             l.feed = *feed;
             (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
             (l.bus, l.duck) = (*bus, *duck);
@@ -2113,7 +2294,7 @@ impl Builder<'_> {
                     false
                 }
             });
-            if !automation::valid(&c.curves) {
+            if !automation::valid_to(MAX_FRAMES * 2, &c.curves) {
                 c.curves.clear();
                 lost = true;
             }
@@ -2558,7 +2739,7 @@ fn dress(c: &mut Clip, job: &Job, media: impl Fn(f64) -> f64, clock: &Clock, who
     c.fade_out = (down > 0).then_some((end - down, end));
 }
 /// Take over what TrackCraft kept about a clip, if it is still the same clip.
-fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
+fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) -> bool {
     // A clip in the launcher may still know where it was in the arrangement.
     let place = if slot { x.start } else { c.start };
     if place != x.start
@@ -2566,7 +2747,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
         || c.len.abs_diff(x.len) > 1
         || c.silent != (x.silent || x.off)
     {
-        return;
+        return false;
     }
     c.start = place;
     c.agree(x);
@@ -2644,6 +2825,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) {
         cue.loop_start = cue.loop_start.min(len);
         c.launch = (cue != Cue::default()).then(|| Box::new(cue));
     }
+    true
 }
 
 /// Notes of one clip in ticks of a sequence, and how content time maps there.
@@ -2939,6 +3121,22 @@ fn pitch(a: &Sound, source: impl Fn(f64) -> f64) -> Chart {
         style,
     }
 }
+/// The edits that make an event of a chart: its pitch curve is one that can be
+/// drawn.
+fn apart(chart: &Chart) -> Vec<Edit> {
+    let mut chart = chart.clone();
+    let bend = std::mem::take(&mut chart.bend);
+    let points = bend.iter().map(|&(at, cents)| {
+        let v = 0.5 + f64::from(cents) / (2. * super::super::stretch::GLIDE);
+        Point::new(at, v as f32, Shape::Linear)
+    });
+    let line: Vec<Point> = points.collect();
+    let mut out = vec![Edit::Chart(Box::new(chart))];
+    if !line.is_empty() {
+        out.push(Edit::Glide(line));
+    }
+    out
+}
 /// Whether a warp that TrackCraft kept is the one in the file.
 fn follows(w: &elastic::Warp, clip: Option<&Clip>, chart: &Chart) -> bool {
     let Some(own) = clip.and_then(|c| elastic::Warp::of(c).ok()) else {
@@ -3003,7 +3201,8 @@ pub fn check(s: &Session) -> Result<()> {
                     && c.len <= whole - c.offset
                     && c.start <= MAX_FRAMES - c.len
                     && c.level.valid()
-                    && automation::valid(&c.curves)
+                    && automation::valid_to(whole.max(MAX_FRAMES), &c.curves)
+                    && c.valid_reel(t.media.frames)
                     && c.valid_launch()
                     && c.brace.is_none_or(|(a, b)| a < b)
                     && c.elastic
@@ -3012,7 +3211,8 @@ pub fn check(s: &Session) -> Result<()> {
                     && [c.fade_in, c.fade_out]
                         .into_iter()
                         .flatten()
-                        .all(|(a, b)| a < b && b <= t.media.frames),
+                        .all(|(a, b)| a < b && b <= whole.max(t.media.frames))
+                    && c.valid_view(l.sequence.as_ref(), l.swing),
                 "A clip on {:?} cannot be placed",
                 l.name
             );

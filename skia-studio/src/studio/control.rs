@@ -132,7 +132,7 @@ pub struct Control {
     pub net: net::host::Net,
     pub click: bool,
     /// What the threads for clock and instruments were told last.
-    clocked: Vec<String>,
+    pub(super) clocked: Vec<String>,
     routed: Vec<((usize, Seat), session::control::Output, u64, u32)>,
     /// Counts openings of each port.
     opened: HashMap<String, u64>,
@@ -342,7 +342,9 @@ impl Studio {
         self.control.clocked = want;
         self.sync.disconnect();
         if !outs.is_empty() {
-            self.sync.open(Fan(outs))?;
+            let port = |o| Box::new(o) as Box<dyn std::io::Write + Send>;
+            let ports = outs.into_iter().map(port).zip(self.sync_ways()).collect();
+            self.sync.open_all(ports, self.sync.prefs.tape())?;
             if let Some(p) = &self.play {
                 self.sync.play(p.clock());
             }
@@ -470,6 +472,7 @@ impl Studio {
                 .ports
                 .notes(&h, |m| notes.push((h.at, m, h.slot)));
         }
+        self.guests_hear();
         if self.control.lost.is_some() {
             // Keys of a port that has gone would sound for ever.
             self.midi_hush();
@@ -482,6 +485,21 @@ impl Studio {
         notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
         notes.extend(self.playing.drain());
         notes
+    }
+    /// Exclusive messages of the ports that play notes. Those of surfaces are
+    /// answered where these are looked after.
+    fn guests_hear(&mut self) {
+        let p = &self.control.ports;
+        let answers = |id: &str| {
+            let mut all = self.control.units.iter();
+            all.any(|u| u.port == id && u.answers())
+        };
+        let slots = p.slots();
+        let slots = slots.filter(|slot| p.role(*slot).notes && !answers(p.id_of(*slot)));
+        let all: Vec<_> = slots.flat_map(|slot| p.system(slot)).collect();
+        if !all.is_empty() {
+            self.guest_played(all);
+        }
     }
     /// Give a message to whatever wants it. True if something did.
     fn control_message(&mut self, h: &Heard, id: &str) -> bool {
@@ -610,6 +628,7 @@ impl Studio {
         }
         let s = &self.now.session;
         let curve = auto::points(s, owner, param).filter(|p| !p.is_empty());
+        let curve = curve.filter(|_| s.reads(owner, param));
         let curve = curve.filter(|_| self.play.is_some() && !param.envelope());
         match curve {
             Some(p) => auto::value(&p, self.cursor),
@@ -620,7 +639,7 @@ impl Studio {
         let done = match aim {
             Aim::Master => self.midi_master(v * 1.5),
             // Nothing writes this curve during playback.
-            Aim::Param(owner, param) if self.armed() && param != Param::Tempo => {
+            Aim::Param(owner, param) if self.strand_writes(owner) && param != Param::Tempo => {
                 self.controller(owner, param, v, ago);
                 Ok(())
             }
@@ -917,6 +936,44 @@ impl Studio {
         let mut all = all.chain(&self.control.global).chain(profiles);
         all.find(mine).map(|m| m.from.signal.name())
     }
+    /// Every parameter of this owner that a control moves now.
+    pub(super) fn controlled(&self, owner: Owner) -> Vec<Param> {
+        let id = match owner {
+            Owner::Track(i) => self.now.session.tracks.get(i).map(|t| t.lane.routing.id),
+            _ => None,
+        };
+        let on = owner == Owner::Track(self.now.track);
+        let mine = |m: &Mapping| match (&m.to, owner) {
+            (Goal::Selected(p), _) if on => Some(p.clone()),
+            (Goal::Track(t, p), _) if *t > 0 && Some(*t) == id => Some(p.clone()),
+            (Goal::Bus(b, p), Owner::Bus(id)) if *b == id => Some(p.clone()),
+            _ => None,
+        };
+        let profiles = self.control.profiles.iter().flat_map(|p| &p.mappings);
+        let all = self.now.session.mappings.iter();
+        let mut out: Vec<Param> = vec![];
+        for p in all
+            .chain(&self.control.global)
+            .chain(profiles)
+            .filter_map(mine)
+        {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
+    }
+    /// Bind a controller to a parameter of the selected track.
+    #[cfg(test)]
+    pub(super) fn midi_map_for_test(&mut self, cc: u8, param: &Param) {
+        let from = session::control::Source {
+            port: String::new(),
+            channel: None,
+            signal: session::control::Signal::Cc(cc),
+        };
+        let m = Mapping::new(from, Goal::Selected(param.clone()));
+        self.now.session.mappings.push(m);
+    }
     /// Forget every control that moves a parameter.
     pub(super) fn unmap(&mut self, owner: Owner, param: &Param) {
         let id = match owner {
@@ -952,22 +1009,6 @@ impl Studio {
 enum Aim {
     Param(Owner, Param),
     Master,
-}
-
-/// Several ports that get the same clock. It goes on while one is left.
-struct Fan(Vec<ports::Out>);
-impl std::io::Write for Fan {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.retain(|o| !o.failed());
-        if self.0.is_empty() {
-            return Err(std::io::ErrorKind::BrokenPipe.into());
-        }
-        self.0.iter().for_each(|o| o.now(bytes.to_vec()));
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 fn control_read(path: &Path) -> Result<Option<ports::Settings>> {

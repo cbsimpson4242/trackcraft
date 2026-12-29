@@ -380,6 +380,7 @@ impl Studio {
                 arrange::Part::Folder(_) | arrange::Part::Fold(_) => page("page.folders".into()),
                 arrange::Part::Takes(_) => page("panel.take-lanes".into()),
                 arrange::Part::Height(_) => page("panel.track-head".into()),
+                arrange::Part::Strand(_) => page("page.lanes".into()),
                 arrange::Part::Clear | arrange::Part::Field => page("page.arranger".into()),
             },
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),

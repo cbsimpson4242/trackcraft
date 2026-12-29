@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Automation that goes along with clips. Nothing here knows what a clip is:
+//! `carry_curves` is told which stretches of time went where, and moves what
+//! the curves of those tracks do there.
+use super::*;
+use crate::audio::automation::{Point, Shape};
+use std::{borrow::Cow, collections::HashMap};
+
+/// A stretch of a track's time that went, or was copied, somewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Went {
+    pub track: usize,
+    pub from: u64,
+    pub to: u64,
+    /// The track and frame where it begins now. None if it is gone.
+    pub now: Option<(usize, u64)>,
+    /// It is still where it was as well.
+    pub copy: bool,
+}
+/// Curves over a stretch, for a track that may be in another project.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bundle {
+    pub len: u64,
+    pub curves: Vec<(Param, Vec<Point>)>,
+    /// What each of them is called.
+    names: Vec<String>,
+    /// The tempo it is from and its first frame there, if it is above notes.
+    /// These keep their beats at another tempo, where audio keeps its frames.
+    beats: Option<(Arc<[Section]>, u64)>,
+}
+/// Where so many frames behind `from` are behind `at`, on the same beats.
+fn on_beats(own: &[Section], from: u64, map: &[Section], at: u64) -> impl Fn(u64) -> u64 {
+    let (own, map): (Vec<_>, Vec<_>) = (own.into(), map.into());
+    let one = |map: &[Section]| {
+        let same = map.iter().all(|s| s.steady() && s.bpm == map[0].bpm);
+        same.then_some(map[0].bpm)
+    };
+    let still = own == map && from == at || one(&own).is_some_and(|b| one(&map) == Some(b));
+    let by = tempo::snapped(&map, at as i64) - tempo::snapped(&own, from as i64);
+    move |x| match still {
+        true => x,
+        false => {
+            let beat = tempo::snapped(&own, (from + x) as i64) + by;
+            tempo::frame(&map, beat).saturating_sub(at)
+        }
+    }
+}
+impl Bundle {
+    /// As it is from a frame of another tempo on, or of the same.
+    pub(super) fn laid(&self, map: &[Section], at: u64) -> Cow<'_, Self> {
+        let Some((own, from)) = &self.beats else {
+            return Cow::Borrowed(self);
+        };
+        let place = on_beats(own, *from, map, at);
+        let len = place(self.len + 1).max(1) - 1;
+        if len == self.len && self.curves.iter().flat_map(|c| &c.1).all(|p| place(p.at) == p.at) {
+            return Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        out.len = len;
+        for (_, points) in &mut out.curves {
+            points.iter_mut().for_each(|p| p.at = place(p.at).min(len));
+            auto::keep_last(points);
+        }
+        // It is there now, and stays if it is laid there again.
+        out.beats = Some((map.into(), at));
+        Cow::Owned(out)
+    }
+    /// Its first so many frames.
+    pub(super) fn first(&self, frames: u64) -> Self {
+        let mut out = self.clone();
+        let last = frames.max(1) - 1;
+        if last < out.len {
+            out.len = last;
+            for c in &mut out.curves {
+                c.1 = auto::within(&c.1, (0, last));
+            }
+        }
+        out
+    }
+    pub(super) fn name(&self, param: &Param) -> Option<&str> {
+        let at = self.curves.iter().position(|c| c.0 == *param)?;
+        self.names.get(at).map(String::as_str)
+    }
+}
+
+fn moves(points: &[Point]) -> bool {
+    points.iter().any(|p| p.value != points[0].value)
+}
+/// A curve that has nothing of its own between two frames any more: it stays
+/// where it was before them.
+pub fn rest(points: &[Point], (from, to): (u64, u64)) -> Vec<Point> {
+    let before = from.saturating_sub(1);
+    let v = auto::value(points, if from > 0 { before } else { to }).unwrap_or(0.);
+    let inner = vec![
+        Point::new(from, v, Shape::Hold),
+        Point::new(to, v, Shape::Linear),
+    ];
+    let mut out = draw::lay(points, (from, to), inner);
+    // Two points that say the same need only one to say it.
+    let mut i = 1;
+    while i + 1 < out.len() {
+        let (a, b, c) = (out[i - 1], out[i], out[i + 1]);
+        let ours = (from.saturating_sub(1)..=to + 1).contains(&b.at);
+        let held = a.shape == Shape::Hold && b.shape == Shape::Hold;
+        if ours && a.value == b.value && (held || b.value == c.value) {
+            out.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A track and two frames.
+type Stretch = (usize, u64, u64);
+
+impl Session {
+    /// Every curve of a track over a stretch of its time.
+    pub fn bundle(&self, track: usize, (from, to): (u64, u64)) -> Bundle {
+        // Its last frame, as the one after belongs to what follows.
+        let to = to.max(from + 1) - 1;
+        let owner = Owner::Track(track);
+        let all = self.drawn(owner).into_iter();
+        let curves = all.filter_map(|p| {
+            let points = auto::points(self, owner, &p)?;
+            // One value all the way is the same everywhere.
+            moves(&points).then(|| (p, stretch::lift(&points, (from, to))))
+        });
+        let curves: Vec<_> = curves.collect();
+        let name = |p: &Param| auto::info(self, owner, p).map(|i| i.label());
+        let beats = self.keeps_beats(track).then(|| (self.sections().into(), from));
+        Bundle {
+            beats,
+            len: to - from,
+            names: curves.iter().map(|c| name(&c.0).unwrap_or_default()).collect(),
+            curves,
+        }
+    }
+    /// Whether clips of a track stay on their beats where the tempo is another.
+    fn keeps_beats(&self, track: usize) -> bool {
+        let lane = self.tracks.get(track).map(|t| &t.lane);
+        lane.is_some_and(|l| l.sequence.is_some() || !l.notes.is_empty())
+    }
+    /// The end of what so many frames from `at` on have room for, of a stretch
+    /// that comes from somewhere else on the same timeline.
+    pub(super) fn room_for(&self, (track, from, to): Stretch, at: u64, len: u64) -> u64 {
+        if !self.keeps_beats(track) {
+            return to.min(from + len);
+        }
+        let map = self.sections();
+        let end = from + on_beats(&map, at, &map, from)(len);
+        // Rounding is no reason to leave the last frame behind.
+        match end + 1 >= to {
+            true => to,
+            false => end,
+        }
+    }
+    /// Lay curves over those of a track from a frame on. Returns how many
+    /// belong to settings that the track does not have.
+    pub fn unpack(&mut self, track: usize, at: u64, what: &Bundle) -> Result<usize> {
+        let lost = self.unpack_all(track, &[(at, what)])?;
+        Ok(lost.len())
+    }
+    /// The same for many, of which the later ones win. Returns the settings that
+    /// the track does not have.
+    pub(super) fn unpack_all(
+        &mut self,
+        track: usize,
+        all: &[(u64, &Bundle)],
+    ) -> Result<Vec<Param>> {
+        let owner = Owner::Track(track);
+        let map = self.sections();
+        let all: Vec<_> = all.iter().map(|(at, what)| (*at, what.laid(&map, *at))).collect();
+        let mut params: Vec<&Param> = vec![];
+        for (param, _) in all.iter().flat_map(|a| &a.1.curves) {
+            if !params.contains(&param) {
+                params.push(param);
+            }
+        }
+        let mut lost = vec![];
+        for param in params {
+            let known = auto::info(self, owner, param).is_some();
+            if !known || auto::fixed(self, owner, param).is_some() {
+                lost.push(param.clone());
+                continue;
+            }
+            let ways = all.iter().filter_map(|(at, what)| {
+                let own = what.curves.iter().find(|c| c.0 == *param)?;
+                Some((*at, what.len, &own.1[..]))
+            });
+            let ways: Vec<_> = ways.collect();
+            let mut old = auto::points(self, owner, param).unwrap_or_default();
+            if let Some(first) = ways.iter().map(|w| w.0).min().filter(|_| old.is_empty()) {
+                // Outside of the stretch it goes on standing where its knob is.
+                let own = auto::read(self, owner, param).unwrap_or(0.5);
+                old.push(Point::new(first.saturating_sub(1), own, Shape::Linear));
+            }
+            let points = stretch::put_all(old, &ways);
+            auto::store(self, owner, param, points)?;
+        }
+        Ok(lost)
+    }
+    /// Take what the curves of tracks do in some stretches of time to other
+    /// ones. All of them are read before any is written. A curve for a setting
+    /// that the other track does not have stays where it is. Returns how many
+    /// of those there were. `strands.left` has their names.
+    pub fn carry_curves(&mut self, all: &[Went]) -> Result<usize> {
+        // Neighbours that go the same way go as one, without a seam.
+        let mut whole: Vec<Went> = vec![];
+        let mut sorted = all.to_vec();
+        sorted.retain(|w| w.from < w.to && w.now != Some((w.track, w.from)));
+        sorted.sort_by_key(|w| (w.track, w.from, w.to));
+        for w in sorted {
+            let goes_on = |a: &Went| {
+                let along = match (a.now, w.now) {
+                    (Some(x), Some(y)) => x.0 == y.0 && x.1 + (w.from - a.from) == y.1,
+                    (None, None) => true,
+                    _ => false,
+                };
+                a.track == w.track && a.copy == w.copy && w.from <= a.to && along
+            };
+            match whole.last_mut().filter(|a| goes_on(a)) {
+                Some(a) => a.to = a.to.max(w.to),
+                None => whole.push(w),
+            }
+        }
+        // Many copies of one stretch are read once.
+        let mut known: HashMap<Stretch, usize> = HashMap::new();
+        let mut lifted: Vec<Bundle> = vec![];
+        let from: Vec<usize> = whole
+            .iter()
+            .map(|w| {
+                let next = lifted.len();
+                *known.entry((w.track, w.from, w.to)).or_insert_with(|| {
+                    lifted.push(self.bundle(w.track, (w.from, w.to)));
+                    next
+                })
+            })
+            .collect();
+        for (w, &k) in whole.iter().zip(&from).filter(|(w, _)| !w.copy) {
+            let owner = Owner::Track(w.track);
+            for (param, _) in &lifted[k].curves {
+                let fits = |(i, _): (usize, u64)| {
+                    i == w.track || auto::info(self, Owner::Track(i), param).is_some()
+                };
+                if !w.now.is_none_or(fits) {
+                    continue;
+                }
+                let old = auto::points(self, owner, param).unwrap_or_default();
+                auto::store(self, owner, param, rest(&old, (w.from, w.to - 1)))?;
+            }
+        }
+        // By the track they go to. The order is that of time, so that nearly all
+        // of them are laid behind the one before.
+        let mut lands: Vec<(usize, u64, usize, usize)> = vec![];
+        for (w, &k) in whole.iter().zip(&from) {
+            lands.extend(w.now.map(|(track, at)| (track, at, w.track, k)));
+        }
+        lands.sort_by_key(|l| (l.0, l.1));
+        let mut left: Vec<(usize, Param)> = vec![];
+        let mut names = vec![];
+        for all in lands.chunk_by(|a, b| a.0 == b.0) {
+            let ways: Vec<_> = all.iter().map(|l| (l.1, &lifted[l.3])).collect();
+            for param in self.unpack_all(all[0].0, &ways)? {
+                let has = |l: &&(usize, u64, usize, usize)| {
+                    lifted[l.3].curves.iter().any(|c| c.0 == param)
+                };
+                for l in all.iter().filter(has) {
+                    let one = (l.2, param.clone());
+                    if !left.contains(&one) {
+                        let info = auto::info(self, Owner::Track(l.2), &param);
+                        names.extend(info.map(|i| i.label()));
+                        left.push(one);
+                    }
+                }
+            }
+        }
+        self.left_behind(names);
+        Ok(left.len())
+    }
+    /// A point in every curve of a track where a clip is cut.
+    pub fn cut_curves(&mut self, track: usize, at: u64) -> Result<()> {
+        let owner = Owner::Track(track);
+        for p in self.drawn(owner) {
+            let mut points = auto::points(self, owner, &p).unwrap_or_default();
+            if moves(&points) {
+                auto::cut(&mut points, at);
+                auto::store(self, owner, &p, points)?;
+            }
+        }
+        Ok(())
+    }
+}

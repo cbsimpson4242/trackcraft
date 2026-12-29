@@ -573,6 +573,26 @@ impl Rack {
             ring.write(key);
         }
     }
+    /// Go on with what waits for its key in the rack that this one takes the
+    /// place of. A rack that is not held back by a key is ahead and hears the
+    /// last moments again. False if what waits is of no use here, so that there
+    /// is nothing until as much has come in anew.
+    pub(in crate::audio) fn take_over(&mut self, old: &mut Self) -> bool {
+        if self.ahead() > 0 || self.delay() == 0 {
+            return true;
+        }
+        let same = (self.held.frames(), self.latency) == (old.held.frames(), old.latency)
+            && self.key.is_some() == old.key.is_some()
+            && self.ears().eq(old.ears());
+        if same {
+            self.held.adopt(&mut old.held, 0);
+            std::mem::swap(&mut self.key, &mut old.key);
+            if let (Some(new), Some(old)) = (&mut self.hosted, &mut old.hosted) {
+                std::mem::swap(&mut new.ears, &mut old.ears);
+            }
+        }
+        same
+    }
     pub(super) fn rewind_ears(&mut self, frames: usize) {
         for (_, ring) in self.hosted.iter_mut().flat_map(|d| &mut d.ears) {
             ring.back(frames);

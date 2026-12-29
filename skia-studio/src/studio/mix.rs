@@ -125,6 +125,15 @@ impl Studio {
         };
         Ok(())
     }
+    /// Check one plug-in that is known already, and put it on this track.
+    pub(super) fn mix_check(&mut self, path: PathBuf, id: String) -> Result<()> {
+        ensure!(self.mix.pending.is_none(), "Scan pending");
+        self.mix.target = (self.now.id, self.now.track);
+        self.plugin_waits();
+        let check = move || Plugin::approve_one(&path, &id);
+        self.mix.pending = Some(std::thread::spawn(plugins::carried(check)));
+        Ok(())
+    }
     pub(super) fn mix_has_files(&self) -> bool {
         !self.mix.candidates.is_empty()
     }
@@ -233,7 +242,8 @@ impl Studio {
             let at = points.iter().find(|p| p.at == self.cursor);
             let held = points.first().map_or(l.stepped, |p| p.shape == Shape::Hold);
             let show = |v: f32| if m.pan { v * 2. - 1. } else { v * 2. };
-            let bent = points.iter().any(|p| matches!(p.shape, Shape::Curve(_)));
+            let bends = |p: &Point| matches!(p.shape, Shape::Curve(_) | Shape::Smooth(..));
+            let bent = points.iter().any(bends);
             debug_assert!(param.envelope());
             out.extend([
                 tool("Mix", "Group", l.group + 1, false),

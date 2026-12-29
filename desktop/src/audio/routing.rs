@@ -1216,13 +1216,31 @@ impl Router {
 
     /// Keep tails, envelopes and fader ramps across an edit where the same
     /// processor continues.
-    pub fn adopt(&mut self, old: &mut Self) {
+    /// The nodes that both have, here and there.
+    fn known(&self, old: &Self) -> Vec<(usize, usize)> {
         let mut pairs: Vec<_> = (0..self.tracks.min(old.tracks)).map(|i| (i, i)).collect();
         for i in self.tracks..self.nodes.len() {
             let id = self.nodes[i].id;
             pairs.extend(old.nodes.iter().position(|n| id == n.id).map(|j| (i, j)));
         }
-        for (i, j) in pairs {
+        pairs
+    }
+    /// End softly wherever `new` goes on at another moment.
+    pub fn finish(&mut self, new: &mut Self, more: usize) -> bool {
+        let mut any = false;
+        for (i, j) in new.known(self) {
+            any |= self.nodes[j].waits.finish(&mut new.nodes[i].waits, more);
+        }
+        any
+    }
+    #[cfg(test)]
+    pub fn adopt(&mut self, old: &mut Self) {
+        self.take_over(old, 0);
+    }
+    /// Go on with what is under way in `old`, while the whole mix is run `more`
+    /// frames further ahead.
+    pub fn take_over(&mut self, old: &mut Self, more: usize) {
+        for (i, j) in self.known(old) {
             let (new, old) = (&mut self.nodes[i], &mut old.nodes[j]);
             if new.links.key.is_some() && old.links.key.is_some() {
                 new.reduction = old.reduction;
@@ -1245,7 +1263,7 @@ impl Router {
                 }
                 new.shift = old.shift;
             }
-            new.waits.adopt(&mut old.waits);
+            new.waits.adopt(&mut old.waits, more);
             if let (Some(a), Some(b)) = (&mut new.strip, &mut old.strip) {
                 if a.mute.is_some() {
                     a.gate = b.gate;

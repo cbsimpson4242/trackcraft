@@ -6,6 +6,7 @@ use crate::{
     fit_window, paint, render_target,
     studio::{
         displays::{Place, Screen},
+        plug_windows::x11_window,
         Studio,
     },
     Viewport,
@@ -157,6 +158,7 @@ impl Screens {
         app.windows_start(displays(video));
         s.add(app, app.window_ids()[0], window)?;
         s.follow(app)?;
+        s.tell(app);
         Ok(s)
     }
     fn window(video: &VideoSubsystem) -> Result<Window> {
@@ -256,7 +258,15 @@ impl Screens {
                 g.window.raise();
             }
         }
+        if changed {
+            self.tell(app);
+        }
         Ok(changed)
+    }
+    /// Say which window has the keys, as those of plug-ins go in front of it.
+    fn tell(&self, app: &mut Studio) {
+        let focus = app.window_focus();
+        app.main_window(x11_window(self.sdl(focus)));
     }
     /// Sizes, places and scales as they are now. True if one has changed.
     pub fn measure(&mut self, app: &mut Studio) -> bool {
@@ -315,6 +325,7 @@ impl Screens {
         );
         if enters && at.is_some() {
             app.window_enter(g.id);
+            self.tell(app);
         }
         if let Event::Display { .. } = e {
             app.windows_screens(displays(&self.video));
@@ -482,18 +493,7 @@ impl Sight {
     }
     /// The number X11 has for a window, or zero.
     fn name(window: &Window) -> c_ulong {
-        // SAFETY: SDL fills in the structure for the version it is told.
-        unsafe {
-            let mut info: sys::SDL_SysWMinfo = std::mem::zeroed();
-            sys::SDL_GetVersion(&mut info.version);
-            let known = sys::SDL_GetWindowWMInfo(window.raw(), &mut info);
-            match known == sys::SDL_bool::SDL_TRUE
-                && info.subsystem == sys::SDL_SYSWM_TYPE::SDL_SYSWM_X11
-            {
-                true => info.info.x11.window as c_ulong,
-                false => 0,
-            }
-        }
+        x11_window(window).unwrap_or(0) as c_ulong
     }
     fn watch(&mut self, window: &Window) {
         let id = Self::name(window);

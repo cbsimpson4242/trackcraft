@@ -15,11 +15,35 @@ use super::*;
 use crate::session::{launcher::Lap, tempo, Beat};
 use audio::performance::{Clock, Waiting};
 use std::{
-    collections::VecDeque,
     io::Write,
     sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
+
+#[path = "sync/code.rs"]
+mod code;
+#[path = "sync/filter.rs"]
+mod filter;
+#[path = "sync/follow.rs"]
+mod follow;
+#[path = "sync/meet.rs"]
+mod meet;
+#[path = "sync/member.rs"]
+mod member;
+#[path = "sync/net.rs"]
+mod net;
+#[path = "sync/page.rs"]
+mod page;
+#[path = "sync/prefs.rs"]
+mod prefs;
+#[path = "sync/rail.rs"]
+mod rail;
+#[path = "sync/send.rs"]
+mod send;
+#[path = "sync/wire.rs"]
+mod wire;
+pub(super) use follow::Follower;
+use send::{send, Order, Sender, Way};
 
 /// Ticks in a quarter note, and in the sixteenths song positions count.
 const PPQN: f64 = 24.;
@@ -32,6 +56,9 @@ use crate::session::tempo::{beat as beats, place as frame_of};
 
 /// The audio clock seen through its callbacks. They come in blocks and a
 /// little late now and then, so a second-order loop follows their average.
+/// Notes for instruments outside go by it, at the time of the callbacks. The
+/// clock and all that stays with others needs to know when a frame is heard,
+/// on a busy machine as well, for which there is `rail`.
 pub(super) struct Glide {
     frame: f64,
     /// Seconds after `base` when that frame was due.
@@ -78,11 +105,17 @@ impl Glide {
     }
     pub fn when(&self, frame: f64) -> Instant {
         let t = self.at + (frame - self.frame) * self.per_frame;
-        self.base + Duration::from_secs_f64(t.max(0.))
+        let by = Duration::from_secs_f64(t.abs());
+        match t < 0. {
+            true => self.base.checked_sub(by).unwrap_or(self.base),
+            false => self.base + by,
+        }
     }
     /// The frame that is due at some moment.
     pub fn frame_at(&self, at: Instant) -> f64 {
-        let t = at.saturating_duration_since(self.base).as_secs_f64();
+        // A playback that is held back tells before when it begins.
+        let t = at.saturating_duration_since(self.base).as_secs_f64()
+            - self.base.saturating_duration_since(at).as_secs_f64();
         self.frame + (t - self.at) / self.per_frame
     }
     /// The device still asks for audio.
@@ -100,6 +133,10 @@ struct Score {
     tick: u64,
     /// The receiver has been told where the music is.
     located: bool,
+    /// It has been told of another place before.
+    again: bool,
+    /// It has not heard so far, and is told with the next sixteenth.
+    tell: bool,
     /// Playing slots by track, and the lights they add up to.
     playing: Vec<Option<usize>>,
     lit: u16,
@@ -117,6 +154,8 @@ impl Score {
             lap,
             lap_start,
             located: false,
+            again: false,
+            tell: false,
             playing: vec![],
             lit: 0,
             waiting: Waiting::default(),
@@ -125,7 +164,8 @@ impl Score {
     /// Song positions name sixteenths. Mid-song the first one that is still to
     /// come starts the receiver, together with its own tick.
     fn first(map: &[Section], frame: f64) -> u64 {
-        let at = beats(map, frame) * PPQN;
+        // A line that lies between two frames is not missed for that.
+        let at = beats(map, (frame - 0.51).max(0.)) * PPQN;
         (at / PER_STEP as f64 - 1e-6).ceil().max(0.) as u64 * PER_STEP
     }
     fn next_tick(&mut self) -> f64 {
@@ -150,16 +190,17 @@ impl Score {
             return (e.frame as f64, vec![]);
         }
         let mut out = vec![];
-        if !self.located {
+        let again = self.lap_start > 0. || self.again;
+        if !self.located || self.tell && self.tick.is_multiple_of(PER_STEP) {
             if self.tick == 0 {
-                if self.lap_start > 0. {
+                if again {
                     out.extend([0xfc, 0xf2, 0, 0, 0xfb]);
                 } else {
                     out.push(0xfa);
                 }
             } else {
                 let step = (self.tick / PER_STEP).min(16383);
-                if self.lap_start > 0. {
+                if again && !self.located {
                     out.push(0xfc);
                 }
                 out.extend([0xf2, (step & 127) as u8, (step >> 7) as u8, 0xfb]);
@@ -172,7 +213,8 @@ impl Score {
     /// if that is what it was.
     fn done(&mut self, due: &Due) -> Vec<u8> {
         if !due.1.is_empty() {
-            self.located = true;
+            self.tell &= due.1.len() == 1;
+            (self.located, self.again) = (true, false);
             self.tick += 1;
             return vec![];
         }
@@ -196,10 +238,6 @@ fn lights(old: u16, new: u16) -> Vec<u8> {
         .collect()
 }
 
-enum Order {
-    Play(Clock),
-    Stop,
-}
 /// The sending side.
 #[derive(Default)]
 pub(super) struct Sync {
@@ -207,35 +245,70 @@ pub(super) struct Sync {
     worker: Option<JoinHandle<()>>,
     failed: Arc<Mutex<Option<String>>>,
     pub(super) follower: Option<Follower>,
+    pub(super) meet: meet::Meet,
+    pub(super) prefs: prefs::Prefs,
+    path: Option<PathBuf>,
+    /// The playhead and the tempo there that receivers know while nothing
+    /// plays.
+    rest: Option<(u64, Bpm)>,
+    /// The page of all this is on show instead of the Session page.
+    pub open: bool,
+    /// The part of it about MIDI, the port that is chosen there, and whether
+    /// that is about following it.
+    pub midi: bool,
+    port: usize,
+    from: bool,
 }
 impl Sync {
     pub fn enabled(&self) -> bool {
         self.orders.is_some()
     }
-    pub fn open(&mut self, port: impl Write + Send + 'static) -> Result<()> {
+    /// Send to these ports, each in its own way.
+    pub fn open_all(
+        &mut self,
+        ports: Vec<(Box<dyn Write + Send>, Way)>,
+        tape: code::Tape,
+    ) -> Result<()> {
         self.disconnect();
+        self.rest = None;
+        self.launch(Sender::new(ports, tape))
+    }
+    fn launch(&mut self, sender: Sender) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         let failed = self.failed.clone();
         let run = move || {
-            if let Err(e) = send(port, &rx) {
+            if let Err(e) = send(sender, &rx) {
                 *failed.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
             }
         };
         let thread = std::thread::Builder::new().name("midi-clock".into());
-        self.worker = Some(thread.spawn(run)?);
+        let worker = thread.spawn(run)?;
+        // It sleeps nearly all the time. Where the system allows, it does not
+        // wait for anything ordinary when it wakes up.
+        audio::pool::prefer(&worker, true);
+        self.worker = Some(worker);
         self.orders = Some(tx);
         Ok(())
     }
-    /// The transport runs. Harmless while nothing is sent.
-    pub fn play(&self, clock: Clock) {
+    fn order(&self, order: Order) {
         if let Some(tx) = &self.orders {
-            let _ = tx.send(Order::Play(clock));
+            let _ = tx.send(order);
         }
     }
+    /// The transport runs. Harmless while nothing is sent.
+    pub fn play(&self, clock: Clock) {
+        self.order(Order::Play(clock));
+    }
+    /// Playback goes on with this clock, once that begins.
+    pub fn go_on(&self, clock: Clock) {
+        self.order(Order::GoOn(clock));
+    }
+    /// The same ports in another way.
+    pub fn ways(&self, ways: Vec<Way>, tape: code::Tape) {
+        self.order(Order::Ways(ways, tape));
+    }
     pub fn stop(&mut self) {
-        if let Some(tx) = &self.orders {
-            let _ = tx.send(Order::Stop);
-        }
+        self.order(Order::Stop);
     }
     pub fn disconnect(&mut self) {
         // The worker stops the receiver and puts out its lights first.
@@ -248,234 +321,6 @@ impl Sync {
 impl Drop for Sync {
     fn drop(&mut self) {
         self.disconnect();
-    }
-}
-
-/// Wait for a moment, or for an order that comes sooner.
-fn send(mut port: impl Write, orders: &mpsc::Receiver<Order>) -> Result<()> {
-    /// How often to look at the audio clock between two messages.
-    const POLL: Duration = Duration::from_millis(2);
-    let mut now: Option<(Clock, Option<(Glide, Score)>)> = None;
-    loop {
-        let order = match &mut now {
-            None => match orders.recv() {
-                Ok(order) => Some(order),
-                Err(_) => return Ok(()),
-            },
-            Some((clock, state)) => {
-                if let Some((frame, at)) = clock.read() {
-                    let (glide, score) = state.get_or_insert_with(|| {
-                        let from = Glide::new(frame, at);
-                        (from, Score::new(clock.sections.clone(), clock.lap, frame))
-                    });
-                    glide.update(frame, at);
-                    for e in clock.board.drain() {
-                        score.waiting.push(e);
-                    }
-                }
-                let mut wait = POLL;
-                if let Some((glide, score)) = state {
-                    let moment = Instant::now();
-                    // A device that stopped asking has stopped the music.
-                    let alive = moment.saturating_duration_since(glide.heard).as_millis() < 250;
-                    let due = score.next();
-                    let at = glide.when(due.0);
-                    if alive && at <= moment {
-                        let late = score.done(&due);
-                        port.write_all(if due.1.is_empty() { &late } else { &due.1 })?;
-                        port.flush()?;
-                        continue;
-                    }
-                    if alive {
-                        wait = wait.min(at - moment);
-                    }
-                }
-                match orders.recv_timeout(wait) {
-                    Ok(order) => Some(order),
-                    Err(mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(_) => Some(Order::Stop),
-                }
-            }
-        };
-        let Some(order) = order else { continue };
-        if let Some((_, Some((_, score)))) = now.take() {
-            let mut out = if score.located { vec![0xfc] } else { vec![] };
-            out.extend(lights(score.lit, 0));
-            port.write_all(&out)?;
-            port.flush()?;
-        }
-        if let Order::Play(clock) = order {
-            now = Some((clock, None));
-        }
-    }
-}
-
-// ------------------------------------------------------- following a clock
-
-/// What another device wants the transport to do.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Cue {
-    /// Play from this many beats into the song.
-    Play(f64),
-    Stop,
-}
-/// The state of another device, from its messages and their times.
-#[derive(Default)]
-pub(super) struct Follower {
-    ticks: VecDeque<Instant>,
-    /// Ticks in a row that do not fit the tempo so far.
-    odd: usize,
-    /// The last tempo there was enough history for.
-    steady: Option<f64>,
-    /// Smoothed distance in seconds that this transport is ahead by.
-    off: Option<f64>,
-    running: bool,
-    /// Ticks since the song's start that the last tick stands for. The first
-    /// tick after a start is the beat itself.
-    count: u64,
-    fresh: bool,
-    /// Seconds that starting the transport takes, learned as it is done.
-    pub lag: f64,
-    pub tries: u8,
-    pub checked: Option<Instant>,
-}
-impl Follower {
-    /// Eight beats of history give the tempo two decimals. When it changes,
-    /// only the last half beat is kept.
-    const HISTORY: usize = 193;
-    const RECENT: usize = 12;
-    pub fn feed(&mut self, at: Instant, beat: Beat) -> Option<Cue> {
-        match beat {
-            Beat::Position(step) => {
-                self.count = step as u64 * PER_STEP;
-                self.fresh = true;
-                None
-            }
-            Beat::Start => {
-                (self.count, self.fresh, self.running) = (0, true, true);
-                None
-            }
-            Beat::Continue => {
-                self.running = true;
-                None
-            }
-            Beat::Stop => {
-                // A position may follow. Until then it waits where it is.
-                let was = std::mem::take(&mut self.running);
-                if was && !self.fresh {
-                    self.count += 1;
-                    self.fresh = true;
-                }
-                was.then_some(Cue::Stop)
-            }
-            Beat::Tick => {
-                self.time(at);
-                if !self.running {
-                    return None;
-                }
-                if std::mem::take(&mut self.fresh) {
-                    return Some(Cue::Play(self.count as f64 / PPQN));
-                }
-                self.count += 1;
-                None
-            }
-        }
-    }
-    fn time(&mut self, at: Instant) {
-        if let (Some(period), Some(last)) = (self.period(), self.ticks.back()) {
-            let gap = at.saturating_duration_since(*last).as_secs_f64();
-            // One late reading is noise. Several are another tempo.
-            self.odd = if (gap / period - 1.).abs() > 0.25 {
-                self.odd + 1
-            } else {
-                0
-            };
-            if self.odd > 3 || gap > 1. {
-                self.ticks.clear();
-                (self.odd, self.steady) = (0, None);
-            }
-        }
-        if self.ticks.len() == Self::HISTORY {
-            self.ticks.pop_front();
-        }
-        self.ticks.push_back(at);
-        if self.turned() {
-            self.ticks.drain(..self.ticks.len() - Self::RECENT);
-        }
-        if self.ticks.len() > PPQN as usize {
-            self.steady = self.period().map(|p| 60. / PPQN / p);
-        }
-    }
-    /// Seconds of a tick since the first one in the history.
-    fn second(&self, i: usize) -> f64 {
-        let since = self.ticks[i].saturating_duration_since(self.ticks[0]);
-        since.as_secs_f64()
-    }
-    /// Whether the last ticks have left the line of those before them.
-    fn turned(&self) -> bool {
-        let n = self.ticks.len().saturating_sub(Self::RECENT);
-        if n < PPQN as usize {
-            return false;
-        }
-        let Some((last, slope)) = self.line(n) else {
-            return false;
-        };
-        let miss = |i: usize| self.second(i) - (last + slope * (i as f64 - (n - 1) as f64));
-        let noise = (0..n).map(|i| miss(i).powi(2)).sum::<f64>() / n as f64;
-        let recent = (n..n + Self::RECENT).map(miss).sum::<f64>() / Self::RECENT as f64;
-        // Readings that all come late by a few milliseconds are noise too.
-        recent.abs() > (noise.sqrt() * 2.).max(0.001)
-    }
-    /// Least squares over the last ticks: position and seconds per tick.
-    fn fit(&self) -> Option<(f64, f64)> {
-        self.line(self.ticks.len())
-    }
-    /// The same over the first `n` of them, at the last of those.
-    fn line(&self, n: usize) -> Option<(f64, f64)> {
-        if n < 8 {
-            return None;
-        }
-        let mean_x = (n - 1) as f64 / 2.;
-        let mean_y = (0..n).map(|i| self.second(i)).sum::<f64>() / n as f64;
-        let (mut xy, mut xx) = (0., 0.);
-        for i in 0..n {
-            let x = i as f64 - mean_x;
-            xy += x * (self.second(i) - mean_y);
-            xx += x * x;
-        }
-        let slope = xy / xx;
-        Some((mean_y + slope * mean_x, slope))
-    }
-    fn period(&self) -> Option<f64> {
-        self.fit().map(|f| f.1).filter(|p| *p > 0.)
-    }
-    /// The tempo, once there has been a beat of it. While a new tempo is made
-    /// out it is still the one before.
-    pub fn bpm(&self) -> Option<f64> {
-        self.steady
-    }
-    /// The tempo of the last beat and a half or more, so not one in between.
-    fn settled(&self) -> Option<f64> {
-        let ready = self.ticks.len() >= PPQN as usize * 3 / 2;
-        self.steady.filter(|_| ready)
-    }
-    /// The tempo another device is most likely set to. A clock measures a
-    /// little fast or slow, so what is close to a whole number is one.
-    fn meant(bpm: f64) -> Option<Bpm> {
-        let near = (bpm - bpm.round()).abs() < 0.03;
-        let bpm = if near { bpm.round() } else { bpm };
-        (20.0..=666.).contains(&bpm).then(|| Bpm::neat(bpm))
-    }
-    /// Beats from the song's start at some moment, while it runs.
-    pub fn beat(&self, at: Instant) -> Option<f64> {
-        if !self.running || self.fresh {
-            return None;
-        }
-        let (last, period) = self.fit()?;
-        let since = at.saturating_duration_since(self.ticks[0]).as_secs_f64() - last;
-        // Without new ticks it runs on for a beat at most.
-        let ticks = (since / period).min(PPQN);
-        Some((self.count as f64 + ticks) / PPQN)
     }
 }
 
@@ -515,231 +360,59 @@ impl Studio {
             self.sync.disconnect();
             self.status = format!("MIDI output stopped • {e}");
         }
-        self.follow_tick()
-    }
-
-    pub(super) fn following(&self) -> bool {
-        self.sync.follower.is_some()
-    }
-    pub(super) fn follow_text(&self) -> String {
-        match &self.sync.follower {
-            None => "Off".into(),
-            Some(f) => f.bpm().map_or("Waiting".into(), |b| format!("{b:.2} BPM")),
-        }
-    }
-    pub(super) fn follow_toggle(&mut self) -> Result<()> {
-        if self.sync.follower.take().is_some() {
-            for s in self.control.ports.setups.values_mut() {
-                s.roles.clock_in = false;
-            }
-            self.control_store();
-            self.status = "Clock in off • the transport is its own again".into();
-            return Ok(());
-        }
-        ensure!(
-            !self.sync.enabled(),
-            "Turn off the clock output first, or two clocks chase each other"
-        );
-        let ports = &self.control.ports;
-        if ports.with_role(|r| r.clock_in).is_empty() {
-            // From the port that the notes come from, as it always was.
-            self.midi_ready()?;
-            let ports = &mut self.control.ports;
-            let first = ports.with_role(|r| r.notes).into_iter().next();
-            let port = first.context("Choose a MIDI input on F4 first")?;
-            ports.setup_mut(&port).roles.clock_in = true;
-            self.control_store();
-        }
-        // Whatever came before is old news.
-        self.midi_beats();
-        self.follow_begin();
-        self.status =
-            "Clock in on • start, stop, tempo and position come from the MIDI input".into();
+        self.follow_tick()?;
+        self.meet_tick()?;
+        self.sync_rest();
         Ok(())
     }
-    pub(super) fn follow_begin(&mut self) {
-        self.sync.follower = Some(Follower {
-            lag: 0.05,
-            ..Follower::default()
-        });
+    /// How each port that gets the clock is sent it, in the order of those.
+    pub(super) fn sync_ways(&self) -> Vec<Way> {
+        let ports = &self.sync.prefs.ports;
+        let of = |p: &String| ports.get(p.rsplit_once('#').map_or(p.as_str(), |(id, _)| id));
+        let ports = self.control.clocked.iter();
+        ports
+            .map(|p| of(p).map(|w| w.to).unwrap_or_default())
+            .collect()
     }
-    fn follow_tick(&mut self) -> Result<()> {
-        if self.sync.follower.is_none() {
-            return Ok(());
+    /// Seconds by which something has to be sent before it is heard.
+    fn sync_early(&self) -> f64 {
+        if !self.sync.enabled() {
+            return 0.;
         }
-        let beats = self.midi_beats();
-        self.follow_beats(beats)
+        let least = self.sync_ways().iter().map(|w| w.offset).fold(0., f32::min);
+        match least < 0. {
+            true => f64::from(-least) / 1e3 + 0.01,
+            false => 0.,
+        }
     }
-    pub(super) fn follow_beats(&mut self, beats: Vec<(Instant, Beat)>) -> Result<()> {
-        let mut cue = None;
-        for (at, beat) in beats {
-            let f = self.sync.follower.as_mut().unwrap();
-            // Only the last one still matters after a slow refresh.
-            cue = f.feed(at, beat).or(cue);
+    /// Tell receivers where the playhead is while nothing plays.
+    fn sync_rest(&mut self) {
+        if !self.sync.enabled() {
+            return;
         }
-        if self.recording() || self.midi_recording() {
-            // A take is as long as what it was played to.
-            if let Some(p) = &self.play {
-                p.steer(0.);
-            }
-            return Ok(());
+        if self.play.is_some() {
+            self.sync.rest = None;
+            return;
         }
-        match cue {
-            Some(Cue::Stop) => {
-                if self.play.is_some() {
-                    self.pause()?;
-                    // By now it is known better than when it started.
-                    self.follow_tempo()?;
-                    self.status = "Stopped by the external clock".into();
-                }
-            }
-            Some(Cue::Play(beat)) => {
-                self.follow_tempo()?;
-                if let Some(f) = &mut self.sync.follower {
-                    f.tries = 0;
-                }
-                self.follow_locate(Some(beat))?;
-            }
-            None => self.follow_check()?,
+        let s = self.time_base();
+        let bpm = s.section(self.cursor).bpm_at(self.cursor);
+        let new = (self.cursor, bpm);
+        let old = self.sync.rest.replace(new);
+        if old.is_none_or(|o| o.1 != bpm) {
+            self.sync.order(Order::Tempo(bpm.f64()));
         }
-        Ok(())
-    }
-    /// Take over the tempo. One that is only measured a little differently is
-    /// the same, and a tempo curve stays. False if nothing changes.
-    fn follow_tempo(&mut self) -> Result<bool> {
-        let f = self.sync.follower.as_ref();
-        let Some(bpm) = f.and_then(Follower::bpm).and_then(Follower::meant) else {
-            return Ok(false);
-        };
-        let own = self.now.session.bpm;
-        if !self.now.session.one_tempo() || (bpm.f64() - own.f64()).abs() < 0.025 {
-            return Ok(false);
+        // Where it has stopped they know themselves.
+        if old.is_some_and(|o| o.0 != self.cursor) {
+            let place = self.cursor as f64;
+            let beat = beats(&self.now.session.sections(), place);
+            self.sync.order(Order::Locate(beat, place));
         }
-        if self.live.running {
-            // A change of tempo would end what is being played.
-            self.status = format!("External clock at {bpm} BPM, project at {own}");
-            return Ok(false);
-        }
-        if self
-            .wave
-            .coming_tempo(self.now.id)
-            .is_some_and(|r| r.session.bpm == bpm)
-        {
-            // Audio is on its way to that tempo.
-            return Ok(false);
-        }
-        self.change(|s, _, _| {
-            let one = tempo::Point {
-                at: 0,
-                bpm,
-                ramp: false,
-            };
-            s.retime(&[one], &s.meters()).map(drop)
-        })?;
-        Ok(self.now.session.bpm == bpm)
-    }
-    /// Start playback where the other device is by then.
-    fn follow_locate(&mut self, beat: Option<f64>) -> Result<()> {
-        let now = self.moment();
-        let Some(f) = &self.sync.follower else {
-            return Ok(());
-        };
-        let s = &self.now.session;
-        let map = s.sections();
-        let beat = f.beat(now).or(beat).unwrap_or(0.);
-        let ahead = f.lag * RATE as f64;
-        let mut frame = frame_of(&map, beat) + ahead;
-        if self.looping {
-            let whole = frame.max(0.) as u64;
-            frame -= (whole - s.lap().timeline(whole)) as f64;
-        }
-        self.pause()?;
-        ensure!(
-            (frame as u64) < self.now.session.end(),
-            "The external clock is past the end of this arrangement"
-        );
-        self.cursor = frame.round() as u64;
-        self.start_playing()?;
-        if let Some(f) = &mut self.sync.follower {
-            (f.checked, f.off) = (Some(now), None);
-        }
-        self.status = "Following the external clock".into();
-        Ok(())
-    }
-    /// Compare both clocks and stay with the other one.
-    fn follow_check(&mut self) -> Result<()> {
-        /// Seconds in which a distance is made up for.
-        const CATCH: f64 = 2.;
-        let now = self.moment();
-        let (Some(f), Some(p)) = (&mut self.sync.follower, &self.play) else {
-            return Ok(());
-        };
-        let wait = if f.tries < 3 { 250 } else { 100 };
-        let due = f
-            .checked
-            .is_none_or(|t| now.saturating_duration_since(t).as_millis() >= wait);
-        let clock = p.clock();
-        let (Some(theirs), Some(ours), true) = (f.beat(now), clock.frame_at(now), due) else {
-            return Ok(());
-        };
-        f.checked = Some(now);
-        let place = frame_of(&clock.sections, theirs);
-        let mut off = ours - place;
-        if let Some(lap) = clock.lap {
-            // Round a loop only the distance within it counts.
-            let lap = lap.len() as f64;
-            off = (off + lap / 2.).rem_euclid(lap) - lap / 2.;
-        }
-        let off = off / RATE as f64;
-        if f.tries < 3 {
-            f.tries += 1;
-            if off.abs() < 0.012 {
-                f.tries = 3;
-            } else {
-                // The transport came late or early by this. Start again with
-                // that known, unless clips are playing already.
-                f.lag = (f.lag - off).clamp(0., 1.);
-                if !self.live.running {
-                    return self.follow_locate(None);
-                }
-                return Ok(());
-            }
-        }
-        // While a new tempo is made out it goes on as before.
-        let Some(bpm) = f.settled() else {
-            return Ok(());
-        };
-        let place = clock.timeline(place.max(0.) as u64);
-        let own = tempo::at(&clock.sections, place).bpm_at(place).f64();
-        let faster = bpm / own - 1.;
-        if faster.abs() > audio::STEER * 0.75 {
-            p.steer(0.);
-            f.off = None;
-            if self.follow_tempo()? {
-                return self.follow_locate(None);
-            }
-            if !self.now.session.one_tempo() {
-                self.status = format!("External clock at {bpm:.2} BPM, the song at {own:.2} here");
-            }
-            return Ok(());
-        }
-        let smooth = f.off.map_or(off, |was| was + (off - was) * 0.2);
-        f.off = Some(smooth);
-        p.steer(faster - smooth / CATCH);
-        if smooth.abs() > 0.05 {
-            // Further than it can catch up with soon.
-            if !self.live.running {
-                return self.follow_locate(None);
-            }
-            self.status = format!("{:+.0} ms from the external clock", smooth * 1000.);
-        }
-        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{follow::Cue, *};
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     fn map(marks: &[(u64, u32)]) -> Arc<[Section]> {
@@ -920,15 +593,26 @@ mod tests {
         }
     }
 
+    /// The thread itself, in real time. When a message *arrives* depends on
+    /// when a busy machine lets this program run at all, so that is not what
+    /// is measured: the clock notes for what moment it meant each message, and
+    /// those moments have to be as even as an instrument needs them. That a
+    /// late wake-up moves nothing after it is tested on made-up time, in
+    /// `send_tests.rs`.
     #[test]
     fn the_running_clock_holds_its_jitter_bound_on_a_virtual_receiver() -> Result<()> {
         let s = Studio::new(None)?.now.session;
         let (mut p, mut out) = Playback::simulated(&s, 0, false, RATE)?;
         let receiver = Receiver::default();
+        let port: Box<dyn Write + Send> = Box::new(receiver.clone());
+        let mut sender = Sender::new(vec![(port, Way::default())], code::Tape::default());
+        let log = Arc::new(Mutex::new(vec![]));
+        sender.log = Some(log.clone());
         let mut sync = Sync::default();
-        sync.open(receiver.clone())?;
+        sync.launch(sender)?;
         sync.play(p.clock());
-        // A device with large buffers in real time, on a thread of its own.
+        // A device with large buffers in real time, on a thread of its own. It
+        // asks for each at the time that a device would.
         let quit = Arc::new(AtomicBool::new(false));
         let halt = quit.clone();
         let device = std::thread::spawn(move || {
@@ -939,7 +623,7 @@ mod tests {
                 if halt.load(Relaxed) {
                     return out;
                 }
-                out.play(1024, Instant::now());
+                out.play(1024, at);
             }
             unreachable!()
         });
@@ -949,24 +633,35 @@ mod tests {
         quit.store(true, Relaxed);
         drop(device.join().unwrap());
         p.stop()?;
+        // Everything arrives, in order.
         let got = receiver.0.lock().unwrap().clone();
+        let log = log.lock().unwrap();
+        assert!(got.iter().map(|m| &m.1).eq(log.iter().map(|m| &m.bytes)));
         assert_eq!(got[0].1, [0xfa, 0xf8]);
         assert_eq!(got.last().unwrap().1, [0xfc]);
-        let ticks: Vec<_> = got.iter().filter(|m| m.1.ends_with(&[0xf8])).collect();
+        let ticks: Vec<_> = log.iter().filter(|m| m.bytes.ends_with(&[0xf8])).collect();
         // 48 ticks a second at 120 BPM.
         assert!((170..=196).contains(&ticks.len()), "{} ticks", ticks.len());
         let ideal = 1. / 48.;
         let mut off: Vec<f64> = ticks
             .windows(2)
             .skip(48)
-            .map(|w| ((w[1].0 - w[0].0).as_secs_f64() - ideal).abs())
+            .map(|w| ((w[1].due - w[0].due).as_secs_f64() - ideal).abs())
             .collect();
         off.sort_by(f64::total_cmp);
-        // The scheduler of a busy machine owns the worst case. Nearly all
-        // ticks must still be far closer than any screen refresh.
         let (half, most) = (off[off.len() / 2], off[off.len() * 9 / 10]);
         assert!(half < 0.001, "median {:.3} ms", half * 1000.);
         assert!(most < 0.004, "90 percent {:.3} ms", most * 1000.);
+        // Nothing is ever sent too soon. How late, the machine decides.
+        assert!(ticks.iter().all(|m| m.went >= m.due));
+        let mut late: Vec<_> = ticks.iter().map(|m| m.went - m.due).collect();
+        late.sort();
+        println!(
+            "ticks {:.3} ms apart from even, sent {:?} late in the middle and {:?} at worst",
+            off[off.len() - 1] * 1e3,
+            late[late.len() / 2],
+            late[late.len() - 1]
+        );
         Ok(())
     }
 

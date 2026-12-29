@@ -96,11 +96,16 @@ pub type Transport = (bool, bool, Option<(Moment, Moment)>);
 pub struct Also<'a> {
     pub locate: Option<&'a [u8]>,
     pub transport: Option<Transport>,
-    pub sets: Vec<(u32, f64)>,
-    pub midi: Vec<Midi>,
-    pub side: Option<Vec<f32>>,
     /// Further outputs to send back.
     pub outs: usize,
+}
+/// The lists among it, kept from block to block.
+#[derive(Default)]
+pub struct Lists {
+    pub sets: Vec<(u32, f64)>,
+    pub midi: Vec<Midi>,
+    /// Empty where nothing is listened to.
+    pub side: Vec<f32>,
 }
 const BAD: &str = "Invalid plugin block";
 struct Reader<'a>(&'a [u8]);
@@ -195,8 +200,10 @@ pub fn nudges<'a>(data: &'a [u8], ids: &mut Vec<i32>, nudges: &mut Vec<Nudge>) -
 
 impl<'a> Also<'a> {
     /// These things, the operation they are for, and its own data.
-    pub fn read(data: &'a [u8]) -> Result<(Self, u8, &'a [u8])> {
+    pub fn read(data: &'a [u8], lists: &mut Lists) -> Result<(Self, u8, &'a [u8])> {
         let mut r = Reader(data);
+        lists.sets.clear();
+        lists.side.clear();
         let mut also = Self::default();
         let size = r.byte()? as usize;
         if size > 0 {
@@ -217,23 +224,22 @@ impl<'a> Also<'a> {
         }
         for _ in 0..r.count(MAX_PARAMS)? {
             let id = u32::from_ne_bytes(r.take(4)?.try_into()?);
-            also.sets.push((id, r.float()?));
+            lists.sets.push((id, r.float()?));
         }
-        r.midi(&mut also.midi)?;
+        r.midi(&mut lists.midi)?;
         also.outs = r.byte()? as usize;
         ensure!(also.outs < helper::MAX_BUSES, BAD);
         let frames = r.count(MAX_FRAMES)?;
         if frames > 0 {
-            let side: Vec<f32> = floats(r.take(frames * 8)?).collect();
-            ensure!(side.iter().all(|x| x.is_finite()), BAD);
-            also.side = Some(side);
+            lists.side.extend(floats(r.take(frames * 8)?));
+            ensure!(lists.side.iter().all(|x| x.is_finite()), BAD);
         }
         let op = r.byte()?;
         ensure!(op != helper::ALSO, BAD);
         Ok((also, op, r.0))
     }
-    /// The lists that are borrowed come separately.
-    pub fn write(&self, out: &mut Vec<u8>, midi: &[Midi], side: Option<&[f32]>) {
+    /// The lists come separately.
+    pub fn write(&self, out: &mut Vec<u8>, sets: &[(u32, f64)], midi: &[Midi], side: &[f32]) {
         let locate = self.locate.unwrap_or(&[]);
         out.push(locate.len() as u8);
         out.extend(locate);
@@ -247,14 +253,13 @@ impl<'a> Also<'a> {
                 }
             }
         }
-        out.extend((self.sets.len() as u32).to_ne_bytes());
-        for (id, value) in &self.sets {
+        out.extend((sets.len() as u32).to_ne_bytes());
+        for (id, value) in sets {
             out.extend(id.to_ne_bytes());
             out.extend(value.to_ne_bytes());
         }
         put_midi(out, midi);
         out.push(self.outs as u8);
-        let side = side.unwrap_or(&[]);
         out.extend((side.len() as u32 / 2).to_ne_bytes());
         out.extend(side.iter().flat_map(|x| x.to_ne_bytes()));
     }
@@ -297,8 +302,20 @@ pub struct Received {
     /// Notes were given numbers, so the answer tells which ones have ended.
     pub numbered: bool,
     pub ended: Vec<i32>,
+    /// Exclusive messages from the plugin.
+    pub said: long::Long,
 }
 impl Received {
+    /// The same for a reply that exclusive messages follow.
+    pub fn read_more(&mut self, reply: &[u8], outs: usize, pcm: &mut [f32]) -> Result<()> {
+        const SHORT: &str = "Plugin returned a partial block";
+        let (size, rest) = reply.split_at_checked(4).context(SHORT)?;
+        let size = u32::from_ne_bytes(size.try_into()?) as usize;
+        let (reply, rest) = rest.split_at_checked(size).context(SHORT)?;
+        let rest = self.said.read(rest)?;
+        ensure!(rest.is_empty(), SHORT);
+        self.read(reply, outs, pcm)
+    }
     /// Splits a reply to a block of `samples`, of which `pcm` takes the sound.
     pub fn read(&mut self, reply: &[u8], outs: usize, pcm: &mut [f32]) -> Result<()> {
         const SHORT: &str = "Plugin returned a partial block";

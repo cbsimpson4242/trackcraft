@@ -206,6 +206,7 @@ impl Studio {
         let l = &mut self.arrange.lanes_of;
         l.open[i] = true;
         (l.focus, l.region, l.take) = (true, region, take);
+        self.arrange.strands.focus = false;
         self.arrange.focus = true;
         self.inspector.focus = false;
         self.lanes_tidy();
@@ -423,9 +424,17 @@ impl Studio {
             return Ok(());
         }
         self.arrange_change("Flatten comp", |s| s.flatten_takes(i, Place::Clip(j)))?;
-        self.status =
-            "An ordinary clip now   •   Its takes stay until you flatten it again   •   Ctrl+Z to undo"
-                .into();
+        let stay = self.now.session.takes(i, Place::Clip(j)).is_ok();
+        self.status = match stay {
+            true => {
+                "An ordinary clip now   •   Its takes stay until you flatten it again   •   Ctrl+Z to undo"
+            }
+            false => "Its events play on without the takes   •   Ctrl+Z to undo",
+        }
+        .into();
+        if !stay {
+            self.lanes().focus = false;
+        }
         Ok(())
     }
 

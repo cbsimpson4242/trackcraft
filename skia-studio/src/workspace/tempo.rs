@@ -2,7 +2,10 @@
 //! Tempo and meter: the lane between the ruler and the tracks, and the two
 //! values in the transport.
 use super::{curve::Envelope, *};
-use crate::studio::pace::{Part, LANE, STRIP};
+use crate::studio::{
+    pace::{Part, STRIP},
+    strands::{self as lanes, Part as Strand},
+};
 
 pub(super) fn describe(part: Part) -> &'static str {
     match part {
@@ -72,7 +75,10 @@ pub(super) fn lane(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Sect
     d.restore();
 
     // Tempo.
-    let (top, tall) = (y + STRIP, LANE - STRIP);
+    let (top, tall) = (y + STRIP, t.height() - STRIP);
+    if tall < 8. {
+        return;
+    }
     let graph = Action::Tempo(Part::Graph);
     let hot = heat(v, graph);
     d.rect(axis.x, top, axis.w, tall, 0., WELL);
@@ -82,7 +88,7 @@ pub(super) fn lane(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Sect
         points: &t.points,
         rest: 0.,
         y: top + EDGE_ROOM,
-        h: tall - 2. * EDGE_ROOM,
+        h: (tall - 2. * EDGE_ROOM).max(1.),
         range: t.range,
         map: Some(sections),
     };
@@ -122,6 +128,10 @@ pub(super) fn lane(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Sect
             clear = left + w + 6.;
         }
     }
+    let mut all = v.arrange.strands.seen.iter().enumerate();
+    if let Some(s) = all.find(|s| s.1.place.param == auto::Param::Tempo) {
+        strands::working(d, v, axis, &e, s, top);
+    }
     d.restore();
     d.rect(axis.x, top + tall - 1., axis.w, 1., 0., INK);
     d.hit(graph, axis.x, e.y - EDGE_ROOM + 1., axis.w, tall - 2.);
@@ -130,12 +140,40 @@ pub(super) fn lane(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Sect
 fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
     let a = Action::Tempo(Part::Head);
     let hot = heat(v, a);
-    d.rect(x, y, HEAD, LANE, 0., mix(PANEL, LIFT, hot * 0.05));
-    d.rect(x, y + LANE - 1., HEAD, 1., 0., INK);
+    let all = v.tempo.height();
+    d.rect(x, y, HEAD, all, 0., mix(PANEL, LIFT, hot * 0.05));
+    d.rect(x, y + all - 1., HEAD, 1., 0., INK);
+    d.hit(a, x, y, HEAD, all);
+    let l = &v.arrange.strands;
+    let seen = l
+        .seen
+        .iter()
+        .position(|s| s.place.param == auto::Param::Tempo);
+    if l.at.as_ref().is_some_and(|p| p.param == auto::Param::Tempo) && v.studio.strands_ready() {
+        d.rect(x, y, 6., all - 1., 0., TEXT);
+    }
     let s = v.session.section(v.cursor);
-    d.text(x + 12., y + 8., 10., "Meter", DIM);
+    if let Some(n) = seen {
+        // Folded, the meters are left.
+        let fold = Action::Arrange(crate::studio::arrange::Part::Strand(Strand::Fold(n as u16)));
+        let ink = mix(MID, TEXT, heat(v, fold) * 2.);
+        strands::triangle(d, x + 15., y + 8., l.seen[n].folded, ink);
+        d.hit(fold, x + 6., y, 18., 16.);
+    }
+    d.text(x + 25., y + 8., 10., "Meter", DIM);
     d.right(x + HEAD - 10., y + 8., 10., &s.signature(), MID);
-    let mid = y + STRIP + (LANE - STRIP) / 2.;
+    if let Some(n) = seen {
+        let edge = Action::Arrange(crate::studio::arrange::Part::Strand(Strand::Edge(n as u16)));
+        let hot = heat(v, edge);
+        if hot > 0. {
+            d.rect(x, y + all - 3., HEAD, 3., 0., mix(FAINT, TEXT, hot));
+        }
+        d.hit(edge, x, y + all - 4., HEAD, 5.);
+    }
+    if all < STRIP + 8. {
+        return;
+    }
+    let mid = y + STRIP + (all - STRIP).min(lanes::TEMPO) / 2.;
     d.text(x + 12., mid - 7., 11., "Tempo", TEXT);
     let now = Bpm::neat(s.speed(v.cursor as f64));
     let moves = match s.steady() {
@@ -146,7 +184,6 @@ fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
     d.text(x + 12., mid + 8., 10., moves, DIM);
     d.right(x + HEAD - 10., mid - 7., 12., &now.to_string(), TEXT);
     d.right(x + HEAD - 10., mid + 8., 10., "BPM", DIM);
-    d.hit(a, x, y, HEAD, LANE);
 }
 
 /// Tempo and meter in the transport, from `x` on.

@@ -276,7 +276,7 @@ pub fn state(t: &Track, unit: Unit, samples: &[String], source: Option<&str>) ->
         Unit::NoteFx => json!({ "chain": t.sequence()?.fx }),
         Unit::Instrument => {
             let mut seq = t.sequence()?;
-            seq.notes.clear();
+            seq.clear_notes();
             seq.fx = Chain::default();
             json!({
                 "sequence": seq,

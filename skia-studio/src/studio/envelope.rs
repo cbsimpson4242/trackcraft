@@ -12,7 +12,7 @@ use std::time::Duration;
 
 #[path = "envelope/record.rs"]
 mod record;
-pub(super) use record::Hold;
+pub(super) use record::{one_move, Hold};
 
 pub const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];
 /// What a curve of tempo cannot do.
@@ -152,6 +152,8 @@ pub struct Page {
     pub scale: Option<Scale>,
     pub stale: bool,
     pub points: Vec<Point>,
+    /// The curve of a clip with all of its repeats.
+    pub heard: Option<auto::Heard>,
     /// Lowest and highest value of the graph, unless it shows all of them.
     pub range: Option<(f32, f32)>,
     /// The value while there are no points.
@@ -216,6 +218,8 @@ pub(super) struct Editor {
     pub(super) finder: Option<Finder>,
     pub(super) help: bool,
     grab: Option<Grab>,
+    /// How far the first round is from the repeat that the pointer is in.
+    away: i64,
     /// The last edit by key, which a repeated one continues.
     step: Option<(u64, Key, Instant)>,
     pass: Option<record::Pass>,
@@ -238,6 +242,7 @@ impl Default for Editor {
             finder: None,
             help: false,
             grab: None,
+            away: 0,
             step: None,
             pass: None,
             before: None,
@@ -260,7 +265,7 @@ fn cycle(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
 /// Every word of the filter is somewhere in the text.
-fn matches(filter: &str, text: &str) -> bool {
+pub(super) fn matches(filter: &str, text: &str) -> bool {
     let text = text.to_lowercase();
     filter
         .to_lowercase()
@@ -268,7 +273,7 @@ fn matches(filter: &str, text: &str) -> bool {
         .all(|w| text.contains(w))
 }
 /// A value the parameter can really take.
-fn land(scale: Option<Scale>, v: f32) -> f32 {
+pub(super) fn land(scale: Option<Scale>, v: f32) -> f32 {
     let v = v.clamp(0., 1.);
     match scale {
         Some(s) if s.steps() > 0 => s.norm(s.plain(v)),
@@ -340,14 +345,16 @@ impl Studio {
         auto::info(&self.now.session, self.curve_owner(), &param).map(|i| i.scale)
     }
     /// What the curve gives at a frame, or the control without points.
-    fn curve_at(&self, owner: Owner, param: &Param, frame: u64) -> f32 {
+    pub(super) fn curve_at(&self, owner: Owner, param: &Param, frame: u64) -> f32 {
         if *param == Param::Tempo {
             return self.tempo_value(frame);
         }
         if let Some(v) = self.hand_on(owner, param) {
             return v;
         }
+        let frame = auto::home(&self.now.session, owner, frame);
         auto::points(&self.now.session, owner, param)
+            .filter(|_| self.now.session.reads(owner, param))
             .and_then(|p| auto::value(&p, frame))
             .or_else(|| auto::read(&self.now.session, owner, param))
             .unwrap_or(0.)
@@ -357,7 +364,7 @@ impl Studio {
         let s = &self.now.session;
         let moves = || auto::points(s, owner, param).is_some_and(|p| !p.is_empty());
         let held = self.hand_on(owner, param).is_some();
-        (held || moves() && auto::fixed(s, owner, param).is_none())
+        (held || s.reads(owner, param) && moves() && auto::fixed(s, owner, param).is_none())
             .then(|| self.curve_at(owner, param, self.cursor))
     }
     /// The shape a new point gets: like the one before it.
@@ -594,10 +601,23 @@ impl Studio {
         .filter(|(owner, p)| auto::info(&self.now.session, *owner, p).is_some())
     }
 
+    /// The first and the last place for points of the shown curve.
+    fn curve_bounds(&self) -> (u64, u64) {
+        auto::bounds(&self.now.session, self.curve_owner()).unwrap_or((0, MAX_FRAMES))
+    }
+    /// How far points from `first` to `last` can go. Those of a clip that
+    /// repeats stay where each place is played for the first time.
+    fn curve_reach(&self, (first, last): (u64, u64), dt: i64) -> i64 {
+        let (a, b) = self.curve_bounds();
+        let (low, high) = (a as i64 - first as i64, b as i64 - last as i64);
+        dt.clamp(low.min(high), high.max(low))
+    }
+
     // --------------------------------------------------------------- pointer
 
     fn curve_near(&self, h: Hit, points: &[Point], x: f32, y: f32) -> Option<u64> {
         let (low, high) = self.curve_range();
+        let x = x + (self.envelope.away as f64 / self.span.max(1) as f64) as f32 * h.w;
         let place = |p: &Point| {
             let t = (p.at as f64 - self.start as f64) / self.span.max(1) as f64;
             let up = (p.value - low) / (high - low);
@@ -619,6 +639,7 @@ impl Studio {
         let at = self
             .grid(self.start as f64 + self.span as f64 * t)
             .min(self.now.session.end());
+        let at = at.saturating_add_signed(self.envelope.away);
         let mut up = 1. - (y - h.y) / h.h.max(1.);
         let (low, high) = self.curve_range();
         if !self.on_tempo() {
@@ -633,6 +654,15 @@ impl Studio {
             .curve_param()
             .context("Add a curve first. Press A to choose a parameter")?;
         let points = self.curve_points();
+        let t = ((x - h.x) / h.w.max(1.)).clamp(0., 1.) as f64;
+        let here = (self.start as f64 + self.span as f64 * t) as u64;
+        // What is done to a repeat is done to the first round. A frame around
+        // points goes where it is drawn.
+        let home = auto::home(&self.now.session, self.curve_owner(), here);
+        self.envelope.away = match self.midi.roll.mods.shift && !remove {
+            true => 0,
+            false => home as i64 - here as i64,
+        };
         let found = self.curve_near(h, &points, x, y);
         if remove {
             let at = found.context("Right click a point to remove it")?;
@@ -642,11 +672,20 @@ impl Studio {
             return Ok(());
         }
         let mods = self.midi.roll.mods;
+        if self.on_tempo() && !mods.shift && !mods.ctrl {
+            // A point can be looked at whoever sets the tempo, but not dragged.
+            let new = found.filter(|at| !self.envelope.selected.contains(at));
+            if let (Some(at), false) = (new, mods.alt) {
+                self.envelope.selected = vec![at];
+            }
+            self.tempo_free()?;
+        }
         let spot = self.curve_spot(h, x, y);
         let base = self.now.clone();
         let mut changed = false;
         let on_clip = matches!(self.curve_owner(), Owner::Clip(..));
-        let grab = if self.armed() && !on_clip && !self.on_tempo() {
+        let writes = self.strand_writes(self.curve_owner());
+        let grab = if writes && !on_clip && !self.on_tempo() {
             Grab::Hand
         } else if mods.shift {
             let keep = self.envelope.selected.clone();
@@ -662,8 +701,7 @@ impl Studio {
             }
             return Ok(());
         } else if mods.alt {
-            let t = ((x - h.x) / h.w.max(1.)).clamp(0., 1.) as f64;
-            let frame = (self.start as f64 + self.span as f64 * t) as u64;
+            let frame = home;
             let i = points.partition_point(|p| p.at <= frame);
             ensure!(
                 i > 0 && i < points.len(),
@@ -686,13 +724,14 @@ impl Studio {
                 chosen: self.envelope.selected.clone(),
             }
         } else {
-            let (at, value) = spot;
+            let (mut at, value) = spot;
             if let Owner::Clip(i, j) = self.curve_owner() {
                 let c = &self.now.session.tracks[i].lane.clips[j];
                 ensure!(
                     (c.start..c.end()).contains(&at),
                     "Click inside the selected clip"
                 );
+                at = auto::home(&self.now.session, self.curve_owner(), at);
             }
             let mut all = points;
             let shape = self.curve_shape(&all, at);
@@ -771,7 +810,11 @@ impl Studio {
                     let up = (from - y) / h.h.max(1.) * 2.;
                     let rises = all.get(i + 1).is_some_and(|b| b.value >= all[i].value);
                     let by = if rises { -up } else { up };
-                    all[i].shape = Shape::bent(all[i].shape.amount() + by);
+                    let by = match all[i].shape {
+                        Shape::Smooth(..) => up,
+                        _ => by,
+                    };
+                    all[i].shape = all[i].shape.turn(by);
                 }
                 all
             }
@@ -782,8 +825,7 @@ impl Studio {
                 let (first, last) = chosen
                     .iter()
                     .fold((u64::MAX, 0), |(a, b), t| (a.min(*t), b.max(*t)));
-                let dt = (spot.0 as i64 - held.at as i64)
-                    .clamp(-(first as i64), MAX_FRAMES as i64 - last as i64);
+                let dt = self.curve_reach((first, last), spot.0 as i64 - held.at as i64);
                 let dv = spot.1 - held.value;
                 if param == Param::Tempo {
                     let points = self.tempo_dragged(all, chosen, *held, (dt, dv));
@@ -817,6 +859,7 @@ impl Studio {
     /// The pointer let go of the graph.
     pub(super) fn curve_release(&mut self, d: Drag) {
         self.envelope.page.frame = None;
+        self.envelope.away = 0;
         match self.envelope.grab.take() {
             Some(Grab::Hand) => self.let_go(),
             _ if d.changed && self.on_tempo() => match self.tempo_drop() {
@@ -860,13 +903,16 @@ impl Studio {
     }
     /// Whether the parameter chooser takes text.
     pub fn choosing(&self) -> bool {
-        self.curve_ready() && self.envelope.finder.is_some()
+        self.curve_ready() && self.envelope.finder.is_some() || self.strand_choosing()
     }
     pub fn curve_key(&mut self, k: Key, repeat: bool) -> Result<()> {
         if repeat && !k.repeats() {
             return Ok(());
         }
         self.release()?;
+        if self.strand_choosing() {
+            return self.strand_find_key(k);
+        }
         if self.choosing() {
             return self.finder_key(k);
         }
@@ -933,7 +979,7 @@ impl Studio {
                 } else {
                     self.now.session.stretch_of(first, 0.25).round() as i64
                 };
-                let dt = (d as i64 * step).clamp(-(first as i64), MAX_FRAMES as i64 - last as i64);
+                let dt = self.curve_reach((first, last), d as i64 * step);
                 let (all, times) = moved(&all, &chosen, |p| Point {
                     at: (p.at as i64 + dt) as u64,
                     ..*p
@@ -969,8 +1015,9 @@ impl Studio {
                 );
                 let all = self.curve_points();
                 let first = chosen.iter().copied().min().unwrap_or(0);
+                let end = self.curve_bounds().1;
                 let (all, times) = moved(&all, &chosen, |p| Point {
-                    at: (first + ((p.at - first) as f64 * by).round() as u64).min(MAX_FRAMES),
+                    at: (first + ((p.at - first) as f64 * by).round() as u64).min(end),
                     ..*p
                 });
                 self.curve_edit(Some(k), all)?;
@@ -990,6 +1037,7 @@ impl Studio {
                     .curve_param()
                     .context("Add a curve first. Press A to choose a parameter")?;
                 let at = self.cursor.min(self.now.session.end());
+                let at = auto::home(&self.now.session, owner, at);
                 let mut all = self.curve_points();
                 if all.iter().all(|p| p.at != at) {
                     let value = self.curve_at(owner, &param, at);
@@ -1044,12 +1092,13 @@ impl Studio {
                 ensure!(!self.envelope.copied.is_empty(), "Copy some points first");
                 let scale = self.curve_scale();
                 let steps = scale.is_some_and(|s| s.steps() > 0);
-                let from = self.cursor;
+                let from = auto::home(&self.now.session, self.curve_owner(), self.cursor);
+                let last = self.curve_bounds().1;
                 let new: Vec<_> = self
                     .envelope
                     .copied
                     .iter()
-                    .filter(|p| from + p.at <= MAX_FRAMES)
+                    .filter(|p| from + p.at <= last)
                     .map(|p| Point {
                         at: from + p.at,
                         value: land(scale, p.value),
@@ -1091,7 +1140,8 @@ impl Studio {
             .iter()
             .filter(|p| self.envelope.selected.contains(&p.at))
             .count();
-        let aimed = chosen > 0 || points.iter().any(|p| p.at == self.cursor);
+        let here = auto::home(&self.now.session, self.curve_owner(), self.cursor);
+        let aimed = chosen > 0 || points.iter().any(|p| p.at == here);
         let views = matches!(
             k,
             Focus(_)
@@ -1181,10 +1231,11 @@ impl Studio {
     /// Selected points that still exist, or the one at the playhead.
     fn curve_chosen(&mut self) -> Result<Vec<u64>> {
         let points = self.curve_points();
+        let at = auto::home(&self.now.session, self.curve_owner(), self.cursor);
         let chosen = &mut self.envelope.selected;
         chosen.retain(|t| points.iter().any(|p| p.at == *t));
         if chosen.is_empty() {
-            let here = points.iter().find(|p| p.at == self.cursor);
+            let here = points.iter().find(|p| p.at == at);
             let here = here.context("Select points with the arrow keys, or all with Ctrl+A")?;
             chosen.push(here.at);
         }
@@ -1242,7 +1293,7 @@ impl Studio {
         let mut amount = 0.;
         for p in all.iter_mut() {
             if chosen.contains(&p.at) {
-                p.shape = Shape::bent(p.shape.amount() + by);
+                p.shape = p.shape.turn(by);
                 amount = p.shape.amount();
             }
         }
@@ -1328,11 +1379,13 @@ impl Studio {
                 let chosen = self.curve_ways(&all);
                 let picked = |p: &Point| chosen.contains(&p.at);
                 let now = all.iter().find(|p| picked(p)).map(|p| p.shape);
-                let kinds = [Shape::Linear, Shape::Hold, Shape::Curve(0.5)];
-                let kinds = &kinds[..if self.on_tempo() { 2 } else { 3 }];
+                let s = Shape::Smooth(0.5, 0., 1.);
+                let kinds = [Shape::Linear, Shape::Hold, Shape::Curve(0.5), s];
+                let kinds = &kinds[..if self.on_tempo() { 2 } else { 4 }];
                 let at = match now {
                     Some(Shape::Hold) => 1,
                     Some(Shape::Curve(_)) => 2,
+                    Some(Shape::Smooth(..)) => 3,
                     _ => 0,
                 };
                 let next = kinds[cycle(at, d, kinds.len())];
@@ -1435,6 +1488,10 @@ impl Studio {
             .collect()
     }
     pub fn choose_text(&mut self, text: &str) -> Result<()> {
+        if self.strand_choosing() {
+            self.strand_find(text);
+            return Ok(());
+        }
         if let Some(f) = &mut self.envelope.finder {
             f.filter.extend(text.chars().filter(|c| !c.is_control()));
             f.filter = f.filter.chars().take(60).collect();
@@ -1515,7 +1572,7 @@ impl Studio {
                 let follows = |p: &Param| {
                     let mut all = auto::curves(s, owner).iter();
                     let used = all.any(|c| c.param == *p && !c.points.is_empty());
-                    used || self.hand_on(owner, p).is_some()
+                    used && s.reads(owner, p) || self.hand_on(owner, p).is_some()
                 };
                 if !follows(&Param::Volume) && !follows(&Param::Balance) {
                     return None;
@@ -1531,7 +1588,7 @@ impl Studio {
             let owner = Owner::Track(self.now.track);
             let moving: Vec<_> = auto::curves(s, owner)
                 .iter()
-                .filter(|c| inserts(c) && !c.points.is_empty())
+                .filter(|c| inserts(c) && !c.points.is_empty() && s.reads(owner, &c.param))
                 .map(|c| (c.param.clone(), self.curve_at(owner, &c.param, at)))
                 .collect();
             if !moving.is_empty() {
@@ -1600,6 +1657,12 @@ impl Studio {
         }
         page.focus = e.focus;
         page.points = self.curve_points();
+        if let (Owner::Clip(i, j), Some(p)) = (owner, &shown) {
+            let l = &s.tracks[i].lane;
+            let seen = (self.start, self.start + self.span.max(1));
+            let c = l.clips.get(j).filter(|c| l.cycle(c).repeats());
+            page.heard = c.and_then(|c| auto::heard(l, c, p, seen, 400));
+        }
         page.range = self.on_tempo().then(|| self.tempo_range());
         let steps = self.curve_scale().is_some_and(|s| s.steps() > 0);
         let picked: Vec<_> = page
@@ -1619,6 +1682,7 @@ impl Studio {
             Shape::Hold => "Hold",
             Shape::Linear => "Linear",
             Shape::Curve(_) => "Curve",
+            Shape::Smooth(..) => "S-shape",
         }
         .into();
         page.bend = format!("{:+.0}%", shape.amount() * 100. + 0.);
@@ -1668,7 +1732,7 @@ pub fn hint(c: Control) -> &'static str {
         Control::Lanes => "Choose a curve",
         Control::Add => "Add a curve for any parameter",
         Control::Remove => "Remove this curve",
-        Control::Shape => "Line, hold or curve after the selected points",
+        Control::Shape => "Line, hold, curve or S-shape after the selected points",
         Control::Bend => "How far the line bends. Alt+drag bends it too",
         Control::Value => "Value of the selected points",
         Control::Scale => "Spread the selected values around their middle",

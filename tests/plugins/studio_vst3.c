@@ -22,6 +22,13 @@ typedef struct { BASE
     int32_t (*getProgramListCount)(void *);
     int32_t (*getProgramListInfo)(void *, int32_t, ListInfo *);
     int32_t (*getProgramName)(void *, int32_t, int32_t, uint16_t *);
+    int32_t (*getProgramInfo)(void *, int32_t, int32_t, const char *, uint16_t *);
+    int32_t (*hasProgramPitchNames)(void *, int32_t, int32_t);
+    int32_t (*getProgramPitchName)(void *, int32_t, int32_t, int16_t, uint16_t *);
+    int32_t (*getSelectedUnit)(void *);
+    int32_t (*selectUnit)(void *, int32_t);
+    int32_t (*getUnitByBus)(void *, int32_t, int32_t, int32_t, int32_t, int32_t *);
+    int32_t (*setUnitProgramData)(void *, int32_t, int32_t, void *);
 } UnitsV;
 typedef struct { BASE int32_t (*getAssignment)(void *, int32_t, int16_t, int16_t, uint32_t *); } MapV;
 typedef struct { BASE int32_t (*setDirty)(void *, uint8_t); } Handler2V;
@@ -250,7 +257,14 @@ static int32_t u_unit(void *p, int32_t i, UnitInfo *o) {
 static int32_t u_lists(void *p) { (void)p; return 1; }
 static int32_t u_list(void *p, int32_t i, ListInfo *o) { (void)p; memset(o, 0, sizeof *o); o->id = 5; o->count = 3; widen(o->name, "Factory"); return i; }
 static int32_t u_program(void *p, int32_t list, int32_t i, uint16_t *o) { (void)p; static const char *const names[] = {"Soft", "Medium", "Full"}; if (list != 5 || i < 0 || i > 2) return 2; widen(o, names[i]); return 0; }
-static const UnitsV units_v = {units_query, units_add, units_release, u_count, u_unit, u_lists, u_list, u_program};
+static int32_t u_about(void *p, int32_t list, int32_t i, const char *what, uint16_t *o) { (void)p; (void)list; (void)i; (void)what; (void)o; return 1; }
+static int32_t u_has(void *p, int32_t list, int32_t i) { (void)p; (void)list; (void)i; return 1; }
+static int32_t u_pitch(void *p, int32_t list, int32_t i, int16_t pitch, uint16_t *o) { (void)p; (void)list; (void)i; (void)pitch; (void)o; return 1; }
+static int32_t u_selected(void *p) { (void)p; return 0; }
+static int32_t u_select(void *p, int32_t unit) { (void)p; return unit != 0 && unit != 7; }
+static int32_t u_by_bus(void *p, int32_t media, int32_t dir, int32_t bus, int32_t channel, int32_t *unit) { (void)p; (void)media; (void)dir; (void)bus; (void)channel; (void)unit; return 1; }
+static int32_t u_data(void *p, int32_t list, int32_t i, void *data) { (void)p; (void)list; (void)i; (void)data; return 3; }
+static const UnitsV units_v = {units_query, units_add, units_release, u_count, u_unit, u_lists, u_list, u_program, u_about, u_has, u_pitch, u_selected, u_select, u_by_bus, u_data};
 static int32_t m_get(void *p, int32_t bus, int16_t channel, int16_t cc, uint32_t *id) {
     (void)p;
     need(!bus && channel >= 0 && channel < 16);

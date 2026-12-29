@@ -34,7 +34,15 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 fn stacks(seat: Seat, p: &Plugin) -> bool {
     p.instrument() && seat.spot == Spot::Own
 }
-const PAGES: [&str; 3] = ["Device", "Parameters", "Connections"];
+const PAGES: [&str; 7] = [
+    "Device",
+    "Parameters",
+    "Connections",
+    "Hosting",
+    "Ports",
+    "Programs",
+    "Messages",
+];
 /// Parameters on show at once.
 const BANK: usize = 8;
 /// A plug-in has come to rest after so long.
@@ -43,7 +51,10 @@ const REST: Duration = Duration::from_millis(400);
 const LINGER: Duration = Duration::from_secs(20);
 /// How long a save waits for plug-ins to hand over their settings.
 const PATIENCE: Duration = Duration::from_secs(10);
-const NONE: &str = "Add a plug-in to this channel first";
+/// One that fails again so soon after it got its last settings back starts from
+/// those of the project the next time.
+const RELAPSE: Duration = Duration::from_secs(30);
+pub(super) const NONE: &str = "Add a plug-in to this channel first";
 /// Controllers that the page offers, the common ones first.
 const CONTROLLERS: [u8; 12] = [1, 129, 128, 11, 7, 10, 64, 74, 71, 2, 5, 130];
 
@@ -56,9 +67,9 @@ struct Kept {
 pub(super) struct Rack {
     /// The device page is about plug-ins now.
     open: bool,
-    page: usize,
+    pub(super) page: usize,
     /// The plug-in on show, by its instance.
-    uid: u64,
+    pub(super) uid: u64,
     bank: usize,
     control: usize,
     kept: Vec<Kept>,
@@ -70,10 +81,10 @@ pub(super) struct Rack {
     /// What undo goes back to, from before a plug-in began to change itself.
     base: Option<Revision>,
     /// Parameters that are held in a plug-in's window.
-    held: Vec<(u64, u32)>,
+    pub(super) held: Vec<(u64, u32)>,
     last: Option<(u64, u32)>,
-    presets: HashMap<u64, Vec<Preset>>,
-    chosen: HashMap<u64, usize>,
+    pub(super) presets: HashMap<u64, Vec<Preset>>,
+    pub(super) chosen: HashMap<u64, usize>,
     /// Which channel and place the next new plug-in is for.
     adding: Option<(Owner, Option<u16>)>,
     /// The same for one that goes somewhere into the devices of a track.
@@ -87,6 +98,18 @@ pub(super) struct Rack {
     waiting: Vec<u64>,
     /// How fast a key comes up, until it does.
     lift: Option<(u8, u8, u8)>,
+    /// How plug-ins are kept apart on this computer.
+    pub(super) rules: std::cell::OnceCell<plugins::Rules>,
+    /// When a plug-in last got back what it had before it stopped, and what the
+    /// project had for it until then.
+    recovered: HashMap<u64, (Instant, Plugin)>,
+    pub(super) guests: guests::Guests,
+    pub(super) windows: plug_windows::Windows,
+    pub(super) census: census::Known,
+    /// Settings on their way into a preset file, and since when.
+    keeping: Option<(u64, Instant)>,
+    /// Plug-ins whose window goes over to the instance that plays now.
+    moving: std::collections::HashSet<u64>,
 }
 /// The track, the device that was chosen there, and where from that.
 #[derive(Clone, Copy)]
@@ -99,6 +122,7 @@ pub(super) struct Within {
 impl Rack {
     pub fn active(&self) -> bool {
         !self.due.is_empty()
+            || self.census.looking()
             || !self.asked.is_empty()
             || self.capture.is_some()
             || self.kept.iter().any(|k| {
@@ -122,7 +146,7 @@ struct Capture {
 }
 
 /// The address of a parameter of the plug-in in a seat.
-fn address(seat: Seat, p: &Plugin, id: u32) -> Param {
+pub(super) fn address(seat: Seat, p: &Plugin, id: u32) -> Param {
     let param = match seat.spot {
         Spot::Own => Param::Plugin {
             plugin: p.id().into(),
@@ -554,12 +578,14 @@ impl Studio {
                         "More parameters"
                     };
                     let curve = address(seat, p, x.id);
-                    let moves = auto::points(&self.now.session, seat.owner, &curve).is_some();
+                    let moves = self.now.session.steers(seat.owner, &curve);
                     let on = x.bypass && x.value > x.min;
                     let text = self.hosted_value(seat, p, x.id);
                     out.push(tool(group, &x.name, text, moves || on));
                 }
             }
+            3 => self.hosting_tools(p, &mut out),
+            4.. => self.guest_tools(page, p, &mut out),
             _ => {
                 let source = p.key.map_or("Nothing".into(), |t| self.key_name(t.key));
                 let track = match seat.owner {
@@ -693,7 +719,7 @@ impl Studio {
             }
         }
     }
-    fn sound_channel(&self) -> String {
+    pub(super) fn sound_channel(&self) -> String {
         match self.sound_owner() {
             Owner::Bus(id) => {
                 let bus = self.now.session.routing.bus(id);
@@ -709,7 +735,8 @@ impl Studio {
         self.release()?;
         let d = d.signum();
         if k == 0 {
-            self.hosted.page = (self.hosted.page as i32 + d).rem_euclid(3) as usize;
+            self.hosted.page =
+                (self.hosted.page as i32 + d).rem_euclid(PAGES.len() as i32) as usize;
             return Ok(());
         }
         let all: Vec<u64> = self.hosted_seats().iter().map(|x| x.2.uid()).collect();
@@ -729,6 +756,8 @@ impl Studio {
         }
         self.hosted.uid = uid;
         match (self.hosted.page, k) {
+            (3, _) => self.hosting_tool(p, k, d)?,
+            (page @ 4.., _) => self.guest_tool(page, seat, p, k, d)?,
             (0, 2) => self.plugin_power(seat, !on)?,
             (0, 3) => self.plugin_window(uid)?,
             (0, 4) => self.status = format!("{name}   •   {}", self.hosted_status(p).0),
@@ -767,6 +796,8 @@ impl Studio {
                 let next = SCALES[(at + d).rem_euclid(7) as usize];
                 self.plugin_change(seat, "Window scale", |p| {
                     p.scale = next;
+                    // The size that it had was for the other scale.
+                    p.sized = None;
                     Ok(())
                 })?;
                 self.status = "Used when its window opens the next time".into();
@@ -927,6 +958,19 @@ impl Studio {
             }
         }
     }
+    /// The control of a parameter, if the plug-in that has it is on show.
+    pub(super) fn hosted_find(&mut self, owner: Owner, param: &Param) {
+        let Some((seat, _, p)) = self.hosted_seat().filter(|_| self.hosted.open) else {
+            return;
+        };
+        let id = own_id(seat, param).filter(|_| seat.owner.host() == owner.host());
+        // The insert of an older project says which plug-in it means.
+        let other = matches!(param, Param::Plugin { plugin, .. } if plugin != p.id());
+        if let Some(id) = id.filter(|_| !other) {
+            self.hosted.page = 1;
+            self.hosted_reveal(id);
+        }
+    }
     fn hosted_reveal(&mut self, id: u32) {
         let at = self.hosted_seat().and_then(|(_, _, p)| {
             let mut all = p.params().iter();
@@ -940,7 +984,7 @@ impl Studio {
     }
 
     /// Change what the project has of one plug-in, as one step.
-    fn plugin_change(
+    pub(super) fn plugin_change(
         &mut self,
         seat: Seat,
         label: &str,
@@ -966,6 +1010,17 @@ impl Studio {
             i.order(Job::CloseEditor);
             return Ok(());
         }
+        if self.window_plain(p) {
+            let name = p.name();
+            let none = !self.habits_want(uid);
+            self.plugin_controls(uid)?;
+            if none {
+                self.status =
+                    format!("{name} has no window of its own   •   Its parameters are here");
+            }
+            return Ok(());
+        }
+        i.order(Job::Tell(plugins::offers::Tell::Desk(self.window_desk(p))));
         let place = plugins::Place {
             at: self.window_corner(p.window),
             scale: p.scale.map(|s| f64::from(s) / 100.),
@@ -981,22 +1036,96 @@ impl Studio {
         let (_, _, p) = self.hosted_seat().context(NONE)?;
         self.plugin_window(p.uid())
     }
-    /// Start it again from what the project has.
+    /// Start it again from what the project has, and with it whatever stopped
+    /// along with it.
     pub(super) fn plugin_reload(&mut self, uid: u64) -> Result<()> {
-        live::retire(uid);
-        let h = &mut self.hosted;
-        h.kept.retain(|k| k.of.uid() != uid);
-        h.due.remove(&uid);
-        h.asked.remove(&uid);
-        self.hosted_instance(uid)?;
-        if let Some(play) = &self.play {
-            // The next mix takes the new one.
+        let mut all = vec![uid];
+        if let Some(i) = live::find(uid).filter(|i| matches!(i.status(), Status::Failed(_))) {
+            let stopped = self.plugins_stopped();
+            let others = i.others().into_iter().map(|o| o.0);
+            all.extend(others.filter(|o| stopped.contains(o)));
+        }
+        let restored = self.plugins_restore(&all)?;
+        self.plugins_again(&all)?;
+        let with = match restored {
+            0 => "the settings of the project",
+            _ if self.hosted.recovered.contains_key(&uid) => "the settings it had last",
+            _ => "the settings from before that, as it stopped again at once",
+        };
+        self.status = match all.len() {
+            1 => format!("Loading it again with {with}"),
+            n => format!(
+                "Loading it and {} others again, which stopped with it",
+                n - 1
+            ),
+        };
+        Ok(())
+    }
+    /// What plug-ins last told before they stopped goes into the project, as one
+    /// step that can be undone. How many had something to tell.
+    pub(super) fn plugins_restore(&mut self, all: &[u64]) -> Result<usize> {
+        let mut found = vec![];
+        for uid in all {
+            let i = live::find(*uid).filter(|i| matches!(i.status(), Status::Failed(_)));
+            let seat = self.now.session.seat_of(*uid);
+            let (Some(i), Some(seat)) = (i, seat) else {
+                continue;
+            };
+            let p = self.now.session.plugin(seat).context(NONE)?;
+            match self.hosted.recovered.remove(uid) {
+                // That is what it cannot live with.
+                Some((t, before)) if t.elapsed() < RELAPSE => found.push((seat, before)),
+                _ => {
+                    let Some(mut new) = i.last(p) else {
+                        continue;
+                    };
+                    // A control with a curve stays where it was put.
+                    for id in self.hosted_curved(seat) {
+                        if let Some(old) = p.params().iter().find(|x| x.id == id) {
+                            let _ = new.set(id, old.value);
+                        }
+                    }
+                    let now = (Instant::now(), p.clone());
+                    self.hosted.recovered.insert(*uid, now);
+                    found.push((seat, new));
+                }
+            }
+        }
+        if !found.is_empty() {
+            let name = match &found[..] {
+                [(_, p)] => p.name(),
+                _ => "Plug-in".into(),
+            };
+            self.saying = Some(format!("{name} settings from before it stopped"));
+            let done = self.change(|s, _, _| {
+                for (seat, new) in &found {
+                    *s.plugin_mut(*seat).context("This plug-in is gone")? = new.clone();
+                }
+                Ok(())
+            });
+            self.saying = None;
+            done?;
+        }
+        Ok(found.len())
+    }
+    pub(super) fn plugins_again(&mut self, all: &[u64]) -> Result<()> {
+        for uid in all {
+            live::retire(*uid);
+            let h = &mut self.hosted;
+            h.kept.retain(|k| k.of.uid() != *uid);
+            h.due.remove(uid);
+            h.asked.remove(uid);
+        }
+        for uid in all {
+            self.hosted_instance(*uid)?;
+        }
+        if let Some(play) = self.play.as_ref().filter(|_| !all.is_empty()) {
+            // The next mix takes the new ones.
             if play.replace_graph(&self.now.session, self.looping)? {
                 self.live.base = Some(self.now.session.clone());
                 self.hold_on();
             }
         }
-        self.status = "Loading it again with the settings of the project".into();
         Ok(())
     }
     pub(super) fn plugin_reload_now(&mut self) -> Result<()> {
@@ -1310,7 +1439,7 @@ impl Studio {
     }
     fn plugin_state(&mut self, uid: u64, state: &[u8]) -> Result<()> {
         self.hosted_begin();
-        self.hosted_order(uid, Job::Load(plugins::State::new(state), vec![]))?;
+        self.hosted_order(uid, Job::Take(state.to_vec()))?;
         self.hosted_touch(uid);
         Ok(())
     }
@@ -1370,16 +1499,32 @@ impl Studio {
         let p = self.now.session.plugin(seat)?;
         Some((seat.owner, address(seat, p, id)))
     }
+    /// Save its sound as a preset. One that runs is asked for the settings that
+    /// belong into one, which can be fewer than a project keeps.
     fn plugin_preset_save(&mut self, uid: u64) -> Result<()> {
-        self.hosted_flush();
+        let runs = live::find(uid).filter(|i| i.status() == Status::Running);
+        if let Some(i) = runs {
+            self.hosted.keeping = Some((uid, Instant::now()));
+            i.order(Job::Keep);
+            self.status = format!("Asking {} for its settings", i.label);
+            return Ok(());
+        }
         let seat = self.now.session.seat_of(uid).context(NONE)?;
-        // With the parameters folded in, as the file has no place for them.
+        // The file has no place for parameters beside it.
         let p = self.now.session.plugin(seat).context(NONE)?;
         ensure!(
             p.params().iter().all(|p| p.value == p.base),
             "Show its window or play first, so that it can hand over its settings"
         );
-        let data = p.preset_file()?;
+        let path = self.plugin_preset_write(uid, None)?;
+        self.status = format!("Saved   •   {}", path.display());
+        Ok(())
+    }
+    /// Write a preset file, from this state or from the one of the project.
+    fn plugin_preset_write(&mut self, uid: u64, state: Option<plugins::State>) -> Result<PathBuf> {
+        let seat = self.now.session.seat_of(uid).context(NONE)?;
+        let p = self.now.session.plugin(seat).context(NONE)?;
+        let data = p.preset_file(state.as_ref())?;
         let clean = |c: char| if c.is_alphanumeric() { c } else { '_' };
         let name: String = p.name().chars().map(clean).collect();
         let dir = panels::folder("Presets")?;
@@ -1403,8 +1548,7 @@ impl Studio {
                 from: plugins::presets::From::File(path.clone(), None),
             });
         }
-        self.status = format!("Saved   •   {}", path.display());
-        Ok(())
+        Ok(path)
     }
 
     // --------------------------------------------------------------- new ones
@@ -1414,7 +1558,20 @@ impl Studio {
         ensure!(!self.live.running, commands::LIVE);
         ensure!(!self.capturing(), commands::TAKING);
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
-        let owner = self.sound_owner();
+        let here = self.plugin_here();
+        let within = self.plugin_chain(here);
+        let name = self.sound_channel();
+        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
+        self.hosted.adding = Some(here);
+        self.hosted.within = within;
+        if !self.mix_has_files() {
+            self.mix_find()?;
+        }
+        self.status = format!("Choose a file, then Trust & run puts it on {name}");
+        Ok(())
+    }
+    /// The channel on show, and the module there that a new one comes behind.
+    fn plugin_here(&self) -> (Owner, Option<u16>) {
         let after = match (self.hosted_open(), self.hosted_seat()) {
             (true, Some((seat, ..))) => match seat.spot {
                 Spot::Module(id) => Some(id),
@@ -1422,28 +1579,32 @@ impl Studio {
             },
             _ => None,
         };
-        let name = self.sound_channel();
-        self.show_control(controls::Sheet::Mix, "Mix", "File")?;
-        self.hosted.adding = Some((owner, after));
-        self.hosted.within = None;
+        (self.sound_owner(), after)
+    }
+    /// The chain on show, if that is not the one of the track itself.
+    fn plugin_chain(&self, (owner, after): (Owner, Option<u16>)) -> Option<Within> {
         let way = self.way();
-        if let (Owner::Track(track), true) = (owner, way != Way::default()) {
-            let last = self.lane().and_then(|l| l.sound.modules.last());
-            let item = after
-                .or(last.map(|m| m.id))
-                .map_or(Item::Instrument, Item::Module);
-            let to = Where::Behind;
-            self.hosted.within = Some(Within {
-                track,
-                way,
-                item,
-                to,
-            });
-        }
-        if !self.mix_has_files() {
-            self.mix_find()?;
-        }
-        self.status = format!("Choose a file, then Trust & run puts it on {name}");
+        let Owner::Track(track) = owner else {
+            return None;
+        };
+        let last = self.lane().and_then(|l| l.sound.modules.last());
+        let item = after
+            .or(last.map(|m| m.id))
+            .map_or(Item::Instrument, Item::Module);
+        (way != Way::default()).then_some(Within {
+            track,
+            way,
+            item,
+            to: Where::Behind,
+        })
+    }
+    /// Check one plug-in of a file, and put it on the channel on show.
+    pub(super) fn plugin_add_found(&mut self, path: PathBuf, id: String) -> Result<()> {
+        let here = self.plugin_here();
+        let within = self.plugin_chain(here);
+        self.mix_check(path, id)?;
+        self.hosted.adding = Some(here);
+        self.hosted.within = within;
         Ok(())
     }
     /// Where the plug-in that is being checked belongs.
@@ -1637,9 +1798,12 @@ impl Studio {
         let waiting = all.filter(|(_, _, p)| !p.approved()).map(|x| x.2.uid());
         self.hosted.waiting = waiting.collect();
     }
-    fn plays_notes(&self, owner: Owner) -> bool {
+    pub(super) fn plays_notes(&self, owner: Owner) -> bool {
         match owner {
-            Owner::Track(i) => self.now.session.tracks[i].sequence().is_ok(),
+            Owner::Track(i) => {
+                let track = self.now.session.tracks.get(i);
+                track.is_some_and(|t| t.sequence().is_ok())
+            }
             _ => false,
         }
     }
@@ -1748,7 +1912,7 @@ impl Studio {
     // ------------------------------------------------- what the plug-ins say
 
     /// Something in a plug-in begins to change on its own.
-    fn hosted_begin(&mut self) {
+    pub(super) fn hosted_begin(&mut self) {
         let fresh = self
             .hosted
             .base
@@ -1758,7 +1922,7 @@ impl Studio {
             self.hosted.base = Some(self.now.clone());
         }
     }
-    fn hosted_touch(&mut self, uid: u64) {
+    pub(super) fn hosted_touch(&mut self, uid: u64) {
         self.hosted.due.insert(uid, Instant::now() + REST);
     }
     pub(super) fn hosted_tick(&mut self) {
@@ -1766,6 +1930,7 @@ impl Studio {
         if self.tab != Tab::Tools(4) && self.mix.pending.is_none() {
             self.hosted.within = None;
         }
+        self.plugs_tick();
         let now = Instant::now();
         let look = self
             .hosted
@@ -1789,6 +1954,7 @@ impl Studio {
             if let Some(uid) = shown.filter(|uid| live::find(*uid).is_none()) {
                 let _ = self.hosted_instance(uid);
             }
+            self.guests_introduce();
             self.hosted.kept.retain_mut(|k| {
                 if found.iter().any(|i| Arc::ptr_eq(i, &k.of)) {
                     k.seen = now;
@@ -1828,8 +1994,24 @@ impl Studio {
     }
     fn hosted_word(&mut self, i: &Arc<Instance>, word: Word) {
         let uid = i.uid();
-        // One that has been replaced has nothing to say any more.
+        // One that has been replaced has nothing to say any more, but where its
+        // window was.
         if live::find(uid).is_some_and(|x| !Arc::ptr_eq(&x, i)) {
+            let at = match word {
+                Word::News(News::Closed(at)) => at,
+                Word::News(News::Failed(_)) | Word::Failed(_) => None,
+                _ => return,
+            };
+            if self.hosted.moving.remove(&uid) {
+                let seat = self.now.session.seat_of(uid);
+                let p = seat.and_then(|s| self.now.session.plugin_mut(s));
+                if let Some(p) = p.filter(|_| at.is_some()) {
+                    p.window = at;
+                }
+                if let Err(e) = self.plugin_window(uid) {
+                    self.status = format!("{}: {e:#}", i.label);
+                }
+            }
             return;
         }
         if let Word::Saved(..) = &word {
@@ -1879,6 +2061,56 @@ impl Studio {
                 self.status = format!("{name} has other parameters now");
             }
             Word::Saved(params, state) => self.hosted_saved(i, seat, params, state),
+            Word::Offers => {
+                // Names of keys may be on the pads and in the roll.
+                self.midi.pads_changed();
+            }
+            Word::Menu(param, items) => {
+                if let Err(e) = self.guest_menu_came(uid, param, items) {
+                    self.status = format!("{name}: {e:#}");
+                }
+            }
+            Word::Kept(state) => {
+                if self.hosted.keeping.take_if(|k| k.0 == uid).is_some() {
+                    self.status = match self.plugin_preset_write(uid, Some(state)) {
+                        Ok(path) => format!("Saved   •   {}", path.display()),
+                        Err(e) => format!("{name}: {e:#}"),
+                    };
+                }
+            }
+            Word::Meant(id, words, value) => {
+                if let Err(e) = self.strand_meant((uid, id), &words, value) {
+                    self.status = format!("{name}: {e:#}");
+                }
+            }
+            // What follows from these comes as a word of its own.
+            Word::News(News::Offers | News::Shape | News::Texts | News::Menu(_)) => {}
+            Word::News(News::Exclusive(..)) => {}
+            Word::News(News::Clear(id)) => {
+                let deed = plugins::offers::Deed::ClearCurve;
+                let _ = self.guest_deed(uid, id, deed);
+            }
+            Word::News(News::Do(id, deed)) => {
+                if let Err(e) = self.guest_deed(uid, id, deed) {
+                    self.status = format!("{name}: {e:#}");
+                }
+            }
+            Word::News(News::Page(page)) => self.guest_page(seat, uid, page),
+            Word::News(News::Tail(_)) => {
+                // The song may end later for it. The mix that plays goes on.
+                let has = i.has();
+                if let Some(p) = self.now.session.plugin_mut(seat) {
+                    p.note(has.clone());
+                }
+                if let Some(p) = self.live.base.as_mut().and_then(|b| b.plugin_mut(seat)) {
+                    p.note(has);
+                }
+            }
+            Word::News(News::Said(how, words)) => {
+                if how >= 2 {
+                    self.status = format!("{name}: {words}");
+                }
+            }
             Word::Presets(mut list) => {
                 let files = self.hosted.presets.entry(uid).or_default();
                 list.append(files);
@@ -1887,9 +2119,33 @@ impl Studio {
                     0 => format!("{name} offers no presets"),
                     n => format!("{name} has {}", arrange::count(n, "preset")),
                 };
+                if self.hosted.guests.listing.take_if(|x| *x == uid).is_some() {
+                    if let Err(e) = self.guest_presets_listed(uid) {
+                        self.status = format!("{e:#}");
+                    }
+                }
             }
             Word::Editor(Ok(())) => self.status = format!("{name} is open in its own window"),
-            Word::Editor(Err(e)) | Word::Problem(e) => self.status = format!("{name}: {e}"),
+            Word::Editor(Err(e)) => {
+                // Its parameters can always be shown.
+                let shown =
+                    self.hosted_open() && self.hosted_seat().is_some_and(|x| x.2.uid() == uid);
+                if shown {
+                    let _ = self.plugin_controls(uid);
+                }
+                self.status = format!("{name}: {e}");
+            }
+            Word::News(News::Key(n)) => {
+                if let Err(e) = self.guest_key(n as usize) {
+                    self.status = format!("{e:#}");
+                }
+            }
+            Word::News(News::Sized(w, h)) => {
+                if let Some(p) = self.now.session.plugin_mut(seat) {
+                    p.sized = Some((w, h));
+                }
+            }
+            Word::Problem(e) => self.status = format!("{name}: {e}"),
             Word::News(News::Closed(at)) => {
                 if let Some(p) = self.now.session.plugin_mut(seat).filter(|_| at.is_some()) {
                     p.window = at;
@@ -1901,8 +2157,12 @@ impl Studio {
                 self.hosted.held.retain(|h| h.0 != uid);
                 self.hosted.due.remove(&uid);
                 self.hosted.asked.remove(&uid);
-                self.status =
-                    format!("{name} stopped: {e}   •   Reload brings it back, the rest goes on");
+                // Whoever took it along is the one to read about.
+                if !(i.taken_along() && self.status.contains(" stopped: ")) {
+                    self.status = format!(
+                        "{name} stopped: {e}   •   Reload brings it back, the rest goes on"
+                    );
+                }
             }
         }
     }
@@ -1914,11 +2174,12 @@ impl Studio {
         let param = address(seat, p, id);
         self.hosted.last = Some((uid, id));
         let held = self.hosted.held.contains(&(uid, id));
-        if self.armed() {
+        if self.strand_writes(seat.owner) {
             // A pass writes it down, and leaves the control where it was.
             let mut draft = self.now.session.clone();
             draft.plugin_mut(seat).context(NONE)?.set(id, value)?;
             if let Some(v) = auto::read(&draft, seat.owner, &param) {
+                self.arrange.strands.touched = Some((seat.owner, param.clone()));
                 let how = if held {
                     envelope::Hold::Drag
                 } else {
@@ -1928,7 +2189,11 @@ impl Studio {
             }
             return Ok(());
         }
-        if old == value {
+        // Only a hand takes a parameter from its curve. While that plays, some
+        // plug-ins tell its values back.
+        let hand = held || self.play.is_none();
+        let leaves = hand && self.now.session.steers(seat.owner, &param);
+        if old == value && !leaves {
             return Ok(());
         }
         self.hosted_begin();
@@ -1949,7 +2214,31 @@ impl Studio {
             let v = info.scale.norm(value);
             self.status = format!("{}   •   {}", info.label(), info.scale.show(v));
         }
+        if leaves {
+            self.strand_hand(seat.owner, param);
+        } else {
+            self.hosted_stand(seat.owner, &param);
+            if hand {
+                self.arrange.strands.touched = Some((seat.owner, param));
+            }
+        }
         Ok(())
+    }
+    /// A parameter with a curve that nobody listens to stands where it was put,
+    /// and the mix that plays has to know where that is.
+    pub(super) fn hosted_stand(&self, owner: Owner, param: &Param) {
+        let hosted = matches!(
+            param,
+            Param::Plugin { .. } | Param::Hosted { .. } | Param::Player { .. }
+        );
+        let s = &self.now.session;
+        let Some(play) = self.play.as_ref().filter(|_| hosted) else {
+            return;
+        };
+        let curve = auto::points(s, owner, param).is_some_and(|p| !p.is_empty());
+        if let (true, Some(v)) = (curve && !s.reads(owner, param), auto::read(s, owner, param)) {
+            play.stand(owner, param, v);
+        }
     }
     /// The hand in the plug-in's window let go, and so does the pass.
     fn hosted_let_go(&mut self, seat: Seat, id: u32) {
@@ -1966,8 +2255,7 @@ impl Studio {
         state: plugins::State,
     ) {
         let newer = i.values();
-        let curves = auto::curves(&self.now.session, seat.owner).iter();
-        let curved: Vec<u32> = curves.filter_map(|c| own_id(seat, &c.param)).collect();
+        let curved = self.hosted_curved(seat);
         let Some(p) = self.now.session.plugin_mut(seat) else {
             return;
         };
@@ -2004,6 +2292,16 @@ impl Studio {
             _ => {}
         }
     }
+    /// Parameters of a plug-in that a curve moves or is written for. What the
+    /// plug-in has for them is not where they were put.
+    fn hosted_curved(&self, seat: Seat) -> Vec<u32> {
+        let s = &self.now.session;
+        let writes = self.strand_writes(seat.owner);
+        let counts =
+            |c: &&auto::Curve| writes || c.points.is_empty() || s.reads(seat.owner, &c.param);
+        let curves = auto::curves(s, seat.owner).iter().filter(counts);
+        curves.filter_map(|c| own_id(seat, &c.param)).collect()
+    }
     /// Have every plug-in hand over what it has not told yet, ahead of a save or
     /// an export. One that takes too long is left out.
     pub(super) fn hosted_flush(&mut self) {
@@ -2014,6 +2312,47 @@ impl Studio {
             std::thread::sleep(Duration::from_millis(1));
         }
         self.hosted.asked.clear();
+    }
+    /// Another playback is about to go on in place of this one, with instances
+    /// of its own as long as both are heard. What these have not told yet goes
+    /// into the project before that. Gives the ones that play now.
+    pub(super) fn hosted_leave(&mut self) -> Vec<Arc<Instance>> {
+        let open = |k: &Kept| k.of.editing.load(std::sync::atomic::Ordering::Relaxed);
+        if !self.hosted.due.is_empty() || self.hosted.kept.iter().any(open) {
+            self.hosted_flush();
+        }
+        let all = self.now.session.seats();
+        all.iter().filter_map(|x| live::find(x.2.uid())).collect()
+    }
+    /// The other playback has them. Hands and windows go over to those.
+    pub(super) fn hosted_arrive(&mut self, before: Vec<Arc<Instance>>) {
+        for old in before {
+            let uid = old.uid();
+            let Some(new) = live::find(uid).filter(|new| !Arc::ptr_eq(new, &old)) else {
+                continue;
+            };
+            self.hosted_keep(&new);
+            let mut held = std::mem::take(&mut self.hosted.held);
+            let (gone, rest) = held.drain(..).partition(|h| h.0 == uid);
+            self.hosted.held = rest;
+            let gone: Vec<(u64, u32)> = gone;
+            if let Some(seat) = self.now.session.seat_of(uid) {
+                for (_, id) in gone {
+                    self.hosted_let_go(seat, id);
+                }
+            }
+            if old.editing.load(std::sync::atomic::Ordering::Relaxed) {
+                // It opens again as soon as this one says where it was.
+                self.hosted.moving.insert(uid);
+                old.order(Job::CloseEditor);
+            }
+        }
+    }
+    /// Somebody holds a knob in the window of a plug-in.
+    pub(super) fn hosted_held(&self) -> bool {
+        // One that was taken out meanwhile does not let go any more.
+        let mut held = self.hosted.held.iter();
+        held.any(|h| self.now.session.seat_of(h.0).is_some())
     }
     /// The same without waiting here, for a save that begins once they have.
     /// `since` keeps when it was first asked for. True when it can begin.
@@ -2227,7 +2566,7 @@ impl Studio {
     }
 }
 /// The plug-in's own number for a parameter, if it is one of this seat.
-fn own_id(seat: Seat, param: &Param) -> Option<u32> {
+pub(super) fn own_id(seat: Seat, param: &Param) -> Option<u32> {
     match (seat.spot, param.past(seat.way)?) {
         (Spot::Own, Param::Plugin { id, .. }) => Some(*id),
         (Spot::Player(n), Param::Player { at, id }) if *at as usize == n => Some(*id),
@@ -2257,5 +2596,11 @@ fn sound_of(s: &mut Session, seat: Seat) -> Result<&mut audio::sound::Patch> {
 }
 
 #[cfg(test)]
+#[path = "hosting_tests.rs"]
+mod hosting_tests;
+#[cfg(test)]
+#[path = "hosted_lanes_tests.rs"]
+mod lanes_tests;
+#[cfg(test)]
 #[path = "hosted_tests.rs"]
-mod tests;
+pub(super) mod tests;
