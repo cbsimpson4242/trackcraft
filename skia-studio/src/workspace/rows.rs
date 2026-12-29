@@ -825,7 +825,7 @@ fn summary(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, k: usize, y: f32, h: f32
             }
             last = r;
             let ink = clip_hue(v, i, c);
-            let ink = if live && !c.silent {
+            let ink = if live && c.heard() {
                 ink
             } else {
                 OFF_ICON_SOFT

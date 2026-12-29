@@ -404,7 +404,7 @@ impl Studio {
         }
         // Not over what the track plays itself.
         let at = p.position();
-        let busy = |c: &Clip| !c.silent && c.start <= at && at < c.end();
+        let busy = |c: &Clip| c.heard() && c.start <= at && at < c.end();
         !self.live.owns(i) && !t.lane.clips.iter().any(busy)
     }
     /// Frames that have come in and are not on the disk yet.

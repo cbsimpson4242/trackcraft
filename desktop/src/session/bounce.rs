@@ -95,19 +95,40 @@ fn ahead(point: Point, p: &Param) -> bool {
         Point::Strip => matches!(p, Param::Send(_)),
     }
 }
-/// Clips that are heard, as stretches of the song. Those that lie over each
-/// other become one.
-fn stretches<'a>(clips: impl Iterator<Item = &'a Clip>) -> Vec<(u64, u64)> {
-    let mut all: Vec<_> = clips.map(|c| (c.start, c.end())).collect();
+/// Clips of a track that are heard, as stretches of the song. Audio that lies
+/// over other audio is one with it. Notes give way to the clip that starts
+/// later, and those that ring on behind their clip are part of it, up to where
+/// the next stretch begins, which has the rest of them.
+fn stretches(t: &Track, clips: &[usize]) -> Vec<(u64, u64)> {
+    let ends = t.clip_ends();
+    let mut all: Vec<_> = clips
+        .iter()
+        .map(|&j| (t.lane.clips[j].start, ends[j], j))
+        .filter(|p| p.0 < p.1)
+        .collect();
     all.sort_unstable();
     let mut out: Vec<(u64, u64)> = vec![];
-    for (a, b) in all {
+    for &(a, b, _) in &all {
         match out.last_mut() {
             Some(last) if a < last.1 => last.1 = last.1.max(b),
             _ => out.push((a, b)),
         }
     }
+    for (a, _, j) in all {
+        let c = &t.lane.clips[j];
+        let Some(k) = out.iter().position(|p| (p.0..p.1).contains(&a)) else {
+            continue;
+        };
+        if c.rings() {
+            let next = out.get(k + 1).map_or(MAX_FRAMES, |p| p.0);
+            t.each_note(c, ends[j], |x| out[k].1 = out[k].1.max(x.end.min(next)));
+        }
+    }
     out
+}
+fn heard(t: &Track) -> Vec<usize> {
+    let clips = t.lane.clips.iter().enumerate();
+    clips.filter(|c| c.1.heard()).map(|c| c.0).collect()
 }
 
 impl Session {
@@ -285,7 +306,7 @@ impl Session {
                     for (j, c) in lane.clips.iter_mut().enumerate() {
                         c.silent |= !own.contains(&j);
                     }
-                    let parts = stretches(own.iter().map(|&j| &lane.clips[j]));
+                    let parts = stretches(&s.tracks[i], &own);
                     let tap = Tap {
                         spot: Spot::Track(i),
                         point,
@@ -444,7 +465,7 @@ impl Session {
                 } else if !done.contains(&i) {
                     done.push(i);
                     let lane = &self.tracks[i].lane;
-                    let mut all = stretches(lane.clips.iter().filter(|c| c.heard()));
+                    let mut all = stretches(&self.tracks[i], &heard(&self.tracks[i]));
                     if self.fed(i) {
                         // It may sound anywhere.
                         all = vec![(0, self.end())];
@@ -493,8 +514,8 @@ impl Session {
                         // Clip by clip, not one long one.
                         for (tap, _) in &mut taps {
                             let Spot::Track(i) = tap.spot else { continue };
-                            let clips = self.tracks[i].lane.clips.iter();
-                            let parts = stretches(clips.filter(|c| c.heard()));
+                            let t = &self.tracks[i];
+                            let parts = stretches(t, &heard(t));
                             tap.cuts = self.cuts_of(&parts, tail);
                         }
                     }
@@ -1182,13 +1203,18 @@ impl Session {
             c.heard() && (all || chosen || whole)
         };
         let range = own.iter().find_map(|t| t.range).filter(|_| !all);
-        // Notes along a changing tempo have their audio at one tempo.
+        // Notes along a changing tempo have their audio at one tempo. Only
+        // clips that are not heard are left of those.
         let bpm = t.sequence().ok().map(|q| q.bpm);
         for (j, c) in l.clips.iter().enumerate() {
             if gone(j, c) || c.is_blank() {
                 continue;
             }
-            let c = &bpm.map_or_else(|| c.clone(), |bpm| c.loose(bpm, l.swing));
+            if let Some(bpm) = bpm {
+                // It has to be audio as well now, every round of it.
+                clips.extend(t.written_out(&c.loose(bpm, l.swing)));
+                continue;
+            }
             match range.filter(|_| c.heard()) {
                 Some((from, to)) => {
                     clips.extend(c.slice(0, from));
@@ -1228,8 +1254,10 @@ fn launch_like(new: &mut Clip, old: &Clip) {
     new.comment = old.comment.clone();
     new.straight = old.straight;
     if old.cue().looped && (new.len != old.len || old.cue().loop_len != 0) {
-        // The same loop, whatever rings on behind it.
-        new.set_cue(|c| c.loop_len = b - a);
+        // The same loop, whatever rings on behind it. A clip that another one
+        // covers in part has only what was heard of it.
+        let most = new.len.saturating_sub(a);
+        new.set_cue(|c| (c.loop_len, c.looped) = ((b - a).min(most), most > 0));
     }
 }
 

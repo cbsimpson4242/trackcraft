@@ -2223,7 +2223,7 @@ pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> V
     let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
         return vec![];
     };
-    let inside = |c: &&Clip| !c.silent && !c.trails() && c.start < to && c.end() > from;
+    let inside = |c: &&Clip| c.heard() && !c.trails() && c.start < to && c.end() > from;
     let clips: Vec<&Clip> = l.clips.iter().filter(inside).collect();
     let mut out: Vec<Curve> = vec![];
     for curve in clips.iter().flat_map(|c| &c.curves) {
@@ -2352,7 +2352,7 @@ fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
         .clips
         .iter()
         .zip(t.clip_ends())
-        .filter(|(c, end)| !c.silent && c.len > 0 && !c.trails() && *end > c.start)
+        .filter(|(c, end)| c.heard() && c.len > 0 && !c.trails() && *end > c.start)
         .filter_map(|(c, end)| {
             let curve = c.curves.iter().find(|x| x.param == *param)?;
             (!curve.points.is_empty()).then_some((c, end, curve))

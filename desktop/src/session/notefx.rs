@@ -2355,7 +2355,7 @@ impl Plan {
             let turn = c.turn.filter(|t| t.covers(c));
             let start = c.start as i64 - c.offset as i64;
             let joins = out.last().is_some_and(|p| {
-                (p.end, p.straight, p.silent) == (c.start, c.straight, c.silent)
+                (p.end, p.straight, p.silent) == (c.start, c.straight, !c.heard())
                     && p.clips[0].flow == c.flow
                     && p.start - p.turn.from as i64 == start
                     && match turn {
@@ -2400,7 +2400,7 @@ impl Plan {
                 start: start + turn.from as i64,
                 turn,
                 straight: c.straight,
-                silent: c.silent,
+                silent: !c.heard(),
                 begin: c.start,
                 end: c.end(),
                 clips: vec![c.clone()],

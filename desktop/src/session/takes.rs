@@ -1107,7 +1107,7 @@ impl Session {
         for j in 0..t.lane.clips.len() {
             let c = &t.lane.clips[j];
             let hit = |p: &Pass| p.len > 0 && meet((c.start, c.end()), (p.start, p.start + p.len));
-            if !c.silent && passes.iter().any(hit) {
+            if c.heard() && passes.iter().any(hit) {
                 t.write_out(Place::Clip(j))?;
             }
         }
@@ -1126,7 +1126,7 @@ impl Session {
             let (from, to) = (pass.start, pass.start + pass.len);
             let mut hit: Vec<(u64, usize)> = clips
                 .iter()
-                .filter(|(_, c)| !c.silent && meet((c.start, c.end()), (from, to)))
+                .filter(|(_, c)| c.heard() && meet((c.start, c.end()), (from, to)))
                 .map(|(id, c)| (c.start, *id))
                 .collect();
             hit.sort_unstable();
@@ -1201,7 +1201,7 @@ impl Session {
             return Ok((c, pass.len));
         }
         let bpm = t.sequence()?.bpm;
-        let heard = || all.iter().map(|c| &c.1).filter(|c| !c.silent);
+        let heard = || all.iter().map(|c| &c.1).filter(|c| c.heard());
         let before = heard().map(Clip::end).filter(|e| *e <= from).max();
         let after = heard().map(|c| c.start).filter(|s| *s >= to).min();
         let map = self.sections();

@@ -245,6 +245,49 @@ impl Lane {
             Home::Rig => self.rig.as_ref().is_some_and(|r| r.off),
         }
     }
+    /// Whether the device that a setting belongs to is deactivated, by itself or
+    /// with anything around it. A curve of it is kept, and moves nothing.
+    pub fn setting_rests(&self, p: &automation::Param) -> bool {
+        use automation::Param as P;
+        let note = |id: &u16| {
+            let at = automation::note_ids(self).iter().position(|x| x == id);
+            let fx = self.sequence.as_ref().map(|s| &s.fx);
+            at.zip(fx).is_some_and(|(at, fx)| note_rests(fx, at))
+        };
+        let cell = |id: &u16| {
+            let r = self.rig.as_ref()?;
+            let c = r.cell(*id)?;
+            Some((r.off || c.off || c.rests_with(self.kit()), &c.lane))
+        };
+        self.rest.track
+            || match p {
+                P::Module { module, .. } | P::Hosted { module, .. } => rests(&self.sound, *module),
+                P::Insert { device, .. } => {
+                    automation::devices(self).any(|(own, d)| own == *device && d.off)
+                }
+                P::Node { .. } => self.rest.patch,
+                P::Notes { effect, .. } | P::NoteNode { effect, .. } => note(effect),
+                P::Instrument(_) | P::Patch { .. } | P::Zone { .. } | P::Voice(_) => {
+                    self.rest.instrument
+                }
+                P::Plugin { .. } => self.rest.plugin,
+                P::Player { at, .. } => {
+                    let player = self.players.get(usize::from(*at));
+                    player.is_some_and(|p| p.off)
+                }
+                P::Modulator { modulator, .. } | P::Route { modulator, .. } => {
+                    let mut all = self.modulation.list.iter();
+                    all.find(|m| m.id == *modulator)
+                        .is_some_and(|m| self.homeless(m))
+                }
+                P::Rig(_) => self.rig.as_ref().is_some_and(|r| r.off),
+                P::Edge { cell: id, .. } => cell(id).is_some_and(|c| c.0),
+                P::Within { cell: id, param } => {
+                    cell(id).is_some_and(|(off, l)| off || l.setting_rests(param))
+                }
+                _ => false,
+            }
+    }
     fn wake(&mut self) {
         match &mut self.slots {
             Some(bank) => {
@@ -377,6 +420,32 @@ impl Session {
                         Spot::Player(n) => l.players.get(n).is_none_or(|p| p.off),
                         Spot::Module(id) => rests(&l.sound, id),
                     }
+            }
+        }
+    }
+    /// Whether a setting of a track or bus belongs to something deactivated.
+    pub fn setting_rests(&self, owner: automation::Owner, p: &automation::Param) -> bool {
+        use automation::{Owner, Param};
+        match owner.host() {
+            _ if p.project() => false,
+            Owner::Bus(id) => self.routing.bus(id).is_some_and(|b| {
+                b.off
+                    || match p {
+                        Param::Module { module, .. } | Param::Hosted { module, .. } => {
+                            rests(&b.effects, *module)
+                        }
+                        Param::Modulator { modulator, .. } | Param::Route { modulator, .. } => {
+                            let mut all = b.modulation.list.iter();
+                            all.any(|m| {
+                                let own = matches!(m.home, Home::Module(id) if rests(&b.effects, id));
+                                m.id == *modulator && own
+                            })
+                        }
+                        _ => false,
+                    }
+            }),
+            Owner::Track(i) | Owner::Clip(i, _) => {
+                self.tracks.get(i).is_some_and(|t| t.lane.setting_rests(p))
             }
         }
     }

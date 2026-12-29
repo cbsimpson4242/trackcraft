@@ -380,7 +380,8 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     let (group, label) = v.studio.strand_name(owner, param);
     let shelf = v.session.shelf(owner);
     let held = shelf.held.contains(param);
-    let on_air = v.session.reads(owner, param);
+    let sleeps = v.session.setting_rests(owner, param);
+    let on_air = v.session.reads(owner, param) && !sleeps;
     let now = v
         .studio
         .strand_value(owner, param, v.studio.strand_now(owner, param));
@@ -444,6 +445,11 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
         _ => HOT,
     };
     d.center(at, q, 10., word, ink);
+    let group = if sleeps {
+        format!("Resting • {group}")
+    } else {
+        group
+    };
     let group = fit(d, &group, 10., right - x - 28.);
     d.text(x + 25., q, 10., &group, DIM);
     // The lower edge sets the height.
@@ -523,7 +529,7 @@ fn curve_in(
     if s.h >= 44. && !s.place.cover {
         d.rect(axis.x, d.py(e.at(0.5)), axis.w, 1., 0., LINE_THIN);
     }
-    let on_air = v.session.reads(owner, param);
+    let on_air = v.session.reads(owner, param) && !v.session.setting_rests(owner, param);
     let hot = heat(v, action(Part::Graph(n as u16)));
     let ink = match (on_air, points.is_empty()) {
         (false, _) => FAINT,
