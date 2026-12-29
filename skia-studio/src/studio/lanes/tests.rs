@@ -941,5 +941,7 @@ fn the_modes_that_write_leave_the_tempo_as_it_is_drawn() -> Result<()> {
 
 #[path = "../autoclips/tests.rs"]
 mod blocks;
+#[path = "frame_tests.rs"]
+mod frames;
 #[path = "kinds_tests.rs"]
 mod kinds;

@@ -28,6 +28,8 @@ mod clips_tests;
 mod draw_tests;
 #[path = "lanes/edit.rs"]
 mod edit;
+#[path = "lanes/frame.rs"]
+mod frame;
 #[path = "lanes/kinds.rs"]
 mod kinds;
 #[path = "lanes/pointer.rs"]
@@ -38,6 +40,7 @@ mod tests;
 #[path = "lanes/typed.rs"]
 mod typed;
 pub use edit::{period_name, Key};
+pub use frame::Pull;
 pub use pointer::{How, Zone};
 pub use typed::Ask;
 
@@ -235,6 +238,8 @@ pub struct Lanes {
     pub over: Option<(usize, u64, f32)>,
     /// The part of marked time under it.
     pub zone: Option<Zone>,
+    /// The handle of selected points under it, with its lane.
+    pub pull: Option<(usize, Pull)>,
     copied: Vec<Piece>,
     pub(super) held: Option<pointer::Held>,
     pub finder: Option<chooser::Finder>,
@@ -285,6 +290,7 @@ impl Default for Lanes {
             pen: None,
             over: None,
             zone: None,
+            pull: None,
             copied: vec![],
             held: None,
             finder: None,

@@ -53,6 +53,8 @@ pub enum How {
     Order(usize),
     /// Automation clips.
     Block(blocks::Grip),
+    /// A handle of the frame around selected points.
+    Pull(frame::Pull),
 }
 pub struct Held {
     pub how: How,
@@ -91,6 +93,7 @@ impl How {
             How::Erase(_) => "Erase automation",
             How::Height(_) => "Height of a lane",
             How::Block(g) => g.label(),
+            How::Pull(p) => p.label(),
             _ => "Automation",
         }
     }
@@ -241,6 +244,7 @@ impl Studio {
             (n, self.strand_line(frame), self.strand_land(n, v, &[]))
         });
         self.blocks_hover(n, x);
+        self.arrange.strands.pull = n.and_then(|n| Some((n, self.strand_pull(n, x, y)?)));
         let l = &self.arrange.strands;
         let marked = n.zip(l.mark).filter(|(n, _)| {
             let p = &l.seen[*n].place;
@@ -409,10 +413,13 @@ impl Studio {
         let how = match self.arrange.strands.tool {
             Tool::Point => {
                 let found = self.strand_near(n, x, y);
+                let pull = self
+                    .strand_pull(n, x, y)
+                    .filter(|_| !mods.shift && !mods.alt);
                 if mods.alt {
                     return self.strand_bend_at(place, frame, x, y);
                 }
-                if mods.ctrl {
+                if mods.ctrl && pull.is_none() {
                     let at = found.context("Ctrl+click a point to add it to the selection")?;
                     let l = &mut self.arrange.strands;
                     l.mark = None;
@@ -426,7 +433,9 @@ impl Studio {
                     self.strand_say();
                     return Ok(());
                 }
-                if mods.shift && found.is_none() {
+                if let Some(pull) = pull {
+                    How::Pull(pull)
+                } else if mods.shift && found.is_none() {
                     How::Band((frame, y), (frame, y))
                 } else if let Some(at) = found {
                     let l = &mut self.arrange.strands;
@@ -488,7 +497,7 @@ impl Studio {
         let l = &self.arrange.strands;
         let Some(h) = &l.held else { return };
         let list: Vec<(Owner, Param)> = match h.how {
-            How::Points(_) => l
+            How::Points(_) | How::Pull(_) => l
                 .chosen
                 .iter()
                 .map(|c| (c.owner, c.param.clone()))
@@ -692,6 +701,10 @@ impl Studio {
         let one = |points| vec![(owner, param.clone(), points)];
         let edits: Edits = match how {
             How::Block(_) => return,
+            How::Pull(pull) => {
+                let edits = self.strand_pulled(pull, (frame, dx), (v - v0) * slow);
+                return self.strand_draft(edits);
+            }
             How::Press => {
                 if at.cover || dy.abs() < 5. {
                     return;

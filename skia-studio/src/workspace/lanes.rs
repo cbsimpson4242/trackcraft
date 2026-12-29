@@ -74,7 +74,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
             };
             let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
             let about = match (v.studio.blocky(&s.place), l.blocks.over) {
-                (false, _) => l.tool.about(),
+                (false, _) => l.pull.map_or(l.tool.about(), |p| p.1.about()),
                 (_, Some(o)) => o.2.about(),
                 _ => Grip::New(0).about(),
             };
@@ -639,6 +639,7 @@ fn curve_in(
     let chosen = v.arrange.strands.times(owner, param);
     if !v.studio.blocky(&s.place) {
         handles(d, axis, &e, chosen, ink);
+        frame(d, v, axis, &e, (n, s), y);
     }
     autoclips::over(d, v, axis, sections, &e, (n, s, own), y);
     working(d, v, axis, &e, (n, s), y);
@@ -722,6 +723,47 @@ fn handles(d: &mut Draw<'_>, axis: &Axis, e: &Envelope<'_>, chosen: &[u64], ink:
         if !picked {
             d.circle(px, py, 1.8, INK);
         }
+    }
+}
+/// The frame around selected points, with its handles.
+fn frame(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    e: &Envelope<'_>,
+    (n, s): (usize, &Seen),
+    y: f32,
+) {
+    let (x, up) = (|at| axis.at(at as f64), |value| e.at(value));
+    let room = (y + v.studio.strand_title(s), y + s.h);
+    let Some(f) = v.studio.strand_framed(n, &x, &up, room) else {
+        return;
+    };
+    let (l, r) = (f.left.max(axis.x - 9.), f.right.min(axis.x + axis.w + 9.));
+    if r <= l || s.h < 24. {
+        return;
+    }
+    let (t, b) = (f.top, f.bottom);
+    let (ux, uy) = d.unit();
+    for y in [t, b - uy] {
+        d.rect(l, y, r - l, uy, 0., MID);
+    }
+    for x in [l, r - ux] {
+        d.rect(x, t, ux, b - t, 0., MID);
+    }
+    let on = v.studio.strand_pulls(n);
+    for (pull, x, y) in f.pulls() {
+        let (x, y) = (d.px(x), d.py(y));
+        let hot = on == Some(pull);
+        let half = if hot { 4. } else { 3. };
+        let ink = if hot { HOT } else { TEXT };
+        let (w, h) = match pull {
+            strands::Pull::Top | strands::Pull::Bottom => (half * 2.5, half),
+            strands::Pull::Side(_) => (half, half * 2.5),
+            strands::Pull::Corner(_) => (half, half),
+        };
+        d.rect(x - w - 1., y - h - 1., 2. * w + 2., 2. * h + 2., 0., INK);
+        d.rect(x - w, y - h, 2. * w, 2. * h, 0., ink);
     }
 }
 /// Marked time, the pen, and the value under the pointer. The tempo lane shows
