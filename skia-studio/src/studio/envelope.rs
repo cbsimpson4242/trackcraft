@@ -328,7 +328,7 @@ impl Studio {
         let now = lanes.iter().find(|p| **p == self.envelope.param);
         now.or(lanes.first()).cloned()
     }
-    fn curve_points(&self) -> Vec<Point> {
+    pub(super) fn curve_points(&self) -> Vec<Point> {
         if self.on_tempo() {
             return self.tempo_points();
         }

@@ -18,7 +18,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 57] = [
+const KEYS: [Line; 58] = [
     (&["notes.tools"], "Note tools"),
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
@@ -45,6 +45,10 @@ const KEYS: [Line; 57] = [
     ),
     (&["notes.toggle"], "Select or skip this note"),
     (&["notes.all", "notes.clear"], "Select all, or none"),
+    (
+        &["notes.same-pitch", "notes.same-octaves"],
+        "Select same pitch, in all octaves",
+    ),
     (&["notes.insert"], "Add a note"),
     (&["notes.delete"], "Delete notes"),
     (

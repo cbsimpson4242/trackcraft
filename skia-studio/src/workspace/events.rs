@@ -33,7 +33,10 @@ const KEYS: [roll::Line; 60] = [
     (&["events.locate"], "Playhead to the cursor"),
     (&["events.next", "events.previous"], "Next event or point"),
     (&["events.extend-next", "events.extend-previous"], "Choose one more"),
-    (&["events.all"], "Choose all"),
+    (
+        &["events.all", "events.same-name", "events.same-color"],
+        "Choose all, same name or color",
+    ),
     (&["events.next-onset", "events.previous-onset"], "Next onset"),
     (&["events.lane-next", "events.lane-previous"], "Events, curves or onsets"),
     (&["events.later", "events.earlier"], "Move by the grid"),

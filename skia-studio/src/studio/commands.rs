@@ -1835,6 +1835,7 @@ fn fixed(r: &mut Rows) {
     use Run::{List, Text};
     r.section("Typing", Context::Text, ANY);
     r.add("text.accept", &["Enter", "Keypad Enter"], "Accept text", "Keep what was typed", Text("\n"));
+    r.add("text.add", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Add typed amount to each", "In a field for a number of several things, add what was typed to the value of each. Elsewhere like Enter", Text(entry::ADD)).loose(0);
     r.add("text.cancel", &["Esc"], "Cancel typing", "Leave the field and change nothing", Text("\u{1b}")).repeats();
     r.add("text.erase", &["Backspace"], "Delete a character", "Delete the last character", Text("\u{8}")).repeats();
     r.section("Lists on the patch canvas", Context::Modules, ANY);
@@ -2177,6 +2178,7 @@ impl Studio {
                 self.grid_key(k, repeat)
             }
             Run::Text(t) if self.entering() => self.entry_key(t),
+            Run::Text(entry::ADD) => self.library_text("\n"),
             Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
             _ => self.perform(i),

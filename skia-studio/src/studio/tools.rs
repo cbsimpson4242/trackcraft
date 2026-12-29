@@ -26,6 +26,11 @@ mod marked;
 #[cfg(test)]
 #[path = "tools/marked_tests.rs"]
 mod marked_tests;
+#[path = "tools/select.rs"]
+pub mod select;
+#[cfg(test)]
+#[path = "tools/select_tests.rs"]
+mod select_tests;
 #[cfg(test)]
 #[path = "tools/tests.rs"]
 pub(super) mod tests;

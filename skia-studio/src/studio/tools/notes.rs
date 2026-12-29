@@ -97,6 +97,12 @@ impl Roll {
         }
         self.anchor = None;
     }
+    /// Select these notes and no others.
+    pub(in crate::studio) fn pick_set(&mut self, picked: Vec<bool>) {
+        self.picked = picked;
+        self.picked.resize(self.notes.len(), false);
+        self.anchor = None;
+    }
     /// Time marked with the keys: from the first selected note to the note
     /// cursor, or a step at the cursor. All of the sequence, if asked to.
     pub fn mark_here(&mut self, all: bool) -> (u32, u32) {

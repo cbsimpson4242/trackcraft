@@ -499,7 +499,7 @@ impl Studio {
     }
     /// The place that keys are about, as a content frame: the cursor of the
     /// editor, or the playhead for events in the arrangement.
-    fn events_cursor(&self, s: &Scene) -> u64 {
+    pub(super) fn events_cursor(&self, s: &Scene) -> u64 {
         let at = match self.events_focused() {
             true => self.cursor as i64 - s.zero(),
             false => s.c.offset as i64 + self.wave.cursor.round() as i64,
@@ -507,7 +507,7 @@ impl Studio {
         at.max(0) as u64
     }
     /// Content frames in the first round of a loop.
-    fn events_fold(s: &Scene, at: u64) -> u64 {
+    pub(super) fn events_fold(s: &Scene, at: u64) -> u64 {
         s.c.reel.as_ref().map_or(at, |r| r.fold(at))
     }
     /// The next or last grid line from a content frame.

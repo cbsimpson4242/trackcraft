@@ -685,6 +685,10 @@ impl Studio {
         out.dedup();
         out
     }
+    /// Tracks in view, with those of folded folders.
+    pub(super) fn tracks_shown(&self) -> Vec<usize> {
+        self.tracks_between(0, self.arrange.rows.len())
+    }
     fn track_line(&self) -> Vec<usize> {
         let rows = self.arrange.rows.iter();
         rows.filter_map(|l| match l.row {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Commands of the tools and of snapping. Digits, so that they work in every
 //! editor, also while the letters play a piano.
-use super::super::tools::{grid::Turn, Tool};
+use super::super::tools::{grid::Turn, select::Choice, Tool};
 use super::*;
 
 fn taking(a: &Studio) -> Option<&'static str> {
@@ -27,6 +27,29 @@ pub(super) fn tools(r: &mut Rows) {
         .when(Studio::marked_refusal);
     r.add("range.reverse", &["Shift+8"], "Reverse marked time", "Play the marked time backwards, clips and what is in them", Call(Studio::marked_turn))
         .when(Studio::marked_turn_refusal);
+
+    r.section("Select", Context::Global, 0);
+    r.add("select.track", &["Shift+6"], "Select all in track", "Select every clip on the selected tracks, or every note, event or point in the editor that has the keys", Call(|a| a.select(Choice::Track)))
+        .when(|a| a.select_refusal(Choice::Track));
+    r.add("select.to-end", &["Ctrl+Shift+6"], "Select to the end", "Select everything from the first selected clip, note or event on, or from the playhead", Call(|a| a.select(Choice::ToEnd)))
+        .when(|a| a.select_refusal(Choice::ToEnd));
+    r.add("select.invert", &["Shift+5"], "Invert selection", "Select what is not selected, and leave out what is", Call(|a| a.select(Choice::Invert)))
+        .when(|a| a.select_refusal(Choice::Invert));
+    r.section("Arrangement: select alike", Context::Arrange, 0);
+    r.add("select.same-name", &["Shift+4"], "Select same name", "Select every clip that has the name of a selected one", Call(|a| a.select(Choice::Name)))
+        .when(|a| a.select_refusal(Choice::Name));
+    r.add("select.same-color", &["Ctrl+Shift+4"], "Select same color", "Select every clip that has the color of a selected one", Call(|a| a.select(Choice::Color)))
+        .when(|a| a.select_refusal(Choice::Color));
+    r.section("Notes: select alike", Context::Notes, 0);
+    r.add("notes.same-pitch", &["Shift+4"], "Select same pitch", "Select every note on the keys of the selected ones, in all layers that are not locked", Call(|a| a.select(Choice::Pitch)))
+        .when(|a| a.select_refusal(Choice::Pitch));
+    r.add("notes.same-octaves", &["Ctrl+Shift+4"], "Select same pitch in all octaves", "Select every C if a C is selected, however high or low", Call(|a| a.select(Choice::Octaves)))
+        .when(|a| a.select_refusal(Choice::Octaves));
+    r.section("Events: choose alike", Context::Events, 0);
+    r.add("events.same-name", &["Shift+4"], "Choose events of same name", "Choose every event that has the name of a chosen one", Call(|a| a.select(Choice::Name)))
+        .when(|a| a.select_refusal(Choice::Name));
+    r.add("events.same-color", &["Ctrl+Shift+4"], "Choose events of same color", "Choose every event that has the color of a chosen one", Call(|a| a.select(Choice::Color)))
+        .when(|a| a.select_refusal(Choice::Color));
 
     r.section("Layers", Context::Global, 0);
     r.add("layers.show", &["Ctrl+4"], "Edit clips together", "Show the notes of all selected clips on the piano roll, each in the colour of its track", Call(Studio::layers_turn))
