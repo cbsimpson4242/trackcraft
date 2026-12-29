@@ -78,6 +78,8 @@ mod strands;
 mod sync_mark;
 #[path = "workspace/tabs.rs"]
 mod tabs;
+#[path = "workspace/stems.rs"]
+mod stems;
 #[path = "workspace/takes.rs"]
 mod takes;
 #[path = "workspace/tempo.rs"]
@@ -1603,6 +1605,9 @@ fn clip(
     let events = !midi && events::tall(v, (i, k), c, inner.h);
     if events {
         events::strip(d, v, axis, (i, k), c, &inner);
+    }
+    if let Some(done) = v.studio.split_of(t, c) {
+        stems::progress(d, done, (vl, vr), (y + bar + by, h - bar - 2. * by));
     }
 
     // Trim grips: only where the real edge is in view.

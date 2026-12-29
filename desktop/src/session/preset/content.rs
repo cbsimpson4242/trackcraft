@@ -105,7 +105,7 @@ pub fn kind_of(rack: &Rack, what: Which) -> Kind {
     }
 }
 
-fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
+pub(in crate::session) fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
     let mut out: Vec<(u64, u64)> = vec![];
     for &(a, b) in ranges.iter().filter(|r| r.0 < r.1) {
@@ -119,7 +119,7 @@ fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
 /// Every stretch of the media that a plain stretch of audio needs: what it
 /// plays, what its fades name, and what it was stretched from, so that it can be
 /// stretched again.
-fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
+pub(in crate::session) fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
     used.push((c.offset, c.offset + c.len));
     used.extend([c.fade_in, c.fade_out].into_iter().flatten());
     if let Some(w) = &c.elastic {
@@ -128,7 +128,7 @@ fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
     }
 }
 /// The same stretch after its audio went elsewhere.
-fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept: &dyn Fn(u64) -> bool) -> Clip {
+pub(in crate::session) fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept: &dyn Fn(u64) -> bool) -> Clip {
     let mut c = old.clone();
     let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (place(a), place(b)));
     c.offset = place(old.offset);

@@ -169,13 +169,14 @@ Unlike the cue, the crossfader is part of the mix. It gets into exports, and it 
 
 # page.bounce
 title: Bounce page
-see: guide.bounce, page.rest, page.export, page.audio-hardware, page.clip
+see: guide.bounce, guide.stems, page.rest, page.export, page.audio-hardware, page.clip
 Turns what is played live into audio: clips, a marked time, whole tracks, folders, buses, or a slot of the launcher. The result has everything that the sound went through.
 “Source” says what is bounced. Usually that is whatever you selected last; the other choices always take clips, the marked time, tracks or slots. “Tap point” says where the sound is taken: ahead of the devices, ahead of the fader, or behind volume and pan.
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. On a track with notes all clips are printed. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
 - “Join selected” makes one clip out of several. Notes stay notes.
+- “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
 “Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs

@@ -190,7 +190,7 @@ pub fn allowed(id: &str) -> bool {
     let kind = KINDS.contains(&c.category) || FAMILIES.iter().any(|f| c.category.starts_with(f));
     let files = [
         "bounce", "freeze", "export", "import", "file", "folder", "sample", "save", "load",
-        "recover", "write-", "network", "plugin", "learn", "comment",
+        "recover", "write-", "network", "plugin", "learn", "comment", "stems.",
     ];
     // These use whatever has the focus, which may be a button for a file or the
     // window of a plug-in. The last ones are settings of the program.

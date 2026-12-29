@@ -134,6 +134,8 @@ pub mod settings;
 pub mod shell_tests;
 #[path = "studio/sound.rs"]
 mod sound;
+#[path = "studio/stems.rs"]
+mod stems;
 #[path = "studio/lanes.rs"]
 pub mod strands;
 #[path = "studio/sync.rs"]
@@ -282,6 +284,7 @@ pub struct Studio {
     engine: engine::Engine,
     wires: wires::Wires,
     bounce: Option<bounce::Worker>,
+    splits: stems::Splits,
     envelope: envelope::Editor,
     panel: Panel,
     tape: record::Tape,
@@ -463,9 +466,11 @@ impl Studio {
             master_peak: 0.,
             meter_time: Instant::now(),
             bounce: None,
+            splits: Default::default(),
             job: None,
         };
         a.arrange_refresh();
+        a.split_resume();
         a
     }
     pub fn view(&self) -> View<'_> {
@@ -534,6 +539,7 @@ impl Studio {
     }
     pub fn animating(&self) -> bool {
         self.bounce.is_some()
+            || self.splitting()
             || self.mastering_busy()
             || self.exchange_pending()
             || self.library_pending()
@@ -558,6 +564,7 @@ impl Studio {
         session::expression::restock();
         self.panel_tick()?;
         self.bounce_tick()?;
+        self.split_tick()?;
         self.tree_tick();
         self.mix_tick()?;
         self.hosted_tick();

@@ -133,6 +133,30 @@ Undo takes the bounce back. If that is long ago, bring the devices back with <re
 ## Free the computer without bouncing
 Anything that is only a try-out, such as a second instrument or an old idea, can be deactivated as it is. It stays in the project and uses nothing.
 
+# guide.stems
+title: Splitting a recording into stems
+see: page.bounce, guide.bounce, page.clip, page.folders
+Takes a finished recording apart into drums, bass, voice and the rest, each on a track of its own. Everything happens on this computer, and nothing is sent anywhere.
+## What to expect
+The parts are told from each other by simple traits: hits are short, tones hold on, the bass is the lowest line, and a voice slides from pitch to pitch, mostly in the middle between the sides. Nothing here has learned from other music, as separate programs for this task have. On a sparse recording the parts come out clean enough to make them louder, softer or to mute one. On a dense mix you will hear some of the others in each of them, most of all of keyboards and strings in the voice. Before you use one alone, listen to it.
+In a mono recording nothing tells the middle from the sides, so a voice is found by its overtones alone. Whatever shares them comes along. The program says so when it is done.
+## Split a clip
+Select one or more clips of audio, or mark some time on audio tracks, and run <stems.split>. It is on the [page.bounce|Bounce page], too. You can go on working meanwhile: the clip shows how far it is, and more splits wait in line. <stems.cancel> stops them.
+- The parts go to new tracks below the source, in a folder with its name. Their clips lie at the same place, with the same events, fades and stretch.
+- The folder takes over the devices, the volume, the pan and the sends of the source. The song sounds as it did until you change something. If the track has devices of the older kind, or modulators, each new track gets a copy of all of them instead.
+- The source stays where it is, and its clips are muted. One undo takes everything back.
+- If the project is saved while a split is under way, whoever opens it later begins that split again.
+## Settings
+All of them are on the [page.bounce|Bounce page].
+- “Parts” is how many there are. With two you get the drums and everything else. With five, what holds on in the rest, such as strings, is apart from what does not.
+- “Split quality” is how closely the program looks. “Careful” takes about three times as long as “Normal” and is only a little better.
+- “Split with” names a program of your own that does the work instead.
+## The parts add up
+The rest is whatever the other parts leave of the source, so together they are the source again to the last sample. That is true of the recording as it is. Stretched clips are stretched again part by part, and come close.
+## A program of your own
+It is started as: program, source file, folder, and the names of the parts, such as drums, bass, voice and rest. The source is a WAV file. For each name the program has to leave a WAV file in the folder, such as drums.wav, as long as the source and at the same rate. If one is missing or has another length, nothing changes. A program that takes far too long is stopped. The path belongs to this computer and is never read from a project. Parts from such a program need not add up to the source.
+! stems.split stems.cancel
+
 # guide.wavetables
 title: Wavetables of your own
 see: instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, page.audio

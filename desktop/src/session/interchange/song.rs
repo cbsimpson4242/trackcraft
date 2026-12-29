@@ -397,6 +397,8 @@ pub struct Exact {
     /// Lanes of the project and its buses. Those of tracks are in `lane`.
     #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
     pub strands: Box<lanes::Shared>,
+    #[serde(default, skip_serializing_if = "stems::Shared::is_default")]
+    pub stems: Box<stems::Shared>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -433,6 +435,7 @@ impl Exact {
             globals,
             tonal,
             strands,
+            stems,
         } = s;
         Self {
             play: *play,
@@ -449,6 +452,7 @@ impl Exact {
             globals: globals.clone(),
             tonal: tonal.clone(),
             strands: strands.clone(),
+            stems: stems.clone(),
             ..Self::default()
         }
     }
@@ -1006,6 +1010,9 @@ impl Builder<'_> {
             }
             if x.strands.valid() {
                 s.strands.clone_from(&x.strands);
+            }
+            if x.stems.valid() {
+                s.stems.clone_from(&x.stems);
             }
         }
         if let Some(v) = song.master {

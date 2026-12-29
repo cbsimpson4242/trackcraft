@@ -223,7 +223,7 @@ impl Studio {
             Some(p) => p,
             None => self.next_version()?,
         };
-        let snapshot = self.truth().clone();
+        let snapshot = self.with_splits(self.truth().clone());
         self.panel.last_copy = Some(self.now.id);
         self.panel.writing = Some((self.now.id, path.clone()));
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));

@@ -673,6 +673,11 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Files", "Folder", "=", "Type the folder for bounced files and recordings of the master"),
             ("Master", "Record master", "=", "@master.record"),
             ("Master", "Add recording", "=", "@master.add"),
+            ("Stems", "Split into stems", "=", "@stems.split"),
+            ("Stems", "Parts", "goes back one", "Drums and the rest, or drums, bass, voice and the rest, or the rest in two as well"),
+            ("Stems", "Split quality", "goes back one", "How finely the sound is looked at, and how often"),
+            ("Stems", "Split with", "=", "Type the path of a program of your own that splits audio, or use what is built in"),
+            ("Stems", "Cancel split", "=", "@stems.cancel"),
         ],
     ),
     (
