@@ -1300,6 +1300,12 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
         ],
+        Kind::VoltClock => &[
+            ("Sixteenths", &[("Pulses", 4.)]),
+            ("24 pulses", &[("Pulses", 24.), ("Length", 2.)]),
+            ("Swung", &[("Pulses", 4.), ("Swing", 0.62)]),
+            ("One per bar", &[("Rate by", 1.), ("Note", 0.)]),
+        ],
         _ => &[],
     }
 }
@@ -1310,7 +1316,7 @@ pub fn apply(m: &mut Module, i: usize) -> Option<&'static str> {
     let (name, set) = all.get(i.checked_rem(all.len())?)?;
     let specs = m.kind.specs();
     // What is plugged in where does not belong to the sound.
-    let wired = crate::audio::io::bay::hardware(m.kind);
+    let wired = crate::audio::io::bay::hardware(m.kind) || crate::audio::io::volts::sends(m.kind);
     let own = |s: &Spec| wired && s.fixed;
     for (v, s) in m.params.iter_mut().zip(specs).filter(|x| !own(x.1)) {
         *v = s.default;

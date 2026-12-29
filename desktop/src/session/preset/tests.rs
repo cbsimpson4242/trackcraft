@@ -144,7 +144,7 @@ fn every_sound_device_comes_back_with_every_setting() {
             let x = s.min + (s.max - s.min) * chance(n * 100 + k);
             *v = if s.steps() > 0 { x.round() } else { x };
             // Channels of this machine stay here. Ports have a test of their own.
-            if audio::io::bay::hardware(kind) && ["Send to", "Return"].contains(&s.name) {
+            if s.unit == audio::sound::Unit::Jack {
                 *v = Jack::code(None);
             }
         }
@@ -1378,6 +1378,27 @@ fn ports_are_found_by_the_names_that_the_user_gave_them() {
     assert_eq!(l.record.input, takes::Input::default());
     let all = hardware(&l.sound);
     assert_eq!(jack(all[1], "Return"), None);
+    // The channels of a voltage clock are kept the same way.
+    let mut outputs = Side::default();
+    outputs.rename(Jack::Pair(6), "Gear");
+    outputs.rename(Jack::Mono(9), "Gate");
+    let mut clock = Module::new(Dev::VoltClock);
+    for (name, n) in [("Clock to", 7), ("Run to", 11), ("Reset to", 9)] {
+        let at = place(&clock, name);
+        clock.params[at] = Jack::code(Some(Jack::Mono(n)));
+    }
+    let mut t = with(tone(0.2));
+    t.tracks[0].lane.sound.modules = vec![clock];
+    t.tracks[0].lane.sound.enabled = true;
+    let mut c = Content::Track(Box::new(TrackSound::of(&t, 0).unwrap()));
+    c.name_ports(&Side::default(), &outputs);
+    let clock = |c: &Content| c.rack().unwrap().sound.modules[0].clone();
+    assert!(clock(&c).params[8..11].iter().all(|x| *x == 0.));
+    let mut c = through(&c);
+    c.find_ports(&Side::default(), &outputs);
+    assert_eq!(jack(&clock(&c), "Clock to"), Some(Jack::Mono(7)));
+    assert_eq!(jack(&clock(&c), "Run to"), None);
+    assert_eq!(jack(&clock(&c), "Reset to"), Some(Jack::Mono(9)));
     // Ports without a name leave no trace, not even a number.
     let mut c = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
     c.name_ports(&Side::default(), &Side::default());

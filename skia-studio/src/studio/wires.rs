@@ -8,6 +8,7 @@ use crate::{
     audio::{
         io::{
             bay::{self, Print, Spot},
+            claims::Who,
             loopback::{Found, Probe},
             Book, Jack, Kind, Lost, Machine, Monitor, News, Place, Port, Report, Rig, Section,
         },
@@ -132,6 +133,8 @@ pub(super) struct Wires {
     played: bool,
     rolled: Option<bool>,
     told: Option<(bool, Instant)>,
+    /// What was passed over in the choice of a connector, to be told behind it.
+    note: Option<String>,
     /// The project that was looked through for missing routes.
     seen: Option<u64>,
     /// Why the device went away in the middle of a recording, to be told when
@@ -167,6 +170,7 @@ impl Default for Wires {
             played: false,
             rolled: None,
             told: None,
+            note: None,
             seen: None,
             broke: None,
             shown: 0,
@@ -276,7 +280,7 @@ impl Studio {
         let _ = w.rig.configure(&io, || io.system.make());
         w.rig.clone()
     }
-    fn section(&self) -> Section {
+    pub(super) fn section(&self) -> Section {
         self.wires.book.section(&self.device())
     }
     fn machine(&mut self, input: bool) -> &mut Machine {
@@ -287,7 +291,7 @@ impl Studio {
     // ------------------------------------------------------------- the ports
 
     /// How many channels there are, as far as that is known.
-    fn channels(&self, input: bool) -> Option<usize> {
+    pub(super) fn channels(&self, input: bool) -> Option<usize> {
         #[cfg(test)]
         if let (true, Some(room)) = (input, &self.tape.room) {
             return Some(room.1);
@@ -332,7 +336,7 @@ impl Studio {
             false => format!("{name} (missing)"),
         }
     }
-    fn jack_there(&self, input: bool, jack: Jack) -> bool {
+    pub(super) fn jack_there(&self, input: bool, jack: Jack) -> bool {
         let one = |n| input && n == 1 && jack == Jack::Pair(0);
         self.channels(input).is_none_or(|n| jack.there(n) || one(n))
     }
@@ -340,7 +344,7 @@ impl Studio {
     pub(super) fn input_there(&self, input: Input) -> bool {
         jack_of(input).is_none_or(|j| self.jack_there(true, j))
     }
-    fn ports(&self, input: bool) -> Vec<Port> {
+    pub(super) fn ports(&self, input: bool) -> Vec<Port> {
         let (io, book) = (self.device(), &self.wires.book);
         let count = self.channels(input).unwrap_or(2);
         match input {
@@ -361,7 +365,14 @@ impl Studio {
     pub(super) fn output_ports(&self, now: Output) -> Vec<Output> {
         let mut all: Vec<Output> = vec![];
         if self.channels(false).is_some() {
-            all.extend(self.ports(false).iter().map(|p| Output::Port(p.jack)));
+            // No sound goes where a voltage is.
+            let claimed = self.claimed();
+            let free = |p: &&Port| {
+                let meets = |jack| audio::io::volts::meet(p.jack, jack);
+                !claimed.iter().any(|c| c.volts && meets(c.jack))
+            };
+            let ports = self.ports(false);
+            all.extend(ports.iter().filter(free).map(|p| Output::Port(p.jack)));
         }
         if matches!(now, Output::Port(_)) && !all.contains(&now) {
             all.push(now);
@@ -403,10 +414,22 @@ impl Studio {
         if spec.unit != Unit::Jack {
             return None;
         }
+        if Self::is_output(m, n) {
+            return Some(Jack::code(self.output_step(m, n, d)));
+        }
         let input = spec.name == "Return";
         self.ask_channels(input);
         let now = Jack::of_code(m.params[n]);
         Some(Jack::code(self.jack_step(input, now, d)))
+    }
+    pub(super) fn wires_note(&mut self, note: Option<String>) {
+        self.wires.note = note;
+    }
+    /// Tell what was passed over, once the choice is made.
+    pub(super) fn wires_noted(&mut self) {
+        if let Some(note) = self.wires.note.take() {
+            self.status = note;
+        }
     }
     /// The next MIDI port for the notes of a hardware instrument.
     pub(super) fn note_port(&self, now: Option<&str>, d: i32) -> Option<String> {
@@ -949,9 +972,17 @@ impl Studio {
         );
         Ok(())
     }
+    /// Refuse to have speakers or headphones play where a voltage is.
+    fn sound_there(&self, jack: Jack, on: bool) -> Result<()> {
+        match self.refused(Who::Monitor, jack, false).filter(|_| on) {
+            Some(no) => anyhow::bail!(no),
+            None => Ok(()),
+        }
+    }
     pub(super) fn place_toggle(&mut self, place: Place) -> Result<()> {
         self.ask_channels(false);
         let next = !self.section().at(place).on;
+        self.sound_there(self.section().at(place).jack, next)?;
         self.section_set(|s| s.at_mut(place).on = next);
         let jack = self.section().at(place).jack;
         self.status = format!(
@@ -1306,6 +1337,7 @@ impl Studio {
         if let Some(t) = self.wires_tools().into_iter().nth(k) {
             self.status = format!("{}   •   {}", t.label, t.value);
         }
+        self.wires_noted();
     }
     fn gone_show(&mut self, g: &Gone) -> Result<()> {
         match g.from {
@@ -1432,7 +1464,17 @@ impl Studio {
         self.ask_channels(false);
         let now = self.section();
         if let Some(place) = Place::ALL.into_iter().find(|p| p.name() == group) {
-            let jack = self.jack_turn(false, now.at(place).jack, d);
+            let mut jack = now.at(place).jack;
+            match label {
+                "Heard" => self.sound_there(jack, !now.at(place).on)?,
+                "Plays on" => {
+                    let all: Vec<_> = self.ports(false).iter().map(|p| Some(p.jack)).collect();
+                    let (next, why) = self.step_free(&all, Some(jack), d, (Who::Monitor, false));
+                    jack = next.unwrap_or(jack);
+                    self.wires_note(why);
+                }
+                _ => {}
+            }
             self.section_set(|s| {
                 let m = s.at_mut(place);
                 match label {
@@ -1457,7 +1499,14 @@ impl Studio {
     }
     pub(super) fn cue_step(&mut self, d: i32) {
         self.ask_channels(false);
-        let cue = self.jack_step(false, self.section().cue, d);
+        let mut all = vec![None];
+        all.extend(self.ports(false).iter().map(|p| Some(p.jack)));
+        let now = self.section().cue;
+        if now.is_some() && !all.contains(&now) {
+            all.push(now);
+        }
+        let (cue, why) = self.step_free(&all, now, d, (Who::Monitor, false));
+        self.wires_note(why);
         self.section_set(|s| s.cue = cue);
     }
     /// Take over what an older version kept elsewhere, unless there is a choice.

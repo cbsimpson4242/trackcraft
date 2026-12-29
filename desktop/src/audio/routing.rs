@@ -1518,11 +1518,13 @@ impl Router {
         }
     }
     /// Connect hardware on buses.
-    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay) {
+    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay, lead: usize) {
         for n in &mut self.nodes {
             let owner = Owner::Bus(n.id);
             let way = crate::session::rig::Way::default();
-            n.rack.iter_mut().for_each(|r| r.1.plug(owner, way, bay));
+            n.rack
+                .iter_mut()
+                .for_each(|r| r.1.plug(owner, way, bay, lead));
         }
     }
     /// What the node passes to its output: silence when soloed away.

@@ -16,6 +16,7 @@ use Jack::{Mono, Pair};
 
 mod nested;
 mod server;
+mod volts;
 
 fn noise(i: usize) -> f32 {
     let x = (i as u32).wrapping_mul(0x9E37_79B9);

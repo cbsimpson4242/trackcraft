@@ -335,7 +335,8 @@ pub(super) fn wired(rack: &mut Rack, f: &mut dyn FnMut(&[u16], &mut Module)) {
 pub(super) fn unplug(m: &mut Module) {
     m.port = None;
     let (send, back) = ports::places(m.kind);
-    for at in [send, back].into_iter().flatten() {
+    let volts = ports::outlets(m.kind);
+    for at in [send, back].into_iter().flatten().chain(volts) {
         m.params[at] = Jack::code(None);
     }
 }

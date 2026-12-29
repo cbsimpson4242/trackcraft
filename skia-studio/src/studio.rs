@@ -129,6 +129,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tracks.rs"]
 mod tracks;
+#[path = "studio/volts.rs"]
+mod volts;
 #[path = "studio/windows.rs"]
 pub mod windows;
 #[path = "studio/wires.rs"]

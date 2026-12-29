@@ -983,6 +983,24 @@ Like any hardware it needs a pass in real time before an export.
 = Channel: MIDI channel that the notes are sent on. Set the instrument to the same one.
 = Delay: Time from a note being sent to its sound coming back, in samples. Raise it if the instrument sounds late against the other tracks.
 
+# device.VoltClock
+see: page.audio, page.audio-connectors, page.ports, device.HardwareFx
+Sends a clock to synthesizers and sequencers that are patched with cables: short pulses of a constant voltage out of an output of the audio device. The sound of the track goes through unchanged.
+The outputs have to be DC-coupled, which means that they can hold a constant voltage. Many are not; the manual of the audio device says so. Never connect such an output to a loudspeaker or to headphones. The program does its part: it sends no voltage to an output on which anything is heard, and no sound to one that carries a voltage.
+Every pulse is on its beat, to the sample, also while the tempo changes, in a loop and after a jump. It leaves together with what the mix plays at that moment. A clock runs only while the song plays. An export leaves it out, and does not wait for it.
+= Rate by: Whether Pulses or Note says how fast the clock is.
+= Pulses: Pulses in a quarter note. Many sequencers want 1, 2, 4 or 24.
+= Note: A pulse on every one of these notes, counted from the start of the song.
+= Length: How long each pulse is high. It always ends before the next one is due.
+= Level: Voltage of a pulse, as a share of the most that the output can give. Below zero the pulses go down.
+= Swing: Moves the second one of each pair of notes back. At 50% the clock is even.
+= Swing by: Which notes swing.
+= Reset at: When the pulse on Reset to is sent: only when playback starts, or also when a loop or a jump goes to another place.
+= Clock to: Output for the pulses.
+= Run to: Output that is high for as long as the song plays, for gear that starts and stops by a gate.
+= Reset to: Output for the pulse that sends a sequencer back to its first step.
+= Offset: Sends everything sooner or later than the mix, for gear that reacts late. To send something sooner, the program holds the sound back by that much.
+
 # device.Blur
 see: device.ReverbPlus, device.Convolver, device.Comb
 Dissolves a sound into a short cloud. The edges of notes and hits go soft, but no single echo can be heard, unlike with a delay. Use it to push a part back, to soften samples, or with a lot of feedback as a small strange room.

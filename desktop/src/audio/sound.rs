@@ -56,6 +56,7 @@ pub mod tools;
 pub mod tracker;
 pub mod view;
 pub mod vocoder;
+pub mod volts;
 use fx::{Fx, Tick};
 use kit::Ramp;
 pub(super) use kit::Wait;
@@ -376,6 +377,8 @@ pub enum Kind {
     Clipper,
     Passive,
     Mids,
+    /// A clock that leaves as pulses of a voltage.
+    VoltClock,
 }
 use Unit::*;
 const MIX: Spec = lin("Mix", 0., 1., 1., Percent);
@@ -386,7 +389,7 @@ const FILTER: &[Spec] = &[
 ];
 impl Kind {
     /// Menu order. Files store names, so this may grow; Split stays last.
-    pub const ALL: [Kind; 79] = [
+    pub const ALL: [Kind; 80] = [
         Kind::Gain,
         Kind::Lowpass,
         Kind::Bandpass,
@@ -452,6 +455,7 @@ impl Kind {
         Kind::Clipper,
         Kind::Passive,
         Kind::Mids,
+        Kind::VoltClock,
         Kind::BandSplit,
         Kind::Layers,
         Kind::Selector,
@@ -550,6 +554,7 @@ impl Kind {
             Kind::Clipper => "Clipper",
             Kind::Passive => "Broad EQ",
             Kind::Mids => "Mid EQ",
+            Kind::VoltClock => "CV clock",
         }
     }
     /// Positions are part of the file format.
@@ -1453,6 +1458,8 @@ trait Device: Send {
     fn show(&mut self, _tap: &Tap) {}
     /// Reach the hardware that the device stands for.
     fn plug(&mut self, _way: &Arc<super::io::bay::Loop>) {}
+    /// The same for the connectors that take its voltages.
+    fn wire(&mut self, _hub: &Arc<super::io::volts::Hub>) {}
 }
 
 struct Mod {
@@ -2069,6 +2076,25 @@ impl Past {
         let frame = piece.frame as i64 + then - piece.pos as i64;
         (frame.max(0) as u64, room)
     }
+    /// The place in the song so many frames before position `pos`.
+    fn song(&self, pos: u64, lag: usize) -> link::Song<'_> {
+        let then = pos as i64 - lag as i64;
+        let known = (1..=self.count.min(8)).map(|k| &self.pieces[(self.count - k) % 8]);
+        let (mut piece, mut room) = (&self.pieces[0], u64::MAX);
+        for p in known {
+            piece = p;
+            if p.pos as i64 <= then {
+                break;
+            }
+            room = (p.pos as i64 - then) as u64;
+        }
+        link::Song {
+            frame: piece.frame as i64 + then - piece.pos as i64,
+            section: &piece.section,
+            room,
+            begun: piece.pos as i64 <= then,
+        }
+    }
     /// The timeline so many frames ago.
     fn back(&self, lag: usize) -> (u64, &Piece) {
         let then = self.pos as i64 - lag as i64;
@@ -2339,7 +2365,8 @@ impl Rack {
                 let rate = self.follow[usize::from(peak <= self.envelope)];
                 self.envelope = flush(self.envelope + (peak - self.envelope) * rate);
             }
-            let cue = Cue::new(self.key.as_deref(), &self.notes);
+            let late = self.late + self.held.frames();
+            let cue = Cue::new(self.key.as_deref(), &self.notes).along(&self.past, late);
             for p in &mut modules {
                 p.run(chunk, phase, &cue);
             }

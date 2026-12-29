@@ -544,7 +544,9 @@ impl Studio {
             return self.impulse_browse();
         }
         if self.sound.page % PAGES.len() == DEVICE && self.outside(&mut p, i, d) {
-            return self.sound_apply(p);
+            self.sound_apply(p)?;
+            self.wires_noted();
+            return Ok(());
         }
         if let Some(pull) = self.sound_pull(i) {
             return self.sound_slot(pull, p);

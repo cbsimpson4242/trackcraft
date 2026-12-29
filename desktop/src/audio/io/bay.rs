@@ -88,52 +88,73 @@ impl Spot {
 pub fn silence(lane: &mut session::Lane) {
     fn walk(list: &mut [Module]) {
         for m in list {
-            m.on &= !hardware(m.kind);
+            m.on &= !hardware(m.kind) && !volts::sends(m.kind);
             m.chains.iter_mut().for_each(|c| walk(c));
         }
     }
     lane.lanes_mut(&mut |l| walk(&mut l.sound.modules));
 }
-/// Hardware devices of a patch that are on and not deactivated, wherever they
+/// Goes to every device of a patch that is on and not deactivated, wherever they
 /// are nested. Only these take up connectors.
-pub fn within(owner: Owner, way: Way, patch: &sound::Patch) -> Vec<Spot> {
-    fn walk(owner: Owner, way: Way, list: &[Module], all: &mut Vec<Spot>) {
+type Each<'a> = &'a mut dyn FnMut(Owner, Way, &Module);
+fn patched(owner: Owner, way: Way, patch: &sound::Patch, f: Each) {
+    fn walk(owner: Owner, way: Way, list: &[Module], f: Each) {
         for m in list.iter().filter(|m| m.on && !m.off) {
-            if hardware(m.kind) {
-                all.push(Spot::of(owner, way, m));
-            }
-            m.chains.iter().for_each(|c| walk(owner, way, c, all));
+            f(owner, way, m);
+            m.chains.iter().for_each(|c| walk(owner, way, c, f));
         }
     }
-    let mut all = vec![];
     if patch.enabled {
-        walk(owner, way, &patch.modules, &mut all);
+        walk(owner, way, &patch.modules, f);
     }
-    all
 }
-/// Those of a track, also in the chains of its instrument containers.
-pub fn on_track(track: usize, lane: &session::Lane) -> Vec<Spot> {
-    fn walk(track: usize, way: Way, lane: &session::Lane, all: &mut Vec<Spot>) {
-        all.extend(within(Owner::Track(track), way, &lane.sound));
+/// To those of a track, also in the chains of its instrument containers.
+fn tracked(track: usize, lane: &session::Lane, f: Each) {
+    fn walk(track: usize, way: Way, lane: &session::Lane, f: Each) {
+        patched(Owner::Track(track), way, &lane.sound, f);
         // An instrument outside plays instead of the container.
         let rig = lane.rig.as_ref().filter(|_| lane.midi.output.is_none());
         let cells = rig.into_iter().filter(|r| r.plays()).flat_map(|r| &r.cells);
         for c in cells.filter(|c| c.plays()) {
-            walk(track, way.then(c.id), &c.lane, all);
+            walk(track, way.then(c.id), &c.lane, f);
         }
     }
+    walk(track, Way::default(), lane, f);
+}
+/// To those of a whole project.
+pub fn each(s: &Session, f: Each) {
+    let tracks = s.tracks.iter().enumerate();
+    for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
+        tracked(i, &t.lane, f);
+    }
+    for b in s.routing.buses.iter().filter(|b| !b.off) {
+        patched(Owner::Bus(b.id), Way::default(), &b.effects, f);
+    }
+}
+fn spot(all: &mut Vec<Spot>) -> impl FnMut(Owner, Way, &Module) + '_ {
+    |owner, way, m| {
+        if hardware(m.kind) {
+            all.push(Spot::of(owner, way, m));
+        }
+    }
+}
+/// Hardware devices of a patch.
+pub fn within(owner: Owner, way: Way, patch: &sound::Patch) -> Vec<Spot> {
     let mut all = vec![];
-    walk(track, Way::default(), lane, &mut all);
+    patched(owner, way, patch, &mut spot(&mut all));
+    all
+}
+/// Those of a track.
+pub fn on_track(track: usize, lane: &session::Lane) -> Vec<Spot> {
+    let mut all = vec![];
+    tracked(track, lane, &mut spot(&mut all));
     all
 }
 /// Those of a whole project.
 pub fn spots(s: &Session) -> Vec<Spot> {
-    let tracks = s.tracks.iter().enumerate();
-    let tracks = tracks.filter(|(_, t)| !t.lane.rest.track);
-    let tracks = tracks.flat_map(|(i, t)| on_track(i, &t.lane));
-    let buses = s.routing.buses.iter().filter(|b| !b.off);
-    let buses = buses.flat_map(|b| within(Owner::Bus(b.id), Way::default(), &b.effects));
-    tracks.chain(buses).collect()
+    let mut all = vec![];
+    each(s, &mut spot(&mut all));
+    all
 }
 /// What the user calls a track or a bus.
 pub fn name(s: &Session, owner: Owner) -> Option<String> {
@@ -206,6 +227,7 @@ pub fn latency(late: usize) -> usize {
 /// All hardware of one playback.
 pub struct Bay {
     loops: Vec<Arc<Loop>>,
+    pub volts: volts::Volts,
     now: Arc<AtomicU64>,
     origin: Arc<AtomicU64>,
 }
@@ -226,6 +248,7 @@ impl Bay {
         };
         Arc::new(Self {
             loops: spots(s).into_iter().map(make).collect(),
+            volts: volts::Volts::new(s, &now),
             now,
             origin,
         })
@@ -248,7 +271,11 @@ impl Bay {
     pub fn fits(&self, s: &Session) -> bool {
         let same = |(a, b): (&Arc<Loop>, &Spot)| a.spot == *b;
         let all = spots(s);
-        all.len() == self.loops.len() && self.loops.iter().zip(&all).all(same)
+        all.len() == self.loops.len() && self.loops.iter().zip(&all).all(same) && self.volts.fits(s)
+    }
+    /// Whether anything passes through hardware, besides voltages.
+    pub fn sounds(&self) -> bool {
+        !self.loops.is_empty()
     }
     /// The strands that its sends go out on.
     pub fn feeds(&self) -> Vec<Feed> {
@@ -258,6 +285,7 @@ impl Bay {
                 all.push(Feed::Send(jack));
             }
         }
+        all.extend(self.volts.feeds());
         all
     }
 }
@@ -406,6 +434,11 @@ impl Crane {
                 y[1] += x[1];
             }
         }
+    }
+    /// Add the voltages for a connector that belong to the last block.
+    pub fn volts(&self, jack: Jack, frames: usize, out: &mut [Frame]) {
+        let from = self.bay.now.load(Relaxed) - frames as u64;
+        self.bay.volts.take(jack, from, &mut out[..frames]);
     }
     /// Blocks with a return that was not there in time, or not whole.
     pub fn trouble(&self) -> Arc<AtomicU64> {

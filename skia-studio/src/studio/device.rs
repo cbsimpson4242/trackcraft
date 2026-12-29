@@ -74,6 +74,8 @@ pub struct Shown {
     pub picture: Picture,
     pub handles: Vec<Handle>,
     pub about: String,
+    /// What its connectors need, and whether something is wrong with them.
+    pub note: Option<(String, bool)>,
     pub preset: Option<usize>,
     pub levels: [f32; LEVELS],
     pub spectrum: Option<view::Spectrum>,
@@ -115,6 +117,7 @@ impl Shown {
             picture: Picture::Live,
             handles: vec![],
             about: String::new(),
+            note: None,
             preset: None,
             levels: [0.; LEVELS],
             spectrum: None,
@@ -831,6 +834,12 @@ impl Studio {
                 self.device_follow(p, i);
             }
         }
+        let owner = self.sound_owner();
+        let note = |i: &usize| {
+            let m = patch.as_ref()?.module(*i)?;
+            self.volts_note(owner, way, m)
+        };
+        let mut notes: Vec<_> = wanted.iter().map(note).collect();
         // A track that was moved is found again by its name.
         if let Some(mut o) = self.viewer.other.take() {
             let all = self.others();
@@ -848,14 +857,14 @@ impl Studio {
         v.playing = self.play.is_some();
         let same_place = v.place.replace((place, way)) == Some((place, way));
         let mut old = std::mem::take(&mut v.shown);
-        for index in wanted {
+        for (index, note) in wanted.into_iter().zip(notes.drain(..)) {
             let Some(m) = patch.as_ref().and_then(|p| p.module(index)) else {
                 continue;
             };
             let found = old
                 .iter()
                 .position(|s| same_place && s.module.id == m.id && s.module.kind == m.kind);
-            let shown = match found {
+            let mut shown = match found {
                 Some(i) => {
                     let mut s = old.swap_remove(i);
                     s.index = index;
@@ -868,6 +877,7 @@ impl Studio {
                 }
                 None => Shown::new(index, m.clone(), bpm),
             };
+            shown.note = note;
             v.shown.push(shown);
         }
         let now = Instant::now();

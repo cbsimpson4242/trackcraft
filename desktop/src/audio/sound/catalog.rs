@@ -59,6 +59,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::Clipper => clipper::SPECS,
         Kind::Passive => passive::SPECS,
         Kind::Mids => mids::SPECS,
+        Kind::VoltClock => volts::clock::SPECS,
         _ => &[],
     }
 }
@@ -85,6 +86,7 @@ pub(super) fn blends(kind: Kind) -> bool {
             | Kind::Receiver
             | Kind::Offset
             | Kind::Clipper
+            | Kind::VoltClock
     )
 }
 /// Whether a parameter only takes effect when the sound is prepared.
@@ -145,6 +147,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         Kind::Contour => contour::latency(p),
         Kind::Clipper => clipper::latency(p),
         Kind::HardwareFx | Kind::HardwareSynth => outboard::latency(p),
+        Kind::VoltClock => volts::latency(kind, p),
         _ => 0,
     }
 }
@@ -221,6 +224,7 @@ pub(super) fn build(m: &Module) -> Box<dyn Device> {
         Kind::Clipper => Box::new(clipper::Clipper::new(&m.params)),
         Kind::Passive => Box::new(passive::Passive::new()),
         Kind::Mids => Box::new(mids::Mids::new()),
+        Kind::VoltClock => Box::new(volts::clock::Clock::new(m)),
         kind => unreachable!("{kind:?} has no device"),
     }
 }
@@ -348,6 +352,7 @@ pub const FAMILIES: [(&str, &[Kind]); 10] = [
             Kind::Offset,
             Kind::HardwareFx,
             Kind::HardwareSynth,
+            Kind::VoltClock,
             Kind::Receiver,
         ],
     ),
@@ -415,6 +420,7 @@ pub fn title(kind: Kind) -> &'static str {
         Kind::Clipper => "Three-band clipper",
         Kind::Passive => "Passive low and high equalizer",
         Kind::Mids => "Passive mid equalizer",
+        Kind::VoltClock => "Voltage clock",
         kind => kind.name(),
     }
 }

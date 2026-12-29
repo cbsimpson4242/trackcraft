@@ -327,6 +327,18 @@ pub(super) struct Cue<'a> {
     lag: usize,
     /// Frames of the call that were taken before.
     from: usize,
+    /// The song as it came in, and how late the signal was by then.
+    past: Option<(&'a Past, usize)>,
+}
+/// Where in the song a frame is, with the tempo there in full.
+#[derive(Clone, Copy)]
+pub(super) struct Song<'a> {
+    pub frame: i64,
+    pub section: &'a Section,
+    /// Frames for which it goes on from there without a jump.
+    pub room: u64,
+    /// It came in, and is not from before the rack began.
+    pub begun: bool,
 }
 impl<'a> Cue<'a> {
     pub fn new(key: Option<&'a KeyRing>, notes: &'a NoteLog) -> Self {
@@ -335,6 +347,29 @@ impl<'a> Cue<'a> {
             notes,
             lag: 0,
             from: 0,
+            past: None,
+        }
+    }
+    pub fn along(self, past: &'a Past, late: usize) -> Self {
+        Self {
+            past: Some((past, late)),
+            ..self
+        }
+    }
+    /// The place in the song of frame `i` of this call.
+    pub fn song(&self, i: usize) -> Song<'a> {
+        const NONE: Section = Section::START;
+        match self.past {
+            Some((past, late)) => {
+                let pos = past.pos + (self.from + i) as u64;
+                past.song(pos, late + self.lag)
+            }
+            None => Song {
+                frame: 0,
+                section: &NONE,
+                room: u64::MAX,
+                begun: false,
+            },
         }
     }
     pub fn behind(self, lag: usize) -> Self {

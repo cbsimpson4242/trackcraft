@@ -9,12 +9,15 @@
 //! - `direct` and `server` are the ways to reach one, `double` stands in for
 //!   them in tests.
 //! - `desk` is what one playback knows of all this, and `bay` has the hardware inside of device chains.
+//! - `volts` has the voltages that devices send to gear, and `claims` says who
+//!   uses which channel.
 //! - `loopback` measures a round trip.
 #![allow(dead_code)] // Classic opens its own streams and has none of this.
 use super::*;
 use std::collections::BTreeMap;
 
 pub mod bay;
+pub mod claims;
 pub mod desk;
 pub mod direct;
 #[cfg(test)]
@@ -25,6 +28,7 @@ pub mod rig;
 pub mod server;
 #[cfg(test)]
 mod tests;
+pub mod volts;
 pub mod wiring;
 pub use ports::{Jack, Port, Side};
 pub use rig::{News, Report, Rig};

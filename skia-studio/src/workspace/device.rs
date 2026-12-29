@@ -143,16 +143,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let area = (left + 8., top + 24., gw - 16., high - 31.);
         return nest::mixer(d, v, area, hue(v, v.selected));
     }
-    graph(
-        d,
-        v,
-        shown,
-        left + 8.,
-        top + 24.,
-        gw - 16.,
-        high - 31.,
-        false,
-    );
+    let mut deep = high - 31.;
+    if let Some((note, wrong)) = shown.note.as_ref().filter(|_| deep > 80.) {
+        deep -= 20.;
+        let text = fit(d, note, 11., gw - 24.);
+        let c = if *wrong { HOT } else { MID };
+        d.text(left + 12., top + 24. + deep + 11., 11., &text, c);
+    }
+    graph(d, v, shown, left + 8., top + 24., gw - 16., deep, false);
 }
 /// A plug-in has a name of its own.
 fn device_name(m: &Module) -> String {

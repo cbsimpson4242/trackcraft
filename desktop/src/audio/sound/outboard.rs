@@ -118,14 +118,25 @@ impl Rack {
     pub(in crate::audio) fn outboard(&self) -> bool {
         self.outboard
     }
-    /// Connect those devices.
-    pub(in crate::audio) fn plug(&mut self, owner: automation::Owner, way: Way, bay: &Bay) {
+    /// Connect those devices, in a mix that is `lead` frames behind.
+    pub(in crate::audio) fn plug(
+        &mut self,
+        owner: automation::Owner,
+        way: Way,
+        bay: &Bay,
+        lead: usize,
+    ) {
         let late = self.late + self.held.frames();
         for p in self.modules.iter_mut().filter(|_| self.outboard) {
             p.each(&mut |p| {
                 if let (Dsp::Device(d), Some(way)) = (&mut p.dsp, bay.find(owner, way, p.id)) {
                     way.hold(late);
                     d.plug(&way);
+                }
+                let hub = bay.volts.find(owner, way, p.id);
+                if let (Dsp::Device(d), Some(hub)) = (&mut p.dsp, hub) {
+                    hub.hold(lead, late + p.lag);
+                    d.wire(&hub);
                 }
             });
         }
@@ -138,8 +149,9 @@ impl Rack {
 }
 pub(super) fn any(patch: &Patch) -> bool {
     fn within(list: &[Module]) -> bool {
+        let own = |m: &Module| bay::hardware(m.kind) || volts::plugged(m);
         list.iter()
-            .any(|m| m.on && (bay::hardware(m.kind) || m.chains.iter().any(|c| within(c))))
+            .any(|m| m.on && (own(m) || m.chains.iter().any(|c| within(c))))
     }
     patch.enabled && within(&patch.modules)
 }

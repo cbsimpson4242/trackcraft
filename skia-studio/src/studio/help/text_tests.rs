@@ -425,6 +425,8 @@ fn every_range_and_unit_on_show_is_the_one_in_the_table() {
                     let one = (0..64).map(|n| Some(Jack::Mono(n)));
                     let two = (0..63).map(|n| Some(Jack::Pair(n)));
                     let all = std::iter::once(None).chain(one).chain(two);
+                    // A voltage goes to one channel only.
+                    let all = all.take(s.max as usize + 1);
                     all.map(|j| j.map_or("None".into(), Jack::label)).collect()
                 }
                 _ => vec![],

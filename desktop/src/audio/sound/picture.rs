@@ -5,7 +5,7 @@
 use super::{
     bands, blur, catalog, clipper, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    mids, offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, *,
+    mids, offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, volts, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -546,6 +546,13 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             Picture::Parts(m.chain_names().into_iter().zip(sizes).collect())
         }
         Kind::HardwareFx | Kind::HardwareSynth => Picture::Live,
+        Kind::VoltClock => {
+            let (curve, seconds) = volts::clock::drawn(p, bpm, n);
+            Picture::Wave {
+                curves: vec![curve],
+                seconds,
+            }
+        }
         Kind::Blur => {
             let (curve, seconds) = blur::trail(p, n);
             Picture::Decay {
@@ -951,6 +958,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::BandSplit => n == 2 && choice(p[3]) == 1,
         Kind::TwoWay => n == 1 && choice(p[2]) == 1,
         Kind::Offset => n == 1 && on(p[2]),
+        Kind::VoltClock => volts::clock::idle(p, n),
         Kind::Passive => n == 6 && p[5] == 0.,
         Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
         Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
@@ -1048,6 +1056,7 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
         Kind::Clipper => vec![4, 5, 6],
         Kind::Passive => vec![2, 3, 5],
         Kind::Mids => vec![2, 4, 6],
+        Kind::VoltClock => vec![if choice(m.params[0]) == 0 { 1 } else { 2 }, 3, 8],
         Kind::FilterPair => vec![
             filters::HEAD,
             filters::HEAD + 1,
