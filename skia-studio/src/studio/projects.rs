@@ -328,6 +328,7 @@ impl Studio {
         next.desk.palette = None;
         next.desk.editor = None;
         next.desk.comment = None;
+        next.desk.board = None;
         self.phones.pass_on(&mut next.phones);
         next.desk.help.manual = None;
         next.panel.io = self.panel.io.clone();

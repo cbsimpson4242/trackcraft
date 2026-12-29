@@ -3,7 +3,7 @@
 //! another, drawn curves, and whose patch the canvas shows.
 use super::*;
 use crate::{
-    audio::modular::{curve::Curve, Region, Remark, MAX_TEXT, POINT, POINTS},
+    audio::modular::{Region, Remark, MAX_TEXT, POINT, POINTS},
     session::notefx::{self, Device, Program, MAX_DEVICES},
 };
 
@@ -201,54 +201,55 @@ pub(super) fn piece(p: &Patch, ids: &[u16]) -> Patch {
 
 /// Change how many points a drawn curve has. A new one goes in the middle of
 /// the longest line and changes nothing much; the last but one goes first.
-pub(super) fn repoint(n: &mut Node, from: usize, count: usize) {
+pub(super) fn repoint(n: &mut Node, count: usize) {
     let count = count.clamp(2, POINTS);
-    loop {
-        let now = n.params[from] as usize;
-        let slot = |k: usize| from + 1 + k * POINT;
-        if now < count {
-            let curve = Curve::new(&n.params[from..]);
+    while let Some(curve) = n.curve().filter(|c| c.count() != count) {
+        let now = curve.count();
+        let done = if now < count {
             let wide = |k: &usize| curve.place(k + 1).0 - curve.place(*k).0;
             let k = (0..now - 1).max_by(|a, b| wide(a).total_cmp(&wide(b)));
             let k = k.unwrap_or(0);
             let at = (curve.place(k).0 + curve.place(k + 1).0) / 2.;
-            insert_point(n, from, at, curve.read(at));
-        } else if now > count {
-            remove_point(n, from, now - 2);
+            insert_point(n, at, curve.read(at)).is_some()
         } else {
+            remove_point(n, now - 2)
+        };
+        if !done {
             return;
         }
-        debug_assert!(slot(count - 1) + POINT <= n.params.len());
     }
 }
 /// Returns the position of the new point, if there is room for it.
-pub(super) fn insert_point(n: &mut Node, from: usize, at: f32, level: f32) -> Option<usize> {
-    let count = n.params[from] as usize;
+pub(super) fn insert_point(n: &mut Node, at: f32, level: f32) -> Option<usize> {
+    let (from, curve) = (n.kind.drawn()?, n.curve()?);
+    let count = curve.count();
     if count == POINTS {
         return None;
     }
-    let curve = Curve::new(&n.params[from..]);
     let k = (1..count).find(|k| curve.place(*k).0 >= at)?;
     let start = from + 1;
     let part = start + k * POINT..start + (count + 1) * POINT;
     n.params[part].rotate_right(POINT);
     let new = [at.clamp(0., 1.), level.clamp(-1., 1.), 0.];
     n.params[start + k * POINT..][..POINT].copy_from_slice(&new);
-    n.params[from] = (count + 1) as f32;
+    n.ways.insert(k);
+    n.use_points(count + 1);
     Some(k)
 }
-pub(super) fn remove_point(n: &mut Node, from: usize, k: usize) -> bool {
-    let count = n.params[from] as usize;
+pub(super) fn remove_point(n: &mut Node, k: usize) -> bool {
+    let count = n.points();
     // Both ends stay, and there is always a line.
-    if count <= 2 || k == 0 || k + 1 >= count {
+    let Some(from) = n
+        .kind
+        .drawn()
+        .filter(|_| count > 2 && k > 0 && k + 1 < count)
+    else {
         return false;
-    }
+    };
     let start = from + 1;
-    let part = start + k * POINT..start + count * POINT;
-    n.params[part].rotate_left(POINT);
-    n.params[from] = (count - 1) as f32;
-    let last = start + (count - 1) * POINT;
-    n.params[last..][..POINT].copy_from_slice(&[1., 0., 0.]);
+    n.params[start + k * POINT..start + count * POINT].rotate_left(POINT);
+    n.ways.remove(k);
+    n.use_points(count - 1);
     true
 }
 
@@ -708,7 +709,7 @@ impl Canvas {
         let (wx, wy) = self.world(x, y);
         let across = (wx - at[0] as f32 * GRID - a.x) / a.w;
         let level = 1. - 2. * (wy - at[1] as f32 * GRID - a.y) / a.h;
-        match insert_point(&mut next.nodes[i], from, across, level) {
+        match insert_point(&mut next.nodes[i], across, level) {
             Some(k) => {
                 self.at = At::Param((from + 1 + k * POINT + 1) as u8);
                 edit("Point added", next)
@@ -718,11 +719,10 @@ impl Canvas {
     }
     pub(super) fn drop_point(&mut self, p: &Patch, id: u16, k: u8) -> Outcome {
         let mut next = p.clone();
-        let from = next.node(id).and_then(|n| n.kind.drawn());
-        let (Some(n), Some(from)) = (next.node_mut(id), from) else {
+        let Some(n) = next.node_mut(id) else {
             return Outcome::Nothing;
         };
-        if remove_point(n, from, k as usize) {
+        if remove_point(n, k as usize) {
             self.at = At::Body;
             edit("Point removed", next)
         } else {

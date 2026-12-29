@@ -66,12 +66,13 @@ const PAD: &[Param] = &[
     percent("start", "Start", 0.),
     key("key", "Classic key", 127., 36.),
     // These came later. Files that number the settings have them at the end.
-    choice("model", "Drum voice", percussion::NAMES, 0),
+    choice("model", "Drum voice", percussion::FIRST_NAMES, 0),
     percent("e", "E", 50.),
     percent("f", "F", 0.),
     percent("accent", "Accent", 0.),
     choice("mute", "Mute", &["Off", "On"], 0),
     choice("solo", "Solo", &["Off", "On"], 0),
+    choice("later", "Further voice", percussion::LATER, 0),
 ];
 /// Settings that pads had first.
 pub const FIRST: usize = 13;
@@ -83,6 +84,7 @@ pub const MODEL: usize = 13;
 pub const ACCENT: usize = 16;
 pub const MUTE: usize = 17;
 pub const SOLO: usize = 18;
+pub const LATER: usize = 19;
 const KIT: &[Param] = &[
     key("base", "First key", 64., 36.),
     choice("soft", "Soft clip", &["Off", "On"], 0),
@@ -196,6 +198,7 @@ impl Set {
             pad.accent = r.share();
             pad.open = r.index() == 0;
             pad.solo = r.index() == 1;
+            pad.strike.model = percussion::chosen(pad.strike.model, r.index());
         }
         for (pad, off) in self.pads.iter_mut().zip(self.off) {
             pad.open &= !off;

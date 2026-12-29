@@ -13,6 +13,7 @@
 #![allow(dead_code)] // Classic plays modulators but has no page for them.
 use super::{
     automation::{self, Owner, Param, Scale},
+    curves::Ways,
     sound::{lin, log, pick, Spec, Unit},
 };
 use crate::{
@@ -27,14 +28,18 @@ pub(super) mod follow;
 pub mod kernel;
 pub mod kinds;
 mod link;
+pub mod round;
 pub mod run;
 pub mod rush;
+mod sift;
 pub mod voices;
 pub use cues::Mouth;
 pub use follow::Ear;
 pub use run::Scope;
 #[cfg(test)]
 mod later_tests;
+#[cfg(test)]
+mod newer_tests;
 #[cfg(test)]
 mod tests;
 
@@ -311,6 +316,11 @@ const FOLLOWER: &[Spec] = &[
     time("Attack", 1_000., 5.),
     time("Release", 5_000., 120.),
     lin("Gain", -24., 48., 0., Unit::Db),
+    // At their ends the filters are out of the way.
+    log("Low cut", 20., 2_000., 20., Unit::Hz),
+    log("High cut", 200., 20_000., 20_000., Unit::Hz),
+    pick("Averaging", &["Peak", "Mean", "Root mean square"], 0),
+    time("Averaged over", 1_000., 10.),
 ];
 const MACRO: &[Spec] = &[share("Value", 0.), ONE];
 const BUTTON: &[Spec] = &[
@@ -513,6 +523,9 @@ pub struct Route {
     /// The parameter's name when it was last known, for one that is gone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// Past the end of a setting whose ends meet it comes in at the other one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub around: bool,
 }
 /// Another modulator that a maths modulator takes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +552,8 @@ pub struct Modulator {
     pub port: String,
     /// A wavetable of the user's own, for one that scans shapes.
     pub waves: Option<Own>,
+    /// How the lines of a drawn curve go, where not as they usually do.
+    pub ways: Ways,
     /// The first two of the others it takes in, and the rest.
     pub inputs: [Option<Input>; 2],
     pub more: [Option<Input>; 2],
@@ -565,6 +580,8 @@ struct Stored {
     port: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waves: Option<Own>,
+    #[serde(default, skip_serializing_if = "Ways::is_empty")]
+    ways: Ways,
     #[serde(default, skip_serializing_if = "unwired")]
     inputs: [Option<Input>; 2],
     #[serde(default, skip_serializing_if = "unwired")]
@@ -608,6 +625,7 @@ impl From<Modulator> for Stored {
             key: m.key,
             port: m.port,
             waves: m.waves,
+            ways: m.ways,
             inputs: m.inputs,
             more: m.more,
             routes: m.routes,
@@ -631,6 +649,7 @@ impl TryFrom<Stored> for Modulator {
             key: s.key,
             port: s.port,
             waves: s.waves,
+            ways: s.ways,
             inputs: s.inputs,
             more: s.more,
             routes: s.routes,
@@ -649,6 +668,7 @@ impl Modulator {
             key: 0,
             port: String::new(),
             waves: None,
+            ways: Ways::default(),
             inputs: [None; 2],
             more: [None; 2],
             routes: vec![],
@@ -707,6 +727,7 @@ impl Modulator {
                 .waves
                 .as_ref()
                 .is_none_or(|w| self.kind == Kind::Scan && w.valid())
+            && (self.ways.is_empty() || self.kind.lined() && self.ways.valid())
             && self.params.len() == specs.len()
             && self
                 .params
@@ -931,6 +952,7 @@ impl Modulators {
         (m.kind, m.params, m.key) = (kind, fresh.params, 0);
         (m.inputs, m.more) = ([None; 2], [None; 2]);
         m.port.clear();
+        (m.waves, m.ways) = (None, Ways::default());
         let outputs = kind.outputs().len() as u8;
         for r in &mut m.routes {
             r.output = r.output.min(outputs - 1);
@@ -1001,6 +1023,7 @@ impl Modulators {
                     on: true,
                     output,
                     label: label.chars().take(200).collect(),
+                    around: false,
                 });
             }
         })?;

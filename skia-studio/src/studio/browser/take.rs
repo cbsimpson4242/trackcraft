@@ -55,6 +55,8 @@ pub enum Target {
     Row(usize, Way, Entry),
     /// The curve on the automation page.
     Curve,
+    /// The drawn curve in its window or with the focus.
+    Drawn,
 }
 /// What was read for it.
 enum Cargo {
@@ -506,6 +508,7 @@ impl Studio {
         match (item.what, item.sort()) {
             _ if beside => new,
             (_, Some(Kind::Curve)) => Target::Curve,
+            (_, Some(Kind::Shape)) => Target::Drawn,
             (_, Some(Kind::Track)) => on,
             (What::Sample, _) | (_, Some(Kind::Clip | Kind::Pattern)) => {
                 match self.grid_ready() && !self.live.head {
@@ -901,6 +904,7 @@ impl Studio {
                 self.curve_take(&c)?;
                 ("the curve".to_string(), Done::default())
             }
+            Content::Shape(d) => (self.curves_take(&d)?, Done::default()),
         };
         self.browser_used(&item.id);
         let status = format!("{name} on {place}{}   •   Ctrl+Z to undo", report(&done));
@@ -965,7 +969,7 @@ impl Studio {
                 };
                 ((Owner::Track(i), way).into(), put)
             }
-            Target::Curve => anyhow::bail!("Only a curve goes there"),
+            Target::Curve | Target::Drawn => anyhow::bail!("Only a curve goes there"),
             Target::New(to, _) => {
                 ensure!(
                     kind != Kind::Modulator,
@@ -1087,9 +1091,11 @@ impl Studio {
             }
             Target::Track(i, at) => Spot::Song(Some(i), at.unwrap_or(self.cursor)),
             Target::New(_, at) => Spot::Song(None, at),
-            Target::Device(..) | Target::Channel(_) | Target::Row(..) | Target::Curve => {
-                Spot::Song(Some(self.now.track), self.cursor)
-            }
+            Target::Device(..)
+            | Target::Channel(_)
+            | Target::Row(..)
+            | Target::Curve
+            | Target::Drawn => Spot::Song(Some(self.now.track), self.cursor),
         };
         let label = format!("Add clip {name}");
         let count = self.now.session.tracks.len();

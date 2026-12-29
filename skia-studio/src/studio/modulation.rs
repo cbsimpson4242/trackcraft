@@ -174,6 +174,8 @@ pub struct Line {
     pub output: Option<&'static str>,
     /// Whether the setting follows a sound on every frame.
     pub quick: Option<bool>,
+    /// Whether it goes on around the ends of a setting where these meet.
+    pub around: Option<bool>,
 }
 
 /// Something on a keyboard that has a position.
@@ -615,7 +617,8 @@ impl Studio {
                 on: r.on,
                 chosen: chosen == Some(r.id),
                 output: (outputs.len() > 1).then(|| outputs[r.output as usize % outputs.len()]),
-                quick: self.sway_quick(m, &r.to),
+                quick: self.sway_quick(m, &r.to).map(|q| q && !r.around),
+                around: model::round::meets(&r.to).then_some(r.around),
             }
         };
         m.routes.iter().map(line).collect()
@@ -1365,6 +1368,10 @@ impl Studio {
             let name = line.and_then(|l| l.output);
             out.push(tool(ROUTE, "Uses", name.unwrap_or("None"), false));
         }
+        if let Some(on) = line.and_then(|l| l.around) {
+            let how = if on { "Comes round" } else { "Stops" };
+            out.push(tool(ROUTE, "Past the end", how, on));
+        }
         if m.kind == Kind::Signal {
             let how = match line.and_then(|l| l.quick) {
                 Some(true) => "On every frame",
@@ -1394,6 +1401,7 @@ impl Studio {
         if group == ROUTE {
             return match label {
                 "Uses" => (m.kind.outputs().len() < 2).then_some(SINGLE),
+                "Past the end" => self.sway_around_refusal(),
                 "Acts" => {
                     (m.kind != Kind::Signal).then_some("Only a sound wave can act on every frame")
                 }
@@ -1609,6 +1617,7 @@ impl Studio {
                         let r = &mut list.get_mut(id).context(NONE)?.routes[at];
                         r.to = to.clone();
                         r.label = label.unwrap_or_default().chars().take(200).collect();
+                        r.around &= model::round::meets(to);
                         if list.valid() {
                             auto::settle(s, owner, &whole);
                             return Ok(());
@@ -1634,6 +1643,7 @@ impl Studio {
                 self.rebuild()
             }
             "Active" => self.sway_switch(now.id),
+            "Past the end" => self.sway_around(),
             "Acts" => {
                 self.status = "The setting itself decides how often it is looked at".into();
                 Ok(())

@@ -1014,6 +1014,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Instrument", "Map by names", "=", "Lay the zones out over the keys that their names say"),
             ("Instrument", "Remove zone", "=", "Take the selected zone away"),
             ("Instrument", "Reset", "=", "Put every setting back to its default. Samples stay"),
+            ("Instrument", "Sounds", "goes back one", "Show the next sounds that this instrument comes with"),
             ("Voice stack", "Most voices", "=", "How many notes can sound at once, and with how many voices each"),
             ("Pad", "Bank", "goes back one", "Go to the next sixteen pads"),
             ("Pad", "Pad", "goes back one", "Select the next pad and hear it"),
@@ -1473,6 +1474,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Route", "Active", "=", "Turn this route on or off"),
             ("Route", "Add route or remove", "removes this route", "Add a route. Assigning on a device page is quicker"),
             ("Route", "Uses", "goes back one", "Which of the values of the modulator this route takes"),
+            ("Route", "Past the end", "=", "Whether a phase or a root that is moved past its end stops there or comes in at the other end"),
             ("Route", "Acts", "=", "Whether the setting follows a sound on every frame, or on every sixteenth"),
             ("Route", "Amount at step", "", "How far the step on show moves what this route moves"),
         ],
@@ -1739,8 +1741,9 @@ fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, boo
         }
         let group = layout.groups().iter().find(|g| g.prefix == prefix)?;
         let param = layout.param(i);
-        // Knobs of a drum are called after what they do for it.
-        if prefix == "knob" {
+        // Knobs of a drum are called after what they do for it, and its second
+        // choice of a sound goes on where the first one ends.
+        if prefix == "knob" || id == "hit.later" {
             return None;
         }
         match &group.title {
@@ -1772,6 +1775,7 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
     match (group, label) {
         ("Instrument", "First key" | "Soft clip" | "Output") => kind == Kind::Drums,
         ("Instrument", "To a patch") => kind == Kind::Parts,
+        ("Instrument", "Sounds") => kind == Kind::Drum,
         ("Voice stack", "Most voices") => true,
         ("Instrument", "Oscillator" | "Table" | "Remove table")
         | ("From a file" | "From audio", _) => !kind.tables().is_empty(),
@@ -1782,7 +1786,8 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         | ("Instrument", "Find pitch" | "Normalize")
         | ("Marker" | "Playing" | "Blend" | "Choke" | "Own envelope" | "Cut", _)
         | ("To keys" | "Together" | "Sampler file", _) => kind == Kind::Sampler,
-        ("Instrument", "Chain") | ("Pad strip" | "Even more sounds", _) => kind == Kind::Drums,
+        ("Instrument", "Chain") | ("Pad strip", _) => kind == Kind::Drums,
+        ("Even more sounds", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Character", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Instrument" | "Factory sounds" | "More sounds" | "Your sounds", _) => true,
         _ if settings(kind).any(|s| (s.0, s.1) == (group, label)) => true,

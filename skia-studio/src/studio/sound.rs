@@ -265,6 +265,11 @@ impl Studio {
             Place::Bus(i) => Owner::Bus(self.now.session.routing.buses[i].id),
         }
     }
+    /// Which of the two spectral curves the page is about.
+    pub(super) fn sound_curve(&self) -> usize {
+        use crate::audio::sound::contour::{EACH, POINTS};
+        usize::from(self.sound.set >= POINTS / EACH)
+    }
     /// The device that the pages are about, by its lasting address.
     pub(super) fn sound_here(&self) -> Option<u16> {
         let p = self.sound_patch()?;

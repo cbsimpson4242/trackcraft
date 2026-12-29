@@ -233,6 +233,18 @@ impl Probe {
             }
         }
     }
+    /// A picture of a few numbers, one for each signal.
+    pub fn numbers(&mut self, tap: &Tap, k: usize, x: [f32; 3]) {
+        let Some(l) = tap.large.get(k) else {
+            return;
+        };
+        let back = (l.front.load(Relaxed) + 1) & 1;
+        for (c, x) in x.into_iter().enumerate() {
+            l.points[back][c * WIDE].store(x.to_bits(), Relaxed);
+        }
+        l.count[back].store(1, Relaxed);
+        l.front.store(back, Release);
+    }
     pub fn write(&mut self, tap: &Tap, x: &[f32; N], n: usize) {
         let Some(l) = tap.lanes.get(self.lane) else {
             return;

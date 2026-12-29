@@ -392,6 +392,12 @@ impl Studio {
         self.save_form(Content::Curve(drawn), "Curve".into())
     }
 
+    /// A curve of a modulator, a module or a device.
+    pub(in crate::studio) fn shape_save(&mut self, content: Content) -> Result<()> {
+        self.settle_save()?;
+        self.save_form(content, "Curve".into())
+    }
+
     // ------------------------------------------------------------- defaults
 
     /// What a default would hold, the name of its file and of the device.

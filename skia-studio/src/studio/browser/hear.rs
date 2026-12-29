@@ -300,7 +300,7 @@ impl Stage {
                 let len = self.alone(&mut s, clip)?;
                 Ok(Self::show(s, self.at, len + TAIL / 4))
             }
-            Content::Curve(_) => {
+            Content::Curve(_) | Content::Shape(_) => {
                 anyhow::bail!("A curve is heard once it moves something. Enter draws it")
             }
         }

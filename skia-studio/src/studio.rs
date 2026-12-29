@@ -32,6 +32,8 @@ pub(crate) mod control;
 pub mod controls;
 #[path = "studio/cue.rs"]
 pub mod cue;
+#[path = "studio/curves.rs"]
+pub mod curves;
 #[path = "studio/displays.rs"]
 pub mod displays;
 #[cfg(test)]
@@ -796,6 +798,9 @@ impl Studio {
             if self.strand_finder_shut(hit.action) {
                 return Ok(());
             }
+            if let Action::Curves(part) = hit.action {
+                return self.curves_press(part, x, y);
+            }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
             }
@@ -983,6 +988,7 @@ impl Studio {
         if self.help_motion(x)
             || self.browser_motion(x, y)
             || self.comment_motion(x, y)
+            || self.curves_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
             || self.grid_motion(x, y)
@@ -1105,6 +1111,7 @@ impl Studio {
         self.help_release();
         self.browser_release()?;
         self.comment_release();
+        self.curves_release()?;
         self.piano_release();
         self.tab_release();
         self.sway_release()?;

@@ -251,6 +251,43 @@ impl Studio {
         Some(model::rush::reach(lane, to).is_some())
     }
 
+    /// Let the chosen route go on around the ends of its setting, or stop there.
+    pub(in crate::studio) fn sway_around(&mut self) -> Result<()> {
+        if let Some(why) = self.sway_around_refusal() {
+            anyhow::bail!(why);
+        }
+        let route = self.sway_route().context("This route is gone")?;
+        let id = self.sway_id().context(NONE)?;
+        let mut on = false;
+        self.sway_edit(|all| {
+            let m = all.get_mut(id).context(NONE)?;
+            let r = m.routes.iter_mut().find(|r| r.id == route);
+            let r = r.context("This route is gone")?;
+            r.around = !r.around;
+            on = r.around;
+            Ok(())
+        })?;
+        self.status = match on {
+            true => "Past one end it comes in at the other",
+            false => "It stops at both ends",
+        }
+        .into();
+        Ok(())
+    }
+    pub(in crate::studio) fn sway_around_refusal(&self) -> Option<&'static str> {
+        let Some(m) = self.sway_chosen() else {
+            return Some(NONE);
+        };
+        let route = self.sway_route().and_then(|id| m.route(id));
+        match route {
+            None => Some("Assign it to a knob first"),
+            Some(r) if !model::round::meets(&r.to) => {
+                Some("The two ends of this setting are different places")
+            }
+            Some(_) => self.sway_locked(false),
+        }
+    }
+
     /// Add one of a kind that was asked for by name.
     pub(in crate::studio) fn sway_new(&mut self, kind: Kind) -> Result<()> {
         if let Some(why) = self.sway_refusal(super::Key::Add) {
