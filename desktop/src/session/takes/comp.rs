@@ -186,6 +186,7 @@ impl Takes {
         let mut sheet = Sheet {
             events: vec![],
             picked: vec![],
+            bpm: None,
         };
         for (e, all) in old.iter().zip(&owns) {
             let keep = all.iter().all(|&i| clean[i]);

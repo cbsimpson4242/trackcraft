@@ -17,6 +17,7 @@ pub mod analysis;
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+pub mod carried;
 pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
@@ -110,8 +111,9 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
-/// A project whose events have operators, with all of the above. An earlier
-/// version would play them all, every time.
+/// A project whose events have operators, or whose notes or events carry curves,
+/// with all of the above. An earlier version would play them all, every time,
+/// and without the curves.
 const ACTING: &[u8; 8] = b"TCSTUD04";
 /// Every form that this version reads.
 const FORMS: [&[u8; 8]; 4] = [MAGIC, PHRASED, EVENTED, ACTING];
@@ -766,7 +768,7 @@ impl Session {
             "Edit list too large"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
-            _ if self.has_acts() => ACTING,
+            _ if self.has_acts() || self.has_carried() => ACTING,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,

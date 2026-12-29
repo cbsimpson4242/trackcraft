@@ -7,7 +7,7 @@
 use super::{kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
 use crate::{
     audio::automation::ease,
-    session::{notefx, RATE},
+    session::{carried::Carry, notefx, RATE},
 };
 
 mod later;
@@ -576,6 +576,7 @@ impl State {
             }
             Kind::Lfo if p[7] >= 0.5 => self.phase = 0.,
             Kind::Steps if p[5] >= 0.5 => self.phase = 0.,
+            Kind::Carried => self.carry(&note.carry, own),
             _ => self.strike_later(kind, p, note),
         }
         (self.age, self.gate, self.seed) = (0., true, note.seed);
@@ -622,4 +623,6 @@ pub struct Struck {
     pub touch: [f32; 2],
     /// How fast the key comes up in the end, 0 to 1, if that is known.
     pub lift: Option<f32>,
+    /// Its curves, where a voice has them for itself.
+    pub carry: Carry,
 }

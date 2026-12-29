@@ -103,6 +103,8 @@ pub enum Op {
     Slices(Cut, Option<Cross>, Operators),
     /// Other random choices for the whole clip.
     Reseed,
+    /// Curves that move settings of the track. See `session/carried.rs`.
+    Carry(carried::Change),
 }
 /// Changes to the onsets of an event, at content frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,15 +120,31 @@ pub enum Mark {
 pub(in crate::session) struct Sheet {
     pub events: Vec<Clip>,
     pub picked: Vec<bool>,
+    /// The tempo where the clip begins, by which events that are cut go on in
+    /// their curves. Without one they begin them again.
+    pub bpm: Option<Bpm>,
 }
 impl Sheet {
-    fn new(events: Vec<Clip>, picks: &[usize]) -> Result<Self> {
+    fn new(events: Vec<Clip>, picks: &[usize], bpm: Bpm) -> Result<Self> {
         ensure!(
             picks.iter().all(|k| *k < events.len()),
             "Select an event first"
         );
         let picked = (0..events.len()).map(|k| picks.contains(&k)).collect();
-        Ok(Self { events, picked })
+        Ok(Self {
+            events,
+            picked,
+            bpm: Some(bpm),
+        })
+    }
+    /// Part of an event between two content frames, which goes on in the curves
+    /// that the event carries.
+    fn part(&self, e: &Clip, from: u64, to: u64) -> Option<Clip> {
+        let mut part = e.slice(from, to)?.settled();
+        if let Some(bpm) = self.bpm {
+            part.set_carry(e.carry().past(part.start - e.start, bpm));
+        }
+        Some(part)
     }
     /// Those that are chosen, in order of time.
     pub fn picks(&self) -> Vec<usize> {
@@ -142,6 +160,7 @@ impl Sheet {
         let mut out = Self {
             events: vec![],
             picked: vec![],
+            bpm: self.bpm,
         };
         for (e, p) in self.events.drain(..).zip(self.picked.drain(..)) {
             if keep(&e, p) {
@@ -169,14 +188,15 @@ impl Sheet {
         let mut out = Self {
             events: vec![],
             picked: vec![],
+            bpm: self.bpm,
         };
         for (e, p) in self.events.drain(..).zip(self.picked.drain(..)) {
             if p || e.end() <= a || e.start >= b {
                 out.push(e, p);
                 continue;
             }
-            for part in [e.slice(0, a), e.slice(b, u64::MAX)].into_iter().flatten() {
-                out.push(part.settled(), false);
+            for part in [out.part(&e, 0, a), out.part(&e, b, u64::MAX)].into_iter().flatten() {
+                out.push(part, false);
             }
         }
         *self = out;
@@ -359,10 +379,16 @@ impl Session {
         if let Place::Slot(_) = p {
             next.bank(track)?;
         }
+        match op {
+            Op::Carry(change) => next.settle_carried(track, [change.brings()]),
+            Op::Paste(all, _) => next.settle_carried(track, all.iter().map(Clip::carry)),
+            _ => {}
+        }
         let mut t = next.tracks.get(track).context("Select a clip")?.clone();
         let c = t.open_clip(p)?;
         let old = c.events().unwrap_or_default().to_vec();
-        let mut sheet = Sheet::new(old.clone(), picks)?;
+        let bpm = tempo::at(&next.sections(), c.start).bpm;
+        let mut sheet = Sheet::new(old.clone(), picks, bpm)?;
         ensure!(
             !picks.is_empty() || matches!(op, Op::Open | Op::Paste(..) | Op::Reseed),
             "Select an event first"
@@ -379,6 +405,9 @@ impl Session {
         t.put_events(p, c, events)?;
         t.forget(super::carry::renders(&old))?;
         next.tracks[track] = t;
+        if matches!(op, Op::Carry(_) | Op::Paste(..)) {
+            next.check_carried(track)?;
+        }
         *self = next;
         Ok(picks)
     }
@@ -448,6 +477,12 @@ impl Session {
                 }
             }
             Op::Act(ops) => act(s, *ops)?,
+            Op::Carry(change) => {
+                for &k in &picks {
+                    let new = change.on(s.events[k].carry())?;
+                    s.events[k].set_carry(new);
+                }
+            }
             Op::Reseed => ensure!(
                 s.events.iter().any(|e| !e.acts().is_default()),
                 "No event of this clip has operators"
@@ -461,6 +496,14 @@ impl Session {
                     picks.len() < 2 || picks.iter().all(|&k| s.events[k].acts().is_default()),
                     "Write out what the operators do first"
                 );
+                // One event can only go on in one set of curves.
+                let first = &s.events[picks[0]];
+                let along = |k: usize| {
+                    let (e, bpm) = (&s.events[k], s.bpm.unwrap_or_default());
+                    let on = first.carry().past(e.start.saturating_sub(first.start), bpm);
+                    on.near(&e.carry())
+                };
+                ensure!(picks.iter().all(|&k| along(k)), "{}", carried::STUCK);
                 let alike = picks
                     .windows(2)
                     .all(|w| s.events[w[0]].goes_on(&s.events[w[1]]));
@@ -774,6 +817,7 @@ fn split(
     let mut out = Sheet {
         events: vec![],
         picked: vec![],
+        bpm: s.bpm,
     };
     let mut any = false;
     for (e, picked) in s.events.drain(..).zip(s.picked.drain(..)) {
@@ -790,8 +834,8 @@ fn split(
             .chain(at)
             .chain(std::iter::once(e.end()))
             .collect();
-        let parts = edges.windows(2).filter_map(|w| e.slice(w[0], w[1]));
-        let mut parts: Vec<Clip> = parts.map(Clip::settled).collect();
+        let parts = edges.windows(2).filter_map(|w| out.part(&e, w[0], w[1]));
+        let mut parts: Vec<Clip> = parts.collect();
         if let Some(cross) = cross {
             for k in 1..parts.len() {
                 let (a, b) = parts.split_at_mut(k);

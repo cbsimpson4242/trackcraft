@@ -2325,6 +2325,7 @@ fn named(l: &mut session::Lane, param: impl Fn(&mut Param) -> bool, home: impl F
         curves.retain_mut(|c| param(&mut c.param));
     }
     l.strands.rename(&param);
+    l.rename_carried(&param);
     for m in &mut l.modulation.list {
         m.routes.retain_mut(|r| param(&mut r.to));
         m.home = home(m.home);

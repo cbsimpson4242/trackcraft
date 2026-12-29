@@ -40,6 +40,7 @@ pub use edit::*;
 pub use operators::*;
 pub use shape::*;
 use crate::audio::automation::{self, Param, Point};
+use carried::Carry;
 use notefx::Operators;
 
 /// Most events of one clip.
@@ -72,6 +73,13 @@ pub struct Tag {
     /// is none yet.
     #[serde(skip_serializing_if = "is_zero")]
     pub number: u32,
+    /// Curves that move settings of the track. See `session/carried.rs`.
+    #[serde(skip_serializing_if = "Carry::is_empty")]
+    pub carry: Carry,
+    /// Frames of the event that lie ahead of one of the stretches that a clip is
+    /// laid out in, where it carries curves. Never kept.
+    #[serde(skip)]
+    pub gone: u64,
 }
 fn is_zero<T: Default + PartialEq>(x: &T) -> bool {
     *x == T::default()
@@ -99,13 +107,15 @@ struct Inner {
     events: Vec<Clip>,
     /// Where the last of the events up to each one is over.
     reach: Vec<u64>,
-    /// Some of them have operators.
+    /// Some of them have operators, or carry curves.
     acting: bool,
+    carrying: bool,
 }
 impl List {
     pub fn new(mut events: Vec<Clip>) -> Self {
         events.sort_by_key(|e| e.start);
         let acting = operators::number(&mut events);
+        let carrying = events.iter().any(|e| !e.carry().is_empty());
         let mut end = 0;
         let reach = events
             .iter()
@@ -118,6 +128,7 @@ impl List {
             events,
             reach,
             acting,
+            carrying,
         }))
     }
     /// The events that touch a stretch of the content, with others among them.
@@ -266,6 +277,10 @@ impl Reel {
     /// Where the last event is over.
     pub fn end(&self) -> u64 {
         self.list.as_ref().map_or(0, List::end)
+    }
+    /// Whether some of its events carry curves.
+    pub fn carrying(&self) -> bool {
+        self.list.as_ref().is_some_and(|l| l.0.carrying)
     }
     pub(super) fn set(&mut self, list: List) {
         self.list = Some(list);
@@ -536,6 +551,10 @@ impl Clip {
                 }),
                 ..e.clone()
             });
+            if p.offset > e.offset && !e.carry().is_empty() {
+                let last = out.len() - 1;
+                out[last].tag_mut().gone = p.offset - e.offset;
+            }
             Ok(())
         })
         .ok()?;

@@ -12,10 +12,12 @@
 //! collection turn their knobs, on every stage alike.
 use super::{
     deck::Ramp,
+    modulation::carried::Coming,
     instruments::{Act, Host, Program, Shape, LAST},
     *,
 };
 use session::{
+    carried::Carry,
     expression::Lane,
     launcher::{Lap, Round, BLEND},
     notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span},
@@ -87,9 +89,21 @@ impl Feel {
         }
     }
 }
+/// Tell what a note carries that is struck in this block, and that began `gone`
+/// frames ago.
+fn bring(all: &mut Vec<Coming>, (at, key): (u16, u8), x: &Expression, gone: u64) {
+    if !x.carry.is_empty() && all.len() < all.capacity() {
+        let (carry, beats) = (x.carry, 0.);
+        all.push(Coming { at, key, carry, gone, beats });
+    }
+}
 /// Whether a note says more than how fast its key comes up.
 fn sounds(x: &Expression) -> bool {
-    let rest = Expression { lift: None, ..*x };
+    let rest = Expression {
+        lift: None,
+        carry: Carry::default(),
+        ..*x
+    };
     rest != Expression::default()
 }
 /// Most note events one block may carry to an instrument.
@@ -132,6 +146,8 @@ pub(super) struct Notes {
     /// Keys struck in this block whose notes say how fast they come up, with
     /// that and the place of the attack.
     pub lifts: Vec<(u16, u8, u8)>,
+    /// Notes of this block that carry curves for settings of the track.
+    pub brings: Vec<Coming>,
     /// Controllers that note effects send in this block: offset, number and
     /// value.
     pub controls: Vec<(u16, u8, u8)>,
@@ -248,6 +264,7 @@ impl Notes {
             tells: room(),
             touches: room(),
             lifts: room(),
+            brings: room(),
             controls: room(),
             carried: room(),
             channels: room(),
@@ -276,6 +293,7 @@ impl Notes {
         self.tells.clear();
         self.touches.clear();
         self.lifts.clear();
+        self.brings.clear();
         self.controls.clear();
         self.carried.clear();
         self.channels.clear();
@@ -414,6 +432,7 @@ impl Notes {
                 // It may have begun before this, and even before the first
                 // frame of all.
                 let gone = offset.saturating_sub(on);
+                bring(&mut self.brings, (at, key), &expression, gone);
                 let part = gone as f64 / (off - on) as f64;
                 let feel = Feel {
                     key,
@@ -435,6 +454,7 @@ impl Notes {
                 &mut self.carried,
                 &mut self.tells,
                 &mut self.channels,
+                &mut self.brings,
             );
             live.finish(self.base, end, &mut self.events, news);
             live.aside(self.base, end, &mut self.controls, &mut self.touches);
@@ -502,6 +522,7 @@ impl Voice {
             seed: session::notefx::hash(self.id, 0) as u32,
             touch: [0.; 2],
             lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
+            carry: self.strike.feel().0.carry,
         }
     }
 }
@@ -728,6 +749,7 @@ type News<'a> = (
     &'a mut Vec<(u16, u8)>,
     &'a mut Vec<(u8, modular::Touch)>,
     &'a mut Vec<(u8, u8)>,
+    &'a mut Vec<Coming>,
 );
 /// Frame, attack or release, key, velocity, pass and note.
 type Cues = Vec<(u64, bool, u8, u8, u32, u64)>;
@@ -1239,7 +1261,7 @@ impl Live {
         self.running.push(r);
     }
     fn finish(&mut self, base: u64, end: u64, events: &mut Vec<Event>, news: News) {
-        let (struck, carried, tells, channels) = news;
+        let (struck, carried, tells, channels, brings) = news;
         let (base, end) = (base + EPOCH, end + EPOCH);
         let jumped = std::mem::take(&mut self.jumped);
         if let Some(shift) = self.arranged.filter(|_| jumped) {
@@ -1295,6 +1317,8 @@ impl Live {
                         carried.push((at, key));
                     }
                     if expression != Expression::default() {
+                        let gone = frame.max(base).saturating_sub(start);
+                        bring(brings, (at, key), &expression, gone);
                         if sounds(&expression) {
                             tells.push((key, modular::Touch::of(expression, glide)));
                         }

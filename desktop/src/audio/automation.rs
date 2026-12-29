@@ -178,29 +178,47 @@ pub fn valid_to(end: u64, curves: &[Curve]) -> bool {
         && curves.iter().enumerate().all(|(i, c)| {
             c.label.chars().count() <= 200
                 && curves[..i].iter().all(|x| x.param != c.param)
-                && c.points.windows(2).all(|w| w[0].at < w[1].at)
-                && c.points.iter().all(|p| {
-                    // Range checks also reject NaN.
-                    p.at <= end
-                        && (0. ..=1.).contains(&p.value)
-                        && match p.shape {
-                            Shape::Curve(c) => (-1. ..=1.).contains(&c),
-                            Shape::Smooth(c, from, to) => {
-                                (-1. ..=1.).contains(&c) && 0. <= from && from < to && to <= 1.
-                            }
-                            _ => true,
-                        }
-                })
+                && valid_points(end, &c.points)
+        })
+}
+/// Whether points are in order, up to a last frame, and within their ranges.
+pub fn valid_points(end: u64, points: &[Point]) -> bool {
+    points.windows(2).all(|w| w[0].at < w[1].at)
+        && points.iter().all(|p| {
+            // Range checks also reject NaN.
+            p.at <= end
+                && (0. ..=1.).contains(&p.value)
+                && match p.shape {
+                    Shape::Curve(c) => (-1. ..=1.).contains(&c),
+                    Shape::Smooth(c, from, to) => {
+                        (-1. ..=1.).contains(&c) && 0. <= from && from < to && to <= 1.
+                    }
+                    _ => true,
+                }
         })
 }
 
 fn between(a: &Point, b: &Point, frame: u64) -> f32 {
-    let t = || (frame - a.at) as f32 / (b.at - a.at) as f32;
+    along(a, b, || (frame - a.at) as f32 / (b.at - a.at) as f32)
+}
+/// The value at a share of the way from one point to the next.
+fn along(a: &Point, b: &Point, t: impl Fn() -> f32) -> f32 {
     match a.shape {
         Shape::Hold => a.value,
         Shape::Linear => a.value + (b.value - a.value) * t(),
         Shape::Curve(c) => a.value + (b.value - a.value) * ease(t(), c),
         Shape::Smooth(c, from, to) => a.value + (b.value - a.value) * smooth(t(), c, from, to),
+    }
+}
+/// As `value`, also between two frames.
+pub fn value_at(points: &[Point], at: f64) -> Option<f32> {
+    let i = points.partition_point(|p| p.at as f64 <= at);
+    match (i.checked_sub(1).map(|j| &points[j]), points.get(i)) {
+        (Some(a), Some(b)) => Some(along(a, b, || {
+            ((at - a.at as f64) / (b.at - a.at) as f64) as f32
+        })),
+        (Some(a), None) => Some(a.value),
+        (None, b) => b.map(|b| b.value),
     }
 }
 /// Exact value at a frame. The ends extend to both sides.
@@ -1026,10 +1044,14 @@ fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
 fn named(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = l.modulation.list.iter().flat_map(|m| &m.routes);
     let shown = l.strands.params();
+    // Nothing to look for where there are no devices or zones to tell apart.
+    let any = !l.chain.is_empty() || l.sequence.is_some();
+    let carried = any.then(|| l.carried()).unwrap_or_default();
     stored(l)
         .map(|c| &c.param)
         .chain(routes.map(|r| &r.to))
         .chain(shown)
+        .chain(carried)
 }
 /// The devices of a chain with their identities.
 pub(crate) fn devices(l: &Lane) -> impl Iterator<Item = (u16, &crate::session::Device)> {
@@ -3273,7 +3295,9 @@ fn track_of(s: &Session, owner: Owner) -> Option<&Lane> {
 /// Every curve of a track or bus that has something to act on.
 pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
     let mut params: Vec<_> = curves(s, owner).iter().map(|c| &c.param).collect();
-    let routes = modulation::all(s, owner).into_iter().flat_map(|m| &m.list);
+    // Those that notes and events move are among them.
+    let moved = modulation::carried::extended(s, owner);
+    let routes = moved.iter().flat_map(|m| &m.list);
     for r in routes.filter(|m| m.on).flat_map(|m| &m.routes) {
         let own = matches!(r.to, Param::Modulator { .. } | Param::Route { .. });
         if r.on && !own && !params.contains(&&r.to) {

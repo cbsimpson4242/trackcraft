@@ -498,7 +498,7 @@ pub fn put_level(n: &mut Note, lift: bool, v: i32) {
 }
 /// Two notes from one, with their parts of what it does over its life. How
 /// its key comes up belongs to the second.
-fn cut(n: &Note, at: u32) -> [Note; 2] {
+fn cut(n: &Note, at: u32, bpm: crate::session::Bpm) -> [Note; 2] {
     let share = (at - n.tick) as f64 / n.len as f64;
     let mut a = Note {
         len: at - n.tick,
@@ -509,7 +509,7 @@ fn cut(n: &Note, at: u32) -> [Note; 2] {
     let b = Note {
         tick: at,
         len: n.tick + n.len - at,
-        expression: n.expression.part(share, 1.),
+        expression: n.expression.part(share, 1.).since(at - n.tick, bpm),
         ..*n
     };
     [a, b]
@@ -1002,7 +1002,7 @@ impl Roll {
         let gone: Vec<usize> = cuts.iter().map(|c| c.0).collect();
         let new = cuts
             .iter()
-            .flat_map(|c| cut(&self.notes[c.0], c.1))
+            .flat_map(|c| cut(&self.notes[c.0], c.1, self.bpm))
             .collect();
         self.replaced(&gone, new, format!("Split {}", plural(cuts.len())))
     }

@@ -7,6 +7,7 @@
 //! never reachable from outside the session file.
 use super::{
     bank::{self, Bank},
+    carried::Carry,
     expression::{self, Curves, Lane, LIFE},
     notefx::{Chain, Cue, Operators, Plan, Span},
     *,
@@ -58,6 +59,10 @@ pub struct Expression {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lift: Option<u8>,
+    /// Curves that move settings of the track while the note sounds. See
+    /// `session/carried.rs`. Omitted when unused.
+    #[serde(default, skip_serializing_if = "Carry::is_empty")]
+    pub carry: Carry,
 }
 fn nothing(x: &i8) -> bool {
     *x == 0
@@ -149,6 +154,11 @@ impl Expression {
     /// What is left of the curves on a part of the note.
     pub fn part(mut self, from: f64, to: f64) -> Self {
         self.curves = self.curves.cut(from, to);
+        self
+    }
+    /// The same for a note that begins `gone` ticks later than it did.
+    pub fn since(mut self, gone: u32, bpm: Bpm) -> Self {
+        self.carry = self.carry.after(gone, bpm);
         self
     }
     pub(super) fn valid(self) -> bool {
@@ -530,7 +540,10 @@ impl Sequence {
                 Note {
                     tick: start - from,
                     len: end - start,
-                    expression: n.expression.part(share(start), share(end)),
+                    expression: n
+                        .expression
+                        .part(share(start), share(end))
+                        .since(start - n.tick, self.bpm),
                     ..*n
                 }
             })

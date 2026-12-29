@@ -230,7 +230,12 @@ impl Studio {
         let tick = |frame: u64| time.tick(c.offset + frame - c.start);
         let meters = roll::meters::Meters::under(&map, (c.start, c.end()), tick);
         let around = (self.midi.sheet.known != Some(known)).then(|| self.sheet_beside(look));
+        let bpm = match look {
+            Look::Clip(Place::Slot(_)) => self.now.session.bpm,
+            _ => self.now.session.bpm_at(c.start),
+        };
         let roll = &mut self.midi.roll;
+        roll.bpm = bpm;
         (roll.playhead, roll.window, roll.turn) = (playhead, window, turn);
         (roll.meters, roll.groove) = (meters, groove);
         if let Some(around) = around {

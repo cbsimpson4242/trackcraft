@@ -8,6 +8,7 @@ use hound::{WavReader, WavWriter};
 use std::path::Path;
 use tempfile::tempdir;
 
+mod carried;
 mod devices;
 mod effects;
 mod later;

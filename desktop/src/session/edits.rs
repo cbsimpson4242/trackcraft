@@ -549,6 +549,9 @@ impl Session {
         let inside = heard.lane.clips.iter().filter_map(|c| c.slice(from, to));
         let inside: Vec<Clip> = inside.collect();
         ensure!(!inside.is_empty(), "No clips in this range");
+        let plays = |c: &Clip, e: &Clip| e.start < c.offset + c.len && c.offset < e.end();
+        let carries = |c: &Clip| c.carrying().iter().any(|e| !e.carry().is_empty() && plays(c, e));
+        ensure!(!inside.iter().any(carries), "{}", carried::STUCK);
         let len = to - from;
         let mut keep = t.media.frames;
         if keep + len > MAX_MEDIA {

@@ -12,7 +12,7 @@
 //! lands in the middle therefore agree on every note.
 use super::flow::Flow;
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
-use super::{control::Book, key::in_scale, *};
+use super::{control::Book, key::in_scale, tempo::QUARTER, *};
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
@@ -2771,8 +2771,20 @@ impl Plan {
             // A note that comes in late or ends early keeps its place on
             // the curves.
             let share = |t: Time| (t - whole.0) as f64 / (whole.1 - whole.0).max(1) as f64;
+            let mut expression = n.expression.part(share(a), share(b));
+            if !expression.carry.is_empty() {
+                // Its curves count from its attack, or from the first of all if
+                // they go on through repeats.
+                let from = match expression.carry.steady() {
+                    true => n.tick as Time * SUB,
+                    false => whole.0,
+                };
+                let frames = on.max(span.from) - timing.frame(from).min(on);
+                let beats = (a - from).max(0) as u64 * (QUARTER / (PPQ as u64 * SUB as u64));
+                expression.carry = expression.carry.later(beats, frames);
+            }
             input.push(Event {
-                expression: n.expression.part(share(a), share(b)),
+                expression,
                 ..Event::on(a, id, n.key, velocity, b - a)
             });
             input.push(Event::off(b, id));

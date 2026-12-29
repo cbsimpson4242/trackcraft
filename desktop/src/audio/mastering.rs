@@ -393,6 +393,12 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
         l.feed.is_none(),
         "This track carries another track's output. Export stems, or bounce the other track"
     );
+    // They would be printed with a fader that is put on again behind it.
+    ensure!(
+        !l.carried().into_iter().any(automation::Param::strip),
+        "Event curves of {} move its mixer strip, so it cannot be bounced by itself",
+        l.name
+    );
     let mut track = src.clone();
     let mono = &mut track.lane;
     mono.mute = false;

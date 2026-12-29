@@ -11,6 +11,7 @@
 //! Only its own track writes a tide, and what it needs of other tracks came
 //! with the block before. Nothing here allocates or waits while it runs.
 use super::{
+    carried::{self, Choir, Coming, Sounding},
     cues::{Log, Mouth, Roll},
     follow::{Ear, Listener},
     kernel::{Moment, State, Struck, Tag},
@@ -27,7 +28,7 @@ use crate::{
         sound::Spec,
         BLOCK,
     },
-    session::{notefx::hash, Section, Session, RATE},
+    session::{self, notefx::hash, Section, Session, RATE},
 };
 use std::sync::{
     atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -37,7 +38,7 @@ use std::sync::{
 /// Ticks over which a setting that is moved by hand gets there.
 const GLIDE: u32 = 30;
 /// Most modulators whose outputs are shown.
-pub const SHOWN: usize = super::MAX_MODULATORS;
+pub const SHOWN: usize = super::MAX_MODULATORS + crate::session::carried::MAX_SETTINGS;
 
 // --------------------------------------------------------------------- plan
 
@@ -215,7 +216,14 @@ impl Plan {
                 id: m.id,
                 kind: m.kind,
                 place: i,
-                seed: hash(m.id as u64, 0x5EED) as u32,
+                seed: match m.kind {
+                    // Which of a note's curves is meant for it.
+                    Kind::Carried => {
+                        let to = m.routes.first().map(|r| &r.to);
+                        to.and_then(session::carried::mark).unwrap_or(u32::MAX)
+                    }
+                    _ => hash(m.id as u64, 0x5EED) as u32,
+                },
                 first: out.settings.len(),
                 count: m.params.len(),
                 inputs,
@@ -469,7 +477,11 @@ impl Plan {
     pub(super) fn most(&self, w: u16) -> f32 {
         let wire = &self.wires[w as usize];
         let unit = &self.units[wire.from as usize];
-        let swing = if unit.kind == Kind::Maths { 2. } else { 1. };
+        let swing = match unit.kind {
+            Kind::Maths => 2.,
+            Kind::Carried => self.rest[unit.first],
+            _ => 1.,
+        };
         let rest = self.rest[self.settings.len() + w as usize] * 2. - 1.;
         if wire.wires.is_empty() {
             rest.abs() * swing
@@ -866,6 +878,8 @@ pub struct Engine {
     /// The same for notes that are about to be struck.
     coming: [u8; 128],
     scope: Option<Arc<Scope>>,
+    /// Curves that notes and events carry, if there are any.
+    choir: Option<Box<Choir>>,
 }
 impl Engine {
     /// None if there is nothing to do. Takes the curves of modulators.
@@ -883,7 +897,7 @@ impl Engine {
         Some(out)
     }
     fn made(s: &Session, owner: Owner, lines: &mut Vec<Line>, alone: bool) -> Option<Box<Self>> {
-        let all = super::all(s, owner)?;
+        let all = &*carried::extended(s, owner)?;
         if all.list.is_empty() {
             return None;
         }
@@ -954,6 +968,7 @@ impl Engine {
         };
         let knobs = mine(Kind::Global).map(knob).collect();
         let songs = mine(Kind::Song).map(|(n, _)| n as u16).collect();
+        let choir = Choir::new(s, owner, &plan);
         let feels = |u: &Unit| matches!(u.kind, Kind::Pressure | Kind::Timbre);
         Some(Box::new(Self {
             key: 0,
@@ -983,6 +998,7 @@ impl Engine {
             resumed: false,
             held: 0,
             scope: None,
+            choir,
         }))
     }
     /// Whether another track is listened to.
@@ -1154,6 +1170,9 @@ impl Engine {
         self.since = old.since;
         self.resumed = old.next.is_some();
         self.scope = self.scope.take().or(old.scope.take());
+        if let (Some(new), Some(old)) = (&mut self.choir, &old.choir) {
+            new.follow(old);
+        }
     }
     fn glide(&mut self, at: usize, from: f32) {
         let to = self.cells.bases[at];
@@ -1204,6 +1223,8 @@ impl Engine {
                 key: key as f32,
                 velocity: velocity.min(127) as f32 / 127.,
                 seed: hash(frame, key as u64) as u32,
+                // The choir adds them up for the track.
+                carry: Default::default(),
             };
             self.cells.strike(&plan, &plan.order, &struck);
             if plan.tagged {
@@ -1232,6 +1253,23 @@ impl Engine {
         for &(_, key, speed) in lifts {
             self.coming[key as usize & 127] = speed;
         }
+    }
+    /// Notes and events of the next span that carry curves.
+    /// `song` is the performance frame where that begins, how far it is ahead of
+    /// the timeline, and the tempo map.
+    pub(in crate::audio) fn bring(
+        &mut self,
+        notes: &[Coming],
+        events: &[Sounding],
+        song: (u64, u64, &[Section]),
+    ) {
+        if let Some(c) = &mut self.choir {
+            c.expect(notes, events, song);
+        }
+    }
+    /// Whether any note or event brings curves.
+    pub(in crate::audio) fn carries(&self) -> bool {
+        self.choir.is_some()
     }
     /// A key that is down is about to come up this fast.
     pub(in crate::audio) fn lifting(&mut self, key: u8, speed: u8) {
@@ -1358,6 +1396,9 @@ impl Engine {
         let on = self.next == Some(start);
         let resumed = std::mem::take(&mut self.resumed) && on;
         let fresh = !on;
+        if let Some(c) = self.choir.as_mut().filter(|_| fresh || jump && !resumed) {
+            c.clear();
+        }
         if fresh {
             self.reset();
             self.at = start;
@@ -1373,6 +1414,9 @@ impl Engine {
         }
         self.next = Some(end);
         let moment = |at: u64| moment(section, at.wrapping_sub(shift));
+        if let Some(c) = &mut self.choir {
+            c.moved(moment(start).beat);
+        }
         let plan = self.plan.clone();
         let mut heard = (start - begin) as usize;
         let skipped = heard;
@@ -1414,6 +1458,12 @@ impl Engine {
                 self.cells.pass(&plan, &plan.order, &moment(at), dt);
                 (self.at, self.since) = (at, self.since + dt);
                 self.note(*e, at.wrapping_sub(shift), at);
+                if let Some(c) = &mut self.choir {
+                    match e.2 {
+                        0 => c.lift(e.1, at),
+                        _ => c.strike(e.1, e.0, at, moment(at).beat),
+                    }
+                }
             }
             if tick >= end {
                 break;
@@ -1427,6 +1477,9 @@ impl Engine {
             tick = (tick / TICK + 1) * TICK;
         }
         self.listen(heard, frames, begin + heard as u64);
+        if let Some(c) = &mut self.choir {
+            c.done(moment(end).beat);
+        }
         if let Some(scope) = &self.scope {
             if scope.watched.load(Relaxed) == self.mark {
                 for u in &plan.units {
@@ -1442,6 +1495,9 @@ impl Engine {
     fn look(&mut self, frame: u64, shift: u64, now: &Moment, first: bool) {
         let plan = self.plan.clone();
         self.turned(frame.wrapping_sub(shift));
+        if let Some(c) = &mut self.choir {
+            c.give(&mut self.cells.states, frame, now.beat);
+        }
         let bases = &mut self.cells.bases;
         self.glides.retain_mut(|(at, to, left)| {
             bases[*at] += (*to - bases[*at]) / *left as f32;

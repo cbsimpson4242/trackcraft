@@ -19,6 +19,7 @@ use crate::session::{control::Book, notefx, Lane, Session};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod carried;
 mod cues;
 pub(super) mod follow;
 pub mod kernel;
@@ -98,6 +99,9 @@ pub enum Kind {
     Voicing,
     /// What a module of the track's patch offers.
     Offered,
+    /// Curves of notes and events for one setting. No track has one in its
+    /// list, see `carried`, so it is not among `ALL`.
+    Carried,
 }
 
 /// The numbers as text, for settings that count something.
@@ -686,6 +690,7 @@ impl Modulator {
         let specs = self.kind.specs();
         let count = self.kind.outputs().len();
         self.id != 0
+            && self.kind != Kind::Carried
             && self.name.chars().count() <= MAX_NAME
             && self.port.chars().count() <= 200
             && self.params.len() == specs.len()
@@ -1376,6 +1381,9 @@ pub(crate) fn stands(l: &Lane, home: Home) -> bool {
 /// its notes have to be played live.
 pub fn plays_live(l: &Lane) -> bool {
     let known = |p: &Param| automation::played_here(l, p);
+    if carried::moved(l).any(|p| p.played() && known(p)) {
+        return true;
+    }
     active(l).any(|m| {
         let mut routes = m.routes.iter().filter(|r| r.on);
         routes.any(|r| r.to.played() && known(&r.to))
@@ -1383,7 +1391,7 @@ pub fn plays_live(l: &Lane) -> bool {
 }
 /// Whether the engine has to tell modulators about the track's notes.
 pub(super) fn listens(l: &Lane) -> bool {
-    active(l).any(Modulator::hears_notes)
+    active(l).any(Modulator::hears_notes) || l.sequence.is_some() && l.carries().next().is_some()
 }
 fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
     let all = l.modulation.list.iter();
@@ -1392,7 +1400,8 @@ fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
 /// What the modulators of a lane move now.
 pub(super) fn reached(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = active(l).flat_map(|m| &m.routes);
-    routes.filter(|r| r.on).map(|r| &r.to)
+    let carried = carried::moved(l).map(|p| p as &Param);
+    routes.filter(|r| r.on).map(|r| &r.to).chain(carried)
 }
 /// Whether modulation moves a parameter now.
 pub fn moves(s: &Session, owner: Owner, param: &Param) -> bool {

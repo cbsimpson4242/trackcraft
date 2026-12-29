@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Curves that a note or an audio event carries along, each of which moves one
+//! setting of its own track while that note or event sounds.
+//!
+//! A `Trace` is one such curve: the setting by the address that automation
+//! uses, points over time, and how far they reach. Time is in beats, so that it
+//! stretches with the tempo, or in seconds. Halfway up nothing moves, and the
+//! ends are the amount down and up, as a share of the setting's range. A curve
+//! that is shorter than what carries it holds its last value or starts over.
+//!
+//! Equal sets of curves are one block of memory that lives as long as the
+//! program, and a `Carry` is a reference to it. So notes stay plain values, and
+//! the audio thread copies them without the heap.
+//!
+//! **Cuts.** A note or event that was cut, or that is joined on its way, goes on
+//! in its curves: a `Carry` knows how far behind their start it is.
+//!
+//! What the engine does with this is in `audio/modulation/carried.rs`.
+#![allow(dead_code)] // Classic plays the curves but has no page for them.
+use super::{sequence::PPQ, tempo::QUARTER, *};
+use crate::audio::automation::{self, Param, Point, Shape};
+use std::{
+    cmp::Ordering,
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Mutex, OnceLock,
+    },
+};
+
+/// Most curves of one note or event, and most points of one of them.
+pub const MAX_TRACES: usize = 8;
+pub const MAX_POINTS: usize = 512;
+/// Most settings that the notes and events of one track move together.
+pub const MAX_SETTINGS: usize = 64;
+/// Longest curve, in ticks or frames.
+pub const MAX_LEN: u64 = 1 << 31;
+
+/// Why several events cannot become one piece of sound.
+pub const STUCK: &str = "These carry different curves for the track. Remove their event curves first";
+
+/// One curve for one setting.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trace {
+    pub to: Param,
+    /// What the setting was called last, for one that is gone.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// How far the top of the curve moves the setting, as a share of its range.
+    /// The bottom moves it as far the other way.
+    pub amount: f32,
+    /// In ticks or frames from the attack.
+    pub points: Vec<Point>,
+    /// Where it holds or starts over, in the same unit.
+    pub len: u64,
+    /// Time is in frames instead of ticks.
+    #[serde(default, skip_serializing_if = "off")]
+    pub seconds: bool,
+    #[serde(default, skip_serializing_if = "off")]
+    pub loops: bool,
+}
+fn off(x: &bool) -> bool {
+    !*x
+}
+/// How far something has come since its attack, on both clocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    pub beats: f64,
+    pub frames: f64,
+}
+impl Trace {
+    /// A curve that does nothing yet, over a beat or half a second.
+    pub fn new(to: Param, label: String) -> Self {
+        Self {
+            to,
+            label,
+            amount: 0.5,
+            points: vec![Point::new(0, 0.5, Shape::Linear)],
+            len: PPQ as u64,
+            seconds: false,
+            loops: false,
+        }
+    }
+    /// The place on its own clock.
+    pub fn time(&self, p: Place) -> f64 {
+        match self.seconds {
+            true => p.frames,
+            false => p.beats * PPQ as f64,
+        }
+    }
+    /// What it adds to its setting there, as a share of the range.
+    pub fn at(&self, p: Place) -> f32 {
+        self.read(self.time(p))
+    }
+    /// The same for a time on its own clock.
+    pub fn read(&self, t: f64) -> f32 {
+        let (t, len) = (t.max(0.), self.len as f64);
+        let t = match self.loops {
+            // Clocks are sums, and may be a hair short of the end.
+            true => (t + 1e-6) % len,
+            false => t.min(len),
+        };
+        let v = automation::value_at(&self.points, t).unwrap_or(0.5);
+        (v * 2. - 1.) * self.amount
+    }
+    /// The furthest it can go either way, wherever its points are: these may
+    /// move while the engine plays, which gets ready for this much.
+    pub fn reach(&self) -> f32 {
+        self.amount.abs()
+    }
+    pub fn valid(&self) -> bool {
+        let curve = [automation::Curve {
+            param: self.to.clone(),
+            label: self.label.clone(),
+            points: vec![],
+        }];
+        (-1. ..=1.).contains(&self.amount)
+            && (1..=MAX_LEN).contains(&self.len)
+            && (1..=MAX_POINTS).contains(&self.points.len())
+            && automation::valid(&curve)
+            && automation::valid_points(self.len, &self.points)
+    }
+}
+
+/// The curves of a note or event.
+#[derive(Debug)]
+pub struct Set {
+    pub traces: Vec<Trace>,
+    /// Further attacks of something that repeats go on in the curves, and do
+    /// not start them over.
+    pub steady: bool,
+    /// The number of the setting of each, for quick comparisons.
+    marks: Vec<u32>,
+    /// What is stored, which is what tells sets apart and orders them.
+    text: String,
+}
+/// Everything that was ever interned.
+#[derive(Default)]
+struct Store {
+    sets: HashMap<String, &'static Set>,
+    params: Vec<Param>,
+}
+fn store() -> std::sync::MutexGuard<'static, Store> {
+    static ALL: OnceLock<Mutex<Store>> = OnceLock::new();
+    let all = ALL.get_or_init(Default::default);
+    all.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Whether anything was interned, so that projects without curves are not
+/// searched for any.
+static USED: AtomicBool = AtomicBool::new(false);
+impl Store {
+    fn mark(&mut self, p: &Param) -> u32 {
+        let at = self.params.iter().position(|x| x == p);
+        at.unwrap_or_else(|| {
+            self.params.push(p.clone());
+            self.params.len() - 1
+        }) as u32
+    }
+}
+/// The number of a setting, if any curve was ever for it.
+pub fn mark(p: &Param) -> Option<u32> {
+    let all = store();
+    let at = all.params.iter().position(|x| x == p);
+    at.map(|i| i as u32)
+}
+
+/// The curves that something carries, and how far behind their start it begins.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(try_from = "Stored", into = "Stored")]
+pub struct Carry {
+    set: Option<&'static Set>,
+    /// Parts of a quarter, see `QUARTER`, and frames.
+    beats: u64,
+    frames: u64,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    traces: Vec<Trace>,
+    #[serde(default, skip_serializing_if = "off")]
+    steady: bool,
+    /// Beats, in parts of a quarter, and frames.
+    #[serde(default, skip_serializing_if = "start")]
+    from: [u64; 2],
+}
+fn start(x: &[u64; 2]) -> bool {
+    *x == [0; 2]
+}
+impl TryFrom<Stored> for Carry {
+    type Error = anyhow::Error;
+    fn try_from(s: Stored) -> Result<Self> {
+        const FAR: u64 = MAX_LEN * QUARTER / PPQ as u64;
+        ensure!(s.from[0] <= FAR && s.from[1] <= MAX_FRAMES, "Bad curve of a note");
+        Ok(Self::new(s.traces, s.steady)?.later(s.from[0], s.from[1]))
+    }
+}
+impl From<Carry> for Stored {
+    fn from(c: Carry) -> Self {
+        Self {
+            traces: c.traces().to_vec(),
+            steady: c.steady(),
+            from: [c.beats, c.frames],
+        }
+    }
+}
+impl std::fmt::Debug for Carry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = self.set.map_or("", |s| &s.text);
+        write!(f, "Carry({text} from {} {})", self.beats, self.frames)
+    }
+}
+impl PartialEq for Carry {
+    fn eq(&self, other: &Self) -> bool {
+        // Equal sets are the same memory.
+        let same = match (self.set, other.set) {
+            (Some(a), Some(b)) => std::ptr::eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        same && (self.beats, self.frames) == (other.beats, other.frames)
+    }
+}
+impl Eq for Carry {}
+impl PartialOrd for Carry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Carry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self == other {
+            return Ordering::Equal;
+        }
+        let key = |c: &Self| (c.set.map(|s| &s.text), c.beats, c.frames);
+        key(self).cmp(&key(other))
+    }
+}
+impl Carry {
+    /// Refuses what cannot be kept. Without curves it is nothing at all.
+    pub fn new(traces: Vec<Trace>, steady: bool) -> Result<Self> {
+        if traces.is_empty() {
+            return Ok(Self::default());
+        }
+        ensure!(
+            traces.len() <= MAX_TRACES,
+            "A note or event carries up to {MAX_TRACES} curves"
+        );
+        let twice = |i: usize| traces[..i].iter().any(|x| x.to == traces[i].to);
+        ensure!(
+            (0..traces.len()).all(|i| traces[i].valid() && !twice(i)),
+            "Bad curve of a note"
+        );
+        let stored = Stored {
+            traces,
+            steady,
+            from: [0; 2],
+        };
+        let text = serde_json::to_string(&stored)?;
+        let mut all = store();
+        let set = match all.sets.get(&text) {
+            Some(old) => *old,
+            None => {
+                let marks = stored.traces.iter().map(|t| all.mark(&t.to)).collect();
+                let new: &'static Set = Box::leak(Box::new(Set {
+                    traces: stored.traces,
+                    steady,
+                    marks,
+                    text: text.clone(),
+                }));
+                all.sets.insert(text, new);
+                USED.store(true, Relaxed);
+                new
+            }
+        };
+        Ok(Self {
+            set: Some(set),
+            ..Self::default()
+        })
+    }
+    pub fn is_empty(&self) -> bool {
+        self.set.is_none()
+    }
+    pub fn traces(&self) -> &'static [Trace] {
+        self.set.map_or(&[], |s| &s.traces)
+    }
+    /// The numbers of their settings, see `mark`.
+    pub fn marks(&self) -> &'static [u32] {
+        self.set.map_or(&[], |s| &s.marks)
+    }
+    /// Whether further attacks go on in the curves.
+    pub fn steady(&self) -> bool {
+        self.set.is_some_and(|s| s.steady)
+    }
+    /// The curve for a setting by its number.
+    pub fn find(&self, mark: u32) -> Option<&'static Trace> {
+        let set = self.set?;
+        let at = set.marks.iter().position(|m| *m == mark)?;
+        set.traces.get(at)
+    }
+    pub fn trace(&self, to: &Param) -> Option<&'static Trace> {
+        self.traces().iter().find(|t| t.to == *to)
+    }
+    /// How far behind the start of the curves it begins.
+    pub fn place(&self) -> Place {
+        Place {
+            beats: self.beats as f64 / QUARTER as f64,
+            frames: self.frames as f64,
+        }
+    }
+    /// The same, begun later by so many parts of a quarter and frames.
+    pub fn later(mut self, beats: u64, frames: u64) -> Self {
+        if self.set.is_some() {
+            self.beats = self.beats.saturating_add(beats);
+            self.frames = self.frames.saturating_add(frames);
+        }
+        self
+    }
+    /// The same after a number of ticks at a tempo.
+    pub fn after(self, ticks: u32, bpm: Bpm) -> Self {
+        let frames = ticks as f64 * bpm.beat() / PPQ as f64;
+        self.later(ticks as u64 * (QUARTER / PPQ as u64), frames.round() as u64)
+    }
+    /// The same after so many frames at a tempo.
+    pub fn past(self, frames: u64, bpm: Bpm) -> Self {
+        let beats = frames as f64 / bpm.beat() * QUARTER as f64;
+        self.later(beats.round() as u64, frames)
+    }
+    /// The same but for what rounding does to its place.
+    pub fn near(&self, other: &Self) -> bool {
+        let set = |c: &Self| Self { set: c.set, ..Self::default() };
+        set(self) == set(other)
+            && self.beats.abs_diff(other.beats) <= QUARTER / PPQ as u64
+            && self.frames.abs_diff(other.frames) <= 1
+    }
+    /// Other curves for the same note or event.
+    pub fn with(self, traces: Vec<Trace>, steady: bool) -> Result<Self> {
+        // Curves that are new to it begin with it.
+        let new = Self::new(traces, steady)?;
+        Ok(match self.is_empty() {
+            true => new,
+            false => new.later(self.beats, self.frames),
+        })
+    }
+    /// The same with a curve added, or in the place of the one that its setting
+    /// had.
+    pub fn put(self, t: Trace) -> Result<Self> {
+        let mut all = self.traces().to_vec();
+        match all.iter_mut().find(|x| x.to == t.to) {
+            Some(old) => *old = t,
+            None => all.push(t),
+        }
+        self.with(all, self.steady())
+    }
+    pub fn without(self, to: &Param) -> Self {
+        let mut all = self.traces().to_vec();
+        all.retain(|t| t.to != *to);
+        self.with(all, self.steady()).unwrap_or(self)
+    }
+    /// With other names for its settings. Curves that `f` says no to go.
+    fn renamed(self, f: &impl Fn(&mut Param) -> bool) -> Self {
+        let mut all = self.traces().to_vec();
+        all.retain_mut(|t| f(&mut t.to));
+        if all == self.traces() {
+            return self;
+        }
+        self.with(all, self.steady()).unwrap_or(self)
+    }
+}
+
+/// One change to what any number of notes or events carry.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// This curve, in the place of the one that its setting had.
+    Put(Trace),
+    /// No curve for this setting.
+    Drop(Param),
+    /// Whether further attacks go on in the curves.
+    Steady(bool),
+    /// All curves of another one.
+    All(Carry),
+}
+impl Change {
+    /// Settings that it brings.
+    pub fn brings(&self) -> Carry {
+        match self {
+            Self::Put(t) => Carry::new(vec![t.clone()], false).unwrap_or_default(),
+            Self::All(c) => *c,
+            _ => Carry::default(),
+        }
+    }
+    pub fn on(&self, c: Carry) -> Result<Carry> {
+        match self {
+            Self::Put(t) => c.put(t.clone()),
+            Self::Drop(to) => Ok(c.without(to)),
+            Self::Steady(on) => c.with(c.traces().to_vec(), *on),
+            Self::All(from) => c.with(from.traces().to_vec(), from.steady()),
+        }
+    }
+}
+
+// ------------------------------------------------------------------- tracks
+
+impl Lane {
+    /// What the notes and events of a track carry, with neighbours that carry
+    /// the same told once.
+    pub fn carries(&self) -> impl Iterator<Item = Carry> + '_ {
+        let on = USED.load(Relaxed);
+        let notes = self.sequence.iter().filter(move |_| on);
+        let notes = notes.flat_map(|s| &s.notes).map(|n| n.expression.carry);
+        let clips = self.all_clips().filter(move |_| on);
+        let events = clips.flat_map(|c| c.carrying().iter().map(Clip::carry));
+        let mut last = std::ptr::null();
+        notes.chain(events).filter(move |c| {
+            c.set.is_some_and(|s| !std::ptr::eq(std::mem::replace(&mut last, s), s))
+        })
+    }
+    /// Every setting that those curves are for, in the order they are found.
+    pub fn carried(&self) -> Vec<&'static Param> {
+        let mut out: Vec<&'static Param> = vec![];
+        let mut known: Vec<*const Set> = vec![];
+        for c in self.carries() {
+            let Some(set) = c.set else { continue };
+            if known.contains(&(set as *const _)) {
+                continue;
+            }
+            known.push(set);
+            for t in &set.traces {
+                if !out.contains(&&t.to) {
+                    out.push(&t.to);
+                }
+            }
+        }
+        out
+    }
+    /// Change what the curves of notes and events call their settings. Those
+    /// that `f` says no to go.
+    pub fn rename_carried(&mut self, f: impl Fn(&mut Param) -> bool) {
+        if self.carries().next().is_none() {
+            return;
+        }
+        for n in self.sequence.iter_mut().flat_map(|s| &mut s.notes) {
+            n.expression.carry = n.expression.carry.renamed(&f);
+        }
+        let slots = self.slots.iter_mut().flatten().flatten();
+        for c in self.clips.iter_mut().chain(slots) {
+            if !c.carrying().is_empty() {
+                let mut events = c.carrying().to_vec();
+                for e in &mut events {
+                    e.set_carry(e.carry().renamed(&f));
+                }
+                if let Some(r) = &mut c.reel {
+                    r.set(events::List::new(events));
+                }
+            }
+        }
+    }
+}
+impl Track {
+    /// Frames that a note sounds after its key, as the track's own instrument is
+    /// set. Nothing where something else plays the notes.
+    pub(crate) fn rings_on(&self) -> u64 {
+        let l = &self.lane;
+        let hosted = l.plugin.as_ref().is_some_and(|p| p.instrument()) && !l.bypass;
+        if hosted || l.modular.active() || l.midi.output.is_some() || l.hollow() {
+            return 0;
+        }
+        let ring = self.sequence().and_then(|q| q.ring(l.voice, &self.bank));
+        ring.map_or(0, |r| r.0)
+    }
+}
+impl Clip {
+    /// What an event carries.
+    pub fn carry(&self) -> Carry {
+        self.tag.as_ref().map_or(Carry::default(), |t| t.carry)
+    }
+    pub fn set_carry(&mut self, c: Carry) {
+        if c != self.carry() {
+            self.tag_mut().carry = c;
+        }
+    }
+    /// The events of a clip, if any of them carries curves.
+    pub fn carrying(&self) -> &[Clip] {
+        let reel = self.reel.as_ref().filter(|r| r.carrying());
+        reel.map_or(&[], |r| r.list())
+    }
+}
+impl Session {
+    /// Let the devices and zones that new curves of a track name keep their
+    /// numbers. That has to come before the track has the curves, since what
+    /// they name counts as taken from then on.
+    pub fn settle_carried(&mut self, track: usize, new: impl IntoIterator<Item = Carry>) {
+        let mut all: Vec<&'static Param> = vec![];
+        let mut last = Carry::default();
+        for c in new {
+            if c == last {
+                continue;
+            }
+            last = c;
+            all.extend(c.traces().iter().map(|t| &t.to).filter(|p| !all.contains(p)).collect::<Vec<_>>());
+        }
+        if all.is_empty() {
+            return;
+        }
+        let known = self.tracks.get(track).map_or(vec![], |t| t.lane.carried());
+        for p in all.into_iter().filter(|p| !known.contains(p)) {
+            automation::settle(self, automation::Owner::Track(track), p);
+        }
+    }
+    /// Refuse more settings than the engine follows.
+    pub fn check_carried(&self, track: usize) -> Result<()> {
+        let count = self.tracks.get(track).map_or(0, |t| t.lane.carried().len());
+        ensure!(
+            count <= MAX_SETTINGS,
+            "Notes and events of a track move up to {MAX_SETTINGS} settings"
+        );
+        Ok(())
+    }
+    /// Whether any note or event carries a curve.
+    pub(super) fn has_carried(&self) -> bool {
+        let mut all = self.tracks.iter().flat_map(|t| t.lane.carries());
+        all.next().is_some()
+    }
+}
+
+#[cfg(test)]
+#[path = "carried_tests.rs"]
+mod tests;

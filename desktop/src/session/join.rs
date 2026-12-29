@@ -260,7 +260,7 @@ impl Session {
                 let n = Note {
                     tick,
                     len,
-                    ..x.heard()
+                    ..x.heard(seq.bpm)
                 };
                 notes.push(n);
             });

@@ -448,6 +448,7 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
             let same = std::sync::Arc::ptr_eq(&x.media, &y.media);
             same_params(&x.lane, &y.lane)
+                && audio::modulation::carried::fits(&x.lane, &y.lane)
                 && auto::note_ahead(&y.lane) <= auto::note_ahead(&x.lane)
                 && (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
                 && rest(&x.lane) == rest(&y.lane)

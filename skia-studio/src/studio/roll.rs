@@ -379,6 +379,8 @@ pub struct Roll {
     /// Bars and beats where the selected clip lies.
     pub meters: meters::Meters,
     pub snap: bool,
+    /// The tempo where the selected clip begins, for what notes do in seconds.
+    pub bpm: crate::session::Bpm,
     /// Defaults for new notes.
     pub len: u32,
     pub velocity: u8,
@@ -429,6 +431,7 @@ impl Default for Roll {
             grid: STEP,
             meters: Default::default(),
             snap: true,
+            bpm: 120.into(),
             len: STEP,
             velocity: 96,
             select: false,

@@ -2429,6 +2429,9 @@ impl Builder<'_> {
     /// Say which tracks have modulators. They name buses and tracks as
     /// TrackCraft did, which only its own notes on the project can tell apart.
     fn modulators(&mut self, s: &mut Session, exact: bool) {
+        for t in s.tracks.iter_mut().filter(|_| !exact) {
+            t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
+        }
         let tracks = s.tracks.iter_mut().map(|t| &mut t.lane);
         let tracks = tracks.map(|l| (&l.name, &mut l.modulation));
         let buses = s.routing.buses.iter_mut();

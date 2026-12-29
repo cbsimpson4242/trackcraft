@@ -6,8 +6,13 @@
 //! timeline below them may loop or be over. `shift` is the distance between
 //! the two. Transitions happen on exact frames, also inside a block, and also
 //! while the track is muted, so nothing depends on what can be heard.
-use super::{notes::Next, *};
+use super::{
+    modulation::carried::{Clock, Sounding},
+    notes::Next,
+    *,
+};
 use session::{
+    carried::Carry,
     events::Pass,
     follow,
     launcher::{boundary, settle, After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND},
@@ -333,6 +338,8 @@ pub(super) struct Deck {
     pub seed: u64,
     /// Counts what has played.
     pub turns: u64,
+    /// Events with curves for settings of the track in this block.
+    sounding: Vec<Sounding>,
     pub report: Option<mpsc::Sender<Launch>>,
 }
 /// Slots as the engine keeps them.
@@ -366,6 +373,7 @@ impl Deck {
             spare: None,
             seed: track as u64,
             turns: 0,
+            sounding: Vec::with_capacity(256),
             report: None,
         }
     }
@@ -834,6 +842,7 @@ impl Deck {
             lap: self.lap,
             song: (self.play, &self.sections),
             clips,
+            sounding: Some(&mut self.sounding),
             reel,
             take: self.take.as_mut(),
             audio,
@@ -867,6 +876,7 @@ impl Deck {
                 lap: self.lap,
                 song: (self.play, &self.sections),
                 clips,
+                sounding: None,
                 reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
                 take: if old { None } else { span.take.as_deref_mut() },
                 audio,
@@ -1020,6 +1030,8 @@ struct Span<'a> {
     lap: Option<Lap>,
     song: (Play, &'a [Section]),
     clips: &'a [Clip],
+    /// Where events with curves are told, by whoever plays them now.
+    sounding: Option<&'a mut Vec<Sounding>>,
     reel: &'a mut Reel,
     take: Option<&'a mut Take>,
     audio: bool,
@@ -1051,6 +1063,9 @@ impl Span<'_> {
                         if c.sounds_notes() {
                             notes.clip(c, a, b, offset, self.shift)?;
                         }
+                    }
+                    if let Some(t) = c.tag.as_ref().filter(|t| !t.carry.is_empty()) {
+                        tell(&mut self.sounding, (a, b), start as i64 - t.gone as i64, t.carry, None);
                     }
                     if self.audio {
                         self.reel
@@ -1087,6 +1102,17 @@ impl Span<'_> {
                         None => {
                             let pass = v.pass(at, (self.song.0, self.song.1, self.lap));
                             let pass = pass.as_ref();
+                            if let Some(r) = v.clip.reel.as_ref().filter(|r| r.carrying()) {
+                                let by = at as i64 - offset as i64;
+                                let range = (offset, offset + end - at);
+                                let tempo = 1. / v.bpm.beat();
+                                r.each_carried(pass, range, |(a, b), since, carry| {
+                                    let here = |x: u64| (x as i64 + by) as u64;
+                                    let since = since as i64 + by;
+                                    let range = (here(a), here(b));
+                                    tell(&mut self.sounding, range, since, carry, Some(tempo));
+                                });
+                            }
                             self.reel.lay(&v.clip, pass, at, offset, dst, ramps(at))?
                         }
                     }
@@ -1096,5 +1122,39 @@ impl Span<'_> {
             State::Playing(_) => {}
         }
         Ok(())
+    }
+}
+/// Take down an event that carries curves, which plays between two performance
+/// frames and began at `since`. `tempo` is its own, or that of the song.
+fn tell(
+    all: &mut Option<&mut Vec<Sounding>>,
+    (from, to): (u64, u64),
+    since: i64,
+    carry: Carry,
+    tempo: Option<f64>,
+) {
+    if let Some(all) = all.as_mut().filter(|all| all.len() < all.capacity()) {
+        all.push(Sounding {
+            from,
+            to,
+            since,
+            carry,
+            clock: tempo.map_or(Clock::Song(0.), Clock::Own),
+        });
+    }
+}
+impl Deck {
+    /// The events with curves of what was played since this was forgotten. The
+    /// song is `shift` frames behind the performance.
+    pub fn sounding(&mut self, map: &[Section], shift: u64) -> &[Sounding] {
+        for e in &mut self.sounding {
+            if let Clock::Song(beat) = &mut e.clock {
+                *beat = session::tempo::beat(map, (e.since - shift as i64) as f64);
+            }
+        }
+        &self.sounding
+    }
+    pub fn forget(&mut self) {
+        self.sounding.clear();
     }
 }

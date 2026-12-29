@@ -28,10 +28,11 @@
 //! what is written out is what was heard.
 use super::*;
 use crate::session::{
+    carried::Carry,
     notefx::{self, hash, Occurrence, Operators, Play, Song, Tally},
     takes::Place,
     sequence::PPQ,
-    tempo::{self, Section},
+    tempo::{self, Section, QUARTER},
 };
 use std::{borrow::Cow, cell::Cell};
 
@@ -69,6 +70,8 @@ pub struct Heard {
     /// The attack it belongs to, and the content frame where that begins.
     pub attack: u16,
     pub begins: u64,
+    /// The same for the first of its attacks.
+    pub first: u64,
     pub look: Look,
 }
 /// What takes the place of an event's own level: its gain and fades.
@@ -89,7 +92,7 @@ impl Look {
 }
 impl Heard {
     /// A plain event that sounds like this one.
-    pub fn plain(&self, e: &Clip) -> Clip {
+    pub fn plain(&self, e: &Clip, pass: &Pass) -> Clip {
         let mut out = Clip {
             start: self.at,
             offset: self.offset,
@@ -101,7 +104,20 @@ impl Heard {
         out.level.gain = self.look.gain;
         let tag = out.tag_mut();
         (tag.ops, tag.number) = (Operators::default(), 0);
+        if !tag.carry.is_empty() {
+            let from = self.curves_from(&tag.carry);
+            let beats = pass.ticks(pass.at + from as i64 - pass.from as i64, self.at - from);
+            let beats = beats * (QUARTER / PPQ as u64) as f64;
+            tag.carry = tag.carry.later(beats.round() as u64, self.at - from);
+        }
         out
+    }
+    /// The content frame where the curves that it carries begin.
+    fn curves_from(&self, c: &Carry) -> u64 {
+        match c.steady() {
+            true => self.first,
+            false => self.begins,
+        }
     }
 }
 
@@ -409,6 +425,7 @@ impl Reel {
                     round: p.round,
                     attack,
                     begins: e.start + judge.by + from,
+                    first: e.start + judge.by,
                     look,
                 })
             };
@@ -441,6 +458,37 @@ impl Reel {
 }
 
 impl Reel {
+    /// The events that carry curves between two content frames: from where to
+    /// where they sound, where their curves begin, and those. By their operators
+    /// in a pass, or as they are.
+    pub fn each_carried(
+        &self,
+        pass: Option<&Pass>,
+        range: (u64, u64),
+        mut f: impl FnMut((u64, u64), u64, Carry),
+    ) {
+        if !self.carrying() {
+            return;
+        }
+        let list = self.list();
+        let carry = |k: usize| Some(list[k].carry()).filter(|c| !c.is_empty());
+        let done: Result<(), ()> = match pass {
+            Some(pass) => self.each_heard(pass, range, |h| {
+                if let Some(c) = carry(h.event) {
+                    f((h.at, h.at + h.len), h.curves_from(&c), c);
+                }
+                Ok(())
+            }),
+            None => self.each(range, |p| {
+                if let Some(c) = carry(p.event).filter(|_| !list[p.event].silent) {
+                    let gone = p.offset - list[p.event].offset;
+                    f((p.at, p.at + p.len), p.at - gone, c);
+                }
+                Ok(())
+            }),
+        };
+        let _ = done;
+    }
     /// Where the later attacks of an event begin in its own round, if it plays:
     /// for showing them, whatever is chosen.
     pub fn attacks(&self, pass: &Pass, k: usize, mut f: impl FnMut(u64)) {
@@ -467,7 +515,7 @@ impl Clip {
             if events.len() == most {
                 return Err(());
             }
-            events.push(h.plain(&r.list()[h.event]).settled());
+            events.push(h.plain(&r.list()[h.event], pass).settled());
             Ok(())
         })
         .ok()?;

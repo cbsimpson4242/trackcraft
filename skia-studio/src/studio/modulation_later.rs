@@ -643,6 +643,7 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
                 key: 60.,
                 velocity: 1.,
                 seed: 1,
+                carry: Default::default(),
             };
             s.strike(m.kind, &p, &note, m.id as u32);
             s.tell(Tag::default());

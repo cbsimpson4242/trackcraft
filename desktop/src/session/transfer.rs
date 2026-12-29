@@ -166,6 +166,7 @@ impl Session {
                     q.fx.relisten(|_| 0);
                 }
                 t.lane.modulation.repoint(|_| None, |_| None);
+                t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -440,6 +441,7 @@ impl Session {
             }
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
             l.strands.rename(|p| follow_bus(p, bus));
+            l.rename_carried(|p| follow_bus(p, bus));
             for x in l.modulation.sends().filter(|x| bus(*x).is_none()) {
                 lose(x);
             }
