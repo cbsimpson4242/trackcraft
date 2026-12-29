@@ -56,3 +56,30 @@ impl Studio {
         }
     }
 }
+impl Studio {
+    /// Choose the module at a place. New ones go to that place as well.
+    pub(in crate::studio) fn patch_choose(&mut self, x: f32, y: f32) -> Result<()> {
+        self.focus_panel();
+        self.patch_point(x, y);
+        self.patch_with(|c, p| {
+            match c.find(p, x, y) {
+                Spot::Node(id)
+                | Spot::In(id, _)
+                | Spot::Out(id, _)
+                | Spot::Knob(id, _)
+                | Spot::Step(id, _)
+                | Spot::Curve(id)
+                | Spot::Point(id, _)
+                | Spot::Pad(id) => {
+                    (c.focus, c.at, c.cable) = (Some(id), At::Body, None);
+                    if !c.chosen.contains(&id) {
+                        c.chosen = vec![id];
+                    }
+                }
+                Spot::Cable(cable) => c.cable = Some(cable),
+                _ => {}
+            }
+            Ok(Outcome::Nothing)
+        })
+    }
+}

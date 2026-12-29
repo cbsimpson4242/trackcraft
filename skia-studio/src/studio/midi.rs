@@ -1398,6 +1398,7 @@ impl Studio {
     }
     /// Modifier keys, read before each event.
     pub fn modifiers(&mut self, shift: bool, ctrl: bool, alt: bool) {
+        let (shift, ctrl, alt) = self.touch_mods((shift, ctrl, alt));
         let mut mods = roll::Mods { shift, ctrl, alt };
         self.tool_mask(&mut mods);
         if self.midi.roll.mods == mods {

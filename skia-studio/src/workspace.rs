@@ -71,6 +71,8 @@ pub mod palette;
 mod patch;
 #[path = "workspace/piano.rs"]
 mod piano;
+#[path = "workspace/radial.rs"]
+mod radial;
 #[path = "workspace/roll.rs"]
 mod roll;
 #[path = "workspace/rows.rs"]
@@ -115,6 +117,7 @@ fn grip_h() -> f32 {
 }
 /// Height of the panel with piano keys, above the status line.
 pub const PIANO: f32 = 92.;
+pub use radial::STRIP_KEYS;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
@@ -138,6 +141,7 @@ const NAMES: [&str; 12] = [
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     window(d, v, w, h);
     fingers::carried(d, v, w);
+    radial::ring(d, v, w, h);
     fingers::glass(d, v, w, h);
 }
 fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
@@ -146,7 +150,8 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.rect(0., 0., w, h, 0., INK);
     // The piano keys take their room from everything but the status line.
     let whole = h;
-    let h = h - if v.piano.panel { PIANO } else { 0. };
+    let strip = v.studio.touch_strip();
+    let h = h - strip - if v.piano.panel { PIANO } else { 0. };
     let left = v.layout.left();
     if v.layout.mixing() {
         let row = if v.studio.sway_strip() { STRIP } else { 0. };
@@ -173,6 +178,9 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     below(d, PROJECTS, |d| header(d, v, w));
     if v.piano.panel {
         piano::draw(d, v, 0., h - FOOT, w, PIANO);
+    }
+    if strip > 0. {
+        radial::strip(d, v, w, whole - FOOT - strip);
     }
     let h = whole;
     hands::mark(d, v, w, h);
@@ -773,6 +781,11 @@ fn fader(
         let ty = d.py(y + h * (1. - gain / max));
         let c = if gain == 1. { MID } else { FADER_TICK };
         d.rect(x - 16., ty, 32., 1., 0., c);
+        // A low fader has no room for every number of its scale.
+        let near = |g: f32| (gain - g).abs() * h / max < 10.;
+        if room::on() && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
+            continue;
+        }
         d.right(
             x - 20.,
             ty + 0.5,

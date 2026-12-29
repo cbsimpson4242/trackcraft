@@ -208,7 +208,7 @@ pub struct Hands {
     /// A tool other than the pointer is at work.
     busy: bool,
     /// Where the pointer is.
-    at: (f32, f32),
+    pub(super) at: (f32, f32),
     /// Where marking time with the keys began.
     pub(super) began: Option<u64>,
     /// What the editors show, and showed before.

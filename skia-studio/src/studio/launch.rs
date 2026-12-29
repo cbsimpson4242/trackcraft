@@ -556,7 +556,7 @@ impl Studio {
         self.live.chip = None;
         self.grid_reveal();
     }
-    fn grid_focus(&mut self, track: usize, slot: usize) {
+    pub(super) fn grid_focus(&mut self, track: usize, slot: usize) {
         if self.now.track != track {
             if !self.live.running {
                 self.finish_write();

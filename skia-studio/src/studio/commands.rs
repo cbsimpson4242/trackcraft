@@ -2172,6 +2172,9 @@ impl Studio {
         if self.capture(chord, repeat) {
             return Ok(());
         }
+        if let Some(done) = self.ring_key(chord.key) {
+            return done;
+        }
         if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
             return Ok(());
         }

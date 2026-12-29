@@ -178,6 +178,11 @@ pub struct Settings {
     pub board: Board,
     pub strike: Strike,
     pub slides: bool,
+    /// Modifier keys at the lower end of the window while it is for fingers.
+    pub keys: bool,
+    /// Commands in the ring that are not the usual ones, by what it is for and
+    /// by place.
+    pub ring: std::collections::BTreeMap<String, std::collections::BTreeMap<u8, String>>,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -210,6 +215,8 @@ impl Default for Settings {
             board: Default::default(),
             strike: Default::default(),
             slides: true,
+            keys: true,
+            ring: Default::default(),
             other: Map::new(),
         }
     }

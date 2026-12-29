@@ -11,7 +11,7 @@
 //! Everything here belongs to one window and is never part of a project.
 use super::*;
 use crate::touch::{Claim, Contact, Density, Gesture, Gestures, Id, Kind, Phase};
-use crate::touch::feed::Fed;
+use crate::touch::{feed::Fed, gestures::SLOP};
 use sdl2::event::Event;
 use std::time::Duration;
 
@@ -25,11 +25,18 @@ mod edges;
 mod glass;
 #[path = "touch/grips.rs"]
 mod grips;
+#[path = "touch/held.rs"]
+pub mod held;
 #[path = "touch/page.rs"]
 mod page;
 #[cfg(test)]
 #[path = "touch/play_tests.rs"]
 mod play_tests;
+#[path = "touch/ring.rs"]
+pub mod ring;
+#[cfg(test)]
+#[path = "touch/ring_tests.rs"]
+mod ring_tests;
 #[cfg(test)]
 #[path = "touch/sizes.rs"]
 mod sizes;
@@ -50,6 +57,12 @@ pub enum Part {
     Board,
     /// What lies there.
     Shape(settings::Board),
+    /// A modifier key on the screen, and Esc.
+    Mod(held::Mod),
+    Escape,
+    /// An action of the ring by its place, its middle, and all around it.
+    Ring(u8),
+    Around,
 }
 
 /// What a contact came down on.
@@ -83,6 +96,8 @@ struct Lone {
     from: (f32, f32),
     /// Where it is by now.
     at: (f32, f32),
+    /// It rested first, and frames things instead of drawing.
+    frames: bool,
     /// The state before it, for a gesture that was not meant.
     before: Before,
 }
@@ -117,6 +132,23 @@ pub struct Touch {
     grips: grips::Grips,
     view: views::Moving,
     glass: Option<glass::Glass>,
+    ring: Option<ring::Ring>,
+    /// The place in a ring that the palette is to fill.
+    wants: Option<(ring::Under, usize)>,
+    /// The place that the settings show.
+    edits: (ring::Under, usize),
+    /// Modifiers on the screen, and those of the keyboard.
+    keys: [held::Key; 4],
+    real: (bool, bool, bool),
+    /// The grid is off for the gesture under way.
+    loose: bool,
+    /// Something was done since the fingers came down.
+    did: bool,
+    /// The mouse has clicked a modifier with the button that is still down.
+    fresh: bool,
+    /// The mouse has finished a gesture.
+    spent: bool,
+    dial: Option<held::Dial>,
     /// A finger rests on a control to see what it does.
     asks: Option<Id>,
     /// The settings for fingers and pens are on show.
@@ -133,7 +165,7 @@ pub struct Touch {
 impl Touch {
     /// A contact is on the glass, or something still moves by itself.
     pub fn active(&self) -> bool {
-        self.gestures.count() > 0 || self.view.runs() || self.glass.is_some()
+        self.gestures.count() > 0 || self.view.runs() || self.glass.is_some() || self.ring.is_some()
     }
     /// A finger works as the pointer, so the mouse has to wait.
     pub fn busy(&self) -> bool {
@@ -169,6 +201,10 @@ impl Studio {
             Event::MouseButtonDown { .. } | Event::MouseWheel { .. } => true,
             _ => false,
         };
+        if matches!(e, Event::MouseButtonUp { .. }) && fed == Fed::Other {
+            let fresh = std::mem::take(&mut self.touch.fresh);
+            self.touch.spent |= !fresh;
+        }
         if hand && fed == Fed::Other {
             self.touch.finger = false;
             self.touch.glass = None;
@@ -203,6 +239,7 @@ impl Studio {
         let all = self.touch.gestures.clear();
         self.touch.view.stop();
         self.touch.glass = None;
+        self.touch.ring = None;
         self.touch_all(all)
     }
     /// One contact has changed.
@@ -219,6 +256,10 @@ impl Studio {
             if self.touch.asks.take_if(|id| *id == c.id).is_some() {
                 self.hover = None;
             }
+            let idle = self.touch.lone.is_none() && self.touch.grips.rests();
+            if idle && std::mem::take(&mut self.touch.did) {
+                self.mods_spent();
+            }
         }
         done
     }
@@ -228,6 +269,12 @@ impl Studio {
         self.touch.now = self.touch.now.max(now);
         let all = self.touch.gestures.tick(now);
         let done = self.touch_all(all);
+        if std::mem::take(&mut self.touch.spent) {
+            self.mods_spent();
+        }
+        if self.desk.palette.is_none() {
+            self.touch.wants = None;
+        }
         self.touch_run_on();
         self.touch_edges();
         self.glass_tick();
@@ -276,7 +323,7 @@ impl Studio {
         use crate::touch::gestures::One;
         match what {
             // They sound beside a pen as well, if they are far enough from it.
-            What::Grip if hit.action == Action::Touch(Part::Board) => Claim::Aside,
+            What::Grip if matches!(hit.action, Action::Touch(_)) => Claim::Aside,
             What::Grip => Claim::Control,
             What::Button => Claim::Surface(self.touch.own(), One::Use(Duration::ZERO)),
             What::List(view) => Claim::Surface(view.number(), One::Scroll),
@@ -310,13 +357,30 @@ impl Studio {
             Gesture::Long(c) => self.touch_long(c),
             Gesture::Begin { from, now } => match self.touch_spot(from.id) {
                 Some(s) if matches!(s.what, What::Tool(_)) => self.touch_begin(s, &now),
+                Some(s) if s.what == What::Button && self.dials(s.hit.action) => {
+                    self.touch.did = true;
+                    self.dial_begin(&s);
+                    self.dial_follow(&now)
+                }
                 _ => Ok(()),
             },
             Gesture::Slide(c) | Gesture::Draw(c) => {
-                self.touch_follow(&c);
+                if self.touch.dial.as_ref().is_some_and(|d| d.id == c.id) {
+                    return self.dial_follow(&c);
+                }
+                if !self.ring_follow(&c) {
+                    self.touch_follow(&c);
+                }
                 Ok(())
             }
-            Gesture::Settle(c) => self.touch_end(&c),
+            Gesture::Settle(c) => match self.ring_lift(&c) {
+                Some(done) => done,
+                None => self.touch_end(&c),
+            },
+            Gesture::End(c) if self.touch.dial.as_ref().is_some_and(|d| d.id == c.id) => {
+                self.dial_end(c.id);
+                Ok(())
+            }
             Gesture::End(c) => match self.touch_spot(c.id) {
                 Some(s) if s.what == What::Button && self.touch.asks != Some(c.id) => {
                     // Lifted on the button after all.
@@ -364,6 +428,7 @@ impl Studio {
         if !aim::ground(s.hit.action) && self.glass_opens(&s, contact) {
             return Ok(());
         }
+        self.touch.did = true;
         self.motion(s.at.0, s.at.1);
         self.wave_clicks(count);
         let done = self.press(s.at.0, s.at.1);
@@ -381,11 +446,13 @@ impl Studio {
         if self.touch.lone.is_some() {
             return Ok(());
         }
+        self.touch.did = true;
         self.touch.lone = Some(Lone {
             id: s.id,
             off: s.off,
             from: s.at,
             at: s.at,
+            frames: false,
             before: self.touch_before(),
         });
         self.motion(s.at.0, s.at.1);
@@ -411,10 +478,17 @@ impl Studio {
         if let Some(t) = self.touch.carries.take_if(|t| t.id == c.id) {
             return self.touch_drops(t);
         }
-        if self.touch.lone.take_if(|l| l.id == c.id).is_none() {
+        let Some(l) = self.touch.lone.take_if(|l| l.id == c.id) else {
             return Ok(());
-        }
+        };
         let done = self.release();
+        let still = (l.at.0 - l.from.0).hypot(l.at.1 - l.from.1) < self.touch.mm(SLOP);
+        if l.frames && still {
+            // It framed nothing, so it asks what can be done here.
+            if let Some(hit) = self.hit(l.from.0, l.from.1) {
+                self.ring_open(&hit, l.from, None)?;
+            }
+        }
         // Nothing stays under a finger that is gone.
         self.hover = None;
         done
@@ -422,6 +496,18 @@ impl Studio {
     /// A finger stayed where it is.
     fn touch_long(&mut self, c: Contact) -> Result<()> {
         match self.touch_spot(c.id) {
+            Some(s) if self.touch_frames(&s) => {
+                // Ctrl is the pointer for every tool that draws.
+                let own = self.touch.real;
+                self.modifiers(false, true, false);
+                let done = self.touch_begin(s, &c);
+                if let Some(l) = &mut self.touch.lone {
+                    l.frames = true;
+                }
+                self.modifiers(own.0, own.1, own.2);
+                done
+            }
+            Some(s) if s.what != What::Button && self.ring_open(&s.hit, s.at, Some(c.id))? => Ok(()),
             Some(s) if matches!(s.what, What::Tool(_)) => self.touch_begin(s, &c),
             Some(s) if s.what == What::Button => {
                 self.touch_ask(&s);
@@ -441,6 +527,19 @@ impl Studio {
             }
             _ => Ok(()),
         }
+    }
+    /// Where a tool draws on empty ground a finger that rested frames things.
+    /// With the pointer it does that at once.
+    fn touch_frames(&self, s: &Spot) -> bool {
+        let empty = match s.hit.action {
+            Action::Arrange(arrange::Part::Field) => true,
+            Roll(roll::Part::Grid) => {
+                let frame = self.midi.roll.frame(self.roll_grid());
+                self.midi.roll.touch(&frame, s.at.0, s.at.1).is_none()
+            }
+            _ => false,
+        };
+        empty && !self.touch_waits(s.hit.action)
     }
     /// A file goes where it is let go of, as one from another program does. Over
     /// the list that it came from it stays there.
@@ -473,6 +572,9 @@ impl Studio {
         match part {
             Part::Board => self.piano_press(piano::Part::Keys, x, y),
             Part::Shape(shape) => self.board_shape(shape),
+            Part::Mod(m) => self.mod_click(m),
+            Part::Escape => self.touch_escape(),
+            Part::Ring(_) | Part::Around => self.ring_press(part),
         }
     }
     fn touch_before(&self) -> Before {
@@ -487,6 +589,8 @@ impl Studio {
     /// beside a pen. Nothing of it stays, not even as a step to do again.
     fn touch_undo(&mut self, id: Id) -> Result<()> {
         self.touch.carries.take_if(|t| t.id == id);
+        self.ring_undo(id);
+        self.dial_end(id);
         let Some(l) = self.touch.lone.take_if(|l| l.id == id) else {
             return Ok(());
         };

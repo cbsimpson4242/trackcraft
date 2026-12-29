@@ -830,7 +830,7 @@ impl Roll {
             self.only(i);
         }
     }
-    fn only(&mut self, i: usize) {
+    pub fn only(&mut self, i: usize) {
         self.picked.fill(false);
         self.picked[i] = true;
         self.anchor = None;

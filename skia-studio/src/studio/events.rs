@@ -26,6 +26,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "events/fingers.rs"]
+mod fingers;
 #[path = "events/pointer.rs"]
 mod pointer;
 pub(super) use pointer::strokes;

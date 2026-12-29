@@ -30,7 +30,7 @@ impl Studio {
     fn save_profile(&self, path: &Path) -> Result<()> {
         let data = Workspace {
             dock: self.panel.dock,
-            snap: self.snap,
+            snap: self.touch_snaps(),
             looping: self.looping,
             io: self.panel.io.clone(),
             compensation: self.recorder().offset,

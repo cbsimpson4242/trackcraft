@@ -301,10 +301,11 @@ impl Piano {
 impl Studio {
     /// Height the panel takes above the status line.
     pub fn piano_room(&self) -> f32 {
-        match self.playing.panel {
+        let keys = match self.playing.panel {
             true => crate::workspace::PIANO,
             false => 0.,
-        }
+        };
+        keys + self.touch_strip()
     }
     /// Turn the letters into a piano, or back into shortcuts.
     pub fn piano_toggle(&mut self) -> Result<()> {

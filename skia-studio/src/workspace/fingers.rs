@@ -3,7 +3,10 @@
 //! a glass that enlarges a place where controls are too close to each other.
 //! The state is in `studio/touch.rs`.
 use super::*;
-use crate::{studio::touch::Part, touch::room::LEAST};
+use crate::{
+    studio::touch::{held, ring, Part},
+    touch::room::LEAST,
+};
 
 /// Name in the upper half and keys in the lower one, or the name alone in a
 /// low row. Returns the middle of the name and the top of the keys.
@@ -121,6 +124,12 @@ pub(super) fn describe(part: Part) -> &'static str {
     match part {
         Part::Board => "Play with up to ten fingers. Lower on a key is louder",
         Part::Shape(_) => "Show these keys or pads",
+        Part::Mod(held::Mod::Free) => "Leave the grid for the next gesture. Tap twice to keep it off",
+        Part::Mod(_) => "Hold this key for the next gesture. Tap twice to keep it, or hold it with a finger",
+        Part::Escape => "What Esc does: end or close what is open, or choose nothing",
+        Part::Ring(n) if usize::from(n) < ring::AROUND => "Run this action",
+        Part::Ring(_) => "Show the other actions",
+        Part::Around => "Close the ring",
     }
 }
 /// The file that a finger carries out of the library, above that finger.

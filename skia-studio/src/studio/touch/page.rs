@@ -21,6 +21,30 @@ impl Studio {
         self.status = format!("Touch mode   •   {}", self.prefs.set.fingers.name());
         Ok(())
     }
+    /// The strip with modifier keys comes or goes.
+    pub(in crate::studio) fn touch_keys(&mut self) -> Result<()> {
+        self.prefer(|s| s.keys = !s.keys);
+        self.refresh_tools(self.desk.height);
+        self.status = match self.prefs.set.keys {
+            true => "Touch mode has Shift, Ctrl, Alt and No snap at the lower end of the window",
+            false => "The keys on the screen are hidden",
+        }
+        .into();
+        Ok(())
+    }
+    fn ring_name(&self) -> String {
+        let (under, n) = self.touch.edits;
+        let i = self.ring_command(under, n);
+        commands::registry().list[i].name.to_string()
+    }
+    /// The palette picks a command for the place that is shown.
+    fn ring_choose(&mut self) -> Result<()> {
+        self.desk.palette = None;
+        self.toggle_palette()?;
+        self.touch.wants = Some(self.touch.edits);
+        self.status = "Pick a command for the ring   •   Esc leaves it as it is".into();
+        Ok(())
+    }
     pub(in crate::studio) fn touch_tools(&self) -> Vec<Row> {
         let s = &self.prefs.set;
         let fingers = s.fingers != settings::Fingers::Off;
@@ -34,6 +58,11 @@ impl Studio {
             tool("Fingers", "Knobs", s.turn.name(), false),
             tool("Fingers", "Dots in an inch", dots, s.dots != 0),
             tool("Fingers", "Back to settings", self.key_text("go.settings"), false),
+            tool("Fingers", "Modifier keys", on(s.keys), s.keys),
+            tool("Ring", "Ring for", self.touch.edits.0.name(), false),
+            tool("Ring", "Place", ring::side(self.touch.edits.1), false),
+            tool("Ring", "Action", self.ring_name(), s.ring.contains_key(self.touch.edits.0.key())),
+            tool("Ring", "Usual ring", "", false),
             tool("Keys page", "Layout", s.board.name(), false),
             tool("Keys page", "Slides", on(s.slides), s.slides),
             tool("Keys page", "Velocity", s.strike.name(), false),
@@ -49,6 +78,28 @@ impl Studio {
             (_, "Knobs") => self.prefer(|s| s.turn.step(d)),
             (_, "Dots in an inch") => self.prefer(|s| s.dots = turn(&DOTS, s.dots, d)),
             (_, "Back to settings") => return self.open_settings(),
+            (_, "Modifier keys") => return self.touch_keys(),
+            (_, "Ring for") => {
+                let under = &mut self.touch.edits.0;
+                *under = turn(ring::Under::ALL, *under, d);
+                (self.touch.edits.1, self.touch.wants) = (0, None);
+            }
+            (_, "Place") => {
+                let n = &mut self.touch.edits.1;
+                *n = (*n as i32 + d.signum()).rem_euclid(ring::PLACES as i32) as usize;
+            }
+            (_, "Action") if d < 0 => {
+                let (under, n) = self.touch.edits;
+                self.ring_set(under, n, None);
+                return Ok(());
+            }
+            (_, "Action") => return self.ring_choose(),
+            (_, "Usual ring") => {
+                let under = self.touch.edits.0;
+                self.prefer(|s| drop(s.ring.remove(under.key())));
+                self.status = format!("{}   •   The usual actions", under.name());
+                return Ok(());
+            }
             (_, "Layout") => return self.board_step(d),
             (_, "Slides") => return self.board_slides(),
             (_, "Velocity") => return self.board_strike(d),

@@ -55,6 +55,10 @@ enum Held {
     /// It holds a point on the graph of a device, or a pad of a patch.
     Point(device::Point),
     Pad(u16),
+    /// It holds a modifier key for the other fingers.
+    Mod(held::Mod),
+    /// It chooses in the ring that it has opened.
+    Ring,
     /// It plays a note.
     Key(super::board::Play),
 }
@@ -82,6 +86,10 @@ pub(super) struct Grips {
 impl Grips {
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
+    }
+    /// No finger holds anything but modifiers.
+    pub fn rests(&self) -> bool {
+        self.all.iter().all(|g| matches!(g.held, Held::Mod(_)))
     }
     /// Fingers that play a note.
     pub fn plays(&self) -> impl Iterator<Item = (super::board::Play, Contact)> + '_ {
@@ -126,7 +134,7 @@ impl Studio {
     }
     /// Whether a finger holds this instead of clicking or dragging it.
     pub(super) fn touch_grips(&self, hit: &Hit) -> bool {
-        if let Action::Piano(piano::Part::Keys) | Action::Touch(Part::Board) = hit.action {
+        if let Action::Piano(piano::Part::Keys) | Action::Touch(Part::Board | Part::Mod(_)) = hit.action {
             return true;
         }
         let mods = self.midi.roll.mods;
@@ -178,6 +186,10 @@ impl Studio {
         let on = |g: &Grip| matches!(g.held, Held::Turn { action, .. } if action == s.hit.action);
         let held = match s.hit.action {
             a if all.iter().any(on) => Held::Fine(a),
+            Action::Touch(Part::Mod(m)) => {
+                self.mod_down(m);
+                Held::Mod(m)
+            }
             a @ (Action::Piano(piano::Part::Keys) | Action::Touch(Part::Board)) => {
                 match self.board_down(a, &c) {
                     Some(play) => Held::Key(play),
@@ -228,6 +240,7 @@ impl Studio {
                         off: s.off,
                         from: s.at,
                         at: s.at,
+                        frames: false,
                         before: self.touch_before(),
                     });
                     self.wave_clicks(1);
@@ -236,6 +249,7 @@ impl Studio {
                 }
             },
         };
+        self.touch.did |= !matches!(held, Held::Mod(_));
         self.touch.grips.all.push(Grip {
             id: c.id,
             hit: s.hit,
@@ -322,13 +336,18 @@ impl Studio {
                 self.board_move(g.hit.action, play, &c);
                 Ok(())
             }
-            Held::Slot(_) | Held::Fine(_) | Held::Gate(..) => Ok(()),
+            Held::Ring => {
+                self.ring_follow(&c);
+                Ok(())
+            }
+            Held::Slot(_) | Held::Fine(_) | Held::Gate(..) | Held::Mod(_) => Ok(()),
         };
         self.touch.grips.all[n] = g;
         done
     }
     /// A finger that rests on one control wants to know what it is.
     pub(super) fn grip_rests(&mut self) {
+        self.slot_rests();
         let [g] = &self.touch.grips.all[..] else { return };
         let still = matches!(g.held, Held::Turn { .. }) && !g.moved;
         let long = self.touch.now.saturating_sub(g.first.at) >= crate::touch::gestures::LONG;
@@ -337,6 +356,24 @@ impl Studio {
         }
         if let Some(s) = self.touch_spot(g.id) {
             self.touch_ask(&s);
+        }
+    }
+    /// On a slot or a scene it opens the ring for it, and launches nothing.
+    fn slot_rests(&mut self) {
+        let now = self.touch.now;
+        let old = |g: &Grip| now.saturating_sub(g.first.at) >= crate::touch::gestures::LONG;
+        let still = |g: &Grip| matches!(g.held, Held::Slot(_)) && !g.moved && old(g);
+        let Some(n) = self.touch.grips.all.iter().position(still) else {
+            return;
+        };
+        if self.touch.grips.all.len() > 1 || self.touch.lone.is_some() {
+            return;
+        }
+        let g = &self.touch.grips.all[n];
+        let (hit, id) = (g.hit, g.id);
+        let at = (g.first.x + g.off.0, g.first.y + g.off.1);
+        if self.ring_open(&hit, at, Some(id)).unwrap_or(false) {
+            self.touch.grips.all[n].held = Held::Ring;
         }
     }
     /// How much of the whole way a movement is.
@@ -427,6 +464,17 @@ impl Studio {
                 }
             }
             Held::Gate(i, j) => self.slot_press(i, j, false),
+            Held::Mod(m) => {
+                self.mod_up(m, lifted);
+                Ok(())
+            }
+            Held::Ring => match lifted {
+                true => self.ring_lift(&c).unwrap_or(Ok(())),
+                false => {
+                    self.ring_undo(c.id);
+                    Ok(())
+                }
+            },
             Held::Key(_) => {
                 self.board_up(&c);
                 Ok(())
@@ -558,6 +606,7 @@ impl Studio {
             off: g.off,
             from: (x, y),
             at: (x, y),
+            frames: false,
             before: self.touch_before(),
         });
         let last = g.last;

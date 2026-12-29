@@ -754,6 +754,7 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        self.touch_loose(true);
         if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
@@ -1064,6 +1065,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         let done = self.release_all();
+        self.touch_loose(false);
         self.lane_over();
         self.strand_say_left();
         done

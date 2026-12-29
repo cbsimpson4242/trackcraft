@@ -186,15 +186,16 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     playhead(d, v, &axis, top + flag_h(), bottom);
     strands::chooser(d, v, axis.x, top, axis.w, bottom - top);
 }
-/// A finger gets a whole key or none, and scrolls to the others. The divider
-/// reaches up over the last row.
+/// A finger gets a whole key or none, and scrolls to the others, as with the
+/// ends of clips. The divider reaches up over the last row.
 fn whole(d: &mut Draw<'_>, first: usize, top: f32, bottom: f32) {
     let bottom = bottom - (room::LEAST - grip_h());
     let mut n = 0;
     d.hits.retain(|h| {
         n += 1;
         let rest = (h.y + h.h).min(bottom) - h.y.max(top);
-        let key = h.h >= 28. && h.h < 40.;
+        let end = matches!(h.action, Action::Left(..) | Action::Right(..));
+        let key = h.h >= 28. && h.h < 40. || end && rest < room::LEAST;
         n <= first || !room::on() || !key || rest >= h.h - 1.
     });
 }
