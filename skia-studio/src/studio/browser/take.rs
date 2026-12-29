@@ -177,6 +177,7 @@ pub(in crate::studio) fn sample(
     let bpm = timed.as_ref().map_or(120.into(), |(s, at)| s.bpm_at(*at));
     let plain = ClipSound {
         clip,
+        slot: Some(false),
         matter: Matter::Audio(t.media),
         swing: 0,
         bpm,

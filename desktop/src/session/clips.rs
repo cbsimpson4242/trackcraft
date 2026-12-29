@@ -235,7 +235,7 @@ impl Lane {
             .iter()
             .chain(self.slots.iter().flatten().flatten())
     }
-    pub(super) fn all_clips_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
+    pub(crate) fn all_clips_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
         self.clips
             .iter_mut()
             .chain(self.slots.iter_mut().flatten().flatten())

@@ -277,6 +277,25 @@ impl Track {
         }
         Cow::Owned(out)
     }
+    /// A clip of notes as plain stretches of the stored audio of its track, for
+    /// a track that has no notes from now on. Each is as silent as the clip is.
+    pub(in crate::session) fn written_out(&self, c: &Clip) -> Vec<Clip> {
+        let mut own = self.clone();
+        own.lane.slots = None;
+        own.lane.clips = vec![Clip {
+            silent: false,
+            off: false,
+            ..c.clone()
+        }];
+        let mut all = own.laid_out(true).into_owned();
+        for (k, x) in all.iter_mut().enumerate() {
+            (x.silent, x.off, x.notes) = (c.silent, c.off, None);
+            if k > 0 {
+                x.comment.clear();
+            }
+        }
+        all
+    }
     /// Cut away what other clips cover, where an edit between two frames of the
     /// timeline takes those away or cuts them. What was not heard before is not
     /// heard after it. Clips that are covered from their start on are muted.
@@ -299,6 +318,55 @@ impl Track {
         let seq = self.lane.sequence.as_ref()?;
         let (by, rounds) = away(seq, self.lane.swing, c)?;
         Some(c.shifted_back(-by, -rounds, seq.bpm, self.lane.swing))
+    }
+    /// A clip and the bars that it needs, away from its track: the notes as one
+    /// phrase at one tempo, and the clip on it, linked to nothing.
+    pub(in crate::session) fn single(&self, c: &Clip) -> Result<(Sequence, Clip)> {
+        if !self.lane.phrased() {
+            // A state of before the first edit has the same clip.
+            let here = self.lane.all_clips().position(|x| x == c);
+            let mut own = self.clone();
+            own.adopt()?;
+            let c = here.and_then(|k| own.lane.all_clips().nth(k).cloned());
+            let c = c.filter(|c| c.notes.is_some());
+            return own.single(&c.context("Select a clip of notes")?);
+        }
+        let (seq, swing) = (self.sequence()?, self.lane.swing);
+        let mut c = c.loose(seq.bpm, swing).unprinted();
+        c.takes = None;
+        let id = c.notes.as_ref().map(|v| v.phrase);
+        let p = *id
+            .and_then(|id| seq.phrase(id))
+            .context("Select a clip of notes")?;
+        let (a, b) = self
+            .needed(&seq, &c)
+            .context("Missing notes of a clip")?;
+        // A note goes on to its own end, and a repeat cuts it where it does here.
+        let all = seq.notes_in(&p).iter();
+        let inside = all.filter(|n| (a * BAR..b * BAR).contains(&n.tick));
+        let last = inside.map(|n| n.tick + n.len).max().unwrap_or(0);
+        let from = b * BAR;
+        let b = b.max(last.div_ceil(BAR).min(p.at + p.bars));
+        let mut own = Sequence::new(seq.bpm, b - a);
+        own.notes = seq.part(a * BAR, b * BAR);
+        own.notes.retain(|n| n.tick < from - a * BAR);
+        own.tidy();
+        own.phrases = vec![Phrase {
+            id: 1,
+            at: 0,
+            bars: b - a,
+            base: p.base + ((a - p.at) * BAR) as i32,
+        }];
+        let mut c = c.shifted(-(i64::from(a * BAR)), seq.bpm, swing);
+        let front = (a - p.at) * BAR;
+        if let Some(v) = &mut c.notes {
+            (v.phrase, v.link, v.over) = (1, 0, false);
+            if let Some(r) = &mut v.repeat {
+                r.from = r.from.saturating_sub(front);
+            }
+        }
+        c.start = 0;
+        Ok((own, c))
     }
     /// See `apart`.
     pub(in crate::session) fn apart(&self, c: &Clip) -> Option<(Sequence, Clip, i64)> {

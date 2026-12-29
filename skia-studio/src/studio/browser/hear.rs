@@ -64,7 +64,7 @@ impl Stage {
         let Some(t) = self.song.tracks.get(self.track) else {
             return Ok(None);
         };
-        let clips = t.lane.clips.iter().filter(|c| !c.is_blank() && !c.silent);
+        let clips = t.lane.clips.iter().filter(|c| !c.is_blank() && c.heard());
         // The one that plays now, or else the nearest.
         let away = |c: &&session::Clip| match c.start <= self.at && self.at < c.end() {
             true => 0,

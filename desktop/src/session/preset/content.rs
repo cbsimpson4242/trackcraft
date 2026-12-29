@@ -27,7 +27,8 @@ pub struct TrackSound {
 /// What a clip plays.
 #[derive(Clone)]
 pub enum Matter {
-    /// Nothing but its notes is of interest here.
+    /// Nothing but its notes is of interest here. They are one phrase, unless
+    /// the preset is from before clips had notes of their own.
     Notes(Box<Sequence>),
     Audio(Arc<Media>),
 }
@@ -35,6 +36,9 @@ pub enum Matter {
 pub struct ClipSound {
     /// Its places count in the audio or the notes below.
     pub clip: Clip,
+    /// It is as a slot keeps it, with its loop among the launch settings, or as
+    /// it lies in the arrangement. The first presets do not say so.
+    pub slot: Option<bool>,
     pub matter: Matter,
     pub swing: u8,
     /// The tempo it was made for.
@@ -112,9 +116,46 @@ fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
     }
     out
 }
+/// Every stretch of the media that a plain stretch of audio needs: what it
+/// plays, what its fades name, and what it was stretched from, so that it can be
+/// stretched again.
+fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
+    used.push((c.offset, c.offset + c.len));
+    used.extend([c.fade_in, c.fade_out].into_iter().flatten());
+    if let Some(w) = &c.elastic {
+        used.push(w.region());
+        used.extend(w.cached());
+    }
+}
+/// The same stretch after its audio went elsewhere.
+fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept: &dyn Fn(u64) -> bool) -> Clip {
+    let mut c = old.clone();
+    let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (place(a), place(b)));
+    c.offset = place(old.offset);
+    (c.fade_in, c.fade_out) = (pair(old.fade_in), pair(old.fade_out));
+    if let Some(w) = &mut c.elastic {
+        w.relocate(place);
+    }
+    c.follow(old, |at| place(old.offset) + at);
+    if let Some(o) = c.tag.as_mut().and_then(|t| t.onsets.as_mut()) {
+        for list in [&mut o.added, &mut o.removed] {
+            list.retain(|x| kept(*x));
+            list.iter_mut().for_each(|x| *x = place(*x));
+        }
+    }
+    c
+}
+/// Change every plain stretch of audio in a clip.
+fn each_piece(c: &mut Clip, f: impl Fn(&Clip) -> Clip) {
+    match &mut c.reel {
+        Some(r) => r.set(events::List::new(r.list().iter().map(f).collect())),
+        None => *c = f(c),
+    }
+}
 impl ClipSound {
-    /// A clip by itself, with as much audio as it needs. Its takes stay behind,
-    /// and what it plays of them comes along.
+    /// A clip by itself, with its own notes or its events and as much audio as
+    /// these need, and with its loop and its curves. Its takes stay behind, and
+    /// what it plays of them comes along. It is linked to nothing.
     pub fn of(s: &Session, track: usize, c: &Clip) -> Result<Self> {
         let t = s.tracks.get(track).context("Select a clip")?;
         ensure!(!c.is_blank() && c.len > 0, "Select a clip");
@@ -123,45 +164,25 @@ impl ClipSound {
         }
         let mut rack = s.rack(Owner::Track(track), Which::All)?;
         rack.left.clear();
-        let mut clip = c.clone().unprinted();
-        clip.takes = None;
-        let old = Clip {
-            takes: None,
-            ..c.clone()
-        };
+        let banked = t.lane.slots.iter().flatten().flatten().any(|x| x == c);
+        let slot = Some(banked && !t.lane.clips.contains(c));
         if let Ok(seq) = t.sequence() {
-            let swing = t.lane.swing;
             // Its beats count, at whatever tempos the song has them. A preset
             // has them at one, and lies along the map of the song it goes to.
-            let (c, old) = (&c.loose(seq.bpm, swing), old.loose(seq.bpm, swing));
-            clip = c.clone().unprinted();
-            clip.takes = None;
-            let from = seq.tick_at(c.offset, swing).round() as u32;
-            let to = seq.tick_at(c.offset + c.len, swing).round() as u32;
-            let mut own = Sequence::new(seq.bpm, (to.max(from + 1) - from).div_ceil(BAR));
-            own.notes = seq.part(from, to);
-            own.tidy();
-            clip.offset = 0;
-            clip.start = 0;
-            clip.len = c.len.min(own.frames());
-            (clip.fade_in, clip.fade_out, clip.elastic) = (None, None, None);
-            clip.follow(&old, |at| at);
+            let (own, clip) = t.single(c)?;
             return Ok(Self {
                 clip,
-                swing,
+                slot,
+                swing: t.lane.swing,
                 bpm: seq.bpm,
                 matter: Matter::Notes(Box::new(own)),
                 rack,
             });
         }
-        // The frames it plays, those its fades name, and what it was stretched
-        // from, so that it can be stretched again.
-        let mut used = vec![(c.offset, c.offset + c.len)];
-        used.extend([c.fade_in, c.fade_out].into_iter().flatten());
-        if let Some(w) = &c.elastic {
-            used.push(w.region());
-            used.extend(w.cached());
-        }
+        let mut clip = c.clone().unprinted().unlinked();
+        clip.takes = None;
+        let mut used = vec![];
+        clip.pieces().iter().for_each(|e| wanted(e, &mut used));
         used.iter_mut().for_each(|r| r.1 = r.1.min(t.media.frames));
         let pieces = joined(&mut used);
         let place = |at: u64| {
@@ -174,6 +195,7 @@ impl ClipSound {
             }
             before
         };
+        let kept = |at: u64| pieces.iter().any(|&(a, b)| (a..b).contains(&at));
         let mut reader = t.media.reader()?;
         let mut block = vec![0f32; 1 << 15];
         let media = create(String::new(), |out| {
@@ -187,22 +209,22 @@ impl ClipSound {
             Ok(())
         })?
         .media;
+        each_piece(&mut clip, |e| relocated(e, &place, &kept));
         clip.start = 0;
-        clip.offset = place(c.offset);
-        let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (place(a), place(b)));
-        (clip.fade_in, clip.fade_out) = (pair(c.fade_in), pair(c.fade_out));
-        if let Some(w) = &mut clip.elastic {
-            w.relocate(place);
-        }
-        clip.follow(&old, |at| place(c.offset) + at);
-        let bpm = s.bpm_at(c.start);
         Ok(Self {
             clip,
+            slot,
             swing: 0,
-            bpm,
+            bpm: s.bpm_at(c.start),
             matter: Matter::Audio(media),
             rack,
         })
+    }
+    /// Whether builds from before clips had content of their own would play it
+    /// as something else.
+    pub(super) fn deeper(&self) -> bool {
+        let c = &self.clip;
+        c.reel.is_some() || c.notes.as_ref().is_some_and(|v| v.repeat.is_some() || v.ring)
     }
     pub fn beats(&self) -> f64 {
         match self.clip.elastic.as_ref().and_then(|w| w.beats()) {
@@ -222,6 +244,7 @@ impl ClipSound {
             Matter::Audio(m) => Track::whole(name, m.clone()),
         };
         t.lane.clips = vec![self.clip.clone()];
+        t.adopt()?;
         Ok(t)
     }
 }
@@ -261,6 +284,7 @@ impl TrackSound {
             automation: vec![],
             pan_curve: vec![],
             curves: vec![],
+            strands: Default::default(),
             effect_print: None,
             has_appended_audio: false,
             // So does its place among other tracks.
@@ -328,17 +352,18 @@ impl Pattern {
         let seq = t.sequence()?;
         ensure!(seq.percussive(), "Select a clip of a drum machine");
         let base = base(&seq);
-        let Matter::Notes(own) = ClipSound::of(s, track, c)?.matter else {
-            bail!("Select a clip with notes");
-        };
-        let notes = own.notes.iter().filter_map(|n| {
+        let (own, c) = t.single(c)?;
+        // One round of what repeats, and nothing that the clip does not show.
+        let (from, to) = t.played(&own, &c).context("Select a clip with notes")?;
+        let part = own.part(from, to);
+        let notes = part.iter().filter_map(|n| {
             let key = n.key.checked_sub(base)?;
             (usize::from(key) < PADS).then_some(Note { key, ..*n })
         });
         let notes: Vec<Note> = notes.collect();
         ensure!(!notes.is_empty(), "This clip plays no pads");
         Ok(Self {
-            bars: own.bars,
+            bars: (to - from).div_ceil(BAR),
             swing: t.lane.swing,
             notes,
         })
@@ -418,6 +443,14 @@ fn take<T: serde::de::DeserializeOwned>(
 }
 
 impl Content {
+    /// The format of a file with this in it: the first one that says all of it,
+    /// so that earlier builds go on reading what they understand.
+    pub(super) fn format(&self) -> u32 {
+        match self {
+            Self::Clip(c) if c.deeper() => 2,
+            _ => 1,
+        }
+    }
     pub fn kind(&self) -> Kind {
         match self {
             Self::Rack(kind, _) => *kind,
@@ -486,6 +519,9 @@ impl Content {
             Self::Clip(c) => {
                 let mut out = c.rack.tree(freight)?;
                 out.insert("clip".into(), serde_json::to_value(&c.clip)?);
+                if let Some(slot) = c.slot {
+                    out.insert("slot".into(), slot.into());
+                }
                 out.insert("tempo".into(), serde_json::to_value(c.bpm)?);
                 out.insert("swing".into(), c.swing.into());
                 match &c.matter {
@@ -495,6 +531,9 @@ impl Content {
                     Matter::Notes(s) => {
                         out.insert("bars".into(), s.bars.into());
                         out.insert("notes".into(), serde_json::to_value(&s.notes)?);
+                        if let Some(p) = s.phrases.first().filter(|p| p.base != 0) {
+                            out.insert("base".into(), p.base.into());
+                        }
                     }
                 }
                 out
@@ -548,6 +587,10 @@ impl Content {
                 let bpm: tempo::Bpm = take(&mut map, "tempo", unknown)?;
                 let swing = take(&mut map, "swing", unknown).unwrap_or(0);
                 ensure!(bpm.playable() && swing <= 60, "Bad tempo");
+                let slot = match map.contains_key("slot") {
+                    true => take(&mut map, "slot", unknown)?,
+                    false => None,
+                };
                 let (matter, frames) = match map.remove("audio") {
                     Some(at) => {
                         let m = freight.find(&at)?;
@@ -558,11 +601,37 @@ impl Content {
                         let mut s = Sequence::new(bpm, take(&mut map, "bars", unknown)?);
                         s.notes = take(&mut map, "notes", unknown)?;
                         s.tidy();
+                        let base = match map.contains_key("base") {
+                            true => take(&mut map, "base", unknown)?,
+                            false => 0,
+                        };
+                        if let Some(v) = &mut clip.notes {
+                            // It is linked to nothing, and has one phrase.
+                            (v.phrase, v.link) = (1, 0);
+                            s.phrases = vec![clips::Phrase {
+                                id: 1,
+                                at: 0,
+                                bars: s.bars,
+                                base,
+                            }];
+                        }
                         ensure!(s.valid(), "Notes of this clip are out of range");
                         let frames = s.frames();
                         (Matter::Notes(Box::new(s)), frames)
                     }
                 };
+                // Content that repeats goes on behind the end of what there is.
+                let notes = match &matter {
+                    Matter::Notes(s) => Some(&**s),
+                    Matter::Audio(_) => None,
+                };
+                let loops = clip.loops() || clip.reel.is_some();
+                let room = if loops { MAX_FRAMES * 2 } else { frames };
+                let whole = clip.len <= MAX_FRAMES
+                    && clip.offset.checked_add(clip.len).is_some_and(|end| end <= room)
+                    && clip.valid_reel(frames)
+                    && (clip.reel.is_none() || notes.is_none())
+                    && clip.valid_view(notes, swing);
                 ensure!(
                     clip.len > 0
                         && automation::valid(&clip.curves)
@@ -573,14 +642,14 @@ impl Content {
                         && [clip.fade_in, clip.fade_out]
                             .into_iter()
                             .flatten()
-                            .all(|(a, b)| a < b && b <= frames)
-                        && clip.len <= frames
-                        && clip.offset <= frames - clip.len
+                            .all(|(a, b)| a < b && b <= room)
+                        && whole
                         && clip.valid_launch(),
                     "Settings of this clip are out of range"
                 );
                 Self::Clip(Box::new(ClipSound {
                     clip,
+                    slot,
                     matter,
                     swing,
                     bpm,
@@ -621,7 +690,7 @@ impl Content {
 impl Track {
     /// Bring a clip of a preset onto this track with everything that it has.
     fn lay(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
-        if from.takes_notes() || c.elastic.is_none() {
+        if from.takes_notes() || c.pieces().iter().all(|e| e.elastic.is_none()) {
             return self.graft(from, c);
         }
         // All the audio comes along, so that it can be stretched again.
@@ -631,14 +700,21 @@ impl Track {
         };
         let base = self.graft(from, &whole)?.offset;
         let mut clip = c.clone();
-        let to = |x: u64| x + base;
-        clip.offset = to(c.offset);
-        let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (to(a), to(b)));
-        (clip.fade_in, clip.fade_out) = (pair(c.fade_in), pair(c.fade_out));
-        clip.follow(c, |at| to(c.offset) + at);
-        if let Some(w) = &mut clip.elastic {
-            w.delay(base);
-        }
+        each_piece(&mut clip, |old| {
+            let mut e = relocated(
+                &Clip {
+                    elastic: None,
+                    ..old.clone()
+                },
+                &|x| x + base,
+                &|_| true,
+            );
+            e.elastic.clone_from(&old.elastic);
+            if let Some(w) = &mut e.elastic {
+                w.delay(base);
+            }
+            e
+        });
         Ok(clip)
     }
 }
@@ -729,7 +805,14 @@ impl Session {
                 at
             }
         };
-        let mut clip = self.tracks[track].lay(&from, &c.clip)?;
+        // Its loop is where such a place has it.
+        let own = &from.lane.clips[0];
+        let own = match (c.slot, to) {
+            (Some(true), Spot::Song(..)) => from.lane.for_lane(own),
+            (Some(false), Spot::Slot(..)) => from.lane.for_slot(own),
+            _ => own.clone(),
+        };
+        let mut clip = self.tracks[track].lay(&from, &own)?;
         clip.start = at;
         // Curves find the settings they move on this track.
         let known = automation::list(self, Owner::Track(track));
@@ -755,6 +838,7 @@ impl Session {
                 l.clips.push(clip);
                 let at = l.clips.len() - 1;
                 self.refit_here(track, at)?;
+                self.refit_events(track, &Default::default())?;
                 Some(at)
             }
             Spot::Slot(_, slot) => {

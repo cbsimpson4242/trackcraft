@@ -47,7 +47,7 @@ impl Track {
         Some((place(path.first), place(path.last)))
     }
     /// The part of its content that a clip plays, each bit of it once.
-    pub(super) fn played(&self, seq: &Sequence, c: &Clip) -> Option<(u32, u32)> {
+    pub(in crate::session) fn played(&self, seq: &Sequence, c: &Clip) -> Option<(u32, u32)> {
         let v = c.notes.as_ref()?;
         let p = seq.phrase(v.phrase)?;
         let path = Path::of(seq, self.lane.swing, c);

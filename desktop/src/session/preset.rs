@@ -38,8 +38,9 @@ pub use rig::Site;
 /// Without the dot.
 pub const SUFFIX: &str = "tcpreset";
 /// Files of a later version than this one cannot be used. More settings, kinds
-/// and fields do not need a new version.
-pub const FORMAT: u32 = 1;
+/// and fields do not need a new version. The second one has clips that loop their
+/// notes or have events. Only presets of those say so.
+pub const FORMAT: u32 = 2;
 /// The longest description. Whoever reads a library stops here.
 const MAX_HEAD: u64 = 1 << 20;
 const MAX_PARTS: usize = 1 << 13;
@@ -442,7 +443,7 @@ impl Preset {
         Ok(Self {
             head: Head {
                 trackcraft: "preset".into(),
-                format: FORMAT,
+                format: content.format(),
                 kind,
                 about,
                 devices: content.rack().map_or(vec![], Rack::names),

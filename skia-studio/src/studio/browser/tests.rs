@@ -12,6 +12,8 @@ use crate::{
 };
 use session::{hosted, preset::rack::Which};
 
+#[path = "tests/clips.rs"]
+mod clips;
 #[path = "tests/nested.rs"]
 mod nested;
 

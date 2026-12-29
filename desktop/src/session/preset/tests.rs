@@ -874,6 +874,145 @@ fn a_clip_of_audio_can_still_be_stretched() {
     }
     same_sound(&plain, &new, "stretched back");
 }
+/// Nothing in it knows of a linked clip, a take or a place on this computer.
+#[track_caller]
+fn alone(clip: &Clip) {
+    assert!(clip.takes.is_none());
+    assert!(clip.notes.as_ref().is_none_or(|v| v.link == 0));
+    assert!(clip.reel.as_ref().is_none_or(|r| r.link == 0));
+}
+#[test]
+fn a_clip_with_a_loop_brings_its_own_notes_and_nobody_elses() {
+    let bar = 96_000;
+    let mut s = with(keys());
+    s.bpm = 120.into();
+    let mut slow = melody();
+    slow.bpm = 120.into();
+    s.tracks[0] = sequence_track("Slow".into(), slow, Default::default(), 0, &[]).unwrap();
+    s.tracks[0].lane.clips = vec![Clip::blank()];
+    s.tracks[0].lane.sound.insert(None, Module::new(Dev::Gain)).unwrap();
+    s.tracks[0].lane.sound.enabled = true;
+    let id = s.tracks[0].lane.sound.modules[0].id;
+    let own = vec![note(0, 50, 200), note(480, 57, 1500), note(1400, 62, 900)];
+    s.lay_notes(0, bar, 2 * bar, own).unwrap();
+    s.lay_notes(0, 9 * bar, 10 * bar, vec![note(0, 90, 100)]).unwrap();
+    let at = |s: &Session| s.tracks[0].lane.clips.iter().position(|c| c.start == bar).unwrap();
+    let first = [(0, at(&s))];
+    s.loop_clips(&first, clips::Looping::Shown).unwrap();
+    s.resize_clips(&first, false, (bar * 5 / 2) as i64).unwrap();
+    let first = [(0, at(&s))];
+    let c = &mut s.tracks[0].lane.clips[first[0].1];
+    let (from, param) = (c.offset, 0);
+    let kind = Dev::Gain;
+    c.curves = vec![Curve {
+        param: Param::Module { module: id, kind, param },
+        label: "Turn".into(),
+        points: vec![
+            Point::new(from, 0.2, Shape::Linear),
+            Point::new(from + bar / 2, 0.8, Shape::Linear),
+        ],
+    }];
+    s.duplicate_clips(&first, true).unwrap();
+    let (t, at) = (&s.tracks[0], at(&s));
+    let all = t.lane.clips.iter().map(|c| (c.start, c.len, c.link()));
+    assert!(t.lane.linked_at(takes::Place::Clip(at)), "{:?}", all.collect::<Vec<_>>());
+    let made = ClipSound::of(&s, 0, &t.lane.clips[at]).unwrap();
+    let whole = Content::Clip(Box::new(made));
+    let Content::Clip(clip) = through(&whole) else {
+        panic!("no clip");
+    };
+    alone(&clip.clip);
+    let Matter::Notes(q) = &clip.matter else {
+        panic!("no notes")
+    };
+    assert_eq!((q.notes.len(), q.phrases.len()), (3, 1), "{:?}", q.notes);
+    // It sounds the same where it was, rounds, curve and all.
+    let mut only = s.clone();
+    only.tracks[0].lane.clips = vec![s.tracks[0].lane.clips[at].clone()];
+    let mut new = Session {
+        bpm: 120.into(),
+        master: s.master,
+        ..Session::default()
+    };
+    let (track, j, _) = new.put_clip(&clip, Spot::Song(None, bar)).unwrap();
+    assert_eq!((track, j), (0, Some(0)));
+    let c = &new.tracks[0].lane.clips[0];
+    assert!(c.loops() && c.len == only.tracks[0].lane.clips[0].len);
+    new.tracks[0].lane.volume = only.tracks[0].lane.volume;
+    same_sound(&only, &new, "looped clip");
+    // Twice on one track: independent of each other.
+    let (_, j, _) = new.put_clip(&clip, Spot::Song(Some(0), 6 * bar)).unwrap();
+    let j = j.unwrap();
+    new.transpose_clips(&[(0, j)], 12).unwrap();
+    let t = &new.tracks[0];
+    let first: Vec<u8> = t.notes_of(&t.lane.clips[0], u64::MAX).iter().map(|n| n.note.key).collect();
+    assert!(first.contains(&50) && !first.contains(&69), "{first:?}");
+    // In a slot the loop is among the launch settings, and back again.
+    new.put_clip(&clip, Spot::Slot(0, 2)).unwrap();
+    let slot = new.tracks[0].lane.slot(2).unwrap().clone();
+    assert!(slot.cue().looped, "{:?}", slot.cue());
+    let banked = ClipSound::of(&new, 0, &slot).unwrap();
+    assert_eq!((clip.slot, banked.slot), (Some(false), Some(true)));
+    let (_, j, _) = new.put_clip(&banked, Spot::Song(Some(0), 12 * bar)).unwrap();
+    assert!(new.tracks[0].lane.clips[j.unwrap()].loops());
+}
+#[test]
+fn clips_with_events_come_back_as_they_were() {
+    let s = events::sample::busy().unwrap();
+    let place = |s: &Session, i: usize| s.tracks[0].lane.clips[i].start;
+    for i in 0..s.tracks[0].lane.clips.len() {
+        let old = &s.tracks[0].lane.clips[i];
+        let made = ClipSound::of(&s, 0, old).unwrap();
+        let Content::Clip(clip) = through(&Content::Clip(Box::new(made))) else {
+            panic!("no clip");
+        };
+        alone(&clip.clip);
+        let Matter::Audio(m) = &clip.matter else {
+            panic!("no audio")
+        };
+        // No more of the recording than it needs.
+        assert!(m.frames < s.tracks[0].media.frames, "{i}");
+        let mut only = s.clone();
+        only.tracks.truncate(1);
+        only.tracks[0].lane.clips = vec![old.clone()];
+        only.tracks[0].lane.slots = None;
+        let mut new = only.clone();
+        new.tracks[0] = with(tone(0.1)).tracks.remove(0);
+        new.tracks[0].lane.clips.clear();
+        new.tracks[0].lane.volume = only.tracks[0].lane.volume;
+        let (track, j, _) = new.put_clip(&clip, Spot::Song(Some(0), place(&s, i))).unwrap();
+        assert_eq!((track, j), (0, Some(0)));
+        let c = &new.tracks[0].lane.clips[0];
+        let count = |c: &Clip| c.reel.as_ref().map(|r| r.list().len());
+        assert_eq!((count(c), c.loops(), c.len), (count(old), old.loops(), old.len));
+        same_sound(&only, &new, &format!("clip {i} with events"));
+        // And in a slot of another song.
+        let mut other = with(tone(0.1));
+        other.put_clip(&clip, Spot::Slot(0, 1)).unwrap();
+        let c = other.tracks[0].lane.slot(1).unwrap();
+        assert!(count(c) == count(old) && (c.cue().looped || !old.loops()));
+    }
+}
+#[test]
+fn earlier_builds_read_the_clips_that_they_understand() {
+    let dir = tempfile::tempdir().unwrap();
+    let format = |c: ClipSound| {
+        let path = dir.path().join("c.tcpreset");
+        let _ = std::fs::remove_file(&path);
+        let p = Preset::new(About::named("C"), &Content::Clip(Box::new(c))).unwrap();
+        p.write(&path, false).unwrap();
+        lines(&path).0["format"].as_u64().unwrap()
+    };
+    let mut s = with(keys());
+    let c = s.tracks[0].lane.clips[0].clone();
+    assert_eq!(format(ClipSound::of(&s, 0, &c).unwrap()), 1);
+    s.loop_clips(&[(0, 0)], clips::Looping::Shown).unwrap();
+    let c = s.tracks[0].lane.clips[0].clone();
+    assert_eq!(format(ClipSound::of(&s, 0, &c).unwrap()), 2);
+    let s = events::sample::busy().unwrap();
+    let c = &s.tracks[0].lane.clips[0];
+    assert_eq!(format(ClipSound::of(&s, 0, c).unwrap()), 2);
+}
 #[test]
 fn drum_patterns_fit_any_kit_and_curves_any_stretch() {
     let mut s = plays(instruments::factory(Inst::Drums).remove(0), vec![]);
@@ -1016,7 +1155,7 @@ fn older_and_later_files_load_and_keep_what_they_say() {
         }
     };
     let mut other = head.clone();
-    other["format"] = 2.into();
+    other["format"] = (FORMAT + 1).into();
     assert!(refused(&other, &body).contains("later version"));
     assert_eq!(peek(&path).unwrap_err().name, Some("Old".into()));
     let mut other = head.clone();

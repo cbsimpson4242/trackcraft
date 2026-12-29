@@ -131,6 +131,9 @@ impl Rack {
             })
     }
     /// Whether the page is open, which each window has for itself.
+    pub fn shown(&self) -> bool {
+        self.open
+    }
     pub fn opened(&mut self) -> &mut bool {
         &mut self.open
     }
