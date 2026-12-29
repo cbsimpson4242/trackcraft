@@ -172,6 +172,11 @@ impl Lane {
             r.off || c.off || c.rests_with(kit)
         })
     }
+    /// Whether a sound device of this chain is deactivated, by itself or with
+    /// one that it is in.
+    pub fn module_rests(&self, id: u16) -> bool {
+        rests(&self.sound, id)
+    }
     /// Its container as the engine sees it.
     pub(crate) fn rig_awake(&self) -> Option<Box<rig::Rig>> {
         let mut rig = self.rig.clone()?;

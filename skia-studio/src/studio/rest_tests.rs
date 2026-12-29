@@ -242,5 +242,40 @@ fn cards_of_deactivated_devices_say_so() -> Result<()> {
     assert_eq!(said(&mut a), before + 1);
     a.part_turn(Owner::Track(0), Part::Module(id))?;
     assert_eq!(said(&mut a), before);
+    // What is in it rests with it, and its card says so too. The list of
+    // devices, there as soon as one holds others, names the one turned off.
+    a.now.session.tracks[0].lane.chain.clear();
+    let l = &mut a.now.session.tracks[0].lane.sound;
+    let mut echo = Module::new(Kind::Echo);
+    echo.chains = vec![vec![Module::new(Kind::Lowpass)], vec![]];
+    echo.chains[0][0].id = 1;
+    l.modules = vec![echo];
+    a.tidy();
+    let sound = &a.now.session.tracks[0].lane.sound;
+    let (id, inner) = (sound.modules[0].id, sound.modules[0].chains[0][0].id);
+    assert_eq!(said(&mut a), before);
+    a.part_turn(Owner::Track(0), Part::Module(id))?;
+    assert_eq!(said(&mut a), before + 3);
+    let l = &a.now.session.tracks[0].lane;
+    assert!(l.module_rests(id) && l.module_rests(inner));
+    a.part_turn(Owner::Track(0), Part::Module(id))?;
+    a.part_turn(Owner::Track(0), Part::Module(inner))?;
+    assert_eq!(said(&mut a), before + 2);
+    let l = &a.now.session.tracks[0].lane;
+    assert!(!l.module_rests(id) && l.module_rests(inner));
+    // A container's card tells which of its layers rest: here, in the list of
+    // devices and on the layer's own card.
+    let l = &mut a.now.session.tracks[0].lane.sound;
+    let mut layers = Module::new(Kind::Layers);
+    layers.chains = vec![vec![Module::new(Kind::Layer), Module::new(Kind::Layer)]];
+    (1..)
+        .zip(&mut layers.chains[0])
+        .for_each(|(id, l)| l.id = id);
+    l.modules = vec![layers];
+    a.tidy();
+    let second = a.now.session.tracks[0].lane.sound.modules[0].chains[0][1].id;
+    let before = said(&mut a);
+    a.part_turn(Owner::Track(0), Part::Module(second))?;
+    assert_eq!(said(&mut a), before + 3);
     Ok(())
 }

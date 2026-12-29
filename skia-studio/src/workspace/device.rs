@@ -311,7 +311,7 @@ pub(super) fn graph(
             room,
         } => tuning::offset(d, &p, (*moved, *wanted, *room), accent, labels),
         Picture::Pad { x, y } => pad(d, &p, (*x, *y), &s.module, accent, small),
-        Picture::Parts(parts) => part_list(d, &p, parts, accent, small),
+        Picture::Parts(parts) => part_list(d, &p, parts, &s.module, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
             Kind::Vector => vector(d, s, &p, accent, labels),
@@ -850,7 +850,14 @@ fn pad(d: &mut Draw<'_>, p: &Plot, at: (f32, f32), m: &Module, accent: u32, smal
         }
     }
 }
-fn part_list(d: &mut Draw<'_>, p: &Plot, parts: &[(String, usize)], accent: u32, small: bool) {
+fn part_list(
+    d: &mut Draw<'_>,
+    p: &Plot,
+    parts: &[(String, usize)],
+    m: &Module,
+    accent: u32,
+    small: bool,
+) {
     let row = ((p.b - p.t) / parts.len().max(1) as f32).min(34.);
     if parts.is_empty() {
         let text = "No layers yet";
@@ -860,17 +867,21 @@ fn part_list(d: &mut Draw<'_>, p: &Plot, parts: &[(String, usize)], accent: u32,
     let top = (p.t + p.b - row * parts.len() as f32) / 2.;
     let at = |i: usize| top + (i as f32 + 0.5) * row;
     d.rect(trunk, at(0), 1., at(parts.len() - 1) - at(0), 0., FAINT);
+    // Layers are devices that can be deactivated, chains are not.
+    let mut layers = m.chains.iter().flatten().filter(|_| m.kind.layered());
     for (i, (name, count)) in parts.iter().enumerate() {
+        let rests = layers.next().is_some_and(|l| l.off);
+        let lit = *count > 0 && !rests;
         let y = d.py(at(i));
         d.rect(trunk, y, 14., 1., 0., FAINT);
-        d.circle(
-            trunk + 18.,
-            y + 0.5,
-            3.,
-            if *count > 0 { accent } else { FAINT },
-        );
-        d.text(trunk + 28., y, 11., name, TEXT);
+        d.circle(trunk + 18., y + 0.5, 3., if lit { accent } else { FAINT });
+        d.text(trunk + 28., y, 11., name, if rests { MID } else { TEXT });
+        if rests {
+            let long = d.measure(name, 11.);
+            rows::struck(d, trunk + 28., y, long);
+        }
         let text = match count {
+            _ if rests => "Deactivated".into(),
             0 => "Untouched".into(),
             1 => "1 device".into(),
             n => format!("{n} devices"),
@@ -878,7 +889,7 @@ fn part_list(d: &mut Draw<'_>, p: &Plot, parts: &[(String, usize)], accent: u32,
         let room = p.r - trunk - 36. - d.measure(name, 11.);
         let size = if small { 9. } else { 11. };
         if d.measure(&text, size) < room {
-            d.right(p.r - 4., y, size, &text, if *count > 0 { MID } else { DIM });
+            d.right(p.r - 4., y, size, &text, if lit { MID } else { DIM });
         }
     }
 }
@@ -1139,7 +1150,10 @@ pub(super) fn module_card(
     let Some(m) = track.sound.module(index) else {
         return;
     };
-    let on = m.on && !m.off && track.sound.enabled;
+    let top = &v.session.tracks[v.selected].lane;
+    // With what it is in, as the list of devices has it.
+    let rests = track.module_rests(m.id) || top.chain_rests(v.studio.way());
+    let on = m.on && !rests && track.sound.enabled;
     let open = Action::Device(Part::Open(index));
     frame(d, x, y, w, h, heat(v, open));
     let a = Action::Device(Part::Power(index));
@@ -1161,7 +1175,7 @@ pub(super) fn module_card(
         rows::struck(d, x + 66., y + 15., long);
     }
     let note = match (&track.sound.enabled, preset, m.routing) {
-        _ if m.off => "Deactivated",
+        _ if rests => "Deactivated",
         (false, ..) => "Track sound is off",
         (_, Some(name), _) => name,
         (_, _, Routing::Parallel) => "",
