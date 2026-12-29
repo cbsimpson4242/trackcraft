@@ -351,6 +351,7 @@ fn build(r: &mut Rows) {
     files(r);
     projects(r);
     editing(r);
+    hands::tools(r);
     markers(r);
     project_key(r);
     tracks(r);
@@ -651,7 +652,7 @@ fn tracks(r: &mut Rows) {
     }
     fn foldered(a: &Studio) -> Option<&'static str> {
         let own = a.now.session.tracks.get(a.now.track).is_some_and(|t| t.lane.folder != 0);
-        (a.arrange.folder.is_none() && !own).then_some("Select a folder first")
+        (a.arrange.folder.is_none() && a.group_here().is_none() && !own).then_some("Select a folder first")
     }
     fn mixable(a: &Studio) -> Option<&'static str> {
         some_track(a).or_else(|| a.capturing().then_some(TAKING))
@@ -1280,8 +1281,8 @@ fn launcher(r: &mut Rows) {
     r.section("Clip launcher: move", here, 0);
     r.add("launcher.previous", &["Left"], "Previous scene", "Choose the scene to the left, or the setting if one has the focus", G(Clips::Move(-1, 0))).loose(SHIFT);
     r.add("launcher.next", &["Right"], "Next scene", "Choose the scene to the right, or the setting if one has the focus", G(Clips::Move(1, 0))).loose(SHIFT);
-    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the track above. Whole scenes come before the first track", G(Clips::Move(0, -1))).loose(SHIFT);
-    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the track below", G(Clips::Move(0, 1))).loose(SHIFT);
+    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the row above, which is a track or a folder. Whole scenes come before the first one", G(Clips::Move(0, -1))).loose(SHIFT);
+    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the row below, which is a track or a folder", G(Clips::Move(0, 1))).loose(SHIFT);
     r.add("launcher.page-up", &["Page Up"], "Launcher tracks up", "Move up by as many tracks as are in view", G(Clips::Page(0, -1)));
     r.add("launcher.page-down", &["Page Down"], "Launcher tracks down", "Move down by as many tracks as are in view", G(Clips::Page(0, 1)));
     r.add("launcher.page-left", &["Shift+Page Up"], "Scenes left", "Move left by as many scenes as are in view", G(Clips::Page(-1, 0)));
@@ -1294,11 +1295,11 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.help", &["H"], "Clip launcher keys", "Show or hide the list of launcher keys", G(Clips::Help)).loose(SHIFT);
 
     r.section("Clip launcher: play", here, 0);
-    r.add("launcher.launch", &["Enter", "Keypad Enter"], "Launch, record or pin", "Launch this slot. An empty one records if its track is armed, or takes the selected clip", G(Clips::Enter(false)));
+    r.add("launcher.launch", &["Enter", "Keypad Enter"], "Launch, record or pin", "Launch this slot, or a folder's scene. An empty slot records if armed, or takes the selected clip", G(Clips::Enter(false)));
     r.add("launcher.scene", &["Shift+Enter", "Shift+Keypad Enter"], "Launch scene", "Launch the chosen scene on every track", G(Clips::Enter(true)));
-    r.add("launcher.stop", &["X"], "Stop launched clip", "Stop the launched clip on this track at the next launch point", G(Clips::Stop(false)));
+    r.add("launcher.stop", &["X"], "Stop launched clip", "Stop the launched clip on this track, or those of this folder, at the next launch point", G(Clips::Stop(false)));
     r.add("launcher.stop-all", &["Shift+X"], "Stop all launched clips", "Stop every launched clip at the next launch point", G(Clips::Stop(true)));
-    r.add("launcher.return", &["B"], "Return track to arrangement", "Stop the launched clip and follow the arrangement", G(Clips::Back(false)));
+    r.add("launcher.return", &["B"], "Return track to arrangement", "Stop the launched clip and follow the arrangement. On a folder, all its tracks do", G(Clips::Back(false)));
     r.add("launcher.return-all", &["Shift+B"], "Return all tracks to arrangement", "Stop every launched clip and follow the arrangement", G(Clips::Back(true)));
     r.add("launcher.arm", &["A"], "Arm track for slots", "Let empty slots of this track record", G(Clips::Arm)).loose(SHIFT);
     r.add("launcher.record", &["T"], "Record into slots", "Record into this scene, or the next free slot, on every armed track. Again to finish", G(Clips::Record(false)));
@@ -1306,7 +1307,7 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.overdub", &["O"], "Overdub notes", "Add the notes you play to the note clip that is playing, or stop adding", G(Clips::Overdub)).loose(SHIFT);
 
     r.section("Clip launcher: edit", here, 0);
-    r.add("launcher.copy", &["Ctrl+C"], "Copy slot or scene", "Copy the clip in this slot, or the whole scene", G(Clips::Copy)).loose(SHIFT);
+    r.add("launcher.copy", &["Ctrl+C"], "Copy slot or scene", "Copy the clip in this slot, or the scene. On a folder, only what its tracks have in it", G(Clips::Copy)).loose(SHIFT);
     r.add("launcher.cut", &["Ctrl+X"], "Cut slot or scene", "Copy the slot or scene and remove it", G(Clips::Cut)).loose(SHIFT);
     r.add("launcher.paste", &["Ctrl+V"], "Paste slot or scene", "Put the copied clip here, or the copied scene after this one", G(Clips::Paste)).loose(SHIFT);
     r.add("launcher.duplicate", &["Ctrl+D"], "Duplicate slot or scene", "Copy the clip to the next free slot, or the scene after itself", G(Clips::Duplicate)).loose(SHIFT);
@@ -1326,7 +1327,7 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.comment", &["Y"], "Comment on slot or scene", "Write about the clip in this slot, or about the scene", Run::Call(Studio::comment_edit))
         .loose(SHIFT)
         .when(|a| a.comment_refusal(&a.comment_here()));
-    r.add("launcher.arrange", &["P"], "Slot to arrangement", "Write one pass of this slot into the arrangement at the playhead", G(Clips::Arrange)).loose(SHIFT);
+    r.add("launcher.arrange", &["P"], "Slot to arrangement", "Write one pass of this slot, or of the scene of a folder, into the arrangement at the playhead", G(Clips::Arrange)).loose(SHIFT);
     r.add("launcher.pin", &["I"], "Arrangement clip to slot", "Put the selected arrangement clip into this slot", G(Clips::Pin)).loose(SHIFT);
 
     r.section("Clip launcher: settings", here, 0);
@@ -1854,6 +1855,7 @@ fn fixed(r: &mut Rows) {
     use Run::{List, Text};
     r.section("Typing", Context::Text, ANY);
     r.add("text.accept", &["Enter", "Keypad Enter"], "Accept text", "Keep what was typed", Text("\n"));
+    r.add("text.add", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Add typed amount to each", "In a field for a number of several things, add what was typed to the value of each. Elsewhere like Enter", Text(entry::ADD)).loose(0);
     r.add("text.cancel", &["Esc"], "Cancel typing", "Leave the field and change nothing", Text("\u{1b}")).repeats();
     r.add("text.erase", &["Backspace"], "Delete a character", "Delete the last character", Text("\u{8}")).repeats();
     r.section("Lists on the patch canvas", Context::Modules, ANY);
@@ -2167,6 +2169,9 @@ impl Studio {
         if self.capture(chord, repeat) {
             return Ok(());
         }
+        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+            return Ok(());
+        }
         let Some(i) = self.resolve(chord) else {
             return Ok(());
         };
@@ -2198,6 +2203,7 @@ impl Studio {
                 self.grid_key(k, repeat)
             }
             Run::Text(t) if self.entering() => self.entry_key(t),
+            Run::Text(entry::ADD) => self.library_text("\n"),
             Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
             _ => self.perform(i),
@@ -2675,6 +2681,9 @@ fn action_of(a: Action) -> Option<usize> {
     let clips = match a {
         Grid(Spot::Arm(_)) => Some(Clips::Arm),
         Grid(Spot::Stop(_)) => Some(Clips::Stop(false)),
+        Grid(Spot::GroupStop(_)) => Some(Clips::Stop(false)),
+        Grid(Spot::GroupBack(_)) => Some(Clips::Back(false)),
+        Grid(Spot::GroupFold(_)) => return registry().find("track.fold"),
         Grid(Spot::StopAll) => Some(Clips::Stop(true)),
         Grid(Spot::Back(_)) => Some(Clips::Back(false)),
         Grid(Spot::BackAll) => Some(Clips::Back(true)),
@@ -2730,6 +2739,10 @@ fn action_of(a: Action) -> Option<usize> {
     };
     match a {
         Action::Command(i) => Some(i as usize),
+        Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
+        Action::Hand(super::tools::Part::Layer(_, s)) => registry().find(s.command()),
+        Action::Hand(super::tools::Part::Back) => registry().find("view.zoom-back"),
+        Action::Hand(super::tools::Part::Strip) => None,
         _ => registry().list.iter().position(same),
     }
 }
@@ -2806,6 +2819,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 mod ahead;
 #[path = "clips/keys.rs"]
 mod contents;
+#[path = "tools/keys.rs"]
+mod hands;
 #[path = "events/keys.rs"]
 mod inside;
 #[path = "commands/lanes.rs"]

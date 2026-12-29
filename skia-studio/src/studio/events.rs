@@ -28,6 +28,7 @@ use std::{
 
 #[path = "events/pointer.rs"]
 mod pointer;
+pub(super) use pointer::strokes;
 pub use pointer::{fade_len, Stage, Zone, GRIP};
 #[cfg(test)]
 #[path = "events/tests.rs"]
@@ -504,7 +505,7 @@ impl Studio {
     }
     /// The place that keys are about, as a content frame: the cursor of the
     /// editor, or the playhead for events in the arrangement.
-    fn events_cursor(&self, s: &Scene) -> u64 {
+    pub(super) fn events_cursor(&self, s: &Scene) -> u64 {
         let at = match self.events_focused() {
             true => self.cursor as i64 - s.zero(),
             false => s.c.offset as i64 + self.wave.cursor.round() as i64,
@@ -512,7 +513,7 @@ impl Studio {
         at.max(0) as u64
     }
     /// Content frames in the first round of a loop.
-    fn events_fold(s: &Scene, at: u64) -> u64 {
+    pub(super) fn events_fold(s: &Scene, at: u64) -> u64 {
         s.c.reel.as_ref().map_or(at, |r| r.fold(at))
     }
     /// The next or last grid line from a content frame.
@@ -541,8 +542,19 @@ impl Studio {
         if !self.snap || self.midi.roll.mods.alt || song < 0. {
             return at.round() as i64;
         }
-        let beats = self.wave.grid_beats();
-        self.now.session.grid_line(song, beats) as i64 - s.zero()
+        let line = self.now.session.step_line(song, self.wave_grid());
+        let area = self.wave_area();
+        let per = self.wave.span.max(256.) / area.w.max(1.) as f64;
+        self.held_in(song, line, per) as i64 - s.zero()
+    }
+    /// The same for something that is dragged there from another frame.
+    fn events_from(&self, s: &Scene, from: u64, at: f64) -> i64 {
+        let song = s.zero() + from as i64;
+        if !self.snap_settings().relative || !self.snap || self.midi.roll.mods.alt || song < 0 {
+            return self.events_snap(s, at);
+        }
+        let to = s.zero() as f64 + at;
+        self.now.session.step_from(song as u64, to, self.wave_grid()) as i64 - s.zero()
     }
     pub(super) fn events_tick(&mut self) -> Result<()> {
         if let Some(picks) = self.events.coming.lock().ok().and_then(|mut c| c.take()) {
@@ -1411,9 +1423,11 @@ impl Studio {
             }
             Key::Grid(d) => {
                 self.wave.grid_step(turn(d));
+                self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Zoom(d) => {
+                self.view_keep(tools::Editor::Audio, true);
                 let at = self.wave.cursor;
                 self.wave.zoom(1.5f64.powi(-turn(d)), at, s.limits());
             }
@@ -1422,7 +1436,10 @@ impl Studio {
                 self.wave.whole = false;
                 self.wave.clamp(s.limits());
             }
-            Key::Whole => self.wave.whole = true,
+            Key::Whole => {
+                self.view_keep(tools::Editor::Audio, false);
+                self.wave.whole = true;
+            }
             Key::Help => self.events.help = !self.events.help,
             Key::Locate => {
                 let to = (s.zero() + cursor as i64).max(0) as u64;

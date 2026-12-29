@@ -33,7 +33,10 @@ const KEYS: [roll::Line; 60] = [
     (&["events.locate"], "Playhead to the cursor"),
     (&["events.next", "events.previous"], "Next event or point"),
     (&["events.extend-next", "events.extend-previous"], "Choose one more"),
-    (&["events.all"], "Choose all"),
+    (
+        &["events.all", "events.same-name", "events.same-color"],
+        "Choose all, same name or color",
+    ),
     (&["events.next-onset", "events.previous-onset"], "Next onset"),
     (&["events.lane-next", "events.lane-previous"], "Events, curves or onsets"),
     (&["events.later", "events.earlier"], "Move by the grid"),
@@ -160,6 +163,20 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     ghost(d, own, &stage);
     d.restore();
     onsets(d, v, own, &stage, &s, marks);
+    let spot = (area.x, area.y, area.w, area.h);
+    if let Some((a, b)) = v.arrange.range.filter(|_| v.arrange.on == arrange::On::Time) {
+        hands::marked(d, (axis.at(a as f64), axis.at(b as f64)), spot);
+    }
+    if let Some((all, knife)) = v.studio.events_mark() {
+        let all: Vec<f32> = all.into_iter().map(|t| stage.x(t as f64)).collect();
+        hands::plan(d, &all, knife, spot);
+    }
+    d.clip(area.x, area.y, area.w, area.h);
+    for e in v.studio.events_gone().iter().filter_map(|k| s.events().get(*k)) {
+        let (l, r) = (stage.x(e.start as f64), stage.x(e.end() as f64));
+        hands::gone(d, (l, area.y, r - l, area.h));
+    }
+    d.restore();
     cursors(d, v, &stage, &s, ruler);
     audio::working(d, v, ruler);
     put(d, Part::Ruler, ruler);
@@ -697,7 +714,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
         knob(Dial::Pitch, "Pitch", semitones(cents), cents != 0),
         knob(Dial::Formant, "Formant", semitones(formant), formant != 0),
         knob(Dial::Sense, "Onsets", format!("{}%  {found}", sense.unwrap_or(50)), false),
-        (go(Key::Grid(1)), "Grid", v.wave.grid_name().into(), false),
+        (go(Key::Grid(1)), "Grid", v.wave.grid_name(), false),
         knob(Dial::Strength, "Strength", format!("{}%", v.wave.strength), false),
         run(Key::Quantize, "Quantize", false),
         run(Key::Even, "One length", false),

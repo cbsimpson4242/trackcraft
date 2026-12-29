@@ -222,6 +222,13 @@ pub enum Command {
     /// Back to the arrangement, or silent, on one track or every launched one.
     Return(Option<usize>),
     Halt(Option<usize>),
+    /// The same for tracks from one to another: a slot, silence with `stop`, or
+    /// the arrangement.
+    Among {
+        tracks: (usize, usize),
+        slot: Option<usize>,
+        stop: bool,
+    },
     /// One transition on a frame that was chosen before.
     Plan {
         track: usize,
@@ -282,6 +289,14 @@ impl Playback {
     }
     pub fn halt(&self, track: Option<usize>) -> Result<()> {
         self.command(Command::Halt(track))
+    }
+    /// Launch a slot on the tracks from one to another that have it, or stop
+    /// what is launched there, or give them back. They all go together.
+    #[allow(dead_code)] // Classic has no folders in its grid.
+    pub fn among(&self, tracks: (usize, usize), slot: Option<usize>, stop: bool) -> Result<()> {
+        let any = |j: usize| (tracks.0..=tracks.1).any(|i| self.filled(Some(i), j));
+        ensure!(slot.is_none_or(any), "Empty slots");
+        self.command(Command::Among { tracks, slot, stop })
     }
     pub fn cancel(&self, track: usize) -> Result<()> {
         self.command(Command::Cancel(track))
@@ -546,6 +561,17 @@ impl Graph {
             }
         }
     }
+    /// The same on some tracks that lie together. No scene begins with that.
+    pub(super) fn open_among(
+        &mut self,
+        (first, last): (usize, usize),
+        slot: usize,
+        tx: &mpsc::Sender<Launch>,
+    ) {
+        for i in first..=last {
+            self.open_with(Some((Some(i), slot)), tx);
+        }
+    }
     /// Seed the random next actions.
     pub(super) fn seed(&mut self, seed: u64) {
         for (i, s) in self.sources.iter_mut().enumerate() {
@@ -629,6 +655,14 @@ impl Graph {
                     let wanted = track.is_none_or(|t| t == i);
                     if wanted && self.sources[i].deck.busy() {
                         self.launch(Some(i), None, stop, tx);
+                    }
+                }
+            }
+            Command::Among { tracks, slot, stop } => {
+                for i in tracks.0..=tracks.1 {
+                    let busy = self.sources.get(i).is_some_and(|s| s.deck.busy());
+                    if slot.is_some() || busy {
+                        self.launch(Some(i), slot, stop && slot.is_none(), tx);
                     }
                 }
             }

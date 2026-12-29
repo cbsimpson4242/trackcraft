@@ -621,6 +621,13 @@ fn later(id: &str) -> bool {
         "launcher.comment",
         "clips.",
         "sync.",
+        "tool.",
+        "snap.",
+        "range.",
+        "layers.",
+        "select.",
+        "notes.same-",
+        "text.add",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -872,6 +879,8 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
             let want = match k {
                 K::ESCAPE => Some("text.cancel"),
                 K::BACKSPACE => Some("text.erase"),
+                // Adds a number to each value in a field that has several.
+                K::RETURN | K::KP_ENTER if bits == CTRL => Some("text.add"),
                 K::RETURN | K::KP_ENTER => Some("text.accept"),
                 // The palette opens over a field too.
                 K::K if bits == CTRL => Some("help.palette"),

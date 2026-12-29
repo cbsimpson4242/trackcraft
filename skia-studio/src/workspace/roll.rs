@@ -6,7 +6,7 @@ use crate::{
     session::{expression::Lane, key::note_name, PPQ},
     studio::{
         clips::Title,
-        roll::{level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
+        roll::{deck::LANES, level, plural, tools::Act, Area, Frame, Key, Part, Roll, Way, Zone},
     },
 };
 
@@ -18,7 +18,7 @@ const THUMB: f32 = 9.;
 const CLOSE: f64 = 6.;
 
 /// Key list, shown over the notes. Keys come from the registry.
-const KEYS: [Line; 52] = [
+const KEYS: [Line; 58] = [
     (&["notes.tools"], "Note tools"),
     (
         &["notes.left", "notes.right", "notes.up", "notes.down"],
@@ -45,6 +45,10 @@ const KEYS: [Line; 52] = [
     ),
     (&["notes.toggle"], "Select or skip this note"),
     (&["notes.all", "notes.clear"], "Select all, or none"),
+    (
+        &["notes.same-pitch", "notes.same-octaves"],
+        "Select same pitch, in all octaves",
+    ),
     (&["notes.insert"], "Add a note"),
     (&["notes.delete"], "Delete notes"),
     (
@@ -91,6 +95,17 @@ const KEYS: [Line; 52] = [
         "Clip before or after",
     ),
     (&["notes.all-clips"], "All clips, or one"),
+    (&["layers.show"], "Selected clips together"),
+    (
+        &["layers.next", "layers.previous"],
+        "Next or previous layer",
+    ),
+    (
+        &["layers.hide", "layers.lock", "layers.others"],
+        "Hide, lock, lock others",
+    ),
+    (&["layers.keep"], "Keep the active layer"),
+    (&["layers.sound"], "Sound above the notes"),
     (
         &["notes.copy", "notes.cut", "notes.paste"],
         "Copy, cut, paste",
@@ -227,6 +242,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         h: lane_h,
     };
     let top = y + 3. + HEADING;
+    let wave = Area {
+        x,
+        y: top,
+        w: gw,
+        h: layers::SOUND,
+    };
+    let heard = !v.studio.layer_sounds().is_empty() && lane.y - top > 3. * layers::SOUND;
+    let top = if heard { top + wave.h + 2. } else { top };
     let grid = Area {
         x,
         y: top,
@@ -250,10 +273,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     notetools::ghosts(d, v, &f, &roll.tools.ghosts);
     notetools::ghosts(d, v, &f, &roll.around);
     loops(d, roll, &f, c);
-    notes(d, roll, &f, c, drums);
+    notes(d, v, &f, c, drums);
+    if heard {
+        layers::sounds(d, v, &f, wave);
+    }
     notetools::key_names(d, roll, &f);
     notetools::plans(d, roll, &f, c);
-    velocities(d, roll, &f, lane, c, v.playing);
+    hands::notes(d, v, &f);
+    velocities(d, v, &f, lane, c);
     if let Some(a) = release {
         notetools::releases(d, roll, &f, a, c);
         put(d, Part::Release, a);
@@ -426,9 +453,14 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
             base = mix(base, LIFT, 0.03);
         }
         let y = f.y(key);
+        let laned = layers::lane(roll, key).is_some();
+        if laned {
+            base = mix(ROLL_ROW, SHADE, f32::from(key % 2 == 0) * 0.3);
+        }
         for &(l, r, lit) in &spots {
             for (p, q, tonal) in &spans {
                 let (l, r) = (l.max(*p), r.min(*q));
+                let tonal = tonal.filter(|_| !laned);
                 let base = tonal.map_or(base, |k| notetools::face(k, key));
                 let base = if lit { base } else { mix(base, SHADE, 0.42) };
                 if r > l {
@@ -437,8 +469,9 @@ fn rows(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool, root: Opt
             }
         }
         // Octaves are always marked. Other rows need room for a rule.
-        if key % 12 == 0 || f.row >= 10. {
-            let ink = if key % 12 == 0 { OCTAVE } else { ROLL_LINE };
+        let octave = key % 12 == 0 && !laned;
+        if octave || f.row >= 10. {
+            let ink = if octave { OCTAVE } else { ROLL_LINE };
             let y = d.py(y + f.row) - uy;
             d.rect(first, y, end - first, uy, 0., ink);
         }
@@ -477,7 +510,9 @@ fn loops(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32) {
     }
     d.restore();
 }
-fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
+fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool) {
+    let roll = v.roll;
+    let own = roll.deck().own;
     let a = f.area;
     d.clip(a.x, a.y, a.w, a.h);
     let keys = f.keys();
@@ -488,15 +523,20 @@ fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
     };
     let hover = roll.hover.filter(|_| !roll.holding());
     // Selected notes go on top, in the same order hits are found.
-    for on in [false, true] {
+    // The active layer lies over the others.
+    let layered = roll.layered();
+    let turns = [(false, false), (false, true), (true, true)];
+    for (on, mine) in turns.into_iter().filter(|t| layered || t.1) {
         for i in 0..roll.notes().len() {
-            if roll.picked(i) != on {
+            let active = !layered || on || roll.notes()[i].ops.layer == own;
+            if roll.picked(i) != on || active != mine {
                 continue;
             }
             let n = roll.shown(i);
             if seen(&n) {
+                let c = layers::ink(v, &n, c);
                 let zone = hover.filter(|h| h.0 == i).map(|h| h.1);
-                match f.drums {
+                match f.is_hit(&n) {
                     true => notetools::hit(d, f, &n, c, on, zone.is_some()),
                     false => note(d, f, &n, notetools::named(roll, &n), c, drums, on, zone),
                 }
@@ -505,12 +545,16 @@ fn notes(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32, drums: bool) {
         }
     }
     if let Some(n) = roll.ghost() {
-        note(d, f, &n, notetools::named(roll, &n), c, drums, true, None);
+        let c = layers::ink(v, &n, c);
+        match f.is_hit(&n) && !f.drums {
+            true => notetools::hit(d, f, &n, c, true, false),
+            false => note(d, f, &n, notetools::named(roll, &n), c, drums, true, None),
+        }
     }
     if f.row >= 8. && !f.drums {
         for i in 0..roll.notes().len() {
             let n = roll.shown(i);
-            if seen(&n) {
+            if seen(&n) && !f.is_hit(&n) {
                 bend(d, roll, f, i, &n);
             }
         }
@@ -751,7 +795,8 @@ fn note(
     }
 }
 
-fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing: bool) {
+fn velocities(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
+    let (roll, playing) = (v.roll, v.playing);
     let (ux, uy) = d.unit();
     d.text(14., a.y + 8., 10., "Velocity", MID);
     let value = roll.focus().filter(|_| roll.holding());
@@ -784,7 +829,7 @@ fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         let n = roll.shown(i);
         if seen(&n) {
             let (x, top) = bar(d, &n);
-            let ink = note_face(c, n.velocity);
+            let ink = note_face(layers::ink(v, &n, c), n.velocity);
             let ink = if roll.picked(i) { TEXT } else { ink };
             d.rect(x, top, 2. * ux, base - top, 0., ink);
         }
@@ -808,7 +853,7 @@ fn velocities(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
             if on {
                 flag(d, (x, top));
             } else {
-                let ink = mix(note_face(c, n.velocity), LIFT, 0.3);
+                let ink = mix(note_face(layers::ink(v, &n, c), n.velocity), LIFT, 0.3);
                 d.rect(x, top, 6. * ux, 3. * uy, 0., ink);
             }
         }
@@ -882,10 +927,11 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
     let uy = d.unit().1;
     let w = GUTTER - 2.;
     d.clip(12., a.y, w, a.h);
-    let sounding = v.roll.sounding().map(i32::from);
+    let hits = v.roll.lane_sounding().is_some();
+    let sounding = v.roll.sounding().filter(|_| !hits).map(i32::from);
     let pointed = v.roll.point.map(|p| p.1 as i32);
     let tonal = v.roll.key_in_view().filter(|_| !drums);
-    for key in f.lines() {
+    for key in f.lines().filter(|k| *k < 128) {
         let y = f.y(key);
         let top = d.py(y);
         let h = (d.py(y + f.row) - top - if f.row >= 8. { uy } else { 0. }).max(uy);
@@ -932,6 +978,7 @@ fn keyboard(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool, root
             d.right(12. + w - spare + 3., mid, 9., &label, ink_on(face));
         }
     }
+    layers::names(d, v, f, (12., w));
     let area = Area { x: 12., w, ..a };
     put(d, Part::Keys, area);
     if f.drums {
@@ -1057,6 +1104,7 @@ fn pane(
     }
     let (title, linked) = match &sheet {
         Title::All => ("All clips".to_string(), false),
+        Title::Layers(n) => (format!("{n} clips"), false),
         Title::New => ("No clip".to_string(), false),
         Title::Clip(name, linked) => match name.is_empty() {
             true => ("Clip".to_string(), *linked),
@@ -1106,7 +1154,7 @@ fn pane(
         lines.push(("Velocity", loud));
     } else {
         let (tick, key) = roll.cursor;
-        let name = note_name(key, roll.key_at(tick));
+        let name = roll.row_name(key, tick);
         lines.push(("Cursor", format!("{name} {}", roll.meters.place(tick))));
         if let Some(chord) = roll.chord_name(v.playing) {
             lines.push(("Chord", chord));
@@ -1141,6 +1189,10 @@ fn pane(
     let foot = y + h - 6. - 5. * kh - 4. * gap;
     let step = 17.;
     let mut ry = y + 22. + step / 2.;
+    if let Title::Layers(_) = sheet {
+        layers::list(d, v, (x, y + 24., w), foot - 3.);
+        lines.clear();
+    }
     for (label, value) in &lines {
         if ry + step / 2. > foot - 3. {
             break;
@@ -1163,13 +1215,10 @@ fn pane(
     };
     let tool = if roll.select { "Select" } else { "Draw" };
     control(Key::Tool, x, 0., &format!("Tool {tool}"), roll.select);
+    let step = crate::session::ranges::Step::Beats(roll.grid as f64 / PPQ as f64);
     let grid = match roll.grid {
-        480 => "1/4",
-        240 => "1/8",
-        160 => "1/8 T",
-        120 => "1/16",
-        80 => "1/16 T",
-        _ => "1/32",
+        BAR => "Bar".into(),
+        _ => crate::studio::tools::grid::step_name(step),
     };
     let label = format!("{grid} {}", if roll.snap { "snap" } else { "free" });
     control(Key::Grid(1), right, 0., &label, false);
@@ -1270,6 +1319,7 @@ pub(super) fn key_list(
 pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let roll = v.roll;
     let name = |key: u8, tick: u32| match current(v).and_then(|(_, t)| hit_name(t, key)) {
+        _ if key >= LANES => roll.row_name(key, tick),
         Some(n) => format!("{} {n}", note_name(key, roll.key_at(tick))),
         None => note_name(key, roll.key_at(tick)),
     };
@@ -1320,6 +1370,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Some((tick, key)) => format!("Hear {}", name(key, tick)),
             None => "Hear this key".into(),
         },
+        Part::Ruler if roll.layered() => "Selected clips. Each note stays in its own".into(),
         Part::Ruler if !roll.parts.is_empty() => {
             "All clips of the track. Edits go to the clip under each note".into()
         }

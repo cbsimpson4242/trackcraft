@@ -14,6 +14,11 @@ use session::{
     transfer::{Clips, Tracks},
 };
 
+#[path = "tools/blocks.rs"]
+pub(super) mod blocks;
+#[path = "tools/lanes.rs"]
+pub(super) mod strokes;
+
 /// Parts of the arrangement that can be pointed at, besides clips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -31,6 +36,8 @@ pub enum Part {
     Height(usize),
     Fold(usize),
     Folder(usize),
+    /// A block of clips on the row of a folder: the row and its place there.
+    Block(usize, usize),
     /// Clears the track filter.
     Clear,
     /// Lanes with the takes of a track.
@@ -313,6 +320,10 @@ pub struct Arrange {
     /// A selected clip that a click with Ctrl may take out.
     toggled: Option<(usize, usize)>,
     held: Option<Held>,
+    /// The folder whose blocks the keys go through, and the one that the
+    /// pointer has a block of.
+    group: Option<u16>,
+    whole: Option<blocks::Whole>,
     /// Where the pointer was last, for scrolling at the edges.
     pub(super) pointer: (f32, f32),
     scrolled: Option<Instant>,
@@ -342,6 +353,8 @@ impl Default for Arrange {
             pull: None,
             toggled: None,
             held: None,
+            group: None,
+            whole: None,
             pointer: (0., 0.),
             scrolled: None,
         }
@@ -535,7 +548,8 @@ impl Studio {
                 .filter(|n| whole(&clips[*n]) && !used.contains(&(k, *n)))
                 .min_by_key(|n| n.abs_diff(j));
             let like = |x: &session::Clip| {
-                !x.is_blank() && ((x.offset, x.len) == (c.offset, c.len) || x.start == c.start)
+                let edge = x.start == c.start || x.end() == c.end();
+                !x.is_blank() && ((x.offset, x.len) == (c.offset, c.len) || edge)
             };
             let near = || clips.get(j).is_some_and(like).then_some(j);
             let found = (k, same.or_else(near)?);
@@ -648,7 +662,7 @@ impl Studio {
         a.on = On::Clips;
     }
     /// Clips that touch a stretch of time on some rows.
-    fn clips_within(
+    pub(super) fn clips_within(
         &self,
         (a, b): (u64, u64),
         tracks: impl Fn(usize) -> bool,
@@ -675,12 +689,18 @@ impl Studio {
                 Row::Folder(k) if s.folders[k].folded && self.arrange.filter.is_empty() => {
                     out.extend(s.folder_tracks(s.folders[k].id))
                 }
+                // One that is open, too, unless its tracks are meant as well.
+                Row::Folder(k) if a == b => out.extend(s.folder_tracks(s.folders[k].id)),
                 Row::Folder(_) => {}
             }
         }
         out.sort_unstable();
         out.dedup();
         out
+    }
+    /// Tracks in view, with those of folded folders.
+    pub(super) fn tracks_shown(&self) -> Vec<usize> {
+        self.tracks_between(0, self.arrange.rows.len())
     }
     fn track_line(&self) -> Vec<usize> {
         let rows = self.arrange.rows.iter();
@@ -695,7 +715,7 @@ impl Studio {
         if fine {
             return RATE as u64 / 1000;
         }
-        self.now.session.stretch_of(at, 0.25).round() as u64
+        self.now.session.stretch_of(at, self.snap_beats(at)).round() as u64
     }
     pub(super) fn editable(&self) -> Result<()> {
         ensure!(!self.live.running, "Stop the performance before editing");
@@ -819,17 +839,7 @@ impl Studio {
                 // The first step of a loose clip goes to the grid.
                 let to = match fine || !self.snap {
                     true => from as i64 + d as i64 * step as i64,
-                    false => {
-                        let line = self.grid(from as f64);
-                        match (line.cmp(&from), d > 0) {
-                            (std::cmp::Ordering::Greater, true) => line as i64,
-                            (std::cmp::Ordering::Less, false) => line as i64,
-                            _ => {
-                                let next = from as f64 + d as f64 * step as f64;
-                                self.grid(next) as i64
-                            }
-                        }
-                    }
+                    false => self.snap_beside(from, d) as i64,
                 };
                 let dt = to.max(0) - from as i64;
                 ensure!(dt != 0, "Already at the start");
@@ -852,11 +862,17 @@ impl Studio {
             Key::Track(d) => self.step_row(d, false),
             Key::MoreTracks(d) => self.step_row(d, true),
             Key::Clip(d) => {
+                if self.block_step(d, false)? {
+                    return Ok(());
+                }
                 self.arrange.clips.clear();
                 self.arrange.on = On::Clips;
                 self.step_clip(d)
             }
             Key::MoreClips(d) => {
+                if self.block_step(d, true)? {
+                    return Ok(());
+                }
                 let mut clips = self.picked();
                 self.step_clip(d)?;
                 clips.push((self.now.track, self.now.clip));
@@ -1460,12 +1476,15 @@ impl Studio {
     /// A press on a clip. True if the drag that follows is about clips.
     pub(super) fn arrange_press_clip(&mut self, a: Action, i: usize, j: usize) -> bool {
         let mods = self.midi.roll.mods;
-        // The one clip that is always selected counts once it was meant.
-        let meant = self.arrange.focus && self.arrange.on == On::Clips;
+        // The one clip that is always selected counts once it was meant, and
+        // several do while they are on the piano roll.
+        let several = !self.arrange.clips.is_empty();
+        let meant = (self.arrange.focus || several) && self.arrange.on == On::Clips;
         self.arrange.focus = true;
         self.arrange.lanes_of.focus = false;
         self.arrange.strands.focus = false;
         self.midi.sheet.slot = None;
+        (self.arrange.group, self.arrange.whole) = (None, None);
         let whole = matches!(a, Clip(..));
         self.arrange.folder = None;
         if whole && mods.shift && !mods.ctrl && (i, j) != (self.now.track, self.now.clip) {
@@ -1539,7 +1558,7 @@ impl Studio {
             false => vec![(i, j)],
         };
         let (first, last) = base.session.clip_span(&clips).unwrap_or((c.start, c.end()));
-        let start = self.grid((c.start as f64 + dt).max(0.)) as i64;
+        let start = self.snap_from(c.start, (c.start as f64 + dt).max(0.)) as i64;
         let dt = (start - c.start as i64)
             .max(-(first as i64))
             .min((MAX_FRAMES - last) as i64);
@@ -1567,13 +1586,18 @@ impl Studio {
         if let (Some(low), Some(high)) = (low, high) {
             dy = dy.clamp(-low, line.len() as i64 - 1 - high);
         }
+        if self.arrange.whole.is_some() {
+            // What a folder holds stays on its tracks.
+            dy = 0;
+        }
         let copy = self.midi.roll.mods.ctrl;
         let linked = copy && self.midi.roll.mods.shift;
         let ghost = (copy || dy != 0).then(|| {
             let s = &base.session;
             let to = |i: usize| {
-                let k = at(i).map_or(0, |p| p as i64 + dy);
-                line.get(k.max(0) as usize).copied().unwrap_or(i)
+                // Tracks in a folded folder keep what is theirs.
+                let k = at(i).map(|p| (p as i64 + dy).max(0) as usize);
+                k.and_then(|k| line.get(k)).copied().unwrap_or(i)
             };
             Ghost {
                 dt,
@@ -1608,7 +1632,8 @@ impl Studio {
         let Clip(i, j) = d.hit.action else {
             return Ok(false);
         };
-        if d.changed && self.clip_to_slot(d, (i, j))? {
+        let whole = self.arrange.whole.take();
+        if whole.is_none() && d.changed && self.clip_to_slot(d, (i, j))? {
             return Ok(true);
         }
         if let Some(g) = ghost {
@@ -1639,6 +1664,9 @@ impl Studio {
                 self.pick_clips(new);
             }
             return Ok(true);
+        }
+        if let Some(w) = whole {
+            return self.block_clicked(w, d.x);
         }
         let mods = self.midi.roll.mods;
         if mods.ctrl && mods.alt {
@@ -1678,6 +1706,9 @@ impl Studio {
         });
     }
     pub(super) fn arrange_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
+        if let Part::Block(row, n) = part {
+            return self.block_press(row, n, x, y);
+        }
         self.arrange.focus = true;
         if let Part::Strand(p) = part {
             return self.strand_press(p, x, y);
@@ -1943,12 +1974,10 @@ impl Studio {
                 self.say_range();
             }
             Grab::Draw { from, row, .. } => {
+                // A new clip may lie behind the end of the song.
+                let to = self.grid(spot.0);
                 let held = self.arrange.held.as_mut().unwrap();
-                held.grab = Grab::Draw {
-                    from,
-                    to: frame,
-                    row,
-                };
+                held.grab = Grab::Draw { from, to, row };
             }
             Grab::Flag(at) => {
                 let base = self.arrange.held.as_ref().unwrap().base.as_ref();

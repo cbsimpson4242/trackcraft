@@ -8,7 +8,7 @@ use crate::{
         device, envelope, events, inspector, launch, layout, mixer, modulation, pace, patch, piano,
         projects,
         roll::{self, Part},
-        sampler,
+        sampler, tools,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub enum Action {
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),
+    /// The strips of tools and of snapping.
+    Hand(tools::Part),
     /// The arrangement around its clips, the panel at the left, the mixer, and
     /// the row of open projects.
     Arrange(arrange::Part),

@@ -395,16 +395,14 @@ fn run() -> Result<()> {
             break;
         }
         let cursor = match app.hover {
-            _ if app.roll_pointer().or(app.wave_pointer()).is_some() => {
-                match app.roll_pointer().or(app.wave_pointer()) {
-                    Some(Pointer::Hand) => 1,
-                    Some(Pointer::Resize) => 2,
-                    Some(Pointer::Level) => 3,
-                    Some(Pointer::Move) => 4,
-                    Some(Pointer::Draw) => 5,
-                    Some(Pointer::Arrow) | None => 0,
-                }
-            }
+            _ if app.any_pointer().is_some() => match app.any_pointer() {
+                Some(Pointer::Hand) => 1,
+                Some(Pointer::Resize) => 2,
+                Some(Pointer::Level) => 3,
+                Some(Pointer::Move) => 4,
+                Some(Pointer::Draw) => 5,
+                Some(Pointer::Arrow) | None => 0,
+            },
             Some(
                 Action::Left(..)
                 | Action::Right(..)

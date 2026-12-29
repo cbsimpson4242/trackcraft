@@ -75,7 +75,7 @@ pub struct Lane {
     /// One that a controller has turned to, and since when.
     pub(super) turned: Option<(Bpm, Instant)>,
     /// Points as they are being dragged.
-    draft: Option<Vec<Point>>,
+    pub(super) draft: Option<Vec<Point>>,
     /// Where playback has to go on after the last change.
     moved: Option<Moved>,
     /// Where points of the last edit are now.

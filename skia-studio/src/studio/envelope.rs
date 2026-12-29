@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[path = "envelope/record.rs"]
 mod record;
+#[path = "tools/curve.rs"]
+pub(super) mod strokes;
 pub(super) use record::{one_move, Hold};
 
 pub const MODES: [&str; 4] = ["Read", "Touch", "Latch", "Write"];
@@ -331,7 +333,7 @@ impl Studio {
         let now = lanes.iter().find(|p| **p == self.envelope.param);
         now.or(lanes.first()).cloned()
     }
-    fn curve_points(&self) -> Vec<Point> {
+    pub(super) fn curve_points(&self) -> Vec<Point> {
         if self.on_tempo() {
             return self.tempo_points();
         }
