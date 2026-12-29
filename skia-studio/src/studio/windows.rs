@@ -97,7 +97,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 15],
+    open: [bool; 16],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -194,7 +194,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 15],
+            open: [false; 16],
             bounced: None,
             back: None,
             note: None,
@@ -629,6 +629,7 @@ impl Studio {
             container,
             &mut self.phones.open,
             &mut self.printer.page,
+            &mut self.prefs.display.open,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -1783,13 +1784,20 @@ impl Studio {
     }
     /// A point of one window as another one counts it.
     fn across(&self, from: usize, to: usize, x: f32, y: f32) -> Option<(f32, f32)> {
+        if !self.display_positions() {
+            // Nobody knows where the windows are, so the pointer stays in one.
+            return None;
+        }
         let place = |w: usize| self.windows.list[w].place.map(|p| (p.x as f32, p.y as f32));
         let ((ax, ay), (bx, by)) = (place(from)?, place(to)?);
         let (a, b) = (self.scale_of(from), self.scale_of(to));
         Some(((ax + x * a - bx) / b, (ay + y * a - by) / b))
     }
+    /// Units in which windows are placed, for one of the interface.
     fn scale_of(&self, w: usize) -> f32 {
+        let drawn = self.units_of(self.windows.list[w].id);
         match self.windows.here().0 == w {
+            _ if drawn.is_some() => drawn.unwrap_or(1.),
             true => self.prefs.shown,
             false => self.windows.list[w].shell.scale,
         }
@@ -1809,6 +1817,19 @@ impl Studio {
         self.settle_down();
         self.windows_settle();
         done
+    }
+    /// Ask about what is under the pointer in a window.
+    pub(super) fn window_look<R: Default>(
+        &mut self,
+        id: u32,
+        (x, y): (f32, f32),
+        f: impl FnOnce(&mut Self, f32, f32) -> R,
+    ) -> R {
+        let Some(w) = self.windows.at(id) else {
+            return R::default();
+        };
+        let area = self.area(w, x, y);
+        self.within(w, area, (x, y), f)
     }
     pub fn window_wheel(
         &mut self,
@@ -2426,7 +2447,8 @@ impl Studio {
     /// asked, unless it was somewhere that can still be seen.
     pub(super) fn window_corner(&self, kept: Option<(i32, i32)>) -> Option<(i32, i32)> {
         let screens = &self.windows.screens;
-        if screens.len() < 2 && self.windows.list.len() < 2 {
+        let alone = screens.len() < 2 && self.windows.list.len() < 2;
+        if alone || !self.display_positions() {
             return kept;
         }
         let seen = |s: &Screen, (x, y): (i32, i32)| {

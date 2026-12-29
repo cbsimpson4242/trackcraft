@@ -382,6 +382,13 @@ pub fn settings() -> Vec<(&'static str, &'static str, &'static str, &'static str
     out
 }
 
+impl Rig {
+    /// The ring around a knob is held.
+    pub(super) fn turns(&self) -> bool {
+        matches!(self.grab, Some(Grab::Amount { .. }))
+    }
+}
+
 impl Studio {
     // ------------------------------------------------------------- the place
 

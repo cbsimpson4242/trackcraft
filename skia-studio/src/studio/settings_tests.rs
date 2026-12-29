@@ -47,6 +47,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Monitors",
             "Controllers",
             "Network control",
+            "Display system",
             "Manual",
             "Tour",
             // These ask for text or need some first. See the browser's tests.

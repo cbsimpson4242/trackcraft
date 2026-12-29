@@ -1473,6 +1473,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         Exchange,
         Project,
         Settings,
+        Display,
         Takes,
         Recording,
         Clip,
@@ -1513,6 +1514,10 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         }
         if sheet == Project {
             a.shelf.settings.recent = vec!["/x/Song.tcs".into()];
+        }
+        if sheet == Display {
+            // With displays and windows for every list.
+            display_page::tests::known(&mut a, true);
         }
         a.desk.height = 740.;
         a.open_sheet(sheet)?;

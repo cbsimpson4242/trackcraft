@@ -2823,6 +2823,13 @@ pub(super) fn recall(path: &Path) -> Result<Patch> {
 // ---------------------------------------------------------------- project
 
 pub(super) const PAGE: Tab = Tab::Tools(11);
+impl Canvas {
+    /// A knob on it is held.
+    pub(super) fn turns(&self) -> bool {
+        let d = self.drag.as_ref();
+        d.is_some_and(|d| matches!(d.grab, Grab::Knob(..) | Grab::Amount(_)))
+    }
+}
 impl Studio {
     /// The canvas is on show.
     pub fn patch_ready(&self) -> bool {
@@ -2937,7 +2944,10 @@ impl Studio {
             true if self.panel.dock == 0. => f32::MAX,
             // Room for the row of modulators below the page.
             _ if self.panel.dock == 0. && self.sway_strip() => -modulation::STRIP,
-            _ if self.panel.dock == 0. && self.prefs.page && self.tab == Tab::Tools(0) => {
+            _ if self.panel.dock == 0.
+                && (self.prefs.page || self.prefs.display.open)
+                && self.tab == Tab::Tools(0) =>
+            {
                 -crate::workspace::SETTINGS
             }
             _ => self.panel.dock,

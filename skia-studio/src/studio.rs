@@ -28,6 +28,8 @@ pub(crate) mod control;
 pub mod controls;
 #[path = "studio/cue.rs"]
 pub mod cue;
+#[path = "studio/display_page.rs"]
+pub mod display_page;
 #[path = "studio/displays.rs"]
 pub mod displays;
 #[cfg(test)]
@@ -116,6 +118,9 @@ mod routing;
 mod saving;
 #[path = "studio/settings.rs"]
 pub mod settings;
+#[cfg(test)]
+#[path = "studio/sharp_tests.rs"]
+mod sharp_tests;
 #[cfg(test)]
 #[path = "studio/shell_tests.rs"]
 pub mod shell_tests;
@@ -1305,6 +1310,7 @@ impl Studio {
                 self.hosted.close();
                 self.shelf.page = false;
                 self.prefs.page = false;
+                self.prefs.display.open = false;
                 self.phones.open = false;
                 self.tape.page = false;
                 self.printer.page = false;

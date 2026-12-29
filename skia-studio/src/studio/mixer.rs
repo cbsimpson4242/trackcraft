@@ -225,6 +225,11 @@ impl Mixer {
             }
         }
     }
+    /// A pan or a send is held.
+    pub fn turns(&self) -> bool {
+        let g = self.grab.as_ref();
+        g.is_some_and(|g| matches!(g.part, Part::Pan(_) | Part::Send(..) | Part::Desk(_)))
+    }
     /// The insert that is dragged, and the place it would take.
     pub fn carried(&self) -> Option<(u16, u8, u8)> {
         let g = self.grab.as_ref()?;

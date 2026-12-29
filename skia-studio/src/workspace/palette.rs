@@ -122,7 +122,7 @@ pub(super) fn field(
     }
     if on {
         let end = d.px(left + d.measure(&shown, 13.) + 1.);
-        d.rect(end, cy - 8., 1., 16., 0., HOT);
+        d.caret(end, cy - 8., 16.);
     }
 }
 pub(super) fn thumb(

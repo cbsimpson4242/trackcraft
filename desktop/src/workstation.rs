@@ -4,6 +4,8 @@
 mod audio;
 #[path = "../../skia-studio/src/bridge.rs"]
 mod bridge;
+#[path = "../../skia-studio/src/display/mod.rs"]
+mod display;
 #[path = "../../skia-studio/src/paint.rs"]
 mod paint;
 #[path = "../../skia-studio/src/screens.rs"]
@@ -25,6 +27,7 @@ use sdl2::{
     mouse::{Cursor, MouseButton, SystemCursor},
     rect::Rect,
     video::{GLProfile, Window, WindowPos},
+    VideoSubsystem,
 };
 use skia_safe::{gpu, ColorType, Surface};
 use std::{
@@ -66,6 +69,7 @@ impl Viewport {
     /// `fixed` is the scale the user has chosen. It gives way where the window
     /// is too small for it, as nothing may fall off the edge. `least` is the
     /// smallest size of the interface at a scale of one.
+    #[cfg(test)]
     fn least(
         window: (u32, u32),
         drawable: (u32, u32),
@@ -73,11 +77,7 @@ impl Viewport {
         least: (f32, f32),
     ) -> Self {
         let (w, h) = (window.0.max(1) as f32, window.1.max(1) as f32);
-        let most = (w / least.0).min(h / least.1);
-        let scale = match fixed {
-            Some(s) => s.min(most).max(0.1),
-            None => most.clamp(0.1, (w / 1440.).min(h / 900.).max(1.)),
-        };
+        let scale = Self::room((w, h), fixed, least);
         let (width, height) = (w / scale, h / scale);
         Self {
             width,
@@ -85,6 +85,14 @@ impl Viewport {
             scale,
             sx: drawable.0 as f32 / width,
             sy: drawable.1 as f32 / height,
+        }
+    }
+    /// The scale that a window with so many points has room for.
+    fn room((w, h): (f32, f32), fixed: Option<f32>, least: (f32, f32)) -> f32 {
+        let most = (w / least.0).min(h / least.1);
+        match fixed {
+            Some(s) => s.min(most).max(0.1),
+            None => most.clamp(0.1, (w / 1440.).min(h / 900.).max(1.)),
         }
     }
 }
@@ -107,10 +115,18 @@ fn render_target(ctx: &mut gpu::DirectContext, size: (u32, u32)) -> Result<Surfa
     .context("No Skia OpenGL surface")
 }
 /// Keep the window as large as a fixed scale needs, as far as there is a screen
-/// for it. It grows at once if it is smaller.
-fn fit_window(window: &mut Window, fixed: Option<f32>, room: Option<Rect>, all: (f32, f32)) {
+/// for it. It grows at once if it is smaller. `unit` is how many units of SDL
+/// make a point.
+fn fit_window(
+    window: &mut Window,
+    fixed: Option<f32>,
+    room: Option<Rect>,
+    all: (f32, f32),
+    unit: f32,
+) {
     let want = |least: f32, small: u32, most: Option<u32>| {
-        let n = fixed.map_or(small, |s| (least * s).ceil() as u32);
+        let small = (small as f32 * unit).ceil() as u32;
+        let n = fixed.map_or(small, |s| (least * s * unit).ceil() as u32);
         n.min(most.unwrap_or(n))
             .max(small.min(most.unwrap_or(small)))
     };
@@ -134,21 +150,42 @@ fn fit_window(window: &mut Window, fixed: Option<f32>, room: Option<Rect>, all: 
         }
     }
 }
-/// Where the pointer is in the window, also during a drag from outside.
-fn pointer(w: &Window) -> (f32, f32) {
-    let (mut x, mut y) = (0, 0);
-    // SAFETY: writes two integers. Video is running while a window exists.
-    unsafe { sdl2::sys::SDL_GetGlobalMouseState(&mut x, &mut y) };
-    let (left, top) = w.position();
-    ((x - left) as f32, (y - top) as f32)
-}
 fn report(app: &mut Studio, r: Result<()>) {
     if let Err(e) = r {
         eprintln!("{e:#}");
         app.status = format!("{e:#}");
     }
 }
+/// Open the windows on the display system that suits, or on the other one if
+/// that fails.
+fn open_display(sdl: &sdl2::Sdl, app: &mut Studio) -> Result<(VideoSubsystem, screens::Screens)> {
+    let (facts, known) = display::look(app.display_wish());
+    let plan = display::choose::plan(&facts);
+    let (opened, outcome) = display::choose::first(plan, |system| {
+        display::prepare(system, &known);
+        let video = sdl.video().map_err(|e| anyhow!(e))?;
+        let attrs = video.gl_attr();
+        attrs.set_context_profile(GLProfile::Core);
+        attrs.set_context_version(3, 3);
+        attrs.set_alpha_size(8);
+        attrs.set_stencil_size(8);
+        attrs.set_double_buffer(true);
+        let screens = screens::Screens::open(&video, app, &known)?;
+        Ok((video, screens))
+    })?;
+    for (system, e) in &outcome.failed {
+        eprintln!("Display: {} did not open a window: {e}", system.name());
+    }
+    eprintln!(
+        "Display: {}, because {}",
+        outcome.system.name(),
+        outcome.why
+    );
+    app.display_opened(outcome);
+    Ok(opened)
+}
 fn run() -> Result<()> {
+    display::introduce();
     let path = std::env::args_os().nth(1).map(PathBuf::from);
     let mut app = Studio::new(path.as_deref())?;
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
@@ -177,14 +214,7 @@ fn run() -> Result<()> {
     app.load_keys(keys);
     app.help_welcome();
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
-    let video = sdl.video().map_err(|e| anyhow!(e))?;
-    let attrs = video.gl_attr();
-    attrs.set_context_profile(GLProfile::Core);
-    attrs.set_context_version(3, 3);
-    attrs.set_alpha_size(8);
-    attrs.set_stencil_size(8);
-    attrs.set_double_buffer(true);
-    let mut screens = screens::Screens::open(&video, &mut app)?;
+    let (video, mut screens) = open_display(&sdl, &mut app)?;
     let fonts = paint::Fonts::new()?;
     let cursors = [
         SystemCursor::Arrow,
@@ -203,6 +233,8 @@ fn run() -> Result<()> {
     text_input.stop();
     // The last key was a shortcut, whatever is held by the time its text comes.
     let mut shortcut = false;
+    let mut hold = display::input::Hold::default();
+    let mut drops = display::input::Drops::default();
     loop {
         if app.typing() != text_input.is_active() {
             if app.typing() {
@@ -220,9 +252,18 @@ fn run() -> Result<()> {
         }
         events.extend(pump.poll_iter());
         redraw |= screens.measure(&mut app);
+        events.retain(|e| !screens.title(e));
+        // The pointer is back from a drag that brought files.
+        let back = |e: &Event| matches!(e, Event::MouseMotion { .. });
+        for file in drops.take(events.iter().any(back), Instant::now()) {
+            let (x, y) = screens.pointer(app.window_focus());
+            let r = app.window_drop(x, y, &file);
+            report(&mut app, r);
+            redraw = true;
+        }
         for e in events {
             redraw = true;
-            let (id, scale, width, height) = screens.aim(&mut app, &e);
+            let (id, spot, width, height) = screens.aim(&mut app, &e);
             let m = sdl.keyboard().mod_state();
             app.modifiers(
                 m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD),
@@ -248,12 +289,22 @@ fn run() -> Result<()> {
                 Event::TextInput { text, .. }
                     if app.typing() && !shortcut && !m.intersects(Mod::LALTMOD | Mod::LCTRLMOD) =>
                 {
+                    screens.compose("");
                     app.type_text(&text)
+                }
+                // Not yet text: an input method still puts it together.
+                Event::TextEditing { text, .. } => {
+                    screens.compose(if app.typing() { &text } else { "" });
+                    Ok(())
+                }
+                Event::DropFile { filename, .. } if screens.wayland() => {
+                    drops.add(filename.into(), Instant::now());
+                    Ok(())
                 }
                 Event::DropFile { filename, .. } => {
                     // No motion is reported while something is dragged in.
-                    let (x, y) = pointer(screens.sdl(id));
-                    app.window_drop(x / scale, y / scale, Path::new(&filename))
+                    let (x, y) = screens.pointer(id);
+                    app.window_drop(x, y, Path::new(&filename))
                 }
                 // Every key goes through the registry in studio/commands.rs.
                 // Letters that play notes are taken by their place instead.
@@ -294,7 +345,18 @@ fn run() -> Result<()> {
                     x,
                     y,
                     ..
-                } => app.window_secondary(x as f32 / scale, y as f32 / scale),
+                } => {
+                    let (x, y) = spot.at(x as f32, y as f32);
+                    app.window_secondary(x, y)
+                }
+                // Marked words go into text, as in other programs.
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Middle,
+                    ..
+                } if app.typing() => {
+                    let words = screens.primary();
+                    app.type_words(&words)
+                }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Middle,
                     x,
@@ -302,7 +364,8 @@ fn run() -> Result<()> {
                     ..
                 } if !app.overlay() && !app.browser_over() => {
                     sdl.mouse().capture(true);
-                    app.window_middle(x as f32 / scale, y as f32 / scale)
+                    let (x, y) = spot.at(x as f32, y as f32);
+                    app.window_middle(x, y)
                 }
                 Event::MouseWheel { y, .. } if app.commenting() => {
                     app.comment_wheel(y as f32);
@@ -311,12 +374,19 @@ fn run() -> Result<()> {
                 Event::MouseWheel {
                     x,
                     y,
+                    precise_x,
+                    precise_y,
                     mouse_x,
                     mouse_y,
                     ..
                 } => {
-                    let at = (mouse_x as f32 / scale, mouse_y as f32 / scale);
-                    app.window_wheel(id, at, (x as f32, y as f32))
+                    let at = spot.at(mouse_x as f32, mouse_y as f32);
+                    let smooth = app.wheel_smooth(id, at);
+                    let exact = (precise_x, precise_y);
+                    match display::input::wheel((x, y), exact, smooth) {
+                        Some(by) => app.window_wheel(id, at, by),
+                        None => Ok(()),
+                    }
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
@@ -327,10 +397,21 @@ fn run() -> Result<()> {
                 } => {
                     sdl.mouse().capture(true);
                     app.wave_clicks(clicks);
-                    app.window_press(x as f32 / scale, y as f32 / scale)
+                    let (px, py) = spot.at(x as f32, y as f32);
+                    let r = app.window_press(px, py);
+                    if app.turning() && screens.holds(&app) {
+                        hold.ready((x as f32, y as f32));
+                    }
+                    r
                 }
-                Event::MouseMotion { x, y, .. } => {
-                    app.window_motion(id, x as f32 / scale, y as f32 / scale);
+                Event::MouseMotion {
+                    x, y, xrel, yrel, ..
+                } => {
+                    let by = (xrel as f32, yrel as f32);
+                    let lock = || screens.lock(id, &sdl.mouse());
+                    let (x, y) = hold.moved((x as f32, y as f32), by, lock);
+                    let (x, y) = spot.at(x, y);
+                    app.window_motion(id, x, y);
                     Ok(())
                 }
                 Event::Window {
@@ -352,7 +433,14 @@ fn run() -> Result<()> {
                         app.piano_blur();
                     }
                     sdl.mouse().capture(false);
-                    app.window_release()
+                    let r = app.window_release();
+                    if let Some(at) = hold.end() {
+                        screens.unlock(id, &sdl.mouse(), at);
+                        let (x, y) = spot.at(at.0, at.1);
+                        app.window_motion(id, x, y);
+                    }
+                    screens.mark(app.marked_words());
+                    r
                 }
                 _ => Ok(()),
             };
@@ -362,6 +450,8 @@ fn run() -> Result<()> {
             // Without a clipboard the words stay in this program.
             let _ = video.clipboard().set_clipboard_text(&text);
         }
+        // They wait a moment for the pointer, and not for the next event.
+        redraw |= drops.waiting();
         if app.finished() {
             break;
         }

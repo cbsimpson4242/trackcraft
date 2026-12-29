@@ -363,6 +363,7 @@ impl Studio {
             0 if self.shelf.page => self.project_tools(),
             0 if self.engine.open => self.engine_tools(),
             0 if self.wires.open => self.wires_tools(),
+            0 if self.prefs.display.open => self.display_page(),
             0 if self.prefs.page => self.settings_tools(),
             0 if self.phones.open => self.cue_tools(),
             0 => vec![
@@ -591,6 +592,7 @@ impl Studio {
                 || matches!(page, 4 | 7)
                 || self.engine_control(page, i)
                 || page == 0 && (self.prefs.page || self.phones.open || self.wires.open)
+                || page == 0 && self.prefs.display.open
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -623,6 +625,7 @@ impl Studio {
             (0, k) if self.shelf.page => self.project_tool(k, d)?,
             (0, k) if self.engine.open => self.engine_tool(k, d)?,
             (0, k) if self.wires.open => self.wires_tool(k, d)?,
+            (0, k) if self.prefs.display.open => self.display_tool(k, d)?,
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
             (0, 27) => self.open_cue()?,

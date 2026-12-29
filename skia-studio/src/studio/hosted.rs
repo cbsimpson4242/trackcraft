@@ -44,6 +44,7 @@ const LINGER: Duration = Duration::from_secs(20);
 /// How long a save waits for plug-ins to hand over their settings.
 const PATIENCE: Duration = Duration::from_secs(10);
 const NONE: &str = "Add a plug-in to this channel first";
+const NO_X11: &str = "This plug-in needs XWayland for its window, and that is not running. Its parameters are on the next pages here";
 /// Controllers that the page offers, the common ones first.
 const CONTROLLERS: [u8; 12] = [1, 129, 128, 11, 7, 10, 64, 74, 71, 2, 5, 130];
 
@@ -479,7 +480,11 @@ impl Studio {
                     tool(
                         G,
                         "Own window",
-                        if editing { "Open" } else { "Show" },
+                        match self.plugin_window_refusal(p.path()) {
+                            _ if editing => "Open",
+                            Some(why) => why,
+                            None => "Show",
+                        },
                         editing,
                     ),
                     tool("State", "Health", text, bad),
@@ -966,10 +971,13 @@ impl Studio {
             i.order(Job::CloseEditor);
             return Ok(());
         }
+        let wayland = self.plugin_beside_x();
+        ensure!(self.plugin_window_refusal(p.path()).is_none(), NO_X11);
         let place = plugins::Place {
             at: self.window_corner(p.window),
             scale: p.scale.map(|s| f64::from(s) / 100.),
-            ..plugins::Place::default()
+            wayland,
+            above: wayland && self.prefs.set.plugins_above,
         };
         let name = p.name();
         i.order(Job::Editor(place, name.clone()));

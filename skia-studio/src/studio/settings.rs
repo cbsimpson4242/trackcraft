@@ -111,7 +111,7 @@ impl Rows {
     }
 }
 /// The entry before or after one of a list whose ends meet.
-fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
     all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]
 }
@@ -152,6 +152,12 @@ pub struct Settings {
     pub toured: bool,
     /// Where presets are, and how the browser plays them.
     pub browser: browser::Wishes,
+    /// The display system from the next start on, and what is particular to it,
+    /// see `display_page.rs`.
+    pub display: crate::display::choose::Wish,
+    pub pointer: display_page::Pointer,
+    pub desktop_keys: bool,
+    pub plugins_above: bool,
     /// The windows of the program, see `displays.rs`.
     pub(super) windows: displays::Store,
     /// Written by a later version, and kept.
@@ -185,6 +191,10 @@ impl Default for Settings {
             language: String::new(),
             toured: false,
             browser: Default::default(),
+            display: Default::default(),
+            pointer: Default::default(),
+            desktop_keys: false,
+            plugins_above: true,
             windows: Default::default(),
             other: Map::new(),
         }
@@ -235,6 +245,7 @@ pub struct Prefs {
     /// Scale that the window has room for, and shows. The program tells.
     pub shown: f32,
     pub(super) journal: recovery::Journal,
+    pub(super) display: display_page::Sight,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -244,6 +255,7 @@ impl Default for Prefs {
             page: false,
             shown: 1.,
             journal: Default::default(),
+            display: Default::default(),
         }
     }
 }
@@ -375,6 +387,15 @@ impl Studio {
         self.status = "Interface scale follows the window".into();
         Ok(())
     }
+    pub(super) fn scale_turn(&mut self, d: i32) -> Result<()> {
+        self.prefer(|s| s.scale = turn(&SCALES, s.scale, d));
+        // How much of it there is room for is known with the next picture.
+        match self.prefs.set.scale {
+            0 => return self.scale_auto(),
+            n => self.status = format!("Interface at {n}%"),
+        }
+        Ok(())
+    }
     pub fn theme_step(&mut self, d: i32) -> Result<()> {
         self.prefer(|s| s.theme = turn(&theme::Theme::ALL, s.theme, d));
         self.status = format!("{} theme", self.prefs.set.theme.name());
@@ -397,7 +418,7 @@ impl Studio {
         self.status = "Settings   •   They apply at once   •   F1 returns to Session".into();
         Ok(())
     }
-    fn scale_text(&self) -> String {
+    pub(super) fn scale_text(&self) -> String {
         let shown = (self.prefs.shown * 100.).round() as u16;
         match self.prefs.set.scale {
             0 => format!("Auto • {shown}%"),
@@ -553,15 +574,7 @@ impl Studio {
                 let next = s.contrast as i32 + d;
                 s.contrast = next.clamp(*CONTRASTS.start() as i32, *CONTRASTS.end() as i32) as i8
             }),
-            (_, "Interface scale") => {
-                self.prefer(|s| s.scale = turn(&SCALES, s.scale, d));
-                // How much of it there is room for is known with the next picture.
-                match self.prefs.set.scale {
-                    0 => return self.scale_auto(),
-                    n => self.status = format!("Interface at {n}%"),
-                }
-                return Ok(());
-            }
+            (_, "Interface scale") => return self.scale_turn(d),
             (_, "Track height") => {
                 let mut rows = self.prefs.set.rows;
                 rows.step(d);
@@ -569,7 +582,7 @@ impl Studio {
             }
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
-            (_, "Fewer displays") => self.display_fold(),
+            (_, "Display system") => return self.open_display(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();

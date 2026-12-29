@@ -1034,7 +1034,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     } else {
         d.measure(&text, 12.) + 1.
     };
-    d.rect(a.x + 16. + caret, a.y + 30., 1., 14., 0., HOT);
+    d.caret(a.x + 16. + caret, a.y + 30., 14.);
     // Families of modules stand beside them.
     let a = match p.families() {
         None => a,
