@@ -248,6 +248,37 @@ fn a_held_chord_goes_on_under_hits() -> Result<()> {
     Ok(())
 }
 
+/// A kick that sweeps down through the note of the bass must not cancel what is
+/// left of that note before it.
+#[test]
+fn a_bass_goes_on_until_the_kick() -> Result<()> {
+    const BEAT: u64 = 12_000;
+    let kick = |i: u64| {
+        let t = (i % BEAT) as f32 / RATE as f32;
+        let sweep = 70. * t + 1.5 * (1. - (-40. * t).exp());
+        let body = (std::f32::consts::TAU * sweep).sin() * 0.3 * (-14. * t).exp();
+        let on = if i < BEAT { 0. } else { (t * 4000.).min(1.) };
+        (body + noise(i) * 0.25 * (-60. * t).exp()) * on
+    };
+    for hz in [82.4, 98., 110.] {
+        let source = session(|i| tone(hz)(i) * 0.25 + kick(i))?;
+        for len in if SLOW { &LENGTHS[1..2] } else { &LENGTHS[..] } {
+            let x = heard(&made(&source, Mode::Mix, &[Edit::Length(*len)])?)?;
+            // Two rounds of the note, moved up to where the kick begins.
+            let round = (2. * RATE as f64 / hz) as usize;
+            for beat in 2..15 {
+                let hit = (beat * BEAT * len / 192_000) as usize;
+                for back in (0..1_440).step_by(240) {
+                    let part = &x[hit - back - round..hit - back];
+                    let left = db(amplitude(part, hz) / 0.125);
+                    assert!(left > -4., "{hz} Hz, {len}, {beat}: {left} dB");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn a_voice_keeps_its_resonances_or_moves_them_as_set() -> Result<()> {
     let source = vowel(|_| 110., &[700., 1900.]);

@@ -48,8 +48,10 @@ pub(super) fn sizes(rate: u32) -> Sizes {
     }
 }
 
-/// How many times louder a partial must become to start afresh.
-const RISE: f32 = 2.;
+/// How many times the power a partial must gain to start afresh. One that was
+/// heard before keeps its phase, or it would meet itself turned around: a bass
+/// must not break off just before a kick that has the same note in it.
+const RISE: f32 = 12.;
 /// The same for a whole register, whose windows then end there.
 const BURST: f32 = 1.5;
 
