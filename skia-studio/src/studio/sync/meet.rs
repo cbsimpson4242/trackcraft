@@ -544,7 +544,7 @@ impl Studio {
                 return Ok(());
             }
         }
-        if self.capturing() {
+        if self.capturing() || self.master_rolling() {
             self.meet_waits(waited, "Another tempo waits until the recording ends");
             return Ok(());
         }
@@ -713,7 +713,9 @@ impl Studio {
 
     /// Whether something is under way that belongs to the playback that runs.
     fn meet_bound(&self) -> bool {
-        self.capturing() || self.live.running || self.live.take.is_some() || self.live.overdubbing()
+        let live = &self.live;
+        let taken = live.take.is_some() || live.overdubbing();
+        self.capturing() || self.master_rolling() || live.running || taken
     }
     /// Go on with the song as it is now on the same device, without a gap: from
     /// a beat of the session, or as soon as that can be. False if playback has

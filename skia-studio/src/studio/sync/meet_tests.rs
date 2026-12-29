@@ -645,5 +645,7 @@ fn a_loop_goes_round_on_the_beats_of_the_session() -> Result<()> {
 mod clips;
 #[path = "meet_hosted_tests.rs"]
 mod hosted;
+#[path = "meet_joint_tests.rs"]
+mod joint;
 #[path = "meet_lane_tests.rs"]
 mod lanes;
