@@ -7,6 +7,7 @@ use super::{
     windows::{Inset, Show, MOST, PANES},
     *,
 };
+use crate::audio::curves::Grid;
 use std::collections::BTreeMap;
 
 /// How a window shares its room.
@@ -62,6 +63,28 @@ pub struct Reading {
     #[serde(default)]
     pub right: bool,
 }
+/// The curve window as it was used last in a window: the lines of its grid, and
+/// which pictures its list shows. The curve belongs to a project and is not
+/// kept here.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sketch {
+    pub across: usize,
+    pub up: usize,
+    /// The sort of curves, by name. Empty for all.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sort: String,
+}
+impl Default for Sketch {
+    fn default() -> Self {
+        let Grid { across, up } = Grid::default();
+        Self {
+            across,
+            up,
+            sort: String::new(),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Glass {
     #[serde(default)]
@@ -72,6 +95,8 @@ pub struct Glass {
     pub piano: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<Reading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch: Option<Sketch>,
     pub panels: Vec<Panel>,
 }
 /// What is kept with the settings.
@@ -186,6 +211,7 @@ fn built_in(id: &str) -> Option<Vec<Glass>> {
         pane: 0,
         piano: false,
         help: None,
+        sketch: None,
         panels,
     };
     Some(all.into_iter().map(glass).collect())

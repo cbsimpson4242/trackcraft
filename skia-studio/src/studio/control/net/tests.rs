@@ -640,6 +640,11 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "lanes.show-setting",
         "events.split",
         "events.quantize",
+        "modulator.around",
+        "shape.edit",
+        "shape.choose",
+        "board.up",
+        "board.sort",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -691,6 +696,9 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "clips.export-track",
         "lanes.device",
         "events.bounce",
+        "shape.save",
+        "board.save",
+        "preset.save-curve",
         "plugin.look",
         "plugin.look-at-start",
         "plugin.add-folder",

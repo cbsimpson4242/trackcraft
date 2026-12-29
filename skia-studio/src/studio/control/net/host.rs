@@ -168,6 +168,8 @@ const KINDS: &[&str] = &[
     "Recording",
     "Take lanes",
     "Modulators",
+    "Drawn curves",
+    "Curve window",
     "Device graph",
     "Devices tab",
 ];

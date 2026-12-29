@@ -118,15 +118,17 @@ pub fn of_command(at: usize) -> Place {
 
 impl Studio {
     /// Lanes, events and takes have keys of their own while a clip or a track
-    /// stays selected. The help is about them then.
+    /// stays selected, and so has the curve window, which can lie over the
+    /// arrangement. The help is about them then.
     fn help_within(&self) -> Option<Place> {
         let first = *self.layers_below().first()?;
-        let own = matches!(first, Context::Strands | Context::Events | Context::Takes);
+        use Context::*;
+        let own = matches!(first, Strands | Events | Takes | Board);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
-        if self.overlay() || self.desk.help.manual.is_some() {
+        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() {
             return None;
         }
         if self.browsing() {

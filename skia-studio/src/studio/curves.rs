@@ -333,19 +333,39 @@ fn bend(p: &mut crate::audio::curves::Dot, limits: Limits, by: f32) -> Result<()
 }
 
 impl Board {
-    fn new(goal: Goal, title: String) -> Self {
+    fn new(goal: Goal, title: String, was: &displays::Sketch) -> Self {
+        // A later version may have more of either.
+        let part = |n: usize, usual: usize| match Grid::PARTS.contains(&n) {
+            true => n,
+            false => usual,
+        };
+        let usual = Grid::default();
+        let sort = Self::sorts().iter().position(|s| *s == was.sort);
         Self {
             goal,
             title,
             at: 0,
-            grid: Grid::default(),
+            grid: Grid {
+                across: part(was.across, usual.across),
+                up: part(was.up, usual.up),
+            },
             listing: false,
-            sort: 0,
+            sort: sort.unwrap_or(0),
             pick: 0,
             top: Cell::new(0),
             shown: Cell::new(1),
             held: None,
             list: RefCell::default(),
+        }
+    }
+    /// What the next one in the same window begins with.
+    fn sketch(&self) -> displays::Sketch {
+        let sorts = Self::sorts();
+        let sort = sorts.get(self.sort).filter(|_| self.sort > 0);
+        displays::Sketch {
+            across: self.grid.across,
+            up: self.grid.up,
+            sort: sort.map_or(String::new(), |s| (*s).into()),
         }
     }
     /// What the list can be narrowed to.
@@ -498,6 +518,10 @@ impl Studio {
         // It is gone after an undo, or after an edit in another window.
         goal.is_some_and(|g| there(&self.now.session, g))
     }
+    /// The curve of a window is still there.
+    pub(in crate::studio) fn curves_there(&self, b: &Board) -> bool {
+        there(&self.now.session, b.goal)
+    }
     /// The curve that has the focus on the page now on show.
     pub(in crate::studio) fn curves_here(&self) -> Option<Goal> {
         let track = self.now.track;
@@ -567,10 +591,14 @@ impl Studio {
     fn curves_open_at(&mut self, goal: Goal) -> Result<()> {
         self.release()?;
         self.hover = None;
+        // A list that waits for a word would lie below the window and keep the
+        // keys.
+        self.arrange.strands.finder = None;
+        self.envelope.finder = None;
         // The pictures come from the library.
         self.browser_start();
         let title = self.curves_title(goal);
-        self.desk.board = Some(Board::new(goal, title));
+        self.desk.board = Some(Board::new(goal, title, &self.desk.sketch));
         self.curves_say();
         Ok(())
     }
@@ -719,6 +747,7 @@ impl Studio {
                 b.sort = cycle(b.sort, by, Board::sorts().len());
                 (b.pick, b.listing) = (0, true);
                 b.top.set(0);
+                self.desk.sketch = b.sketch();
                 self.curves_say_pick();
                 return Ok(());
             }
@@ -771,6 +800,7 @@ impl Studio {
                         "up"
                     }
                 };
+                self.desk.sketch = b.sketch();
                 self.status = match next {
                     0 => format!("No grid {what}"),
                     n => format!("Grid of {n} parts {what}"),

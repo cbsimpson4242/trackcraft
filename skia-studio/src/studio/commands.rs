@@ -2280,6 +2280,8 @@ pub struct Desk {
     pub comment: Option<comment::Writing>,
     /// The window for drawn curves.
     pub board: Option<curves::Board>,
+    /// How it was used last in this window.
+    pub(super) sketch: displays::Sketch,
     pub(super) copied: Option<String>,
     /// They were copied just now, and the shared clipboard has yet to get them.
     pub(super) lends: bool,
