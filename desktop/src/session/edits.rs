@@ -459,7 +459,8 @@ impl Session {
         );
         let mut source = vec![0f32; c.len as usize * 2];
         let mut scratch = source.clone();
-        c.mix(&mut t.media.reader()?, c.offset, &mut source, &mut scratch)?;
+        let heard = self.spelled(t);
+        heard.lane.clips[clip].mix(&mut t.media.reader()?, c.offset, &mut source, &mut scratch)?;
         let map = self.sections();
         let bpm = tempo::at(&map, c.start).bpm_at(c.start);
         let zero = tempo::beat(&map, c.start as f64);
@@ -526,8 +527,9 @@ impl Session {
         progress: &Progress,
     ) -> Result<f32> {
         self.flat(track)?;
-        let (t, c) = self.clip(track, clip)?;
-        t.level_for(c, loudness, target, progress)
+        let (t, _) = self.clip(track, clip)?;
+        let heard = self.spelled(t);
+        t.level_for(&heard.lane.clips[clip], loudness, target, progress)
     }
 
     /// Print everything the clips of a track do between two frames into one
@@ -542,8 +544,9 @@ impl Session {
     ) -> Result<Printed> {
         let t = self.tracks.get(track).context("Select a track")?;
         self.flat(track)?;
+        let heard = self.spelled(t);
         ensure!(from < to && to <= MAX_FRAMES, "Select a range");
-        let inside = t.lane.clips.iter().filter_map(|c| c.slice(from, to));
+        let inside = heard.lane.clips.iter().filter_map(|c| c.slice(from, to));
         let inside: Vec<Clip> = inside.collect();
         ensure!(!inside.is_empty(), "No clips in this range");
         let len = to - from;
@@ -590,7 +593,7 @@ impl Session {
             ..Clip::default()
         };
         let mut clips = vec![];
-        for c in &t.lane.clips {
+        for c in self.turned(&t.lane.clips).iter() {
             clips.extend(c.slice(0, from));
             clips.extend(c.slice(to, MAX_FRAMES));
         }

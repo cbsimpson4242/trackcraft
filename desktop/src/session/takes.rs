@@ -566,10 +566,13 @@ impl Lane {
     }
 }
 
+/// Audio of its own cannot be up to chance.
+const UNWRITTEN: &str = "Write out what the operators of its events do first";
 impl Track {
     /// Give a clip a stack of takes, with what it plays now as the first one.
     fn stack(&mut self, c: &mut Clip) -> Result<()> {
         if c.comp().is_ok_and(|t| !t.flat) {
+            ensure!(!c.acting() || !c.loops(), UNWRITTEN);
             c.unroll();
             return Ok(());
         }

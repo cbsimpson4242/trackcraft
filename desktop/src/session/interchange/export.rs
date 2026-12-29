@@ -25,7 +25,7 @@ fn file_name(i: usize, name: &str) -> String {
 /// with its own level, fades and curves, and its instrument.
 fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     let t = s.tracks.get(track).context("Select a clip")?;
-    let mut c = t.lane.clips.get(clip).context("Select a clip")?.clone();
+    let mut c = s.turned(&t.lane.clips).get(clip).context("Select a clip")?.clone();
     c.silent = false;
     let mut one = Session {
         bpm: s.bpm,

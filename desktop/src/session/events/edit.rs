@@ -97,6 +97,12 @@ pub enum Op {
     Onsets(Mark),
     /// Events that were copied, from this frame on over what is there.
     Paste(Vec<Clip>, u64),
+    /// When they play, and how often.
+    Act(Operators),
+    /// The same as `Slice`, and every slice gets these operators.
+    Slices(Cut, Option<Cross>, Operators),
+    /// Other random choices for the whole clip.
+    Reseed,
 }
 /// Changes to the onsets of an event, at content frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,14 +295,19 @@ impl Track {
         );
         let list = List::new(events);
         let (link, takes) = (c.link(), c.takes.clone());
+        let mut seed = 0;
         if let Some(r) = &mut c.reel {
             r.set(list.clone());
+            // Nothing has to be said where nothing is up to chance.
+            r.seed = if list.acting() { r.seed } else { 0 };
+            seed = r.seed;
         }
         *self.lane.at_place_mut(p).context("Select a clip")? = c;
         if link != 0 {
             for c in self.lane.all_clips_mut().filter(|c| c.link() == link) {
                 if let Some(r) = &mut c.reel {
                     r.set(list.clone());
+                    r.seed = seed;
                     c.takes.clone_from(&takes);
                 }
             }
@@ -353,7 +364,7 @@ impl Session {
         let old = c.events().unwrap_or_default().to_vec();
         let mut sheet = Sheet::new(old.clone(), picks)?;
         ensure!(
-            !picks.is_empty() || matches!(op, Op::Open | Op::Paste(..)),
+            !picks.is_empty() || matches!(op, Op::Open | Op::Paste(..) | Op::Reseed),
             "Select an event first"
         );
         let mut c = c;
@@ -361,6 +372,9 @@ impl Session {
         let (events, picks) = sheet.sorted();
         if let Some(t) = c.takes.as_mut().filter(|t| !t.flat && !t.stretched) {
             t.follow_events(&old, &events)?;
+        }
+        if let Some(r) = c.reel.as_mut().filter(|r| r.seed == 0 || *op == Op::Reseed) {
+            r.seed = next.new_seed();
         }
         t.put_events(p, c, events)?;
         t.forget(super::carry::renders(&old))?;
@@ -409,7 +423,7 @@ impl Session {
                 }
             }
             Op::Split(at, cross) => split(t, s, |_| Ok(at.clone()), *cross)?,
-            Op::Slice(cut, cross) => {
+            Op::Slice(cut, cross) | Op::Slices(cut, cross, _) => {
                 let grid = match cut {
                     Cut::Grid(beats) => Some(self.grid_in(s.span(), zero, *beats)?),
                     _ => None,
@@ -429,11 +443,23 @@ impl Session {
                     })
                 };
                 split(t, s, find, *cross)?;
+                if let Op::Slices(_, _, ops) = op {
+                    act(s, *ops)?;
+                }
             }
+            Op::Act(ops) => act(s, *ops)?,
+            Op::Reseed => ensure!(
+                s.events.iter().any(|e| !e.acts().is_default()),
+                "No event of this clip has operators"
+            ),
             Op::Join | Op::Print => {
                 ensure!(
                     picks.len() > 1 || *op == Op::Print,
                     "Select two or more events"
+                );
+                ensure!(
+                    picks.len() < 2 || picks.iter().all(|&k| s.events[k].acts().is_default()),
+                    "Write out what the operators do first"
                 );
                 let alike = picks
                     .windows(2)
@@ -713,6 +739,11 @@ impl Session {
         }
         Ok(out)
     }
+}
+fn act(s: &mut Sheet, ops: Operators) -> Result<()> {
+    ensure!(ops.valid() && !ops.mute, "Invalid operators");
+    each(s, |e| e.tag_mut().ops = ops);
+    Ok(())
 }
 fn each(s: &mut Sheet, mut f: impl FnMut(&mut Clip)) {
     for (e, picked) in s.events.iter_mut().zip(&s.picked) {

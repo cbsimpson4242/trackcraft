@@ -12,10 +12,16 @@ use crate::{
     },
     studio::{
         clip::{decibels, pan_name, Slices},
-        events::{inside, points, Dial, Events, Key, Lane, Part, Scene, Stage, Zone, GRIP},
+        events::{
+            inside, on_slices, points, rate_name, Act, Dial, Events, Key, Lane, Part, Scene, Side, Stage,
+            Zone, GRIP,
+        },
         roll::Area,
     },
 };
+
+#[path = "events/signs.rs"]
+mod signs;
 
 const HEADING: f32 = 18.;
 const MARKS: f32 = 14.;
@@ -27,7 +33,7 @@ const TALL: f32 = 34.;
 const MOST: usize = 4_000;
 
 /// Key list, shown over the events. Keys come from the registry.
-const KEYS: [roll::Line; 60] = [
+const KEYS: [roll::Line; 74] = [
     (&["events.left", "events.right"], "Cursor by the grid"),
     (&["events.start", "events.end"], "Cursor to start or end"),
     (&["events.locate"], "Playhead to the cursor"),
@@ -80,6 +86,20 @@ const KEYS: [roll::Line; 60] = [
     (&["events.add", "events.bend"], "Add a point, bend behind it"),
     (&["events.point-up", "events.point-down"], "Raise or lower a point"),
     (&["events.point-up-fine", "events.point-down-fine"], "By a small step"),
+    (&["events.panel"], "Values or operators"),
+    (&["events.chance-up", "events.chance-down"], "Chance"),
+    (&["events.when-next", "events.when-previous"], "Condition"),
+    (&["events.passes-more", "events.passes-fewer"], "Passes in the pattern"),
+    (&["events.pass", "events.pass-switch"], "Mark a pass, switch it"),
+    (&["events.repeats-more", "events.repeats-fewer"], "Repeats"),
+    (&["events.rate-up", "events.rate-down"], "Repeat at a rate"),
+    (&["events.timing-up", "events.timing-down"], "Repeats speed up"),
+    (&["events.louder", "events.softer"], "Repeats grow louder"),
+    (&["events.plain"], "Remove operators"),
+    (&["events.seed"], "New seed"),
+    (&["events.write-out", "events.write-stretch"], "Write out all, or marked time"),
+    (&["events.slice-operators"], "Operators for slices"),
+    (&["events.fills"], "When fills play"),
     (&["events.name", "events.color"], "Name or colour"),
     (&["events.reset"], "Undo stretch or curve"),
     (&["events.loop", "events.bounce"], "Loop, or bounce to one file"),
@@ -149,6 +169,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.clip(area.x, area.y, area.w, area.h);
     boxes(d, own, &stage, &s, hue);
     waves(d, v, &stage, &s, t, hue);
+    signs::attacks(d, v, &stage, &s, &sections);
     tops(d, own, &stage, &s, hue);
     if own.lane.curved() {
         curves(d, own, &stage, &s, hue);
@@ -310,6 +331,10 @@ fn words(k: usize, e: &Clip) -> String {
     if e.silent {
         all.push("muted".into());
     }
+    let acts = e.acts();
+    if !acts.is_default() {
+        all.push(acts.summary());
+    }
     if e.level.gain != 1. {
         all.push(decibels(e.level.gain));
     }
@@ -356,6 +381,9 @@ fn tops(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
                 d.text(vl + 5., y, 10., &label, if on { TEXT } else { MID });
             }
         }
+        // Below the squares for the fades of a chosen event, or beside them.
+        let held = own.lane == Lane::Events && on;
+        signs::row(d, e, (vl, vr), a.y + if held { GRIP + 2. } else { 0. });
     }
 }
 fn fades(d: &mut Draw<'_>, g: &Stage, e: &Clip, ink: u32) {
@@ -652,8 +680,12 @@ fn cursors(d: &mut Draw<'_>, v: &View<'_>, g: &Stage, s: &Scene, ruler: Area) {
     d.restore();
 }
 
-/// Values and commands in three columns.
+/// Values and commands in three columns, below the names of the pages.
 fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (f32, f32, f32, f32)) {
+    let (y, h) = signs::pages(d, v, own, (x, y, w, h));
+    if own.panel == Side::Operators {
+        return signs::pane(d, v, own, s, (x, y, w, h));
+    }
     let e = own.picks.first().and_then(|k| s.events().get(*k));
     let map = e.and_then(|e| e.elastic.as_ref());
     // What it plays with once it is stretched or tuned, if it is not yet.
@@ -717,6 +749,14 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
         run(Key::Shuffle, "Shuffle", false),
         run(Key::Help, "Keys", false),
     ];
+    cells(d, v, rows, (x, y, w, h));
+}
+fn cells<const N: usize>(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    rows: [(Part, &str, String, bool); N],
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
     const COLUMNS: usize = 3;
     let gap = 4.;
     let count = rows.len().div_ceil(COLUMNS) as f32;
@@ -786,6 +826,7 @@ pub(super) fn strip(
     let (ux, uy) = d.unit();
     d.clip(b.l, b.y, b.r - b.l, b.h);
     let many = all.len() > MOST;
+    let heard = signs::heard(v, (i, k), c, seen);
     let mut last = f32::NEG_INFINITY;
     for p in all.iter().filter(|_| !many) {
         let e = &reel.list()[p.event];
@@ -803,6 +844,9 @@ pub(super) fn strip(
         }
         if on {
             d.wash(l, b.y, r - l, b.h, LIFT, 34);
+        }
+        if let Some(heard) = &heard {
+            heard.draw(d, &first, p, (b.y, b.h));
         }
         let edge = if on { TEXT } else { mix(b.body, ink, 0.9) };
         let n = if on { 2. } else { 1. };
@@ -829,6 +873,9 @@ pub(super) fn strip(
             let label = fit(d, &words(p.event, e), 9., r - l - 10.);
             d.text(l + 5., b.y + b.h - 7., 9., &label, if on { TEXT } else { MID });
         }
+        let held = on && own.lane == Lane::Events;
+        let r = r.min(b.r) - if held { GRIP + 4. } else { 0. };
+        signs::row(d, e, (l.max(b.l), r), b.y);
     }
     if keys {
         let s = Scene {
@@ -863,6 +910,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Dial::Sense => "Onset sensitivity of the chosen events: drag up or down",
             Dial::Strength => "How far quantizing moves starts: drag up or down",
             Dial::Cross => "Length of new crossfades: drag up or down",
+            Dial::Act(a) => signs::describe(a),
         },
         Part::Area | Part::Clip(..) => match (own.lane, own.hover.map(|h| h.2)) {
             (_, Some(Zone::Point(..))) => "Drag the point, right-click removes it",

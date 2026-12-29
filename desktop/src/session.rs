@@ -110,6 +110,11 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
+/// A project whose events have operators, with all of the above. An earlier
+/// version would play them all, every time.
+const ACTING: &[u8; 8] = b"TCSTUD04";
+/// Every form that this version reads.
+const FORMS: [&[u8; 8]; 4] = [MAGIC, PHRASED, EVENTED, ACTING];
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 const MAX_HEADER: u64 = 32 << 20;
 
@@ -761,6 +766,7 @@ impl Session {
             "Edit list too large"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
+            _ if self.has_acts() => ACTING,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,
@@ -786,11 +792,11 @@ impl Session {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
         ensure!(
-            !buf.starts_with(b"TCSTUD") || [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            !buf.starts_with(b"TCSTUD") || FORMS.contains(&&buf),
             "This project was saved by a newer version of TrackCraft"
         );
         ensure!(
-            [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            FORMS.contains(&&buf),
             "Not a TrackCraft desktop session"
         );
         input.read_exact(&mut buf)?;

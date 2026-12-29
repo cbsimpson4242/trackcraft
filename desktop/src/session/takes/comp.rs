@@ -401,6 +401,7 @@ impl Track {
     /// A stack for a clip with events: what it plays now is the first take, and
     /// goes on sounding until something else is chosen.
     pub(super) fn stack_events(&mut self, c: &mut Clip) -> Result<()> {
+        ensure!(!c.acting(), UNWRITTEN);
         c.unroll();
         let old = c.takes.take().filter(|t| {
             let inside = c.offset >= t.at && c.offset + c.len <= t.at + t.len;

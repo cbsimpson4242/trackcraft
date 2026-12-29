@@ -592,7 +592,7 @@ impl Studio {
                 && !told
                 && (&old.lane.slots, old.lane.follow) == (&new.lane.slots, new.lane.follow)
                 && old.lane.sequence == new.lane.sequence
-                && (base.play == s.play || !new.takes_notes());
+                && (base.play == s.play || !new.takes_notes() && !new.lane.acting());
             if !kept {
                 p.bank(i, old, new, s)?;
             }

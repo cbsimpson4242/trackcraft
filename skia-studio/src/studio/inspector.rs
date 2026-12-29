@@ -81,6 +81,10 @@ pub enum Field {
     Repeats,
     When,
     NoteMute,
+    /// Operators of the chosen events: a value, or the condition. The passes
+    /// that they play in are one row.
+    Event(Option<super::events::Act>),
+    EventTurn,
     // Devices
     Instrument,
     Preset,
@@ -152,7 +156,7 @@ struct Grab {
 }
 /// What an edit does to a value.
 #[derive(Clone, Debug, PartialEq)]
-enum Change {
+pub(super) enum Change {
     Step(i32, bool),
     Set(String),
 }
@@ -170,7 +174,7 @@ fn modulators(all: &Modulators) -> Vec<(Field, &'static str, String)> {
     all.list.iter().map(one).collect()
 }
 /// Whether all values are the same, and the first of them in words.
-fn agree<T: PartialEq>(
+pub(super) fn agree<T: PartialEq>(
     mut all: impl Iterator<Item = T>,
     show: impl Fn(&T) -> String,
 ) -> (String, bool) {
@@ -205,7 +209,7 @@ fn resting(off: bool, text: String) -> String {
     }
 }
 /// A typed number, with whatever unit was typed after it.
-fn number(text: &str) -> Result<(f64, String)> {
+pub(super) fn number(text: &str) -> Result<(f64, String)> {
     let text = text.trim().replace(',', ".").replace('−', "-");
     let end = text
         .find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c)))
@@ -416,6 +420,9 @@ impl Studio {
                 agree(all().map(|n| n.ops.mute), |m| on_off(*m)),
                 true,
             );
+        }
+        for (field, label, value, typed) in self.events_rows() {
+            row("Events", field, label, value, typed);
         }
         let note = |text: &String| match brief(text) {
             "" => "None".to_string(),
@@ -1044,6 +1051,7 @@ impl Studio {
             Field::Pitch => "A key such as C#4, or its number",
             Field::At => "Bar, beat and sixteenth, or ticks such as 960 ticks",
             Field::For => "Ticks. A beat has 480",
+            Field::EventTurn => "The passes that play, such as 1 3 4",
             _ if r.mixed => "Every selected one gets this value",
             _ => "",
         };
@@ -1138,6 +1146,8 @@ impl Studio {
                 | Field::Repeats
                 | Field::When
                 | Field::NoteMute
+                | Field::Event(_)
+                | Field::EventTurn
         )
     }
     pub(super) fn inspect_motion(&mut self, x: f32, y: f32) -> bool {
@@ -1352,6 +1362,7 @@ impl Studio {
                 | Field::NoteMute,
                 _,
             ) => return self.inspect_notes(f, &change),
+            (Field::Event(_) | Field::EventTurn, _) => return self.events_inspect(f, &change),
             _ => {}
         }
         let label = self.inspect_label(f);

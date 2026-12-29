@@ -8,8 +8,10 @@
 //! while the track is muted, so nothing depends on what can be heard.
 use super::{notes::Next, *};
 use session::{
+    events::Pass,
     follow,
     launcher::{boundary, settle, After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND},
+    notefx::{Play, Song},
     Clip, Section,
 };
 use std::collections::VecDeque;
@@ -97,10 +99,12 @@ impl Reel {
         }
     }
     /// Add a clip from source frame `offset` on, which is performance frame
-    /// `at`, through its own level and up to two ramps.
+    /// `at`, through its own level and up to two ramps. Its events play as
+    /// their operators have it in a `pass`.
     fn lay(
         &mut self,
         clip: &Clip,
+        pass: Option<&Pass>,
         at: u64,
         offset: u64,
         dst: &mut [f32],
@@ -111,8 +115,13 @@ impl Reel {
             let done = (i * BLOCK) as u64;
             let shape = |i: u64, gain: f32| faded(ramps, done + i, gain);
             let live = self.live.as_mut();
-            if !live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
-                clip.lay(&mut self.media, offset + done, dst, &mut scratch, shape)?;
+            if live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
+                continue;
+            }
+            let (media, at) = (&mut self.media, offset + done);
+            match pass {
+                Some(pass) => clip.lay_heard(pass, media, at, dst, &mut scratch, shape)?,
+                None => clip.lay(media, at, dst, &mut scratch, shape)?,
             }
         }
         Ok(())
@@ -231,6 +240,7 @@ struct Voice {
     /// See `Launch`.
     open: u64,
     cycle: u32,
+    bpm: Bpm,
     joined: bool,
     /// When its next action comes, if it has one.
     due: Option<u64>,
@@ -253,6 +263,27 @@ impl Voice {
             Some(at(age.checked_sub(r.since + 1)?))
         });
         all.map(|(age, r)| ((self.at + age) as i64 - r.since as i64, r))
+    }
+    /// What the operators of its events go by at `frame`.
+    fn pass<'a>(
+        &self,
+        frame: u64,
+        (play, sections, lap): (Play, &'a [Section], Option<Lap>),
+    ) -> Option<Pass<'a>> {
+        if !self.clip.acting() {
+            return None;
+        }
+        let (start, round) = self.rounds(frame.max(self.at)).next()?;
+        Some(Pass {
+            play,
+            sections,
+            from: self.clip.offset + round.from,
+            cycle: round.cycle,
+            round: 0,
+            at: start,
+            song: Song::new(start, lap),
+            bpm: Some(self.bpm),
+        })
     }
 }
 #[derive(Clone)]
@@ -283,6 +314,8 @@ pub(super) struct Deck {
     bank: Vec<Option<Arc<Clip>>>,
     follow: u8,
     pub quantum: Quantum,
+    /// What random choices and fills of its events go by.
+    pub play: Play,
     sections: Arc<[Section]>,
     state: State,
     rise: Option<u64>,
@@ -320,6 +353,7 @@ impl Deck {
             bank: bank(lane),
             follow: lane.follow,
             quantum: s.launch_quantum(),
+            play: s.play,
             sections: map,
             state: State::Arrangement,
             rise: None,
@@ -563,6 +597,7 @@ impl Deck {
                     from: e.from,
                     open: e.open,
                     cycle: e.cycle,
+                    bpm: e.bpm,
                     joined: e.joins,
                     due: None,
                     passed: 0,
@@ -797,6 +832,7 @@ impl Deck {
             range: (from, to),
             shift: self.shift,
             lap: self.lap,
+            song: (self.play, &self.sections),
             clips,
             reel,
             take: self.take.as_mut(),
@@ -828,7 +864,8 @@ impl Deck {
             Span {
                 range: (from, end),
                 shift: self.shift,
-                lap: None,
+                lap: self.lap,
+                song: (self.play, &self.sections),
                 clips,
                 reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
                 take: if old { None } else { span.take.as_deref_mut() },
@@ -981,6 +1018,7 @@ struct Span<'a> {
     shift: u64,
     /// The loop the timeline runs in.
     lap: Option<Lap>,
+    song: (Play, &'a [Section]),
     clips: &'a [Clip],
     reel: &'a mut Reel,
     take: Option<&'a mut Take>,
@@ -1016,7 +1054,7 @@ impl Span<'_> {
                     }
                     if self.audio {
                         self.reel
-                            .lay(c, a, offset, &mut self.dst[part(a, b)], ramps(a))?;
+                            .lay(c, None, a, offset, &mut self.dst[part(a, b)], ramps(a))?;
                     }
                 }
             }
@@ -1046,7 +1084,11 @@ impl Span<'_> {
                     match self.take.as_mut().filter(|t| t.slot == v.slot) {
                         _ if !self.audio => {}
                         Some(take) => take.lay(&v.clip, offset, dst, ramps(at))?,
-                        None => self.reel.lay(&v.clip, at, offset, dst, ramps(at))?,
+                        None => {
+                            let pass = v.pass(at, (self.song.0, self.song.1, self.lap));
+                            let pass = pass.as_ref();
+                            self.reel.lay(&v.clip, pass, at, offset, dst, ramps(at))?
+                        }
                     }
                     at = end;
                 }

@@ -45,6 +45,8 @@ mod cue_tests;
 #[cfg(test)]
 pub(crate) mod device_tests;
 #[cfg(test)]
+mod event_op_tests;
+#[cfg(test)]
 pub(crate) mod event_tests;
 #[cfg(test)]
 mod follow_tests;
@@ -687,7 +689,7 @@ impl Graph {
                 duck: lane.duck,
                 told: None,
                 reel: deck::Reel::new(media, live),
-                clips: t.laid().into_owned(),
+                clips: s.spelled(t).laid().into_owned(),
                 outside: None,
                 asleep: lane.rest.track,
                 hollow,

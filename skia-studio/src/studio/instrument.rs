@@ -1327,7 +1327,8 @@ impl Studio {
         if self.print_first(Self::inst_from_clip)? {
             return Ok(());
         }
-        let track = &self.now.session.tracks[self.now.track];
+        let s = &self.now.session;
+        let track = s.spelled(&s.tracks[self.now.track]);
         let media = track.sample(self.now.clip)?;
         let name = track.lane.name.clone();
         let mut seq = Sequence::new(self.now.session.bpm_at(self.cursor), 1);

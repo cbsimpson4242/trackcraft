@@ -26,6 +26,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "events/acts.rs"]
+mod acts;
+pub use acts::{on_slices, rate_name, Act, Side};
 #[path = "events/pointer.rs"]
 mod pointer;
 pub use pointer::{fade_len, Stage, Zone, GRIP};
@@ -99,6 +102,8 @@ pub enum Dial {
     Sense,
     Strength,
     Cross,
+    /// A value of their operators.
+    Act(Act),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -122,6 +127,12 @@ pub enum Key {
     Auto,
     Shape(i8),
     Copy,
+    /// What the panel beside the events shows.
+    Panel(i8),
+    /// The pass of the recurrence that `Turn` is about.
+    Pass(i8),
+    /// Operators that slices get.
+    OnSlices(i8),
     // Steps that go on while the key is held.
     /// By the grid, or finely.
     Move(i8, bool),
@@ -163,6 +174,14 @@ pub enum Key {
     Kit,
     Sampler,
     Bounce,
+    /// When events play, and one pass of their recurrence, or the chosen one.
+    When(i8),
+    Turn(Option<u8>),
+    Plain,
+    Reseed,
+    /// All that the clip plays, or the marked stretch of time.
+    WriteOut(bool),
+    Fills(i8),
 }
 impl Key {
     pub fn views(self) -> bool {
@@ -186,6 +205,9 @@ impl Key {
                 | Self::Auto
                 | Self::Shape(_)
                 | Self::Copy
+                | Self::Panel(_)
+                | Self::Pass(_)
+                | Self::OnSlices(_)
                 | Self::Dial(Dial::Strength | Dial::Cross, ..)
         )
     }
@@ -266,6 +288,10 @@ pub struct Events {
     /// A split makes a crossfade.
     pub auto: bool,
     pub help: bool,
+    pub panel: Side,
+    /// Marked pass of the recurrence, and what slices get.
+    pub pass: u8,
+    pub slices: u8,
     /// The curve or the edge that is on its way.
     pub draft: Option<Draft>,
     pub ghost: Option<(u64, u64)>,
@@ -898,6 +924,13 @@ impl Studio {
                 self.events.cross.len = CROSSES[to.clamp(0, CROSSES.len() as i32 - 1) as usize];
                 self.status = format!("Crossfades take {}", self.events_cross_text());
             }
+            Dial::Act(a) => {
+                let all = groups(&picks, &old, |e| Ok(a.turned(e.acts(), steps)))?;
+                self.status = a.say(&a.turned(first()?.acts(), steps));
+                let all = all.into_iter().map(|(o, k)| (k, Op::Act(o)));
+                self.events_live(base, &all.collect())?;
+                self.events.picks = picks;
+            }
         }
         Ok(())
     }
@@ -975,7 +1008,14 @@ impl Studio {
                 (!matches!(mode, Some(Mode::Stretch | Mode::Slice)))
                     .then_some("Formants need Stretch mode, gap filling needs Slice")
             }
-            Key::Move(..)
+            Key::Reseed | Key::WriteOut(false) if !s.c.acting() => {
+                Some("No event of this clip has operators")
+            }
+            Key::WriteOut(true) => self.events_stretch_refusal(),
+            Key::Plain if !self.events_acting(&s) => Some("These events have no operators"),
+            Key::When(_)
+            | Key::Turn(_)
+            | Key::Move(..)
             | Key::Trim(..)
             | Key::Slide(_)
             | Key::Fade(..)
@@ -1100,6 +1140,7 @@ impl Studio {
                     Dial::Sense | Dial::Strength => so_far as f32 / 2.,
                     Dial::Pan => so_far as f32 / 4.,
                     Dial::Cross => so_far as f32 / 10.,
+                    Dial::Act(a) => a.steps(so_far),
                 };
                 self.events_dial(dial, base, steps)?;
             }
@@ -1475,7 +1516,10 @@ impl Studio {
                     clip::Slices::Markers => Cut::Markers,
                     clip::Slices::Grid => Cut::Grid(self.wave.grid_beats()),
                 };
-                let op = Op::Slice(cut, self.events_auto());
+                let op = match on_slices(self.events.slices).1 {
+                    o if o.is_default() => Op::Slice(cut, self.events_auto()),
+                    o => Op::Slices(cut, self.events_auto(), o),
+                };
                 return self.events_op(true, op, "Slicing", "Sliced inside the clip");
             }
             Key::Join => return self.events_op(false, Op::Join, "Joining", "Events joined"),
@@ -1645,6 +1689,15 @@ impl Studio {
                 let label = if on { "Clip loop off" } else { "Loop what the clip shows" };
                 self.arrange_change(label, |s| s.loop_clips(&[(i, j)], what))?;
             }
+            Key::Panel(_)
+            | Key::Pass(_)
+            | Key::OnSlices(_)
+            | Key::When(_)
+            | Key::Turn(_)
+            | Key::Plain
+            | Key::Reseed
+            | Key::WriteOut(_)
+            | Key::Fills(_) => return self.events_act(k, &s),
             Key::Kit | Key::Sampler => return self.wave_kit_of(Cut::Events, k == Key::Sampler),
             Key::Bounce => return self.wave_consolidate(),
             // These are held, and never get here.
@@ -1795,6 +1848,8 @@ fn light(op: &Op) -> bool {
             | Op::Curve(..)
             | Op::Name(_)
             | Op::Color(_)
+            | Op::Act(_)
+            | Op::Reseed
     )
 }
 fn is_event(d: &Drag) -> bool {

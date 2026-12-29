@@ -215,7 +215,7 @@ impl Change {
                 let mask = o.mask ^ 1 << i;
                 ensure!(
                     mask & loops(o.cycles) != 0,
-                    "Keep one loop, or mute the note"
+                    "Keep one loop, or mute it"
                 );
                 o.mask = mask;
             }

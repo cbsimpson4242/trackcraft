@@ -2,7 +2,7 @@
 //! Commands for the events inside a clip of sound. They work in the editor on
 //! the Notes tab, and in the arrangement while events there have the keys. What
 //! each does is in `studio/events.rs`, and so are the reasons why it cannot.
-use super::super::events::{Dial, Key};
+use super::super::events::{Act, Dial, Key};
 use super::*;
 
 /// Ways to the events of a clip.
@@ -13,6 +13,8 @@ pub(super) fn ways(r: &mut Rows) {
     r.section("Arrangement: events in clips", Context::Arrange, 0);
     r.add("clips.events", &["Alt+I"], "Give keys to events", "Choose events inside the selected clip of sound with the keys. Esc gives the keys back", Run::Call(|a| a.events_enter()))
         .when(|a| a.events_enter_refusal());
+    r.add("clips.write-out", &[], "Write out operators in marked time", "Make plain events of what the operators play in the marked stretch, on the chosen tracks", Run::Event(Key::WriteOut(true)))
+        .when(|a| a.events_stretch_refusal());
 }
 
 #[rustfmt::skip]
@@ -118,6 +120,32 @@ pub(super) fn events(r: &mut Rows) {
     r.add("events.point-down", &["Down"], "Lower point of event", "Lower the chosen point by a fortieth, or half a semitone", E(Key::Level(-1, false)));
     r.add("events.point-up-fine", &["Shift+Up"], "Raise point of event slightly", "Raise the chosen point by a small step", E(Key::Level(1, true)));
     r.add("events.point-down-fine", &["Shift+Down"], "Lower point of event slightly", "Lower the chosen point by a small step", E(Key::Level(-1, true)));
+
+    r.section("Events: chance and repeats", here, 0);
+    let act = |a: Act, d: i8, fine: bool| E(Key::Dial(Dial::Act(a), d, fine));
+    r.add("events.panel", &["/", "Keypad /"], "Next page beside the events", "Show the values of the chosen events, or their operators", E(Key::Panel(1))).loose(SHIFT);
+    r.add("events.chance-up", &["Alt+L"], "Events play more often", "Raise the chance of the chosen events by a tenth", act(Act::Chance, 1, false));
+    r.add("events.chance-down", &["Alt+Shift+L"], "Events play less often", "Lower the chance of the chosen events by a tenth", act(Act::Chance, -1, false));
+    r.add("events.when-next", &["Alt+W"], "Next condition of events", "Always, first pass or not, on fills or not, or by whether the event before played", E(Key::When(1)));
+    r.add("events.when-previous", &["Alt+Shift+W"], "Previous condition of events", "Go through the conditions the other way", E(Key::When(-1)));
+    r.add("events.passes-more", &["Alt+B"], "Longer pattern of passes", "Raise the number of loop passes after which the pattern of the chosen events begins again", act(Act::Passes, 1, false));
+    r.add("events.passes-fewer", &["Alt+Shift+B"], "Shorter pattern of passes", "Lower the number of loop passes in the pattern of the chosen events", act(Act::Passes, -1, false));
+    r.add("events.pass", &["Alt+Z"], "Next pass of the pattern", "Mark the next of the eight loop passes for the switch", E(Key::Pass(1)));
+    r.add("events.pass-switch", &["Alt+Shift+Z"], "Switch the marked pass", "Let the chosen events play in the marked pass, or rest", E(Key::Turn(None)));
+    r.add("events.repeats-more", &["Alt+R"], "More repeats of events", "Start the chosen events once more inside their length", act(Act::Repeats, 1, false));
+    r.add("events.repeats-fewer", &["Alt+Shift+R"], "Fewer repeats of events", "Start the chosen events once less inside their length", act(Act::Repeats, -1, false));
+    r.add("events.rate-up", &["Alt+G"], "Longer steps between repeats", "Start the chosen events again at a steady rate, and take the next longer one", act(Act::Rate, 1, false));
+    r.add("events.rate-down", &["Alt+Shift+G"], "Shorter steps between repeats", "Take the next shorter rate, down to a number of repeats", act(Act::Rate, -1, false));
+    r.add("events.timing-up", &["Alt+S"], "Repeats speed up", "Bunch the repeats towards the end of the event", act(Act::Timing, 1, false));
+    r.add("events.timing-down", &["Alt+Shift+S"], "Repeats slow down", "Bunch the repeats towards the start of the event", act(Act::Timing, -1, false));
+    r.add("events.louder", &["Alt+U"], "Repeats grow louder", "Let the level of the repeats rise, or fall less", act(Act::Loudness, 1, false));
+    r.add("events.softer", &["Alt+Shift+U"], "Repeats fade", "Let the level of the repeats fall, or rise less", act(Act::Loudness, -1, false));
+    r.add("events.plain", &["Ctrl+Shift+O"], "Remove operators of events", "The chosen events play once in every pass again", E(Key::Plain));
+    r.add("events.seed", &["Ctrl+Shift+N"], "New seed for clip", "Let the random choices of this clip fall another way", E(Key::Reseed));
+    r.add("events.write-out", &["Ctrl+Shift+W"], "Write out operators", "Make plain events of all that the operators of this clip play, so that it can be kept and changed", E(Key::WriteOut(false)));
+    r.add("events.write-stretch", &["Ctrl+Shift+Q"], "Write out operators in the marked time", "Make plain events of what the operators play in the marked stretch only. The rest stays as it is", E(Key::WriteOut(true)));
+    r.add("events.slice-operators", &["Ctrl+Shift+I"], "Operators for slices", "Choose a chance or a number of repeats that slices get when they are cut", E(Key::OnSlices(1)));
+    r.add("events.fills", &["Ctrl+Shift+Y"], "Fills of the project", "Choose when the project plays fills, for conditions of notes and events", E(Key::Fills(1)));
 
     r.section("Events: names and view", here, 0);
     r.add("events.name", &["Alt+N"], "Name events", "Type a name for the chosen events", Run::Call(|a| a.events_name()))
