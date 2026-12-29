@@ -243,7 +243,13 @@ fn a_row_with_loops_links_lanes_and_a_curve_over_it_is_drawn() -> Result<()> {
     a.rebuild()?;
     a.strand_show(FIRST, Param::Pan)?;
     a.strand_cover()?;
-    for size in SIZES {
+    let mut low = 0;
+    // From high rows to those that show nothing but titles.
+    for (step, size) in (0..7).flat_map(|n| SIZES.map(|s| (n, s))) {
+        if step > 0 && size == SIZES[0] {
+            a.arrange.focus = true;
+            key(&mut a, "Ctrl+[")?;
+        }
         look(&mut a, size);
         let n = a.arrange.strands.seen.iter().position(|s| s.place.cover);
         let n = n.context("no curve over the clips")?;
@@ -256,7 +262,13 @@ fn a_row_with_loops_links_lanes_and_a_curve_over_it_is_drawn() -> Result<()> {
             c.y = c.y.min(p.y);
             c.h = end - c.y;
         }
-        assert!(h.y > c.y + 8. && h.y + h.h <= c.y + c.h + 6., "{h:?} {c:?} {size:?}");
+        if crate::workspace::title_of(c.h).is_none() {
+            // All title, and all of it under the curve.
+            assert!(h.y <= c.y && h.h >= c.h - 1., "{h:?} {c:?} {size:?}");
+            low += 1;
+            continue;
+        }
+        assert!(h.y > c.y + 8. && h.h > 10. && h.y + h.h <= c.y + c.h + 6., "{h:?} {c:?} {size:?}");
         assert_eq!(a.hit(c.x + 40., c.y + 5.).unwrap().action, Clip(0, 0));
         let edge = a.hit(c.x + 1., c.y + 5.).unwrap().action;
         assert_eq!(edge, Left(0, 0));
@@ -264,6 +276,7 @@ fn a_row_with_loops_links_lanes_and_a_curve_over_it_is_drawn() -> Result<()> {
         let edge = a.hit(c.x + 1., c.y + c.h - 12.).unwrap().action;
         assert_eq!(edge, h.action);
     }
+    assert!((1..12).contains(&low), "{low} low rows");
     // Each round of the clip has the curve that is heard there.
     let l = &a.now.session.tracks[0].lane;
     let all = auto::heard(l, &l.clips[1], &Param::Pan, (0, FULL * 9), 100);

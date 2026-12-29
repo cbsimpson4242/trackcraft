@@ -311,6 +311,10 @@ fn drum_name(key: u8) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Height of the title of a clip that is so high. None if it is all title.
+pub fn title_of(h: f32) -> Option<f32> {
+    (h >= 25.).then(|| 15f32.min(h * 0.45))
+}
 /// What a key of this track strikes, if its instrument has names for them.
 pub fn hit_name(t: &Track, key: u8) -> Option<String> {
     // A plug-in that plays it knows best.
@@ -1472,11 +1476,7 @@ fn clip(
         d.rect(sl + bx, sy + by, w - 2. * bx, sh - 2. * by, rad - 1., body);
     }
     // A low clip is all title.
-    let bar = if h < 25. {
-        h - 2. * by
-    } else {
-        15f32.min(h * 0.45)
-    };
+    let bar = title_of(h).unwrap_or(h - 2. * by);
     let cap = mix(hue, LIFT, if on { 0.18 } else { hot * 0.12 });
     if w > 2. * bx {
         d.rect(sl + bx, sy + by, w - 2. * bx, bar, 1., cap);
