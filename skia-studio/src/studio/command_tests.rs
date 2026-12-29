@@ -808,6 +808,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "audio.sampler-grid",
                         "audio.sampler-markers",
                         "notes.tools",
+                        "touch.ring",
                     ];
                     let feel = [
                         "notes.lane-",
