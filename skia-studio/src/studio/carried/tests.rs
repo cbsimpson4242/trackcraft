@@ -682,6 +682,31 @@ fn letters_play_the_piano_while_it_is_on() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn curves_are_reached_from_events_in_the_arrangement() -> Result<()> {
+    let mut a = stage()?;
+    a.now.track = 2;
+    settle(&mut a)?;
+    pick(&mut a, 2);
+    a.action(Action::Tab(Tab::Mixer))?;
+    a.arrange.focus = true;
+    a.events_enter()?;
+    settle(&mut a)?;
+    assert!(a.events_focused() && !a.events_shown());
+    tap(&mut a, "Alt+K")?;
+    assert!(a.events_shown() && a.carried_focused(), "{}", a.status);
+    let some = a.carried().all.len();
+    assert!(some > 0);
+    a.carried_new(Owner::Track(2), Param::Volume)?;
+    settle(&mut a)?;
+    assert_eq!(carries(&a).iter().filter(|c| !c.is_empty()).count(), some);
+    // Keys that the curves leave free go to the events: the next one of these.
+    let was = a.events.picks.clone();
+    tap(&mut a, "Tab")?;
+    assert!(a.events.picks != was && a.carried_shown());
+    Ok(())
+}
+
 /// Everything that the editor can look like.
 fn gallery(at: At, visit: &mut dyn FnMut(&mut Studio, &str)) -> Result<()> {
     let mut a = open(at, 3)?;
