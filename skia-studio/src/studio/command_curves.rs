@@ -54,7 +54,7 @@ pub(super) fn all(r: &mut Rows) {
     }
     r.add("board.add", &["Enter", "Keypad Enter"], "Add point or use picture", "Add a point in the middle of the line behind this one. In the list, use the picture", B(K::Add));
     r.add("board.remove", &["Delete", "Backspace"], "Remove point", "Take the point with the focus away", B(K::Remove)).repeats();
-    r.add("board.line", &["B"], "Next kind of line", "Hold, line, bent or smooth, for the way from this point to the next", B(K::Line(1))).loose(ANY);
+    r.add("board.line", &["B"], "Next kind of line", "Hold, line, bent or S-shape, for the way from this point to the next", B(K::Line(1))).loose(ANY);
     r.add("board.line-back", &["Shift+B"], "Previous kind of line", "The same the other way round", B(K::Line(-1)));
     r.add("board.time", &["T"], "Finer time grid", "Points keep to more lines across. After the finest comes none", B(K::Time(1)));
     r.add("board.time-back", &["Shift+T"], "Coarser time grid", "Points keep to fewer lines across", B(K::Time(-1)));

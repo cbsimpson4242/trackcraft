@@ -635,7 +635,7 @@ fn presets(r: &mut Rows) {
         .when(|a| save(a, a.no_clip()));
     r.add("preset.save-pattern", &[], "Save drum pattern as preset", "Keep the notes of the selected clip for any drum machine", Call(Studio::pattern_save))
         .when(|a| save(a, a.no_pattern()));
-    r.add("preset.save-curve", &[], "Save curve shape as preset", "Keep the selected points of the automation page, or the whole curve", Call(Studio::curve_save))
+    r.add("preset.save-curve", &[], "Save automation curve as preset", "Keep the selected points of the automation page, or its whole curve", Call(Studio::curve_save))
         .when(|a| save(a, a.curve_drawn().is_err().then_some("Choose a curve with two points first")));
     r.add("preset.default", &[], "Save as default", "New devices of this sort begin like the one in focus", Call(Studio::default_save))
         .when(|a| save(a, a.no_default(false)));

@@ -162,7 +162,7 @@ pub enum Line {
 }
 impl Line {
     /// What a person chooses among. Both bent ones are the same to them.
-    pub const NAMES: [&'static str; 4] = ["Hold", "Line", "Bent", "Smooth"];
+    pub const NAMES: [&'static str; 4] = ["Hold", "Line", "Bent", "S-shape"];
     pub fn choice(self) -> usize {
         match self {
             Self::Hold => 0,

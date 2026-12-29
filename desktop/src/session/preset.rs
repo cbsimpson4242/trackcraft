@@ -69,7 +69,7 @@ pub enum Kind {
     Clip,
     /// The notes of a drum clip, for any kit.
     Pattern,
-    /// The shape of a curve.
+    /// The shape of an automation curve.
     Curve,
     /// A curve drawn for a modulator, a module or a device.
     Shape,
@@ -105,8 +105,16 @@ impl Kind {
             Self::Track => "Track",
             Self::Clip => "Clip",
             Self::Pattern => "Drum pattern",
-            Self::Curve => "Curve",
+            Self::Curve => "Automation curve",
             Self::Shape => "Drawn curve",
+        }
+    }
+    /// The folder of a library that new files of this kind go to. It is the name,
+    /// but for a kind that was called otherwise when the first ones were saved.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Self::Curve => "Curve",
+            kind => kind.name(),
         }
     }
     /// Categories to choose from. Any other text will do as well.
