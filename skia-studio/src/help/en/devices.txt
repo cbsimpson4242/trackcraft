@@ -1058,6 +1058,7 @@ see: page.ports, device.MidiControl, device.MidiSong, device.HardwareSynth
 Calls up a stored sound in gear outside of the computer. Automate Program to change the sound in the middle of the song.
 “To port” under Slots says where the gear is; presets leave that open. Nothing changes in the sound of the track, and nothing is sent during an export.
 A program is sent ahead of controllers and notes that are due at the same moment. Gear that takes time to load a sound wants the change a little before the first note.
+The first bar of the picture is the program, and the next two are the parts of the bank, as far as they are sent.
 = Program: Number of the sound, from 1 to 128. Some gear counts from 0; choose one more there.
 = Bank: Whether a bank is sent ahead of the program: none, the high part alone, or both parts. The manual of the gear says what it wants.
 = Bank high: Controller 0 of the bank.
@@ -1071,6 +1072,7 @@ A program is sent ahead of controllers and notes that are due at the same moment
 see: page.ports, device.MidiProgram, device.MidiClock, page.launcher
 Chooses a song in a sequencer, a drum machine or a looper outside of the computer, and starts and stops it if you like.
 The gear hangs on the port that “To port” under Slots names, which is not part of a preset. What the track plays goes on as it is. An export sends no songs.
+The picture has a bar for the song. While it follows scenes, there is one for each of the first eight.
 = Song: Number of the song, from 1 to 128. Automate it to go through several.
 = Follow: With Scenes, every scene that you launch chooses a song. The first scene takes the number under Song, the second one the next, and so on.
 = On load: Sends the song when the project is opened and whenever the port is connected.

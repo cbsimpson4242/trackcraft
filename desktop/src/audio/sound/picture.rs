@@ -547,10 +547,10 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             let sizes = m.chains.iter().map(Vec::len);
             Picture::Parts(m.chain_names().into_iter().zip(sizes).collect())
         }
-        Kind::HardwareFx | Kind::HardwareSynth | Kind::MidiProgram | Kind::MidiSong => {
-            Picture::Live
-        }
+        Kind::HardwareFx | Kind::HardwareSynth => Picture::Live,
         Kind::MidiControl => Picture::Bars(midi_out::control::drawn(p)),
+        Kind::MidiProgram => Picture::Bars(midi_out::program::drawn(p)),
+        Kind::MidiSong => Picture::Bars(midi_out::program::songs(p)),
         Kind::MidiClock => {
             let (curve, seconds) = midi_out::clock::drawn(p, bpm, n);
             Picture::Wave {

@@ -36,6 +36,17 @@ const APART: i64 = RATE as i64 / 50;
 pub(in crate::audio::sound) fn idle(p: &[f32], n: usize) -> bool {
     (n == 2 || n == 3) && kit::choice(p[1]) < n - 1
 }
+/// The program, then both parts of the bank as far as they are sent.
+pub(in crate::audio::sound) fn drawn(p: &[f32]) -> Vec<Option<f32>> {
+    let bank = |n: usize| (!idle(p, n)).then_some(p[n] / 127.);
+    vec![Some(less(p[0]) as f32 / 127.), bank(2), bank(3)]
+}
+/// The songs that go with the first scenes, or the only one.
+pub(in crate::audio::sound) fn songs(p: &[f32]) -> Vec<Option<f32>> {
+    let one = |i: u8| (less(p[0]) + i).min(127) as f32 / 127.;
+    let there = |i: &u8| *i == 0 || kit::choice(p[1]) == 1;
+    (0..8).map(|i| Some(i).filter(there).map(one)).collect()
+}
 /// From one to 128, as it is shown, to what is sent.
 fn less(v: f32) -> u8 {
     (v.round().clamp(1., 128.) as u8) - 1
