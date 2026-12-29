@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What a finger means. Its middle is known to a millimetre at best, and it
+//! covers what it points at, so a small control takes fingers from around it,
+//! as far as nothing else is there. The picture stays as it is.
+use super::{views::View, *};
+
+/// Every control takes a finger over at least so much of the glass, in
+/// millimetres.
+pub const REACH: f32 = 9.;
+
+/// Places that lie below others. A small control on top of them comes first.
+fn ground(a: Action) -> bool {
+    use arrange::Part as A;
+    use strands::Part as S;
+    match a {
+        Clip(..) | Select(_) | Seek | Curve => true,
+        Action::Arrange(part) => matches!(
+            part,
+            A::Field
+                | A::Time
+                | A::Flags
+                | A::Folder(_)
+                | A::Block(..)
+                | A::Takes(takes::Part::Take(..))
+                | A::Strand(S::Graph(_) | S::Bar(_) | S::Name(_) | S::List)
+        ),
+        Roll(part) => matches!(
+            part,
+            Part::Grid | Part::Panel | Part::Velocity | Part::Release | Part::Feel | Part::Ruler
+        ),
+        Wave(part) => matches!(
+            part,
+            clip::Part::Wave | clip::Part::Ruler | clip::Part::Markers
+        ),
+        Action::Event(part) => matches!(
+            part,
+            events::Part::Area | events::Part::Ruler | events::Part::Marks | events::Part::Clip(..)
+        ),
+        Grid(part) => matches!(part, launch::Part::Area | launch::Part::Cell(..)),
+        Action::Patch(part) => matches!(part, patch::Part::Canvas | patch::Part::Popup),
+        Device(part) => matches!(part, device::Part::Plot | device::Part::Row),
+        Strip(part) => matches!(part, mixer::Part::Select(_)),
+        Action::Inspect(part) => matches!(part, inspector::Part::Panel),
+        Overlay(spot) => matches!(spot, crate::bridge::Spot::Backdrop | crate::bridge::Spot::Panel),
+        Action::Tempo(part) => matches!(part, pace::Part::Graph | pace::Part::Strip),
+        _ => false,
+    }
+}
+
+impl Studio {
+    /// The control that a contact means, and the place on it. A pen means what
+    /// is under it.
+    pub(super) fn touch_aim(&self, c: &Contact) -> Option<(Hit, (f32, f32))> {
+        let under = self.hit(c.x, c.y);
+        if c.kind != Kind::Finger {
+            return under.map(|h| (h, (c.x, c.y)));
+        }
+        if under.is_some_and(|h| !ground(h.action)) {
+            return under.map(|h| (h, (c.x, c.y)));
+        }
+        let near = self.hits.iter().filter_map(|h| {
+            let at = self.aim_reach(h, under.as_ref(), c)?;
+            Some((*h, at))
+        });
+        let far = |p: (f32, f32)| (p.0 - c.x).hypot(p.1 - c.y);
+        let best = near.min_by(|a, b| far(a.1).total_cmp(&far(b.1)));
+        best.or(under.map(|h| (h, (c.x, c.y))))
+    }
+    /// Where on a control beside it a finger lands, if it is near enough.
+    fn aim_reach(&self, h: &Hit, under: Option<&Hit>, c: &Contact) -> Option<(f32, f32)> {
+        if ground(h.action) || h.w <= 0. || h.h <= 0. {
+            return None;
+        }
+        let want = self.touch.mm(REACH);
+        // An edge of something large leaves most of it to be taken as well.
+        let most = |inner: f32| under.map_or(want, |_| inner / 4.).max(2.);
+        let beside = |at: f32, from: f32, len: f32, room: f32| {
+            let more = ((want - len) / 2.).max(0.).min(room);
+            let (a, b) = (from - more, from + len + more);
+            let inside = len.min(1.) / 2.;
+            (at >= a && at < b).then(|| at.clamp(from + inside, from + len - inside))
+        };
+        let (w, t) = under.map_or((want, want), |u| {
+            // Over an open area there is as much room as there is around it.
+            let open = |len: f32| if len > want * 4. { want } else { most(len) };
+            (open(u.w), open(u.h))
+        });
+        let at = (beside(c.x, h.x, h.w, w)?, beside(c.y, h.y, h.h, t)?);
+        // Something may lie on top of it there.
+        let top = self.hit(at.0, at.1)?;
+        (top.action == h.action).then_some(at)
+    }
+
+    /// How a finger works what it means.
+    pub(super) fn touch_what(&self, hit: &Hit) -> What {
+        use arrange::Part as A;
+        if self.touch_grips(hit) {
+            return What::Grip;
+        }
+        match hit.action {
+            // Panels in front of everything.
+            Overlay(crate::bridge::Spot::Row(_)) => What::List(View::Overlay),
+            Overlay(crate::bridge::Spot::Panel) => What::List(View::Overlay),
+            Overlay(_) | Action::Command(_) | Tab(_) | Focus(_) | Activate(_) => What::Button,
+            Select(_) | Action::Arrange(A::Folder(_)) if !self.layout.mixing() => {
+                What::List(View::Heads)
+            }
+            Action::Arrange(A::Strand(strands::Part::Name(_) | strands::Part::List)) => {
+                What::List(View::Heads)
+            }
+            Action::Arrange(A::Strand(strands::Part::Pick(_))) => What::List(View::Heads),
+            Strip(mixer::Part::Select(_)) | Select(_) => What::List(View::Mixer),
+            Action::Inspect(inspector::Part::Row(_) | inspector::Part::Panel) => {
+                What::List(View::Side)
+            }
+            Device(device::Part::Row | device::Part::Open(_)) => What::List(View::Devices),
+            Auto(envelope::Part::Pick(_)) => What::List(View::Settings),
+            Tool(_) if self.touch_pages() => What::List(View::Pages),
+            Clip(..) | Left(..) | Right(..) | FadeIn(..) | FadeOut(..) => What::Tool(View::Lanes),
+            Action::Arrange(
+                A::Field | A::Block(..) | A::Takes(takes::Part::Take(..)) | A::Time | A::Edge(_),
+            )
+            | Action::Arrange(A::Strand(strands::Part::Graph(_)))
+            | Action::Event(events::Part::Clip(..))
+            | Action::Tempo(pace::Part::Graph | pace::Part::Strip)
+            | Seek => What::Tool(View::Lanes),
+            Curve => What::Tool(View::Lanes),
+            Roll(Part::Grid | Part::Velocity | Part::Release | Part::Feel | Part::Ruler) => {
+                What::Tool(View::Notes)
+            }
+            Wave(
+                clip::Part::Wave | clip::Part::Ruler | clip::Part::Markers | clip::Part::Brace,
+            )
+            | Action::Event(events::Part::Area | events::Part::Ruler | events::Part::Marks) => {
+                What::Tool(View::Audio)
+            }
+            Action::Patch(patch::Part::Canvas) => What::Tool(View::Patch),
+            Grid(launch::Part::Area | launch::Part::Label(_) | launch::Part::GroupLabel(_)) => {
+                What::List(View::Grid)
+            }
+            a if button(a) => What::Button,
+            _ => What::Tool(View::None),
+        }
+    }
+    /// The page of tools has more of them than it shows.
+    fn touch_pages(&self) -> bool {
+        self.library_active()
+    }
+}
+/// It only does something when it is let go.
+fn button(a: Action) -> bool {
+    match a {
+        Play | Stop | Loop | Record | Save | Export | Undo | Redo | Snap | New | Browse => true,
+        ZoomIn | ZoomOut | Fit | Split | Duplicate | Delete | ScrollUp | ScrollDown => true,
+        Previous | Next | Mute(_) | Solo(_) | ToggleFx(_) | Tool(_) | Cell(_) => true,
+        Roll(Part::Do(_) | Part::Tools(_) | Part::RowMute(_)) => true,
+        Wave(clip::Part::Do(_)) | Action::Event(events::Part::Do(_)) => true,
+        Auto(envelope::Part::Do(_) | envelope::Part::Lane(_)) => true,
+        Action::Hand(part) => !matches!(part, tools::Part::Strip),
+        Action::Patch(patch::Part::Do(_)) => true,
+        Grid(part) => !matches!(part, launch::Part::Across | launch::Part::Down),
+        Action::Project(part) => !matches!(part, projects::Part::Tab(_)),
+        Action::Piano(part) => part != piano::Part::Keys,
+        Device(device::Part::Power(_) | device::Part::Scroll(_)) => true,
+        Strip(part) => {
+            use mixer::Part as M;
+            !matches!(part, M::Bar | M::Insert(..))
+        }
+        Action::Arrange(part) => {
+            use arrange::Part as A;
+            use strands::Part as S;
+            matches!(
+                part,
+                A::Fold(_)
+                    | A::Clear
+                    | A::Takes(takes::Part::Open(..) | takes::Part::Arm(_) | takes::Part::Alone(..))
+            ) || matches!(part, A::Strand(s) if !matches!(s, S::Edge(_) | S::Bar(_)))
+        }
+        Action::Inspect(inspector::Part::Fold) => true,
+        _ => false,
+    }
+}

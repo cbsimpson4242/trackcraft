@@ -1450,7 +1450,12 @@ impl Studio {
         }
         Ok(())
     }
-    fn grid_scroll(&mut self, dx: i32, dy: i32) {
+    /// Width of a slot and height of a row, as they are drawn.
+    pub(super) fn grid_steps(&self) -> (f32, f32) {
+        let l = self.grid_layout();
+        (l.cell, l.row)
+    }
+    pub(super) fn grid_scroll(&mut self, dx: i32, dy: i32) {
         let add = |at: usize, d: i32| (at as i64 + d as i64).max(0) as usize;
         self.live.left = add(self.live.left, dx);
         self.live.top = add(self.live.top, dy);

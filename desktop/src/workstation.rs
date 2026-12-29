@@ -12,6 +12,8 @@ mod session;
 mod studio;
 #[path = "../../skia-studio/src/theme.rs"]
 mod theme;
+#[path = "../../skia-studio/src/touch.rs"]
+mod touch;
 #[path = "../../skia-studio/src/workspace.rs"]
 mod workspace;
 use anyhow::{anyhow, Context, Result};
@@ -152,6 +154,7 @@ fn run() -> Result<()> {
     app.load_sync(keys.as_ref().map(|p| p.with_file_name("sync.json")));
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
+    touch::feed::prepare();
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();
@@ -211,6 +214,7 @@ fn run() -> Result<()> {
     let mut pump = sdl.event_pump().map_err(|e| anyhow!(e))?;
     let mut redraw = true;
     let mut last = Instant::now();
+    let mut script = touch::replay::Replay::wanted();
     let text_input = video.text_input();
     text_input.stop();
     loop {
@@ -254,6 +258,15 @@ fn run() -> Result<()> {
             sy,
         } = Viewport::scaled(window_size, size, fixed);
         app.scaled(scale);
+        let glass = (width, height);
+        app.touch_density(touch::feed::density(&window, app.touch_dots(), sx));
+        if let Some(s) = &mut script {
+            redraw = true;
+            for c in s.play(glass, touch::feed::now()) {
+                let r = app.touch(c);
+                report(&mut app, r);
+            }
+        }
         for e in events {
             redraw = true;
             let m = sdl.keyboard().mod_state();
@@ -262,7 +275,11 @@ fn run() -> Result<()> {
                 m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD),
                 m.intersects(Mod::LALTMOD | Mod::RALTMOD),
             );
+            let fed = touch::feed::read(&e, glass, touch::feed::screen);
+            app.touch_heard(&e, fed);
             let r = match e {
+                _ if fed == touch::feed::Fed::Nothing => Ok(()),
+                _ if matches!(fed, touch::feed::Fed::Contact(_)) => app.touch_fed(fed),
                 Event::Quit { .. }
                 | Event::Window {
                     win_event: WindowEvent::Close,
@@ -379,6 +396,8 @@ fn run() -> Result<()> {
                 } => {
                     if matches!(e, Event::Window { .. }) {
                         app.piano_blur();
+                        let r = app.touch_lost();
+                        report(&mut app, r);
                     }
                     sdl.mouse().capture(false);
                     app.release()
@@ -447,6 +466,8 @@ fn run() -> Result<()> {
             current = cursor;
         }
         redraw |= app.animating() || app.busy() || app.in_session();
+        let r = app.touch_tick(touch::feed::now());
+        report(&mut app, r);
         let r = app.tick();
         report(&mut app, r);
         if !redraw {

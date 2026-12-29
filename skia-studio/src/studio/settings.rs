@@ -17,6 +17,10 @@ pub const SCALES: [u16; 14] = [
 ];
 /// Minutes between recovery copies. Zero writes none.
 pub const AUTOSAVE: [u8; 4] = [0, 1, 5, 10];
+/// Dots in an inch of the screen. Zero takes what the screen tells.
+pub const DOTS: [u16; 13] = [
+    0, 72, 96, 110, 120, 144, 163, 192, 216, 240, 264, 300, 340,
+];
 pub const CONTRASTS: std::ops::RangeInclusive<i8> = -1..=3;
 macro_rules! choices {
     ($(#[$m:meta])* $name:ident { $($(#[$d:meta])* $v:ident $text:literal),* $(,)? }) => {
@@ -93,6 +97,13 @@ impl Rows {
         }
     }
 }
+choices! {
+    /// How a finger turns a knob.
+    Turn {
+        #[default] Straight "Up and down",
+        Round "Around it",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
 fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -126,6 +137,10 @@ pub struct Settings {
     /// Lowest C of the piano panel, by octave, and how many octaves it shows.
     pub low: u8,
     pub octaves: u8,
+    /// Fingers: how they turn knobs, and the dots in an inch of the screen if
+    /// it does not say so itself.
+    pub turn: Turn,
+    pub dots: u16,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -151,6 +166,8 @@ impl Default for Settings {
             looping: true,
             low: 3,
             octaves: 4,
+            turn: Default::default(),
+            dots: 0,
             other: Map::new(),
         }
     }
@@ -166,6 +183,7 @@ impl Settings {
             && (1..=session::MAX_BARS).contains(&self.bars)
             && (1..=7).contains(&self.octaves)
             && self.low <= 9
+            && DOTS.contains(&self.dots)
     }
     /// Takes every entry that makes sense and leaves the others at what they
     /// are by default. The second value counts those.

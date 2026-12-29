@@ -133,6 +133,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tools.rs"]
 pub mod tools;
+#[path = "studio/touch.rs"]
+pub mod touch;
 #[path = "studio/tracks.rs"]
 mod tracks;
 #[path = "studio/windows.rs"]
@@ -255,6 +257,7 @@ pub struct Studio {
     layout: layout::Layout,
     arrange: arrange::Arrange,
     hands: tools::Hands,
+    touch: touch::Touch,
     inspector: inspector::Inspector,
     mixer: mixer::Mixer,
     /// Words for the next undo step, where comparing would say less.
@@ -382,6 +385,7 @@ impl Studio {
             layout: Default::default(),
             arrange: Default::default(),
             hands: Default::default(),
+            touch: Default::default(),
             inspector: Default::default(),
             mixer: Default::default(),
             saying: None,
@@ -518,6 +522,7 @@ impl Studio {
             || self.mastering_busy()
             || self.exchange_pending()
             || self.library_pending()
+            || self.touch.active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
