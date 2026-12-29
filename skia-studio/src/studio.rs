@@ -125,6 +125,8 @@ pub mod shell_tests;
 mod sound;
 #[path = "studio/lanes.rs"]
 pub mod strands;
+#[path = "studio/stretch.rs"]
+pub mod stretch;
 #[path = "studio/sync.rs"]
 mod sync;
 #[path = "studio/takes.rs"]
@@ -284,6 +286,7 @@ pub struct Studio {
     printer: bounce::Printer,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
+    shape: stretch::Page,
     exchange: interchange::Exchange,
     mix: mix::MixState,
     live: launch::Live,
@@ -406,6 +409,7 @@ impl Studio {
             printer: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
+            shape: Default::default(),
             exchange: Default::default(),
             mix: Default::default(),
             live: Default::default(),
@@ -751,6 +755,7 @@ impl Studio {
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
+            self.shape.focus = false;
             if self.strand_finder_shut(hit.action) {
                 return Ok(());
             }

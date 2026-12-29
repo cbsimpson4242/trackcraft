@@ -798,6 +798,9 @@ impl Studio {
         Ok(())
     }
     pub(super) fn export_dawproject(&mut self) -> Result<()> {
+        if self.stretch_first(Self::export_dawproject)? {
+            return Ok(());
+        }
         self.export_ready()?;
         let path = output_path("dawproject")?;
         let (s, title) = (self.now.session.clone(), self.title.clone());
@@ -809,6 +812,9 @@ impl Studio {
         })
     }
     pub(super) fn export_folder(&mut self) -> Result<()> {
+        if self.stretch_first(Self::export_folder)? {
+            return Ok(());
+        }
         self.export_ready()?;
         let path = output_path("project")?;
         let (s, title) = (self.now.session.clone(), self.title.clone());
@@ -831,6 +837,9 @@ impl Studio {
         })
     }
     pub(super) fn export_clips(&mut self) -> Result<()> {
+        if self.stretch_first(Self::export_clips)? {
+            return Ok(());
+        }
         self.export_ready()?;
         let picks = self.clips_to_export();
         ensure!(!picks.is_empty(), "Select a clip first");

@@ -527,9 +527,10 @@ impl Studio {
                 true,
             );
             if clips.iter().any(|c| s.tracks[c.0].sequence().is_err()) {
-                let mode = |c: &Region| c.stretch().map(|w| w.style().mode);
-                let show = |m: &Option<session::stretch::Mode>| {
-                    m.map_or("Raw".into(), |m| m.name().to_string())
+                let mode = |c: &Region| stretch::mode_of(c).unwrap_or(Ok(s.usual_mode()));
+                // The events of a clip each have their own.
+                let show = |m: &Result<session::stretch::Mode, ()>| {
+                    m.map_or("Several", |m| m.name()).to_string()
                 };
                 row(
                     C,
@@ -1327,19 +1328,10 @@ impl Studio {
                 return Ok(());
             }
             (Field::Stretch, Some(d)) => {
-                use session::elastic::Edit;
-                ensure!(
-                    self.picked().len() == 1,
-                    "Change the stretch mode of one clip at a time"
-                );
                 let c = self.wave_clip().context("Select an audio clip first")?;
-                let style = c.stretch().map(|w| w.style());
-                let mode = style.map_or(Default::default(), |s| s.mode);
-                return self.wave_warp(
-                    Edit::Mode(mode.step(d)),
-                    "Stretching",
-                    "Stretch mode changed   •   Ctrl+Z to undo",
-                );
+                let mode = stretch::mode_of(c).and_then(|m| m.ok());
+                let mode = mode.unwrap_or(self.now.session.usual_mode());
+                return self.stretch_mode(mode.step(d));
             }
             (
                 Field::Pitch

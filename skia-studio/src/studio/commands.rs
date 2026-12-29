@@ -55,6 +55,8 @@ pub enum Context {
     Curve,
     /// The editor of an audio clip.
     Audio,
+    /// The page of stretch modes beside either editor of audio.
+    Stretch,
     /// The events inside a clip, in the editor and in the arrangement.
     Events,
     /// The graph of the device page.
@@ -104,6 +106,7 @@ impl Context {
             Self::Launcher => "Clip launcher",
             Self::Curve => "Automation page",
             Self::Audio => "Audio clip editor",
+            Self::Stretch => "Stretch page",
             Self::Events => "Events in a clip",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
@@ -137,6 +140,7 @@ impl Context {
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
             Self::Audio => "Open Notes on an audio clip first",
+            Self::Stretch => "Open Stretch modes and settings first",
             Self::Events => "Show the events of an audio clip first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
@@ -244,11 +248,11 @@ pub struct Command {
     when: Option<fn(&Studio) -> Option<&'static str>>,
 }
 impl Command {
-    fn loose(&mut self, mods: u8) -> &mut Self {
+    pub(super) fn loose(&mut self, mods: u8) -> &mut Self {
         self.loose = mods;
         self
     }
-    fn repeats(&mut self) -> &mut Self {
+    pub(super) fn repeats(&mut self) -> &mut Self {
         self.repeats = true;
         self
     }
@@ -256,7 +260,7 @@ impl Command {
         self.typing = true;
         self
     }
-    fn when(&mut self, why: fn(&Studio) -> Option<&'static str>) -> &mut Self {
+    pub(super) fn when(&mut self, why: fn(&Studio) -> Option<&'static str>) -> &mut Self {
         self.when = Some(why);
         self
     }
@@ -307,7 +311,7 @@ pub fn registry() -> &'static Registry {
     })
 }
 
-struct Rows {
+pub(super) struct Rows {
     list: Vec<Command>,
     category: &'static str,
     context: Context,
@@ -316,10 +320,10 @@ struct Rows {
 impl Rows {
     /// Rows that follow belong to this category and context. A default key
     /// still works with the `loose` modifiers held.
-    fn section(&mut self, category: &'static str, context: Context, loose: u8) {
+    pub(super) fn section(&mut self, category: &'static str, context: Context, loose: u8) {
         (self.category, self.context, self.loose) = (category, context, loose);
     }
-    fn add(
+    pub(super) fn add(
         &mut self,
         id: &'static str,
         keys: &[&str],
@@ -380,6 +384,7 @@ fn build(r: &mut Rows) {
     audio(r);
     inside::ways(r);
     inside::events(r);
+    stretch::register(r);
     sampler(r);
     devices(r);
     canvas(r);
@@ -2098,7 +2103,8 @@ impl Studio {
         let assigning = (self.sway.assign && !away).then_some(Context::Assigning);
         let row = self.sway_strip().then_some(Context::Modulators);
         let mine = assigning.filter(|_| row.is_some()).into_iter();
-        let mine = mine.chain(before).chain(own).chain(after);
+        let shape = (self.stretch_focus() && !away).then_some(Context::Stretch);
+        let mine = mine.chain(shape).chain(before).chain(own).chain(after);
         mine.chain(sheet)
             .chain(row)
             .chain([Context::Global])
@@ -2396,7 +2402,7 @@ impl Studio {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
                     let warp = c.stretch();
-                    warp.is_some_and(|w| w.style().mode == Mode::Slice)
+                    warp.is_some_and(|w| matches!(w.style().mode, Mode::Slice | Mode::Hits))
                 };
                 let t = self.now.session.tracks.get(self.now.track)?;
                 let on = t.lane.clips.get(self.now.clip).is_some_and(slices);
