@@ -236,6 +236,7 @@ impl Graph {
             // A plug-in with a latency has its whole track read ahead.
             let lead = lead + s.ahead() as i64;
             s.hubs = bay.volts.of(owner);
+            s.gauges = bay.ears(owner);
             s.each(Way::default(), &mut |way, s| {
                 s.synth
                     .plug(owner, way, &bay, lead as usize, s.rack.lateness());

@@ -221,6 +221,8 @@ struct Source {
     prompt: bool,
     /// Where its voltages wait for the mix.
     hubs: Vec<std::sync::Arc<io::volts::Hub>>,
+    /// The inputs that it reads voltages from.
+    gauges: Vec<std::sync::Arc<io::bay::Loop>>,
     /// Another pad has choked it.
     cut: rig::Cut,
 }
@@ -370,6 +372,7 @@ impl Source {
             base: 0,
             prompt: false,
             hubs: vec![],
+            gauges: vec![],
             cut: rig::Cut::default(),
         }))
     }

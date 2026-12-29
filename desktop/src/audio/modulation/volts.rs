@@ -75,10 +75,11 @@ impl Gauge {
         if way.now() != self.began {
             (self.began, self.done) = (way.now(), 0);
         }
-        let from = self.began + self.done;
-        for (at, x) in (from..).zip(&mut *out) {
-            *x = way.hear(at)[0];
+        let from = self.began.wrapping_add(self.done);
+        for (i, x) in out.iter_mut().enumerate() {
+            *x = way.hear(from.wrapping_add(i as u64))[0];
         }
         self.done += out.len() as u64;
+        way.heard(self.began.wrapping_add(self.done));
     }
 }

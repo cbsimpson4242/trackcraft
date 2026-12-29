@@ -273,6 +273,12 @@ pub struct Loop {
     /// Frames that its track or bus is late in this mix, but for its devices.
     base: AtomicU64,
     now: Arc<AtomicU64>,
+    /// The block in which a track that only listens went back for a run-up, and
+    /// how far.
+    back_in: AtomicU64,
+    back_by: AtomicU64,
+    /// It has listened up to here.
+    mark: AtomicU64,
     sent: Box<[AtomicU64]>,
     back: Box<[AtomicU64]>,
 }
@@ -292,7 +298,24 @@ impl Loop {
     }
     /// Frames sent before the block that is worked on.
     pub fn now(&self) -> u64 {
-        self.now.load(Relaxed)
+        let now = self.now.load(Relaxed);
+        match self.back_in.load(Relaxed) == now {
+            true => now.wrapping_sub(self.back_by.load(Relaxed)),
+            false => now,
+        }
+    }
+    /// The track is about to make so many frames ahead of its next ones, which
+    /// may be in the middle of a block. What they hear came in before.
+    pub fn run_up(&self, frames: u64) {
+        let now = self.now.load(Relaxed);
+        let part = self.mark.load(Relaxed).wrapping_sub(now);
+        let part = if part < BLOCK as u64 { part } else { 0 };
+        self.back_by.store(frames.wrapping_sub(part), Relaxed);
+        self.back_in.store(now, Relaxed);
+    }
+    /// What only listens has done so up to frame `at`.
+    pub fn heard(&self, at: u64) {
+        self.mark.store(at, Relaxed);
     }
     pub fn send(&self, at: u64, x: Frame) {
         self.sent[at as usize % self.sent.len()].store(pack(x), Relaxed);
@@ -329,6 +352,9 @@ impl Bay {
                 origin: origin.clone(),
                 base: AtomicU64::new(0),
                 now: now.clone(),
+                back_in: AtomicU64::new(u64::MAX),
+                back_by: AtomicU64::new(0),
+                mark: AtomicU64::new(0),
                 sent: ring(BLOCK * 2),
                 back: ring(RING),
                 spot,
@@ -356,6 +382,11 @@ impl Bay {
             (s.owner, s.way, s.seat, s.module) == (owner, way, seat, id)
         })
         .cloned()
+    }
+    /// What only listens on a track, with its containers.
+    pub fn ears(&self, owner: Owner) -> Vec<Arc<Loop>> {
+        let own = |l: &&Arc<Loop>| l.spot.owner == owner && l.spot.seat != Seat::Device;
+        self.loops.iter().filter(own).cloned().collect()
     }
     /// Whether anything outside is sent notes.
     pub fn plays(&self) -> bool {

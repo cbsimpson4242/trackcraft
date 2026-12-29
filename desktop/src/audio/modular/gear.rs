@@ -125,6 +125,9 @@ impl Gear {
         if let Some(hub) = &self.hub {
             hub.written(self.began.wrapping_add(self.done));
         }
+        if let Some(way) = &self.way {
+            way.heard(self.began.wrapping_add(self.done));
+        }
     }
     /// Move the voltage on to `x`, on the way of a filter.
     fn follow(&mut self, x: f32, by: f32) -> f32 {

@@ -411,3 +411,44 @@ fn late_plugins_and_devices_keep_what_goes_out_in_time() -> Result<()> {
     }
     Ok(())
 }
+
+/// What comes in moves on without a step where a loop starts over, also on a
+/// track that a late plug-in has read ahead.
+#[test]
+fn an_input_goes_on_evenly_over_the_ends_of_a_loop() -> Result<()> {
+    use crate::audio::plugins::{studio_tests::studio, tests::setup};
+    let _dir = setup();
+    let level = |at: usize| (at % 40_000) as f32 / 40_000.;
+    let mut late = studio("late");
+    late.set(1000, 3_000.)?;
+    let mut t = guide(150_000, 6_000, vec![]);
+    t.lane.plugin = Some(late);
+    t.lane.modular = patch(
+        vec![
+            unit(Unit::VoltsIn, &[("Input", to(1)), ("Smooth", 0.05)]),
+            unit(
+                Unit::VoltsOut,
+                &[("Output", to(4)), ("Range", 1.), ("Smooth", 0.05)],
+            ),
+        ],
+        &[(0, 0, 1, 0)],
+    );
+    let mut s = song(vec![t]);
+    s.cycle = Some((24_000, 41_000));
+    let d = taped(8, 2, 256);
+    d.bench().air = Some(Box::new(move |at, c| match c {
+        1 => level(at as usize),
+        _ => 0.,
+    }));
+    let at = heard(&d, &s, 18_000, true, 130_000)?;
+    let out = wire(&d, 4);
+    // How much later it is, by the first place that is known for sure.
+    let from = at + 12_000;
+    let lag = (0..40_000).find(|n| (level(from - n) - out[from]).abs() < 5e-6);
+    let lag = lag.context("nothing came through")?;
+    assert!(lag < from);
+    for (n, x) in out.iter().enumerate().take(120_000).skip(from) {
+        assert!((x - level(n - lag)).abs() < 2e-5, "{n} {x} {lag}");
+    }
+    Ok(())
+}

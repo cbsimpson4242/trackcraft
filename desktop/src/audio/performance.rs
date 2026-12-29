@@ -805,6 +805,11 @@ impl Source {
         let lag = if self.rack.free() { self.lag() } else { 0 };
         host as u64 + (self.rack.ahead() + lag) as u64
     }
+    /// Tell the connectors that the next frames are only a run-up.
+    fn run_up(&self, frames: u64) {
+        self.hubs.iter().for_each(|h| h.run_up(frames));
+        self.gauges.iter().for_each(|l| l.run_up(frames));
+    }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let delay = self.ahead() as i64;
         if delay > 0 && self.host.is_none() {
@@ -815,7 +820,7 @@ impl Source {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
-            self.hubs.iter().for_each(|h| h.run_up(delay as u64));
+            self.run_up(delay as u64);
             while at < span.start + delay {
                 let n = (span.start + delay - at).min(BLOCK as i64);
                 let buf = &mut scratch[..n as usize * 2];
@@ -840,7 +845,7 @@ impl Source {
         if self.played != Some(from + delay) {
             let mut scratch = [0f32; BLOCK * 2];
             let mut at = 0;
-            self.hubs.iter().for_each(|h| h.run_up(delay));
+            self.run_up(delay);
             (self.next, self.played) = (None, None);
             while at < delay {
                 let n = (delay - at).min(BLOCK as u64);
