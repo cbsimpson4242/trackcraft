@@ -1255,7 +1255,7 @@ impl Studio {
         };
         let mut rows = (0..a.rows.len()).filter(over);
         let first = rows.next();
-        let last = rows.last().or(first);
+        let last = rows.next_back().or(first);
         let tracks = first.zip(last).map(|(a, b)| self.tracks_between(a, b));
         (tracks.unwrap_or_default(), curves)
     }
