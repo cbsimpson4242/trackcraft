@@ -130,6 +130,10 @@ impl Session {
         if self.tracks[i].takes_notes() {
             self.use_phrases(i)?;
         }
+        // Turned around it is other content, which would count its passes from
+        // the first again. Events with operators go on as they were counted, and
+        // so do those behind.
+        self.keep_passes(i, |c| c.end() > a);
         let t = &mut self.tracks[i];
         // What another clip covers is not heard, and is not heard afterwards.
         t.cut_covered((a, b));

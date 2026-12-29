@@ -59,6 +59,8 @@ pub enum Context {
     Stretch,
     /// The events inside a clip, in the editor and in the arrangement.
     Events,
+    /// Curves that notes and events carry, while they have the keys.
+    Carried,
     /// The graph of the device page.
     Device,
     /// The row of devices on the Devices tab.
@@ -108,6 +110,7 @@ impl Context {
             Self::Audio => "Audio clip editor",
             Self::Stretch => "Stretch page",
             Self::Events => "Events in a clip",
+            Self::Carried => "Event curves",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
             Self::Canvas => "Patch canvas",
@@ -142,6 +145,7 @@ impl Context {
             Self::Audio => "Open Notes on an audio clip first",
             Self::Stretch => "Open Stretch modes and settings first",
             Self::Events => "Show the events of an audio clip first",
+            Self::Carried => "Show the event curves of notes or events first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
             Self::Canvas => "Open the patch canvas first",
@@ -207,6 +211,8 @@ pub enum Run {
     Wave(Audio),
     /// A key of the events in a clip.
     Event(Inside),
+    /// A key of the curves that notes and events carry.
+    Carried(carried::Key),
     /// A key of the device page or of the row of devices.
     Device(Points),
     /// A key of the patch canvas, or of a list on it.
@@ -387,6 +393,8 @@ fn build(r: &mut Rows) {
     inside::events(r);
     hands::tools_inside(r);
     stretch::register(r);
+    curves::ways(r);
+    curves::curves(r);
     sampler(r);
     devices(r);
     canvas(r);
@@ -2107,7 +2115,13 @@ impl Studio {
         let row = self.sway_strip().then_some(Context::Modulators);
         let mine = assigning.filter(|_| row.is_some()).into_iter();
         let shape = (self.stretch_focus() && !away).then_some(Context::Stretch);
-        let mine = mine.chain(shape).chain(before).chain(own).chain(after);
+        // So do the curves of notes and events.
+        let (first, then) = match self.carried_shown() {
+            true if self.carried_focused() => (Some(Context::Carried), None),
+            shown => (None, shown.then_some(Context::Carried)),
+        };
+        let mine = mine.chain(shape).chain(first).chain(before);
+        let mine = mine.chain(own).chain(after).chain(then);
         mine.chain(sheet)
             .chain(row)
             .chain([Context::Global])
@@ -2157,8 +2171,11 @@ impl Studio {
     pub(super) fn resolve(&self, chord: Chord) -> Option<usize> {
         let (map, mut layers) = (&self.desk.map, self.layers());
         // What stands behind the notes has no keys now.
-        if let Some(at) = layers.iter().position(|l| *l == Context::Notes) {
-            let waits = |l: &Context| matches!(l, Context::NoteTools | Context::NoteSteps);
+        let behind = |l: &Context| matches!(l, Context::Notes | Context::Events);
+        if let Some(at) = layers.iter().position(behind) {
+            let waits = |l: &Context| {
+                matches!(l, Context::NoteTools | Context::NoteSteps | Context::Carried)
+            };
             let rest = layers.split_off(at);
             layers.extend(rest.into_iter().filter(|l| !waits(l)));
         }
@@ -2190,6 +2207,7 @@ impl Studio {
                 | Run::Curve(_)
                 | Run::Wave(_)
                 | Run::Event(_)
+                | Run::Carried(_)
                 | Run::Patch(_)
                 | Run::Arrange(_)
                 | Run::Mixer(_)
@@ -2202,6 +2220,7 @@ impl Studio {
             Run::Curve(k) => self.curve_key(k, repeat),
             Run::Wave(k) => self.wave_key(k, repeat),
             Run::Event(k) => self.events_key(k, repeat),
+            Run::Carried(k) => self.carried_key(k, repeat),
             Run::Patch(k) => self.patch_key(k, repeat),
             Run::Grid(k) => {
                 if let (Clips::Enter(_), false) = (k, repeat) {
@@ -2220,6 +2239,7 @@ impl Studio {
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
         let notes = self.wave_key_up().and(self.roll_key_up());
         let notes = self.events_key_up().and(notes);
+        let notes = self.carried_key_up().and(notes);
         if self.desk.held.take_if(|held| Some(*held) == key).is_some() {
             return notes.and(self.grid_key_up());
         }
@@ -2249,6 +2269,7 @@ impl Studio {
             }
             Run::Wave(k) => self.wave_command(k),
             Run::Event(k) => self.events_command(k),
+            Run::Carried(k) => self.carried_command(k),
             Run::Device(k) => self.device_key(k),
             Run::Patch(k) => self.patch_key(k, false),
             Run::Arrange(k) => self.arrange_do(k),
@@ -2278,6 +2299,7 @@ impl Studio {
             Run::Curve(k) => self.curve_refusal(k),
             Run::Wave(k) => self.wave_refusal(k),
             Run::Event(k) => self.events_refusal(k),
+            Run::Carried(k) => self.carried_refusal(k),
             Run::Device(k) => self.device_refusal(k),
             Run::Patch(k) => self.patch_refusal(k),
             Run::Arrange(k) => self.arrange_refusal(k),
@@ -2738,6 +2760,7 @@ fn action_of(a: Action) -> Option<usize> {
         Run::Do(b) => a == b,
         Run::Wave(k) => a == Wave(clip::Part::Do(k)),
         Run::Event(k) => a == Action::Event(events::Part::Do(k)),
+        Run::Carried(k) => a == Action::Carried(carried::Part::Do(k)),
         Run::Patch(k) => a == Action::Patch(patch::Part::Do(k)),
         Run::Mixer(k) => strip == Some(k),
         Run::Note(k) => a == Roll(Part::Do(k)),
@@ -2826,6 +2849,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 mod ahead;
 #[path = "clips/keys.rs"]
 mod contents;
+#[path = "carried/keys.rs"]
+mod curves;
 #[path = "tools/keys.rs"]
 mod hands;
 #[path = "events/keys.rs"]

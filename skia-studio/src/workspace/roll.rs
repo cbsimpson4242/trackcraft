@@ -210,7 +210,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     let c = hue(v, i);
     let x = 12. + GUTTER;
-    let side = if roll.tools.open {
+    let curves = v.studio.carried_shown();
+    let side = if roll.tools.open || curves {
         notetools::WIDTH
     } else {
         PANE
@@ -220,8 +221,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let lifts = roll.tools.release;
     let lane_h = (h * if lifts { 0.16 } else { 0.21 }).clamp(30., 72.);
     // The expression lane takes its room from the notes.
-    let feel = roll.feel.lane.map(|_| {
-        let h = (h * 0.27).clamp(40., 110.);
+    let feel = (curves || roll.feel.lane.is_some()).then(|| {
+        let h = match curves {
+            true => (h * if lifts { 0.26 } else { 0.34 }).clamp(56., 170.),
+            false => (h * 0.27).clamp(40., 110.),
+        };
         Area {
             x,
             y: foot - 3. - h,
@@ -285,8 +289,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         notetools::releases(d, roll, &f, a, c);
         put(d, Part::Release, a);
     }
-    if let Some(a) = feel {
-        expression(d, roll, &f, a, c, v.playing);
+    match feel {
+        Some(a) if curves => carried::lane(d, v, roll, &f, a, c),
+        Some(a) => expression(d, roll, &f, a, c, v.playing),
+        None => {}
     }
     overlay(d, roll, &f);
     playhead(d, roll, &f, grid, v.playing);
@@ -309,7 +315,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         h: 15.,
     };
     let action = Action::Roll(Part::Do(Key::Feel(Way::Lane(1))));
-    let on = feel.is_some();
+    let on = feel.is_some() && !curves;
     key(d, more.x, more.y, more.w, more.h, on, LIT, heat(v, action));
     let ink = if on { HOT } else { TEXT };
     d.center(
@@ -320,7 +326,19 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         ink,
     );
     d.hit(action, more.x, more.y, more.w, more.h);
-    if let Some(a) = feel {
+    // And one to the curves for settings of the track, above it or beside the
+    // lane for how fast keys come up.
+    let host = release.map_or(more.y, |a| a.y + a.h);
+    let more = Area {
+        y: host - 16.,
+        ..more
+    };
+    let action = Action::Carried(carried::OPEN);
+    key(d, more.x, more.y, more.w, more.h, curves, LIT, heat(v, action));
+    let ink = if curves { HOT } else { TEXT };
+    d.center(more.x + more.w / 2., more.y + more.h / 2., 9., "Settings", ink);
+    d.hit(action, more.x, more.y, more.w, more.h);
+    if let Some(a) = feel.filter(|_| !curves) {
         put(d, Part::Feel, a);
         let label = Area {
             x: 12.,
@@ -345,6 +363,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let (a, b) = roll.time_thumb();
     thumb(d, v, Part::TimeBar, time, (a as f32, b as f32));
     thumb(d, v, Part::PitchBar, pitch, roll.pitch_thumb(grid));
+    if curves {
+        carried::page(d, v, (w - 14. - side, y, side, h));
+        return carried::chooser(d, v, w - 10. - side, y, h);
+    }
     if roll.tools.open {
         notetools::page(d, v, (w - 14. - side, y, side, h));
         return;
@@ -367,7 +389,7 @@ fn spacing(roll: &Roll, f: &Frame) -> u32 {
     }
     step
 }
-fn each_line(roll: &Roll, f: &Frame, mut draw: impl FnMut(u32, f32)) {
+pub(super) fn each_line(roll: &Roll, f: &Frame, mut draw: impl FnMut(u32, f32)) {
     let end = (f.start + f.span).min(roll.ticks() as f64 - 1.);
     roll.meters.lines(spacing(roll, f), f.start, end, |tick| {
         if tick as f64 >= f.start {
@@ -401,7 +423,7 @@ fn guides(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
         }
     }
 }
-fn line_ink(roll: &Roll, tick: u32) -> u32 {
+pub(super) fn line_ink(roll: &Roll, tick: u32) -> u32 {
     if roll.meters.is_bar(tick) {
         LINE_BAR
     } else if roll.meters.is_beat(tick) {
@@ -715,8 +737,12 @@ fn note(
         face = mix(face, LIFT, 0.16);
     }
     let marked = !n.ops.is_default();
+    let carries = !n.expression.carry.is_empty();
     if w < 6. || h < 6. {
         d.rect(left, top, w, h, 0., if on { TEXT } else { face });
+        if carries {
+            d.rect(left, top + h - uy, w, uy, 0., CARRIED);
+        }
         if marked {
             d.rect(left, top, 2. * ux, h, 0., HOT);
         }
@@ -769,6 +795,14 @@ fn note(
         }
     }
     let mut room = w - 12.;
+    if carries {
+        // A line at its lower right end, clear of the name, with a dark rim.
+        let named = h >= 11. && w >= 34.;
+        let long = d.px(if named { (w * 0.4).min(16.) } else { iw.min(16.) });
+        let (r, foot) = (left + w - edge.0, top + h - edge.1);
+        d.rect(r - long, foot - 3. * uy, long, 3. * uy, 0., INK);
+        d.rect(r - long + ux, foot - 2. * uy, long - ux, 2. * uy, 0., CARRIED);
+    }
     if marked {
         // A light badge with a dark rim, so it shows on any colour.
         let size = if h >= 10. && w >= 12. { 4. } else { 2. };
@@ -902,7 +936,7 @@ fn overlay(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
     }
     d.restore();
 }
-fn playhead(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, playing: bool) {
+pub(super) fn playhead(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, playing: bool) {
     let Some(x) = roll.playhead.map(|p| f.x(p)) else {
         return;
     };

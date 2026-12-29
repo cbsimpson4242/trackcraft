@@ -589,6 +589,8 @@ impl Session {
                 continue;
             }
             changed = true;
+            self.keep_passes(i, |c| c.start < b && b < c.end());
+            let lane = &mut self.tracks[i].lane;
             let around = |c: &Clip| [c.slice(0, a), c.slice(b, u64::MAX)];
             lane.clips = lane.clips.iter().flat_map(around).flatten().collect();
             lane.settle_clips();
@@ -665,6 +667,7 @@ impl Session {
         ensure!(end.max(at) + len <= MAX_FRAMES, "Timeline limit reached");
         for i in tracks {
             self.tracks[i].cut_covered((at, at));
+            self.keep_passes(i, |c| c.start < at && at < c.end());
             let lane = &mut self.tracks[i].lane;
             let around = |c: &Clip| {
                 let later = c.slice(at, u64::MAX).map(|mut c| {

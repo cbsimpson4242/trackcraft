@@ -1112,6 +1112,7 @@ impl Studio {
                 self.release()?;
                 return self.more_secondary(part);
             }
+            Some(Action::Carried(part)) => return self.carried_secondary(part, x, y),
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1212,6 +1213,14 @@ impl Studio {
         match k {
             Key::Operators => return self.open_notefx(Page::Operators),
             Key::Effects => return self.open_notefx(Page::Devices),
+            // The lane comes back in the place of the curves for settings.
+            Key::Feel(roll::Way::Lane(_)) if std::mem::take(&mut self.carried.open) => {
+                self.carried.focus = false;
+                if let Some(says) = self.midi.roll.feel_says() {
+                    self.status = says;
+                    return Ok(());
+                }
+            }
             _ => {}
         }
         if let Key::Desk(act, d) = k {
@@ -1426,6 +1435,7 @@ impl Studio {
         }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
+            Some(Action::Carried(_)) => Part::Feel,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),
             Some(a @ Action::Hand(tools::Part::Strip)) if up != 0. => {
                 if let Some(hit) = self.hit(x, y).filter(|h| h.action == a) {

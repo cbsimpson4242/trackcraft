@@ -926,8 +926,17 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         let sound = part(&s)?;
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
-        let printed = ["exchange", "takes", "line-main", "guests", "parameters"].contains(&name);
+        let printed = ["exchange", "takes", "line-main", "guests", "parameters", "acts"];
+        let printed = printed.contains(&name);
         assert!(printed || part(&back)? == sound, "{name}");
+        // Everything else in them is heard as it was.
+        let rest = |s: &Session| {
+            let mut s = s.clone();
+            let notes = s.tracks.iter_mut().filter(|t| t.sequence().is_ok());
+            notes.for_each(|t| t.lane.mute = true);
+            part(&s)
+        };
+        assert!(rest(&back)? == rest(&s)?, "{name} without its notes");
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;
         let back = super::super::open(&folder, &Progress::default())?.session;

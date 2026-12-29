@@ -35,7 +35,7 @@ pub(super) fn opener(d: &mut Draw<'_>, v: &View<'_>, (right, y, h): (f32, f32, f
     d.hit(action, x, y, WIDE, h);
     WIDE + 2.
 }
-fn run(id: &str) -> Action {
+pub(super) fn run(id: &str) -> Action {
     Action::Command(commands::index(id) as u16)
 }
 /// Width of what stands beside a clip that is usually `pane` wide. A page that

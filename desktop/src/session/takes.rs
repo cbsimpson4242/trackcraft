@@ -496,6 +496,10 @@ impl Clip {
             c.points.drain(..ahead.saturating_sub(1));
         }
         self.blend.iter_mut().for_each(|e| e.at += by);
+        if let Some(t) = self.turn.as_mut().filter(|_| self.reel.is_some()) {
+            // The passes of its events are told by content frames too.
+            (t.from, t.to) = (to(t.from), to(t.to));
+        }
     }
     /// Whether this clip or its takes need some media frames.
     fn needs(&self, range: (u64, u64)) -> bool {
@@ -566,10 +570,13 @@ impl Lane {
     }
 }
 
+/// Audio of its own cannot be up to chance.
+const UNWRITTEN: &str = "Write out what the operators of its events do first";
 impl Track {
     /// Give a clip a stack of takes, with what it plays now as the first one.
     fn stack(&mut self, c: &mut Clip) -> Result<()> {
         if c.comp().is_ok_and(|t| !t.flat) {
+            ensure!(!c.acting() || !c.loops(), UNWRITTEN);
             c.unroll();
             return Ok(());
         }

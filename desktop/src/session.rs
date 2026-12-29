@@ -17,6 +17,7 @@ pub mod analysis;
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+pub mod carried;
 pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
@@ -112,10 +113,19 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
-/// A project that stretches audio in a way added after that, or has one of
-/// those for its new clips. It may have the others as well.
-const SHAPED: &[u8; 8] = b"TCSTUD04";
-const FORMS: [&[u8; 8]; 4] = [MAGIC, PHRASED, EVENTED, SHAPED];
+/// Three builds that never met wrote this mark, each for something else: ways to
+/// stretch and a mode for new clips; operators on events and curves that notes
+/// and events carry; and curves in lanes that this version does not know. It is
+/// never written any more, and only read where every word of it is known.
+const PARTED: &[u8; 8] = b"TCSTUD04";
+/// A project that stretches audio in a way added after the third form, or has a
+/// mode of its own for new clips, whose events have operators, or whose notes or
+/// events carry curves. It may have all of the above as well. An earlier version
+/// would leave these out without a word, so it has to be told.
+const ACTING: &[u8; 8] = b"TCSTUD05";
+/// Every form that this version reads.
+const FORMS: [&[u8; 8]; 5] = [MAGIC, PHRASED, EVENTED, PARTED, ACTING];
+const NEWER: &str = "This project was saved by a newer version of TrackCraft";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 const MAX_HEADER: u64 = 32 << 20;
 
@@ -774,7 +784,7 @@ impl Session {
             "Edit list too large"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
-            _ if self.stretches_anew() => SHAPED,
+            _ if self.stretches_anew() || self.has_acts() || self.has_carried() => ACTING,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,
@@ -801,18 +811,22 @@ impl Session {
         }
         ensure!(
             !buf.starts_with(b"TCSTUD") || FORMS.contains(&&buf),
-            "This project was saved by a newer version of TrackCraft"
+            "{NEWER}"
         );
         ensure!(
             FORMS.contains(&&buf),
             "Not a TrackCraft desktop session"
         );
+        let parted = &buf == PARTED;
         input.read_exact(&mut buf)?;
         let size = u64::from_le_bytes(buf);
         ensure!(size <= MAX_HEADER, "Manifest too large");
         let mut header = vec![0; size as usize];
         input.read_exact(&mut header)?;
-        let m: Manifest = serde_json::from_slice(&header)?;
+        let m: Manifest = match parted {
+            true => read_parted(&header)?,
+            false => serde_json::from_slice(&header)?,
+        };
         ensure!(
             (1..=32).contains(&m.meter)
                 && m.bpm.valid()
@@ -975,6 +989,28 @@ impl Session {
         session.settle_plugins();
         Ok(session)
     }
+}
+
+/// The edit list of a file whose mark does not say which words it uses. Taken
+/// only if none of them would be lost: what this version would write for it has
+/// to say everything that is there.
+fn read_parted(header: &[u8]) -> Result<Manifest> {
+    use serde_json::Value;
+    fn kept(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            (Value::Object(a), Value::Object(b)) => {
+                a.iter().all(|(k, x)| b.get(k).is_some_and(|y| kept(x, y)))
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| kept(x, y))
+            }
+            _ => std::mem::discriminant(old) == std::mem::discriminant(new),
+        }
+    }
+    let old: Value = serde_json::from_slice(header)?;
+    let m: Manifest = serde_json::from_slice(header).ok().context(NEWER)?;
+    ensure!(kept(&old, &serde_json::to_value(&m)?), "{NEWER}");
+    Ok(m)
 }
 
 /// Swap a small note of the program for a new version, without waiting for the

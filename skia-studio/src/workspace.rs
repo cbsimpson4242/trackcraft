@@ -34,6 +34,8 @@ mod curve;
 mod device;
 #[path = "workspace/entry.rs"]
 mod entry;
+#[path = "workspace/carried.rs"]
+mod carried;
 #[path = "workspace/events.rs"]
 mod events;
 #[path = "workspace/exchange.rs"]
@@ -1726,6 +1728,7 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
+        Tab::Notes if carried::help(d, v, w, y, h) => {}
         Tab::Notes if v.studio.events_shown() => events::draw(d, v, w, y, h),
         Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
@@ -2315,6 +2318,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
         Action::Event(part) => events::describe(v, part),
+        Action::Carried(part) => carried::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),

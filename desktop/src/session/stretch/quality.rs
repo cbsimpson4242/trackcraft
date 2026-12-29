@@ -733,7 +733,7 @@ fn new_settings_are_saved_and_older_versions_are_told() -> Result<()> {
         ];
         let s = made(&source, mode, &edits)?;
         let (own, again) = mark(&s, &format!("new {i}.tcs"))?;
-        assert_eq!(own, "TCSTUD04", "{mode:?}");
+        assert_eq!(own, "TCSTUD05", "{mode:?}");
         assert_eq!(again.tracks[0].lane, s.tracks[0].lane);
         assert!(both(&again)? == both(&s)?);
         // It goes on from there without a difference.
@@ -747,7 +747,7 @@ fn new_settings_are_saved_and_older_versions_are_told() -> Result<()> {
     let (own, again) = mark(&s, "raw.tcs")?;
     assert_eq!(
         (own.as_str(), again.stretching),
-        ("TCSTUD04", Some(Mode::Raw))
+        ("TCSTUD05", Some(Mode::Raw))
     );
     Ok(())
 }

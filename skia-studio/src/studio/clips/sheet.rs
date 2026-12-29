@@ -282,7 +282,12 @@ impl Studio {
             .filter(|r| lanes && arranged && r.0 < c.end() && r.1 > c.start);
         let range = range.map(|(a, b)| (tick(a.max(c.start)), tick(b.min(c.end()))));
         let around = (self.midi.sheet.known != Some(known)).then(|| self.sheet_beside(look));
+        let bpm = match look {
+            Look::Clip(Place::Slot(_)) => self.now.session.bpm,
+            _ => self.now.session.bpm_at(c.start),
+        };
         let roll = &mut self.midi.roll;
+        roll.bpm = bpm;
         (roll.playhead, roll.window, roll.turn) = (playhead, window, turn);
         (roll.meters, roll.groove) = (meters, groove);
         (roll.hold.marks, roll.range) = (marks, range);

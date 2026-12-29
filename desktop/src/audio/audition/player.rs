@@ -328,6 +328,7 @@ impl Player {
                     velocity,
                     time: self.now,
                     curves: crate::audio::instruments::still(),
+                    carry: Default::default(),
                 };
                 self.tell(channel, id, act);
             }

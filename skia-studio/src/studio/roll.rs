@@ -11,6 +11,8 @@ use crate::session::{
 };
 use anyhow::{ensure, Context, Result};
 
+#[path = "roll/carry.rs"]
+mod carry;
 #[path = "roll/deck.rs"]
 pub mod deck;
 #[path = "roll/feel.rs"]
@@ -400,6 +402,8 @@ pub struct Roll {
     pub hold: tools::strokes::Hold,
     /// Time that is marked in the arrangement, on ticks of this clip.
     pub range: Option<(f64, f64)>,
+    /// The tempo where the selected clip begins, for what notes do in seconds.
+    pub bpm: crate::session::Bpm,
     /// Defaults for new notes.
     pub len: u32,
     pub velocity: u8,
@@ -455,6 +459,7 @@ impl Default for Roll {
             relative: false,
             hold: Default::default(),
             range: None,
+            bpm: 120.into(),
             len: STEP,
             velocity: 96,
             select: false,

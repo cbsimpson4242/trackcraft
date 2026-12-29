@@ -5,6 +5,7 @@
 //! stretched audio is ready. Drawn in `workspace/stretch.rs`.
 use super::{
     commands::{Context as Place, Rows, Run},
+    inspector::{self, agree, number, Change, Field},
     *,
 };
 use crate::session::{
@@ -14,6 +15,15 @@ use crate::session::{
     Clip as Audio,
 };
 use std::sync::Arc;
+
+/// Why no curve that travels with an event moves the mode or its settings.
+pub const AHEAD: &str = "Stretching is worked out before it plays, so no curve can move it. The event's own pitch and formant curves can";
+/// Whether somebody who looks for a setting means one of these.
+pub fn looked_for(words: &str) -> bool {
+    let modes = Mode::ALL.iter().map(|m| m.name());
+    let mut names = Setting::ALL.iter().map(|s| s.name()).chain(modes);
+    !words.trim().is_empty() && names.any(|n| envelope::matches(words, &format!("Stretch {n}")))
+}
 
 /// Something a mode can be told. Each has a pair of commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +41,6 @@ pub enum Setting {
     Sense,
 }
 impl Setting {
-    #[cfg(test)]
     pub const ALL: [Self; 11] = [
         Self::Formants,
         Self::Formant,
@@ -170,6 +179,68 @@ impl Setting {
             Self::Fade => style.fade != new.fade,
             Self::Sense => style.sense != new.sense,
         }
+    }
+    /// Whether it has an amount that can be typed.
+    pub fn typed(self) -> bool {
+        !matches!(self, Self::Formants | Self::Gaps | Self::Follow | Self::After)
+    }
+    /// What can be typed for it.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Formant => "Semitones such as -2.5",
+            Self::Length => "Milliseconds. It takes the place of a note",
+            Self::Note => "A key such as C2, or off",
+            Self::Blend | Self::Keep | Self::Sense => "Percent",
+            Self::Fade => "Milliseconds",
+            Self::Formants | Self::Gaps | Self::Follow | Self::After => "",
+        }
+    }
+    /// The edit that a typed value makes, or an amount on top of what is there.
+    /// None where there is nothing that it could be added to.
+    fn entered(self, w: &Warp, text: &str, add: bool) -> Result<Option<Edit>> {
+        let style = w.style();
+        let to = |now: f64, scale: f64, (a, b): (f64, f64)| -> Result<f64> {
+            let x = number(text)?.0 * scale;
+            Ok((if add { now + x } else { x }).round().clamp(a, b))
+        };
+        let within = |(a, b): (u8, u8)| (f64::from(a), f64::from(b));
+        Ok(Some(match self {
+            Self::Formant => {
+                let most = f64::from(crate::session::elastic::MAX_FORMANT);
+                Edit::Formant(to(w.formant().into(), 100., (-most, most))? as i32)
+            }
+            Self::Length if add && style.cycle.note.is_some() => return Ok(None),
+            Self::Length => {
+                let (a, b) = Loop::LENGTH;
+                let x = to(style.cycle.length.into(), 10., (a.into(), b.into()))?;
+                Edit::Knob(Knob::Length(x as u16))
+            }
+            Self::Note => match (style.cycle.note, add) {
+                (Some(n), true) => {
+                    let x = to(n.into(), 1., within(Loop::NOTE))?;
+                    Edit::Knob(Knob::Note(Some(x as u8)))
+                }
+                (None, true) => return Ok(None),
+                _ if text.trim().eq_ignore_ascii_case("off") => Edit::Knob(Knob::Note(None)),
+                _ => {
+                    let (a, b) = Loop::NOTE;
+                    Edit::Knob(Knob::Note(Some(inspector::key(text)?.clamp(a, b))))
+                }
+            },
+            Self::Blend => {
+                let x = to(style.cycle.blend.into(), 1., within(Loop::BLEND))?;
+                Edit::Knob(Knob::Blend(x as u8))
+            }
+            Self::Keep => {
+                let x = to(style.cutting.keep.into(), 1., within(Cutting::KEEP))?;
+                Edit::Knob(Knob::Keep(x as u8))
+            }
+            Self::Fade => Edit::Fade(to(style.fade.into(), 1., (0., 2000.))? as u16),
+            Self::Sense => Edit::Sense(to(style.sense.into(), 1., (0., 100.))? as u8),
+            Self::Formants | Self::Gaps | Self::Follow | Self::After => {
+                anyhow::bail!("{} has a list of choices", self.name())
+            }
+        }))
     }
     /// The edit that takes it a step up, or down with less than zero.
     pub fn turned(self, w: &Warp, d: i32) -> Edit {
@@ -386,6 +457,9 @@ impl Studio {
         if self.capturing() {
             return Some(commands::TAKING);
         }
+        if self.carried_desk().learning() {
+            return Some(AHEAD);
+        }
         let none = self.wave_clip().is_none() && self.stretch_clips().is_empty();
         let slot = self.events_shown() && self.events_map().is_ok();
         (none && !slot).then_some("Select an audio clip first")
@@ -415,6 +489,11 @@ impl Studio {
         self.events_help_off();
         self.arrange.focus = false;
         self.inspector.focus = false;
+        // One page at a time, and only the page of curves draws them.
+        if self.event_desk().panel == events::Side::Curves {
+            self.events.panel = events::Side::Event;
+            self.carried_turned();
+        }
         (self.shape.open, self.shape.focus) = (true, true);
         if let Some(w) = self.stretch_map() {
             self.stretch_mark(Row::Mode(w.style().mode));
@@ -423,8 +502,12 @@ impl Studio {
         Ok(())
     }
     fn stretch_close(&mut self) -> Result<()> {
-        (self.shape.open, self.shape.focus) = (false, false);
+        self.stretch_leave();
         Ok(())
+    }
+    /// Another page takes its place.
+    pub(super) fn stretch_leave(&mut self) {
+        (self.shape.open, self.shape.focus) = (false, false);
     }
     fn stretch_move(&mut self, d: i32) -> Result<()> {
         let n = self.stretch_rows().len() as i32;
@@ -565,6 +648,68 @@ impl Studio {
             shown: None,
             tempo: None,
         })
+    }
+
+    // ----------------------------------------------------------- inspector
+
+    /// The chosen events, by number, with the maps that they are stretched by.
+    pub(super) fn stretch_chosen(&self) -> Vec<(usize, Warp)> {
+        if !(self.events_shown() || self.events_focused()) || self.layout.mixing() {
+            return vec![];
+        }
+        let Ok(s) = self.events_scene() else {
+            return vec![];
+        };
+        let picks = self.event_desk().picks.iter();
+        let map = |k: &usize| Some((*k, self.now.session.warp_of(s.events().get(*k)?).ok()?));
+        picks.filter_map(map).collect()
+    }
+    /// Their mode and what it can be told, as rows of the inspector. Events in
+    /// other modes only count for what theirs has too.
+    pub(super) fn stretch_values(&self) -> Vec<(Field, &'static str, (String, bool), bool)> {
+        let all = self.stretch_chosen();
+        let Some(first) = all.first().map(|w| w.1.style().mode) else {
+            return vec![];
+        };
+        let modes = all.iter().map(|w| w.1.style().mode);
+        let mode = agree(modes, |m| m.name().into());
+        let mut rows = vec![(Field::Stretch, "Mode", mode, false)];
+        for s in Setting::of(first) {
+            let own = all.iter().map(|w| &w.1);
+            let own = own.filter(|w| Setting::of(w.style().mode).contains(s));
+            let value = agree(own.map(|w| s.value(w)), String::clone);
+            rows.push((Field::Shape(*s), s.name(), value, s.typed()));
+        }
+        rows
+    }
+    /// A setting of the chosen events, from the inspector.
+    pub(super) fn stretch_inspect(&mut self, what: Setting, change: &Change) -> Result<()> {
+        let (text, add) = match change {
+            Change::Step(d, _) => return self.stretch_turn(what, *d),
+            Change::Set(text) => (text, false),
+            Change::Add(text) => (text, true),
+        };
+        if let Some(why) = self.stretch_refusal() {
+            anyhow::bail!(why);
+        }
+        self.release()?;
+        let mut all: Vec<(Edit, Vec<usize>)> = vec![];
+        for (k, w) in self.stretch_chosen() {
+            if !Setting::of(w.style().mode).contains(&what) {
+                continue;
+            }
+            let Some(edit) = what.entered(&w, text, add)? else {
+                continue;
+            };
+            match all.iter_mut().find(|(e, _)| *e == edit) {
+                Some((_, events)) => events.push(k),
+                None => all.push((edit, vec![k])),
+            }
+        }
+        ensure!(!all.is_empty(), "None of the chosen events has an amount here");
+        let steps = all.into_iter().map(|(e, k)| (k, Op::Warp(vec![e])));
+        let done = format!("{} changed", what.name());
+        self.events_run(steps.collect(), "Stretching", done)
     }
     /// The next edit that is handed in is about these clips.
     pub(super) fn stretch_about(&mut self, clips: Vec<(usize, Audio)>) {

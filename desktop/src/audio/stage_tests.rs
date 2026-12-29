@@ -14,7 +14,7 @@ const FRAMES: u32 = 38_400;
 /// that it plays. `REST` is silence. The first number stands for the track.
 type Comp = (u32, u32, &'static [(u32, u32)]);
 const REST: u32 = u32::MAX;
-const COMPS: [Comp; 7] = [
+const COMPS: [Comp; 8] = [
     (
         100,
         0,
@@ -53,6 +53,8 @@ const COMPS: [Comp; 7] = [
     // Stretched and tuned events of a clip, and two takes with one more.
     (111, 0, &[(500, 23_800)]),
     (112, 1, &[(700, 46_480)]),
+    // Two events that were stretched.
+    (113, 0, &[(600, 19_920)]),
 ];
 /// A track that has nothing but what was bounced to it: its number, the track
 /// that comes from, and the parts.
@@ -105,7 +107,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 29] = [
+    let all: [(_, _, &[u32]); 30] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -139,6 +141,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("clips", header!("clips"), &[109, 110, 2]),
         ("events", header!("events"), &[111, 112, 2, 1]),
         ("rounds", header!("rounds"), &[109, 2]),
+        ("acts", header!("acts"), &[113, 103]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -146,9 +149,12 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
 /// The whole file, from its edit list and the numbers of its tracks.
 pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
     // Clips with notes of their own came with the second form of the file, and
-    // clips that hold several events with the third.
+    // clips that hold several events with the third. The fifth has operators on
+    // events, curves that they and notes carry, and more ways to stretch.
     let has = |word: &[u8]| header.windows(word.len()).any(|x| x == word);
+    let acts = [&b"\"carry\""[..], b"\"cycle\"", b"\"cutting\"", b"\"number\"", b"\"stretching\""];
     let mut file = match () {
+        _ if acts.into_iter().any(has) => *b"TCSTUD05",
         _ if has(b"\"reel\"") => *b"TCSTUD03",
         _ if has(b"\"phrases\"") => *b"TCSTUD02",
         _ => *b"TCSTUD01",
@@ -780,5 +786,66 @@ fn a_project_with_repeating_curves_under_lanes_is_unchanged() -> Result<()> {
         }
     }
     assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    Ok(())
+}
+/// Written by the build in which ways to stretch, operators on events and curves
+/// that notes and events carry came together: a clip of audio with events in
+/// two of the later modes, three with operators and one with a curve, and a
+/// clip of notes with curves on one of them, each on a track with a lane.
+#[test]
+fn a_project_with_stretched_events_that_act_is_unchanged() -> Result<()> {
+    use automation::{Owner, Param};
+    use session::stretch::Mode;
+    let (header, tracks) = (include_bytes!("fixtures/acts-header.json"), &[113, 103]);
+    let s = check(header, include_bytes!("fixtures/acts-mix.json"), tracks, 1e-6)?;
+    assert_eq!(s.stretching, Some(Mode::Light));
+    let c = &s.tracks[0].lane.clips[0];
+    let events = c.events().context("no events")?;
+    let style = |k: usize| events[k].elastic.as_ref().map(|w| w.style());
+    assert_eq!(style(0).map(|x| (x.mode, x.cycle.length)), Some((Mode::Cycle, 140)));
+    assert_eq!(style(2).map(|x| (x.mode, x.cutting.keep)), Some((Mode::Hits, 45)));
+    let acts: Vec<_> = events.iter().map(|e| e.acts()).collect();
+    assert_eq!((acts[1].repeats, acts[2].rate, acts[3].chance), (3, 60, 80));
+    assert!(acts[0].is_default() && c.acting());
+    assert_eq!(events[0].carry().traces()[0].to, Param::Volume);
+    let notes = &s.tracks[1].sequence()?.notes;
+    let carry = notes[1].expression.carry;
+    assert!(carry.steady() && carry.traces().len() == 2 && carry.traces()[1].seconds);
+    assert!(notes[0].expression.carry.is_empty() && notes[2].expression.carry.is_empty());
+    for i in 0..2 {
+        assert_eq!(s.shelf(Owner::Track(i)).rows.len(), 1);
+        assert!(automation::points(&s, Owner::Track(i), &Param::Volume).is_some());
+    }
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+
+    // One mark says all of it, so that builds that know only a part refuse the
+    // file. A mark that they gave to other things before is only taken where
+    // nothing would be lost.
+    let dir = tempdir()?;
+    let path = dir.path().join("marked.tcs");
+    let whole = file(header, tracks)?;
+    assert_eq!(&whole[..8], b"TCSTUD05");
+    let open = |mark: &[u8; 8], words: &[(&str, &str)]| -> Result<Session> {
+        let mut text = String::from_utf8(header.to_vec())?;
+        for (a, b) in words {
+            assert!(text.contains(a), "{a}");
+            text = text.replacen(a, b, 1);
+        }
+        let mut new = file(text.as_bytes(), tracks)?;
+        new[..8].copy_from_slice(mark);
+        fs::write(&path, new)?;
+        Session::open(&path)
+    };
+    let says = |r: Result<Session>| r.err().map(|e| e.to_string()).unwrap_or_default();
+    let same = open(b"TCSTUD04", &[])?;
+    let again = dir.path().join("again.tcs");
+    same.save(&again, false)?;
+    assert!(fs::read(again)? == whole, "it differs in more than its mark");
+    let newer = "saved by a newer version";
+    assert!(says(open(b"TCSTUD04", &[("\"stretching\"", "\"bending\"")])).contains(newer));
+    assert!(says(open(b"TCSTUD06", &[])).contains(newer));
+    // Even where a word would only be passed over.
+    let more = [("\"stretching\"", "\"unheard\":[1],\"stretching\"")];
+    assert!(says(open(b"TCSTUD04", &more)).contains(newer));
     Ok(())
 }

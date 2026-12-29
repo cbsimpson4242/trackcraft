@@ -2,7 +2,7 @@
 use crate::{
     session::{interchange::Fate, Session},
     studio::{
-        arrange, clip,
+        arrange, carried, clip,
         commands::Desk,
         controls::Sheet,
         device, envelope, events, inspector, launch, layout, mixer, modulation, pace, patch, piano,
@@ -95,6 +95,7 @@ pub enum Action {
     Roll(Part),          // piano roll
     Wave(clip::Part),    // audio clip editor
     Event(events::Part), // events inside a clip
+    Carried(carried::Part), // curves that notes and events carry
     FadeIn(usize, usize),
     FadeOut(usize, usize), // handles on a clip
     ScrollUp,

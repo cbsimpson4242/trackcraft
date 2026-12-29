@@ -49,6 +49,9 @@ mod marked_tests;
 #[path = "tools/select.rs"]
 pub mod select;
 #[cfg(test)]
+#[path = "tools/met_tests.rs"]
+mod met_tests;
+#[cfg(test)]
 #[path = "tools/select_tests.rs"]
 mod select_tests;
 #[cfg(test)]

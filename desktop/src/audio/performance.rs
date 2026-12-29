@@ -119,6 +119,7 @@ pub struct Bank {
     /// How the track plays its notes now, unless it has none.
     notes: Option<notes::Notes>,
     take: Option<Take>,
+    play: session::notefx::Play,
     same: bool,
     /// The patch again, if the new notes ask for more of it than the old ones.
     patch: Option<patching::Change>,
@@ -165,11 +166,12 @@ impl Bank {
         Ok(Self {
             track,
             slots: bank(&new.lane),
-            clips: new.laid().into_owned(),
+            clips: s.spelled(new).laid().into_owned(),
             follow: new.lane.follow,
             reel,
             notes,
             take: None,
+            play: s.play,
             same: old.is_some_and(|t| new.continues(t)),
             patch,
         })
@@ -723,6 +725,7 @@ impl Graph {
                     (now, new) => *now = new,
                 }
                 s.deck.report = Some(tx.clone());
+                s.deck.play = b.play;
                 s.deck.install(b.slots, b.follow, b.take, old, b.same);
                 s.told = None;
                 s.tie_again();
@@ -747,6 +750,7 @@ impl Graph {
             let (fresh, deck) = (&mut old.deck, &mut new.deck);
             deck.quantum = fresh.quantum;
             let (slots, follow) = fresh.surrender();
+            deck.play = fresh.play;
             deck.restretch(slots, follow, &mut old.reel, (&mut old.clips, &new.clips));
             if let (Some(new), Some(old)) = (&mut new.modulation, &mut old.modulation) {
                 new.adopt(old);

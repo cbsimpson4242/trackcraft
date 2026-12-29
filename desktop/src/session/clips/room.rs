@@ -292,7 +292,7 @@ impl Track {
             notes.push(Note {
                 tick,
                 len,
-                ..x.heard()
+                ..x.heard(seq.bpm)
             });
         });
         let bars = ((last - first + lead) / BAR as f64 - 1e-6).ceil() as u32;

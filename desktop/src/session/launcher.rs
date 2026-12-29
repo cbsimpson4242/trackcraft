@@ -1078,7 +1078,7 @@ impl Session {
         }
         let from = (motion.entry(), motion.entry(), 0);
         let keys = t.takes_notes();
-        pieces(&c, &motion, from, at, 0, len, keys, |p, _| {
+        pieces(&c, &motion, from, at, 0, len, keys, None, |p, _| {
             clips.push(p.unprinted());
             Ok(())
         })?;
@@ -1099,6 +1099,7 @@ fn pieces(
     age: u64,
     len: u64,
     keys: bool,
+    ground: Option<(&Ground, Bpm)>,
     mut add: impl FnMut(Clip, Option<Place>) -> Result<()>,
 ) -> Result<()> {
     let mut done = 0;
@@ -1139,10 +1140,64 @@ fn pieces(
                 clip.start,
             ));
         }
+        if let Some((ground, bpm)) = ground.filter(|_| c.acting()) {
+            let at = Place::of_round(c, motion.turn(from, age + done), clip.start);
+            clip = ground.settle(clip, at, bpm);
+        }
         add(clip, place)?;
         done += run;
     }
     Ok(())
+}
+/// Where a performance is printed, for events whose operators ask about it.
+struct Ground<'a> {
+    s: &'a Session,
+    sections: Vec<Section>,
+    /// The loop that the timeline ran in.
+    lap: Option<Lap>,
+}
+impl Ground<'_> {
+    /// Clips of the arrangement, each in the pass that was heard.
+    fn turned<'c>(&self, clips: &'c [Clip]) -> Cow<'c, [Clip]> {
+        let mut out = self.s.turned(clips);
+        if self.lap.is_some() && out.iter().any(Clip::acting) {
+            for c in out.to_mut().iter_mut().filter(|c| c.acting()) {
+                let start = c.start as i64 - c.offset as i64;
+                if let Some(t) = &mut c.turn {
+                    let own = Song::new(start + t.from as i64, self.lap);
+                    t.song = t.song.or(Some(own));
+                }
+            }
+        }
+        out
+    }
+    /// Part of a launched clip as it was heard: it keeps its pass, or its events
+    /// as they were, where their beats would now follow another tempo.
+    fn settle(&self, mut c: Clip, at: Place, bpm: Bpm) -> Clip {
+        let song = Song::new(at.start, self.lap);
+        let events = c.events().unwrap_or(&[]);
+        if !self.s.one_tempo() && events.iter().any(|e| e.acts().attacks(f64::MAX) > 1) {
+            let pass = events::Pass {
+                play: self.s.play,
+                sections: &self.sections,
+                from: at.turn.from,
+                cycle: at.turn.cycle,
+                round: 0,
+                at: at.start,
+                song,
+                bpm: Some(bpm),
+            };
+            if let Some(plain) = c.spelled(&pass, events::MAX_EVENTS) {
+                return plain;
+            }
+        }
+        c.turn = Some(Turn {
+            to: at.turn.to.max(c.offset + c.len),
+            song: self.lap.map(|_| song),
+            ..at.turn
+        });
+        c
+    }
 }
 
 /// The play that a stretch of a performance was part of, as it was heard.
@@ -1288,7 +1343,8 @@ fn mark(clips: &mut [Clip], heard: &[Option<Place>]) {
 enum Heard {
     Arrangement,
     Silence,
-    Clip(Box<Clip>, Motion, (u64, u64, u32)),
+    /// The last one is the tempo it keeps.
+    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm),
 }
 impl Heard {
     fn of(e: &Launch, lane: &Lane) -> Result<Self> {
@@ -1305,13 +1361,15 @@ impl Heard {
         };
         let motion = Motion::new(clip, e.bpm);
         let from = (e.from, e.open, e.cycle);
-        Ok(Self::Clip(Box::new(clip.clone()), motion, from))
+        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm))
     }
     /// Clips that play frames `a..b`. `since` is when this began to sound.
     /// `places` tell for each original clip which play of its notes it is.
+    #[allow(clippy::too_many_arguments)]
     fn print(
         &self,
         (original, places): (&[Clip], &[Option<Place>]),
+        ground: &Ground,
         since: u64,
         (a, b): (u64, u64),
         keys: bool,
@@ -1327,7 +1385,7 @@ impl Heard {
                 Ok(())
             }
             Self::Silence => Ok(()),
-            Self::Clip(c, motion, from) => {
+            Self::Clip(c, motion, from, bpm) => {
                 let mut add = |part: Clip, place| {
                     // Copies of the clip in the slot, which goes on without them.
                     let mut part = part.unlinked();
@@ -1336,7 +1394,7 @@ impl Heard {
                     }
                     add(part, place)
                 };
-                pieces(c, motion, *from, a, a - since, b - a, keys, &mut add)
+                pieces(c, motion, *from, a, a - since, b - a, keys, Some((ground, *bpm)), &mut add)
             }
         }
     }
@@ -1380,6 +1438,11 @@ impl Session {
             }
             automation::unroll(&mut next, lap, laps, end, written)?;
         }
+        let ground = Ground {
+            s: self,
+            sections: self.sections(),
+            lap: (laps > 1).then_some(lap),
+        };
         let scenes = self.scene_count();
         let mut count = 0;
         for (i, t) in next.tracks.iter_mut().enumerate() {
@@ -1388,7 +1451,7 @@ impl Session {
             // As it is played: repeats one by one, and nothing that is covered.
             // Clips with events stay what they are, and parts of them are windows.
             let own = match lane.has_events() {
-                true => Cow::Borrowed(&lane.clips[..]),
+                true => ground.turned(&lane.clips),
                 false => self.tracks[i].laid_out(true),
             };
             let mut score = Score::new(self, i, (laps > 1).then_some(lap))?;
@@ -1482,7 +1545,7 @@ impl Session {
                     let all = all.take_while(|&at| at <= e.frame);
                     wraps.extend(all.filter(|&at| at < end));
                 }
-                state.print(source, since, (since, e.frame), keys, |c, place| {
+                state.print(source, &ground, since, (since, e.frame), keys, |c, place| {
                     add(rising(c, rise), place, &mut score)
                 })?;
                 if e.frame >= end {
@@ -1498,7 +1561,7 @@ impl Session {
                 }
                 changed |= !matches!(after, Heard::Arrangement);
                 let before = std::mem::replace(&mut state, after);
-                if let (Heard::Clip(c, motion, from), Some(score), true) =
+                if let (Heard::Clip(c, motion, from, _), Some(score), true) =
                     (&state, &mut score, e.joins)
                 {
                     let by = Place::of_round(c, motion.turn(*from, 0), e.frame);
@@ -1508,7 +1571,7 @@ impl Session {
                 let old = std::mem::replace(&mut rise, (!hard).then_some(e.frame));
                 if !hard {
                     let tail = (e.frame, (e.frame + BLEND).min(end));
-                    before.print(source, since, tail, keys, |c, _| {
+                    before.print(source, &ground, since, tail, keys, |c, _| {
                         let age = c.start - e.frame;
                         add(rising(c, old).blended(age, true), None, &mut score)
                     })?;

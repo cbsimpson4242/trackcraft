@@ -534,7 +534,9 @@ impl<'a> Export<'a> {
         lane.players.clear();
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {
-            let more = |e: &sequence::Expression| !e.curves.is_empty() || e.lift.is_some();
+            let more = |e: &sequence::Expression| {
+                !e.curves.is_empty() || e.lift.is_some() || !e.carry.is_empty()
+            };
             let curved = |n: &&Note| !n.ops.mute && more(&n.expression);
             let notes = seq.notes.iter().filter(curved);
             feel.extend(notes.map(|n| (n.tick, n.key, n.expression)));
@@ -551,6 +553,13 @@ impl<'a> Export<'a> {
                     t.lane.name
                 ));
             }
+        }
+        if !t.lane.carried().is_empty() {
+            self.report.rough(format!(
+                "Event curves on {:?} are kept for TrackCraft. Other programs play its notes and \
+                 events without them",
+                t.lane.name
+            ));
         }
         let stacked = clips.iter().chain(slots.iter().flatten().flatten());
         if stacked.into_iter().any(|c| c.takes.is_some()) {

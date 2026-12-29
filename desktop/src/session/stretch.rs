@@ -256,7 +256,7 @@ impl Session {
             None => own.styled(self.usual_style()),
         })
     }
-    /// Whether it needs the fourth form of a project file.
+    /// Whether its stretching needs the newest form of a project file.
     pub(super) fn stretches_anew(&self) -> bool {
         let added = |c: &Clip| c.elastic.as_ref().is_some_and(|w| w.style().added());
         let mut lanes = self.tracks.iter().map(|t| &t.lane);

@@ -149,7 +149,7 @@ impl Roll {
         for (i, at) in cuts {
             let mut rest = self.notes[*i];
             for t in at {
-                let [a, b] = cut(&rest, *t);
+                let [a, b] = cut(&rest, *t, self.bpm);
                 new.push(a);
                 rest = b;
             }
@@ -184,14 +184,14 @@ impl Roll {
             let end = n.tick + n.len;
             let rest = match n.tick < a {
                 true => {
-                    let [left, rest] = cut(&n, a);
+                    let [left, rest] = cut(&n, a, self.bpm);
                     new.push(left);
                     rest
                 }
                 false => n,
             };
             if end > b {
-                new.push(cut(&rest, b)[1]);
+                new.push(cut(&rest, b, self.bpm)[1]);
             }
         }
         let mut edit = self.replaced(all, new, format!("Erased part of {}", plural(all.len())))?;

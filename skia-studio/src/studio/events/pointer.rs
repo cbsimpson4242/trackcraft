@@ -774,6 +774,7 @@ impl Studio {
     pub(in crate::studio) fn events_wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> bool {
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Action::Event(p)) if !matches!(p, Part::Do(_) | Part::Knob(_) | Part::Clip(..)) => p,
+            Some(Action::Carried(carried::Part::Area)) if self.events_shown() => Part::Area,
             _ => return false,
         };
         let Ok(s) = self.events_scene() else {
