@@ -249,7 +249,11 @@ fn over(
             for &(n, ry, rh) in places {
                 let on = match a.rows[n].row {
                     Row::Track(i) => a.lanes.as_ref().is_none_or(|x| x.contains(&i)),
-                    Row::Folder(_) => a.lanes.is_none(),
+                    // The row of a folder stands for all of its tracks.
+                    Row::Folder(k) => a.lanes.as_ref().is_none_or(|x| {
+                        let mut own = v.session.folder_tracks(v.session.folders[k].id);
+                        !own.is_empty() && own.all(|i| x.contains(&i))
+                    }),
                 };
                 if on {
                     let own = a.own.get(n).map_or(rh, |h| h.min(rh));

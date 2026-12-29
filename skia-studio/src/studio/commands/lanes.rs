@@ -133,7 +133,7 @@ pub(super) fn register(r: &mut Rows) {
     key!("lanes.thin", ["K"], "Thin automation", "Remove points as long as the curve stays within the tolerance", Key::Thin);
 
     r.section("Automation lanes: tools", ctx, 0);
-    r.add("lanes.tool", &["T"], "Next automation tool", "Points, range, pencil, line, shapes or eraser", Call(|a| {
+    r.add("lanes.tool", &["T"], "Next automation tool", "Points, range, pencil, line, shapes, knife or eraser", Call(|a| {
         a.strand_tool_step(1);
         Ok(())
     })).when(some_lane);

@@ -13,9 +13,9 @@ pub(super) fn tools(r: &mut Rows) {
     use Run::Call;
     r.section("Tools", Context::Global, 0);
     r.add("tool.pointer", &["4"], "Pointer", "Select, move and resize in the editor that has the keys", Call(|a| a.tool_choose(Tool::Pointer)));
-    r.add("tool.time", &["5"], "Time tool", "Mark a range of time by dragging over one or several tracks", Call(|a| a.tool_choose(Tool::Time)));
+    r.add("tool.time", &["5"], "Time tool", "Mark a range of time by dragging over tracks, and over lanes with automation", Call(|a| a.tool_choose(Tool::Time)));
     r.add("tool.pencil", &["6"], "Pencil", "Draw clips, notes, fades and points of curves", Call(|a| a.tool_choose(Tool::Pencil)));
-    r.add("tool.knife", &["7"], "Knife", "Split clips, notes and events where you click, or at every grid line with Alt", Call(|a| a.tool_choose(Tool::Knife)));
+    r.add("tool.knife", &["7"], "Knife", "Split clips, notes and events where you click, or add a point in a lane. Alt does so at every grid line", Call(|a| a.tool_choose(Tool::Knife)));
     r.add("tool.eraser", &["8"], "Eraser", "Delete what you drag over, or only that part of it with Alt", Call(|a| a.tool_choose(Tool::Eraser)));
     r.add("tool.use", &["9"], "Use tool at cursor", "Do what the tool does at the playhead and the selected tracks, or at the note cursor", Call(|a| a.tool_use(false)))
         .when(taking);
@@ -43,7 +43,7 @@ pub(super) fn tools(r: &mut Rows) {
 
     r.section("Snapping", Context::Global, 0);
     r.add("snap.relative", &["Alt+Shift+4"], "Relative grid", "Move by whole steps, and keep the distance that something has from the grid", Call(|a| a.snap_turn(Turn::Relative)));
-    r.add("snap.edges", &["Alt+Shift+5"], "Snap to edges", "Let edges of clips and events hold what comes near", Call(|a| a.snap_turn(Turn::Edges)));
+    r.add("snap.edges", &["Alt+Shift+5"], "Snap to edges", "Let edges of clips and events, and points in lanes, hold what comes near", Call(|a| a.snap_turn(Turn::Edges)));
     r.add("snap.marks", &["Alt+Shift+6"], "Snap to markers", "Let markers and the playhead hold what comes near", Call(|a| a.snap_turn(Turn::Marks)));
     r.add("snap.coarser", &["Alt+Shift+7"], "Coarser grid", "Make the grid of all editors coarser, up to one that follows the zoom", Call(|a| a.snap_turn(Turn::Value(-1)))).repeats();
     r.add("snap.finer", &["Alt+Shift+8"], "Finer grid", "Make the grid of all editors finer", Call(|a| a.snap_turn(Turn::Value(1)))).repeats();

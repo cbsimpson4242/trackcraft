@@ -304,3 +304,24 @@ fn lanes_of_the_tracks_go_along_with_their_blocks() -> Result<()> {
     assert!(lane, "{curve:?}");
     Ok(())
 }
+
+#[test]
+fn time_that_is_marked_shows_on_the_row_of_a_folder_with_all_its_tracks() -> Result<()> {
+    let mut a = stage()?;
+    let h = find(&a, block(0));
+    // Between the blocks, where nothing else is drawn.
+    let (x, y) = (h.x + h.w * 1.4, h.y + h.h / 2.);
+    let bright = |a: &mut Studio, lanes: Option<Vec<usize>>| {
+        a.arrange.lanes = lanes;
+        let c = look(a, SIZES[0]).get_color((x as i32, y as i32));
+        c.r() as u32 + c.g() as u32 + c.b() as u32
+    };
+    let plain = bright(&mut a, None);
+    // Nothing is marked yet, so the tracks alone change nothing.
+    assert_eq!(bright(&mut a, Some(vec![KEYS, BASS])), plain);
+    a.arrange.range = Some((0, 2 * BAR));
+    assert!(bright(&mut a, None) > plain + 10);
+    assert!(bright(&mut a, Some(vec![KEYS, BASS])) > plain + 10);
+    assert_eq!(bright(&mut a, Some(vec![KEYS])), plain);
+    Ok(())
+}
