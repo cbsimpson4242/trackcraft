@@ -166,7 +166,8 @@ fn differs(a: &[f32], b: &[f32]) -> Option<String> {
 }
 
 /// Songs of all kinds, with a track or bus of each taken at this point. Where
-/// chance makes too many of them silent there, more songs follow.
+/// chance makes too many of them silent there, or sums up more than one in
+/// twelve in another order, more songs follow.
 fn as_live(
     point: Point,
     songs: std::ops::Range<u64>,
@@ -180,7 +181,7 @@ fn as_live(
     let mut wrong = vec![];
     let mut sums = 0;
     for seed in most {
-        if seed >= songs.end && loud > count / 4 {
+        if seed >= songs.end && loud > count / 4 && sums * 12 <= count {
             break;
         }
         count += 1;
