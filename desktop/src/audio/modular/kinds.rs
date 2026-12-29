@@ -220,6 +220,10 @@ const RESONANCE: Spec = lin("Resonance", 0., 1., 0., Percent);
 const CURVE: Spec = lin("Curve", -1., 1., 0.4, Number);
 const ATTACK: Spec = log("Attack", 0.1, 10000., 5., Ms);
 const DECAY: Spec = log("Decay", 0.5, 20000., 300., Ms);
+/// How an envelope gets from one level to the next.
+const MODEL: Spec = choice("Model", &["Curved", "Linear", "Exponential", "Analogue"]);
+/// Added to the second output of an envelope.
+const BIAS: Spec = lin("Bias", -1., 1., -0.5, Number);
 const SUSTAIN: Spec = lin("Sustain", 0., 1., 0.7, Percent);
 const RELEASE: Spec = log("Release", 0.5, 20000., 200., Ms);
 const RATE: Spec = log("Rate", 0.01, 40., 1., Hz);
@@ -524,7 +528,8 @@ kinds! {
     Compare "Compare" Logic "Open while A is above B"
         [ctl("A"), ctl("B").or(Normal::Param(0))] [gate("Gate")]
         [lin("B", -8., 8., 0.5, Number)];
-    Output "Audio out" Io "What the track plays" [AUDIO] [] [lin("Level", -60., 12., 0., Db)];
+    Output "Audio out" Io "What the track plays" [AUDIO] []
+        [lin("Level", -60., 12., 0., Db), choice("Clipping", &["Off", "Hard", "Soft"])];
 
     // ------------------------------------------------------- oscillators
     Sine "Sine" Oscillator "Pure tone with phase and through-zero frequency modulation"
@@ -551,7 +556,9 @@ kinds! {
             LINES,
             DETUNE,
             SPREAD,
-            BLEND
+            BLEND,
+            choice("Begins", &["At the start", "By chance", "Running on"]),
+            lin("From", 0., 1., 0., Percent)
         ];
     Swarm "Swarm" Oscillator "Up to nine detuned saws across the stereo field"
         [NOTE_PITCH, ctl("Detune"), LEVEL_IN] [AUDIO]
@@ -579,7 +586,8 @@ kinds! {
             choice("Shape", &["Sine", "Triangle", "Square"]),
             lin("Down", 1., 3., 1., Whole),
             LEVEL,
-            KEYS
+            KEYS,
+            choice("More shapes", &["Off", "Saw", "Narrow", "Round"])
         ];
     Colour "Noise colour" Oscillator "White, pink, brown, blue or violet noise"
         [LEVEL_IN] [AUDIO]
@@ -598,7 +606,10 @@ kinds! {
             lin("End", 0., 1., 1., Percent),
             choice("Loop", &["Off", "Forward", "Ping-pong"]),
             LEVEL,
-            KEYS
+            KEYS,
+            choice("Gated", OFF_ON),
+            lin("Loop from", 0., 1., 0., Percent),
+            lin("Crossfade", 0., 0.5, 0., Percent)
         ];
 
     // ------------------------------------------------------------- phase
@@ -623,14 +634,15 @@ kinds! {
 
     // --------------------------------------------------------- envelopes
     Ad "AD envelope" Envelope "Attack and decay from each trigger, once or in a loop"
-        [NOTE_GATE] [ctl("Out"), gate("End")]
-        [ATTACK, DECAY, CURVE, choice("Repeat", OFF_ON)];
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")]
+        [ATTACK, DECAY, CURVE, choice("Repeat", OFF_ON), MODEL, BIAS];
     Ar "AR envelope" Envelope "Rises while the gate is open, falls after it"
-        [NOTE_GATE] [ctl("Out"), gate("End")] [ATTACK, RELEASE, CURVE];
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")] [ATTACK, RELEASE, CURVE, MODEL, BIAS];
     Adsr "ADSR" Envelope "Attack, decay, sustain and release of exact length"
-        [NOTE_GATE] [ctl("Out"), gate("End")] [ATTACK, DECAY, SUSTAIN, RELEASE, CURVE];
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")]
+        [ATTACK, DECAY, SUSTAIN, RELEASE, CURVE, MODEL, BIAS];
     Ahdsr "AHDSR" Envelope "ADSR with a hold time and two curves"
-        [NOTE_GATE] [ctl("Out"), gate("End")]
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")]
         [
             ATTACK,
             log("Hold", 0.1, 10000., 20., Ms),
@@ -638,7 +650,9 @@ kinds! {
             SUSTAIN,
             RELEASE,
             lin("Rise curve", -1., 1., 0., Number),
-            lin("Fall curve", -1., 1., 0.5, Number)
+            lin("Fall curve", -1., 1., 0.5, Number),
+            MODEL,
+            BIAS
         ];
     Pluck "Pluck" Envelope "Struck at full level, rings out, damped on release"
         [NOTE_GATE, ctl("Velocity").or(Normal::Fixed(1.))] [ctl("Out")]
@@ -731,7 +745,9 @@ kinds! {
         [
             lin("Vowel", 0., 4., 0., Number),
             lin("Shift", -24., 24., 0., Semitones),
-            lin("Sharpness", 0., 1., 0.5, Percent)
+            lin("Sharpness", 0., 1., 0.5, Percent),
+            choice("Voice", &["Tenor", "Soprano", "Alto", "High tenor", "Bass"]),
+            choice("Wiring", &["Side by side", "In a row", "Turned"])
         ];
     DcBlock "DC block" Filter "Takes away a steady offset" [AUDIO] [AUDIO] [];
 
@@ -1773,6 +1789,45 @@ kinds! {
             choice("Range", &["Positive", "Both ways"]),
             log("Smooth", 0.1, 1000., 10., Ms)
         ];
+
+    // -------------------------------------------- third part, `run/newer.rs`
+    Tuner "Tuner" Display "Names the note of a sound and shows how far it is out of tune"
+        [AUDIO] [AUDIO, pitch("Pitch"), ctl("Off by"), gate("Found")]
+        [lin("Reference", 400., 480., 440., Hz), log("Lowest", 25., 500., 40., Hz)];
+    ScaleSteps "Scale steps" Pitch "Turns a signal into notes of a scale, one step after another"
+        [ctl("In"), pitch("Shift")] [pitch("Pitch"), ctl("Step"), gate("New")]
+        [
+            choice("Root", ROOTS),
+            choice("Scale", &SCALES),
+            choice("Reads", &["0 to 1", "Both ways", "Steps"]),
+            lin("Range", 1., 64., 8., Whole),
+            lin("First", -64., 64., 0., Whole),
+            lin("Octave", -5., 5., 0., Whole)
+        ];
+    RootKey "Root key" Pitch "Root and scale of the project as signals, through every change"
+        [NOTE_PITCH] [pitch("Root"), ctl("Scale"), gate("Minor"), gate("Inside"), gate("New")]
+        [lin("Octave", -5., 5., 0., Whole)];
+    ToggleIn "Toggle in" Io "One button on the front of the patch, on or off"
+        [gate("Flip")] [gate("Gate"), gate("Inverse")]
+        [choice("Button", OFF_ON), lin("Number", 1., 32., 1., Whole)];
+    ToggleOut "Toggle out" Io "Lights the button of the same number on the front of the patch"
+        [gate("Light")] [gate("Gate")] [lin("Number", 1., 32., 1., Whole)];
+    SharedPhase "Shared phase" Phase "One phase for all voices, led by the song"
+        [ctl("Offset")] [phase("Phase"), gate("Gate"), ctl("Cycle")]
+        [
+            choice("Counts", &["Beats", "Bars", "Seconds"]),
+            log("Rate", 0.0078125, 64., 1., Number),
+            lin("Offset", 0., 1., 0., Percent),
+            choice("Runs", &["Forward", "Backward", "Up and down"])
+        ];
+    Sixteen "All filters" Filter "Any of the sixteen usual filters, whose cutoff may move at any speed"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance"), ctl("Gain")] [AUDIO]
+        [
+            CUTOFF,
+            RESONANCE,
+            lin("Gain", -24., 24., 6., Db),
+            choice("Type", super::run::sixteen::TYPES)
+        ];
 }
 
 impl Kind {
@@ -1785,6 +1840,23 @@ impl Kind {
     /// One of the modules of the first release, whose sound must not change.
     pub(super) fn legacy(self) -> bool {
         (self as usize) < LEGACY
+    }
+    /// Modules of the third part, which came after those of the second.
+    pub(super) fn third(self) -> bool {
+        matches!(
+            self,
+            Kind::Tuner
+                | Kind::ScaleSteps
+                | Kind::RootKey
+                | Kind::ToggleIn
+                | Kind::ToggleOut
+                | Kind::SharedPhase
+                | Kind::Sixteen
+        )
+    }
+    /// Always hears the key of the project.
+    pub(super) fn keyed(self) -> bool {
+        self == Kind::RootKey
     }
     pub(super) fn second(self) -> bool {
         self as usize >= SECOND
@@ -1804,7 +1876,10 @@ impl Kind {
     }
     /// Has a root, and may take that of the project with its scale.
     pub fn tonal(self) -> bool {
-        matches!(self, Kind::Scale | Kind::NotePick | Kind::RatioSnap)
+        matches!(
+            self,
+            Kind::Scale | Kind::NotePick | Kind::RatioSnap | Kind::ScaleSteps
+        )
     }
     /// Can hold a recording.
     pub fn records(self) -> bool {
@@ -1828,6 +1903,8 @@ impl Kind {
         match self {
             Kind::TwinScope => 2,
             Kind::Spectrum => 4,
+            // Pitch, how far it is off, and whether there is any.
+            Kind::Tuner => 3,
             _ => 0,
         }
     }
@@ -1846,6 +1923,10 @@ impl Kind {
                 | Kind::Recorder
                 | Kind::Flatten
                 | Kind::ControlOut
+                | Kind::Tuner
+                | Kind::ToggleIn
+                | Kind::ToggleOut
+                | Kind::SharedPhase
         )
     }
     /// Reads the played note without any input that could replace it.
@@ -1933,6 +2014,7 @@ impl Kind {
             Kind::Sample | Kind::TakeOut | Kind::PassGate | Kind::StackGate => output == 1,
             Kind::Recorder => output > 0,
             Kind::Flatten => output == 1,
+            Kind::Tuner => output > 0,
             _ => false,
         }
     }
@@ -1991,7 +2073,26 @@ impl Kind {
         match self {
             Kind::PhaseTable => 3,
             Kind::TableLfo => 7,
-            _ => self.choir().unwrap_or(self.info().params.len()),
+            Kind::Output => 1,
+            Kind::Sub => 4,
+            Kind::Sample => 8,
+            Kind::Ad => 4,
+            Kind::Ar | Kind::Vowel => 3,
+            Kind::Adsr => 5,
+            Kind::Ahdsr => 7,
+            _ => match self.first_drawn() {
+                Some(count) => count,
+                None => self.choir().unwrap_or(self.info().params.len()),
+            },
+        }
+    }
+    /// Settings that it had before those of the last round.
+    pub fn known_settings(self) -> usize {
+        match self {
+            Kind::Wavetable => 10,
+            Kind::PhaseTable | Kind::TableLfo => self.info().params.len(),
+            _ if self.choir().is_some() => self.info().params.len(),
+            _ => self.first_settings(),
         }
     }
     /// Whether it plays a wavetable, which can be one of the user's own. Then

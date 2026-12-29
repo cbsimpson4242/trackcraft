@@ -117,6 +117,7 @@ pub fn play(r: &Recipe, state: State, span: Span, x: &Ins, out: &mut [Buf]) {
         sample: None,
         table: state.table,
         tonal: false,
+        home: 0.,
     };
     let io = Io {
         x,

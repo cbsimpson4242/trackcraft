@@ -2,7 +2,7 @@
 //! What modules show beyond traces and knobs, and what is written around them.
 use super::*;
 use crate::{
-    audio::modular::{key_name, spectrum, Picture, POINT},
+    audio::modular::{key_name, sixteen, spectrum, tuned, Picture, POINT},
     studio::patch::{frame_area, lines, text_area, Mark, BAR, CORNER, LINE_H},
 };
 
@@ -171,6 +171,9 @@ pub(super) fn picture(
     let small = z >= READ;
     let size = print(8., z);
     let inks = [0, 2, 3, 5].map(|k| mix(color(k), TEXT, 0.2));
+    if n.kind == Kind::Tuner {
+        return needle(d, n, shown, (x, y, w, h), z);
+    }
     if n.kind == Kind::TwinScope {
         let (high, up) = (n.params[1], n.params[2] > 0.);
         d.rect(
@@ -270,4 +273,107 @@ pub(super) fn in_unit(unit: f32, v: f32) -> String {
         _ if v > 0.5 => "Open".into(),
         _ => "Closed".into(),
     }
+}
+
+/// The note, a needle over fifty cents to either side, and how many it is off.
+fn needle(
+    d: &mut Draw<'_>,
+    n: &Node,
+    shown: Option<&Picture>,
+    (x, y, w, h): (f32, f32, f32, f32),
+    z: f32,
+) {
+    let heard = shown.and_then(|p| {
+        let get = |c: usize| p.points[c].first().copied().unwrap_or(0.);
+        // Nothing has been heard at all, or a note that is over by now.
+        (get(0) != 0. || get(2) > 0.).then(|| (get(0), get(2) > 0.))
+    });
+    let grey = mix(WELL, MID, 0.35);
+    let line = y + h * 0.56;
+    let at = |cents: f32| x + w / 2. + cents.clamp(-50., 50.) / 50. * (w / 2. - 10. * z);
+    for c in (-50..=50).step_by(10) {
+        let tall = if c % 50 == 0 { 9. * z } else { 5. * z };
+        let ink = if c == 0 { MID } else { grey };
+        d.rect(d.px(at(c as f32)), line, 1., tall, 0., ink);
+    }
+    d.rect(at(-50.), d.py(line), at(50.) - at(-50.), 1., 0., grey);
+    if z < READ {
+        return;
+    }
+    let Some((pitch, now)) = heard else {
+        d.center(
+            x + w / 2.,
+            y + h * 0.28,
+            print(10., z),
+            "Play one note",
+            DIM,
+        );
+        return;
+    };
+    let (key, cents) = tuned(pitch, n.params[0]);
+    let good = cents.abs() <= 2.;
+    let ink = match (now, good) {
+        (false, _) => DIM,
+        (_, true) => mix(color(5), TEXT, 0.2),
+        _ => HOT,
+    };
+    d.center(
+        x + w / 2.,
+        y + h * 0.28,
+        print(20., z),
+        &key_name(key as f32),
+        ink,
+    );
+    let hz = 261.625_58 * 2f32.powf(pitch);
+    d.text(
+        x + 6. * z,
+        y + 9. * z,
+        print(8.5, z),
+        &format!("{hz:.1} Hz"),
+        DIM,
+    );
+    let off = format!("{cents:+.1} cents");
+    d.right(x + w - 6. * z, y + 9. * z, print(8.5, z), &off, ink);
+    let px = at(cents);
+    d.poly(
+        &[
+            (px, line + 1.),
+            (px - 5. * z, line + 13. * z),
+            (px + 5. * z, line + 13. * z),
+        ],
+        ink,
+    );
+}
+/// How loud a filter lets every frequency through, from 20 Hz to 20 kHz and 24
+/// dB either way.
+pub(super) fn response(
+    d: &mut Draw<'_>,
+    n: &Node,
+    (x, y, w, h): (f32, f32, f32, f32),
+    z: f32,
+    hue: u32,
+) {
+    const MOST: f32 = 24.;
+    let grey = mix(WELL, MID, 0.2);
+    let small = z >= READ;
+    let at = |hz: f32| x + w * (hz / 20.).log2() / 1000f32.log2();
+    for (hz, name) in [(100., "100"), (1000., "1k"), (10000., "10k")] {
+        d.rect(d.px(at(hz)), y, 1., h, 0., grey);
+        if small {
+            d.text(at(hz) + 3. * z, y + h - 7. * z, print(8., z), name, DIM);
+        }
+    }
+    let up = |db: f32| y + h / 2. - db.clamp(-MOST, MOST) / MOST * (h / 2. - 2.);
+    d.rect(x, d.py(up(0.)), w, 1., 0., mix(WELL, MID, 0.4));
+    let set = [n.params[0], n.params[1], n.params[2]];
+    let count = (w / 2.).clamp(16., 200.) as usize;
+    let line: Vec<_> = (0..=count)
+        .map(|i| {
+            let t = i as f32 / count as f32;
+            let hz = 20. * 1000f32.powf(t);
+            let gain = sixteen::response(n.params[3] as usize, hz, set, RATE as f32);
+            (x + (w - 1.) * t, up(20. * gain.max(1e-6).log10()))
+        })
+        .collect();
+    d.path(&line, 1.6, mix(hue, LIFT, 0.25));
 }

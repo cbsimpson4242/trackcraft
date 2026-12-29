@@ -40,6 +40,7 @@ const FILES: &[(&str, &str)] = &[
     ("modules-1", include_str!("../../help/en/modules-1.txt")),
     ("modules-2", include_str!("../../help/en/modules-2.txt")),
     ("modules-3", include_str!("../../help/en/modules-3.txt")),
+    ("modules-4", include_str!("../../help/en/modules-4.txt")),
     ("tour", include_str!("../../help/en/tour.txt")),
 ];
 pub fn english() -> &'static Book {

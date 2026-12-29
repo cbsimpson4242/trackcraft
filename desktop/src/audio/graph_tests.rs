@@ -929,7 +929,7 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     let mut keys = [0; 16];
     let mut playing = std::collections::HashSet::new();
     let mut kinds = std::collections::HashSet::new();
-    for seed in 1..=if SLOW { 4 } else { 16 } {
+    for seed in 1..=if SLOW { 4 } else { 24 } {
         let s = song(seed)?;
         let g = Graph::new(&s, 0, false)?;
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);

@@ -1,0 +1,83 @@
+area: Patch modules
+order: 70
+
+# module.Tuner
+see: module.PitchFind, device.Tuner
+Names the note of a sound, with a needle for up to fifty cents to either side. Tune an oscillator that is bent by other signals, or a recording.
+It listens to all voices together and passes them on as one, so play a single note. The last one stays on show in grey.
+= Reference: What A4 is, in hertz.
+= Lowest: Lower pitches are not looked for. Raise it if the note is named an octave too low.
+< Audio
+> Audio: The same sound, unchanged.
+> Pitch: The pitch that was found. It stays when the sound ends.
+> Off by: How far it is from the nearest note. One is fifty cents too high.
+> Found: Open while there is a clear pitch.
+
+# module.ScaleSteps
+see: module.Scale, module.RootKey, module.NotePick
+Counts through the notes of a scale. A slow wave plays runs, and a sequence of whole numbers a melody that is never out of key.
+<patch.follow-key> lets it take root and scale from the key of the project, through every change of it.
+= Root: The note that is step 0.
+= Scale: The notes that are counted.
+= Reads: How the input becomes a step. The first two divide its way from 0 or -1 up to 1 into equal parts. Steps rounds it to a whole number.
+= Range: Into how many steps the way is divided.
+= First: Is added to the number of the step.
+= Octave: Moves the notes by octaves.
+< In: The signal that is turned into a step.
+< Shift: Is added to the pitch, in octaves.
+> Pitch: The note of the scale, for the pitch of an oscillator.
+> Step: The number of the step, from 0 for the root.
+> New: A short pulse with every new note.
+
+# module.RootKey
+see: module.ScaleSteps, module.Scale, page.key
+Tells a patch what the key of the project is, and follows it when it changes on the timeline. Tune a drone to the root, or choose between two sounds by major and minor.
+Without a key, the root is C, both numbers are zero and every note is inside.
+= Octave: Moves the root by octaves.
+< Pitch: The note to compare with the scale. Without a cable it is the one that is played.
+> Root: The root as a pitch.
+> Scale: The number of the scale in the list of keys, from 1.
+> Minor: Open in a scale with a minor third and no major one.
+> Inside: Open while the note belongs to the scale.
+> New: A short pulse when the key changes.
+
+# module.ToggleIn
+see: module.ToggleOut, module.Button, module.Macro
+Puts a button on the front of the patch, in the column beside the canvas. Click it there, or go to it with <patch.whole> and the arrows, and press <patch.enter>. It can be automated like any setting.
+= Button: Whether it is pressed.
+= Number: Ties it to the lamp of the same number.
+< Flip: Turns the button over each time it opens, for as long as the patch plays.
+> Gate: Open while the button is on.
+> Inverse: Open while it is off.
+
+# module.ToggleOut
+see: module.ToggleIn, module.Meter
+Lights the button of the same number on the front of the patch, so that one button shows what really happens and not only whether it was pressed. Without such a button it is a lamp of its own.
+= Number: Which button it lights.
+< Light: Lit while this is open.
+> Gate: The same as a gate.
+
+# module.SharedPhase
+see: module.BeatPhase, module.BarPhase, module.Phasor
+One phase for the whole patch, worked out from the position in the song. All voices read the same one, whenever they began, so that notes of a chord move together.
+= Counts: What the rate counts: beats, bars, or seconds of the song.
+= Rate: Cycles in one of them. Below one, a cycle takes longer.
+= Offset: Moves the start of the cycle.
+= Runs: Forward, backward, or up in one cycle and down in the next.
+< Offset: Is added to the offset, from all voices together.
+> Phase
+> Gate: Open in the first half of each cycle.
+> Cycle: The number of the cycle, counted up to 1024.
+
+# module.Sixteen
+see: module.Svf, module.SallenKey, module.PoleMix
+All the usual filters in one module, with their curve on the card. None of them can run away, so the cutoff may follow an oscillator.
+= Cutoff
+= Resonance: Narrows the peak at the cutoff, up to a long ring.
+= Gain: How much the peak and the shelves lift or lower. Tilt lowers the bass by it as much as it raises the treble.
+= Type: Low, high and band let through one part, gently or steeply. The notches take one out, once or twice. Peak and the shelves change the level of a part. The all-passes only turn the phase, by half a turn or a whole one.
+< Audio
+< Cutoff
+< Resonance
+< Gain: Is added to the gain. One is 24 decibels.
+> Audio

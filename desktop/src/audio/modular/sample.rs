@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A short recording that travels inside a patch, so that projects and preset
 //! files need no other file. It is written as base64 text.
+use super::many::{self, Many};
 use anyhow::{ensure, Context, Result};
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
@@ -10,7 +11,7 @@ pub const MAX_SECONDS: u32 = 10;
 /// Numbers in the longest one: two channels at 48 kHz.
 const MAX_NUMBERS: usize = MAX_SECONDS as usize * 48000 * 2;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     pub rate: u32,
     pub stereo: bool,
@@ -18,12 +19,37 @@ pub struct Sample {
     peak: u32,
     /// Interleaved where stereo.
     data: Arc<[i16]>,
+    /// Stands for several, of which it is the first.
+    many: Option<Arc<Many>>,
 }
 impl Sample {
     /// Takes interleaved stereo. Kept as mono where both sides are the same.
     pub fn new(pcm: &[f32], rate: u32) -> Result<Self> {
+        Self::cut(pcm, rate, MAX_NUMBERS)
+    }
+    /// Several recordings laid over the keys.
+    pub fn many(many: Many) -> Result<Self> {
+        ensure!(many.valid(), "These recordings cannot be used");
+        Ok(Self {
+            many: Some(Arc::new(many.clone())),
+            ..many.sounds[0].clone()
+        })
+    }
+    pub fn zones(&self) -> Option<&Many> {
+        self.many.as_deref()
+    }
+    /// Either side has a sound of its own.
+    pub(super) fn sides(&self) -> bool {
+        let any = |m: &Arc<Many>| m.sounds.iter().any(|s| s.stereo);
+        self.stereo || self.many.as_ref().is_some_and(any)
+    }
+    pub(super) fn numbers(&self) -> usize {
+        self.data.len()
+    }
+    /// Up to so many numbers of it.
+    pub(super) fn cut(pcm: &[f32], rate: u32, most: usize) -> Result<Self> {
         ensure!(pcm.len() >= 4, "This recording is empty");
-        let frames = (pcm.len() / 2).min(MAX_NUMBERS / 2);
+        let frames = (pcm.len() / 2).min(most / 2);
         let pcm = &pcm[..frames * 2];
         ensure!(pcm.iter().all(|x| x.is_finite()), "Damaged audio");
         let stereo = pcm.chunks_exact(2).any(|f| f[0] != f[1]);
@@ -41,6 +67,7 @@ impl Sample {
             stereo,
             peak,
             data,
+            many: None,
         };
         ensure!(out.valid(), "This recording cannot be used");
         Ok(out)
@@ -48,7 +75,7 @@ impl Sample {
     pub(super) fn valid(&self) -> bool {
         (8000..=192_000).contains(&self.rate)
             && (1..=1 << 30).contains(&self.peak)
-            && (2..=MAX_NUMBERS).contains(&self.data.len())
+            && (2..=many::MAX_NUMBERS).contains(&self.data.len())
             && (!self.stereo || self.data.len().is_multiple_of(2))
     }
     pub fn frames(&self) -> usize {
@@ -58,7 +85,8 @@ impl Sample {
         self.frames() as f32 / self.rate as f32
     }
     pub(super) fn bytes(&self) -> usize {
-        self.data.len() * 2
+        let more = |m: &Arc<Many>| m.sounds.iter().map(|s| s.data.len()).sum();
+        (self.data.len() + self.many.as_ref().map_or(0, more)) * 2
     }
     /// Gain that turns stored numbers back into levels.
     pub(super) fn scale(&self) -> f32 {
@@ -109,7 +137,7 @@ fn encode(data: &[i16]) -> String {
 }
 fn decode(text: &str) -> Result<Vec<i16>> {
     ensure!(
-        text.len() <= MAX_NUMBERS * 3 && text.len().is_multiple_of(4),
+        text.len() <= many::MAX_NUMBERS * 3 && text.len().is_multiple_of(4),
         "Damaged recording"
     );
     let text = text.trim_end_matches('=').as_bytes();
@@ -143,7 +171,10 @@ struct Written {
     rate: u32,
     stereo: bool,
     peak: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    many: Option<Many>,
 }
 impl Serialize for Sample {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -151,7 +182,12 @@ impl Serialize for Sample {
             rate: self.rate,
             stereo: self.stereo,
             peak: self.peak,
-            data: encode(&self.data),
+            // The first of many is written among them.
+            data: match self.many {
+                Some(_) => String::new(),
+                None => encode(&self.data),
+            },
+            many: self.many.as_deref().cloned(),
         }
         .serialize(s)
     }
@@ -159,11 +195,15 @@ impl Serialize for Sample {
 impl<'de> Deserialize<'de> for Sample {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let w = Written::deserialize(d)?;
+        if let Some(many) = w.many {
+            return Self::many(many).map_err(D::Error::custom);
+        }
         let out = Self {
             rate: w.rate,
             stereo: w.stereo,
             peak: w.peak,
             data: decode(&w.data).map_err(D::Error::custom)?.into(),
+            many: None,
         };
         if !out.valid() {
             return Err(D::Error::custom("Damaged recording"));

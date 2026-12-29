@@ -5,6 +5,7 @@ use super::*;
 mod filters;
 mod guides;
 mod lines;
+mod newer;
 mod notes;
 mod signals;
 mod sums;

@@ -728,7 +728,7 @@ fn sides(p: &Patch, plan: &Plan, voiced: &[bool], pans: bool) -> Vec<bool> {
         .nodes
         .iter()
         .map(|n| match n.kind {
-            Kind::Sample => n.sample.as_ref().is_some_and(|s| s.stereo),
+            Kind::Sample => n.sample.as_ref().is_some_and(|s| s.sides()),
             Kind::Colour => n.params[2] == 0.,
             _ if n.lines() > 1 => true,
             Kind::HzToPitch | Kind::PitchToHz => n.params[1] != 0.,
@@ -945,7 +945,7 @@ impl Engine {
             id: n.id,
             kind: n.kind,
             on: n.on,
-            tonal: n.tonal,
+            tonal: n.tonal || n.kind.keyed(),
             voiced,
             keeps: true,
             stereo,
@@ -1850,7 +1850,10 @@ impl Engine {
         let newest = self.live.iter().max_by_key(|&&s| self.voices[s].serial);
         for p in &mut self.procs {
             let slot = if p.voiced { newest.copied() } else { Some(0) };
-            if let Some(k) = p.picture {
+            if let (Some(k), Kind::Tuner) = (p.picture, p.kind) {
+                let last = |c: usize| self.outs[p.base + c * 2][n.max(1) - 1];
+                p.probe.numbers(tap, k, [last(1), last(2), last(3)]);
+            } else if let Some(k) = p.picture {
                 let count = p.kind.pictured();
                 // The newest voice, or all of them.
                 let all = p.kind == Kind::TwinScope && p.p[3] > 0.;
