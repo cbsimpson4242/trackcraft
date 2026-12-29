@@ -31,7 +31,12 @@ impl Arrange {
 impl Studio {
     /// A range is being marked, which edges of clips and events hold as well.
     pub(in crate::studio) fn hands_mark_time(&self) -> bool {
-        self.hands.marking || self.arrange.marking()
+        use super::super::strands::How;
+        let lane = matches!(
+            self.arrange.strands.how(),
+            Some(How::Mark(_) | How::MarkAll(_))
+        );
+        self.hands.marking || self.arrange.marking() || lane
     }
     pub(in crate::studio) fn lanes_tool(
         &mut self,
@@ -44,6 +49,7 @@ impl Studio {
         self.inspector.focus = false;
         self.arrange.focus = true;
         self.arrange.lanes_of.focus = false;
+        self.arrange.strands.focus = false;
         self.midi.sheet.slot = None;
         let within = match hit.action {
             Action::Event(events::Part::Clip(i, j)) => self.events.focus.then_some((i, j)),
@@ -187,7 +193,7 @@ impl Studio {
         }
     }
     /// One step of the grid.
-    fn cell_at(&self, at: u64) -> (u64, u64) {
+    pub(in crate::studio) fn cell_at(&self, at: u64) -> (u64, u64) {
         let (session, step) = (&self.now.session, self.snap_step());
         let next = session.step_beside(at, step, true);
         (session.step_beside(next, step, false).min(at), next)
@@ -310,7 +316,7 @@ impl Studio {
         range: (u64, u64),
     ) -> Result<()> {
         self.arrange_change("Delete part of clips", |s| {
-            let some = s.clear_range(range, Some(tracks))?;
+            let some = s.clear_range_along(range, Some(tracks))?;
             ensure!(some, "Nothing to erase here");
             Ok(())
         })?;
@@ -404,7 +410,7 @@ impl Studio {
                     return Ok(());
                 };
                 self.arrange.range = Some((from.min(at), from.max(at)));
-                self.arrange.lanes = (!second).then_some(tracks);
+                self.arrange.mark_on((!second).then_some(tracks));
                 self.arrange.on = On::Time;
                 self.say_range();
                 Ok(())

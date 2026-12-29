@@ -5,6 +5,8 @@
 use super::{tempo, Section, Session, Track, MAX_FRAMES};
 use anyhow::{ensure, Result};
 
+#[path = "ranges/curves.rs"]
+pub mod curves;
 #[path = "ranges/groups.rs"]
 pub mod groups;
 #[cfg(test)]
@@ -150,7 +152,8 @@ impl Session {
         tempo::frame(&map, from + n * by)
     }
 
-    /// Cut whatever some tracks play at some places. Says how many clips were
+    /// Cut whatever some tracks play at some places, with the curves above it
+    /// where these go along with clips. Says how many clips were
     /// cut, and where the parts are now.
     pub fn cut_tracks(
         &mut self,
@@ -178,7 +181,7 @@ impl Session {
                     whole.push((i, c.start, c.end()));
                 }
             }
-            cut += self.split_clips(&clips, at)?.1;
+            cut += self.split_clips_along(&clips, at)?.1;
         }
         let mut parts = vec![];
         for (i, t) in self.tracks.iter().enumerate() {

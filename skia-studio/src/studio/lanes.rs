@@ -4,7 +4,11 @@
 //! listened to is in `session/lanes.rs`, and what tools do to a curve in the
 //! files beside it. Here is what is on show, which lane has the keys, and the
 //! states of every track. `edit` holds what keys do, `pointer` the pointer.
-use super::{arrange::Part as Spot, *};
+use super::{
+    arrange::Part as Spot,
+    tools::{Editor, Tool as Hand},
+    *,
+};
 use crate::audio::automation::{self as auto, Curve, Owner, Param, Point, Scale};
 use session::{
     folders::{Line, Row},
@@ -33,7 +37,8 @@ mod pointer;
 mod tests;
 #[path = "lanes/typed.rs"]
 mod typed;
-pub use edit::{period_name, Key};
+pub use edit::{hollow, period_name, Key};
+pub(super) use edit::NO_LANE;
 pub use pointer::{How, Zone};
 pub use typed::Ask;
 
@@ -45,7 +50,9 @@ pub const TEMPO: f32 = pace::LANE - pace::STRIP;
 /// Room above and below a curve in its lane.
 pub const ROOM: f32 = 5.;
 
-/// What the pointer does in a lane.
+/// What the tool in hand does in a lane. There is one choice for clips and lanes,
+/// see `studio/tools.rs`. The pencil has three ways of drawing here, and the lanes
+/// remember which one was used last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
     #[default]
@@ -54,15 +61,17 @@ pub enum Tool {
     Pencil,
     Line,
     Shape,
+    Knife,
     Erase,
 }
 impl Tool {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Point,
         Self::Range,
         Self::Pencil,
         Self::Line,
         Self::Shape,
+        Self::Knife,
         Self::Erase,
     ];
     pub fn name(self) -> &'static str {
@@ -72,17 +81,29 @@ impl Tool {
             Self::Pencil => "Pencil",
             Self::Line => "Line",
             Self::Shape => "Shapes",
+            Self::Knife => "Knife",
             Self::Erase => "Eraser",
+        }
+    }
+    /// The tool of all editors that it belongs to.
+    pub fn hand(self) -> Hand {
+        match self {
+            Self::Point => Hand::Pointer,
+            Self::Range => Hand::Time,
+            Self::Pencil | Self::Line | Self::Shape => Hand::Pencil,
+            Self::Knife => Hand::Knife,
+            Self::Erase => Hand::Eraser,
         }
     }
     pub fn about(self) -> &'static str {
         match self {
             Self::Point => "Click adds a point, drag moves it, Shift+drag frames points, Alt+drag bends the line, Alt+click changes its shape",
-            Self::Range => "Drag marks time. In marked time drag up or down to shift, an edge to stretch, the top to scale, its corners to tilt",
+            Self::Range => "Drag marks time over lanes, and over tracks if you end on one. In marked time drag up or down to shift, an edge to stretch, the top to scale, its corners to tilt",
             Self::Pencil => "Draw freely. Few points are kept. By keys, Up and Down set the pen and Right draws",
             Self::Line => "Drag a straight line. Enter draws one through the marked time",
             Self::Shape => "Drag over time to repeat a shape on the grid. Enter fills the marked time",
-            Self::Erase => "Drag over points to take them away. Enter clears the marked time",
+            Self::Knife => "Click adds a point where the line is, over all lanes you drag across. Alt cuts at every grid line",
+            Self::Erase => "Drag over points to take them away. With Alt what is around them stays as it is. Enter clears the marked time",
         }
     }
 }
@@ -153,7 +174,7 @@ impl Place {
             cover: false,
         }
     }
-    fn is(&self, owner: Owner, param: &Param) -> bool {
+    pub(in crate::studio) fn is(&self, owner: Owner, param: &Param) -> bool {
         self.owner == owner && self.param == *param
     }
 }
@@ -206,7 +227,8 @@ pub struct Lanes {
     /// Marked time, and the curves it is about.
     pub mark: Option<(u64, u64)>,
     pub marked: Vec<(Owner, Param)>,
-    pub tool: Tool,
+    /// How the pencil draws here.
+    pub draws: Tool,
     pub wave: Wave,
     /// In quarter notes.
     pub period: f64,
@@ -257,7 +279,7 @@ impl Default for Lanes {
             chosen: vec![],
             mark: None,
             marked: vec![],
-            tool: Tool::default(),
+            draws: Tool::Pencil,
             wave: Wave::Sine,
             period: 1.,
             depth: 1.,
@@ -667,7 +689,7 @@ impl Studio {
         }
         (self.now.track < s.tracks.len()).then_some(Owner::Track(self.now.track))
     }
-    fn strand_give(&mut self, place: Place) {
+    pub(in crate::studio) fn strand_give(&mut self, place: Place) {
         self.arrange.focus = true;
         self.inspector.focus = false;
         self.arrange.lanes_of.focus = false;

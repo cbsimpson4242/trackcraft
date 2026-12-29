@@ -65,6 +65,8 @@ pub struct Piece {
     pub whole: bool,
     pub lanes: Vec<PieceLane>,
     buses: Vec<(u16, Vec<Curve>)>,
+    /// Curves that were marked beside whole tracks.
+    loose: Vec<(Owner, Vec<Curve>)>,
     timing: Vec<Marker>,
     flags: Vec<Flag>,
     tonal: Option<key::Tonal>,
@@ -126,7 +128,7 @@ fn join(points: &mut [Point], next: &[Point]) {
     }
 }
 /// A curve without the time between two frames.
-fn without(mut points: Vec<Point>, a: u64, b: u64) -> Vec<Point> {
+pub(super) fn without(mut points: Vec<Point>, a: u64, b: u64) -> Vec<Point> {
     let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
         return points;
     };
@@ -158,7 +160,7 @@ fn without(mut points: Vec<Point>, a: u64, b: u64) -> Vec<Point> {
     head
 }
 /// A curve that rests for `len` frames from `at` on, and then goes on.
-fn with_rest(mut points: Vec<Point>, at: u64, len: u64) -> Vec<Point> {
+pub(super) fn with_rest(mut points: Vec<Point>, at: u64, len: u64) -> Vec<Point> {
     let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else {
         return points;
     };
@@ -407,6 +409,10 @@ impl Session {
                 .for_each(|c| c.points.dedup_by_key(|p| p.at));
         }
         for c in piece.buses.iter_mut().flat_map(|b| &mut b.1) {
+            c.points.iter_mut().for_each(|p| p.at = rel(p.at));
+            c.points.dedup_by_key(|p| p.at);
+        }
+        for c in piece.loose.iter_mut().flat_map(|b| &mut b.1) {
             c.points.iter_mut().for_each(|p| p.at = rel(p.at));
             c.points.dedup_by_key(|p| p.at);
         }
@@ -701,7 +707,16 @@ impl Session {
         }
         Ok(())
     }
-    pub fn copy_range(&self, (a, b): (u64, u64), scope: Scope<'_>) -> Result<Piece> {
+    pub fn copy_range(&self, range: (u64, u64), scope: Scope<'_>) -> Result<Piece> {
+        self.copy_marked(range, scope, &[])
+    }
+    /// The same with some curves that are marked beside these tracks.
+    pub fn copy_marked(
+        &self,
+        (a, b): (u64, u64),
+        scope: Scope<'_>,
+        beside: &[(Owner, Param)],
+    ) -> Result<Piece> {
         ensure!(a < b, "Select a range of time first");
         let curves = |owner| -> Vec<Curve> {
             let all = self.held_curves(owner).into_iter();
@@ -727,6 +742,12 @@ impl Session {
         let lanes: Vec<_> = lanes.collect();
         ensure!(!lanes.is_empty(), "Select a track first");
         let whole = scope.is_none();
+        let mut loose: Vec<(Owner, Vec<Curve>)> = vec![];
+        for (owner, param) in beside {
+            let mut own = curves(*owner);
+            own.retain(|c| c.param == *param);
+            loose.push((*owner, own));
+        }
         let start = self.section(a);
         let mut timing = vec![];
         let mut flags = vec![];
@@ -759,6 +780,7 @@ impl Session {
             whole,
             lanes,
             buses,
+            loose,
             timing,
             flags,
             tonal: whole.then(|| self.tonal.slice(a, b)),
@@ -789,6 +811,31 @@ impl Session {
         out.retain(|p| p.at <= MAX_FRAMES);
         auto::store(self, owner, &c.param, out)
     }
+    /// Curves that a piece has beside its tracks, with the owners that they go
+    /// to: as many tracks further down as its first track.
+    fn loose_of<'a>(&self, piece: &'a Piece, to: &[usize]) -> Vec<(Owner, &'a Vec<Curve>)> {
+        let first = piece.lanes.first().zip(to.first());
+        let by = first.map_or(0, |(l, i)| *i as i64 - l.index as i64);
+        let place = |o: Owner| match o {
+            Owner::Track(i) => {
+                let i = usize::try_from(i as i64 + by).ok()?;
+                (i < self.tracks.len()).then_some(Owner::Track(i))
+            }
+            Owner::Bus(id) => (id == 0 || self.routing.bus(id).is_some()).then_some(o),
+            o => Some(o),
+        };
+        let all = piece.loose.iter();
+        all.filter_map(|(o, c)| Some((place(*o)?, c))).collect()
+    }
+    /// Put empty time into those curves, before a piece is pasted into it.
+    pub fn insert_beside(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
+        let all = self.loose_of(piece, to).into_iter();
+        let all = all.flat_map(|(o, c)| c.iter().map(move |c| (o, c.param.clone())));
+        let all: Vec<_> = all.collect();
+        let time = (at, at + piece.len);
+        self.time_curves(time, super::ranges::curves::Time::Insert, &all)?;
+        Ok(())
+    }
     /// Put a piece on tracks: the first lane on `to[0]` and so on. It takes the
     /// place of what is there, unless its time was put in before.
     pub fn paste_range(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
@@ -811,6 +858,11 @@ impl Session {
             self.tracks[i].lane.settle_clips();
             for c in &lane.curves {
                 self.lay_curve(Owner::Track(i), c, at, piece.len)?;
+            }
+        }
+        for (owner, curves) in self.loose_of(piece, to) {
+            for c in curves {
+                self.lay_curve(owner, c, at, piece.len)?;
             }
         }
         for (id, curves) in &piece.buses {

@@ -2,16 +2,23 @@
 //! Edits of marked time that `range.rs` does not have: repeating it several
 //! times, and playing it backwards.
 use super::super::{
-    elastic::Edit, join::Pieces, stretch::Progress, tempo, Clip, Session, Track, MAX_FRAMES,
+    Clip, MAX_FRAMES, Session, Track, elastic::Edit, join::Pieces, stretch::Progress, tempo,
 };
-use anyhow::{ensure, Context, Result};
+use super::curves::{Time, timed};
+use crate::audio::automation::{self as auto, Owner, Param};
+use anyhow::{Context, Result, ensure};
 
 /// More rounds than anybody asks for on purpose.
 pub const MOST_ROUNDS: u32 = 999;
 
 /// Tracks whose marked time was turned around, as they were and as they are.
 /// They are put in place later, unless they have changed by then.
-pub struct Turned(Vec<(usize, Track, Track)>);
+pub struct Turned {
+    tracks: Vec<(usize, Track, Track)>,
+    range: (u64, u64),
+    /// Curves that turn around without a track of theirs.
+    curves: Vec<(Owner, Param)>,
+}
 
 impl Session {
     /// Repeat a stretch of time so many times right after itself. The rest
@@ -36,11 +43,23 @@ impl Session {
 
     /// Play a stretch of time backwards on some tracks. Clips are cut at both
     /// ends of it. Each one changes places and direction, and notes that were
-    /// shared with clips elsewhere stay as they are there.
+    /// shared with clips elsewhere stay as they are there. Where curves go along
+    /// with clips, all curves of these tracks turn around over the same time,
+    /// and those of buses and the project with everything.
     pub fn turned_range(
+        &self,
+        range: (u64, u64),
+        scope: Option<&[usize]>,
+        progress: &Progress,
+    ) -> Result<Turned> {
+        self.turned_marked(range, scope, &[], progress)
+    }
+    /// The same with some curves that are marked beside these tracks.
+    pub fn turned_marked(
         &self,
         (a, b): (u64, u64),
         scope: Option<&[usize]>,
+        beside: &[(Owner, Param)],
         progress: &Progress,
     ) -> Result<Turned> {
         ensure!(a < b, "Select a range of time first");
@@ -48,22 +67,63 @@ impl Session {
         for i in 0..self.tracks.len() {
             let own = &self.tracks[i];
             let touched = |c: &Clip| !c.is_blank() && c.start < b && c.end() > a;
-            if scope.is_some_and(|s| !s.contains(&i)) || !own.lane.clips.iter().any(touched) {
+            if scope.is_some_and(|s| !s.contains(&i)) {
                 continue;
             }
+            let clips = own.lane.clips.iter().any(touched);
             let mut s = self.clone();
-            s.turn_track(i, (a, b), progress)?;
-            out.push((i, own.clone(), s.tracks.swap_remove(i)));
+            if clips {
+                s.turn_track(i, (a, b), progress)?;
+            }
+            let mut curves = false;
+            if self.strands.follow {
+                let all = s.drawn(Owner::Track(i)).into_iter();
+                let all: Vec<_> = all.map(|p| (Owner::Track(i), p)).collect();
+                curves = s.time_curves((a, b), Time::Reverse, &all)?;
+            }
+            if clips || curves {
+                out.push((i, own.clone(), s.tracks.swap_remove(i)));
+            }
         }
-        ensure!(!out.is_empty(), "Nothing in the marked time");
-        Ok(Turned(out))
+        // Those of the tracks have turned with them.
+        let known = |o: Owner| match o.host() {
+            Owner::Track(i) => scope.is_none_or(|s| s.contains(&i)) && self.strands.follow,
+            _ => false,
+        };
+        let mut curves = beside.to_vec();
+        if scope.is_none() && self.strands.follow {
+            let all = self.owners().into_iter();
+            let all = all.filter(|o| !matches!(o, Owner::Track(_)));
+            curves.extend(all.flat_map(|o| self.drawn(o).into_iter().map(move |p| (o, p))));
+        }
+        curves.retain(|(o, p)| {
+            let points = auto::points(self, *o, p).unwrap_or_default();
+            *p != Param::Tempo && !known(*o) && timed(&points, (a, b), Time::Reverse) != points
+        });
+        let mut one = vec![];
+        curves.retain(|c| {
+            !one.contains(c) && {
+                one.push(c.clone());
+                true
+            }
+        });
+        ensure!(
+            !out.is_empty() || !curves.is_empty(),
+            "Nothing in the marked time"
+        );
+        Ok(Turned {
+            tracks: out,
+            range: (a, b),
+            curves,
+        })
     }
     /// Put tracks that were turned around in place.
     pub fn place_turned(&mut self, done: Turned) -> Result<()> {
-        for (i, before, after) in done.0 {
+        for (i, before, after) in done.tracks {
             let t = self.tracks.get_mut(i).filter(|t| t.lane == before.lane);
             *t.context("The track changed meanwhile. Repeat the edit")? = after;
         }
+        self.time_curves(done.range, Time::Reverse, &done.curves)?;
         Ok(())
     }
     fn turn_track(&mut self, i: usize, (a, b): (u64, u64), progress: &Progress) -> Result<()> {

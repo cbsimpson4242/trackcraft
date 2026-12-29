@@ -170,6 +170,29 @@ impl Studio {
             _ => self.grid(next),
         }
     }
+    /// One step of the grid from a place in a lane, for the keys. Whether
+    /// anything snaps or not, they go from line to line.
+    pub(in crate::studio) fn snap_line(&self, at: u64, d: i32) -> u64 {
+        let s = &self.now.session;
+        let near = if d < 0 { at.max(1) - 1 } else { at };
+        let step = s.stretch_of(near, self.snap_beats(near));
+        let next = (at as f64 + f64::from(d) * step).max(0.);
+        if self.hands.snap.relative {
+            return s.step_from(at, next, self.snap_step()).min(MAX_FRAMES);
+        }
+        let on = |x: f64| match self.snap_step() {
+            Step::Beats(b) if b == 0.25 => s.grid_line(x, b),
+            step => s.step_line(x, step),
+        };
+        let line = on(at as f64);
+        match line.cmp(&at) {
+            // The first step of something loose goes to the grid.
+            std::cmp::Ordering::Greater if d > 0 => line,
+            std::cmp::Ordering::Less if d < 0 => line,
+            _ => on(next),
+        }
+        .min(MAX_FRAMES)
+    }
     fn held_near(&self, x: f64, line: u64) -> u64 {
         let wide = self.ruler().map_or(960., |h| h.w.max(1.)) as f64;
         self.held_in(x, line, self.span as f64 / wide)
@@ -205,16 +228,34 @@ impl Studio {
                     }
                     see(c.start);
                     see(c.end());
-                    for e in c.events().unwrap_or(&[]) {
-                        // Events count from the content that the clip shows.
-                        for at in [e.start, e.end()] {
-                            if (c.offset..=c.offset + c.len).contains(&at) {
-                                see(c.start + at - c.offset);
+                    // Events count from the content that the clip shows, and
+                    // come again in every round of a loop.
+                    let shown = c.offset..=c.offset + c.len;
+                    let turn = c.reel.as_ref().and_then(|r| r.repeat);
+                    let here = (x - c.start as f64).max(0.) as u64 + c.offset;
+                    let rounds = turn.map_or(0..=0, |t| {
+                        let n = t.round(here);
+                        n.saturating_sub(1)..=n + 1
+                    });
+                    for n in rounds {
+                        for e in c.events().unwrap_or(&[]) {
+                            for at in [e.start, e.end()] {
+                                let at = match turn {
+                                    Some(t) if at > t.end() || n > 0 && at < t.from => continue,
+                                    Some(t) => at + t.begins(n) - t.from,
+                                    None => at,
+                                };
+                                if shown.contains(&at) {
+                                    see(c.start + at - c.offset);
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+        if edges && self.lane_in_use() {
+            self.strand_hold_on((x - reach, x + reach), &mut see);
         }
         if snap.marks {
             s.cues.iter().for_each(|f| see(f.frame));
@@ -224,6 +265,11 @@ impl Studio {
             }
         }
         best.1
+    }
+
+    /// A lane with automation is what the pointer or the keys work in.
+    fn lane_in_use(&self) -> bool {
+        self.arrange.strands.how().is_some() || self.strands_ready()
     }
 
     /// Keep up with the zoom, and tell the piano roll what holds its notes.

@@ -336,3 +336,41 @@ fn rows_of_folders_are_drawn_in_every_theme_and_scale() -> Result<()> {
     assert!(poor.is_empty(), "{poor:#?}");
     Ok(())
 }
+
+#[test]
+fn a_scene_of_a_folder_sounds_as_it_is_exported_from_the_arrangement() -> Result<()> {
+    use super::super::shell_tests::render;
+    let (mut app, id) = stage()?;
+    // Something that moves, so that a frame too early or late shows.
+    for (i, t) in app.now.session.tracks.iter_mut().enumerate() {
+        let wave = move |k: u64| (k as f32 * 0.003 * (i + 1) as f32).sin() * 0.1;
+        let new = track(&t.lane.name.clone(), 2 * BAR, wave)?;
+        t.media = new.media;
+    }
+    app.live.desk = Some(vec![]);
+    app.action(Grid(Part::Group(id, 0)))?;
+    let mut out = app.live.desk.as_mut().unwrap().pop().unwrap();
+    let mut heard = vec![];
+    while heard.len() < BAR as usize {
+        heard.extend(out.play(480, Instant::now()));
+        app.tick()?;
+    }
+    drop(out);
+    app.pause()?;
+    app.cursor = 0;
+    (app.live.folder, app.live.slot) = (Some(id), 0);
+    app.grid_key(Key::Arrange, false)?;
+    let clips = |a: &Studio, i: usize| {
+        let all = a.now.session.tracks[i].lane.clips.iter();
+        all.filter(|c| c.heard()).count()
+    };
+    assert_eq!([0, 1, 2, 3].map(|i| clips(&app, i)), [0, 1, 1, 0]);
+    let made = render(&app.now.session)?;
+    // The last frames of a clip that is not launched again are faded.
+    let n = BAR as usize - 1_000;
+    let far = heard[..n].iter().zip(&made[..n]).map(|(a, b)| (a - b).abs());
+    let worst = far.enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    assert!(worst.1 == 0., "{} apart in frame {}", worst.1, worst.0);
+    assert!(heard.iter().any(|x| x.abs() > 0.1));
+    Ok(())
+}

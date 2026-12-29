@@ -36,6 +36,8 @@ pub enum How {
     Bend(u64),
     /// Marks time from here on.
     Mark(u64),
+    /// The same on all lanes in view.
+    MarkAll(u64),
     /// Marked time: its values up and down, its place, one of its ends.
     Body,
     Slide,
@@ -45,7 +47,11 @@ pub enum How {
     Pencil(Stroke),
     Line((u64, f32)),
     Shape((u64, f32)),
-    Erase(u64),
+    /// Clears from here on, and with true keeps the lines around it.
+    Erase(u64, bool),
+    /// Adds points to the line from here on, and with true at every line of the
+    /// grid.
+    Cut(u64, bool),
     /// The setting itself, while it is being written.
     Hand,
     Height(u16),
@@ -68,6 +74,12 @@ pub struct Held {
     new: bool,
     added: bool,
 }
+impl Held {
+    /// It changes this curve.
+    pub(super) fn has(&self, owner: Owner, param: &Param) -> bool {
+        self.was.iter().any(|w| w.0 == owner && w.1 == *param)
+    }
+}
 impl How {
     fn label(&self) -> &'static str {
         match self {
@@ -81,7 +93,8 @@ impl How {
             How::Pencil(_) => "Draw automation",
             How::Line(_) => "Draw a line",
             How::Shape(_) => "Draw a shape",
-            How::Erase(_) => "Erase automation",
+            How::Erase(..) => "Erase automation",
+            How::Cut(..) => "Cut automation",
             How::Height(_) => "Height of a lane",
             _ => "Automation",
         }
@@ -158,6 +171,13 @@ impl Studio {
             false => self.grid(frame).min(end),
         }
     }
+    /// The same for something that was at `origin` and follows the pointer.
+    fn strand_line_from(&self, origin: u64, frame: f64) -> u64 {
+        match self.midi.roll.mods.shift {
+            true => self.strand_line(frame),
+            false => self.snap_from(origin, frame).min(self.song()),
+        }
+    }
     /// A value that the setting can take, and one that is close and round.
     fn strand_land(&self, n: usize, v: f32, others: &[f32]) -> f32 {
         let p = &self.arrange.strands.seen[n].place;
@@ -226,10 +246,11 @@ impl Studio {
             let (frame, v) = self.strand_spot(n, x, y);
             (n, self.strand_line(frame), self.strand_land(n, v, &[]))
         });
+        let hand = self.strand_hand_tool();
         let l = &self.arrange.strands;
         let marked = n.zip(l.mark).filter(|(n, _)| {
             let p = &l.seen[*n].place;
-            l.tool == Tool::Range && l.marks(p.owner, &p.param)
+            hand == Tool::Range && l.marks(p.owner, &p.param)
         });
         self.arrange.strands.zone = marked.and_then(|(n, m)| self.strand_zone(n, m, x, y));
     }
@@ -335,7 +356,7 @@ impl Studio {
             return Ok(false);
         };
         self.strand_give(Place::new(Owner::PROJECT, Param::Tempo));
-        if self.arrange.strands.tool == Tool::Point {
+        if self.strand_hand_tool() == Tool::Point {
             self.arrange.strands.drop_marks();
             return Ok(false);
         }
@@ -371,7 +392,8 @@ impl Studio {
         let mods = self.midi.roll.mods;
         let twice = self.wave.twice();
         let fresh = self.arrange.strands.fresh.take();
-        let how = match self.arrange.strands.tool {
+        let second = self.tool_second();
+        let how = match self.strand_hand_tool() {
             Tool::Point => {
                 let found = self.strand_near(n, x, y);
                 if mods.alt {
@@ -413,6 +435,7 @@ impl Studio {
                     return self.strand_add(place, at, value, x, y);
                 }
             }
+            Tool::Range if second => return self.strand_mark_all(at),
             Tool::Range => self.strand_grip(n, at, x, y),
             Tool::Pencil => {
                 let mut stroke = Stroke::default();
@@ -422,15 +445,16 @@ impl Studio {
             }
             Tool::Line => How::Line((at, value)),
             Tool::Shape => How::Shape((at, value)),
-            Tool::Erase => How::Erase((frame.round() as u64).min(self.song())),
+            Tool::Knife => How::Cut(at, second),
+            Tool::Erase => How::Erase((frame.round() as u64).min(self.song()), second),
         };
         if param == Param::Tempo && !matches!(how, How::Mark(_)) {
             self.tempo_free()?;
         }
-        let pencil = matches!(how, How::Pencil(_) | How::Erase(_));
+        let pencil = matches!(how, How::Pencil(_) | How::Erase(..) | How::Cut(..));
         if matches!(
             how,
-            How::Pencil(_) | How::Line(_) | How::Shape(_) | How::Erase(_)
+            How::Pencil(_) | How::Line(_) | How::Shape(_) | How::Erase(..) | How::Cut(..)
         ) {
             self.arrange.strands.drop_marks();
         }
@@ -438,6 +462,8 @@ impl Studio {
             self.arrange.strands.drop_marks();
             self.arrange.strands.marked = vec![(owner, param)];
             self.arrange.strands.mark = None;
+            // There is one marked time, here or over tracks.
+            self.arrange.unmark();
             self.strand_hold(How::Mark(at), place, x, y);
             return Ok(());
         }
@@ -618,7 +644,10 @@ impl Studio {
         h.to = (x, y);
         let (dx, dy) = (x - h.from.0, y - h.from.1);
         let still = dx.abs().max(dy.abs()) < 3.;
-        let draws = matches!(h.how, How::Pencil(_) | How::Erase(_) | How::Hand);
+        let draws = matches!(
+            h.how,
+            How::Pencil(_) | How::Erase(..) | How::Cut(..) | How::Hand
+        );
         if !h.moved && still && !draws {
             return;
         }
@@ -704,23 +733,34 @@ impl Studio {
             How::Mark(from) => {
                 let to = self.strand_line(frame);
                 let (a, b) = (from.min(to), from.max(to));
-                let other = self.strand_at(y).unwrap_or(n);
-                let l = &mut self.arrange.strands;
-                l.mark = (a < b).then_some((a, b));
-                let tempo = param == Param::Tempo;
-                let rows = l.seen[n.min(other)..=n.max(other)].iter();
-                let rows = rows.filter(|s| (s.place.param == Param::Tempo) == tempo);
-                let mut all: Vec<(Owner, Param)> = vec![];
-                for s in rows.filter(|s| !s.folded) {
-                    let own = (s.place.owner, s.place.param.clone());
-                    if !all.contains(&own) {
-                        all.push(own);
-                    }
+                let y0 = self.arrange.strands.held.as_ref().map_or(y, |h| h.from.1);
+                let (tracks, all) = self.strand_spanned((y0, y), Some(&at));
+                let some = (a < b).then_some((a, b));
+                if !tracks.is_empty() {
+                    // It ended on a track: clips and curves are marked together.
+                    let l = &mut self.arrange.strands;
+                    (l.mark, l.marked) = (None, vec![(owner, param)]);
+                    self.arrange.range = some;
+                    self.arrange.mark_on(Some(tracks));
+                    self.arrange.curves = all;
+                    self.arrange.on = arrange::On::Time;
+                    self.say_range();
+                    return;
                 }
-                l.marked = all;
+                let other = self.strand_at(y).unwrap_or(n);
+                self.arrange.unmark();
+                let l = &mut self.arrange.strands;
+                (l.mark, l.marked) = (some, all);
                 // The place that is told goes along with the pointer.
                 let (_, v) = self.strand_spot(other, x, y);
                 self.arrange.strands.over = Some((other, to, self.strand_land(other, v, &[])));
+                self.strand_say();
+                return;
+            }
+            How::MarkAll(from) => {
+                let to = self.strand_line(frame);
+                let (a, b) = (from.min(to), from.max(to));
+                self.arrange.strands.mark = (a < b).then_some((a, b));
                 self.strand_say();
                 return;
             }
@@ -729,7 +769,7 @@ impl Studio {
                     true => 0,
                     false => {
                         let to = held.at as f64 + (frame - frame0) * f64::from(slow);
-                        self.strand_line(to.max(0.)) as i64 - held.at as i64
+                        self.strand_line_from(held.at, to.max(0.)) as i64 - held.at as i64
                     }
                 };
                 let first = chosen.iter().map(|c| c.times[0]).min().unwrap_or(0);
@@ -831,9 +871,20 @@ impl Studio {
                     false => one(points.to_vec()),
                 }
             }
-            How::Erase(from) => {
+            How::Erase(from, around) => {
                 let span = (from.min(whole), from.max(whole));
-                one(draw::erase(points, span))
+                match around {
+                    true => one(edit::hollow(points, span)),
+                    false => one(draw::erase(points, span)),
+                }
+            }
+            How::Cut(from, every) => {
+                let to = self.strand_line(frame);
+                self.strand_cut_over(n, self.strand_at(y).unwrap_or(n));
+                let span = (from.min(to), from.max(to));
+                let all = &self.arrange.strands.held;
+                let all = all.as_ref().map_or(vec![], |h| h.was.clone());
+                self.strand_cuts(all, span, to, every)
             }
             How::Body | How::Top | How::Corner(_) => {
                 let Some(span) = mark else { return };
@@ -859,7 +910,7 @@ impl Studio {
             How::Slide | How::Edge(_) => {
                 let Some((a, b)) = mark else { return };
                 let by = frame - frame0;
-                let line = |at: u64| self.strand_line((at as f64 + by).max(0.));
+                let line = |at: u64| self.strand_line_from(at, (at as f64 + by).max(0.));
                 let (now, f): (_, Turned) = match how {
                     How::Slide => {
                         let to = line(a);
@@ -1022,7 +1073,16 @@ impl Studio {
                 self.status = "Nothing selected".into();
                 return Ok(true);
             }
-            How::Mark(_) if self.arrange.strands.mark.is_none() => {
+            How::Mark(_) if self.arrange.on == arrange::On::Time && self.arrange.range.is_some() => {
+                // Whatever is done to it now is done to the clips as well.
+                self.arrange.strands.drop_marks();
+                self.arrange.strands.focus = false;
+                if let (Some((a, _)), true) = (self.arrange.range, self.play.is_none()) {
+                    self.cursor = a;
+                }
+                return Ok(true);
+            }
+            How::Mark(_) | How::MarkAll(_) if self.arrange.strands.mark.is_none() => {
                 self.arrange.strands.drop_marks();
                 self.status = "No time marked   •   Drag to mark some".into();
                 return Ok(true);
@@ -1045,7 +1105,7 @@ impl Studio {
                 }
                 return Ok(true);
             }
-            How::Press | How::Band(..) | How::Mark(_) => return Ok(true),
+            How::Press | How::Band(..) | How::Mark(_) | How::MarkAll(_) => return Ok(true),
             _ => {}
         }
         if !h.moved {
@@ -1126,7 +1186,7 @@ impl Studio {
                 self.editable()?;
                 self.strand_give(place.clone());
                 let l = &self.arrange.strands;
-                if l.mark.is_some() && l.tool == Tool::Range {
+                if l.mark.is_some() && self.strand_hand_tool() == Tool::Range {
                     self.arrange.strands.drop_marks();
                     self.status = "No time marked".into();
                     return Ok(());
@@ -1142,6 +1202,139 @@ impl Studio {
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+}
+impl Studio {
+    /// Tracks and curves that marking time from one height to another is about.
+    /// From lane to lane it is about curves alone, whatever tracks are between.
+    /// Where it begins or ends on a track, everything on the way counts.
+    pub(in crate::studio) fn strand_spanned(
+        &self,
+        (from, to): (f32, f32),
+        began: Option<&Place>,
+    ) -> (Vec<usize>, Vec<(Owner, Param)>) {
+        let (top, low) = (from.min(to), from.max(to));
+        let seen = &self.arrange.strands.seen;
+        let tempo = began.is_some_and(|p| p.param == Param::Tempo);
+        let mut curves: Vec<(Owner, Param)> = vec![];
+        for (n, s) in seen.iter().enumerate() {
+            let own = began == Some(&s.place);
+            let over = self.strand_rect(n).is_some_and(|r| r.1 <= low && r.1 + r.3 > top);
+            let kind = (s.place.param == Param::Tempo) == tempo;
+            let one = (s.place.owner, s.place.param.clone());
+            let on_way = over && !s.place.cover && !s.folded && kind;
+            if (own || on_way) && !curves.contains(&one) {
+                curves.push(one);
+            }
+        }
+        let Some(field) = self.field().filter(|_| !tempo) else {
+            return (vec![], curves);
+        };
+        let a = &self.arrange;
+        let zero = field.y - a.above(self.first) - a.strands.inside(self.first);
+        let at = |y: f32| (0..a.rows.len()).find(|r| {
+            let top = zero + a.above(*r);
+            top <= y && y < top + a.own[*r]
+        });
+        let home = began.filter(|p| p.cover);
+        let home = home.and_then(|p| seen.iter().find(|s| s.place == *p)?.row);
+        let ends = match began {
+            // On a curve over clips it is about that curve up to the row's end.
+            Some(_) => at(to).filter(|r| Some(*r) != home),
+            None => Some(0),
+        };
+        let lane = self.strand_at(to).is_some() && began.is_some();
+        if ends.is_none() || lane {
+            return (vec![], curves);
+        }
+        let last = a.rows.len().saturating_sub(1);
+        let over = |r: &usize| {
+            let y = zero + a.above(*r);
+            y <= low.max(zero) && y + a.own[*r] > top || *r == last && top >= y + a.own[*r]
+        };
+        let mut rows = (0..a.rows.len()).filter(over);
+        let first = rows.next();
+        let last = rows.last().or(first);
+        let tracks = first.zip(last).map(|(a, b)| self.tracks_between(a, b));
+        (tracks.unwrap_or_default(), curves)
+    }
+    /// Time on every lane in view, from the pointer on.
+    fn strand_mark_all(&mut self, at: u64) -> Result<()> {
+        let seen = &self.arrange.strands.seen;
+        let own = self.strand_lane()?;
+        let tempo = own.param == Param::Tempo;
+        let mut all: Vec<(Owner, Param)> = vec![];
+        for s in seen.iter().filter(|s| !s.folded) {
+            let one = (s.place.owner, s.place.param.clone());
+            if (one.1 == Param::Tempo) == tempo && !all.contains(&one) {
+                all.push(one);
+            }
+        }
+        let (x, y) = self.hands_at();
+        self.arrange.unmark();
+        let l = &mut self.arrange.strands;
+        l.drop_marks();
+        l.marked = all;
+        self.strand_hold(How::MarkAll(at), own, x, y);
+        Ok(())
+    }
+    /// The knife has come to another lane. What was there is kept as well.
+    fn strand_cut_over(&mut self, from: usize, to: usize) {
+        let seen = &self.arrange.strands.seen;
+        let Some(h) = &self.arrange.strands.held else {
+            return;
+        };
+        let tempo = h.at.param == Param::Tempo;
+        let mut more: Edits = vec![];
+        for s in &seen[from.min(to)..=from.max(to)] {
+            let (o, p) = (s.place.owner, &s.place.param);
+            let known = |e: &(Owner, Param, Vec<Point>)| e.0 == o && e.1 == *p;
+            let other = (*p == Param::Tempo) != tempo || s.folded;
+            // One over the clips is on the way to nothing.
+            let aside = s.place.cover && s.place != h.at;
+            if other || aside || h.was.iter().any(known) || more.iter().any(known) {
+                continue;
+            }
+            let points = auto::points(&h.base.session, o, p).unwrap_or_default();
+            more.push((o, p.clone(), points));
+        }
+        let new = |e: &(Owner, Param, Vec<Point>)| e.1 != Param::Tempo && e.2.is_empty();
+        let new = more.iter().any(new);
+        if let Some(h) = &mut self.arrange.strands.held {
+            h.new |= new;
+            h.was.extend(more);
+        }
+    }
+    /// Curves with points on their lines: at one frame, or at every line of the
+    /// grid in a stretch.
+    pub(super) fn strand_cuts(
+        &self,
+        all: Edits,
+        (a, b): (u64, u64),
+        at: u64,
+        every: bool,
+    ) -> Edits {
+        let times = match every && a < b {
+            true => {
+                let around = (a.saturating_sub(1), b + 1);
+                self.now.session.step_lines(around, self.snap_step())
+            }
+            false => vec![at],
+        };
+        let one = |(owner, param, mut points): (Owner, Param, Vec<Point>)| {
+            if points.is_empty() {
+                let v = self.strand_rest(owner, &param);
+                points.push(Point::new(times[0], v, auto::Shape::Linear));
+            }
+            for at in &times {
+                auto::cut(&mut points, *at);
+            }
+            (owner, param, points)
+        };
+        match times.is_empty() {
+            true => all,
+            false => all.into_iter().map(one).collect(),
         }
     }
 }

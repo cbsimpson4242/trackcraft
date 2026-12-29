@@ -8,9 +8,27 @@
 //!
 //! `switch` says which tool a gesture gets while modifiers are held. The
 //! gestures are in `tools/lanes.rs` for the arrangement, `tools/wave.rs` for
-//! audio clips, `tools/events.rs` for the events in them, `tools/curve.rs` for automation
-//! and `tools/notes.rs` for notes. Another editor joins with a name in `Editor` and a file of its own.
+//! audio clips, `tools/events.rs` for the events in them, `tools/curve.rs` for
+//! the automation page and `tools/notes.rs` for notes. Lanes with automation in
+//! the arrangement have theirs in `lanes/pointer.rs`, and `tools/strands.rs`
+//! joins them to the tools. Another editor joins with a name in `Editor` and a
+//! file of its own.
+//!
+//! What is under the pointer decides which editor a press is for. In the
+//! arrangement the first of these that is there has it:
+//!
+//! 1. A clip whose events have the keys: handles and edges of its events, then
+//!    its body. A curve over the clips makes room for it.
+//! 2. The edges, fades and title of a clip, and the title of a curve over it.
+//! 3. A curve over the clips, everywhere below their titles.
+//! 4. The body of a clip, or a block of clips on the row of a folder.
+//! 5. A lane with automation. It has room of its own below its track.
+//! 6. The empty row of a track.
+//!
+//! Marked time takes no press away from any of them. Only the time tool in a
+//! lane takes hold of it there: its corners, its edges, its top, its body.
 use super::*;
+pub(super) use lane_tools::NO_CLIPS;
 use roll::tools::Tool as Hand;
 
 #[cfg(test)]
@@ -21,6 +39,8 @@ pub mod grid;
 #[cfg(test)]
 #[path = "tools/layer_tests.rs"]
 mod layer_tests;
+#[path = "tools/strands.rs"]
+mod lane_tools;
 #[path = "tools/marked.rs"]
 mod marked;
 #[cfg(test)]
@@ -31,6 +51,9 @@ pub mod select;
 #[cfg(test)]
 #[path = "tools/select_tests.rs"]
 mod select_tests;
+#[cfg(test)]
+#[path = "tools/strand_tests.rs"]
+mod strand_tests;
 #[cfg(test)]
 #[path = "tools/tests.rs"]
 pub(super) mod tests;
@@ -89,7 +112,11 @@ pub enum Editor {
     Arrange,
     Notes,
     Audio,
+    /// The automation page.
     Curve,
+    /// Lanes with automation in the arrangement, the curve over its clips and
+    /// the lane of the tempo. They share the tool of the arrangement.
+    Lane,
 }
 impl Editor {
     pub fn name(self) -> &'static str {
@@ -98,6 +125,7 @@ impl Editor {
             Self::Notes => "the piano roll",
             Self::Audio => "the audio editor",
             Self::Curve => "automation",
+            Self::Lane => "the lanes and the arrangement",
         }
     }
 }
@@ -125,6 +153,10 @@ pub struct Held {
 /// empty lane, and with Alt splits by a click and slides what is in a clip by
 /// a drag. The pencil of the piano roll selects with Shift or Ctrl and leaves
 /// the grid with Alt, as it always did; Ctrl+Alt is the knife there.
+///
+/// In a lane with automation the pointer frames points with Shift, adds with
+/// Ctrl and bends with Alt. There Ctrl held after the pencil went down keeps it
+/// level, and Ctrl on marked time takes it along to another place.
 pub fn switch(editor: Editor, tool: Tool, held: Held) -> (Tool, bool) {
     let drawing = editor == Editor::Notes && tool == Tool::Pencil;
     match (tool, held.ctrl, held.alt) {
@@ -168,6 +200,8 @@ pub struct Hands {
     /// Ctrl or Alt chose the tool of this gesture, and means nothing else until
     /// it ends.
     masked: (bool, bool),
+    /// The tool of a gesture in a lane, and whether it goes its second way.
+    lane: Option<(Tool, bool)>,
     /// Shift was down when the button went down, so it does not free the
     /// gesture from the grid until it is pressed again.
     eager: bool,
@@ -212,6 +246,9 @@ impl Studio {
     /// The editor that the keys are for, or the one on show below.
     pub fn tool_editor(&self) -> Editor {
         use commands::Context as C;
+        if self.strands_ready() {
+            return Editor::Lane;
+        }
         if self.arrange.focus {
             return Editor::Arrange;
         }
@@ -231,7 +268,7 @@ impl Studio {
     pub fn tool_of(&self, editor: Editor) -> Option<Tool> {
         let roll = &self.midi.roll;
         Some(match editor {
-            Editor::Arrange => self.hands.arrange,
+            Editor::Arrange | Editor::Lane => self.hands.arrange,
             Editor::Audio => self.hands.audio,
             Editor::Curve => self.hands.curve,
             Editor::Notes => match roll.tools.tool {
@@ -247,7 +284,10 @@ impl Studio {
     pub fn tool_pick(&mut self, editor: Editor, tool: Tool) -> Result<()> {
         self.tool_cancel();
         match editor {
-            Editor::Arrange => self.hands.arrange = tool,
+            Editor::Arrange | Editor::Lane => {
+                self.hands.arrange = tool;
+                self.arrange.strands.pen = None;
+            }
             Editor::Audio => self.hands.audio = tool,
             Editor::Curve => self.hands.curve = tool,
             Editor::Notes => {
@@ -255,6 +295,11 @@ impl Studio {
                 roll.cancel();
                 (roll.tools.tool, roll.select) = hand(tool, roll.select);
             }
+        }
+        if editor == Editor::Lane {
+            let own = self.strand_hand_tool();
+            self.status = format!("{}   •   {}", own.name(), own.about());
+            return Ok(());
         }
         self.status = format!(
             "{} in {}   •   {}",
@@ -287,6 +332,8 @@ impl Studio {
             Action::Event(events::Part::Area) | Wave(clip::Part::Wave) => Editor::Audio,
             Roll(roll::Part::Grid) => Editor::Notes,
             Curve => Editor::Curve,
+            Action::Arrange(arrange::Part::Strand(strands::Part::Graph(_))) => Editor::Lane,
+            Action::Tempo(pace::Part::Graph) => Editor::Lane,
             _ => return None,
         })
     }
@@ -299,7 +346,11 @@ impl Studio {
             ctrl: m.ctrl,
             alt: m.alt,
         };
-        let (tool, second) = switch(editor, self.tool_of(editor)?, held);
+        let own = self.tool_of(editor)?;
+        if editor == Editor::Lane && own == Tool::Time && self.lane_takes_along(a, held) {
+            return Some((editor, own, false));
+        }
+        let (tool, second) = switch(editor, own, held);
         Some((editor, tool, second))
     }
     /// A press with a tool. False if the pointer does what it does without
@@ -307,6 +358,7 @@ impl Studio {
     pub(super) fn tool_press(&mut self, hit: Hit, x: f32, y: f32) -> Result<bool> {
         self.hands.masked = (false, false);
         (self.hands.eager, self.hands.busy) = (false, false);
+        self.hands.lane = None;
         self.hands.at = (x, y);
         self.ruler_press(hit.action, x, y);
         if hit.action == Action::Hand(Part::Strip) {
@@ -316,6 +368,9 @@ impl Studio {
         let Some((editor, tool, second)) = self.tool_at(hit.action) else {
             return Ok(false);
         };
+        if editor == Editor::Lane {
+            return self.lane_press(tool, second);
+        }
         let own = self.tool_of(editor);
         let kept = own == Some(tool);
         // With one of the others in hand, Ctrl and Alt have said their piece.
@@ -339,7 +394,7 @@ impl Studio {
             Editor::Arrange => self.lanes_tool(hit, tool, second, x, y)?,
             Editor::Audio => self.wave_tool(hit, tool, second, x, y)?,
             Editor::Curve => self.curve_tool(hit, tool, second, x, y)?,
-            Editor::Notes => {}
+            Editor::Notes | Editor::Lane => {}
         }
         Ok(true)
     }
@@ -426,6 +481,7 @@ impl Studio {
     pub(super) fn tool_cancel(&mut self) -> bool {
         self.hands.masked = (false, false);
         (self.hands.marking, self.hands.busy) = (false, false);
+        self.hands.lane = None;
         let Some(stroke) = self.hands.stroke.take() else {
             return false;
         };
@@ -457,6 +513,9 @@ impl Studio {
                 return Some(p);
             }
         }
+        if self.lane_stroke().is_some() {
+            return Some(P::Draw);
+        }
         if self.drag.is_some() || self.arrange.dragging() {
             return None;
         }
@@ -476,6 +535,7 @@ impl Studio {
             Some(Stroke::Events(s)) => s.tool,
             Some(Stroke::Curve(s)) => s.tool,
             Some(Stroke::View(_)) => return None,
+            None if self.lane_stroke().is_some() => self.tool_in_lane(),
             None if self.drag.is_some() || self.arrange.dragging() => return None,
             None => self.tool_at(self.hover?)?.1,
         };
@@ -504,6 +564,7 @@ impl Studio {
             Editor::Notes => self.notes_use(tool, second),
             Editor::Audio => self.wave_use(tool, second),
             Editor::Curve => self.curve_use(tool, second),
+            Editor::Lane => self.lane_use(tool, second),
         }
     }
     fn notes_use(&mut self, tool: Tool, second: bool) -> Result<()> {
@@ -549,7 +610,7 @@ impl Studio {
             return Ok(());
         };
         self.arrange.range = (from < to).then_some((from, to));
-        self.arrange.lanes = Some(vec![self.now.track]);
+        self.arrange.mark_on(Some(vec![self.now.track]));
         self.arrange.on = arrange::On::Time;
         self.status = format!("{chosen}   •   Their time is marked in the arrangement too");
         Ok(())
@@ -568,15 +629,18 @@ fn hand(tool: Tool, select: bool) -> (Hand, bool) {
 /// What a tool does in an editor, in a few words.
 pub fn hint(editor: Editor, tool: Tool) -> &'static str {
     match (tool, editor) {
-        (Tool::Pointer, Editor::Curve) => "Drag points, or add one by a click",
+        (Tool::Pointer, Editor::Curve | Editor::Lane) => "Drag points, or add one by a click",
         (Tool::Pointer, _) => "Select, move, and resize at the edges",
         (Tool::Time, Editor::Curve) => "Drag over time to select its points",
+        (Tool::Time, Editor::Lane) => {
+            "Drag over lanes to mark time. End on a track to take its clips in. Alt marks all lanes"
+        }
         (Tool::Time, Editor::Notes) => "Drag over time to mark it and select its notes",
         (Tool::Time, _) => "Drag over tracks to mark time. Shift extends it, Alt takes all tracks",
         (Tool::Pencil, Editor::Arrange) => "Draw a clip on an empty lane, or a fade on audio",
         (Tool::Pencil, Editor::Audio) => "Draw fades, or the points of an envelope",
         (Tool::Pencil, _) => "Draw. Alt erases",
-        (Tool::Knife, Editor::Curve) => "Add a point where the line is. Alt at every grid line",
+        (Tool::Knife, Editor::Curve | Editor::Lane) => "Add a point where the line is. Alt at every grid line",
         (Tool::Knife, _) => "Click to split. Alt splits at every grid line you drag over",
         (Tool::Eraser, _) => "Drag over what should go. Alt takes only the part you drag over",
     }

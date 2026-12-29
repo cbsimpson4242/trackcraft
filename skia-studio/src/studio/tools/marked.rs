@@ -2,7 +2,9 @@
 //! What is done with marked time and has no older command: repeating it so many
 //! times, and turning it around.
 use super::*;
+use crate::audio::automation::Owner;
 use arrange::{count, On};
+use session::ranges::{curves::Time, time::MOST_ROUNDS};
 
 /// Rounds that are suggested.
 const USUAL: u32 = 3;
@@ -19,6 +21,9 @@ impl Studio {
         if self.capturing() {
             return Some(commands::TAKING);
         }
+        if self.lanes_only() {
+            return self.strand_refusal(strands::Key::Delete);
+        }
         let marked = self.arrange.on == On::Time && self.arrange.range.is_some();
         (!marked).then_some("Mark some time first")
     }
@@ -28,11 +33,18 @@ impl Studio {
         if refusal.is_some() {
             return refusal;
         }
+        if self.lanes_only() {
+            return self.strand_refusal(strands::Key::Reverse);
+        }
         let range = self.arrange.range?;
         let lanes = self.arrange.lanes.as_ref();
         let on = |i| lanes.is_none_or(|l| l.contains(&i));
-        let none = self.clips_within(range, on).is_empty();
-        none.then_some("Nothing in the marked time")
+        let clips = !self.clips_within(range, on).is_empty();
+        let s = &self.now.session;
+        let turns = |i: usize| !s.drawn(Owner::Track(i)).is_empty();
+        let along = s.strands.follow && (0..s.tracks.len()).any(|i| on(i) && turns(i));
+        let some = clips || along || !self.curves_beside().is_empty();
+        (!some).then_some("Nothing in the marked time")
     }
     /// Whether a command does something with the marked time now.
     pub fn marked_ready(&self, command: &str) -> bool {
@@ -48,7 +60,9 @@ impl Studio {
     }
     /// Ask how often the marked time comes again.
     pub(in crate::studio) fn marked_ask(&mut self) -> Result<()> {
-        self.marked_time()?;
+        if !self.lanes_only() {
+            self.marked_time()?;
+        }
         self.enter(
             entry::What::Rounds,
             "Repeat marked time",
@@ -58,22 +72,50 @@ impl Studio {
         Ok(())
     }
     pub(in crate::studio) fn marked_repeat(&mut self, text: &str) -> Result<()> {
-        let ((a, b), lanes) = self.marked_time()?;
         let times: u32 = text.trim().parse().ok().context("Type a whole number")?;
         let label = format!("Repeat time {}", count(times as usize, "time"));
-        self.arrange_change(&label, |s| s.repeat_range((a, b), times, lanes.as_deref()))?;
+        if self.lanes_only() {
+            return self.marked_again(&label, times);
+        }
+        let ((a, b), lanes) = self.marked_time()?;
+        let beside = self.curves_apart();
+        self.arrange_change(&label, |s| {
+            s.repeat_range((a, b), times, lanes.as_deref())?;
+            s.time_curves((a, b), Time::Again(times), &beside)
+        })?;
         self.arrange.on = On::Time;
         self.arrange.range = Some((a, b));
         self.status = format!("{label}   •   Ctrl+Z to undo");
         Ok(())
     }
+    /// The same where only lanes are marked.
+    fn marked_again(&mut self, label: &str, times: u32) -> Result<()> {
+        ensure!(
+            (1..=MOST_ROUNDS).contains(&times),
+            "Repeat it from once to {MOST_ROUNDS} times"
+        );
+        let mark = self.arrange.strands.mark;
+        let (a, b) = mark.context("Mark some time first")?;
+        let room = MAX_FRAMES.saturating_sub(self.now.session.end().max(b));
+        ensure!(
+            room / (b - a).max(1) >= times.into(),
+            "Timeline limit reached"
+        );
+        self.lane_time(label, Time::Again(times))?;
+        self.arrange.strands.mark = mark;
+        Ok(())
+    }
     /// Play it backwards, clips and what is in them. Sound is turned away from
     /// the window.
     pub(in crate::studio) fn marked_turn(&mut self) -> Result<()> {
+        if self.lanes_only() {
+            return self.lane_time("Reverse time in lanes", Time::Reverse);
+        }
         let (range, lanes) = self.marked_time()?;
+        let beside = self.curves_beside();
         self.wave_submit(clip::Task {
             work: Box::new(move |s, progress| {
-                let done = s.turned_range(range, lanes.as_deref(), progress)?;
+                let done = s.turned_marked(range, lanes.as_deref(), &beside, progress)?;
                 Ok(Box::new(move |r: &mut Revision| {
                     r.session.place_turned(done)
                 }))

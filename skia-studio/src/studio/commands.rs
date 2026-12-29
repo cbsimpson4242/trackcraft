@@ -381,6 +381,7 @@ fn build(r: &mut Rows) {
     audio(r);
     inside::ways(r);
     inside::events(r);
+    hands::tools_inside(r);
     sampler(r);
     devices(r);
     canvas(r);

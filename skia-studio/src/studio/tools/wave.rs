@@ -81,7 +81,7 @@ impl Studio {
                 );
                 let (a, b) = (c.start + a as u64, c.start + b as u64);
                 self.arrange.range = (a < b).then_some((a, b));
-                self.arrange.lanes = Some(vec![self.now.track]);
+                self.arrange.mark_on(Some(vec![self.now.track]));
                 self.arrange.on = arrange::On::Time;
                 let secs = (b - a) as f64 / RATE as f64;
                 self.status = format!("{secs:.3} s marked, here and in the arrangement");
@@ -319,7 +319,7 @@ impl Studio {
                     return Ok(());
                 };
                 self.arrange.range = Some((from.min(at), from.max(at)));
-                self.arrange.lanes = Some(vec![track]);
+                self.arrange.mark_on(Some(vec![track]));
                 self.arrange.on = arrange::On::Time;
                 self.status = "Time marked, here and in the arrangement".into();
                 Ok(())

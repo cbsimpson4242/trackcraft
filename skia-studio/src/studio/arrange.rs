@@ -11,6 +11,7 @@ use crate::audio::{
 use session::{
     folders::{Line, Row},
     range::Piece,
+    ranges::curves::Time,
     transfer::{Clips, Tracks},
 };
 
@@ -297,6 +298,8 @@ pub struct Arrange {
     pub range: Option<(u64, u64)>,
     /// Tracks the marked time is about. None means everything.
     pub lanes: Option<Vec<usize>>,
+    /// Curves whose lanes were marked together with these tracks.
+    pub curves: Vec<(crate::audio::automation::Owner, crate::audio::automation::Param)>,
     /// Part of the song that loops instead of all of it.
     pub cycle: Option<(u64, u64)>,
     /// Marker with the focus, by its frame.
@@ -338,6 +341,7 @@ impl Default for Arrange {
             folder: None,
             range: None,
             lanes: None,
+            curves: vec![],
             cycle: None,
             flag: None,
             rows: vec![],
@@ -361,6 +365,22 @@ impl Default for Arrange {
     }
 }
 impl Arrange {
+    /// The tracks that marked time is about. Lanes are marked afresh, and what
+    /// was marked in lanes alone is not any more.
+    pub(super) fn mark_on(&mut self, tracks: Option<Vec<usize>>) {
+        self.lanes = tracks;
+        self.curves.clear();
+        self.strands.mark = None;
+    }
+    /// No time is marked on tracks any more.
+    pub(super) fn unmark(&mut self) {
+        self.range = None;
+        self.lanes = None;
+        self.curves.clear();
+        if self.on == On::Time {
+            self.on = On::Clips;
+        }
+    }
     /// Forget what the pointer holds.
     pub(super) fn let_go(&mut self) {
         self.held = None;
@@ -511,6 +531,7 @@ impl Studio {
     /// Keep the selection on the same clips and tracks after a change, or let
     /// go of what is gone.
     pub(super) fn arrange_follow(&mut self, old: &Session) {
+        use crate::audio::automation::Owner;
         self.remote_keep(old);
         self.time_follow(old);
         use std::sync::Arc;
@@ -591,6 +612,12 @@ impl Studio {
             }
             self.arrange.lanes_of.open = open;
         }
+        let mut curves = self.arrange.curves.clone();
+        curves.retain_mut(|c| match &mut c.0 {
+            Owner::Track(i) => track(*i).map(|k| *i = k).is_some(),
+            Owner::Bus(id) => *id == 0 || s.routing.index(*id).is_some(),
+            Owner::Clip(..) => false,
+        });
         if !still {
             let to: Vec<_> = (0..old.tracks.len()).map(track).collect();
             self.strand_follow(&|i| to.get(i).copied().flatten());
@@ -603,6 +630,7 @@ impl Studio {
             a.range = None;
         }
         a.lanes = lanes.filter(|l| !l.is_empty());
+        a.curves = curves;
         if a.folder.is_some_and(|id| s.folder(id).is_none()) {
             a.folder = None;
         }
@@ -630,7 +658,8 @@ impl Studio {
     }
     /// More than the one clip that has always been selected.
     pub(super) fn grouped(&self) -> bool {
-        self.arrange.focus && self.arrange.on != On::Clips || self.arrange.clips.len() > 1
+        let more = self.arrange.focus && self.arrange.on != On::Clips;
+        more || self.arrange.clips.len() > 1 || self.lanes_only()
     }
     pub(super) fn pick_clips(&mut self, mut clips: Vec<(usize, usize)>) {
         clips.sort_unstable();
@@ -656,8 +685,7 @@ impl Studio {
         let a = &mut self.arrange;
         a.clips.clear();
         a.tracks.clear();
-        a.range = None;
-        a.lanes = None;
+        a.unmark();
         a.flag = None;
         a.on = On::Clips;
     }
@@ -678,7 +706,7 @@ impl Studio {
             .collect()
     }
     /// Tracks in view between two rows.
-    fn tracks_between(&self, a: usize, b: usize) -> Vec<usize> {
+    pub(super) fn tracks_between(&self, a: usize, b: usize) -> Vec<usize> {
         let (a, b) = (a.min(b), a.max(b));
         let s = &self.now.session;
         let mut out = vec![];
@@ -904,23 +932,39 @@ impl Studio {
                 let clips = self.picked();
                 let span = self.now.session.clip_span(&clips);
                 self.arrange.range = Some(span.context("Select a clip first")?);
-                self.arrange.lanes = None;
+                self.arrange.mark_on(None);
                 self.arrange.on = On::Time;
                 self.say_range();
                 Ok(())
             }
             Key::LoopRange => self.loop_range(),
+            Key::InsertTime if self.lanes_only() => {
+                self.lane_time("Insert time in lanes", Time::Insert)
+            }
+            Key::DeleteTime if self.lanes_only() => {
+                self.lane_time("Delete time in lanes", Time::Delete)
+            }
+            Key::DuplicateTime if self.lanes_only() => {
+                self.lane_time("Duplicate time in lanes", Time::Again(1))
+            }
             Key::InsertTime => {
                 let (a, b) = self.marked()?;
                 let lanes = self.arrange.lanes.clone();
+                let beside = self.curves_apart();
                 self.arrange_change("Insert silence", |s| {
-                    s.insert_range(a, b - a, lanes.as_deref())
-                })
+                    s.insert_range(a, b - a, lanes.as_deref())?;
+                    s.time_curves((a, b), Time::Insert, &beside)
+                })?;
+                Ok(())
             }
             Key::DeleteTime => {
                 let range = self.marked()?;
                 let lanes = self.arrange.lanes.clone();
-                self.arrange_change("Delete time", |s| s.delete_range(range, lanes.as_deref()))?;
+                let beside = self.curves_apart();
+                self.arrange_change("Delete time", |s| {
+                    s.delete_range(range, lanes.as_deref())?;
+                    s.time_curves(range, Time::Delete, &beside)
+                })?;
                 self.arrange.range = None;
                 self.arrange.on = On::Clips;
                 self.cursor = range.0.min(self.now.session.end());
@@ -929,8 +973,10 @@ impl Studio {
             Key::DuplicateTime => {
                 let (a, b) = self.marked()?;
                 let lanes = self.arrange.lanes.clone();
+                let beside = self.curves_apart();
                 self.arrange_change("Duplicate time", |s| {
-                    s.duplicate_range((a, b), lanes.as_deref())
+                    s.duplicate_range((a, b), lanes.as_deref())?;
+                    s.time_curves((a, b), Time::Again(1), &beside)
                 })?;
                 let s = &self.now.session;
                 // As many beats, which is another time under a tempo curve.
@@ -1019,6 +1065,10 @@ impl Studio {
             _ if self.now.session.tracks.is_empty() && k != Key::Escape && k != Key::Paste => {
                 Some(commands::NO_TRACKS)
             }
+            Key::InsertTime | Key::DeleteTime | Key::DuplicateTime if self.lanes_only() => {
+                self.strand_refusal(strands::Key::Delete)
+            }
+            Key::InRange if self.lanes_only() => Some(super::tools::NO_CLIPS),
             Key::InRange | Key::InsertTime | Key::DeleteTime | Key::DuplicateTime
                 if self.arrange.range.is_none() =>
             {
@@ -1050,6 +1100,9 @@ impl Studio {
     }
     /// Why the selection cannot be split.
     pub(super) fn split_refusal(&self) -> Option<&'static str> {
+        if self.lanes_only() {
+            return self.strand_refusal(strands::Key::Delete);
+        }
         let s = &self.now.session;
         let cut = |clips: &[(usize, usize)], at: u64| {
             clips.iter().any(|&(i, j)| {
@@ -1062,7 +1115,7 @@ impl Studio {
                 let lanes = self.arrange.lanes.as_ref();
                 let on = |i| lanes.is_none_or(|l| l.contains(&i));
                 let clips = self.clips_within((a, b), on);
-                cut(&clips, a) || cut(&clips, b)
+                cut(&clips, a) || cut(&clips, b) || !self.curves_beside().is_empty()
             }
             (On::Tracks, _) => {
                 let (tracks, _) = self.chosen();
@@ -1081,7 +1134,7 @@ impl Studio {
             .range
             .context("Mark some time on the ruler first")
     }
-    fn say_range(&mut self) {
+    pub(super) fn say_range(&mut self) {
         let Some((a, b)) = self.arrange.range else {
             self.status = "No time marked".into();
             return;
@@ -1089,6 +1142,10 @@ impl Studio {
         let what = match &self.arrange.lanes {
             None => "all tracks".into(),
             Some(l) => count(l.len(), "track"),
+        };
+        let what = match self.arrange.curves.len() {
+            0 => what,
+            n => format!("{what} and {}", count(n, "lane")),
         };
         let secs = (b - a) as f64 / RATE as f64;
         self.status =
@@ -1144,13 +1201,17 @@ impl Studio {
         self.rebuild()
     }
     fn arrange_copy(&mut self) -> Result<()> {
+        if self.lanes_only() {
+            return self.strand_key(strands::Key::Copy);
+        }
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
         if self.arrange.on == On::Tracks {
             return self.copy_tracks();
         }
         if let (On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
             let lanes = self.arrange.lanes.as_deref();
-            let piece = self.now.session.copy_range(range, lanes)?;
+            let beside = self.curves_apart();
+            let piece = self.now.session.copy_marked(range, lanes, &beside)?;
             self.status = format!(
                 "{:.2} s of {} copied",
                 piece.len as f64 / RATE as f64,
@@ -1170,14 +1231,19 @@ impl Studio {
     }
     /// Delete what is selected and leave its place empty.
     pub(super) fn arrange_delete(&mut self, word: &str) -> Result<()> {
+        if self.lanes_only() {
+            return self.lane_time(&format!("{word} marked automation"), Time::Clear);
+        }
         if self.arrange.on == On::Tracks {
             return self.delete_tracks();
         }
         if let (On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
             let lanes = self.arrange.lanes.clone();
+            let beside = self.curves_beside();
             return self.arrange_change(&format!("{word} marked time"), |s| {
-                let some = s.clear_range_along(range, lanes.as_deref())?;
-                ensure!(some, "Nothing in the marked time");
+                let clips = s.clear_range_along(range, lanes.as_deref())?;
+                let curves = s.time_curves(range, Time::Clear, &beside)?;
+                ensure!(clips || curves, "Nothing in the marked time");
                 Ok(())
             });
         }
@@ -1194,14 +1260,18 @@ impl Studio {
     }
     /// Repeat what is selected right after itself.
     pub(super) fn arrange_duplicate(&mut self) -> Result<()> {
+        if self.lanes_only() {
+            return self.strand_key(strands::Key::Duplicate);
+        }
         if self.arrange.on == On::Tracks {
             return self.duplicate_tracks();
         }
         if let (On::Time, Some((a, b))) = (self.arrange.on, self.arrange.range) {
             // Over what is there. "Duplicate time" moves the rest back.
             let lanes = self.arrange.lanes.clone();
+            let beside = self.curves_apart();
             self.arrange_change("Duplicate marked clips", |s| {
-                let mut piece = s.copy_range((a, b), lanes.as_deref())?;
+                let mut piece = s.copy_marked((a, b), lanes.as_deref(), &beside)?;
                 piece.whole = false;
                 let to: Vec<usize> = piece.lanes.iter().map(|l| l.index).collect();
                 s.paste_range(&piece, b, &to)
@@ -1224,6 +1294,9 @@ impl Studio {
     /// Cut every selected clip under the playhead, or at both ends of the
     /// marked time.
     pub(super) fn arrange_split(&mut self) -> Result<()> {
+        if self.lanes_only() {
+            return self.lane_time("Cut lanes at marked time", Time::Cut);
+        }
         let (clips, places) = match (self.arrange.on, self.arrange.range) {
             (On::Time, Some((a, b))) => {
                 let lanes = self.arrange.lanes.clone();
@@ -1239,13 +1312,22 @@ impl Studio {
             _ => (self.picked(), vec![self.cursor]),
         };
         let mut cuts = 0;
+        let marked = self.arrange.range.filter(|_| self.arrange.on == On::Time);
+        let beside = marked.map_or(vec![], |_| self.curves_beside());
         let new = self.arrange_change("Split clips", |s| {
             let mut clips = clips;
             for at in places {
                 let (next, n) = s.split_clips_along(&clips, at)?;
                 (clips, cuts) = (next, cuts + n);
             }
-            ensure!(cuts > 0, "Move the playhead inside a selected clip");
+            let curves = match marked {
+                Some(range) => s.time_curves(range, Time::Cut, &beside)?,
+                None => false,
+            };
+            ensure!(
+                cuts > 0 || curves,
+                "Move the playhead inside a selected clip"
+            );
             Ok(clips)
         })?;
         if self.arrange.on == On::Clips {
@@ -1346,6 +1428,7 @@ impl Studio {
                     if insert {
                         let scope = (!whole).then_some(&to[..]);
                         s.insert_range(at.min(s.end()), piece.len, scope)?;
+                        s.insert_beside(&piece, at, &to)?;
                     }
                     s.paste_range(&piece, at, &to)
                 })?;
@@ -1960,16 +2043,16 @@ impl Studio {
                 let (a, b) = (from.min(frame), from.max(frame));
                 self.arrange.range = (a < b).then_some((a, b));
                 self.arrange.on = On::Time;
-                if let Some(r) = row {
-                    let last = self.arrange.rows.len().saturating_sub(1);
-                    let to = self.arrange.row_at(spot.1.max(0.)).unwrap_or(last);
-                    let tracks = self.tracks_between(r, to);
-                    self.arrange.lanes = (!tracks.is_empty()).then_some(tracks);
+                if row.is_some() {
+                    let y0 = self.arrange.held.as_ref().map_or(y, |h| h.from.1);
+                    let (tracks, curves) = self.strand_spanned((y0, y), None);
+                    self.arrange.mark_on((!tracks.is_empty()).then_some(tracks));
+                    self.arrange.curves = curves;
                 } else if matches!(
                     self.arrange.held.as_ref().unwrap().part,
                     Action::Arrange(Part::Time | Part::Flags)
                 ) {
-                    self.arrange.lanes = None;
+                    self.arrange.mark_on(None);
                 }
                 self.say_range();
             }

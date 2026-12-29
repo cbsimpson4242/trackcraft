@@ -314,7 +314,7 @@ impl Studio {
             let song = |at: i64| (at + s.zero()).max(s.c.start as i64).min(s.c.end() as i64) as u64;
             let range = (song(a), song(b));
             self.arrange.range = (range.0 < range.1).then_some(range);
-            self.arrange.lanes = Some(vec![s.track]);
+            self.arrange.mark_on(Some(vec![s.track]));
             if !self.events.focus {
                 self.arrange.on = arrange::On::Time;
             }

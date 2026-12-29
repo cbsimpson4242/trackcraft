@@ -97,7 +97,8 @@ pub fn near(a: &[f32], b: &[f32], most: f32) {
 pub fn at(a: &Studio, frame: u64, row: usize) -> (f32, f32) {
     let h = find(a, Action::Arrange(arrange::Part::Field));
     let x = h.x + (frame as f64 - a.start as f64) as f32 / a.span as f32 * h.w;
-    let y = h.y + a.arrange.above(row) - a.arrange.above(a.first) + a.arrange.heights[row] / 2.;
+    let high = a.arrange.own.get(row).unwrap_or(&a.arrange.heights[row]);
+    let y = h.y + a.arrange.above(row) - a.arrange.above(a.first) + high / 2.;
     (x, y)
 }
 /// A project with this many short, silent tracks.

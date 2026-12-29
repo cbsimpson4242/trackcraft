@@ -120,6 +120,7 @@ impl Studio {
         let meant = self.arrange.focus && self.arrange.on == On::Clips;
         self.arrange.focus = true;
         self.arrange.lanes_of.focus = false;
+        self.arrange.strands.focus = false;
         let old = if meant { self.picked() } else { vec![] };
         let clips = self.now.session.folder_clips(id, span);
         let again = clips.iter().all(|c| old.contains(c));

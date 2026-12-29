@@ -94,7 +94,7 @@ pub(in crate::studio) enum Grip {
 
 fn place(e: Editor) -> usize {
     match e {
-        Editor::Arrange | Editor::Curve => 0,
+        Editor::Arrange | Editor::Curve | Editor::Lane => 0,
         Editor::Notes => 1,
         Editor::Audio => 2,
     }
@@ -239,14 +239,15 @@ impl Studio {
                     return Ok(());
                 }
             }
-            Editor::Arrange | Editor::Curve => {}
+            Editor::Arrange | Editor::Curve | Editor::Lane => {}
         }
         self.show_time(a, b);
         self.status = what.into();
         Ok(())
     }
     fn marked_span(&self) -> Option<(u64, u64)> {
-        self.arrange.range.filter(|r| r.0 < r.1)
+        let lane = self.arrange.strands.mark.filter(|_| self.strands_ready());
+        lane.or(self.arrange.range).filter(|r| r.0 < r.1)
     }
     pub(in crate::studio) fn zoom_range_refusal(&self) -> Option<&'static str> {
         self.marked_span().is_none().then_some(NO_TIME)

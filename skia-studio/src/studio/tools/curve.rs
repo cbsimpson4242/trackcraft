@@ -171,7 +171,7 @@ impl Studio {
         if tool == Tool::Time {
             let song = self.curve_owner() == Owner::PROJECT;
             self.arrange.range = (a < b).then_some((a, b));
-            self.arrange.lanes = (!song).then(|| vec![self.now.track]);
+            self.arrange.mark_on((!song).then(|| vec![self.now.track]));
             self.arrange.on = arrange::On::Time;
             return Ok(());
         }
@@ -212,8 +212,8 @@ impl Studio {
                 let inside = self.curve_points().into_iter().map(|p| p.at);
                 self.envelope.selected = inside.filter(|t| (a..=b).contains(t)).collect();
                 self.arrange.range = Some((a, b));
-                self.arrange.lanes =
-                    (self.curve_owner() != Owner::PROJECT).then(|| vec![self.now.track]);
+                let song = self.curve_owner() == Owner::PROJECT;
+                self.arrange.mark_on((!song).then(|| vec![self.now.track]));
                 self.curve_says();
                 Ok(())
             }

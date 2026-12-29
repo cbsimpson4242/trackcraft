@@ -101,7 +101,7 @@ fn shape_place(s: auto::Shape) -> usize {
         .position(|x| shape_name(*x) == name)
         .unwrap_or(0)
 }
-pub(super) const NO_LANE: &str = "Open an automation lane first";
+pub(in crate::studio) const NO_LANE: &str = "Open an automation lane first";
 pub(super) const NO_AIM: &str = "Select points or mark time first";
 pub(super) const NO_MARK: &str = "Mark time in a lane first";
 pub(super) const NO_CURVE: &str = "No curve in the marked time";
@@ -110,6 +110,31 @@ const SHORT: &str = "It cannot get any shorter";
 pub(super) const NO_POINTS: &str = "This curve has no points yet";
 pub(super) const STEPS: &str = "This setting only takes steps";
 pub(super) const TEMPO_LINES: &str = "Tempo moves in straight lines";
+
+/// A curve that is empty between two frames and keeps its lines outside of
+/// them.
+pub fn hollow(points: &[Point], (a, b): (u64, u64)) -> Vec<Point> {
+    let mut all = points.to_vec();
+    if all.iter().all(|p| p.at <= a || b <= p.at) {
+        return all;
+    }
+    // Its ends stay where there was something before the first point as well.
+    let first = all.first().is_some_and(|p| p.at < a);
+    let last = all.last().is_some_and(|p| p.at > b);
+    if first {
+        auto::cut(&mut all, a);
+    }
+    if last {
+        auto::cut(&mut all, b);
+    }
+    all.retain(|p| p.at < a || b < p.at || first && p.at == a || last && p.at == b);
+    if let (true, Some(p)) = (first && last, all.iter_mut().find(|p| p.at == a)) {
+        if p.shape != auto::Shape::Hold {
+            p.shape = auto::Shape::Linear;
+        }
+    }
+    all
+}
 
 impl Studio {
     // ------------------------------------------------------------- the edits
@@ -143,7 +168,7 @@ impl Studio {
         points.retain(|p| p.at <= MAX_FRAMES);
     }
     /// Store other points for some curves as one step to undo.
-    pub(super) fn strand_apply(
+    pub(in crate::studio) fn strand_apply(
         &mut self,
         label: &str,
         key: Option<Key>,
@@ -350,16 +375,7 @@ impl Studio {
             let by = i64::from(d) * RATE as i64 / 1000;
             return (at as i64 + by).clamp(0, MAX_FRAMES as i64) as u64;
         }
-        let s = &self.now.session;
-        let from = if d < 0 { at.max(1) - 1 } else { at };
-        let step = s.stretch_of(from, 0.25);
-        let line = s.grid_line(at as f64, 0.25);
-        // The first step of a loose point goes to the grid.
-        let to = match (line.cmp(&at), d) {
-            (std::cmp::Ordering::Greater, 1) | (std::cmp::Ordering::Less, -1) => line as f64,
-            _ => at as f64 + f64::from(d) * step,
-        };
-        s.grid_line(to.max(0.), 0.25).min(MAX_FRAMES)
+        self.snap_line(at, d)
     }
     /// Move a selection or marked time so that its first frame is elsewhere.
     fn strand_slide(&mut self, key: Key, d: i32, fine: bool) -> Result<()> {
@@ -429,7 +445,7 @@ impl Studio {
         let place = self.strand_lane()?;
         let (owner, param) = (place.owner, place.param.clone());
         let pencil = self.arrange.strands.pen.filter(|_| {
-            self.arrange.strands.tool == Tool::Pencil && self.arrange.strands.mark.is_none()
+            self.strand_hand_tool() == Tool::Pencil && self.arrange.strands.mark.is_none()
         });
         match k {
             Key::Step(d) | Key::Extend(d) if pencil.is_some() => {
@@ -808,6 +824,107 @@ impl Studio {
         self.strand_say();
         Ok(())
     }
+    /// Mark time from one frame to another, in this lane or in all in view.
+    pub(in crate::studio) fn strand_mark_between(
+        &mut self,
+        span: (u64, u64),
+        all: bool,
+    ) -> Result<()> {
+        let place = self.strand_lane()?;
+        let tempo = place.param == Param::Tempo;
+        let mut marked = vec![(place.owner, place.param)];
+        for s in self.arrange.strands.seen.iter().filter(|s| all && !s.folded) {
+            let one = (s.place.owner, s.place.param.clone());
+            if (one.1 == Param::Tempo) == tempo && !marked.contains(&one) {
+                marked.push(one);
+            }
+        }
+        self.arrange.unmark();
+        let l = &mut self.arrange.strands;
+        l.drop_marks();
+        (l.mark, l.marked) = (Some(span), marked);
+        self.strand_say();
+        Ok(())
+    }
+    /// Select points of the lane with the keys, and nothing else.
+    pub(in crate::studio) fn strand_select_points(&mut self, times: Vec<u64>) {
+        if let Some(p) = self.arrange.strands.at.clone() {
+            let l = &mut self.arrange.strands;
+            l.drop_marks();
+            l.put(p.owner, &p.param, times);
+        }
+    }
+    /// Points of open lanes that hold what comes near, all but those that are
+    /// being moved.
+    pub(in crate::studio) fn strand_hold_on(
+        &self,
+        (from, to): (f64, f64),
+        see: &mut impl FnMut(u64),
+    ) {
+        let l = &self.arrange.strands;
+        let moves = l.held.is_some() && !matches!(l.how(), Some(How::Mark(_) | How::MarkAll(_)));
+        for s in l.seen.iter().filter(|s| !s.folded) {
+            let (owner, param) = (s.place.owner, &s.place.param);
+            // What moves now is not what it moves to.
+            if moves && l.held.as_ref().is_some_and(|h| h.has(owner, param)) {
+                continue;
+            }
+            let points = self.strand_points(owner, param);
+            let i = points.partition_point(|p| (p.at as f64) < from);
+            let near = points[i..].iter().take_while(|p| p.at as f64 <= to);
+            near.for_each(|p| see(p.at));
+        }
+    }
+    /// Select a point, or add it to those that are.
+    pub(in crate::studio) fn strand_pick(&mut self, place: &Place, at: u64, more: bool) {
+        let l = &mut self.arrange.strands;
+        let mut times = l.times(place.owner, &place.param).to_vec();
+        if !more {
+            l.drop_marks();
+            times.clear();
+        }
+        times.push(at);
+        l.put(place.owner, &place.param, times);
+        self.show_frame(at);
+        self.strand_say();
+    }
+    /// The knife from the keys: a point at the playhead or at both ends of the
+    /// marked time, or at every line of the grid in there.
+    pub(in crate::studio) fn strand_cut_here(&mut self, every: bool) -> Result<()> {
+        let place = self.strand_lane()?;
+        let l = &self.arrange.strands;
+        let own = vec![(place.owner, place.param.clone())];
+        let (mark, curves) = match l.mark {
+            Some(m) => (Some(m), l.marked.clone()),
+            None => (None, own),
+        };
+        let all: Edits = curves
+            .into_iter()
+            .map(|(o, p)| {
+                let points = self.strand_points(o, &p).into_owned();
+                (o, p, points)
+            })
+            .collect();
+        let edits = match (mark, every) {
+            (Some(span), true) => self.strand_cuts(all, span, span.0, true),
+            (Some((a, b)), false) => {
+                let all = self.strand_cuts(all, (a, a), a, false);
+                self.strand_cuts(all, (b, b), b, false)
+            }
+            (None, true) => anyhow::bail!(NO_MARK),
+            (None, false) => {
+                let at = self.cursor.min(self.now.session.end());
+                self.strand_cuts(all, (at, at), at, false)
+            }
+        };
+        let done = self.strand_apply("Add points on the line", None, edits)?;
+        self.status = match done {
+            true => "The line is as it was, with more points   •   Ctrl+Z to undo",
+            false => "There are points already",
+        }
+        .into();
+        Ok(())
+    }
     fn strand_reach_lane(&mut self, place: &Place, d: i32) -> Result<()> {
         if self.arrange.strands.mark.is_none() {
             self.strand_mark_here(place)?;
@@ -984,14 +1101,28 @@ impl Studio {
 
     // ------------------------------------------------------------- the tools
 
+    /// What the tool in hand does in a lane, or that of the gesture under way.
+    pub fn strand_hand_tool(&self) -> Tool {
+        match self.tool_in_lane() {
+            Hand::Pointer => Tool::Point,
+            Hand::Time => Tool::Range,
+            Hand::Pencil => self.arrange.strands.draws,
+            Hand::Knife => Tool::Knife,
+            Hand::Eraser => Tool::Erase,
+        }
+    }
+    /// Take a tool in hand, for clips as well. The pencil keeps its way of
+    /// drawing until another one is chosen.
     pub fn strand_tool(&mut self, tool: Tool) {
-        let l = &mut self.arrange.strands;
-        l.tool = tool;
-        l.pen = None;
-        self.status = format!("{}   •   {}", tool.name(), tool.about());
+        if tool.hand() == Hand::Pencil {
+            self.arrange.strands.draws = tool;
+        }
+        if let Err(e) = self.tool_pick(Editor::Lane, tool.hand()) {
+            self.status = format!("{e:#}");
+        }
     }
     pub(in crate::studio) fn strand_tool_step(&mut self, d: i32) {
-        let now = self.arrange.strands.tool as i32;
+        let now = self.strand_hand_tool() as i32;
         let n = Tool::ALL.len() as i32;
         self.strand_tool(Tool::ALL[(now + d).rem_euclid(n) as usize]);
     }
@@ -1023,7 +1154,7 @@ impl Studio {
     /// Enter: what a tool does without the pointer.
     fn strand_use(&mut self, place: Place) -> Result<()> {
         let (owner, param) = (place.owner, place.param.clone());
-        match self.arrange.strands.tool {
+        match self.strand_hand_tool() {
             Tool::Point => {
                 if self.arrange.strands.times(owner, &param).is_empty() {
                     return self.strand_key(Key::Insert);
@@ -1066,6 +1197,7 @@ impl Studio {
                 self.status = format!("{name} over the marked time   •   Ctrl+Z to undo");
                 Ok(())
             }
+            Tool::Knife => self.strand_cut_here(false),
             Tool::Erase => self.strand_key(Key::Delete),
         }
     }
@@ -1234,7 +1366,8 @@ impl Studio {
         let points = self.strand_points(p.owner, &p.param);
         let steps = self.strand_steps(p.owner, &p.param) > 0;
         let two = l.mark.is_some() || l.chosen.iter().map(|c| c.times.len()).sum::<usize>() > 1;
-        let pen = l.pen.is_some() && l.tool == Tool::Pencil;
+        let hand = self.strand_hand_tool();
+        let pen = l.pen.is_some() && hand == Tool::Pencil;
         let shaping = matches!(
             k,
             Raise(_)
@@ -1287,7 +1420,7 @@ impl Studio {
             Bend(_) if p.param == Param::Tempo => Some(TEMPO_LINES),
             Bend(_) | Shape(_) if steps => Some(STEPS),
             Paste if l.copied.is_empty() => Some("Copy some automation first"),
-            Use => match l.tool {
+            Use => match hand {
                 Tool::Line | Tool::Shape if l.mark.is_none() => Some(NO_MARK),
                 Tool::Erase if !aimed => Some(NO_AIM),
                 _ => None,

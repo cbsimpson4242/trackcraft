@@ -154,6 +154,7 @@ pub(super) fn register(r: &mut Rows) {
     tool!("lanes.tool-pencil", "Pencil tool", "Draw curves freely", Tool::Pencil);
     tool!("lanes.tool-line", "Line tool", "Draw straight lines", Tool::Line);
     tool!("lanes.tool-shapes", "Shape tool", "Repeat ramps, triangles, sines, squares or random steps on the grid", Tool::Shape);
+    tool!("lanes.tool-knife", "Knife in lanes", "Add points where the line is, over all lanes it is drawn through", Tool::Knife);
     tool!("lanes.tool-eraser", "Eraser tool", "Clear curves over a stretch of time", Tool::Erase);
     key!("lanes.use", ["Enter", "Keypad Enter"], "Use the automation tool", "Add or type a point, mark time, set down the pencil, draw or erase", Key::Use);
     r.add("lanes.wave", &["Q"], "Next shape to repeat", "Ramp up, ramp down, triangle, sine, square or random steps", Call(|a| a.strand_do(Do::Wave, 1))).when(some_lane);

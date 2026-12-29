@@ -58,7 +58,10 @@ impl Studio {
             }
             Found::Points(times) => {
                 let text = count(times.len(), "point");
-                self.envelope.selected = times;
+                match self.strands_ready() {
+                    true => self.strand_select_points(times),
+                    false => self.envelope.selected = times,
+                }
                 text
             }
         } + " selected";
@@ -78,7 +81,17 @@ impl Studio {
             Editor::Arrange => self.select_clips(what),
             Editor::Notes => self.select_notes(what),
             Editor::Audio => self.select_events(what),
-            Editor::Curve => self.select_points(what),
+            Editor::Curve => {
+                let all = self.curve_points().iter().map(|p| p.at).collect();
+                self.select_points(what, all, &self.envelope.selected)
+            }
+            Editor::Lane => {
+                let p = self.arrange.strands.at.as_ref().ok_or(NO_POINTS)?;
+                let all = self.strand_points(p.owner, &p.param);
+                let all = all.iter().map(|q| q.at).collect();
+                let on = self.arrange.strands.times(p.owner, &p.param);
+                self.select_points(what, all, on)
+            }
         }
     }
     fn select_clips(&self, what: Choice) -> Result<Found, Reason> {
@@ -238,12 +251,10 @@ impl Studio {
             false => Ok(Found::Events(found)),
         }
     }
-    fn select_points(&self, what: Choice) -> Result<Found, Reason> {
-        let all: Vec<u64> = self.curve_points().iter().map(|p| p.at).collect();
+    fn select_points(&self, what: Choice, all: Vec<u64>, on: &[u64]) -> Result<Found, Reason> {
         if all.is_empty() {
             return Err(NO_POINTS);
         }
-        let on = &self.envelope.selected;
         let found: Vec<u64> = match what {
             Choice::Track => all,
             Choice::ToEnd => {

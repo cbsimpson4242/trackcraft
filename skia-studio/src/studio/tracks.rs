@@ -102,7 +102,7 @@ impl Studio {
                 self.now.track = i;
                 self.now.clip = 0;
                 self.status = format!("Time marked on {}", count(lanes.len(), "track"));
-                self.arrange.lanes = Some(lanes);
+                self.arrange.mark_on(Some(lanes));
             } else {
                 let mut tracks = self.chosen().0;
                 tracks.push(i);

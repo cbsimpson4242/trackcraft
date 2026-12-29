@@ -63,7 +63,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
                 return String::new();
             };
             let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
-            format!("{group} • {name}   •   {}", l.tool.about())
+            format!("{group} • {name}   •   {}", v.studio.strand_hand_tool().about())
         }
         Part::Name(n) | Part::Fold(n) | Part::Shut(n) | Part::Power(n) | Part::Device(n) => {
             let Some(s) = l.seen.get(usize::from(n)) else {
@@ -267,13 +267,14 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         }
         at += w + 3.;
     };
+    let hand = v.studio.strand_hand_tool();
     for t in Tool::ALL {
-        put(d, Part::Tool(t), t.name(), t == l.tool);
+        put(d, Part::Tool(t), t.name(), t == hand);
     }
     let follow = v.session.strands.follow;
     put(d, Part::Do(Do::Follow), "With clips", follow);
     let mut what: Vec<(Do, String)> = vec![];
-    match l.tool {
+    match hand {
         Tool::Point => {
             let place = l.at.as_ref().filter(|p| p.owner == owner);
             let way = place.map(|p| v.studio.strand_way_name(p));
@@ -303,7 +304,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
                 format!("From {}", l.anchor.name().to_lowercase()),
             ));
         }
-        Tool::Line | Tool::Erase => {}
+        Tool::Line | Tool::Knife | Tool::Erase => {}
     }
     at += 8.;
     let mut put = |d: &mut Draw<'_>, p: Part, label: &str| {
@@ -683,11 +684,20 @@ pub(super) fn working(
     let Some((_, at, value)) = l.over.filter(|o| o.0 == n) else {
         return;
     };
-    if matches!(l.how(), Some(How::Band(..) | How::Mark(_))) {
+    if matches!(
+        l.how(),
+        Some(How::Band(..) | How::Mark(_) | How::MarkAll(_))
+    ) {
         return;
     }
+    let hand = v.studio.strand_hand_tool();
     let (x, py) = (axis.at(at as f64), e.at(value));
-    if l.how().is_none() && l.mark.is_none() && l.tool != Tool::Range {
+    if hand == Tool::Knife {
+        // It cuts here, and the line stays as it is.
+        let px = d.px(x);
+        d.rect(px - ux, y, 3. * ux, s.h - 1., 0., INK);
+        d.rect(px, y, ux, s.h - 1., 0., HOT);
+    } else if l.how().is_none() && l.mark.is_none() && hand != Tool::Range {
         d.circle(x, py, 2.5, TEXT);
     }
     let text = v.studio.strand_value(owner, param, value);

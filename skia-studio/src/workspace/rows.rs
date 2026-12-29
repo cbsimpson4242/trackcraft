@@ -252,7 +252,23 @@ fn over(
                     Row::Folder(_) => a.lanes.is_none(),
                 };
                 if on {
-                    d.wash(l, ry, r - l, rh - 1., LIFT, 26);
+                    let own = a.own.get(n).map_or(rh, |h| h.min(rh));
+                    d.wash(l, ry, r - l, own - 1., LIFT, 26);
+                }
+            }
+            // Lanes that are meant as well: those that were marked, and all of
+            // these tracks where curves go along with clips.
+            for s in a.strands.seen.iter().filter(|s| !s.place.cover) {
+                let row = s.row.and_then(|r| places.iter().find(|p| p.0 == r));
+                let Some(&(_, ry, _)) = row else { continue };
+                let (owner, param) = (s.place.owner, &s.place.param);
+                let track = match owner {
+                    auto::Owner::Track(i) => a.lanes.as_ref().is_none_or(|x| x.contains(&i)),
+                    _ => a.lanes.is_none(),
+                };
+                let marked = a.curves.iter().any(|c| c.0 == owner && c.1 == *param);
+                if marked || track && v.session.strands.follow {
+                    d.wash(l, ry + s.top, r - l, s.h - 1., LIFT, 26);
                 }
             }
             d.rect(l, lanes, ux, tall, 0., MID);

@@ -299,6 +299,9 @@ impl Studio {
         if self.now.session.tracks.is_empty() {
             return Some(commands::NO_TRACKS);
         }
+        if self.lanes_only() {
+            return Some(tools::NO_CLIPS);
+        }
         self.busy().then_some(commands::BUSY)
     }
     fn bounce_ready(&mut self) -> Result<()> {
@@ -433,6 +436,7 @@ impl Studio {
     /// Join the selected clips, or what plays in the marked time, into one clip
     /// on every track. A single clip goes the way of its editor.
     pub(super) fn consolidate(&mut self) -> Result<()> {
+        ensure!(!self.lanes_only(), tools::NO_CLIPS);
         let time = self.arrange.on == On::Time;
         let range = self.arrange.range.filter(|_| time);
         let clips = self.picked();

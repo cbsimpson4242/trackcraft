@@ -169,9 +169,51 @@ fn grid_keys(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
 }
 /// Tools and grid at the left of the arrangement's own bar.
 pub(super) fn arrange(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
-    let x = picks(d, v, Editor::Arrange, x, y, h) + GAP;
+    let mut x = picks(d, v, Editor::Arrange, x, y, h) + GAP;
+    if v.studio.strands_ready() {
+        x = drawing(d, v, x, y, h) + GAP;
+    }
     button(d, v, Action::Snap, x, y, 28., h, "", v.snap, true);
     grid_keys(d, v, x + 29., y, h) + GAP
+}
+/// How the pencil draws in the lane that has the keys: freely, straight, or
+/// one shape after another. Returns the right edge.
+fn drawing(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
+    use crate::studio::{arrange::Part as Spot, strands};
+    let hand = v.studio.strand_hand_tool();
+    let mut at = x;
+    for tool in [
+        strands::Tool::Pencil,
+        strands::Tool::Line,
+        strands::Tool::Shape,
+    ] {
+        let a = Action::Arrange(Spot::Strand(strands::Part::Tool(tool)));
+        let on = hand == tool;
+        let c = small(d, v, a, (at, y, SMALL, h), on);
+        let (mx, my) = (d.px(at + SMALL / 2.), d.py(y + h / 2.));
+        let way: Vec<(f32, f32)> = match tool {
+            strands::Tool::Line => vec![(mx - 7., my + 5.), (mx + 7., my - 5.)],
+            strands::Tool::Shape => (0..=6)
+                .map(|k| {
+                    let up = if k % 2 == 0 { 4. } else { -4. };
+                    (mx - 7.5 + k as f32 * 2.5, my + up)
+                })
+                .collect(),
+            _ => (0..=14)
+                .map(|k| {
+                    let t = k as f32 / 14.;
+                    let up = (t * std::f32::consts::TAU).sin() * (5. - 3. * t);
+                    (mx - 7. + 14. * t, my - up)
+                })
+                .collect(),
+        };
+        d.path(&way, 1.6, c);
+        if on {
+            d.rect(at + 5., y + h - 3., SMALL - 10., 2., 0., HOT);
+        }
+        at += SMALL + 1.;
+    }
+    at - 1.
 }
 
 /// What can be done with marked time, in groups. The keys are in the hints.
@@ -418,7 +460,8 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
     if let Some((cuts, first, last)) = v.studio.knife_lines() {
         let held = v.studio.lanes_shown().is_some();
         let rows = places.iter().filter(|p| (first..=last).contains(&p.0));
-        for &(_, ry, rh) in rows {
+        for &(r, ry, rh) in rows {
+            let rh = v.arrange.own.get(r).map_or(rh, |h| h.min(rh));
             for at in &cuts {
                 let x = axis.at(*at as f64);
                 if x < axis.x || x > end {
@@ -438,9 +481,10 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
     let part = s.second.then(|| v.studio.lanes_part(s));
     for &(i, j) in &s.hit {
         let row = |p: &&(usize, f32, f32)| v.arrange.rows[p.0].row == Row::Track(i);
-        let Some(&(_, ry, rh)) = places.iter().find(row) else {
+        let Some(&(n, ry, rh)) = places.iter().find(row) else {
             continue;
         };
+        let rh = v.arrange.own.get(n).map_or(rh, |h| h.min(rh));
         let Some(c) = v.session.tracks[i].lane.clips.get(j) else {
             continue;
         };

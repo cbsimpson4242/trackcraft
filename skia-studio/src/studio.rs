@@ -1056,6 +1056,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         let done = self.release_all();
+        self.lane_over();
         self.strand_say_left();
         done
     }
