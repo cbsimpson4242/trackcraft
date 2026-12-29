@@ -29,6 +29,8 @@ use std::{
 #[path = "events/acts.rs"]
 mod acts;
 pub use acts::{on_slices, rate_name, Act, Side};
+#[path = "events/fingers.rs"]
+mod fingers;
 #[path = "events/pointer.rs"]
 mod pointer;
 pub(super) use pointer::strokes;

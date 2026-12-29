@@ -111,8 +111,9 @@ impl Layout {
         let across = (w - Self::LABEL - Self::BAR - 8.).max(80.);
         let fit = ((across / 84.) as usize).max(1);
         let cols = fit.min(scenes.max(1));
+        let least = crate::touch::room::or(28., 35.);
         let down = (h - Self::HEAD - Self::BAR - Self::CHIPS).max(28.);
-        let rows = ((down / 28.) as usize).max(1);
+        let rows = ((down / least) as usize).max(1);
         // Few tracks get taller rows, up to a comfortable size.
         let shown = rows.min(tracks.max(4)).max(1);
         Self {
@@ -556,7 +557,7 @@ impl Studio {
         self.live.chip = None;
         self.grid_reveal();
     }
-    fn grid_focus(&mut self, track: usize, slot: usize) {
+    pub(super) fn grid_focus(&mut self, track: usize, slot: usize) {
         if self.now.track != track {
             if !self.live.running {
                 self.finish_write();
@@ -1451,7 +1452,12 @@ impl Studio {
         }
         Ok(())
     }
-    fn grid_scroll(&mut self, dx: i32, dy: i32) {
+    /// Width of a slot and height of a row, as they are drawn.
+    pub(super) fn grid_steps(&self) -> (f32, f32) {
+        let l = self.grid_layout();
+        (l.cell, l.row)
+    }
+    pub(super) fn grid_scroll(&mut self, dx: i32, dy: i32) {
         let add = |at: usize, d: i32| (at as i64 + d as i64).max(0) as usize;
         self.live.left = add(self.live.left, dx);
         self.live.top = add(self.live.top, dy);

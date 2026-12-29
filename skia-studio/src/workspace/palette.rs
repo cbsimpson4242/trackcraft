@@ -46,7 +46,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     } else if let Some(e) = &v.desk.editor {
         cover(d, w, h);
         editor(d, v, e, w, h);
-    } else if v.desk.explain {
+    } else if v.desk.explain || v.studio.touch_asks() {
         card(d, v, w, h);
     }
 }
@@ -442,7 +442,7 @@ fn card(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         if let Some(t) = v.tools.get(i).filter(|t| !t.value.is_empty()) {
             lines.push(format!("Shows {}", fit(d, &t.value, 11., room - 50.)));
         }
-        lines.push("Click or Enter uses it".into());
+        lines.push(if v.studio.touch_asks() { "A tap uses it" } else { "Click or Enter uses it" }.into());
     }
     lines.extend(help.extra.iter().flat_map(|t| wrap(d, t, 11., room)));
     if !help.keys.is_empty() {

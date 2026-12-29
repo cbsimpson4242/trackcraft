@@ -25,6 +25,8 @@ use deck::{is_hit, order, Deck};
 pub use feel::Way;
 #[path = "roll/fold.rs"]
 pub mod fold;
+#[path = "roll/press.rs"]
+mod press;
 #[path = "roll/tools.rs"]
 pub mod tools;
 use tools::{level_of, put_level, Act, Drag};
@@ -678,6 +680,9 @@ impl Roll {
     pub fn span(&self) -> f64 {
         self.span
     }
+    pub fn row_height(&self) -> f32 {
+        self.row
+    }
     /// Change the time scale around the point at `x`.
     pub fn zoom(&mut self, area: Area, factor: f64, x: f32) {
         let at = self.frame(area).tick(x);
@@ -832,7 +837,7 @@ impl Roll {
             self.only(i);
         }
     }
-    fn only(&mut self, i: usize) {
+    pub fn only(&mut self, i: usize) {
         self.picked.fill(false);
         self.picked[i] = true;
         self.anchor = None;

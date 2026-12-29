@@ -215,7 +215,7 @@ pub struct Hands {
     /// A tool other than the pointer is at work.
     busy: bool,
     /// Where the pointer is.
-    at: (f32, f32),
+    pub(super) at: (f32, f32),
     /// Where marking time with the keys began.
     pub(super) began: Option<u64>,
     /// What the editors show, and showed before.
@@ -357,7 +357,10 @@ impl Studio {
             ctrl: m.ctrl,
             alt: m.alt,
         };
-        let own = self.tool_of(editor)?;
+        let own = match self.touch_erases() {
+            true => Tool::Eraser,
+            false => self.tool_of(editor)?,
+        };
         if editor == Editor::Lane && own == Tool::Time && self.lane_takes_along(a, held) {
             return Some((editor, own, false));
         }

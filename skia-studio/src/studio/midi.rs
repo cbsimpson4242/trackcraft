@@ -1407,6 +1407,7 @@ impl Studio {
     }
     /// Modifier keys, read before each event.
     pub fn modifiers(&mut self, shift: bool, ctrl: bool, alt: bool) {
+        let (shift, ctrl, alt) = self.touch_mods((shift, ctrl, alt));
         let mut mods = roll::Mods { shift, ctrl, alt };
         self.tool_mask(&mut mods);
         if self.midi.roll.mods == mods {
@@ -1650,7 +1651,7 @@ impl Studio {
     }
     /// The master fader, moved by a control.
     pub(super) fn midi_master(&mut self, v: f32) -> Result<()> {
-        let fresh = self.midi.gesture != Some((self.now.id, Target::Master));
+        let fresh = self.midi.gesture != Some((self.now.id, Target::Master)) && !self.touch_joins();
         let base = (fresh || self.saved == self.now.id).then(|| self.now.clone());
         self.now.session.master = v.clamp(0., 1.5);
         if let Some(base) = base {
@@ -1960,7 +1961,8 @@ impl Studio {
             return Ok(());
         }
         let gesture = Some((self.now.id, owner, param.clone()));
-        let fresh = self.midi.moved != gesture || self.saved == self.now.id;
+        let fresh = self.midi.moved != gesture && !self.touch_joins();
+        let fresh = fresh || self.saved == self.now.id;
         let base = fresh.then(|| self.now.clone());
         auto::write(&mut self.now.session, owner, &param, v)?;
         if let Some(base) = base {
@@ -2001,6 +2003,15 @@ impl Studio {
         Ok(())
     }
 
+    /// Begin a step of its own with the next move, or be heard as soon as `soon`
+    /// says instead of after the last one.
+    pub(super) fn param_rest(&mut self, soon: Option<Instant>) {
+        match soon {
+            Some(_) if self.midi.rebuild_at.is_some() => self.midi.rebuild_at = soon,
+            Some(_) => {}
+            None => (self.midi.moved, self.midi.gesture) = (None, None),
+        }
+    }
     /// Hand the new value of a sound device or patch module to a running mix.
     fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
         use audio::routing::Place;

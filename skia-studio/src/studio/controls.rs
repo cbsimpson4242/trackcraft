@@ -29,6 +29,8 @@ pub enum Sheet {
     Project,
     /// How the program looks, saves and behaves.
     Settings,
+    /// Fingers and pens.
+    Touch,
     /// The crossfader and the cue.
     Cue,
     /// Shared sessions, and clocks from outside.
@@ -76,6 +78,7 @@ impl Sheet {
             | Self::Master
             | Self::Project
             | Self::Settings
+            | Self::Touch
             | Self::Cue
             | Self::Sync
             | Self::SyncMidi
@@ -93,7 +96,7 @@ impl Sheet {
             Self::Patch => 11,
             Self::Modulators => modulation::PAGE,
             // Not a tool page.
-            Self::Audio => 13,
+            Self::Audio => 99,
         }
     }
     pub fn name(self) -> &'static str {
@@ -104,6 +107,7 @@ impl Sheet {
             Self::Master => "Export page",
             Self::Project => "Project page",
             Self::Settings => "Settings page",
+            Self::Touch => "Touch page",
             Self::Cue => "Cue page",
             Self::Sync => "Sync page",
             Self::SyncMidi => "Sync page, MIDI",
@@ -143,6 +147,7 @@ impl Sheet {
             Self::Master => "export",
             Self::Project => "project-page",
             Self::Settings => "settings",
+            Self::Touch => "touch-page",
             Self::Cue => "cue-page",
             Self::Sync => "sync-page",
             Self::SyncMidi => "sync-midi-page",
@@ -417,6 +422,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Look", "Interface scale", "goes back one", "Size of everything, as far as there is room. Automatic follows the window"),
             ("Look", "Track height", "goes back one", "Height of the rows of the arrangement, here and in new projects"),
             ("Look", "Back to session", "=", "Return to the session controls"),
+            ("Look", "Touch and pen", "=", "@go.touch"),
             ("Saving", "Autosave", "goes back one", "How often unsaved work gets a recovery copy. The project's file is not touched"),
             ("Saving", "Snapshots", "=", "@project.versions"),
             ("Saving", "Open last projects", "=", "@project.reopen-all"),
@@ -439,6 +445,30 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Piano panel", "=", "@keys.panel"),
             ("Playing notes", "Lowest key", "", "Where the keys of the piano panel begin"),
             ("Playing notes", "Octaves shown", "", "How many octaves the piano panel shows"),
+        ],
+    ),
+    (
+        Sheet::Touch,
+        &[
+            ("Fingers", "Touch mode", "goes back one", "Larger rows and buttons: never, always, or after a finger was used"),
+            ("Fingers", "Enlarge", "=", "A tap between two small controls enlarges that place, and the next tap picks one"),
+            ("Fingers", "Knobs", "goes back one", "Turn a knob with a finger up and down, or around it"),
+            ("Fingers", "Dots in an inch", "goes back one", "How fine the screen is. Automatic takes what the screen tells"),
+            ("Fingers", "Back to settings", "=", "@go.settings"),
+            ("Fingers", "Modifier keys", "=", "@touch.keys"),
+            ("Ring", "Ring for", "goes back one", "Choose what the ring of actions is for: a clip, a note, a track and so on"),
+            ("Ring", "Place", "goes back one", "Choose a place in that ring. Its second half comes after the first"),
+            ("Ring", "Action", "takes the usual one", "Pick the command that this place of the ring runs"),
+            ("Ring", "Usual ring", "=", "Give this ring the actions that it came with"),
+            ("Keys page", "Layout", "goes back one", "Piano keys, pads in the key of the project, pads in fourths, or drum pads"),
+            ("Keys page", "Slides", "=", "@keys.slides"),
+            ("Keys page", "Velocity", "goes back one", "By the place on a key, by pressure where the screen has it, or that of the letters"),
+            ("Keys page", "Open", "=", "@go.keys"),
+            ("Pen", "Note velocity", "goes back one", "Drawn notes get it from how hard or how flat a pen is held, or from neither"),
+            ("Pen", "Curve level", "goes back one", "What sets the level of a curve that a pen draws. Off takes the place of its tip"),
+            ("Pen", "Pressure", "goes back one", "How hard a pen has to be pressed for the most"),
+            ("Pen", "Side button", "goes back one", "Its side button opens the ring of actions, or takes hold of the view"),
+            ("Pen", "Tilt on keys", "=", "Leaning a pen on the Keys page changes the timbre of its note"),
         ],
     ),
     (

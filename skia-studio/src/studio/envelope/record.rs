@@ -70,6 +70,18 @@ impl Trail {
         self.high = self.high.min(slope(&start, value + CLOSE));
         self.end = Some((at, value));
     }
+    /// A value that came before the end, where nothing had moved since. False
+    /// if something had.
+    fn late(&mut self, at: u64, value: f32) -> bool {
+        let Some(start) = self.kept.last().map(|p| p.at) else {
+            return false;
+        };
+        let end = self.end.filter(|e| at <= e.0 && at > start);
+        let Some((_, old)) = end else { return false };
+        self.end = (at > start + 1).then_some((at - 1, old));
+        self.push(at, value);
+        true
+    }
     fn open(&mut self) {
         (self.low, self.high) = (f64::NEG_INFINITY, f64::INFINITY);
         self.end = None;
@@ -323,6 +335,9 @@ impl Studio {
         if at >= h.last {
             h.last = at;
             h.trail.push(at, v);
+        } else if how == Hold::Drag && h.trail.late(at, v) {
+            // The picture was ahead of the finger. It had the old value there.
+            h.trail.push(h.last, v);
         }
         if missing {
             // The graph has to know a curve before it can move.
@@ -597,6 +612,25 @@ impl Studio {
         let late = (ago.as_secs_f64() * RATE as f64) as u64;
         let base = self.now.clone();
         self.hold_control(base, owner, param, v, Hold::Brief, at.saturating_sub(late));
+    }
+    /// The same for a finger, which has its hand on it until `let_go_of`. It is
+    /// written at the very frame that was current when the finger moved, and
+    /// not where the last block of sound ended.
+    pub(in crate::studio) fn finger(
+        &mut self,
+        owner: Owner,
+        param: Param,
+        v: f32,
+        ago: Duration,
+    ) {
+        let when = self.moment().checked_sub(ago);
+        let Some(p) = &self.play else { return };
+        let (at, done) = (p.position(), p.performed() as f64);
+        let then = when.and_then(|t| p.clock().frame_at(t));
+        let late = then.map_or(0., |f| (done - f).clamp(0., RATE as f64));
+        let at = at.saturating_sub(late.round() as u64);
+        let base = self.now.clone();
+        self.hold(base, owner, param, v, Hold::Drag, at);
     }
 }
 

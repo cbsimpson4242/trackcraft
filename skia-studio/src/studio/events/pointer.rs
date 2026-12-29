@@ -123,7 +123,7 @@ pub enum Zone {
     Point(usize, usize),
 }
 impl Zone {
-    fn event(self) -> Option<usize> {
+    pub(super) fn event(self) -> Option<usize> {
         match self {
             Self::Empty => None,
             Self::Body(k)

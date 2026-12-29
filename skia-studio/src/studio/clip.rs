@@ -1507,6 +1507,22 @@ impl Studio {
             self.wave.clamp(limits);
         }
     }
+    /// Move what is on show by so many units, and make it wider around `x`.
+    pub(super) fn audio_by(&mut self, dx: f32, wider: f32, x: f32) {
+        let limits = match self.events_shown() {
+            true => self.events_limits(),
+            false => self.wave_scene().ok().map(|s| s.limits),
+        };
+        let Some(limits) = limits else { return };
+        let area = self.wave_area();
+        self.wave.start -= dx as f64 / area.w.max(1.) as f64 * self.wave.span;
+        self.wave.whole = false;
+        self.wave.clamp(limits);
+        if wider != 1. {
+            let at = self.wave.frame(area).time(x);
+            self.wave.zoom(1. / wider as f64, at, limits);
+        }
+    }
     pub(super) fn wave_pinch(&mut self, factor: f64, x: f32) {
         self.view_keep(tools::Editor::Audio, true);
         if let Ok(s) = self.wave_scene() {

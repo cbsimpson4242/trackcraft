@@ -137,6 +137,8 @@ pub mod takes;
 mod timeline;
 #[path = "studio/tools.rs"]
 pub mod tools;
+#[path = "studio/touch.rs"]
+pub mod touch;
 #[path = "studio/tracks.rs"]
 mod tracks;
 #[path = "studio/windows.rs"]
@@ -259,6 +261,7 @@ pub struct Studio {
     layout: layout::Layout,
     arrange: arrange::Arrange,
     hands: tools::Hands,
+    touch: touch::Touch,
     inspector: inspector::Inspector,
     mixer: mixer::Mixer,
     /// Words for the next undo step, where comparing would say less.
@@ -388,6 +391,7 @@ impl Studio {
             layout: Default::default(),
             arrange: Default::default(),
             hands: Default::default(),
+            touch: Default::default(),
             inspector: Default::default(),
             mixer: Default::default(),
             saying: None,
@@ -526,6 +530,7 @@ impl Studio {
             || self.mastering_busy()
             || self.exchange_pending()
             || self.library_pending()
+            || self.touch.active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
@@ -758,6 +763,7 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        self.touch_loose(true);
         if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
@@ -771,6 +777,9 @@ impl Studio {
             }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
+            }
+            if let Action::Touch(part) = hit.action {
+                return self.touch_press(part, x, y);
             }
             if hit.action == Action::Patch(patch::Part::Canvas) {
                 self.patch_point(x, y);
@@ -1071,6 +1080,7 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         let done = self.release_all();
+        self.touch_loose(false);
         self.lane_over();
         self.strand_say_left();
         done
@@ -1327,6 +1337,7 @@ impl Studio {
                 self.hosted.close();
                 self.shelf.page = false;
                 self.prefs.page = false;
+                self.touch.page = false;
                 self.phones.open = false;
                 self.sync.open = false;
                 self.tape.page = false;

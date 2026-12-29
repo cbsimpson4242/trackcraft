@@ -808,6 +808,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "audio.sampler-grid",
                         "audio.sampler-markers",
                         "notes.tools",
+                        "touch.ring",
                     ];
                     let feel = [
                         "notes.lane-",
@@ -1438,7 +1439,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     };
     use Sheet::*;
     for sheet in [
-        Session, Engine, Master, Exchange, Project, Settings, Takes, Recording, Clip, Stretch,
+        Session, Engine, Master, Exchange, Project, Settings, Touch, Takes, Recording, Clip, Stretch,
         Midi, Detail, NoteFx, Launch, Mix, Buses, Sound, Time, Patch, Ports, Mappings, Remotes,
         TrackMidi, Cue, Bounce, Sync, SyncMidi,
     ] {

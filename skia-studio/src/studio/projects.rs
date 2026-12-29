@@ -332,6 +332,7 @@ impl Studio {
         next.sway.wheels = std::mem::take(&mut self.sway.wheels);
         next.prefs = std::mem::take(&mut self.prefs);
         next.playing = std::mem::take(&mut self.playing);
+        next.touch = std::mem::take(&mut self.touch);
         // What was on show has a view of its own by now.
         self.keep.settled = true;
         next.settle_prefs(false);
