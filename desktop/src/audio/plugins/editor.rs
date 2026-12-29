@@ -33,6 +33,11 @@ pub trait View {
     fn embed(&self, window: c_ulong) -> Result<()>;
     /// Shows one with a window of its own.
     fn float(&self, title: &CStr) -> Result<()>;
+    /// Creates one with a window of its own by this window system, such as
+    /// `wayland`. False if it has none.
+    fn apart(&self, _system: &CStr, _scale: Option<f64>) -> bool {
+        false
+    }
     fn size(&self) -> Option<(u32, u32)>;
     fn resizable(&self) -> bool;
     /// Fits the editor into a window the user resized.
@@ -56,6 +61,13 @@ pub struct Place {
     pub at: Option<(i32, i32)>,
     /// None follows the screen.
     pub scale: Option<f64>,
+    /// The program itself is on Wayland, where an editor may have a window of
+    /// its own there, and where the others need XWayland.
+    #[serde(default)]
+    pub wayland: bool,
+    /// The window should stay above the others.
+    #[serde(default)]
+    pub above: bool,
 }
 #[derive(Clone, Copy)]
 struct Watch {
@@ -360,6 +372,7 @@ unsafe extern "C" fn lost(_: Dpy) -> c_int {
     _exit(4)
 }
 
+#[derive(Default)]
 struct Atoms {
     protocols: Atom,
     delete: Atom,
@@ -375,6 +388,7 @@ pub fn prepare_threads() {
         unsafe { (x.XInitThreads)() };
     }
 }
+const NO_DISPLAY: &str = "Plugin editors need an X11 display. On Wayland, enable XWayland";
 pub struct Editor {
     x: Xlib,
     display: Dpy,
@@ -393,14 +407,30 @@ pub struct Editor {
 impl Editor {
     /// Call before the plugin is loaded, so that Xlib is ready for threads.
     pub fn connect() -> Result<Self> {
+        let editor = Self::reach()?;
+        ensure!(!editor.display.is_null(), NO_DISPLAY);
+        Ok(editor)
+    }
+    /// The same where there may be no X11 display. An editor that needs none
+    /// can still be shown.
+    pub fn reach() -> Result<Self> {
         let x = Xlib::load()?;
         unsafe {
             (x.XInitThreads)();
             let display = (x.XOpenDisplay)(std::ptr::null());
-            ensure!(
-                !display.is_null(),
-                "Plugin editors need an X11 display. On Wayland, enable XWayland"
-            );
+            if display.is_null() {
+                return Ok(Self {
+                    x,
+                    display,
+                    atoms: Atoms::default(),
+                    window: 0,
+                    floating: false,
+                    at: None,
+                    size: (0, 0),
+                    since: 0,
+                    clients: vec![],
+                });
+            }
             (x.XSetErrorHandler)(ignore_error);
             (x.XSetIOErrorHandler)(lost);
             let atom = |name: &CStr| (x.XInternAtom)(display, name.as_ptr(), 0);
@@ -440,6 +470,9 @@ impl Editor {
     }
     /// Pixels for one point, as the desktop has them set.
     fn scale(&self) -> Option<f64> {
+        if self.display.is_null() {
+            return None;
+        }
         let dpi = unsafe {
             let text = (self.x.XGetDefault)(self.display, c"Xft".as_ptr(), c"dpi".as_ptr());
             (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
@@ -457,11 +490,14 @@ impl Editor {
         }
     }
     pub fn fd(&self) -> RawFd {
+        if self.display.is_null() {
+            return -1;
+        }
         unsafe { (self.x.XConnectionNumber)(self.display) }
     }
     /// Also flushes. Waiting events would not wake up the descriptor.
     pub fn pending(&self) -> bool {
-        unsafe { (self.x.XPending)(self.display) > 0 }
+        !self.display.is_null() && unsafe { (self.x.XPending)(self.display) > 0 }
     }
     fn try_show(&mut self, title: &str, place: Place, effect: &dyn Effect) -> Result<()> {
         let title: String = title
@@ -471,6 +507,21 @@ impl Editor {
             .collect();
         let title = CString::new(format!("{title} - TrackCraft")).unwrap_or_default();
         let scale = place.scale.or_else(|| self.scale()).filter(|s| *s != 1.);
+        if place.wayland {
+            // One of its own is best there, and else one that floats on X11.
+            let x11 = !self.display.is_null();
+            let systems = [Some(c"wayland"), x11.then_some(c"x11")];
+            for system in systems.into_iter().flatten() {
+                if effect.apart(system, scale) {
+                    if effect.float(&title).is_ok() {
+                        self.floating = true;
+                        return Ok(());
+                    }
+                    effect.detach();
+                }
+            }
+        }
+        ensure!(!self.display.is_null(), NO_DISPLAY);
         let Some(size) = effect.prepare(scale)? else {
             effect.float(&title)?;
             self.floating = true;
@@ -480,7 +531,7 @@ impl Editor {
             valid(size.0, size.1),
             "The plugin's editor has an invalid size"
         );
-        self.create(&title, size, place.at, effect.resizable());
+        self.create(&title, size, place, effect.resizable());
         effect.embed(self.window)?;
         self.find_clients();
         // Some editors know their size only now.
@@ -493,8 +544,8 @@ impl Editor {
         Ok(())
     }
 
-    fn create(&mut self, title: &CStr, size: (u32, u32), at: Option<(i32, i32)>, resizable: bool) {
-        let (x, d) = (&self.x, self.display);
+    fn create(&mut self, title: &CStr, size: (u32, u32), place: Place, resizable: bool) {
+        let (x, d, at) = (&self.x, self.display, place.at);
         self.size = size;
         unsafe {
             let root = (x.XDefaultRootWindow)(d);
@@ -544,6 +595,19 @@ impl Editor {
                 (&raw const pid).cast(),
                 1,
             );
+            if place.above {
+                let state = atom(c"_NET_WM_STATE_ABOVE") as c_long;
+                (x.XChangeProperty)(
+                    d,
+                    w,
+                    atom(c"_NET_WM_STATE"),
+                    atom(c"ATOM"),
+                    32,
+                    0,
+                    (&raw const state).cast(),
+                    1,
+                );
+            }
             let mut protocols = [self.atoms.delete, self.atoms.ping];
             (x.XSetWMProtocols)(d, w, protocols.as_mut_ptr(), 2);
             (x.XMapRaised)(d, w);
@@ -608,7 +672,7 @@ impl Editor {
     /// Handles waiting window events. True once the window should close.
     fn events(&mut self, effect: &dyn Effect) -> bool {
         let mut size = None;
-        while unsafe { (self.x.XPending)(self.display) } > 0 {
+        while self.pending() {
             let mut event = Event { full: [0; 24] };
             unsafe { (self.x.XNextEvent)(self.display, &mut event) };
             match unsafe { event.kind } {
@@ -799,7 +863,9 @@ impl Drop for Editor {
             if self.window != 0 {
                 (self.x.XDestroyWindow)(self.display, self.window);
             }
-            (self.x.XCloseDisplay)(self.display);
+            if !self.display.is_null() {
+                (self.x.XCloseDisplay)(self.display);
+            }
         }
     }
 }

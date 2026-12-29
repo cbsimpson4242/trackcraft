@@ -494,8 +494,11 @@ static const clap_preset_discovery_provider_t *finder_create(const clap_preset_d
 static const clap_preset_discovery_factory_t finder = {finder_count, finder_info, finder_create};
 
 /* ---- An editor with a window of its own, which it closes after a while ---- */
-static bool gui_supported(const clap_plugin_t *p, const char *api, bool floating) { on_audio(self(p), false); return !strcmp(api, "x11") && floating; }
-static bool gui_preferred(const clap_plugin_t *p, const char **api, bool *floating) { (void)p; *api = "x11"; return *floating = true; }
+#ifndef EDITOR_API
+#define EDITOR_API "x11"
+#endif
+static bool gui_supported(const clap_plugin_t *p, const char *api, bool floating) { on_audio(self(p), false); return !strcmp(api, EDITOR_API) && floating; }
+static bool gui_preferred(const clap_plugin_t *p, const char **api, bool *floating) { (void)p; *api = EDITOR_API; return *floating = true; }
 static bool gui_create(const clap_plugin_t *p, const char *api, bool floating) { need(!self(p)->created && gui_supported(p, api, floating)); return self(p)->created = true; }
 static void gui_destroy(const clap_plugin_t *p) {
     struct studio *s = self(p);

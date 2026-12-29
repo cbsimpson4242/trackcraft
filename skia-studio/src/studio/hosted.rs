@@ -969,6 +969,7 @@ impl Studio {
         let place = plugins::Place {
             at: self.window_corner(p.window),
             scale: p.scale.map(|s| f64::from(s) / 100.),
+            ..plugins::Place::default()
         };
         let name = p.name();
         i.order(Job::Editor(place, name.clone()));

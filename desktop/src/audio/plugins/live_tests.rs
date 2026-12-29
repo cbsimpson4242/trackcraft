@@ -460,6 +460,7 @@ fn a_floating_editor_opens_and_closes_while_playing() -> Result<()> {
     let place = Place {
         at: None,
         scale: Some(1.5),
+        ..Place::default()
     };
     i.order(Job::Editor(place, "Float".into()));
     until(&i, |w| w.contains(&Word::Editor(Ok(()))));
@@ -471,6 +472,33 @@ fn a_floating_editor_opens_and_closes_while_playing() -> Result<()> {
         panic!("not saved");
     };
     assert_eq!(params[0].value, 1.5);
+    assert!(!hear(&mut out, 4).is_empty());
+    Ok(())
+}
+
+/// On Wayland an editor that can have a window there gets one, also where there
+/// is no X display at all. Elsewhere it is not asked for that.
+#[test]
+fn an_editor_with_a_wayland_window_needs_no_x11() -> Result<()> {
+    let dir = setup();
+    let flag = "-DEDITOR_API=\"wayland\"";
+    let path = tests::compile_with(dir.path(), "studio_clap.c", "Own.clap", flag);
+    let mut own = Plugin::inspect(&path, Some("org.trackcraft.studio.float"), true)?.remove(0);
+    own.renew();
+    let mut s = song(1, 2_000_000)?;
+    let seat = put(&mut s, track(0), &own)?;
+    let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    let i = live::find(plugin(&s, seat).uid()).context("not running")?;
+    hear(&mut out, 2);
+    i.order(Job::Editor(Place::default(), "Own".into()));
+    until(&i, |w| w.iter().any(|w| matches!(w, Word::Editor(Err(_)))));
+    let place = Place {
+        wayland: true,
+        ..Place::default()
+    };
+    i.order(Job::Editor(place, "Own".into()));
+    until(&i, |w| w.contains(&Word::Editor(Ok(()))));
+    until(&i, |w| w.contains(&Word::News(News::Closed(None))));
     assert!(!hear(&mut out, 4).is_empty());
     Ok(())
 }
@@ -643,6 +671,7 @@ fn windows_belong_to_the_instances_that_play() -> Result<()> {
         let place = Place {
             at: Some((120, 80)),
             scale: None,
+            ..Place::default()
         };
         two.order(Job::Editor(place, "Stays".into()));
         until(&two, |w| w.contains(&Word::Editor(Ok(()))));

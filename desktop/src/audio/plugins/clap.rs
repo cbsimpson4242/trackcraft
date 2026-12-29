@@ -1472,6 +1472,24 @@ impl View for Clap {
             .map(Some)
             .context("The plugin's editor has no size")
     }
+    fn apart(&self, system: &CStr, scale: Option<f64>) -> bool {
+        let Some(gui) = self.extension::<Gui>(c"clap.gui") else {
+            return false;
+        };
+        unsafe {
+            if ((*gui).supported)(self.fx, system.as_ptr(), 1) == 0
+                || ((*gui).create)(self.fx, system.as_ptr(), 1) == 0
+            {
+                return false;
+            }
+            // On Wayland every window knows its own scale.
+            if let Some(scale) = scale.filter(|_| system == X11) {
+                ((*gui).set_scale)(self.fx, scale);
+            }
+        }
+        self.gui.set(Some((gui, true)));
+        true
+    }
     fn float(&self, title: &CStr) -> Result<()> {
         let gui = self.gui().context("The plugin has no editor")?;
         ensure!(

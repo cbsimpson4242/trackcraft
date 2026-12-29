@@ -232,7 +232,10 @@ fn show(window: &mut Option<Editor>, effect: &dyn Effect, data: &[u8]) -> Result
         return Ok(());
     }
     let (place, title): (Place, _) = wire::read_state(data)?;
-    let mut new = Editor::connect()?;
+    let mut new = match place.wayland {
+        true => Editor::reach()?,
+        false => Editor::connect()?,
+    };
     new.show(&String::from_utf8_lossy(title), place, effect)?;
     *window = Some(new);
     Ok(())
