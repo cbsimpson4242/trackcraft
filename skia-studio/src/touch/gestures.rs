@@ -166,6 +166,7 @@ pub struct Gestures {
 }
 
 impl Gestures {
+    #[cfg(test)]
     pub fn on(density: Density) -> Self {
         Self {
             density,
@@ -177,6 +178,7 @@ impl Gestures {
         self.touches.len()
     }
     /// The next moment at which something happens without a contact moving.
+    #[cfg(test)]
     pub fn due(&self) -> Option<Duration> {
         let wait = |t: &Touch| match t.role {
             Role::Waits(..) => Some(t.first.at + LONG),

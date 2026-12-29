@@ -25,6 +25,9 @@ const PREVIEW_PROJECT: u64 = 1 << 30;
 
 #[path = "library/fingers.rs"]
 mod fingers;
+/// The library on show, with the files of one folder.
+#[cfg(test)]
+pub(super) use tests::shown as fingers_test;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -1302,6 +1305,3 @@ mod tests {
         Ok(())
     }
 }
-/// The library on show, with the files of one folder.
-#[cfg(test)]
-pub(super) use tests::shown as fingers_test;

@@ -27,12 +27,13 @@ pub fn tap(a: &mut Studio, ms: u64, (x, y): (f32, f32)) -> Result<()> {
         &format!("{ms} down finger 1 {x} {y}\n{up} up finger 1 {x} {y}"),
     )
 }
+type Place = (f32, f32);
 /// Several fingers that go from one place to another in the same steps.
 pub fn slide(
     a: &mut Studio,
     ms: u64,
     each: u64,
-    ways: &[((f32, f32), (f32, f32))],
+    ways: &[(Place, Place)],
 ) -> Result<()> {
     let line = |what: &str, t: u64, n: usize, (x, y): (f32, f32)| {
         format!("{t} {what} finger {} {x} {y}\n", n + 1)
@@ -590,5 +591,45 @@ fn the_settings_for_fingers_are_kept_and_change_at_once() -> Result<()> {
     a.adjust(k, 1)?;
     a.refresh_tools(740.);
     assert_eq!(a.sheet(), Some(controls::Sheet::Settings));
+    Ok(())
+}
+#[test]
+fn a_low_mixer_still_has_faders_that_go_up_and_down() -> Result<()> {
+    use super::super::shell_tests::look;
+    let mut a = mixer(1)?;
+    let bus = a.now.session.routing.buses.len();
+    a.now.session.routing.buses.push(crate::audio::routing::Bus {
+        id: 7,
+        name: "Low".into(),
+        ..Default::default()
+    });
+    a.prefs.set.fingers = settings::Fingers::On;
+    a.prefs.set.turn = settings::Turn::Round;
+    a.touch_window(1160., 740.);
+    let small = |a: &mut Studio| (0..2).for_each(|_| drop(look(a, (1160, 740))));
+    small(&mut a);
+    let strip = |h: &&Hit| matches!(h.action, Strip(mixer::Part::Volume(_)));
+    let all = [
+        *a.hits.iter().rfind(|h| h.action == Volume(0)).context("a track")?,
+        *a.hits.iter().rfind(strip).context("a bus")?,
+        *a.hits.iter().rfind(|h| h.action == Master && h.y > 300.).context("the master")?,
+    ];
+    let now = |a: &Studio, n: usize| match n {
+        0 => level(a, 0) as f32,
+        1 => a.now.session.routing.buses[bus].gain as f32,
+        _ => a.now.session.master,
+    };
+    for (n, h) in all.iter().enumerate() {
+        assert!(h.h < h.w * 1.3, "it is low: {h:?}");
+        let (p, from) = (middle(*h), now(&a, n));
+        let t = n as u64 * 4000;
+        slide(&mut a, t, 20, &[(p, (p.0, p.1 + 20.))])?;
+        let low = now(&a, n);
+        assert!(low < from - 0.05, "{n}: {from} to {low}");
+        small(&mut a);
+        slide(&mut a, t + 2000, 20, &[(p, (p.0 + 20., p.1))])?;
+        assert!((now(&a, n) - low).abs() < 0.02, "{n}: {low} to {}", now(&a, n));
+        small(&mut a);
+    }
     Ok(())
 }

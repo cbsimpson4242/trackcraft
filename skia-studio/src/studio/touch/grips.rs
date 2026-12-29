@@ -107,7 +107,13 @@ impl Studio {
     }
     /// The way of a control that can be turned by a finger.
     fn grip_way(&self, h: &Hit) -> Option<Way> {
-        let (w, tall) = (h.w, h.h > h.w * 1.3);
+        // In a low window the faders of the mixer are wider than high.
+        let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
+        let strip = |s: &Hit| {
+            let on = matches!(s.action, Strip(mixer::Part::Select(_) | mixer::Part::Master));
+            on && (s.x..s.x + s.w).contains(&x) && (s.y..s.y + s.h).contains(&y)
+        };
+        let (w, tall) = (h.w, h.h > h.w * 1.3 || self.hits.iter().any(strip));
         let least = self.touch.mm(TRAVEL);
         let knob = || match self.prefs.set.turn {
             settings::Turn::Straight => Way::Up(self.touch.mm(TURN)),

@@ -40,9 +40,13 @@ pub(super) fn ring(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         d.rect(x - 2., y - 2., pw + 4., ph + 4., 9., INK);
         let face = if on && !off { mix(PANEL, HOT, 0.25) } else { PANEL };
         d.bezel(x, y, pw, ph, 7., edge, face);
-        let name = fit(d, item.name, 12., pw - 12.);
         let ink = if off { DIM } else { TEXT };
-        d.center(px, py, 12., &name, ink);
+        let lines = halves(d, item.name, pw - 12.);
+        for (n, line) in lines.iter().enumerate() {
+            let dy = (n as f32 * 2. - (lines.len() - 1) as f32) * 7.;
+            let line = fit(d, line, 12., pw - 12.);
+            d.center(px, py + dy, 12., &line, ink);
+        }
         d.hit(Action::Touch(Part::Ring(n as u8)), x, y, pw, ph);
     }
     let rad = 27. * r.wide;
@@ -59,6 +63,17 @@ pub(super) fn ring(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.hit(middle, cx - rad, cy - rad, 2. * rad, 2. * rad);
 }
 
+/// A long name on two lines, as even as its words allow.
+fn halves<'a>(d: &Draw<'_>, name: &'a str, most: f32) -> Vec<&'a str> {
+    if d.measure(name, 12.) <= most {
+        return vec![name];
+    }
+    let longer = |n: &usize| name[..*n].len().max(name[n + 1..].len());
+    match name.match_indices(' ').map(|m| m.0).min_by_key(longer) {
+        Some(n) => vec![&name[..n], &name[n + 1..]],
+        None => vec![name],
+    }
+}
 pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(0., y, w, STRIP_KEYS, 0., BASE);
     d.rect(0., y, w, 1., 0., EDGE);
