@@ -467,7 +467,8 @@ fn note_effects_nest_like_the_rest() -> Result<()> {
 fn containers_go_on_buses_too() -> Result<()> {
     let mut a = studio()?;
     let id = a.now.session.routing.add("Group")?;
-    let track = a.now.session.tracks[0].lane.clone();
+    // The first change of a project puts its older notes into clips.
+    let track = a.now.session.phrased()?.tracks[0].lane.clone();
     a.open_bus_device(id, 0)?;
     assert!(a.on_bus());
     // Nothing there yet, and nothing that a bus cannot have.

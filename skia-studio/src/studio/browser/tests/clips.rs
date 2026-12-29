@@ -114,7 +114,7 @@ fn a_looped_clip_is_kept_heard_and_dropped_with_its_own_notes() -> Result<()> {
     let round = 2 * BAR as usize;
     assert!(loud(&x[..round / 2]) > 1e-2 && loud(&x[round / 2..round]) > 1e-2);
     let far = x[..round].iter().zip(&y[..round]).map(|(a, b)| (a - b).abs());
-    let far = far.fold(0f32, f32::max) * show.master as f32 / own.master as f32;
+    let far = far.fold(0f32, f32::max) * show.master / own.master;
     assert!(far < 0.02 || show.master != own.master, "{far}");
 
     // Where it lands it is a clip like any other, linked to nothing.

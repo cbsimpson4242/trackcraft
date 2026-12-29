@@ -194,6 +194,10 @@ fn windows_without_panels_close_and_the_main_one_never_is_empty() -> Result<()> 
     assert_eq!(a.window_ids().len(), 1, "{:?}", titles(&a));
 
     let mut a = wide(3)?;
+    seen(&mut a);
+    // The third window comes after the second.
+    let why = a.window_send(Some(2)).unwrap_err();
+    assert_eq!(why.to_string(), "Open the second window first");
     for _ in 0..4 {
         seen(&mut a);
         a.window_enter(a.window_ids()[0]);

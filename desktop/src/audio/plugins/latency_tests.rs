@@ -15,7 +15,7 @@ use crate::{
     audio::{automation::Owner, routing, tests::render, Playback, BLOCK, RATE},
     session::{self, hosted::Seat, Session},
 };
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
 /// Tracks with a tone each, the second of them through a bus.
 pub(super) fn tones() -> Result<(Session, u16)> {
@@ -189,21 +189,31 @@ fn a_change_and_a_block_never_overlap() -> Result<()> {
         };
         effect.arrange(Wanted::default())?;
         let over = Arc::new(AtomicBool::new(false));
+        let count = Arc::new(AtomicU32::new(0));
         let blocks = {
-            let (effect, over) = (effect.clone(), over.clone());
-            thread::spawn(move || -> Result<u32> {
-                let (mut player, mut reply, mut n) = (Player::default(), vec![], 0);
+            let (effect, over, count) = (effect.clone(), over.clone(), count.clone());
+            thread::spawn(move || -> Result<()> {
+                let (mut player, mut reply) = (Player::default(), vec![]);
                 // No notes, and silence.
                 let block = [0; 4 + 8 * BLOCK];
                 while !over.load(SeqCst) {
                     reply.clear();
                     player.play(effect.as_ref(), helper::PROCESS, &block, &mut reply)?;
-                    n += 1;
+                    count.fetch_add(1, SeqCst);
                 }
-                Ok(n)
+                Ok(())
             })
         };
-        let changed = (0..300).try_for_each(|i| match kind(plugin.path()) {
+        // A busy computer may take its time to begin with the blocks. They come
+        // before the changes, and in between.
+        let end = Instant::now() + LONG;
+        while count.load(SeqCst) == 0 && !blocks.is_finished() {
+            assert!(Instant::now() < end, "no block came");
+            thread::yield_now();
+        }
+        let first = count.load(SeqCst);
+        let on = |i: &u32| *i < 300 || count.load(SeqCst) == first && Instant::now() < end;
+        let changed = (0..).take_while(on).try_for_each(|i| match kind(plugin.path()) {
             Some("clap") => effect.told(&Tell::Layout(70 + i % 2)),
             _ => effect.arrange(Wanted {
                 side: i % 2 == 0,
@@ -211,9 +221,9 @@ fn a_change_and_a_block_never_overlap() -> Result<()> {
             }),
         });
         over.store(true, SeqCst);
-        let blocks = blocks.join().expect("a block failed")?;
+        blocks.join().expect("a block failed")?;
         changed?;
-        assert!(blocks > 0);
+        assert!(count.load(SeqCst) > first);
     }
     Ok(())
 }

@@ -83,6 +83,11 @@ fn work(dir: &Path) -> Result<()> {
     let before = bytes(&r.now.session, dir)?;
     r.pick_clips(vec![]);
     (r.app.now.track, r.app.arrange.on) = (0, arrange::On::Tracks);
+    let until = Instant::now() + Duration::from_secs(60);
+    while r.app.busy() {
+        assert!(Instant::now() < until, "{}", r.status);
+        r.app.tick()?;
+    }
     r.app.perform(commands::index("bounce.in-place"))?;
     let until = Instant::now() + Duration::from_secs(60);
     while r.bounce.is_some() {

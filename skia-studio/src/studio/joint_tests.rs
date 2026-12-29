@@ -2,7 +2,10 @@
 //! Clips, events, lanes and the shared session in one window with the letters
 //! that play notes and with the key reference.
 use super::{shell_tests::*, *};
-use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+use crate::audio::{
+    automation::{self as auto, Owner, Param, Point, Shape},
+    sound::{Kind, Module},
+};
 use commands::Context;
 use crate::session::LiveMidi;
 use anyhow::Context as _;
@@ -137,6 +140,14 @@ fn everything(n: usize) -> Result<Session> {
     for (i, kind) in of_notes.into_iter().zip(kinds) {
         s.tracks[i].enclose(kind)?;
     }
+    // Curves of the project's own knobs are kept with the knobs. The song puts
+    // some with the master, where the program never does.
+    let master = &mut s.routing.master.curves;
+    master.retain(|c| !matches!(c.param, Param::Global(_)));
+    // Chance does not give every song a device outside of the computer.
+    let sounds = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
+    let sound = sounds.min_by_key(|p| p.modules.len()).context("no track")?;
+    sound.insert(None, Module::new(Kind::HardwareFx))?;
     s.settle_plugins();
     s.check_whole()?;
     Ok(s)
@@ -156,6 +167,7 @@ fn sort(p: &Param) -> String {
     let kind = match inner {
         Param::Module { kind, .. } => format!("{kind:?}"),
         Param::Notes { kind, .. } => format!("{kind:?}"),
+        Param::Patch { id, .. } if id.starts_with("stack") => "stack".into(),
         Param::Patch { kind, .. } => format!("{kind:?}"),
         Param::Modulator { kind, .. } => format!("{kind:?}"),
         _ => String::new(),
@@ -207,7 +219,7 @@ fn every_setting_there_is_has_a_lane_that_is_kept() -> Result<()> {
     for sort in [
         "on Tempo ", "on Crossfade ", "on CueLevel ", "on CueMix ", "on Global ",
         "on Volume ", "on Rig ", "on Edge ", "in Rig ", "in Volume ", "on Room ",
-        "on Module HardwareFx", "on Module HardwareSynth", "in Voice ",
+        "on Module HardwareFx", "in Module HardwareSynth", "on Patch stack", "in Patch stack",
     ] {
         assert!(found.contains(sort), "{sort} is not in {found:?}");
     }

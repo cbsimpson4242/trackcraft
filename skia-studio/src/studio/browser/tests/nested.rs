@@ -302,6 +302,11 @@ fn containers_are_saved_found_tried_and_used_again() -> Result<()> {
         key(a, "Ctrl+Shift+K")?;
         a.type_text(name)?;
         key(a, "Enter")?;
+        // The index hears of a new file on a thread of its own.
+        until(a, "in the index", |a| {
+            let all = &a.browser.catalogue().items;
+            all.iter().any(|i| i.about.name == name)
+        })?;
         settle(a)
     };
     a.tree_go(top, Entry::Rig);

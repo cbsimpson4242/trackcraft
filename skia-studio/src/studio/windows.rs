@@ -2265,6 +2265,7 @@ impl Studio {
         let to = to.unwrap_or(if count > 1 { (from + 1) % count } else { 1 });
         ensure!(to != from, "The panel is in this window already");
         ensure!(to < MOST, "There are three windows at most");
+        ensure!(to <= count, "Open the second window first");
         let new = self.lift();
         let name = piece_name(&new);
         let target = if to < self.windows.list.len() {

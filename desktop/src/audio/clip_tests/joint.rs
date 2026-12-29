@@ -95,7 +95,7 @@ pub(crate) fn joined(seed: u64) -> Result<Session> {
         }
         bend(&mut s, d, i)?;
     }
-    if seed % 2 == 0 {
+    if seed.is_multiple_of(2) {
         winding(&mut s)?;
     }
     s.tidy_phrases()?;
@@ -348,7 +348,7 @@ fn silent_clips_are_still_right_after_a_bounce_in_place() -> Result<()> {
             let notes = quiet.iter().filter(|c| !c.comment.is_empty());
             assert_eq!(notes.count(), 1);
             // Alone, it is what its notes were.
-            assert!(quiet.iter().all(|c| c.off == off && c.silent == !off));
+            assert!(quiet.iter().all(|c| c.off == off && c.silent != off));
             l.clips = quiet;
             l.clips.iter_mut().for_each(|c| (c.silent, c.off) = (false, false));
             let mut old = s.clone();
