@@ -189,6 +189,9 @@ impl Session {
                 out.1 |= t.first;
             }
         });
+        let buses = self.routing.buses.iter().map(|b| b.dynamics);
+        let mut keys = buses.chain(self.tracks.iter().map(|t| t.lane.routing.dynamics));
+        out.0 |= id != 0 && keys.any(|d| d.pre && d.key == Key::Track(id));
         out
     }
     /// Whether a channel is deactivated as a whole.

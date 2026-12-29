@@ -920,6 +920,39 @@ fn a_track_is_replaced_with_what_it_sounds_outside_of_its_clips() -> Result<()> 
     Ok(())
 }
 /// A send ahead of the fader would get what is behind it once that is printed.
+/// What ducks by a track ahead of its fader would have the fader in its key.
+#[test]
+fn a_key_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {
+    let mut s = song()?;
+    s.tracks[2].lane.volume = 0.2;
+    let kick = |point| order(What::Spots(vec![Spot::Track(2)], None), point, Tail::Silent);
+    // Behind the fader the key has it in any case.
+    let was = render(&s)?;
+    near(
+        &render(&inside(&s, &kick(Point::Strip))?)?,
+        &was,
+        1e-5,
+        "behind",
+    );
+    let hall = s.routing.add("Hall")?;
+    let key = s.tracks[0].lane.routing.dynamics;
+    let mut on_bus = s.clone();
+    let bus = on_bus.routing.buses.iter_mut().find(|b| b.id == hall);
+    bus.context("bus")?.dynamics = Dynamics { pre: true, ..key };
+    s.tracks[0].lane.routing.dynamics.pre = true;
+    for s in [s, on_bus] {
+        let was = render(&s)?;
+        let why = inside(&s, &kick(Point::Strip)).err().context("printed")?;
+        assert!(why.to_string().contains("ahead of its fader"), "{why}");
+        near(
+            &render(&inside(&s, &kick(Point::Devices))?)?,
+            &was,
+            1e-5,
+            "ahead",
+        );
+    }
+    Ok(())
+}
 #[test]
 fn a_send_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {
     let mut s = song()?;
