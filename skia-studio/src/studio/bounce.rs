@@ -243,12 +243,17 @@ impl Studio {
                     c.is_some_and(Clip::heard)
                 };
                 let here = match self.live.head {
-                    true => 0..s.tracks.len(),
+                    true => self.grid_tracks(),
                     false => self.now.track..self.now.track + 1,
                 };
                 let slots: Vec<_> = here.filter(filled).map(|i| (i, j)).collect();
                 ensure!(!slots.is_empty(), "Select a filled slot");
+                let folder = self.live.folder.and_then(|id| s.folder(id));
                 let text = match self.live.head {
+                    true if folder.is_some() => {
+                        let name = folder.map_or("", |f| f.name.as_str());
+                        format!("{name}, scene {}", j + 1)
+                    }
                     true => format!("Scene {}", j + 1),
                     false => format!("Slot {}", j + 1),
                 };

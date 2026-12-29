@@ -770,6 +770,9 @@ pub struct Roll {
     /// Whether the metronome is on from the first frame, and where it is heard.
     pub click: bool,
     pub beat: phones::Beat,
+    /// The first and the last track that clips open on, if those are neither
+    /// one nor all.
+    pub among: Option<(usize, usize)>,
 }
 
 #[cfg(test)]

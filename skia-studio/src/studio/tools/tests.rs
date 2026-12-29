@@ -1191,23 +1191,67 @@ fn tools_draw_and_cut_curves() -> Result<()> {
 // --------------------------------------------------------------- drawing
 
 #[cfg(not(debug_assertions))]
-const SCALES: [(i8, f32); 5] = [(0, 1.), (3, 1.), (0, 1.25), (0, 1.5), (0, 2.)];
+pub const SCALES: [(i8, f32); 5] = [(0, 1.), (3, 1.), (0, 1.25), (0, 1.5), (0, 2.)];
 #[cfg(debug_assertions)]
-const SCALES: [(i8, f32); 1] = [(0, 1.25)];
+pub const SCALES: [(i8, f32); 1] = [(0, 1.25)];
+
+/// Draw a page in every theme, contrast, size and scale. Returns what is hard
+/// to read there or lies outside.
+pub fn all_looks(a: &mut Studio, what: &str) -> Vec<String> {
+    use crate::theme::Theme;
+    let mut poor = vec![];
+    for theme in Theme::ALL {
+        for (contrast, scale) in SCALES {
+            for size in SIZES {
+                a.dress(theme, contrast);
+                poor.extend(look_at(a, size, scale).0);
+            }
+        }
+    }
+    poor.sort();
+    poor.dedup();
+    poor.iter_mut().for_each(|p| *p = format!("{what}: {p}"));
+    poor
+}
+/// One frame at a scale, and what is wrong with it.
+pub fn look_at(a: &mut Studio, size: (u32, u32), scale: f32) -> (Vec<String>, skia_safe::Image) {
+    use crate::{
+        paint::{audit, Draw},
+        theme::FAINT,
+    };
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    a.tick().unwrap();
+    a.refresh_tools(h);
+    let whole = ((w * scale) as i32, (h * scale) as i32);
+    let mut surface = skia_safe::surfaces::raster_n32_premul(whole).unwrap();
+    surface.canvas().scale((scale, scale));
+    let mut hits = vec![];
+    audit::begin();
+    let mut d = Draw {
+        canvas: surface.canvas(),
+        fonts: &fonts(),
+        hits: &mut hits,
+        sx: scale,
+        sy: scale,
+    };
+    crate::workspace::draw(&mut d, &a.view(), w, h);
+    a.hits = hits;
+    let faint = |x: &(String, u32, f32)| x.1 != FAINT && x.2 < 4.5;
+    let texts = audit::end().into_iter().filter(faint);
+    let mut poor: Vec<_> = texts.map(|(t, _, r)| format!("{r:.2} {t}")).collect();
+    let out = |x: &&Hit| x.x < -0.1 || x.x + x.w > w + 0.1 || x.y + x.h > h + 0.1;
+    poor.extend(a.hits.iter().filter(out).map(|x| format!("{x:?}")));
+    (poor, surface.image_snapshot())
+}
 
 /// Every tool in every editor, in the middle of a gesture.
 #[test]
 fn tools_are_drawn_in_every_theme_and_scale() -> Result<()> {
-    use crate::{
-        paint::{audit, Draw},
-        theme::{Theme, FAINT},
-    };
-    let fonts = fonts();
+    use crate::theme::Theme;
     let mut poor = vec![];
     for theme in Theme::ALL {
         for (contrast, scale) in SCALES {
             for (w, h) in SIZES {
-                let (w, h) = (w as f32, h as f32);
                 for page in ["roll", "sound", "events"] {
                     let mut a = match page {
                         "roll" => in_roll()?,
@@ -1216,30 +1260,8 @@ fn tools_are_drawn_in_every_theme_and_scale() -> Result<()> {
                     };
                     a.dress(theme, contrast);
                     let mut show = |a: &mut Studio, what: String| {
-                        a.tick().unwrap();
-                        a.refresh_tools(h);
-                        let size = ((w * scale) as i32, (h * scale) as i32);
-                        let mut surface = skia_safe::surfaces::raster_n32_premul(size).unwrap();
-                        surface.canvas().scale((scale, scale));
-                        let mut hits = vec![];
-                        audit::begin();
-                        let mut d = Draw {
-                            canvas: surface.canvas(),
-                            fonts: &fonts,
-                            hits: &mut hits,
-                            sx: scale,
-                            sy: scale,
-                        };
-                        crate::workspace::draw(&mut d, &a.view(), w, h);
-                        a.hits = hits;
-                        for (text, color, r) in audit::end() {
-                            if color != FAINT && r < 4.5 {
-                                poor.push(format!("{r:.2} {what}: {text}"));
-                            }
-                        }
-                        let out =
-                            |x: &&Hit| x.x < -0.1 || x.x + x.w > w + 0.1 || x.y + x.h > h + 0.1;
-                        poor.extend(a.hits.iter().filter(out).map(|x| format!("{what}: {x:?}")));
+                        let bad = look_at(a, (w, h), scale).0;
+                        poor.extend(bad.iter().map(|b| format!("{what}: {b}")));
                     };
                     for tool in Tool::ALL {
                         let what = format!("{theme:?} {scale} {w} {page} {tool:?}");
@@ -1250,7 +1272,7 @@ fn tools_are_drawn_in_every_theme_and_scale() -> Result<()> {
                         let hands: Vec<Hit> = a
                             .hits
                             .iter()
-                            .filter(|h| matches!(h.action, Action::Hand(_)))
+                            .filter(|h| matches!(h.action, Action::Hand(Part::Pick(..))))
                             .copied()
                             .collect();
                         assert_eq!(hands.len(), 10, "{what}: a bar above and one below");

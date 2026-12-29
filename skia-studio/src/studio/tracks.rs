@@ -128,7 +128,7 @@ impl Studio {
     }
     /// Fold or unfold the chosen folder, or the one around the chosen track.
     pub fn fold_here(&mut self) -> Result<()> {
-        let id = match self.arrange.folder {
+        let id = match self.group_here().or(self.arrange.folder) {
             Some(id) => id,
             None => {
                 let t = self.now.session.tracks.get(self.now.track);

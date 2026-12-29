@@ -1305,6 +1305,7 @@ impl Playback {
             phones: setup,
             click: beating,
             beat,
+            among,
         } = roll;
         let tenant = plugins::live::fresh();
         let on_stage = plugins::live::Stage::enter(tenant);
@@ -1332,7 +1333,10 @@ impl Playback {
         let board = Arc::new(performance::Board::default());
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
-        graph.open_with(opening, &events);
+        match among.zip(opening) {
+            Some((tracks, (_, slot))) => graph.open_among(tracks, slot, &events),
+            None => graph.open_with(opening, &events),
+        }
         let patches = patching::Bench::default();
         patches.connect(&mut graph.sources);
         let (crew, mut meter) = crew::Crew::hire(&mut graph);

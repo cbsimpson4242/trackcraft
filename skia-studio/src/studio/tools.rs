@@ -28,7 +28,7 @@ mod marked;
 mod marked_tests;
 #[cfg(test)]
 #[path = "tools/tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// What the pointer does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
