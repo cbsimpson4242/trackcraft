@@ -37,6 +37,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Computer keys",
             "Piano panel",
             "Sync",
+            "Touch and pen",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;

@@ -39,18 +39,18 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     };
     toolbar(d, v, x, y, w);
     overview::strip(d, v, x, y + TOOLS, w);
-    let top = y + TOOLS + SCROLL;
+    let top = y + TOOLS + scroll_h();
     // Below the ruler: tempo, and lanes of what has no row of its own.
     let pinned = v.tempo.height().max(v.arrange.strands.head);
-    let lanes = top + RULER + pinned;
-    let tall = (h - TOOLS - RULER - SCROLL - pinned).max(1.);
+    let lanes = top + ruler_h() + pinned;
+    let tall = (h - TOOLS - ruler_h() - scroll_h() - pinned).max(1.);
     let bottom = lanes + tall;
     let sections = v.session.sections();
     ruler(d, v, &axis, &sections, x, top);
     if v.tempo.shown {
-        tempo_lane::lane(d, v, &axis, &sections, top + RULER);
+        tempo_lane::lane(d, v, &axis, &sections, top + ruler_h());
     }
-    let from = top + RULER + v.tempo.height();
+    let from = top + ruler_h() + v.tempo.height();
     if lanes > from {
         let hits = d.hits.len();
         d.clip(x, from, w, lanes - from);
@@ -93,7 +93,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         }
     }
     d.restore();
-    d.clip(axis.x, top + FLAGS, axis.w, bottom - top - FLAGS);
+    d.clip(axis.x, top + flag_h(), axis.w, bottom - top - flag_h());
     hands::grid(d, v, &axis, &sections, lanes, tall);
     d.restore();
     // Empty lane space and ruler share one horizontal scale.
@@ -144,8 +144,12 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         if hot > 0. {
             d.rect(x, ry + rh - 3., HEAD, 3., 0., mix(FAINT, TEXT, hot));
         }
-        d.hit(edge, x, ry + rh - 4., HEAD - 60., 5.);
+        // Two fingers do that where the edge is too thin for one.
+        if !room::on() {
+            d.hit(edge, x, ry + rh - 4., HEAD - 60., 5.);
+        }
     }
+    whole(d, hits, lanes, bottom);
     within(d, hits, lanes, bottom);
     if below < bottom {
         d.rect(x, below, HEAD, bottom - below, 0., BASE);
@@ -153,8 +157,8 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     over(d, v, &axis, &places, lanes, tall);
     hands::lanes(d, v, &axis, &places);
     d.restore();
-    d.clip(x, top + RULER, w, bottom - top - RULER);
-    let tempo = top + RULER;
+    d.clip(x, top + ruler_h(), w, bottom - top - ruler_h());
+    let tempo = top + ruler_h();
     strands::over(d, v, &axis, |n| {
         let s = &a.strands.seen[n];
         match s.row {
@@ -179,8 +183,20 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
             TEXT,
         );
     }
-    playhead(d, v, &axis, top + FLAGS, bottom);
+    playhead(d, v, &axis, top + flag_h(), bottom);
     strands::chooser(d, v, axis.x, top, axis.w, bottom - top);
+}
+/// A finger gets a whole key or none, and scrolls to the others. The divider
+/// reaches up over the last row.
+fn whole(d: &mut Draw<'_>, first: usize, top: f32, bottom: f32) {
+    let bottom = bottom - (room::LEAST - grip_h());
+    let mut n = 0;
+    d.hits.retain(|h| {
+        n += 1;
+        let rest = (h.y + h.h).min(bottom) - h.y.max(top);
+        let key = h.h >= 28. && h.h < 40.;
+        n <= first || !room::on() || !key || rest >= h.h - 1.
+    });
 }
 /// What is cut off by an edge cannot be pointed at there.
 fn within(d: &mut Draw<'_>, first: usize, top: f32, bottom: f32) {
@@ -355,8 +371,8 @@ pub(super) fn frame(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, c: u32) {
 
 /// Above the names: how many tracks there are, and the filter.
 pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
-    d.rect(x, y, HEAD, RULER, 0., PANEL);
-    d.rect(x, y + RULER - 1., HEAD, 1., 0., INK);
+    d.rect(x, y, HEAD, ruler_h(), 0., PANEL);
+    d.rect(x, y + ruler_h() - 1., HEAD, 1., 0., INK);
     let rows = v.arrange.rows.len();
     let first = v.first.min(rows.saturating_sub(1));
     let last = (first + v.arrange.shown(first).max(1)).min(rows);
@@ -400,19 +416,19 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
         axis.x,
         y,
         axis.w,
-        FLAGS,
+        flag_h(),
         0.,
         mix(HEAD_CORNER, LIFT, hot * 0.04),
     );
-    d.rect(axis.x, y + FLAGS - 1., axis.w, 1., 0., INK);
-    d.hit(strip, axis.x, y, axis.w, FLAGS);
+    d.rect(axis.x, y + flag_h() - 1., axis.w, 1., 0., INK);
+    d.hit(strip, axis.x, y, axis.w, flag_h());
     let cues = &v.session.cues;
     let tonal = &v.session.tonal;
     if cues.is_empty() && tonal.is_default() && hot > 0. {
         let text = "Double-click adds a marker here";
         d.text(axis.x + 8., y + 7.5, 10., text, MID);
     }
-    d.clip(axis.x, y, axis.w, FLAGS);
+    d.clip(axis.x, y, axis.w, flag_h());
     for (i, f) in cues.iter().enumerate() {
         let x = d.px(axis.at(f.frame as f64));
         if x > axis.x + axis.w {
@@ -432,14 +448,14 @@ pub(super) fn flags(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
             continue;
         }
         let face = if on { HOT } else { mix(FLAG, TEXT, hot * 0.4) };
-        d.rect(x, y + 1., w, FLAGS - 3., 2., face);
-        d.rect(x, y + 1., 2., FLAGS - 1., 0., mix(face, LIFT, 0.4));
+        d.rect(x, y + 1., w, flag_h() - 3., 2., face);
+        d.rect(x, y + 1., 2., flag_h() - 1., 0., mix(face, LIFT, 0.4));
         d.text(x + 6., y + 7., 10., &label, ink_on(face));
         comment::corner(d, &f.comment, x + w, y + 1., ink_on(face));
         let ahead = (end - x - w - 14.).min(220.);
         comment::beside(d, &f.comment, x + w + 6., y + 7., ahead, MID);
         let l = x.max(axis.x);
-        d.hit(a, l, y, x + w - l, FLAGS - 1.);
+        d.hit(a, l, y, x + w - l, flag_h() - 1.);
     }
     keys(d, v, axis, y);
     d.restore();
@@ -482,13 +498,13 @@ fn keys(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32) {
             x,
             y + 1.,
             w,
-            FLAGS - 3.,
+            flag_h() - 3.,
             2.,
             HOT,
             mix(TINT, FAINT, hot * 0.5),
         );
         d.text(x + 6., y + 7., 10., &label, TEXT);
-        d.hit(a, x, y, w, FLAGS - 1.);
+        d.hit(a, x, y, w, flag_h() - 1.);
     }
 }
 /// The key at the playhead, beside the tools for clips. Returns the width it
@@ -600,7 +616,7 @@ fn head(
     d.rect(x, y, if on { 6. } else { 4. }, h - 1., 0., c);
     d.hit(Action::Select(i), x0, y, HEAD, h - 1.);
     // A low row keeps its name and switches only.
-    let tall = h >= 36.;
+    let tall = h >= 36. && !room::on();
     let (p, q) = if tall {
         let line = (h * 0.29).min(20.);
         (y + line, y + (h * 0.71).min(line + 24.))
@@ -610,7 +626,12 @@ fn head(
     // Deep in folders the name needs all the room that there is.
     let owner = auto::Owner::Track(i);
     let lanes = w >= 150. && (on || strands::marked(v, owner));
-    let room = w - if lanes { 123. } else { 103. };
+    let mut long = w - if lanes { 123. } else { 103. };
+    let mut p = p;
+    if room::on() {
+        (long, p) = fingers::head(d, v, i, (x, y, x0 + HEAD, h), lanes);
+    }
+    let room = long;
     let off = t.lane.rest.track;
     let ink = if audible(v, t) && !off { TEXT } else { DIM };
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 12., room);
@@ -629,12 +650,14 @@ fn head(
     comment::corner(d, &t.lane.comment, x0 + HEAD, y, MID);
     let right = x0 + HEAD;
     let kh = 18f32.min(h - 5.);
-    if lanes {
-        strands::switch(d, v, owner, right - 101., p - kh / 2., 17., kh);
+    if !room::on() {
+        if lanes {
+            strands::switch(d, v, owner, right - 101., p - kh / 2., 17., kh);
+        }
+        takes::arm(d, v, i, right - 81., p - kh / 2., 22., kh);
+        latch(d, v, Action::Mute(i), right - 56., p - kh / 2., 22., kh);
+        latch(d, v, Action::Solo(i), right - 31., p - kh / 2., 22., kh);
     }
-    takes::arm(d, v, i, right - 81., p - kh / 2., 22., kh);
-    latch(d, v, Action::Mute(i), right - 56., p - kh / 2., 22., kh);
-    latch(d, v, Action::Solo(i), right - 31., p - kh / 2., 22., kh);
     // Loudness beside the name, as a thin bar.
     let level = meter_at(peak(v, i)) * (h - 5.);
     d.rect(right - 5., y + 2., 3., h - 5., 0., INK);
@@ -701,6 +724,10 @@ fn folder(
         y + (h - 1.) / 2.
     };
     let fold = Action::Arrange(Part::Fold(r));
+    let p = match room::on() {
+        true => fingers::folder(d, v, r, (x, y, x0 + HEAD, h)),
+        false => p,
+    };
     let ink = mix(MID, TEXT, heat(v, fold) * 2.);
     let (tx, ty) = (d.px(x + 16.), d.py(p));
     // Down while it is open, to the right while it is folded.
@@ -749,7 +776,10 @@ fn folder(
                 v.studio.solo_lit(s.solo, s.cue),
                 AMBER,
             ),
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| !room::on())
+        {
             let a = Action::Strip(a);
             key(d, right - bx, p - kh / 2., 22., kh, lit, accent, heat(v, a));
             let ink = if lit { ON_AMBER } else { MID };
@@ -771,8 +801,10 @@ fn folder(
             mix(c, LIFT, 0.2),
         );
     }
-    d.hit(fold, x + 4., p - 11., 23., 22.);
-    if tall {
+    if !room::on() {
+        d.hit(fold, x + 4., p - 11., 23., 22.);
+    }
+    if tall && !room::on() {
         let n = v.session.folder_tracks(f.id).len();
         let q = y + (h * 0.71).min((h * 0.29).min(20.) + 24.);
         let mut text = format!("{n} track{}", if n == 1 { "" } else { "s" });

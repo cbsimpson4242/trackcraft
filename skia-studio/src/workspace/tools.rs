@@ -9,14 +9,18 @@ use crate::{
 };
 
 /// Height of the bar over the pages below. The arrangement has a wider one.
-pub(super) const BAR_H: f32 = 23.;
+fn bar_h() -> f32 {
+    room::or(23., 37.)
+}
 /// A page keeps at least this much below its bar, or goes without it.
 const ROOM: f32 = 190.;
 /// Buttons of the grid, the space between groups, and closest lines.
-const SMALL: f32 = 24.;
 const GAP: f32 = 10.;
 const CLOSE: f64 = 9.;
 
+fn small_w() -> f32 {
+    room::or(24., 34.)
+}
 pub(super) fn command(id: &str) -> Action {
     Action::Command(commands::index(id) as u16)
 }
@@ -93,27 +97,29 @@ pub(super) fn small(
 fn picks(d: &mut Draw<'_>, v: &View<'_>, editor: Editor, x: f32, y: f32, h: f32) -> f32 {
     let own = v.studio.tool_of(editor);
     for (n, tool) in Hand::ALL.into_iter().enumerate() {
-        let at = x + n as f32 * (SMALL + 1.);
+        let at = x + n as f32 * (small_w() + 1.);
         let a = Action::Hand(Part::Pick(editor, tool));
         let on = own == Some(tool);
-        let ink = small(d, v, a, (at, y, SMALL, h), on);
-        glyph(d, tool, at + SMALL / 2., y + h / 2., ink);
+        let ink = small(d, v, a, (at, y, small_w(), h), on);
+        glyph(d, tool, at + small_w() / 2., y + h / 2., ink);
         if on {
             // Lit, and underlined for whoever does not see the colour.
-            d.rect(at + 5., y + h - 3., SMALL - 10., 2., 0., HOT);
+            d.rect(at + 5., y + h - 3., small_w() - 10., 2., 0., HOT);
         }
     }
-    x + 5. * (SMALL + 1.) - 1.
+    x + 5. * (small_w() + 1.) - 1.
 }
 /// The grid that all editors share. Returns the right edge.
 fn grid_keys(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
     let snap = v.studio.snap_settings();
     let (cy, wide) = (y + h / 2., 62.);
     let coarser = command("snap.coarser");
-    let ink = small(d, v, coarser, (x, y, 17., h), false);
-    d.poly(&[(x + 11., cy - 4.), (x + 11., cy + 4.), (x + 6., cy)], ink);
+    let arrow = room::or(17., 34.);
+    let ink = small(d, v, coarser, (x, y, arrow, h), false);
+    let mx = x + arrow / 2. - 2.5;
+    d.poly(&[(mx + 5., cy - 4.), (mx + 5., cy + 4.), (mx, cy)], ink);
     // The value itself turns to the next division.
-    let at = x + 18.;
+    let at = x + arrow + 1.;
     let name = fit(d, &v.studio.snap_name(), 11., wide - 6.);
     let ink = small(d, v, command("snap.division"), (at, y, wide, h), false);
     d.center(
@@ -124,20 +130,21 @@ fn grid_keys(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
         if v.snap { ink } else { DIM },
     );
     let at = at + wide + 1.;
-    let ink = small(d, v, command("snap.finer"), (at, y, 17., h), false);
+    let ink = small(d, v, command("snap.finer"), (at, y, arrow, h), false);
+    let mx = at + arrow / 2. - 2.5;
     d.poly(
-        &[(at + 6., cy - 4.), (at + 6., cy + 4.), (at + 11., cy)],
+        &[(mx, cy - 4.), (mx, cy + 4.), (mx + 5., cy)],
         ink,
     );
-    let mut at = at + 17. + 4.;
+    let mut at = at + arrow + 4.;
     let all = [
         ("snap.relative", snap.relative),
         ("snap.edges", snap.edges),
         ("snap.marks", snap.marks),
     ];
     for (n, (id, on)) in all.into_iter().enumerate() {
-        let c = small(d, v, command(id), (at, y, SMALL, h), on);
-        let (mx, my) = (d.px(at + SMALL / 2.), d.py(cy));
+        let c = small(d, v, command(id), (at, y, small_w(), h), on);
+        let (mx, my) = (d.px(at + small_w() / 2.), d.py(cy));
         match n {
             0 => {
                 // Lines of a grid, and a clip that keeps beside them.
@@ -161,9 +168,9 @@ fn grid_keys(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
             }
         }
         if on {
-            d.rect(at + 5., y + h - 3., SMALL - 10., 2., 0., HOT);
+            d.rect(at + 5., y + h - 3., small_w() - 10., 2., 0., HOT);
         }
-        at += SMALL + 1.;
+        at += small_w() + 1.;
     }
     at - 1.
 }
@@ -173,8 +180,9 @@ pub(super) fn arrange(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) ->
     if v.studio.strands_ready() {
         x = drawing(d, v, x, y, h) + GAP;
     }
-    button(d, v, Action::Snap, x, y, 28., h, "", v.snap, true);
-    grid_keys(d, v, x + 29., y, h) + GAP
+    let wide = room::or(28., 34.);
+    button(d, v, Action::Snap, x, y, wide, h, "", v.snap, true);
+    grid_keys(d, v, x + wide + 1., y, h) + GAP
 }
 /// How the pencil draws in the lane that has the keys: freely, straight, or
 /// one shape after another. Returns the right edge.
@@ -189,8 +197,8 @@ fn drawing(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
     ] {
         let a = Action::Arrange(Spot::Strand(strands::Part::Tool(tool)));
         let on = hand == tool;
-        let c = small(d, v, a, (at, y, SMALL, h), on);
-        let (mx, my) = (d.px(at + SMALL / 2.), d.py(y + h / 2.));
+        let c = small(d, v, a, (at, y, small_w(), h), on);
+        let (mx, my) = (d.px(at + small_w() / 2.), d.py(y + h / 2.));
         let way: Vec<(f32, f32)> = match tool {
             strands::Tool::Line => vec![(mx - 7., my + 5.), (mx + 7., my - 5.)],
             strands::Tool::Shape => (0..=6)
@@ -209,9 +217,9 @@ fn drawing(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
         };
         d.path(&way, 1.6, c);
         if on {
-            d.rect(at + 5., y + h - 3., SMALL - 10., 2., 0., HOT);
+            d.rect(at + 5., y + h - 3., small_w() - 10., 2., 0., HOT);
         }
-        at += SMALL + 1.;
+        at += small_w() + 1.;
     }
     at - 1.
 }
@@ -240,24 +248,24 @@ pub(super) fn range(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32, end:
     let mut x = x;
     for group in RANGE {
         for id in group {
-            if x + SMALL > end {
+            if x + small_w() > end {
                 return x;
             }
             let a = command(id);
             let on = v.studio.marked_ready(id);
             let hot = if on { heat(v, a) } else { 0. };
-            key(d, x, y, SMALL, h, false, LIT, hot);
+            key(d, x, y, small_w(), h, false, LIT, hot);
             sign(
                 d,
                 id,
-                x + SMALL / 2.,
+                x + small_w() / 2.,
                 y + h / 2.,
                 if on { TEXT } else { FAINT },
             );
             if on {
-                d.hit(a, x, y, SMALL, h);
+                d.hit(a, x, y, small_w(), h);
             }
-            x += SMALL + 1.;
+            x += small_w() + 1.;
         }
         x += 5.;
     }
@@ -390,22 +398,23 @@ fn paged(v: &View<'_>) -> Option<Editor> {
 }
 /// The bar over a page. Returns the height that it takes.
 pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) -> f32 {
-    let Some(editor) = paged(v).filter(|_| h >= ROOM + BAR_H) else {
+    let Some(editor) = paged(v).filter(|_| h >= ROOM + bar_h()) else {
         return 0.;
     };
-    d.rect(0., y, w, BAR_H, 0., PANEL);
-    d.rect(0., y + BAR_H - 1., w, 1., 0., INK);
-    let (cy, kh) = (y + 2., BAR_H - 5.);
+    d.rect(0., y, w, bar_h(), 0., PANEL);
+    d.rect(0., y + bar_h() - 1., w, 1., 0., INK);
+    let (cy, kh) = (y + 2., bar_h() - 5.);
     let x = picks(d, v, editor, 12., cy, kh) + GAP;
-    button(d, v, Action::Snap, x, cy, 28., kh, "", v.snap, true);
-    let x = grid_keys(d, v, x + 29., cy, kh) + GAP + 4.;
+    let wide = room::or(28., 34.);
+    button(d, v, Action::Snap, x, cy, wide, kh, "", v.snap, true);
+    let x = grid_keys(d, v, x + wide + 1., cy, kh) + GAP + 4.;
     let said = match v.studio.tool_of(editor) {
         Some(tool) => format!("{}   •   {}", tool.name(), hint(editor, tool)),
         None => "A note tool of its own is in hand".into(),
     };
     let said = fit(d, &said, 11., w - x - 14.);
-    d.text(x, y + BAR_H / 2., 11., &said, MID);
-    BAR_H
+    d.text(x, y + bar_h() / 2., 11., &said, MID);
+    bar_h()
 }
 
 /// What the pointer holds, beside it.

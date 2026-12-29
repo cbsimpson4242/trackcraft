@@ -4,8 +4,9 @@
 //! the mouse does as well: `press`, `motion` and `release` with a tool in hand,
 //! or a parameter that is moved. What a mouse cannot do has a file of its own:
 //!
-//! `aim.rs` finds the control that a finger means, `grips.rs` holds several
-//! controls at once, and `views.rs` moves, zooms and flicks what is on show.
+//! `aim.rs` finds the control that a finger means and `glass.rs` enlarges
+//! where that is not clear, `grips.rs` holds several controls at once, and
+//! `views.rs` moves, zooms and flicks what is on show.
 //!
 //! Everything here belongs to one window and is never part of a project.
 use super::*;
@@ -16,8 +17,15 @@ use std::time::Duration;
 
 #[path = "touch/aim.rs"]
 mod aim;
+#[path = "touch/glass.rs"]
+mod glass;
 #[path = "touch/grips.rs"]
 mod grips;
+#[path = "touch/page.rs"]
+mod page;
+#[cfg(test)]
+#[path = "touch/sizes.rs"]
+mod sizes;
 #[cfg(test)]
 #[path = "touch/tests.rs"]
 pub(super) mod tests;
@@ -78,15 +86,24 @@ pub struct Touch {
     lone: Option<Lone>,
     grips: grips::Grips,
     view: views::Moving,
-    /// The last thing that was used is a finger, and not mouse or keys.
+    glass: Option<glass::Glass>,
+    /// A finger rests on a control to see what it does.
+    asks: Option<Id>,
+    /// The settings for fingers and pens are on show.
+    pub(super) page: bool,
+    /// Size of the window that is on show.
+    window: (f32, f32),
+    /// The last thing that was used is a finger, and not the mouse.
     finger: bool,
+    /// Things are drawn for fingers, unless the settings say otherwise.
+    shown: bool,
     /// Numbers for areas that belong to one contact only.
     serial: u32,
 }
 impl Touch {
     /// A contact is on the glass, or something still moves by itself.
     pub fn active(&self) -> bool {
-        self.gestures.count() > 0 || self.view.runs()
+        self.gestures.count() > 0 || self.view.runs() || self.glass.is_some()
     }
     /// A finger works as the pointer, so the mouse has to wait.
     pub fn busy(&self) -> bool {
@@ -106,22 +123,43 @@ impl Studio {
     pub fn touch_density(&mut self, density: Density) {
         self.touch.gestures.density = density;
     }
+    pub fn touch_window(&mut self, w: f32, h: f32) {
+        self.touch.window = (w, h);
+    }
     /// What the screen is said to have in an inch, or zero.
     pub fn touch_dots(&self) -> u16 {
         self.prefs.set.dots
     }
-    /// An event of the window: whether mouse or keys are used by now.
+    /// An event of the window: whether the mouse is used by now. Keys say
+    /// nothing, as they go with fingers as well.
     pub fn touch_heard(&mut self, e: &Event, fed: Fed) {
-        let hand = matches!(
-            e,
-            Event::KeyDown { .. }
-                | Event::MouseMotion { .. }
-                | Event::MouseButtonDown { .. }
-                | Event::MouseWheel { .. }
-        );
+        let hand = match e {
+            // A knock on the desk is no use of it.
+            Event::MouseMotion { xrel, yrel, .. } => xrel.abs() + yrel.abs() > 2,
+            Event::MouseButtonDown { .. } | Event::MouseWheel { .. } => true,
+            _ => false,
+        };
         if hand && fed == Fed::Other {
             self.touch.finger = false;
+            self.touch.glass = None;
         }
+    }
+    /// Whether things are drawn for fingers.
+    pub fn touch_mode(&self) -> bool {
+        use settings::Fingers;
+        match self.prefs.set.fingers {
+            Fingers::Off => false,
+            Fingers::On => true,
+            Fingers::Auto => self.touch.shown,
+        }
+    }
+    /// Take the sizes for fingers or the usual ones, but never while something
+    /// is held, as it would move away.
+    pub(super) fn touch_settle(&mut self) {
+        if self.touch.gestures.count() == 0 && self.drag.is_none() {
+            self.touch.shown = self.touch.finger;
+        }
+        crate::touch::room::set(self.touch_mode());
     }
     /// A finger, as the window has it.
     pub fn touch_fed(&mut self, fed: Fed) -> Result<()> {
@@ -134,18 +172,23 @@ impl Studio {
     pub fn touch_lost(&mut self) -> Result<()> {
         let all = self.touch.gestures.clear();
         self.touch.view.stop();
+        self.touch.glass = None;
         self.touch_all(all)
     }
     /// One contact has changed.
     pub fn touch(&mut self, c: Contact) -> Result<()> {
         self.touch.now = self.touch.now.max(c.at);
-        self.touch.finger = c.kind == Kind::Finger;
+        // A pen goes with either.
+        self.touch.finger |= c.kind == Kind::Finger;
         let mut gestures = std::mem::take(&mut self.touch.gestures);
         let all = gestures.feed(c, |c| self.touch_claim(c));
         self.touch.gestures = gestures;
         let done = self.touch_all(all);
         if matches!(c.phase, Phase::Up | Phase::Cancel) {
             self.touch.spots.retain(|s| s.id != c.id);
+            if self.touch.asks.take_if(|id| *id == c.id).is_some() {
+                self.hover = None;
+            }
         }
         done
     }
@@ -156,6 +199,8 @@ impl Studio {
         let all = self.touch.gestures.tick(now);
         let done = self.touch_all(all);
         self.touch_run_on();
+        self.glass_tick();
+        self.grip_rests();
         done
     }
     fn touch_all(&mut self, all: Vec<Gesture>) -> Result<()> {
@@ -175,6 +220,12 @@ impl Studio {
     fn touch_claim(&mut self, c: &Contact) -> Claim {
         let caught = self.touch.view.catch();
         self.touch.spots.retain(|s| s.id != c.id);
+        let open = self.touch.glass.filter(|_| c.kind == Kind::Finger);
+        if open.is_some_and(|g| g.below((c.x, c.y)).is_none()) {
+            // Beside the glass a finger closes it, and does nothing else.
+            self.touch.glass = None;
+            return Claim::Nothing;
+        }
         let Some((hit, at)) = self.touch_aim(c) else {
             return Claim::Nothing;
         };
@@ -220,7 +271,7 @@ impl Studio {
     fn touch_do(&mut self, g: Gesture) -> Result<()> {
         match g {
             Gesture::Hold(c) => self.touch_grip(c),
-            Gesture::Tap { count, contact, .. } => self.touch_tap(contact.id, count),
+            Gesture::Tap { count, contact, .. } => self.touch_tap(&contact, count),
             Gesture::Long(c) => self.touch_long(c),
             Gesture::Begin { from, now } => match self.touch_spot(from.id) {
                 Some(s) if matches!(s.what, What::Tool(_)) => self.touch_begin(s, &now),
@@ -232,11 +283,11 @@ impl Studio {
             }
             Gesture::Settle(c) => self.touch_end(&c),
             Gesture::End(c) => match self.touch_spot(c.id) {
-                Some(s) if s.what == What::Button => {
+                Some(s) if s.what == What::Button && self.touch.asks != Some(c.id) => {
                     // Lifted on the button after all.
                     let on = self.touch_aim(&c).is_some_and(|h| h.0.action == s.hit.action);
                     match on {
-                        true => self.touch_tap(c.id, 1),
+                        true => self.touch_tap(&c, 1),
                         false => Ok(()),
                     }
                 }
@@ -264,8 +315,8 @@ impl Studio {
         }
     }
     /// A tap is a click where it was meant.
-    fn touch_tap(&mut self, id: Id, count: u8) -> Result<()> {
-        let Some(s) = self.touch_spot(id) else {
+    fn touch_tap(&mut self, contact: &Contact, count: u8) -> Result<()> {
+        let Some(s) = self.touch_spot(contact.id) else {
             return Ok(());
         };
         if s.what == What::Caught || self.touch.lone.is_some() {
@@ -273,6 +324,9 @@ impl Studio {
         }
         // What is there may have changed since the finger came down.
         if self.hit(s.at.0, s.at.1).map(|h| h.action) != Some(s.hit.action) {
+            return Ok(());
+        }
+        if !aim::ground(s.hit.action) && self.glass_opens(&s, contact) {
             return Ok(());
         }
         self.motion(s.at.0, s.at.1);
@@ -321,8 +375,21 @@ impl Studio {
     fn touch_long(&mut self, c: Contact) -> Result<()> {
         match self.touch_spot(c.id) {
             Some(s) if matches!(s.what, What::Tool(_)) => self.touch_begin(s, &c),
+            Some(s) if s.what == What::Button => {
+                self.touch_ask(&s);
+                Ok(())
+            }
             _ => Ok(()),
         }
+    }
+    /// Tell what is under a finger that rests, as a pointer does that stays.
+    fn touch_ask(&mut self, s: &Spot) {
+        self.touch.asks = Some(s.id);
+        self.hover = Some(s.hit.action);
+    }
+    /// A card says what the control under the finger does.
+    pub fn touch_asks(&self) -> bool {
+        self.touch.asks.is_some()
     }
     fn touch_before(&self) -> Before {
         Before {

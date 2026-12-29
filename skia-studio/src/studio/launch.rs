@@ -111,8 +111,9 @@ impl Layout {
         let across = (w - Self::LABEL - Self::BAR - 8.).max(80.);
         let fit = ((across / 84.) as usize).max(1);
         let cols = fit.min(scenes.max(1));
+        let least = crate::touch::room::or(28., 35.);
         let down = (h - Self::HEAD - Self::BAR - Self::CHIPS).max(28.);
-        let rows = ((down / 28.) as usize).max(1);
+        let rows = ((down / least) as usize).max(1);
         // Few tracks get taller rows, up to a comfortable size.
         let shown = rows.min(tracks.max(4)).max(1);
         Self {

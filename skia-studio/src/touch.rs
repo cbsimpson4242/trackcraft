@@ -21,6 +21,8 @@ pub mod inertia;
 pub mod pen;
 #[path = "touch/replay.rs"]
 pub mod replay;
+#[path = "touch/room.rs"]
+pub mod room;
 #[cfg(test)]
 #[path = "touch/tests.rs"]
 mod tests;

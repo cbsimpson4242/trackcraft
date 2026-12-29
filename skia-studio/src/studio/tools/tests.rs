@@ -806,7 +806,7 @@ fn notes(a: &Studio) -> Vec<(u32, u8, u32)> {
     all.sort_unstable();
     all
 }
-fn in_roll() -> Result<Studio> {
+pub fn in_roll() -> Result<Studio> {
     let mut a = studio()?;
     a.pick_clips(vec![(KEYS, 0)]);
     (a.now.track, a.now.clip) = (KEYS, 0);
@@ -950,7 +950,7 @@ fn keys_use_the_tools_on_notes() -> Result<()> {
 
 // ----------------------------------------------------- sound and events
 
-fn in_audio(track: usize) -> Result<Studio> {
+pub fn in_audio(track: usize) -> Result<Studio> {
     let mut a = studio()?;
     a.pick_clips(vec![(track, 0)]);
     (a.now.track, a.now.clip) = (track, 0);

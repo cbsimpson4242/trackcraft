@@ -16,7 +16,7 @@ const THUMB: f32 = 7.;
 const JOIN: f32 = 0.75;
 
 pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
-    let (left, wide, h) = (x + HEAD, w - HEAD, SCROLL);
+    let (left, wide, h) = (x + HEAD, w - HEAD, scroll_h());
     d.rect(x, y, w, h, 0., BASE);
     head(d, v, x, y, h);
     let end = v.studio.strip_end() as f64;
@@ -88,7 +88,7 @@ fn material(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32, wide: f32, at: &dyn 
 fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let cy = y + (h - 1.) / 2.;
     d.text(x + 12., cy, 10., "Overview", DIM);
-    let (w, tall) = (22., h - 2.);
+    let (w, tall) = (room::or(22., 34.), h - 2.);
     let back = Action::Hand(Part::Back);
     let on = v.studio.view_ready();
     let at = x + HEAD - 2. * (w + 2.) - 4.;

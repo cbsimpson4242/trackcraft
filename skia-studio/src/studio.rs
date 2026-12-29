@@ -1314,6 +1314,7 @@ impl Studio {
                 self.hosted.close();
                 self.shelf.page = false;
                 self.prefs.page = false;
+                self.touch.page = false;
                 self.phones.open = false;
                 self.sync.open = false;
                 self.tape.page = false;

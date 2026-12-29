@@ -235,6 +235,9 @@ impl Studio {
         };
         let begins = !g.moved && far >= self.touch.mm(slop);
         g.moved |= begins;
+        if begins && self.touch.asks.take().is_some() {
+            self.hover = None;
+        }
         let mut was = std::mem::replace(&mut g.last, c);
         if begins {
             // What it takes to settle is no movement of the control.
@@ -250,7 +253,12 @@ impl Studio {
                 value,
                 way,
             } => {
-                let by = self.grip_turn(*action, *way, &g.hit, &was, &c);
+                let there = |c: Contact| Contact {
+                    x: c.x + g.off.0,
+                    y: c.y + g.off.1,
+                    ..c
+                };
+                let by = self.grip_turn(*action, *way, &g.hit, &there(was), &there(c));
                 let next = (*value + by).clamp(0., 1.);
                 let same = next == *value;
                 *value = next;
@@ -276,6 +284,18 @@ impl Studio {
         };
         self.touch.grips.all[n] = g;
         done
+    }
+    /// A finger that rests on one control wants to know what it is.
+    pub(super) fn grip_rests(&mut self) {
+        let [g] = &self.touch.grips.all[..] else { return };
+        let still = matches!(g.held, Held::Turn { .. }) && !g.moved;
+        let long = self.touch.now.saturating_sub(g.first.at) >= crate::touch::gestures::LONG;
+        if !still || !long || self.touch.asks.is_some() {
+            return;
+        }
+        if let Some(s) = self.touch_spot(g.id) {
+            self.touch_ask(&s);
+        }
     }
     /// How much of the whole way a movement is.
     fn grip_turn(&self, a: Action, way: Way, hit: &Hit, from: &Contact, to: &Contact) -> f32 {
@@ -352,7 +372,14 @@ impl Studio {
                 if let Some((owner, param)) = &aim {
                     self.let_go_of(*owner, param);
                 }
-                match lifted && !g.moved {
+                let spot = Spot {
+                    id: g.id,
+                    at: (g.first.x + g.off.0, g.first.y + g.off.1),
+                    off: g.off,
+                    hit: g.hit,
+                    what: What::Grip,
+                };
+                match lifted && !g.moved && !self.glass_opens(&spot, &g.first) {
                     true => self.grip_tap(action, &aim, &g.first, c.at),
                     false => Ok(()),
                 }

@@ -474,13 +474,16 @@ impl Studio {
             });
             rows
         };
-        let base = (a.room / 6.).max(LOW) * a.zoom;
+        // For fingers a row has its name and its keys below each other.
+        let roomy = crate::touch::room::on();
+        let (least, low) = if roomy { (68., 34.) } else { (LOW, 22.) };
+        let base = (a.room / if roomy { 4. } else { 6. }).max(least) * a.zoom;
         let high = |l: &Line| {
             let look = match l.row {
                 Row::Track(i) => s.tracks[i].lane.look,
                 Row::Folder(k) => s.folders[k].look,
             };
-            (base * look.percent() as f32 / 100.).clamp(22., 640.)
+            (base * look.percent() as f32 / 100.).clamp(low, 640.)
         };
         a.own = a.rows.iter().map(high).collect();
         a.lanes_of.punch = self.panel.punch_in.zip(self.panel.punch_out);

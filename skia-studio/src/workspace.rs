@@ -17,6 +17,7 @@ use crate::{
         piano::Part as Keys,
     },
     theme::*,
+    touch::room,
 };
 use std::borrow::Cow;
 
@@ -40,6 +41,8 @@ mod events;
 mod exchange;
 #[path = "workspace/tools.rs"]
 mod hands;
+#[path = "workspace/fingers.rs"]
+mod fingers;
 #[path = "workspace/hosted.rs"]
 mod hosted;
 #[path = "workspace/inspector.rs"]
@@ -92,14 +95,22 @@ const HEADER: f32 = 52.;
 pub const TOP: f32 = PROJECTS + HEADER;
 const TOOLS: f32 = 36.;
 /// Strips of the ruler: markers, bars, then time.
-const FLAGS: f32 = 15.;
+fn flag_h() -> f32 {
+    room::or(15., 36.)
+}
 const BARS: f32 = 20.;
-const RULER: f32 = FLAGS + BARS + 14.;
+fn ruler_h() -> f32 {
+    flag_h() + BARS + 14.
+}
 pub const HEAD: f32 = 176.;
 pub const FOOT: f32 = 24.;
-const SCROLL: f32 = 16.;
+fn scroll_h() -> f32 {
+    room::or(16., 30.)
+}
 /// Divider between the arrangement and the dock.
-const GRIP: f32 = 6.;
+fn grip_h() -> f32 {
+    room::or(6., 14.)
+}
 /// Height of the panel with piano keys, above the status line.
 pub const PIANO: f32 = 92.;
 /// Shortest dock that still holds every panel.
@@ -122,7 +133,12 @@ const NAMES: [&str; 12] = [
 /// the status line, the inspector at its left, and whatever covers it all is
 /// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    window(d, v, w, h);
+    fingers::glass(d, v, w, h);
+}
+fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     wear(v.look);
+    room::set(v.studio.touch_mode());
     d.rect(0., 0., w, h, 0., INK);
     // The piano keys take their room from everything but the status line.
     let whole = h;
@@ -142,9 +158,11 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         // The patch canvas may take the whole window.
         if split > TOP {
             rows::arrangement(d, v, left + 1., TOP, w - left - 1., split - TOP);
-            inspector::draw(d, v, TOP, split - TOP);
+            // The divider reaches further up for a finger.
+            inspector::draw(d, v, TOP, split - TOP - room::or(0., 20.));
         }
-        lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
+        let grip = grip_h();
+        lower(d, v, w, split + grip, h - FOOT - split - grip);
         divider(d, v, w, split);
     }
     tabs::draw(d, v, w);
@@ -186,15 +204,21 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
 }
 /// Height that is left for the rows of the arrangement.
 pub fn lanes(h: f32, dock: f32) -> f32 {
-    (h - FOOT - dock - TOP - TOOLS - RULER - SCROLL).max(22.)
+    (h - FOOT - dock - TOP - TOOLS - ruler_h() - scroll_h()).max(22.)
 }
 fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let hot = heat(v, Action::Resize);
-    d.rect(0., y, w, GRIP, 0., INK);
-    d.rect(0., y + 1., w, GRIP - 2., 0., mix(RAISED, FAINT, hot));
-    d.rect(w / 2. - 18., y + 2., 36., 2., 0., mix(FAINT, TEXT, hot));
+    let grip = grip_h();
+    d.rect(0., y, w, grip, 0., INK);
+    d.rect(0., y + 1., w, grip - 2., 0., mix(RAISED, FAINT, hot));
+    let mid = y + (grip - 2.) / 2.;
+    d.rect(w / 2. - 18., mid, 36., 2., 0., mix(FAINT, TEXT, hot));
+    if room::on() {
+        d.hit(Action::Resize, 0., y + grip - room::LEAST, w, room::LEAST);
+        return;
+    }
     // Reaches past the visible bar, up to the tab hit area.
-    d.hit(Action::Resize, 0., y - 2., w, GRIP + 4.);
+    d.hit(Action::Resize, 0., y - 2., w, grip + 4.);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1076,21 +1100,22 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let inside =
         several > 1 || timed || clip.is_some_and(|c| c.start < v.cursor && v.cursor < c.end());
     let mut at = hands::arrange(d, v, x + 8., cy, h);
-    let mut rx = x + w - 8. - 28. * 5. - 20.;
+    let wide = room::or(28., 34.);
+    let mut rx = x + w - 8. - wide * 5. - 20.;
     // Marked time has edits of its own in this place.
     let range = v.arrange.range.filter(|_| timed);
     if range.is_some() {
         at = hands::range(d, v, at, cy, h, rx - 20.);
     }
     // Names have to give way to the tools in a narrow window.
-    let named = w > 1180.;
+    let named = w > room::or(1180., 1340.);
     let own = [
         (Action::Split, "Split", 62., inside),
         (Action::Duplicate, "Duplicate", 92., has),
         (Action::Delete, "Delete", 72., has),
     ];
     for (a, label, bw, on) in own.into_iter().filter(|_| range.is_none()) {
-        let (label, bw) = if named { (label, bw) } else { ("", 28.) };
+        let (label, bw) = if named { (label, bw) } else { ("", wide) };
         button(d, v, a, at, cy, bw, h, label, false, on);
         at += bw + 4.;
     }
@@ -1116,8 +1141,8 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         Action::ZoomIn,
         Action::Fit,
     ] {
-        button(d, v, a, rx, cy, 28., h, "", false, true);
-        rx += if a == Action::Next { 40. } else { 30. };
+        button(d, v, a, rx, cy, wide, h, "", false, true);
+        rx += wide + if a == Action::Next { 12. } else { 2. };
     }
 }
 
@@ -1251,7 +1276,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
     rows::corner(d, v, x, y);
     rows::flags(d, v, axis, y);
     // Bars and time lie below the strip of markers.
-    let y = y + FLAGS;
+    let y = y + flag_h();
     let hot = heat(v, Action::Seek);
     d.shade(
         axis.x,
@@ -1261,7 +1286,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         mix(RULER_TOP, RIM_LOW, hot),
         RULER_LOW,
     );
-    let tall = RULER - FLAGS;
+    let tall = ruler_h() - flag_h();
     d.rect(axis.x, y + 20., axis.w, tall - 20., 0., BASE);
     d.rect(axis.x, y + tall - 1., axis.w, 1., 0., INK);
     rows::marked(d, v, axis, y + BARS, tall - BARS);
@@ -1695,9 +1720,9 @@ fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
 
 fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.rect(0., y, w, h, 0., BASE);
-    d.shade(0., y, w, 30., BAR_HIGH, BAR_LOW);
+    d.shade(0., y, w, room::or(30., 36.), BAR_HIGH, BAR_LOW);
     d.rect(0., y, w, 1., 0., BAR_EDGE);
-    d.rect(0., y + 30., w, 1., 0., INK);
+    d.rect(0., y + room::or(30., 36.), w, 1., 0., INK);
     let end = tabs(d, v, w, y);
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 88.) {
         let mut label = t.lane.name.clone();
@@ -1709,7 +1734,8 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         d.text(x, y + 16., 11., &name, TEXT);
         d.rect(x - 14., y + 12., 8., 8., 2., hue(v, i));
     }
-    let (y, h) = (y + 31., h - 31.);
+    let bar = room::or(31., 37.);
+    let (y, h) = (y + bar, h - bar);
     let row = v.studio.sway_strip();
     let h = if row { h - STRIP } else { h };
     let first = d.hits.len();
@@ -1775,8 +1801,9 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
         }
         let (tab, tw) = (*tab, (natural + pad) * scale);
         let (on, hot) = (v.tab == tab, heat(v, Action::Tab(tab)));
+        let (high, mid) = (room::or(28., 34.), y + room::or(17., 20.));
         if on {
-            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., tw, 28.), d.unit());
+            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., tw, high), d.unit());
             d.rect(x, y, w, h, 4., EDGE);
             d.rect(x + ux, y + uy, w - 2. * ux, h - uy, 3., BASE);
             d.rect(x + ux, y, w - 2. * ux, 2., 1., RED);
@@ -1787,9 +1814,9 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
         let label = fit(d, label, 11., tw - kw - 7.);
         let at = x + (tw - kw - d.measure(&label, 11.)) / 2.;
         let lit = on || hot > 0.;
-        d.text(at, y + 17., 9., key, if lit { MID } else { DIM });
-        d.text(at + kw, y + 17., 11., &label, if lit { TEXT } else { MID });
-        d.hit(Action::Tab(tab), x, y + 2., tw, 28.);
+        d.text(at, mid, 9., key, if lit { MID } else { DIM });
+        d.text(at + kw, mid, 11., &label, if lit { TEXT } else { MID });
+        d.hit(Action::Tab(tab), x, y + 2., tw, high);
         x += tw + 3.;
     }
     x

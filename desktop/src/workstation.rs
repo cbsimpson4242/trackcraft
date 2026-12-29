@@ -259,6 +259,7 @@ fn run() -> Result<()> {
         } = Viewport::scaled(window_size, size, fixed);
         app.scaled(scale);
         let glass = (width, height);
+        app.touch_window(width, height);
         app.touch_density(touch::feed::density(&window, app.touch_dots(), sx));
         if let Some(s) = &mut script {
             redraw = true;

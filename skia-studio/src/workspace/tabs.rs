@@ -41,7 +41,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         x -= 3.;
     }
     let count = v.tabs.len() as f32;
-    let room = x - 8. - 8. - 58.;
+    let wide = room::or(28., 36.);
+    let room = x - 8. - 8. - 2. - 2. * wide;
     let each = (room / count).min(190.);
     let mut x = 8.;
     for (k, t) in v.tabs.iter().enumerate() {
@@ -69,14 +70,15 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         let end = x + tw - 20.;
         let title = fit(d, &t.title, 11., end - left - 2.);
         d.text(left, cy, 11., &title, if t.shown { TEXT } else { MID });
-        if tw > 48. {
+        let cross = room::or(19., 34.);
+        if tw > room::or(48., 90.) {
             let lit = heat(v, close);
             if lit > 0. {
                 d.rect(x + tw - 19., cy - 8., 16., 16., 3., TAB_CLOSE);
             }
             let ink = if lit > 0. { TEXT } else { DIM };
             rows::cross(d, x + tw - 11., cy, ink);
-            d.hit(close, x + tw - 20., 0., 19., h);
+            d.hit(close, x + tw - cross - 1., 0., cross, h);
         }
         x += each;
     }
@@ -86,13 +88,13 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         d.rect(
             x + 2.,
             5.,
-            24.,
+            wide - 4.,
             h - 9.,
             4.,
             mix(TAB, LIFT, 0.04 + hot * 0.16),
         );
         let ink = if hot > 0. { TEXT } else { MID };
-        let (cx, cy) = (d.px(x + 14.), d.py(h / 2. + 0.5));
+        let (cx, cy) = (d.px(x + wide / 2.), d.py(h / 2. + 0.5));
         if label.is_empty() {
             d.poly(
                 &[(cx - 4., cy - 2.), (cx + 4., cy - 2.), (cx, cy + 3.)],
@@ -103,7 +105,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
             d.rect(cx - 4., cy, 8. + ux, uy, 0., ink);
             d.rect(cx, cy - 4., ux, 8. + uy, 0., ink);
         }
-        d.hit(a, x + 1., 0., 26., h);
-        x += 28.;
+        d.hit(a, x + 1., 0., wide - 2., h);
+        x += wide;
     }
 }

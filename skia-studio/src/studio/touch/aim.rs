@@ -9,7 +9,7 @@ use super::{views::View, *};
 pub const REACH: f32 = 9.;
 
 /// Places that lie below others. A small control on top of them comes first.
-fn ground(a: Action) -> bool {
+pub(super) fn ground(a: Action) -> bool {
     use arrange::Part as A;
     use strands::Part as S;
     match a {
@@ -51,32 +51,58 @@ impl Studio {
     /// The control that a contact means, and the place on it. A pen means what
     /// is under it.
     pub(super) fn touch_aim(&self, c: &Contact) -> Option<(Hit, (f32, f32))> {
+        if let Some(g) = self.touch.glass.filter(|_| c.kind == Kind::Finger) {
+            let (x, y) = g.below((c.x, c.y))?;
+            return self.aim_at((x, y), self.touch.mm(REACH) / g.wide);
+        }
         let under = self.hit(c.x, c.y);
         if c.kind != Kind::Finger {
             return under.map(|h| (h, (c.x, c.y)));
         }
+        self.aim_at((c.x, c.y), self.touch.mm(REACH))
+    }
+    /// The same for a finger, where every control is at least so large.
+    fn aim_at(&self, (x, y): (f32, f32), want: f32) -> Option<(Hit, (f32, f32))> {
+        let mut y = y;
+        let mut under = self.hit(x, y);
+        let thin = Action::Arrange(arrange::Part::Time);
+        if under.is_some_and(|h| h.action == thin) && self.touch_mode() {
+            // Time is marked with the tool for it. The thin strip below the
+            // bars goes with them, so that a finger can seek.
+            y = self.hits.iter().find(|h| h.action == Seek)?.y + 2.;
+            under = self.hit(x, y);
+        }
         if under.is_some_and(|h| !ground(h.action)) {
-            return under.map(|h| (h, (c.x, c.y)));
+            return under.map(|h| (h, (x, y)));
         }
         let near = self.hits.iter().filter_map(|h| {
-            let at = self.aim_reach(h, under.as_ref(), c)?;
+            let at = self.aim_reach(h, under.as_ref(), (x, y), want)?;
             Some((*h, at))
         });
-        let far = |p: (f32, f32)| (p.0 - c.x).hypot(p.1 - c.y);
+        let far = |p: (f32, f32)| (p.0 - x).hypot(p.1 - y);
         let best = near.min_by(|a, b| far(a.1).total_cmp(&far(b.1)));
-        best.or(under.map(|h| (h, (c.x, c.y))))
+        best.or(under.map(|h| (h, (x, y))))
     }
     /// Where on a control beside it a finger lands, if it is near enough.
-    fn aim_reach(&self, h: &Hit, under: Option<&Hit>, c: &Contact) -> Option<(f32, f32)> {
+    fn aim_reach(
+        &self,
+        h: &Hit,
+        under: Option<&Hit>,
+        (x, y): (f32, f32),
+        want: f32,
+    ) -> Option<(f32, f32)> {
         if ground(h.action) || h.w <= 0. || h.h <= 0. {
             return None;
         }
-        let want = self.touch.mm(REACH);
         // An edge of something large leaves most of it to be taken as well.
         let most = |inner: f32| under.map_or(want, |_| inner / 4.).max(2.);
-        let beside = |at: f32, from: f32, len: f32, room: f32| {
-            let more = ((want - len) / 2.).max(0.).min(room);
-            let (a, b) = (from - more, from + len + more);
+        let beside = |at: f32, from: f32, len: f32, room: f32, all: f32| {
+            let more = ((want - len) / 2.).max(0.);
+            let all = if all > 0. { all } else { f32::MAX };
+            // What an edge of the window takes away is there on the other side.
+            let before = (more + (from + len + more - all).max(0.)).min(room);
+            let after = (more + (more - from).max(0.)).min(room);
+            let (a, b) = (from - before, from + len + after);
             let inside = len.min(1.) / 2.;
             (at >= a && at < b).then(|| at.clamp(from + inside, from + len - inside))
         };
@@ -85,7 +111,10 @@ impl Studio {
             let open = |len: f32| if len > want * 4. { want } else { most(len) };
             (open(u.w), open(u.h))
         });
-        let at = (beside(c.x, h.x, h.w, w)?, beside(c.y, h.y, h.h, t)?);
+        let at = (
+            beside(x, h.x, h.w, w, self.touch.window.0)?,
+            beside(y, h.y, h.h, t, self.desk.height)?,
+        );
         // Something may lie on top of it there.
         let top = self.hit(at.0, at.1)?;
         (top.action == h.action).then_some(at)

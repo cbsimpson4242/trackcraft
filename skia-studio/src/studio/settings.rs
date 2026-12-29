@@ -29,11 +29,11 @@ macro_rules! choices {
         #[serde(rename_all = "kebab-case")]
         pub enum $name { $($(#[$d])* $v),* }
         impl $name {
-            const ALL: &'static [Self] = &[$(Self::$v),*];
+            pub(super) const ALL: &'static [Self] = &[$(Self::$v),*];
             pub fn name(self) -> &'static str {
                 match self { $(Self::$v => $text),* }
             }
-            fn step(&mut self, d: i32) {
+            pub(super) fn step(&mut self, d: i32) {
                 *self = turn(Self::ALL, *self, d);
             }
         }
@@ -98,6 +98,15 @@ impl Rows {
     }
 }
 choices! {
+    /// When things are drawn for fingers.
+    Fingers {
+        Off "Off",
+        On "On",
+        /// As long as a finger was used last.
+        #[default] Auto "Automatic",
+    }
+}
+choices! {
     /// How a finger turns a knob.
     Turn {
         #[default] Straight "Up and down",
@@ -105,7 +114,7 @@ choices! {
     }
 }
 /// The entry before or after one of a list whose ends meet.
-fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
     all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]
 }
@@ -139,8 +148,11 @@ pub struct Settings {
     pub octaves: u8,
     /// Fingers: how they turn knobs, and the dots in an inch of the screen if
     /// it does not say so itself.
+    pub fingers: Fingers,
     pub turn: Turn,
     pub dots: u16,
+    /// A tap between two small controls enlarges them.
+    pub glass: bool,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -166,8 +178,10 @@ impl Default for Settings {
             looping: true,
             low: 3,
             octaves: 4,
+            fingers: Default::default(),
             turn: Default::default(),
             dots: 0,
+            glass: true,
             other: Map::new(),
         }
     }
@@ -228,7 +242,7 @@ impl Default for Prefs {
     }
 }
 
-fn on(x: bool) -> &'static str {
+pub(super) fn on(x: bool) -> &'static str {
     if x {
         "On"
     } else {
@@ -398,6 +412,7 @@ impl Studio {
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
             tool("Look", "Back to session", key("go.session"), false),
+            tool("Look", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Saving",
                 "Autosave",
@@ -489,6 +504,7 @@ impl Studio {
                 return self.rows_preset(rows);
             }
             (_, "Back to session") => self.prefs.page = false,
+            (_, "Touch and pen") => return self.open_touch(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();

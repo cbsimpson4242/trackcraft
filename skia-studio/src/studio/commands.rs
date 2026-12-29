@@ -358,6 +358,7 @@ fn build(r: &mut Rows) {
     ahead::cue(r);
     ahead::rest(r);
     ahead::comments(r);
+    glass::touch(r);
     sync::sync(r);
     bounces(r);
     views(r);
@@ -2008,6 +2009,7 @@ impl Studio {
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
             0 if self.prefs.page => Sheet::Settings,
+            0 if self.touch.page => Sheet::Touch,
             0 if self.phones.open => Sheet::Cue,
             0 if self.sync.open && self.sync.midi => Sheet::SyncMidi,
             0 if self.sync.open => Sheet::Sync,
@@ -2545,6 +2547,7 @@ impl Studio {
             Sheet::Hosted => self.open_plugins()?,
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
+            Sheet::Touch => self.open_touch()?,
             Sheet::Cue => self.open_cue()?,
             Sheet::Sync => self.open_sync()?,
             Sheet::SyncMidi => self.open_sync_midi()?,
@@ -2824,6 +2827,8 @@ mod contents;
 mod hands;
 #[path = "events/keys.rs"]
 mod inside;
+#[path = "touch/keys.rs"]
+mod glass;
 #[path = "commands/lanes.rs"]
 mod lanes;
 #[path = "command_sync.rs"]

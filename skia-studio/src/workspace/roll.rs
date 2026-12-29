@@ -1091,9 +1091,9 @@ fn pane(
     let mut at = x + w;
     let all = sheet == Title::All;
     for (id, label, on, bw) in [
-        ("notes.all-clips", "All", all, 26.),
-        ("notes.next-clip", ">", false, 18.),
-        ("notes.previous-clip", "<", false, 18.),
+        ("notes.all-clips", "All", all, room::or(26., 34.)),
+        ("notes.next-clip", ">", false, room::or(18., 34.)),
+        ("notes.previous-clip", "<", false, room::or(18., 34.)),
     ] {
         at -= bw;
         let a = Action::Command(commands::index(id) as u16);

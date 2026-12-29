@@ -71,6 +71,7 @@ fn level(a: &Studio, i: usize) -> f64 {
 #[test]
 fn a_tap_clicks_once_and_a_finger_that_leaves_does_nothing() -> Result<()> {
     let mut a = mixer(3)?;
+    a.prefs.set.glass = false;
     let on = |a: &Studio| a.now.session.tracks[1].lane.solo;
     let p = middle(find(&a, Solo(1)));
     tap(&mut a, 0, p)?;
@@ -89,6 +90,7 @@ fn a_tap_clicks_once_and_a_finger_that_leaves_does_nothing() -> Result<()> {
 #[test]
 fn a_finger_beside_a_small_control_means_it_and_a_pen_does_not() -> Result<()> {
     let mut a = wide(3)?;
+    a.prefs.set.glass = false;
     see(&mut a);
     let solo = |a: &Studio| a.now.session.tracks[0].lane.solo;
     let h = find(&a, Solo(0));
@@ -452,5 +454,141 @@ fn several_slots_launch_at_once_and_a_gate_plays_while_it_is_held() -> Result<()
     s.hand(&format!("900 up finger 3 {} {}\n4000 hover pen 9 1 1", r.0, r.1))?;
     assert_eq!(plays(&s.a, 3), None);
     assert_eq!(plays(&s.a, 0), Some(0));
+    Ok(())
+}
+
+// ------------------------------------------------------------- touch mode
+
+/// The window as a mouse uses it, with one event.
+fn mouse(a: &mut Studio, by: i32) {
+    let e = Event::MouseMotion {
+        timestamp: 0,
+        window_id: 1,
+        which: 0,
+        mousestate: sdl2::mouse::MouseState::from_sdl_state(0),
+        x: 300,
+        y: 300,
+        xrel: by,
+        yrel: 0,
+    };
+    let fed = crate::touch::feed::read(&e, (1440., 900.), |_| true);
+    a.touch_heard(&e, fed);
+}
+#[test]
+fn sizes_for_fingers_come_with_a_finger_and_go_with_the_mouse() -> Result<()> {
+    let mut a = wide(4)?;
+    see(&mut a);
+    let usual = find(&a, Mute(0));
+    assert!(!a.touch_mode());
+    let ruler = middle(find(&a, Seek));
+    hand(&mut a, &format!("0 down finger 1 {} {}", ruler.0, ruler.1))?;
+    see(&mut a);
+    assert!(!a.touch_mode(), "nothing moves away while something is held");
+    hand(&mut a, &format!("40 up finger 1 {} {}", ruler.0, ruler.1))?;
+    see(&mut a);
+    assert!(a.touch_mode());
+    let large = find(&a, Mute(0));
+    assert!(large.h > usual.h + 8. && large.w > usual.w + 8.);
+    // A knock on the desk is no use of the mouse.
+    mouse(&mut a, 1);
+    see(&mut a);
+    assert!(a.touch_mode());
+    mouse(&mut a, 9);
+    see(&mut a);
+    assert!(!a.touch_mode());
+    let again = find(&a, Mute(0));
+    assert_eq!((again.x, again.y, again.w, again.h), (usual.x, usual.y, usual.w, usual.h));
+    // The settings have the last word.
+    a.touch_mode_step(1)?;
+    assert_eq!(a.prefs.set.fingers, settings::Fingers::Off);
+    tap(&mut a, 2000, ruler)?;
+    see(&mut a);
+    assert!(!a.touch_mode());
+    a.touch_mode_step(1)?;
+    mouse(&mut a, 40);
+    see(&mut a);
+    assert!(a.touch_mode());
+    Ok(())
+}
+#[test]
+fn a_tap_between_small_controls_enlarges_them_and_the_next_one_picks() -> Result<()> {
+    let mut a = mixer(3)?;
+    a.touch_window(1440., 900.);
+    // Without the larger sizes, which would do without it here.
+    a.prefs.set.fingers = settings::Fingers::Off;
+    let lit = |a: &Studio| {
+        let l = &a.now.session.tracks[1].lane;
+        (l.mute, l.solo)
+    };
+    // Near the edge of a key, with another one beside it.
+    let h = find(&a, Solo(1));
+    let p = (h.x + 2., h.y + h.h / 2.);
+    tap(&mut a, 0, p)?;
+    assert_eq!(lit(&a), (false, false));
+    let g = *a.touch_glass().context("a glass")?;
+    // What was under the finger is still there, and larger.
+    let q = |(x, y): (f32, f32)| (g.x + (x - g.from.0) * g.wide, g.y + (y - g.from.1) * g.wide);
+    let m = middle(find(&a, Mute(1)));
+    see(&mut a);
+    tap(&mut a, 1000, q(m))?;
+    assert_eq!(lit(&a), (true, false));
+    assert!(a.touch_glass().is_some(), "it stays for the next one");
+    tap(&mut a, 2000, q(p))?;
+    assert_eq!(lit(&a), (true, true));
+    // Beside it a tap only closes it.
+    let away = (g.x + g.w + 60., g.y + g.h / 2.);
+    let undo = a.undo.len();
+    tap(&mut a, 3000, away)?;
+    assert!(a.touch_glass().is_none() && a.undo.len() == undo);
+    // It closes by itself too, and a pen has no need of it.
+    tap(&mut a, 4000, p)?;
+    assert!(a.touch_glass().is_some());
+    a.touch_tick(Duration::from_millis(9200))?;
+    assert!(a.touch_glass().is_none());
+    let text = format!("9500 down pen 1 {0} {1}\n9540 up pen 1 {0} {1}", p.0, p.1);
+    hand(&mut a, &text)?;
+    assert_eq!(lit(&a), (true, false));
+    Ok(())
+}
+#[test]
+fn a_finger_that_rests_on_a_control_reads_about_it_and_changes_nothing() -> Result<()> {
+    let mut a = mixer(3)?;
+    a.prefs.set.fingers = settings::Fingers::On;
+    see(&mut a);
+    for what in [Solo(1), Volume(1)] {
+        let (undo, p) = (a.undo.len(), middle(find(&a, what)));
+        hand(&mut a, &format!("0 down finger 1 {} {}", p.0, p.1))?;
+        a.touch_tick(Duration::from_millis(400))?;
+        assert!(!a.touch_asks());
+        a.touch_tick(Duration::from_millis(500))?;
+        assert!(a.touch_asks() && a.hover == Some(what));
+        see(&mut a);
+        hand(&mut a, &format!("900 up finger 1 {} {}", p.0, p.1))?;
+        assert!(!a.touch_asks() && a.hover.is_none());
+        assert_eq!(a.undo.len(), undo);
+        a.touch = Touch { finger: true, ..Touch::default() };
+    }
+    Ok(())
+}
+#[test]
+fn the_settings_for_fingers_are_kept_and_change_at_once() -> Result<()> {
+    let mut a = wide(2)?;
+    a.open_settings()?;
+    a.refresh_tools(740.);
+    let row = |a: &Studio, name: &str| a.panel.tools.iter().position(|t| t.label == name);
+    let k = row(&a, "Touch and pen").context("a way there")?;
+    a.adjust(k, 1)?;
+    a.refresh_tools(740.);
+    assert_eq!(a.sheet(), Some(controls::Sheet::Touch));
+    for (name, d) in [("Touch mode", 1), ("Enlarge", 1), ("Knobs", 1), ("Dots in an inch", 1)] {
+        let (k, was) = (row(&a, name).context("a control")?, a.prefs.set.clone());
+        a.adjust(k, d)?;
+        a.refresh_tools(740.);
+        assert_ne!(a.prefs.set, was, "{name}");
+    }
+    let k = row(&a, "Back to settings").context("a way back")?;
+    a.adjust(k, 1)?;
+    a.refresh_tools(740.);
+    assert_eq!(a.sheet(), Some(controls::Sheet::Settings));
     Ok(())
 }
