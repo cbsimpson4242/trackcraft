@@ -45,6 +45,9 @@ pub struct Row {
     /// Only its name is left.
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub folded: bool,
+    /// Its tools take hold of automation clips, not of points.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub blocks: bool,
 }
 impl Row {
     pub fn new(param: Param) -> Self {
@@ -52,6 +55,7 @@ impl Row {
             param,
             height: medium(),
             folded: false,
+            blocks: false,
         }
     }
 }
@@ -79,6 +83,9 @@ pub struct Shelf {
     /// there until they are handed back. Belongs to the running program.
     #[serde(skip)]
     pub held: Vec<Param>,
+    /// Lanes with automation clips, and what else their curves are made of.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<autoclips::Held>,
 }
 static BARE: Shelf = Shelf {
     rows: vec![],
@@ -87,6 +94,7 @@ static BARE: Shelf = Shelf {
     off: vec![],
     deaf: false,
     held: vec![],
+    clips: vec![],
 };
 fn once(all: &[Param]) -> bool {
     all.iter().enumerate().all(|(i, p)| !all[..i].contains(p))
@@ -95,13 +103,17 @@ impl Shelf {
     /// There is nothing to save.
     pub fn is_default(&self) -> bool {
         let states = self.shut || self.deaf || self.cover.is_some() || !self.off.is_empty();
-        self.rows.is_empty() && !states
+        self.rows.is_empty() && self.clips.is_empty() && !states
     }
     pub fn valid(&self) -> bool {
         let rows = &self.rows;
         rows.len() <= auto::MAX_CURVES
             && self.off.len() <= auto::MAX_CURVES
             && once(&self.off)
+            && self.clips.iter().all(autoclips::Held::valid)
+            && self.clips.iter().enumerate().all(|(i, c)| {
+                self.clips[..i].iter().all(|x| x.param != c.param)
+            })
             && rows.iter().enumerate().all(|(i, r)| {
                 (LOWEST..=HIGHEST).contains(&r.height)
                     && rows[..i].iter().all(|x| x.param != r.param)
@@ -160,13 +172,15 @@ impl Shelf {
         self.rows.retain_mut(|r| f(&mut r.param));
         self.off.retain_mut(&mut f);
         self.held.retain_mut(&mut f);
+        self.clips.retain_mut(|c| f(&mut c.param));
         if self.cover.as_mut().is_some_and(|p| !f(p)) {
             self.cover = None;
         }
     }
     pub fn params(&self) -> impl Iterator<Item = &Param> {
         let rows = self.rows.iter().map(|r| &r.param);
-        rows.chain(&self.off).chain(&self.cover)
+        let clips = self.clips.iter().map(|c| &c.param);
+        rows.chain(&self.off).chain(&self.cover).chain(clips)
     }
     fn hush<'a>(&self, curves: impl Iterator<Item = &'a mut Curve>) {
         for c in curves.filter(|c| !self.reads(&c.param)) {

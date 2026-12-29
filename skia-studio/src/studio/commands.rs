@@ -69,6 +69,8 @@ pub enum Context {
     Takes,
     /// The lanes with automation.
     Strands,
+    /// A lane that is about automation clips.
+    Blocks,
     /// The panel at the left.
     Inspector,
     Mixer,
@@ -111,6 +113,7 @@ impl Context {
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
             Self::Strands => "Automation lanes",
+            Self::Blocks => "Automation clips",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
@@ -144,6 +147,7 @@ impl Context {
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
             Self::Strands => "Open an automation lane first",
+            Self::Blocks => "Press P in an automation lane first",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
@@ -370,6 +374,7 @@ fn build(r: &mut Rows) {
     contents::clips(r);
     recording(r);
     lanes::register(r);
+    blocks::register(r);
     inspector(r);
     mixer(r);
     notes(r);
@@ -2068,6 +2073,10 @@ impl Studio {
         if self.events_focused() && !self.inspector.focus {
             return vec![Context::Events, Context::Arrange, Context::Global];
         }
+        if self.blocks_ready() && !self.inspector.focus {
+            let below = [Context::Strands, Context::Arrange, Context::Global];
+            return [&[Context::Blocks][..], &below].concat();
+        }
         if self.strands_ready() && !self.inspector.focus {
             return vec![Context::Strands, Context::Arrange, Context::Global];
         }
@@ -2806,6 +2815,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "commands/blocks.rs"]
+mod blocks;
 #[path = "clips/keys.rs"]
 mod contents;
 #[path = "events/keys.rs"]

@@ -62,7 +62,7 @@ fn stage() -> Result<Studio> {
     Ok(a)
 }
 type Scene = (&'static str, fn(&mut Studio) -> Result<()>);
-const SCENES: [Scene; 10] = [
+const SCENES: [Scene; 12] = [
     ("points", |_| Ok(())),
     ("a cover", |a| {
         a.strand_leave()?;
@@ -119,6 +119,8 @@ const SCENES: [Scene; 10] = [
         a.arrange_refresh();
         Ok(())
     }),
+    ("automation clips", |a| clips(a, true)),
+    ("points in clips", |a| clips(a, false)),
     ("write modes", |a| {
         a.strand_set_mode(FIRST, 2);
         a.strand_set_mode(Owner::Track(1), 3);
@@ -126,13 +128,51 @@ const SCENES: [Scene; 10] = [
         Ok(())
     }),
 ];
+/// Clips with everything that is shown about them: named, coloured, linked,
+/// looped, slower, muted and selected.
+fn clips(a: &mut Studio, about: bool) -> Result<()> {
+    let s = &mut a.now.session;
+    let (p, bar) = (Param::Volume, BAR_LEN);
+    let at = |at: u64| session::autoclips::Place {
+        owner: FIRST,
+        param: p.clone(),
+        at,
+    };
+    s.make_block(FIRST, &p, (0, bar))?;
+    s.each_block(&[at(0)], true, |b| {
+        (b.name, b.color) = ("Swell".into(), 4);
+        true
+    })?;
+    s.place_blocks(&[at(0)], Some(true), |_| Some(at(bar)))?;
+    s.place_blocks(&[at(0)], Some(false), |_| Some(at(2 * bar)))?;
+    s.place_blocks(&[at(0)], Some(false), |_| Some(at(5 * bar)))?;
+    s.place_blocks(&[at(0)], Some(false), |_| Some(at(7 * bar)))?;
+    s.edit_blocks(FIRST, &p, |h, g| {
+        h.stretch(2 * bar, 3 * bar / 2, &g.map)?;
+        h.again(5 * bar, 1, &g.map)
+    })?;
+    s.each_block(&[at(7 * bar)], false, |b| {
+        (b.muted, b.name) = (true, String::new());
+        true
+    })?;
+    s.with_shelf(FIRST, |f| {
+        f.rows[0].blocks = about;
+        f.rows[0].height = 72;
+    });
+    a.arrange.strands.drop_marks();
+    a.arrange.strands.blocks.picked = vec![at(2 * bar)];
+    a.arrange_refresh();
+    Ok(())
+}
 fn frame(a: &mut Studio, fonts: &Fonts, (w, h): (f32, f32), scale: f32) {
     let size = ((w * scale) as i32, (h * scale) as i32);
     let mut surface = surfaces::raster_n32_premul(size).unwrap();
     a.tick().unwrap();
     a.refresh_tools(h);
     surface.canvas().scale((scale, scale));
-    let mut hits = vec![];
+    // As in the window: nobody can ask where things are while they are drawn.
+    let mut hits = std::mem::take(&mut a.hits);
+    hits.clear();
     crate::workspace::draw(
         &mut Draw {
             canvas: surface.canvas(),
@@ -147,7 +187,6 @@ fn frame(a: &mut Studio, fonts: &Fonts, (w, h): (f32, f32), scale: f32) {
     );
     a.hits = hits;
 }
-
 #[test]
 fn lanes_are_readable_and_in_place_in_every_theme_and_scale() -> Result<()> {
     let fonts = fonts();

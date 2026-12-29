@@ -16,7 +16,7 @@ use super::{
     tempo::{at, beat, frame, place, snapped, Meter, Point, QUARTER},
     *,
 };
-use crate::audio::automation::Curve;
+use crate::audio::automation::{self as auto, Curve};
 
 pub const FIRST_TEMPO: &str = "The tempo at the start stays. Change it instead";
 pub const LAST_TEMPO: &str = "There is no later tempo to go to";
@@ -641,9 +641,15 @@ impl Session {
             line(&mut lane.automation);
             line(&mut lane.pan_curve);
             curves(&mut lane.curves);
+            lane.strands.clips.iter_mut().for_each(|c| c.carry(to));
         }
-        if scope.is_some() {
-            return Ok(());
+        let mut blocks: Vec<_> = (0..self.tracks.len()).map(auto::Owner::Track).collect();
+        if let Some(s) = scope {
+            blocks.retain(|o| matches!(o, auto::Owner::Track(i) if s.contains(i)));
+            return self.bake_all(&blocks);
+        }
+        for (_, shelf) in &mut self.strands.buses {
+            shelf.clips.iter_mut().for_each(|c| c.carry(to));
         }
         self.routing
             .buses
@@ -668,7 +674,7 @@ impl Session {
             .cycle
             .map(|(a, b)| (to(a), to(b)))
             .filter(|c| c.0 < c.1);
-        Ok(())
+        self.bake_all(&self.owners())
     }
 
     // ----------------------------------------------------------- tempo edits

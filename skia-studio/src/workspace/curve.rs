@@ -563,7 +563,9 @@ fn graph(
         if text != last {
             // Long numbers give up their space before anything else.
             let wide = d.measure(&text, 10.) > 48.;
-            let text = if wide {
+            let text = if text == "No change" {
+                "±0".into()
+            } else if wide {
                 text.trim_end_matches(" BPM").replace(' ', "")
             } else {
                 text.clone()

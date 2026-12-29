@@ -16,6 +16,8 @@ use session::{
 };
 use std::{borrow::Cow, time::Duration};
 
+#[path = "autoclips.rs"]
+pub mod blocks;
 #[path = "lanes/chooser.rs"]
 mod chooser;
 #[cfg(test)]
@@ -104,6 +106,8 @@ pub enum Do {
     Thin,
     Again,
     Follow,
+    /// Something about automation clips.
+    Block(blocks::Deed),
 }
 
 /// What can be pointed at. Lanes are named by their place in `seen`.
@@ -128,6 +132,8 @@ pub enum Part {
     Kind(u16),
     /// Controls write into this curve.
     Into(u16),
+    /// The lane is about automation clips, or about points.
+    Blocks(u16),
     Edge(u16),
     Graph(u16),
     /// The list of settings.
@@ -212,6 +218,8 @@ pub struct Lanes {
     /// Marked time, and the curves it is about.
     pub mark: Option<(u64, u64)>,
     pub marked: Vec<(Owner, Param)>,
+    /// Automation clips that are selected, and what is copied of them.
+    pub blocks: blocks::Blocks,
     pub tool: Tool,
     pub wave: Wave,
     /// In quarter notes.
@@ -266,6 +274,7 @@ impl Default for Lanes {
             chosen: vec![],
             mark: None,
             marked: vec![],
+            blocks: Default::default(),
             tool: Tool::default(),
             wave: Wave::Sine,
             period: 1.,
@@ -358,6 +367,7 @@ impl Lanes {
         self.mark = None;
         self.marked.clear();
         self.pen = None;
+        self.blocks.picked.clear();
     }
     /// Lay the lanes of one owner out from a height on. Returns where they end.
     fn stack(&mut self, shelf: &Shelf, owner: Owner, row: Option<usize>, from: f32) -> f32 {
@@ -546,6 +556,7 @@ impl Studio {
     }
     /// Keep to lanes and points that are there. Called with every change.
     pub(super) fn strand_tidy(&mut self) {
+        self.blocks_tidy();
         let s = &self.now.session;
         let known = |o: Owner| match o {
             Owner::Track(i) => i < s.tracks.len(),
@@ -597,6 +608,8 @@ impl Studio {
         l.chosen
             .retain_mut(|c| to(c.owner).map(|o| c.owner = o).is_some());
         l.marked.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
+        let picked = &mut l.blocks.picked;
+        picked.retain_mut(|c| to(c.owner).map(|o| c.owner = o).is_some());
         l.modes.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
         l.into.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
         l.touched = l.touched.take().and_then(|t| Some((to(t.0)?, t.1)));
@@ -614,6 +627,7 @@ impl Studio {
         for c in &mut l.chosen {
             c.times.iter_mut().for_each(|t| *t = to(*t));
         }
+        l.blocks.picked.iter_mut().for_each(|p| p.at = to(p.at));
         l.mark = l.mark.map(|(a, b)| (to(a), to(b))).filter(|m| m.0 < m.1);
         l.pen = l.pen.map(|p| (to(p.0), p.1));
     }

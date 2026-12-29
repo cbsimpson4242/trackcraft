@@ -13,6 +13,8 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 
 pub mod analysis;
+#[allow(dead_code)] // Classic plays what they come to, but shows none.
+pub mod autoclips;
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
@@ -47,6 +49,7 @@ mod key_tests;
 pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
+#[allow(dead_code)] // Classic plays all kinds of curves, but offers one.
 pub mod layers;
 pub mod level;
 mod media;

@@ -149,6 +149,12 @@ impl Studio {
         if *base == Param::Tempo {
             return Some("The tempo has one curve");
         }
+        if self.live.running {
+            return Some(commands::LIVE);
+        }
+        if self.capturing() {
+            return Some(commands::TAKING);
+        }
         if !split {
             let clips = match owner {
                 Owner::Track(i) => s.tracks.get(i).map_or(&[][..], |t| &t.lane.clips),

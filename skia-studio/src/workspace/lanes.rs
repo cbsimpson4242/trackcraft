@@ -7,7 +7,11 @@ use crate::{
     audio::automation::{self as auto, Owner, Param},
     studio::{
         arrange::Part as Spot,
-        strands::{self, Do, How, Part, Seen, Tool, Zone, BAR as STRIP_H},
+        strands::{
+            self,
+            blocks::{Deed, Grip},
+            Do, How, Part, Seen, Tool, Zone, BAR as STRIP_H,
+        },
         Studio,
     },
 };
@@ -45,6 +49,8 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Kind(_) => {
             "Open the lane of another kind of curve: the value itself, one that moves it up and down, or one that scales it"
         }
+        Part::Blocks(_) => Deed::Mode.about(),
+        Part::Do(Do::Block(deed)) => deed.about(),
         Part::Into(_) => "Let the control of this setting write into this curve",
         Part::Edge(_) => "Drag to change the height of this lane, right-click for the next usual one",
         Part::Graph(_) => "Edit this curve",
@@ -67,7 +73,12 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
                 return String::new();
             };
             let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
-            format!("{group} • {name}   •   {}", l.tool.about())
+            let about = match (v.studio.blocky(&s.place), l.blocks.over) {
+                (false, _) => l.tool.about(),
+                (_, Some(o)) => o.2.about(),
+                _ => Grip::New(0).about(),
+            };
+            format!("{group} • {name}   •   {about}")
         }
         Part::Name(n)
         | Part::Fold(n)
@@ -75,7 +86,8 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
         | Part::Power(n)
         | Part::Device(n)
         | Part::Kind(n)
-        | Part::Into(n) => {
+        | Part::Into(n)
+        | Part::Blocks(n) => {
             let Some(s) = l.seen.get(usize::from(n)) else {
                 return String::new();
             };
@@ -278,6 +290,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         d.text(at, y + 10.5, 10., &text, DIM);
         return;
     }
+    let room = end - at;
     // A key takes the room of its word, for as long as there is some.
     let mut put = |d: &mut Draw<'_>, p: Part, label: &str, lit: bool| {
         let w = (d.measure(label, 10.) + 14.).round();
@@ -286,6 +299,13 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         }
         at += w + 3.;
     };
+    let blocky = l.at.as_ref().is_some_and(|p| v.studio.blocky(p));
+    if blocky {
+        for deed in autoclips::buttons(d, room, l.blocks.page) {
+            put(d, Part::Do(Do::Block(deed)), deed.name(), deed == Deed::Mode);
+        }
+        return;
+    }
     for t in Tool::ALL {
         put(d, Part::Tool(t), t.name(), t == l.tool);
     }
@@ -308,6 +328,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             what.push((Do::Mirror, "Mirror".into()));
             what.push((Do::Thin, "Thin".into()));
             what.push((Do::Again, "Repeat".into()));
+            what.push((Do::Block(Deed::Make), Deed::Make.name().into()));
         }
         Tool::Pencil => what.push((Do::Close, format!("Within {:.1}%", l.close * 100.))),
         Tool::Shape => {
@@ -465,8 +486,16 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     d.center(at, q, 10., word, ink);
     if *param != Param::Tempo {
         let kind = param.layer();
-        let at = small(d, Part::Kind(id), 16., kind.is_some(), INK);
-        d.center(at, q, 11., kind.map_or("=", |k| k.sign()), kind_ink(kind, MID));
+        let at = small(d, Part::Kind(id), 16., false, LIT);
+        let ink = if kind.is_some() { TEXT } else { MID };
+        d.center(at, q, 11., kind.map_or("=", |k| k.sign()), ink);
+        let on = v.studio.blocky(&s.place);
+        let at = small(d, Part::Blocks(id), 16., on, LIT);
+        let ink = if on { HOT } else { MID };
+        // Two blocks in a row.
+        for x in [at - 5., at + 1.] {
+            d.rect(x, q - 2.5, 4., 5., 1., ink);
+        }
         if v.studio.strand_several(owner, param) {
             let on = v.studio.strand_written(owner, param);
             let at = small(d, Part::Into(id), 14., false, LIT);
@@ -544,11 +573,14 @@ fn curve_in(
     let (owner, param) = (s.place.owner, &s.place.param);
     let points = v.studio.strand_points(owner, param);
     let room = Studio::strand_room(param).min(s.h * 0.2);
+    let title = v.studio.strand_title(s);
+    let own = kind_ink(param.layer(), ink_of(v, owner));
+    autoclips::under(d, v, axis, (s, own), y);
     let e = Envelope {
         points: &points,
         rest: v.studio.strand_rest(owner, param),
-        y: y + room,
-        h: s.h - 2. * room,
+        y: y + title + room,
+        h: s.h - title - 2. * room,
         range: v.studio.strand_reach(param),
         map: (*param == Param::Tempo).then_some(sections),
     };
@@ -561,7 +593,7 @@ fn curve_in(
         (false, _) => FAINT,
         (_, true) => DIM,
         _ => mix(
-            kind_ink(param.layer(), ink_of(v, owner)),
+            own,
             LIFT,
             0.25 + hot * 0.25,
         ),
@@ -605,7 +637,10 @@ fn curve_in(
         own_curves(d, v, axis, &e, (i, param), (y, s.h), ink);
     }
     let chosen = v.arrange.strands.times(owner, param);
-    handles(d, axis, &e, chosen, ink);
+    if !v.studio.blocky(&s.place) {
+        handles(d, axis, &e, chosen, ink);
+    }
+    autoclips::over(d, v, axis, sections, &e, (n, s, own), y);
     working(d, v, axis, &e, (n, s), y);
 }
 /// Where a clip has a curve of its own for a setting, that one is heard and
@@ -741,7 +776,8 @@ pub(super) fn working(
     let Some((_, at, value)) = l.over.filter(|o| o.0 == n) else {
         return;
     };
-    if matches!(l.how(), Some(How::Band(..) | How::Mark(_))) {
+    let blocky = v.studio.blocky(&s.place);
+    if matches!(l.how(), Some(How::Band(..) | How::Mark(_))) || blocky {
         return;
     }
     let (x, py) = (axis.at(at as f64), e.at(value));

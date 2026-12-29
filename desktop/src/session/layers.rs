@@ -19,7 +19,8 @@ impl Session {
             .chain(&self.globals.curves);
         let shelves = tracks.map(|l| &l.strands);
         let mut shelves = shelves.chain(self.strands.buses.iter().map(|b| &b.1));
-        curves.any(news) || shelves.any(|s| s.params().any(|p| p.layer().is_some()))
+        let blocks = shelves.clone().any(lanes::Shelf::blocky);
+        blocks || curves.any(news) || shelves.any(|s| s.params().any(|p| p.layer().is_some()))
     }
 }
 impl Session {
@@ -44,6 +45,7 @@ impl Session {
         let Some(points) = points else {
             return Ok(false);
         };
+        self.drop_blocks(owner, &param);
         auto::store(self, owner, &param, points)?;
         Ok(true)
     }
@@ -57,6 +59,8 @@ impl Session {
         for owner in s.owners() {
             s.with_shelf(owner, |f| {
                 (f.deaf, f.off, f.held) = (false, vec![], vec![]);
+                f.clips.clear();
+                f.rows.iter_mut().for_each(|r| r.blocks = false);
                 f.rows.retain(|r| r.param.layer().is_none());
                 f.cover.take_if(|p| p.layer().is_some());
             });
@@ -238,6 +242,8 @@ impl Session {
             p.value = ((p.value - middle + 1.) / 2.).clamp(0., 1.);
         }
         let flat = auto::Point::new(first, middle, auto::Shape::Linear);
+        kinds.iter().for_each(|p| self.drop_blocks(owner, p));
+        self.drop_blocks(owner, &param);
         auto::store(self, owner, &param, vec![flat])?;
         auto::store(self, owner, &kinds[0], points)
     }

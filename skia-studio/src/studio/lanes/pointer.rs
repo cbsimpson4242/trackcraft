@@ -51,19 +51,26 @@ pub enum How {
     Height(u16),
     /// A lane on its way to another place among those of its owner.
     Order(usize),
+    /// Automation clips.
+    Block(blocks::Grip),
 }
 pub struct Held {
     pub how: How,
     /// The lane that it began in.
     pub at: Place,
-    from: (f32, f32),
+    pub(super) from: (f32, f32),
     to: (f32, f32),
-    base: Revision,
+    pub(super) base: Revision,
     /// Curves as they were.
-    was: Edits,
-    chosen: Vec<Chosen>,
+    pub(super) was: Edits,
+    pub(super) chosen: Vec<Chosen>,
     mark: Option<(u64, u64)>,
-    moved: bool,
+    /// Automation clips that were selected, the one that is held, and whether
+    /// that was among them before.
+    pub(super) picked: Vec<session::autoclips::Place>,
+    pub(super) block: u64,
+    pub(super) chosen_block: bool,
+    pub(super) moved: bool,
     /// Playback has to be prepared for a curve that was not there.
     new: bool,
     added: bool,
@@ -83,6 +90,7 @@ impl How {
             How::Shape(_) => "Draw a shape",
             How::Erase(_) => "Erase automation",
             How::Height(_) => "Height of a lane",
+            How::Block(g) => g.label(),
             _ => "Automation",
         }
     }
@@ -124,12 +132,15 @@ impl Studio {
         }
     }
     /// Frame and value at a place of the screen, both between their steps.
-    fn strand_spot(&self, n: usize, x: f32, y: f32) -> (f64, f32) {
+    pub(super) fn strand_spot(&self, n: usize, x: f32, y: f32) -> (f64, f32) {
         let Some((lx, ly, lw, lh)) = self.strand_rect(n) else {
             return (self.cursor as f64, 0.);
         };
-        let param = &self.arrange.strands.seen[n].place.param;
+        let seen = &self.arrange.strands.seen[n];
+        let param = &seen.place.param;
         let room = Self::strand_room(param);
+        let title = self.strand_title(seen);
+        let (ly, lh) = (ly + title, lh - title);
         let t = f64::from((x - lx) / lw.max(1.));
         let frame = self.start as f64 + self.span as f64 * t;
         let up = 1. - (y - ly - room) / (lh - 2. * room).max(1.);
@@ -137,21 +148,24 @@ impl Studio {
         (frame.clamp(0., MAX_FRAMES as f64), low + up * (high - low))
     }
     /// The height of a value in a lane.
-    fn strand_height_of(&self, n: usize, v: f32) -> f32 {
+    pub(super) fn strand_height_of(&self, n: usize, v: f32) -> f32 {
         let Some((_, y, _, h)) = self.strand_rect(n) else {
             return 0.;
         };
-        let param = &self.arrange.strands.seen[n].place.param;
+        let seen = &self.arrange.strands.seen[n];
+        let param = &seen.place.param;
         let room = Self::strand_room(param);
+        let title = self.strand_title(seen);
+        let (y, h) = (y + title, h - title);
         let (low, high) = self.strand_reach(param);
         y + room + (h - 2. * room) * (1. - (v - low) / (high - low))
     }
-    fn strand_x(&self, at: u64) -> f32 {
+    pub(super) fn strand_x(&self, at: u64) -> f32 {
         let Some(f) = self.field() else { return 0. };
         f.x + f.w * ((at as f64 - self.start as f64) / self.span.max(1) as f64) as f32
     }
     /// The grid, or any frame while Shift makes everything finer.
-    fn strand_line(&self, frame: f64) -> u64 {
+    pub(super) fn strand_line(&self, frame: f64) -> u64 {
         let end = self.song();
         match self.midi.roll.mods.shift {
             true => (frame.round() as u64).min(end),
@@ -182,7 +196,7 @@ impl Studio {
         near.filter(|x| far(x) <= NEAR).unwrap_or(v)
     }
     /// The point of a lane under the pointer.
-    fn strand_near(&self, n: usize, x: f32, y: f32) -> Option<u64> {
+    pub(super) fn strand_near(&self, n: usize, x: f32, y: f32) -> Option<u64> {
         let p = &self.arrange.strands.seen[n].place;
         let points = self.strand_points(p.owner, &p.param);
         // Only those that can be that close are looked at.
@@ -206,7 +220,7 @@ impl Studio {
             .map(|f| f.1)
     }
     /// The lane at a height of the screen.
-    fn strand_at(&self, y: f32) -> Option<usize> {
+    pub(super) fn strand_at(&self, y: f32) -> Option<usize> {
         let seen = &self.arrange.strands.seen;
         (0..seen.len()).find(|n| {
             let open = !seen[*n].folded;
@@ -226,6 +240,7 @@ impl Studio {
             let (frame, v) = self.strand_spot(n, x, y);
             (n, self.strand_line(frame), self.strand_land(n, v, &[]))
         });
+        self.blocks_hover(n, x);
         let l = &self.arrange.strands;
         let marked = n.zip(l.mark).filter(|(n, _)| {
             let p = &l.seen[*n].place;
@@ -240,11 +255,11 @@ impl Studio {
 
     // ---------------------------------------------------------------- press
 
-    fn strand_place(&self, n: u16) -> Result<Place> {
+    pub(super) fn strand_place(&self, n: u16) -> Result<Place> {
         let seen = self.arrange.strands.seen.get(usize::from(n));
         Ok(seen.context("This lane is gone")?.place.clone())
     }
-    fn strand_hold(&mut self, how: How, at: Place, x: f32, y: f32) {
+    pub(super) fn strand_hold(&mut self, how: How, at: Place, x: f32, y: f32) {
         let l = &self.arrange.strands;
         self.arrange.strands.held = Some(Held {
             how,
@@ -255,6 +270,9 @@ impl Studio {
             was: vec![],
             chosen: l.chosen.clone(),
             mark: l.mark,
+            picked: l.blocks.picked.clone(),
+            block: 0,
+            chosen_block: false,
             moved: false,
             new: false,
             added: false,
@@ -323,6 +341,12 @@ impl Studio {
                 let p = self.strand_place(n)?;
                 self.strand_write_into(p.owner, &p.param)
             }
+            Part::Blocks(n) => {
+                let place = self.strand_place(n)?;
+                self.strand_select(place.owner);
+                self.strand_give(place);
+                self.strand_key(Key::Block(blocks::Deed::Mode))
+            }
             Part::Edge(n) => {
                 let place = self.strand_place(n)?;
                 let h = self.arrange.strands.seen[usize::from(n)].h;
@@ -373,6 +397,9 @@ impl Studio {
             return Ok(());
         }
         self.editable()?;
+        if self.blocky(&place) {
+            return self.blocks_begin(n, x, y);
+        }
         let (frame, v) = self.strand_spot(n, x, y);
         let at = self.strand_line(frame);
         let value = self.strand_land(n, v, &[]);
@@ -594,7 +621,11 @@ impl Studio {
 
     /// Put curves in the project as they are now, without a step to undo.
     fn strand_draft(&mut self, mut edits: Edits) {
-        let new = self.arrange.strands.held.as_ref().is_some_and(|h| h.new);
+        let held = self.arrange.strands.held.as_ref();
+        let new = held.is_some_and(|h| h.new);
+        // Blocks have to begin from what they were before the drag.
+        let from = held.map(|h| h.base.session.clone());
+        let from = from.filter(|s| edits.iter().any(|e| s.held(e.0, &e.1).is_some()));
         for (owner, param, points) in &mut edits {
             self.strand_fit(*owner, param, points);
             if *param == Param::Tempo {
@@ -602,12 +633,17 @@ impl Studio {
                 continue;
             }
             let points = std::mem::take(points);
-            if let Err(e) = auto::store(&mut self.now.session, *owner, param, points) {
+            let s = &mut self.now.session;
+            let done = match &from {
+                Some(from) => s.store_over(from, *owner, param, points),
+                None => auto::store(s, *owner, param, points),
+            };
+            if let Err(e) = done {
                 self.status = format!("{e:#}");
                 continue;
             }
-            if let Some(play) = self.play.as_ref().filter(|_| !new) {
-                play.curve(&self.now.session, *owner, param);
+            if !new {
+                self.strand_play(*owner, param);
             }
         }
     }
@@ -631,6 +667,9 @@ impl Studio {
             return;
         }
         h.moved = true;
+        if let How::Block(grip) = h.how {
+            return self.blocks_drag(grip, x, y);
+        }
         let (how, at, was) = (h.how.clone(), h.at.clone(), h.was.clone());
         let (chosen, mark) = (h.chosen.clone(), h.mark);
         let seen = &self.arrange.strands.seen;
@@ -652,6 +691,7 @@ impl Studio {
         let slow = if mods.shift { 0.1 } else { 1. };
         let one = |points| vec![(owner, param.clone(), points)];
         let edits: Edits = match how {
+            How::Block(_) => return,
             How::Press => {
                 if at.cover || dy.abs() < 5. {
                     return;
@@ -1053,6 +1093,7 @@ impl Studio {
                 }
                 return Ok(true);
             }
+            How::Block(grip) => return self.blocks_drop(h, grip),
             How::Press | How::Band(..) | How::Mark(_) => return Ok(true),
             _ => {}
         }
@@ -1098,6 +1139,10 @@ impl Studio {
             self.let_go();
             return true;
         }
+        if matches!(h.how, How::Block(_)) {
+            self.blocks_cancel(h);
+            return true;
+        }
         self.tempo_drafted();
         self.now = h.base;
         let l = &mut self.arrange.strands;
@@ -1137,6 +1182,9 @@ impl Studio {
                 let place = self.strand_place(n)?;
                 self.editable()?;
                 self.strand_give(place.clone());
+                if self.blocky(&place) {
+                    return self.blocks_menu(usize::from(n), x);
+                }
                 let l = &self.arrange.strands;
                 if l.mark.is_some() && l.tool == Tool::Range {
                     self.arrange.strands.drop_marks();

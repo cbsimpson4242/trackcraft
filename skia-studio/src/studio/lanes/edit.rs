@@ -52,6 +52,8 @@ pub enum Key {
     Kind(i32),
     Close,
     Escape,
+    /// Something about automation clips.
+    Block(blocks::Deed),
 }
 /// What an edit is about.
 enum Aim {
@@ -204,10 +206,8 @@ impl Studio {
             // The engine has to know a curve before it can follow it.
             return self.rebuild();
         }
-        if let Some(play) = &self.play {
-            for (owner, param) in curves {
-                play.curve(&self.now.session, owner, param);
-            }
+        for (owner, param) in curves {
+            self.strand_play(owner, param);
         }
         Ok(())
     }
@@ -590,6 +590,7 @@ impl Studio {
             Key::Fold => return self.strand_fold(&place),
             Key::Kind(d) => return self.strand_kind_step(&place, d),
             Key::Close => return self.strand_close(&place),
+            Key::Block(d) => return self.blocks_key(&place, d),
             Key::Escape => {
                 let l = &mut self.arrange.strands;
                 if l.pen.is_some() || l.mark.is_some() || !l.chosen.is_empty() {
@@ -1143,6 +1144,10 @@ impl Studio {
             Do::Again if d < 0 => return self.strand_ask(Ask::Times),
             Do::Again => return self.strand_key(Key::Duplicate),
             Do::Follow => return self.strand_carry(),
+            Do::Block(deed) => {
+                let deed = if d < 0 { deed.back() } else { deed };
+                return self.strand_key(Key::Block(deed));
+            }
         }
         Ok(())
     }
@@ -1207,6 +1212,9 @@ impl Studio {
         }
         let l = &self.arrange.strands;
         let p = l.at.as_ref()?;
+        if let Block(d) = k {
+            return self.blocks_refusal(p, d);
+        }
         let looks = matches!(
             k,
             Step(_)
@@ -1219,6 +1227,7 @@ impl Studio {
                 | Order(_)
                 | Size(_)
                 | Fold
+                | Kind(_)
                 | Close
                 | Escape
         );

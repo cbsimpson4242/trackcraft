@@ -395,9 +395,7 @@ impl Studio {
             // Playback goes by the map, which has been built again.
             return;
         }
-        if let Some(play) = &self.play {
-            play.curve(&self.now.session, owner, param);
-        }
+        self.strand_play(owner, param);
     }
     /// Store other points for the shown curve as an undo step. The same key
     /// again goes on with its last one.
@@ -806,8 +804,13 @@ impl Studio {
                 points
             }
         };
-        if auto::store(&mut self.now.session, owner, &param, points).is_ok() {
-            self.drag.as_mut().unwrap().changed = true;
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let from = &drag.base.session;
+        let s = &mut self.now.session;
+        if s.store_over(from, owner, &param, points).is_ok() {
+            drag.changed = true;
             self.curve_play(owner, &param);
         }
     }

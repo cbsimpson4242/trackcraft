@@ -88,6 +88,8 @@ struct Hand {
     param: Param,
     /// The curve before it was touched, and the control while it had none.
     original: Vec<Point>,
+    /// The project then, if automation clips lie in the lane.
+    before: Option<Box<Session>>,
     rest: f32,
     value: f32,
     /// Where the hand wants the setting itself, for a relative curve.
@@ -96,6 +98,9 @@ struct Hand {
     last: u64,
     trail: Trail,
     until: Option<Instant>,
+}
+fn blocks_in(s: &Session, owner: Owner, param: &Param) -> Option<Box<Session>> {
+    s.held(owner, param).map(|_| Box::new(s.clone()))
 }
 impl Hand {
     /// The original curve with what was written so far.
@@ -280,6 +285,7 @@ impl Studio {
             return;
         }
         let original = auto::points(&self.now.session, owner, &param).unwrap_or_default();
+        let before = blocks_in(&self.now.session, owner, &param);
         let rest = match &param {
             p if p.envelope() => 0.5,
             p => auto::read(&self.now.session, owner, p).unwrap_or(v),
@@ -298,6 +304,7 @@ impl Studio {
                 owner,
                 param: param.clone(),
                 original,
+                before,
                 rest,
                 value: v,
                 want: None,
@@ -421,6 +428,7 @@ impl Studio {
                 // The loop began again, and so does the curve.
                 let s = &self.now.session;
                 h.original = auto::points(s, h.owner, &h.param).unwrap_or_default();
+                h.before = blocks_in(s, h.owner, &h.param);
                 (h.from, h.last) = (at, at);
                 h.trail = Trail {
                     steps: h.trail.steps,
@@ -442,7 +450,12 @@ impl Studio {
                     curve: curve.clone(),
                 });
             }
-            let stored = auto::store(&mut self.now.session, h.owner, &h.param, curve).is_ok();
+            let s = &mut self.now.session;
+            let stored = match &h.before {
+                Some(from) => s.store_over(from, h.owner, &h.param, curve),
+                None => auto::store(s, h.owner, &h.param, curve),
+            }
+            .is_ok();
             let touch = self.strand_mode(h.owner) == 1;
             let keep = stored && !(touch && h.until.is_some_and(|t| now >= t));
             if !keep {
@@ -456,7 +469,7 @@ impl Studio {
     }
     fn hand_off(&self, h: &Hand) {
         if let Some(play) = &self.play {
-            play.curve(&self.now.session, h.owner, &h.param);
+            self.strand_play(h.owner, &h.param);
             play.touch(h.owner, &h.param, None);
         }
     }

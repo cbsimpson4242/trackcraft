@@ -42,7 +42,7 @@ fn relative_curves_are_exchanged_as_what_they_come_to() -> Result<()> {
     let path = dir.path().join("a.dawproject");
     let mut report = Report::default();
     write(&s, "A song", &path, &Progress::default(), &mut report)?;
-    assert!(format!("{:?}", report.0).contains("the curve that it comes to"));
+    assert!(format!("{:?}", report.0).contains("the curve that they come to"));
     let back = round(&s, dir.path(), |_| {})?.session;
     let curve = points(&back, track, &Param::Volume).unwrap();
     for (at, want) in [(0, 0.1), (48_000, 0.2), (60_000, 0.425), (96_000, 0.5)] {

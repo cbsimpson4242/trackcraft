@@ -131,7 +131,7 @@ pub fn write(
 pub(in crate::session::interchange) fn plainly(s: &Session, report: &mut Report) -> Session {
     match s.flattened() {
         Some(s) => {
-            report.rough("Automation that moves or scales a value is written as the curve that it comes to");
+            report.rough("Automation clips, and automation that moves or scales a value, are written as the curve that they come to");
             s
         }
         None => s.clone(),

@@ -2308,8 +2308,21 @@ pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
         _ => None,
     }
 }
-/// Store a curve, adding it if needed.
-pub fn store(s: &mut Session, owner: Owner, param: &Param, mut points: Vec<Point>) -> Result<()> {
+/// Store a curve, adding it if needed. Where automation clips lie in its lane,
+/// it goes into them.
+pub fn store(s: &mut Session, owner: Owner, param: &Param, points: Vec<Point>) -> Result<()> {
+    if s.absorb(owner, param, &points)? {
+        return Ok(());
+    }
+    store_whole(s, owner, param, points)
+}
+/// The same without regard to what the curve is made of.
+pub(crate) fn store_whole(
+    s: &mut Session,
+    owner: Owner,
+    param: &Param,
+    mut points: Vec<Point>,
+) -> Result<()> {
     if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
         return song::store(s, &points);
     }
@@ -2427,6 +2440,7 @@ fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
 /// Drop a curve. The envelopes stay, but empty, and the tempo stays the first
 /// one.
 pub fn remove(s: &mut Session, owner: Owner, param: &Param) {
+    s.drop_blocks(owner, param);
     if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
         let _ = song::store(s, &[]);
         return;
@@ -2550,6 +2564,8 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
             if first.is_some_and(|at| at > 0) {
                 all.retain(|p| Some(p.at) >= first);
             }
+            // Rounds that differ are not the blocks that they were made of.
+            s.drop_blocks(owner, &param);
             store(s, owner, &param, all)?;
         }
     }

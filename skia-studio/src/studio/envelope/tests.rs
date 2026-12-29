@@ -264,10 +264,12 @@ fn the_chooser_filters_adds_and_removes_curves() -> Result<()> {
         a.curve_key(Key::Erase, false)?;
     }
     a.curve_refresh();
-    // Settings that have a curve by now can have others laid over it.
-    let mut items = a.curve_page().chooser.clone().unwrap().items;
-    items.retain(|i| !(i.name.ends_with("offset") || i.name.ends_with("scale")));
-    assert_eq!(items.len(), all);
+    // A setting that is on the page by now can have others laid over its curve.
+    let items = a.curve_page().chooser.clone().unwrap().items;
+    let size = |i: &&Item| i.name.starts_with("Size ");
+    let more: Vec<_> = items.iter().filter(size).map(|i| &i.name).collect();
+    assert_eq!(more, ["Size ± offset", "Size × scale"]);
+    assert_eq!(items.len(), all + more.len());
     keys(&mut a, &[Key::Escape])?;
     assert!(!a.choosing());
     // A bus has its own list.
