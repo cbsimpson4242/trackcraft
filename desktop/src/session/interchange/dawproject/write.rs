@@ -1317,6 +1317,7 @@ impl<'a> Export<'a> {
                     Mode::Mix => "mix",
                     Mode::Voice => "voice",
                     Mode::Light => "light",
+                    Mode::Cycle => "cycle",
                 },
             );
         }

@@ -7,7 +7,7 @@
 use super::{
     onsets::{analyze, Analysis, Tempo},
     stretch::{
-        at, tracker::listen, Feed, Mode, Part, Progress, Recipe, Renderer, Style, Tail,
+        at, tracker::listen, Feed, Knob, Mode, Part, Progress, Recipe, Renderer, Style, Tail,
     },
     *,
 };
@@ -104,6 +104,8 @@ pub enum Edit {
     Fade(u16),
     /// Onset sensitivity from 0 to 100.
     Sense(u8),
+    /// A setting that one of the modes has for itself.
+    Knob(Knob),
     /// Play the clip backwards, or forwards again.
     Reverse,
     /// Move onsets this many percent of the way to the grid, in beats.
@@ -844,6 +846,12 @@ impl Warp {
             Edit::Tail(tail) => self.style.tail = tail,
             Edit::Fade(ms) => self.style.fade = ms.min(2000),
             Edit::Sense(sense) => self.style.sense = sense.min(100),
+            Edit::Knob(knob) => {
+                let mut style = self.style;
+                style.turn(knob);
+                ensure!(style.valid(), "Out of range");
+                self.style = style;
+            }
             Edit::Reverse => {
                 let k = self
                     .mirror

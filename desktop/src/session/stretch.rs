@@ -16,12 +16,14 @@ use std::{
 };
 
 pub(super) mod cells;
+mod cyclic;
 mod periods;
 mod pieces;
 mod similar;
 pub(super) mod tracker;
 mod vocoder;
 use cells::Cell;
+pub use cyclic::Loop;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -41,9 +43,11 @@ pub enum Mode {
     Voice,
     /// Long copies, joined where the waveform is alike.
     Light,
+    /// A short window that repeats as it moves on.
+    Cycle,
 }
 impl Mode {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Stretch,
         Self::Raw,
         Self::Slice,
@@ -51,6 +55,7 @@ impl Mode {
         Self::Mix,
         Self::Voice,
         Self::Light,
+        Self::Cycle,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -61,6 +66,7 @@ impl Mode {
             Self::Mix => "Mix",
             Self::Voice => "Voice",
             Self::Light => "Light",
+            Self::Cycle => "Cycle",
         }
     }
     /// What it suits, in one line.
@@ -73,6 +79,7 @@ impl Mode {
             Self::Mix => "Songs and chords. Slow to render",
             Self::Voice => "One voice or line. Formants stay",
             Self::Light => "Many clips at once. Quick to render",
+            Self::Cycle => "An effect. Loops a short window",
         }
     }
     /// Pitch can follow a curve.
@@ -151,6 +158,9 @@ pub struct Style {
     /// Onset sensitivity from 0 to 100.
     #[serde(default = "usual_sense")]
     pub sense: u8,
+    /// The repeated window of Cycle.
+    #[serde(default, skip_serializing_if = "is")]
+    pub cycle: Loop,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -160,6 +170,7 @@ impl Default for Style {
             tail: Tail::Silent,
             fade: 5,
             sense: 50,
+            cycle: Loop::default(),
         }
     }
 }
@@ -167,17 +178,39 @@ impl Style {
     pub(super) fn valid(&self) -> bool {
         self.fade <= 2000
             && self.sense <= 100
+            && self.cycle.valid()
 
     }
     /// Says something that versions with the first four modes cannot read.
     pub(super) fn added(&self) -> bool {
-        self.mode.added()
+        self.mode.added() || !is(&self.cycle)
     }
     /// For clips that have not been warped before.
     pub fn fresh() -> Self {
         Self {
             mode: Mode::Stretch,
             ..Self::default()
+        }
+    }
+}
+
+/// One setting of a mode of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Knob {
+    /// Tenths of a millisecond. The cycle no longer has a note.
+    Length(u16),
+    Note(Option<u8>),
+    /// Percent of a cycle.
+    Blend(u8),
+    Follow(bool),
+}
+impl Style {
+    pub fn turn(&mut self, knob: Knob) {
+        match knob {
+            Knob::Length(x) => (self.cycle.length, self.cycle.note) = (x, None),
+            Knob::Note(x) => self.cycle.note = x,
+            Knob::Blend(x) => self.cycle.blend = x,
+            Knob::Follow(x) => self.cycle.follow = x,
         }
     }
 }
@@ -1027,8 +1060,12 @@ impl Recipe {
             any: &any,
             paced,
         };
-        let pins = cells::pins(anchors, &heard, false);
-        self.cells = cells::cells(&pins, &strong, &self.taste());
+        let sliced = self.style.mode == Mode::Cycle;
+        let pins = cells::pins(anchors, &heard, sliced);
+        self.cells = match sliced {
+            true => cells::slices(&pins),
+            false => cells::cells(&pins, &strong, &self.taste()),
+        };
         self.cells.iter().map(Cell::part).collect()
     }
     fn taste(&self) -> cells::Taste {
@@ -1254,6 +1291,7 @@ impl Renderer {
                 self.voice(recipe, cell, voice, progress, emit)
             }
             Mode::Light => self.light(recipe, recipe.cell(part).context("Missing cell")?, emit),
+            Mode::Cycle => self.cycle(recipe, recipe.cell(part).context("Missing cell")?, emit),
         }
     }
 

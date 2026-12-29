@@ -231,7 +231,8 @@ impl Session {
             | Edit::Formants(_)
             | Edit::Tail(_)
             | Edit::Fade(_)
-            | Edit::Sense(_) => {
+            | Edit::Sense(_)
+            | Edit::Knob(_) => {
                 self.warp_on(t, &mut events, &all, zero, progress, |_| {
                     Ok(vec![edit.clone()])
                 })?;
