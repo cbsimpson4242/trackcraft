@@ -767,6 +767,9 @@ impl Studio {
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
             }
+            if let Action::Touch(part) = hit.action {
+                return self.touch_press(part, x, y);
+            }
             if hit.action == Action::Patch(patch::Part::Canvas) {
                 self.patch_point(x, y);
             }

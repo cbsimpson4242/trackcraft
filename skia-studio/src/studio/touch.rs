@@ -17,12 +17,19 @@ use std::time::Duration;
 
 #[path = "touch/aim.rs"]
 mod aim;
+#[path = "touch/board.rs"]
+pub mod board;
+#[path = "touch/edges.rs"]
+mod edges;
 #[path = "touch/glass.rs"]
 mod glass;
 #[path = "touch/grips.rs"]
 mod grips;
 #[path = "touch/page.rs"]
 mod page;
+#[cfg(test)]
+#[path = "touch/play_tests.rs"]
+mod play_tests;
 #[cfg(test)]
 #[path = "touch/sizes.rs"]
 mod sizes;
@@ -34,6 +41,16 @@ mod views;
 
 /// A finger that uses the pointer tool waits this long for a second one.
 const LEAD: Duration = Duration::from_millis(90);
+
+/// Buttons and places that only this file knows. Everything else that is made
+/// for fingers is a registered command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The keys and pads of their page.
+    Board,
+    /// What lies there.
+    Shape(settings::Board),
+}
 
 /// What a contact came down on.
 #[derive(Clone, Copy, Debug)]
@@ -64,8 +81,16 @@ struct Lone {
     id: Id,
     off: (f32, f32),
     from: (f32, f32),
+    /// Where it is by now.
+    at: (f32, f32),
     /// The state before it, for a gesture that was not meant.
     before: Before,
+}
+#[derive(Clone, Debug)]
+pub struct Carried {
+    id: Id,
+    pub path: PathBuf,
+    pub at: (f32, f32),
 }
 /// The project and the view before a gesture.
 #[derive(Clone, Copy)]
@@ -84,6 +109,11 @@ pub struct Touch {
     now: Duration,
     spots: Vec<Spot>,
     lone: Option<Lone>,
+    /// When the view last went on below a finger at its edge.
+    edged: Duration,
+    edge_rest: f32,
+    /// A file of the library on its way to where the finger lifts.
+    carries: Option<Carried>,
     grips: grips::Grips,
     view: views::Moving,
     glass: Option<glass::Glass>,
@@ -199,6 +229,7 @@ impl Studio {
         let all = self.touch.gestures.tick(now);
         let done = self.touch_all(all);
         self.touch_run_on();
+        self.touch_edges();
         self.glass_tick();
         self.grip_rests();
         done
@@ -229,7 +260,9 @@ impl Studio {
         let Some((hit, at)) = self.touch_aim(c) else {
             return Claim::Nothing;
         };
+        let pad = hit.action == Action::Patch(patch::Part::Canvas) && self.pad_at(at).is_some();
         let what = match self.touch_what(&hit) {
+            _ if pad => What::Grip,
             What::Tool(_) | What::List(_) if caught => What::Caught,
             what => what,
         };
@@ -242,6 +275,8 @@ impl Studio {
         });
         use crate::touch::gestures::One;
         match what {
+            // They sound beside a pen as well, if they are far enough from it.
+            What::Grip if hit.action == Action::Touch(Part::Board) => Claim::Aside,
             What::Grip => Claim::Control,
             What::Button => Claim::Surface(self.touch.own(), One::Use(Duration::ZERO)),
             What::List(view) => Claim::Surface(view.number(), One::Scroll),
@@ -335,6 +370,11 @@ impl Studio {
         let done = done.and(self.release());
         self.wave_clicks(1);
         self.hover = None;
+        if let (Tool(i), true) = (s.hit.action, contact.kind == Kind::Finger && done.is_ok()) {
+            if let Some(path) = self.library_row(i) {
+                return self.library_tap(&path);
+            }
+        }
         done
     }
     fn touch_begin(&mut self, s: Spot, now: &Contact) -> Result<()> {
@@ -345,6 +385,7 @@ impl Studio {
             id: s.id,
             off: s.off,
             from: s.at,
+            at: s.at,
             before: self.touch_before(),
         });
         self.motion(s.at.0, s.at.1);
@@ -357,12 +398,19 @@ impl Studio {
         Ok(())
     }
     fn touch_follow(&mut self, c: &Contact) {
-        if let Some(l) = self.touch.lone.as_ref().filter(|l| l.id == c.id) {
+        if let Some(t) = self.touch.carries.as_mut().filter(|t| t.id == c.id) {
+            t.at = (c.x, c.y);
+        }
+        if let Some(l) = self.touch.lone.as_mut().filter(|l| l.id == c.id) {
             let (x, y) = (c.x + l.off.0, c.y + l.off.1);
+            l.at = (x, y);
             self.motion(x, y);
         }
     }
     fn touch_end(&mut self, c: &Contact) -> Result<()> {
+        if let Some(t) = self.touch.carries.take_if(|t| t.id == c.id) {
+            return self.touch_drops(t);
+        }
         if self.touch.lone.take_if(|l| l.id == c.id).is_none() {
             return Ok(());
         }
@@ -379,8 +427,37 @@ impl Studio {
                 self.touch_ask(&s);
                 Ok(())
             }
+            Some(s) if s.what == What::List(views::View::Pages) => {
+                let row = match s.hit.action {
+                    Tool(i) => self.library_row(i),
+                    _ => None,
+                };
+                self.touch.carries = row.map(|path| Carried {
+                    id: c.id,
+                    path,
+                    at: (c.x, c.y),
+                });
+                Ok(())
+            }
             _ => Ok(()),
         }
+    }
+    /// A file goes where it is let go of, as one from another program does. Over
+    /// the list that it came from it stays there.
+    fn touch_drops(&mut self, t: Carried) -> Result<()> {
+        let list = |h: &Hit| matches!(h.action, Tool(_));
+        let top = self.hits.iter().filter(|h| list(h)).map(|h| h.y).fold(f32::MAX, f32::min);
+        if t.at.1 >= top - self.touch.mm(5.) {
+            self.status = "Drag it up to the tracks to add it".into();
+            return Ok(());
+        }
+        self.motion(t.at.0, t.at.1);
+        self.hover = None;
+        self.offer(&t.path)
+    }
+    /// The file under a finger, for the picture.
+    pub fn touch_carries(&self) -> Option<&Carried> {
+        self.touch.carries.as_ref()
     }
     /// Tell what is under a finger that rests, as a pointer does that stays.
     fn touch_ask(&mut self, s: &Spot) {
@@ -390,6 +467,13 @@ impl Studio {
     /// A card says what the control under the finger does.
     pub fn touch_asks(&self) -> bool {
         self.touch.asks.is_some()
+    }
+    /// A button of these pages, for the mouse as well.
+    pub(super) fn touch_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
+        match part {
+            Part::Board => self.piano_press(piano::Part::Keys, x, y),
+            Part::Shape(shape) => self.board_shape(shape),
+        }
     }
     fn touch_before(&self) -> Before {
         Before {
@@ -402,6 +486,7 @@ impl Studio {
     /// Take back what a contact has begun, as it was one of two or the hand
     /// beside a pen. Nothing of it stays, not even as a step to do again.
     fn touch_undo(&mut self, id: Id) -> Result<()> {
+        self.touch.carries.take_if(|t| t.id == id);
         let Some(l) = self.touch.lone.take_if(|l| l.id == id) else {
             return Ok(());
         };

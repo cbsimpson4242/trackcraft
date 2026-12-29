@@ -52,6 +52,11 @@ enum Held {
     Gate(usize, usize),
     /// The finger is the pointer from the moment it comes down.
     Pointer,
+    /// It holds a point on the graph of a device, or a pad of a patch.
+    Point(device::Point),
+    Pad(u16),
+    /// It plays a note.
+    Key(super::board::Play),
 }
 #[derive(Clone, Debug)]
 struct Grip {
@@ -71,10 +76,19 @@ pub(super) struct Grips {
     /// The last tap on a control: a second one puts it back.
     tapped: Option<(Duration, Action)>,
     heard: Option<Instant>,
+    /// The project before the points of a device were moved.
+    base: Option<Revision>,
 }
 impl Grips {
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
+    }
+    /// Fingers that play a note.
+    pub fn plays(&self) -> impl Iterator<Item = (super::board::Play, Contact)> + '_ {
+        self.all.iter().filter_map(|g| match g.held {
+            Held::Key(p) => Some((p, g.last)),
+            _ => None,
+        })
     }
 }
 
@@ -112,6 +126,9 @@ impl Studio {
     }
     /// Whether a finger holds this instead of clicking or dragging it.
     pub(super) fn touch_grips(&self, hit: &Hit) -> bool {
+        if let Action::Piano(piano::Part::Keys) | Action::Touch(Part::Board) = hit.action {
+            return true;
+        }
         let mods = self.midi.roll.mods;
         let other = mods.ctrl || mods.alt || self.sway.assign || self.commenting();
         if other && !matches!(hit.action, Grid(_)) {
@@ -119,7 +136,8 @@ impl Studio {
         }
         match hit.action {
             Grid(Slot::Cell(..) | Slot::Play(..) | Slot::Scene(_) | Slot::Group(..)) => true,
-            Roll(Part::Keys | Part::TimeBar | Part::PitchBar)
+            Device(device::Part::Handle(_)) => true,
+            Roll(roll::Part::Keys | roll::Part::TimeBar | roll::Part::PitchBar)
             | Wave(clip::Part::Bar)
             | Action::Event(events::Part::Bar)
             | Grid(Slot::Across | Slot::Down)
@@ -160,6 +178,12 @@ impl Studio {
         let on = |g: &Grip| matches!(g.held, Held::Turn { action, .. } if action == s.hit.action);
         let held = match s.hit.action {
             a if all.iter().any(on) => Held::Fine(a),
+            a @ (Action::Piano(piano::Part::Keys) | Action::Touch(Part::Board)) => {
+                match self.board_down(a, &c) {
+                    Some(play) => Held::Key(play),
+                    None => return Ok(()),
+                }
+            }
             Grid(part @ (Slot::Cell(i, j) | Slot::Play(i, j))) => match self.slot_gates(i, j) {
                 true => {
                     self.slot_press(i, j, true)?;
@@ -167,6 +191,17 @@ impl Studio {
                 }
                 false => Held::Slot(part),
             },
+            Device(device::Part::Handle(i)) => {
+                let base = self.now.clone();
+                let point = self.point_take(i, s.at)?;
+                self.touch.grips.base.get_or_insert(base);
+                Held::Point(point)
+            }
+            Action::Patch(patch::Part::Canvas) => {
+                let id = self.pad_at(s.at).context("This pad is gone")?;
+                self.pad_move(id, s.at)?;
+                Held::Pad(id)
+            }
             Grid(part @ (Slot::Scene(_) | Slot::Group(..))) => Held::Slot(part),
             a => match self.grip_way(&s.hit) {
                 Some(way) => {
@@ -192,6 +227,7 @@ impl Studio {
                         id: c.id,
                         off: s.off,
                         from: s.at,
+                        at: s.at,
                         before: self.touch_before(),
                     });
                     self.wave_clicks(1);
@@ -230,7 +266,7 @@ impl Studio {
         let mut g = self.touch.grips.all[n].clone();
         let far = (c.x - g.first.x).hypot(c.y - g.first.y);
         let slop = match g.held {
-            Held::Turn { .. } => SETTLES,
+            Held::Turn { .. } | Held::Point(_) | Held::Pad(_) => SETTLES,
             _ => crate::touch::gestures::SLOP,
         };
         let begins = !g.moved && far >= self.touch.mm(slop);
@@ -246,7 +282,9 @@ impl Studio {
             was.y = g.first.y + (c.y - g.first.y) * share;
         }
         let done = match &mut g.held {
-            Held::Turn { .. } if !g.moved => Ok(()),
+            Held::Turn { .. } | Held::Point(_) | Held::Pad(_) if !g.moved => Ok(()),
+            Held::Point(p) => self.point_move(p, (c.x + g.off.0, c.y + g.off.1)),
+            Held::Pad(id) => self.pad_move(*id, (c.x + g.off.0, c.y + g.off.1)),
             Held::Turn {
                 action,
                 aim,
@@ -278,6 +316,10 @@ impl Studio {
             }
             Held::Pointer => {
                 self.touch_follow(&c);
+                Ok(())
+            }
+            Held::Key(play) => {
+                self.board_move(g.hit.action, play, &c);
                 Ok(())
             }
             Held::Slot(_) | Held::Fine(_) | Held::Gate(..) => Ok(()),
@@ -385,6 +427,27 @@ impl Studio {
                 }
             }
             Held::Gate(i, j) => self.slot_press(i, j, false),
+            Held::Key(_) => {
+                self.board_up(&c);
+                Ok(())
+            }
+            Held::Point(_) => {
+                let more = |g: &Grip| matches!(g.held, Held::Point(_));
+                match self.touch.grips.all.iter().any(more) {
+                    true => Ok(()),
+                    false => match self.touch.grips.base.take() {
+                        Some(base) => self.points_done(base),
+                        None => Ok(()),
+                    },
+                }
+            }
+            Held::Pad(_) => {
+                let more = |g: &Grip| matches!(g.held, Held::Pad(_));
+                match self.touch.grips.all.iter().any(more) {
+                    true => Ok(()),
+                    false => self.pads_done(),
+                }
+            }
             Held::Slot(part) if lifted && !g.moved => {
                 self.focus_panel();
                 self.grid_do(part)
@@ -494,6 +557,7 @@ impl Studio {
             id: g.id,
             off: g.off,
             from: (x, y),
+            at: (x, y),
             before: self.touch_before(),
         });
         let last = g.last;

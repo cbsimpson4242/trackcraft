@@ -34,6 +34,10 @@ impl Studio {
             tool("Fingers", "Knobs", s.turn.name(), false),
             tool("Fingers", "Dots in an inch", dots, s.dots != 0),
             tool("Fingers", "Back to settings", self.key_text("go.settings"), false),
+            tool("Keys page", "Layout", s.board.name(), false),
+            tool("Keys page", "Slides", on(s.slides), s.slides),
+            tool("Keys page", "Velocity", s.strike.name(), false),
+            tool("Keys page", "Open", self.key_text("go.keys"), false),
         ]
     }
     pub(in crate::studio) fn touch_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -45,6 +49,10 @@ impl Studio {
             (_, "Knobs") => self.prefer(|s| s.turn.step(d)),
             (_, "Dots in an inch") => self.prefer(|s| s.dots = turn(&DOTS, s.dots, d)),
             (_, "Back to settings") => return self.open_settings(),
+            (_, "Layout") => return self.board_step(d),
+            (_, "Slides") => return self.board_slides(),
+            (_, "Velocity") => return self.board_strike(d),
+            (_, "Open") => return self.action(Action::Tab(Tab::Tools(board::KEYS))),
             _ => anyhow::bail!("Control changed"),
         }
         if let Some(t) = self.touch_tools().into_iter().nth(k) {

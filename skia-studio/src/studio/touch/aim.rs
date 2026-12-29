@@ -26,7 +26,7 @@ pub(super) fn ground(a: Action) -> bool {
         ),
         Roll(part) => matches!(
             part,
-            Part::Grid | Part::Panel | Part::Velocity | Part::Release | Part::Feel | Part::Ruler
+            roll::Part::Grid | roll::Part::Panel | roll::Part::Velocity | roll::Part::Release | roll::Part::Feel | roll::Part::Ruler
         ),
         Wave(part) => matches!(
             part,
@@ -154,7 +154,7 @@ impl Studio {
             | Action::Tempo(pace::Part::Graph | pace::Part::Strip)
             | Seek => What::Tool(View::Lanes),
             Curve => What::Tool(View::Lanes),
-            Roll(Part::Grid | Part::Velocity | Part::Release | Part::Feel | Part::Ruler) => {
+            Roll(roll::Part::Grid | roll::Part::Velocity | roll::Part::Release | roll::Part::Feel | roll::Part::Ruler) => {
                 What::Tool(View::Notes)
             }
             Wave(
@@ -182,7 +182,7 @@ fn button(a: Action) -> bool {
         Play | Stop | Loop | Record | Save | Export | Undo | Redo | Snap | New | Browse => true,
         ZoomIn | ZoomOut | Fit | Split | Duplicate | Delete | ScrollUp | ScrollDown => true,
         Previous | Next | Mute(_) | Solo(_) | ToggleFx(_) | Tool(_) | Cell(_) => true,
-        Roll(Part::Do(_) | Part::Tools(_) | Part::RowMute(_)) => true,
+        Roll(roll::Part::Do(_) | roll::Part::Tools(_) | roll::Part::RowMute(_)) => true,
         Wave(clip::Part::Do(_)) | Action::Event(events::Part::Do(_)) => true,
         Auto(envelope::Part::Do(_) | envelope::Part::Lane(_)) => true,
         Action::Hand(part) => !matches!(part, tools::Part::Strip),
@@ -190,6 +190,7 @@ fn button(a: Action) -> bool {
         Grid(part) => !matches!(part, launch::Part::Across | launch::Part::Down),
         Action::Project(part) => !matches!(part, projects::Part::Tab(_)),
         Action::Piano(part) => part != piano::Part::Keys,
+        Action::Touch(part) => part != Part::Board,
         Device(device::Part::Power(_) | device::Part::Scroll(_)) => true,
         Strip(part) => {
             use mixer::Part as M;

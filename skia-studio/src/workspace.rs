@@ -45,6 +45,8 @@ mod hands;
 mod fingers;
 #[path = "workspace/hosted.rs"]
 mod hosted;
+#[path = "workspace/keys_page.rs"]
+mod keys_page;
 #[path = "workspace/inspector.rs"]
 mod inspector;
 #[path = "workspace/instrument.rs"]
@@ -124,6 +126,7 @@ const HELP: usize = 7;
 const LAUNCHER: usize = 9;
 const CURVE: usize = 10;
 const PATCH: usize = 11;
+const KEYS: usize = crate::studio::touch::board::KEYS;
 const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI, 3 shows notes.";
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -134,6 +137,7 @@ const NAMES: [&str; 12] = [
 /// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     window(d, v, w, h);
+    fingers::carried(d, v, w);
     fingers::glass(d, v, w, h);
 }
 fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
@@ -1832,6 +1836,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
+        KEYS => return keys_page::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
             if let Some(n) = v.note.as_ref().filter(|n| notefx::draws(n)) {
                 return notefx::draw(d, v, n, w, y, h);
@@ -2310,6 +2315,7 @@ fn hint(a: Action) -> &'static str {
         Action::Strip(part) => mixer::describe(part),
         Action::Project(part) => tabs::describe(part),
         Action::Piano(part) => piano::describe(part),
+        Action::Touch(part) => fingers::describe(part),
         Action::Tempo(part) => tempo_lane::describe(part),
         Action::Inspect(part) => inspector::describe(part),
         Action::Hand(part) => hands::describe(part),

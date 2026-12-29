@@ -96,7 +96,7 @@ impl Sheet {
             Self::Patch => 11,
             Self::Modulators => modulation::PAGE,
             // Not a tool page.
-            Self::Audio => 13,
+            Self::Audio => 99,
         }
     }
     pub fn name(self) -> &'static str {
@@ -455,6 +455,10 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Fingers", "Knobs", "goes back one", "Turn a knob with a finger up and down, or around it"),
             ("Fingers", "Dots in an inch", "goes back one", "How fine the screen is. Automatic takes what the screen tells"),
             ("Fingers", "Back to settings", "=", "@go.settings"),
+            ("Keys page", "Layout", "goes back one", "Piano keys, pads in the key of the project, pads in fourths, or drum pads"),
+            ("Keys page", "Slides", "=", "@keys.slides"),
+            ("Keys page", "Velocity", "goes back one", "By the place on a key, by pressure where the screen has it, or that of the letters"),
+            ("Keys page", "Open", "=", "@go.keys"),
         ],
     ),
     (

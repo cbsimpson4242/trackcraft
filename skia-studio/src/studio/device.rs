@@ -15,6 +15,9 @@ use crate::audio::sound::{
 use envelope::Hold;
 use std::sync::Arc;
 
+#[path = "device/fingers.rs"]
+mod fingers;
+pub(in crate::studio) use fingers::Point;
 #[cfg(test)]
 #[path = "device_tests.rs"]
 mod tests;

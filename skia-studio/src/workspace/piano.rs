@@ -105,7 +105,12 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
     let kx = sx + 146. + 14.;
     let (ky, kw, kh) = (y + 7., x + w - 10. - kx, h - 13.);
     d.rect(kx - 2., ky - 2., kw + 4., kh + 4., 3., INK);
-    let keys = shape(s, kx, ky, kw, kh);
+    keyboard(d, v, &shape(s, kx, ky, kw, kh));
+    d.hit(Action::Piano(Part::Keys), kx, ky, kw, kh);
+}
+/// The keys themselves, here and on their page.
+pub(super) fn keyboard(d: &mut Draw<'_>, v: &View<'_>, keys: &crate::studio::piano::Keys) {
+    let (p, ky) = (v.piano, keys.y);
     let accent = current(v).map_or(RED, |(i, _)| hue(v, i));
     let (ux, uy) = d.unit();
     let all = keys.low..=keys.last();
@@ -152,5 +157,4 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
             );
         }
     }
-    d.hit(Action::Piano(Part::Keys), kx, ky, kw, kh);
 }

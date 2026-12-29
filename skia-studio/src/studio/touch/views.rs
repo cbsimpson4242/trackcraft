@@ -97,7 +97,7 @@ impl Moving {
     }
 }
 /// Whole steps of a size out of a movement, which keeps the rest.
-fn whole(rest: &mut f32, by: f32, size: f32) -> i32 {
+pub(super) fn whole(rest: &mut f32, by: f32, size: f32) -> i32 {
     *rest += by;
     let n = (*rest / size.max(1.)).trunc();
     *rest -= n * size.max(1.);
@@ -197,7 +197,12 @@ impl Studio {
                     let _ = self.curve_part(envelope::Part::Turn(n), 1);
                 }
             }
-            View::Pages => {}
+            View::Pages => {
+                // Sideways or up, whichever it is more of.
+                let by = if dx.abs() > dy.abs() { dx } else { dy };
+                let n = whole(&mut self.touch.view.rest.1, -by, 150.);
+                self.library_turn(n);
+            }
             View::Overlay => {
                 let n = whole(&mut self.touch.view.rest.1, dy, 78.);
                 if n != 0 {

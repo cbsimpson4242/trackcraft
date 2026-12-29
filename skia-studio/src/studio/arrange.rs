@@ -425,7 +425,7 @@ impl Arrange {
         .count()
     }
     /// The last first row that leaves no empty space below.
-    fn last(&self) -> usize {
+    pub(super) fn last(&self) -> usize {
         let mut left = self.room + 0.5;
         let rows = self.heights.iter().rev();
         let fit = rows

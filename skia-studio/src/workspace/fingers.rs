@@ -3,7 +3,7 @@
 //! a glass that enlarges a place where controls are too close to each other.
 //! The state is in `studio/touch.rs`.
 use super::*;
-use crate::touch::room::LEAST;
+use crate::{studio::touch::Part, touch::room::LEAST};
 
 /// Name in the upper half and keys in the lower one, or the name alone in a
 /// low row. Returns the middle of the name and the top of the keys.
@@ -116,4 +116,24 @@ pub(super) fn glass(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     };
     window(&mut inner, v, w, h);
     d.restore();
+}
+pub(super) fn describe(part: Part) -> &'static str {
+    match part {
+        Part::Board => "Play with up to ten fingers. Lower on a key is louder",
+        Part::Shape(_) => "Show these keys or pads",
+    }
+}
+/// The file that a finger carries out of the library, above that finger.
+pub(super) fn carried(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
+    let Some(c) = v.studio.touch_carries() else {
+        return;
+    };
+    let name = c.path.file_name().unwrap_or_default().to_string_lossy();
+    let name = fit(d, &name, 12., 260.);
+    let tw = d.measure(&name, 12.) + 24.;
+    let x = d.px((c.at.0 - tw / 2.).clamp(8., (w - tw - 8.).max(8.)));
+    let y = d.py((c.at.1 - 64.).max(8.));
+    d.bezel(x - 1., y - 1., tw + 2., 32., 6., INK, INK);
+    d.bezel(x, y, tw, 30., 5., HOT, PANEL);
+    d.center(x + tw / 2., y + 15., 12., &name, TEXT);
 }

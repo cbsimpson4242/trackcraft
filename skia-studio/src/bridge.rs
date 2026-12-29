@@ -8,7 +8,7 @@ use crate::{
         device, envelope, events, inspector, launch, layout, mixer, modulation, pace, patch, piano,
         projects,
         roll::{self, Part},
-        sampler, tools,
+        sampler, tools, touch,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,8 @@ pub enum Action {
     Strip(mixer::Part),
     Project(projects::Part),
     Piano(piano::Part),
+    /// What is only there for fingers.
+    Touch(touch::Part),
     Tempo(pace::Part),
     Tool(usize),
     /// A pad or zone on an instrument page.

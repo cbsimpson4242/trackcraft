@@ -29,7 +29,7 @@ macro_rules! choices {
         #[serde(rename_all = "kebab-case")]
         pub enum $name { $($(#[$d])* $v),* }
         impl $name {
-            pub(super) const ALL: &'static [Self] = &[$(Self::$v),*];
+            pub const ALL: &'static [Self] = &[$(Self::$v),*];
             pub fn name(self) -> &'static str {
                 match self { $(Self::$v => $text),* }
             }
@@ -113,6 +113,27 @@ choices! {
         Round "Around it",
     }
 }
+choices! {
+    /// What lies on the page with keys.
+    Board {
+        #[default] Piano "Piano keys",
+        /// Only the notes of the project's key.
+        Scale "Pads in the key",
+        /// Every note, with rows a fourth apart.
+        Fourths "Pads in fourths",
+        Kit "Drum pads",
+    }
+}
+choices! {
+    /// Where the velocity of a touched key comes from.
+    Strike {
+        #[default] Place "By place",
+        /// Of screens that report it. By place on others.
+        Pressure "By pressure",
+        /// The velocity of the letters.
+        Even "Even",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
 pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -153,6 +174,10 @@ pub struct Settings {
     pub dots: u16,
     /// A tap between two small controls enlarges them.
     pub glass: bool,
+    /// The page with keys: what lies on it, and what a finger does there.
+    pub board: Board,
+    pub strike: Strike,
+    pub slides: bool,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -182,6 +207,9 @@ impl Default for Settings {
             turn: Default::default(),
             dots: 0,
             glass: true,
+            board: Default::default(),
+            strike: Default::default(),
+            slides: true,
             other: Map::new(),
         }
     }
