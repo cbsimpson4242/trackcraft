@@ -71,6 +71,22 @@ impl Bar {
     }
 }
 
+/// The button that is held down. It acts where it is let go, and what was
+/// dragged there from the page does not press it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Press(Option<Button>);
+impl Press {
+    pub fn down(&mut self, at: Place) {
+        self.0 = match at {
+            Place::Button(b) => Some(b),
+            _ => None,
+        };
+    }
+    pub fn up(&mut self, at: Place) -> Option<Button> {
+        self.0.take().filter(|b| at == Place::Button(*b))
+    }
+}
+
 /// The bars by the number of their window, for the answer to the desktop.
 static BARS: Mutex<BTreeMap<u32, Bar>> = Mutex::new(BTreeMap::new());
 fn bars() -> std::sync::MutexGuard<'static, BTreeMap<u32, Bar>> {
@@ -176,5 +192,23 @@ mod tests {
         let bar = Bar::new((1000, 700), 1., true);
         assert_eq!(bar.at(999, 0), Place::Button(Button::Close));
         assert_eq!(bar.at(0, 400), Place::Page);
+    }
+    #[test]
+    fn a_button_acts_only_where_it_was_pressed() {
+        let (close, other) = (
+            Place::Button(Button::Close),
+            Place::Button(Button::Minimise),
+        );
+        let mut p = Press::default();
+        // Something from the page is let go on it.
+        p.down(Place::Page);
+        assert_eq!(p.up(close), None);
+        p.down(close);
+        assert_eq!(p.up(close), Some(Button::Close));
+        assert_eq!(p.up(close), None);
+        for elsewhere in [Place::Page, Place::Title, other] {
+            p.down(close);
+            assert_eq!(p.up(elsewhere), None);
+        }
     }
 }

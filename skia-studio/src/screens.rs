@@ -43,6 +43,7 @@ struct Glass {
     dense: f32,
     /// A title bar that the program draws, and where the pointer was last.
     bar: Option<frame::Bar>,
+    press: frame::Press,
     mouse: (i32, i32),
     /// Where it would be, on a system that does not tell where it is.
     home: Option<(i32, i32)>,
@@ -298,6 +299,7 @@ impl Screens {
             unit,
             dense,
             bar: None,
+            press: frame::Press::default(),
             mouse: (-1, -1),
             home: self.wayland.then(|| window.position()),
             surface: Some(surface),
@@ -509,8 +511,13 @@ impl Screens {
                 let held = mousestate.left() || mousestate.middle();
                 !held && !matches!(bar.at(x, y), frame::Place::Page)
             }
-            Event::MouseButtonDown { x, y, .. } => {
+            Event::MouseButtonDown {
+                mouse_btn, x, y, ..
+            } => {
                 g.mouse = (x, y);
+                if mouse_btn == MouseButton::Left {
+                    g.press.down(bar.at(x, y));
+                }
                 !matches!(bar.at(x, y), frame::Place::Page)
             }
             Event::MouseButtonUp {
@@ -519,7 +526,7 @@ impl Screens {
                 y,
                 ..
             } => {
-                let frame::Place::Button(b) = bar.at(x, y) else {
+                let Some(b) = g.press.up(bar.at(x, y)) else {
                     return false;
                 };
                 match b {
