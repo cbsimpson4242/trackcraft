@@ -704,6 +704,7 @@ impl Modulator {
                 r.id != 0
                     && self.routes[..i].iter().all(|x| x.id != r.id)
                     && (-1. ..=1.).contains(&r.amount)
+                    && r.to.layer().is_none()
                     && (r.output as usize) < count
                     && r.label.chars().count() <= 200
             })
@@ -1495,6 +1496,7 @@ pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
         Param::Global(_) => {
             Some("Modulators read the knobs of the project. A curve or a controller moves them")
         }
+        Param::Over(..) => Some("Modulators move the setting itself, on top of all of its curves"),
         _ => automation::fixed(s, owner, to),
     }
 }

@@ -58,7 +58,7 @@ pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
 
 /// Let the address of a send follow its bus. False if there is none.
 fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
-    if let Param::Send(x) = param {
+    if let Param::Send(x) = param.base_mut() {
         match bus(*x) {
             Some(new) => *x = new,
             None => return false,

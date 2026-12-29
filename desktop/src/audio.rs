@@ -444,6 +444,8 @@ impl Graph {
         param: &automation::Param,
         mut act: impl FnMut(&mut automation::Line),
     ) {
+        // What is laid over a setting is part of its line.
+        let param = param.base();
         let mut f = |l: &mut automation::Line| {
             if l.param == *param {
                 act(l);
@@ -1424,12 +1426,12 @@ impl Playback {
                             let mut data = Some(data);
                             graph.line(owner, &param, |l| {
                                 if let Some(data) = data.take() {
-                                    l.set(data);
+                                    l.set_for(&param, data);
                                 }
                             });
                         }
                         Update::Touch(owner, param, v) => {
-                            graph.line(owner, &param, |l| l.touch(v));
+                            graph.line(owner, &param, |l| l.touch_for(&param, v));
                         }
                         Update::Strip(i, v) => {
                             graph.set_controls(i, v);

@@ -673,8 +673,8 @@ impl Track {
         // Controllers can only be sent by an instrument that has them.
         let out = self.lane.midi.output.as_ref();
         let known = |n: u8| out.is_some_and(|o| o.controls.iter().any(|c| c.0 == n));
-        c.curves.retain(|x| match x.param {
-            automation::Param::Control(n) => known(n),
+        c.curves.retain(|x| match x.param.base() {
+            automation::Param::Control(n) => known(*n),
             _ => true,
         });
         let t = c.takes.clone();

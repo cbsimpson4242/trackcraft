@@ -2319,6 +2319,7 @@ pub(super) fn own_id(seat: Seat, param: &Param) -> Option<u32> {
 /// also those of clips, their lanes, routes of modulators and where these belong. What
 /// `param` says no to goes.
 fn named(l: &mut session::Lane, param: impl Fn(&mut Param) -> bool, home: impl Fn(Home) -> Home) {
+    let param = |p: &mut Param| param(p.base_mut());
     let slots = l.slots.iter_mut().flatten().flatten();
     let clips = l.clips.iter_mut().chain(slots).map(|c| &mut c.curves);
     for curves in clips.chain([&mut l.curves]) {

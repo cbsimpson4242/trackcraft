@@ -197,7 +197,7 @@ impl Session {
                 || !l.pan_curve.is_empty()
                 || l.depth != 0.
                 || l.pan_depth != 0.
-                || l.curves.iter().any(|c| drawn(&c.param))
+                || l.curves.iter().any(|c| drawn(c.param.base()))
                 || !l.modulation.list.is_empty()
                 || l.routing.dynamics.key != Key::None
         };
@@ -423,7 +423,7 @@ impl Session {
         // The sidechain turns down the room as well, which stays behind.
         let room = |p: &Param| matches!(p, Param::Room);
         let room = l.send != 0.
-            || l.curves.iter().any(|c| room(&c.param))
+            || l.curves.iter().any(|c| room(c.param.base()))
             || !bounce::needed(&l.modulation, room).list.is_empty();
         ensure!(
             point != Point::Devices || l.routing.dynamics.key == Key::None || !room,
@@ -473,7 +473,7 @@ impl Session {
             }
         };
         let fader = |p: &Param| matches!(p, Param::Volume | Param::Balance | Param::Mute);
-        let moves = curves.iter().any(|c| fader(&c.param))
+        let moves = curves.iter().any(|c| fader(c.param.base()))
             || !bounce::needed(modulation, fader).list.is_empty();
         ensure!(
             point != Point::Strip || !sends.iter().any(|s| s.pre) || neutral && !moves,
@@ -1136,7 +1136,7 @@ impl Lane {
             p => p.envelope() || point == Point::Strip && p.strip(),
         };
         if point != Point::Raw {
-            self.curves.retain(|c| !through(&c.param));
+            self.curves.retain(|c| !through(c.param.base()));
             for m in &mut self.modulation.list {
                 m.routes.retain(|r| !through(&r.to));
             }

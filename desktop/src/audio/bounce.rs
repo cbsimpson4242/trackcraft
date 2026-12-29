@@ -180,7 +180,7 @@ pub fn carried(
     curves: &[automation::Curve],
 ) -> (modulation::Modulators, Vec<automation::Curve>) {
     let m = m.carried();
-    let own = curves.iter().filter(|c| m.has(&c.param));
+    let own = curves.iter().filter(|c| m.has(c.param.base()));
     let own = own.cloned().collect();
     (m, own)
 }
@@ -196,6 +196,7 @@ pub fn needed(
 pub fn printed_with(p: &automation::Param, notes: bool) -> bool {
     use automation::Param::{Node, NoteNode, Notes};
     // The patch of a track with notes is its instrument.
+    let p = p.base();
     p.played() || matches!(p, Notes { .. } | NoteNode { .. }) || notes && matches!(p, Node { .. })
 }
 /// Whether a track sounds without being switched on for a bounce.

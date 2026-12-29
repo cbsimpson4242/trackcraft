@@ -448,7 +448,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     dest.duck = l.duck;
     dest.routing = l.routing.clone();
     dest.curves = strip;
-    let own = l.curves.iter().filter(|c| carried.has(&c.param));
+    let own = l.curves.iter().filter(|c| carried.has(c.param.base()));
     dest.curves.extend(own.cloned());
     dest.modulation = carried;
     Ok(printed)
