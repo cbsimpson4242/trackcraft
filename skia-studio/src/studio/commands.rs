@@ -2709,6 +2709,8 @@ fn action_of(a: Action) -> Option<usize> {
         Action::Command(i) => Some(i as usize),
         Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
         Action::Hand(super::tools::Part::Layer(_, s)) => registry().find(s.command()),
+        Action::Hand(super::tools::Part::Back) => registry().find("view.zoom-back"),
+        Action::Hand(super::tools::Part::Strip) => None,
         _ => registry().list.iter().position(same),
     }
 }

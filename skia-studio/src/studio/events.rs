@@ -1419,6 +1419,7 @@ impl Studio {
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Zoom(d) => {
+                self.view_keep(tools::Editor::Audio, true);
                 let at = self.wave.cursor;
                 self.wave.zoom(1.5f64.powi(-turn(d)), at, s.limits());
             }
@@ -1427,7 +1428,10 @@ impl Studio {
                 self.wave.whole = false;
                 self.wave.clamp(s.limits());
             }
-            Key::Whole => self.wave.whole = true,
+            Key::Whole => {
+                self.view_keep(tools::Editor::Audio, false);
+                self.wave.whole = true;
+            }
             Key::Help => self.events.help = !self.events.help,
             Key::Locate => {
                 let to = (s.zero() + cursor as i64).max(0) as u64;

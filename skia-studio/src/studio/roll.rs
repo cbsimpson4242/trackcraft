@@ -15,6 +15,8 @@ use anyhow::{ensure, Context, Result};
 pub mod deck;
 #[path = "roll/feel.rs"]
 pub mod feel;
+#[path = "roll/look.rs"]
+pub mod look;
 #[path = "roll/meters.rs"]
 pub mod meters;
 use deck::{is_hit, order, Deck};

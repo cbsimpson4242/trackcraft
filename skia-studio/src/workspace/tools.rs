@@ -17,7 +17,7 @@ const SMALL: f32 = 24.;
 const GAP: f32 = 10.;
 const CLOSE: f64 = 9.;
 
-fn command(id: &str) -> Action {
+pub(super) fn command(id: &str) -> Action {
     Action::Command(commands::index(id) as u16)
 }
 /// The picture of a tool. Shapes differ, so colour never has to tell.
@@ -74,7 +74,7 @@ pub(super) fn glyph(d: &mut Draw<'_>, tool: Hand, x: f32, y: f32, c: u32) {
         }
     }
 }
-fn small(
+pub(super) fn small(
     d: &mut Draw<'_>,
     v: &View<'_>,
     a: Action,
@@ -518,6 +518,8 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Pick(editor, tool) => hint(editor, tool),
         Part::Layer(_, Switch::Active) => "Draw new notes in this clip",
         Part::Layer(_, Switch::Eye) => "Hide this clip, or show it",
+        Part::Strip => overview::ABOUT,
+        Part::Back => "Show what the arrangement showed before the last zoom",
         Part::Layer(_, Switch::Lock) => "Lock the notes of this clip, or free them",
     }
 }

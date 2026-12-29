@@ -1313,10 +1313,12 @@ impl Studio {
                 }
             }
             Fit => {
+                self.view_keep(tools::Editor::Arrange, false);
                 self.start = 0;
                 self.span = self.song();
             }
             ZoomIn | ZoomOut => {
+                self.view_keep(tools::Editor::Arrange, true);
                 let previous = self.span;
                 self.span = if a == ZoomIn {
                     (previous / 2).max(480).min(end)

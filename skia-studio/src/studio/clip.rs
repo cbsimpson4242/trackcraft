@@ -1444,12 +1444,31 @@ impl Studio {
             self.wave.whole = false;
             self.wave.clamp(s.limits);
         } else if up != 0. {
+            self.view_keep(tools::Editor::Audio, true);
             self.wave
                 .zoom(1.25f64.powf(-up as f64), f.time(x), s.limits);
         }
         true
     }
+    /// The pointer lets go of whatever it held here, without an edit.
+    pub(super) fn wave_let_go(&mut self) {
+        self.wave.grab = None;
+    }
+    /// So much time, with the clip time `at` at a share of the width.
+    pub(super) fn wave_around(&mut self, span: f64, at: f64, share: f64) {
+        let limits = match self.events_shown() {
+            true => self.events_limits(),
+            false => self.wave_scene().ok().map(|s| s.limits),
+        };
+        if let Some(limits) = limits {
+            self.wave.span = span.max(CLOSEST);
+            self.wave.start = at - share * self.wave.span;
+            self.wave.whole = false;
+            self.wave.clamp(limits);
+        }
+    }
     pub(super) fn wave_pinch(&mut self, factor: f64, x: f32) {
+        self.view_keep(tools::Editor::Audio, true);
         if let Ok(s) = self.wave_scene() {
             let at = self.wave.frame(self.wave_area()).time(x);
             self.wave.zoom(factor, at, s.limits);
@@ -2349,6 +2368,7 @@ impl Studio {
             }
             Key::Next => self.wave_extend_next()?,
             Key::Zoom(d) => {
+                self.view_keep(tools::Editor::Audio, true);
                 let at = if (self.wave.start..self.wave.start + self.wave.span)
                     .contains(&self.wave.cursor)
                 {
@@ -2364,6 +2384,7 @@ impl Studio {
                 self.wave.clamp(s.limits);
             }
             Key::Whole => {
+                self.view_keep(tools::Editor::Audio, false);
                 self.wave.whole = true;
             }
             Key::Help => self.wave.help ^= true,

@@ -37,7 +37,8 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         span: v.span.max(1) as f64,
     };
     toolbar(d, v, x, y, w);
-    let top = y + TOOLS;
+    overview::strip(d, v, x, y + TOOLS, w);
+    let top = y + TOOLS + SCROLL;
     let lanes = top + RULER + v.tempo.height();
     let tall = (h - TOOLS - RULER - SCROLL - v.tempo.height()).max(1.);
     let bottom = lanes + tall;
@@ -60,7 +61,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         at += height;
     }
     let below = at.min(bottom);
-    // Everything about rows stays between the ruler and the overview.
+    // Everything about rows stays below the ruler.
     d.clip(x, lanes, w, tall);
     for &(r, ry, rh) in &places {
         let wash = match a.rows[r].row {
@@ -137,7 +138,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
     over(d, v, &axis, &places, lanes, tall);
     hands::lanes(d, v, &axis, &places);
     d.restore();
-    d.rect(axis.x - 1., top, 1., h - TOOLS, 0., INK);
+    d.rect(axis.x - 1., top, 1., bottom - top, 0., INK);
     if v.session.tracks.is_empty() {
         welcome(d, v, axis.x + axis.w / 2., (lanes + bottom) / 2.);
     } else if a.rows.is_empty() {
@@ -151,7 +152,6 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         );
     }
     playhead(d, v, &axis, top + FLAGS, bottom);
-    overview(d, v, &axis, x, bottom, &places);
 }
 pub(super) fn folder_hue(v: &View<'_>, k: usize) -> u32 {
     let f = &v.session.folders[k];
@@ -482,7 +482,7 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
             r.min(end) - l.max(axis.x),
             h - 1.,
             LIFT,
-            60,
+            24,
         );
     }
     d.restore();
@@ -500,42 +500,6 @@ pub(super) fn marked(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, y: f32, h: f32
         }
     }
 }
-fn overview(
-    d: &mut Draw<'_>,
-    v: &View<'_>,
-    axis: &Axis,
-    x: f32,
-    y: f32,
-    places: &[(usize, f32, f32)],
-) {
-    d.rect(x, y, HEAD + axis.w, SCROLL, 0., BASE);
-    d.text(x + 12., y + 8., 10., "Overview", DIM);
-    let end = v.session.end().max(v.start + v.span).max(1) as f64;
-    let at = |f: f64| axis.x + (f / end) as f32 * axis.w;
-    let (a, b) = (at(axis.start), at(axis.start + axis.span));
-    d.rect(a, y + 1., b - a, SCROLL - 2., 0., VIEW_THUMB);
-    let tracks = places.iter().filter_map(|p| match v.arrange.rows[p.0].row {
-        Row::Track(i) => Some(i),
-        _ => None,
-    });
-    for (r, i) in tracks.take(6).enumerate() {
-        let c = mix(BASE, hue(v, i), 0.75);
-        for k in v.session.tracks[i]
-            .lane
-            .clips
-            .iter()
-            .filter(|c| !c.is_blank())
-        {
-            let (l, e) = (at(k.start as f64), at(k.end() as f64));
-            d.rect(l, y + 2. + r as f32 * 2., (e - l - 0.5).max(0.5), 1., 0., c);
-        }
-    }
-    d.rect(a, y + 1., 1., SCROLL - 2., 0., MID);
-    d.rect(b - 1., y + 1., 1., SCROLL - 2., 0., MID);
-    let now = at(v.cursor as f64).min(axis.x + axis.w - 1.);
-    d.rect(now, y, 1., SCROLL, 0., HOT);
-}
-
 // ------------------------------------------------------------------- heads
 
 /// Folders without a colour of their own.

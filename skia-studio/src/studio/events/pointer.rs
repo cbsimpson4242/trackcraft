@@ -707,7 +707,7 @@ impl Studio {
         (v / step).round() * step
     }
     /// The pointer let go of what it held.
-    pub(super) fn events_let_go(&mut self) -> bool {
+    pub(in crate::studio) fn events_let_go(&mut self) -> bool {
         let e = &mut self.events;
         (e.ghost, e.band) = (None, None);
         let Some(g) = e.grab.take() else { return false };
@@ -788,7 +788,11 @@ impl Studio {
         }
         true
     }
+    pub(in crate::studio) fn events_limits(&self) -> Option<(f64, f64)> {
+        self.events_scene().ok().map(|s| s.limits())
+    }
     pub(in crate::studio) fn events_zoom(&mut self, factor: f64, x: f32) {
+        self.view_keep(tools::Editor::Audio, true);
         if let (Ok(s), Some(stage)) = (self.events_scene(), self.events_stage()) {
             let at = stage.at(x) - s.c.offset as f64;
             self.wave.zoom(factor, at, s.limits());

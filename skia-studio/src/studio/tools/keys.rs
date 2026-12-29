@@ -68,6 +68,15 @@ pub(super) fn tools(r: &mut Rows) {
     r.add("layers.keep", &["Ctrl+9"], "Keep active layer", "Whether choosing a note of another layer leaves the active one as it is", Call(Studio::layers_keep));
     r.add("layers.sound", &["Ctrl+0"], "Sound above notes", "Show the waves of selected audio clips above the notes of the layers", Call(Studio::layers_sound));
 
+    r.section("Views", Context::Global, 0);
+    r.add("view.zoom-range", &["Ctrl+Shift+9"], "Zoom to marked time", "Fill the editor that has the keys with the marked time", Call(Studio::zoom_range))
+        .when(Studio::zoom_range_refusal);
+    r.add("view.zoom-back", &["Alt+0"], "Back to last view", "Show what this editor showed before the last zoom", Call(|a| a.view_back(false))).repeats()
+        .when(|a| a.view_refusal(false));
+    r.add("view.zoom-forward", &["Ctrl+Shift+0"], "Forward to next view", "Go to the view that was there before going back", Call(|a| a.view_back(true))).repeats()
+        .when(|a| a.view_refusal(true));
+    r.add("view.follow", &["Ctrl+Shift+8"], "Keep playhead in view", "Let the view go along with the playhead, or let it stay where it is", Call(Studio::follow_turn));
+
     r.section("Snapping", Context::Global, 0);
     r.add("snap.relative", &["Alt+4"], "Relative grid", "Move by whole steps, and keep the distance that something has from the grid", Call(|a| a.snap_turn(Turn::Relative)));
     r.add("snap.edges", &["Alt+5"], "Snap to edges", "Let edges of clips and events hold what comes near", Call(|a| a.snap_turn(Turn::Edges)));

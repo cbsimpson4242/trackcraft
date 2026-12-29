@@ -229,6 +229,7 @@ impl Studio {
     /// Keep up with the zoom, and tell the piano roll what holds its notes.
     pub(in crate::studio) fn snap_tick(&mut self) {
         self.snap_share(false);
+        self.views_tick();
         let snap = self.hands.snap;
         let area = self.roll_grid();
         let roll = &mut self.midi.roll;

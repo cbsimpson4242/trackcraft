@@ -34,6 +34,11 @@ mod select_tests;
 #[cfg(test)]
 #[path = "tools/tests.rs"]
 pub(super) mod tests;
+#[cfg(test)]
+#[path = "tools/view_tests.rs"]
+mod view_tests;
+#[path = "tools/views.rs"]
+pub mod views;
 
 /// What the pointer does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +149,8 @@ pub(super) enum Stroke {
     Wave(clip::strokes::Stroke),
     Events(events::strokes::Stroke),
     Curve(envelope::strokes::Stroke),
+    /// Changes what is in view, and nothing else.
+    View(views::Grip),
 }
 
 /// The tools in hand.
@@ -170,6 +177,8 @@ pub struct Hands {
     at: (f32, f32),
     /// Where marking time with the keys began.
     pub(super) began: Option<u64>,
+    /// What the editors show, and showed before.
+    pub(super) views: views::Views,
 }
 impl Hands {
     /// Keep what is chosen when another project comes on show.
@@ -180,6 +189,7 @@ impl Hands {
             curve: from.curve,
             snap: from.snap,
             at: from.at,
+            views: views::Views::take_over(&from.views),
             ..Self::default()
         };
     }
@@ -192,6 +202,10 @@ pub enum Part {
     Pick(Editor, Tool),
     /// A layer of the piano roll, or a switch of it.
     Layer(u8, clips::Switch),
+    /// The strip with the whole song.
+    Strip,
+    /// The arrangement goes back to the view before.
+    Back,
 }
 
 impl Studio {
@@ -257,6 +271,8 @@ impl Studio {
         match part {
             Part::Pick(editor, tool) => self.tool_pick(editor, tool),
             Part::Layer(i, what) => self.layer_press(i.into(), what),
+            Part::Strip => self.action(Fit),
+            Part::Back => self.view_step(Editor::Arrange, false),
         }
     }
 
@@ -292,6 +308,11 @@ impl Studio {
         self.hands.masked = (false, false);
         (self.hands.eager, self.hands.busy) = (false, false);
         self.hands.at = (x, y);
+        self.ruler_press(hit.action, x, y);
+        if hit.action == Action::Hand(Part::Strip) {
+            self.strip_press(hit, x);
+            return Ok(true);
+        }
         let Some((editor, tool, second)) = self.tool_at(hit.action) else {
             return Ok(false);
         };
@@ -371,7 +392,8 @@ impl Studio {
     /// The pointer moved. True if a tool follows it.
     pub(super) fn tool_motion(&mut self, x: f32, y: f32) -> bool {
         self.hands.at = (x, y);
-        let Some(mut stroke) = self.hands.stroke.take() else {
+        let pulled = |a: &mut Self| a.ruler_pulled(x, y);
+        let Some(mut stroke) = self.hands.stroke.take().or_else(|| pulled(self)) else {
             return false;
         };
         match &mut stroke {
@@ -379,18 +401,21 @@ impl Studio {
             Stroke::Wave(s) => self.wave_stroke(s, x, y),
             Stroke::Events(s) => self.events_stroke(s, x, y),
             Stroke::Curve(s) => self.curve_stroke(s, x, y),
+            Stroke::View(g) => self.view_stroke(g, x, y),
         }
         self.hands.stroke = Some(stroke);
         true
     }
     /// The button came up. True if that ended the gesture of a tool.
     pub(super) fn tool_release(&mut self) -> Result<bool> {
+        self.ruler_done();
         let done = match self.hands.stroke.take() {
             None => self.lanes_let_go(),
             Some(Stroke::Lanes(s)) => self.lanes_done(s).map(|()| true),
             Some(Stroke::Wave(s)) => self.wave_done(s).map(|()| true),
             Some(Stroke::Events(s)) => self.events_done(s).map(|()| true),
             Some(Stroke::Curve(s)) => self.curve_done(s).map(|()| true),
+            Some(Stroke::View(_)) => Ok(true),
         };
         // Whatever else ends now still goes by the modifiers it was given.
         self.hands.masked = (false, false);
@@ -409,6 +434,7 @@ impl Studio {
             Stroke::Wave(s) => self.wave_undone(s),
             Stroke::Events(s) => self.events_undone(s),
             Stroke::Curve(s) => self.curve_let_go(s),
+            Stroke::View(g) => self.view_undone(g),
         }
         self.status = "Cancelled. Nothing changed".into();
         true
@@ -421,8 +447,15 @@ impl Studio {
     /// The shape of the pointer over something a tool works on.
     fn tool_pointer(&self) -> Option<roll::Pointer> {
         use roll::Pointer as P;
-        if self.hands.stroke.is_some() {
-            return Some(P::Draw);
+        match self.hands.stroke {
+            Some(Stroke::View(_)) => return Some(P::Hand),
+            Some(_) => return Some(P::Draw),
+            None => {}
+        }
+        if self.drag.is_none() && !self.arrange.dragging() {
+            if let Some(p) = self.strip_pointer() {
+                return Some(p);
+            }
         }
         if self.drag.is_some() || self.arrange.dragging() {
             return None;
@@ -442,6 +475,7 @@ impl Studio {
             Some(Stroke::Wave(s)) => s.tool,
             Some(Stroke::Events(s)) => s.tool,
             Some(Stroke::Curve(s)) => s.tool,
+            Some(Stroke::View(_)) => return None,
             None if self.drag.is_some() || self.arrange.dragging() => return None,
             None => self.tool_at(self.hover?)?.1,
         };

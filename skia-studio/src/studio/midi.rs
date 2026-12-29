@@ -1197,6 +1197,9 @@ impl Studio {
         if self.roll_drag().is_some() {
             return Ok(());
         }
+        if matches!(k, Key::Zoom(_) | Key::Fit) {
+            self.view_keep(tools::Editor::Notes, k != Key::Fit);
+        }
         let held = |d: &Drag| d.hit.action == Roll(Part::Keyboard);
         if !(k.held() && self.drag.as_ref().is_some_and(held)) {
             self.release()?;
@@ -1420,6 +1423,12 @@ impl Studio {
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),
+            Some(a @ Action::Hand(tools::Part::Strip)) if up != 0. => {
+                if let Some(hit) = self.hit(x, y).filter(|h| h.action == a) {
+                    self.strip_wheel(hit, x, up);
+                }
+                return Ok(());
+            }
             Some(Action::Patch(part)) => {
                 self.patch_wheel(part, x, y, across, up);
                 return Ok(());
@@ -1429,8 +1438,11 @@ impl Studio {
             _ => return self.action(if up > 0. { ZoomIn } else { ZoomOut }),
         };
         let grid = self.roll_grid();
+        let m = self.midi.roll.mods;
+        if (m.ctrl && !m.alt && !m.shift) || (part == Part::Ruler && !m.alt) {
+            self.view_keep(tools::Editor::Notes, true);
+        }
         let roll = &mut self.midi.roll;
-        let m = roll.mods;
         let lanes = matches!(part, Part::Velocity | Part::Release | Part::Feel);
         let time = lanes || part == Part::TimeBar || m.shift;
         let mut sideways = across;
@@ -1456,10 +1468,12 @@ impl Studio {
         Ok(())
     }
     pub(super) fn roll_show_selection(&mut self) {
+        self.view_keep(tools::Editor::Notes, false);
         let grid = self.roll_grid();
         self.midi.roll.show_picked(grid);
     }
     pub(super) fn roll_pinch(&mut self, factor: f64, x: f32) {
+        self.view_keep(tools::Editor::Notes, true);
         let grid = self.roll_grid();
         self.midi.roll.zoom(grid, factor, x);
         self.midi.roll.follow = false;

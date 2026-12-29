@@ -58,6 +58,8 @@ mod modulation;
 mod notefx;
 #[path = "workspace/notetools.rs"]
 mod notetools;
+#[path = "workspace/overview.rs"]
+mod overview;
 #[path = "workspace/palette.rs"]
 pub mod palette;
 #[path = "workspace/patch.rs"]
@@ -2369,7 +2371,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             // These are registered actions, which say it better.
             Action::Command(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
-            Action::Hand(_) => String::new(),
+            Action::Hand(p) if p != crate::studio::tools::Part::Strip => String::new(),
             a => spoken(v, a),
         };
         if let Some(help) = commands::explain(v, a) {
