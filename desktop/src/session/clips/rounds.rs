@@ -247,7 +247,7 @@ impl Cycle<'_> {
     pub fn moved(curves: &mut [Curve], f: impl Fn(u64) -> u64) {
         for c in curves {
             c.points.iter_mut().for_each(|p| p.at = f(p.at));
-            c.points.dedup_by_key(|p| p.at);
+            auto::unmet(&mut c.points);
         }
     }
 }

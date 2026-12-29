@@ -1298,7 +1298,7 @@ impl Session {
             level.shape = (level.shape.1, level.shape.0);
             level.envelope.reverse();
         }
-        level.envelope.dedup_by_key(|p| p.0);
+        automation::unmet_line(&mut level.envelope);
         let brace = c.brace.map(|(a, b)| {
             let (a, b) = (moved(a), moved(b));
             (a.min(b), a.max(b).max(a.min(b) + 1))

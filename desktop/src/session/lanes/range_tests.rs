@@ -316,3 +316,69 @@ fn a_curve_alone_goes_through_every_edit_of_time() -> Result<()> {
     file(&s);
     Ok(())
 }
+
+/// Time that was repeated or turned around leaves steps: two points with one
+/// frame between them. At a faster tempo both may round to the same frame.
+#[test]
+fn steps_stay_steps_when_the_tempo_changes() -> Result<()> {
+    use crate::session::tempo::Point as Speed;
+    let mut s = keys(6)?;
+    let teeth: Vec<Point> = (0..6)
+        .flat_map(|k| {
+            let from = k * BEAT * 2;
+            let up = Point::new(from, 0.2, LINE);
+            [up, Point::new(from + BEAT * 2 - 1, 0.8, LINE)]
+        })
+        .collect();
+    for p in [Param::Volume, Param::Pan] {
+        auto::store(&mut s, FIRST, &p, teeth.clone())?;
+    }
+    clip(&mut s, 0, 0).curves = vec![Curve {
+        param: Param::Gain,
+        label: "Gain".into(),
+        points: teeth,
+    }];
+    let speed = |at: u64, bpm: f64, ramp| Speed {
+        at,
+        bpm: bpm.into(),
+        ramp,
+    };
+    let quarter = crate::session::tempo::QUARTER;
+    for points in [
+        vec![speed(0, 133.7, false)],
+        vec![speed(0, 250., false)],
+        vec![speed(0, 120., true), speed(quarter * 9, 187., false)],
+        vec![speed(0, 97., true), speed(quarter * 5, 180., false)],
+    ] {
+        let mut now = s.clone();
+        let moved = now.retime(&points, &s.meters())?;
+        let own = |s: &Session| s.tracks[0].lane.clips[0].curves[0].points.clone();
+        let lines = [
+            (
+                curve(&s, FIRST, &Param::Volume),
+                curve(&now, FIRST, &Param::Volume),
+            ),
+            (
+                curve(&s, FIRST, &Param::Pan),
+                curve(&now, FIRST, &Param::Pan),
+            ),
+            (own(&s), own(&now)),
+        ];
+        for (n, (old, new)) in lines.iter().enumerate() {
+            assert!(new.windows(2).all(|p| p[0].at < p[1].at), "{n}");
+            for k in 0..6 {
+                // On the way up, at the top and at the start of the next.
+                for part in [0., 0.25, 0.5, 0.75, 0.98] {
+                    let at = ((k as f64 + part) * 2. * BEAT as f64) as u64;
+                    let to = moved.to(at);
+                    let (was, is) = (auto::value(old, at), auto::value(new, to));
+                    let apart = (was.unwrap() - is.unwrap()).abs();
+                    // A ramp of the tempo bends the time between two points.
+                    assert!(apart < 0.06, "{n} {k} {part}: {was:?} {is:?}");
+                }
+            }
+        }
+        now.check_whole()?;
+    }
+    Ok(())
+}

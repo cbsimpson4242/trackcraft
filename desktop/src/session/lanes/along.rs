@@ -561,7 +561,7 @@ fn placed(points: &[Point], (from, to): (u64, u64), f: impl Fn(u64) -> i64) -> V
         ..*p
     };
     let mut out: Vec<Point> = points.iter().map(place).collect();
-    auto::keep_last(&mut out);
+    auto::unmet(&mut out);
     if let Some(p) = out.last_mut() {
         p.shape = Shape::Linear;
     }

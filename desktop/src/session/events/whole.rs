@@ -21,10 +21,10 @@ impl Clip {
             .envelope
             .iter_mut()
             .for_each(|p| p.0 = place(p.0));
-        self.level.envelope.dedup_by_key(|p| p.0);
+        automation::unmet_line(&mut self.level.envelope);
         for c in &mut self.curves {
             c.points.iter_mut().for_each(|p| p.at = place(p.at));
-            c.points.dedup_by_key(|p| p.at);
+            automation::unmet(&mut c.points);
         }
         if self.launch.is_some() {
             let zero = self.offset;

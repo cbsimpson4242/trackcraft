@@ -406,15 +406,15 @@ impl Session {
             }
             lane.curves
                 .iter_mut()
-                .for_each(|c| c.points.dedup_by_key(|p| p.at));
+                .for_each(|c| auto::unmet(&mut c.points));
         }
         for c in piece.buses.iter_mut().flat_map(|b| &mut b.1) {
             c.points.iter_mut().for_each(|p| p.at = rel(p.at));
-            c.points.dedup_by_key(|p| p.at);
+            auto::unmet(&mut c.points);
         }
         for c in piece.loose.iter_mut().flat_map(|b| &mut b.1) {
             c.points.iter_mut().for_each(|p| p.at = rel(p.at));
-            c.points.dedup_by_key(|p| p.at);
+            auto::unmet(&mut c.points);
         }
         piece.flags.iter_mut().for_each(|f| f.frame = rel(f.frame));
         piece.len = rel(piece.len).max(1);

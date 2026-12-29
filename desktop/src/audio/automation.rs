@@ -2010,6 +2010,39 @@ pub(crate) fn keep_last(points: &mut Vec<Point>) {
     points.dedup_by_key(|p| p.at);
     points.reverse();
 }
+/// Points whose places were worked out anew, where some may have met. A step is
+/// two points with a frame between them: what the line arrives at and what it
+/// goes on from. So of those that met the last one stays there and the first
+/// one goes a frame ahead, if there is room for it.
+pub(crate) fn unmet(points: &mut Vec<Point>) {
+    part_ways(points, |p| (&mut p.at, p.value));
+}
+/// The same for a line of plain values.
+pub(crate) fn unmet_line(points: &mut Vec<(u64, f32)>) {
+    part_ways(points, |p| (&mut p.0, p.1));
+}
+fn part_ways<P: Copy>(points: &mut Vec<P>, seen: impl Fn(&mut P) -> (&mut u64, f32)) {
+    let see = |p: &P| {
+        let mut p = *p;
+        let (at, value) = seen(&mut p);
+        (*at, value)
+    };
+    if points.windows(2).all(|p| see(&p[0]).0 < see(&p[1]).0) {
+        return;
+    }
+    let old = std::mem::take(points);
+    for met in old.chunk_by(|a, b| see(a).0 == see(b).0) {
+        let (mut first, last) = (met[0], met[met.len() - 1]);
+        let (at, value) = see(&last);
+        let ahead = at.checked_sub(1);
+        let free = |a: &u64| points.last().is_none_or(|p| see(p).0 < *a);
+        if let Some(a) = ahead.filter(|a| see(&first).1 != value && free(a)) {
+            *seen(&mut first).0 = a;
+            points.push(first);
+        }
+        points.push(last);
+    }
+}
 fn part(points: &[Point], (first, last): (u64, u64), ends: bool) -> Vec<Point> {
     let mut out = points.to_vec();
     if ends || points.first().is_some_and(|p| p.at < first) {
@@ -2029,7 +2062,7 @@ pub fn remap(c: &Clip, f: impl Fn(u64) -> u64) -> Vec<Curve> {
     for curve in &mut out {
         let mut points = shown(c, &curve.points, false);
         points.iter_mut().for_each(|p| p.at = f(p.at));
-        points.dedup_by_key(|p| p.at);
+        unmet(&mut points);
         curve.points = points;
     }
     out
