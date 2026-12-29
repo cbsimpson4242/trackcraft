@@ -1314,6 +1314,7 @@ impl<'a> Export<'a> {
                     Mode::Raw => "repitch",
                     Mode::Slice => "slice",
                     Mode::Grain => "grain",
+                    Mode::Mix => "mix",
                 },
             );
         }

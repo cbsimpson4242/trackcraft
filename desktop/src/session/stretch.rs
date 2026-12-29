@@ -15,6 +15,10 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
 };
 
+pub(super) mod cells;
+mod vocoder;
+use cells::Cell;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     /// Waveform similarity. What projects used before modes existed, and still
@@ -27,16 +31,55 @@ pub enum Mode {
     Raw,
     /// Cut at onsets and move the slices without stretching them.
     Slice,
+    /// Phase vocoders for each register that carry held notes across attacks.
+    Mix,
 }
 impl Mode {
-    pub const ALL: [Self; 4] = [Self::Stretch, Self::Raw, Self::Slice, Self::Grain];
+    pub const ALL: [Self; 5] = [
+        Self::Stretch,
+        Self::Raw,
+        Self::Slice,
+        Self::Grain,
+        Self::Mix,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Grain => "Grain",
             Self::Stretch => "Stretch",
             Self::Raw => "Raw",
             Self::Slice => "Slice",
+            Self::Mix => "Mix",
         }
+    }
+    /// What it suits, in one line.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Stretch => "Most material. Keeps attacks",
+            Self::Raw => "Speed changes the pitch, as on tape",
+            Self::Slice => "Drums. Moves slices unstretched",
+            Self::Grain => "One voice, as in earlier projects",
+            Self::Mix => "Songs and chords. Slow to render",
+        }
+    }
+    /// Pitch can follow a curve.
+    pub fn bends(self) -> bool {
+        !matches!(self, Self::Raw | Self::Grain)
+    }
+    /// Resonances can be moved by themselves.
+    pub fn shapes(self) -> bool {
+        matches!(self, Self::Stretch | Self::Mix)
+    }
+    /// Pitch changes can leave resonances where they are, if asked.
+    pub fn holds_formants(self) -> bool {
+        matches!(self, Self::Stretch | Self::Mix)
+    }
+    /// Came after the first four, which every version with events can read.
+    fn added(self) -> bool {
+        !matches!(self, Self::Stretch | Self::Raw | Self::Slice | Self::Grain)
+    }
+    /// Renders cells, which reach over several onsets.
+    fn celled(self) -> bool {
+        self.added()
     }
     pub fn step(self, d: i32) -> Self {
         let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32;
@@ -108,7 +151,13 @@ impl Default for Style {
 }
 impl Style {
     pub(super) fn valid(&self) -> bool {
-        self.fade <= 2000 && self.sense <= 100
+        self.fade <= 2000
+            && self.sense <= 100
+
+    }
+    /// Says something that versions with the first four modes cannot read.
+    pub(super) fn added(&self) -> bool {
+        self.mode.added()
     }
     /// For clips that have not been warped before.
     pub fn fresh() -> Self {
@@ -116,6 +165,34 @@ impl Style {
             mode: Mode::Stretch,
             ..Self::default()
         }
+    }
+}
+
+impl Session {
+    /// The mode that clips have before they are stretched for the first time.
+    pub fn usual_mode(&self) -> Mode {
+        self.stretching.unwrap_or(Style::fresh().mode)
+    }
+    pub(super) fn usual_style(&self) -> Style {
+        Style {
+            mode: self.usual_mode(),
+            ..Style::fresh()
+        }
+    }
+    /// The map of a clip as an edit of this project would find it.
+    pub fn warp_of(&self, clip: &Clip) -> Result<elastic::Warp> {
+        let own = elastic::Warp::of(clip)?;
+        Ok(match clip.elastic {
+            Some(_) => own,
+            None => own.styled(self.usual_style()),
+        })
+    }
+    /// Whether it needs the fourth form of a project file.
+    pub(super) fn stretches_anew(&self) -> bool {
+        let added = |c: &Clip| c.elastic.as_ref().is_some_and(|w| w.style().added());
+        let mut lanes = self.tracks.iter().map(|t| &t.lane);
+        self.stretching.is_some()
+            || lanes.any(|l| l.all_clips().flat_map(|c| c.pieces()).any(added))
     }
 }
 
@@ -495,6 +572,16 @@ impl Vocoder {
     /// Move the resonances so that reading the result `pitch` times faster
     /// puts them back where they were.
     fn hold_formants(&mut self, x: &mut Bins, pitch: f64) {
+        self.resonances(x, pitch);
+        for (k, g) in self.log[..=self.n / 2].iter().enumerate() {
+            let gain = g.exp();
+            for v in &mut x.0 {
+                v[k] *= gain;
+            }
+        }
+    }
+    /// The gain for that at every bin, as a natural logarithm.
+    fn resonances(&mut self, x: &Bins, pitch: f64) -> &[f32] {
         const PASSES: usize = 5;
         let n = self.n;
         let half = n / 2;
@@ -545,11 +632,9 @@ impl Vocoder {
             let i = (at as usize).min(half - 1);
             let f = (at - i as f64).min(1.) as f32;
             let there = self.re[i] + (self.re[i + 1] - self.re[i]) * f;
-            let gain = (there - self.re[k]).clamp(-7., 3.5).exp();
-            for v in &mut x.0 {
-                v[k] *= gain;
-            }
+            self.log[k] = (there - self.re[k]).clamp(-7., 3.5);
         }
+        &self.log[..=half]
     }
     /// Add the frame centred at `at` in `out`.
     fn put(&mut self, y: &Bins, at: usize, out: &mut [f32], sum: &mut [f32]) {
@@ -803,6 +888,8 @@ pub(super) struct Recipe {
     /// Curves of pitch and of resonances over source frames, added to those.
     pub glide: Vec<Point>,
     pub throat: Vec<Point>,
+    /// For the modes that render cells, after `settle`.
+    pub cells: Vec<Cell>,
 }
 /// Cents either way at the ends of a pitch curve and of one of resonances.
 pub const GLIDE: f64 = 2400.;
@@ -823,7 +910,7 @@ fn rests(curve: &[Point], span: (u64, u64)) -> bool {
 impl Recipe {
     /// Resonances are moved somewhere in this part.
     fn shaped(&self, part: &Part) -> bool {
-        self.style.mode == Mode::Stretch && (self.formant != 0 || !rests(&self.throat, part.s))
+        self.style.mode.shapes() && (self.formant != 0 || !rests(&self.throat, part.s))
     }
     /// By what they are moved around a source frame.
     fn shape_at(&self, s: f64) -> f64 {
@@ -863,7 +950,18 @@ impl Recipe {
     }
     /// The part plays its source as it is.
     pub fn plain(&self, part: &Part) -> bool {
-        self.mirror.is_none() && part.span() == part.len() && !self.tuned(part) && !self.shaped(part)
+        self.mirror.is_none()
+            && part.span() == part.len()
+            && !self.tuned(part)
+            && !self.shaped(part)
+            && self.cell(part).is_none_or(Cell::even)
+    }
+    fn cell(&self, part: &Part) -> Option<&Cell> {
+        let i = self
+            .cells
+            .binary_search_by_key(&part.s.0, |c| c.pins[0].s)
+            .ok()?;
+        Some(&self.cells[i])
     }
     /// Whether `part` sounds the same as `other` did under `old`.
     pub fn same(&self, part: &Part, old: &Self, other: &Part) -> bool {
@@ -890,6 +988,43 @@ impl Recipe {
             && part.len() == other.len()
             && near(self, part) == near(old, other)
             && bends(self, part) == bends(old, other)
+            && match (self.cell(part), old.cell(other)) {
+                (Some(a), Some(b)) => a.like(b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+    }
+    /// The parts for `anchors`. `heard` tells onsets at a sensitivity with
+    /// their strength, as this clip sees them.
+    pub fn settle(
+        &mut self,
+        anchors: &[(u64, u64)],
+        paced: &[u64],
+        heard: impl Fn(u8) -> Vec<(u64, f32)>,
+    ) -> Vec<Part> {
+        if !self.style.mode.celled() {
+            let onsets: Vec<u64> = heard(self.style.sense).iter().map(|o| o.0).collect();
+            return self.parts(anchors, &onsets);
+        }
+        let (strong, any) = (heard(self.style.sense), heard(100));
+        let heard = cells::Heard {
+            strong: &strong,
+            any: &any,
+            paced,
+        };
+        let pins = cells::pins(anchors, &heard, false);
+        self.cells = cells::cells(&pins, &strong, &self.taste());
+        self.cells.iter().map(Cell::part).collect()
+    }
+    fn taste(&self) -> cells::Taste {
+        let mix = self.style.mode == Mode::Mix;
+        cells::Taste {
+            // The others can only begin anew where something starts.
+            anywhere: mix,
+            at_markers: mix,
+            least: match self.style.mode {
+                _ => vocoder::sizes(RATE).least,
+            },
+        }
     }
 
     /// Cut the map at its anchors and at the onsets between them. `onsets` are
@@ -1039,6 +1174,7 @@ pub(super) struct Renderer {
     feed: Feed,
     sincs: Sincs,
     vocoders: [Option<Box<Vocoder>>; 4],
+    mix: Option<Box<vocoder::Mix>>,
 }
 impl Renderer {
     pub fn new(feed: Feed) -> Self {
@@ -1046,6 +1182,7 @@ impl Renderer {
             feed,
             sincs: Default::default(),
             vocoders: Default::default(),
+            mix: None,
         }
     }
     /// Make all of `part` and hand it on in order.
@@ -1060,7 +1197,9 @@ impl Renderer {
             progress.step(x.len() as u64 / 2)?;
             emit(x)
         };
-        let changed = recipe.tuned(part) || recipe.shaped(part);
+        let changed = recipe.tuned(part)
+            || recipe.shaped(part)
+            || !recipe.cell(part).is_none_or(Cell::even);
         if part.span() == part.len() && !changed && recipe.style.mode != Mode::Grain {
             let mut block = vec![0.; CHUNK * 2];
             for t in (0..part.len()).step_by(CHUNK) {
@@ -1075,6 +1214,22 @@ impl Renderer {
             Mode::Raw => self.raw(part, emit),
             Mode::Slice => self.slice(recipe, part, emit),
             Mode::Stretch => self.stretch(recipe, part, emit),
+            Mode::Mix => {
+                let cell = recipe.cell(part).context("Missing cell")?;
+                let least = vocoder::sizes(RATE).least;
+                if part.span().min(part.len()) >= least {
+                    return self.mix(recipe, cell, progress, emit);
+                }
+                // Too short for long windows.
+                for w in cell.pins.windows(2) {
+                    let piece = Part {
+                        s: (w[0].s, w[1].s),
+                        t: (w[0].t, w[1].t),
+                    };
+                    self.stretch(recipe, &piece, &mut emit)?;
+                }
+                Ok(())
+            }
         }
     }
 

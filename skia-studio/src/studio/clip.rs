@@ -2211,12 +2211,7 @@ impl Studio {
             }
             Key::Mode(d) => {
                 let mode = s.w.style().mode.step(d as i32);
-                let says = match mode {
-                    Mode::Stretch => "Stretch   •   Keeps attacks and pitch, for mixed material",
-                    Mode::Raw => "Raw   •   Speed changes pitch",
-                    Mode::Slice => "Slice   •   Moves slices without stretching them",
-                    Mode::Grain => "Grain   •   For a single voice, as in earlier projects",
-                };
+                let says = format!("{}   •   {}", mode.name(), mode.about());
                 self.wave_warp(Edit::Mode(mode), "Stretching", says)?;
             }
             Key::Option(d) => match s.w.style().mode {
