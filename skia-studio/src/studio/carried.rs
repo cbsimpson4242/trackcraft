@@ -122,7 +122,7 @@ type Figure = &'static [(f64, f32, Shape)];
 const FIGURES: [(&str, Figure); 7] = {
     const L: Shape = Shape::Linear;
     const H: Shape = Shape::Hold;
-    const S: Shape = Shape::Smooth(0., 0., 1.);
+    const S: Shape = Shape::Smooth(0.5, 0., 1.);
     [
         ("Flat", &[(0., 0.5, L)]),
         ("Rise", &[(0., 0.5, L), (1., 1., L)]),

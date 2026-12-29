@@ -630,6 +630,14 @@ fn curves_keep_their_place_when_their_clock_changes() -> Result<()> {
     tap(&mut a, "C")?;
     assert_eq!(times(&a), [(0, 0.5), (480, 1.)]);
     assert_eq!(length_name(&now(&a)), "1 beat");
+    // Shapes of ready-made curves are what they are called.
+    taps(&mut a, "F F")?;
+    let t = now(&a);
+    assert_eq!((figure_name(&t), shape_name(t.points[0].shape)), ("Hill", "S-shape"));
+    // A line would have a quarter there.
+    let quarter = t.read(60.) / t.amount;
+    assert!(t.points.len() == 3 && (0.01..0.2).contains(&quarter), "{quarter}");
+    taps(&mut a, "Shift+F Shift+F")?;
     // A shorter one is cut where it ends.
     tap(&mut a, "Alt+Left")?;
     let t = now(&a);
