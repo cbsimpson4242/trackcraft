@@ -1743,10 +1743,10 @@ kinds! {
             lin("Offset", -1., 1., 0., Percent),
             VOLTS_SMOOTH
         ];
-    PitchVoltsIn "Pitch volts in" Io "A voltage from a keyboard or a sequencer as a pitch"
+    PitchVoltsIn "Pitch CV in" Io "A voltage from a keyboard or a sequencer as a pitch"
         [] [pitch("Pitch")]
         [VOLTS_FROM, SCALE, FULL, BASE, TUNED, VOLTS_SMOOTH];
-    PitchVoltsOut "Pitch volts out" Io "A pitch as the voltage that an oscillator outside needs"
+    PitchVoltsOut "Pitch CV out" Io "A pitch as the voltage that an oscillator outside needs"
         [pitch("Pitch")] []
         [VOLTS_TO, SCALE, FULL, BASE, TUNED, lin("Stretch", 0.9, 1.1, 1., Number)];
 }

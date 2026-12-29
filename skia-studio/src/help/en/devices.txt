@@ -1038,8 +1038,8 @@ The picture shows the voltage from one end of the knob to the other, as a share 
 = Range: How far the voltage goes at the end of the knob, as a share of the most that the output can give.
 = Goes: Whether the knob begins at zero volts, or has zero in its middle and goes to both sides.
 = Offset: Added to the voltage, wherever the knob stands.
-= Smooth: How slowly the voltage follows. At the lowest setting it follows at once.
 = Volts to: Output of the audio device that the gear is connected to.
+= Smooth: How slowly the voltage follows. At the lowest setting it follows at once.
 
 # device.MidiControl
 see: page.ports, device.MidiProgram, device.HardwareSynth, page.automation

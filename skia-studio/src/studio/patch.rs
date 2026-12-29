@@ -32,7 +32,7 @@ pub const INTRO: &str =
     "A adds a module • Drag from port to port • Tab and arrows move the focus • H lists all keys";
 
 /// Why W has nothing to do.
-const TAKES: &str = "Move the focus to a Sample, wavetable or Pitch volts out module first";
+const TAKES: &str = "Move the focus to a Sample, wavetable or Pitch CV out module first";
 /// Whether a kind plays audio or tables of the project, or uses a calibration.
 fn takes(kind: Kind) -> bool {
     kind.records() || kind.tabled().is_some() || kind == Kind::PitchVoltsOut

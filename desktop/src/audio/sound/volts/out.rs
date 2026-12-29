@@ -8,8 +8,8 @@ pub(in crate::audio::sound) const SPECS: &[Spec] = &[
     lin("Range", 0., 1., 0.5, Percent),
     pick("Goes", RANGES, 0),
     lin("Offset", -1., 1., 0., Percent),
-    log("Smooth", 0.1, 5000., 0.1, Ms),
     outlet("Volts to"),
+    log("Smooth", 0.1, 5000., 0.1, Ms),
 ];
 /// The voltage for some settings, as a share of the full range.
 pub(in crate::audio::sound) fn level(value: f32, range: f32, goes: f32, offset: f32) -> f32 {
@@ -46,7 +46,7 @@ impl Device for Out {
             self.now = Some(f64::from_bits(hub.left(0)));
         }
         // The shortest time is none at all, also where it was rounded.
-        let ms = p.to[4] as f64;
+        let ms = p.to[5] as f64;
         let rate = if ms < 0.105 { 1. } else { kit::pole64(ms) };
         for i in 0..buf.len() / 2 {
             let x = level(p.get(0, i), p.get(1, i), p.to[2], p.get(3, i)) as f64;

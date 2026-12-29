@@ -1301,28 +1301,28 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ),
         ],
         Kind::VoltClock => &[
-            ("Sixteenths", &[("Pulses", 4.)]),
+            ("Eighths", &[("Pulses", 2.)]),
             ("24 pulses", &[("Pulses", 24.), ("Length", 2.)]),
             ("Swung", &[("Pulses", 4.), ("Swing", 0.62)]),
             ("One per bar", &[("Rate by", 1.), ("Note", 0.)]),
         ],
         Kind::VoltSynth => &[
-            ("Volt per octave", &[]),
             (
                 "Hertz per volt",
                 &[("Scale", 1.), ("Base key", 24.), ("Gate volts", 5.)],
             ),
-            ("Legato slides", &[("Glide", 80.), ("Priority", 1.)]),
+            ("Low notes, sliding", &[("Glide", 80.), ("Priority", 1.)]),
+            ("High notes", &[("Priority", 2.)]),
         ],
         Kind::VoltOut => &[
-            ("Upwards", &[]),
             ("Both ways", &[("Goes", 1.), ("Value", 0.5)]),
             ("Slow", &[("Smooth", 400.)]),
+            ("Downwards", &[("Value", 1.), ("Offset", -0.5)]),
         ],
         Kind::MidiControl => &[
             ("Filter and envelope", &FILTER_KNOBS),
             (
-                "Wheel, bend and pressure",
+                "Wheel, bend, press",
                 &[
                     ("1 Number", 1.),
                     ("2 Sends", 5.),
@@ -1336,17 +1336,16 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ),
         ],
         Kind::MidiProgram => &[
-            ("Program alone", &[]),
             ("With a bank", &[("Bank", 2.)]),
             ("Only when it changes", &[("On load", 0.), ("On start", 0.)]),
+            ("Only on start", &[("On load", 0.), ("On change", 0.)]),
         ],
         Kind::MidiSong => &[
-            ("One song", &[]),
-            ("A song for each scene", &[("Follow", 1.)]),
+            ("Songs of scenes", &[("Follow", 1.)]),
             ("With start and stop", &[("Transport", 1.)]),
+            ("Scenes, start, stop", &[("Follow", 1.), ("Transport", 1.)]),
         ],
         Kind::MidiClock => &[
-            ("Standard", &[]),
             ("Half speed", &[("Ticks", 1.)]),
             ("Double speed", &[("Ticks", 3.)]),
             ("Ticks alone", &[("Transport", 0.)]),

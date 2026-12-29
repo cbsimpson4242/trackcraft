@@ -1085,7 +1085,7 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
         Kind::Mids => vec![2, 4, 6],
         Kind::VoltClock => vec![if choice(m.params[0]) == 0 { 1 } else { 2 }, 3, 8],
         Kind::VoltSynth => vec![3, 4, 17],
-        Kind::VoltOut => vec![0, 1, 5],
+        Kind::VoltOut => vec![0, 1, 4],
         Kind::MidiControl => midi_out::control::telling(&m.params),
         Kind::FilterPair => vec![
             filters::HEAD,
