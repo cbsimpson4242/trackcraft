@@ -490,7 +490,11 @@ impl Studio {
     }
     #[cfg(test)]
     fn exchange_wait(&mut self) -> Result<()> {
-        while self.exchange.job.is_some() {
+        while let Some(j) = &self.exchange.job {
+            if self.live.running && j.handle.is_finished() {
+                // It is only told once the performance is over.
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
             self.exchange_tick()?;
         }
