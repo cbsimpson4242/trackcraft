@@ -650,6 +650,88 @@ fn pads_step_through_engines_and_drum_voices() -> Result<()> {
 }
 
 #[test]
+fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result<()> {
+    use crate::audio::instruments::{LATER, MODEL};
+    let names = percussion::NAMES;
+    let mut a = studio(Kind::Drum)?;
+    let all = names.len() - 1;
+    let place = |a: &Studio| {
+        a.midi_tools()
+            .iter()
+            .position(|t| t.label == "Sound")
+            .unwrap()
+    };
+    for back in [false, true] {
+        for _ in 0..all {
+            control(&mut a, "Sound", if back { -1 } else { 1 })?;
+            let m = patch(&a).alone();
+            assert_eq!(value(&a, "Sound"), names[m]);
+            assert!(a.status.ends_with(names[m]), "{}", a.status);
+            assert!(!a.midi_tools().iter().any(|t| t.label == "Further sound"));
+            for t in a.midi_tools() {
+                assert!(t.label.chars().count() <= 16 && t.value.chars().count() <= 18);
+            }
+            let id = if m < percussion::EARLY {
+                "hit.model"
+            } else {
+                "hit.later"
+            };
+            let Some(Param::Patch { id: found, .. }) = a.inst_target(place(&a)) else {
+                panic!("no setting for {}", names[m]);
+            };
+            assert_eq!(found, id);
+        }
+        assert_eq!(patch(&a).alone(), 1);
+    }
+    // The same on a pad, whose sound is one control as well.
+    let mut a = studio(Kind::Drums)?;
+    open(&mut a, Page::Pads);
+    for (m, k) in [(5, MODEL), (names.len() - 1, LATER)] {
+        a.patch_edit("", |p, _| {
+            p.dress(0, m);
+            p.pad_mut(0).name.clear();
+            Ok(())
+        })?;
+        assert_eq!(value(&a, "Sound"), names[m]);
+        let Some(Param::Patch { kind, id }) = a.inst_target(place(&a)) else {
+            panic!("no setting");
+        };
+        assert_eq!(id, kind.layout().id(pad_place(0, k)));
+    }
+    Ok(())
+}
+
+#[test]
+fn every_factory_drum_can_be_loaded_from_its_page() -> Result<()> {
+    let mut a = studio(Kind::Drum)?;
+    open(&mut a, Page::Presets);
+    let all = factory(Kind::Drum);
+    assert_eq!(all.len(), 24);
+    let mut seen = vec![];
+    for shown in ["1 to 16", "17 to 24"] {
+        assert_eq!(value(&a, "Sounds"), shown);
+        for t in a.midi_tools() {
+            let Some(f) = all.iter().find(|f| f.name == t.label) else {
+                continue;
+            };
+            control(&mut a, &t.label, 1)?;
+            assert_eq!(patch(&a), f);
+            seen.push(t.label);
+            open(&mut a, Page::Presets);
+        }
+        control(&mut a, "Sounds", 1)?;
+    }
+    assert!(seen.iter().eq(all.iter().map(|f| f.name.as_str())));
+    // It comes round, goes back too, and leaves what lies behind it in place.
+    assert_eq!(value(&a, "Sounds"), "1 to 16");
+    control(&mut a, "Sounds", -1)?;
+    assert_eq!(value(&a, "Sounds"), "17 to 24");
+    control(&mut a, "Slot", 1)?;
+    assert_eq!(value(&a, "Slot"), "2");
+    Ok(())
+}
+
+#[test]
 fn an_audio_clip_becomes_a_sampler_with_a_key_for_each_slice() -> Result<()> {
     let mut a = Studio::new(None)?;
     let hits = loop_of_hits();

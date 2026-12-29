@@ -335,6 +335,7 @@ Select a pad to see its settings. The six knobs change their names with the soun
 = [Pad #] Start: How far into the sample it begins.
 = [Pad #] Classic key: Which sound of the old kit the pad plays while its sound is Classic.
 = [Pad #] Drum voice: The drum voice. None goes back to the sound above.
+= [Pad #] Further voice: The drum voices that came later. While one is chosen it plays instead of the one above.
 = [Pad #] Accent: How much louder and brighter the hardest strokes get.
 = [Pad #] Mute: Silences the pad.
 = [Pad #] Solo: Silences all pads that are not in solo.
@@ -344,6 +345,7 @@ share: filter, voices, stack
 see: instrument.Drums, drum.sweep-kick, page.instruments
 One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
 = [Drum] Sound: The drum voice. It sets the names of the six knobs.
+= [Drum] Further sound: The drum voices that came later. The page steps through all of them with Sound; a curve has the two apart.
 = [Drum] Tune: Pitch in semitones.
 = [Drum] Fine: Pitch in cents.
 = [Drum] Decay: How long it rings.

@@ -52,8 +52,8 @@ mod single;
 mod voices;
 pub mod zones;
 pub use drums::{
-    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, MODEL, MUTE, PADS, PAD_SIZE,
-    SAMPLE, SOLO,
+    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, LATER, MODEL, MUTE, PADS,
+    PAD_SIZE, SAMPLE, SOLO,
 };
 pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
@@ -146,11 +146,17 @@ impl Kind {
             _ => false,
         }
     }
-    /// The same for those of the last round alone.
+    /// Whether it came after everything else that files count.
+    pub fn last_round(self, id: &str) -> bool {
+        matches!(self, Self::Drums | Self::Drum) && id.ends_with(".later")
+    }
+    /// The same for those since containers had chains.
     pub fn latest(self, id: &str) -> bool {
         let group = id.split('.').next().unwrap_or_default();
         let paired = matches!(self, Self::Polysynth | Self::Wavetable);
-        group == "stack" || paired && (group == "waves" || deeper::GROUPS.contains(&group))
+        self.last_round(id)
+            || group == "stack"
+            || paired && (group == "waves" || deeper::GROUPS.contains(&group))
     }
     /// The settings that choose a wavetable. Each oscillator can have one of
     /// the user's own instead.
@@ -356,8 +362,9 @@ impl Patch {
     }
     /// The drum voice on a pad, or zero.
     pub fn pad_model(&self, i: usize) -> usize {
-        let i = pad_place(i.min(PADS - 1), MODEL);
-        self.at(i) as usize % percussion::NAMES.len()
+        let i = i.min(PADS - 1);
+        let [early, later] = [MODEL, LATER].map(|k| self.at(pad_place(i, k)) as usize);
+        percussion::chosen(early, later)
     }
     /// Knobs of the sound on a pad. It does not use those called `-`. The last
     /// two are only for drum voices.
@@ -371,7 +378,9 @@ impl Patch {
     /// Put a drum voice on a pad with its knobs where they usually stand, or
     /// take it off again with zero.
     pub fn dress(&mut self, pad: usize, model: usize) {
-        self.put(pad_place(pad, MODEL), model as f32);
+        let two = percussion::settings_of(model);
+        self.put(pad_place(pad, MODEL), two[0]);
+        self.put(pad_place(pad, LATER), two[1]);
         let m = &percussion::MODELS[model % percussion::MODELS.len()];
         self.put(pad_place(pad, 2), m.decay);
         for (i, k) in [3, 4, 5, 6, 14, 15].into_iter().zip(m.knobs) {
@@ -381,7 +390,9 @@ impl Patch {
     /// The same for the drum voice instrument.
     pub fn dress_alone(&mut self, model: usize) {
         let m = &percussion::MODELS[model.clamp(1, percussion::MODELS.len() - 1)];
-        self.set("hit.model", model.max(1) as f32 - 1.);
+        let two = percussion::settings_of(model.max(1));
+        self.set("hit.model", two[0].max(1.) - 1.);
+        self.set("hit.later", two[1]);
         self.set("hit.decay", m.decay);
         for (id, k) in ["a", "b", "c", "d", "e", "f"].into_iter().zip(m.knobs) {
             self.set(&format!("knob.{id}"), k.1);
@@ -398,7 +409,8 @@ impl Patch {
     }
     /// The model of the drum voice instrument.
     pub fn alone(&self) -> usize {
-        self.get("hit.model").unwrap_or(0.) as usize + 1
+        let two = ["hit.model", "hit.later"].map(|id| self.get(id).unwrap_or(0.) as usize);
+        percussion::chosen(two[0] + 1, two[1])
     }
     /// What a pad is called: its own name, or what it plays. None if empty.
     pub fn pad_name(&self, i: usize) -> Option<String> {

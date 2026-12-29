@@ -127,7 +127,7 @@ fn played(d: &mut Dice, live: bool, turn: &mut usize) -> Result<session::Track> 
     let all = instruments::factory(kind);
     let mut patch = d.pick(&all);
     if kind == instruments::Kind::Drum {
-        patch.dress_alone(1 + d.of(26));
+        patch.dress_alone(1 + d.of(instruments::percussion::NAMES.len() - 1));
     }
     seq.play_with(patch);
     session::sequence::instrument_track("Notes".into(), seq, 0, vec![])

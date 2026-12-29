@@ -9,8 +9,8 @@ use crate::{
     audio::{
         automation::{Owner, Place},
         instruments::{
-            factory, room, shows, unfold, zones, Kind, Patch, Zone, ACCENT, ENGINES, MAX_VOICES,
-            MAX_ZONES, PADS, PAD_SIZE, SAMPLE, STACKED, TURNS,
+            factory, percussion::NAMES, room, shows, unfold, zones, Kind, Patch, Zone, ACCENT,
+            ENGINES, MAX_VOICES, MAX_ZONES, PADS, PAD_SIZE, SAMPLE, STACKED, TURNS,
         },
         io::bay,
     },
@@ -29,6 +29,8 @@ pub(in crate::studio) mod waves;
 
 const OUTSIDE: &str = "Hardware plays these notes, each of them once and with its own voices. The stack is for the instrument on this page";
 const SLOTS: usize = 32;
+/// Factory sounds on the page at once.
+const SOUNDS: usize = 16;
 const BANK: usize = 16;
 /// Turning one control again within this time is one undo step.
 const GESTURE: Duration = Duration::from_millis(1500);
@@ -214,6 +216,8 @@ pub(in crate::studio) struct Editor {
     pub pad: usize,
     pub zone: usize,
     slot: usize,
+    /// Which sixteen factory sounds are on show.
+    sounds: usize,
     /// The file browser picks for this.
     wants: Option<Target>,
     job: Option<Job>,
@@ -467,6 +471,10 @@ impl Studio {
                             out.push(tool(title, param.name, waves::named(own), true))
                         }
                         Some("-") => out.push(tool(title, "-", "", false)),
+                        // Two settings hold it, which are one control.
+                        _ if id == "hit.model" => {
+                            out.push(tool(title, param.name, NAMES[p.alone()], p.alone() != 1))
+                        }
                         // What it usually is depends on the drum.
                         Some(name) => out.push(tool(title, name, param.show(value), false)),
                         None => out.push(tool(
@@ -679,7 +687,14 @@ impl Studio {
             Page::Presets => {
                 out.push(tool("Instrument", "Reset", "Defaults", false));
                 out.push(tool("Instrument", "Listen", "", false));
-                for (i, f) in factory(p.kind).iter().enumerate() {
+                let all = factory(p.kind);
+                let from = self.first_sound(all.len());
+                let count = all.len().saturating_sub(from).min(SOUNDS);
+                if all.len() > SOUNDS {
+                    let shown = format!("{} to {}", from + 1, from + count);
+                    out.push(tool("Instrument", "Sounds", shown, from > 0));
+                }
+                for (i, f) in all[from..][..count].iter().enumerate() {
                     let on = self.is_preset(p, f);
                     let card = match i {
                         0..=3 => "Factory sounds",
@@ -727,7 +742,7 @@ impl Studio {
             out.extend((0..layout.len()).filter(|&i| {
                 let id = layout.id(i);
                 let here = id.split_once('.').is_some_and(|(a, _)| a == *prefix);
-                here && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
+                here && id != "hit.later" && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
             }));
         }
         out
@@ -1031,10 +1046,20 @@ impl Studio {
         let place = match (s.page, i) {
             (Page::Settings(_), _) => {
                 let at = self.inst_setting(s, i)?;
+                let layout = kind.layout();
+                // The one of the two that names the drum now.
+                let at = match kind == Kind::Drum && layout.id(at) == "hit.model" {
+                    true if s.patch.get("hit.later") > Some(0.) => layout.find("hit.later")?,
+                    _ => at,
+                };
                 (s.patch.knob_name(at) != Some("-")).then_some(at)?
             }
             (Page::Waves, _) => self.waves_target(s, i.checked_sub(2)?)?,
-            (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => at(crate::audio::instruments::MODEL),
+            (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => {
+                use crate::audio::instruments::{LATER, MODEL};
+                let later = s.patch.at(at(LATER)) > 0.;
+                at(if later { LATER } else { MODEL })
+            }
             (Page::Pads, 14..=19) if s.patch.pad_model(s.pad) > 0 => {
                 let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
                 at(used.then_some(PAD_KNOBS[i - 14])?)
@@ -1080,9 +1105,11 @@ impl Studio {
                 "It reads a table of the project. The Wavetables page changes it"
             );
             let next = param.turn(p.at(k), d, fine);
-            if p.kind == Kind::Drum && param.id == "model" {
+            if p.kind == Kind::Drum && ["hit.model", "hit.later"].contains(&&*id) {
                 // Another drum comes with its knobs where they usually stand.
-                p.dress_alone(next as usize + 1);
+                p.dress_alone(cycle(p.alone() - 1, NAMES.len() - 1, d) + 1);
+                said = format!("Sound   •   {}", NAMES[p.alone()]);
+                return Ok(());
             }
             p.put(k, next);
             said = format!("{}   •   {}", param.name, param.show(p.at(k)));
@@ -1267,6 +1294,10 @@ impl Studio {
             Ok(())
         })
     }
+    /// The first of so many factory sounds that the page has on show.
+    fn first_sound(&self, count: usize) -> usize {
+        self.midi.inst.sounds % count.div_ceil(SOUNDS).max(1) * SOUNDS
+    }
     fn inst_presets(&mut self, i: usize, d: i32, dir: &Path) -> Result<()> {
         let s = self.inst().context("Control changed")?;
         let patch = s.patch.clone();
@@ -1277,10 +1308,22 @@ impl Studio {
             plain.name = "Defaults".into();
             return self.inst_load(plain);
         }
-        if let Some(f) = all.get(i - 4) {
-            return self.inst_load(f.clone());
+        // With more sounds than the page has room for, one control turns it.
+        let turns = usize::from(all.len() > SOUNDS);
+        if turns > 0 && i == 4 {
+            let first = self.first_sound(all.len()) / SOUNDS;
+            let next = cycle(first, all.len().div_ceil(SOUNDS), d);
+            self.midi.inst.sounds = next;
+            self.status = format!("Sounds from {}", next * SOUNDS + 1);
+            return Ok(());
         }
-        match i - 4 - all.len() {
+        let i = i - 4 - turns;
+        let from = self.first_sound(all.len());
+        let count = all.len().saturating_sub(from).min(SOUNDS);
+        if i < count {
+            return self.inst_load(all[from + i].clone());
+        }
+        match i - count {
             0 => self.midi.inst.slot = cycle(slot, SLOTS, d),
             4 if patch.kind == Kind::Sampler => return self.sampler_save(),
             5 if patch.kind == Kind::Sampler => return self.sampler_program(d),
@@ -1500,6 +1543,7 @@ impl Studio {
                         (4, 0.),
                         (11, 0.),
                         (crate::audio::instruments::MODEL, 0.),
+                        (crate::audio::instruments::LATER, 0.),
                     ] {
                         p.put(at(i), x);
                     }
@@ -1690,9 +1734,11 @@ mod tests {
                     }
                 }
             }
-            // Every setting has its place on one of the pages.
+            // Every setting has its place on one of the pages. Two of a drum
+            // choose its sound together, in one place.
             if kind != Kind::Drums {
-                assert_eq!(seen.len(), kind.layout().len(), "{kind:?}");
+                let two = usize::from(kind == Kind::Drum);
+                assert_eq!(seen.len() + two, kind.layout().len(), "{kind:?}");
             }
         }
         Ok(())

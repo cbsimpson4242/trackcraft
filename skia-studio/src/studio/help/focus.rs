@@ -677,10 +677,9 @@ impl Studio {
 }
 /// The drum that a pad plays, if it plays one.
 fn drum(p: &instruments::Patch, pad: usize) -> Option<Thing> {
-    let at = |k: usize| p.at(instruments::pad_place(pad.min(instruments::PADS - 1), k));
-    let model = at(instruments::MODEL) as usize;
-    Some(match model {
-        0 => Thing::Pad(at(0) as usize % instruments::ENGINES.len()),
+    let engine = p.at(instruments::pad_place(pad.min(instruments::PADS - 1), 0));
+    Some(match p.pad_model(pad) {
+        0 => Thing::Pad(engine as usize % instruments::ENGINES.len()),
         n => Thing::Voice(n),
     })
 }

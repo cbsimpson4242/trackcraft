@@ -147,6 +147,7 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
     };
     // What has come since then stands behind all of it.
     let latest = |p: &Param| match p.inmost() {
+        Param::Patch { kind, id } => kind.last_round(id),
         Param::Node { kind, param, .. } => *param as usize >= kind.known_settings(),
         Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
         _ => false,

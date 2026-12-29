@@ -366,3 +366,149 @@ Two of them at different pitches make a pattern that sounds like a clock.
 = Hollow: Balance between the first ring and the second.
 = Drive
 = Tone
+
+# drum.two-band-clap
+see: drum.burst-clap, drum.fm-clap
+A clap of one noise that is charged three times in a row and split into a low and a high band.
+The low band is the palm, the high one the fingers. It is thicker and rougher than the burst clap, so give it room in the mix.
+= Spikes: Time from one spike to the next.
+= Bite: Loudness of the high band against the low one.
+= Room: Loudness of the tail after the last spike.
+= Drive
+= Tone: Moves both bands up or down together.
+= Width
+
+# drum.fm-clap
+see: drum.two-band-clap, drum.fm-snare
+Hands made of two tones that noise bends. It is dry, dense and clearly electronic.
+A low index leaves a pitched slap that you can tune to the song. A high one is nearly noise.
+= Hands: Number of claps, from two to six.
+= Spacing: Time from one hand to the next.
+= Index: How rough the tone is.
+= Drive
+= Grain: How much noise moves the tone.
+= Room: Loudness of the tail after the last hand.
+
+# drum.ring-rimshot
+see: drum.rimshot, drum.fm-rimshot
+Two pulse tones, multiplied with each other and cut very short: wooden, hollow and a little out of tune.
+Turn Ring down to hear the two tones side by side, and up for their sums and differences only.
+= Interval: Distance between the two tones.
+= Ring: From the two tones to their product.
+= Click: Loudness of the noise at the very start.
+= Drive
+= Tone
+
+# drum.fm-rimshot
+see: drum.ring-rimshot, drum.fm-tom
+A short knock of a tone that another one bends for a moment. It goes from wood to glass with the ratio.
+= Index: How hard the start is.
+= Ratio: Pitch of the second tone against the first.
+= Index time
+= Drive
+= Body: Loudness of a tone an octave below.
+= Click: Loudness of the noise at the very start.
+
+# drum.struck-cowbell
+see: drum.twin-cowbell, drum.fm-cowbell
+Five ringing modes that a stick strikes once. It sounds like a real bell, where the twin cowbell sounds like a circuit.
+Less damping lets the high rings go on as long as the low ones, as if the bell hung free.
+= Interval: Distance between the two lowest rings.
+= Overtones: Loudness of the three high rings.
+= Strike: Loudness of the stick on the metal.
+= Drive
+= Tone
+= Damping: How much sooner the high rings end.
+
+# drum.fm-cowbell
+see: drum.struck-cowbell, drum.alloy-bell
+Two tones side by side that a third one bends. It is clean and glassy, one to each side if it is wide.
+= Index: How bright the start is.
+= Interval: Distance between the two tones.
+= Ratio: Pitch of the tone that bends the two.
+= Drive
+= Strike: Loudness of the tick at the start.
+= Width: Moves the two tones apart.
+
+# drum.bridge-tom
+see: drum.low-tom, drum.fm-tom
+A ringing circuit that is pushed once, with a little air around it. Tune copies of it for a low, a middle and a high tom.
+It is rounder than the three other toms and rings longer in one pitch.
+= Bend: How far the pitch drops after the stroke.
+= Noise: Loudness of the air that rings with the drum.
+= Strike: How hard the push into the circuit clicks.
+= Drive
+= Tone
+
+# drum.fm-tom
+see: drum.bridge-tom, drum.fm-kick
+A sine that drops and is roughened by a second one: from a soft digital tom to a hard metal one.
+= Bend: How far the pitch drops after the stroke.
+= Index: How rough the tone is.
+= Ratio: Pitch of the second tone against the first.
+= Drive
+= Index time
+= Skin: Loudness of the stick on the skin.
+
+# drum.rod-closed-hat
+see: drum.rod-open-hat, drum.closed-hat
+Hiss through five filters that ring like thin rods. It is softer and more even than the closed hat of square tones.
+Share a choke group with the open hat of rods, and each stroke of this one ends it.
+= Ring: From plain hiss to ringing rods.
+= Tone: Takes more of the low end away as it rises.
+= Spacing: How far the rods are apart in pitch.
+= Width
+= Strike: Loudness of the stick at the very start.
+= Drive
+
+# drum.rod-open-hat
+see: drum.rod-closed-hat, drum.open-hat
+The hat of rods with a long decay, like sand on thin metal. Put it in one choke group with a closed hat, and the next closed stroke stops it.
+= Ring: From plain hiss to ringing rods.
+= Tone: Takes more of the low end away as it rises.
+= Spacing: How far the rods are apart in pitch.
+= Width
+= Strike: Loudness of the stick at the very start.
+= Drive
+
+# drum.fm-closed-hat
+see: drum.fm-open-hat, drum.rod-closed-hat
+Three pairs of high tones that bend each other. It is hard, bright and dense, and at home in electronic music.
+Give it the same choke group as the open one and it cuts that one off.
+= Index: From clear tones to dense metal.
+= Ratio: Pitch of the tones that bend the others.
+= Tone: Takes more of the low end away as it rises.
+= Width
+= Noise: Loudness of the hiss.
+= Drive
+
+# drum.fm-open-hat
+see: drum.fm-closed-hat, drum.fm-cymbal
+The hat of bent tones with a long decay, which stays dense and bright to its end. A closed hat in its choke group cuts it short.
+= Index: From clear tones to dense metal.
+= Ratio: Pitch of the tones that bend the others.
+= Tone: Takes more of the low end away as it rises.
+= Width
+= Noise: Loudness of the hiss.
+= Drive
+
+# drum.split-cymbal
+see: drum.crash, drum.fm-cymbal
+Six square tones in two bands, each with a decay of its own: a dark one that rings on and a bright one that is over sooner.
+Shorten the high band for a ride, lengthen it for a crash.
+= Low band: From the bright band to the dark one.
+= Tone: Moves both bands up or down together.
+= High length: How long the bright band lasts against the whole.
+= Width
+= Strike: Loudness of the stick on the metal.
+= Density
+
+# drum.fm-cymbal
+see: drum.split-cymbal, drum.fm-open-hat
+High tones that bend each other and die away slowly, with a wash of hiss behind them. Raise Index for a crash, and lower it for a ride that rings.
+= Index: From clear tones to dense metal.
+= Ratio: Pitch of the tones that bend the others.
+= Wash: Loudness of the hiss behind the metal.
+= Width
+= Strike: Loudness of the stick on the metal.
+= Shimmer: How fast the tones beat against each other.
