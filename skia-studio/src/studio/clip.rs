@@ -11,7 +11,7 @@ use crate::session::{
     join::Pieces,
     level::{MAX_GAIN, MAX_POINT, MAX_POINTS},
     onsets::{analyze, Analysis, Tempo},
-    stretch::{Mode, Progress, Tail},
+    stretch::{Mode, Progress},
     Clip as Audio, Media,
 };
 use std::{cell::RefCell, collections::VecDeque, sync::Arc, time::Duration};
@@ -226,7 +226,7 @@ enum Grab {
 
 /// Finds what an edit sounds like away from the window. The result changes the
 /// session only if what it was made from is still there.
-type Apply = Box<dyn FnOnce(&mut Revision) -> Result<()> + Send>;
+pub(super) type Apply = Box<dyn FnOnce(&mut Revision) -> Result<()> + Send>;
 type Work = Box<dyn FnOnce(&Session, &Progress) -> Result<Apply> + Send>;
 pub(super) struct Task {
     pub work: Work,
@@ -279,6 +279,10 @@ pub struct Wave {
     /// Selected envelope point.
     pub point: Option<usize>,
     pub lane: Lane,
+    /// The project's mode for new clips, if it says one.
+    pub(super) usual: Option<Mode>,
+    /// Clips that work under way or waiting is about.
+    pub(super) over: Vec<(usize, Audio)>,
     pub help: bool,
     pub hover: Option<f64>,
     pub grid: usize,
@@ -340,6 +344,8 @@ impl Default for Wave {
             listen: None,
             heard: None,
             lost: None,
+            usual: None,
+            over: vec![],
             patience: if cfg!(test) {
                 Duration::from_secs(120)
             } else {
@@ -444,8 +450,18 @@ impl Wave {
     fn settled(&self, c: &Audio) -> Result<Warp> {
         match self.pending(c) {
             Some(w) => Ok(w.clone()),
-            None => Warp::of(c),
+            None => {
+                let w = Warp::of(c)?;
+                let new = self.usual.filter(|_| c.elastic.is_none());
+                let style = session::stretch::Style::fresh();
+                Ok(new.map_or(w.clone(), |mode| w.styled(session::stretch::Style { mode, ..style })))
+            }
         }
+    }
+    /// The clip waits for audio that is still being stretched. Until then it
+    /// plays as it was.
+    pub fn waits(&self, track: usize, c: &Audio) -> bool {
+        self.working() && self.over.iter().any(|o| o.0 == track && o.1 == *c)
     }
     /// What is being worked on, and how far it is.
     pub fn progress(&self) -> Option<(&'static str, u64)> {
@@ -729,12 +745,18 @@ impl Studio {
 
     /// Run work away from the window. Short work is done when this returns.
     pub(super) fn wave_submit(&mut self, task: Task) -> Result<()> {
+        // What a refused edit was about is not left for the next one.
+        let over = self.stretch_over(task.tempo.is_some());
         ensure!(!self.live.running, "Stop the performance before editing");
         ensure!(
             !self.recording() && !self.midi_recording(),
             "Stop recording first"
         );
         self.finish_write();
+        if !self.wave.working() {
+            self.wave.over.clear();
+        }
+        self.wave.over.extend(over);
         self.wave.queue.push_back(task);
         if self.wave.running.is_none() {
             self.wave_next()?;
@@ -787,6 +809,7 @@ impl Studio {
             Err(e) => {
                 // What waited was planned on top of this edit.
                 self.wave.queue.clear();
+                self.stretch_drop();
                 return Err(e);
             }
         };
@@ -803,9 +826,18 @@ impl Studio {
         }
         if let Err(e) = apply(&mut draft) {
             self.wave.queue.clear();
+            self.stretch_drop();
             return Err(e);
         }
         self.now = draft;
+        // Clips that more edits wait for are marked as they are now.
+        let lanes = base.session.tracks.iter().zip(&self.now.session.tracks);
+        for (i, (a, b)) in lanes.enumerate() {
+            for (old, new) in a.lane.clips.iter().zip(&b.lane.clips).filter(|c| c.0 != c.1) {
+                let own = self.wave.over.iter_mut().filter(|o| o.0 == i && o.1 == *old);
+                own.for_each(|o| o.1 = new.clone());
+            }
+        }
         // Edits that wait were made on the clip as it has just become.
         if let Some((old, _)) = r.shown {
             let lanes = || base.session.tracks.iter().map(|t| &t.lane.clips);
@@ -828,6 +860,7 @@ impl Studio {
     }
     /// Drop work that has not been committed yet. True if there was any.
     pub(super) fn wave_cancel(&mut self) -> bool {
+        self.stretch_drop();
         self.wave.queue.clear();
         self.wave.draft = None;
         match &self.wave.running {
@@ -870,7 +903,9 @@ impl Studio {
     ) -> Result<()> {
         let done = done.into();
         if self.any_clip()?.reel.is_some() || self.events_shown() {
-            return self.events_warp(edit, doing, done);
+            // How to undo it is said there for every edit.
+            let done = done.trim_end_matches("   •   Ctrl+Z to undo");
+            return self.events_warp(edit, doing, done.into());
         }
         if edit != Edit::Reset {
             let (edit, done) = (edit.clone(), done.clone());
@@ -978,6 +1013,8 @@ impl Studio {
         } else {
             Ok(())
         };
+        self.wave.usual = self.now.session.stretching;
+        let result = result.and_then(|()| self.stretch_tick(true));
         // Onsets show in the arrangement too, for the selected clip.
         self.wave_listen();
         let here = self.wave_clip().map(|_| (self.now.track, self.now.clip));
@@ -1890,8 +1927,8 @@ impl Studio {
                 new.is_err()
                     .then_some("Move the cursor inside the clip, away from other markers")
             }
-            Key::Option(_) if !matches!(s.w.style().mode, Mode::Stretch | Mode::Slice) => {
-                Some("Formants need Stretch mode, gap filling needs Slice")
+            Key::Option(_) if stretch::Setting::main(s.w.style().mode).is_none() => {
+                Some(stretch::NO_OPTION)
             }
             Key::Slice(Slices::Markers) | Key::Kit(Slices::Markers) if markers == 0 => {
                 Some("There are no warp markers yet")
@@ -2252,35 +2289,13 @@ impl Studio {
             }
             Key::Mode(d) => {
                 let mode = s.w.style().mode.step(d as i32);
-                let says = match mode {
-                    Mode::Stretch => "Stretch   •   Keeps attacks and pitch, for mixed material",
-                    Mode::Raw => "Raw   •   Speed changes pitch",
-                    Mode::Slice => "Slice   •   Moves slices without stretching them",
-                    Mode::Grain => "Grain   •   For a single voice, as in earlier projects",
-                };
+                let says = format!("{}   •   {}", mode.name(), mode.about());
                 self.wave_warp(Edit::Mode(mode), "Stretching", says)?;
             }
-            Key::Option(d) => match s.w.style().mode {
-                Mode::Slice => {
-                    let tail = s.w.style().tail.step(d as i32);
-                    let says = match tail {
-                        Tail::Silent => "Gaps after slices stay silent",
-                        Tail::Loop => "Gaps repeat the end of the slice",
-                        Tail::PingPong => "Gaps play the end of the slice back and forth",
-                    };
-                    self.wave_warp(Edit::Tail(tail), "Slicing", says)?;
-                }
-                Mode::Stretch => {
-                    let on = !s.w.style().formants;
-                    let says = if on {
-                        "Formants held   •   For one voice at a time"
-                    } else {
-                        "Formants move with the pitch"
-                    };
-                    self.wave_warp(Edit::Formants(on), "Stretching", says)?;
-                }
-                _ => anyhow::bail!("Formants need Stretch mode, gap filling needs Slice"),
-            },
+            Key::Option(d) => {
+                let (edit, says) = stretch::option_edit(&s.w, d.into())?;
+                self.wave_warp(edit, "Stretching", says)?;
+            }
             Key::Grid(d) => {
                 self.wave.grid_step(i32::from(d));
                 self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);

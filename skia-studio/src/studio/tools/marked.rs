@@ -113,6 +113,13 @@ impl Studio {
         }
         let (range, lanes) = self.marked_time()?;
         let beside = self.curves_beside();
+        // Every clip that is being turned around says so.
+        let on = |i: usize| lanes.as_ref().is_none_or(|l| l.contains(&i));
+        let tracks = &self.now.session.tracks;
+        let over = self.clips_within(range, on).into_iter();
+        let over = over.filter(|(i, _)| tracks[*i].sequence().is_err());
+        let over = over.map(|(i, j)| (i, tracks[i].lane.clips[j].clone())).collect();
+        self.stretch_about(over);
         self.wave_submit(clip::Task {
             work: Box::new(move |s, progress| {
                 let done = s.turned_marked(range, lanes.as_deref(), &beside, progress)?;

@@ -187,6 +187,53 @@ fn marked_time_runs_backwards() -> Result<()> {
 }
 
 #[test]
+fn stretched_sound_is_turned_split_and_repeated_in_its_mode() -> Result<()> {
+    use crate::session::stretch::Mode;
+    fn ready(a: &mut Studio) -> Result<()> {
+        while a.wave_active() {
+            a.tick()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    }
+    let mut a = studio()?;
+    a.now.track = SOUND;
+    a.arrange.clips.clear();
+    let modes = |a: &Studio| -> Vec<Option<Mode>> {
+        let clips = a.now.session.tracks[SOUND].lane.clips.iter();
+        let mode = |c: &crate::session::Clip| c.elastic.as_ref().map(|w| w.style().mode);
+        clips.map(mode).collect()
+    };
+    a.perform(commands::index("stretch.mode-mix"))?;
+    ready(&mut a)?;
+    let whole = modes(&a);
+    assert!(whole.contains(&Some(Mode::Mix)), "{whole:?}");
+    mark(&mut a, (1, 3), (SOUND, SOUND))?;
+    // While it is turned the old sound stays, and its clips are marked.
+    a.wave.patience = Duration::ZERO;
+    let old = a.now.session.tracks[SOUND].lane.clips.clone();
+    a.marked_turn()?;
+    if a.wave.working() {
+        assert_eq!(a.now.session.tracks[SOUND].lane.clips, old);
+        assert!(old.iter().any(|c| a.wave.waits(SOUND, c)));
+        let other = &a.now.session.tracks[HITS].lane.clips[0];
+        assert!(!a.wave.waits(HITS, other));
+    }
+    ready(&mut a)?;
+    a.wave.patience = Duration::from_secs(60);
+    let parts = modes(&a);
+    assert!(parts.len() > whole.len());
+    assert!(parts.iter().all(|m| *m == Some(Mode::Mix)), "{parts:?}");
+    // What comes again and what is cut keeps it as well.
+    let count = parts.len();
+    a.marked_repeat("2")?;
+    let again = modes(&a);
+    assert!(again.len() > count);
+    assert!(again.iter().all(|m| *m == Some(Mode::Mix)), "{again:?}");
+    Ok(())
+}
+
+#[test]
 fn marked_time_is_split_looped_joined_and_selected() -> Result<()> {
     let mut a = studio()?;
     mark(&mut a, (1, 3), (KEYS, SOUND))?;

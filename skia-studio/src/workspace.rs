@@ -74,6 +74,8 @@ mod rows;
 mod sampler;
 #[path = "workspace/lanes.rs"]
 mod strands;
+#[path = "workspace/stretch.rs"]
+mod stretch;
 #[path = "workspace/sync_mark.rs"]
 mod sync_mark;
 #[path = "workspace/tabs.rs"]
@@ -1516,6 +1518,7 @@ fn clip(
     };
     clips::covered(d, axis, (c, end), &inner);
     clips::turns(d, axis, t, c, &inner);
+    stretch::waiting(d, v, (i, c), &inner);
     let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
     if on && !midi {
         audio::ticks(d, v, c, (vl, vr), (wy, wh), &at);
@@ -1555,7 +1558,12 @@ fn clip(
             true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
             false => 0.,
         };
-        let name = fit(d, &name, size, max - sign);
+        // A name makes room for the sign of a stretch mode.
+        let (tag, keep) = match midi {
+            true => (tag, 0.),
+            false => stretch::tag(d, c, max - sign - d.measure(&name, size), max),
+        };
+        let name = fit(d, &name, size, max - sign - keep);
         d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
         let mut used = d.measure(&name, size) + sign + 12.;
         if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {

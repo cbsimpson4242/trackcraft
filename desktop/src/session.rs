@@ -112,6 +112,10 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
+/// A project that stretches audio in a way added after that, or has one of
+/// those for its new clips. It may have the others as well.
+const SHAPED: &[u8; 8] = b"TCSTUD04";
+const FORMS: [&[u8; 8]; 4] = [MAGIC, PHRASED, EVENTED, SHAPED];
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 const MAX_HEADER: u64 = 32 << 20;
 
@@ -357,6 +361,8 @@ pub struct Session {
     pub tonal: Box<key::Tonal>,
     /// Automation lanes of the buses and of the project.
     pub strands: Box<lanes::Shared>,
+    /// How clips are stretched that have not been before, unless as usual.
+    pub stretching: Option<stretch::Mode>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -407,6 +413,8 @@ struct Manifest {
     tonal: Box<key::Tonal>,
     #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
     strands: Box<lanes::Shared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stretching: Option<stretch::Mode>,
 }
 
 impl Track {
@@ -609,6 +617,7 @@ impl Default for Session {
             globals: Default::default(),
             tonal: Default::default(),
             strands: Default::default(),
+            stretching: None,
         }
     }
 }
@@ -710,6 +719,7 @@ impl Session {
             globals,
             tonal,
             strands,
+            stretching,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -740,6 +750,7 @@ impl Session {
             globals: globals.clone(),
             tonal: tonal.clone(),
             strands,
+            stretching: *stretching,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -763,6 +774,7 @@ impl Session {
             "Edit list too large"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
+            _ if self.stretches_anew() => SHAPED,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,
@@ -788,11 +800,11 @@ impl Session {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
         ensure!(
-            !buf.starts_with(b"TCSTUD") || [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            !buf.starts_with(b"TCSTUD") || FORMS.contains(&&buf),
             "This project was saved by a newer version of TrackCraft"
         );
         ensure!(
-            [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            FORMS.contains(&&buf),
             "Not a TrackCraft desktop session"
         );
         input.read_exact(&mut buf)?;
@@ -845,6 +857,7 @@ impl Session {
             globals: m.globals,
             tonal: m.tonal,
             strands,
+            stretching: m.stretching,
         };
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");

@@ -337,12 +337,10 @@ impl Studio {
                 ))
             }
             list
+        } else if self.library_active() {
+            self.library_tools()
         } else {
-            if self.library_active() {
-                self.library_tools()
-            } else {
-                self.page(page)
-            }
+            self.page(page)
         };
         if self
             .panel

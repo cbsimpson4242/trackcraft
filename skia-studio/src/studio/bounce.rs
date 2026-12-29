@@ -318,6 +318,9 @@ impl Studio {
     /// Bounce what is selected with the settings of the page.
     pub(super) fn bounce_go(&mut self, way: Way) -> Result<()> {
         ensure!(!self.lanes_only(), tools::NO_CLIPS);
+        if self.stretch_first(move |a| a.bounce_go(way))? {
+            return Ok(());
+        }
         self.bounce_ready()?;
         let (what, name) = self.bounce_what()?;
         let set = self.bouncer();
@@ -332,6 +335,9 @@ impl Studio {
     }
     /// The slot with the focus, whatever the page says about the source.
     pub(super) fn bounce_slot(&mut self, way: Way) -> Result<()> {
+        if self.stretch_first(move |a| a.bounce_slot(way))? {
+            return Ok(());
+        }
         self.bounce_ready()?;
         let (i, j) = (self.now.track, self.live.slot);
         let set = self.bouncer();
@@ -347,6 +353,9 @@ impl Studio {
     /// The whole selected track with all it goes through, whatever the page
     /// says, as this key has always done.
     pub fn bounce_track(&mut self) -> Result<()> {
+        if self.stretch_first(Self::bounce_track)? {
+            return Ok(());
+        }
         self.bounce_ready()?;
         let i = self.now.track;
         let name = self.now.session.tracks[i].lane.name.clone();

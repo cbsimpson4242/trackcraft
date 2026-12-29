@@ -7,7 +7,6 @@ use crate::{
     audio::automation::{self, Point},
     session::{
         elastic::Warp,
-        stretch::{Mode, Tail},
         takes::Place,
     },
     studio::{
@@ -116,7 +115,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let t = &v.session.tracks[s.track];
     let hue = clip_hue(v, s.track, &s.c);
     let x = 12.;
-    let gw = w - x - PANE - 26.;
+    let pane_w = stretch::width(v, PANE, h);
+    let gw = w - x - pane_w - 26.;
     let (top, foot) = (y + 3., y + h - 6. - THUMB);
     let ruler = Area {
         x,
@@ -190,7 +190,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let thumb = v.wave.thumb(s.limits());
     audio::thumb(d, v, thumb, bar, Action::Event(Part::Bar));
     put(d, Part::Bar, bar);
-    pane(d, v, own, &s, (w - 14. - PANE, y, PANE, h));
+    let side = (w - 14. - pane_w, y, pane_w, h);
+    if v.studio.stretch_shown() {
+        return stretch::page(d, v, side);
+    }
+    pane(d, v, own, &s, side);
 }
 
 /// The ground with the grid, lighter where the clip plays.
@@ -334,6 +338,7 @@ fn words(k: usize, e: &Clip) -> String {
         all.push(pan_name(e.level.pan));
     }
     if let Some(w) = &e.elastic {
+        all.push(w.style().mode.name().into());
         if w.cents() != 0 {
             all.push(format!("{:+.2} st", f64::from(w.cents()) / 100.));
         }
@@ -674,20 +679,9 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     let e = own.picks.first().and_then(|k| s.events().get(*k));
     let map = e.and_then(|e| e.elastic.as_ref());
     // What it plays with once it is stretched or tuned, if it is not yet.
-    let style = e.and_then(|e| Warp::of(e).ok()).map(|w| w.style());
-    let (option, filled, lit) = match style {
-        Some(style) if style.mode == Mode::Slice => (
-            "Gaps",
-            style.tail.name(),
-            style.tail != Tail::Silent,
-        ),
-        Some(style) if style.mode == Mode::Stretch => (
-            "Formants",
-            if style.formants { "Held" } else { "Move" },
-            style.formants,
-        ),
-        _ => ("Formants", "-", false),
-    };
+    let seen = e.and_then(|e| v.session.warp_of(e).ok());
+    let style = seen.as_ref().map(|w| w.style());
+    let (option, filled, lit) = stretch::option(seen.as_ref());
     let sense = e.and_then(|e| {
         let own = e.tag.as_ref().and_then(|t| t.onsets.as_ref()).map(|o| o.sense);
         own.or(style.map(|s| s.sense))
@@ -708,7 +702,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     let rows: [(Part, &str, String, bool); 27] = [
         (go(Key::Lane(1)), "Edit", own.lane.name().into(), own.lane != Lane::Events),
         (go(Key::Mode(1)), "Mode", style.map_or("-", |s| s.mode.name()).into(), map.is_some()),
-        (go(Key::Option(1)), option, filled.into(), lit),
+        (go(Key::Option(1)), option, filled, lit),
         knob(Dial::Gain, "Gain", decibels(gain), gain != 1.),
         knob(Dial::Pan, "Pan", pan_name(pan), pan != 0.),
         knob(Dial::Pitch, "Pitch", semitones(cents), cents != 0),
@@ -742,6 +736,10 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     for (n, (part, label, value, on)) in rows.into_iter().enumerate() {
         let cx = x + (n % COLUMNS) as f32 * (cw + gap);
         let (cy, ch) = (y + 5. + (n / COLUMNS) as f32 * row, row - 3.);
+        let cw = match part == go(Key::Mode(1)) {
+            true => cw - stretch::opener(d, v, (cx + cw, cy, ch)),
+            false => cw,
+        };
         let hot = heat_of(v, part);
         if let Part::Knob(_) = part {
             // Values sit in a well, commands on a key.

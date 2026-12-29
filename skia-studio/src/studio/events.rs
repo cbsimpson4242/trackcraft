@@ -15,7 +15,7 @@ use crate::{
         elastic::{Edit, Warp, MAX_CENTS, MAX_FORMANT},
         events::{onsets_of, Cross, Mark, Onset, Op, SENSE},
         level::MAX_GAIN,
-        stretch::{Mode, Progress, GLIDE, THROAT},
+        stretch::{Progress, GLIDE, THROAT},
         takes::Place,
         Clip as Audio,
     },
@@ -435,6 +435,9 @@ impl Studio {
             && self.events.focus
             && self.events_clip().is_some_and(|c| c.reel.is_some())
     }
+    pub(super) fn events_help_off(&mut self) {
+        self.events.help = false;
+    }
     pub fn event_desk(&self) -> &Events {
         &self.events
     }
@@ -830,7 +833,7 @@ impl Studio {
         let k = self.events.picks.first().copied().unwrap_or(0);
         let e = s.events().get(k).context("This clip has no events")?;
         let start = (s.zero() + e.start as i64).max(0) as u64;
-        Ok((start, Warp::of(e)?, e.elastic.is_some()))
+        Ok((start, self.now.session.warp_of(e)?, e.elastic.is_some()))
     }
 
     /// What turning a value by some steps means. Nothing to do yet if the audio
@@ -983,9 +986,9 @@ impl Studio {
             }
             Key::Option(_) => {
                 let e = own.picks.first().and_then(|k| events.get(*k));
-                let mode = e.and_then(|e| Warp::of(e).ok()).map(|w| w.style().mode);
-                (!matches!(mode, Some(Mode::Stretch | Mode::Slice)))
-                    .then_some("Formants need Stretch mode, gap filling needs Slice")
+                let w = e.and_then(|e| self.now.session.warp_of(e).ok());
+                let own = w.and_then(|w| stretch::Setting::main(w.style().mode));
+                own.is_none().then_some(stretch::NO_OPTION)
             }
             Key::Move(..)
             | Key::Trim(..)
@@ -1578,20 +1581,16 @@ impl Studio {
             }
             Key::Mode(d) => {
                 let picks = self.events_picked(&s, false)?;
-                let w = Warp::of(&s.events()[picks[0]])?;
+                let w = self.now.session.warp_of(&s.events()[picks[0]])?;
                 let mode = w.style().mode.step(turn(d));
                 let op = Op::Warp(vec![Edit::Mode(mode)]);
                 let done = format!("Mode: {}", mode.name());
                 return self.events_run(vec![(picks, op)], "Stretching", done);
             }
             Key::Option(d) => {
-                let style = self.events_map()?.1.style();
-                let edit = match style.mode {
-                    Mode::Slice => Edit::Tail(style.tail.step(turn(d))),
-                    _ => Edit::Formants(!style.formants),
-                };
+                let (edit, says) = stretch::option_edit(&self.events_map()?.1, turn(d))?;
                 let op = Op::Warp(vec![edit]);
-                return self.events_op(false, op, "Stretching", "Option changed");
+                return self.events_op(false, op, "Stretching", says);
             }
             Key::Color(d) => {
                 let picks = self.events_picked(&s, false)?;

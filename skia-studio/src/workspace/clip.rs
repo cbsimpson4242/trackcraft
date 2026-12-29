@@ -7,7 +7,7 @@ use crate::{
     session::{
         elastic::Warp,
         level::Fade,
-        stretch::{Mode, Tail},
+        stretch::Mode,
     },
     studio::{
         clip::{decibels, height, pan_name, Frame, Key, Knob, Lane, Part, Slices, Wave},
@@ -164,7 +164,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     };
     let hue = hue(v, i);
     let x = 12.;
-    let gw = w - x - PANE - 26.;
+    let pane_w = stretch::width(v, PANE, h);
+    let gw = w - x - pane_w - 26.;
     let foot = y + h - 6. - THUMB;
     let top = y + 3.;
     let ruler = Area {
@@ -231,7 +232,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let limits = Wave::limits(c, &map, t.source_frames());
     thumb(d, v, v.wave.thumb(limits), bar, Action::Wave(Part::Bar));
     put(d, Part::Bar, bar);
-    pane(d, v, c, &map, (w - 14. - PANE, y, PANE, h));
+    let side = (w - 14. - pane_w, y, pane_w, h);
+    if v.studio.stretch_shown() {
+        return stretch::page(d, v, side);
+    }
+    pane(d, v, c, &map, side);
 }
 /// The scroll bar, with the part that is in view.
 pub(super) fn thumb(d: &mut Draw<'_>, v: &View<'_>, (a, b): (f64, f64), bar: Area, part: Action) {
@@ -795,23 +800,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
         None if v.wave.listened() => "None".into(),
         None => "…".into(),
     };
-    let (option, filled, lit) = match style.mode {
-        Mode::Slice => (
-            "Gaps",
-            match style.tail {
-                Tail::Silent => "Silent",
-                Tail::Loop => "Loop",
-                Tail::PingPong => "Ping-pong",
-            },
-            style.tail != Tail::Silent,
-        ),
-        Mode::Stretch => (
-            "Formants",
-            if style.formants { "Held" } else { "Move" },
-            style.formants,
-        ),
-        _ => ("Formants", "-", false),
-    };
+    let (option, filled, lit) = stretch::option(Some(map));
     let lane = match v.wave.lane {
         Lane::Warp => "Warp",
         Lane::Gain => "Gain",
@@ -833,7 +822,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
             decibels(c.level.gain),
             c.level.gain != 1.,
         ),
-        (go(Key::Option(1)), option, filled.into(), lit),
+        (go(Key::Option(1)), option, filled, lit),
         (
             Part::Knob(Knob::Pan),
             "Pan",
@@ -897,6 +886,10 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
         let cx = x + (n % 2) as f32 * (cw + gap);
         let cy = y + 5. + (n / 2) as f32 * row;
         let ch = row - 3.;
+        let cw = match part == go(Key::Mode(1)) {
+            true => cw - stretch::opener(d, v, (cx + cw, cy, ch)),
+            false => cw,
+        };
         let a = Action::Wave(part);
         if let Part::Knob(_) = part {
             // Values sit in a well, commands on a key.

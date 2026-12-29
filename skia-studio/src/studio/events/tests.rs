@@ -3,7 +3,7 @@
 //! the editor and in the arrangement, and drawn in every theme and scale.
 use super::super::{shell_tests::*, *};
 use super::{Part, *};
-use crate::session::{clips::Looping, level::Fade, Session};
+use crate::session::{clips::Looping, level::Fade, stretch::Mode, Session};
 use std::time::Duration;
 
 const BEAT: u64 = 24_000;
