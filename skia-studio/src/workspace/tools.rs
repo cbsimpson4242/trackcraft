@@ -560,7 +560,8 @@ pub(super) fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &crate::studio::roll::Fra
 /// the thing itself.
 pub(super) fn use_of(v: &View<'_>, a: Action) -> Option<&'static str> {
     let (editor, tool, _) = v.studio.tool_at(a)?;
-    (tool != Hand::Pointer && editor != Editor::Notes).then(|| hint(editor, tool))
+    let own = || v.studio.lane_about(a).unwrap_or(hint(editor, tool));
+    (tool != Hand::Pointer && editor != Editor::Notes).then(own)
 }
 pub(super) fn describe(part: Part) -> &'static str {
     use crate::studio::clips::Switch;

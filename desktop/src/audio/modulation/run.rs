@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     audio::{
-        automation::{self, Data, Line, Owner, Param, Visit, TICK},
+        automation::{self, Line, Owner, Param, Visit, TICK},
         instruments::Lane,
         notes::Touch,
         sound::Spec,
@@ -962,9 +962,7 @@ impl Engine {
         let mine = |kind: Kind| units().filter(move |(_, u)| u.kind == kind);
         let knob = |(n, u): (usize, &Unit)| {
             let param = Param::Global(all.list[u.place].param(0) as u8);
-            let data = Data::of(s, Owner::PROJECT, &param);
-            let rest = automation::read(s, Owner::PROJECT, &param).unwrap_or(0.);
-            (n as u16, Line::new(param, data, rest))
+            (n as u16, Line::of(s, Owner::PROJECT, param))
         };
         let knobs = mine(Kind::Global).map(knob).collect();
         let songs = mine(Kind::Song).map(|(n, _)| n as u16).collect();

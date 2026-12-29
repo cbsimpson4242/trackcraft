@@ -107,7 +107,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 30] = [
+    let all: [(_, _, &[u32]); 31] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -142,6 +142,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("events", header!("events"), &[111, 112, 2, 1]),
         ("rounds", header!("rounds"), &[109, 2]),
         ("acts", header!("acts"), &[113, 103]),
+        ("layers", header!("layers"), &[113, 103]),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
@@ -152,7 +153,7 @@ pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
     // clips that hold several events with the third. The fifth has operators on
     // events, curves that they and notes carry, and more ways to stretch.
     let has = |word: &[u8]| header.windows(word.len()).any(|x| x == word);
-    let acts = [&b"\"carry\""[..], b"\"cycle\"", b"\"cutting\"", b"\"number\"", b"\"stretching\""];
+    let acts = [&b"\"carry\""[..], b"\"cycle\"", b"\"cutting\"", b"\"number\"", b"\"stretching\"", b"\"Over\"", b"\"blocks\""];
     let mut file = match () {
         _ if acts.into_iter().any(has) => *b"TCSTUD05",
         _ if has(b"\"reel\"") => *b"TCSTUD03",
@@ -847,5 +848,47 @@ fn a_project_with_stretched_events_that_act_is_unchanged() -> Result<()> {
     // Even where a word would only be passed over.
     let more = [("\"stretching\"", "\"unheard\":[1],\"stretching\"")];
     assert!(says(open(b"TCSTUD04", &more)).contains(newer));
+    Ok(())
+}
+/// The same song from the build in which curves that are laid over others and
+/// clips of automation came to all that. The volume of the audio has a curve
+/// that moves it, the panning of the notes an automation clip that plays three
+/// times, and their clip a curve that scales its level.
+#[test]
+fn a_project_with_every_layer_of_curves_is_unchanged() -> Result<()> {
+    use automation::{Layer, Owner, Param};
+    let (header, tracks) = (include_bytes!("fixtures/layers-header.json"), &[113, 103]);
+    let s = check(header, include_bytes!("fixtures/layers-mix.json"), tracks, 1e-6)?;
+    let (one, two) = (Owner::Track(0), Owner::Track(1));
+    let more = Param::Volume.kind(Some(Layer::Add));
+    assert_eq!(automation::points(&s, one, &more).context("no curve")?.len(), 3);
+    let blocks = s.blocks(two, &Param::Pan);
+    let b = blocks.first().context("no automation clip")?;
+    assert_eq!((blocks.len(), b.at, b.end()), (1, 12_000, 30_000));
+    assert!(b.cycle.is_some() && b.name == "Sway");
+    let own = &s.tracks[1].lane.clips[0].curves;
+    assert_eq!(own[0].param, Param::Gain.kind(Some(Layer::Scale)));
+    assert!(s.tracks[0].lane.clips[0].acting());
+    assert!(!s.tracks[1].sequence()?.notes[1].expression.carry.is_empty());
+    assert!(graph_tests::assert_same(&s, 1, FRAMES as usize, 1)?);
+    // The build that had only these gave them a mark that others used as well.
+    let dir = tempdir()?;
+    let path = dir.path().join("marked.tcs");
+    let whole = file(header, tracks)?;
+    let open = |text: String| -> Result<Session> {
+        let mut new = file(text.as_bytes(), tracks)?;
+        new[..8].copy_from_slice(b"TCSTUD04");
+        fs::write(&path, new)?;
+        Session::open(&path)
+    };
+    let text = String::from_utf8(header.to_vec())?;
+    let again = dir.path().join("again.tcs");
+    open(text.clone())?.save(&again, false)?;
+    assert!(fs::read(again)? == whole, "it differs in more than its mark");
+    for (a, b) in [("\"Scale\"", "\"Divide\""), ("\"blocks\"", "\"pieces\"")] {
+        assert!(text.contains(a), "{a}");
+        let e = open(text.replacen(a, b, 1)).err().context("it was read")?;
+        assert!(e.to_string().contains("saved by a newer version"), "{e}");
+    }
     Ok(())
 }

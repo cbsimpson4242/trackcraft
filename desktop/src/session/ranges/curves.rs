@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Marked time in single curves: what an edit of time does to the clips of a
 //! track, done to a curve that was marked without its track, or beside others.
+//! Where automation clips lie in a lane, they go along like the clips of a
+//! track, see `autoclips/timed.rs`.
 use super::super::{
     lanes::{draw, rest, stretch},
     range::{with_rest, without},
@@ -69,6 +71,11 @@ impl Session {
     ) -> Result<bool> {
         let mut changed = false;
         for (owner, param) in curves.iter().filter(|c| c.1 != Param::Tempo) {
+            if self.held(*owner, param).is_some() {
+                // Automation clips are moved, copied and turned around as such.
+                changed |= self.time_blocks(*owner, param, range, what)?;
+                continue;
+            }
             let old = auto::points(self, *owner, param).unwrap_or_default();
             let new = timed(&old, range, what);
             if new != old {

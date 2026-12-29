@@ -76,7 +76,7 @@ pub fn write(
 ) -> Result<()> {
     ensure!(!s.tracks.is_empty(), "Add a track before exporting");
     // The file is for others, so it does not say whose folder a plug-in is in.
-    let mut plain = s.clone();
+    let mut plain = plainly(s, report);
     plain.hosted_mut(&mut |p| p.relocate(short(p.path()).into()));
     let s = &plain;
     let mut e = Export::new(s, report);
@@ -124,6 +124,18 @@ pub fn write(
     })?;
     report.sort();
     Ok(())
+}
+
+/// A project where every setting has one curve at most, as other programs know
+/// them.
+pub(in crate::session::interchange) fn plainly(s: &Session, report: &mut Report) -> Session {
+    match s.flattened() {
+        Some(s) => {
+            report.rough("Automation clips, and automation that moves or scales a value, are written as the curve that they come to");
+            s
+        }
+        None => s.clone(),
+    }
 }
 
 /// The name of the piece, or else that of the project.

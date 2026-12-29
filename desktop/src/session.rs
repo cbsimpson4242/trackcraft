@@ -13,6 +13,8 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 
 pub mod analysis;
+#[allow(dead_code)] // Classic plays what they come to, but shows none.
+pub mod autoclips;
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
@@ -48,6 +50,8 @@ mod key_tests;
 pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
+#[allow(dead_code)] // Classic plays all kinds of curves, but offers one.
+pub mod layers;
 pub mod level;
 mod media;
 #[allow(dead_code)]
@@ -113,15 +117,17 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
-/// Three builds that never met wrote this mark, each for something else: ways to
+/// Four builds that never met wrote this mark, each for something else: ways to
 /// stretch and a mode for new clips; operators on events and curves that notes
-/// and events carry; and curves in lanes that this version does not know. It is
-/// never written any more, and only read where every word of it is known.
+/// and events carry; curves that are laid over others and clips of automation;
+/// and curves in lanes that this version does not know. It is never written any
+/// more, and only read where every word of it is known.
 const PARTED: &[u8; 8] = b"TCSTUD04";
 /// A project that stretches audio in a way added after the third form, or has a
-/// mode of its own for new clips, whose events have operators, or whose notes or
-/// events carry curves. It may have all of the above as well. An earlier version
-/// would leave these out without a word, so it has to be told.
+/// mode of its own for new clips, whose events have operators, whose notes or
+/// events carry curves, or that has curves laid over others or clips of
+/// automation. It may have all of the above as well. An earlier version would
+/// leave these out without a word, so it has to be told.
 const ACTING: &[u8; 8] = b"TCSTUD05";
 /// Every form that this version reads.
 const FORMS: [&[u8; 8]; 5] = [MAGIC, PHRASED, EVENTED, PARTED, ACTING];
@@ -784,7 +790,8 @@ impl Session {
             "Edit list too large"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
-            _ if self.stretches_anew() || self.has_acts() || self.has_carried() => ACTING,
+            _ if self.stretches_anew() || self.has_acts() => ACTING,
+            _ if self.has_carried() || self.layered() => ACTING,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,

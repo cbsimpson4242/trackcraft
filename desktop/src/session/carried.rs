@@ -151,6 +151,7 @@ impl Trace {
             points: vec![],
         }];
         (-1. ..=1.).contains(&self.amount)
+            && self.to.layer().is_none()
             && (1..=MAX_LEN).contains(&self.len)
             && (1..=MAX_POINTS).contains(&self.points.len())
             && automation::valid(&curve)

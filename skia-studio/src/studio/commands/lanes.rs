@@ -7,7 +7,7 @@
 //! everything back with 9.
 use super::*;
 use crate::{
-    audio::automation::Owner,
+    audio::automation::{Layer, Owner},
     studio::strands::{Ask, Do, Key, Place, Tool},
 };
 
@@ -57,6 +57,10 @@ pub(super) fn register(r: &mut Rows) {
     r.add("lanes.back-all", &["Alt+9"], "Hand everything back to automation", "Every setting that was moved by hand follows its curve again", Call(Studio::strand_return_all)).when(stray);
     r.add("lanes.master", &[], "Automation lanes of the master", "Show or hide the lanes of the master below the ruler", Call(|a| a.strand_open(Owner::PROJECT)));
     r.add("lanes.master-choose", &[], "Find a setting of the master", "List every setting of the master and the project that can have a lane", Call(|a| a.strand_choose(Owner::PROJECT)));
+
+    r.add("lanes.kind-own", &[], "Lane of the setting's own curve", "Open the lane with the value itself, for this lane or the control that was moved last", Call(|a| a.strand_kind_here(None))).when(|a| a.strand_kind_refusal(None));
+    r.add("lanes.kind-offset", &[], "Lane that moves the value up and down", "Open a relative lane for this setting. Its middle changes nothing", Call(|a| a.strand_kind_here(Some(Layer::Add)))).when(|a| a.strand_kind_refusal(Some(Layer::Add)));
+    r.add("lanes.kind-scale", &[], "Lane that scales the value", "Open a relative lane for this setting that takes its value towards zero. Its top changes nothing", Call(|a| a.strand_kind_here(Some(Layer::Scale)))).when(|a| a.strand_kind_refusal(Some(Layer::Scale)));
 
     r.section("Arrangement: automation", Context::Arrange, 0);
     r.add("lanes.open", &["Alt+1"], "Automation lanes", "Open the lanes of this track, give them the keys, or hide them", Call(Studio::strand_open_here)).when(some_host);
@@ -180,6 +184,17 @@ pub(super) fn register(r: &mut Rows) {
             some_lane(a).or_else(|| (!a.arrange.strands.at.as_ref().is_some_and(held)).then_some(strands::NOT_HELD))
         });
     r.add("lanes.device", &["D"], "Open what the lane belongs to", "Show the device, page or window with the setting of this lane", Call(|a| here(a, |a, p| a.strand_device(p.owner, &p.param)))).when(some_lane);
+    key!("lanes.kind", ["O"], "Next kind of curve", "Open the lane of the value itself, of what moves it up and down, or of what scales it", Key::Kind(1));
+    key!("lanes.kind-back", ["Shift+O"], "Previous kind of curve", "The kind before", Key::Kind(-1));
+    r.add("lanes.write-here", &["W"], "Write into this curve", "Moves of this setting's control are written into this curve while writing, or into its own again", Call(Studio::strand_write_here))
+        .when(|a| some_lane(a).or_else(|| {
+            let several = a.arrange.strands.at.as_ref().is_some_and(|p| a.strand_several(p.owner, &p.param));
+            (!several).then_some("This setting has one curve, which is written anyway")
+        }));
+    r.add("lanes.flatten", &["F"], "Flatten the curves of this setting", "Put the curves over this setting, and those of its clips, into its own. It sounds the same", Call(|a| a.strand_flatten_here(false)))
+        .when(|a| some_lane(a).or_else(|| { let p = a.arrange.strands.at.as_ref()?; a.strand_flatten_refusal(p.owner, &p.param, false) }));
+    r.add("lanes.relative", &["Shift+F"], "Make this curve relative", "Split it into a flat curve and an offset with the way it goes. It sounds the same", Call(|a| a.strand_flatten_here(true)))
+        .when(|a| some_lane(a).or_else(|| { let p = a.arrange.strands.at.as_ref()?; a.strand_flatten_refusal(p.owner, &p.param, true) }));
     key!("lanes.taller", ["Z"], "Next lane height", "Small, usual or high", Key::Size(1));
     key!("lanes.lower-lane", ["Shift+Z"], "Previous lane height", "The height before", Key::Size(-1));
     key!("lanes.fold", ["V"], "Fold the lane", "Leave only the name of this lane and a thin line, or unfold it", Key::Fold);

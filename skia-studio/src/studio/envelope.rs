@@ -36,9 +36,11 @@ pub enum Control {
     Scale,
     Mode,
     Learn,
+    Kind,
+    Flatten,
     Graph,
 }
-const CONTROLS: [Control; 11] = [
+const CONTROLS: [Control; 13] = [
     Control::Owner,
     Control::Lanes,
     Control::Add,
@@ -49,6 +51,8 @@ const CONTROLS: [Control; 11] = [
     Control::Scale,
     Control::Mode,
     Control::Learn,
+    Control::Kind,
+    Control::Flatten,
     Control::Graph,
 ];
 
@@ -171,6 +175,7 @@ pub struct Page {
     pub value: String,
     pub learn: String,
     pub learning: bool,
+    pub kind: Option<auto::Layer>,
     pub chooser: Option<Chooser>,
     /// The list of keys takes the place of the graph.
     pub help: bool,
@@ -396,9 +401,7 @@ impl Studio {
             // Playback goes by the map, which has been built again.
             return;
         }
-        if let Some(play) = &self.play {
-            play.curve(&self.now.session, owner, param);
-        }
+        self.strand_play(owner, param);
     }
     /// Store other points for the shown curve as an undo step. The same key
     /// again goes on with its last one.
@@ -739,7 +742,7 @@ impl Studio {
             None => return,
             Some(Grab::Hand) => {
                 let value = 1. - ((y - h.y) / h.h.max(1.)).clamp(0., 1.);
-                self.take_hold(owner, param, land(scale, value), Hold::Drag);
+                self.take_hold_in(owner, param, land(scale, value), Hold::Drag);
                 return;
             }
             Some(Grab::Frame { from, keep }) => {
@@ -807,8 +810,13 @@ impl Studio {
                 points
             }
         };
-        if auto::store(&mut self.now.session, owner, &param, points).is_ok() {
-            self.drag.as_mut().unwrap().changed = true;
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let from = &drag.base.session;
+        let s = &mut self.now.session;
+        if s.store_over(from, owner, &param, points).is_ok() {
+            drag.changed = true;
             self.curve_play(owner, &param);
         }
     }
@@ -1160,7 +1168,10 @@ impl Studio {
             return Some(NO_TRACKS);
         }
         let param = self.curve_param();
-        if matches!(c, Remove | Shape | Bend | Value | Scale | Graph) {
+        if matches!(
+            c,
+            Remove | Shape | Bend | Value | Scale | Kind | Flatten | Graph
+        ) {
             if let Some(why) = self.curve_locked() {
                 return Some(why);
             }
@@ -1181,6 +1192,8 @@ impl Studio {
             Shape if points.is_empty() => Some("Add a point first"),
             Bend if points.len() < 2 => Some("A curve needs two points"),
             Scale if points.is_empty() => Some("There are no points yet"),
+            Kind => self.curve_kind_refusal(d),
+            Flatten => self.curve_flatten_refusal(d),
             Graph => self.curve_refusal(if d > 0 { Key::Insert } else { Key::Delete }),
             Learn if self.curve_scale().is_none() => Some("This parameter no longer exists"),
             Learn if d > 0 && !self.midi_ready_to_learn() => {
@@ -1385,6 +1398,8 @@ impl Studio {
                 let param = self.curve_param().context("Add a curve first")?;
                 return self.learn(owner, param, d);
             }
+            Control::Kind => return self.curve_kind_step(d),
+            Control::Flatten => return self.curve_flatten(d),
             Control::Graph if d > 0 => return self.curve_key(Key::Insert, false),
             Control::Graph => return self.curve_key(Key::Delete, false),
         }
@@ -1441,8 +1456,18 @@ impl Studio {
     fn finder_list(&self, filter: &str) -> Vec<(Param, auto::Info)> {
         let owner = self.curve_owner();
         let s = &self.now.session;
+        let lanes = self.curve_lanes();
+        let kinds = |p: Param| {
+            // Where a setting has a curve, others can be laid over it.
+            let over = auto::Layer::ALL.map(|l| p.kind(Some(l)));
+            let some = lanes.iter().any(|x| *x.base() == p);
+            let takes = |p: &Param| auto::fixed(s, owner.host(), p).is_none();
+            let over = over.into_iter().filter(|p| some && takes(p));
+            std::iter::once(p).chain(over.collect::<Vec<_>>())
+        };
         auto::list(s, owner)
             .into_iter()
+            .flat_map(kinds)
             .filter_map(|p| Some((auto::info(s, owner, &p)?, p)))
             .filter(|(i, _)| matches(filter, &format!("{} {}", i.group, i.name)))
             .map(|(i, p)| (p, i))
@@ -1653,6 +1678,7 @@ impl Studio {
         page.bend = format!("{:+.0}%", shape.amount() * 100. + 0.);
         if let Some(p) = &shown {
             page.scale = self.curve_scale();
+            page.kind = p.layer();
             page.stale = page.scale.is_none();
             page.name = page.rows[page.lane].name.clone();
             page.rest = match owner {
@@ -1703,10 +1729,17 @@ pub fn hint(c: Control) -> &'static str {
         Control::Scale => "Spread the selected values around their middle",
         Control::Mode => "Read, touch, latch or write during playback",
         Control::Learn => "Move this parameter with a MIDI controller. Right click forgets it",
+        Control::Kind => "Whether this curve is the value itself, moves it up and down, or scales it",
+        Control::Flatten => "Put the curves over this setting into its own. Right click splits its own into a flat one and an offset",
         Control::Graph => "Points of this curve. Raise adds one at the playhead, lower removes",
     }
 }
 
+#[path = "envelope/kinds.rs"]
+mod kinds;
+#[cfg(test)]
+#[path = "envelope/kinds_tests.rs"]
+mod kinds_tests;
 #[cfg(test)]
 #[path = "envelope/tests.rs"]
 mod tests;

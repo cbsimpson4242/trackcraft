@@ -13,6 +13,7 @@ use crate::audio::{
     automation::{self as auto, cut, value, Curve, Owner, Param, Point, Shape},
     routing,
 };
+use autoclips::travel::{Lot, Shift};
 
 pub const MAX_FLAGS: usize = 1024;
 
@@ -57,6 +58,9 @@ pub(super) fn valid_flags(flags: &[Flag]) -> bool {
 /// buses, tempo and meter, and the markers.
 pub type Scope<'a> = Option<&'a [usize]>;
 
+/// Curves of an owner without its track, with the automation clips in them.
+type Loose<'a> = (Owner, &'a [Curve], &'a [Lot]);
+
 /// Part of the timeline, taken out of a project. Times count from its start.
 #[derive(Clone)]
 pub struct Piece {
@@ -66,7 +70,8 @@ pub struct Piece {
     pub lanes: Vec<PieceLane>,
     buses: Vec<(u16, Vec<Curve>)>,
     /// Curves that were marked beside whole tracks.
-    loose: Vec<(Owner, Vec<Curve>)>,
+    loose: Vec<(Owner, Vec<Curve>, Vec<Lot>)>,
+    bus_lots: Vec<(u16, Vec<Lot>)>,
     timing: Vec<Marker>,
     flags: Vec<Flag>,
     tonal: Option<key::Tonal>,
@@ -88,6 +93,8 @@ pub struct PieceLane {
     /// The track it is from, with nothing but the clips of this piece.
     pub track: Track,
     curves: Vec<Curve>,
+    /// Automation clips, by the lane they are in.
+    lots: Vec<Lot>,
 }
 
 impl Clip {
@@ -408,13 +415,20 @@ impl Session {
                 .iter_mut()
                 .for_each(|c| auto::unmet(&mut c.points));
         }
+        let lots = piece.lanes.iter_mut().flat_map(|l| &mut l.lots);
+        for lot in lots.chain(piece.bus_lots.iter_mut().flat_map(|b| &mut b.1)) {
+            lot.carry(&rel);
+        }
         for c in piece.buses.iter_mut().flat_map(|b| &mut b.1) {
             c.points.iter_mut().for_each(|p| p.at = rel(p.at));
             auto::unmet(&mut c.points);
         }
-        for c in piece.loose.iter_mut().flat_map(|b| &mut b.1) {
-            c.points.iter_mut().for_each(|p| p.at = rel(p.at));
-            auto::unmet(&mut c.points);
+        for (_, curves, lots) in &mut piece.loose {
+            for c in curves {
+                c.points.iter_mut().for_each(|p| p.at = rel(p.at));
+                auto::unmet(&mut c.points);
+            }
+            lots.iter_mut().for_each(|l| l.carry(&rel));
         }
         piece.flags.iter_mut().for_each(|f| f.frame = rel(f.frame));
         piece.len = rel(piece.len).max(1);
@@ -526,9 +540,14 @@ impl Session {
     fn change_curves(
         &mut self,
         owner: Owner,
+        shift: Shift,
         change: impl Fn(Vec<Point>) -> Vec<Point>,
     ) -> Result<()> {
+        self.shift_blocks(owner, shift, &change)?;
         for c in self.held_curves(owner) {
+            if self.held(owner, &c.param).is_some() {
+                continue;
+            }
             let next = change(c.points.clone());
             if next == c.points {
                 continue;
@@ -548,17 +567,18 @@ impl Session {
     fn change_time(
         &mut self,
         scope: Scope<'_>,
+        shift: Shift,
         change: impl Fn(Vec<Point>) -> Vec<Point>,
     ) -> Result<()> {
         for i in self.scoped(scope) {
-            self.change_curves(Owner::Track(i), &change)?;
+            self.change_curves(Owner::Track(i), shift, &change)?;
         }
         if scope.is_none() {
             let buses: Vec<u16> = self.routing.buses.iter().map(|b| b.id).collect();
             for id in buses {
-                self.change_curves(Owner::Bus(id), &change)?;
+                self.change_curves(Owner::Bus(id), shift, &change)?;
             }
-            self.change_curves(Owner::PROJECT, &change)?;
+            self.change_curves(Owner::PROJECT, shift, &change)?;
         }
         Ok(())
     }
@@ -609,7 +629,7 @@ impl Session {
                 }
             }
         }
-        self.change_time(scope, |p| without(p, a, b))?;
+        self.change_time(scope, Shift::Out(a, b), |p| without(p, a, b))?;
         if scope.is_none() && curve.is_some() {
             self.cues.retain(|f| !(a..b).contains(&f.frame));
             for f in self.cues.iter_mut().filter(|f| f.frame >= b) {
@@ -681,7 +701,7 @@ impl Session {
                 lane.settle_clips();
             }
         }
-        self.change_time(scope, |p| with_rest(p, at, len))?;
+        self.change_time(scope, Shift::In(at, len), |p| with_rest(p, at, len))?;
         if scope.is_none() {
             // Empty for a project with a curve, and moved below.
             for m in &mut self.markers {
@@ -740,21 +760,24 @@ impl Session {
                 index: i,
                 track,
                 curves: curves(Owner::Track(i)),
+                lots: self.lots(Owner::Track(i), (a, b)),
             }
         });
         let lanes: Vec<_> = lanes.collect();
         ensure!(!lanes.is_empty(), "Select a track first");
         let whole = scope.is_none();
-        let mut loose: Vec<(Owner, Vec<Curve>)> = vec![];
+        let mut loose: Vec<(Owner, Vec<Curve>, Vec<Lot>)> = vec![];
         for (owner, param) in beside {
             let mut own = curves(*owner);
             own.retain(|c| c.param == *param);
-            loose.push((*owner, own));
+            let mut lots = self.lots(*owner, (a, b));
+            lots.retain(|l| l.param == *param);
+            loose.push((*owner, own, lots));
         }
         let start = self.section(a);
         let mut timing = vec![];
         let mut flags = vec![];
-        let mut buses = vec![];
+        let (mut buses, mut bus_lots) = (vec![], vec![]);
         let time = (!self.tempo.is_default()).then(|| self.time_of((a, b), whole));
         if whole {
             timing.push(Marker {
@@ -777,6 +800,11 @@ impl Session {
             buses.extend(all.map(|x| (x.id, curves(Owner::Bus(x.id)))));
             // The project counts as the bus with no number.
             buses.push((0, curves(Owner::PROJECT)));
+            let ids: Vec<u16> = buses.iter().map(|b| b.0).collect();
+            bus_lots.extend(
+                ids.into_iter()
+                    .map(|id| (id, self.lots(Owner::Bus(id), (a, b)))),
+            );
         }
         Ok(Piece {
             len: b - a,
@@ -784,6 +812,7 @@ impl Session {
             lanes,
             buses,
             loose,
+            bus_lots,
             timing,
             flags,
             tonal: whole.then(|| self.tonal.slice(a, b)),
@@ -791,10 +820,21 @@ impl Session {
         })
     }
     /// Lay points over a curve from `at` on, for `len` frames.
-    fn lay_curve(&mut self, owner: Owner, c: &Curve, at: u64, len: u64) -> Result<()> {
+    fn lay_curve(
+        &mut self,
+        owner: Owner,
+        c: &Curve,
+        lots: &[Lot],
+        (at, len): (u64, u64),
+    ) -> Result<()> {
         // Only what this track has can be moved.
         if c.points.is_empty() || auto::info(self, owner, &c.param).is_none() {
             return Ok(());
+        }
+        let lot = lots.iter().find(|l| l.param == c.param);
+        if lot.is_some() || self.held(owner, &c.param).is_some() {
+            let bare = Lot::bare(&c.param, &c.points);
+            return self.lay_lot(owner, lot.unwrap_or(&bare), (at, len));
         }
         let rest = auto::read(self, owner, &c.param).unwrap_or(0.5);
         let mut out = auto::points(self, owner, &c.param).unwrap_or_default();
@@ -816,7 +856,7 @@ impl Session {
     }
     /// Curves that a piece has beside its tracks, with the owners that they go
     /// to: as many tracks further down as its first track.
-    fn loose_of<'a>(&self, piece: &'a Piece, to: &[usize]) -> Vec<(Owner, &'a Vec<Curve>)> {
+    fn loose_of<'a>(&self, piece: &'a Piece, to: &[usize]) -> Vec<Loose<'a>> {
         let first = piece.lanes.first().zip(to.first());
         let by = first.map_or(0, |(l, i)| *i as i64 - l.index as i64);
         let place = |o: Owner| match o {
@@ -828,12 +868,13 @@ impl Session {
             o => Some(o),
         };
         let all = piece.loose.iter();
-        all.filter_map(|(o, c)| Some((place(*o)?, c))).collect()
+        all.filter_map(|(o, c, l)| Some((place(*o)?, &c[..], &l[..])))
+            .collect()
     }
     /// Put empty time into those curves, before a piece is pasted into it.
     pub fn insert_beside(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
         let all = self.loose_of(piece, to).into_iter();
-        let all = all.flat_map(|(o, c)| c.iter().map(move |c| (o, c.param.clone())));
+        let all = all.flat_map(|(o, c, _)| c.iter().map(move |c| (o, c.param.clone())));
         let all: Vec<_> = all.collect();
         let time = (at, at + piece.len);
         self.time_curves(time, super::ranges::curves::Time::Insert, &all)?;
@@ -860,18 +901,20 @@ impl Session {
             }
             self.tracks[i].lane.settle_clips();
             for c in &lane.curves {
-                self.lay_curve(Owner::Track(i), c, at, piece.len)?;
+                self.lay_curve(Owner::Track(i), c, &lane.lots, (at, piece.len))?;
             }
         }
-        for (owner, curves) in self.loose_of(piece, to) {
+        for (owner, curves, lots) in self.loose_of(piece, to) {
             for c in curves {
-                self.lay_curve(owner, c, at, piece.len)?;
+                self.lay_curve(owner, c, lots, (at, piece.len))?;
             }
         }
         for (id, curves) in &piece.buses {
+            let lots = piece.bus_lots.iter().find(|b| b.0 == *id);
+            let lots = lots.map_or(&[][..], |b| &b.1);
             if *id == 0 || self.routing.bus(*id).is_some() {
                 for c in curves {
-                    self.lay_curve(Owner::Bus(*id), c, at, piece.len)?;
+                    self.lay_curve(Owner::Bus(*id), c, lots, (at, piece.len))?;
                 }
             }
         }

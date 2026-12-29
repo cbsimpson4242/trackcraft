@@ -48,8 +48,12 @@ pub enum Key {
     Order(i32),
     Size(i32),
     Fold,
+    /// The next kind of curve of this setting, or the one before.
+    Kind(i32),
     Close,
     Escape,
+    /// Something about automation clips.
+    Block(blocks::Deed),
 }
 /// What an edit is about.
 enum Aim {
@@ -172,7 +176,17 @@ impl Studio {
         &mut self,
         label: &str,
         key: Option<Key>,
+        edits: Edits,
+    ) -> Result<bool> {
+        self.strand_apply_with(label, key, edits, |_| Ok(()))
+    }
+    /// The same with an edit of automation clips in the same step.
+    pub(in crate::studio) fn strand_apply_with(
+        &mut self,
+        label: &str,
+        key: Option<Key>,
         mut edits: Edits,
+        clips: impl FnOnce(&mut Session) -> Result<()>,
     ) -> Result<bool> {
         self.editable()?;
         self.finish_write();
@@ -181,9 +195,6 @@ impl Studio {
         }
         edits.retain(|e| *self.strand_points(e.0, &e.1) != e.2[..]);
         let tempo = |e: &(Owner, Param, Vec<Point>)| e.1 == Param::Tempo;
-        if edits.is_empty() {
-            return Ok(false);
-        }
         if edits.iter().any(tempo) {
             ensure!(edits.len() == 1, "Change the tempo on its own");
             let edit = edits.remove(0);
@@ -201,7 +212,21 @@ impl Studio {
                 return Err(e);
             }
         }
-        self.strand_commit(label, key, base, edits.iter().map(|e| (e.0, &e.1)), new)?;
+        if let Err(e) = clips(&mut self.now.session) {
+            self.now = base;
+            return Err(e);
+        }
+        if edits.is_empty() && !self.blocks_differ(&base.session) {
+            self.now = base;
+            return Ok(false);
+        }
+        let more = self.now.session.lanes_unlike(&base.session);
+        let gone = |c: &(Owner, Param)| auto::points(&base.session, c.0, &c.1).is_none();
+        let new = new || more.iter().any(gone);
+        let all = edits.iter().map(|e| (e.0, &e.1));
+        let all = all.chain(more.iter().map(|c| (c.0, &c.1)));
+        self.strand_commit(label, key, base.clone(), all, new)?;
+        self.blocks_tidy();
         Ok(true)
     }
     /// The end of an edit: a step to undo, and playback has it.
@@ -227,10 +252,8 @@ impl Studio {
             // The engine has to know a curve before it can follow it.
             return self.rebuild();
         }
-        if let Some(play) = &self.play {
-            for (owner, param) in curves {
-                play.curve(&self.now.session, owner, param);
-            }
+        for (owner, param) in curves {
+            self.strand_play(owner, param);
         }
         Ok(())
     }
@@ -602,7 +625,9 @@ impl Studio {
             Key::Order(d) => return self.strand_shift(&place, d),
             Key::Size(d) => return self.strand_size(&place, d),
             Key::Fold => return self.strand_fold(&place),
+            Key::Kind(d) => return self.strand_kind_step(&place, d),
             Key::Close => return self.strand_close(&place),
+            Key::Block(d) => return self.blocks_key(&place, d),
             Key::Escape => {
                 let l = &mut self.arrange.strands;
                 if l.pen.is_some() || l.mark.is_some() || !l.chosen.is_empty() {
@@ -905,19 +930,26 @@ impl Studio {
                 (o, p, points)
             })
             .collect();
+        let (clips, all): (Vec<_>, Vec<_>) = all.into_iter().partition(|e| self.blocky_lane(e.0, &e.1));
+        let at = self.cursor.min(self.now.session.end());
+        let times = match (mark, every) {
+            (Some(span), true) => self.strand_lines(span, span.0, true),
+            (Some((a, b)), false) => vec![a, b],
+            (None, true) => anyhow::bail!(NO_MARK),
+            (None, false) => vec![at],
+        };
         let edits = match (mark, every) {
             (Some(span), true) => self.strand_cuts(all, span, span.0, true),
-            (Some((a, b)), false) => {
-                let all = self.strand_cuts(all, (a, a), a, false);
-                self.strand_cuts(all, (b, b), b, false)
-            }
-            (None, true) => anyhow::bail!(NO_MARK),
-            (None, false) => {
-                let at = self.cursor.min(self.now.session.end());
-                self.strand_cuts(all, (at, at), at, false)
-            }
+            _ => times.iter().fold(all, |all, at| {
+                self.strand_cuts(all, (*at, *at), *at, false)
+            }),
         };
-        let done = self.strand_apply("Add points on the line", None, edits)?;
+        if edits.is_empty() {
+            return self.blocks_cut(clips.into_iter().map(|e| (e.0, e.1)).collect(), &times);
+        }
+        let done = self.strand_apply_with("Add points on the line", None, edits, |s| {
+            clips.iter().try_for_each(|(o, p, _)| s.cut_blocks(*o, p, &times).map(drop))
+        })?;
         self.status = match done {
             true => "The line is as it was, with more points   •   Ctrl+Z to undo",
             false => "There are points already",
@@ -1272,6 +1304,10 @@ impl Studio {
             Do::Again if d < 0 => return self.strand_ask(Ask::Times),
             Do::Again => return self.strand_key(Key::Duplicate),
             Do::Follow => return self.strand_carry(),
+            Do::Block(deed) => {
+                let deed = if d < 0 { deed.back() } else { deed };
+                return self.strand_key(Key::Block(deed));
+            }
         }
         Ok(())
     }
@@ -1336,6 +1372,9 @@ impl Studio {
         }
         let l = &self.arrange.strands;
         let p = l.at.as_ref()?;
+        if let Block(d) = k {
+            return self.blocks_refusal(p, d);
+        }
         let looks = matches!(
             k,
             Step(_)
@@ -1348,6 +1387,7 @@ impl Studio {
                 | Order(_)
                 | Size(_)
                 | Fold
+                | Kind(_)
                 | Close
                 | Escape
         );

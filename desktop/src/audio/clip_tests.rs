@@ -494,9 +494,9 @@ fn projects_of_every_stage_sound_the_same_in_the_new_form() -> Result<()> {
         let new = std::fs::read(path("new"))?;
         // Clips of audio with several events have a form of their own.
         let events = s.tracks.iter().flat_map(|t| t.lane.all_clips()).any(|c| c.reel.is_some());
-        assert_eq!(events, matches!(name, "events" | "rounds" | "acts"));
+        assert_eq!(events, matches!(name, "events" | "rounds" | "acts" | "layers"));
         let mark = match (events, any) {
-            _ if name == "acts" => b"TCSTUD05",
+            _ if matches!(name, "acts" | "layers") => b"TCSTUD05",
             (true, _) => b"TCSTUD03",
             (_, true) => b"TCSTUD02",
             _ => b"TCSTUD01",

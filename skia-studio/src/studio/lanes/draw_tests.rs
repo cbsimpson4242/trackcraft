@@ -62,7 +62,7 @@ fn stage() -> Result<Studio> {
     Ok(a)
 }
 type Scene = (&'static str, fn(&mut Studio) -> Result<()>);
-const SCENES: [Scene; 9] = [
+const SCENES: [Scene; 13] = [
     ("points", |_| Ok(())),
     ("a cover", |a| {
         a.strand_leave()?;
@@ -109,6 +109,29 @@ const SCENES: [Scene; 9] = [
         let other = all.into_iter().find(|p| *p != Param::Tempo);
         a.strand_show(Owner::PROJECT, other.unwrap())
     }),
+    ("other kinds", |a| {
+        for (k, layer) in auto::Layer::ALL.into_iter().enumerate() {
+            let p = Param::Volume.kind(Some(layer));
+            a.strand_kind_here(Some(layer))?;
+            auto::store(&mut a.now.session, FIRST, &p, wave(k as u64 + 5, 9))?;
+        }
+        a.strand_write_here()?;
+        a.arrange_refresh();
+        Ok(())
+    }),
+    ("automation clips", |a| clips(a, true)),
+    ("points in clips", |a| clips(a, false)),
+    ("handles", |a| {
+        let l = &mut a.arrange.strands;
+        l.put(
+            FIRST,
+            &Param::Volume,
+            vec![BAR_LEN, 3 * BAR_LEN / 2, 2 * BAR_LEN],
+        );
+        l.put(FIRST, &Param::Pan, vec![BAR_LEN, 2 * BAR_LEN]);
+        l.pull = Some((0, Pull::Top));
+        Ok(())
+    }),
     ("write modes", |a| {
         a.strand_set_mode(FIRST, 2);
         a.strand_set_mode(Owner::Track(1), 3);
@@ -116,13 +139,51 @@ const SCENES: [Scene; 9] = [
         Ok(())
     }),
 ];
+/// Clips with everything that is shown about them: named, coloured, linked,
+/// looped, slower, muted and selected.
+fn clips(a: &mut Studio, about: bool) -> Result<()> {
+    let s = &mut a.now.session;
+    let (p, bar) = (Param::Volume, BAR_LEN);
+    let at = |at: u64| session::autoclips::Place {
+        owner: FIRST,
+        param: p.clone(),
+        at,
+    };
+    s.make_block(FIRST, &p, (0, bar))?;
+    s.each_block(&[at(0)], true, |b| {
+        (b.name, b.color) = ("Swell".into(), 4);
+        true
+    })?;
+    s.place_blocks(&[at(0)], Some(true), |_| Some(at(bar)))?;
+    s.place_blocks(&[at(0)], Some(false), |_| Some(at(2 * bar)))?;
+    s.place_blocks(&[at(0)], Some(false), |_| Some(at(5 * bar)))?;
+    s.place_blocks(&[at(0)], Some(false), |_| Some(at(7 * bar)))?;
+    s.edit_blocks(FIRST, &p, |h, g| {
+        h.stretch(2 * bar, 3 * bar / 2, &g.map)?;
+        h.again(5 * bar, 1, &g.map)
+    })?;
+    s.each_block(&[at(7 * bar)], false, |b| {
+        (b.muted, b.name) = (true, String::new());
+        true
+    })?;
+    s.with_shelf(FIRST, |f| {
+        f.rows[0].blocks = about;
+        f.rows[0].height = 72;
+    });
+    a.arrange.strands.drop_marks();
+    a.arrange.strands.blocks.picked = vec![at(2 * bar)];
+    a.arrange_refresh();
+    Ok(())
+}
 fn frame(a: &mut Studio, fonts: &Fonts, (w, h): (f32, f32), scale: f32) {
     let size = ((w * scale) as i32, (h * scale) as i32);
     let mut surface = surfaces::raster_n32_premul(size).unwrap();
     a.tick().unwrap();
     a.refresh_tools(h);
     surface.canvas().scale((scale, scale));
-    let mut hits = vec![];
+    // As in the window: nobody can ask where things are while they are drawn.
+    let mut hits = std::mem::take(&mut a.hits);
+    hits.clear();
     crate::workspace::draw(
         &mut Draw {
             canvas: surface.canvas(),
@@ -136,6 +197,30 @@ fn frame(a: &mut Studio, fonts: &Fonts, (w, h): (f32, f32), scale: f32) {
         h,
     );
     a.hits = hits;
+}
+/// The handles around selected points are drawn where the pointer finds them.
+#[test]
+fn handles_are_drawn_where_they_are_taken_hold_of() -> Result<()> {
+    let mut a = stage()?;
+    a.dress(Theme::Dark, 0);
+    let spots = |a: &mut Studio| {
+        see(a);
+        let bitmap = look(a, SIZES[0]);
+        let l = [0, 1].map(|n| a.strand_frame(n));
+        let pulls = l.into_iter().flatten().flat_map(|f| f.pulls());
+        let ink = |x: f32, y: f32| bitmap.get_color((x as i32, y as i32));
+        pulls.map(|(_, x, y)| ink(x, y)).collect::<Vec<_>>()
+    };
+    assert!(spots(&mut a).is_empty());
+    let l = &mut a.arrange.strands;
+    let times = vec![BAR_LEN, 3 * BAR_LEN / 2, 2 * BAR_LEN];
+    l.put(FIRST, &Param::Volume, times.clone());
+    l.put(FIRST, &Param::Pan, times);
+    let ink = skia_safe::Color::from(0xFF00_0000 | crate::theme::lookup(crate::theme::TEXT));
+    let all = spots(&mut a);
+    assert_eq!(all.len(), 16);
+    assert!(all.iter().all(|c| *c == ink), "{all:?} for {ink:?}");
+    Ok(())
 }
 
 #[test]

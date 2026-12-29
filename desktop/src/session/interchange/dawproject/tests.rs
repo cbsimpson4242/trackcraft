@@ -19,6 +19,7 @@ use std::io::Cursor;
 mod clips;
 mod curves;
 mod events;
+mod layers;
 mod strands;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
@@ -921,12 +922,14 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         let path = dir.path().join(name).with_extension("tcs");
         std::fs::write(&path, file)?;
         let s = Session::open(&path)?;
+        // Curves over others are exchanged as what they come to, see `layers`.
+        let s = s.flattened().unwrap_or(s);
         let back = round(&s, dir.path(), |_| {}).context(name)?.session;
         same(&s, &back);
         let sound = part(&s)?;
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
-        let printed = ["exchange", "takes", "line-main", "guests", "parameters", "acts"];
+        let printed = ["exchange", "takes", "line-main", "guests", "parameters", "acts", "layers"];
         let printed = printed.contains(&name);
         assert!(printed || part(&back)? == sound, "{name}");
         // Everything else in them is heard as it was.

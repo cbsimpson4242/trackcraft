@@ -73,6 +73,8 @@ pub enum Context {
     Takes,
     /// The lanes with automation.
     Strands,
+    /// A lane that is about automation clips.
+    Blocks,
     /// The panel at the left.
     Inspector,
     Mixer,
@@ -117,6 +119,7 @@ impl Context {
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
             Self::Strands => "Automation lanes",
+            Self::Blocks => "Automation clips",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
@@ -152,6 +155,7 @@ impl Context {
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
             Self::Strands => "Open an automation lane first",
+            Self::Blocks => "Press P in an automation lane first",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
@@ -381,6 +385,7 @@ fn build(r: &mut Rows) {
     contents::clips(r);
     recording(r);
     lanes::register(r);
+    blocks::register(r);
     inspector(r);
     mixer(r);
     notes(r);
@@ -1435,6 +1440,8 @@ fn curve(r: &mut Rows) {
     let control = |c| Do(Auto(Piece::Do(c)));
     r.add("automation.mode", &[], "Automation write mode", "Cycle read, touch, latch and write", control(Control::Mode));
     r.add("automation.shape", &[], "Shape after points", "Line, hold, curve or S-shape after the selected points", control(Control::Shape));
+    r.add("automation.kind", &[], "Kind of curve", "Whether this curve is the value itself, moves it up and down, or scales it", control(Control::Kind));
+    r.add("automation.flatten", &[], "Flatten the curves of this setting", "Put the curves over this setting into its own", control(Control::Flatten));
     r.add("automation.clear", &[], "Remove automation curve", "Remove this curve with all of its points", control(Control::Remove));
     r.add("automation.learn", &[], "Learn controller for curve", "Move this parameter with a MIDI controller", control(Control::Learn));
     r.add("automation.forget", &[], "Forget controller of curve", "No controller moves this parameter any more", Call(|a| a.curve_part(Piece::Do(Control::Learn), -1)))
@@ -2081,6 +2088,10 @@ impl Studio {
         }
         if self.events_focused() && !self.inspector.focus {
             return vec![Context::Events, Context::Arrange, Context::Global];
+        }
+        if self.blocks_ready() && !self.inspector.focus {
+            let below = [Context::Strands, Context::Arrange, Context::Global];
+            return [&[Context::Blocks][..], &below].concat();
         }
         if self.strands_ready() && !self.inspector.focus {
             return vec![Context::Strands, Context::Arrange, Context::Global];
@@ -2847,6 +2858,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "commands/blocks.rs"]
+mod blocks;
 #[path = "clips/keys.rs"]
 mod contents;
 #[path = "carried/keys.rs"]

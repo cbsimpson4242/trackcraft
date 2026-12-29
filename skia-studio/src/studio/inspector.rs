@@ -13,6 +13,7 @@ use crate::audio::{
 use session::{
     folders::{Row as Line, MAX_HUE},
     launcher::{Quantum, MAX_COLOR},
+    layers::{kind_name, Holder},
     level::MAX_GAIN,
     notefx::Occurrence,
     Clip as Region, Note,
@@ -72,6 +73,9 @@ pub enum Field {
     LoopOn,
     LaunchAt,
     LaunchMode,
+    /// The kind of a curve of the clip, or of the clip in the slot.
+    ClipCurve(usize),
+    SlotCurve(usize),
     // Notes
     Pitch,
     Velocity,
@@ -213,6 +217,13 @@ fn span(text: &str, usual: &str, bar: f64) -> Result<Span> {
 }
 
 /// A row for each modulator: its kind, whether it is on, and how much it moves.
+/// Curves of the selected clip, each with its kind.
+pub const CURVES: &str = "Curves of the clip";
+/// The setting that a curve is for, without its kind.
+fn curve_name(s: &Session, track: usize, c: &audio::automation::Curve) -> String {
+    let info = audio::automation::info(s, Owner::Track(track), c.param.base());
+    info.map_or(c.label.clone(), |i| i.name)
+}
 fn modulators(all: &Modulators) -> Vec<(Field, &'static str, String)> {
     let one = |m: &Modulator| {
         let routes = arrange::count(m.routes.len(), "route");
@@ -503,6 +514,11 @@ impl Studio {
                     (note(&c.comment), false),
                     true,
                 );
+                for (k, x) in c.curves.iter().enumerate() {
+                    let kind = kind_name(x.param.layer()).to_string();
+                    let name = curve_name(s, i, x);
+                    row(on, Field::SlotCurve(k), &name, (kind, false), false);
+                }
             } else if self.live.head {
                 let text = s.scene(j).comment;
                 row(on, Field::Comment, "Comment", (note(&text), false), true);
@@ -615,6 +631,13 @@ impl Studio {
             row(C, Field::ClipActive, "Active", active, true);
             let text = agree(all().map(|c| &c.comment), |c| note(c));
             row(C, Field::Comment, "Comment", text, true);
+            if let [(i, j)] = clips[..] {
+                for (k, x) in s.tracks[i].lane.clips[j].curves.iter().enumerate() {
+                    let kind = kind_name(x.param.layer()).to_string();
+                    let name = curve_name(s, i, x);
+                    row(CURVES, Field::ClipCurve(k), &name, (kind, false), false);
+                }
+            }
             const L: &str = "In the launcher";
             row(
                 L,
@@ -1200,6 +1223,8 @@ impl Studio {
                 | Field::Active
                 | Field::ClipActive
                 | Field::SlotActive
+                | Field::ClipCurve(_)
+                | Field::SlotCurve(_)
                 | Field::Comment
                 | Field::Follow(_)
                 | Field::Desk(_)
@@ -1352,6 +1377,22 @@ impl Studio {
                     _ => !c.off,
                 };
                 return self.slot_off(i, j, off);
+            }
+            (Field::ClipCurve(k) | Field::SlotCurve(k), Some(d)) => {
+                let at = match f {
+                    Field::SlotCurve(_) => Holder::Slot(self.now.track, self.live.slot),
+                    _ => {
+                        let (i, j) = *self.picked().first().context("Select a clip first")?;
+                        Holder::Clip(i, j)
+                    }
+                };
+                let s = &self.now.session;
+                let curve = s.held_clip(at).and_then(|c| c.curves.get(k));
+                let param = curve.context("The curves changed")?.param.clone();
+                let next = s.next_kind(at, &param, d)?;
+                return self.arrange_change("Kind of clip curve", |s| {
+                    s.turn_kind(at, &param, next).map(drop)
+                });
             }
             (Field::Active, _) => {
                 let (tracks, buses) = self.inspected_strips();

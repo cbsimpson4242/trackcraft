@@ -22,11 +22,15 @@
 //! 2. The edges, fades and title of a clip, and the title of a curve over it.
 //! 3. A curve over the clips, everywhere below their titles.
 //! 4. The body of a clip, or a block of clips on the row of a folder.
-//! 5. A lane with automation. It has room of its own below its track.
+//! 5. A lane with automation. It has room of its own below its track. If it
+//!    shows automation clips, tools do to them what they do to other clips.
 //! 6. The empty row of a track.
 //!
 //! Marked time takes no press away from any of them. Only the time tool in a
-//! lane takes hold of it there: its corners, its edges, its top, its body.
+//! lane of points takes hold of it there: its corners, its edges, its top, its
+//! body. The frame around selected points belongs to the pointer in the same
+//! way: with that in hand its handles come first, then points, then the line.
+//! So a press is never for both, and the tool in hand says for which.
 use super::*;
 pub(super) use lane_tools::NO_CLIPS;
 use roll::tools::Tool as Hand;
@@ -301,7 +305,11 @@ impl Studio {
         }
         if editor == Editor::Lane {
             let own = self.strand_hand_tool();
-            self.status = format!("{}   •   {}", own.name(), own.about());
+            let about = match self.blocks_ready() {
+                true => self.blocks_about(),
+                false => own.about(),
+            };
+            self.status = format!("{}   •   {about}", own.name());
             return Ok(());
         }
         self.status = format!(

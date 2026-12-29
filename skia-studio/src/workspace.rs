@@ -22,6 +22,8 @@ use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
 mod audio;
+#[path = "workspace/autoclips.rs"]
+mod autoclips;
 #[path = "workspace/blocks.rs"]
 mod blocks;
 #[path = "workspace/clips.rs"]
@@ -1559,6 +1561,15 @@ fn clip(
         let sign = match c.linked() && max > 40. {
             true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
             false => 0.,
+        };
+        // Its own curves, by what they do to those of the track.
+        let kinds = c.curve_signs();
+        if !kinds.is_empty() && max > 60. {
+            d.text(vl + 8. + sign, mid, size, &kinds, ink_on(cap));
+        }
+        let sign = match !kinds.is_empty() && max > 60. {
+            true => sign + d.measure(&kinds, size) + 5.,
+            false => sign,
         };
         // A name makes room for the sign of a stretch mode.
         let (tag, keep) = match midi {

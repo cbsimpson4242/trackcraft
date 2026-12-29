@@ -510,8 +510,8 @@ impl Session {
         new.curves.retain(|x| {
             use automation::Param::{Gain, Insert, Pan};
             let ours = |id| t.lane.chain.iter().any(|d| d.id == id && id != 0);
-            matches!(x.param, Gain | Pan)
-                || matches!(x.param, Insert { device, .. } if ours(device))
+            let p = x.param.base();
+            matches!(p, Gain | Pan) || matches!(p, Insert { device, .. } if ours(*device))
         });
         Ok(out)
     }

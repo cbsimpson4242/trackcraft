@@ -13,7 +13,9 @@ pub fn look(a: &mut Studio, (w, h): (u32, u32)) -> Bitmap {
     let mut surface = surfaces::raster_n32_premul((w as i32, h as i32)).unwrap();
     a.tick().unwrap();
     a.refresh_tools(h as f32);
-    let mut hits = vec![];
+    // As in the window: nobody can ask where things are while they are drawn.
+    let mut hits = std::mem::take(&mut a.hits);
+    hits.clear();
     workspace::draw(
         &mut paint::Draw {
             canvas: surface.canvas(),

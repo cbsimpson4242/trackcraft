@@ -44,13 +44,22 @@ impl Studio {
             _ => None,
         }
     }
+    /// What the tool in hand does there, for a lane that shows automation clips.
+    pub fn lane_about(&self, a: Action) -> Option<&'static str> {
+        let s = self.arrange.strands.seen.get(self.lane_of(a)?)?;
+        self.blocky(&s.place).then(|| self.blocks_about())
+    }
     /// Ctrl on marked time of a lane moves what is in it.
     pub(super) fn lane_takes_along(&self, a: Action, held: Held) -> bool {
         let l = &self.arrange.strands;
         let (Some(n), Some(mark), true) = (self.lane_of(a), l.mark, held.ctrl && !held.alt) else {
             return false;
         };
-        let marked = l.seen.get(n).is_some_and(|s| l.marks(s.place.owner, &s.place.param));
+        // Over automation clips Ctrl lends out the pointer, as over other clips.
+        let mine = |s: &lanes::Seen| {
+            l.marks(s.place.owner, &s.place.param) && !self.blocky(&s.place)
+        };
+        let marked = l.seen.get(n).is_some_and(mine);
         let (x, y) = self.hands.at;
         marked && self.strand_zone(n, mark, x, y).is_some()
     }
@@ -76,6 +85,9 @@ impl Studio {
     pub(super) fn lane_use(&mut self, tool: Tool, second: bool) -> Result<()> {
         let place = self.arrange.strands.at.clone().context(lanes::NO_LANE)?;
         let at = self.cursor.min(self.now.session.end());
+        if self.blocks_use(&place, tool, second)? {
+            return Ok(());
+        }
         match tool {
             Tool::Pointer => self.lane_nearest(&place, at, second),
             Tool::Time => {
@@ -115,12 +127,18 @@ impl Studio {
             Some(span) => (span, l.marked.clone()),
             None => (self.cell_at(at), vec![(place.owner, place.param.clone())]),
         };
+        let (clips, curves): (Vec<_>, Vec<_>) =
+            curves.into_iter().partition(|(o, p)| self.blocky_lane(*o, p));
         let edits = curves.into_iter().map(|(o, p)| {
             let points = lanes::hollow(&self.strand_points(o, &p), span);
             (o, p, points)
         });
         let edits = edits.collect();
-        if !self.strand_apply("Erase part of automation", None, edits)? {
+        let rub = |s: &mut Session| {
+            let mut each = clips.iter();
+            each.try_for_each(|(o, p)| s.rub_blocks(*o, p, span).map(drop))
+        };
+        if !self.strand_apply_with("Erase part of automation", None, edits, rub)? {
             self.status = "Nothing to erase here".into();
             return Ok(());
         }
@@ -140,7 +158,9 @@ impl Studio {
     pub(in crate::studio) fn lane_time(&mut self, label: &str, what: Time) -> Result<()> {
         let l = &self.arrange.strands;
         let (a, b) = l.mark.context(NO_TIME)?;
-        let curves = l.marked.clone();
+        // Automation clips go along as clips, whatever their lane shows.
+        let known = |c: &(Owner, Param)| self.now.session.held(c.0, &c.1).is_some();
+        let (clips, curves): (Vec<_>, Vec<_>) = l.marked.iter().cloned().partition(known);
         let edits: Vec<(Owner, Param, Vec<Point>)> = curves
             .into_iter()
             .map(|(o, p)| {
@@ -148,9 +168,11 @@ impl Studio {
                 (o, p, points)
             })
             .collect();
-        let some = edits.iter().any(|e| !e.2.is_empty());
+        let some = !clips.is_empty() || edits.iter().any(|e| !e.2.is_empty());
         ensure!(some, "No curve in the marked time");
-        self.strand_apply(label, None, edits)?;
+        self.strand_apply_with(label, None, edits, |s| {
+            s.time_curves((a, b), what, &clips).map(drop)
+        })?;
         let len = b - a;
         let l = &mut self.arrange.strands;
         l.chosen.clear();
