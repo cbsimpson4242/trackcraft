@@ -57,6 +57,7 @@ pub(in crate::studio) fn of_face(face: Face) -> &'static str {
         Face::Monitors => "page.audio-monitors",
         Face::Connectors => "page.audio-connectors",
         Face::Hardware => "page.audio-hardware",
+        Face::Used => "page.audio-used",
         Face::Missing => "page.audio-missing",
     }
 }
@@ -67,6 +68,8 @@ fn face_of(group: &str, label: &str) -> Option<Face> {
         ("Audio", "State") | ("Device" | "Channels" | "Now" | "Server transport", _) => {
             Face::Device
         }
+        ("Audio", "Clashes" | "More in use")
+        | ("Outputs in use" | "Inputs in use" | "Clock offsets", _) => Face::Used,
         ("Audio", _) | ("Not on this device" | "More of them" | "Even more", _) => Face::Missing,
         ("Main speakers" | "Second speakers" | "Headphones" | "For all", _) => Face::Monitors,
         ("Test signal" | "Round trip" | "Hardware devices" | "Real time", _) => Face::Hardware,
@@ -180,6 +183,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.audio-monitors", "go.audio-monitors"),
     ("page.audio-connectors", "go.audio-connectors"),
     ("page.audio-hardware", "go.audio-hardware"),
+    ("page.audio-used", "go.audio-used"),
     ("page.audio-missing", "go.audio-missing"),
     ("page.export", "file.export-options"),
     ("page.project", "project.page"),

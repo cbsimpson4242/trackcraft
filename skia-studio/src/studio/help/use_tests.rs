@@ -996,6 +996,7 @@ fn show_me_goes_to_the_thing_and_changes_nothing() -> Result<()> {
         ("page.audio-monitors", "For all", "Dim by"),
         ("page.audio-connectors", "Connector", "Width"),
         ("page.audio-hardware", "Test signal", "Comes back on"),
+        ("page.audio-used", "Audio", "Clashes"),
         ("page.audio-missing", "Audio", "Missing"),
     ] {
         let c = controls::find(Sheet::Wires, group, label).context(label)?;

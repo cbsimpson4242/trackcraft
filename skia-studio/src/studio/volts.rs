@@ -88,7 +88,7 @@ impl Studio {
             return Some((text, false));
         }
         let claimed = self.claimed();
-        let mut open = true;
+        let (mut open, mut marked) = (true, true);
         for (i, c) in claimed.iter().enumerate() {
             let Who::Device {
                 owner: o,
@@ -103,6 +103,7 @@ impl Studio {
                 continue;
             }
             open = false;
+            marked &= self.port_dc(false, c.jack);
             let name = m.kind.specs()[param].name;
             if let Some(other) = claims::clash(&claimed, i) {
                 let channel = c.jack.label();
@@ -118,9 +119,12 @@ impl Studio {
             let text = format!("The calibration {} is not on this computer", t.name);
             return Some((text, true));
         }
-        let text = match open {
-            true => "Choose an output. It has to be DC-coupled, and never a loudspeaker",
-            false => "A voltage. It needs DC-coupled outputs, and is only sent while the song plays",
+        let text = match (open, marked) {
+            (true, _) => "Choose an output. It has to be DC-coupled, and never a loudspeaker",
+            (_, true) => {
+                "A voltage, to outputs that you marked as DC-coupled. Sent while the song plays"
+            }
+            _ => "A voltage. It needs DC-coupled outputs, and is only sent while the song plays",
         };
         Some((text.into(), false))
     }
@@ -137,10 +141,14 @@ impl Studio {
         // Where it stands on a larger device is not one of them.
         let now = (code as i32).min(count + 1);
         let next = (now + d.signum()).rem_euclid(count + 1) as f32;
-        self.wires_note(Some(
-            "A voltage needs an input that is DC-coupled. It moves things a sixth of a second later"
-                .into(),
-        ));
+        let marked = Jack::of_code(next).is_some_and(|jack| self.port_dc(true, jack));
+        let note = match marked {
+            true => "This input is DC-coupled. It moves things a sixth of a second later",
+            false => {
+                "A voltage needs an input that is DC-coupled. It moves things a sixth of a second later"
+            }
+        };
+        self.wires_note(Some(note.into()));
         next
     }
     /// Whether a setting is a connector of the device that plays, not listens.

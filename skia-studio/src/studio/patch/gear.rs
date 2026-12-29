@@ -36,7 +36,11 @@ impl Studio {
             };
             rows.push(Row {
                 label: self.jack_name(input, jack),
-                side: no.map_or(String::new(), |_| "In use".into()),
+                side: match (no, sound || !self.port_dc(input, jack)) {
+                    (Some(_), _) => "In use".into(),
+                    (None, false) => "DC-coupled".into(),
+                    _ => String::new(),
+                },
                 pick: Pick::Port(jack),
             });
         }
@@ -83,6 +87,10 @@ impl Studio {
             (_, Kind::GearOut) => format!("Plays to {name}, beside the mix • Ctrl+Z to undo"),
             (_, Kind::GearIn) => {
                 format!("Hears {name}, a sixth of a second later • Ctrl+Z to undo")
+            }
+            _ if self.port_dc(input, jack) => {
+                let word = if input { "Reads" } else { "A voltage to" };
+                format!("{word} {name}, which is DC-coupled • Ctrl+Z to undo")
             }
             (true, _) => {
                 format!("Reads {name}. A voltage needs an input that is DC-coupled")

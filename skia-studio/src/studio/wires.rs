@@ -21,6 +21,9 @@ use crate::{
 };
 use std::sync::Arc;
 
+#[path = "volts/used.rs"]
+mod used;
+
 /// Rows with ports, in cards of six.
 const LIST: usize = 18;
 const BUFFERS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
@@ -36,14 +39,16 @@ pub(super) enum Face {
     Monitors,
     Connectors,
     Hardware,
+    Used,
     Missing,
 }
 impl Face {
-    pub const ALL: [Face; 5] = [
+    pub const ALL: [Face; 6] = [
         Face::Device,
         Face::Monitors,
         Face::Connectors,
         Face::Hardware,
+        Face::Used,
         Face::Missing,
     ];
     fn name(self) -> &'static str {
@@ -52,6 +57,7 @@ impl Face {
             Face::Monitors => "Monitors",
             Face::Connectors => "Connectors",
             Face::Hardware => "Hardware",
+            Face::Used => "In use",
             Face::Missing => "Missing routes",
         }
     }
@@ -346,6 +352,14 @@ impl Studio {
     /// Whether a track can record from it on this device.
     pub(super) fn input_there(&self, input: Input) -> bool {
         jack_of(input).is_none_or(|j| self.jack_there(true, j))
+    }
+    /// Whether the user has marked a port as DC-coupled.
+    pub(super) fn port_dc(&self, input: bool, jack: Jack) -> bool {
+        let (io, book) = (self.device(), &self.wires.book);
+        match input {
+            true => book.inputs(&io).dc(jack),
+            false => book.outputs(&io).dc(jack),
+        }
     }
     pub(super) fn ports(&self, input: bool) -> Vec<Port> {
         let (io, book) = (self.device(), &self.wires.book);
@@ -1094,6 +1108,7 @@ impl Studio {
             Face::Monitors => self.monitor_rows(&mut all),
             Face::Connectors => self.port_rows(&mut all),
             Face::Hardware => self.hardware_rows(&mut all),
+            Face::Used => self.used_rows(&mut all),
             Face::Missing => {
                 let gone = self.gone();
                 let (leaf, pages) = self.leaf(gone.len());
@@ -1239,6 +1254,8 @@ impl Studio {
             None => "None",
         };
         all.push(tool(g, "Width", kind, false));
+        let dc = port.is_some_and(|p| p.dc);
+        all.push(tool(g, "DC-coupled", on(dc), dc));
         let turn = format!("{} of {pages}", leaf + 1);
         all.push(tool(g, "More of the list", turn, false));
         for (k, (i, p)) in ports
@@ -1256,7 +1273,12 @@ impl Studio {
                 (_, 1) => "More outputs",
                 _ => "Even more outputs",
             };
-            let name = if p.name.is_empty() { "–" } else { &p.name };
+            let name = match (p.name.as_str(), p.dc) {
+                ("", true) => "DC-coupled".into(),
+                ("", _) => "–".into(),
+                (name, true) => format!("{name} • DC"),
+                (name, _) => name.into(),
+            };
             let heard = (p.jack.first()..=p.jack.last()).filter_map(|c| w.heard.get(c));
             let level = heard.fold(0f32, |a, b| a.max(*b));
             all.push(Tool {
@@ -1369,6 +1391,7 @@ impl Studio {
                 Face::Monitors => self.monitor_tool(group, &label, d)?,
                 Face::Connectors => return self.port_tool_at(group, &label, k, d),
                 Face::Hardware => return self.hardware_tool(&label, d),
+                Face::Used => return self.used_tool(group, &label, k, d),
                 Face::Missing => {
                     let gone = self.gone();
                     let at = self.leaf(gone.len()).0 * LIST + k - 5;
@@ -1604,8 +1627,8 @@ impl Studio {
         let ports = self.ports(input);
         let at = self.wires.at.min(ports.len().saturating_sub(1));
         if group != "Connector" {
-            // Behind the five rows of the card, and the page before.
-            self.wires.at = self.leaf(ports.len()).0 * LIST + k - 6;
+            // Behind the five rows of the card, and the two above them.
+            self.wires.at = self.leaf(ports.len()).0 * LIST + k - 7;
             let p = ports.get(self.wires.at).context("Control changed")?;
             self.status = match d > 0 {
                 true => format!(
@@ -1625,6 +1648,21 @@ impl Studio {
             "Name" => {
                 let p = ports.get(at).context("This device has no such ports")?;
                 return self.port_name_ask(input, p.jack);
+            }
+            "DC-coupled" => {
+                let p = ports.get(at).context("This device has no such ports")?;
+                let (jack, dc) = (p.jack, !p.dc);
+                let m = self.machine(input);
+                let side = if input { &mut m.inputs } else { &mut m.outputs };
+                side.mark(jack, dc);
+                self.rig();
+                let name = self.jack_name(input, jack);
+                self.status = match dc {
+                    true => {
+                        format!("{name} passes voltages, as you say   •   Kept for this device")
+                    }
+                    false => format!("{name} is for sound only, as far as is known"),
+                };
             }
             _ => {
                 let p = ports.get(at).context("This device has no such ports")?;
