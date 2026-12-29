@@ -385,6 +385,7 @@ fn build(r: &mut Rows) {
     ahead::comments(r);
     sync::sync(r);
     bounces(r);
+    stem_types(r);
     views(r);
     windows(r);
     pages(r);
@@ -883,6 +884,42 @@ fn tracks(r: &mut Rows) {
         .when(|a| mixable(a).or_else(|| (!a.soloed()).then_some("Nothing is soloed")));
     r.add("track.clear-mutes", &["Ctrl+Shift+U"], "Clear all mutes", "Turn off every mute of tracks and buses", Call(Studio::mutes_clear))
         .when(|a| mixable(a).or_else(|| (!a.muted()).then_some("Nothing is muted")));
+}
+/// What part of the music a strip is. See `stemtypes.rs`.
+#[rustfmt::skip]
+fn stem_types(r: &mut Rows) {
+    use super::stemtypes::All;
+    use session::stemtypes::Type;
+    use Run::Call;
+    r.section("Stem types", Context::Global, 0);
+    r.add("stem.drums", &[], "Mark as drums", "Say that the selected tracks, folder or bus are drums. The sound stays the same", Call(|a| a.stem_mark(Some(Type::Drums))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.bass", &[], "Mark as bass", "Say that the selected tracks, folder or bus are the bass", Call(|a| a.stem_mark(Some(Type::Bass))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.voice", &[], "Mark as voice", "Say that the selected tracks, folder or bus are voices", Call(|a| a.stem_mark(Some(Type::Voice))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.melody", &[], "Mark as melody", "Say that the selected tracks, folder or bus are the melody", Call(|a| a.stem_mark(Some(Type::Melody))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.harmony", &[], "Mark as harmony", "Say that the selected tracks, folder or bus are the harmony", Call(|a| a.stem_mark(Some(Type::Harmony))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.effects", &[], "Mark as effects", "Say that the selected tracks, folder or bus are effects, such as a reverb that others send to", Call(|a| a.stem_mark(Some(Type::Effects))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.other", &[], "Mark as other", "Say that the selected tracks, folder or bus are something else than the usual types", Call(|a| a.stem_mark(Some(Type::Other))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.none", &[], "Remove stem type", "Take the mark of the selected tracks, folder or bus away. A folder around them still counts", Call(|a| a.stem_mark(None)))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.name", &[], "Name a stem type", "Type a stem type for the selected tracks, folder or bus, also one of your own", Call(Studio::stem_name))
+        .when(|a| prompts(a).or_else(|| a.stem_mark_refusal()));
+    r.add("stem.select", &[], "Select all of this stem type", "Select every track of the type that the selected one has", Call(|a| a.stem_all(All::Select)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.solo", &[], "Solo all of this stem type", "Hear only what has the type of the selected track, or end that", Call(|a| a.stem_all(All::Solo)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.mute", &[], "Mute all of this stem type", "Silence everything of the type of the selected track, or bring all of it back", Call(|a| a.stem_all(All::Mute)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.disarm", &[], "Disarm all of this stem type", "Tracks of the type of the selected one no longer record", Call(|a| a.stem_all(All::Disarm)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.color", &[], "Color all of this stem type", "Give every track of this type the color of the selected one", Call(|a| a.stem_all(All::Color)))
+        .when(Studio::stem_all_refusal);
 }
 /// Audio made of what is there. See `bounce.rs`.
 #[rustfmt::skip]

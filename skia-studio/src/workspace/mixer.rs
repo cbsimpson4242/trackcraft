@@ -290,7 +290,9 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         None => !s.mute,
     };
     let ink = if heard && !s.off { TEXT } else { DIM };
-    let room = x + w - 6. - nx;
+    let more = if s.stem.is_some() { stems::SIGN + 3. } else { 0. };
+    let room = x + w - 6. - nx - more;
+    stems::sign(d, s.stem.as_ref(), x + w - 6. - stems::SIGN, y + 15.);
     let name = if on { fit_bold } else { fit }(d, &s.name, 11., room);
     let long = if on {
         d.bold(nx, y + 15., 11., &name, ink);

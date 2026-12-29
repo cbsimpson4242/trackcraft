@@ -1974,6 +1974,7 @@ impl Builder<'_> {
                 voice,
                 swing,
                 strands,
+                stem,
             } = &x.lane;
             if clean(name) == l.name {
                 l.name.clone_from(name);
@@ -1985,6 +1986,9 @@ impl Builder<'_> {
                     false => l.look.color,
                 };
                 l.look = Look { color, ..*look };
+            }
+            if stemtypes::fits(stem) {
+                l.stem.clone_from(stem);
             }
             l.midi = midi.clone();
             l.record = *record;
@@ -2536,6 +2540,7 @@ impl Builder<'_> {
             };
             if let Some(own) = own.filter(|o| o.look.valid()) {
                 (f.folded, f.at) = (own.folded, own.at);
+                f.stem = own.stem.clone().filter(|t| t.valid());
                 if clean(&own.name) == f.name && own.name.chars().count() <= 80 {
                     f.name.clone_from(&own.name);
                 }
@@ -2566,6 +2571,7 @@ impl Builder<'_> {
                     let own = x.buses.get(&strip.key);
                     let b = s.routing.buses.iter_mut().find(|b| b.id == *id);
                     if let (Some(own), Some(b)) = (own, b) {
+                        b.stem = own.stem.clone().filter(|t| t.valid());
                         if (b.pan - own.pan).abs() < 1e-6 {
                             b.pan = own.pan;
                         }

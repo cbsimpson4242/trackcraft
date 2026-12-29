@@ -17,6 +17,7 @@ use session::{
     launcher::{Quantum, MAX_COLOR},
     level::MAX_GAIN,
     notefx::Occurrence,
+    stemtypes::Type,
     Clip as Region, Note,
 };
 
@@ -49,6 +50,8 @@ pub enum Field {
     Bus,
     Cue,
     Side,
+    /// What part of the music it is.
+    Stem,
     /// Whether the track, clip or slot is active, by its section.
     Active,
     ClipActive,
@@ -594,6 +597,7 @@ impl Studio {
                 one(color_name(f.look.color)),
                 true,
             );
+            row(F, Field::Stem, "Stem type", one(self.stem_told(&f.stem)), true);
             row(F, Field::Bus, "Bus", one(on_off(f.bus != 0)), true);
             if let Some(b) = s.routing.bus(f.bus) {
                 row(
@@ -649,6 +653,8 @@ impl Studio {
                 agree(all().map(|l| l.look.color), |c| color_name(*c)),
                 true,
             );
+            let marks = agree(all().map(|l| &l.stem), |t| self.stem_told(t));
+            row(T, Field::Stem, "Stem type", marks, true);
             row(
                 T,
                 Field::Volume,
@@ -1177,6 +1183,7 @@ impl Studio {
                 | Field::Bus
                 | Field::Cue
                 | Field::Side
+                | Field::Stem
                 | Field::Active
                 | Field::ClipActive
                 | Field::SlotActive
@@ -1518,6 +1525,13 @@ impl Studio {
                     folder.look.color = hue(folder.look.color, MAX_HUE)?;
                     return Ok(());
                 }
+                Field::Stem => {
+                    folder.stem = match change {
+                        Change::Set(t) => Type::parse(t)?,
+                        Change::Step(d, _) => self.stem_step(&self.now.session, &folder.stem, *d),
+                    };
+                    return Ok(());
+                }
                 Field::Height => {
                     let p = tall(folder.look.percent())?;
                     folder.look.set_percent(p);
@@ -1589,6 +1603,10 @@ impl Studio {
                 (Field::Name, Change::Set(t)) => l.name = t.clone(),
                 (Field::Name, _) => anyhow::bail!("Type a name with T"),
                 (Field::Color, _) => l.look.color = hue(l.look.color, MAX_HUE)?,
+                (Field::Stem, Change::Set(t)) => l.stem = Type::parse(t)?,
+                (Field::Stem, Change::Step(d, _)) => {
+                    l.stem = self.stem_step(&self.now.session, &l.stem, *d)
+                }
                 (Field::Volume, _) => l.volume = level(l.volume, 2.)?,
                 (Field::Pan, _) => l.pan = place(l.pan)?,
                 (Field::Mute, _) => l.mute = flip(l.mute)?,

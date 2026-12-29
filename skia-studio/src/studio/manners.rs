@@ -171,7 +171,7 @@ impl Studio {
         s.tracks.iter().any(|t| t.lane.mute) || s.routing.buses.iter().any(|b| b.mute)
     }
     /// Change mutes and solos of several strips in one step.
-    fn levels(&mut self, label: &str, change: impl FnOnce(&mut Session)) -> Result<()> {
+    pub(super) fn levels(&mut self, label: &str, change: impl FnOnce(&mut Session)) -> Result<()> {
         let base = self.now.clone();
         change(&mut self.now.session);
         let state = |s: &Session| -> Vec<(bool, bool)> {

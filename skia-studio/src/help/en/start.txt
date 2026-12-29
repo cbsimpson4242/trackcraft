@@ -135,7 +135,7 @@ Anything that is only a try-out, such as a second instrument or an old idea, can
 
 # guide.stems
 title: Splitting a recording into stems
-see: page.bounce, guide.bounce, page.clip, page.folders
+see: page.bounce, guide.bounce, guide.stem-types, page.clip, page.folders
 Takes a finished recording apart into drums, bass, voice and the rest, each on a track of its own. Everything happens on this computer, and nothing is sent anywhere.
 ## What to expect
 The parts are told from each other by simple traits: hits are short, tones hold on, the bass is the lowest line, and a voice slides from pitch to pitch, mostly in the middle between the sides. Nothing here has learned from other music, as separate programs for this task have. On a sparse recording the parts come out clean enough to make them louder, softer or to mute one. On a dense mix you will hear some of the others in each of them, most of all of keyboards and strings in the voice. Before you use one alone, listen to it.
@@ -156,6 +156,27 @@ The rest is whatever the other parts leave of the source, so together they are t
 ## A program of your own
 It is started as: program, source file, folder, and the names of the parts, such as drums, bass, voice and rest. The source is a WAV file. For each name the program has to leave a WAV file in the folder, such as drums.wav, as long as the source and at the same rate. If one is missing or has another length, nothing changes. A program that takes far too long is stopped. The path belongs to this computer and is never read from a project. Parts from such a program need not add up to the source.
 ! stems.split stems.cancel
+
+# guide.stem-types
+title: Stem types
+see: guide.stems, page.mixer, page.folders, page.export, panel.inspector
+A mark that says what part of the music a track, folder or bus is: drums, bass, voice, melody, harmony, effects, other, or a name of your own. It changes nothing about the sound. With it you can select, solo, mute or color everything of one type at once, and [page.export|export] a file for each.
+## Give something a type
+Select tracks or a folder, or the strip of a bus in the mixer, and use one of the commands in the palette, such as <stem.drums>. The inspector has the row “Stem type”: step through the types there, or type a name. <stem.name> asks for one, too, and <stem.none> takes the mark away.
+Two letters beside the name of a row or strip are its sign, such as Dr for drums. A bright one is a mark of its own, a dim one comes from what it is in.
+## What counts as which type
+- A mark on a folder counts for everything in it, until something inside has a mark of its own.
+- Outside of marked folders, whatever plays into a marked bus counts with that bus.
+- A bus that belongs to a folder has the mark of the folder.
+- Sends do not count. A reverb that drums and voices share has the type that you give it, such as effects.
+Parts that <stems.split> makes are marked already. Presets of tracks and copies keep their mark.
+## Work with a whole type
+These go by the type of whatever is selected.
+- <stem.select> selects all of its tracks.
+- <stem.solo> and <stem.mute> switch all of them, and buses of the type that only others send to. If some are on and some are not, all of them are switched on first.
+- <stem.disarm> keeps them from recording.
+- <stem.color> gives them the color of the selected track.
+! stem.*
 
 # guide.wavetables
 title: Wavetables of your own

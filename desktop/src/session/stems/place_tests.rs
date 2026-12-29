@@ -118,6 +118,15 @@ fn stems_go_below_their_source_in_a_folder_of_its_name() -> Result<()> {
     let before = file(&old);
     let new = run(&old, What::Clips(vec![(0, 0)]))?;
     assert_eq!(names(&new), "Loop [Loop] Drums Bass Voice Rest Other");
+    // Each says what it is.
+    let marks: Vec<_> = new
+        .types()
+        .tracks
+        .iter()
+        .map(|t| t.as_ref().map(|t| t.sign()))
+        .collect();
+    let want = [None, Some("Dr"), Some("Ba"), Some("Vo"), Some("Ot"), None];
+    assert_eq!(marks, want.map(|t| t.map(String::from)));
     // Only what is new and the clip that is silent now has changed.
     assert!(new.tracks[0].lane.clips[0].silent && !new.tracks[0].lane.mute);
     let mut source = new.tracks[0].lane.clone();

@@ -77,6 +77,9 @@ pub struct Folder {
     pub folded: bool,
     #[serde(skip_serializing_if = "Look::is_default")]
     pub look: Look,
+    /// What part of the music is in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stem: Option<stemtypes::Type>,
     /// Tracks before it. Only an empty folder needs this.
     pub at: usize,
 }
@@ -223,6 +226,7 @@ impl Session {
                     && self.folders[..k].iter().all(|x| x.id != f.id)
                     && f.name.chars().count() <= MAX_NAME
                     && f.look.valid()
+                    && stemtypes::fits(&f.stem)
                     && (f.parent == 0 || self.folder(f.parent).is_some())
                     && self
                         .folder_path(f.id)
@@ -232,7 +236,9 @@ impl Session {
                     && (f.bus == 0 || self.routing.bus(f.bus).is_some())
             })
             && self.tracks.iter().all(|t| {
-                t.lane.look.valid() && (t.lane.folder == 0 || self.folder(t.lane.folder).is_some())
+                t.lane.look.valid()
+                    && stemtypes::fits(&t.lane.stem)
+                    && (t.lane.folder == 0 || self.folder(t.lane.folder).is_some())
             })
     }
     /// Take tracks into the folder that surrounds them, and forget folders and

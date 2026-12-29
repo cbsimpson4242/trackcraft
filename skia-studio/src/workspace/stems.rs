@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! How far a clip is on its way to stems.
+//! How far a clip is on its way to stems, and the sign of a stem type.
 use super::*;
+use crate::session::stemtypes::Type;
+
+/// Width of the sign that says what part of the music a strip is.
+pub(super) const SIGN: f32 = 19.;
+/// Two letters in a frame. One that a strip has from what it is in is dimmer.
+pub(super) fn sign(d: &mut Draw<'_>, of: Option<&(Type, bool)>, x: f32, mid: f32) {
+    let Some((of, own)) = of else { return };
+    let (x, y, w, h) = d.snap(x, mid - 7., SIGN, 14.);
+    let (edge, ink) = if *own { (MID, TEXT) } else { (FAINT, MID) };
+    d.rect(x, y, w, h, 0., WELL);
+    rows::frame(d, x, y, w, h, edge);
+    d.center(x + w / 2., y + h / 2., 9.5, &of.sign(), ink);
+}
 
 /// A bar along the lower edge of the part of a clip in view, and what it is
 /// about. `done` is in percent, or None while the clip waits for others.

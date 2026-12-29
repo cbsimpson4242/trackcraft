@@ -216,6 +216,9 @@ pub struct Bus {
     pub off: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// What part of the music it carries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stem: Option<crate::session::stemtypes::Type>,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -237,6 +240,7 @@ impl Default for Bus {
             side: None,
             off: false,
             comment: String::new(),
+            stem: None,
         }
     }
 }
@@ -271,6 +275,7 @@ impl Routing {
                     && self.index(b.id) == Some(i)
                     && b.name.chars().count() <= 80
                     && crate::session::rest::fits(&b.comment)
+                    && crate::session::stemtypes::fits(&b.stem)
                     && b.output.valid()
                     && match b.output {
                         Output::Bus(id) => known(id),

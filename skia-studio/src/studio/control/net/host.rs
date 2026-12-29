@@ -157,6 +157,7 @@ const KINDS: &[&str] = &[
     "Markers",
     "Key of the project",
     "Track",
+    "Stem types",
     "View",
     "Layout",
     "Go to",

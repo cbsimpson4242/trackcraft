@@ -68,6 +68,7 @@ pub mod saving;
 #[allow(dead_code)]
 pub(crate) mod sequence;
 pub mod stems;
+pub mod stemtypes;
 pub mod stretch;
 pub mod takes;
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
@@ -308,6 +309,9 @@ pub struct Lane {
     /// Its automation lanes, and which curves are off.
     #[serde(default, skip_serializing_if = "lanes::Shelf::is_default")]
     pub strands: lanes::Shelf,
+    /// What part of the music it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stem: Option<stemtypes::Type>,
 }
 
 pub struct Media {
@@ -468,6 +472,7 @@ impl Lane {
             comment: String::new(),
             strands: Default::default(),
             rig: None,
+            stem: None,
         }
     }
 }

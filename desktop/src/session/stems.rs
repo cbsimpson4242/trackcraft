@@ -98,6 +98,16 @@ impl Stem {
             Self::Rest => "Rest",
         }
     }
+    /// What its track is marked as.
+    pub fn kind(self) -> crate::session::stemtypes::Type {
+        match self {
+            Self::Drums => crate::session::stemtypes::Type::Drums,
+            Self::Bass => crate::session::stemtypes::Type::Bass,
+            Self::Voice => crate::session::stemtypes::Type::Voice,
+            Self::Harmony => crate::session::stemtypes::Type::Harmony,
+            Self::Rest => crate::session::stemtypes::Type::Other,
+        }
+    }
 }
 
 /// Splits that a file may name.

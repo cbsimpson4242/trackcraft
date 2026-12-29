@@ -582,6 +582,10 @@ impl Session {
                 }
                 next.fold_tracks(&new, &source.name)?;
             }
+            // Whatever the source was marked as, the folder is.
+            if let Some(f) = next.folder_mut(id) {
+                f.stem.clone_from(&source.stem);
+            }
             for o in &mut out {
                 o.1.iter_mut().for_each(|k| *k += count);
             }
@@ -637,6 +641,7 @@ fn stem_track(
         ..source.clone()
     };
     l.look.height = source.look.height;
+    l.stem = Some(stem.kind());
     (l.routing.id, l.routing.cue) = (0, false);
     if folded {
         l.sound = Default::default();

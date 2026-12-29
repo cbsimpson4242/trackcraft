@@ -952,6 +952,7 @@ impl Session {
             Spot::Track(i) => {
                 let l = &self.tracks[i].lane;
                 (new.folder, new.look) = (l.folder, l.look);
+                new.stem.clone_from(&l.stem);
                 new.routing = l.routing.clone();
                 new.curves = l
                     .curves
@@ -994,6 +995,7 @@ impl Session {
                 let folder = folder.unwrap_or(&plain);
                 new.folder = folder.parent;
                 new.look = folder.look;
+                new.stem.clone_from(&folder.stem);
                 (new.volume, new.pan) = (1., 0.);
                 new.routing.output = match self.leaves(take.spot) {
                     Ok(Some(own)) => own,
@@ -1006,6 +1008,9 @@ impl Session {
                 let Some(b) = self.routing.bus(id).filter(|_| !take.returns) else {
                     return;
                 };
+                if b.stem.is_some() {
+                    new.stem.clone_from(&b.stem);
+                }
                 new.routing.output = b.output;
                 new.routing.sends = b.sends.clone();
                 new.curves = b

@@ -14,7 +14,7 @@ use crate::audio::{
     levels::Loud,
     routing::{self, Bus, Master, Output, Send, Side, MAX_SENDS},
 };
-use session::{folders::Row, rig::Way as Path};
+use session::{folders::Row, rig::Way as Path, stemtypes::Type};
 
 /// What a strip is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +103,8 @@ pub struct Strip {
     /// Bus, name, level, and whether it is taken before the fader.
     pub sends: Vec<(u16, String, f32, bool)>,
     pub inserts: Vec<Insert>,
+    /// What part of the music it is, and whether that is its own mark.
+    pub stem: Option<(Type, bool)>,
 }
 impl Strip {
     /// It has a fader. A folder without a bus only holds its tracks together.
@@ -328,6 +330,7 @@ impl Studio {
                 nested(&mut inserts, &b.effects, rows);
                 inserts
             },
+            stem: None,
         };
         let mut strips: Vec<Strip> = vec![];
         for l in &self.arrange.rows {
@@ -393,6 +396,7 @@ impl Studio {
                         },
                         sends: sends(&l_.routing.sends),
                         inserts,
+                        stem: None,
                     });
                 }
                 Row::Folder(k) => {
@@ -408,6 +412,20 @@ impl Studio {
         for b in &s.routing.buses {
             if !s.folders.iter().any(|f| f.bus == b.id) {
                 strips.push(bus(b, Lane::Bus(b.id), 0, None, &b.name));
+            }
+        }
+        if s.typed() {
+            let types = s.types();
+            for x in &mut strips {
+                let (now, own) = match x.lane {
+                    Lane::Track(i) => (&types.tracks[i], s.tracks[i].lane.stem.is_some()),
+                    Lane::Folder(k, _) => (&types.folders[k], s.folders[k].stem.is_some()),
+                    Lane::Bus(id) => match s.routing.index(id) {
+                        Some(k) => (&types.buses[k], s.routing.buses[k].stem.is_some()),
+                        None => continue,
+                    },
+                };
+                x.stem = now.clone().map(|t| (t, own));
             }
         }
         let m = &mut self.mixer;

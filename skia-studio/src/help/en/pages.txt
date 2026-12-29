@@ -101,7 +101,7 @@ Click a route to go to the track, bus or device that wants it. A right click, or
 
 # page.export
 title: Export page
-see: page.bounce, page.exchange, page.session, page.audio-hardware
+see: guide.stem-types, page.bounce, page.exchange, page.session, page.audio-hardware
 Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
 Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.

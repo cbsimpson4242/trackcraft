@@ -136,6 +136,8 @@ pub mod shell_tests;
 mod sound;
 #[path = "studio/stems.rs"]
 mod stems;
+#[path = "studio/stemtypes.rs"]
+mod stemtypes;
 #[path = "studio/lanes.rs"]
 pub mod strands;
 #[path = "studio/sync.rs"]
