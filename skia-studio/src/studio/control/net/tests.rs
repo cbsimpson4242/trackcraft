@@ -8,7 +8,7 @@ use super::{
         tests::{at, near, wide, Rig},
         *,
     },
-    host::{allowed, Setup, CLIENTS, VERBS},
+    host::{self, allowed, Setup, CLIENTS, VERBS},
     osc::{self, Arg, Message},
     server,
 };
@@ -629,6 +629,17 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "launcher.next",
         "transport.click",
         "tempo.up",
+        "clips.loop",
+        "clips.link",
+        "launcher.link",
+        "notes.next-clip",
+        "lanes.back-all",
+        "lanes.write",
+        "lanes.read",
+        "lanes.carry",
+        "lanes.show-setting",
+        "events.split",
+        "events.quantize",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -669,6 +680,25 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "audio.waves",
         "help.write-manual",
         "project.reopen-all",
+        "sync.session",
+        "sync.together",
+        "sync.lead",
+        "sync.follow",
+        "sync.send",
+        "go.sync",
+        "go.sync-midi",
+        "clips.export",
+        "clips.export-track",
+        "lanes.device",
+        "events.bounce",
+        "plugin.look",
+        "plugin.look-at-start",
+        "plugin.add-folder",
+        "plugin.bring-back",
+        "plugin.presets",
+        "plugin.send-message",
+        "plugin.menu",
+        "plugin.parameter-menu",
     ] {
         assert!(!allowed(id), "{id}");
     }
@@ -787,5 +817,44 @@ fn a_script_talks_to_the_addresses_it_may() -> Result<()> {
         !r.back().windows(3).any(|w| w == [0x90, 9, 77]),
         "it is not allowed any more"
     );
+    Ok(())
+}
+
+/// Both are off until somebody turns them on, and neither takes a port of the
+/// other, whatever is typed or stands in a file.
+#[test]
+fn network_control_and_the_clock_of_a_session_keep_out_of_each_others_way() -> Result<()> {
+    use crate::studio::{commands::index, shell_tests::key, sync::PORTS};
+    use anyhow::Context as _;
+    let mut a = Studio::new(None)?;
+    let first = Setup::default();
+    assert!(!first.on && !first.everywhere && !host::clock(first.port));
+    assert!(!a.control.net.set.on && a.sync_mark().is_none());
+    let typed = |a: &mut Studio, text: &str| -> Result<u16> {
+        a.perform(index("go.network"))?;
+        a.refresh_tools(740.);
+        let k = a.panel.tools.iter().position(|t| t.label == "Port");
+        a.adjust(k.context("no port")?, 1)?;
+        assert!(a.typing());
+        key(a, "Ctrl+A")?;
+        a.type_text(text)?;
+        let _ = key(a, "Enter");
+        if a.typing() {
+            key(a, "Esc")?;
+        }
+        Ok(a.control.net.set.port)
+    };
+    for port in PORTS {
+        let file = Setup {
+            port,
+            ..Setup::default()
+        };
+        assert_eq!(file.sane().port, host::PORT);
+        assert_eq!(typed(&mut a, &port.to_string())?, host::PORT, "{}", a.status);
+    }
+    for port in [PORTS.start - 1, PORTS.end] {
+        assert_eq!(typed(&mut a, &port.to_string())?, port, "{}", a.status);
+    }
+    assert!(!a.control.net.set.on);
     Ok(())
 }

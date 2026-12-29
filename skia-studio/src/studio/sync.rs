@@ -43,6 +43,7 @@ mod send;
 #[path = "sync/wire.rs"]
 mod wire;
 pub(super) use follow::Follower;
+pub(super) use net::PORTS;
 use send::{send, Order, Sender, Way};
 
 /// Ticks in a quarter note, and in the sixteenths song positions count.

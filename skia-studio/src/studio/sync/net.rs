@@ -39,11 +39,14 @@ pub(crate) struct Place {
     pub ports: Range<u16>,
     pub group: Ipv4Addr,
 }
+/// Of the range for a site's own use, and of no known service. The network
+/// control keeps away from them.
+pub(crate) const PORTS: Range<u16> = 36_420..36_428;
+
 impl Default for Place {
     fn default() -> Self {
         Self {
-            // Of the range for a site's own use, and of no known service.
-            ports: 36_420..36_428,
+            ports: PORTS,
             group: Ipv4Addr::new(239, 255, 84, 67),
         }
     }

@@ -452,6 +452,7 @@ impl Studio {
             _ => {
                 let port = text.trim().parse::<u16>().ok().filter(|p| *p >= 1024);
                 let port = port.context("A port goes from 1024 to 65535")?;
+                ensure!(!host::clock(port), "The session clock uses this port");
                 self.net_change(|s| s.port = port);
                 self.net_told();
             }

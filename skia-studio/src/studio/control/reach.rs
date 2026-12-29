@@ -3,7 +3,7 @@
 //! reads and writes here, and everything it does goes the way that a learned
 //! control goes, with the same delay taken into account.
 use super::{
-    places::{Aspect, Browse, Cell, Field, Glass, Kind, Of, Place, Spot, Strip},
+    places::{Aspect, Browse, Cell, Field, Glass, Kind, Of, Part, Place, Spot, Strip},
     profile::Pad,
     remote::{self, Focus},
     script::{
@@ -715,6 +715,9 @@ impl<'a> Reach<'a> {
             Field::Cue => l.routing.cue.into(),
             Field::Side => side(l.routing.side),
             Field::Active => (!l.rest.track).into(),
+            Field::Reading => (!l.strands.deaf).into(),
+            Field::Writing => self.a.strand_own_mode(Owner::Track(i)).into(),
+            Field::Strays => (!l.strands.held.is_empty()).into(),
             Field::Sends => l.routing.sends.len().into(),
             Field::SendName => {
                 let n = Self::nth(at, used)?;
@@ -722,7 +725,8 @@ impl<'a> Reach<'a> {
                 let bus = bus.and_then(|b| self.a.now.session.routing.bus(b));
                 bus.map_or(Value::None, |b| b.name.as_str().into())
             }
-            Field::Level | Field::Pan | Field::Send | Field::Param | Field::Select => Value::None,
+            Field::Level | Field::Pan | Field::Send | Field::Param => Value::None,
+            Field::Select | Field::HandBack => Value::None,
         })
     }
     fn write_track(&mut self, of: Of, f: Field, at: &[Index], v: &Value) -> Told<()> {
@@ -757,6 +761,16 @@ impl<'a> Reach<'a> {
             Field::Active => {
                 let now = !l.rest.track;
                 self.flip(now, v.yes(), |a| a.strips_turn(&[i], &[]));
+            }
+            Field::Reading => {
+                let now = !l.strands.deaf;
+                self.flip(now, v.yes(), |a| a.strand_listen(Owner::Track(i)));
+            }
+            Field::Writing => {
+                let mode = number(v)?.round().clamp(0., 3.) as usize;
+                if mode != self.a.strand_own_mode(Owner::Track(i)) {
+                    self.a.strand_set_mode(Owner::Track(i), mode);
+                }
             }
             Field::Name => {
                 let name: String = v.show().trim().chars().take(80).collect();
@@ -956,6 +970,31 @@ impl World for Reach<'_> {
                 .punch_out
                 .map_or(Value::None, |f| a.beat_of(f).into()),
             Spot::Writing => a.envelope.mode.into(),
+            Spot::Strays => a.strand_strays().into(),
+            Spot::Clip(part) => {
+                let track = s.tracks.get(a.now.track);
+                let clip = track.and_then(|t| t.lane.clips.get(a.now.clip));
+                let Some((t, c)) = track.zip(clip).filter(|(_, c)| !c.is_blank()) else {
+                    return Ok(match part {
+                        Part::Exists => false.into(),
+                        _ => Value::None,
+                    });
+                };
+                let beat = |frame| a.beat_of(frame);
+                match part {
+                    Part::Exists => true.into(),
+                    Part::Name => c.name().into(),
+                    Part::Start => beat(c.start).into(),
+                    Part::Length => (beat(c.start + c.len) - beat(c.start)).into(),
+                    Part::Loops => c.loops().into(),
+                    Part::Linked => t.lane.linked_at(session::takes::Place::Clip(a.now.clip)).into(),
+                }
+            }
+            Spot::SyncOn => a.sync.meet.on().into(),
+            Spot::SyncMembers => match a.sync.meet.on() {
+                true => a.sync.meet.view.members.into(),
+                false => 0usize.into(),
+            },
             Spot::Tracks => s.tracks.len().into(),
             Spot::Track(of, f) => return self.read_track(of, f, at),
             Spot::BankStart => (self.c.bank + 1).into(),
@@ -1200,6 +1239,22 @@ impl World for Reach<'_> {
                     self.a.status = format!("Automation   •   {}", envelope::MODES[mode]);
                 }
             }
+            Spot::Clip(Part::Loops) => {
+                let a = &self.a;
+                let clip = a.now.session.tracks.get(a.now.track);
+                let clip = clip.and_then(|t| t.lane.clips.get(a.now.clip));
+                if let Some(now) = clip.filter(|c| !c.is_blank()).map(|c| c.loops()) {
+                    self.flip(now, v.yes(), |a| a.clip_do(clips::Key::Loop));
+                }
+            }
+            // It opens a port of this computer.
+            Spot::SyncOn if self.far => {
+                return Err("The shared session is turned on and off at the computer".into())
+            }
+            Spot::SyncOn => {
+                let now = self.a.sync.meet.on();
+                self.flip(now, v.yes(), Studio::session_toggle);
+            }
             Spot::Track(of, f) => return self.write_track(of, f, at, v),
             Spot::BankStart => {
                 self.c.bank = place;
@@ -1381,6 +1436,20 @@ impl World for Reach<'_> {
                 }
             }
             Spot::Jog => self.a.jog(by as i32),
+            Spot::HandBack if self.a.strand_strays() => {
+                let done = self.a.strand_return_all();
+                self.say(done);
+            }
+            Spot::HandBack => {}
+            Spot::Track(of, Field::HandBack) => {
+                if let Some(i) = self.track(of, at)?.0 {
+                    let held = &self.a.now.session.tracks[i].lane.strands.held;
+                    if !held.is_empty() {
+                        let done = self.a.strand_return(Owner::Track(i), None);
+                        self.say(done);
+                    }
+                }
+            }
             Spot::Track(of, Field::Select) => {
                 if let Some(i) = self.track(of, at)?.0 {
                     if self.c.own && of == Of::Cursor {

@@ -42,6 +42,10 @@ const ANSWERS: usize = 4096;
 /// Addresses that a script may be allowed.
 pub const TARGETS: usize = 8;
 pub const PORT: u16 = 9000;
+/// The shared clock of a session listens on a few ports of its own.
+pub fn clock(port: u16) -> bool {
+    crate::studio::sync::PORTS.contains(&port)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -63,7 +67,7 @@ impl Default for Setup {
 }
 impl Setup {
     pub fn sane(mut self) -> Self {
-        if self.port < 1024 {
+        if self.port < 1024 || clock(self.port) {
             self.port = PORT;
         }
         self
@@ -172,6 +176,8 @@ const FAMILIES: &[&str] = &[
     "Notes: ",
     "Clip launcher: ",
     "Automation: ",
+    "Automation lanes",
+    "Events: ",
 ];
 /// Whether a message may run a command. Those that read or write files, start
 /// plug-ins, or change the settings of the program are for whoever sits here,
@@ -192,6 +198,9 @@ pub fn allowed(id: &str) -> bool {
         "focus.",
         "inspector.open",
         "inspector.type",
+        "lanes.device",
+        "lanes.type",
+        "events.name",
         "mixer.open",
         "view.theme",
         "view.scale",

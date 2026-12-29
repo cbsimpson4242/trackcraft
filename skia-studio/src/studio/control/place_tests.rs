@@ -223,6 +223,13 @@ fn a_device_in_a_chain_is_gone_to_turned_and_deactivated() -> Result<()> {
     assert_eq!(h.text("device.name"), name);
     assert!(h.a.status.contains("last"), "{}", h.a.status);
     h.act("device.out", &[]);
+    // An edit gives older notes clips of their own, and with them their
+    // instrument a place ahead of all devices. The cursor went along.
+    let l = &h.a.now.session.tracks[0].lane;
+    let now = remote::places(l);
+    let new = now.iter().filter(|p| p.0 == remote::Place::Instrument).count();
+    let at = at + new;
+    assert_eq!(now[at].0, remote::Place::Module(split));
     assert_eq!(h.num("device.number"), at as f64 + 1.);
     // What is no device is neither on nor off.
     let last = h.num("device.count");
@@ -407,6 +414,9 @@ fn the_cursor_stays_on_its_device_while_others_come_and_go() -> Result<()> {
             l.sound
                 .insert(l.sound.len().checked_sub(1), Module::new(kind))?;
         }
+        // Older notes get their instrument among the devices with the first
+        // edit. Here only the edits below change the list.
+        a.now.session.use_phrases_everywhere()?;
         a.tidy();
         let mut h = Hand::new(a);
         if own {
@@ -440,5 +450,68 @@ fn the_cursor_stays_on_its_device_while_others_come_and_go() -> Result<()> {
         assert_eq!(h.num("device.number") as usize, at);
         assert!(!h.text("device.name").contains("Reverb"));
     }
+    Ok(())
+}
+
+/// Clips, lanes and the shared session, as a script finds them.
+#[test]
+fn clips_lanes_and_the_session_are_within_reach() -> Result<()> {
+    use crate::audio::automation::{self as auto, Param, Point, Shape};
+    let mut a = Studio::new(None)?;
+    a.now.session.use_phrases_everywhere()?;
+    let found = a.now.session.tracks.iter().enumerate().find_map(|(i, t)| {
+        let plain = |c: &session::Clip| !(c.is_blank() || c.loops() || c.linked());
+        Some((i, t.lane.clips.iter().position(plain)?))
+    });
+    let (i, k) = found.context("no clip")?;
+    (a.now.track, a.now.clip) = (i, k);
+    let curve = vec![Point::new(0, 0.2, Shape::Linear), Point::new(96_000, 0.8, Shape::Linear)];
+    auto::store(&mut a.now.session, Owner::Track(i), &Param::Volume, curve)?;
+    a.tidy();
+    let mut h = Hand::new(a);
+    let before = h.stored();
+    let steps = h.a.undo.len();
+    // The clip that is selected.
+    assert!(h.yes("clip.exists") && !h.yes("clip.loop") && !h.yes("clip.linked"));
+    assert!(h.num("clip.length") > 0.);
+    h.put("clip.loop", true);
+    h.put("clip.loop", true);
+    assert!(h.yes("clip.loop"), "{}", h.a.status);
+    assert_eq!(h.a.undo.len(), steps + 1);
+    h.put("clip.loop", false);
+    assert!(!h.yes("clip.loop"));
+    // A track that listens, or not, and its own way of writing.
+    let of = |f: &str| format!("tracks.{}.{f}", i + 1);
+    assert!(h.yes(&of("reading")) && h.num(&of("writing")) == 0.);
+    h.put(&of("reading"), false);
+    assert!(!h.yes(&of("reading")) && h.a.now.session.tracks[i].lane.strands.deaf);
+    h.put(&of("reading"), true);
+    h.put(&of("writing"), 2.);
+    assert_eq!((h.num(&of("writing")), h.num("transport.writing")), (2., 0.));
+    h.put(&of("writing"), 0.);
+    // Moved by hand, and handed back.
+    for back in [of("hand_back"), "transport.hand_back".into()] {
+        assert!(!h.yes(&of("strays")) && !h.yes("transport.strays"));
+        // With nothing to hand back nothing happens.
+        let steps = h.a.undo.len();
+        h.act(&back, &[]);
+        assert_eq!(h.a.undo.len(), steps);
+        h.a.strand_hand(Owner::Track(i), Param::Volume);
+        assert!(h.yes(&of("strays")) && h.yes("transport.strays"));
+        h.act(&back, &[]);
+    }
+    assert!(!h.yes("transport.strays"));
+    while h.a.undo.len() > steps {
+        h.act("history.undo", &[]);
+    }
+    assert!(h.stored() == before);
+    // Nobody is in a session by itself, and no one far away can begin one.
+    assert!(!h.yes("sync.on") && h.num("sync.members") == 0.);
+    h.far = true;
+    let sent = h.on("sync.on", |r, p, at| {
+        r.write(p, at, Default::default(), &true.into())
+    });
+    assert!(sent.is_err() && !h.yes("sync.on"));
+    assert!(!h.a.sync.prefs.session);
     Ok(())
 }
