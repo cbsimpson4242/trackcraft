@@ -9,6 +9,9 @@ use crate::audio::{
 };
 use browser::tests::{begin, settle};
 
+#[path = "tests/joint.rs"]
+mod joint;
+
 /// Modules and modulators that draw one.
 const NODES: [Node; 7] = [
     Node::DrawnWave,

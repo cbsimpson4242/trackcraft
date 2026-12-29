@@ -249,6 +249,132 @@ fn every_setting_there_is_has_a_lane_that_is_kept() -> Result<()> {
     Ok(())
 }
 
+/// All that came with the drawn curves of up to 64 points: the modules of the
+/// third part, the settings that older ones got, the modulators and the drums.
+/// Each has a name and a lane that is kept, over the clips too, or says why it
+/// cannot move.
+#[test]
+fn every_later_setting_has_a_lane_that_is_kept() -> Result<()> {
+    use crate::audio::{
+        instruments::{self as kits, LATER, PADS},
+        modular::{self, Kind as Node},
+        modulation::{Home, Kind as Mover, Modulator},
+    };
+    let nodes = [
+        Node::Tuner, Node::ScaleSteps, Node::RootKey, Node::ToggleIn, Node::ToggleOut,
+        Node::SharedPhase, Node::Sixteen, Node::Output, Node::Sub, Node::Sample, Node::Ad,
+        Node::Ar, Node::Adsr, Node::Vowel, Node::DrawnWave, Node::DrawnPhase, Node::DrawnLfo,
+        Node::DrawnEnv, Node::DrawnShape,
+    ];
+    let mut s = app()?.now.session;
+    let mut p = modular::Patch::default();
+    for kind in nodes {
+        p.add(modular::Node::new(kind))?;
+    }
+    s.tracks[0].lane.modular = p;
+    for kind in [Mover::Follower, Mover::Voice, Mover::Drawn, Mover::Reshape, Mover::Path] {
+        s.tracks[0].lane.modulation.add(Modulator::new(kind, Home::Track))?;
+    }
+    for kind in [kits::Kind::Drum, kits::Kind::Drums] {
+        let mut seq = session::Sequence::new(120, 1);
+        let sound = kits::factory(kind).pop().context("no sound")?;
+        assert!(sound.kind == kind);
+        seq.play_with(sound);
+        s.tracks.push(session::sequence::instrument_track("Hits".into(), seq, 0, vec![])?);
+    }
+    s.use_phrases_everywhere()?;
+    s.check_whole()?;
+    // Nothing is missing from the list.
+    let drums = s.tracks.len() - 2;
+    let listed = |t: usize| auto::list(&s, Owner::Track(t));
+    for n in &s.tracks[0].lane.modular.nodes {
+        let own = listed(0).into_iter().filter(|p| matches!(p, Param::Node { node, .. } if *node == n.id));
+        assert_eq!(own.count(), n.kind.info().params.len(), "{:?}", n.kind);
+    }
+    for m in &s.tracks[0].lane.modulation.list {
+        let own = listed(0).into_iter().filter(|p| matches!(p, Param::Modulator { modulator, .. } if *modulator == m.id));
+        assert!(own.count() >= m.kind.specs().len(), "{:?}", m.kind);
+    }
+    let of = |kind: kits::Kind, id: String| Param::Patch { kind, id };
+    assert!(listed(drums).contains(&of(kits::Kind::Drum, "hit.later".into())));
+    let layout = kits::Kind::Drums.layout();
+    let pads: Vec<Param> = (0..PADS)
+        .map(|i| of(kits::Kind::Drums, layout.id(kits::pad_place(i, LATER))))
+        .collect();
+    let all = listed(drums + 1);
+    assert!(pads.iter().all(|p| all.contains(p)));
+
+    let dir = tempfile::tempdir()?;
+    let (mut moves, mut still) = (0, std::collections::BTreeSet::new());
+    for t in [0, drums, drums + 1] {
+        let owner = Owner::Track(t);
+        let mut one = s.clone();
+        let mut kept = vec![];
+        for p in auto::list(&s, owner) {
+            let new = matches!(p, Param::Node { .. } | Param::Modulator { .. })
+                || matches!(&p, Param::Patch { id, .. } if id.ends_with(".later"));
+            if !new {
+                continue;
+            }
+            let info = auto::info(&s, owner, &p).with_context(|| format!("{p:?}"))?;
+            assert!(!info.label().trim().is_empty(), "{p:?}");
+            if let Some(why) = auto::fixed(&s, owner, &p) {
+                assert!(why.contains("cannot move"), "{p:?}: {why}");
+                still.insert(info.name.clone());
+                continue;
+            }
+            auto::settle(&mut one, owner, &p);
+            let line = vec![Point::new(0, 0.25, Shape::Hold), Point::new(9_600, 0.75, Shape::Hold)];
+            auto::store(&mut one, owner, &p, line)?;
+            // Lanes are many here. One after the other is over the clips.
+            assert!(one.with_shelf(owner, |f| f.cover = Some(p.clone())).is_some(), "{p:?}");
+            assert_eq!(one.shelf(owner).cover.as_ref(), Some(&p));
+            if kept.len() < 60 {
+                assert!(one.with_shelf(owner, |f| f.open(&p)).is_some(), "{p:?}");
+            }
+            kept.push(p);
+        }
+        one.check_whole()?;
+        let path = dir.path().join("later.tcs");
+        one.save(&path, true)?;
+        let back = Session::open(&path)?;
+        assert!(back.shelf(owner) == one.shelf(owner), "{t}");
+        for p in &kept {
+            let line = auto::points(&back, owner, p).with_context(|| format!("{p:?} is gone"))?;
+            assert!(line == auto::points(&one, owner, p).unwrap_or_default(), "{p:?}");
+            assert_eq!(line.len(), 2, "{p:?}");
+        }
+        moves += kept.len();
+    }
+    assert!(moves > 900, "{moves}, {still:?}");
+    // Nobody hears more than was drawn: it plays.
+    let mut s = s;
+    let turn = Param::Node { node: s.tracks[0].lane.modular.nodes[5].id, kind: Node::SharedPhase, param: 2 };
+    auto::store(&mut s, Owner::Track(0), &turn, vec![Point::new(0, 0.25, Shape::Hold)])?;
+    assert!(render(&s)?.iter().all(|x| x.is_finite()));
+
+    // The command shows any of them, in a lane and over the clips.
+    let mut a = Studio::from_session(s.clone(), "Later".into());
+    for p in [turn, pads[3].clone(), of(kits::Kind::Drum, "hit.later".into())] {
+        let t = match &p {
+            Param::Node { .. } => 0,
+            Param::Patch { kind: kits::Kind::Drum, .. } => drums,
+            _ => drums + 1,
+        };
+        let owner = Owner::Track(t);
+        a.arrange.strands.touched = Some((owner, p.clone()));
+        a.arrange.focus = true;
+        a.perform(commands::index("lanes.show-setting"))?;
+        see(&mut a);
+        let at = a.arrange.strands.at.clone().context("no lane has the keys")?;
+        assert_eq!((at.owner, &at.param), (owner, &p), "{}", a.status);
+        a.strand_cover()?;
+        see(&mut a);
+        assert_eq!(a.now.session.shelf(owner).cover.as_ref(), Some(&p));
+    }
+    Ok(())
+}
+
 /// The command that shows the lane of a setting leads to each sort of them, and
 /// each lies over the clips when asked.
 #[test]
