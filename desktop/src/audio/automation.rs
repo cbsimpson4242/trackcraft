@@ -43,6 +43,7 @@ use trackcraft_native::dsp::{lowpass, Effect};
 pub mod twins;
 #[path = "automation/dice.rs"]
 pub mod dice;
+pub mod lilt;
 #[path = "automation/merge.rs"]
 mod merge;
 #[path = "automation/relative.rs"]
@@ -51,6 +52,7 @@ pub mod relative;
 pub mod song;
 pub use dice::Dice;
 use dice::{Pass, Throw};
+use lilt::Beat;
 pub use merge::{merged, merged_clip, soft};
 pub use relative::Layer;
 
@@ -517,6 +519,8 @@ pub enum Param {
         cell: u16,
         edge: u8,
     },
+    /// One setting of the project's groove.
+    Groove(Beat),
     /// What is laid over the value of another setting, also of one in a chain:
     /// this is always the outside of an address. See `relative`.
     Over(Layer, Box<Param>),
@@ -524,10 +528,10 @@ pub enum Param {
 impl Param {
     /// Belongs to the project itself.
     pub fn project(&self) -> bool {
-        use Param::{Crossfade, CueLevel, CueMix, Global, Tempo, Trim};
+        use Param::{Crossfade, CueLevel, CueMix, Global, Groove, Tempo, Trim};
         matches!(
             self.base(),
-            Global(_) | Tempo | Crossfade | CueLevel | CueMix | Trim(_)
+            Global(_) | Groove(_) | Tempo | Crossfade | CueLevel | CueMix | Trim(_)
         )
     }
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -624,6 +628,8 @@ enum Unit {
     /// Up or down by a part of the whole range, or by so many steps.
     Offset,
     Paces,
+    /// One of a few note lengths, by position.
+    Named(&'static [(u32, &'static str)]),
     /// Whatever the plug-in calls it: its instance and parameter.
     Hosted(u64, u32),
 }
@@ -766,6 +772,7 @@ impl Scale {
             Unit::Tempo => format!("{v:.2} BPM"),
             Unit::Offset => relative::offset(v),
             Unit::Paces => relative::paces(v),
+            Unit::Named(all) => all.get(v as usize).map_or("", |x| x.1).into(),
             Unit::Hosted(uid, id) => match plugins::live::text(uid, id, v) {
                 Some(text) => text,
                 None if r.steps == 1 => if norm >= 0.5 { "On" } else { "Off" }.into(),
@@ -1302,6 +1309,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                 Param::Global(k) if (*k as usize) < modulation::kinds::KNOBS => {
                     of("Project", &s.globals.name(*k as usize), PART)
                 }
+                Param::Groove(b) => Some(b.info()),
                 _ => None,
             }
         }
@@ -1469,7 +1477,7 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
             of("Voices", name, scale)
         }
         Param::Modulator { .. } | Param::Route { .. } => modulation::info(&l.modulation, param),
-        Param::Global(_) | Param::Over(..) => None,
+        Param::Global(_) | Param::Groove(_) | Param::Over(..) => None,
         Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => None,
         Param::Within { cell, param } => {
             let r = l.rig.as_ref().filter(|_| rig::reaches(param))?;
@@ -1589,6 +1597,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             out.extend(Master::PARAMS);
             out.extend(super::trim::types(s).into_iter().map(Param::Trim));
             out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global));
+            out.extend(Beat::ALL.map(Param::Groove));
         }
         Owner::Bus(id) => {
             let Some(b) = s.routing.bus(id) else {
@@ -1762,6 +1771,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
     let plain = match owner {
         Owner::PROJECT => match param {
             Param::Global(k) => s.globals.value(*k as usize) as f64,
+            Param::Groove(b) => s.play.groove.setting(*b),
             param => s.routing.master.value(param)? as f64,
         },
         Owner::Bus(id) => {
@@ -1859,7 +1869,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                     (*cell.bounds.get(*edge as usize)?).into()
                 }
                 Param::Within { .. } | Param::Over(..) => return None,
-                Param::Global(_) | Param::Tempo => return None,
+                Param::Global(_) | Param::Groove(_) | Param::Tempo => return None,
                 Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => {
                     return None
                 }
@@ -1886,6 +1896,7 @@ enum Slot<'a> {
     Notes(&'a mut notefx::Device, u16),
     /// A node by position, and its setting.
     Program(&'a mut notefx::Program, usize, usize),
+    Groove(&'a mut notefx::Groove, Beat),
 }
 impl Slot<'_> {
     fn put(self, v: f64) -> Result<()> {
@@ -1905,6 +1916,7 @@ impl Slot<'_> {
             Slot::Program(p, at, k) => {
                 p.set(at, k, v as f32);
             }
+            Slot::Groove(g, b) => g.put(b, v),
         }
         Ok(())
     }
@@ -1920,6 +1932,7 @@ impl Slot<'_> {
             (Slot::Signed(a), Slot::Signed(b)) => *a = *b,
             (Slot::Cents(a), Slot::Cents(b)) => *a = *b,
             (Slot::Data(a), Slot::Data(b)) => *a = *b,
+            (Slot::Groove(a, k), Slot::Groove(b, _)) => a.put(k, b.setting(k)),
             (Slot::Patch(a, i), Slot::Patch(b, _)) => a.put(i, b.at(i)),
             (Slot::Notes(a, i), Slot::Notes(b, _)) => {
                 if let Some(v) = b.at(i) {
@@ -1978,7 +1991,8 @@ fn master_slot<'a>(m: &'a mut Master, param: &Param) -> Option<Slot<'a>> {
 fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
         Param::Gain | Param::Pan | Param::Voice(_) => return None,
-        Param::Global(_) | Param::Tempo | Param::Over(..) => return None,
+        Param::Global(_) | Param::Groove(_) => return None,
+        Param::Tempo | Param::Over(..) => return None,
         Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => return None,
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
@@ -2083,11 +2097,14 @@ fn controls(l: &Lane) -> &[(u8, u8)] {
     }
 }
 fn project_slot<'a>(s: &'a mut Session, param: &Param) -> Option<Slot<'a>> {
-    let Param::Global(k) = param else {
-        return master_slot(&mut s.routing.master, param);
-    };
-    let knob = s.globals.knob_mut(*k as usize)?;
-    Some(Slot::Single(&mut knob.value))
+    match param {
+        Param::Global(k) => {
+            let knob = s.globals.knob_mut(*k as usize)?;
+            Some(Slot::Single(&mut knob.value))
+        }
+        Param::Groove(b) => Some(Slot::Groove(&mut s.play.groove, *b)),
+        param => master_slot(&mut s.routing.master, param),
+    }
 }
 fn external(l: &Lane, cc: u8) -> Option<&(u8, u8)> {
     controls(l).iter().find(|c| c.0 == cc)
@@ -2153,6 +2170,10 @@ pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
                     knob.value = value;
                 }
                 return;
+            }
+            if let Param::Groove(b) = param {
+                let value = from.play.groove.setting(*b);
+                return s.play.groove.put(*b, value);
             }
             let mut old = from.routing.master.clone();
             let to = master_slot(&mut s.routing.master, param);
@@ -2233,7 +2254,7 @@ pub(crate) fn curves_mut<'a>(
     match owner {
         Owner::Track(i) => s.tracks.get_mut(i).map(|t| &mut t.lane.curves),
         Owner::PROJECT => Some(match param.base() {
-            Param::Global(_) => &mut s.globals.curves,
+            Param::Global(_) | Param::Groove(_) => &mut s.globals.curves,
             _ => &mut s.routing.master.curves,
         }),
         Owner::Bus(id) => {

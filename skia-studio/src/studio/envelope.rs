@@ -623,6 +623,7 @@ impl Studio {
                     _ if self.library_active() || self.panel.browser.is_some() => None,
                     Tab::Tools(0) if self.phones.open => self.cue_param(i),
                     Tab::Tools(3) if self.control_page().is_some() => self.control_param(i),
+                    Tab::Tools(3) if self.groove_param(i).is_some() => self.groove_param(i),
                     Tab::Tools(3) => self.midi_param(i).map(track),
                     Tab::Tools(5) if self.routes => self.routing_param(i),
                     Tab::Tools(5) => self.mix_param(i).map(track),
@@ -1739,6 +1740,9 @@ impl Studio {
             Owner::PROJECT if self.on_tempo() => "Song".into(),
             Owner::PROJECT if matches!(self.curve_param(), Some(Param::Global(_))) => {
                 "Project knobs".into()
+            }
+            Owner::PROJECT if matches!(self.curve_param(), Some(Param::Groove(_))) => {
+                "Groove of the song".into()
             }
             Owner::PROJECT => "Master   crossfader and cue".into(),
             Owner::Bus(id) => {

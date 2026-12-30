@@ -150,6 +150,37 @@ fn settled(s: &Session, lane: Option<&crate::session::Lane>, m: &Modulator) -> V
     }
     p
 }
+/// The curves of the project's groove for one that swings along with the song.
+/// Its own settings do nothing meanwhile, so curves of theirs have no say.
+fn swung(s: &Session, along: f32, u: &Unit, lines: &mut Vec<(usize, Line)>) {
+    use automation::lilt::{held, Beat};
+    if along as usize != 2 {
+        return;
+    }
+    for (param, b) in [(3, Beat::Shuffle), (4, Beat::Step)] {
+        let to = Param::Modulator {
+            modulator: u.id,
+            kind: u.kind,
+            param,
+        };
+        if let Some(line) = held(s, b, to) {
+            let at = u.first + param as usize;
+            lines.retain(|l| l.0 != at);
+            lines.push((at, line));
+        }
+    }
+}
+/// Whether some modulator swings along with the song, and so with its groove.
+pub fn follows_groove(s: &Session) -> bool {
+    let along = |all: &Modulators| {
+        let mut all = all.list.iter();
+        all.any(|m| m.kind == Kind::Swung && m.param(5) as usize == 2)
+    };
+    let lanes = s.tracks.iter().flat_map(|t| t.lane.lanes());
+    let buses = s.routing.buses.iter().map(|b| &b.modulation);
+    let all = lanes.map(|l| &l.modulation).chain(buses);
+    all.chain([&s.routing.master.modulation]).any(along)
+}
 impl Plan {
     /// None if nothing is switched on. `alone` has every setting of an
     /// instrument moved by its voices, for where nothing else reads them.
@@ -1021,7 +1052,10 @@ impl Engine {
         let lines = lines
             .into_iter()
             .filter_map(|l| Some((plan.base(&l.param)?, l)));
-        let lines: Vec<_> = lines.collect();
+        let mut lines: Vec<_> = lines.collect();
+        for u in plan.units.iter().filter(|u| u.kind == Kind::Swung) {
+            swung(s, all.list[u.place].param(5), u, &mut lines);
+        }
         let mut taps: [Option<Arc<Ear>>; TAPS] = Default::default();
         let mut modules: Vec<(u16, Arc<Ear>)> = vec![];
         let mut ears = vec![];

@@ -313,9 +313,13 @@ The loop length is the number of passes after which the pattern of played and sk
 
 # page.groove
 title: Groove
-see: page.operators, page.note-tools, page.time
+see: page.operators, page.note-tools, page.time, page.automation, page.random-ranges
 Shuffle and accents for the whole project. Notes are played later or louder than they are written, and the notes in the piano roll stay straight.
 The amount says how late every second step lands, and “Step” how large the steps are. Accents raise single steps in regular distances. A track or a clip can stay out of the groove.
+## Along the song
+The two amounts, both step sizes and the phase of the accents are settings of the song with automation lanes. Give one of them the focus and press <go.automate>, or choose it among the lanes of the master. While an automation curve moves one, the page shows where it is now, and the guide lines in the piano roll follow.
+Notes move in pairs of steps, so a new amount counts from the next pair on and a new size from the next half bar on. A change that lies on a beat is heard with the note on that beat. Accents change at once.
+Everything that follows the groove follows its automation curves: clips, launched clips, note effects, exported notes, and a [page.modulation|swing LFO] that goes along with the song. Tracks and clips that stay out still do. Modulators cannot move these settings, because where a note lies has to be known before they run.
 
 # page.takes
 title: Takes page

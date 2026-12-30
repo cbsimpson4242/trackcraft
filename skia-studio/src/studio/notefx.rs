@@ -6,6 +6,7 @@ use super::*;
 #[path = "notefx/rows.rs"]
 pub mod rows;
 use crate::{
+    audio::automation::lilt::Beat,
     bridge::Tool,
     session::notefx::{
         arp, listens_at, nest, source, steps, twelve, Chain, Chords, Device, Groove, Kind,
@@ -266,6 +267,15 @@ impl Change {
         Ok(())
     }
 }
+
+/// The settings of the groove that have automation lanes, by their controls.
+const GROOVE: [(usize, Beat); 5] = [
+    (4, Beat::Shuffle),
+    (5, Beat::Step),
+    (8, Beat::Accent),
+    (9, Beat::Every),
+    (10, Beat::Phase),
+];
 
 impl Studio {
     /// Ctrl+F4, and the button beside the piano roll.
@@ -584,6 +594,17 @@ impl Studio {
                     .and_then(|t| t.lane.clips.get(self.now.clip))
                     .is_some_and(|c| !c.straight);
                 let fill = Play::FILLS.iter().find(|f| f.0 == s.play.fill);
+                // Where an automation curve has it, if there is one.
+                let now = |b: Beat, own: String| {
+                    let param = auto::Param::Groove(b);
+                    if !s.steers(Owner::PROJECT, &param) {
+                        return own;
+                    }
+                    let at = self.param_now(Owner::PROJECT, &param);
+                    let info = auto::info(s, Owner::PROJECT, &param);
+                    let text = at.zip(info).map(|(v, i)| i.scale.show(v).replace(' ', ""));
+                    text.map_or(own, |t| format!("{t} now"))
+                };
                 vec![
                     turn,
                     tool("Note effects", "Groove", on(g.on), g.on),
@@ -594,18 +615,33 @@ impl Studio {
                         lane && g.on,
                     ),
                     tool("Note effects", "This clip", on(clip), clip && lane && g.on),
-                    tool("Shuffle", "Amount", format!("{}%", g.shuffle), false),
-                    tool("Shuffle", "Step", name_of(&Groove::STEPS, g.rate), false),
+                    tool("Shuffle", "Amount", now(Beat::Shuffle, format!("{}%", g.shuffle)), false),
+                    tool(
+                        "Shuffle",
+                        "Step",
+                        now(Beat::Step, name_of(&Groove::STEPS, g.rate).into()),
+                        false,
+                    ),
                     tool("Shuffle", "Triplet feel", "33%", g.shuffle == 33),
                     tool("Shuffle", "Reset groove", "", false),
-                    tool("Accent", "Amount", format!("{}%", g.accent), g.accent > 0),
+                    tool(
+                        "Accent",
+                        "Amount",
+                        now(Beat::Accent, format!("{}%", g.accent)),
+                        g.accent > 0,
+                    ),
                     tool(
                         "Accent",
                         "Every",
-                        name_of(&Groove::ACCENTS, g.accent_rate),
+                        now(Beat::Every, name_of(&Groove::ACCENTS, g.accent_rate).into()),
                         false,
                     ),
-                    tool("Accent", "Phase", format!("{}%", g.phase), g.phase > 0),
+                    tool(
+                        "Accent",
+                        "Phase",
+                        now(Beat::Phase, format!("{}%", g.phase)),
+                        g.phase > 0,
+                    ),
                     tool(
                         "Accent",
                         "Fills",
@@ -1300,7 +1336,22 @@ impl Studio {
             Ok(())
         })
     }
+    /// The setting of the song that a control of the groove page has.
+    pub(in crate::studio) fn groove_param(&self, i: usize) -> Option<(Owner, auto::Param)> {
+        let here = self.sheet() == Some(controls::Sheet::NoteFx);
+        let here = here && self.midi.fx.page == Some(Page::Groove);
+        let at = GROOVE.iter().find(|x| here && x.0 == i)?;
+        Some((Owner::PROJECT, auto::Param::Groove(at.1)))
+    }
+    /// Open the groove page at one of its settings.
+    pub(in crate::studio) fn groove_show(&mut self, b: Beat) -> Result<()> {
+        self.open_notefx(Page::Groove)?;
+        self.panel.focus = GROOVE.iter().find(|x| x.1 == b).map(|x| x.0);
+        Ok(())
+    }
     fn fx_groove(&mut self, i: usize, d: i32) -> Result<()> {
+        let moved = self.groove_param(i);
+        let moved = moved.is_some_and(|(o, p)| self.now.session.steers(o, &p) && !self.armed());
         match i {
             2 => {
                 self.fx_notes()?;
@@ -1345,6 +1396,7 @@ impl Studio {
             12 => format!("Random choices follow project seed {}", p.seed),
             11 => "Notes marked On fill play then, and No fill notes rest".into(),
             4..=10 if !p.groove.on => "Turn Groove on to hear this".into(),
+            _ if moved => "An automation curve moves this. Its lane is below the master".into(),
             _ => "Updated • Ctrl+Z to undo".into(),
         };
         Ok(())
@@ -1903,20 +1955,21 @@ mod tests {
         assert!(g.on && (g.shuffle, g.rate, g.accent) == (36, 240, 5));
         assert_eq!((p.fill, p.seed), (1, 1));
         a.roll_sync();
-        assert_eq!(a.midi.roll.groove, Some(g));
+        let lean = a.midi.roll.groove.clone();
+        assert_eq!(lean.as_ref().map(|l| l.pair(0.)), Some((240., 0.36)));
         // The playhead follows the shifted steps.
-        let clock = Clock::new(&a.now.session.tracks[0], BAR).with(Some(g), &Default::default());
+        let clock = Clock::new(&a.now.session.tracks[0], BAR).with(lean, &Default::default());
         for tick in (0..BAR).step_by(37) {
             let back = clock.tick(clock.frame(tick as f64));
             assert!((back - tick as f64).abs() < 0.08, "{tick} became {back}");
         }
         a.midi_tool(3, 1)?;
         a.roll_sync();
-        assert_eq!(a.midi.roll.groove, None);
+        assert!(a.midi.roll.groove.is_none());
         a.midi_tool(3, 1)?;
         a.midi_tool(2, 1)?;
         a.roll_sync();
-        assert_eq!(a.midi.roll.groove, None);
+        assert!(a.midi.roll.groove.is_none());
         a.midi_tool(7, 1)?;
         assert_eq!(a.now.session.play.groove, Groove::default());
         Ok(())

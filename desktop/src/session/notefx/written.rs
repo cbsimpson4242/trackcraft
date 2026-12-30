@@ -66,7 +66,7 @@ impl Session {
         let t = &s.tracks[track];
         let mut plan = Plan::always(&s, t, sections.clone())?;
         // Accents come again when the clip plays.
-        plan.play.groove.accent = 0;
+        plan.lean = None;
         let foreseen = Foreseen::new(&s, t);
         let look = |k: usize, frame: u64| {
             let at = frame.saturating_sub(SHIFT);

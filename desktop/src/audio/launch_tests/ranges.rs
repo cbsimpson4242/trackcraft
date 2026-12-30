@@ -187,3 +187,43 @@ fn a_captured_performance_keeps_the_throws_of_its_notes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn launched_clips_lean_on_the_groove_where_the_song_is_and_print_so() -> Result<()> {
+    use automation::{lilt::Beat, Owner};
+    for ranges in [false, true] {
+        for cycle in [false, true] {
+            let mut s = notes::full_stage()?;
+            for (k, b) in Beat::ALL.into_iter().enumerate() {
+                let k = k as u64;
+                let points = (0..12).map(|n| {
+                    let v = ((n * 37 + k * 23) % 100) as f32 / 100.;
+                    let shape = [Shape::Hold, Shape::Linear][n as usize % 2];
+                    let p = Point::new(n * 41_000 + k * 7_000, v, shape);
+                    match ranges {
+                        true => p.ranged(0.2, (n * 9 + k) as u32),
+                        false => p,
+                    }
+                });
+                automation::store(&mut s, Owner::PROJECT, &Param::Groove(b), points.collect())?;
+            }
+            let mut rig = Rig::new(&s, 0, cycle)?;
+            for (at, c) in [
+                (3_000, Command::Launch(None, Some(0))),
+                (170_000, Command::Press(1, 2)),
+                (290_000, Command::Press(0, 3)),
+                (420_000, Command::Halt(Some(1))),
+                (500_000, Command::Press(1, 4)),
+                (620_000, Command::Return(Some(0))),
+                (700_000, Command::Return(None)),
+            ] {
+                rig.run(at)?;
+                rig.send(c);
+            }
+            rig.run(900_000)?;
+            let end = 900_000.min(rig.heard.len() as u64);
+            notes::assert_prints(&s, &rig, end, cycle, &format!("{cycle} {ranges}"))?;
+        }
+    }
+    Ok(())
+}

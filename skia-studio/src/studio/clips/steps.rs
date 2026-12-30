@@ -37,7 +37,7 @@ impl Studio {
         let look = self.sheet_place().map_or(Look::New, Look::Clip);
         let clip = self.sheet_clip(look)?;
         let t = self.sheet_track()?;
-        let groove = self.now.session.play.groove_of(t, &clip);
+        let groove = self.now.session.lean(t, &clip);
         let clock = Clock::new(t, u32::MAX).with(groove, &clip);
         Some((clip, clock))
     }

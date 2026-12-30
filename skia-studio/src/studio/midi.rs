@@ -249,7 +249,7 @@ struct Clock {
     scale: f64,
     swing: f64,
     ticks: f64,
-    groove: Option<session::notefx::Groove>,
+    groove: Option<session::notefx::Lean>,
     flow: Option<session::flow::Flow>,
 }
 impl Clock {
@@ -266,7 +266,7 @@ impl Clock {
         }
     }
     /// As one clip plays it.
-    fn with(self, groove: Option<session::notefx::Groove>, c: &session::Clip) -> Self {
+    fn with(self, groove: Option<session::notefx::Lean>, c: &session::Clip) -> Self {
         Self {
             groove,
             flow: c.flow.clone(),
@@ -288,7 +288,7 @@ impl Clock {
             late + (p - half) * (1. - self.swing)
         };
         let warped = tick - p + warped;
-        let warped = self.groove.map_or(warped, |g| g.shift(warped));
+        let warped = self.groove.as_ref().map_or(warped, |g| g.shift(warped));
         match &self.flow {
             Some(f) => f.frame(warped),
             None => (warped * self.scale).round() as u64,
@@ -300,7 +300,7 @@ impl Clock {
             Some(f) => f.tick(frame as f64),
             None => frame as f64 / self.scale,
         };
-        let at = self.groove.map_or(at, |g| g.unshift(at));
+        let at = self.groove.as_ref().map_or(at, |g| g.unshift(at));
         let p = at % (half * 2.);
         let late = half * (1. + self.swing);
         let even = if p < late {
@@ -1431,7 +1431,7 @@ impl Studio {
         );
         let place = |c: &session::Clip| {
             let c = t.on_content(c).unwrap_or_else(|| c.clone());
-            let time = Clock::new(t, u32::MAX).with(self.now.session.play.groove_of(t, &c), &c);
+            let time = Clock::new(t, u32::MAX).with(self.now.session.lean(t, &c), &c);
             let again = c.repeat().map_or(0., |r| r.len as f64);
             let rounds = [tick, tick + again].into_iter();
             rounds.map(|t| time.frame(t)).find_map(|frame| {
@@ -2077,7 +2077,9 @@ impl Studio {
             self.param_live(owner, &param)?;
         }
         let strip = matches!(param, Param::Volume | Param::Balance | Param::Mute);
-        if strip && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT {
+        // Every note may lie elsewhere now.
+        let groove = matches!(param, Param::Groove(_));
+        if strip && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT && !groove {
             self.update_mix();
         } else {
             self.midi.rebuild_at = Some(Instant::now() + REST);
@@ -2085,6 +2087,10 @@ impl Studio {
         Ok(())
     }
 
+    /// Prepare playback anew once nothing has moved for a moment.
+    pub(super) fn rebuild_soon(&mut self) {
+        self.midi.rebuild_at = Some(Instant::now() + REST);
+    }
     /// Begin a step of its own with the next move, or be heard as soon as `soon`
     /// says instead of after the last one.
     pub(super) fn param_rest(&mut self, soon: Option<Instant>) {

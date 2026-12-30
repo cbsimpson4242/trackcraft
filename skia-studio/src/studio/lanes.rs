@@ -1229,8 +1229,14 @@ impl Studio {
             let now = &self.arrange.strands.quiet;
             let gone = old.iter().filter(|x| !now.contains(x));
             let new = now.iter().filter(|x| !old.contains(x));
+            let mut notes = false;
             for (owner, param) in gone.chain(new) {
                 play.curve(&self.now.session, *owner, param);
+                notes |= matches!(param.base(), Param::Groove(_));
+            }
+            if notes {
+                // Notes have to be made anew before they lie elsewhere.
+                self.rebuild_soon();
             }
         }
     }
@@ -1301,6 +1307,7 @@ impl Studio {
             (Owner::PROJECT, Param::Tempo) => self.action(Action::Tab(Tab::Tools(8)))?,
             (_, Param::Crossfade | Param::CueLevel | Param::CueMix) => self.open_cue()?,
             (_, Param::Trim(_)) => self.stems_show(true)?,
+            (Owner::PROJECT, Param::Groove(b)) => self.groove_show(*b)?,
             (Owner::PROJECT, Param::Global(_)) => self.perform(commands::index("go.modulators"))?,
             _ => self.action(Action::Tab(Tab::Mixer))?,
         }

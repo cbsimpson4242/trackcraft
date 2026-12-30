@@ -13,6 +13,7 @@
 use super::flow::Flow;
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
 use super::{control::Book, key::in_scale, tempo::QUARTER, *};
+use crate::audio::automation::lilt::Lilt;
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
@@ -25,6 +26,7 @@ mod early;
 mod grid;
 mod hits;
 mod keep;
+mod lean;
 mod many;
 mod meet;
 mod more;
@@ -43,6 +45,7 @@ mod tuning;
 mod written;
 pub use chords::{source, Chords};
 pub use grid::steps;
+pub use lean::{Lean, Spot};
 pub use more::Board;
 #[allow(unused_imports)] // Classic has no page for steps.
 pub use moving::{Dial, Look, Moving, What, FIELDS, PATTERN, SKIP};
@@ -421,20 +424,18 @@ impl Groove {
             && Self::STEPS.iter().any(|x| x.0 == self.rate)
             && Self::ACCENTS.iter().any(|x| x.0 == self.accent_rate)
     }
-    fn audible(&self) -> bool {
-        self.on && (self.shuffle > 0 || self.accent > 0)
-    }
     /// Where a straight tick lands.
+    #[cfg(test)]
     pub fn shift(&self, tick: f64) -> f64 {
         stretch(tick, self.rate as f64, self.shuffle as f64 / 100.)
     }
+    #[cfg(test)]
     pub fn unshift(&self, tick: f64) -> f64 {
         unstretch(tick, self.rate as f64, self.shuffle as f64 / 100.)
     }
     fn velocity(&self, tick: f64, velocity: u8) -> u8 {
         let turn = tick / self.accent_rate as f64 - self.phase as f64 / 100.;
-        let wave = (turn * std::f64::consts::TAU).xcos() as f32;
-        loud(velocity as f32 * (1. + wave * self.accent as f32 / 200.))
+        lean::lift(turn, self.accent as f32, velocity)
     }
 }
 
@@ -499,11 +500,6 @@ impl Play {
     }
     pub(super) fn valid(&self) -> bool {
         self.groove.valid() && Self::FILLS.iter().any(|f| f.0 == self.fill)
-    }
-    /// The groove a clip plays with, if any.
-    pub fn groove_of(&self, t: &Track, c: &Clip) -> Option<Groove> {
-        let straight = c.straight || t.lane.sequence.as_ref().is_some_and(|s| s.straight);
-        Some(self.groove).filter(|g| g.audible() && !straight)
     }
     pub(super) fn fills(&self, sections: &[Section], frame: u64) -> bool {
         if self.fill < 2 {
@@ -2063,25 +2059,35 @@ impl Engine {
 pub struct Timing {
     scale: f64,
     swing: f64,
-    groove: Option<Groove>,
+    groove: Option<Lean>,
     /// Along the tempo map, instead of at one tempo.
     flow: Option<Flow>,
 }
 impl Timing {
-    pub fn new(bpm: impl Into<Bpm>, swing: u8, groove: Option<Groove>) -> Self {
+    pub fn new(bpm: impl Into<Bpm>, swing: u8, groove: Option<Lean>) -> Self {
         Self {
-            scale: RATE as f64 * 60. / (bpm.into().f64() * PPQ as f64),
+            scale: Self::pace(bpm.into()),
             swing: swing as f64 / 100.,
-            groove: groove.filter(|g| g.shuffle > 0),
+            groove: groove.filter(|g| g.shuffles()),
             flow: None,
         }
+    }
+    /// Frames in one tick.
+    fn pace(bpm: Bpm) -> f64 {
+        RATE as f64 * 60. / (bpm.f64() * PPQ as f64)
     }
     /// The same for a clip that runs along the tempo map.
     pub fn along(&self, flow: Option<&Flow>) -> Self {
         Self {
             flow: flow.cloned(),
+            groove: self.groove.as_ref().map(|g| g.along(flow)),
             ..self.clone()
         }
+    }
+    /// For a pass that lies there, as far as its groove moves.
+    fn on(mut self, span: &Span) -> Self {
+        self.groove = self.groove.map(|g| g.on(span.from, span.spot));
+        self
     }
     /// Ticks at a frame, as swing and groove left them.
     fn swung(&self, frame: u64) -> f64 {
@@ -2093,7 +2099,7 @@ impl Timing {
     pub fn frame(&self, t: Time) -> u64 {
         // Swing delays each odd sixteenth, exactly as the classic bar does.
         let tick = stretch(t as f64 / SUB as f64, STEP as f64, self.swing);
-        let tick = self.groove.map_or(tick, |g| g.shift(tick));
+        let tick = self.groove.as_ref().map_or(tick, |g| g.shift(tick));
         match &self.flow {
             Some(f) => f.frame(tick),
             None => (tick * self.scale).round() as u64,
@@ -2104,13 +2110,13 @@ impl Timing {
     #[allow(dead_code)] // Classic records no notes into slots.
     pub fn tick(&self, frame: u64) -> f64 {
         let tick = self.swung(frame);
-        let tick = self.groove.map_or(tick, |g| g.unshift(tick));
+        let tick = self.groove.as_ref().map_or(tick, |g| g.unshift(tick));
         unstretch(tick, STEP as f64, self.swing)
     }
     /// First time that falls on `frame` or later.
     fn time(&self, frame: u64) -> Time {
         let tick = self.swung(frame);
-        let tick = self.groove.map_or(tick, |g| g.unshift(tick));
+        let tick = self.groove.as_ref().map_or(tick, |g| g.unshift(tick));
         let mut t = (unstretch(tick, STEP as f64, self.swing) * SUB as f64) as Time;
         while t > 0 && self.frame(t - 1) >= frame {
             t -= 1;
@@ -2158,6 +2164,9 @@ pub struct Plan {
     bpm: Bpm,
     straight: Timing,
     groovy: Option<Timing>,
+    /// The groove as it is added to the notes, and the curves that move it.
+    lean: Option<Lean>,
+    lilt: Option<Arc<Lilt>>,
     /// The slowest and fastest tempo of clips along the tempo map.
     range: Option<(f64, f64)>,
     /// The keys of the project, if an effect follows them.
@@ -2187,6 +2196,8 @@ pub struct Span {
     /// What the random ranges of its notes go by besides the cycle. See
     /// `audio::automation::dice::Pass`.
     pub pass: u32,
+    /// Where the curves of the project are read for it.
+    pub spot: Spot,
 }
 impl Span {
     pub fn end(&self) -> u64 {
@@ -2342,6 +2353,8 @@ impl Part {
             straight: self.straight,
             song: self.song(),
             pass: self.turn.pass,
+            // Curves are printed along with it, so they are read where it is.
+            spot: Spot::at(self.start),
         }
     }
     fn song(&self) -> Song {
@@ -2415,7 +2428,7 @@ impl Plan {
     }
     /// With what the notes of a track take from the project besides chords.
     fn within(s: &Session, t: &Track, seq: &Sequence, sections: Arc<[Section]>) -> Self {
-        let mut plan = Self::new(seq, t.lane.swing, s.play, sections);
+        let mut plan = Self::leaning(seq, t.lane.swing, (s.play, Lilt::of(s)), sections);
         plan.moving = crate::audio::automation::note_dials(&t.lane);
         if plan.fx.follows_with(&plan.moving) || crate::audio::instruments::follows_key(&t.lane) {
             plan.tonal = s.tonal.clone();
@@ -2430,7 +2443,8 @@ impl Plan {
     }
     /// Whether the notes of a track need the engine.
     fn used(s: &Session, t: &Track, seq: &Sequence) -> bool {
-        let groove = s.play.groove.audible() && !seq.straight;
+        let lean = || Lean::new(s.play.groove, Lilt::of(s).as_ref(), 1.);
+        let groove = !seq.straight && lean().is_some();
         seq.fx.active()
             || seq.notes.iter().any(|n| !n.ops.is_default())
             // Written audio has thrown them once.
@@ -2447,7 +2461,16 @@ impl Plan {
             || t.lane.all_clips().any(Clip::rings)
     }
     pub(crate) fn new(seq: &Sequence, swing: u8, play: Play, sections: Arc<[Section]>) -> Self {
-        let groove = Some(play.groove).filter(|g| g.audible() && !seq.straight);
+        Self::leaning(seq, swing, (play, None), sections)
+    }
+    fn leaning(
+        seq: &Sequence,
+        swing: u8,
+        (play, lilt): (Play, Option<Arc<Lilt>>),
+        sections: Arc<[Section]>,
+    ) -> Self {
+        let lean = Lean::new(play.groove, lilt.as_ref(), Timing::pace(seq.bpm));
+        let lean = lean.filter(|_| !seq.straight);
         // Which knobs move them outside is nothing that can be heard.
         if seq.fx.active() {
             crate::session::expression::stock();
@@ -2468,7 +2491,9 @@ impl Plan {
             seed: hash(play.seed as u64, seq.seed as u64),
             bpm: seq.bpm,
             straight: Timing::new(seq.bpm, swing, None),
-            groovy: groove.map(|g| Timing::new(seq.bpm, swing, Some(g))),
+            groovy: lean.as_ref().map(|g| Timing::new(seq.bpm, swing, Some(g.clone()))),
+            lilt: lilt.filter(|_| lean.is_some()),
+            lean,
             range: None,
             tonal: Default::default(),
             chords: vec![],
@@ -2530,6 +2555,7 @@ impl Plan {
             && self.phrases == other.phrases
             && swing(self) == swing(other)
             && self.groovy.is_some() == other.groovy.is_some()
+            && self.lilt == other.lilt
             && self.sections == other.sections
             && self.tonal == other.tonal
             && self.chords == other.chords
@@ -2693,8 +2719,9 @@ impl Plan {
     /// The same, where notes that are held at the end may ring on.
     pub fn pass_over(&self, span: Span, flow: Option<&Flow>, ring: bool) -> Pass {
         let timing = self.groovy.as_ref().filter(|_| !span.straight);
-        let accent = timing.is_some() && self.play.groove.accent > 0;
-        let timing = timing.unwrap_or(&self.straight).along(flow);
+        let accent = self.lean.as_ref().filter(|g| timing.is_some() && g.accents());
+        let accent = accent.map(|g| g.along(flow).on(span.from, span.spot));
+        let timing = timing.unwrap_or(&self.straight).along(flow).on(&span);
         let seed = hash(self.seed, span.cycle as u64);
         let ranges = hash(hash(seed, 0x5EED), span.pass as u64 | (self.play.dice as u64) << 32);
         let mut input = vec![];
@@ -2791,7 +2818,6 @@ impl Plan {
             first,
             skip: None,
         };
-        let accent = accent.then_some(self.play.groove);
         let limit = match ring {
             true => span.to.max(timing.frame(end)),
             false => span.to,
@@ -3245,6 +3271,7 @@ mod tests {
             straight: false,
             song: Song::new(96_000 * cycle as i64, None),
             pass: 0,
+            spot: Default::default(),
         }
     }
     /// Attacks of one pass as (tick, key, velocity), at 120 BPM.
@@ -3423,7 +3450,8 @@ mod tests {
             shuffle: 60,
             ..Groove::default()
         };
-        for (bpm, swing, groove) in [(30, 0, None), (127, 45, None), (300, 13, Some(groove))] {
+        let groove = Lean::new(groove, None, 1.);
+        for (bpm, swing, groove) in [(30, 0, None), (127, 45, None), (300, 13, groove)] {
             let t = Timing::new(bpm, swing, groove);
             for frame in (0..200_000).step_by(37) {
                 let at = t.time(frame);

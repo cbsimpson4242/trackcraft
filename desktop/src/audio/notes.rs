@@ -22,7 +22,7 @@ use session::{
     carried::Carry,
     expression::Lane,
     launcher::{Lap, Round, BLEND},
-    notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span, Told},
+    notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span, Spot, Told},
     sequence::{Alone, Expression, Moving, Second, Sequence, Strike, Tone},
     Clip, MAX_FRAMES,
 };
@@ -1089,6 +1089,7 @@ impl Live {
                 straight: true,
                 song: Song::default(),
                 pass: 0,
+                spot: Spot::default(),
             },
             stage,
             player: self.player.clone(),
@@ -1262,6 +1263,7 @@ impl Live {
         let (p, source) = (&self.parts[i], Source::Part(i, shift));
         let (mut span, begin, end) = (p.span(shift), p.begin + shift, p.end + shift);
         span.pass = self.passes(span.pass, shift);
+        span.spot = span.spot.ahead(shift - EPOCH);
         let hush = p.turn.hush.map(|h| span.start + h);
         if hush.is_some_and(|h| h + BLEND <= at) || self.playing(source) {
             return;
@@ -1321,6 +1323,10 @@ impl Live {
                     straight: c.straight,
                     song: Song::new(began, lap),
                     pass,
+                    spot: Spot {
+                        song: Song::new(began, lap),
+                        ahead: 0,
+                    },
                 },
                 stop: None,
                 hush: None,

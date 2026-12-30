@@ -538,6 +538,9 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     // With numbers of their own, so that all of the rest is as it was.
     if !plain && !seed.is_multiple_of(3) {
         marks::types(&mut Dice::new(seed + 11_000), &mut s)?;
+        if seed % 2 == 1 {
+            marks::lilts(&mut Dice::new(seed + 17_000), &mut s)?;
+        }
         marks::ranges(&mut Dice::new(seed + 14_000), &mut s)?;
     }
     Ok(s)

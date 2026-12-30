@@ -466,8 +466,7 @@ impl Studio {
         };
         let source = (self.now.id, self.now.track);
         let clip = self.midi.sheet.clip.as_ref();
-        let play = &s.play;
-        let clock = |t, c| Clock::new(t, u32::MAX).with(play.groove_of(t, c), c);
+        let clock = |t, c| Clock::new(t, u32::MAX).with(s.lean(t, c), c);
         // Keys by the ticks where the selected clip plays them.
         let mut keys: Vec<(u32, Option<ProjectKey>)> = vec![];
         if !s.tonal.is_default() {

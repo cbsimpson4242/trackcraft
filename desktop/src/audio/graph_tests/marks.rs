@@ -119,6 +119,30 @@ pub(super) fn ranges(d: &mut Dice, s: &mut Session) -> Result<()> {
     }
     Ok(())
 }
+/// A groove whose settings move, some of them under a relative curve as well.
+pub(super) fn lilts(d: &mut Dice, s: &mut Session) -> Result<()> {
+    use automation::{lilt::Beat, Layer, Param};
+    s.play.groove.on = true;
+    for b in Beat::ALL {
+        for layer in [None, Some(Layer::Add)] {
+            if !d.one(if layer.is_none() { 2 } else { 4 }) {
+                continue;
+            }
+            let shapes = [Shape::Hold, Shape::Linear, Shape::Curve(0.4)];
+            let points = (0..4u64).map(|k| {
+                let at = k * 11_003 + d.of(9_000) as u64;
+                let p = Point::new(at, d.real(), d.pick(&shapes));
+                match d.one(2) {
+                    true => p.ranged(0.05 + d.real() * 0.3, d.next() as u32),
+                    false => p,
+                }
+            });
+            let points = points.collect();
+            automation::store(s, Owner::PROJECT, &Param::Groove(b).kind(layer), points)?;
+        }
+    }
+    Ok(())
+}
 fn hills(d: &mut Dice) -> Drawing {
     let lines = [
         Line::Hold,

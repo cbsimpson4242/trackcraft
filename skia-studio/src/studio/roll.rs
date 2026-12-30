@@ -7,7 +7,7 @@
 //! yields one `Edit`, which `studio/midi.rs` renders and commits as one undo step.
 use super::midi::notefx::Change;
 use crate::session::{
-    key::Key as ProjectKey, notefx::Groove, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
+    key::Key as ProjectKey, notefx::Lean, Note, BAR, MAX_BARS, MAX_NOTES, PPQ, STEP,
 };
 use anyhow::{ensure, Context, Result};
 
@@ -436,7 +436,7 @@ pub struct Roll {
     /// Where clips lie, if all of them are shown.
     pub parts: Vec<(f64, f64)>,
     /// Groove the selected clip plays with, drawn as guide lines.
-    pub groove: Option<Groove>,
+    pub groove: Option<Lean>,
     /// The expression lane.
     pub feel: feel::Feel,
     /// Scroll with playback until the user scrolls elsewhere.

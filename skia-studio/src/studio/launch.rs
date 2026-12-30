@@ -595,6 +595,13 @@ impl Studio {
         let pairs = || base.tracks.iter().zip(&s.tracks);
         // One that takes the notes of another track plays them by itself.
         let taken: Vec<_> = (0..s.tracks.len()).flat_map(|i| s.posts(i)).collect();
+        // Curves of the groove move notes as its settings do.
+        let groove = (base.play.groove, auto::lilt::Lilt::of(base));
+        let beat = groove == (s.play.groove, auto::lilt::Lilt::of(s));
+        if !beat && audio::modulation::follows_groove(s) {
+            return Ok(false);
+        }
+        let alike = beat && base.play == s.play;
         let mut other = taken
             .iter()
             .map(|(k, _)| (&base.tracks[*k].lane, &s.tracks[*k].lane));
@@ -602,7 +609,7 @@ impl Studio {
             (&a.clips, &a.slots, &a.sequence, a.follow)
                 != (&b.clips, &b.slots, &b.sequence, b.follow)
         };
-        if other.any(differ) || base.play != s.play && !taken.is_empty() {
+        if other.any(differ) || !alike && !taken.is_empty() {
             return Ok(false);
         }
         // Tracks whose chords others listen to say them anew.
@@ -622,7 +629,7 @@ impl Studio {
                 && !told
                 && (&old.lane.slots, old.lane.follow) == (&new.lane.slots, new.lane.follow)
                 && old.lane.sequence == new.lane.sequence
-                && (base.play == s.play || !new.takes_notes() && !new.lane.acting());
+                && (alike || !new.takes_notes() && !new.lane.acting());
             if !kept {
                 p.bank(i, old, new, s)?;
             }

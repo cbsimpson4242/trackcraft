@@ -313,6 +313,14 @@ impl Overlay {
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
+    /// Both lay the same over a line.
+    pub fn same(&self, other: &Self, line: impl Fn(&Line, &Line) -> bool) -> bool {
+        let pairs = || self.parts.iter().zip(&other.parts);
+        let like = |(a, b): (&Part, &Part)| {
+            (a.layer, a.clips) == (b.layer, b.clips) && line(&a.line, &b.line)
+        };
+        self.parts.len() == other.parts.len() && pairs().all(like)
+    }
     pub fn each(&mut self, mut f: impl FnMut(&mut Line)) {
         self.parts.iter_mut().for_each(|p| f(&mut p.line));
     }

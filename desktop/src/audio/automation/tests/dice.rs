@@ -379,8 +379,6 @@ fn a_curve_of_a_clip_throws_anew_in_every_round_of_the_clip() -> Result<()> {
     let seen = points(&s, Owner::Clip(0, 0), &Param::Gain).unwrap();
     store(&mut s, Owner::Clip(0, 0), &Param::Gain, seen)?;
     assert_eq!(s.tracks[0].lane.clips[0], c);
-    // One that was launched throws anew every time that it goes round, and with
-    // every launch.
     Ok(())
 }
 

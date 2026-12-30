@@ -88,6 +88,7 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Tempo => page("page.tempo"),
         Param::Crossfade | Param::CueLevel | Param::CueMix => page("page.cue"),
         Param::Trim(_) => page("guide.stems-view"),
+        Param::Groove(_) => page("page.groove"),
         // The strip of a layer is on the page of its container.
         Param::Within { param, .. } => match **param {
             Param::Volume => layer("Layer", "Level"),

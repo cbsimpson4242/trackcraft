@@ -249,9 +249,8 @@ impl Studio {
             return;
         };
         let ticks = self.midi.roll.ticks();
-        let play = &self.now.session.play;
-        let groove = play.groove_of(t, c);
-        let time = Clock::new(t, u32::MAX).with(groove, c);
+        let groove = self.now.session.lean(t, c);
+        let time = Clock::new(t, u32::MAX).with(groove.clone(), c);
         let arranged = !matches!(look, Look::Clip(Place::Slot(_)));
         let fold = |tick: f64| match c.repeat() {
             Some(r) if tick >= r.end() as f64 => {

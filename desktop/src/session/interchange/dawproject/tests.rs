@@ -871,7 +871,9 @@ fn songs_with_everything_in_them_return_exactly() -> Result<()> {
     // songs do is chance, so look on until there is one.
     let count = if cfg!(debug_assertions) { 60 } else { SONGS };
     for n in 0..count {
+        // Random ranges are written as they land on the first pass.
         let s = whole(n)?;
+        let s = s.settled().unwrap_or(s);
         let (some, moved) = counts(&s);
         if cfg!(debug_assertions) && (comps > 0 || some == 0 || moved == 0) {
             continue;
