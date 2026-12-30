@@ -43,7 +43,7 @@ pub(super) fn on(v: f32) -> bool {
 }
 /// Coefficient of a one-pole follower that covers 63 percent in `ms`.
 pub(super) fn pole64(ms: f64) -> f64 {
-    1. - (-1000. / (ms.max(1e-3) * RATE as f64)).exp()
+    1. - (-1000. / (ms.max(1e-3) * RATE as f64)).xexp()
 }
 
 /// Fixed delay for interleaved stereo. Of no length it does nothing.
@@ -294,27 +294,29 @@ impl Cell {
                 None => {
                     // From the last of those, or the middle, to the top.
                     let from = (w * 5.).min(top * 0.4);
-                    from * (top / from).powf((i - SIDES.len()) as f64 / 6.)
+                    from * (top / from).xpowf((i - SIDES.len()) as f64 / 6.)
                 }
             };
             // Far down a skirt the depth no longer matters.
-            *p = ((x / 2.).tan().powi(2), DB * model(x / w).max(1e-6).ln());
+            *p = ((x / 2.).xtan().powi(2), DB * model(x / w).max(1e-6).xln());
         }
-        let zero = (w / 2.).tan().powi(2);
+        let zero = (w / 2.).xtan().powi(2);
         let [h, b, l] = mix;
-        let start = (Self::tuned(pole).min(2.75) / 2.).tan().powi(2);
+        let start = (Self::tuned(pole).min(2.75) / 2.).xtan().powi(2);
         // Logarithms of tuning, damping, high and middle gain.
         let end = model(PI / w).sqrt().max(1e-6);
         let h0 = if h > 0. { h } else { end };
-        let mut at = [start, k * k, h0, b.max(0.05)].map(f64::ln);
+        let mut at = [start, k * k, h0, b.max(0.05)].map(f64::xln);
         let count = match free {
             Free::Two => 4,
             Free::High => 3,
             Free::Notch => 2,
         };
-        // Squared error, normal matrix and gradient.
-        let look = |at: &[f64; 4], sums: Option<&mut [[f64; 5]; 4]>| {
-            let [g, k2, mut h, mut b] = at.map(f64::exp);
+        // Squared error, normal matrix and gradient. The error at each point is
+        // written down without sums, and read again with them: the logarithms
+        // take most of the time.
+        let look = |at: &[f64; 4], off: &mut [f64; N], sums: Option<&mut [[f64; 5]; 4]>| {
+            let [g, k2, mut h, mut b] = at.map(f64::xexp);
             match free {
                 Free::Two => {}
                 Free::High => b = 0.,
@@ -322,11 +324,13 @@ impl Cell {
             }
             let mut error = 0.;
             let mut sums = sums;
-            for (t, want) in points {
+            for ((t, want), e) in points.into_iter().zip(off) {
                 let (z, y) = (l * g - h * t, b * b * g * t);
                 let (n, d) = (z * z + y, (g - t).powi(2) + k2 * g * t);
-                let e = DB * ((n + 1e-6 * d) / d).ln() - want;
-                error += e * e;
+                if sums.is_none() {
+                    *e = DB * ((n + 1e-6 * d) / d).xln() - want;
+                    error += *e * *e;
+                }
                 if let Some(m) = sums.as_deref_mut() {
                     let (n, d) = (DB / (n + 1e-6 * d), DB / d);
                     let tie = if free == Free::Notch {
@@ -344,17 +348,18 @@ impl Cell {
                         for j in 0..count {
                             m[i][j] += slope[i] * slope[j];
                         }
-                        m[i][4] -= slope[i] * e;
+                        m[i][4] -= slope[i] * *e;
                     }
                 }
             }
             error
         };
         let mut damp = 1e-2;
-        let mut best = look(&at, None);
+        let mut off = [0f64; N];
+        let mut best = look(&at, &mut off, None);
         for _ in 0..40 {
             let mut m = [[0f64; 5]; 4];
-            look(&at, Some(&mut m));
+            look(&at, &mut off, Some(&mut m));
             let mut improved = 0.;
             for _ in 0..6 {
                 let mut a = m;
@@ -374,9 +379,10 @@ impl Cell {
                 for i in 0..count {
                     next[i] = (next[i] + (a[i][4] / a[i][i]).clamp(-1.5, 1.5)).clamp(-30., 12.);
                 }
-                let error = look(&next, None);
+                let mut far = [0f64; N];
+                let error = look(&next, &mut far, None);
                 if error < best {
-                    (improved, best, at) = (best - error, error, next);
+                    (improved, best, at, off) = (best - error, error, next, far);
                     damp *= 0.2;
                     break;
                 }
@@ -386,7 +392,7 @@ impl Cell {
                 break;
             }
         }
-        let [g, k2, h, b] = at.map(f64::exp);
+        let [g, k2, h, b] = at.map(f64::xexp);
         let mix = match free {
             Free::Two => [h, b, l],
             Free::High => [h, 0., l],
@@ -395,7 +401,7 @@ impl Cell {
         self.set(g.sqrt(), k2.sqrt(), mix);
     }
     pub fn bell(&mut self, hz: f64, db: f64, q: f64) {
-        let a = 10f64.powf(db / 40.);
+        let a = 10f64.xpowf(db / 40.);
         let model = |x: f64| {
             let c = (1. - x * x).powi(2);
             (c + (x * a / q).powi(2)) / (c + (x / (a * q)).powi(2))
@@ -403,7 +409,7 @@ impl Cell {
         self.fit(hz, hz, 1. / (a * q), [1., a / q, 1.], Free::Two, &model);
     }
     pub fn shelf(&mut self, high: bool, hz: f64, db: f64, q: f64) {
-        let a = 10f64.powf(db / 40.);
+        let a = 10f64.xpowf(db / 40.);
         let model = |x: f64| {
             // The high shelf is the low one read backwards.
             let x2 = x * x;
@@ -424,14 +430,14 @@ impl Cell {
     }
     /// Shelf of the first order, half its height in decibels at `hz`.
     pub fn gentle(&mut self, high: bool, hz: f64, db: f64) {
-        let a = 10f64.powf(db / 40.);
+        let a = 10f64.xpowf(db / 40.);
         let gain = a * a;
         if high {
             let model = |x: f64| (1. + gain * x * x) / (1. + x * x / gain);
             let mix = [gain, gain + 1., 1.];
             self.fit(hz, hz * a, 2., mix, Free::Two, &model);
         } else {
-            let g = (PI * hz / a / RATE as f64).tan();
+            let g = (PI * hz / a / RATE as f64).xtan();
             self.set(g, 2., [1., 1. + gain, gain]);
         }
     }
@@ -440,7 +446,7 @@ impl Cell {
     pub fn tilt(&mut self, hz: f64, db: f64) {
         let ready = self.ready;
         self.gentle(true, hz, db * 2.);
-        let down = 10f64.powf(-db / 20.);
+        let down = 10f64.xpowf(-db / 20.);
         self.ready = ready;
         self.set(self.g, self.k, self.mix.map(|m| m * down));
     }
@@ -482,17 +488,17 @@ impl Cell {
     }
     /// Second order allpass with the phase of two stacked cuts.
     pub fn turn(&mut self, hz: f64, q: f64) {
-        let g = (PI * hz / RATE as f64).tan();
+        let g = (PI * hz / RATE as f64).xtan();
         self.set(g, 1. / q, [1., -1. / q, 1.]);
     }
     /// Allpass with the phase of two stacked cuts of the first order.
     pub fn turn_once(&mut self, hz: f64) {
-        let g = (PI * hz / RATE as f64).tan();
+        let g = (PI * hz / RATE as f64).xtan();
         self.set(g, 2., [-1., 0., 1.]);
     }
     /// Low, high, band or notch by number, plain and cheap to move.
     pub fn pass(&mut self, kind: usize, hz: f64, q: f64) {
-        let g = (PI * hz / RATE as f64).tan();
+        let g = (PI * hz / RATE as f64).xtan();
         let mix = match kind {
             0 => [0., 0., 1.],
             1 => [1., 0., 0.],
@@ -503,18 +509,18 @@ impl Cell {
     }
     /// Resonator with a gain of one at its centre, however sharp.
     pub fn resonate(&mut self, hz: f64, q: f64) {
-        let g = (PI * hz / RATE as f64).tan();
+        let g = (PI * hz / RATE as f64).xtan();
         self.set(g, 1. / q, [0., 1. / q, 0.]);
     }
     /// Plain bilinear cut. Two of them and `turn` add up exactly.
     pub fn plain(&mut self, high: bool, hz: f64, q: f64) {
-        let g = (PI * hz / RATE as f64).tan();
+        let g = (PI * hz / RATE as f64).xtan();
         let ends = if high { [1., 0., 0.] } else { [0., 0., 1.] };
         self.set(g, 1. / q, ends);
     }
     /// Squared magnitude at `w` radians per sample.
     pub fn power(&self, w: f64) -> f64 {
-        let t = (w.min(PI - 1e-9) / 2.).tan().powi(2);
+        let t = (w.min(PI - 1e-9) / 2.).xtan().powi(2);
         let ([h, b, l], g2) = (self.mix, self.g * self.g);
         let n = (l * g2 - h * t).powi(2) + b * b * g2 * t;
         n / ((g2 - t).powi(2) + self.k * self.k * g2 * t)
@@ -554,7 +560,7 @@ pub(super) fn steep(cells: &mut [Cell; 4], high: bool, hz: f64, order: usize, q:
     for (i, c) in cells.iter_mut().take(pairs).enumerate() {
         let angle = PI * (2 * i + 1) as f64 / (2 * order) as f64;
         // The first pair lies closest to the edge.
-        let sharp = 0.5 / angle.sin();
+        let sharp = 0.5 / angle.xsin();
         let boost = if i == 0 { q * 2f64.sqrt() } else { 1. };
         c.cut(high, hz, sharp * boost);
     }
@@ -582,7 +588,7 @@ pub(super) fn sinc(taps: usize, cut: f64, stop_db: f64) -> Vec<f64> {
     let beta = if stop_db > 50. {
         0.1102 * (stop_db - 8.7)
     } else {
-        0.5842 * (stop_db - 21.).powf(0.4) + 0.07886 * (stop_db - 21.)
+        0.5842 * (stop_db - 21.).xpowf(0.4) + 0.07886 * (stop_db - 21.)
     };
     let mid = (taps - 1) as f64 / 2.;
     let mut h: Vec<f64> = (0..taps)
@@ -590,7 +596,7 @@ pub(super) fn sinc(taps: usize, cut: f64, stop_db: f64) -> Vec<f64> {
             let t = i as f64 - mid;
             let r = t / (mid + 1.);
             let x = 2. * PI * cut * t;
-            let s = if t == 0. { 1. } else { x.sin() / x };
+            let s = if t == 0. { 1. } else { x.xsin() / x };
             s * bessel(beta * (1. - r * r).max(0.).sqrt())
         })
         .collect();

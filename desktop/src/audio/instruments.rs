@@ -19,6 +19,7 @@ use super::{
     modular::dsp::Table,
     wavetable::Own as Waves,
 };
+use crate::audio::exact::Exact;
 use crate::session::{self, control::Book, sequence::Sequence, tempo, Bpm, Section, RATE};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -932,7 +933,7 @@ impl Program {
             _ => false,
         };
         if soft {
-            out.iter_mut().for_each(|y| *y = y.map(f32::tanh));
+            out.iter_mut().for_each(|y| *y = y.map(f32::xtanh));
         }
     }
     /// Whether a note can depend on others that have long been silent: on the
@@ -1013,13 +1014,13 @@ pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)
 type Index = HashMap<String, usize>;
 
 #[cfg(test)]
-mod before_tests;
+pub(super) mod before_tests;
 #[cfg(test)]
 mod deeper_tests;
 #[cfg(test)]
 mod depth_tests;
 #[cfg(test)]
-mod kept_tests;
+pub(super) mod kept_tests;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]

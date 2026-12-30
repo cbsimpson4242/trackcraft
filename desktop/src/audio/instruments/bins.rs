@@ -17,6 +17,7 @@ use super::{
     motion::{Bending, View},
     partials::Warp,
 };
+use crate::audio::exact::Exact;
 use crate::session::stretch::Fft;
 use std::sync::OnceLock;
 
@@ -44,7 +45,9 @@ fn plan(size: usize) -> &'static Plan {
         let turn = |i: usize| std::f64::consts::TAU * i as f64 / n as f64;
         Plan {
             fft: Fft::new(n),
-            window: (0..n).map(|i| (0.5 - 0.5 * turn(i).cos()) as f32).collect(),
+            window: (0..n)
+                .map(|i| (0.5 - 0.5 * turn(i).xcos()) as f32)
+                .collect(),
         }
     })
 }
@@ -302,8 +305,8 @@ impl Vocoder {
         (self.begun, self.last) = (true, p);
         // Reading faster moves everything up: resonances go back from there,
         // and what would pass half of the sample rate goes away.
-        let pull = speed.log2() as f32 * (1. - set.follow) - set.formant / 12.;
-        let level = Self::bend(loud, pull.exp2(), apart);
+        let pull = speed.xlog2() as f32 * (1. - set.follow) - set.formant / 12.;
+        let level = Self::bend(loud, pull.xexp2(), apart);
         let top = (bins as f64 / speed.max(1.)) as f32;
         let scale = 1. / (1.5 * n as f32);
         if let Some(moves) = moves {
@@ -409,14 +412,14 @@ impl Vocoder {
                 let [c, s] = angle(now, &self.was, here);
                 let quarter = std::f64::consts::TAU / OVER as f64;
                 let whole = quarter * (here % OVER) as f64;
-                let off = (s as f64).atan2(c as f64) - whole;
+                let off = (s as f64).xatan2(c as f64) - whole;
                 let off = off - std::f64::consts::TAU * (off / std::f64::consts::TAU).round();
                 let bin = here as f64 + off / quarter;
                 let far = (warp.to(bin) - bin).clamp(-(bins as f64), bins as f64);
                 moves.push(to, far);
                 if turned {
                     let more = quarter * far;
-                    let (s, c) = ((more.sin()) as f32, (more.cos()) as f32);
+                    let (s, c) = ((more.xsin()) as f32, (more.xcos()) as f32);
                     by = [by[0] * c - by[1] * s, by[0] * s + by[1] * c];
                 }
             }

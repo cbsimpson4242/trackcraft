@@ -10,6 +10,7 @@
 //! pointer lets go, or when the keys go on to anything else.
 use super::super::*;
 use super::{number, Field};
+use crate::audio::exact::Exact;
 use crate::session::{
     elastic::{Edit as Stretched, MAX_CENTS, MAX_FORMANT},
     events::{Knob, Op},
@@ -308,12 +309,12 @@ impl Spreads {
 }
 
 fn loud(gain: f32) -> f64 {
-    (20. * f64::from(gain).max(1e-9).log10()).max(SILENT)
+    (20. * f64::from(gain).max(1e-9).xlog10()).max(SILENT)
 }
 fn gain(db: f64) -> f64 {
     match db <= SILENT {
         true => 0.,
-        false => 10f64.powf(db / 20.).min(MAX_GAIN.into()),
+        false => 10f64.xpowf(db / 20.).min(MAX_GAIN.into()),
     }
 }
 fn ms(frames: u64) -> f64 {

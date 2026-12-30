@@ -4,6 +4,7 @@
 //! one, so nothing is worked out ahead but the next wall or meeting. Chance has
 //! a part only in the way each ball is thrown, and that comes from a seed.
 use super::{hits::*, more::*, *};
+use crate::audio::exact::Exact;
 
 /// Balls that can meet. Any above that number fly through the others.
 const MEET: usize = 32;
@@ -137,7 +138,7 @@ impl Table {
         self.all.push(Fly {
             at: t,
             place: [r.start, 0.],
-            way: [angle.cos(), angle.sin()],
+            way: [angle.xcos(), angle.xsin()],
             speed: self.speed(t),
             left: [1., 1.],
             born: t,
@@ -215,7 +216,7 @@ impl Table {
                 a.go(t);
                 b.go(t);
                 let line = [b.place[0] - a.place[0], b.place[1] - a.place[1]];
-                let long = line[0].hypot(line[1]).max(1e-12);
+                let long = line[0].xhypot(line[1]).max(1e-12);
                 let line = line.map(|x| x / long);
                 // Each goes away from the other as from a wall between them.
                 for (fly, side) in [(a, -1.), (b, 1.)] {

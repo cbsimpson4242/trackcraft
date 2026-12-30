@@ -658,7 +658,11 @@ fn a_project_from_the_64_track_build_opens_and_sounds_the_same() -> Result<()> {
     // What alpha 7 itself rendered from this project.
     let old: Vec<f32> = serde_json::from_slice(include_bytes!("fixtures/alpha7-mix.json"))?;
     let same = |pcm: &[f32]| {
-        pcm.len() == old.len() && pcm.iter().zip(&old).all(|(a, b)| (a - b).abs() < 1e-7)
+        pcm.len() == old.len()
+            && pcm
+                .iter()
+                .zip(&old)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
     };
     assert!(same(&super::tests::render(&s)?));
     // Saving keeps the format, byte for byte.

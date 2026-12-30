@@ -27,7 +27,7 @@ fn fade(t: f32, even: bool) -> (f32, f32) {
 /// Bends 0 to 1 early for positive values and late for negative ones.
 #[inline(always)]
 fn bow(x: f32, bend: f32) -> f32 {
-    x.powf(exp2(-3. * bend.clamp(-1., 1.)))
+    x.xpowf(exp2(-3. * bend.clamp(-1., 1.)))
 }
 /// One of the two halves of a sound at a crossover of 24 dB an octave.
 #[inline(always)]
@@ -175,7 +175,7 @@ impl Work<'_> {
             // --------------------------------------------------- level
             Kind::DbValue => flat(io, out, p[0]),
             Kind::VeloGain => {
-                let v = io.lane.velocity.powf(exp2(-2. * p[1]));
+                let v = io.lane.velocity.xpowf(exp2(-2. * p[1]));
                 let gain = 1. - p[0] + p[0] * v;
                 one(io, out, |x| x * gain);
             }
@@ -238,7 +238,7 @@ impl Work<'_> {
                 two(io, out, |x, b| {
                     let power = exp2(2.5 * (p[0] + b).clamp(-1., 1.));
                     let v = if ways { x } else { 2. * x - 1. }.clamp(-1., 1.);
-                    let v = v.abs().powf(power).copysign(v);
+                    let v = v.abs().xpowf(power).copysign(v);
                     if ways {
                         v
                     } else {
@@ -247,7 +247,7 @@ impl Work<'_> {
                 });
             }
             Kind::DbRange => {
-                let (from, to) = (p[0].log2(), p[1].log2());
+                let (from, to) = (p[0].xlog2(), p[1].xlog2());
                 one(io, out, |x| exp2(from + (to - from) * x.clamp(0., 1.)));
             }
             Kind::PeakHold => {

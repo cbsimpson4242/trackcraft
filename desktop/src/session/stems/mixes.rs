@@ -4,6 +4,7 @@
 //! bass line, a sung vowel with vibrato, glides and hissed consonants, and
 //! chords of detuned oscillators.
 use super::spectrum::Sound;
+use crate::audio::exact::Exact;
 use std::f64::consts::TAU;
 
 /// Drums, bass, voice and chords, which is the order of the stems.
@@ -29,7 +30,7 @@ impl Noise {
     }
 }
 fn key(n: f64) -> f64 {
-    440. * ((n - 69.) / 12.).exp2()
+    440. * ((n - 69.) / 12.).xexp2()
 }
 /// Beats a second of every mix.
 const PACE: f64 = 1.9;
@@ -57,9 +58,9 @@ pub fn drums(rate: f64, seconds: f64) -> Sound {
         let at = beat as f64 / PACE;
         if beat % 4 != 3 {
             put(&mut out, rate, at, 0.4, 0., |t| {
-                let turns = 50. * t + 110. / 42. * (1. - (-42. * t).exp());
-                let click = (-900. * t).exp() * 0.25;
-                0.62 * ((TAU * turns).sin() + click) * (-13. * t).exp()
+                let turns = 50. * t + 110. / 42. * (1. - (-42. * t).xexp());
+                let click = (-900. * t).xexp() * 0.25;
+                0.62 * ((TAU * turns).xsin() + click) * (-13. * t).xexp()
             });
         }
         if beat % 2 == 1 {
@@ -68,8 +69,8 @@ pub fn drums(rate: f64, seconds: f64) -> Sound {
                 let n = noise.next();
                 let bright = n - 0.6 * last;
                 last = n;
-                let skin = (TAU * 186. * t).sin() + 0.6 * (TAU * 331. * t).sin();
-                0.2 * skin * (-26. * t).exp() + 0.24 * bright * (-17. * t).exp()
+                let skin = (TAU * 186. * t).xsin() + 0.6 * (TAU * 331. * t).xsin();
+                0.2 * skin * (-26. * t).xexp() + 0.24 * bright * (-17. * t).xexp()
             });
         }
         for half in 0..2 {
@@ -87,7 +88,7 @@ pub fn drums(rate: f64, seconds: f64) -> Sound {
                     let n = noise.next();
                     let y = n - 2. * last.0 + last.1;
                     last = (n, last.0);
-                    0.05 * y * (-fall * t).exp()
+                    0.05 * y * (-fall * t).xexp()
                 },
             );
         }
@@ -107,7 +108,7 @@ pub fn bass(rate: f64, seconds: f64) -> Sound {
             let count = (900. / hz) as usize;
             let tones = (1..=count).map(|k| {
                 let k = k as f64;
-                (TAU * hz * k * t).sin() / k.powf(1.4) * (-t * k * 0.8).exp()
+                (TAU * hz * k * t).xsin() / k.xpowf(1.4) * (-t * k * 0.8).xexp()
             });
             let gate = (t / 0.006).min(1.) * ((long * 0.92 - t) / 0.02).clamp(0., 1.);
             0.3 * gate * tones.sum::<f64>()
@@ -153,14 +154,14 @@ pub fn voice(rate: f64, seconds: f64) -> Sound {
         let mut turns = 0.;
         let from = before;
         put(&mut out, rate, at, long, 0., |t| {
-            let come = 1. - (-t / 0.045).exp();
-            let shake = 0.45 * (TAU * 5.6 * t).sin() * ((t - 0.12) / 0.2).clamp(0., 1.);
-            let hz = key(from + (to - from) * come + shake + 0.12 * (TAU * 2.3 * t).sin());
+            let come = 1. - (-t / 0.045).xexp();
+            let shake = 0.45 * (TAU * 5.6 * t).xsin() * ((t - 0.12) / 0.2).clamp(0., 1.);
+            let hz = key(from + (to - from) * come + shake + 0.12 * (TAU * 2.3 * t).xsin());
             turns += hz / rate;
             let count = (8500. / hz) as usize;
             let tones = (1..=count.min(48)).map(|k| {
                 let k = k as f64;
-                (TAU * turns * k).sin() * vowel(i, hz * k) / k.powf(0.35)
+                (TAU * turns * k).xsin() * vowel(i, hz * k) / k.xpowf(0.35)
             });
             let gate = (t / 0.03).min(1.) * ((long - t) / 0.06).clamp(0., 1.);
             0.13 * gate * tones.sum::<f64>()
@@ -191,7 +192,7 @@ pub fn chords(rate: f64, seconds: f64, wide: f64) -> Sound {
                     let count = (5000. / hz) as usize;
                     let tones = (1..=count.min(20)).map(|k| {
                         let k = k as f64;
-                        (TAU * (hz * k * t + phase * k)).sin() / k.powf(1.2)
+                        (TAU * (hz * k * t + phase * k)).xsin() / k.xpowf(1.2)
                     });
                     let gate = (t / 0.02).min(1.) * ((long - t) / 0.05).clamp(0., 1.);
                     0.028 * gate * tones.sum::<f64>()

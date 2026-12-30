@@ -5,6 +5,7 @@
 //! the way is divided makes no difference while the settings stand still, so
 //! the size of a block never changes the outcome.
 use super::{kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
+use crate::audio::exact::Exact;
 use crate::{
     audio::{automation::ease, modular::dsp::Table},
     session::{carried::Carry, notefx, RATE},
@@ -43,7 +44,7 @@ impl Moment {
         if self.bend == 0. {
             return frames * self.tempo;
         }
-        -(-self.bend * frames).exp_m1() * self.tempo / self.bend
+        -(-self.bend * frames).xexp_m1() * self.tempo / self.bend
     }
     /// The same stretch in frames as long as those here.
     fn even(&self, frames: f64) -> f64 {
@@ -143,7 +144,7 @@ pub fn shape(kind: usize, cycles: f64, width: f32, seed: u32) -> f32 {
     let p = cycles.rem_euclid(1.) as f32;
     let i = cycles.floor() as i64;
     match kind {
-        0 => (std::f32::consts::TAU * p).sin(),
+        0 => (std::f32::consts::TAU * p).xsin(),
         1 => 1. - 4. * ((p + 0.25).fract() - 0.5).abs(),
         2 => 2. * p - 1.,
         3 => 1. - 2. * p,
@@ -395,7 +396,7 @@ impl State {
                     self.level = all.fold(self.level, |level, x| ways.follow(level, *x));
                     return;
                 }
-                let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
+                let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).xexp();
                 let rates = [pole(p[1]), pole(p[2])];
                 for x in heard {
                     let rate = rates[usize::from(*x <= self.level)];
@@ -437,7 +438,7 @@ impl State {
             // It stood there before anything was heard.
             (self.level, self.rate) = (to, 0.);
         } else {
-            self.level = to + (self.level - to) * (-dt / len).exp();
+            self.level = to + (self.level - to) * (-dt / len).xexp();
         }
     }
     /// Go through stages of known lengths.
@@ -555,7 +556,7 @@ impl State {
                 };
                 one(ranged(2. * x - 1., p[4]))
             }
-            Kind::Follower => one((self.level * 10f32.powf(p[3] / 20.)).min(1.)),
+            Kind::Follower => one((self.level * 10f32.xpowf(p[3] / 20.)).min(1.)),
             Kind::Macro => one(ranged(2. * p[0] - 1., p[1])),
             Kind::Pad => [0, 1].map(|i| ranged(2. * p[i] - 1., p[2])),
             Kind::Velocity => one(ease(self.velocity, p[0])),

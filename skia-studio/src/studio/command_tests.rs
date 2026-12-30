@@ -528,6 +528,15 @@ fn chord(s: &str) -> Chord {
 fn id(i: usize) -> &'static str {
     &registry().list[i].id
 }
+/// Runs a test on as much stack as the program has. A `Studio` takes 46 kB, and
+/// without optimization a function keeps several copies of every one that it
+/// makes. A long test that makes many so needs more than the 2 MB of a test's
+/// thread: one took almost 3 MB, of which 1.7 MB were for its own copies.
+pub fn with_room(test: fn() -> Result<()>) -> Result<()> {
+    let thread = std::thread::Builder::new().stack_size(8 << 20);
+    let done = thread.spawn(test)?.join();
+    done.unwrap_or_else(|why| std::panic::resume_unwind(why))
+}
 /// The demo song, made once for each test.
 fn fresh() -> Result<Studio> {
     thread_local!(static DEMO: std::cell::RefCell<Option<Session>> = const { std::cell::RefCell::new(None) });
@@ -737,6 +746,9 @@ fn later(id: &str) -> bool {
 }
 #[test]
 fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
+    with_room(press_every_earlier_key)
+}
+fn press_every_earlier_key() -> Result<()> {
     let mut checked = 0;
     for place in [
         "devices",
@@ -1817,6 +1829,9 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
 }
 #[test]
 fn every_control_is_described_and_every_description_is_used() -> Result<()> {
+    with_room(describe_every_control)
+}
+fn describe_every_control() -> Result<()> {
     use Sheet::*;
     let mut seen = std::collections::HashSet::new();
     let mut look = |a: &mut Studio| {

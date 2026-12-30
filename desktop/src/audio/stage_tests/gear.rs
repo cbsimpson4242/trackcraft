@@ -25,7 +25,7 @@ fn a_project_with_gear_clocks_and_voltages_is_unchanged() -> Result<()> {
         include_bytes!("../fixtures/gear-header.json"),
         include_bytes!("../fixtures/gear-mix.json"),
         &TRACKS,
-        1e-6,
+        0.,
     )?;
     let l = |i: usize| &s.tracks[i].lane;
     let kinds = |i: usize| l(i).sound.modules.iter().map(|m| m.kind).collect::<Vec<_>>();

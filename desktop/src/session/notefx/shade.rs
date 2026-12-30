@@ -34,7 +34,7 @@ impl Shade {
     /// How far through its bend a note is, from 0 to 1.
     fn way(&self, since: f64) -> f64 {
         let x = (since - self.wait as f64) / self.time.max(1) as f64;
-        x.clamp(0., 1.).powf(2f64.powf(self.curve as f64 / 50.))
+        x.clamp(0., 1.).xpowf(2f64.xpowf(self.curve as f64 / 50.))
     }
     /// Cents away from the key so long after the attack.
     pub fn at(&self, since: f64) -> f32 {
@@ -56,7 +56,7 @@ impl Shade {
     fn level(&self) -> f32 {
         match self.gain {
             0 => 1.,
-            by => 10f32.powf(by as f32 / 2000.),
+            by => 10f32.xpowf(by as f32 / 2000.),
         }
     }
     /// Whether it still moves then.

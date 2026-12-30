@@ -186,7 +186,7 @@ impl Moves {
         let turn = self.phase as f32 + stereo * 0.5 * ch as f32;
         self.key * track
             + self.level.min(1.) * envelope
-            + (std::f32::consts::TAU * turn).sin() * lfo
+            + (std::f32::consts::TAU * turn).xsin() * lfo
     }
     fn hear(&mut self, p: &[f32], buf: &[f32], cue: &Cue) {
         let m = &p[self.at..];
@@ -206,7 +206,7 @@ impl Moves {
     }
 }
 fn moved(hz: f32, octaves: f32) -> f32 {
-    (hz * octaves.exp2()).clamp(20., 20_000.)
+    (hz * octaves.xexp2()).clamp(20., 20_000.)
 }
 
 /// A wave shaper at twice the rate that answers at once. It leaves its place or
@@ -387,7 +387,7 @@ impl Device for Ladder {
 /// The cutoff in hertz behind a coefficient that a ladder has shown.
 pub fn cutoff(a: f32) -> f32 {
     let g = a / (1. - a).max(1e-6);
-    g.atan() / std::f32::consts::PI * RATE
+    g.xatan() / std::f32::consts::PI * RATE
 }
 
 /// Longest period of a comb, twenty hertz.
@@ -446,11 +446,11 @@ impl Loop {
 /// The pitch a comb is tuned to.
 pub(super) fn pitch(p: &[f32], played: u8) -> f32 {
     let key = match choice(p[1]) {
-        0 => return p[2] * (p[4] / 1200.).exp2(),
+        0 => return p[2] * (p[4] / 1200.).xexp2(),
         2 if played > 0 => played as f32,
         _ => p[3],
     };
-    440. * ((key - 69. + p[4] / 100.) / 12.).exp2()
+    440. * ((key - 69. + p[4] / 100.) / 12.).xexp2()
 }
 pub(super) struct Comb {
     echo: Loop,
@@ -467,7 +467,7 @@ impl Comb {
 impl Device for Comb {
     fn tick(&mut self, p: &[f32], _: &Tick) {
         let hz = pitch(p, self.played);
-        let apart = (p[8] / 2400.).exp2();
+        let apart = (p[8] / 2400.).xexp2();
         self.echo.tune([hz / apart, hz * apart], p[7]);
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], cue: &Cue) {
@@ -491,7 +491,7 @@ pub(super) fn comb_db(p: &[f32], hz: f64) -> f64 {
 fn comb_gain(own: f64, hz: f64, back: f64, ahead: f64, damp: f64) -> f64 {
     let (w, rate) = (std::f64::consts::TAU * hz / RATE as f64, RATE as f64);
     let late = dsp::comb_delay((own / rate) as f32, damp as f32) as f64;
-    let turn = |x: f64| ((w * x).cos(), -(w * x).sin());
+    let turn = |x: f64| ((w * x).xcos(), -(w * x).xsin());
     let (ec, es) = turn(late);
     // The filter in the loop: damp / (1 - (1 - damp) / z).
     let (zc, zs) = turn(1.);
@@ -499,14 +499,14 @@ fn comb_gain(own: f64, hz: f64, back: f64, ahead: f64, damp: f64) -> f64 {
     let size = dr * dr + di * di;
     let (fr, fi) = (damp * dr / size, -damp * di / size);
     let (lr, li) = (ec * fr - es * fi, ec * fi + es * fr);
-    let top = (1. + ahead * ec).hypot(ahead * es);
-    let bottom = (1. - back * lr).hypot(back * li);
-    20. * (top / bottom.max(1e-9)).max(1e-6).log10()
+    let top = (1. + ahead * ec).xhypot(ahead * es);
+    let bottom = (1. - back * lr).xhypot(back * li);
+    20. * (top / bottom.max(1e-9)).max(1e-6).xlog10()
 }
 
 /// Sharpness of a filter at a resonance from 0 to 1.
 fn sharp(resonance: f32) -> f64 {
-    0.5 * 40f64.powf(resonance.clamp(0., 1.) as f64)
+    0.5 * 40f64.xpowf(resonance.clamp(0., 1.) as f64)
 }
 /// One filter of the pair in one shape.
 struct Single {
@@ -607,7 +607,7 @@ impl Slot {
         let x = if drive > 0. {
             let gain = amp(drive);
             let share = (drive / 3.).min(1.);
-            x.map(|x| x + ((x * gain).tanh() / gain.sqrt() - x) * share)
+            x.map(|x| x + ((x * gain).xtanh() / gain.sqrt() - x) * share)
         } else {
             x
         };
@@ -697,7 +697,7 @@ type Turned = (f64, f64);
 /// A ladder whose loop is not driven, from its stages in frequency.
 pub(super) fn ladder_at(hz: f64, cut: f32, resonance: f32, mode: usize) -> Turned {
     let g = dsp::warp(cut / RATE) as f64;
-    let t = (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).tan() / g;
+    let t = (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).xtan() / g;
     let k = (dsp::LADDER_LOOP * resonance.clamp(0., 1.)) as f64;
     // One stage is 1 / (1 + jt).
     let size = 1. + t * t;
@@ -723,7 +723,7 @@ pub(super) fn ladder_at(hz: f64, cut: f32, resonance: f32, mode: usize) -> Turne
 }
 /// The second order shapes of the pair.
 fn cell_at(kind: usize, hz: f64, cut: f32, resonance: f32) -> Turned {
-    let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).tan();
+    let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).xtan();
     let t = warp(hz) / warp(cut.min(20_000.) as f64);
     let k = 1. / sharp(resonance);
     let (dr, di) = (1. - t * t, k * t);
@@ -748,7 +748,7 @@ pub(super) fn pair_db(p: &[f32], hz: f64) -> f64 {
                 let back = q[2] as f64 * 0.98;
                 let cut = cut.min(5000.) as f64;
                 let db = comb_gain(cut, hz, back, 0., 0.905);
-                (10f64.powf(db / 20.) * (1. - back * 0.8), 0.)
+                (10f64.xpowf(db / 20.) * (1. - back * 0.8), 0.)
             }
             6 => ladder_at(hz, cut, q[2], 0),
             kind if kind >= TYPES.len() => {
@@ -764,5 +764,5 @@ pub(super) fn pair_db(p: &[f32], hz: f64) -> f64 {
     let next = (a.0 + (1. - a.0) * side, a.1 - a.1 * side);
     let y = mul(next, b);
     let y = (y.0 + a.0 * side, y.1 + a.1 * side);
-    20. * y.0.hypot(y.1).max(1e-6).log10()
+    20. * y.0.xhypot(y.1).max(1e-6).xlog10()
 }
