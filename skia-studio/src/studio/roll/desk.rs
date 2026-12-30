@@ -5,7 +5,9 @@ use super::*;
 use Act as A;
 use Look::*;
 
-pub const PAGES: [&str; 6] = ["Edit", "Velocity", "Quantize", "Key", "Steps", "View"];
+pub const PAGES: [&str; 7] = [
+    "Edit", "Velocity", "Quantize", "Key", "Steps", "View", "Draw",
+];
 pub const QUANTIZE: usize = 2;
 
 /// How a row reads and what it takes.
@@ -153,8 +155,20 @@ pub static ITEMS: &[Item] = &[
     item(5, A::Ghosts, 1, Switch, "tools.ghosts", &["Shift+G"], "Ghost notes", "Ghost notes", "Show the notes of other tracks faintly behind"),
     item(5, A::GhostTracks, 1, Do, "tools.ghost-tracks", &["Alt+G"], "Ghost tracks", "Choose ghost tracks", "Choose which tracks show their notes behind"),
     item(5, A::Drums, 1, Switch, "tools.drums", &["Shift+B"], "Drum view", "Drum view", "Show a row for every pad of a drum instrument, and hits instead of lengths"),
+    item(5, A::Tint, 1, Value, "tools.colors", &[], "Colors", "Color notes by", "Color notes as their clip is, or by channel, pitch class, velocity, or the layer or pad that they play"),
+    item(5, A::Legend, 1, Switch, "tools.legend", &[], "Names of colors", "Names of note colors", "Say above the notes what their colors stand for"),
     item(5, A::RowHear, 1, Do, "tools.row-hear", &["Shift+H"], "Hear row", "Hear row", "Play the key or pad of the note cursor's row"),
     item(5, A::RowMute, 1, Do, "tools.row-mute", &["Shift+X"], "Mute row", "Mute row", "Keep all notes on the note cursor's row from playing, or bring them back"),
+
+    item(6, A::Pick(Tool::Pitch), 1, Switch, "tools.pitch-tool", &[], "Pitch pen", "Pitch pen", "Add and drag points of pitch on a chosen note, or glide with Alt from a note to a later one"),
+    item(6, A::PitchGrain, 1, Value, "tools.pitch-steps", &[], "Pitch goes to", "Pitch steps", "Drawn pitch goes to notes of the key, to semitones or to cents, on the notes and in the pitch lane"),
+    item(6, A::Glide, 1, Do, "tools.glide", &[], "Glide to next note", "Glide to next note", "Let the end of the selected notes slide to the pitch of the note that comes next"),
+    item(6, A::GlideLength, 1, Value, "tools.glide-length", &[], "Glide length", "Glide length", "How much of a note, counted from its end, a glide takes"),
+    item(6, A::Pick(Tool::Vibrato), 1, Switch, "tools.vibrato-tool", &[], "Vibrato pen", "Vibrato pen", "Drag along a note to let its pitch swing there, or with Alt to make it straight"),
+    item(6, A::VibratoRate, 1, Value, "tools.vibrato-rate", &[], "Vibrato rate", "Vibrato rate", "Swings of a drawn vibrato in a second, at the tempo where the clip begins"),
+    item(6, A::VibratoDepth, 1, Value, "tools.vibrato-depth", &[], "Vibrato depth", "Vibrato depth", "How far a drawn vibrato goes to either side, in cents"),
+    item(6, A::Vibrato, 1, Do, "tools.vibrato", &[], "Write vibrato", "Write vibrato", "Add a vibrato to the selected notes, from the chosen point on or all along"),
+    item(6, A::Vibrato, -1, Do, "tools.vibrato-clear", &[], "Straighten pitch", "Straighten pitch", "Draw a straight line of pitch in the selected notes, from the chosen point on or all along"),
 ];
 /// Keys while step input is on: id, keys, the tool, name and description.
 #[allow(clippy::type_complexity)]
@@ -259,6 +273,12 @@ impl Roll {
                 n => format!("{n} tracks"),
             },
             A::Drums => on(t.drums),
+            A::Tint => t.look.tint.name().into(),
+            A::Legend => on(t.look.legend),
+            A::PitchGrain => t.pen.grain.name().into(),
+            A::GlideLength => format!("{}% of the note", t.pen.glide),
+            A::VibratoRate => format!("{}.{} Hz", t.pen.rate / 10, t.pen.rate % 10),
+            A::VibratoDepth => format!("{} cents", t.pen.depth),
             _ => String::new(),
         }
     }

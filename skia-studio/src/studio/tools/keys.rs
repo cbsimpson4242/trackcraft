@@ -48,6 +48,7 @@ pub(super) fn tools(r: &mut Rows) {
     r.add("view.zoom-forward", &["Ctrl+Shift+0"], "Forward to next view", "Go to the view that was there before going back", Call(|a| a.view_back(true))).repeats()
         .when(|a| a.view_refusal(true));
     r.add("view.follow", &["Ctrl+Shift+8"], "Keep playhead in view", "Let the view go along with the playhead, or let it stay where it is", Call(Studio::follow_turn));
+    super::super::notelook::commands(r);
 
     r.section("Snapping", Context::Global, 0);
     r.add("snap.relative", &["Alt+Shift+4"], "Relative grid", "Move by whole steps, and keep the distance that something has from the grid", Call(|a| a.snap_turn(Turn::Relative)));

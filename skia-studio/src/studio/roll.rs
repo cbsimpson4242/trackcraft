@@ -1124,6 +1124,9 @@ impl Roll {
         if part == Part::Feel {
             return self.feel_press(area, grid, x, y);
         }
+        if part == Part::Grid && self.pen_in_hand() && !self.mods.ctrl {
+            return self.over_press(grid, x, y);
+        }
         let f = self.frame(grid);
         let before = self.picked.clone();
         let at = (f.tick(x), f.key(y));

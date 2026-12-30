@@ -124,6 +124,8 @@ pub mod templates;
 #[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
+#[path = "studio/notelook.rs"]
+pub mod notelook;
 #[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;

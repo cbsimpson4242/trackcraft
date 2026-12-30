@@ -112,7 +112,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
                 let t = &v.session.tracks[i];
                 head(d, v, (r, i), line.depth, t, (x, ry, own));
                 d.clip(axis.x, ry, axis.w, rh);
-                let score = score(t);
+                let score = score(t, v.studio.note_look().tint);
                 let ends = t.clip_ends();
                 for k in clips::order(t) {
                     let c = (&t.lane.clips[k], ends[k]);

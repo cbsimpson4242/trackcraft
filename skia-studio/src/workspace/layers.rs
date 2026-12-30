@@ -15,10 +15,38 @@ const LINE: f32 = 17.;
 /// Height of the sound above the notes.
 pub(super) const SOUND: f32 = 28.;
 
-/// The colour of a note: that of its track, if there are several.
-pub(super) fn ink(v: &View<'_>, n: &crate::session::Note, c: u32) -> u32 {
-    let card = v.roll.deck().card(n.ops.layer);
-    card.map_or(c, |k| hue(v, k.track))
+/// The colours of the notes on the roll, with what stands for each track.
+pub(super) struct Inks<'a> {
+    roll: &'a Roll,
+    own: Ink<'a>,
+    /// By the numbers of the clips less one.
+    layers: Vec<Ink<'a>>,
+}
+impl<'a> Inks<'a> {
+    pub fn new(v: &View<'a>, c: u32) -> Self {
+        let tint = v.studio.note_look().tint;
+        let track = |i: usize| v.session.tracks.get(i);
+        let cards = v.roll.deck().cards.iter();
+        Self {
+            roll: v.roll,
+            own: Ink::new(tint, track(v.selected), c),
+            layers: cards
+                .map(|k| Ink::new(tint, track(k.track), hue(v, k.track)))
+                .collect(),
+        }
+    }
+    /// What colours a note, and the note with the key that it has there.
+    pub fn at(&self, n: &Note) -> (&Ink<'a>, Note) {
+        let card = usize::from(n.ops.layer).checked_sub(1);
+        let ink = card.and_then(|i| self.layers.get(i));
+        let key = self.roll.deck().real(n.key);
+        (ink.unwrap_or(&self.own), Note { key, ..*n })
+    }
+    /// The colour of a note. That of its track, if there are several.
+    pub fn of(&self, n: &Note) -> u32 {
+        let (ink, n) = self.at(n);
+        ink.of(&n)
+    }
 }
 /// The lane at a row, if it is one.
 pub(super) fn lane(roll: &Roll, row: i32) -> Option<&Lane> {

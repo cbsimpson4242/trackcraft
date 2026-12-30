@@ -16,6 +16,7 @@ use crate::session::{
     key::{self, Pull, STAMPS, VOICINGS},
     notefx::{hash, RATES},
 };
+use crate::studio::notelook::NoteLook;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[path = "desk.rs"]
@@ -64,6 +65,9 @@ pub enum Tool {
     Eraser,
     Stretch,
     Stamp,
+    /// Points of pitch on the notes, and waves along them.
+    Pitch,
+    Vibrato,
 }
 
 /// Everything on the page of note tools. A number beside it says which way.
@@ -152,6 +156,15 @@ pub enum Act {
     Drums,
     RowHear,
     RowMute,
+    Tint,
+    Legend,
+
+    PitchGrain,
+    GlideLength,
+    Glide,
+    VibratoRate,
+    VibratoDepth,
+    Vibrato,
 }
 impl Act {
     pub fn held(self) -> bool {
@@ -202,6 +215,12 @@ impl Act {
                 | Ghosts
                 | GhostTracks
                 | Drums
+                | Tint
+                | Legend
+                | PitchGrain
+                | GlideLength
+                | VibratoRate
+                | VibratoDepth
         )
     }
     /// Needs notes to work on.
@@ -394,6 +413,8 @@ pub struct Tools {
     pub ghosted: bool,
     pub others: Vec<usize>,
     pub drums: bool,
+    pub look: NoteLook,
+    pub pen: feel::Pen,
 }
 impl Default for Tools {
     fn default() -> Self {
@@ -448,6 +469,8 @@ impl Default for Tools {
             ghosted: false,
             others: vec![],
             drums: true,
+            look: NoteLook::default(),
+            pen: Default::default(),
         }
     }
 }
@@ -485,6 +508,7 @@ impl Tools {
             others: std::mem::take(&mut self.others),
             open: from.open,
             focus: from.focus,
+            look: from.look.clone(),
             steps: Steps {
                 length: from.steps.length,
                 velocity: from.steps.velocity,
@@ -561,6 +585,11 @@ fn joined(a: &Note, b: &Note) -> Note {
     out
 }
 
+/// The key in a list of them at a tick.
+pub(super) fn key_among(all: &[(u32, Option<ProjectKey>)], tick: u32) -> Option<ProjectKey> {
+    let i = all.partition_point(|k| k.0 <= tick).max(1) - 1;
+    all.get(i).and_then(|k| k.1)
+}
 /// Notes that take over from each other: those on one row of one clip.
 fn voice(n: &Note) -> (u8, u16) {
     (n.key, n.ops.layer)
@@ -737,7 +766,7 @@ impl Roll {
     }
     /// The notes with new ones in some places. Says how many changed, and how
     /// many met on the same start and key.
-    fn retouched(&self, new: Vec<(usize, Note)>, what: &str) -> Result<Edit> {
+    pub(super) fn retouched(&self, new: Vec<(usize, Note)>, what: &str) -> Result<Edit> {
         let end = new.iter().map(|(_, n)| n.tick as u64 + n.len as u64).max();
         ensure!(
             end.unwrap_or(0) <= (MAX_BARS * BAR) as u64,
@@ -802,7 +831,7 @@ impl Roll {
         };
         let last = (x, y);
         Some(match self.tools.tool {
-            Tool::Plain => return None,
+            Tool::Plain | Tool::Pitch | Tool::Vibrato => return None,
             Tool::Time => {
                 self.cursor.0 = self.marks(tick, tick).0.min(self.last_line());
                 Drag::Time {
@@ -1499,6 +1528,14 @@ impl Roll {
             }
             Act::Ghosts => t.ghosted = !t.ghosted,
             Act::Drums => t.drums = !t.drums,
+            Act::PitchGrain => {
+                let all = feel::Grain::ALL;
+                let at = all.iter().position(|g| *g == t.pen.grain).unwrap_or(0);
+                t.pen.grain = all[round(at, d, all.len())];
+            }
+            Act::GlideLength => t.pen.glide = number(t.pen.glide.into(), 5, 5, 100) as u8,
+            Act::VibratoRate => t.pen.rate = number(t.pen.rate.into(), 5, 5, 200) as u16,
+            Act::VibratoDepth => t.pen.depth = number(t.pen.depth.into(), 5, 5, 1200) as u16,
             _ => {}
         }
         self.refold();
@@ -1625,6 +1662,19 @@ impl Roll {
                 Ok(Some(self.edit(all.collect(), &label)))
             }
             Act::Rest | Act::Tie | Act::Back => self.step_key(act),
+            Act::Glide => {
+                let all = self.glide()?;
+                self.retouched(all, "Glide to the next note").map(Some)
+            }
+            Act::Vibrato => {
+                let (all, whole) = self.vibrato(d < 0)?;
+                let what = if d < 0 { "Straight pitch" } else { "Vibrato" };
+                let mut edit = self.retouched(all, what)?;
+                if !whole {
+                    edit.label += "   •   As far as 512 points go";
+                }
+                Ok(Some(edit))
+            }
             act => {
                 self.set(act, d);
                 Ok(None)
@@ -1694,6 +1744,8 @@ impl Roll {
                 let any = t.starts || t.ends || t.lengths;
                 (!any).then_some("Choose starts, ends or lengths first")
             }
+            Act::Glide => self.pen_refusal(true),
+            Act::Vibrato => self.pen_refusal(false),
             Act::RowMute => {
                 let none = !self.notes.iter().any(|n| n.key == key);
                 none.then_some("No notes on this row")

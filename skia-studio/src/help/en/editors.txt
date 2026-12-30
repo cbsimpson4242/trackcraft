@@ -176,7 +176,7 @@ Choose the key from a list by typing, such as D Dorian. A key change lies in the
 
 # page.piano
 title: Piano roll
-see: page.velocity, page.note-tools, page.tools, page.layers, page.event-curves, page.expression, page.operators, page.step-input, page.note-detail, page.instruments
+see: page.velocity, page.note-tools, guide.note-colors, page.tools, page.layers, page.event-curves, page.expression, page.operators, page.step-input, page.note-detail, page.instruments
 The notes of one clip: keys from bottom to top, time from left to right. It opens on the Notes tab for a track with an instrument, and shows the selected clip or the chosen slot of the launcher.
 With the draw tool, drag on an empty place to write a note; its length follows the pointer. Drag a note to move it, drag its end to change its length, and right-click it to delete it. With the select tool the same drag frames several notes. Ctrl switches between the two while it is held.
 On the keyboard there is a note cursor. The arrows move it, <notes.insert> writes a note there, and <notes.next> goes from one note to the next. Ctrl with the arrows moves the selected notes, Alt changes their length and velocity, and Shift makes a selection or finer steps.
@@ -207,16 +207,35 @@ see: page.piano, page.note-detail, page.track-midi, page.modulation
 Curves for single notes: pitch, pressure, timbre, gain and pan, from the beginning of a note to its end. Two notes of a chord can bend in different directions.
 Select notes, then choose a lane with <notes.lane-next>. Draw in the lane, drag its points, Ctrl+drag to choose several, and right-click to remove one. Keyboards that send expression for every note record these curves by themselves.
 Pressure and timbre do nothing until the instrument or a modulator uses them.
+## Pitch on the notes
+Pitch can be drawn on the notes as well. The points are those of the pitch lane, so both always show the same. The pens for it are on the Draw page of the [page.note-tools|note tools].
+- With the pitch pen, click a note to choose it, then click it again to add a point. Drag points in time and pitch, frame several from an empty place, and right-click one to remove it. Alt+drag from a note to a later one lets it glide there.
+- With the vibrato pen, drag along a note. “Vibrato rate” and “Vibrato depth” say how fast and how far it swings. With Alt the pitch becomes a straight line there.
+- “Pitch goes to” chooses where points land: on notes of the [page.key|key], on semitones, or on steps of 50, 10 or 1 cent. It counts in the lane as well. Shift leaves the steps for one drag.
+While a pen is in hand, the keys for points work without the lane: <notes.point-add> adds one, <notes.point-next> goes to the next, <notes.point-raise> raises it by a step and <notes.point-later> moves it. “Glide to next note” and “Write vibrato” draw on all selected notes at once, the vibrato from the chosen point on.
 ! notes.lane-* notes.point-* notes.curve-* notes.pitch-*
 
 # page.note-tools
 title: Note tools
 see: page.piano, page.velocity, page.key, page.step-input
-A page beside the piano roll with everything that works on many notes at once: cutting and joining, chords, velocities, quantize, keys, and what the roll shows. Its pages are Edit, Velocity, Quantize, Key, Steps and View.
+A page beside the piano roll with everything that works on many notes at once: cutting and joining, chords, velocities, quantize, keys, and what the roll shows. Its pages are Edit, Velocity, Quantize, Key, Steps, View and Draw.
 Most tools work on the selected notes, or on all notes if none is selected. While the page has the keys, Up and Down choose a row, Left and Right change it, and every tool also has a letter. <tools.leave> gives the keys back to the notes without closing the page.
 Quantize moves notes toward lines of a grid. Less strength keeps some of the playing, and “Leave within” spares notes that are close already. “Show result” outlines the new places before anything is changed.
 ! notes.tools
 ! tools.*
+
+# guide.note-colors
+title: Colors of notes
+see: page.piano, page.note-tools, page.layers, page.tools
+Notes have the color of their clip or track. They can show something else instead: the channel that they are sent on, their pitch class, how hard they are played, or the layer, the pad or the zone that plays them.
+<view.note-colors> goes to the next way and <view.note-colors-back> to the one before. The View page of the [page.note-tools|note tools] has the same as “Colors”. The choice counts for the piano roll and for every small picture of notes: in clips, in the launcher and in the lanes of takes. Each window keeps its own, and nothing in the project changes.
+- Channel: the channel of the MIDI output of the track, or the one that its note effects “To channel” send the note to.
+- Pitch: C is always the same color, in every octave.
+- Velocity: soft notes have a cool color and loud ones a warm one.
+- Layer or pad: the first layer, pad, sample zone or slice that takes the note. Notes that none of them takes are gray, and so are all notes of a track without any.
+## Names of the colors
+A line above the notes names the colors that are there. A click on it goes to the next way, and a right click to the one before. “Names of colors” on the View page hides the line.
+! view.note-colors view.note-colors-back
 
 # page.step-input
 title: Step input

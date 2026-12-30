@@ -1628,7 +1628,7 @@ fn note_tools(r: &mut Rows) {
     r.add("tools.lower", &["Left"], "Lower tool setting", "Lower the setting on the marked row, or go back one choice", n(Act::Turn, -1));
     r.add("tools.use", &["Enter", "Keypad Enter"], "Use marked tool", "Do what the marked row says", n(Act::Use, 1));
     r.add("tools.use-back", &["Shift+Enter", "Shift+Keypad Enter"], "Lower marked tool", "Lower the marked row, like a right click", n(Act::Use, -1));
-    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view"];
+    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view", "Note tools: draw"];
     for (page, name) in NAMES.iter().enumerate() {
         r.section(name, Context::NoteTools, 0);
         for i in ITEMS.iter().filter(|i| i.page == page) {

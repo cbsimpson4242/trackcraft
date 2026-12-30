@@ -8,6 +8,10 @@
 use super::*;
 use crate::session::expression::{read, Lane, Point, LIFE};
 
+#[path = "pitch.rs"]
+mod pitch;
+pub use pitch::{Grain, Pen};
+
 /// Distance in which the pointer finds a point.
 const NEAR: f32 = 7.;
 /// Distance between points of a line drawn by hand.
@@ -60,14 +64,29 @@ struct Draft {
 }
 enum Hold {
     /// Points carried by the one at the pointer.
-    Move { at: Spot, value: i16 },
+    Move {
+        at: Spot,
+        value: i16,
+    },
     /// A line drawn by hand, up to the last place.
-    Draw { last: (f64, i16) },
+    Draw {
+        last: (f64, i16),
+    },
     /// A frame around points, from one corner to the other, added to these.
     Frame {
         from: (f32, f32),
         to: (f32, f32),
         keep: Vec<Spot>,
+    },
+    /// From a time of a note to a later note, or waves along notes. Both are
+    /// drawn on the notes.
+    Glide {
+        note: usize,
+        from: u16,
+    },
+    Wave {
+        from: f64,
+        flat: bool,
     },
     /// A key is held.
     Keys,
@@ -75,6 +94,8 @@ enum Hold {
 #[derive(Default)]
 pub struct Feel {
     pub lane: Option<Lane>,
+    /// The points on the notes were touched last, and not those of the lane.
+    over: bool,
     span: usize,
     chosen: Vec<Spot>,
     draft: Vec<Draft>,
@@ -85,6 +106,8 @@ pub struct Feel {
     origin: Vec<(usize, u16, u16)>,
     /// Steps of a held key so far, as ticks, value and scale.
     stepped: (f64, i32),
+    /// Notes of the key that chosen points of pitch go up.
+    climbed: i32,
     scaled: f32,
     /// Ticks that a line drawn by hand has gone over so far.
     cover: (f64, f64),
@@ -97,7 +120,14 @@ impl Feel {
     /// Corners of the frame that is being drawn, in pixels.
     pub fn frame(&self) -> Option<[(f32, f32); 2]> {
         match &self.hold {
-            Some(Hold::Frame { from, to, .. }) => Some([*from, *to]),
+            Some(Hold::Frame { from, to, .. }) if !self.over => Some([*from, *to]),
+            _ => None,
+        }
+    }
+    /// The same on the notes.
+    pub fn frame_over(&self) -> Option<[(f32, f32); 2]> {
+        match &self.hold {
+            Some(Hold::Frame { from, to, .. }) if self.over => Some([*from, *to]),
             _ => None,
         }
     }
@@ -111,6 +141,7 @@ impl Feel {
         self.origin.clear();
         self.hold = None;
         self.moved = false;
+        self.climbed = 0;
     }
 }
 
@@ -139,7 +170,10 @@ impl Roll {
         let v = low as f32 + share.clamp(0., 1.) * (high - low) as f32;
         let v = match self.feel.lane {
             // Whole semitones are easy to find, and Shift or Alt leaves them.
-            Some(Lane::Pitch) if self.snap && !self.mods.fine() => (v / 100.).round() * 100.,
+            Some(Lane::Pitch) => {
+                let first = self.feel_notes().first().copied();
+                return first.map_or(0, |i| self.pitch_fit(i, 0, v));
+            }
             _ => v,
         };
         self.feel.lane.map_or(0, |l| l.fit(v))
@@ -159,16 +193,11 @@ impl Roll {
         if let Some(d) = self.feel.draft.iter().find(|d| d.note == note) {
             return d.points.clone();
         }
-        let lane = self.feel.lane.unwrap_or(Lane::Pitch);
-        if let Some(points) = self.cast_curve(note, lane) {
-            return points;
-        }
-        let n = self.notes.get(note);
-        n.map_or(vec![], |n| n.expression.points(lane))
+        self.kept_curve(note, self.feel_lane().unwrap_or(Lane::Pitch))
     }
     /// The pitch of a note over its life, for drawing it on the note.
     pub fn feel_pitch(&self, note: usize) -> Vec<Point> {
-        if self.feel.lane == Some(Lane::Pitch) {
+        if self.feel_lane() == Some(Lane::Pitch) {
             return self.feel_curve(note);
         }
         let n = self.notes.get(note);
@@ -240,6 +269,10 @@ impl Roll {
         if self.feel.lane.is_none() {
             return;
         }
+        if self.feel_lane() != self.feel.lane {
+            self.feel.chosen.clear();
+        }
+        self.feel.over = false;
         if self.feel_notes().is_empty() {
             // The note under the pointer in time comes to hand.
             let tick = self.frame(grid).tick(x);
@@ -250,23 +283,7 @@ impl Roll {
             self.only(i);
         }
         if let Some(spot) = self.feel_near(&area, grid, x, y) {
-            let on = self.feel.chosen.contains(&spot);
-            if self.mods.add() && on {
-                self.feel.chosen.retain(|s| *s != spot);
-                return;
-            }
-            if !on && !self.mods.add() {
-                self.feel.chosen.clear();
-            }
-            if !on {
-                self.feel.chosen.push(spot);
-            }
-            let value = self.feel_curve(spot.0);
-            let value = value.iter().find(|p| p.0 == spot.1).map_or(0, |p| p.1);
-            let notes: Vec<_> = self.feel.chosen.iter().map(|s| s.0).collect();
-            self.feel_take(notes);
-            self.feel.hold = Some(Hold::Move { at: spot, value });
-            return;
+            return self.feel_grab(spot);
         }
         if self.mods.ctrl {
             let keep = if self.mods.shift {
@@ -287,6 +304,25 @@ impl Roll {
         self.feel.chosen.clear();
         self.feel.hold = Some(Hold::Draw { last: at });
         self.feel_draw(at, at, grid);
+    }
+    /// Take hold of a point, or let go of a chosen one.
+    fn feel_grab(&mut self, spot: Spot) {
+        let on = self.feel.chosen.contains(&spot);
+        if self.mods.add() && on {
+            self.feel.chosen.retain(|s| *s != spot);
+            return;
+        }
+        if !on && !self.mods.add() {
+            self.feel.chosen.clear();
+        }
+        if !on {
+            self.feel.chosen.push(spot);
+        }
+        let value = self.feel_curve(spot.0);
+        let value = value.iter().find(|p| p.0 == spot.1).map_or(0, |p| p.1);
+        let notes: Vec<_> = self.feel.chosen.iter().map(|s| s.0).collect();
+        self.feel_take(notes);
+        self.feel.hold = Some(Hold::Move { at: spot, value });
     }
     /// Replace what lies between two places with a straight line.
     fn feel_draw(&mut self, from: (f64, i16), to: (f64, i16), grid: Area) {
@@ -359,7 +395,11 @@ impl Roll {
     }
     pub(super) fn feel_motion(&mut self, area: Area, grid: Area, x: f32, y: f32) {
         let tick = self.frame(grid).tick(x);
-        let value = self.feel_value(&area, y);
+        let over = self.feel_over();
+        let value = match &self.feel.hold {
+            Some(Hold::Move { at, .. }) if over => self.over_value(grid, *at, y),
+            _ => self.feel_value(&area, y),
+        };
         match self.feel.hold.take() {
             Some(Hold::Draw { last }) => {
                 let far = (x - self.frame(grid).x(last.0)).abs() >= APART;
@@ -384,7 +424,10 @@ impl Roll {
                 let mut chosen = keep.clone();
                 for i in self.feel_notes() {
                     for p in self.feel_curve(i) {
-                        let at = (f.x(self.feel_tick(i, p.0)), self.feel_y(&area, p.1));
+                        let at = match over {
+                            true => self.pitch_spot(&f, i, p),
+                            false => (f.x(self.feel_tick(i, p.0)), self.feel_y(&area, p.1)),
+                        };
                         let inside = (l..=r).contains(&at.0) && (t..=b).contains(&at.1);
                         if inside && !chosen.contains(&(i, p.0)) {
                             chosen.push((i, p.0));
@@ -395,13 +438,18 @@ impl Roll {
                 let to = (x, y);
                 self.feel.hold = Some(Hold::Frame { from, to, keep });
             }
+            Some(hold @ (Hold::Glide { .. } | Hold::Wave { .. })) => {
+                self.over_motion(&hold, grid, x, y);
+                self.feel.hold = Some(hold);
+            }
             other => self.feel.hold = other,
         }
     }
     /// Put the chosen points so far from where they were. They keep their
     /// order with the others, and the ends of the note hold them.
     fn feel_move(&mut self, ticks: f64, value: i32) {
-        let lane = self.feel.lane.unwrap_or(Lane::Pitch);
+        let lane = self.feel_lane().unwrap_or(Lane::Pitch);
+        let climbed = self.feel.climbed;
         // Counted from the start of the gesture, whose spots are these.
         let chosen: Vec<Spot> = if self.feel.moved {
             self.feel.origin.iter().map(|o| (o.0, o.2)).collect()
@@ -441,7 +489,14 @@ impl Roll {
                     }
                     let to = (p.0 as i32 + shift) as u16;
                     news.push((d.note, to, p.0));
-                    (to, lane.fit((p.1 as i32 + value) as f32))
+                    let n = &self.notes[d.note];
+                    let tick = n.tick + (to as f64 / LIFE as f64 * n.len as f64) as u32;
+                    let key = tools::key_among(&self.tools.keys, tick);
+                    let from = match key.filter(|_| climbed != 0) {
+                        Some(k) => pitch::stepped(&k, n.key, p.1.into(), climbed),
+                        None => p.1 as i32 + climbed * 100,
+                    };
+                    (to, lane.fit((from + value) as f32))
                 })
                 .collect();
         }
@@ -452,7 +507,7 @@ impl Roll {
     /// End the gesture. Returns a change only if a curve differs.
     pub(super) fn feel_release(&mut self) -> Option<Edit> {
         let hold = self.feel.hold.take()?;
-        let lane = self.feel.lane?;
+        let lane = self.feel_lane()?;
         if matches!(hold, Hold::Frame { .. }) || !self.feel.moved {
             self.feel.drop();
             return None;
@@ -473,7 +528,12 @@ impl Roll {
             notes[d.note].expression.draw(lane, points);
         }
         let changed = notes.iter().zip(&self.notes).filter(|(a, b)| a != b);
-        let label = format!("{} drawn for {}", lane.name(), plural(changed.count()));
+        let what = match hold {
+            Hold::Glide { .. } => "Glide",
+            Hold::Wave { flat: false, .. } => "Vibrato",
+            _ => lane.name(),
+        };
+        let label = format!("{what} drawn for {}", plural(changed.count()));
         let kept = |s: &Spot| {
             let points = notes[s.0].expression.curves.points(lane);
             points.is_some_and(|p| p.iter().any(|p| p.0 == s.1))
@@ -523,7 +583,7 @@ impl Roll {
         if way.views() {
             return None;
         }
-        if self.feel.lane.is_none() {
+        if self.feel_lane().is_none() {
             return Some("Show the expression lane first");
         }
         let shown = self.feel_notes();
@@ -544,6 +604,7 @@ impl Roll {
         match way {
             Way::Lane(d) => {
                 self.feel.forget();
+                self.feel.over = false;
                 // Hidden, then every lane in turn.
                 let at = self.feel.lane.map_or(0, |l| l as i8 + 1);
                 let n = Lane::ALL.len() as i8 + 1;
@@ -559,8 +620,7 @@ impl Roll {
             _ => {}
         }
         let lane = self
-            .feel
-            .lane
+            .feel_lane()
             .context("Show the expression lane first. K goes through its lanes")?;
         let shown = self.feel_notes();
         ensure!(!shown.is_empty(), "Select notes first");
@@ -647,15 +707,22 @@ impl Roll {
                 self.feel_begin()?;
                 let (mut time, mut value) = self.feel.stepped;
                 let (low, high) = self.feel_range();
-                let big = match lane {
-                    Lane::Pitch => 100,
-                    _ => ((high as i32 - low as i32) / 20).max(1),
+                let grain = self.tools.pen.grain;
+                let (big, fine) = match lane {
+                    Lane::Pitch => (grain.step(), grain.fine()),
+                    _ => {
+                        let big = ((high as i32 - low as i32) / 20).max(1);
+                        (big, (big / 20).max(1))
+                    }
                 };
                 match way {
                     Way::Shift(d) => time += d as f64 * self.grid as f64 / 4.,
                     Way::ShiftFine(d) => time += (d as i32 * FINE) as f64,
+                    Way::Raise(d) if lane == Lane::Pitch && grain == Grain::Key => {
+                        self.feel.climbed += d as i32
+                    }
                     Way::Raise(d) => value += d as i32 * big,
-                    Way::RaiseFine(d) => value += d as i32 * (big / 20).max(1),
+                    Way::RaiseFine(d) => value += d as i32 * fine,
                     _ => {}
                 }
                 self.feel.stepped = (time, value);
@@ -713,7 +780,7 @@ impl Roll {
     }
     /// What the lane has to say about the chosen points.
     pub fn feel_says(&self) -> Option<String> {
-        let lane = self.feel.lane?;
+        let lane = self.feel_lane()?;
         let spot = self.feel.chosen.last();
         let Some(&(i, t)) = spot.filter(|s| s.0 < self.notes.len()) else {
             let n = self.feel_notes().len();

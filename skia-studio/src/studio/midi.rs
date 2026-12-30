@@ -1214,7 +1214,12 @@ impl Studio {
                     "Finish recording or launching before editing"
                 );
                 self.roll_sync();
-                let frame = self.midi.roll.frame(self.roll_grid());
+                let grid = self.roll_grid();
+                if self.midi.roll.pen_in_hand() && !self.midi.roll.mods.ctrl {
+                    let gone = self.midi.roll.over_erase(grid, x, y);
+                    return gone.map_or(Ok(()), |edit| self.roll_apply(edit));
+                }
+                let frame = self.midi.roll.frame(grid);
                 match self.midi.roll.touch(&frame, x, y) {
                     Some((i, _)) => self.roll_apply(self.midi.roll.erase(i)),
                     None => Ok(()),

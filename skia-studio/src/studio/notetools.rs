@@ -358,6 +358,8 @@ impl Studio {
                 true => Err(anyhow::anyhow!("No other track has notes")),
                 false => self.show_list(Scope::Ghosts),
             },
+            Act::Tint => self.note_tint(d.into()),
+            Act::Legend => self.note_legend(),
             Act::RowHear => {
                 let velocity = self.midi.velocity;
                 self.tools_ring(&[(self.midi.roll.cursor.1, velocity)]);

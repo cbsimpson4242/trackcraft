@@ -482,6 +482,7 @@ struct Shell {
     board: Option<curves::Board>,
     sketch: displays::Sketch,
     tools: displays::InHand,
+    look: notelook::NoteLook,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
     scale: f32,
@@ -850,6 +851,7 @@ impl Studio {
         swap(&mut self.desk.board, &mut o.board);
         swap(&mut self.desk.sketch, &mut o.sketch);
         self.trade_tools(&mut o.tools);
+        swap(&mut self.midi.roll.tools.look, &mut o.look);
         swap(self.desk.holds(), &mut o.held);
         swap(&mut self.playing.panel, &mut o.piano);
         swap(&mut self.prefs.shown, &mut o.scale);
@@ -2915,6 +2917,9 @@ impl Studio {
                 .filter(|s| **s != displays::Sketch::default())
                 .cloned(),
             tools: Some(w.shell.tools).filter(|t| *t != displays::InHand::default()),
+            look: Some(&w.shell.look)
+                .filter(|l| **l != notelook::NoteLook::default())
+                .cloned(),
             panels: w.panes.iter().map(Pane::plan).collect(),
         });
         let out = all.collect();
@@ -2951,6 +2956,7 @@ impl Studio {
         let mut board = main.shell.board.take();
         let sketch = main.shell.sketch.clone();
         let tools = main.shell.tools;
+        let look = main.shell.look.clone();
         let mut reads = main.shell.help.take().filter(|_| new);
         let scale = main.shell.scale;
         let others = self.windows.list.iter_mut();
@@ -2976,6 +2982,7 @@ impl Studio {
             w.shell.scale = scale;
             w.shell.sketch = g.sketch.clone().unwrap_or_else(|| sketch.clone());
             w.shell.tools = g.tools.unwrap_or(tools);
+            w.shell.look = g.look.clone().unwrap_or_else(|| look.clone());
             w.shell.help = g.help.as_ref().map(help::Panel::again).or(reads.take());
             if let Some((_, size, place)) = &was {
                 (w.size, w.place) = (*size, *place);

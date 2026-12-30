@@ -179,7 +179,7 @@ const KEYS: [Line; 58] = [
 fn put(d: &mut Draw<'_>, part: Part, a: Area) {
     d.hit(Action::Roll(part), a.x, a.y, a.w, a.h);
 }
-fn note_face(c: u32, velocity: u8) -> u32 {
+pub(crate) fn note_face(c: u32, velocity: u8) -> u32 {
     let v = velocity as f32 / 127.;
     mix(mix(WELL, c, note_floor()), mix(c, LIFT, 0.22), v)
 }
@@ -246,6 +246,15 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         h: lane_h,
     };
     let top = y + 3. + HEADING;
+    let words = Area {
+        x,
+        y: top,
+        w: gw,
+        h: legend::HEIGHT,
+    };
+    let look = v.studio.note_look();
+    let named = look.legend && look.tint != Tint::Clip && lane.y - top > 5. * words.h;
+    let top = if named { top + words.h + 1. } else { top };
     let wave = Area {
         x,
         y: top,
@@ -296,6 +305,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     overlay(d, roll, &f);
     playhead(d, roll, &f, grid, v.playing);
+    if named {
+        legend::draw(d, v, words, c);
+    }
     keyboard(d, v, &f, c, drums, root);
     let head = Area {
         x,
@@ -534,6 +546,7 @@ fn loops(d: &mut Draw<'_>, roll: &Roll, f: &Frame, c: u32) {
 }
 fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool) {
     let roll = v.roll;
+    let inks = layers::Inks::new(v, c);
     let own = roll.deck().own;
     let a = f.area;
     d.clip(a.x, a.y, a.w, a.h);
@@ -556,7 +569,7 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool) {
             }
             let n = roll.shown(i);
             if seen(&n) {
-                let c = layers::ink(v, &n, c);
+                let c = inks.of(&n);
                 let zone = hover.filter(|h| h.0 == i).map(|h| h.1);
                 match f.is_hit(&n) {
                     true => notetools::hit(d, f, &n, c, on, zone.is_some()),
@@ -567,44 +580,23 @@ fn notes(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, c: u32, drums: bool) {
         }
     }
     if let Some(n) = roll.ghost() {
-        let c = layers::ink(v, &n, c);
+        let c = inks.of(&n);
         match f.is_hit(&n) && !f.drums {
             true => notetools::hit(d, f, &n, c, true, false),
             false => note(d, f, &n, notetools::named(roll, &n), c, drums, true, None),
         }
     }
-    if f.row >= 8. && !f.drums {
+    let hand = roll.pen_notes();
+    if (f.row >= 8. || !hand.is_empty()) && !f.drums {
         for i in 0..roll.notes().len() {
             let n = roll.shown(i);
             if seen(&n) && !f.is_hit(&n) {
-                bend(d, roll, f, i, &n);
+                pitch::bend(d, roll, f, i, &n, hand.contains(&i));
             }
         }
     }
+    pitch::points(d, roll, f, &hand);
     d.restore();
-}
-/// What a note does with its pitch, over the rows it goes through. A semitone
-/// is a row.
-fn bend(d: &mut Draw<'_>, roll: &Roll, f: &Frame, i: usize, n: &Note) {
-    let points = roll.feel_pitch(i);
-    if points.iter().all(|p| p.1 == 0) {
-        return;
-    }
-    let (x, w) = f.bar(n);
-    let middle = f.y(n.key as i32) + f.row / 2.;
-    let place = |p: &(u16, i16)| {
-        let t = p.0 as f32 / u16::MAX as f32;
-        (x + t * w, middle - p.1 as f32 / 100. * f.row)
-    };
-    let ends = [(0, points[0].1), (u16::MAX, points[points.len() - 1].1)];
-    let first = ends.iter().take(1);
-    let way = first.chain(&points).chain(ends.iter().skip(1));
-    let way: Vec<_> = way.map(place).collect();
-    for (ink, wide) in [(INK, 3.5), (HOT, 1.5)] {
-        for s in way.windows(2) {
-            d.line(s[0].0, s[0].1, s[1].0, s[1].1, wide, ink);
-        }
-    }
 }
 /// The curves of the selected notes in the lane that is shown.
 fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing: bool) {
@@ -655,7 +647,7 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         );
     }
     for &i in &shown {
-        let points = roll.feel_curve(i);
+        let points = roll.lane_curve(i);
         let Some((first, last)) = points.first().zip(points.last()) else {
             continue;
         };
@@ -670,46 +662,16 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         // Crowded points of a recording stay a line until there is room.
         let room = (ends[1].0 - ends[0].0) / points.len() as f32;
         for p in &points {
-            let on = roll.feel_chosen((i, p.0));
+            let on = roll.lane_chosen((i, p.0));
             if room < 5. && !on {
                 continue;
             }
             let (x, y) = place(*p);
-            let (x, y) = (d.px(x), d.py(y));
-            let size = if on { 4. } else { 3. };
-            let (w, h) = ((2. * size) * ux, (2. * size) * uy);
-            d.rect(
-                x - w / 2.,
-                y - h / 2.,
-                w,
-                h,
-                0.,
-                if on { HOT } else { TEXT },
-            );
-            d.rect(
-                x - w / 2. + ux,
-                y - h / 2. + uy,
-                w - 2. * ux,
-                h - 2. * uy,
-                0.,
-                INK,
-            );
-            if on {
-                d.rect(x - ux, y - uy, 2. * ux, 2. * uy, 0., HOT);
-            }
+            pitch::point(d, x, y, on);
         }
     }
-    if let Some([p, q]) = roll.feel.frame() {
-        let (l, r) = (d.px(p.0.min(q.0)), d.px(p.0.max(q.0)));
-        let (t, b) = (d.py(p.1.min(q.1)), d.py(p.1.max(q.1)));
-        for (x, y, w, h) in [
-            (l, t, r - l, uy),
-            (l, b - uy, r - l, uy),
-            (l, t, ux, b - t),
-            (r - ux, t, ux, b - t),
-        ] {
-            d.rect(x, y, w, h, 0., TEXT);
-        }
+    if let Some(corners) = roll.feel.frame() {
+        pitch::frame(d, corners);
     }
     d.restore();
 }
@@ -831,6 +793,7 @@ fn note(
 
 fn velocities(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
     let (roll, playing) = (v.roll, v.playing);
+    let inks = layers::Inks::new(v, c);
     let (ux, uy) = d.unit();
     // The strip for fingers takes some height, and then the buttons need this.
     if !room::on() || a.h >= 46. {
@@ -866,7 +829,7 @@ fn velocities(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
         let n = roll.shown(i);
         if seen(&n) {
             let (x, top) = bar(d, &n);
-            let ink = note_face(layers::ink(v, &n, c), n.velocity);
+            let ink = note_face(inks.of(&n), n.velocity);
             let ink = if roll.picked(i) { TEXT } else { ink };
             d.rect(x, top, 2. * ux, base - top, 0., ink);
         }
@@ -890,7 +853,7 @@ fn velocities(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
             if on {
                 flag(d, (x, top));
             } else {
-                let ink = mix(note_face(layers::ink(v, &n, c), n.velocity), LIFT, 0.3);
+                let ink = mix(note_face(inks.of(&n), n.velocity), LIFT, 0.3);
                 d.rect(x, top, 6. * ux, 3. * uy, 0., ink);
             }
         }
@@ -1374,6 +1337,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         )
     };
     match part {
+        Part::Grid if roll.pen_in_hand() => {
+            let says = roll.feel_says().filter(|_| roll.feel.holding());
+            says.unwrap_or_else(|| notetools::hand(roll).into())
+        }
         Part::Grid | Part::Keyboard | Part::Velocity | Part::Release if roll.holding() => {
             match roll.focus() {
                 Some(n) => tell(n),

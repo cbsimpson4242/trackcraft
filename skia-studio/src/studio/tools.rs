@@ -299,7 +299,9 @@ impl Studio {
                 Hand::Time => Tool::Time,
                 Hand::Knife => Tool::Knife,
                 Hand::Eraser => Tool::Eraser,
-                Hand::Glue | Hand::Stretch | Hand::Stamp => return None,
+                Hand::Glue | Hand::Stretch | Hand::Stamp | Hand::Pitch | Hand::Vibrato => {
+                    return None
+                }
             },
         })
     }
