@@ -588,7 +588,7 @@ impl Strike {
     pub fn bend(&mut self, at: u64, semitones: f32) {
         let (gained, rate, since) = self.bend;
         let gained = gained + (at - since) as f64 * rate;
-        self.bend = (gained, 2f64.powf(semitones as f64 / 12.) - 1., at);
+        self.bend = (gained, 2f64.xpowf(semitones as f64 / 12.) - 1., at);
     }
 }
 
@@ -626,14 +626,14 @@ pub(crate) fn drum(key: u8, i: u64) -> f32 {
     let t = i as f32 / RATE as f32;
     let hiss = || (noise(i + 1, key) - noise(i, key)) * 0.5;
     match key {
-        35 | 36 => (TAU * (49. * t + 2.4 * (1. - (-52. * t).exp()))).sin() * 1.4,
-        38 | 40 => (TAU * 185. * t).sin() * (-14. * t).exp() * 0.6 + noise(i, key) * 0.55,
+        35 | 36 => (TAU * (49. * t + 2.4 * (1. - (-52. * t).xexp()))).xsin() * 1.4,
+        38 | 40 => (TAU * 185. * t).xsin() * (-14. * t).xexp() * 0.6 + noise(i, key) * 0.55,
         37 | 39 => noise(i, key) * 0.8,
         42 | 44 | 46 | 49 | 51 | 52 | 53 | 55 | 57 | 59 => hiss() * 0.8,
         _ => {
             // Toms and other pads follow the key.
-            let hz = 110. * 2f32.powf((key as f32 - 45.) / 12.);
-            (TAU * hz * (t + 0.012 * (1. - (-40. * t).exp()))).sin()
+            let hz = 110. * 2f32.xpowf((key as f32 - 45.) / 12.);
+            (TAU * hz * (t + 0.012 * (1. - (-40. * t).xexp()))).xsin()
         }
     }
 }
@@ -658,11 +658,11 @@ struct Pitch {
 impl Pitch {
     fn new(s: &Strike, (ratio, skip): (f64, f64)) -> Self {
         Self {
-            delta: 440. * 2f64.powf((s.key as f64 - 69.) / 12.) / RATE as f64,
+            delta: 440. * 2f64.xpowf((s.key as f64 - 69.) / 12.) / RATE as f64,
             ratio,
             skip,
-            tuning: 2f64.powf(s.expression.cents as f64 / 1200.),
-            bend: 2f64.powf(s.expression.slide as f64 / 1200.) - 1.,
+            tuning: 2f64.xpowf(s.expression.cents as f64 / 1200.),
+            bend: 2f64.xpowf(s.expression.slide as f64 / 1200.) - 1.,
             duration: s.glide.max(1) as f64,
             pan: s.expression.pan as f32 / 100.,
             line: s.expression.curves.line(Lane::Pitch),
@@ -723,7 +723,7 @@ impl<'a> Tone<'a> {
             inside: seq.inside,
             stretch: (seq.release as f32 / 40.).clamp(0.25, 4.),
             root: seq.sample.map_or(60, |s| s.root) as f64,
-            interval: 2f64.powf(seq.osc_interval as f64 / 12.),
+            interval: 2f64.xpowf(seq.osc_interval as f64 / 12.),
             mix: seq.osc_mix as f32 / 100.,
             fm: seq.fm as f32,
             moving: None,
@@ -750,7 +750,7 @@ impl<'a> Tone<'a> {
     fn cue(&self, key: u8) -> (f64, f64) {
         match self.seq.pad(key).filter(|_| self.kit()) {
             Some(p) => (1., p.0 as f64),
-            None => (2f64.powf((key as f64 - self.root) / 12.), 0.),
+            None => (2f64.xpowf((key as f64 - self.root) / 12.), 0.),
         }
     }
     /// Bound what the notes add up to. Pads add up to the recording they were
@@ -759,7 +759,7 @@ impl<'a> Tone<'a> {
         if self.kit() {
             x
         } else {
-            x.tanh()
+            x.xtanh()
         }
     }
     /// Longest time a note can ring after its gate.
@@ -819,7 +819,7 @@ impl<'a> Tone<'a> {
                 let frames = (self.source.len() / 2) as f64;
                 // Bent down, it lasts longer.
                 let line = s.expression.curves.line(Lane::Pitch);
-                let low = line.map_or(1., |l| (l.lowest() as f64 / 1200.).exp2().min(1.));
+                let low = line.map_or(1., |l| (l.lowest() as f64 / 1200.).xexp2().min(1.));
                 end.min(s.start + (frames / self.cue(s.key).0 / low).ceil() as u64)
             }
         }
@@ -935,7 +935,7 @@ impl<'a> Tone<'a> {
         let x = match self.kind {
             Instrument::Drums => {
                 let t = i as f32 / RATE as f32;
-                env *= (-decay(s.key) / s.stretch * t).exp() * 0.7;
+                env *= (-decay(s.key) / s.stretch * t).xexp() * 0.7;
                 [drum(s.key, i); 2]
             }
             kind => {
@@ -948,7 +948,7 @@ impl<'a> Tone<'a> {
                 if kind == Instrument::Synth {
                     let phase = time * p.delta;
                     let aux = if fm > 0. || mix > 0. {
-                        (second(phase) * std::f64::consts::TAU).sin() as f32
+                        (second(phase) * std::f64::consts::TAU).xsin() as f32
                     } else {
                         0.
                     };

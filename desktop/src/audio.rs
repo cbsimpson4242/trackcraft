@@ -62,6 +62,8 @@ mod note_tools_tests;
 #[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
+pub(crate) mod same_tests;
+#[cfg(test)]
 pub(crate) mod size_tests;
 #[cfg(test)]
 mod rows_tests;
@@ -93,6 +95,7 @@ mod crew;
 pub mod curves;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
+pub mod exact;
 mod graph;
 mod guests;
 mod handover;

@@ -7,6 +7,7 @@
 //! filter, whose loops always lose a little, so each falls silent once nothing
 //! comes in. What is loud meets a limit in every loop, so none can run away.
 use super::{dsp, dsp::flush, simper, svf};
+use crate::audio::exact::Exact;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
@@ -86,7 +87,7 @@ impl Tune {
                 let bend = dsp::exp2(-edge.clamp(-1., 1.));
                 for (m, turn) in t.turns.iter_mut().enumerate() {
                     let at = m as f32 + 0.5;
-                    let place = dsp::exp2((at / RIPPLES as f32).log2() * bend);
+                    let place = dsp::exp2((at / RIPPLES as f32).xlog2() * bend);
                     // As wide as the way to the next one.
                     let k = bend / at;
                     let [a, b, c] = simper(g * place, k);

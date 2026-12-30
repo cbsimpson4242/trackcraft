@@ -24,6 +24,7 @@ use super::{
     dsp::{amp, exp2, warp},
     simper, voices,
 };
+use crate::audio::exact::Exact;
 
 /// What the settings call them: the English words that were read out, and the
 /// Dutch vowels as they are spelt.
@@ -92,9 +93,9 @@ pub fn peaks(speaker: usize, vowel: usize) -> [[f32; 3]; 4] {
     let level = |at: f32| {
         let stands = hz.iter().map(|f| {
             let (up, across) = (f * f - at * at, width(*f) * at);
-            20. * (f * f / (up * up + across * across).sqrt()).log10()
+            20. * (f * f / (up * up + across * across).sqrt()).xlog10()
         });
-        stands.sum::<f32>() - 3. * at.log2()
+        stands.sum::<f32>() - 3. * at.xlog2()
     };
     hz.map(|f| [f, (level(f) - level(hz[0])).max(-40.), width(f)])
 }
@@ -105,7 +106,7 @@ pub fn between(a: &[[f32; 3]; 4], b: &[[f32; 3]; 4], part: f32) -> [[f32; 3]; 4]
         let ([hz, db, wide], [to, to_db, to_wide]) = (a[f], b[f]);
         let line = |a: f32, b: f32| a + (b - a) * part;
         [
-            hz * exp2((to / hz).log2() * part),
+            hz * exp2((to / hz).xlog2() * part),
             line(db, to_db),
             line(wide, to_wide),
         ]

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::audio::exact::Exact;
 use crate::{
     audio::{self, Playback},
     bridge::{Action, Action::*, Hit, Tab, View},
@@ -1193,7 +1194,7 @@ impl Studio {
                     _ => {
                         fx.amount = match fx.fx {
                             Fx::Filter => {
-                                (before.amount * (20000f64 / 30.).powf(delta)).clamp(30., 20000.)
+                                (before.amount * (20000f64 / 30.).xpowf(delta)).clamp(30., 20000.)
                             }
                             Fx::Drive => (before.amount + delta * 24.).clamp(0., 24.),
                             Fx::Delay => (before.amount + delta * 2.).clamp(0.0625, 2.),

@@ -25,7 +25,7 @@ pub(super) const EMPHASIS: &[Spec] = &[
 ];
 /// Sharpness of a bell so many octaves wide.
 fn sharp(octaves: f32) -> f64 {
-    let w = 2f64.powf(octaves as f64);
+    let w = 2f64.xpowf(octaves as f64);
     w.sqrt() / (w - 1.)
 }
 /// The filter of either device, and the gain beside it.
@@ -45,7 +45,7 @@ pub(super) fn curve(kind: Kind, p: &[f32]) -> impl Fn(f64) -> f64 {
     let gain = filter(kind, p, &mut cell) as f64;
     move |hz| {
         let w = std::f64::consts::TAU * hz / RATE as f64;
-        10. * (cell.power(w) * gain * gain).max(1e-12).log10()
+        10. * (cell.power(w) * gain * gain).max(1e-12).xlog10()
     }
 }
 

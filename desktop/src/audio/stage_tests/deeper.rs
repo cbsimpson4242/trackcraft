@@ -31,7 +31,7 @@ fn a_project_with_deeper_note_effects_and_slices_is_unchanged() -> Result<()> {
         include_bytes!("../fixtures/deeper-header.json"),
         include_bytes!("../fixtures/deeper-mix.json"),
         &[&TRACKS[..], &SOUNDS].concat(),
-        1e-6,
+        0.,
     )?;
     let chains = s.tracks.iter().flat_map(|t| &t.lane.sequence);
     for fx in chains.clone().flat_map(|q| &q.fx.0) {

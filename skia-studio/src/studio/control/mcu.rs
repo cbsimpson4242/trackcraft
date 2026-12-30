@@ -6,6 +6,7 @@
 //! This file knows bytes and nothing about the project. `Surface::hear` says
 //! what a message asks for, and `Surface::show` sends what differs from what
 //! the device shows already.
+use crate::audio::exact::Exact;
 use crate::session::LiveMidi;
 
 pub const STRIPS: usize = 8;
@@ -181,10 +182,10 @@ pub struct Face {
 /// that at the top. The other side is 0 to 1 of the volume parameter.
 const TAPER: f32 = 2.4094;
 pub fn volume(position: f32) -> f32 {
-    position.clamp(0., 1.).powf(TAPER)
+    position.clamp(0., 1.).xpowf(TAPER)
 }
 pub fn position(volume: f32) -> f32 {
-    volume.clamp(0., 1.).powf(1. / TAPER)
+    volume.clamp(0., 1.).xpowf(1. / TAPER)
 }
 
 /// Lights that a note number stands for.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Arithmetic that compilers can run on several samples at once, the shared
 //! band-limited waves, and the filters around an oversampled patch.
+use crate::audio::exact::Exact;
 use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
@@ -14,7 +15,7 @@ pub fn flush(x: f32) -> f32 {
     }
 }
 pub fn amp(db: f32) -> f32 {
-    10f32.powf(db / 20.)
+    10f32.xpowf(db / 20.)
 }
 /// Repeatable random number in -1..1 that can be read in any order.
 #[inline]
@@ -94,7 +95,7 @@ pub fn dull(k: f32, times: f64) -> f32 {
     if times == 1. {
         k
     } else {
-        1. - (1. - k).powf(1. / times as f32)
+        1. - (1. - k).xpowf(1. / times as f32)
     }
 }
 /// Without the function call that `f32::floor` costs on plain x86-64.
@@ -162,7 +163,7 @@ pub const LADDER_LOOP: f32 = 4.2;
 pub fn comb_delay(f: f32, damp: f32) -> f32 {
     let w = std::f32::consts::TAU * f;
     let q = 1. - damp;
-    let late = (q * w.sin()).atan2(1. - q * w.cos()) / w;
+    let late = (q * w.xsin()).xatan2(1. - q * w.xcos()) / w;
     1. / f - late
 }
 /// Fraction of a phase, never quite one.
@@ -211,7 +212,7 @@ pub fn fft(re: &mut [f64], im: &mut [f64], sign: f64) {
     let mut len = 2;
     while len <= n {
         let turns: Vec<(f64, f64)> = (0..len / 2)
-            .map(|k| (sign * TAU * k as f64 / len as f64).sin_cos())
+            .map(|k| (sign * TAU * k as f64 / len as f64).xsin_cos())
             .collect();
         for start in (0..n).step_by(len) {
             for (k, (s, c)) in turns.iter().enumerate() {
@@ -497,7 +498,7 @@ pub fn table(i: usize) -> &'static Table {
 fn frame(table: usize, k: usize) -> Harmonics {
     let x = k as f64 / (FRAMES - 1) as f64;
     let (mut s, mut c) = (vec![0.; RICH + 1], vec![0.; RICH + 1]);
-    let bump = |h: f64, at: f64, wide: f64| (-((h - at) / wide).powi(2)).exp();
+    let bump = |h: f64, at: f64, wide: f64| (-((h - at) / wide).powi(2)).xexp();
     for i in 1..=RICH {
         let h = i as f64;
         let odd = i % 2 == 1;
@@ -518,10 +519,10 @@ fn frame(table: usize, k: usize) -> Harmonics {
                 let j = (at as usize).min(2);
                 s[i] = (all[j] + (all[j + 1] - all[j]) * (at - j as f64)) * soft;
             }
-            1 => s[i] = (1. + 10. * bump(h, 1. + 23. * x, 1.6)) / h.powf(1.4) * soft,
+            1 => s[i] = (1. + 10. * bump(h, 1. + 23. * x, 1.6)) / h.xpowf(1.4) * soft,
             2 => {
                 let wide = 0.5 - 0.46 * x;
-                c[i] = 4. / (PI * h) * (PI * h * wide).sin() * soft;
+                c[i] = 4. / (PI * h) * (PI * h * wide).xsin() * soft;
             }
             3 => {
                 // A, E, I, O and U over a fundamental of 110 Hz.
@@ -552,15 +553,15 @@ fn frame(table: usize, k: usize) -> Harmonics {
             5 => {
                 const PARTIALS: [usize; 9] = [1, 3, 7, 11, 17, 23, 31, 41, 53];
                 if let Some(n) = PARTIALS.iter().position(|p| *p == i) {
-                    let swell = 0.5 + 0.5 * (TAU * (x * (1. + n as f64 * 0.5))).cos();
+                    let swell = 0.5 + 0.5 * (TAU * (x * (1. + n as f64 * 0.5))).xcos();
                     s[i] = swell / (1. + n as f64 * 0.7);
                 }
             }
-            6 => s[i] = (PI * h * (0.02 + 0.3 * x)).cos().abs().powi(2) / h * soft,
+            6 => s[i] = (PI * h * (0.02 + 0.3 * x)).xcos().abs().powi(2) / h * soft,
             _ => {
                 let turn = random(7, i as u64) as f64 * TAU * x;
-                let dip = 1. - 0.9 * bump((h * 0.7).sin(), 1. - 2. * x, 0.35);
-                (s[i], c[i]) = (dip * turn.cos() / h * soft, dip * turn.sin() / h * soft);
+                let dip = 1. - 0.9 * bump((h * 0.7).xsin(), 1. - 2. * x, 0.35);
+                (s[i], c[i]) = (dip * turn.xcos() / h * soft, dip * turn.xsin() / h * soft);
             }
         }
     }
@@ -571,8 +572,8 @@ fn frame(table: usize, k: usize) -> Harmonics {
 /// Valenzuela and Constantinides. `edge` is the width of the transition band
 /// over the higher sample rate.
 fn half<const N: usize>(edge: f64) -> [f32; N] {
-    let k = ((1. - edge * 2.) * PI / 4.).tan().powi(2);
-    let root = (1. - k * k).powf(0.25);
+    let k = ((1. - edge * 2.) * PI / 4.).xtan().powi(2);
+    let root = (1. - k * k).xpowf(0.25);
     let e = 0.5 * (1. - root) / (1. + root);
     let e4 = e.powi(4);
     let q = e * (1. + e4 * (2. + e4 * (15. + 150. * e4)));
@@ -583,12 +584,12 @@ fn half<const N: usize>(edge: f64) -> [f32; N] {
         let (mut num, mut den) = (0., 0.5);
         for n in 0..20i32 {
             let sign = if n % 2 == 0 { 1. } else { -1. };
-            num += sign * q.powi(n * (n + 1)) * ((2 * n + 1) as f64 * at).sin();
+            num += sign * q.powi(n * (n + 1)) * ((2 * n + 1) as f64 * at).xsin();
             if n > 0 {
-                den += sign * q.powi(n * n) * ((2 * n) as f64 * at).cos();
+                den += sign * q.powi(n * n) * ((2 * n) as f64 * at).xcos();
             }
         }
-        let w = (num * q.powf(0.25) / den).powi(2);
+        let w = (num * q.xpowf(0.25) / den).powi(2);
         let x = ((1. - w * k) * (1. - w / k)).sqrt() / (1. + w);
         *c = ((1. - x) / (1. + x)) as f32;
     }

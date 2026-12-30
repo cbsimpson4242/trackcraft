@@ -24,6 +24,7 @@ use super::{
     sound::{Kind, Module, Source},
     *,
 };
+use crate::audio::exact::Exact;
 use crate::session::stemtypes::Type;
 use std::{collections::BTreeSet, fs, ops::Range};
 
@@ -545,7 +546,7 @@ pub fn render_as(
         peak: f64::NEG_INFINITY,
         loudest: String::new(),
         clipped: 0,
-        apart: 20. * apart.max(1e-20).log10(),
+        apart: 20. * apart.max(1e-20).xlog10(),
     };
     let count = files.len();
     for (i, (_, name, mut feed, mut printer)) in files.into_iter().enumerate() {
