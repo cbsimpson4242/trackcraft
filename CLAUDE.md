@@ -92,6 +92,13 @@ python3 -m unittest discover -s tools/tests
 - An effect that can strike many notes in one block counts in `Plan::crowd()`, which sizes the lists that the audio thread fills. A control that is there only for some effects gets its reason in `notefx_missing`, or the command palette leads nowhere.
 - A note effect that plays early reports it as latency. No note begins before its clip does, nor before the round of a loop that it belongs to.
 - What a page remembers (its chosen row, a drag) belongs to its window: trade it in `windows.rs` with the page. A gesture that shows a preview also keeps hints away (`busy` in `help/hints.rs`).
+- How a window shows notes (what colours them, the legend, sound behind them) is `NoteLook` in `skia-studio/src/studio/notelook.rs`. It is swapped with the window and kept in its display profile, never in a project. Whoever draws notes asks `Ink` for the colour. A new way to colour goes into `Tint`, and `notelook_tests.rs` measures its contrast in every theme.
+- Pictures of sound behind the notes are worked out in pages beside the program (`studio/behind.rs`). Drawing only asks for pages and shows those that are there.
+- Pitch on the notes and the pitch lane are one editor (`roll/feel.rs`, `roll/pitch.rs`): what one can do, the other can as well.
+- The key of a tool lends it while it is down (`studio/tools/lent.rs`), and so does a finger on its button. A new command that chooses a tool has to be known to `lends`. `Tool::of` says which tools an editor has.
+- The audition tool changes nothing in a project and is heard through the preview booth, which goes to the cue output or else to the mix. Whatever it can play is a `Heard` in `studio/tools/listen.rs`.
+- The dice of the spray tool come from the seed, the place where a stroke begins and the number of the copy (`Spray::dab`), never from a clock, and one stroke makes at most `MOST` copies.
+- Alt at the edge of a clip stretches it (`studio/clips/edge.rs`). The work is done on a copy, and the project then gets the same steps in the same order.
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
 ## Commits, branches and privacy
