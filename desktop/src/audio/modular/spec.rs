@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Range, unit and wording of one setting.
+use crate::audio::exact::Exact;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unit {
@@ -56,7 +57,7 @@ impl Spec {
     pub fn norm(&self, value: f32) -> f32 {
         let v = value.clamp(self.min, self.max);
         if self.log {
-            (v / self.min).ln() / (self.max / self.min).ln()
+            (v / self.min).xln() / (self.max / self.min).xln()
         } else {
             (v - self.min) / (self.max - self.min)
         }
@@ -65,7 +66,7 @@ impl Spec {
     pub fn value(&self, norm: f32) -> f32 {
         let n = norm.clamp(0., 1.);
         let v = if self.log {
-            self.min * (self.max / self.min).powf(n)
+            self.min * (self.max / self.min).xpowf(n)
         } else {
             self.min + (self.max - self.min) * n
         };

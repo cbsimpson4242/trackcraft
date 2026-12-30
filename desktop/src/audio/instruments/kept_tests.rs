@@ -12,7 +12,7 @@ use crate::audio::{
         kernel::{Moment, State, Struck},
         Home, Modulator,
     },
-    same_tests::Later,
+    same_tests::{Again, Later},
     BLOCK,
 };
 use serde::{Deserialize, Serialize};
@@ -358,6 +358,25 @@ fn write_what_everything_that_plays_gives() {
         all,
     };
     std::fs::write(path, serde_json::to_string(&kept).unwrap()).unwrap();
+}
+
+/// Plays the same sounds once more and writes what they are now.
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_playing_sounds_again() {
+    let Some(mut kept_again) = Again::new() else {
+        return;
+    };
+    let mut kept = kept();
+    let mut now = factory_sounds();
+    for old in &mut kept.all {
+        let new = again(old, &mut now);
+        assert_eq!(new.text, old.text, "{} is saved differently", old.name);
+        old.sum = new.sum;
+        kept_again.take(&old.name, &mut old.heard, new.heard);
+    }
+    kept.library = library();
+    kept_again.write("kept_players.json", &serde_json::to_string(&kept).unwrap());
 }
 
 #[test]

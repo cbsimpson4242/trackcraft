@@ -8,6 +8,7 @@ use super::{
     engine::{Buf, Frame, Io, Proc, GATE, N},
     *,
 };
+use crate::audio::exact::Exact;
 use std::{
     array::from_fn,
     f32::consts::{FRAC_PI_2, PI, TAU},
@@ -820,8 +821,8 @@ impl Cell {
         if bend.abs() < 0.01 {
             (self.d[1], self.d[2]) = (1., (to - from) / n as f64);
         } else {
-            let turn = (-bend / n as f64).exp();
-            let goal = from + (to - from) / (1. - (-bend).exp());
+            let turn = (-bend / n as f64).xexp();
+            let goal = from + (to - from) / (1. - (-bend).xexp());
             (self.d[1], self.d[2]) = (turn, goal * (1. - turn));
         }
         self.d[3] = to;
@@ -1478,7 +1479,7 @@ impl Work<'_> {
                         1 => 0.22,
                         2 => 0.063 / times.sqrt(),
                         3 => 0.5 * times,
-                        _ => 0.6 * times.powf(1.5),
+                        _ => 0.6 * times.xpowf(1.5),
                     };
                 let leak = 1. - 0.002 / times;
                 for ch in 0..io.chans {
@@ -1610,7 +1611,7 @@ impl Work<'_> {
                 let t = fract(t);
                 let power = exp2(2.5 * (p[0] + b).clamp(-1., 1.));
                 let half = if t < 0.5 { 2. * t } else { 2. - 2. * t };
-                let y = 0.5 * half.powf(power);
+                let y = 0.5 * half.xpowf(power);
                 if t < 0.5 {
                     y
                 } else {
@@ -1905,7 +1906,7 @@ impl Work<'_> {
                         down
                     }
                 }),
-                3 => shape(io, out, p, c, |x| (x * FRAC_PI_2).atan() / FRAC_PI_2),
+                3 => shape(io, out, p, c, |x| (x * FRAC_PI_2).xatan() / FRAC_PI_2),
                 _ => shape(io, out, p, c, |x| tanh(if x > 0. { x } else { x * 0.25 })),
             },
             Kind::Fold => {
@@ -2042,7 +2043,7 @@ impl Work<'_> {
                 let bounce = p[5] > 0.;
                 for i in r {
                     let bend = if io.on & 2 != 0 {
-                        x[1][0][i].exp2() as f64
+                        x[1][0][i].xexp2() as f64
                     } else {
                         1.
                     };
@@ -2182,7 +2183,7 @@ impl Work<'_> {
                 }
             }
             Kind::Velocity => {
-                let v = io.lane.velocity.powf(exp2(-2. * p[2]));
+                let v = io.lane.velocity.xpowf(exp2(-2. * p[2]));
                 flat(io, out, p[0] + (p[1] - p[0]) * v);
             }
 
@@ -2208,7 +2209,7 @@ impl Work<'_> {
                 }
             }
             Kind::Ratio => {
-                let by = (p[0] / p[1]).log2();
+                let by = (p[0] / p[1]).xlog2();
                 one(io, out, |x| x + by)
             }
             Kind::Octave => two(io, out, |x, o| x + p[0] + o),
@@ -2258,9 +2259,9 @@ impl Work<'_> {
             Kind::Maximum => two(io, out, |a, b| if a > b { a } else { b }),
             Kind::Absolute => one(io, out, f32::abs),
             Kind::Negate => one(io, out, |x| -x),
-            Kind::Power => two(io, out, |a, b| a.abs().powf(b.max(0.)).copysign(a)),
+            Kind::Power => two(io, out, |a, b| a.abs().xpowf(b.max(0.)).copysign(a)),
             Kind::Exponent => one(io, out, exp2),
-            Kind::Logarithm => one(io, out, |x| x.abs().max(1e-7).log2()),
+            Kind::Logarithm => one(io, out, |x| x.abs().max(1e-7).xlog2()),
             Kind::SineOf => one(io, out, dsp::sin),
             Kind::TanhOf => one(io, out, tanh),
             Kind::Round => {
@@ -2482,13 +2483,13 @@ impl Work<'_> {
                     let pitch = x[0][0][i] + x[1][0][i] + p[1] / 12. + p[2] / 1200.;
                     if c.key[0] != pitch {
                         c.key[0] = pitch;
-                        c.step = (MIDDLE_C * pitch.exp2()).min(io.rate * 0.45) / io.rate;
+                        c.step = (MIDDLE_C * pitch.xexp2()).min(io.rate * 0.45) / io.rate;
                     }
                     let step = c.step;
                     let wrap = |p: f64| (p.rem_euclid(1.) as f32).min(0.999_999_9);
                     let t = wrap(c.phase + x[2][0][i] as f64);
                     let y = match p[0] as u8 {
-                        0 => (TAU * t).sin(),
+                        0 => (TAU * t).xsin(),
                         1 => 1. - 4. * ((t + 0.25).fract() - 0.5).abs(),
                         2 => 2. * t - 1. - blep(t, step),
                         _ => {
@@ -2531,7 +2532,7 @@ impl Work<'_> {
                         }
                         let at = c.phase;
                         let bend = if io.on & 2 != 0 {
-                            x[1][0][i].exp2() as f64
+                            x[1][0][i].xexp2() as f64
                         } else {
                             1.
                         };
@@ -2545,7 +2546,7 @@ impl Work<'_> {
                     let cycles = cycles + p[4] as f64;
                     let t = cycles.rem_euclid(1.) as f32;
                     let y = match p[0] as u8 {
-                        0 => (TAU * t).sin(),
+                        0 => (TAU * t).xsin(),
                         1 => 1. - 4. * ((t + 0.25).fract() - 0.5).abs(),
                         2 => 2. * t - 1.,
                         3 if t < 0.5 => 1.,
@@ -2599,9 +2600,9 @@ impl Work<'_> {
                     let near = |i: usize| (key[i] - c.key[i]).abs() < 1e-3;
                     if !(near(0) && near(1)) {
                         c.key = key;
-                        let hz = (p[1] * key[0].exp2()).clamp(20., 20000.);
-                        let g = (PI * hz / io.rate).tan();
-                        let k = 1. / (p[2] * key[1].exp2()).clamp(0.5, 20.);
+                        let hz = (p[1] * key[0].xexp2()).clamp(20., 20000.);
+                        let g = (PI * hz / io.rate).xtan();
+                        let k = 1. / (p[2] * key[1].xexp2()).clamp(0.5, 20.);
                         c.coef = simper(g, k);
                         c.step = k;
                     }
@@ -2649,9 +2650,9 @@ impl Work<'_> {
                         let x = x[0][ch][i];
                         let y = x * c.step;
                         let y = match p[0] as u8 {
-                            0 => y.tanh(),
+                            0 => y.xtanh(),
                             1 => y.clamp(-1., 1.),
-                            _ => (y * FRAC_PI_2).sin(),
+                            _ => (y * FRAC_PI_2).xsin(),
                         };
                         out[ch][i] = x + (y * p[2] - x) * p[3];
                     }
@@ -2672,7 +2673,7 @@ impl Work<'_> {
                 let glide = 0.001 / times as f32;
                 for i in r {
                     let bend = if io.on & 2 != 0 {
-                        x[1][0][i].exp2()
+                        x[1][0][i].xexp2()
                     } else {
                         1.
                     };

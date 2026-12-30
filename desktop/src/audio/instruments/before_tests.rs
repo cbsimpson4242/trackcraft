@@ -6,7 +6,7 @@
 //! and some random settings, with a hash of each bit of what they played, and
 //! a few of the samples for machines whose maths library rounds differently.
 use super::{voices::still, *};
-use crate::audio::same_tests::Later;
+use crate::audio::same_tests::{Again, Later};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -90,15 +90,39 @@ fn listen(patch: Patch) -> Known {
         patch,
     }
 }
+fn named(i: usize, p: &Patch) -> String {
+    format!("instrument {i} {:?} {}", p.kind, p.name)
+}
 /// Everything that is kept, played in full.
 pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
     let known = include_str!("../fixtures/sounds-before.json");
     let known: Fixture = serde_json::from_str(known).unwrap();
     known.sounds.into_iter().enumerate().map(|(i, k)| {
-        let name = format!("instrument {i} {:?} {}", k.patch.kind, k.patch.name);
+        let name = named(i, &k.patch);
         let play = move || play(&k.patch).into_iter().flatten().collect();
         (name, Box::new(play) as _)
     })
+}
+
+/// Plays the same sounds once more and writes what they are now.
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_instrument_sounds_again() {
+    let Some(mut again) = Again::new() else {
+        return;
+    };
+    let known = include_str!("../fixtures/sounds-before.json");
+    let mut known: Fixture = serde_json::from_str(known).unwrap();
+    for (i, k) in known.sounds.iter_mut().enumerate() {
+        let now = listen(k.patch.clone());
+        k.hash = now.hash;
+        again.take(&named(i, &k.patch), &mut k.some, now.some);
+    }
+    known.maths = maths();
+    again.write(
+        "sounds-before.json",
+        &serde_json::to_string(&known).unwrap(),
+    );
 }
 
 #[test]
