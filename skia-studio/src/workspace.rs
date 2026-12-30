@@ -1575,6 +1575,7 @@ fn clip(
     if c.is_blank() {
         return;
     }
+    let score = score.filter(|_| t.keys(c));
     let several = !v.arrange.clips.is_empty();
     let first = i == v.selected && k == v.clip;
     let on = if several {
@@ -1660,6 +1661,7 @@ fn clip(
         };
         let size = if bar >= 14. { 11. } else { 10. };
         let tag = match score.map(|s| s.kind) {
+            Some(_) if t.lane.mute_keys() => "Notes",
             Some(_) if t.lane.rigged().is_some() => collected(t).unwrap_or(""),
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",

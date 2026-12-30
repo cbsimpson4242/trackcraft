@@ -673,7 +673,7 @@ impl Session {
     /// Turn a clip of notes into a clip of audio that sounds the same, from the
     /// audio that is kept of it. It stays where it is among the others. Fails
     /// for notes that sound otherwise when they are played, see `flat`.
-    pub(super) fn to_audio(&mut self, track: usize, p: Place) -> Result<()> {
+    pub(super) fn sound_of(&mut self, track: usize, p: Place) -> Result<()> {
         let kind = self.tracks.get(track).and_then(|t| t.lane.kind_at(p));
         if kind != Some(Kind::Notes) {
             return Ok(());
@@ -703,7 +703,7 @@ impl Session {
             return f(self, p);
         }
         let work = || {
-            self.to_audio(track, p)?;
+            self.sound_of(track, p)?;
             let at = self.halved(track, p).context("Select a clip")?;
             self.at_half(track, at, f)
         };

@@ -474,6 +474,7 @@ fn slot(
         ring(d);
         return;
     };
+    let score = score.filter(|_| t.keys(&c));
     let cue = c.cue();
     let base = hue_of(v, cue.color, i);
     let off = c.off || t.lane.rest.track;

@@ -541,7 +541,6 @@ impl Studio {
         use crate::audio::automation::Owner;
         self.remote_keep(old);
         self.time_follow(old);
-        use std::sync::Arc;
         let s = &self.now.session;
         let same = |i: usize, k: usize| {
             let (a, b) = (&old.tracks[i], &s.tracks[k]);
@@ -1354,7 +1353,7 @@ impl Studio {
         }
     }
     /// Move or copy clips to other tracks, with their audio.
-    fn carry_clips(
+    pub(super) fn carry_clips(
         &mut self,
         clips: &[(usize, usize)],
         dt: i64,

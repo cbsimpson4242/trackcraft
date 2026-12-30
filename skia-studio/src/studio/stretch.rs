@@ -15,7 +15,6 @@ use crate::session::{
     stretch::{After, Cutting, Knob, Loop, Mode, Style},
     Clip as Audio,
 };
-use std::sync::Arc;
 
 /// Why no curve that travels with an event moves the mode or its settings.
 pub const AHEAD: &str = "Stretching is worked out before it plays, so no curve can move it. The event's own pitch and formant curves can";

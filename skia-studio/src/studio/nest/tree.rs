@@ -144,7 +144,7 @@ impl Walk<'_> {
                     None => format!("{:?}", q.instrument),
                 };
                 let r = self.row(way, Item::Instrument, depth, name, true);
-                (r.power, r.off) = (false, l.rest.instrument);
+                (r.power, r.off) = (false, l.rest.instrument && !l.mute_keys());
                 r.note = "Instrument".into();
             }
             _ => {}

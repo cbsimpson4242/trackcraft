@@ -219,6 +219,13 @@ impl Studio {
         let shown = self.printer.page && self.tab == Tab::Tools(2);
         self.printer.about.filter(|_| shown && !self.arrange.focus)
     }
+    /// Whoever goes to the arranger while the page is there means what is
+    /// chosen there, also after a click on the page.
+    pub(super) fn bounce_refresh(&mut self) {
+        if self.printer.page && self.tab == Tab::Tools(2) && self.arrange.focus {
+            self.printer.about = None;
+        }
+    }
     /// The bus with the focus in the mixer.
     fn bounce_bus(&self) -> Option<Spot> {
         if let Some((_, bus)) = self.bounce_about() {

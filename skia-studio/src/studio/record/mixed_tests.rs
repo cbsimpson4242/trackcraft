@@ -52,9 +52,9 @@ fn both_kinds_are_recorded_at_once_into_a_clip_each() -> Result<()> {
         assert_eq!(t.lane.mute_keys(), !plays);
         let c = &t.lane.clips[audio[0]];
         let x = sound(t, c);
-        for n in 300..90_000 {
+        for (n, x) in x.iter().enumerate().take(90_000).skip(300) {
             let at = c.start as usize + n;
-            assert_eq!(x[n], sung(at as i64), "at {at}");
+            assert_eq!(*x, sung(at as i64), "at {at}");
         }
         // It is stored and opened like that, and taken back at once.
         let path = r._dir.path().join("Both.tcs");

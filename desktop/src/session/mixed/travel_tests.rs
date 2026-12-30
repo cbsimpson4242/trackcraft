@@ -32,8 +32,6 @@ fn near(a: &Session, b: &Session, what: &str) -> Result<()> {
 fn presets_and_templates_hold_both_kinds() -> Result<()> {
     let s = named()?;
     let w = Whole::of(&s, &[0], &[], Keep::ALL)?;
-    // Only what the clips play comes along of the audio.
-    let t = &w.piece.tracks[0];
     assert_eq!(told(&w.piece), told(&s));
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Both.tcpreset");
@@ -42,6 +40,7 @@ fn presets_and_templates_hold_both_kinds() -> Result<()> {
     let (Content::Whole(w), _) = Preset::read(&path)?.content()? else {
         bail!("no tracks");
     };
+    // Only what the clips play comes along of the audio.
     let tape = |s: &Session| s.tracks[0].media_for(Kind::Audio).frames;
     assert!(tape(&w.piece) < tape(&s), "{}", tape(&w.piece));
     let mut there = Session {

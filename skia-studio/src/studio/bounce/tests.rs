@@ -186,8 +186,19 @@ fn the_source_is_what_was_selected_last() -> Result<()> {
     assert_eq!(what(&a)?, What::Slots(vec![(1, 2)]));
     a.open_bounce()?;
     assert_eq!(what(&a)?, What::Slots(vec![(1, 2)]));
+    a.refresh_tools(740.);
+    assert_eq!(what(&a)?, What::Slots(vec![(1, 2)]));
     a.bounce_go(Way::Inside)?;
     a.wait()?;
+    // Until a clip is chosen, also when a setting is clicked after that.
+    a.action(Clip(0, 0))?;
+    a.arrange.focus = true;
+    a.refresh_tools(740.);
+    let keep = a.panel.tools.iter().position(|t| t.label == "Old clip");
+    a.action(Tool(keep.context("no such control")?))?;
+    a.refresh_tools(740.);
+    assert!(!a.arrange.focus);
+    assert_eq!(what(&a)?, What::Clips(vec![(0, 0)]));
     let t = &a.now.session.tracks[1];
     assert!(t.takes_notes() && t.lane.slot(2).is_some_and(|c| c.audio));
     Ok(())

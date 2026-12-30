@@ -200,7 +200,8 @@ fn an_earlier_build_refuses_a_mixed_project() -> Result<()> {
 fn files_that_contradict_themselves_are_refused() -> Result<()> {
     let good = bytes(&mixed()?)?;
     assert!(opened(&relisted(&good, |_| {})?).is_ok());
-    let bad: [(&str, fn(&mut Value)); 8] = [
+    type Change = fn(&mut Value);
+    let bad: [(&str, Change); 8] = [
         ("no tape", |l| {
             l.as_object_mut().unwrap().remove("tapes");
         }),

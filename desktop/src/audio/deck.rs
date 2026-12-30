@@ -869,7 +869,7 @@ impl Deck {
         reel: &mut Reel,
         notes: Option<&mut notes::Notes>,
         (audio, first): (bool, usize),
-        mut aside: Option<&mut Aside>,
+        aside: Option<&mut Aside>,
         dst: &mut [f32],
     ) -> Result<()> {
         let back = self.past.iter().find(|p| p.0 > from);
@@ -900,7 +900,7 @@ impl Deck {
             reel,
             take: self.take.as_mut(),
             audio,
-            aside: aside.as_deref_mut(),
+            aside,
             first,
             dst,
         };
