@@ -175,7 +175,7 @@ fn edge(p: f32, step: f32) -> f32 {
 }
 pub(super) fn oscillator(voice: Voice, p: f32, delta: f32) -> f32 {
     match voice {
-        Voice::Sine => (std::f32::consts::TAU * p).sin(),
+        Voice::Sine => (std::f32::consts::TAU * p).xsin(),
         Voice::Triangle => 1. - 4. * (p - 0.5).abs(),
         Voice::Saw => 2. * p - 1. - edge(p, delta),
         Voice::Square => {
@@ -191,7 +191,7 @@ fn render_bar(frames: usize, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) 
     let boundary = |step: usize| (frames * (step * 100 + (step % 2) * swing as usize) + 800) / 1600;
     let mut bar = vec![0f32; frames];
     for &(step, key, velocity) in &notes {
-        let delta = 440. * 2f32.powf((key as f32 - 69.) / 12.) / RATE as f32;
+        let delta = 440. * 2f32.xpowf((key as f32 - 69.) / 12.) / RATE as f32;
         let samples = &mut bar[boundary(step as usize)..boundary(step as usize + 1)];
         let len = samples.len();
         for (i, x) in samples.iter_mut().enumerate() {
@@ -203,7 +203,7 @@ fn render_bar(frames: usize, notes: Vec<(u8, u8, u8)>, voice: Voice, swing: u8) 
     }
     let mut t = create("Synth".into(), |out| {
         for x in bar {
-            let y = x.tanh();
+            let y = x.xtanh();
             out.write_sample(y)?;
             out.write_sample(y)?;
         }

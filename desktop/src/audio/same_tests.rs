@@ -43,6 +43,11 @@ fn share(hand: usize, hear: &mut dyn FnMut(&str, &[f32])) -> Result<()> {
             hear(&name, &play());
         }
     }
+    for (name, play) in crate::session::read_tests::all() {
+        if mine() {
+            hear(&name, &play());
+        }
+    }
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("project.tcs");
     for (name, bytes) in stage_tests::files()? {

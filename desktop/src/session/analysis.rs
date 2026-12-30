@@ -25,10 +25,10 @@ impl Pitch {
     }
 }
 pub fn hertz(key: f64) -> f64 {
-    440. * ((key - 69.) / 12.).exp2()
+    440. * ((key - 69.) / 12.).xexp2()
 }
 fn key_of(hertz: f64) -> f64 {
-    69. + 12. * (hertz / 440.).log2()
+    69. + 12. * (hertz / 440.).xlog2()
 }
 
 /// Frames that are looked at together. Two periods of the lowest key fit.
@@ -129,15 +129,15 @@ fn partial(x: &[f32], about: f64) -> (f64, f64) {
     let size = x.len() - hop;
     let look = |from: usize| {
         let (mut re, mut im) = (0f64, 0f64);
-        let (sin, cos) = (TAU * about / RATE as f64).sin_cos();
+        let (sin, cos) = (TAU * about / RATE as f64).xsin_cos();
         let (mut c, mut s) = (1f64, 0f64);
         for (i, x) in x[from..from + size].iter().enumerate() {
-            let w = 0.5 - 0.5 * (TAU * i as f64 / size as f64).cos();
+            let w = 0.5 - 0.5 * (TAU * i as f64 / size as f64).xcos();
             let y = *x as f64 * w;
             (re, im) = (re + y * c, im - y * s);
             (c, s) = (c * cos - s * sin, s * cos + c * sin);
         }
-        (im.atan2(re), re.hypot(im) * 4. / size as f64)
+        (im.xatan2(re), re.xhypot(im) * 4. / size as f64)
     };
     let ((a, loud), (b, _)) = (look(0), look(hop));
     let turn = TAU * about * hop as f64 / RATE as f64;
@@ -207,16 +207,16 @@ pub fn pitch(frames: &[f32]) -> Option<Pitch> {
                 break;
             }
             let (found, loud) = partial(x, about);
-            let near = (found / about).log2().abs() < 0.03;
+            let near = (found / about).xlog2().abs() < 0.03;
             if near {
                 let weight = loud / (k * k * k) as f64;
-                sum += (found / k as f64).ln() * weight;
+                sum += (found / k as f64).xln() * weight;
                 all += weight;
             }
         }
-        let exact = if all > 0. { (sum / all).exp() } else { rough };
+        let exact = if all > 0. { (sum / all).xexp() } else { rough };
         // Too far apart, the partials belong to something else.
-        let exact = match (exact / rough).log2().abs() < 0.02 {
+        let exact = match (exact / rough).xlog2().abs() < 0.02 {
             true => exact,
             false => rough,
         };
@@ -262,7 +262,7 @@ pub fn peak(frames: &[f32]) -> f32 {
 /// do.
 pub fn normal(peak: f32) -> f32 {
     match peak > 1e-6 {
-        true => ((-20. * peak.log10()) * 10.).floor().clamp(-600., 240.) / 10.,
+        true => ((-20. * peak.xlog10()) * 10.).floor().clamp(-600., 240.) / 10.,
         false => 0.,
     }
 }
@@ -426,10 +426,10 @@ pub fn beats(media: &Media, region: (u64, u64), hint: Option<f64>) -> Result<Opt
             continue;
         }
         // Gently towards usual tempos, and strongly towards what was heard.
-        let usual = (-0.5 * ((bpm / 120.).log2() / 0.7).powi(2)).exp();
+        let usual = (-0.5 * ((bpm / 120.).xlog2() / 0.7).powi(2)).xexp();
         let near = heard.map_or(0., |(b, sure)| {
-            let apart = (bpm / b).log2().abs();
-            sure.min(1.) * (-0.5 * (apart / 0.03).powi(2)).exp()
+            let apart = (bpm / b).xlog2().abs();
+            sure.min(1.) * (-0.5 * (apart / 0.03).powi(2)).xexp()
         });
         let even = if matches!(bars as u32, 3 | 6 | 12) {
             0.85

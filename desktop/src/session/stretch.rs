@@ -209,8 +209,8 @@ impl Sinc {
             for k in 0..taps as i64 {
                 let x = ((k - half + 1) as f64 - phase as f64 / PHASES as f64).abs() * cutoff;
                 let (p, w) = (PI * x, PI * x / ZEROS);
-                let sinc = if x < 1e-9 { 1. } else { p.sin() / p };
-                let window = 0.42 + 0.5 * w.cos() + 0.08 * (2. * w).cos();
+                let sinc = if x < 1e-9 { 1. } else { p.xsin() / p };
+                let window = 0.42 + 0.5 * w.xcos() + 0.08 * (2. * w).xcos();
                 table.push(if x < ZEROS {
                     (cutoff * sinc * window) as f32
                 } else {
@@ -254,11 +254,11 @@ impl Sinc {
 struct Sincs(Vec<Option<Sinc>>);
 impl Sincs {
     fn get(&mut self, step: f64) -> &Sinc {
-        let i = (step.max(1.).log2() * 12. - 1e-6).ceil().max(0.) as usize;
+        let i = (step.max(1.).xlog2() * 12. - 1e-6).ceil().max(0.) as usize;
         if self.0.len() <= i {
             self.0.resize_with(i + 1, || None);
         }
-        self.0[i].get_or_insert_with(|| Sinc::new(2f64.powf(i as f64 / 12.)))
+        self.0[i].get_or_insert_with(|| Sinc::new(2f64.xpowf(i as f64 / 12.)))
     }
 }
 
@@ -285,8 +285,8 @@ impl Fft {
         while half < n {
             for i in 0..half {
                 let a = -PI * i as f64 / half as f64;
-                cos.push(a.cos() as f32);
-                sin.push(a.sin() as f32);
+                cos.push(a.xcos() as f32);
+                sin.push(a.xsin() as f32);
             }
             half *= 2;
         }
@@ -384,7 +384,7 @@ impl Vocoder {
             n,
             fft: Fft::new(n),
             window: (0..n)
-                .map(|i| (0.5 - 0.5 * (TAU * i as f64 / n as f64).cos()) as f32)
+                .map(|i| (0.5 - 0.5 * (TAU * i as f64 / n as f64).xcos()) as f32)
                 .collect(),
             re: vec![0.; n],
             im: vec![0.; n],
@@ -499,7 +499,7 @@ impl Vocoder {
         let n = self.n;
         let half = n / 2;
         for k in 0..=half {
-            let p = 0.5 * (x.power(k) + 1e-9).ln();
+            let p = 0.5 * (x.power(k) + 1e-9).xln();
             self.log[k] = p;
             self.log[(n - k) & (n - 1)] = p;
         }
@@ -524,7 +524,7 @@ impl Vocoder {
             }
             for q in 0..=half {
                 let w = if q < keep {
-                    0.5 + 0.5 * (PI * q as f64 / keep as f64).cos()
+                    0.5 + 0.5 * (PI * q as f64 / keep as f64).xcos()
                 } else {
                     0.
                 };
@@ -545,7 +545,7 @@ impl Vocoder {
             let i = (at as usize).min(half - 1);
             let f = (at - i as f64).min(1.) as f32;
             let there = self.re[i] + (self.re[i + 1] - self.re[i]) * f;
-            let gain = (there - self.re[k]).clamp(-7., 3.5).exp();
+            let gain = (there - self.re[k]).clamp(-7., 3.5).xexp();
             for v in &mut x.0 {
                 v[k] *= gain;
             }
@@ -660,7 +660,7 @@ impl Vocoder {
         let mut end = self.look(cut, span);
         for k in 0..=self.n / 2 {
             let a = TAU * k as f64 / n as f64 * slip;
-            let t = [a.cos() as f32, a.sin() as f32];
+            let t = [a.xcos() as f32, a.xsin() as f32];
             for c in [0, 2] {
                 let v = times([end.0[c][k], end.0[c + 1][k]], t);
                 (end.0[c][k], end.0[c + 1][k]) = (v[0], v[1]);
@@ -703,7 +703,7 @@ impl Vocoder {
                 let p = p as usize;
                 let (a, b) = (turn[p], l.turn[p]);
                 let d = times(a, [b[0], -b[1]]);
-                let mut d = d[1].atan2(d[0]);
+                let mut d = d[1].xatan2(d[0]);
                 if i > 0 {
                     // Stay on the same side as the frame before.
                     let turns = (apart[p] - d) / std::f32::consts::TAU;
@@ -717,7 +717,7 @@ impl Vocoder {
                 self.hold_formants(&mut x, pitch(l.at as f64));
             }
             let y = Self::turned(&x, &l.owner, |p| {
-                let (s, c) = (apart[p] * share).sin_cos();
+                let (s, c) = (apart[p] * share).xsin_cos();
                 times(l.turn[p], [c, s])
             });
             self.put(&y, (l.at + n / 2) as usize, &mut out, &mut sum);
@@ -826,7 +826,7 @@ impl Recipe {
     /// By what they are moved around a source frame.
     fn shape_at(&self, s: f64) -> f64 {
         let cents = self.formant as f64 + cents_of(&self.throat, s, THROAT);
-        2f64.powf(cents.clamp(-2400., 2400.) / 1200.)
+        2f64.xpowf(cents.clamp(-2400., 2400.) / 1200.)
     }
     fn cents_at(&self, s: f64) -> f64 {
         let b = &self.bend;
@@ -957,7 +957,7 @@ struct Clock {
 const GRAIN: usize = 64;
 impl Clock {
     fn new(recipe: &Recipe, part: &Part) -> Self {
-        let ratio = |s: f64| 2f64.powf(recipe.cents_at(s) / 1200.);
+        let ratio = |s: f64| 2f64.xpowf(recipe.cents_at(s) / 1200.);
         let len = part.len();
         let (a, b) = (part.s.0 as f64, part.s.1 as f64);
         let varies = recipe
@@ -1026,7 +1026,7 @@ impl Clock {
 /// Rises smoothly from 0 at `a` to 1 at `b`.
 fn ease(x: f64, a: f64, b: f64) -> f32 {
     let x = ((x - a) / (b - a).max(1e-9)).clamp(0., 1.);
-    (0.5 - 0.5 * (PI * x).cos()) as f32
+    (0.5 - 0.5 * (PI * x).xcos()) as f32
 }
 fn blend(a: [f32; 2], b: [f32; 2], w: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]
@@ -1211,7 +1211,7 @@ impl Renderer {
         let ratio = |u: f64| {
             let t = clock.when(u.clamp(0., end));
             let s = part.s.0 as f64 + span as f64 * t / part.len() as f64;
-            2f64.powf(recipe.cents_at(s) / 1200.)
+            2f64.xpowf(recipe.cents_at(s) / 1200.)
         };
         let formants = recipe.style.formants && recipe.tuned(part) || recipe.shaped(part);
         // How far resonances have to move ahead of the change of pitch.
@@ -1384,7 +1384,7 @@ impl<'a> Stretcher<'a> {
             centre: 0,
             from: first,
             fade: (0..HOP)
-                .map(|i| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / HOP as f32).cos())
+                .map(|i| 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / HOP as f32).xcos())
                 .collect(),
         }
     }
@@ -1479,7 +1479,7 @@ impl Renderer {
             progress.step(x.len() as u64 / 2)?;
             emit(x)
         };
-        let pitch = 2f64.powf(cents as f64 / 1200.);
+        let pitch = 2f64.xpowf(cents as f64 / 1200.);
         let frames = anchors[anchors.len() - 1].1;
         let mut s = Stretcher::new(&mut self.feed, anchors, pitch);
         let mut mid: Vec<f32> = vec![];

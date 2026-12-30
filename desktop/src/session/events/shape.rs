@@ -155,14 +155,14 @@ impl Track {
         }
         ensure!(peak > 1e-6, "The clip is silent");
         let gain = match loudness {
-            None => 10f64.powf(target / 20.) / peak as f64,
+            None => 10f64.xpowf(target / 20.) / peak as f64,
             Some(_) => {
                 let now = meter.result().integrated;
                 ensure!(
                     now.is_finite(),
                     "Loudness needs at least 0.4 seconds of audible sound"
                 );
-                10f64.powf((target - now) / 20.)
+                10f64.xpowf((target - now) / 20.)
             }
         };
         Ok((gain as f32).clamp(0., level::MAX_GAIN))

@@ -247,7 +247,7 @@ impl Operators {
     /// Where attack `i` of the repeats begins, as a share of the note.
     pub fn share(&self, i: u8) -> f64 {
         let x = i as f64 / self.repeats.max(1) as f64;
-        x.powf(2f64.powf(-(self.curve as f64) / 50.))
+        x.xpowf(2f64.xpowf(-(self.curve as f64) / 50.))
     }
     /// Short text for each operator in use.
     pub fn summary(&self) -> String {
@@ -339,7 +339,7 @@ impl Groove {
     }
     fn velocity(&self, tick: f64, velocity: u8) -> u8 {
         let turn = tick / self.accent_rate as f64 - self.phase as f64 / 100.;
-        let wave = (turn * std::f64::consts::TAU).cos() as f32;
+        let wave = (turn * std::f64::consts::TAU).xcos() as f32;
         loud(velocity as f32 * (1. + wave * self.accent as f32 / 200.))
     }
 }
@@ -1398,7 +1398,7 @@ impl Stage {
                     v[3] as u8
                 } else {
                     let x = (e.velocity as f32 - 1.) / 126.;
-                    let y = x.powf(2f32.powf(-v[0] as f32 / 50.));
+                    let y = x.xpowf(2f32.xpowf(-v[0] as f32 / 50.));
                     loud(v[1] as f32 + y * (v[2] - v[1]) as f32)
                 };
                 out.push(Event { velocity, ..e })

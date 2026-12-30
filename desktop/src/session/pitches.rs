@@ -67,7 +67,7 @@ impl Ear {
         let bend = a - 2. * b + c;
         let off = if bend < 0. { 0.5 * (a - c) / bend } else { 0. };
         let hertz = RATE as f32 / (i as f32 + off.clamp(-0.5, 0.5));
-        Some(69. + 12. * (hertz / 440.).log2())
+        Some(69. + 12. * (hertz / 440.).xlog2())
     }
 }
 /// Pitch at each look, or None where there is none.
@@ -105,10 +105,10 @@ fn follow(mono: &[f32]) -> Vec<Option<f32>> {
 fn tuning(line: &[Option<f32>]) -> f32 {
     let turn = std::f32::consts::TAU;
     let sum = line.iter().flatten().fold((0f32, 0f32), |(a, b), k| {
-        let (s, c) = (k * turn).sin_cos();
+        let (s, c) = (k * turn).xsin_cos();
         (a + c, b + s)
     });
-    sum.1.atan2(sum.0) / turn
+    sum.1.xatan2(sum.0) / turn
 }
 /// The key that each look belongs to, or None where there is no note. A change
 /// costs as much as `price` looks that are a semitone off.

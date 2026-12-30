@@ -45,9 +45,9 @@ impl Fade {
             Self::Linear => x,
             _ if x <= 0. => 0.,
             _ if x >= 1. => 1.,
-            Self::Power => (x * FRAC_PI_2).sin(),
-            Self::Exponential => ((DEPTH * x).exp() - 1.) / (DEPTH.exp() - 1.),
-            Self::Smooth => 0.5 - 0.5 * (PI * x).cos(),
+            Self::Power => (x * FRAC_PI_2).xsin(),
+            Self::Exponential => ((DEPTH * x).xexp() - 1.) / (DEPTH.xexp() - 1.),
+            Self::Smooth => 0.5 - 0.5 * (PI * x).xcos(),
         }
     }
 }

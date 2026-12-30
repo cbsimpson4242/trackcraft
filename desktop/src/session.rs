@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The desktop format stores a versioned edit list followed by the actual WAV
 //! files. Media is embedded. External inserts require a locally approved binary.
+use crate::audio::exact::Exact;
 use anyhow::{bail, ensure, Context, Result};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,8 @@ pub mod pitches;
 pub mod preset;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
+#[cfg(test)]
+pub(crate) mod read_tests;
 #[allow(dead_code)] // Classic keeps this but does not offer it.
 pub mod rest;
 pub mod rig;
@@ -699,24 +702,24 @@ impl Session {
                     let hz = [55., 43.6535, 65.4064, 48.9994][(beat as usize / 4) % 4];
                     let x = match i {
                         0 => {
-                            (TAU * (49. * t + 2.4 * (1. - (-52. * t).exp()))).sin()
-                                * (-12. * t).exp()
+                            (TAU * (49. * t + 2.4 * (1. - (-52. * t).xexp()))).xsin()
+                                * (-12. * t).xexp()
                                 * 0.55
                         }
-                        1 => (TAU * hz * t).sin() * (t * 40.).min(1.) * (-6. * t).exp() * 0.43,
+                        1 => (TAU * hz * t).xsin() * (t * 40.).min(1.) * (-6. * t).xexp() * 0.43,
                         2 => {
                             [4., 4.7568, 6.]
                                 .iter()
-                                .map(|f| (TAU * hz * f * t).sin())
+                                .map(|f| (TAU * hz * f * t).xsin())
                                 .sum::<f32>()
                                 * (t * 9.).min(1.)
-                                * (-10. * t).exp()
+                                * (-10. * t).xexp()
                                 * 0.18
                         }
                         _ => {
                             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                             (seed as i32 as f32 / i32::MAX as f32)
-                                * (-85. * (t % 0.25)).exp()
+                                * (-85. * (t % 0.25)).xexp()
                                 * 0.14
                         }
                     };
