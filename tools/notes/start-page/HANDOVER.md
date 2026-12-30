@@ -1,6 +1,6 @@
 # Handover: start page, templates, closed projects, export depth
 
-Branch `fleet/tc-r27-start`, from `06dd65a`. The last commit with code is `ce56b73b`.
+Branch `work/start-page`, from `06dd65a`. The last commit with code is `ce56b73b`.
 
 `item6-tags-aac-alac.patch` in this folder applies to commit `ce56b73b`
 (`git apply tools/notes/start-page/item6-tags-aac-alac.patch`, from the root of the
