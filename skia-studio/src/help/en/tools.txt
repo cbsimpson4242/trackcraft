@@ -17,7 +17,7 @@ The last two are not in every editor: the audio editor can play its clip but has
 ## While its key is down
 A tap of a tool’s key takes the tool in hand. Keep the key down and you have the tool only until you let go, however often you use it meanwhile. With fingers, rest one on the button of the tool and work with another.
 ## For one gesture
-Hold Ctrl for the pointer while the time tool, the knife, the eraser or the audition tool is in hand. With the pencil and the spray tool Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time in the arrangement. Ctrl+Alt is the knife, or the eraser if the knife is in hand.
+Hold Ctrl for the pointer while the time tool, the knife, the eraser or the audition tool is in hand. With the pencil and the spray tool Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time in the arrangement, except on the edge of a clip, which it [page.clips|stretches]. Ctrl+Alt is the knife, or the eraser if the knife is in hand.
 Alt gives the other tools their second way: the knife cuts at every grid line that you drag over, the eraser takes only the part under the drag, and the time tool marks all tracks. Shift lets go of the grid once the drag has begun.
 In the piano roll the pencil keeps its older habits: Shift or Ctrl selects, and Alt leaves the grid.
 ## Without the pointer

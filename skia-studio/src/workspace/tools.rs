@@ -532,6 +532,34 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
             line(d, x, (ry + 1., rh - 3.));
         }
     }
+    let stretched = v.studio.clips_stretching();
+    for &(track, start, last) in stretched.iter().flat_map(|s| &s.later) {
+        let Some((ry, rh)) = place(track) else {
+            continue;
+        };
+        let l = d.px(axis.at(start as f64).max(axis.x));
+        let r = d.px(axis.at(last as f64).min(end));
+        if r > l {
+            let (y, h) = (d.py(ry + 1.), rh - 3.);
+            d.wash(l, y, r - l, h, LIFT, 60);
+            for x in [l, r - ux] {
+                d.rect(x, y, ux, h, 0., TEXT);
+            }
+            for y in [y, y + h - ux] {
+                d.rect(l, y, r - l, ux, 0., TEXT);
+            }
+        }
+    }
+    if let Some(s) = &stretched {
+        let x = axis.at(s.edge.1 as f64);
+        if let Some((ry, _)) = place(s.edge.0).filter(|_| x >= axis.x && x < end) {
+            let w = d.measure(&s.label, 11.) + 12.;
+            let x = d.px((x + 6.).min(end - w).max(axis.x));
+            let y = d.py(ry + 3.);
+            d.bezel(x, y, w, 17., 4., EDGE, PANEL);
+            d.text(x + 6., y + 8.5, 11., &s.label, TEXT);
+        }
+    }
     for p in v.studio.spray_drops() {
         let Some((ry, rh)) = place(p.track) else {
             continue;

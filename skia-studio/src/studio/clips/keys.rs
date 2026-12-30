@@ -29,6 +29,10 @@ pub(super) fn clips(r: &mut Rows) {
     clip!(r, "clips.end-earlier", [","], "Clip end earlier", "Move the right edge of the selected clips to the grid line before", Key::Edge(false, -1)).repeats();
     clip!(r, "clips.start-later", ["Shift+."], "Clip start later", "Move the left edge to the next grid line. The content stays where it is", Key::Edge(true, 1)).repeats();
     clip!(r, "clips.start-earlier", ["Shift+,"], "Clip start earlier", "Move the left edge to the grid line before. The content stays where it is", Key::Edge(true, -1)).repeats();
+    clip!(r, "clips.stretch-end-later", [], "Stretch clips longer at the end", "Move the right edge a grid step later and stretch notes or sound up to it", Key::Stretch(false, 1)).repeats();
+    clip!(r, "clips.stretch-end-earlier", [], "Squeeze clips at the end", "Move the right edge a grid step earlier and squeeze notes or sound up to it", Key::Stretch(false, -1)).repeats();
+    clip!(r, "clips.stretch-start-earlier", [], "Stretch clips longer at the start", "Move the left edge a grid step earlier and stretch notes or sound from it", Key::Stretch(true, -1)).repeats();
+    clip!(r, "clips.stretch-start-later", [], "Squeeze clips at the start", "Move the left edge a grid step later and squeeze notes or sound from it", Key::Stretch(true, 1)).repeats();
     clip!(r, "clips.slide-later", ["Ctrl+Alt+Right"], "Slide content later", "Move the notes or the sound inside the clip a grid step later. The clip stays", Key::Slide(1)).repeats();
     clip!(r, "clips.slide-earlier", ["Ctrl+Alt+Left"], "Slide content earlier", "Move the notes or the sound inside the clip a grid step earlier. The clip stays", Key::Slide(-1)).repeats();
     clip!(r, "clips.reverse", ["Shift+R"], "Reverse clips", "Play the notes of the selected clips backwards, or the sound of an audio clip", Key::Reverse);

@@ -1005,7 +1005,7 @@ impl Studio {
                     self.inspector.focus = false;
                     return self.head_press(session::folders::Row::Track(i), x, y);
                 }
-                Clip(..) | Left(..) | Right(..) if mods.alt && !mods.ctrl => {
+                Clip(..) if mods.alt && !mods.ctrl => {
                     // Marks time over clips as well as beside them.
                     self.inspector.focus = false;
                     return self.arrange_press(arrange::Part::Field, x, y);

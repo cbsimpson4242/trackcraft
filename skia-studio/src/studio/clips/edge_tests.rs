@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Clips that are stretched by an edge, beside the same on the Clip page.
+use super::super::super::{
+    commands,
+    shell_tests::*,
+    tools::tests::{bytes, heard, once, settle, song, spans, studio, BAR, BASS, BEAT, HITS, KEYS, SOUND},
+};
+use super::*;
+use crate::audio::automation::{Curve, Param, Point, Shape};
+use session::stretch::Mode;
+
+/// Drag an edge of a clip from one frame to another.
+fn pull(a: &mut Studio, held: &str, track: usize, (from, to): (u64, u64)) -> Result<()> {
+    see(a);
+    let clip = a.now.session.tracks[track].lane.clips.iter().position(|c| c.start == from || c.end() == from);
+    let clip = clip.context("no edge there")?;
+    let c = &a.now.session.tracks[track].lane.clips[clip];
+    let left = c.start == from;
+    let edge = if left { Left(track, clip) } else { Right(track, clip) };
+    let (x, y) = middle(find(a, edge));
+    let by = at(a, to, track).0 - at(a, from, track).0;
+    hold(a, held);
+    a.press(x, y)?;
+    for part in [0.3, 0.7, 1.] {
+        a.motion(x + by * part, y);
+        a.tick()?;
+    }
+    a.release()?;
+    settle(a);
+    Ok(())
+}
+/// The same with Shift from the middle of the way on.
+fn late(a: &mut Studio, track: usize, (from, to): (u64, u64)) -> Result<()> {
+    see(a);
+    let (x, y) = middle(find(a, Right(track, 0)));
+    let by = at(a, to, track).0 - at(a, from, track).0;
+    hold(a, "Alt");
+    a.press(x, y)?;
+    a.motion(x + by / 2., y);
+    hold(a, "Alt Shift");
+    a.motion(x + by, y);
+    a.release()?;
+    settle(a);
+    Ok(())
+}
+fn alone(track: usize) -> Result<Studio> {
+    let mut a = studio()?;
+    a.pick_clips(vec![(track, 0)]);
+    (a.now.track, a.now.clip) = (track, 0);
+    Ok(a)
+}
+
+#[test]
+fn an_edge_does_what_the_clip_page_does_in_every_mode() -> Result<()> {
+    for mode in Mode::ALL {
+        for (to, len) in [(3 * BAR, 3 * BAR), (BAR + 2 * BEAT, BAR + 2 * BEAT)] {
+            let mut a = alone(SOUND)?;
+            a.stretch_mode(mode)?;
+            settle(&mut a);
+            let mut b = alone(SOUND)?;
+            b.stretch_mode(mode)?;
+            settle(&mut b);
+            once(&mut a, "an edge", |a| pull(a, "Alt", SOUND, (2 * BAR, to)))?;
+            b.wave_warp(Edit::Length(len), "Stretching", "Page")?;
+            settle(&mut b);
+            let clip = |a: &Studio| a.now.session.tracks[SOUND].lane.clips[0].clone();
+            assert_eq!(clip(&a).len, len, "{mode:?}");
+            assert_eq!(clip(&a), clip(&b), "{mode:?}");
+            assert_eq!(clip(&a).elastic.as_ref().map(|w| w.style().mode), Some(mode));
+            assert!(render(&a.now.session)? == render(&b.now.session)?, "{mode:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_and_their_curves_go_along_as_with_half_and_double_speed() -> Result<()> {
+    for (to, fast) in [(2 * BAR, false), (2 * BEAT, true)] {
+        let made = || -> Result<Studio> {
+            let mut a = alone(BASS)?;
+            let c = &mut a.now.session.tracks[BASS].lane.clips[0];
+            let at = |k: u64, value: f32| Point {
+                at: k * BEAT,
+                value,
+                shape: Shape::Linear,
+            };
+            c.curves = vec![Curve {
+                param: Param::Pan,
+                label: String::new(),
+                points: vec![at(0, 0.2), at(2, 0.9)],
+            }];
+            Ok(a)
+        };
+        let (mut a, mut b) = (made()?, made()?);
+        once(&mut a, "an edge", |a| pull(a, "Alt", BASS, (BAR, to)))?;
+        b.clip_do(Key::Speed(fast))?;
+        settle(&mut b);
+        assert!(bytes(&a.now.session)? == bytes(&b.now.session)?, "{to}");
+        let k = to as f64 / BAR as f64;
+        assert_eq!(heard(&a, BASS), [(0., 36), (k, 38), (2. * k, 40)]);
+        let own = &a.now.session.tracks[BASS].lane.clips[0].curves[0].points;
+        let last = own.last().unwrap().at as f64;
+        assert!((last - 2. * k * BEAT as f64).abs() < 60., "{last}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_left_edge_leaves_the_end_where_it_is() -> Result<()> {
+    let mut a = alone(KEYS)?;
+    a.pick_clips(vec![(KEYS, 1)]);
+    once(&mut a, "notes", |a| pull(a, "Alt", KEYS, (2 * BAR, BAR + 2 * BEAT)))?;
+    assert_eq!(spans(&a, KEYS), [(0, BAR), (BAR + 2 * BEAT, 3 * BAR)]);
+    let late: Vec<_> = heard(&a, KEYS).into_iter().filter(|n| n.0 >= 5.).collect();
+    assert_eq!(late, [(6., 72), (7.5, 74)]);
+    // Sound: first shorter, then back out again.
+    a.pick_clips(vec![(SOUND, 0)]);
+    once(&mut a, "sound", |a| pull(a, "Alt", SOUND, (0, BAR)))?;
+    assert_eq!(spans(&a, SOUND), [(BAR, 2 * BAR)]);
+    once(&mut a, "sound", |a| pull(a, "Alt", SOUND, (BAR, 2 * BEAT)))?;
+    assert_eq!(spans(&a, SOUND), [(2 * BEAT, 2 * BAR)]);
+    // Without the key the same drag only trims.
+    let len = |a: &Studio| {
+        let c = &a.now.session.tracks[SOUND].lane.clips[0];
+        c.elastic.as_ref().map(|w| w.len())
+    };
+    let was = len(&a);
+    once(&mut a, "a trim", |a| pull(a, "", SOUND, (2 * BAR, BAR)))?;
+    assert_eq!((spans(&a, SOUND), len(&a)), (vec![(2 * BEAT, BAR)], was));
+    Ok(())
+}
+
+#[test]
+fn several_clips_of_every_kind_get_one_factor_and_one_step() -> Result<()> {
+    let mut a = alone(KEYS)?;
+    let all = vec![(KEYS, 0), (KEYS, 1), (BASS, 0), (SOUND, 0), (HITS, 0)];
+    a.pick_clips(all);
+    see(&mut a);
+    let events = |a: &Studio| {
+        let c = &a.now.session.tracks[HITS].lane.clips[0];
+        let all = c.pieces().iter().map(|e| (e.start - c.offset, e.len));
+        all.collect::<Vec<_>>()
+    };
+    let before = events(&a);
+    // What is seen on the way: the factor, and where sound will be.
+    let (x, y) = middle(find(&a, Right(KEYS, 0)));
+    let by = at(&a, BAR, KEYS).0 - at(&a, 2 * BEAT, KEYS).0;
+    hold(&mut a, "Alt");
+    a.press(x, y)?;
+    a.motion(x + by, y);
+    let s = a.clips_stretching().context("nothing is stretched")?;
+    assert_eq!((s.label.as_str(), s.edge), ("\u{d7}1.5", (KEYS, BAR + 2 * BEAT)));
+    assert_eq!(s.later, [(SOUND, 0, 3 * BAR), (HITS, 0, 3 * BAR)]);
+    assert!(a.status.contains("1.5"));
+    assert_eq!(spans(&a, BASS), [(0, BAR + 2 * BEAT)], "notes are there at once");
+    see(&mut a);
+    key(&mut a, "Esc")?;
+    a.release()?;
+    hold(&mut a, "");
+    assert!(a.clips_stretching().is_none() && steps(&a) == 0);
+    assert_eq!(bytes(&a.now.session)?, bytes(&song()?)?);
+
+    once(&mut a, "all of them", |a| pull(a, "Alt", KEYS, (BAR, BAR + 2 * BEAT)))?;
+    assert_eq!(spans(&a, KEYS), [(0, BAR + 2 * BEAT), (2 * BAR, 3 * BAR + 2 * BEAT)]);
+    assert_eq!(spans(&a, BASS), [(0, BAR + 2 * BEAT)]);
+    assert_eq!(spans(&a, SOUND), [(0, 3 * BAR)]);
+    assert_eq!(spans(&a, HITS), [(0, 3 * BAR)]);
+    let now = events(&a);
+    assert_eq!(now.len(), before.len());
+    for (a, b) in now.iter().zip(&before) {
+        let far = (a.0.abs_diff(b.0 * 3 / 2), a.1.abs_diff(b.1 * 3 / 2));
+        assert!(far.0 < 2 && far.1 < 2, "{a:?} from {b:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_edge_lands_on_the_grid_or_without_it_under_the_pointer() -> Result<()> {
+    let near = BAR + BEAT + 700;
+    for (track, from) in [(BASS, BAR), (SOUND, 2 * BAR)] {
+        let mut a = alone(track)?;
+        a.snap = true;
+        pull(&mut a, "Alt", track, (from, from + near - BAR))?;
+        assert_eq!(spans(&a, track)[0].1, from + BEAT);
+        let mut a = alone(track)?;
+        late(&mut a, track, (from, from + near - BAR))?;
+        let end = spans(&a, track)[0].1;
+        assert!(end != from + BEAT && end.abs_diff(from + near - BAR) < 900, "{end}");
+    }
+    Ok(())
+}
+
+#[test]
+fn automation_goes_along_where_it_is_told_to() -> Result<()> {
+    let made = |follow: bool| -> Result<Studio> {
+        let mut a = alone(SOUND)?;
+        a.now.session.strands.follow = follow;
+        let t = &mut a.now.session.tracks[SOUND].lane;
+        t.automation = vec![(BEAT, 0.2), (BAR, 0.9)];
+        t.pan_curve = t.automation.clone();
+        Ok(a)
+    };
+    let own = |a: &Studio| {
+        let t = &a.now.session.tracks[SOUND].lane;
+        let all = t.curves.iter().map(|c| c.points.iter().map(|p| p.at).collect());
+        let all: Vec<Vec<u64>> = all.collect();
+        (t.automation.clone(), t.pan_curve.clone(), all)
+    };
+    for follow in [false, true] {
+        let (mut a, mut b) = (made(follow)?, made(follow)?);
+        let before = own(&a);
+        once(&mut a, "an edge", |a| pull(a, "Alt", SOUND, (2 * BAR, 4 * BAR)))?;
+        b.wave_warp(Edit::Length(4 * BAR), "Stretching", "Page")?;
+        settle(&mut b);
+        assert_eq!(own(&a), own(&b), "as on the Clip page");
+        assert_eq!(own(&a) != before, follow, "{follow}: {:?}", own(&a));
+    }
+    Ok(())
+}
+
+#[test]
+fn commands_move_an_edge_by_a_grid_step() -> Result<()> {
+    let r = commands::registry();
+    for track in [BASS, SOUND] {
+        let mut a = alone(track)?;
+        a.pick_clips(vec![(track, 0)]);
+        let first = spans(&a, track)[0];
+        for (id, left, later) in [
+            ("clips.stretch-end-later", false, true),
+            ("clips.stretch-end-earlier", false, false),
+            ("clips.stretch-start-later", true, true),
+            ("clips.stretch-start-earlier", true, false),
+        ] {
+            let was = spans(&a, track)[0];
+            let i = r.find(id).context(id)?;
+            once(&mut a, id, |a| a.perform(i))?;
+            let now = spans(&a, track)[0];
+            let (moved, kept) = match left {
+                true => ((was.0, now.0), was.1 == now.1),
+                false => ((was.1, now.1), was.0 == now.0),
+            };
+            assert!(kept && moved.0 != moved.1 && (moved.1 > moved.0) == later, "{id}");
+        }
+        assert_eq!(spans(&a, track)[0], first);
+        // At the start of the song there is no room.
+        assert!(a.clip_refusal(Key::Stretch(true, -1)).is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_factor_counts_exactly() {
+    let k = Factor::new(3 * BAR, 2 * BAR);
+    assert_eq!((k, k.label().as_str()), (Factor::new(3, 2), "\u{d7}1.5"));
+    assert_eq!((k.of(7), k.short()), (11, (3, 2)));
+    assert_eq!(Factor::new(1, u64::MAX).value(), 1. / MOST as f64);
+    let long = Factor::new(MAX_FRAMES * 7 + 1, MAX_FRAMES * 3);
+    let (a, b) = long.short();
+    assert!((f64::from(a) / f64::from(b) / long.value() - 1.).abs() < 1e-6);
+}

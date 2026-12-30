@@ -12,6 +12,14 @@ const FREE: &[&str] = &[
     "tool.audition",
     "tool.spray",
 ];
+/// These change the project, as all commands for clips do that a message could
+/// run before. They open, write and load nothing.
+const EDITS: &[&str] = &[
+    "clips.stretch-end-later",
+    "clips.stretch-end-earlier",
+    "clips.stretch-start-later",
+    "clips.stretch-start-earlier",
+];
 /// The pages of the note tools are for whoever sits here, as they were.
 const PAGES: &[&str] = &[
     "tools.colors",
@@ -39,10 +47,10 @@ const PAGES: &[&str] = &[
 #[test]
 fn every_command_of_the_smaller_tools_was_decided_on() {
     let all = &commands::registry().list;
-    for id in FREE.iter().chain(PAGES) {
+    for id in FREE.iter().chain(EDITS).chain(PAGES) {
         assert!(all.iter().any(|c| c.id == *id), "{id} is no command");
     }
-    for id in FREE {
+    for id in FREE.iter().chain(EDITS) {
         assert!(allowed(id), "{id}");
     }
     for id in PAGES {

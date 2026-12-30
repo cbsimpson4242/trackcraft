@@ -431,6 +431,11 @@ impl Studio {
         if editor == Editor::Lane && own == Tool::Time && self.lane_takes_along(a, held) {
             return Some((editor, own, false));
         }
+        // Alt at an edge of a clip stretches it.
+        let edge = matches!(a, Left(..) | Right(..)) && held.alt && !held.ctrl;
+        if own == Tool::Pointer && edge {
+            return Some((editor, own, false));
+        }
         let (tool, second) = switch(editor, own, held);
         Some((editor, tool, second))
     }

@@ -28,6 +28,11 @@ see: page.arranger, page.lanes, page.events, page.clip, page.audio-clip, page.pi
 A clip is a window on a recording or on notes. Moving or trimming it changes neither, and trimming only hides what lies outside.
 Audio clips go on audio tracks and note clips on tracks with an instrument. Where audio clips overlap both are heard, and a crossfade makes the change smooth. Of note clips that overlap only one plays: the clip that starts later takes over, and the one before ends there.
 Drag a clip with Ctrl held to copy it. Drag its edges to trim it. Drag the handles at its top to fade in and out, and right-click a handle for another curve. The [panel.inspector|inspector] shows name, start, length, gain and fades of the selected clips.
+## Stretch by an edge
+Drag an edge with Alt held and what is in the clip goes along, so that it gets slower or faster instead of being cut. Sound is stretched in the mode that its [page.audio-clip|Clip page] shows and keeps its pitch if the mode does. Notes are spread with their lengths, and the clip’s own curves with them.
+The edge goes to the grid, or stays under the pointer with Shift held. The factor stands beside it. All selected clips get the same factor, each from its own other edge, as one step to undo. Notes move while you drag. Sound shows a frame until you let go, and is made then.
+Linked clips follow, as they do for every edit of their content. To type an exact length or percentage, use the Clip page.
+! clips.stretch-*
 ## Copies and linked copies
 Every clip has notes of its own. A copy begins with the same notes, and an edit of one leaves the other alone.
 To repeat a part that should stay the same everywhere, make a linked copy with <clips.link>, or by dragging with Ctrl and Shift held. An edit of the notes in one shows in all linked clips. This also works for the [page.events|events] of an audio clip. <clips.unlink> gives a clip its own content again.
