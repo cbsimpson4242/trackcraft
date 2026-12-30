@@ -523,7 +523,8 @@ impl Roll {
     }
     /// Take the notes of a new revision. On the same track, notes that appear
     /// become the selection, so undo leaves what it restored selected. If none
-    /// appear, the selection stays.
+    /// appear, the selection stays. It also stays beside them if every note that
+    /// went was part of it: those were edited together, and some had no change.
     pub fn load(&mut self, source: (u64, usize), notes: Vec<Note>, ticks: u32) {
         let same = self.source.is_some_and(|s| s.1 == source.1);
         self.held = None;
@@ -537,17 +538,22 @@ impl Roll {
         if same {
             if notes != self.notes {
                 let mut old = self.notes.iter().zip(&self.picked).peekable();
+                let mut went = vec![];
                 let kept: Vec<Option<bool>> = notes
                     .iter()
                     .map(|n| {
-                        while old.next_if(|o| o.0 < n).is_some() {}
+                        while let Some(o) = old.next_if(|o| o.0 < n) {
+                            went.push(*o.1);
+                        }
                         old.next_if(|o| o.0 == n).map(|o| *o.1)
                     })
                     .collect();
+                went.extend(old.map(|o| *o.1));
                 let fresh = kept.contains(&None);
+                let stay = !fresh || (!went.is_empty() && !went.contains(&false));
                 self.picked = kept
                     .iter()
-                    .map(|k| if fresh { k.is_none() } else { *k == Some(true) })
+                    .map(|k| k.map_or(fresh, |on| on && stay))
                     .collect();
                 self.notes = notes;
             }

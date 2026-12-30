@@ -249,7 +249,8 @@ pub(super) fn strokes(
         };
         d.rect(from, top, cw, low - top, 0., back);
         if i % every == 0 {
-            d.center(from + cw / 2., top + 6., 9., &(i + 1).to_string(), DIM);
+            let ink = if under { LIFT } else { DIM };
+            d.center(from + cw / 2., top + 6., 9., &(i + 1).to_string(), ink);
         }
         let ink = match (used, under, s.way) {
             (false, ..) => DIM,

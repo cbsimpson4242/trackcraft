@@ -329,6 +329,60 @@ fn the_pointer_turns_the_controls_and_comes_back_to_the_same_values() -> Result<
     Ok(())
 }
 
+/// A note at the centre is not changed by a spread. It stays selected with the
+/// others when that is undone and done again, so the next turn has all of them.
+#[test]
+fn undo_leaves_the_whole_selection() -> Result<()> {
+    let mut a = roll()?;
+    let mut all = a.midi.roll.notes().to_vec();
+    (all[1].velocity, all[2].velocity) = (75, 75);
+    let edit = roll::Edit {
+        picked: vec![true; all.len()],
+        notes: all,
+        bars: 1,
+        cursor: a.midi.roll.cursor,
+        label: "One in the middle".into(),
+    };
+    a.roll_apply(edit)?;
+    a.midi.roll.grid = 240;
+    see(&mut a);
+    let before = shown(&a, Value::Velocity);
+    assert_eq!(before, [60., 75., 75., 90.]);
+    put(&mut a, Of::Notes, Value::Velocity, "75, 20%, 0")?;
+    assert_eq!(shown(&a, Value::Velocity), [72., 75., 75., 78.]);
+    for step in [Undo, Redo, Undo] {
+        a.action(step)?;
+        see(&mut a);
+        assert_eq!(a.midi.roll.count(), 4);
+    }
+    assert_eq!(shown(&a, Value::Velocity), before);
+    Ok(())
+}
+
+/// The note beside the pointer goes while a control is turned, as it would lie
+/// over the bars.
+#[test]
+fn no_hint_lies_over_a_histogram_that_is_turned() -> Result<()> {
+    let mut a = roll()?;
+    a.desk.help.live = true;
+    go(&mut a, Of::Notes, Value::Velocity);
+    let dial = Action::Inspect(Part::Dial(a.inspector.at, Dial::Width));
+    let (x, y) = middle(find(&a, dial));
+    let hint = |a: &mut Studio, x: f32| -> Result<Option<Action>> {
+        a.motion(x, y);
+        a.tick()?;
+        a.hint_wait_over();
+        a.tick()?;
+        Ok(a.desk.help.hint.shown)
+    };
+    assert_eq!(hint(&mut a, x)?, Some(dial));
+    a.press(x, y)?;
+    assert_eq!(hint(&mut a, x + 30.)?, None);
+    a.release()?;
+    assert_eq!(hint(&mut a, x)?, Some(dial));
+    Ok(())
+}
+
 #[test]
 fn anything_else_keeps_an_open_change_first() -> Result<()> {
     let mut a = roll()?;

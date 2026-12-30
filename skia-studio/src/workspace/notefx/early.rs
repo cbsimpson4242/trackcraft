@@ -42,9 +42,14 @@ pub(super) fn draw(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, acc
     d.rect(line, top - 4., ux, low - top + 8., 0., MID);
     d.center(line, y + 4., 9., "Written", DIM);
     if early > 0. {
-        d.text(x, low + 9., 9., &format!("{early} ms before"), MID);
+        // Each stands below its end, but for the line in the middle.
+        let text = format!("{early} ms before");
+        let wide = d.measure(&text, 9.);
+        d.text(from.min(line - 6. - wide).max(x), low + 9., 9., &text, MID);
     }
-    d.right(x + w, low + 9., 9., &format!("{late} ms after"), MID);
+    let text = format!("{late} ms after");
+    let wide = d.measure(&text, 9.);
+    d.right(to.max(line + 6. + wide).min(x + w), low + 9., 9., &text, MID);
     let wait = crate::session::notefx::Chain(vec![n.device.clone()]).wait_ms(n.bpm);
     let text = match wait > 0. {
         true => format!("Live keys wait {wait:.0} ms"),
