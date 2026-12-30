@@ -158,6 +158,7 @@ fn everything(n: usize) -> Result<Session> {
     // Only an instrument goes into one of these.
     let of_notes = (0..s.tracks.len()).filter(|i| s.tracks[*i].takes_notes());
     let of_notes: Vec<usize> = of_notes.collect();
+    let inside = *of_notes.first().context("no notes")?;
     for (i, kind) in of_notes.into_iter().zip(kinds) {
         s.tracks[i].enclose(kind)?;
     }
@@ -169,6 +170,10 @@ fn everything(n: usize) -> Result<Session> {
     let sounds = s.tracks.iter_mut().map(|t| &mut t.lane.sound);
     let sound = sounds.min_by_key(|p| p.modules.len()).context("no track")?;
     sound.insert(None, Module::new(Kind::HardwareFx))?;
+    // Nor an instrument outside of it in a container.
+    let rig = s.tracks[inside].lane.rig.as_mut().context("no container")?;
+    let cell = &mut rig.cells[0].lane.sound;
+    cell.insert(None, Module::new(Kind::HardwareSynth))?;
     s.settle_plugins();
     s.check_whole()?;
     Ok(s)
