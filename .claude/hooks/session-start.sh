@@ -23,10 +23,14 @@ missing_packages() {
 missing=$(missing_packages)
 if [ -n "$missing" ]; then
   echo "Installing system packages:$missing"
+  # A stalled download is given up; the installation itself is never cut off.
+  fetch="-qq -o Acquire::Retries=2 -o Acquire::http::Timeout=20"
   for try in 1 2; do
-    $run apt-get update -qq >/dev/null 2>&1
     # shellcheck disable=SC2086
-    $run env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $missing >/dev/null 2>&1
+    $run timeout 60 apt-get update $fetch >/dev/null 2>&1
+    # shellcheck disable=SC2086
+    $run timeout 120 apt-get install -y --no-install-recommends --download-only $fetch $missing >/dev/null 2>&1 &&
+      $run env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $missing >/dev/null 2>&1
     missing=$(missing_packages)
     [ -z "$missing" ] && break
   done
