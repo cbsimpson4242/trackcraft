@@ -4,8 +4,8 @@
 use super::*;
 use crate::studio::{
     curves,
-    touch::{ring::Under, tests as fingers, Part as Touched},
     tools::{Editor, Tool as Hand},
+    touch::{ring::Under, tests as fingers, Part as Touched},
 };
 
 fn enter(a: &mut Studio, w: usize) {
@@ -42,7 +42,10 @@ fn every_window_has_its_own_tools_and_a_profile_remembers_them() -> Result<()> {
     let usual = in_hand(&a);
     a.windows_keep();
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    assert!(!text.contains("\"tools\""), "nothing is written for the usual tools");
+    assert!(
+        !text.contains("\"tools\""),
+        "nothing is written for the usual tools"
+    );
     two(&mut a)?;
     enter(&mut a, 0);
     a.tool_pick(Editor::Arrange, Hand::Knife)?;
@@ -97,9 +100,16 @@ fn the_stretch_page_and_the_keys_page_belong_to_their_window() -> Result<()> {
         a.windows.list[0].panes[0].show = Show::Both;
         let sound = |c: &session::Clip| !c.is_blank() && c.notes.is_none();
         let all = &a.now.session.tracks;
-        let i = all.iter().position(|t| !t.takes_notes() && t.lane.clips.iter().any(sound));
+        let i = all
+            .iter()
+            .position(|t| !t.takes_notes() && t.lane.clips.iter().any(sound));
         let i = i.context("no audio")?;
-        let j = a.now.session.tracks[i].lane.clips.iter().position(sound).unwrap();
+        let j = a.now.session.tracks[i]
+            .lane
+            .clips
+            .iter()
+            .position(sound)
+            .unwrap();
         for w in [0, 1] {
             enter(&mut a, w);
             (a.now.track, a.now.clip) = (i, j);
@@ -114,7 +124,11 @@ fn the_stretch_page_and_the_keys_page_belong_to_their_window() -> Result<()> {
         seen(&mut a);
         assert!(a.stretch_shown(), "{}", a.status);
         let want = ["Stretch modes", "Stretch modes of events"][usize::from(events)];
-        assert!(titles(&a)[1].starts_with(&format!("{want}, ")), "{:?}", titles(&a));
+        assert!(
+            titles(&a)[1].starts_with(&format!("{want}, ")),
+            "{:?}",
+            titles(&a)
+        );
         enter(&mut a, 0);
         assert!(!a.stretch_shown());
         assert!(!a.layers_below().contains(&commands::Context::Stretch));
@@ -141,7 +155,10 @@ fn part(a: &mut Studio, w: usize, what: Action) -> Option<Hit> {
 /// Rest a finger on a place in a window.
 fn rest(a: &mut Studio, ms: u64, (x, y): (f32, f32)) -> Result<()> {
     let up = ms + 900;
-    fingers::hand(a, &format!("{ms} down finger 1 {x} {y}\n{up} up finger 1 {x} {y}"))
+    fingers::hand(
+        a,
+        &format!("{ms} down finger 1 {x} {y}\n{up} up finger 1 {x} {y}"),
+    )
 }
 /// In every window and pane of every profile a finger draws in the curve
 /// window, its ring opens there and is drawn over everything, and one of its
@@ -183,7 +200,9 @@ fn fingers_and_their_ring_work_in_the_curve_window_everywhere() -> Result<()> {
                 seen(&mut a);
                 assert_eq!(a.ring().map(|r| r.under), Some(Under::Drawn), "{what}");
                 assert_eq!(shown(&a), before, "resting changes nothing: {what}");
-                let n = (0..8).find(|n| a.ring_command(Under::Drawn, *n) == line).unwrap();
+                let n = (0..8)
+                    .find(|n| a.ring_command(Under::Drawn, *n) == line)
+                    .unwrap();
                 let hit = part(&mut a, w, Action::Touch(Touched::Ring(n as u8)));
                 let hit = hit.with_context(|| format!("no ring in {what}"))?;
                 ms += 3000;
@@ -214,14 +233,18 @@ fn modifier_keys_and_the_ring_are_drawn_in_every_layout() -> Result<()> {
             seen(&mut a);
             for m in [Mod::Shift, Mod::Ctrl, Mod::Alt, Mod::Free] {
                 let there = a.window_hits(w);
-                let on = there.iter().filter(|h| h.action == Action::Touch(Touched::Mod(m)));
+                let on = there
+                    .iter()
+                    .filter(|h| h.action == Action::Touch(Touched::Mod(m)));
                 assert_eq!(on.count(), 1, "{profile}, window {w}: {m:?}");
             }
             a.perform(commands::index("touch.ring"))?;
             seen(&mut a);
             let ring = |a: &mut Studio, w| {
                 let all = a.window_hits(w);
-                all.iter().filter(|h| matches!(h.action, Action::Touch(Touched::Ring(_)))).count()
+                all.iter()
+                    .filter(|h| matches!(h.action, Action::Touch(Touched::Ring(_))))
+                    .count()
             };
             assert_eq!(ring(&mut a, w), 9, "{profile}, window {w}");
             for other in (0..a.window_ids().len()).filter(|o| *o != w) {
@@ -234,22 +257,37 @@ fn modifier_keys_and_the_ring_are_drawn_in_every_layout() -> Result<()> {
     Ok(())
 }
 
-/// The touch layout has keys for its pages, so nothing shows of the row of tabs
-/// that a page has elsewhere, however high that is.
+/// A page alone in its pane begins at the top of it, with small rows and with
+/// large ones. The touch layout has keys for its pages, so nothing shows there
+/// of the row of tabs that a page has elsewhere.
 #[test]
-fn no_tabs_look_out_from_behind_the_bar_of_the_touch_layout() -> Result<()> {
+fn a_page_begins_at_the_top_of_its_pane_for_fingers_too() -> Result<()> {
+    let tabs = |a: &mut Studio, w: usize| -> Vec<Hit> {
+        let mut all = a.window_hits(w);
+        // One line belongs to the row of tabs and to what is below it.
+        all.retain(|h| matches!(h.action, Action::Tab(_)) && h.h > 1.1);
+        all
+    };
     for fingers in [settings::Fingers::Off, settings::Fingers::On] {
         let mut a = wide(4)?;
-        a.windows_start(TWO.to_vec());
-        a.windows_use("tablet")?;
+        two(&mut a)?;
         a.prefs.set.fingers = fingers;
+        for _ in 0..2 {
+            seen(&mut a);
+        }
+        let top = a.windows.list[1].panes[0].rect.y;
+        let first = tabs(&mut a, 1).iter().map(|h| h.y).fold(f32::MAX, f32::min);
+        assert!(
+            (0. ..5.).contains(&(first - top)),
+            "{fingers:?}: {first}, {top}"
+        );
+        a.windows_use("tablet")?;
         a.action(Action::Tab(Tab::Devices))?;
         for _ in 0..2 {
             seen(&mut a);
         }
         assert!(a.window_hits(0).len() > 30);
-        let tabs = |h: &&Hit| matches!(h.action, Action::Tab(_)) && h.h > 0.5;
-        assert!(!a.window_hits(0).iter().any(|h| tabs(&h)), "{fingers:?}");
+        assert_eq!(tabs(&mut a, 0).len(), 0, "{fingers:?}");
     }
     Ok(())
 }

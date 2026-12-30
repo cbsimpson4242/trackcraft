@@ -516,7 +516,6 @@ impl Studio {
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
             tool("Look", "Back to session", key("go.session"), false),
-            tool("Look", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Saving",
                 "Autosave",
@@ -617,6 +616,7 @@ impl Studio {
                 arrange::count(s.bars as usize, "bar"),
                 false,
             ),
+            tool("Editing", "Touch and pen", s.fingers.name(), false),
             tool("Playing notes", "Computer keys", key("keys.piano"), play.on),
             tool("Playing notes", "Octave", play.octave_name(), false),
             tool("Playing notes", "Velocity", play.velocity, false),

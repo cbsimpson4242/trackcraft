@@ -1629,12 +1629,15 @@ impl Studio {
     /// that it believes to be in. The rows it would draw around itself fall
     /// outside of what is shown.
     fn shifted(&self, r: Rect) -> (f32, f32) {
+        // Its divider and its row of tabs, which are higher for fingers.
+        let (grip, bar) = match self.touch_mode() {
+            true => (14., 37.),
+            false => (GAP, 31.),
+        };
         let above = match self.windows.pane().show {
-            // Its divider, and in the touch layout its row of tabs.
-            Show::Lower if self.windows.mode == Mode::Tablet => {
-                TOP + GAP + if self.touch_mode() { 37. } else { 31. }
-            }
-            Show::Lower => TOP + GAP,
+            // The touch layout has keys for its pages in place of the tabs.
+            Show::Lower if self.windows.mode == Mode::Tablet => TOP + grip + bar,
+            Show::Lower => TOP + grip,
             _ => TOP,
         };
         (r.y - above, r.h + above + FOOT)

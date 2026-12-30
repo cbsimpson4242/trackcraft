@@ -860,7 +860,9 @@ fn the_switch_decides_for_curves_that_are_not_marked() -> Result<()> {
 #[test]
 fn every_tool_works_in_the_lanes_of_newer_settings() -> Result<()> {
     use crate::audio::modulation::{kinds::DRAWN_HEAD, Home, Kind, Modulator};
-    let mut a = open()?;
+    // All four lanes have to fit into the window.
+    let mut a = studio()?;
+    (a.start, a.span) = (0, 4 * BAR);
     let t = &mut a.now.session.tracks[KEYS];
     let id = t.lane.modulation.add(Modulator::new(Kind::Drawn, Home::Track))?;
     let m = t.lane.modulation.list.iter().find(|m| m.id == id).context("no modulator")?;
@@ -889,7 +891,8 @@ fn every_tool_works_in_the_lanes_of_newer_settings() -> Result<()> {
         assert_eq!(times(&a, FIRST, &p), [0., 2., 4., 8.], "{what}");
         key(&mut a, "8")?;
         once(&mut a, "eraser", |a| {
-            let (from, to) = (at(a, 1, 0.5), at(a, 3, 0.5));
+            let on = value(a, FIRST, &p, 2 * BEAT);
+            let (from, to) = (at(a, 1, on), at(a, 3, on));
             stroke(a, "", from, to)
         })?;
         assert_eq!(times(&a, FIRST, &p), [0., 4., 8.], "{what}");

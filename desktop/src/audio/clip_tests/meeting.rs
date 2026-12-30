@@ -223,7 +223,7 @@ fn every_kind_of_automation_moves_with_the_clip_below_it() -> Result<()> {
 /// its own to them, and all of it is the same on any number of threads.
 #[test]
 fn newer_modules_play_notes_with_operators() -> Result<()> {
-    let kinds = Module::ALL.into_iter().filter(|k| {
+    let kinds = Module::ALL.iter().filter(|k| {
         matches!(
             k,
             Module::Tuner

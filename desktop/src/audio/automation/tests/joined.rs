@@ -2,25 +2,27 @@
 //! Relative curves, automation clips, event curves and operators on everything
 //! that songs have gained since: containers, routes that come round, drawn
 //! curves, later drums, modules and settings.
-use super::{
-    carried::spread,
-    over::over,
-    *,
-};
+use super::{carried::spread, over::over, *};
 use crate::audio::{
-    automation::relative::takes,
+    automation::relative::{takes, Mix},
     graph_tests::{assert_same, song},
     modulation::{self, carried::refusal},
-    pool,
-    stage_tests,
+    pool, stage_tests,
 };
-use crate::session::carried::{Change, Trace};
+use crate::session::{
+    carried::{Change, Trace},
+    rig,
+};
 
 const SLOW: bool = cfg!(debug_assertions);
 
 fn stage(name: &str) -> Result<Session> {
     let all = stage_tests::files()?;
-    let all = all.into_iter().find(|x| x.0 == name).context("no such stage")?.1;
+    let all = all
+        .into_iter()
+        .find(|x| x.0 == name)
+        .context("no such stage")?
+        .1;
     let dir = tempdir()?;
     let path = dir.path().join("a.tcs");
     std::fs::write(&path, all)?;
@@ -30,7 +32,17 @@ fn stage(name: &str) -> Result<Session> {
 /// clips on nearly every setting, curves and operators on notes and events, and
 /// some of the routes come round.
 fn full(seed: u64) -> Result<Session> {
-    let mut s = over(song(seed)?)?;
+    let mut s = song(seed)?;
+    // Every third one has its instruments in containers. Some kinds play beside
+    // an instrument and never go around one.
+    let kinds: Vec<_> = rig::Kind::ALL.into_iter().filter(|k| !k.beside()).collect();
+    let plays =
+        |t: &&mut session::Track| t.lane.sequence.as_ref().is_some_and(|q| q.sample.is_none());
+    let all = s.tracks.iter_mut().filter(|_| seed.is_multiple_of(3)).filter(plays);
+    for (n, t) in all.enumerate() {
+        t.enclose(kinds[(seed as usize / 3 + n) % kinds.len()])?;
+    }
+    let mut s = over(s)?;
     assert!(spread(&mut s, seed as usize)? > 0 || s.tracks.is_empty() || seed > 0);
     for owner in owners(&s) {
         let all: Vec<_> = curves(&s, owner).iter().map(|c| c.param.clone()).collect();
@@ -42,8 +54,14 @@ fn full(seed: u64) -> Result<Session> {
                 s.make_block(owner, &param, (from, from + 9_000))?;
             }
         }
-        for (n, m) in modulation::all_mut(&mut s, owner).into_iter().flat_map(|a| &mut a.list).enumerate() {
-            m.routes.iter_mut().for_each(|r| r.around = r.around || n % 2 == 0);
+        for (n, m) in modulation::all_mut(&mut s, owner)
+            .into_iter()
+            .flat_map(|a| &mut a.list)
+            .enumerate()
+        {
+            m.routes
+                .iter_mut()
+                .for_each(|r| r.around = r.around || n % 2 == 0);
         }
     }
     s.check_whole()?;
@@ -59,7 +77,11 @@ fn random_songs_with_all_of_both_lines_are_the_same_everywhere() -> Result<()> {
     for seed in 1..=if SLOW { 3 } else { 16 } {
         let s = full(seed)?;
         rigs += s.tracks.iter().filter(|t| t.lane.rig.is_some()).count();
-        blocks += owners(&s).iter().flat_map(|o| curves(&s, *o).iter().map(|c| (*o, c))).filter(|(o, c)| !s.blocks(*o, &c.param).is_empty()).count();
+        blocks += owners(&s)
+            .iter()
+            .flat_map(|o| curves(&s, *o).iter().map(|c| (*o, c)))
+            .filter(|(o, c)| !s.blocks(*o, &c.param).is_empty())
+            .count();
         let frames = if SLOW { 9_000 } else { 70_000 };
         heard += usize::from(assert_same(&s, seed, frames, 1)?);
         let path = dir.path().join(format!("{seed}.tcs"));
@@ -67,7 +89,10 @@ fn random_songs_with_all_of_both_lines_are_the_same_everywhere() -> Result<()> {
         let open = Session::open(&path)?;
         let again = dir.path().join(format!("{seed}-again.tcs"));
         open.save(&again, false)?;
-        assert!(std::fs::read(&path)? == std::fs::read(&again)?, "seed {seed}");
+        assert!(
+            std::fs::read(&path)? == std::fs::read(&again)?,
+            "seed {seed}"
+        );
         if SLOW && seed > 1 {
             continue;
         }
@@ -93,11 +118,14 @@ fn random_songs_with_all_of_both_lines_are_the_same_everywhere() -> Result<()> {
         pool::FORCED.set(0);
         p.stop()?;
         // Live, what is louder than full scale ends there.
-        let apart = file.iter().zip(&live).position(|(a, b)| a.clamp(-1., 1.) != *b);
+        let apart = file
+            .iter()
+            .zip(&live)
+            .position(|(a, b)| a.clamp(-1., 1.) != *b);
         assert_eq!(apart, None, "seed {seed}");
     }
     assert!(heard > 1 && blocks > 10, "{heard} {rigs} {blocks}");
-    assert!(SLOW || rigs > 0, "no song has a container");
+    assert!(rigs > 0, "no song has a container");
     Ok(())
 }
 
@@ -130,21 +158,30 @@ fn later_settings_take_every_kind_of_curve() -> Result<()> {
                     continue;
                 }
                 let what = format!("{name}, track {i}, {param:?}");
-                if takes(&s, owner, Layer::Add, &param) && curves(&s, owner).iter().all(|c| c.param != param) {
+                if takes(&s, owner, Layer::Add, &param)
+                    && curves(&s, owner).iter().all(|c| c.param != param)
+                {
                     // The older level of a track jumps on its frame, and what lies
                     // over it takes 64. Without a jump both are alike.
                     let how = if param == Param::Gain { LINE } else { HOLD };
+                    // Sums that come out exactly: some sounds tell even the smallest
+                    // rounding. A setting with a few steps stands on one of them.
+                    let scale = info(&s, owner, &param).context("no setting")?.scale;
+                    let (stands, from) = match Mix::of(&scale).stepped() {
+                        true => (scale.norm(scale.plain(0.5)), 0.8),
+                        false => (0.5, 0.75),
+                    };
                     let line = |v: f32| vec![Point::new(0, v, how), Point::new(700, v / 2., how)];
                     let (mut one, mut two) = (s.clone(), s.clone());
-                    store(&mut one, owner, &param, line(0.8))?;
+                    store(&mut one, owner, &param, line(from))?;
                     store(&mut two, owner, &param, vec![Point::new(0, 0.5, HOLD)])?;
                     let more = param.kind(Some(Layer::Add));
-                    // A switch keeps one of its places, and not the middle.
-                    let stands = curves(&two, owner).iter().find(|c| c.param == param);
-                    let stands = stands.context("no curve")?.points[0].value;
-                    // What adds up to 0.8, and then to 0.4.
+                    // What adds up to the first value, and then to the second.
                     let add = |v: f32| (v - stands + 1.) / 2.;
-                    let up = vec![Point::new(0, add(0.8), how), Point::new(700, add(0.4), how)];
+                    let up = vec![
+                        Point::new(0, add(from), how),
+                        Point::new(700, add(from / 2.), how),
+                    ];
                     store(&mut two, owner, &more, up)?;
                     let (a, b) = (play(&one)?, play(&two)?);
                     let d = apart(&a, &b);
@@ -177,6 +214,9 @@ fn later_settings_take_every_kind_of_curve() -> Result<()> {
         }
     }
     println!("{done} settings with curves over curves, {carried} with event curves");
-    assert!(done > if SLOW { 10 } else { 100 } && carried > 10, "{done} {carried}");
+    assert!(
+        done > if SLOW { 10 } else { 100 } && carried > 10,
+        "{done} {carried}"
+    );
     Ok(())
 }

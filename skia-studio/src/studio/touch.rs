@@ -340,8 +340,13 @@ impl Studio {
         done
     }
     fn touch_all_here(&mut self, all: Vec<Gesture>) -> Result<()> {
-        let each = |a: &mut Self, g| a.touch_do(g);
-        all.into_iter().fold(Ok(()), |done, g| done.and(each(self, g)))
+        // As above: one that cannot be does not keep the others from ending.
+        let mut done = Ok(());
+        for g in all {
+            let next = self.touch_do(g);
+            done = done.and(next);
+        }
+        done
     }
     fn touch_spot(&self, id: Id) -> Option<Spot> {
         self.touch.spots.iter().find(|s| s.id == id).copied()

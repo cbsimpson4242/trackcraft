@@ -157,7 +157,7 @@ fn curves_of_notes_and_events_come_back() -> Result<()> {
     let op = Op::Carry(Change::All(own));
     s.edit_events(0, Place::Clip(0), &[1], &op, &Progress::default())?;
     let mut q = crate::session::Sequence::new(120, 1);
-    q.notes.truncate(0);
+    q.notes.clear();
     q.notes.push(crate::session::Note {
         tick: 240,
         key: 60,

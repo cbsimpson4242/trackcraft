@@ -979,7 +979,8 @@ fn every_module_of_a_patch_is_worked_with_a_finger() -> Result<()> {
                 let to = (from.0, from.1 + way);
                 let at = ms + if way > 0. { 2000 } else { 0 };
                 slide(&mut a, at, 20, &[(from, to)])?;
-                if a.now.session.tracks[0].lane.modular != was {
+                let asks = a.patch.popup.is_some();
+                if asks || a.now.session.tracks[0].lane.modular != was {
                     break;
                 }
             }
