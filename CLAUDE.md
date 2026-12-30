@@ -15,7 +15,7 @@ In a cloud session the start hook (`.claude/hooks/session-start.sh`) sets the co
 
 - The Rust version stands once, as `RUST_VERSION` in `.github/workflows/checks.yml`. Clippy of 1.97 and later has complaints about the current code, so a newer version needs those answered first. Never use another version for a check that you report without saying so.
 - Not every cloud session can reach the usual address of the rustup installer. `https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init` is the same program from the host that also serves the toolchains. Cargo's registry and the prebuilt Skia archive, which the build fetches by itself, can be reached.
-- A cloud session has had 4 cores and 16 GB. There a cold release build of the Skia tests took 7 minutes and the Skia suite with ignored tests 43.
+- A cloud session has had 4 cores and 16 GB. There a cold release build of the Skia tests took 7 minutes and the Skia suite with ignored tests 43; the Classic suite built in 2 minutes and ran in 74, in one command.
 - Start the long suites in the background with their output in a file outside the repository, and build nothing else while one runs.
 - Newer versions of cargo put test programs and build output into other folders below `target/`. Take the path from cargo's output instead of guessing it.
 
@@ -44,6 +44,7 @@ python3 -m unittest discover -s tools/tests
 `.github/workflows/checks.yml` runs for pull requests, for pushes to `main` and to branches named `ci/**`, and by hand. A branch may be merged when its job `Merge gate` is green; that job needs all others but the one whose name says that it is known to fail.
 
 - The gate runs the checks above with the same commands. A test that fails there is run alone three times on the same machine; the summary of the run names it. It is never skipped.
+- The hosted machines have 4 cores and processors of more than one make, and the summary of the machine stands at the top of each job. The whole gate takes 45 to 60 minutes. The build cache saves less than a minute, since the program itself is most of every build.
 - The Classic suite is split by test names in `tools/ci/classic_shards.json`. The last shard takes whatever no other one takes, so a new test needs no change there, and the gate fails unless the shards together ran every test exactly once. Split a shard when it gets much longer than the others.
 - Every commit of a pull request needs the project's address as author and committer. A merge or an update of the branch made on the hosting site has another one and fails: rebase or merge in your own clone.
 - Only actions published by the hosting site itself, no secrets, and read access alone.
