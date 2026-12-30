@@ -138,6 +138,8 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Chance => "How often it plays",
         F::Repeats => "How many times it plays within its length",
         F::When => "In which rounds of the loop it plays",
+        F::Remotes => "Its own pages of remote controls. Opening this shows them",
+        F::Remote(_) => "One of its pages of remote controls. Raising it puts the knobs there",
         _ => return None,
     })
 }
