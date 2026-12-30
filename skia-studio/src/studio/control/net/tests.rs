@@ -712,6 +712,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "preset.save-curve",
         "plugin.look",
         "plugin.look-at-start",
+        "plugin.format",
         "plugin.add-folder",
         "plugin.bring-back",
         "plugin.presets",

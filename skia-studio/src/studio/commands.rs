@@ -1121,6 +1121,7 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.list", &[], "List of plug-ins", "Choose from the plug-ins of this computer and add one to the channel on show", Call(Studio::plugs_list)).when(tracks);
     r.add("plugin.look", &[], "Look for plug-ins", "Find new and changed plug-ins. Each of them is run once, with your permissions", Call(Studio::plugs_look_now)).when(recording_or_live);
     r.add("plugin.look-at-start", &[], "Look for plug-ins at start", "Whether new plug-ins are found by themselves whenever the program starts", Call(Studio::plugs_at_start));
+    r.add("plugin.format", &[], "Plug-ins in two formats", "Whether the list offers both formats of the same plug-in, or only one of them", Call(Studio::plugs_format));
     r.add("plugin.troubles", &[], "Plug-ins that do not work", "See what is wrong with them, and try one again", Call(Studio::plugs_troubles)).when(|a| recording_or_live(a).or_else(|| a.plugs_well()));
     r.add("plugin.folders", &[], "Folders with plug-ins", "See where plug-ins are looked for beside the usual places, and take a folder off the list", Call(Studio::plugs_folders));
     r.add("plugin.add-folder", &[], "Add plug-in folder", "Type a folder to look for plug-ins in", Call(Studio::plugs_type_folder)).when(recording_or_live);

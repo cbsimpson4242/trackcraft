@@ -4,7 +4,10 @@
 //! somebody has agreed to run them all.
 use super::{lists::Scope, *};
 use crate::{
-    audio::plugins::census::{Census, Entry as File, Found, Kind, Look},
+    audio::plugins::{
+        census::{Census, Entry as File, Found, Kind, Look},
+        twice::Prefer,
+    },
     studio::palette::{Entry, Pick},
 };
 use std::path::Path;
@@ -128,6 +131,26 @@ impl Studio {
         self.hosted.census.list = now.into();
         Ok(())
     }
+    /// Which format is offered of a plug-in that is here in two: both, or the
+    /// one or the other.
+    pub(super) fn plugs_format(&mut self) -> Result<()> {
+        let turned = Census::change(|c| {
+            c.prefer = c.prefer.next();
+            Ok(())
+        });
+        let now = turned.context("This choice cannot be kept")?;
+        let left = now.usable().count() - now.offered().count();
+        self.status = match now.prefer {
+            Prefer::Both => "A plug-in in two formats is listed twice".into(),
+            p => format!(
+                "{} where a plug-in has two formats   •   {} left out of the list",
+                p.name(),
+                plugs(left)
+            ),
+        };
+        self.hosted.census.list = now.into();
+        Ok(())
+    }
     pub(super) fn plugs_list(&mut self) -> Result<()> {
         self.show_list(Scope::Plugins)
     }
@@ -177,7 +200,7 @@ impl Studio {
         match scope {
             Scope::Plugins => {
                 let notes = self.plays_notes(self.sound_owner());
-                for (n, (file, p)) in c.usable().enumerate() {
+                for (n, (file, p)) in c.offered().enumerate() {
                     let kind = format!("{} {}", file.format(), p.kind.name());
                     let window = if p.editor { "Own window" } else { "No window" };
                     let about = line(&[&p.maker, window, &place(file)]);
@@ -196,6 +219,13 @@ impl Studio {
                 };
                 more(LOOK, WARNING);
                 more(FOLDERS, "Where they are looked for");
+                let now = match (c.prefer, c.usable().count() - c.offered().count()) {
+                    (Prefer::Both, _) => format!("Show both   •   {} of them", c.doubled()),
+                    (p, n) => format!("{} where there is a choice   •   {n} left out", p.name()),
+                };
+                if c.prefer != Prefer::Both || c.doubled() > 0 {
+                    more(FORMATS, &now);
+                }
                 match c.troubled().count() {
                     0 => {}
                     1 => more(TROUBLES, "One, with the reason"),
@@ -243,15 +273,19 @@ impl Studio {
             found.map(|(f, p)| (f.path().to_path_buf(), p.clone()))
         };
         match (scope, name) {
-            (Scope::Plugins, LOOK) if n >= self.census().usable().count() => self.plugs_agree(),
-            (Scope::Plugins, FOLDERS) if n >= self.census().usable().count() => {
+            (Scope::Plugins, LOOK) if n >= self.census().offered().count() => self.plugs_agree(),
+            (Scope::Plugins, FOLDERS) if n >= self.census().offered().count() => {
                 self.plugs_folders()
             }
-            (Scope::Plugins, TROUBLES) if n >= self.census().usable().count() => {
+            (Scope::Plugins, TROUBLES) if n >= self.census().offered().count() => {
                 self.plugs_troubles()
             }
+            (Scope::Plugins, FORMATS) if n >= self.census().offered().count() => {
+                self.plugs_format()?;
+                self.plugs_list()
+            }
             (Scope::Plugins, _) => {
-                let (path, p) = pick(Box::new(self.census().usable())).context(GONE)?;
+                let (path, p) = pick(Box::new(self.census().offered())).context(GONE)?;
                 self.plugin_add_found(path, p.id)?;
                 self.status = format!("Adding {name} to {}", self.sound_channel());
                 Ok(())
@@ -275,6 +309,7 @@ impl Studio {
 }
 const LOOK: &str = "Look for plug-ins now";
 const FOLDERS: &str = "Folders with plug-ins…";
+const FORMATS: &str = "Plug-ins in two formats";
 const TROUBLES: &str = "Plug-ins that do not work…";
 const ADD: &str = "Add a folder…";
 
