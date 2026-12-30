@@ -110,9 +110,8 @@ fn rows_are_the_same_on_any_number_of_threads() -> Result<()> {
 }
 
 /// A song is the same file on 1, 2, 3, 4 and 8 threads, and live from its first
-/// frame on. From `from` on it goes on as if it had always played: what was
-/// struck before is missing, and is over a second later.
-pub(super) fn live_is_exported(s: &Session, from: u64) -> Result<()> {
+/// frame on.
+pub(super) fn one_file(s: &Session) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut files = vec![];
     for threads in [1, 2, 3, 4, 8] {
@@ -137,6 +136,12 @@ pub(super) fn live_is_exported(s: &Session, from: u64) -> Result<()> {
     p.stop()?;
     let apart = file.iter().zip(&live).position(|(a, b)| a != b);
     assert_eq!(apart, None);
+    Ok(())
+}
+/// The same. From `from` on it goes on as if it had always played: what was
+/// struck before is missing, and is over a second later.
+pub(super) fn live_is_exported(s: &Session, from: u64) -> Result<()> {
+    one_file(s)?;
     let whole = render(s)?;
     let (mut p, mut out) = Playback::simulated_mix(s, from, false)?;
     let mut late: Vec<Frame> = vec![];

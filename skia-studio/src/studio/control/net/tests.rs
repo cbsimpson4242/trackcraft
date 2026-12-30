@@ -771,6 +771,47 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
     Ok(())
 }
 
+/// Every command of the histograms, the step rows and the strum patterns is one
+/// that may come in or one that may not. Those that may open no dialog, start no
+/// job, and are done with the step or the notes that are chosen here.
+#[test]
+fn every_command_of_the_note_tools_is_allowed_or_refused_on_purpose() -> Result<()> {
+    const REFUSED: [&str; 5] = [
+        // These ask for a number in a dialog.
+        "spread.type",
+        "values.centre",
+        "values.spread",
+        "values.chaos",
+        // How the inspector looks is a setting of the program.
+        "values.histograms",
+    ];
+    let mut a = wide()?;
+    let seq = session::Sequence::new(120, 2);
+    let t = session::sequence_track("Notes".into(), seq, session::Voice::Saw, 0, &[])?;
+    a.now.session.tracks[0] = t;
+    a.now.track = 0;
+    a.midi_effects_for_test([session::notefx::Kind::Rows])?;
+    let (mut r, mut c) = listen(a)?;
+    let all = commands::registry().list.iter();
+    let new = |id: &str| ["spread.", "values.", "rows."].iter().any(|f| id.starts_with(f));
+    let all: Vec<_> = all.filter(|x| new(&x.id)).collect();
+    assert!(all.len() >= 35, "{}", all.len());
+    for x in all {
+        let may = allowed(&x.id);
+        assert_eq!(may, !REFUSED.contains(&&*x.id), "{}", x.id);
+        r.perform(commands::index("rows.open"))?;
+        let tabs = r.tab_count();
+        c.take();
+        c.send(&mut r, &format!("/command/{}", x.id), &[])?;
+        let refused = |m: &Message| matches!(m.args.first(), Some(Arg::Text(t)) if t.contains("cannot be run from the network"));
+        let told = c.take();
+        assert_eq!(told.iter().any(refused), !may, "{}: {told:?}", x.id);
+        assert!(!r.typing() && r.browser.form.is_none(), "{} asks for something", x.id);
+        assert!(r.job.is_none() && r.tab_count() == tabs, "{}", x.id);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_script_talks_to_the_addresses_it_may() -> Result<()> {
     let far = UdpSocket::bind(("127.0.0.1", 0))?;

@@ -105,6 +105,9 @@ pub mod nest;
 #[path = "studio/tempo.rs"]
 pub mod pace;
 #[cfg(test)]
+#[path = "studio/note_tools_tests.rs"]
+mod note_tools_tests;
+#[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;
 #[path = "studio/palette.rs"]
