@@ -8,9 +8,11 @@ fn inner(path: &[u16], pad: Option<u8>) -> Inner {
     let way = Way::new(path);
     Inner { track: 0, way, pad }
 }
+/// What was heard, with the peak and the last average of each strip.
+type Heard = (Vec<f32>, Vec<(f32, f32)>);
 /// The mix while these are looked at, with the peak and the last average of
 /// each of them.
-fn watched(s: &Session, all: &[Inner], frames: usize) -> Result<(Vec<f32>, Vec<(f32, f32)>)> {
+fn watched(s: &Session, all: &[Inner], frames: usize) -> Result<Heard> {
     let mut g = Graph::new(s, 0, false)?;
     let told = Within::default();
     told.want(all);

@@ -188,7 +188,7 @@ fn sends_of_all_layers_are_the_track() -> Result<()> {
 
 /// Sends of every kind from anywhere, some of them moved.
 fn sending(seed: u64) -> Result<Session> {
-    let mut s = nested(seed, seed % 2 == 0)?;
+    let mut s = nested(seed, seed.is_multiple_of(2))?;
     let mut d = (seed + 77).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut dice = move |n: usize| {
         d ^= d << 13;

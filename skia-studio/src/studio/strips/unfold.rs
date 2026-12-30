@@ -164,7 +164,7 @@ pub(in crate::studio) fn neat(s: &mut Session, owner: Owner, p: &Param) {
         .get_mut(i)
         .and_then(|t| t.lane.within_mut(way.path()));
     let kit = l.and_then(|l| l.sequence.as_mut()?.patch.as_mut());
-    if let Some((p, k)) = kit.zip(Sort::Drums.layout().find(&id)) {
+    if let Some((p, k)) = kit.zip(Sort::Drums.layout().find(id)) {
         p.put(k, ((f64::from(p.at(k)) * 1e4).round() / 1e4) as f32);
     }
 }
@@ -217,12 +217,15 @@ fn holds(outer: Way, inner: Way) -> bool {
     inner.path().len() > outer.path().len() && inner.path().starts_with(outer.path())
 }
 
+/// Sends as a strip shows them: the bus with its name, how much, and whether
+/// it is ahead of the fader.
+type Named<'a> = dyn Fn(&[Send]) -> Vec<(u16, String, f32, bool)> + 'a;
 /// What the strips of one track are made with.
 struct Making<'a> {
     track: usize,
     rows: &'a [tree::Row],
     open: &'a [Open],
-    sends: &'a dyn Fn(&[Send]) -> Vec<(u16, String, f32, bool)>,
+    sends: &'a Named<'a>,
 }
 
 impl Studio {
@@ -279,7 +282,7 @@ impl Studio {
         &self,
         strips: &mut Vec<Strip>,
         track: usize,
-        sends: &dyn Fn(&[Send]) -> Vec<(u16, String, f32, bool)>,
+        sends: &Named<'_>,
     ) {
         if !self.unfolded(track, Way::default()) {
             return;
