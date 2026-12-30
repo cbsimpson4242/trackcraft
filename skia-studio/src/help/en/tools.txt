@@ -1,0 +1,186 @@
+area: Editing
+order: 20
+
+# page.tools
+title: Tools of the editors
+see: guide.grid, page.layers, page.arranger, page.lanes, page.events, page.piano, guide.fingers
+What the pointer does in an editor: select and move, mark time, draw, cut or erase. The arrangement, the piano roll, the audio editor and the [page.automation|automation page] each keep a tool of their own, and the lanes share the one of the arrangement.
+Choose a tool in the row of five buttons above the editor, or with its key while the editor has the keys. Every window remembers its tools, so one can draw while another selects.
+- <tool.pointer> is the pointer. It selects, moves, trims at the edges and frames things from an empty place.
+- <tool.time> marks a stretch of time, over as many tracks and lanes as you drag. Shift extends what is marked.
+- <tool.pencil> draws: a clip on an empty row, a fade on audio, notes, and points of curves.
+- <tool.knife> splits what you click. In a lane it adds a point where the line is, so nothing changes until you move it.
+- <tool.eraser> deletes what you drag over.
+## For one gesture
+Hold Ctrl for the pointer while the time tool, the knife or the eraser is in hand. With the pencil Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time in the arrangement. Ctrl+Alt is the knife, or the eraser if the knife is in hand.
+Alt gives the other tools their second way: the knife cuts at every grid line that you drag over, the eraser takes only the part under the drag, and the time tool marks all tracks. Shift lets go of the grid once the drag has begun.
+In the piano roll the pencil keeps its older habits: Shift or Ctrl selects, and Alt leaves the grid.
+## Without the pointer
+<tool.use> does what the tool in hand does at the playhead on the selected tracks, or at the cursor of the notes or events. <tool.use-second> does it the second way. To mark time with the time tool, use it once where the time begins and once where it ends.
+## Where tools do not apply
+Knobs, faders, the patch editor and the [panel.curves|curve window] take the pointer as it is, whichever tool is in hand. The curve window has buttons of its own for lines and steps.
+! tool.*
+## Select more
+<select.track> takes everything on the selected tracks or in the editor that has the keys. <select.to-end> takes all from the first selected thing to the end. Clips, notes and events can also be selected by what they have in common.
+! select.* notes.same-* events.same-*
+## Marked time
+<range.repeat> asks how many times the marked time should come again, and moves the rest of the song later. <range.reverse> turns clips, notes, events and automation in it around. Both count as one step to undo.
+! range.*
+## What is in view
+Every zoom can be taken back with <view.zoom-back>, and scrolling between two zooms does not count as one. The strip above the ruler shows the whole song: drag the bright part to move, drag its ends to zoom, and double-click to see everything.
+! view.zoom-range view.zoom-back view.zoom-forward view.follow
+
+# guide.grid
+title: Grid and snapping
+see: page.tools, page.arranger, page.time
+All editors share one grid for where things land. <edit.snap> turns snapping on and off as a whole. Shift lets go of it for one drag.
+<snap.finer> and <snap.coarser> go through the note values. The coarsest is a grid that follows the zoom: the closer you look, the finer it gets. <snap.division> makes the steps straight, triplets, dotted or quintuplets.
+- With <snap.relative>, things move by whole steps and keep the distance that they had from the grid. Use it for a played part that should stay as loose as it was.
+- With <snap.edges>, the edges of clips and events and the points in lanes catch what comes near.
+- With <snap.marks>, markers and the playhead do the same.
+The events of an audio clip have a grid for their cursor as well, which <events.grid-finer> and <events.grid-coarser> set.
+! snap.*
+
+# page.layers
+title: Notes of several clips at once
+see: page.piano, page.tools, page.clips
+The piano roll can show the notes of all selected clips on top of each other, each in the colour of its track. Use it to write a bass under the chords, or to line up drums that lie on several tracks.
+Select the clips in the arrangement and press <layers.show>. One layer is the active one and gets new notes. <layers.next> goes to the next one, and so does a click on a note of another layer, unless <layers.keep> holds the active one.
+A hidden layer is not seen, though it is still heard. A locked one is seen, but nothing changes it. <layers.others> locks all but the active one, which is handy for writing against a part that must stay.
+What you do to chosen notes happens in all layers that are neither hidden nor locked, and is one step to undo. Each note stays in its own clip.
+<layers.sound> shows the waves of selected audio clips above the notes, to place notes against a recording.
+! layers.*
+
+# page.stretch-modes
+title: Stretch modes
+see: page.stretch, page.audio-clip, page.events, page.event-curves
+How audio is made longer, shorter, higher or lower. There are nine ways, because no single one suits drums, a voice and a whole song alike. The page lists them with what they are for, and shows only the settings that the mode in use has.
+Select a clip and open the page with <stretch.page>. The mode counts for the whole clip, or for the events that are chosen in it. A clip whose events differ says “Several modes”.
+## Which one to take
+- Stretch is right for most material and keeps attacks sharp.
+- Mix is for songs and chords. It sounds smoothest there, and takes the most work.
+- Voice is for one voice or one line. The formants, which make a voice sound like that person, stay where they are.
+- Hits is for drums. It cuts at the attacks and lets you choose how each piece dies away.
+- Slice is for drums too. It moves the pieces without stretching them, so a slower tempo leaves gaps or loops the end of a piece.
+- Light is quick to work out, for a song with many stretched clips.
+- Raw plays faster or slower like a tape, and the pitch follows.
+- Grain is the way of earlier projects for a single voice.
+- Cycle is an effect. It repeats a short window of the sound, so a long stretch hums or stutters. Tune the window to a note for a tone.
+## Settings
+- Formants stay in place, or move with the pitch and make a voice sound smaller or larger. Formant shift moves them by itself, which changes the character of a voice and leaves the tune alone.
+- Sensitivity says how weak an attack may be and still be kept in place. Raise it if soft drums smear, and lower it if a held sound stutters.
+- Gaps is what Slice does with the time after a piece: silence, or the end of the piece looped.
+- Tail and Kept shape the pieces of Hits. Keep little and fade it out for a tight, gated beat.
+- The cycle has a length in milliseconds or a note in its place, a crossfade, and a switch for whether higher pitches have a shorter window.
+## Good to know
+The audio is worked out in the background, and the title of the clip says how far it is. Until then the clip plays as it did, and then it fades over to the new sound. An export waits until all of it is ready.
+A stretch setting cannot have an automation curve, because the sound is made before it plays. Curves for pitch and formants inside an [page.events|event] do work, in the modes that have pitch and formants.
+Only audio clips are stretched. A sampler or a drum pad plays its files at their own speed. To use a stretched sound there, print the events with <events.print> and take the result into a sampler with <events.sampler>.
+! stretch.page
+## On the page
+! stretch.down stretch.up stretch.raise stretch.lower stretch.use stretch.close
+## Modes
+! stretch.mode-*
+## Each setting
+! stretch.formants stretch.formants.lower stretch.formant stretch.formant.lower stretch.gaps stretch.gaps.lower stretch.sensitivity stretch.sensitivity.lower
+! stretch.cycle stretch.cycle.lower stretch.cycle-* stretch.tail stretch.tail.lower stretch.keep stretch.keep.lower stretch.fade stretch.fade.lower
+## New clips
+! stretch.usual stretch.usual.lower
+
+# page.event-operators
+title: Operators on events
+see: page.operators, page.events, page.event-curves, page.groove
+Conditions for the events of an audio clip: how likely an event plays, in which passes of the loop, and how often it repeats inside its length. They follow the same rules as [page.operators|operators on notes].
+Choose events in the audio editor, and press <events.panel> until the page with operators is beside them. With them a short loop of drums or voices goes on changing.
+- Chance is how likely the event plays in a pass. It is decided anew in every pass, but always the same way for the same seed, so an export sounds like playback. <events.seed> lets all choices of the clip fall differently.
+- A condition lets the event play in the first pass only, in all but the first, in fills or outside of them, or depending on whether the event before it played. <events.fills> says when the project plays fills.
+- A pattern of passes has a length of up to eight. <events.pass> marks one of them, and <events.pass-switch> lets the event play or rest in it.
+- Repeats start the event several times inside its length, or at a steady rate such as every thirty-second note. They can speed up or slow down, and grow louder or fade.
+<events.slice-operators> gives a chance or repeats to the pieces that the next slicing makes, for quick variations of a drum loop.
+## What the signs mean
+A small glass on an event is as full as the event is likely. A diamond stands for a condition, and is empty if the condition is turned around. Dots are the passes, bright where the event plays. Bars show the repeats, closer and taller as they are heard.
+## Make it plain
+<events.write-out> turns everything that the operators play into plain events, so that you can keep a lucky pass and go on editing it. <events.write-stretch> does so only in the marked time. In the arrangement, <clips.write-out> does it for the chosen tracks.
+Repeats belong to the event and not to the sound: a repeated event starts its recording over each time. Drum synths are played by notes. There, every repeat of a note is a stroke of its own, with noise of its own.
+## Chance and conditions
+! events.panel events.chance-* events.when-* events.fills events.seed
+## Passes
+! events.passes-* events.pass events.pass-switch
+## Repeats
+! events.repeats-* events.rate-* events.timing-* events.louder events.softer
+## Slices, removing and writing out
+! events.slice-operators events.plain events.write-out events.write-stretch clips.write-out
+
+# page.event-curves
+title: Event curves
+see: page.automation, page.modulation, page.events, page.piano, page.event-operators
+A curve that a note or an audio event carries for one setting of its track. It moves the setting while that note or event sounds, and goes wherever it goes: a filter that opens on one note, an echo on the last word of a line.
+An event curve is not an [page.lanes|automation curve], which belongs to a place in the song, and not a [panel.curves|drawn curve], which a modulator repeats. It counts as modulation: it moves the setting up or down from where the knob and the automation have it.
+In the audio editor <events.curves> opens the curves of the chosen events, and for the notes of the piano roll <curves.open> does. <curves.choose> opens a list of everything on the track that can be moved. <curves.learn> takes the next control that you touch, on any page.
+## Drawing
+Click for a point, drag it to move it, and right-click to remove it. <curves.add> puts one halfway to the next. Drag with Ctrl held to draw by hand, with Shift to choose several points, and with Alt to bend the line between two. <curves.figure> puts a ready-made shape in place of the points.
+## How far and how long
+- The amount says how far the curve moves its setting. Below zero it works upside down.
+- The length is counted in beats, which follow the tempo, or in seconds.
+- At its end the curve holds its last value, or starts over with <curves.loop>.
+- If the note or event repeats, each repeat starts the curve over, or the curve goes on through all of them. <curves.repeats> chooses.
+## With several notes
+A setting of an instrument that is heard for each note by itself also moves for that note alone, so two notes of a chord can go different ways. For settings that the whole track shares, the curves of all notes and events that sound at the moment are added up.
+## Limits
+A note or event can carry up to eight event curves, and all those of a track together can move up to 64 settings. An event curve stops at the ends of its setting, also where a modulation route could [page.modulation|come round]. Settings that choose which chain of a container plays cannot have one, because the choice is made before the note sounds.
+A note or event with event curves has a small zigzag on it.
+! events.curves curves.open
+## Which curve
+! curves.choose curves.learn curves.next curves.previous curves.remove curves.clear curves.same curves.copy curves.paste curves.leave curves.help
+## Points of the curve
+! curves.next-point curves.previous-point curves.extend-* curves.all curves.add curves.delete curves.up curves.up-fine curves.down curves.down-fine curves.earlier* curves.later*
+! curves.shape curves.shape-previous curves.bend-*
+## Shape, amount and length
+! curves.figure curves.figure-previous curves.more curves.more-fine curves.less curves.less-fine curves.longer curves.longer-fine curves.shorter curves.shorter-fine
+! curves.clock curves.loop curves.repeats
+
+# page.relative
+title: Relative automation curves
+see: page.lanes, page.automation-clips, page.automation, page.modulation
+A setting can have three automation curves on top of each other: its own value, one that scales it, and one that moves it up and down. With them you can make a chorus louder without touching the fine moves that are already written.
+The button with a sign at the head of a lane, or <lanes.kind>, goes from one kind to the next.
+- “=” is the value itself. It says where the setting stands.
+- “×” scales it. At the top of the lane nothing changes, and further down the value goes towards its zero.
+- “±” moves it up and down. In the middle of the lane nothing changes.
+## In which order they count
+First the value itself, or the curve of a clip that takes its place. Then what scales, then what moves up and down. The result stops at the ends of the setting. [page.modulation|Modulation] comes last, and starts from there.
+So a relative curve never goes past the end of a setting, not even of one that comes round, such as a phase. Only a modulation route can do that.
+## Working with them
+<lanes.write-here> sends the moves of the control into the curve of this lane while automation is being written. Without it they go into the value itself.
+<lanes.relative> splits a curve into a flat one and an offset with the same movement, so the level can then be changed in one place. <lanes.flatten> puts all of them together into one again. Neither changes the sound.
+A clip can have curves of these kinds too. They are laid over what the track does while the clip plays.
+The [page.tempo|tempo] of the song has one curve only and takes no relative ones, because everything else is measured against it.
+! lanes.kind lanes.kind-* lanes.write-here lanes.flatten lanes.relative
+
+# page.automation-clips
+title: Automation clips
+see: page.lanes, page.relative, page.clips, page.tools
+Pieces of an automation curve that can be moved, looped, linked and kept like other clips. Use them for movements that come back: the filter sweep before every chorus, or a pumping level under four bars.
+<blocks.mode> turns a lane from points to clips and back. While it shows clips, the keys below count there. Where no clip is, the curve of the lane itself is heard.
+<blocks.make> turns marked time, selected points or the bar at the playhead into a clip, and <blocks.dissolve> turns clips into points again. Both leave the sound as it is.
+## With the pointer
+- Drag a clip to move it. With Ctrl it is copied, with Ctrl+Alt the copy is linked, and with Alt the content slides inside the edges.
+- The edges trim. At the right one, Ctrl repeats the content and Alt changes its pace.
+- The pencil makes a clip over the time that you drag, the knife splits, and the eraser deletes. Alt+drag with the knife cuts at every grid line.
+- Right-click a clip to mute it. The curve of the lane is heard in its place.
+## Linked clips and the library
+Linked clips share one content: what you change in one changes in all. <blocks.unique> gives a clip its own.
+<blocks.save> keeps a clip in a library under a name, and <blocks.load> brings one into any lane of any project, also one of another setting. The curve then moves that setting over its whole range.
+## With other edits
+Marked time takes its automation clips along when it is deleted, repeated or turned around. When you move clips of audio or notes with <lanes.carry> on, the automation clips that lie inside them go along, too. One that only partly lies under them is cut at the edge.
+Every kind of lane can hold them, also a [page.relative|relative] one. While an automation clip moves a setting of a modulator, the curve window can still change the drawn curve of that modulator.
+## Make and find
+! blocks.mode blocks.make blocks.dissolve blocks.insert blocks.points blocks.leave blocks.help
+! blocks.previous blocks.next blocks.extend-* blocks.all
+## Move and trim
+! blocks.earlier* blocks.later* blocks.lane-* blocks.kind blocks.kind-back
+! blocks.end-* blocks.start-* blocks.slide-*
+## Change
+! blocks.loop blocks.round-* blocks.slower blocks.faster blocks.reverse blocks.split blocks.join blocks.mute blocks.delete
+## Copy, name and keep
+! blocks.copy blocks.cut blocks.paste blocks.paste-linked blocks.duplicate blocks.link blocks.unique blocks.name blocks.color blocks.color-back blocks.save blocks.load

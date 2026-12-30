@@ -957,6 +957,8 @@ fn show_me_goes_to_the_thing_and_changes_nothing() -> Result<()> {
         }
         match keys(&mut a, "Ctrl+Enter") {
             Ok(()) => reached += 1,
+            // Pages about clips that have to be selected first.
+            Err(_) if ["page.layers", "page.stretch-modes"].contains(&&*t.id) => {}
             Err(e) => refused.push(format!("{}: {e:#}", t.id)),
         }
         if a.play.is_some() {

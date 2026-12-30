@@ -564,6 +564,10 @@ impl Program {
             self.refresh();
         }
     }
+    /// The tempo that it is at.
+    pub(crate) fn tempo(&self) -> Bpm {
+        Bpm::from(self.bpm as f64)
+    }
     /// Go at another tempo from here on. Allocates nothing.
     pub(crate) fn paced(&mut self, bpm: f32) {
         if self.bpm != bpm {

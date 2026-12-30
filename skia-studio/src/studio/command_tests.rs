@@ -687,6 +687,13 @@ fn later(id: &str) -> bool {
         "display.",
         "clips.",
         "sync.",
+        "tool.",
+        "snap.",
+        "range.",
+        "layers.",
+        "select.",
+        "notes.same-",
+        "text.add",
     ];
     // The canvas has learned more, on letters that did nothing there.
     let canvas = [
@@ -880,6 +887,7 @@ fn every_earlier_key_still_does_the_same_in_the_same_place() -> Result<()> {
                         "audio.sampler-grid",
                         "audio.sampler-markers",
                         "notes.tools",
+                        "touch.ring",
                     ];
                     let feel = [
                         "notes.lane-",
@@ -951,6 +959,8 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
             let want = match k {
                 K::ESCAPE => Some("text.cancel"),
                 K::BACKSPACE => Some("text.erase"),
+                // Adds a number to each value in a field that has several.
+                K::RETURN | K::KP_ENTER if bits == CTRL => Some("text.add"),
                 K::RETURN | K::KP_ENTER => Some("text.accept"),
                 // The palette opens over a field too.
                 K::K if bits == CTRL => Some("help.palette"),
@@ -1251,10 +1261,28 @@ fn heavy(id: &str) -> bool {
             | "sync.send"
     )
 }
+/// Two linked automation clips in a lane, with the first one selected and copied.
+fn clips_in_a_lane(performing: bool) -> Result<Studio> {
+    use crate::studio::strands::{blocks::Deed, Key};
+    let mut a = fresh()?;
+    shell_tests::see(&mut a);
+    a.strand_show(Owner::Track(0), Param::Volume)?;
+    for d in [
+        Deed::Make,
+        Deed::Duplicate { linked: true },
+        Deed::Step(-1),
+        Deed::Copy,
+    ] {
+        a.strand_key(Key::Block(d))?;
+    }
+    assert!(a.blocks_ready());
+    a.live.running = performing;
+    Ok(a)
+}
 type State = (&'static str, fn() -> Result<Studio>);
 #[test]
 fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 32] = [
+    let states: [State; 34] = [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -1406,6 +1434,8 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
                 .with_shelf(Owner::Track(0), |f| f.held.push(Param::Volume));
             Ok(a)
         }),
+        ("an automation lane of clips", || clips_in_a_lane(false)),
+        ("performing over a lane of clips", || clips_in_a_lane(true)),
         ("performing over an automation lane", || {
             let mut a = fresh()?;
             shell_tests::see(&mut a);
@@ -1521,6 +1551,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         Exchange,
         Project,
         Settings,
+        Touch,
         Takes,
         Recording,
         Clip,
@@ -2348,6 +2379,7 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
     let want = [
         "edit.duplicate",
         "lanes.duplicate",
+        "blocks.duplicate",
         "notes.duplicate",
         "launcher.duplicate",
         "tree.duplicate",

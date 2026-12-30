@@ -7,15 +7,20 @@ use crate::{
     audio::automation::{self, Point},
     session::{
         elastic::Warp,
-        stretch::{Mode, Tail},
         takes::Place,
     },
     studio::{
         clip::{decibels, pan_name, Slices},
-        events::{inside, points, Dial, Events, Key, Lane, Part, Scene, Stage, Zone, GRIP},
+        events::{
+            inside, on_slices, points, rate_name, Act, Dial, Events, Key, Lane, Part, Scene, Side, Stage,
+            Zone, GRIP,
+        },
         roll::Area,
     },
 };
+
+#[path = "events/signs.rs"]
+mod signs;
 
 const HEADING: f32 = 18.;
 const MARKS: f32 = 14.;
@@ -27,13 +32,16 @@ const TALL: f32 = 34.;
 const MOST: usize = 4_000;
 
 /// Key list, shown over the events. Keys come from the registry.
-const KEYS: [roll::Line; 60] = [
+const KEYS: [roll::Line; 76] = [
     (&["events.left", "events.right"], "Cursor by the grid"),
     (&["events.start", "events.end"], "Cursor to start or end"),
     (&["events.locate"], "Playhead to the cursor"),
     (&["events.next", "events.previous"], "Next event or point"),
     (&["events.extend-next", "events.extend-previous"], "Choose one more"),
-    (&["events.all"], "Choose all"),
+    (
+        &["events.all", "events.same-name", "events.same-color"],
+        "Choose all, same name or color",
+    ),
     (&["events.next-onset", "events.previous-onset"], "Next onset"),
     (&["events.lane-next", "events.lane-previous"], "Events, curves or onsets"),
     (&["events.later", "events.earlier"], "Move by the grid"),
@@ -80,6 +88,21 @@ const KEYS: [roll::Line; 60] = [
     (&["events.add", "events.bend"], "Add a point, bend behind it"),
     (&["events.point-up", "events.point-down"], "Raise or lower a point"),
     (&["events.point-up-fine", "events.point-down-fine"], "By a small step"),
+    (&["events.panel"], "Values, operators or curves"),
+    (&["events.curves"], "Curves for settings of the track"),
+    (&["events.chance-up", "events.chance-down"], "Chance"),
+    (&["events.when-next", "events.when-previous"], "Condition"),
+    (&["events.passes-more", "events.passes-fewer"], "Passes in the pattern"),
+    (&["events.pass", "events.pass-switch"], "Mark a pass, switch it"),
+    (&["events.repeats-more", "events.repeats-fewer"], "Repeats"),
+    (&["events.rate-up", "events.rate-down"], "Repeat at a rate"),
+    (&["events.timing-up", "events.timing-down"], "Repeats speed up"),
+    (&["events.louder", "events.softer"], "Repeats grow louder"),
+    (&["events.plain"], "Remove operators"),
+    (&["events.seed"], "New seed"),
+    (&["events.write-out", "events.write-stretch"], "Write out all, or marked time"),
+    (&["events.slice-operators"], "Operators for slices"),
+    (&["events.fills"], "When fills play"),
     (&["events.name", "events.color"], "Name or colour"),
     (&["events.reset"], "Undo stretch or curve"),
     (&["events.loop", "events.bounce"], "Loop, or bounce to one file"),
@@ -88,6 +111,7 @@ const KEYS: [roll::Line; 60] = [
     (&["events.zoom-in", "events.zoom-out", "events.whole"], "Zoom, show all"),
     (&["events.page"], "Back to the clip page"),
     (&["events.clear"], "Cancel, or choose nothing"),
+    (&[], "Here these come before the keys of the song"),
 ];
 
 fn put(d: &mut Draw<'_>, part: Part, a: Area) {
@@ -113,7 +137,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let t = &v.session.tracks[s.track];
     let hue = clip_hue(v, s.track, &s.c);
     let x = 12.;
-    let gw = w - x - PANE - 26.;
+    let pane_w = stretch::width(v, PANE, h - signs::PAGES);
+    let gw = w - x - pane_w - 26.;
     let (top, foot) = (y + 3., y + h - 6. - THUMB);
     let ruler = Area {
         x,
@@ -149,22 +174,44 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.clip(area.x, area.y, area.w, area.h);
     boxes(d, own, &stage, &s, hue);
     waves(d, v, &stage, &s, t, hue);
+    signs::attacks(d, v, &stage, &s, &sections);
     tops(d, own, &stage, &s, hue);
-    if own.lane.curved() {
+    let carried = own.panel == Side::Curves;
+    if own.lane.curved() && !carried {
         curves(d, own, &stage, &s, hue);
     }
     outside(d, &stage, &s);
-    if own.lane.curved() {
+    if own.lane.curved() && !carried {
         scale(d, own.lane, &stage);
     }
     ghost(d, own, &stage);
     d.restore();
     onsets(d, v, own, &stage, &s, marks);
+    let spot = (area.x, area.y, area.w, area.h);
+    if let Some((a, b)) = v.arrange.range.filter(|_| v.arrange.on == arrange::On::Time) {
+        hands::marked(d, (axis.at(a as f64), axis.at(b as f64)), spot);
+    }
+    if let Some((all, knife)) = v.studio.events_mark() {
+        let all: Vec<f32> = all.into_iter().map(|t| stage.x(t as f64)).collect();
+        hands::plan(d, &all, knife, spot);
+    }
+    d.clip(area.x, area.y, area.w, area.h);
+    for e in v.studio.events_gone().iter().filter_map(|k| s.events().get(*k)) {
+        let (l, r) = (stage.x(e.start as f64), stage.x(e.end() as f64));
+        hands::gone(d, (l, area.y, r - l, area.h));
+    }
+    d.restore();
     cursors(d, v, &stage, &s, ruler);
     audio::working(d, v, ruler);
     put(d, Part::Ruler, ruler);
     put(d, Part::Marks, marks);
     put(d, Part::Area, area);
+    if carried {
+        d.clip(area.x, area.y, area.w, area.h);
+        super::carried::over(d, v, area);
+        d.restore();
+        super::carried::focus(d, v, area);
+    }
     let bar = Area {
         y: foot,
         h: THUMB,
@@ -173,7 +220,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let thumb = v.wave.thumb(s.limits());
     audio::thumb(d, v, thumb, bar, Action::Event(Part::Bar));
     put(d, Part::Bar, bar);
-    pane(d, v, own, &s, (w - 14. - PANE, y, PANE, h));
+    let side = (w - 14. - pane_w, y, pane_w, h);
+    pane(d, v, own, &s, side);
+    super::carried::chooser(d, v, w - 10. - pane_w, y, h);
 }
 
 /// The ground with the grid, lighter where the clip plays.
@@ -310,6 +359,10 @@ fn words(k: usize, e: &Clip) -> String {
     if e.silent {
         all.push("muted".into());
     }
+    let acts = e.acts();
+    if !acts.is_default() {
+        all.push(acts.summary());
+    }
     if e.level.gain != 1. {
         all.push(decibels(e.level.gain));
     }
@@ -317,6 +370,7 @@ fn words(k: usize, e: &Clip) -> String {
         all.push(pan_name(e.level.pan));
     }
     if let Some(w) = &e.elastic {
+        all.push(w.style().mode.name().into());
         if w.cents() != 0 {
             all.push(format!("{:+.2} st", f64::from(w.cents()) / 100.));
         }
@@ -342,8 +396,12 @@ fn tops(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
         }
         let (on, ink) = (own.is_picked(k), ink_of(e, hue));
         fades(d, g, e, mix(ink, LIFT, 0.6));
-        if own.lane == Lane::Events {
+        let whole = own.lane == Lane::Events && own.panel != Side::Curves;
+        if whole {
             handles(d, g, k, e, on, hover);
+        }
+        if !e.carry().is_empty() && r - l > 16. {
+            super::carried::sign(d, r.min(a.x + a.w) - 3., a.y + a.h - 3.);
         }
         let (vl, vr) = (l.max(a.x), r.min(a.x + a.w));
         if vr - vl > 18. {
@@ -356,6 +414,9 @@ fn tops(d: &mut Draw<'_>, own: &Events, g: &Stage, s: &Scene, hue: u32) {
                 d.text(vl + 5., y, 10., &label, if on { TEXT } else { MID });
             }
         }
+        // Below the squares for the fades of a chosen event, or beside them.
+        let held = whole && on;
+        signs::row(d, e, (vl, vr), a.y + if held { GRIP + 2. } else { 0. });
     }
 }
 fn fades(d: &mut Draw<'_>, g: &Stage, e: &Clip, ink: u32) {
@@ -652,25 +713,24 @@ fn cursors(d: &mut Draw<'_>, v: &View<'_>, g: &Stage, s: &Scene, ruler: Area) {
     d.restore();
 }
 
-/// Values and commands in three columns.
+/// Values and commands in three columns, below the names of the pages.
 fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (f32, f32, f32, f32)) {
+    let (y, h) = signs::pages(d, v, own, (x, y, w, h));
+    if v.studio.stretch_shown() {
+        return stretch::page(d, v, (x, y, w, h));
+    }
+    if own.panel == Side::Operators {
+        return signs::pane(d, v, own, s, (x, y, w, h));
+    }
+    if own.panel == Side::Curves {
+        return super::carried::page(d, v, (x, y, w, h));
+    }
     let e = own.picks.first().and_then(|k| s.events().get(*k));
     let map = e.and_then(|e| e.elastic.as_ref());
     // What it plays with once it is stretched or tuned, if it is not yet.
-    let style = e.and_then(|e| Warp::of(e).ok()).map(|w| w.style());
-    let (option, filled, lit) = match style {
-        Some(style) if style.mode == Mode::Slice => (
-            "Gaps",
-            style.tail.name(),
-            style.tail != Tail::Silent,
-        ),
-        Some(style) if style.mode == Mode::Stretch => (
-            "Formants",
-            if style.formants { "Held" } else { "Move" },
-            style.formants,
-        ),
-        _ => ("Formants", "-", false),
-    };
+    let seen = e.and_then(|e| v.session.warp_of(e).ok());
+    let style = seen.as_ref().map(|w| w.style());
+    let (option, filled, lit) = stretch::option(seen.as_ref());
     let sense = e.and_then(|e| {
         let own = e.tag.as_ref().and_then(|t| t.onsets.as_ref()).map(|o| o.sense);
         own.or(style.map(|s| s.sense))
@@ -691,13 +751,13 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     let rows: [(Part, &str, String, bool); 27] = [
         (go(Key::Lane(1)), "Edit", own.lane.name().into(), own.lane != Lane::Events),
         (go(Key::Mode(1)), "Mode", style.map_or("-", |s| s.mode.name()).into(), map.is_some()),
-        (go(Key::Option(1)), option, filled.into(), lit),
+        (go(Key::Option(1)), option, filled, lit),
         knob(Dial::Gain, "Gain", decibels(gain), gain != 1.),
         knob(Dial::Pan, "Pan", pan_name(pan), pan != 0.),
         knob(Dial::Pitch, "Pitch", semitones(cents), cents != 0),
         knob(Dial::Formant, "Formant", semitones(formant), formant != 0),
         knob(Dial::Sense, "Onsets", format!("{}%  {found}", sense.unwrap_or(50)), false),
-        (go(Key::Grid(1)), "Grid", v.wave.grid_name().into(), false),
+        (go(Key::Grid(1)), "Grid", v.wave.grid_name(), false),
         knob(Dial::Strength, "Strength", format!("{}%", v.wave.strength), false),
         run(Key::Quantize, "Quantize", false),
         run(Key::Even, "One length", false),
@@ -717,6 +777,14 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
         run(Key::Shuffle, "Shuffle", false),
         run(Key::Help, "Keys", false),
     ];
+    cells(d, v, rows, (x, y, w, h));
+}
+fn cells<const N: usize>(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    rows: [(Part, &str, String, bool); N],
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
     const COLUMNS: usize = 3;
     let gap = 4.;
     let count = rows.len().div_ceil(COLUMNS) as f32;
@@ -725,6 +793,10 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, own: &Events, s: &Scene, (x, y, w, h): (
     for (n, (part, label, value, on)) in rows.into_iter().enumerate() {
         let cx = x + (n % COLUMNS) as f32 * (cw + gap);
         let (cy, ch) = (y + 5. + (n / COLUMNS) as f32 * row, row - 3.);
+        let cw = match part == Part::Do(Key::Mode(1)) {
+            true => cw - stretch::opener(d, v, (cx + cw, cy, ch)),
+            false => cw,
+        };
         let hot = heat_of(v, part);
         if let Part::Knob(_) = part {
             // Values sit in a well, commands on a key.
@@ -786,6 +858,7 @@ pub(super) fn strip(
     let (ux, uy) = d.unit();
     d.clip(b.l, b.y, b.r - b.l, b.h);
     let many = all.len() > MOST;
+    let heard = signs::heard(v, (i, k), c, seen);
     let mut last = f32::NEG_INFINITY;
     for p in all.iter().filter(|_| !many) {
         let e = &reel.list()[p.event];
@@ -803,6 +876,9 @@ pub(super) fn strip(
         }
         if on {
             d.wash(l, b.y, r - l, b.h, LIFT, 34);
+        }
+        if let Some(heard) = &heard {
+            heard.draw(d, &first, p, (b.y, b.h));
         }
         let edge = if on { TEXT } else { mix(b.body, ink, 0.9) };
         let n = if on { 2. } else { 1. };
@@ -829,6 +905,9 @@ pub(super) fn strip(
             let label = fit(d, &words(p.event, e), 9., r - l - 10.);
             d.text(l + 5., b.y + b.h - 7., 9., &label, if on { TEXT } else { MID });
         }
+        let held = on && own.lane == Lane::Events;
+        let r = r.min(b.r) - if held { GRIP + 4. } else { 0. };
+        signs::row(d, e, (l.max(b.l), r), b.y);
     }
     if keys {
         let s = Scene {
@@ -863,6 +942,7 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             Dial::Sense => "Onset sensitivity of the chosen events: drag up or down",
             Dial::Strength => "How far quantizing moves starts: drag up or down",
             Dial::Cross => "Length of new crossfades: drag up or down",
+            Dial::Act(a) => signs::describe(a),
         },
         Part::Area | Part::Clip(..) => match (own.lane, own.hover.map(|h| h.2)) {
             (_, Some(Zone::Point(..))) => "Drag the point, right-click removes it",

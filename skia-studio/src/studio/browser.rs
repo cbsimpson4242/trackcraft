@@ -733,7 +733,7 @@ impl Studio {
         self.browser_ask();
     }
     fn browser_shown_rows(&self) -> usize {
-        let h = self.windows.whole_height(self.desk.height);
+        let h = self.over_height();
         match self.browser.shown {
             Some(Place::Popup) => popup_rows(h),
             _ => panel_rows(self.panel_height()),

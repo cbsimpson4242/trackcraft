@@ -205,10 +205,10 @@ impl Studio {
         none.then_some("There are no devices here yet")
     }
     pub(in crate::studio) fn no_clip(&self) -> Option<&'static str> {
-        self.clip_here().is_err().then_some("Select a clip first")
+        self.clip_kept().is_err().then_some("Select a clip first")
     }
     pub(in crate::studio) fn no_pattern(&self) -> Option<&'static str> {
-        let clip = self.clip_here().ok();
+        let clip = self.clip_kept().ok();
         let of = |c| Pattern::of(&self.now.session, self.now.track, &c).ok();
         let none = clip.and_then(of).is_none();
         none.then_some("Select a clip with drum notes first")
@@ -355,7 +355,7 @@ impl Studio {
         self.save_form(Content::Track(Box::new(sound)), name)
     }
     /// The chosen slot of the launcher, or the chosen clip.
-    fn clip_here(&self) -> Result<session::Clip> {
+    fn clip_kept(&self) -> Result<session::Clip> {
         let t = self.now.session.tracks.get(self.now.track);
         let t = t.context(commands::NO_TRACKS)?;
         let slot = self.grid_ready() && !self.live.head;
@@ -368,7 +368,7 @@ impl Studio {
     }
     pub(in crate::studio) fn clip_save(&mut self) -> Result<()> {
         self.settle_save()?;
-        let clip = self.clip_here()?;
+        let clip = self.clip_kept()?;
         let sound = ClipSound::of(&self.now.session, self.now.track, &clip)?;
         let name = match sound.name() {
             "" => self.owner_name(Owner::Track(self.now.track)),
@@ -378,7 +378,7 @@ impl Studio {
     }
     pub(in crate::studio) fn pattern_save(&mut self) -> Result<()> {
         self.settle_save()?;
-        let clip = self.clip_here()?;
+        let clip = self.clip_kept()?;
         let p = Pattern::of(&self.now.session, self.now.track, &clip)?;
         let name = match clip.cue().name.as_str() {
             "" => format!("{} pattern", self.owner_name(Owner::Track(self.now.track))),

@@ -27,6 +27,7 @@ fn struck(key: u8, velocity: u8) -> Event {
             velocity,
             time: 0,
             curves: still(),
+            carry: Default::default(),
         },
     )
 }

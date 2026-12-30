@@ -267,7 +267,7 @@ impl Session {
                 || !l.pan_curve.is_empty()
                 || l.depth != 0.
                 || l.pan_depth != 0.
-                || l.curves.iter().any(|c| drawn(&c.param))
+                || l.curves.iter().any(|c| drawn(c.param.base()))
                 || !l.modulation.list.is_empty()
                 || l.routing.dynamics.key != Key::None
         };
@@ -537,7 +537,8 @@ impl Session {
         // The sidechain turns down the room as well, which stays behind.
         let room = |p: &Param| matches!(p, Param::Room);
         let room = l.send != 0.
-            || l.curves.iter().any(|c| room(&c.param))
+            || l.curves.iter().any(|c| room(c.param.base()))
+            || l.carried().into_iter().any(room)
             || !bounce::needed(&l.modulation, room).list.is_empty();
         ensure!(
             point != Point::Devices || l.routing.dynamics.key == Key::None || !room,
@@ -545,10 +546,31 @@ impl Session {
             l.name
         );
         let patch = l.modular.active() && (notes || point != Point::Raw);
-        let left = bounce::needed(&l.modulation, |p| match point {
+        let stays = |p: &Param| match point {
             Point::Raw => !bounce::printed_with(p, notes),
             _ => ahead(point, p),
-        });
+        };
+        let left = bounce::needed(&l.modulation, stays);
+        // Curves that notes and events carry are gone with them, too.
+        let moves = |p: &Param| match p {
+            Param::Modulator { modulator, .. } | Param::Route { modulator, .. } => {
+                left.list.iter().any(|m| m.id == *modulator)
+            }
+            p => stays(p),
+        };
+        let info = |p: &Param| automation::info(self, automation::Owner::Track(track), p);
+        if let Some(info) = l.carried().into_iter().filter(|p| moves(p)).find_map(info) {
+            anyhow::bail!(
+                "Event curves of {} move {}. {}",
+                l.name,
+                info.label(),
+                match point {
+                    Point::Raw => "Bounce it before the fader instead",
+                    Point::Devices => "Bounce it after the fader instead",
+                    Point::Strip => "That comes after this point, so it cannot be bounced alone",
+                }
+            );
+        }
         let lost = left.list.iter().any(|m| {
             let taken = m.kind == modulation::Kind::Offered && patch;
             m.on && (taken || notes && m.hears_notes())
@@ -569,10 +591,12 @@ impl Session {
     /// ahead of it: that would then get what is behind.
     fn sends_on(&self, spot: Spot, point: Point) -> Result<()> {
         let bus = |id| self.routing.bus(id);
+        let mut carried = vec![];
         let (sends, neutral, curves, modulation) = match spot {
             Spot::Track(i) => {
                 let l = &self.tracks[i].lane;
                 let neutral = l.volume == 1. && l.pan == 0. && l.group == 0;
+                carried = l.carried();
                 (&l.routing.sends, neutral, &l.curves, &l.modulation)
             }
             _ => {
@@ -587,7 +611,8 @@ impl Session {
             }
         };
         let fader = |p: &Param| matches!(p, Param::Volume | Param::Balance | Param::Mute);
-        let moves = curves.iter().any(|c| fader(&c.param))
+        let moves = curves.iter().any(|c| fader(c.param.base()))
+            || carried.into_iter().any(fader)
             || !bounce::needed(modulation, fader).list.is_empty();
         ensure!(
             point != Point::Strip || !sends.iter().any(|s| s.pre) || neutral && !moves,
@@ -1294,7 +1319,7 @@ impl Lane {
             p => p.envelope() || point == Point::Strip && p.strip(),
         };
         if point != Point::Raw {
-            self.curves.retain(|c| !through(&c.param));
+            self.curves.retain(|c| !through(c.param.base()));
             for m in &mut self.modulation.list {
                 m.routes.retain(|r| !through(&r.to));
             }

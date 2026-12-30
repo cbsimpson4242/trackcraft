@@ -205,10 +205,12 @@ pub struct Struck {
 }
 impl Struck {
     /// The note as it is heard there, with that part of its curves.
-    pub fn heard(&self) -> Note {
+    pub fn heard(&self, bpm: Bpm) -> Note {
         let mut n = self.note;
         if self.share != (0., 1.) {
             n.expression = n.expression.part(self.share.0, self.share.1);
+            let gone = (self.share.0 * n.len as f64).round() as u32;
+            n.expression = n.expression.since(gone, bpm);
         }
         n
     }

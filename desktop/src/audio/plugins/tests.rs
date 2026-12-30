@@ -3,7 +3,9 @@
 use super::*;
 use tempfile::{tempdir, TempDir};
 
+mod carried;
 mod modulated;
+mod over;
 
 /// Not a test of its own: `Link::spawn` starts the test binary with this filter.
 #[test]

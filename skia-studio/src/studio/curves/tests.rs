@@ -11,6 +11,8 @@ use browser::tests::{begin, settle};
 
 #[path = "tests/joint.rs"]
 mod joint;
+#[path = "tests/tools.rs"]
+mod tools_there;
 
 /// Modules and modulators that draw one.
 const NODES: [Node; 7] = [

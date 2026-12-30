@@ -78,6 +78,10 @@ impl Source {
         section: &Section,
         jump: bool,
     ) {
+        if let Some(notes) = &mut self.notes {
+            let late = notes.brings.iter_mut();
+            late.for_each(|c| c.count(span.0, shift, &self.sections));
+        }
         let notes = self.notes.as_ref();
         let events = notes.map_or(&[][..], |n| &n.events);
         if let Some(mouth) = &mut self.mouth {
@@ -87,8 +91,14 @@ impl Source {
             let touches = notes.map_or(&[][..], |n| &n.touches);
             let lifts = notes.map_or(&[][..], |n| &n.lifts);
             m.expect(lifts);
+            if m.carries() {
+                let brings = notes.map_or(&[][..], |n| &n.brings);
+                let map = &self.sections;
+                m.bring(brings, self.deck.sounding(map, shift), (span.0, shift, map));
+            }
             m.run(span, shift, section, (events, touches), jump);
         }
+        self.deck.forget();
     }
     pub(in crate::audio) fn hear(&self, tap: Tap, pcm: &[f32]) {
         if let Some(m) = &self.modulation {

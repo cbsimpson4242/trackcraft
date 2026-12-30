@@ -2570,7 +2570,7 @@ impl Studio {
 }
 /// The plug-in's own number for a parameter, if it is one of this seat.
 pub(super) fn own_id(seat: Seat, param: &Param) -> Option<u32> {
-    match (seat.spot, param.past(seat.way)?) {
+    match (seat.spot, &*param.past(seat.way)?) {
         (Spot::Own, Param::Plugin { id, .. }) => Some(*id),
         (Spot::Player(n), Param::Player { at, id }) if *at as usize == n => Some(*id),
         (Spot::Module(m), Param::Hosted { module, id }) if *module == m => Some(*id),

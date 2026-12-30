@@ -19,6 +19,7 @@ fn on(at: u64, id: u64, key: u8) -> Event {
         velocity: 100,
         time: at,
         curves: still(),
+        carry: Default::default(),
     };
     event(at, id, act)
 }

@@ -397,6 +397,8 @@ pub struct Exact {
     /// Lanes of the project and its buses. Those of tracks are in `lane`.
     #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
     pub strands: Box<lanes::Shared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretching: Option<Mode>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -433,6 +435,7 @@ impl Exact {
             globals,
             tonal,
             strands,
+            stretching,
         } = s;
         Self {
             play: *play,
@@ -449,6 +452,7 @@ impl Exact {
             globals: globals.clone(),
             tonal: tonal.clone(),
             strands: strands.clone(),
+            stretching: *stretching,
             ..Self::default()
         }
     }
@@ -1004,6 +1008,7 @@ impl Builder<'_> {
             if x.tonal.valid() {
                 s.tonal.clone_from(&x.tonal);
             }
+            s.stretching = x.stretching;
             if x.strands.valid() {
                 s.strands.clone_from(&x.strands);
             }
@@ -2459,6 +2464,9 @@ impl Builder<'_> {
     /// Say which tracks have modulators. They name buses and tracks as
     /// TrackCraft did, which only its own notes on the project can tell apart.
     fn modulators(&mut self, s: &mut Session, exact: bool) {
+        for t in s.tracks.iter_mut().filter(|_| !exact) {
+            t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
+        }
         let tracks = s.tracks.iter_mut().map(|t| &mut t.lane);
         // Those in chains go with what stores the chains.
         let tracks = tracks.map(|l| (&l.name, &mut l.modulation));
@@ -3110,7 +3118,7 @@ fn pitch(a: &Sound, source: impl Fn(f64) -> f64) -> Chart {
         }
     }
     let mut style = a.style.unwrap_or_else(Style::fresh);
-    if !bend.is_empty() && !matches!(style.mode, Mode::Stretch | Mode::Slice) {
+    if !bend.is_empty() && !style.mode.bends() {
         style.mode = Mode::Stretch;
     }
     Chart {

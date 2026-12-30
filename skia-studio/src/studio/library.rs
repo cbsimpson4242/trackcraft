@@ -23,6 +23,12 @@ const PREVIEW: u64 = 30;
 const PREVIEW_BARS: u32 = 16;
 const PREVIEW_PROJECT: u64 = 1 << 30;
 
+#[path = "library/fingers.rs"]
+mod fingers;
+/// The library on show, with the files of one folder.
+#[cfg(test)]
+pub(super) use tests::shown as fingers_test;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Sample,
@@ -1069,6 +1075,19 @@ mod tests {
         }
         .save(&config)?;
         a.library.config = Some(config);
+        Ok(a)
+    }
+    pub fn shown(folder: &Path) -> Result<Studio> {
+        let mut a = crate::studio::shell_tests::wide(1)?;
+        let config = folder.join("config/library.json");
+        Settings {
+            folders: vec![fs::canonicalize(folder)?],
+            favorites: BTreeSet::new(),
+        }
+        .save(&config)?;
+        a.library.config = Some(config);
+        a.library_open(0)?;
+        wait(&mut a)?;
         Ok(a)
     }
     fn names(a: &Studio) -> Vec<String> {

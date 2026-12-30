@@ -6,6 +6,7 @@ use super::*;
 use crate::bridge::Hit;
 use crate::studio::{
     keymap::Chord,
+    touch::held::Mod,
     windows::{Part, Rect, BAR, DECK, GAP, LATCHES, LISTS, PADS},
 };
 
@@ -46,10 +47,12 @@ pub fn pane(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.rect(0., 0., w, h, 0., INK);
     panels(d, v, w, h);
     browser::carried(d, v);
+    hands::mark(d, v, w, h);
 }
 /// Behind everything.
 pub fn ground(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     wear(v.look);
+    room::set(v.studio.touch_mode());
     d.rect(0., 0., w, h, 0., INK);
 }
 /// Everything around the panes, and lists and questions above them. `end` is
@@ -76,7 +79,7 @@ pub fn frame(
             divider(d, v, w, r.y - GAP, open.then_some(k));
         }
     }
-    let touch = v.studio.touch();
+    let touch = v.studio.touch_layout();
     if touch {
         above(d, v, w);
     } else {
@@ -93,13 +96,19 @@ pub fn frame(
     } else {
         footer(d, v, w, h - FOOT);
     }
+    let whole = h;
     let h = if touch { h - 2. * DECK } else { h };
-    curves::draw(d, v, w, h);
-    browser::over(d, v, w, h);
+    let strip = v.studio.touch_strip();
+    curves::draw(d, v, w, h - strip);
+    browser::over(d, v, w, h - v.studio.touch_floor());
     // The help points at things in the panes, which are found by their hits.
     d.hits.splice(0..0, seen.iter().copied());
     help::draw(d, v, w, h);
     d.hits.drain(..seen.len());
+    // A key for the other hand stays within reach over all of these.
+    if strip > 0. {
+        radial::strip(d, v, w, h - FOOT - strip);
+    }
     // Lists are larger under a finger, and leave the keys on the screen free.
     let zoom = if touch { LISTS } else { 1. };
     let first = d.hits.len();
@@ -115,6 +124,9 @@ pub fn frame(
     for h in &mut d.hits[first..] {
         (h.x, h.y, h.w, h.h) = (h.x * zoom, h.y * zoom, h.w * zoom, h.h * zoom);
     }
+    // Fingers are above everything, in this layout as in the others.
+    fingers::carried(d, v, w);
+    radial::ring(d, v, w, whole);
 }
 fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, k: Option<usize>) {
     d.rect(0., y, w, GAP, 0., INK);
@@ -231,13 +243,25 @@ fn above(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
 fn pads(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.shade(0., y, w, DECK, STRIP_TOP, PANEL);
     d.rect(0., y, w, 1., 0., INK);
-    let n = (LATCHES.len() + PADS.len()) as f32;
+    // Fingers hold modifiers as they do in the strip of the other layouts,
+    // where a mouse has them for one click.
+    let fingers = v.studio.touch_mode();
+    let latches = if fingers { &LATCHES[..1] } else { &LATCHES[..] };
+    let held = if fingers { Mod::ALL.len() } else { 0 };
+    let n = (latches.len() + held + PADS.len()) as f32;
     let each = (w - 8.) / n;
     let latched = v.studio.latched();
     let mut x = 6.;
-    for (k, label) in LATCHES.iter().enumerate() {
+    for (k, label) in latches.iter().enumerate() {
         let a = Action::Window(Part::Latch(k as u8));
         plate(d, v, a, x, y + 2., each - 4., label, latched[k], false);
+        x += each;
+    }
+    for m in &Mod::ALL[..held] {
+        let (on, stays) = v.studio.touch_held(*m);
+        let a = Action::Touch(crate::studio::touch::Part::Mod(*m));
+        plate(d, v, a, x, y + 2., each - 4., m.name(), on, false);
+        radial::stays(d, stays, x + each / 2. - 2., y + DECK - 9.);
         x += each;
     }
     for (k, (label, chord)) in PADS.iter().enumerate() {

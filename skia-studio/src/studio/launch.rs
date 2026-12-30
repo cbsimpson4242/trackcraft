@@ -14,6 +14,9 @@ use session::{
     Clip as Region,
 };
 
+#[path = "launch/groups.rs"]
+mod groups;
+
 pub const INTRO: &str =
     "Arrows move • Enter launches • Tab goes to the settings • H lists all keys";
 
@@ -31,6 +34,13 @@ pub enum Part {
     Arm(usize),
     Stop(usize),
     Back(usize),
+    /// The same for the tracks of a folder: one of its scenes, its name, the
+    /// key that folds it, and those that stop or return its tracks.
+    Group(u16, usize),
+    GroupLabel(u16),
+    GroupFold(u16),
+    GroupStop(u16),
+    GroupBack(u16),
     StopAll,
     BackAll,
     AddScene,
@@ -101,8 +111,9 @@ impl Layout {
         let across = (w - Self::LABEL - Self::BAR - 8.).max(80.);
         let fit = ((across / 84.) as usize).max(1);
         let cols = fit.min(scenes.max(1));
+        let least = crate::touch::room::or(28., 35.);
         let down = (h - Self::HEAD - Self::BAR - Self::CHIPS).max(28.);
-        let rows = ((down / 28.) as usize).max(1);
+        let rows = ((down / least) as usize).max(1);
         // Few tracks get taller rows, up to a comfortable size.
         let shown = rows.min(tracks.max(4)).max(1);
         Self {
@@ -242,13 +253,15 @@ pub struct Live {
     /// key above the slots or a setting below them has the focus.
     pub slot: usize,
     pub head: bool,
+    /// Whole scenes have the focus, but only for the tracks of this folder.
+    pub folder: Option<u16>,
     pub chip: Option<usize>,
     /// Page of the settings.
     pub leaf: usize,
     pub pads: bool,
     pub running: bool,
     pub capture: bool,
-    /// First track and scene in view.
+    /// First row and scene in view.
     pub top: usize,
     pub left: usize,
     pub armed: Vec<bool>,
@@ -273,6 +286,8 @@ pub struct Live {
     pub(super) dub: Option<Dub>,
     /// The present, where a test sets it.
     pub(super) moment: Option<Instant>,
+    /// The tracks that open with the transport, if that is a folder's.
+    among: Option<(usize, usize)>,
     /// Stands in for devices in tests: every output opened so far.
     #[cfg(test)]
     pub(super) desk: Option<Vec<audio::simulated::Output>>,
@@ -448,6 +463,7 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
             let same = std::sync::Arc::ptr_eq(&x.media, &y.media);
             same_params(&x.lane, &y.lane)
+                && audio::modulation::carried::fits(&x.lane, &y.lane)
                 && auto::note_ahead(&y.lane) <= auto::note_ahead(&x.lane)
                 && (same || x.continues(y) || y.continues(x) || x.takes_notes() && y.takes_notes())
                 && rest(&x.lane) == rest(&y.lane)
@@ -498,10 +514,7 @@ impl Studio {
     }
     fn grid_layout(&self) -> Layout {
         let area = self.hits.iter().find(|h| h.action == Grid(Part::Area));
-        let (tracks, scenes) = (
-            self.now.session.tracks.len(),
-            self.now.session.scene_count(),
-        );
+        let (tracks, scenes) = (self.grid_rows().len(), self.now.session.scene_count());
         area.map_or(Layout::default(), |h| {
             Layout::new((h.x, h.y, h.w, h.h), tracks, scenes)
         })
@@ -516,21 +529,24 @@ impl Studio {
             // Tracks have moved. Never record onto a neighbour.
             self.live.armed = vec![false; tracks];
         }
-        let l = self.grid_layout();
+        self.grid_settle();
+        let (l, rows) = (self.grid_layout(), self.grid_rows().len());
         let live = &mut self.live;
         live.slot = live.slot.min(scenes - 1);
         live.left = live.left.min(scenes.saturating_sub(l.cols));
-        live.top = live.top.min(tracks.saturating_sub(l.rows));
+        live.top = live.top.min(rows.saturating_sub(l.rows));
     }
     /// Scroll as little as possible to show the focused slot.
     fn grid_reveal(&mut self) {
+        self.grid_settle();
         let l = self.grid_layout();
-        let (i, live) = (self.now.track, &mut self.live);
+        let row = self.grid_row();
+        let live = &mut self.live;
         live.left = live
             .left
             .min(live.slot)
             .max((live.slot + 1).saturating_sub(l.cols));
-        if !live.head {
+        if let Some(i) = row {
             live.top = live.top.min(i).max((i + 1).saturating_sub(l.rows));
         }
         self.grid_tidy();
@@ -555,6 +571,7 @@ impl Studio {
         }
         self.live.slot = slot;
         self.live.head = false;
+        self.live.folder = None;
         self.live.chip = None;
         self.grid_reveal();
     }
@@ -605,7 +622,7 @@ impl Studio {
                 && !told
                 && (&old.lane.slots, old.lane.follow) == (&new.lane.slots, new.lane.follow)
                 && old.lane.sequence == new.lane.sequence
-                && (base.play == s.play || !new.takes_notes());
+                && (base.play == s.play || !new.takes_notes() && !new.lane.acting());
             if !kept {
                 p.bank(i, old, new, s)?;
             }
@@ -699,6 +716,7 @@ impl Studio {
             mix: self.master_open()?,
             click: self.control.click,
             beat: self.phones.beat,
+            among: self.live.among.take(),
             ..Default::default()
         };
         let play = self.open_rolling(opening, roll);
@@ -835,7 +853,14 @@ impl Studio {
             let filled = |(i, t): (usize, &session::Track)| {
                 t.lane.slot(j).map(|c| (i, t.clone(), c.clone()))
             };
-            let slots: Vec<_> = s.tracks.iter().enumerate().filter_map(filled).collect();
+            let own = self.grid_tracks();
+            let tracks = s.tracks.iter().enumerate();
+            let slots: Vec<_> = tracks
+                .filter(|t| own.contains(&t.0))
+                .filter_map(filled)
+                .collect();
+            let any = self.live.folder.is_none() || !slots.is_empty();
+            ensure!(any, groups::NONE);
             self.status = format!("Scene {} copied, {} clips", j + 1, slots.len());
             self.live.clipboard = Some(Clipboard::Scene(s.scene(j), slots));
             return Ok(());
@@ -890,6 +915,7 @@ impl Studio {
     }
     fn duplicate(&mut self) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
+        ensure!(self.live.folder.is_none(), groups::WHOLE);
         if self.live.head {
             self.scenes_free()?;
             self.grid_change("Scene duplicated", |s| s.duplicate_scene(j))?;
@@ -913,6 +939,9 @@ impl Studio {
     }
     fn remove(&mut self) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
+        if let Some(id) = self.live.folder {
+            return self.group_clear(id, j);
+        }
         if self.live.head {
             self.scenes_free()?;
             return self.grid_change("Scene removed", |s| s.remove_scene(j));
@@ -972,6 +1001,7 @@ impl Studio {
         let (i, j) = (self.now.track, self.live.slot);
         let next = j as i64 + dx as i64;
         let to = usize::try_from(next).ok().filter(|k| *k < s.scene_count());
+        ensure!(self.live.folder.is_none(), groups::WHOLE);
         if self.live.head {
             let to = to.filter(|_| dy == 0).context("No room that way")?;
             self.scenes_free()?;
@@ -980,8 +1010,7 @@ impl Studio {
             self.grid_reveal();
             return Ok(());
         }
-        let row = usize::try_from(i as i64 + dy as i64).ok();
-        let row = row.filter(|k| *k < s.tracks.len());
+        let row = self.grid_beside(i, dy);
         let (Some(row), Some(to)) = (row, to) else {
             anyhow::bail!("No room that way");
         };
@@ -1395,6 +1424,9 @@ impl Studio {
         let s = &self.now.session;
         let (tracks, scenes) = (s.tracks.len(), s.scene_count());
         // Events may arrive in one batch with a change of the project.
+        if let Some(done) = self.group_do(part) {
+            return done;
+        }
         let gone = match part {
             Part::Cell(i, j) | Part::Play(i, j) => i >= tracks || j >= scenes,
             Part::Scene(j) => j >= scenes,
@@ -1409,6 +1441,7 @@ impl Studio {
             Part::Scene(j) => {
                 self.live.slot = j;
                 self.live.head = true;
+                self.live.folder = None;
                 self.live.chip = None;
                 self.grid_reveal();
                 self.launch(None, Some(j))?;
@@ -1427,11 +1460,16 @@ impl Studio {
             Part::Turn(d) => self.grid_scroll(d, 0),
             Part::More(n) => (self.live.leaf, self.live.chip) = (n, None),
             Part::Help => self.live.help = false,
-            Part::Area | Part::Across | Part::Down => {}
+            _ => {}
         }
         Ok(())
     }
-    fn grid_scroll(&mut self, dx: i32, dy: i32) {
+    /// Width of a slot and height of a row, as they are drawn.
+    pub(super) fn grid_steps(&self) -> (f32, f32) {
+        let l = self.grid_layout();
+        (l.cell, l.row)
+    }
+    pub(super) fn grid_scroll(&mut self, dx: i32, dy: i32) {
         let add = |at: usize, d: i32| (at as i64 + d as i64).max(0) as usize;
         self.live.left = add(self.live.left, dx);
         self.live.top = add(self.live.top, dy);
@@ -1446,7 +1484,7 @@ impl Studio {
         };
         let drags = match part {
             Part::Cell(..) => mode.is_some_and(|m| m != Mode::Gate),
-            Part::Scene(_) | Part::Across | Part::Down => true,
+            Part::Scene(_) | Part::Group(..) | Part::Across | Part::Down => true,
             _ => false,
         };
         if drags {
@@ -1483,7 +1521,7 @@ impl Studio {
         if part == Part::Across {
             self.live.left = place((x - h.x) / h.w, s.scene_count(), l.cols);
         } else {
-            self.live.top = place((y - h.y) / h.h, s.tracks.len(), l.rows);
+            self.live.top = place((y - h.y) / h.h, self.grid_rows().len(), l.rows);
         }
         self.grid_tidy();
     }
@@ -1550,7 +1588,7 @@ impl Studio {
                     return Ok(());
                 }
                 self.scenes_free()?;
-                self.live.head = true;
+                (self.live.head, self.live.folder) = (true, None);
                 if copy {
                     self.grid_change("Scene copied", |s| {
                         s.duplicate_scene(j)?;
@@ -1566,21 +1604,26 @@ impl Studio {
                 Ok(())
             }
             (
-                part @ (Part::Cell(..) | Part::Scene(_)),
+                part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..)),
                 Some(
                     Seek
                     | Clip(..)
                     | Left(..)
                     | Right(..)
-                    | Action::Arrange(super::arrange::Part::Field),
+                    | Action::Arrange(super::arrange::Part::Field | super::arrange::Part::Block(..)),
                 ),
             ) => {
                 let at = self.at(x);
                 match part {
                     Part::Cell(i, j) => self.arrange(i, j, at),
                     Part::Scene(j) => self.scene_arrange(j, at),
+                    Part::Group(id, j) => self.group_arrange(id, j, at),
                     _ => Ok(()),
                 }
+            }
+            (Part::Group(..), Some(Grid(_))) => {
+                self.status = "Drag it to the ruler or a track to write it there".into();
+                Ok(())
             }
             _ => {
                 if !matches!(g.part, Part::Across | Part::Down) {
@@ -1616,9 +1659,15 @@ impl Studio {
                 };
                 Ok(())
             }
+            Part::Group(id, j) if self.group_own(id).is_ok() => {
+                self.group_focus(id, j);
+                self.grid_say();
+                Ok(())
+            }
             Part::Scene(j) if j < self.now.session.scene_count() => {
                 self.live.slot = j;
                 self.live.head = true;
+                self.live.folder = None;
                 self.live.chip = None;
                 self.status = format!("Scene {} • settings below", j + 1);
                 Ok(())
@@ -1671,6 +1720,7 @@ impl Studio {
         let s = &self.now.session;
         let (tracks, scenes) = (s.tracks.len(), s.scene_count());
         let (i, j) = (self.now.track.min(tracks - 1), self.live.slot);
+        let folder = self.live.folder;
         let l = self.grid_layout();
         let add = |at: usize, d: i32, count: usize| {
             (at as i64 + d as i64).clamp(0, count as i64 - 1) as usize
@@ -1682,13 +1732,8 @@ impl Studio {
                     return Ok(());
                 }
                 self.live.chip = None;
-                if dy < 0 && i == 0 {
-                    self.live.head = true;
-                } else if dy > 0 && self.live.head {
-                    self.live.head = false;
-                    self.grid_focus(0, j);
-                } else if dy != 0 {
-                    self.grid_focus(add(i, dy, tracks), j);
+                if dy != 0 {
+                    self.grid_walk(dy);
                 }
                 self.live.slot = add(j, dx, scenes);
                 self.grid_reveal();
@@ -1696,7 +1741,7 @@ impl Studio {
             }
             Key::Page(dx, dy) => {
                 if dy != 0 {
-                    self.grid_focus(add(i, dy * l.rows as i32, tracks), j);
+                    self.grid_leap(dy * l.rows as i32);
                 }
                 self.live.slot = add(j, dx * l.cols as i32, scenes);
                 self.grid_reveal();
@@ -1725,6 +1770,7 @@ impl Studio {
             }
             Key::Enter(shift) => match self.live.chip {
                 Some(k) => self.chip(k, if shift { -1 } else { 1 }, false)?,
+                None if folder.is_some() && !shift => self.group_launch(folder, Some(j))?,
                 None if shift || self.live.head => self.launch(None, Some(j))?,
                 None => {
                     let clip = s.tracks[i].lane.slot(j);
@@ -1746,9 +1792,15 @@ impl Studio {
             Key::Insert(last) => self.scene_insert(last)?,
             Key::Name => self.grid_name()?,
             Key::Color(d) => self.grid_color(d)?,
+            Key::Stop(false) if folder.is_some() => self.group_halt(folder)?,
+            Key::Back(false) if folder.is_some() => self.group_launch(folder, None)?,
+            Key::Arm | Key::Pin if folder.is_some() => anyhow::bail!(groups::ONE),
             Key::Stop(all) => self.halt((!all).then_some(i))?,
             Key::Back(all) => self.launch((!all).then_some(i), None)?,
             Key::Arm => self.arm(i)?,
+            Key::Arrange if folder.is_some() => {
+                self.group_arrange(folder.unwrap_or(0), j, self.cursor)?
+            }
             Key::Arrange if self.live.head => self.scene_arrange(j, self.cursor)?,
             Key::Arrange => self.arrange(i, j, self.cursor)?,
             Key::Pin => self.pin(i, j)?,
@@ -1788,6 +1840,11 @@ impl Studio {
     pub(super) fn grid_refusal(&self, k: Key) -> Option<&'static str> {
         let s = &self.now.session;
         let (i, j, head) = (self.now.track, self.live.slot, self.live.head);
+        if let Some(id) = self.live.folder {
+            if let Some(answer) = self.group_refusal(id, k) {
+                return answer;
+            }
+        }
         let slot = |i: usize, j: usize| s.tracks.get(i).and_then(|t| t.lane.slot(j));
         let empty = !head && slot(i, j).is_none();
         let empty = empty.then_some("This slot is empty");
@@ -1816,7 +1873,7 @@ impl Studio {
                 let at = |x: usize, d: i32, n: usize| {
                     usize::try_from(x as i64 + d as i64).ok().filter(|k| *k < n)
                 };
-                let (row, to) = (at(i, dy, s.tracks.len()), at(j, dx, s.scene_count()));
+                let (row, to) = (self.grid_beside(i, dy), at(j, dx, s.scene_count()));
                 match (row, to) {
                     _ if head && dy != 0 => Some("No room that way"),
                     (_, Some(_)) if head => None,
@@ -1907,7 +1964,9 @@ impl Studio {
     fn grid_say(&mut self) {
         let (i, j) = (self.now.track, self.live.slot);
         let s = &self.now.session;
-        self.status = if self.live.head {
+        self.status = if let Some(id) = self.live.folder {
+            self.group_say(id, j)
+        } else if self.live.head {
             let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some());
             let n = n.count();
             let name = s.scene(j).name;

@@ -14,6 +14,9 @@ use crate::audio::{automation as auto, plugins::Tap as Tapped, routing::Key as S
 use envelope::Hold;
 use std::sync::Arc;
 
+#[path = "device/fingers.rs"]
+mod fingers;
+pub(in crate::studio) use fingers::Point;
 #[cfg(test)]
 #[path = "device_tests.rs"]
 mod tests;

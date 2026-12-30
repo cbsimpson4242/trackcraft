@@ -330,6 +330,7 @@ fn pads_of_earlier_builds_sound_the_same_to_the_bit() {
                 glide: 0.,
                 alone: true,
                 curves: still(),
+                carry: Default::default(),
                 wheels: [0.; 5],
                 left: 1,
             };

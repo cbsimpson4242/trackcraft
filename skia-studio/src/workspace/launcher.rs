@@ -2,7 +2,11 @@
 //! Clip launcher grid. Tracks run down, scenes run across, and the settings of
 //! the focused slot or scene lie below. `Layout` is shared with the input side.
 use super::*;
+use crate::session::folders::Row;
 use crate::studio::launch::{Knob, Layout, Live, Now, Part};
+
+#[path = "launcher/groups.rs"]
+mod groups;
 
 /// Colours a clip or scene may choose instead of its track's.
 const PALETTE: [u32; 12] = [
@@ -11,7 +15,7 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = TAPE;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [roll::Line; 33] = [
+const KEYS: [roll::Line; 35] = [
     (
         &[
             "launcher.previous",
@@ -21,6 +25,8 @@ const KEYS: [roll::Line; 33] = [
         ],
         "Move, up from track 1 to scenes",
     ),
+    (&[], "A folder's scenes are for its tracks only"),
+    (&["track.fold"], "Hide or show the folder's tracks"),
     (
         &["launcher.page-up", "launcher.page-down"],
         "By a page of tracks",
@@ -172,12 +178,13 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     let scenes = s.scene_count();
     let area = (12., y + 6., w - 24., h - 10.);
-    let l = Layout::new(area, s.tracks.len(), scenes);
+    let lines = s.outline(false);
+    let l = Layout::new(area, lines.len(), scenes);
     put(d, Part::Area, area.0, area.1, area.2, area.3);
     let left = live.left.min(scenes.saturating_sub(l.cols));
-    let top = live.top.min(s.tracks.len().saturating_sub(l.rows));
+    let top = live.top.min(lines.len().saturating_sub(l.rows));
     let cols = left..(left + l.cols).min(scenes);
-    let rows = top..(top + l.rows).min(s.tracks.len());
+    let rows = top..(top + l.rows).min(lines.len());
 
     // The focused scene keeps one quiet column behind its key and slots.
     if cols.contains(&live.slot) {
@@ -189,8 +196,20 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     for j in cols.clone() {
         scene(d, v, j, l.col(j - left), l.y, l.cell - 3.);
     }
-    for i in rows.clone() {
-        let ry = l.line(i - top);
+    for r in rows.clone() {
+        let ry = l.line(r - top);
+        let i = match lines[r].row {
+            Row::Track(i) => i,
+            Row::Folder(k) => {
+                let f = &s.folders[k];
+                groups::label(d, v, f, k, (l.x, ry, l.row - 3.));
+                for j in cols.clone() {
+                    let at = (l.col(j - left), ry, l.cell - 3., l.row - 3.);
+                    groups::scene(d, v, f, j, at);
+                }
+                continue;
+            }
+        };
         label(d, v, i, l.x, ry, l.row - 3.);
         let notes = score(&s.tracks[i]);
         for j in cols.clone() {
@@ -198,7 +217,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
             slot(d, v, (i, j), notes.as_ref(), at);
         }
     }
-    bars_of(d, v, &l, (left, scenes), (top, s.tracks.len()));
+    bars_of(d, v, &l, (left, scenes), (top, lines.len()));
     chips(d, v, &l);
     ghost(d, v, w);
 }
@@ -254,7 +273,7 @@ fn scene(d: &mut Draw<'_>, v: &View<'_>, j: usize, x: f32, y: f32, w: f32) {
     let sounds = (0..tracks.len()).any(|i| live.state(i, j) == Now::Playing);
     let waits = (0..tracks.len()).any(|i| live.state(i, j) == Now::Queued);
     let info = s.scene(j);
-    let focus = live.head && live.slot == j && live.chip.is_none();
+    let focus = live.head && live.folder.is_none() && live.slot == j && live.chip.is_none();
     key(d, x, y, w, 23., false, RED, warm(v, part));
     let ((sx, sy, sw, sh), (ux, uy)) = (d.snap(x, y, w, 23.), d.unit());
     if info.color > 0 {
@@ -317,8 +336,10 @@ fn outline(d: &mut Draw<'_>, (x, y, w, h): (f32, f32, f32, f32), c: u32) {
 fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     let t = &v.session.tracks[i];
     let live = v.live;
-    let (part, c, on) = (Part::Label(i), hue(v, i), i == v.selected);
-    let w = Layout::LABEL - 6.;
+    let on = i == v.selected && live.folder.is_none();
+    let (part, c) = (Part::Label(i), hue(v, i));
+    let step = groups::nest(d, v, t.lane.folder, x, y, h);
+    let (x, w) = (x + step, Layout::LABEL - 6. - step);
     let base = if on { mix(RAISED, c, 0.16) } else { PANEL };
     let face = mix(base, LIFT, warm(v, part) * 0.1);
     d.bezel(x, y, w, h, 3., if on { c } else { RULE }, face);
@@ -549,6 +570,14 @@ fn slot(
         } else {
             0.
         };
+        let kinds = c.curve_signs();
+        let own = match !kinds.is_empty() && r - l - own > 40. {
+            true => {
+                d.text(l + own, y + 8.5, 10., &kinds, ink);
+                own + d.measure(&kinds, 10.) + 4.
+            }
+            false => own,
+        };
         say(d, &texts, l + own, y + 8.5, r - l - own, ink);
     }
     ring(d);
@@ -691,6 +720,11 @@ fn ghost(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
             (name, hue_of(v, c.cue().color, i))
         }
         Part::Scene(j) => (format!("Scene {}", j + 1), FAINT),
+        Part::Group(id, j) => {
+            let f = v.session.folder(id);
+            let name = f.map_or("", |f| f.name.as_str());
+            (format!("{name}, scene {}", j + 1), FAINT)
+        }
         _ => return,
     };
     let text = fit(d, &text, 11., 160.);
@@ -733,6 +767,11 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     match part {
         Part::Cell(i, j) | Part::Play(i, j) => slot(i, j),
         Part::Scene(j) => format!("Launch scene {} on every track, drag to move it", j + 1),
+        Part::Group(..)
+        | Part::GroupLabel(_)
+        | Part::GroupFold(_)
+        | Part::GroupStop(_)
+        | Part::GroupBack(_) => groups::describe(v, part),
         Part::Label(_) => "Select this track".into(),
         Part::Arm(_) => "Arm this track to record into empty slots".into(),
         Part::Stop(_) => "Stop the launched clip on this track".into(),

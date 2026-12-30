@@ -129,6 +129,7 @@ How the program looks, saves and behaves. These settings belong to the program a
 The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
 Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program].
 Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
+When the system asks the program to end, as it does when you log out, unsaved work is kept first, also with autosave off, and offered at the next start.
 ! go.settings view.theme
 
 # page.exchange

@@ -213,7 +213,7 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
         _ => false,
     };
     let mut all = auto::list(s, Owner::Track(track));
-    all.retain(|p| p.past(way).is_some_and(mine));
+    all.retain(|p| p.past(way).as_deref().is_some_and(mine));
     if own == Place::Modulators {
         // With the knobs of the project that they read.
         let lane = tracks.and_then(|t| t.lane.within(way.path()));
@@ -429,7 +429,7 @@ fn change(
     }
     let way = place.split().0;
     for slot in mine.iter_mut().flat_map(|p| p.slots.iter_mut().flatten()) {
-        if let Some(own) = slot.param.past(way).cloned() {
+        if let Some(own) = slot.param.past(way).map(|p| p.into_owned()) {
             slot.param = own;
         }
     }

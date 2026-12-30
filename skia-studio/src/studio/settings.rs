@@ -17,6 +17,10 @@ pub const SCALES: [u16; 14] = [
 ];
 /// Minutes between recovery copies. Zero writes none.
 pub const AUTOSAVE: [u8; 4] = [0, 1, 5, 10];
+/// Dots in an inch of the screen. Zero takes what the screen tells.
+pub const DOTS: [u16; 13] = [
+    0, 72, 96, 110, 120, 144, 163, 192, 216, 240, 264, 300, 340,
+];
 pub const CONTRASTS: std::ops::RangeInclusive<i8> = -1..=3;
 macro_rules! choices {
     ($(#[$m:meta])* $name:ident { $($(#[$d:meta])* $v:ident $text:literal),* $(,)? }) => {
@@ -25,11 +29,11 @@ macro_rules! choices {
         #[serde(rename_all = "kebab-case")]
         pub enum $name { $($(#[$d])* $v),* }
         impl $name {
-            const ALL: &'static [Self] = &[$(Self::$v),*];
+            pub const ALL: &'static [Self] = &[$(Self::$v),*];
             pub fn name(self) -> &'static str {
                 match self { $(Self::$v => $text),* }
             }
-            fn step(&mut self, d: i32) {
+            pub(super) fn step(&mut self, d: i32) {
                 *self = turn(Self::ALL, *self, d);
             }
         }
@@ -110,8 +114,61 @@ impl Rows {
         }
     }
 }
+choices! {
+    /// When things are drawn for fingers.
+    Fingers {
+        Off "Off",
+        On "On",
+        /// As long as a finger was used last.
+        #[default] Auto "Automatic",
+    }
+}
+choices! {
+    /// How a finger turns a knob.
+    Turn {
+        #[default] Straight "Up and down",
+        Round "Around it",
+    }
+}
+choices! {
+    /// What lies on the page with keys.
+    Board {
+        #[default] Piano "Piano keys",
+        /// Only the notes of the project's key.
+        Scale "Pads in the key",
+        /// Every note, with rows a fourth apart.
+        Fourths "Pads in fourths",
+        Kit "Drum pads",
+    }
+}
+choices! {
+    /// Where the velocity of a touched key comes from.
+    Strike {
+        #[default] Place "By place",
+        /// Of screens that report it. By place on others.
+        Pressure "By pressure",
+        /// The velocity of the letters.
+        Even "Even",
+    }
+}
+choices! {
+    /// What of a pen says how much.
+    Source {
+        #[default] Pressure "Pressure",
+        /// From upright to lying.
+        Tilt "Tilt",
+        Off "Off",
+    }
+}
+choices! {
+    /// What the button at the side of a pen does.
+    Barrel {
+        #[default] Ring "Ring of actions",
+        Pan "Moves the view",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
-fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
+pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
     all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]
 }
@@ -154,6 +211,30 @@ pub struct Settings {
     pub browser: browser::Wishes,
     /// The windows of the program, see `displays.rs`.
     pub(super) windows: displays::Store,
+    /// Fingers: how they turn knobs, and the dots in an inch of the screen if
+    /// it does not say so itself.
+    pub fingers: Fingers,
+    pub turn: Turn,
+    pub dots: u16,
+    /// A tap between two small controls enlarges them.
+    pub glass: bool,
+    /// The page with keys: what lies on it, and what a finger does there.
+    pub board: Board,
+    pub strike: Strike,
+    pub slides: bool,
+    /// Modifier keys at the lower end of the window while it is for fingers.
+    pub keys: bool,
+    /// Commands in the ring that are not the usual ones, by what it is for and
+    /// by place.
+    pub ring: std::collections::BTreeMap<String, std::collections::BTreeMap<u8, String>>,
+    /// Pens: where the velocity of drawn notes and the level of drawn curves come
+    /// from, how pressure is taken, the side button, and whether leaning it
+    /// changes the timbre of a touched key.
+    pub notes: Source,
+    pub curves: Source,
+    pub feel: crate::touch::pen::Feel,
+    pub barrel: Barrel,
+    pub tilt: bool,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -186,6 +267,20 @@ impl Default for Settings {
             toured: false,
             browser: Default::default(),
             windows: Default::default(),
+            fingers: Default::default(),
+            turn: Default::default(),
+            dots: 0,
+            glass: true,
+            board: Default::default(),
+            strike: Default::default(),
+            slides: true,
+            keys: true,
+            ring: Default::default(),
+            notes: Default::default(),
+            curves: Source::Off,
+            feel: Default::default(),
+            barrel: Default::default(),
+            tilt: false,
             other: Map::new(),
         }
     }
@@ -204,6 +299,7 @@ impl Settings {
             && help::WIDTHS.contains(&self.help_width)
             && self.browser.valid()
             && self.windows.valid()
+            && DOTS.contains(&self.dots)
     }
     /// Takes every entry that makes sense and leaves the others at what they
     /// are by default. The second value counts those.
@@ -248,7 +344,7 @@ impl Default for Prefs {
     }
 }
 
-fn on(x: bool) -> &'static str {
+pub(super) fn on(x: bool) -> &'static str {
     if x {
         "On"
     } else {
@@ -420,6 +516,7 @@ impl Studio {
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
             tool("Look", "Back to session", key("go.session"), false),
+            tool("Look", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Saving",
                 "Autosave",
@@ -576,6 +673,7 @@ impl Studio {
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Fewer displays") => self.display_fold(),
+            (_, "Touch and pen") => return self.open_touch(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();

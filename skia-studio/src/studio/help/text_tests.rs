@@ -639,6 +639,8 @@ fn drawn() -> String {
         include_str!("../browser/keep.rs"),
         include_str!("../../workspace/browser.rs"),
         include_str!("../../workspace/curves.rs"),
+        include_str!("../../workspace/stretch.rs"),
+        include_str!("../touch/held.rs"),
         include_str!("../windows.rs"),
         include_str!("../displays.rs"),
         include_str!("../../../../desktop/src/session/library/query.rs"),

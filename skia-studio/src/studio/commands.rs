@@ -56,8 +56,12 @@ pub enum Context {
     Curve,
     /// The editor of an audio clip.
     Audio,
+    /// The page of stretch modes beside either editor of audio.
+    Stretch,
     /// The events inside a clip, in the editor and in the arrangement.
     Events,
+    /// Curves that notes and events carry, while they have the keys.
+    Carried,
     /// The graph of the device page.
     Device,
     /// The row of devices on the Devices tab.
@@ -72,6 +76,8 @@ pub enum Context {
     Takes,
     /// The lanes with automation.
     Strands,
+    /// A lane that is about automation clips.
+    Blocks,
     /// The panel at the left.
     Inspector,
     Mixer,
@@ -114,7 +120,9 @@ impl Context {
             Self::Launcher => "Clip launcher",
             Self::Curve => "Automation page",
             Self::Audio => "Audio clip editor",
+            Self::Stretch => "Stretch page",
             Self::Events => "Events in a clip",
+            Self::Carried => "Event curves",
             Self::Device => "Device graph",
             Self::Devices => "Devices tab",
             Self::Tree => "List of devices",
@@ -122,6 +130,7 @@ impl Context {
             Self::Arrange => "Arrangement",
             Self::Takes => "Take lanes",
             Self::Strands => "Automation lanes",
+            Self::Blocks => "Automation clips",
             Self::Inspector => "Inspector",
             Self::Mixer => "Mixer",
             Self::Modulators => "Pages with modulators",
@@ -152,7 +161,9 @@ impl Context {
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
             Self::Audio => "Open Notes on an audio clip first",
+            Self::Stretch => "Open Stretch modes and settings first",
             Self::Events => "Show the events of an audio clip first",
+            Self::Carried => "Show the event curves of notes or events first",
             Self::Device => "Open a device with points in its graph first",
             Self::Devices => "Open the Devices tab first",
             Self::Tree => "Give the list of devices the keys first",
@@ -160,6 +171,7 @@ impl Context {
             Self::Arrange => "Click the arrangement first, or press ` for its keys",
             Self::Takes => "Show the takes of a recorded clip first",
             Self::Strands => "Open an automation lane first",
+            Self::Blocks => "Press P in an automation lane first",
             Self::Inspector => "Give the inspector the keys first",
             Self::Mixer => "Open the mixer first",
             Self::Modulators => "Open a page of a device or track first",
@@ -229,6 +241,8 @@ pub enum Run {
     Wave(Audio),
     /// A key of the events in a clip.
     Event(Inside),
+    /// A key of the curves that notes and events carry.
+    Carried(carried::Key),
     /// A key of the device page or of the row of devices.
     Device(Points),
     /// A key of the patch canvas, or of a list on it.
@@ -249,7 +263,7 @@ pub enum Run {
     /// A key of the field for comments.
     Write(comment::Key),
     /// A key of the window for drawn curves.
-    Board(curves::Key),
+    Board(crate::studio::curves::Key),
     List(Step),
     /// A key of the help panel, the manual or the tour.
     Help(Pages),
@@ -274,11 +288,11 @@ pub struct Command {
     when: Option<fn(&Studio) -> Option<&'static str>>,
 }
 impl Command {
-    fn loose(&mut self, mods: u8) -> &mut Self {
+    pub(super) fn loose(&mut self, mods: u8) -> &mut Self {
         self.loose = mods;
         self
     }
-    fn repeats(&mut self) -> &mut Self {
+    pub(super) fn repeats(&mut self) -> &mut Self {
         self.repeats = true;
         self
     }
@@ -286,7 +300,7 @@ impl Command {
         self.typing = true;
         self
     }
-    fn when(&mut self, why: fn(&Studio) -> Option<&'static str>) -> &mut Self {
+    pub(super) fn when(&mut self, why: fn(&Studio) -> Option<&'static str>) -> &mut Self {
         self.when = Some(why);
         self
     }
@@ -337,7 +351,7 @@ pub fn registry() -> &'static Registry {
     })
 }
 
-struct Rows {
+pub(super) struct Rows {
     list: Vec<Command>,
     category: &'static str,
     context: Context,
@@ -346,10 +360,10 @@ struct Rows {
 impl Rows {
     /// Rows that follow belong to this category and context. A default key
     /// still works with the `loose` modifiers held.
-    fn section(&mut self, category: &'static str, context: Context, loose: u8) {
+    pub(super) fn section(&mut self, category: &'static str, context: Context, loose: u8) {
         (self.category, self.context, self.loose) = (category, context, loose);
     }
-    fn add(
+    pub(super) fn add(
         &mut self,
         id: &'static str,
         keys: &[&str],
@@ -383,12 +397,14 @@ fn build(r: &mut Rows) {
     presets(r);
     projects(r);
     editing(r);
+    hands::tools(r);
     markers(r);
     project_key(r);
     tracks(r);
     ahead::cue(r);
     ahead::rest(r);
     ahead::comments(r);
+    glass::touch(r);
     sync::sync(r);
     drawn::all(r);
     bounces(r);
@@ -405,6 +421,7 @@ fn build(r: &mut Rows) {
     contents::clips(r);
     recording(r);
     lanes::register(r);
+    blocks::register(r);
     inspector(r);
     mixer(r);
     notes(r);
@@ -415,6 +432,10 @@ fn build(r: &mut Rows) {
     audio(r);
     inside::ways(r);
     inside::events(r);
+    hands::tools_inside(r);
+    stretch::register(r);
+    curves::ways(r);
+    curves::curves(r);
     sampler(r);
     devices(r);
     nested::all(r);
@@ -811,7 +832,7 @@ fn tracks(r: &mut Rows) {
     }
     fn foldered(a: &Studio) -> Option<&'static str> {
         let own = a.now.session.tracks.get(a.now.track).is_some_and(|t| t.lane.folder != 0);
-        (a.arrange.folder.is_none() && !own).then_some("Select a folder first")
+        (a.arrange.folder.is_none() && a.group_here().is_none() && !own).then_some("Select a folder first")
     }
     fn mixable(a: &Studio) -> Option<&'static str> {
         some_track(a).or_else(|| a.capturing().then_some(TAKING))
@@ -1556,8 +1577,8 @@ fn launcher(r: &mut Rows) {
     r.section("Clip launcher: move", here, 0);
     r.add("launcher.previous", &["Left"], "Previous scene", "Choose the scene to the left, or the setting if one has the focus", G(Clips::Move(-1, 0))).loose(SHIFT);
     r.add("launcher.next", &["Right"], "Next scene", "Choose the scene to the right, or the setting if one has the focus", G(Clips::Move(1, 0))).loose(SHIFT);
-    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the track above. Whole scenes come before the first track", G(Clips::Move(0, -1))).loose(SHIFT);
-    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the track below", G(Clips::Move(0, 1))).loose(SHIFT);
+    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the row above, which is a track or a folder. Whole scenes come before the first one", G(Clips::Move(0, -1))).loose(SHIFT);
+    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the row below, which is a track or a folder", G(Clips::Move(0, 1))).loose(SHIFT);
     r.add("launcher.page-up", &["Page Up"], "Launcher tracks up", "Move up by as many tracks as are in view", G(Clips::Page(0, -1)));
     r.add("launcher.page-down", &["Page Down"], "Launcher tracks down", "Move down by as many tracks as are in view", G(Clips::Page(0, 1)));
     r.add("launcher.page-left", &["Shift+Page Up"], "Scenes left", "Move left by as many scenes as are in view", G(Clips::Page(-1, 0)));
@@ -1570,11 +1591,11 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.help", &["H"], "Clip launcher keys", "Show or hide the list of launcher keys", G(Clips::Help)).loose(SHIFT);
 
     r.section("Clip launcher: play", here, 0);
-    r.add("launcher.launch", &["Enter", "Keypad Enter"], "Launch, record or pin", "Launch this slot. An empty one records if its track is armed, or takes the selected clip", G(Clips::Enter(false)));
+    r.add("launcher.launch", &["Enter", "Keypad Enter"], "Launch, record or pin", "Launch this slot, or a folder's scene. An empty slot records if armed, or takes the selected clip", G(Clips::Enter(false)));
     r.add("launcher.scene", &["Shift+Enter", "Shift+Keypad Enter"], "Launch scene", "Launch the chosen scene on every track", G(Clips::Enter(true)));
-    r.add("launcher.stop", &["X"], "Stop launched clip", "Stop the launched clip on this track at the next launch point", G(Clips::Stop(false)));
+    r.add("launcher.stop", &["X"], "Stop launched clip", "Stop the launched clip on this track, or those of this folder, at the next launch point", G(Clips::Stop(false)));
     r.add("launcher.stop-all", &["Shift+X"], "Stop all launched clips", "Stop every launched clip at the next launch point", G(Clips::Stop(true)));
-    r.add("launcher.return", &["B"], "Return track to arrangement", "Stop the launched clip and follow the arrangement", G(Clips::Back(false)));
+    r.add("launcher.return", &["B"], "Return track to arrangement", "Stop the launched clip and follow the arrangement. On a folder, all its tracks do", G(Clips::Back(false)));
     r.add("launcher.return-all", &["Shift+B"], "Return all tracks to arrangement", "Stop every launched clip and follow the arrangement", G(Clips::Back(true)));
     r.add("launcher.arm", &["A"], "Arm track for slots", "Let empty slots of this track record", G(Clips::Arm)).loose(SHIFT);
     r.add("launcher.record", &["T"], "Record into slots", "Record into this scene, or the next free slot, on every armed track. Again to finish", G(Clips::Record(false)));
@@ -1582,7 +1603,7 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.overdub", &["O"], "Overdub notes", "Add the notes you play to the note clip that is playing, or stop adding", G(Clips::Overdub)).loose(SHIFT);
 
     r.section("Clip launcher: edit", here, 0);
-    r.add("launcher.copy", &["Ctrl+C"], "Copy slot or scene", "Copy the clip in this slot, or the whole scene", G(Clips::Copy)).loose(SHIFT);
+    r.add("launcher.copy", &["Ctrl+C"], "Copy slot or scene", "Copy the clip in this slot, or the scene. On a folder, only what its tracks have in it", G(Clips::Copy)).loose(SHIFT);
     r.add("launcher.cut", &["Ctrl+X"], "Cut slot or scene", "Copy the slot or scene and remove it", G(Clips::Cut)).loose(SHIFT);
     r.add("launcher.paste", &["Ctrl+V"], "Paste slot or scene", "Put the copied clip here, or the copied scene after this one", G(Clips::Paste)).loose(SHIFT);
     r.add("launcher.duplicate", &["Ctrl+D"], "Duplicate slot or scene", "Copy the clip to the next free slot, or the scene after itself", G(Clips::Duplicate)).loose(SHIFT);
@@ -1602,7 +1623,7 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.comment", &["Y"], "Comment on slot or scene", "Write about the clip in this slot, or about the scene", Run::Call(Studio::comment_edit))
         .loose(SHIFT)
         .when(|a| a.comment_refusal(&a.comment_here()));
-    r.add("launcher.arrange", &["P"], "Slot to arrangement", "Write one pass of this slot into the arrangement at the playhead", G(Clips::Arrange)).loose(SHIFT);
+    r.add("launcher.arrange", &["P"], "Slot to arrangement", "Write one pass of this slot, or of the scene of a folder, into the arrangement at the playhead", G(Clips::Arrange)).loose(SHIFT);
     r.add("launcher.pin", &["I"], "Arrangement clip to slot", "Put the selected arrangement clip into this slot", G(Clips::Pin)).loose(SHIFT);
 
     r.section("Clip launcher: settings", here, 0);
@@ -1696,6 +1717,8 @@ fn curve(r: &mut Rows) {
     let control = |c| Do(Auto(Piece::Do(c)));
     r.add("automation.mode", &[], "Automation write mode", "Cycle read, touch, latch and write", control(Control::Mode));
     r.add("automation.shape", &[], "Shape after points", "Line, hold, curve or S-shape after the selected points", control(Control::Shape));
+    r.add("automation.kind", &[], "Kind of curve", "Whether this curve is the value itself, moves it up and down, or scales it", control(Control::Kind));
+    r.add("automation.flatten", &[], "Flatten the curves of this setting", "Put the curves over this setting into its own", control(Control::Flatten));
     r.add("automation.clear", &[], "Remove automation curve", "Remove this curve with all of its points", control(Control::Remove));
     r.add("automation.learn", &[], "Learn controller for curve", "Move this parameter with a MIDI controller", control(Control::Learn));
     r.add("automation.forget", &[], "Forget controller of curve", "No controller moves this parameter any more", Call(|a| a.curve_part(Piece::Do(Control::Learn), -1)))
@@ -2146,6 +2169,7 @@ fn fixed(r: &mut Rows) {
     use Run::{List, Text};
     r.section("Typing", Context::Text, ANY);
     r.add("text.accept", &["Enter", "Keypad Enter"], "Accept text", "Keep what was typed", Text("\n"));
+    r.add("text.add", &["Ctrl+Enter", "Ctrl+Keypad Enter"], "Add typed amount to each", "In a field for a number of several things, add what was typed to the value of each. Elsewhere like Enter", Text(entry::ADD)).loose(0);
     r.add("text.cancel", &["Esc"], "Cancel typing", "Leave the field and change nothing", Text("\u{1b}")).repeats();
     r.add("text.erase", &["Backspace"], "Delete a character", "Delete the last character", Text("\u{8}")).repeats();
     r.section("Lists on the patch canvas", Context::Modules, ANY);
@@ -2279,7 +2303,7 @@ pub struct Desk {
     /// A comment being written, and words copied from one.
     pub comment: Option<comment::Writing>,
     /// The window for drawn curves.
-    pub board: Option<curves::Board>,
+    pub board: Option<crate::studio::curves::Board>,
     /// How it was used last in this window.
     pub(super) sketch: displays::Sketch,
     pub(super) copied: Option<String>,
@@ -2323,6 +2347,7 @@ impl Studio {
             0 if self.engine.open => Sheet::Engine,
             0 if self.wires.open => Sheet::Wires,
             0 if self.prefs.page => Sheet::Settings,
+            0 if self.touch.page => Sheet::Touch,
             0 if self.phones.open => Sheet::Cue,
             0 if self.sync.open && self.sync.midi => Sheet::SyncMidi,
             0 if self.sync.open => Sheet::Sync,
@@ -2404,6 +2429,10 @@ impl Studio {
         if self.events_focused() && !self.inspector.focus {
             return vec![Context::Events, Context::Arrange, Context::Global];
         }
+        if self.blocks_ready() && !self.inspector.focus {
+            let below = [Context::Strands, Context::Arrange, Context::Global];
+            return [&[Context::Blocks][..], &below].concat();
+        }
         if self.strands_ready() && !self.inspector.focus {
             return vec![Context::Strands, Context::Arrange, Context::Global];
         }
@@ -2437,7 +2466,14 @@ impl Studio {
         let assigning = (self.sway.assign && !away).then_some(Context::Assigning);
         let row = self.sway_strip().then_some(Context::Modulators);
         let mine = assigning.filter(|_| row.is_some()).into_iter();
-        let mine = mine.chain(before).chain(own).chain(after);
+        let shape = (self.stretch_focus() && !away).then_some(Context::Stretch);
+        // So do the curves of notes and events.
+        let (first, then) = match self.carried_shown() {
+            true if self.carried_focused() => (Some(Context::Carried), None),
+            shown => (None, shown.then_some(Context::Carried)),
+        };
+        let mine = mine.chain(shape).chain(first).chain(before);
+        let mine = mine.chain(own).chain(after).chain(then);
         mine.chain(sheet)
             .chain(row)
             .chain([Context::Global])
@@ -2499,8 +2535,11 @@ impl Studio {
     pub(super) fn resolve(&self, chord: Chord) -> Option<usize> {
         let (map, mut layers) = (&self.desk.map, self.layers());
         // What stands behind the notes has no keys now.
-        if let Some(at) = layers.iter().position(|l| *l == Context::Notes) {
-            let waits = |l: &Context| matches!(l, Context::NoteTools | Context::NoteSteps);
+        let behind = |l: &Context| matches!(l, Context::Notes | Context::Events);
+        if let Some(at) = layers.iter().position(behind) {
+            let waits = |l: &Context| {
+                matches!(l, Context::NoteTools | Context::NoteSteps | Context::Carried)
+            };
             let rest = layers.split_off(at);
             layers.extend(rest.into_iter().filter(|l| !waits(l)));
         }
@@ -2532,6 +2571,12 @@ impl Studio {
         if self.capture(chord, repeat) {
             return Ok(());
         }
+        if let Some(done) = self.ring_key(chord.key) {
+            return done;
+        }
+        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+            return Ok(());
+        }
         let found = self.resolve(chord);
         // The key that asks for help may still mean what the pointer is on.
         if !chord.bare() && found != Some(index("help.focus")) {
@@ -2548,6 +2593,7 @@ impl Studio {
                 | Run::Curve(_)
                 | Run::Wave(_)
                 | Run::Event(_)
+                | Run::Carried(_)
                 | Run::Patch(_)
                 | Run::Arrange(_)
                 | Run::Mixer(_)
@@ -2560,6 +2606,7 @@ impl Studio {
             Run::Curve(k) => self.curve_key(k, repeat),
             Run::Wave(k) => self.wave_key(k, repeat),
             Run::Event(k) => self.events_key(k, repeat),
+            Run::Carried(k) => self.carried_key(k, repeat),
             Run::Patch(k) => self.patch_key(k, repeat),
             Run::Grid(k) => {
                 if let (Clips::Enter(_), false) = (k, repeat) {
@@ -2568,6 +2615,7 @@ impl Studio {
                 self.grid_key(k, repeat)
             }
             Run::Text(t) if self.entering() => self.entry_key(t),
+            Run::Text(entry::ADD) => self.library_text("\n"),
             Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
             _ => self.perform(i),
@@ -2577,6 +2625,7 @@ impl Studio {
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
         let notes = self.wave_key_up().and(self.roll_key_up());
         let notes = self.events_key_up().and(notes);
+        let notes = self.carried_key_up().and(notes);
         if self.desk.held.take_if(|held| Some(*held) == key).is_some() {
             return notes.and(self.grid_key_up());
         }
@@ -2606,6 +2655,7 @@ impl Studio {
             }
             Run::Wave(k) => self.wave_command(k),
             Run::Event(k) => self.events_command(k),
+            Run::Carried(k) => self.carried_command(k),
             Run::Device(k) => self.device_key(k),
             Run::Patch(k) => self.patch_key(k, false),
             Run::Arrange(k) => self.arrange_do(k),
@@ -2637,6 +2687,7 @@ impl Studio {
             Run::Curve(k) => self.curve_refusal(k),
             Run::Wave(k) => self.wave_refusal(k),
             Run::Event(k) => self.events_refusal(k),
+            Run::Carried(k) => self.carried_refusal(k),
             Run::Device(k) => self.device_refusal(k),
             Run::Patch(k) => self.patch_refusal(k),
             Run::Arrange(k) => self.arrange_refusal(k),
@@ -2775,7 +2826,7 @@ impl Studio {
                 use crate::session::stretch::Mode;
                 let slices = |c: &session::Clip| {
                     let warp = c.stretch();
-                    warp.is_some_and(|w| w.style().mode == Mode::Slice)
+                    warp.is_some_and(|w| matches!(w.style().mode, Mode::Slice | Mode::Hits))
                 };
                 let t = self.now.session.tracks.get(self.now.track)?;
                 let on = t.lane.clips.get(self.now.clip).is_some_and(slices);
@@ -2921,6 +2972,7 @@ impl Studio {
             Sheet::Hosted => self.open_plugins()?,
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
+            Sheet::Touch => self.open_touch()?,
             Sheet::Cue => self.open_cue()?,
             Sheet::Sync => self.open_sync()?,
             Sheet::SyncMidi => self.open_sync_midi()?,
@@ -3061,6 +3113,9 @@ fn action_of(a: Action) -> Option<usize> {
     let clips = match a {
         Grid(Spot::Arm(_)) => Some(Clips::Arm),
         Grid(Spot::Stop(_)) => Some(Clips::Stop(false)),
+        Grid(Spot::GroupStop(_)) => Some(Clips::Stop(false)),
+        Grid(Spot::GroupBack(_)) => Some(Clips::Back(false)),
+        Grid(Spot::GroupFold(_)) => return registry().find("track.fold"),
         Grid(Spot::StopAll) => Some(Clips::Stop(true)),
         Grid(Spot::Back(_)) => Some(Clips::Back(false)),
         Grid(Spot::BackAll) => Some(Clips::Back(true)),
@@ -3115,6 +3170,7 @@ fn action_of(a: Action) -> Option<usize> {
         Run::Do(b) => a == b,
         Run::Wave(k) => a == Wave(clip::Part::Do(k)),
         Run::Event(k) => a == Action::Event(events::Part::Do(k)),
+        Run::Carried(k) => a == Action::Carried(carried::Part::Do(k)),
         Run::Patch(k) => a == Action::Patch(patch::Part::Do(k)),
         Run::Mixer(k) => strip == Some(k),
         Run::Note(k) => a == Roll(Part::Do(k)),
@@ -3123,6 +3179,10 @@ fn action_of(a: Action) -> Option<usize> {
     };
     match a {
         Action::Command(i) => Some(i as usize),
+        Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
+        Action::Hand(super::tools::Part::Layer(_, s)) => registry().find(s.command()),
+        Action::Hand(super::tools::Part::Back) => registry().find("view.zoom-back"),
+        Action::Hand(super::tools::Part::Strip) => None,
         _ => registry().list.iter().position(same),
     }
 }
@@ -3201,10 +3261,18 @@ mod ahead;
 mod drawn;
 #[path = "nest/keys.rs"]
 mod nested;
+#[path = "commands/blocks.rs"]
+mod blocks;
 #[path = "clips/keys.rs"]
 mod contents;
+#[path = "carried/keys.rs"]
+mod curves;
+#[path = "tools/keys.rs"]
+mod hands;
 #[path = "events/keys.rs"]
 mod inside;
+#[path = "touch/keys.rs"]
+mod glass;
 #[path = "commands/lanes.rs"]
 mod lanes;
 #[path = "command_sync.rs"]

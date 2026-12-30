@@ -172,6 +172,12 @@ const KINDS: &[&str] = &[
     "Curve window",
     "Device graph",
     "Devices tab",
+    "Tools",
+    "Select",
+    "Layers",
+    "Views",
+    "Snapping",
+    "Notes and events: curves",
 ];
 const FAMILIES: &[&str] = &[
     "Arrangement: ",
@@ -180,6 +186,8 @@ const FAMILIES: &[&str] = &[
     "Automation: ",
     "Automation lanes",
     "Events: ",
+    "Event curves: ",
+    "Automation clips: ",
 ];
 /// Whether a message may run a command. Those that read or write files, start
 /// plug-ins, or change the settings of the program are for whoever sits here,
@@ -203,6 +211,8 @@ pub fn allowed(id: &str) -> bool {
         "lanes.device",
         "lanes.type",
         "events.name",
+        "blocks.name",
+        "range.repeat",
         "mixer.open",
         "view.theme",
         "view.scale",

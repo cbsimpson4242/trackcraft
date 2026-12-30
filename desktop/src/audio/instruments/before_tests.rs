@@ -45,6 +45,7 @@ fn play(p: &Patch) -> Vec<[f32; 2]> {
             velocity,
             time: at,
             curves: still(),
+            carry: Default::default(),
         },
         channel: 0,
         tag: 0,

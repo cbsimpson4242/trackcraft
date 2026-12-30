@@ -397,6 +397,12 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
         l.feed.is_none(),
         "This track carries another track's output. Export stems, or bounce the other track"
     );
+    // They would be printed with a fader that is put on again behind it.
+    ensure!(
+        !l.carried().into_iter().any(automation::Param::strip),
+        "Event curves of {} move its mixer strip, so it cannot be bounced by itself",
+        l.name
+    );
     let mut track = src.clone();
     let mono = &mut track.lane;
     mono.mute = false;
@@ -456,7 +462,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     dest.duck = l.duck;
     dest.routing = l.routing.clone();
     dest.curves = strip;
-    let own = l.curves.iter().filter(|c| carried.has(&c.param));
+    let own = l.curves.iter().filter(|c| carried.has(c.param.base()));
     dest.curves.extend(own.cloned());
     dest.modulation = carried;
     Ok(printed)

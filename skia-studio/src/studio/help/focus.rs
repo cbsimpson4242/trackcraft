@@ -100,6 +100,8 @@ pub fn of_param(p: &Param) -> Option<Place> {
         },
         // What sort of container it is, only the project knows.
         Param::Rig(_) => page("page.container"),
+        // A curve that scales or moves a setting is about that setting.
+        Param::Over(_, param) => of_param(param),
     }
 }
 /// An action on its own: the topic it belongs to, at its row.
@@ -118,12 +120,14 @@ pub fn of_command(at: usize) -> Place {
 
 impl Studio {
     /// Lanes, events and takes have keys of their own while a clip or a track
-    /// stays selected, and so has the curve window, which can lie over the
+    /// stays selected, and so have automation clips, event curves, the page
+    /// with the stretch modes, and the curve window, which can lie over the
     /// arrangement. The help is about them then.
     fn help_within(&self) -> Option<Place> {
         let first = *self.layers_below().first()?;
         use Context::*;
-        let own = matches!(first, Strands | Events | Takes | Board);
+        let line = matches!(first, Blocks | Carried | Stretch);
+        let own = line || matches!(first, Strands | Events | Takes | Board);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
@@ -398,7 +402,8 @@ impl Studio {
                 arrange::Part::Folder(_) | arrange::Part::Fold(_) => page("page.folders".into()),
                 arrange::Part::Takes(_) => page("panel.take-lanes".into()),
                 arrange::Part::Height(_) => page("panel.track-head".into()),
-                arrange::Part::Strand(_) => page("page.lanes".into()),
+                arrange::Part::Strand(part) => page(self.help_strand(part).into()),
+                arrange::Part::Block(..) => page("page.folders".into()),
                 arrange::Part::Clear | arrange::Part::Field => page("page.arranger".into()),
             },
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),
@@ -416,6 +421,8 @@ impl Studio {
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Action::Curves(_) => page("panel.curves".into()),
+            Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
+            Action::Event(_) => self.help_line(a),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
             Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),
@@ -446,7 +453,7 @@ impl Studio {
     fn help_param(&self, owner: Owner, p: &Param) -> Option<Place> {
         if let (Owner::Track(i) | Owner::Clip(i, _), Param::Rig(k)) = (owner, p.inmost()) {
             let mut lane = &self.now.session.tracks.get(i)?.lane;
-            let mut p = p;
+            let mut p = p.base();
             while let Param::Within { cell, param } = p {
                 lane = &lane.rig.as_ref()?.cell(*cell)?.lane;
                 p = param;

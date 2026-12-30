@@ -102,7 +102,7 @@ impl Studio {
                 self.now.track = i;
                 self.now.clip = 0;
                 self.status = format!("Time marked on {}", count(lanes.len(), "track"));
-                self.arrange.lanes = Some(lanes);
+                self.arrange.mark_on(Some(lanes));
             } else {
                 let mut tracks = self.chosen().0;
                 tracks.push(i);
@@ -128,7 +128,7 @@ impl Studio {
     }
     /// Fold or unfold the chosen folder, or the one around the chosen track.
     pub fn fold_here(&mut self) -> Result<()> {
-        let id = match self.arrange.folder {
+        let id = match self.group_here().or(self.arrange.folder) {
             Some(id) => id,
             None => {
                 let t = self.now.session.tracks.get(self.now.track);

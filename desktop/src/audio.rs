@@ -45,6 +45,8 @@ mod cue_tests;
 #[cfg(test)]
 pub(crate) mod device_tests;
 #[cfg(test)]
+mod event_op_tests;
+#[cfg(test)]
 pub(crate) mod event_tests;
 #[cfg(test)]
 mod follow_tests;
@@ -57,6 +59,10 @@ mod launch_tests;
 pub mod simulated;
 #[cfg(test)]
 mod repeat_tests;
+#[cfg(test)]
+mod reshape_tests;
+#[cfg(test)]
+mod shaped_tests;
 #[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
@@ -366,7 +372,7 @@ impl Source {
             duck: false,
             told: None,
             reel: deck::Reel::new(media, live),
-            clips: t.laid().into_owned(),
+            clips: s.spelled(t).laid().into_owned(),
             outside: None,
             asleep: lane.rest.track,
             hollow,
@@ -668,6 +674,8 @@ impl Graph {
         param: &automation::Param,
         mut act: impl FnMut(&mut automation::Line),
     ) {
+        // What is laid over a setting is part of its line.
+        let param = param.base();
         if let automation::Owner::Track(i) = owner {
             if let Some(s) = self.sources.get_mut(i) {
                 s.reach(param, &mut act);
@@ -1571,6 +1579,7 @@ impl Playback {
             click: beating,
             beat,
             begin,
+            among,
             ..
         } = roll;
         let tenant = plugins::live::fresh();
@@ -1598,7 +1607,10 @@ impl Playback {
         let board = Arc::new(performance::Board::default());
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
-        graph.open_with(opening, &events);
+        match among.zip(opening) {
+            Some((tracks, (_, slot))) => graph.open_among(tracks, slot, &events),
+            None => graph.open_with(opening, &events),
+        }
         let patches = patching::Bench::default();
         patches.connect(&mut graph.sources);
         let (crew, mut meter) = crew::Crew::hire(&mut graph);
@@ -1656,12 +1668,12 @@ impl Playback {
                             let mut data = Some(data);
                             graph.line(owner, &param, |l| {
                                 if let Some(data) = data.take() {
-                                    l.set(data);
+                                    l.set_for(&param, data);
                                 }
                             });
                         }
                         Update::Touch(owner, param, v) => {
-                            graph.line(owner, &param, |l| l.touch(v));
+                            graph.line(owner, &param, |l| l.touch_for(&param, v));
                         }
                         Update::Strip(i, v) => {
                             graph.set_controls(i, v);

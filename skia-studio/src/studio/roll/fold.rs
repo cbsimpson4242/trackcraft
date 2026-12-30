@@ -21,17 +21,20 @@ impl Fold {
     ];
 }
 
-/// Keys with a row of their own, lowest first.
+/// Keys with a row of their own, lowest first, and above them the lanes of
+/// drums, which have numbers from `deck::LANES` on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rows {
     keys: [u8; 128],
     count: u8,
+    lanes: u8,
 }
 impl Default for Rows {
     fn default() -> Self {
         Self {
             keys: std::array::from_fn(|i| i as u8),
             count: 128,
+            lanes: 0,
         }
     }
 }
@@ -41,6 +44,7 @@ impl Rows {
         let mut out = Self {
             keys: [0; 128],
             count: 0,
+            lanes: 0,
         };
         for key in (0..128).filter(|k| fits(*k)) {
             out.keys[usize::from(out.count)] = key;
@@ -51,11 +55,28 @@ impl Rows {
         }
         out
     }
+    /// So many lanes on top of the keys, or lanes alone.
+    pub fn with_lanes(mut self, lanes: usize, alone: bool) -> Self {
+        self.lanes = lanes as u8;
+        if alone && lanes > 0 {
+            self.count = 0;
+        }
+        self
+    }
+    /// All rows, with the lanes.
     pub fn count(&self) -> i32 {
-        self.count.into()
+        i32::from(self.count) + i32::from(self.lanes)
     }
     pub fn all(&self) -> &[u8] {
         &self.keys[..usize::from(self.count)]
+    }
+    /// Whether there is something at this number that notes can lie on.
+    pub fn holds(&self, key: i32) -> bool {
+        (0..128 + i32::from(self.lanes)).contains(&key)
+    }
+    /// The closest of those numbers.
+    pub fn within(&self, key: i32) -> u8 {
+        key.clamp(0, 127 + i32::from(self.lanes)) as u8
     }
     /// The row of a key, or the one above the place where it is left out. Keys
     /// outside the range go on as if every one had a row.
@@ -63,7 +84,7 @@ impl Rows {
         match key {
             ..0 => key,
             0..128 => self.all().partition_point(|k| i32::from(*k) < key) as i32,
-            _ => self.count() + key - 128,
+            _ => i32::from(self.count) + key - 128,
         }
     }
     pub fn key(&self, row: i32) -> i32 {
@@ -71,12 +92,15 @@ impl Rows {
             Err(_) => row,
             Ok(i) => match self.all().get(i) {
                 Some(k) => (*k).into(),
-                None => 128 + row - self.count(),
+                None => 128 + row - i32::from(self.count),
             },
         }
     }
     pub fn has(&self, key: u8) -> bool {
-        self.all().binary_search(&key).is_ok()
+        match key.checked_sub(super::deck::LANES) {
+            Some(lane) => lane < self.lanes,
+            None => self.all().binary_search(&key).is_ok(),
+        }
     }
     /// So many rows up or down from a key, inside the range.
     pub fn walk(&self, key: u8, by: i32) -> u8 {
@@ -107,7 +131,7 @@ impl Roll {
     }
     /// Whether drums are shown as pads.
     pub fn drumming(&self) -> bool {
-        self.tools.drums && !self.tools.pads.is_empty()
+        self.tools.drums && !self.tools.pads.is_empty() && self.deck.lanes.is_empty()
     }
     /// Whether up and down go by notes of the key.
     pub fn stepping(&self) -> bool {
@@ -119,7 +143,12 @@ impl Roll {
     }
     /// Work out the rows again. The middle of the view stays on its key.
     pub fn refold(&mut self) {
-        let used = |key: u8| self.notes.iter().any(|n| n.key == key);
+        // Notes of locked clips are only seen, and keep their rows, too.
+        let locked = |t: usize| self.deck.cards.iter().any(|c| c.track == t && !c.open);
+        let used = |key: u8| {
+            let seen = |g: &tools::Ghost| g.key == key && locked(g.track);
+            self.notes.iter().any(|n| n.key == key) || self.around.iter().any(seen)
+        };
         let rows = if self.drumming() {
             Rows::of(|k| self.tools.pads.iter().any(|p| p.0 == k) || used(k))
         } else {
@@ -135,12 +164,13 @@ impl Roll {
                 }
             }
         };
+        let rows = rows.with_lanes(self.deck.lanes.len(), self.deck.drums);
         if rows == self.rows {
             return;
         }
         // The view may end above the last row.
         let row = (self.middle.floor() as i32).clamp(0, self.rows.count() - 1);
-        let key = self.rows.key(row).clamp(0, 127);
+        let key = self.rows.key(row).clamp(0, 255);
         self.rows = rows;
         self.middle = rows.row(key) as f32 + 0.5;
         self.cursor.1 = rows.near(self.cursor.1);

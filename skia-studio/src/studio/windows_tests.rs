@@ -8,6 +8,8 @@ use keymap::Chord;
 use sdl2::keyboard::Scancode;
 use skia_safe::{surfaces, Bitmap};
 
+#[path = "windows_line_tests.rs"]
+mod line;
 #[path = "windows_shared_tests.rs"]
 mod shared;
 

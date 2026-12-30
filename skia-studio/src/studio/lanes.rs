@@ -4,7 +4,11 @@
 //! listened to is in `session/lanes.rs`, and what tools do to a curve in the
 //! files beside it. Here is what is on show, which lane has the keys, and the
 //! states of every track. `edit` holds what keys do, `pointer` the pointer.
-use super::{arrange::Part as Spot, *};
+use super::{
+    arrange::Part as Spot,
+    tools::{Editor, Tool as Hand},
+    *,
+};
 use crate::audio::automation::{self as auto, Curve, Owner, Param, Point, Scale};
 use session::{
     folders::{Line, Row},
@@ -16,6 +20,8 @@ use session::{
 };
 use std::{borrow::Cow, time::Duration};
 
+#[path = "autoclips.rs"]
+pub mod blocks;
 #[path = "lanes/chooser.rs"]
 mod chooser;
 #[cfg(test)]
@@ -26,6 +32,12 @@ mod clips_tests;
 mod draw_tests;
 #[path = "lanes/edit.rs"]
 mod edit;
+#[path = "lanes/fingers.rs"]
+pub mod fingers;
+#[path = "lanes/frame.rs"]
+pub mod frame;
+#[path = "lanes/kinds.rs"]
+mod kinds;
 #[path = "lanes/pointer.rs"]
 mod pointer;
 #[cfg(test)]
@@ -33,7 +45,9 @@ mod pointer;
 mod tests;
 #[path = "lanes/typed.rs"]
 mod typed;
-pub use edit::{period_name, Key};
+pub use edit::{hollow, period_name, Key};
+pub(super) use edit::NO_LANE;
+pub use frame::Pull;
 pub use pointer::{How, Zone};
 pub use typed::Ask;
 
@@ -45,7 +59,9 @@ pub const TEMPO: f32 = pace::LANE - pace::STRIP;
 /// Room above and below a curve in its lane.
 pub const ROOM: f32 = 5.;
 
-/// What the pointer does in a lane.
+/// What the tool in hand does in a lane. There is one choice for clips and lanes,
+/// see `studio/tools.rs`. The pencil has three ways of drawing here, and the lanes
+/// remember which one was used last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
     #[default]
@@ -54,15 +70,17 @@ pub enum Tool {
     Pencil,
     Line,
     Shape,
+    Knife,
     Erase,
 }
 impl Tool {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Point,
         Self::Range,
         Self::Pencil,
         Self::Line,
         Self::Shape,
+        Self::Knife,
         Self::Erase,
     ];
     pub fn name(self) -> &'static str {
@@ -72,17 +90,29 @@ impl Tool {
             Self::Pencil => "Pencil",
             Self::Line => "Line",
             Self::Shape => "Shapes",
+            Self::Knife => "Knife",
             Self::Erase => "Eraser",
+        }
+    }
+    /// The tool of all editors that it belongs to.
+    pub fn hand(self) -> Hand {
+        match self {
+            Self::Point => Hand::Pointer,
+            Self::Range => Hand::Time,
+            Self::Pencil | Self::Line | Self::Shape => Hand::Pencil,
+            Self::Knife => Hand::Knife,
+            Self::Erase => Hand::Eraser,
         }
     }
     pub fn about(self) -> &'static str {
         match self {
             Self::Point => "Click adds a point, drag moves it, Shift+drag frames points, Alt+drag bends the line, Alt+click changes its shape",
-            Self::Range => "Drag marks time. In marked time drag up or down to shift, an edge to stretch, the top to scale, its corners to tilt",
+            Self::Range => "Drag marks time over lanes, and over tracks if you end on one. In marked time drag up or down to shift, an edge to stretch, the top to scale, its corners to tilt",
             Self::Pencil => "Draw freely. Few points are kept. By keys, Up and Down set the pen and Right draws",
             Self::Line => "Drag a straight line. Enter draws one through the marked time",
             Self::Shape => "Drag over time to repeat a shape on the grid. Enter fills the marked time",
-            Self::Erase => "Drag over points to take them away. Enter clears the marked time",
+            Self::Knife => "Click adds a point where the line is, over all lanes you drag across. Alt cuts at every grid line",
+            Self::Erase => "Drag over points to take them away. With Alt what is around them stays as it is. Enter clears the marked time",
         }
     }
 }
@@ -102,6 +132,8 @@ pub enum Do {
     Thin,
     Again,
     Follow,
+    /// Something about automation clips.
+    Block(blocks::Deed),
 }
 
 /// What can be pointed at. Lanes are named by their place in `seen`.
@@ -122,6 +154,12 @@ pub enum Part {
     Shut(u16),
     Power(u16),
     Device(u16),
+    /// The lane of the next kind of curve.
+    Kind(u16),
+    /// Controls write into this curve.
+    Into(u16),
+    /// The lane is about automation clips, or about points.
+    Blocks(u16),
     Edge(u16),
     Graph(u16),
     /// The list of settings.
@@ -153,7 +191,7 @@ impl Place {
             cover: false,
         }
     }
-    fn is(&self, owner: Owner, param: &Param) -> bool {
+    pub(in crate::studio) fn is(&self, owner: Owner, param: &Param) -> bool {
         self.owner == owner && self.param == *param
     }
 }
@@ -206,7 +244,10 @@ pub struct Lanes {
     /// Marked time, and the curves it is about.
     pub mark: Option<(u64, u64)>,
     pub marked: Vec<(Owner, Param)>,
-    pub tool: Tool,
+    /// How the pencil draws here.
+    pub draws: Tool,
+    /// Automation clips that are selected, and what is copied of them.
+    pub blocks: blocks::Blocks,
     pub wave: Wave,
     /// In quarter notes.
     pub period: f64,
@@ -221,12 +262,17 @@ pub struct Lanes {
     pub over: Option<(usize, u64, f32)>,
     /// The part of marked time under it.
     pub zone: Option<Zone>,
+    /// The handle of selected points under it, with its lane.
+    pub pull: Option<(usize, Pull)>,
     copied: Vec<Piece>,
     pub(super) held: Option<pointer::Held>,
     pub finder: Option<chooser::Finder>,
     /// Write modes of tracks and buses. They are not saved, so that no project
     /// opens ready to write over itself.
     pub modes: Vec<(Owner, usize)>,
+    /// Relative curves that controls write into, in place of the setting's own
+    /// curve. Not saved either.
+    pub(super) into: Vec<(Owner, Param)>,
     /// The setting that was moved by hand last.
     pub touched: Option<(Owner, Param)>,
     /// The point that the last click added. A double-click on it is no wish to
@@ -257,7 +303,8 @@ impl Default for Lanes {
             chosen: vec![],
             mark: None,
             marked: vec![],
-            tool: Tool::default(),
+            draws: Tool::Pencil,
+            blocks: Default::default(),
             wave: Wave::Sine,
             period: 1.,
             depth: 1.,
@@ -267,10 +314,12 @@ impl Default for Lanes {
             pen: None,
             over: None,
             zone: None,
+            pull: None,
             copied: vec![],
             held: None,
             finder: None,
             modes: vec![],
+            into: vec![],
             touched: None,
             fresh: None,
             scrolled: None,
@@ -327,7 +376,8 @@ pub fn owner_of(s: &Session, row: Row) -> Option<Owner> {
 fn high(r: &session::lanes::Row) -> f32 {
     match r.folded {
         true => SHUT,
-        false => f32::from(r.height),
+        // A finger finds something in every open lane.
+        false => f32::from(r.height).max(crate::touch::room::or(0., 35.)),
     }
 }
 /// Where a curve over the clips begins: below their titles, by which these are
@@ -339,6 +389,12 @@ pub fn cover_top(own: f32) -> f32 {
     }
 }
 impl Lanes {
+    /// Draw in another project as in this one.
+    pub(super) fn take_over(&mut self, from: &Self) {
+        (self.draws, self.wave, self.period) = (from.draws, from.wave, from.period);
+        (self.depth, self.anchor, self.seed) = (from.depth, from.anchor, from.seed);
+        self.close = from.close;
+    }
     /// How far the first row in view is scrolled out of it.
     pub fn inside(&self, first: usize) -> f32 {
         match self.inner.0 == first {
@@ -381,6 +437,7 @@ impl Lanes {
         self.mark = None;
         self.marked.clear();
         self.pen = None;
+        self.blocks.picked.clear();
     }
     /// Lay the lanes of one owner out from a height on. Returns where they end.
     fn stack(&mut self, shelf: &Shelf, owner: Owner, row: Option<usize>, from: f32) -> f32 {
@@ -569,6 +626,7 @@ impl Studio {
     }
     /// Keep to lanes and points that are there. Called with every change.
     pub(super) fn strand_tidy(&mut self) {
+        self.blocks_tidy();
         let s = &self.now.session;
         let known = |o: Owner| match o {
             Owner::Track(i) => i < s.tracks.len(),
@@ -578,6 +636,7 @@ impl Studio {
         let l = &mut self.arrange.strands;
         l.modes.retain(|m| m.1 > 0 && known(m.0));
         l.marked.retain(|m| known(m.0));
+        l.into.retain(|m| known(m.0));
         if l.marked.is_empty() {
             l.mark = None;
         }
@@ -619,7 +678,10 @@ impl Studio {
         l.chosen
             .retain_mut(|c| to(c.owner).map(|o| c.owner = o).is_some());
         l.marked.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
+        let picked = &mut l.blocks.picked;
+        picked.retain_mut(|c| to(c.owner).map(|o| c.owner = o).is_some());
         l.modes.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
+        l.into.retain_mut(|c| to(c.0).map(|o| c.0 = o).is_some());
         l.touched = l.touched.take().and_then(|t| Some((to(t.0)?, t.1)));
         l.at = l.at.take().and_then(|p| {
             Some(Place {
@@ -635,6 +697,7 @@ impl Studio {
         for c in &mut l.chosen {
             c.times.iter_mut().for_each(|t| *t = to(*t));
         }
+        l.blocks.picked.iter_mut().for_each(|p| p.at = to(p.at));
         l.mark = l.mark.map(|(a, b)| (to(a), to(b))).filter(|m| m.0 < m.1);
         l.pen = l.pen.map(|p| (to(p.0), p.1));
     }
@@ -700,7 +763,7 @@ impl Studio {
         }
         (self.now.track < s.tracks.len()).then_some(Owner::Track(self.now.track))
     }
-    fn strand_give(&mut self, place: Place) {
+    pub(in crate::studio) fn strand_give(&mut self, place: Place) {
         self.arrange.focus = true;
         self.inspector.focus = false;
         self.arrange.lanes_of.focus = false;
@@ -1018,6 +1081,7 @@ impl Studio {
         all.flat_map(|m| {
             let rows = self.now.session.shelf(m.0).shown().iter();
             let open = rows.filter(|r| !r.folded && r.param != Param::Tempo);
+            let open = open.filter(|r| self.strand_written(m.0, &r.param));
             open.map(|r| (m.0, r.param.clone()))
         })
         .collect()
@@ -1213,7 +1277,7 @@ impl Studio {
             (Owner::PROJECT, Param::Global(_)) => self.perform(commands::index("go.modulators"))?,
             _ => self.action(Action::Tab(Tab::Mixer))?,
         }
-        self.hosted_find(owner, param);
+        self.hosted_find(owner, param.base());
         let (group, name) = self.strand_name(owner, param);
         self.status = format!("{group}   •   {name}");
         Ok(())

@@ -6,10 +6,17 @@
 //! timeline below them may loop or be over. `shift` is the distance between
 //! the two. Transitions happen on exact frames, also inside a block, and also
 //! while the track is muted, so nothing depends on what can be heard.
-use super::{notes::Next, *};
+use super::{
+    modulation::carried::{Clock, Sounding},
+    notes::Next,
+    *,
+};
 use session::{
+    carried::Carry,
+    events::Pass,
     follow,
     launcher::{boundary, settle, After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND},
+    notefx::{Play, Song},
     Clip, Section,
 };
 use std::collections::VecDeque;
@@ -72,7 +79,8 @@ fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
 /// What a track's clips play from: its stored audio, or its notes as they are
 /// written while settings of its instrument move.
 pub(super) struct Reel {
-    media: session::Reader,
+    /// None once another graph has taken it over.
+    media: Option<session::Reader>,
     live: Option<session::Live>,
 }
 impl Reel {
@@ -82,7 +90,15 @@ impl Reel {
         self.live.as_ref().map(|l| l.opened())
     }
     pub fn new(media: session::Reader, live: Option<session::Live>) -> Self {
+        let media = Some(media);
         Self { media, live }
+    }
+    /// The same, for a hand-over away from it. Nothing is left here.
+    pub fn leave(&mut self) -> Self {
+        Self {
+            media: self.media.take(),
+            live: self.live.take(),
+        }
     }
     pub fn visit(&mut self, f: automation::Visit) {
         if let Some(live) = &mut self.live {
@@ -102,10 +118,12 @@ impl Reel {
         }
     }
     /// Add a clip from source frame `offset` on, which is performance frame
-    /// `at`, through its own level and up to two ramps.
+    /// `at`, through its own level and up to two ramps. Its events play as
+    /// their operators have it in a `pass`.
     fn lay(
         &mut self,
         clip: &Clip,
+        pass: Option<&Pass>,
         at: u64,
         offset: u64,
         dst: &mut [f32],
@@ -116,8 +134,17 @@ impl Reel {
             let done = (i * BLOCK) as u64;
             let shape = |i: u64, gain: f32| faded(ramps, done + i, gain);
             let live = self.live.as_mut();
-            if !live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
-                clip.lay(&mut self.media, offset + done, dst, &mut scratch, shape)?;
+            if live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
+                continue;
+            }
+            // Another graph may have taken it over.
+            let Some(media) = &mut self.media else {
+                continue;
+            };
+            let at = offset + done;
+            match pass {
+                Some(pass) => clip.lay_heard(pass, media, at, dst, &mut scratch, shape)?,
+                None => clip.lay(media, at, dst, &mut scratch, shape)?,
             }
         }
         Ok(())
@@ -236,6 +263,7 @@ struct Voice {
     /// See `Launch`.
     open: u64,
     cycle: u32,
+    bpm: Bpm,
     joined: bool,
     /// When its next action comes, if it has one.
     due: Option<u64>,
@@ -259,6 +287,27 @@ impl Voice {
         });
         all.map(|(age, r)| ((self.at + age) as i64 - r.since as i64, r))
     }
+    /// What the operators of its events go by at `frame`.
+    fn pass<'a>(
+        &self,
+        frame: u64,
+        (play, sections, lap): (Play, &'a [Section], Option<Lap>),
+    ) -> Option<Pass<'a>> {
+        if !self.clip.acting() {
+            return None;
+        }
+        let (start, round) = self.rounds(frame.max(self.at)).next()?;
+        Some(Pass {
+            play,
+            sections,
+            from: self.clip.offset + round.from,
+            cycle: round.cycle,
+            round: 0,
+            at: start,
+            song: Song::new(start, lap),
+            bpm: Some(self.bpm),
+        })
+    }
 }
 #[derive(Clone)]
 enum State {
@@ -272,6 +321,8 @@ struct Tail {
     rise: Option<u64>,
     /// The file it reads, where the track has a new one.
     reel: Option<Reel>,
+    /// The clips it played from that, where the arrangement has others now.
+    clips: Option<Vec<Clip>>,
     even: bool,
 }
 
@@ -288,6 +339,8 @@ pub(super) struct Deck {
     bank: Vec<Option<Arc<Clip>>>,
     follow: u8,
     pub quantum: Quantum,
+    /// What random choices and fills of its events go by.
+    pub play: Play,
     sections: Arc<[Section]>,
     state: State,
     rise: Option<u64>,
@@ -305,6 +358,8 @@ pub(super) struct Deck {
     pub seed: u64,
     /// Counts what has played.
     pub turns: u64,
+    /// Events with curves for settings of the track in this block.
+    sounding: Vec<Sounding>,
     pub report: Option<mpsc::Sender<Launch>>,
 }
 /// Slots as the engine keeps them.
@@ -325,6 +380,7 @@ impl Deck {
             bank: bank(lane),
             follow: lane.follow,
             quantum: s.launch_quantum(),
+            play: s.play,
             sections: map,
             state: State::Arrangement,
             rise: None,
@@ -337,6 +393,7 @@ impl Deck {
             spare: None,
             seed: track as u64,
             turns: 0,
+            sounding: Vec::with_capacity(256),
             report: None,
         }
     }
@@ -487,7 +544,6 @@ impl Deck {
         }
     }
 
-    /// Give up the slots of a deck that never played.
     /// Another one that plays the same from now on, for a chain that joins.
     pub fn beside(&self) -> Self {
         Self {
@@ -499,10 +555,12 @@ impl Deck {
             pending: self.pending.clone(),
             take: None,
             spare: None,
+            sounding: Vec::with_capacity(256),
             report: None,
             ..*self
         }
     }
+    /// Give up the slots of a deck that never played.
     pub fn surrender(&mut self) -> (Vec<Option<Arc<Clip>>>, u8) {
         (std::mem::take(&mut self.bank), self.follow)
     }
@@ -515,6 +573,7 @@ impl Deck {
             since: at,
             rise: self.rise.filter(|_| !self.even),
             reel,
+            clips: None,
             even,
         });
         self.rise = Some(at);
@@ -583,6 +642,7 @@ impl Deck {
                     from: e.from,
                     open: e.open,
                     cycle: e.cycle,
+                    bpm: e.bpm,
                     joined: e.joins,
                     due: None,
                     passed: 0,
@@ -817,7 +877,9 @@ impl Deck {
             range: (from, to),
             shift: self.shift,
             lap: self.lap,
+            song: (self.play, &self.sections),
             clips,
+            sounding: Some(&mut self.sounding),
             reel,
             take: self.take.as_mut(),
             audio,
@@ -848,8 +910,10 @@ impl Deck {
             Span {
                 range: (from, end),
                 shift: self.shift,
-                lap: None,
-                clips,
+                lap: self.lap,
+                song: (self.play, &self.sections),
+                clips: tail.clips.as_deref().unwrap_or(clips),
+                sounding: None,
                 reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
                 take: if old { None } else { span.take.as_deref_mut() },
                 audio,
@@ -874,6 +938,41 @@ impl Deck {
             .filter(|&k| holds(self.slot(k)) && !holds(before(k)))
             .min_by_key(|k| k.abs_diff(slot))
             .unwrap_or(slot)
+    }
+    /// Change the slots as `install` does, and hand over from the clips and the
+    /// file of another graph where the stretch of a sound has changed.
+    pub fn restretch(
+        &mut self,
+        bank: Vec<Option<Arc<Clip>>>,
+        follow: u8,
+        reel: &mut Reel,
+        clips: (&mut Vec<Clip>, &[Clip]),
+    ) {
+        let other = |a: &Clip, b: &Clip| {
+            let (a, b) = (a.pieces(), b.pieces());
+            if a.len() == b.len() {
+                return a.iter().zip(b).any(|(a, b)| a.elastic != b.elastic);
+            }
+            // Longer or shorter, an event with a rate has another number of
+            // attacks, which all play the same sound.
+            fn runs(p: &[Clip]) -> impl Iterator<Item = &Option<session::elastic::Warp>> {
+                p.chunk_by(|a, b| a.elastic == b.elastic).map(|c| &c[0].elastic)
+            }
+            runs(a).count() == runs(b).count() && runs(a).ne(runs(b))
+        };
+        let slots = self.bank.iter().zip(&bank);
+        let changed = clips.0.len() == clips.1.len()
+            && clips.0.iter().zip(clips.1).any(|(a, b)| other(a, b))
+            || slots.flat_map(|(a, b)| a.as_ref().zip(b.as_ref())).any(|(a, b)| other(a, b));
+        if !changed {
+            return self.install(bank, follow, None, None, false);
+        }
+        let at = self.time;
+        self.install(bank, follow, None, Some(reel.leave()), false);
+        let last = self.tails.last_mut();
+        if let Some(t) = last.filter(|t| t.since == at && t.reel.is_some()) {
+            t.clips = Some(std::mem::take(clips.0));
+        }
     }
     /// Change the slots under whatever plays. `old` is the file that was read
     /// until now, if there is a new one. `same` promises that the new one still
@@ -1001,7 +1100,10 @@ struct Span<'a> {
     shift: u64,
     /// The loop the timeline runs in.
     lap: Option<Lap>,
+    song: (Play, &'a [Section]),
     clips: &'a [Clip],
+    /// Where events with curves are told, by whoever plays them now.
+    sounding: Option<&'a mut Vec<Sounding>>,
     reel: &'a mut Reel,
     take: Option<&'a mut Take>,
     audio: bool,
@@ -1034,9 +1136,12 @@ impl Span<'_> {
                             notes.clip(c, a, b, offset, self.shift)?;
                         }
                     }
+                    if let Some(t) = c.tag.as_ref().filter(|t| !t.carry.is_empty()) {
+                        tell(&mut self.sounding, (a, b), start as i64 - t.gone as i64, t.carry, None);
+                    }
                     if self.audio {
                         self.reel
-                            .lay(c, a, offset, &mut self.dst[part(a, b)], ramps(a))?;
+                            .lay(c, None, a, offset, &mut self.dst[part(a, b)], ramps(a))?;
                     }
                 }
             }
@@ -1066,7 +1171,22 @@ impl Span<'_> {
                     match self.take.as_mut().filter(|t| t.slot == v.slot) {
                         _ if !self.audio => {}
                         Some(take) => take.lay(&v.clip, offset, dst, ramps(at))?,
-                        None => self.reel.lay(&v.clip, at, offset, dst, ramps(at))?,
+                        None => {
+                            let pass = v.pass(at, (self.song.0, self.song.1, self.lap));
+                            let pass = pass.as_ref();
+                            if let Some(r) = v.clip.reel.as_ref().filter(|r| r.carrying()) {
+                                let by = at as i64 - offset as i64;
+                                let range = (offset, offset + end - at);
+                                let tempo = 1. / v.bpm.beat();
+                                r.each_carried(pass, range, |(a, b), since, carry| {
+                                    let here = |x: u64| (x as i64 + by) as u64;
+                                    let since = since as i64 + by;
+                                    let range = (here(a), here(b));
+                                    tell(&mut self.sounding, range, since, carry, Some(tempo));
+                                });
+                            }
+                            self.reel.lay(&v.clip, pass, at, offset, dst, ramps(at))?
+                        }
                     }
                     at = end;
                 }
@@ -1074,5 +1194,39 @@ impl Span<'_> {
             State::Playing(_) => {}
         }
         Ok(())
+    }
+}
+/// Take down an event that carries curves, which plays between two performance
+/// frames and began at `since`. `tempo` is its own, or that of the song.
+fn tell(
+    all: &mut Option<&mut Vec<Sounding>>,
+    (from, to): (u64, u64),
+    since: i64,
+    carry: Carry,
+    tempo: Option<f64>,
+) {
+    if let Some(all) = all.as_mut().filter(|all| all.len() < all.capacity()) {
+        all.push(Sounding {
+            from,
+            to,
+            since,
+            carry,
+            clock: tempo.map_or(Clock::Song(0.), Clock::Own),
+        });
+    }
+}
+impl Deck {
+    /// The events with curves of what was played since this was forgotten. The
+    /// song is `shift` frames behind the performance.
+    pub fn sounding(&mut self, map: &[Section], shift: u64) -> &[Sounding] {
+        for e in &mut self.sounding {
+            if let Clock::Song(beat) = &mut e.clock {
+                *beat = session::tempo::beat(map, (e.since - shift as i64) as f64);
+            }
+        }
+        &self.sounding
+    }
+    pub fn forget(&mut self) {
+        self.sounding.clear();
     }
 }

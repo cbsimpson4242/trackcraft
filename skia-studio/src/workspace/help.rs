@@ -423,7 +423,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     // The browser at the right stays in view.
     let right = w - v.studio.browser_side() - wide;
     let x = d.px(if p.right { right.max(0.) } else { 0. });
-    let (y, tall) = match v.studio.touch() {
+    let (y, tall) = match v.studio.touch_layout() {
         true => (window::ABOVE, h - window::ABOVE),
         false => (TOP, h - TOP - FOOT),
     };
@@ -862,7 +862,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             frame(d, t.x - 2., t.y - 2., t.w + 4., t.h + 4., HOT);
         }
     }
-    let low = h - if v.piano.panel { PIANO } else { 0. };
+    let low = h - v.studio.touch_strip() - if v.piano.panel { PIANO } else { 0. };
     if g.panel.is_some() {
         panel(d, v, w, low);
     }
@@ -872,6 +872,6 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         tour(d, v, w, low);
     }
     if let Some(m) = &g.manual {
-        manual(d, v, m, w, h);
+        manual(d, v, m, w, h - v.studio.touch_floor());
     }
 }

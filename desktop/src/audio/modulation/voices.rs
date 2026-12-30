@@ -13,13 +13,14 @@ use super::{
     kernel::{Moment, Struck},
     run::{Cells, Plan, Tide},
     rush::{Reach, Rush},
+    Kind,
 };
 use crate::{
     audio::{
         automation::{Param, Place, Tone, TICK},
         instruments::{self, Program, Spot, MAX_VOICES},
     },
-    session::Lane,
+    session::{carried::Carry, Lane},
 };
 use std::sync::Arc;
 pub mod guests;
@@ -360,6 +361,16 @@ impl Crew {
     pub fn slide(&mut self, slot: usize, key: f32) {
         let states = &mut self.voices[slot].cells.states;
         states.iter_mut().for_each(|s| s.slide(key));
+    }
+    /// The curves of that key take the place of those before.
+    pub fn carry(&mut self, slot: usize, age: u64, c: &Carry) {
+        let (plan, v) = (&*self.plan, &mut self.voices[slot]);
+        v.pass(plan, age);
+        for (state, u) in v.cells.states.iter_mut().zip(&plan.units) {
+            if u.kind == Kind::Carried {
+                state.carry(c, u.seed);
+            }
+        }
     }
     pub fn lift(&mut self, slot: usize, age: u64) {
         let (plan, v) = (&*self.plan, &mut self.voices[slot]);

@@ -58,7 +58,7 @@ Profiles belong to the program. A project does not change with them and never br
 
 # panel.touch
 title: Layout for fingers
-see: page.displays, page.windows, guide.pointer
+see: guide.fingers, guide.modifiers, page.displays, page.windows, guide.pointer
 The profile “Tablet” shows one panel at a time between bars of large buttons. Above are the transport, undo, saving and lists of actions, projects and profiles. In the lowest row is a button for every page.
-The row above it has keys for what a finger cannot do. “Right-click”, “Shift” and “Ctrl” hold for one touch and then let go by themselves. The arrows, “Less”, “More”, “Delete” and “Esc” do what those keys do on a keyboard, and “Back” and “Next” move the focus. “Keys to” changes between the arrangement and the page.
+The row above it has keys for what a finger cannot do. “Right-click”, “Shift” and “Ctrl” hold for one touch and then let go by themselves. While things are [page.touch|drawn for fingers], “Alt” and “No snap” are there as well, and a second tap holds a key until the next one. The arrows, “Less”, “More”, “Delete” and “Esc” do what those keys do on a keyboard, and “Back” and “Next” move the focus. “Keys to” changes between the arrangement and the page.
 A touch that lands just beside a small button still counts for it.

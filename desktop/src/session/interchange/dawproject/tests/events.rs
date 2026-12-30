@@ -138,3 +138,43 @@ fn a_clip_that_repeats_plays_every_round_in_a_slot_elsewhere() -> Result<()> {
     assert!(x.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-5));
     Ok(())
 }
+
+/// What notes and events carry for settings of their track is kept beside what
+/// other programs read, and said.
+#[test]
+fn curves_of_notes_and_events_come_back() -> Result<()> {
+    use crate::{
+        audio::automation::{Param, Point, Shape},
+        session::carried::{Carry, Change, Trace},
+    };
+    let dir = tempfile::tempdir()?;
+    let mut s = busy()?;
+    let up = Trace {
+        points: vec![Point::new(0, 0.5, Shape::Linear), Point::new(400, 1., Shape::Hold)],
+        ..Trace::new(Param::Volume, String::new())
+    };
+    let own = Carry::new(vec![up], true)?;
+    let op = Op::Carry(Change::All(own));
+    s.edit_events(0, Place::Clip(0), &[1], &op, &Progress::default())?;
+    let mut q = crate::session::Sequence::new(120, 1);
+    q.notes.truncate(0);
+    q.notes.push(crate::session::Note {
+        tick: 240,
+        key: 60,
+        len: 480,
+        velocity: 90,
+        expression: crate::session::sequence::Expression { carry: own, ..Default::default() },
+        ops: Default::default(),
+    });
+    let voice = crate::session::Voice::Saw;
+    s.tracks.push(crate::session::sequence_track("Keys".into(), q, voice, 0, &[])?);
+    let back = round(&s, dir.path(), |_| {})?;
+    let events = back.session.tracks[0].lane.clips[0].events().context("none")?;
+    assert_eq!(events[1].carry(), own);
+    let notes = back.session.tracks.last().unwrap().sequence()?.notes;
+    assert_eq!(notes[0].expression.carry, own);
+    let mut report = Report::default();
+    write(&s, "A", &dir.path().join("said.dawproject"), &Progress::default(), &mut report)?;
+    assert!(report.to_string().contains("Event curves"));
+    Ok(())
+}

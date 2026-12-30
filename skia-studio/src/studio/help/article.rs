@@ -29,6 +29,8 @@ const FILES: &[(&str, &str)] = &[
     ("windows", include_str!("../../help/en/windows.txt")),
     ("browser", include_str!("../../help/en/browser.txt")),
     ("editors", include_str!("../../help/en/editors.txt")),
+    ("tools", include_str!("../../help/en/tools.txt")),
+    ("fingers", include_str!("../../help/en/fingers.txt")),
     ("sound", include_str!("../../help/en/sound.txt")),
     ("control", include_str!("../../help/en/control.txt")),
     ("sync", include_str!("../../help/en/sync.txt")),

@@ -30,6 +30,8 @@ mod export;
 mod focus;
 #[path = "help/hints.rs"]
 mod hints;
+#[path = "help/line.rs"]
+mod line;
 #[path = "help/pages.rs"]
 pub mod pages;
 #[path = "help/search.rs"]

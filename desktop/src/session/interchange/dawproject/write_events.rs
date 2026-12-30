@@ -133,6 +133,13 @@ impl Export<'_> {
                  have them elsewhere"
             ));
         }
+        if reel.acting() {
+            self.report.rough(format!(
+                "Chance, repeats and conditions of events on {name:?} are kept for TrackCraft. \
+                 Other programs play each of these events once, every time. Write out what the \
+                 operators do to have it elsewhere"
+            ));
+        }
         if reel.link != 0 {
             self.report.rough(format!(
                 "Linked clips on {name:?} are linked in TrackCraft. For other programs each is a \

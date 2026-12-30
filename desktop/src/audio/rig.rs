@@ -82,6 +82,12 @@ pub const EDGES: [Spec; 4] = [
     number("Softest", 1., 127., 1.),
     number("Loudest", 1., 127., 127.),
 ];
+/// Whether a setting of the container on a lane is one of its gates', which
+/// give notes to chains.
+pub fn chooses(l: Option<&session::Lane>, k: u8) -> bool {
+    let kind = l.and_then(|l| l.rig.as_ref()).map(|r| r.kind);
+    kind == Some(Kind::Selector) && (1..=CHOICE).contains(&(k as usize))
+}
 /// Whether a chain has this, or only a track.
 pub fn reaches(param: &Param) -> bool {
     !matches!(
@@ -915,7 +921,9 @@ impl Source {
         let (fresh, deck) = (&mut old.deck, &mut self.deck);
         deck.quantum = fresh.quantum;
         let (slots, follow) = fresh.surrender();
-        deck.install(slots, follow, None, None, false);
+        deck.play = fresh.play;
+        let clips = (&mut old.clips, &self.clips[..]);
+        deck.restretch(slots, follow, &mut old.reel, clips);
         if let (Some(new), Some(old)) = (&mut self.modulation, &mut old.modulation) {
             new.adopt(old);
         }

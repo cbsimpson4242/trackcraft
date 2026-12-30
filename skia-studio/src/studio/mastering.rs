@@ -524,6 +524,9 @@ impl Studio {
         Ok(self.mastering.settings.options(end)?.tail)
     }
     pub(super) fn mastering_start(&mut self, work: Work) -> Result<()> {
+        if self.stretch_first(move |a| a.mastering_start(work))? {
+            return Ok(());
+        }
         ensure!(
             !self.mastering_busy(),
             "An export is running. Ctrl+Shift+E can cancel it"

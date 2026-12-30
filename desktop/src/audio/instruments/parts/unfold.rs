@@ -4,7 +4,7 @@
 use super::canvas::{convert, Heir};
 use crate::{
     audio::{
-        automation::{self as auto, Curve, Owner, Param, Point, Shape},
+        automation::{self as auto, Curve, Layer, Owner, Param, Point, Shape},
         instruments::{room, Kind},
         modulation::{self, Home, Route},
     },
@@ -15,6 +15,7 @@ use crate::{
     },
 };
 use anyhow::{ensure, Context, Result};
+use std::borrow::Cow;
 
 /// What is not the same afterwards.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,7 +24,8 @@ pub struct Unfolded {
     pub fewer: bool,
     /// Curves and routes to settings that a patch does not have.
     pub left: usize,
-    /// Modulators that went by single notes, and now move all of them alike.
+    /// Modulators and event curves that went by single notes, and now move all
+    /// of them alike.
     pub together: usize,
 }
 
@@ -79,8 +81,30 @@ impl Heir {
         }
         out
     }
-    fn curve(&self, c: &mut Curve) {
-        c.points = self.points(&c.points);
+    /// The points of a curve for the setting itself, or of one that is laid
+    /// over it. Those say how far it goes, which cannot be told for a module
+    /// that has its range divided in another way.
+    fn laid(&self, layer: Option<Layer>, from: &[Point]) -> Option<Vec<Point>> {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let zero = |spec: &dyn Fn(f32) -> f32| match near(spec(0.), -spec(1.)) {
+            true => 0.5,
+            false => 0.,
+        };
+        match layer {
+            None => Some(self.points(from)),
+            Some(_) if !self.even() => None,
+            Some(Layer::Add) => {
+                let to = |p: &Point| 0.5 + (p.value - 0.5) * self.share();
+                Some(from.iter().map(|p| Point { value: to(p), ..*p }).collect())
+            }
+            Some(Layer::Scale) => {
+                let old = Kind::Parts.layout();
+                let old = old.param(old.find(&self.id)?);
+                let new = &self.kind.info().params[self.param as usize];
+                let (a, b) = (zero(&|n| old.plain(n)), zero(&|n| new.value(n)));
+                near(self.norm(a), b).then(|| from.to_vec())
+            }
+        }
     }
 }
 
@@ -127,11 +151,12 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
     let owner = Owner::Track(track);
     let mut new = whole.clone();
     let mut moved: Vec<String> = vec![];
-    let mut found = |p: Option<&Param>| {
-        if let Some(Param::Patch { id, .. }) = p.filter(|p| own(p)) {
+    let mut found = |p: Option<Cow<Param>>| {
+        if let Some(Param::Patch { id, .. }) = p.as_deref().map(Param::base).filter(|p| own(p)) {
             moved.push(id.clone());
         }
     };
+    new.carried().iter().for_each(|p| found(p.past(way)));
     curves(&mut new).for_each(|c| found(c.param.past(way)));
     along(&mut new, way, &mut |l, rest| {
         let routes = l.modulation.list.iter().flat_map(|m| &m.routes);
@@ -155,19 +180,84 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
         fit.cloned().collect()
     };
     let (curved, routed) = (fits(auto::fixed), fits(modulation::refusal));
+    let sung = fits(modulation::carried::refusal);
+    let mut link = s.new_link();
     let whole = &mut s.tracks[track].lane;
+    // A curve, or a lane with automation clips, that is for the instrument.
+    let turned = |p: &Param| -> Option<Option<(&Heir, Option<Layer>, Param)>> {
+        let own = p.past(way).filter(|p| own(p.base()))?;
+        let new = heir(&curved, own.base());
+        Some(new.map(|h| (h, p.layer(), address(h).under(way).kind(p.layer()))))
+    };
     for c in curves(whole) {
-        let Some(p) = c.param.past(way).filter(|p| own(p)) else {
+        let Some(new) = turned(&c.param) else {
             continue;
         };
-        match heir(&curved, p) {
-            Some(h) => {
-                h.curve(c);
-                c.param = address(h).under(way);
-            }
+        let new = new.and_then(|(h, layer, p)| Some((h.laid(layer, &c.points)?, p)));
+        match new {
+            Some(new) => (c.points, c.param) = new,
             None => out.left += !c.points.is_empty() as usize,
         }
     }
+    let mut blocks = false;
+    for held in &mut whole.strands.clips {
+        let Some(Some((h, layer, p))) = turned(&held.param) else {
+            continue;
+        };
+        let Some(under) = h.laid(layer, &held.under) else {
+            continue;
+        };
+        (held.under, held.param, blocks) = (under, p, true);
+        // Clips elsewhere that these are linked with do not become others.
+        let mut links = vec![];
+        for b in &mut held.blocks {
+            b.points = h.laid(layer, &b.points).unwrap_or_default();
+            if b.link != 0 {
+                let known = links.iter().find(|x: &&(u32, u32)| x.0 == b.link);
+                let new = known.map_or(link, |x| x.1);
+                if known.is_none() {
+                    links.push((b.link, new));
+                    link += 1;
+                }
+                b.link = new;
+            }
+        }
+    }
+    let known: Vec<Param> = curves(whole).map(|c| c.param.clone()).collect();
+    let name = |p: &mut Param| {
+        let new = turned(p).flatten().map(|x| x.2).filter(|p| known.contains(p));
+        *p = new.unwrap_or_else(|| p.clone());
+        true
+    };
+    // Lanes whose curves have moved go along.
+    let clips = std::mem::take(&mut whole.strands.clips);
+    whole.strands.rename(name);
+    whole.strands.clips = clips;
+    let mut lost = 0;
+    let mut alike: Vec<Param> = vec![];
+    whole.turn_carried(&mut |c| {
+        let mut all = c.traces().to_vec();
+        for t in &mut all {
+            let to = t.to.past(way);
+            let Some(to) = to.filter(|p| own(p) || matches!(**p, Param::Voice(_))) else {
+                continue;
+            };
+            match heir(&sung, &to) {
+                Some(h) => {
+                    t.to = address(h).under(way);
+                    // An instrument moves only the note that carries it.
+                    if !alike.contains(&t.to) {
+                        alike.push(t.to.clone());
+                    }
+                    t.amount = (t.amount * h.share()).clamp(-1., 1.);
+                }
+                None => lost += 1,
+            }
+        }
+        c.with(all, c.steady()).unwrap_or(c)
+    });
+    out.left += lost;
+    out.together += alike.len();
     // The amount of a route may have a curve of its own.
     let mut amounts: Vec<(Param, f32)> = vec![];
     let path = way.path();
@@ -181,10 +271,10 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
             let mut any = false;
             for r in &mut m.routes {
                 let to = r.to.past(rest);
-                let Some(to) = to.filter(|p| own(p) || matches!(p, Param::Voice(_))) else {
+                let Some(to) = to.filter(|p| own(p) || matches!(**p, Param::Voice(_))) else {
                     continue;
                 };
-                let Some(h) = heir(&routed, to) else {
+                let Some(h) = heir(&routed, &to) else {
                     out.left += 1;
                     continue;
                 };
@@ -205,7 +295,7 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
             for slot in books.flat_map(|b| &mut b.0).flat_map(|p| &mut p.slots) {
                 let there = slot.as_ref().and_then(|s| s.param.past(rest));
                 if let Some(p) = there.filter(|p| own(p)) {
-                    let new = heir(&made.heirs, p).map(|h| address(h).under(rest));
+                    let new = heir(&made.heirs, &p).map(|h| address(h).under(rest));
                     *slot = slot.take().zip(new).map(|(mut s, p)| {
                         s.param = p;
                         s
@@ -214,10 +304,22 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
             }
         }
     });
-    for c in curves(whole) {
-        let by = amounts.iter().find(|a| a.0 == c.param).map(|a| a.1);
-        for p in by.map(|_| &mut c.points).into_iter().flatten() {
+    // What scales an amount does so with the new one as well.
+    let shorter = |to: &Param, points: &mut Vec<Point>| {
+        let by = amounts.iter().find(|a| a.0 == *to.base()).map(|a| a.1);
+        let by = by.filter(|_| to.layer() != Some(Layer::Scale));
+        for p in by.map(|_| points).into_iter().flatten() {
             p.value = (0.5 + (p.value - 0.5) * by.unwrap_or(1.)).clamp(0., 1.);
+        }
+        by.is_some()
+    };
+    for c in curves(whole) {
+        shorter(&c.param, &mut c.points);
+    }
+    for held in &mut whole.strands.clips {
+        blocks |= shorter(&held.param, &mut held.under);
+        for b in &mut held.blocks {
+            shorter(&held.param, &mut b.points);
         }
     }
     // Controllers that were learned for this track go on with the modules.
@@ -227,10 +329,13 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
             continue;
         };
         let own = p.past(way).filter(|_| id != 0 && *track == id);
-        if let Some(h) = own.and_then(|p| heir(&made.heirs, p)) {
+        if let Some(h) = own.and_then(|p| heir(&made.heirs, &p)) {
             *p = address(h).under(way);
             (m.low, m.high) = (h.norm(m.low), h.norm(m.high));
         }
+    }
+    if blocks {
+        s.bake_all(&[owner])?;
     }
     Ok(out)
 }

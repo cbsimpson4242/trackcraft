@@ -284,7 +284,7 @@ fn cap(
 
 fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
     let (x, w) = (12., right - 12.);
-    let kh = ((h - 60.) / 6.2).clamp(19., 25.);
+    let kh = ((h - 60.) / 7.4).clamp(19., 25.);
     let half = (w - 6.) / 2.;
     let top = y + 7.;
     let rows = [
@@ -320,6 +320,14 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             "MIDI",
             p.learn.clone(),
         ),
+        (
+            Control::Kind,
+            "Kind",
+            crate::session::layers::kind_name(p.kind).into(),
+            Control::Flatten,
+            "Flatten",
+            String::new(),
+        ),
     ];
     let step = kh + 5.;
     let keys = y + h - 4. - rows.len() as f32 * step;
@@ -343,6 +351,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
         let lit = |c: Control| match c {
             Control::Mode => p.mode > 0,
             Control::Learn => p.learning,
+            Control::Kind => p.kind.is_some(),
             Control::Add => p.chooser.is_some(),
             _ => false,
         };
@@ -554,7 +563,9 @@ fn graph(
         if text != last {
             // Long numbers give up their space before anything else.
             let wide = d.measure(&text, 10.) > 48.;
-            let text = if wide {
+            let text = if text == "No change" {
+                "±0".into()
+            } else if wide {
                 text.trim_end_matches(" BPM").replace(' ', "")
             } else {
                 text.clone()

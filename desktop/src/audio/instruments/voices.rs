@@ -12,7 +12,7 @@ use crate::{
         rush::{Rush, Rushes},
         voices::{Crew, Guide},
     },
-    session::{expression::Line, notefx::Cue, sequence::Expression, CHANNELS},
+    session::{carried::Carry, expression::Line, notefx::Cue, sequence::Expression, CHANNELS},
 };
 
 /// Most notes an instrument sounds at once.
@@ -75,6 +75,8 @@ pub enum Act {
         /// Frame of the material, which free running movement follows.
         time: u64,
         curves: Curves,
+        /// Curves that move settings of its voices.
+        carry: Carry,
     },
     Off,
     /// How fast the key of a note is going to come up, 0 to 1.
@@ -111,6 +113,7 @@ impl Event {
                     velocity: cue.velocity,
                     time,
                     curves: curves(&cue.expression, cue.glide),
+                    carry: cue.expression.carry,
                 }
             } else {
                 Act::Off
@@ -188,6 +191,7 @@ pub struct Start {
     /// No other key was down.
     pub alone: bool,
     pub curves: Curves,
+    pub carry: Carry,
     pub wheels: [f32; LANES],
     /// Frames until it is silent, if that is known already.
     pub left: u64,
@@ -212,6 +216,7 @@ pub enum Order {
         glide: f32,
         strike: bool,
         curves: Curves,
+        carry: Carry,
     },
     /// The key is up. Silent in so many frames.
     Release(u64),
@@ -258,6 +263,7 @@ struct Down {
     at: u64,
     time: u64,
     curves: Curves,
+    carry: Carry,
 }
 #[derive(Clone, Copy)]
 struct Key {
@@ -266,6 +272,7 @@ struct Key {
     key: u8,
     velocity: f32,
     curves: Curves,
+    carry: Carry,
 }
 /// How one layer of a note plays out.
 #[derive(Clone, Copy, Default)]
@@ -339,7 +346,8 @@ impl Allocator {
                 velocity,
                 time,
                 curves,
-            } => self.strike(p, e, (key, velocity, time, curves), sink),
+                carry,
+            } => self.strike(p, e, (key, velocity, time, curves, carry), sink),
             Act::Off => self.lift(p, e, sink),
             Act::Shape(lane, curve) => {
                 if p.rules().mode > 0 && self.stack.last().is_some_and(|k| k.id != e.id) {
@@ -394,7 +402,7 @@ impl Allocator {
         &mut self,
         p: &Program,
         e: &Event,
-        (key, velocity, time, curves): (u8, u8, u64, Curves),
+        (key, velocity, time, curves, carry): (u8, u8, u64, Curves, Carry),
         sink: &mut impl FnMut(u64, Order),
     ) {
         let rules = p.rules();
@@ -415,6 +423,7 @@ impl Allocator {
                 key,
                 velocity,
                 curves,
+                carry,
             });
             let going = self.list.iter().find(|h| !h.fading).map(|h| h.strike);
             if let Some(strike) = going.filter(|_| p.fluid()) {
@@ -432,6 +441,7 @@ impl Allocator {
                             glide,
                             strike: again,
                             curves,
+                            carry,
                         },
                     );
                 }
@@ -454,6 +464,7 @@ impl Allocator {
                 at: e.at,
                 time,
                 curves,
+                carry,
             });
         }
         let limit = match rules.mode {
@@ -477,6 +488,7 @@ impl Allocator {
             glide,
             alone,
             curves,
+            carry,
             wheels: self.wheels[e.channel as usize % CHANNELS],
             left: 0,
             place: [0, rules.stack as u8],
@@ -603,6 +615,7 @@ impl Allocator {
             alone: false,
             // Bends stay where the note left them.
             curves: k.curves.map(|c| Curve::flat(c.to)),
+            carry: k.carry.past(e.at - k.at.min(e.at), p.tempo()),
             wheels: self.wheels[e.channel as usize % CHANNELS],
             left: 0,
             place: [0, rules.stack as u8],
@@ -631,6 +644,7 @@ impl Allocator {
                         glide: rules.glide,
                         strike: false,
                         curves: k.curves,
+                        carry: k.carry,
                     },
                 );
             } else {
@@ -940,6 +954,7 @@ impl Voice {
                 glide,
                 strike,
                 curves,
+                ..
             } => {
                 if tag != self.tag {
                     self.was = Some((self.tag, TURN));
@@ -1163,6 +1178,7 @@ fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Progr
             key,
             velocity,
             strike,
+            carry,
             ..
         } => {
             let key = key as f32;
@@ -1178,10 +1194,12 @@ fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Progr
                     touch: v.touch(),
                     lift: None,
                     stack: v.place,
+                    carry,
                 };
                 crew.again(slot, v.age, note);
             } else {
                 crew.slide(slot, key);
+                crew.carry(slot, v.age, &carry);
             }
         }
         Order::Release(_) => crew.lift(slot, v.age),
@@ -1248,6 +1266,7 @@ fn struck(s: &Start) -> Struck {
         seed: s.seed,
         lift: None,
         stack: s.place,
+        carry: s.carry,
         touch: [Lane::Pressure, Lane::Timbre]
             .map(|l| s.curves[l as usize].from + s.wheels[l as usize]),
     }

@@ -15,6 +15,7 @@ use session::rig::Way as Path;
 use session::{
     folders::{Row as Line, MAX_HUE},
     launcher::{Quantum, MAX_COLOR},
+    layers::{kind_name, Holder},
     level::MAX_GAIN,
     notefx::Occurrence,
     Clip as Region, Note,
@@ -74,6 +75,9 @@ pub enum Field {
     LoopOn,
     LaunchAt,
     LaunchMode,
+    /// The kind of a curve of the clip, or of the clip in the slot.
+    ClipCurve(usize),
+    SlotCurve(usize),
     // Notes
     Pitch,
     Velocity,
@@ -83,6 +87,12 @@ pub enum Field {
     Repeats,
     When,
     NoteMute,
+    /// Operators of the chosen events: a value, or the condition. The passes
+    /// that they play in are one row.
+    Event(Option<super::events::Act>),
+    EventTurn,
+    /// A setting of the mode that the chosen events are stretched in.
+    Shape(super::stretch::Setting),
     // Devices
     Instrument,
     Preset,
@@ -157,12 +167,68 @@ struct Grab {
 }
 /// What an edit does to a value.
 #[derive(Clone, Debug, PartialEq)]
-enum Change {
+pub(super) enum Change {
     Step(i32, bool),
     Set(String),
+    /// Add a typed amount to what each of them has.
+    Add(String),
+}
+const NO_AMOUNT: &str = "This has no amount that could be added to";
+
+impl Field {
+    /// Whether an amount can be added to it.
+    pub fn adds(self) -> bool {
+        matches!(
+            self,
+            Self::Volume
+                | Self::Pan
+                | Self::Height
+                | Self::Start
+                | Self::Length
+                | Self::Offset
+                | Self::Gain
+                | Self::FadeIn
+                | Self::FadeOut
+                | Self::Pitch
+                | Self::Velocity
+                | Self::At
+                | Self::For
+                | Self::Chance
+                | Self::Repeats
+        ) || match self {
+            Self::Event(a) => a.is_some_and(|a| a != super::events::Act::Rate),
+            Self::Shape(s) => s.typed(),
+            _ => false,
+        }
+    }
+}
+/// A typed length of time as quarter notes or as frames.
+enum Span {
+    Beats(f64),
+    Frames(f64),
+}
+/// `usual` is the unit of a number without one, `bar` the quarters of a bar.
+fn span(text: &str, usual: &str, bar: f64) -> Result<Span> {
+    let (n, unit) = number(text)?;
+    let unit = if unit.is_empty() { usual } else { &unit };
+    Ok(match unit {
+        "s" | "sec" | "seconds" => Span::Frames(n * RATE as f64),
+        "ms" => Span::Frames(n * RATE as f64 / 1000.),
+        "bar" | "bars" => Span::Beats(n * bar),
+        "b" | "beat" | "beats" => Span::Beats(n),
+        "tick" | "ticks" => Span::Beats(n / session::PPQ as f64),
+        _ => anyhow::bail!("Type an amount such as 2 beats, 1 bar or 20 ms"),
+    })
 }
 
 /// A row for each modulator: its kind, whether it is on, and how much it moves.
+/// Curves of the selected clip, each with its kind.
+pub const CURVES: &str = "Curves of the clip";
+/// The setting that a curve is for, without its kind.
+fn curve_name(s: &Session, track: usize, c: &audio::automation::Curve) -> String {
+    let info = audio::automation::info(s, Owner::Track(track), c.param.base());
+    info.map_or(c.label.clone(), |i| i.name)
+}
 fn modulators(all: &Modulators) -> Vec<(Field, &'static str, String)> {
     let one = |m: &Modulator| {
         let routes = arrange::count(m.routes.len(), "route");
@@ -175,7 +241,7 @@ fn modulators(all: &Modulators) -> Vec<(Field, &'static str, String)> {
     all.list.iter().map(one).collect()
 }
 /// Whether all values are the same, and the first of them in words.
-fn agree<T: PartialEq>(
+pub(super) fn agree<T: PartialEq>(
     mut all: impl Iterator<Item = T>,
     show: impl Fn(&T) -> String,
 ) -> (String, bool) {
@@ -210,7 +276,7 @@ fn resting(off: bool, text: String) -> String {
     }
 }
 /// A typed number, with whatever unit was typed after it.
-fn number(text: &str) -> Result<(f64, String)> {
+pub(super) fn number(text: &str) -> Result<(f64, String)> {
     let text = text.trim().replace(',', ".").replace('−', "-");
     let end = text
         .find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c)))
@@ -287,7 +353,7 @@ fn key_name(k: u8) -> String {
     format!("{}{}", KEYS[k as usize % 12], k as i32 / 12 - 1)
 }
 /// "C#4" or a MIDI key number.
-fn key(text: &str) -> Result<u8> {
+pub(super) fn key(text: &str) -> Result<u8> {
     let text = text.trim();
     if let Ok(n) = text.parse::<u8>() {
         ensure!(n < 128, "Keys go from 0 to 127");
@@ -426,6 +492,14 @@ impl Studio {
                 true,
             );
         }
+        for (field, label, value, typed) in self.events_rows() {
+            row("Events", field, label, value, typed);
+        }
+        let shapes = self.stretch_values();
+        let shaped = !shapes.is_empty();
+        for (field, label, value, typed) in shapes {
+            row("Stretch", field, label, value, typed);
+        }
         let note = |text: &String| match brief(text) {
             "" => "None".to_string(),
             text => text.into(),
@@ -449,6 +523,11 @@ impl Studio {
                     (note(&c.comment), false),
                     true,
                 );
+                for (k, x) in c.curves.iter().enumerate() {
+                    let kind = kind_name(x.param.layer()).to_string();
+                    let name = curve_name(s, i, x);
+                    row(on, Field::SlotCurve(k), &name, (kind, false), false);
+                }
             } else if self.live.head {
                 let text = s.scene(j).comment;
                 row(on, Field::Comment, "Comment", (note(&text), false), true);
@@ -535,10 +614,12 @@ impl Studio {
                 agree(all().map(|c| edit::fade_len(c, false)), ms),
                 true,
             );
-            if clips.iter().any(|c| s.tracks[c.0].sequence().is_err()) {
-                let mode = |c: &Region| c.stretch().map(|w| w.style().mode);
-                let show = |m: &Option<session::stretch::Mode>| {
-                    m.map_or("Raw".into(), |m| m.name().to_string())
+            // Chosen events have a section of their own for it.
+            if !shaped && clips.iter().any(|c| s.tracks[c.0].sequence().is_err()) {
+                let mode = |c: &Region| stretch::mode_of(c).unwrap_or(Ok(s.usual_mode()));
+                // The events of a clip each have their own.
+                let show = |m: &Result<session::stretch::Mode, ()>| {
+                    m.map_or("Several", |m| m.name()).to_string()
                 };
                 row(
                     C,
@@ -559,6 +640,13 @@ impl Studio {
             row(C, Field::ClipActive, "Active", active, true);
             let text = agree(all().map(|c| &c.comment), |c| note(c));
             row(C, Field::Comment, "Comment", text, true);
+            if let [(i, j)] = clips[..] {
+                for (k, x) in s.tracks[i].lane.clips[j].curves.iter().enumerate() {
+                    let kind = kind_name(x.param.layer()).to_string();
+                    let name = curve_name(s, i, x);
+                    row(CURVES, Field::ClipCurve(k), &name, (kind, false), false);
+                }
+            }
             const L: &str = "In the launcher";
             row(
                 L,
@@ -1097,6 +1185,8 @@ impl Studio {
             Field::Pitch => "A key such as C#4, or its number",
             Field::At => "Bar, beat and sixteenth, or ticks such as 960 ticks",
             Field::For => "Ticks. A beat has 480",
+            Field::EventTurn => "The passes that play, such as 1 3 4",
+            Field::Shape(s) => s.unit(),
             _ if r.mixed => "Every selected one gets this value",
             _ => "",
         };
@@ -1109,6 +1199,13 @@ impl Studio {
             "Type a value first"
         );
         self.inspect_do(f, Change::Set(text.into()))?;
+        self.inspect_refresh();
+        Ok(())
+    }
+    /// The typed amount goes on top of what each one has.
+    pub(super) fn inspect_added(&mut self, f: Field, text: &str) -> Result<()> {
+        ensure!(!text.is_empty(), "Type an amount first");
+        self.inspect_do(f, Change::Add(text.into()))?;
         self.inspect_refresh();
         Ok(())
     }
@@ -1180,6 +1277,8 @@ impl Studio {
                 | Field::Active
                 | Field::ClipActive
                 | Field::SlotActive
+                | Field::ClipCurve(_)
+                | Field::SlotCurve(_)
                 | Field::Comment
                 | Field::Follow(_)
                 | Field::Desk(_)
@@ -1192,6 +1291,9 @@ impl Studio {
                 | Field::Repeats
                 | Field::When
                 | Field::NoteMute
+                | Field::Event(_)
+                | Field::EventTurn
+                | Field::Shape(_)
         )
     }
     pub(super) fn inspect_motion(&mut self, x: f32, y: f32) -> bool {
@@ -1264,6 +1366,10 @@ impl Studio {
         let step = match &change {
             Change::Step(d, _) => Some(*d),
             Change::Set(_) => None,
+            Change::Add(_) => {
+                ensure!(f.adds(), NO_AMOUNT);
+                None
+            }
         };
         // These belong to the program, or have an editor that does the work.
         match (f, step) {
@@ -1281,7 +1387,7 @@ impl Studio {
             (Field::Knob(uid, id), _) => {
                 let by = match &change {
                     Change::Step(d, _) => Ok(*d),
-                    Change::Set(words) => Err(words.as_str()),
+                    Change::Set(words) | Change::Add(words) => Err(words.as_str()),
                 };
                 return self.hosted_type(uid, id, by);
             }
@@ -1326,6 +1432,22 @@ impl Studio {
                 };
                 return self.slot_off(i, j, off);
             }
+            (Field::ClipCurve(k) | Field::SlotCurve(k), Some(d)) => {
+                let at = match f {
+                    Field::SlotCurve(_) => Holder::Slot(self.now.track, self.live.slot),
+                    _ => {
+                        let (i, j) = *self.picked().first().context("Select a clip first")?;
+                        Holder::Clip(i, j)
+                    }
+                };
+                let s = &self.now.session;
+                let curve = s.held_clip(at).and_then(|c| c.curves.get(k));
+                let param = curve.context("The curves changed")?.param.clone();
+                let next = s.next_kind(at, &param, d)?;
+                return self.arrange_change("Kind of clip curve", |s| {
+                    s.turn_kind(at, &param, next).map(drop)
+                });
+            }
             (Field::Active, _) => {
                 let (tracks, buses) = self.inspected_strips();
                 let s = &self.now.session;
@@ -1346,6 +1468,7 @@ impl Studio {
                 let param = Master::PARAMS[k].clone();
                 return match &change {
                     Change::Step(d, fine) => self.desk_turn(&param, *d, *fine),
+                    Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                     Change::Set(t) => {
                         let v = match param {
                             Param::Crossfade => (fade_place(t)? + 1.) / 2.,
@@ -1401,19 +1524,15 @@ impl Studio {
                 return Ok(());
             }
             (Field::Stretch, Some(d)) => {
-                use session::elastic::Edit;
-                ensure!(
-                    self.picked().len() == 1,
-                    "Change the stretch mode of one clip at a time"
-                );
-                let c = self.wave_clip().context("Select an audio clip first")?;
-                let style = c.stretch().map(|w| w.style());
-                let mode = style.map_or(Default::default(), |s| s.mode);
-                return self.wave_warp(
-                    Edit::Mode(mode.step(d)),
-                    "Stretching",
-                    "Stretch mode changed   •   Ctrl+Z to undo",
-                );
+                let mode = match self.stretch_chosen().first() {
+                    Some((_, w)) => w.style().mode,
+                    None => {
+                        let c = self.wave_clip().context("Select an audio clip first")?;
+                        let mode = stretch::mode_of(c).and_then(|m| m.ok());
+                        mode.unwrap_or(self.now.session.usual_mode())
+                    }
+                };
+                return self.stretch_mode(mode.step(d));
             }
             (
                 Field::Pitch
@@ -1426,6 +1545,8 @@ impl Studio {
                 | Field::NoteMute,
                 _,
             ) => return self.inspect_notes(f, &change),
+            (Field::Event(_) | Field::EventTurn, _) => return self.events_inspect(f, &change),
+            (Field::Shape(s), _) => return self.stretch_inspect(s, &change),
             _ => {}
         }
         let label = self.inspect_label(f);
@@ -1458,9 +1579,16 @@ impl Studio {
         let level = |now: f64, most: f64| -> Result<f64> {
             Ok(match change {
                 Change::Set(t) => gain(t, most)?,
-                Change::Step(d, fine) => {
-                    let step = if *fine { 0.1 } else { 1. };
-                    let db = 20. * now.max(1e-4).log10() + *d as f64 * step;
+                _ => {
+                    let by = match change {
+                        Change::Step(d, fine) => *d as f64 * if *fine { 0.1 } else { 1. },
+                        Change::Set(t) | Change::Add(t) => {
+                            let (n, unit) = number(t)?;
+                            ensure!(["", "db"].contains(&&*unit), "Type decibels such as -3");
+                            n
+                        }
+                    };
+                    let db = 20. * now.max(1e-4).log10() + by;
                     if db < -72. {
                         0.
                     } else {
@@ -1472,6 +1600,7 @@ impl Studio {
         let place = |now: f64| -> Result<f64> {
             Ok(match change {
                 Change::Set(t) => pan(t)?,
+                Change::Add(t) => (now + pan(t)?).clamp(-1., 1.),
                 Change::Step(d, fine) => {
                     let step = if *fine { 1. } else { 5. };
                     (((now * 100.).round() + *d as f64 * step) / 100.).clamp(-1., 1.)
@@ -1481,6 +1610,7 @@ impl Studio {
         let flip = |on: bool| -> Result<bool> {
             Ok(match change {
                 Change::Set(t) => switch(t)?,
+                Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                 Change::Step(d, _) => on ^ (d % 2 != 0),
             })
         };
@@ -1495,12 +1625,14 @@ impl Studio {
                     );
                     n as u8
                 }
+                Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                 Change::Step(d, _) => (now as i32 + d).rem_euclid(most as i32 + 1) as u8,
             })
         };
         let tall = |now: u16| -> Result<i32> {
             Ok(match change {
                 Change::Set(t) => number(t)?.0.round() as i32,
+                Change::Add(t) => now as i32 + number(t)?.0.round() as i32,
                 Change::Step(d, fine) => now as i32 + d * if *fine { 5 } else { 25 },
             })
         };
@@ -1609,6 +1741,7 @@ impl Studio {
                     }
                     Err(_) => (l.bus, l.duck) = (false, false),
                 },
+                (Field::Group, Change::Add(_)) => anyhow::bail!(NO_AMOUNT),
                 (Field::Group, Change::Step(d, _)) => {
                     let now = if l.bus || l.duck {
                         l.group as i32 + 1
@@ -1642,6 +1775,7 @@ impl Studio {
                         _ => (0.0625, 2.),
                     };
                     let next = match change {
+                        Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                         Change::Set(t) => {
                             let (n, unit) = number(t)?;
                             n * if unit.starts_with('k') { 1000. } else { 1. }
@@ -1723,6 +1857,14 @@ impl Studio {
             // They keep their distances. The earliest goes where it is told.
             let to = match change {
                 Change::Set(t) => s.frame_of(t)? as i64,
+                Change::Add(t) => {
+                    let bar = tempo::at(&s.sections(), first).measure();
+                    first as i64
+                        + match span(t, "beats", bar)? {
+                            Span::Beats(n) => s.stretch_of(first, n).round() as i64,
+                            Span::Frames(n) => n.round() as i64,
+                        }
+                }
                 Change::Step(d, true) => first as i64 + *d as i64 * 48,
                 Change::Step(d, false) => s.ahead(first, *d as f64 / 4.) as i64,
             };
@@ -1764,6 +1906,14 @@ impl Studio {
                                 _ => anyhow::bail!("Type a length such as 4 beats"),
                             }
                         }
+                        Change::Add(t) => match span(t, "beats", bar)? {
+                            // From its end on, where the tempo may be another.
+                            Span::Beats(n) => {
+                                let end = tempo::beat(&map, c.end() as f64);
+                                tempo::place(&map, end + n) - from as f64
+                            }
+                            Span::Frames(n) => c.len as f64 + n,
+                        },
                         Change::Step(d, true) => c.len as f64 + *d as f64 * 48.,
                         Change::Step(d, false) => c.len as f64 + beats(*d as f64 / 4.),
                     };
@@ -1782,6 +1932,10 @@ impl Studio {
                                 _ => anyhow::bail!("Type seconds, or ms"),
                             }
                         }
+                        Change::Add(t) => match span(t, "s", bar)? {
+                            Span::Beats(n) => now + beats(n),
+                            Span::Frames(n) => now + n,
+                        },
                         Change::Step(d, fine) => now + *d as f64 * if *fine { 48. } else { 480. },
                     };
                     let last = high.saturating_sub(c.len).max(low);
@@ -1798,6 +1952,10 @@ impl Studio {
                             let (n, unit) = number(t)?;
                             n * RATE as f64 / if unit == "s" { 1. } else { 1000. }
                         }
+                        Change::Add(t) => match span(t, "ms", bar)? {
+                            Span::Beats(n) => now + beats(n),
+                            Span::Frames(n) => now + n,
+                        },
                         Change::Step(d, fine) => now + *d as f64 * if *fine { 48. } else { 480. },
                     };
                     edit::set_fade(c, rising, want.max(0.) as u64);
@@ -1840,19 +1998,41 @@ impl Studio {
         let step =
             |now: i64, d: i32, by: i64, low: i64, high: i64| (now + d as i64 * by).clamp(low, high);
         let lead = notes[picked[0]].ops.occurrence;
+        let meters = &roll.meters;
+        let ticks = |t: &str, usual: &str, at: u32| -> Result<f64> {
+            let bar = meters.sizes(at).0 as f64 / session::PPQ as f64;
+            match span(t, usual, bar)? {
+                Span::Beats(n) => Ok(n * session::PPQ as f64),
+                Span::Frames(_) => anyhow::bail!("Type beats, bars or ticks"),
+            }
+        };
         for i in picked {
             let n = &mut notes[i];
             let set = |t: &str, low: f64, high: f64| -> Result<i64> {
                 Ok(number(t)?.0.round().clamp(low, high) as i64)
             };
             match (f, change) {
+                // Hits of a layer keep to their drum.
+                (Field::Pitch, _) if roll::deck::is_hit(n) => {}
                 (Field::Pitch, Change::Set(t)) => n.key = key(t)?,
+                (Field::Pitch, Change::Add(t)) => {
+                    let (x, unit) = number(t)?;
+                    let by = if unit.starts_with("oct") { 12. } else { 1. };
+                    n.key = (n.key as f64 + (x * by).round()).clamp(0., 127.) as u8;
+                }
                 (Field::Pitch, Change::Step(d, fine)) => {
                     // Shift is an octave, as in the piano roll.
                     let by = if *fine { 12 } else { 1 };
                     n.key = step(n.key as i64, *d, by, 0, 127) as u8;
                 }
                 (Field::Velocity, Change::Set(t)) => n.velocity = set(t, 1., 127.)? as u8,
+                (Field::Velocity, Change::Add(t)) => {
+                    let (x, unit) = number(t)?;
+                    let now = n.velocity as f64;
+                    // Percent of what each has, so that accents stay.
+                    let to = if unit == "%" { now * x / 100. } else { now + x };
+                    n.velocity = to.round().clamp(1., 127.) as u8;
+                }
                 (Field::Velocity, Change::Step(d, fine)) => {
                     let by = if *fine { 1 } else { 8 };
                     n.velocity = step(n.velocity as i64, *d, by, 1, 127) as u8;
@@ -1873,6 +2053,11 @@ impl Studio {
                     };
                     n.tick = tick.clamp(0, (end - n.len.min(end)) as i64) as u32;
                 }
+                (Field::At, Change::Add(t)) => {
+                    let last = (end - n.len.min(end)) as f64;
+                    let by = ticks(t, "beats", n.tick)?;
+                    n.tick = (n.tick as f64 + by).round().clamp(0., last) as u32;
+                }
                 (Field::At, Change::Step(d, fine)) => {
                     let by = if *fine { 5 } else { session::STEP as i64 };
                     let last = (end - n.len.min(end)) as i64;
@@ -1887,11 +2072,20 @@ impl Studio {
                     };
                     n.len = (x.round() as i64).clamp(1, (end - n.tick) as i64) as u32;
                 }
+                (Field::For, Change::Add(t)) => {
+                    let by = ticks(t, "ticks", n.tick)?;
+                    let most = (end - n.tick) as f64;
+                    n.len = (n.len as f64 + by).round().clamp(1., most) as u32;
+                }
                 (Field::For, Change::Step(d, fine)) => {
                     let by = if *fine { 5 } else { session::STEP as i64 };
                     n.len = step(n.len as i64, *d, by, 1, (end - n.tick) as i64) as u32;
                 }
                 (Field::Chance, Change::Set(t)) => n.ops.chance = set(t, 0., 100.)? as u8,
+                (Field::Chance, Change::Add(t)) => {
+                    let to = n.ops.chance as f64 + number(t)?.0;
+                    n.ops.chance = to.round().clamp(0., 100.) as u8;
+                }
                 (Field::Chance, Change::Step(d, fine)) => {
                     let by = if *fine { 1 } else { 10 };
                     n.ops.chance = step(n.ops.chance as i64, *d, by, 0, 100) as u8;
@@ -1899,6 +2093,10 @@ impl Studio {
                 (Field::Repeats, _) => {
                     let to = match change {
                         Change::Set(t) => set(t, 1., 64.)?,
+                        Change::Add(t) => {
+                            let to = n.ops.repeats as f64 + number(t)?.0;
+                            to.round().clamp(1., 64.) as i64
+                        }
                         Change::Step(d, _) => n.ops.repeats as i64 + *d as i64,
                     };
                     // One at a time, as the operators page does, so its limits hold.
@@ -1923,7 +2121,7 @@ impl Studio {
         }
         // Notes are kept in order, and the selection goes with them.
         let mut all: Vec<(Note, bool)> = notes.into_iter().zip(flags).collect();
-        all.sort_by_key(|n| n.0);
+        all.sort_by_key(|n| roll::deck::order(&n.0));
         let (notes, picked) = all.into_iter().unzip();
         let label = self.inspect_label(f);
         let edit = roll::Edit {

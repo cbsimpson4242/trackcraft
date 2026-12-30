@@ -11,10 +11,13 @@ use crate::session::{
     join::Pieces,
     level::{MAX_GAIN, MAX_POINT, MAX_POINTS},
     onsets::{analyze, Analysis, Tempo},
-    stretch::{Mode, Progress, Tail},
+    stretch::{Mode, Progress},
     Clip as Audio, Media,
 };
 use std::{cell::RefCell, collections::VecDeque, sync::Arc, time::Duration};
+
+#[path = "tools/wave.rs"]
+pub(super) mod strokes;
 
 pub const INTRO: &str =
     "Double-click for a warp marker   •   Drag to mark a region   •   H lists the keys";
@@ -223,7 +226,7 @@ enum Grab {
 
 /// Finds what an edit sounds like away from the window. The result changes the
 /// session only if what it was made from is still there.
-type Apply = Box<dyn FnOnce(&mut Revision) -> Result<()> + Send>;
+pub(super) type Apply = Box<dyn FnOnce(&mut Revision) -> Result<()> + Send>;
 type Work = Box<dyn FnOnce(&Session, &Progress) -> Result<Apply> + Send>;
 pub(super) struct Task {
     pub work: Work,
@@ -276,9 +279,15 @@ pub struct Wave {
     /// Selected envelope point.
     pub point: Option<usize>,
     pub lane: Lane,
+    /// The project's mode for new clips, if it says one.
+    pub(super) usual: Option<Mode>,
+    /// Clips that work under way or waiting is about.
+    pub(super) over: Vec<(usize, Audio)>,
     pub help: bool,
     pub hover: Option<f64>,
     pub grid: usize,
+    /// Quarter notes of the grid that all editors share, in place of its own.
+    pub(super) step: Option<f64>,
     pub strength: u8,
     /// Strength when its drag began.
     pub(super) before: u8,
@@ -320,6 +329,7 @@ impl Default for Wave {
             help: false,
             hover: None,
             grid: 4,
+            step: None,
             strength: 100,
             before: 100,
             looping: false,
@@ -334,6 +344,8 @@ impl Default for Wave {
             listen: None,
             heard: None,
             lost: None,
+            usual: None,
+            over: vec![],
             patience: if cfg!(test) {
                 Duration::from_secs(120)
             } else {
@@ -376,12 +388,22 @@ impl Wave {
     }
     pub(super) fn grid_step(&mut self, d: i32) {
         self.grid = (self.grid as i32 + d).clamp(0, GRIDS.len() as i32 - 1) as usize;
+        self.step = None;
     }
-    pub fn grid_name(&self) -> &'static str {
-        GRIDS[self.grid].1
+    /// Go by the grid that all editors share.
+    pub(super) fn grid_take(&mut self, beats: f64) {
+        self.step = Some(beats);
+        let same = |g: &(f64, &str)| (g.0 - beats).abs() < 1e-6;
+        self.grid = GRIDS.iter().position(same).unwrap_or(self.grid);
+    }
+    pub fn grid_name(&self) -> String {
+        match self.step {
+            Some(b) => super::tools::grid::step_name(session::ranges::Step::Beats(b)),
+            None => GRIDS[self.grid].1.into(),
+        }
     }
     pub fn grid_beats(&self) -> f64 {
-        GRIDS[self.grid].0
+        self.step.unwrap_or(GRIDS[self.grid].0)
     }
     /// The map to draw: a drag or a pending edit first, then the clip's own.
     pub fn map(&self, c: &Audio) -> Option<Warp> {
@@ -428,8 +450,18 @@ impl Wave {
     fn settled(&self, c: &Audio) -> Result<Warp> {
         match self.pending(c) {
             Some(w) => Ok(w.clone()),
-            None => Warp::of(c),
+            None => {
+                let w = Warp::of(c)?;
+                let new = self.usual.filter(|_| c.elastic.is_none());
+                let style = session::stretch::Style::fresh();
+                Ok(new.map_or(w.clone(), |mode| w.styled(session::stretch::Style { mode, ..style })))
+            }
         }
+    }
+    /// The clip waits for audio that is still being stretched. Until then it
+    /// plays as it was.
+    pub fn waits(&self, track: usize, c: &Audio) -> bool {
+        self.working() && self.over.iter().any(|o| o.0 == track && o.1 == *c)
     }
     /// What is being worked on, and how far it is.
     pub fn progress(&self) -> Option<(&'static str, u64)> {
@@ -438,6 +470,10 @@ impl Wave {
         }
         let l = self.listen.as_ref()?;
         Some(("Finding onsets", l.progress.percent().min(100)))
+    }
+    #[cfg(test)]
+    pub fn rendered(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| r.handle.is_finished())
     }
     pub fn working(&self) -> bool {
         self.running.is_some()
@@ -672,8 +708,9 @@ impl Studio {
             region,
         })
     }
-    fn wave_area(&self) -> Area {
-        let found = |h: &&Hit| h.action == Wave(Part::Wave);
+    pub(super) fn wave_area(&self) -> Area {
+        let own = [Wave(Part::Wave), Action::Event(events::Part::Area)];
+        let found = |h: &&Hit| own.contains(&h.action);
         self.hits.iter().find(found).map_or(
             Area {
                 x: 0.,
@@ -699,20 +736,31 @@ impl Studio {
         if at < 0. {
             return t.round();
         }
-        let line = self.now.session.grid_line(at, self.wave.grid_beats());
-        line as f64 - c.start as f64
+        let line = self.now.session.step_line(at, self.wave_grid());
+        let f = self.wave.frame(self.wave_area());
+        self.held_in(at, line, f.span / f.area.w.max(1.) as f64) as f64 - c.start as f64
+    }
+    /// The grid of the editor.
+    pub(super) fn wave_grid(&self) -> session::ranges::Step {
+        session::ranges::Step::Beats(self.wave.grid_beats())
     }
 
     // ------------------------------------------------------- background work
 
     /// Run work away from the window. Short work is done when this returns.
     pub(super) fn wave_submit(&mut self, task: Task) -> Result<()> {
+        // What a refused edit was about is not left for the next one.
+        let over = self.stretch_over(task.tempo.is_some());
         ensure!(!self.live.running, "Stop the performance before editing");
         ensure!(
             !self.recording() && !self.midi_recording(),
             "Stop recording first"
         );
         self.finish_write();
+        if !self.wave.working() {
+            self.wave.over.clear();
+        }
+        self.wave.over.extend(over);
         self.wave.queue.push_back(task);
         if self.wave.running.is_none() {
             self.wave_next()?;
@@ -765,6 +813,7 @@ impl Studio {
             Err(e) => {
                 // What waited was planned on top of this edit.
                 self.wave.queue.clear();
+                self.stretch_drop();
                 return Err(e);
             }
         };
@@ -781,9 +830,18 @@ impl Studio {
         }
         if let Err(e) = apply(&mut draft) {
             self.wave.queue.clear();
+            self.stretch_drop();
             return Err(e);
         }
         self.now = draft;
+        // Clips that more edits wait for are marked as they are now.
+        let lanes = base.session.tracks.iter().zip(&self.now.session.tracks);
+        for (i, (a, b)) in lanes.enumerate() {
+            for (old, new) in a.lane.clips.iter().zip(&b.lane.clips).filter(|c| c.0 != c.1) {
+                let own = self.wave.over.iter_mut().filter(|o| o.0 == i && o.1 == *old);
+                own.for_each(|o| o.1 = new.clone());
+            }
+        }
         // Edits that wait were made on the clip as it has just become.
         if let Some((old, _)) = r.shown {
             let lanes = || base.session.tracks.iter().map(|t| &t.lane.clips);
@@ -806,6 +864,7 @@ impl Studio {
     }
     /// Drop work that has not been committed yet. True if there was any.
     pub(super) fn wave_cancel(&mut self) -> bool {
+        self.stretch_drop();
         self.wave.queue.clear();
         self.wave.draft = None;
         match &self.wave.running {
@@ -848,7 +907,9 @@ impl Studio {
     ) -> Result<()> {
         let done = done.into();
         if self.any_clip()?.reel.is_some() || self.events_shown() {
-            return self.events_warp(edit, doing, done);
+            // How to undo it is said there for every edit.
+            let done = done.trim_end_matches("   •   Ctrl+Z to undo");
+            return self.events_warp(edit, doing, done.into());
         }
         if edit != Edit::Reset {
             let (edit, done) = (edit.clone(), done.clone());
@@ -949,13 +1010,20 @@ impl Studio {
             });
         }
     }
+    /// A hand has hold of something and knows the project as it was. What it
+    /// makes of that would be lost, or the audio that has become ready.
+    fn wave_held(&self) -> bool {
+        self.holding() || self.hands.stroke.is_some() || self.carried_held() || self.touch.busy()
+    }
     pub(super) fn wave_tick(&mut self) -> Result<()> {
         let done = |r: &Running| r.handle.is_finished();
-        let result = if self.wave.running.as_ref().is_some_and(done) && self.drag.is_none() {
+        let result = if self.wave.running.as_ref().is_some_and(done) && !self.wave_held() {
             self.wave_collect()
         } else {
             Ok(())
         };
+        self.wave.usual = self.now.session.stretching;
+        let result = result.and_then(|()| self.stretch_tick(true));
         // Onsets show in the arrangement too, for the selected clip.
         self.wave_listen();
         let here = self.wave_clip().map(|_| (self.now.track, self.now.clip));
@@ -1425,12 +1493,47 @@ impl Studio {
             self.wave.whole = false;
             self.wave.clamp(s.limits);
         } else if up != 0. {
+            self.view_keep(tools::Editor::Audio, true);
             self.wave
                 .zoom(1.25f64.powf(-up as f64), f.time(x), s.limits);
         }
         true
     }
+    /// The pointer lets go of whatever it held here, without an edit.
+    pub(super) fn wave_let_go(&mut self) {
+        self.wave.grab = None;
+    }
+    /// So much time, with the clip time `at` at a share of the width.
+    pub(super) fn wave_around(&mut self, span: f64, at: f64, share: f64) {
+        let limits = match self.events_shown() {
+            true => self.events_limits(),
+            false => self.wave_scene().ok().map(|s| s.limits),
+        };
+        if let Some(limits) = limits {
+            self.wave.span = span.max(CLOSEST);
+            self.wave.start = at - share * self.wave.span;
+            self.wave.whole = false;
+            self.wave.clamp(limits);
+        }
+    }
+    /// Move what is on show by so many units, and make it wider around `x`.
+    pub(super) fn audio_by(&mut self, dx: f32, wider: f32, x: f32) {
+        let limits = match self.events_shown() {
+            true => self.events_limits(),
+            false => self.wave_scene().ok().map(|s| s.limits),
+        };
+        let Some(limits) = limits else { return };
+        let area = self.wave_area();
+        self.wave.start -= dx as f64 / area.w.max(1.) as f64 * self.wave.span;
+        self.wave.whole = false;
+        self.wave.clamp(limits);
+        if wider != 1. {
+            let at = self.wave.frame(area).time(x);
+            self.wave.zoom(1. / wider as f64, at, limits);
+        }
+    }
     pub(super) fn wave_pinch(&mut self, factor: f64, x: f32) {
+        self.view_keep(tools::Editor::Audio, true);
         if let Ok(s) = self.wave_scene() {
             let at = self.wave.frame(self.wave_area()).time(x);
             self.wave.zoom(factor, at, s.limits);
@@ -1465,7 +1568,7 @@ impl Studio {
     /// Cursor shape over, or dragging in, the editor: see `run` in the shell.
     pub fn wave_pointer(&self) -> Option<roll::Pointer> {
         use roll::Pointer::*;
-        if let Some(p) = self.events_pointer() {
+        if let Some(p) = self.carried_pointer().or_else(|| self.events_pointer()) {
             return Some(p);
         }
         let held = self.drag.as_ref().map(|d| d.hit.action);
@@ -1878,8 +1981,8 @@ impl Studio {
                 new.is_err()
                     .then_some("Move the cursor inside the clip, away from other markers")
             }
-            Key::Option(_) if !matches!(s.w.style().mode, Mode::Stretch | Mode::Slice) => {
-                Some("Formants need Stretch mode, gap filling needs Slice")
+            Key::Option(_) if stretch::Setting::main(s.w.style().mode).is_none() => {
+                Some(stretch::NO_OPTION)
             }
             Key::Slice(Slices::Markers) | Key::Kit(Slices::Markers) if markers == 0 => {
                 Some("There are no warp markers yet")
@@ -2240,37 +2343,16 @@ impl Studio {
             }
             Key::Mode(d) => {
                 let mode = s.w.style().mode.step(d as i32);
-                let says = match mode {
-                    Mode::Stretch => "Stretch   •   Keeps attacks and pitch, for mixed material",
-                    Mode::Raw => "Raw   •   Speed changes pitch",
-                    Mode::Slice => "Slice   •   Moves slices without stretching them",
-                    Mode::Grain => "Grain   •   For a single voice, as in earlier projects",
-                };
+                let says = format!("{}   •   {}", mode.name(), mode.about());
                 self.wave_warp(Edit::Mode(mode), "Stretching", says)?;
             }
-            Key::Option(d) => match s.w.style().mode {
-                Mode::Slice => {
-                    let tail = s.w.style().tail.step(d as i32);
-                    let says = match tail {
-                        Tail::Silent => "Gaps after slices stay silent",
-                        Tail::Loop => "Gaps repeat the end of the slice",
-                        Tail::PingPong => "Gaps play the end of the slice back and forth",
-                    };
-                    self.wave_warp(Edit::Tail(tail), "Slicing", says)?;
-                }
-                Mode::Stretch => {
-                    let on = !s.w.style().formants;
-                    let says = if on {
-                        "Formants held   •   For one voice at a time"
-                    } else {
-                        "Formants move with the pitch"
-                    };
-                    self.wave_warp(Edit::Formants(on), "Stretching", says)?;
-                }
-                _ => anyhow::bail!("Formants need Stretch mode, gap filling needs Slice"),
-            },
+            Key::Option(d) => {
+                let (edit, says) = stretch::option_edit(&s.w, d.into())?;
+                self.wave_warp(edit, "Stretching", says)?;
+            }
             Key::Grid(d) => {
                 self.wave.grid_step(i32::from(d));
+                self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Quantize => {
@@ -2358,6 +2440,7 @@ impl Studio {
             }
             Key::Next => self.wave_extend_next()?,
             Key::Zoom(d) => {
+                self.view_keep(tools::Editor::Audio, true);
                 let at = if (self.wave.start..self.wave.start + self.wave.span)
                     .contains(&self.wave.cursor)
                 {
@@ -2373,6 +2456,7 @@ impl Studio {
                 self.wave.clamp(s.limits);
             }
             Key::Whole => {
+                self.view_keep(tools::Editor::Audio, false);
                 self.wave.whole = true;
             }
             Key::Help => self.wave.help ^= true,

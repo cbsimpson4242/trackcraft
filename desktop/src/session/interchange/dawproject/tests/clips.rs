@@ -142,7 +142,9 @@ fn earlier_projects_return_exactly_after_their_first_edit() -> Result<()> {
     for (name, file) in crate::audio::stage_tests::files()? {
         let path = dir.path().join(name).with_extension("tcs");
         std::fs::write(&path, file)?;
-        let mut s = Session::open(&path)?;
+        let s = Session::open(&path)?;
+        // Curves over others are exchanged as what they come to, see `layers`.
+        let mut s = s.flattened().unwrap_or(s);
         s.use_phrases_everywhere()?;
         same(&s, &round(&s, dir.path(), |_| {}).context(name)?.session);
     }

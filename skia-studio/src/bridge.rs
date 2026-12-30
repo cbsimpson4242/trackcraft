@@ -2,13 +2,13 @@
 use crate::{
     session::{interchange::Fate, Session},
     studio::{
-        arrange, browser, clip,
+        arrange, browser, carried, clip,
         commands::Desk,
         controls::Sheet,
         curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
         pace, patch, piano, projects,
         roll::{self, Part},
-        sampler, windows,
+        sampler, tools, touch, windows,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +47,8 @@ pub enum Action {
     Curve,
     /// The automation page around the graph.
     Auto(envelope::Part),
+    /// The strips of tools and of snapping.
+    Hand(tools::Part),
     /// The arrangement around its clips, the panel at the left, the mixer, and
     /// the row of open projects.
     Arrange(arrange::Part),
@@ -56,6 +58,8 @@ pub enum Action {
     Piano(piano::Part),
     /// The window for drawn curves.
     Curves(curves::Part),
+    /// What is only there for fingers.
+    Touch(touch::Part),
     Tempo(pace::Part),
     /// What is around the panels where a program has several windows.
     Window(windows::Part),
@@ -103,6 +107,7 @@ pub enum Action {
     Roll(Part),          // piano roll
     Wave(clip::Part),    // audio clip editor
     Event(events::Part), // events inside a clip
+    Carried(carried::Part), // curves that notes and events carry
     FadeIn(usize, usize),
     FadeOut(usize, usize), // handles on a clip
     ScrollUp,

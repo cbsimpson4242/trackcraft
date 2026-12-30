@@ -35,7 +35,7 @@ fn busy() -> Result<(Session, Way, Way, u16, u16)> {
     let all = automation::list(&s, owner);
     let first = |f: &dyn Fn(&Param) -> bool| {
         all.iter()
-            .find(|p| p.past(a).is_some_and(f))
+            .find(|p| p.past(a).as_deref().is_some_and(f))
             .unwrap()
             .clone()
     };
@@ -44,7 +44,7 @@ fn busy() -> Result<(Session, Way, Way, u16, u16)> {
     for param in [cutoff, notes] {
         s.tracks[0].lane.curves.push(hold(param.clone(), 0.4));
         // One around the container and one that lives on the device itself.
-        let own = param.past(a).unwrap().clone();
+        let own = param.past(a).unwrap().into_owned();
         let home = match own {
             Param::Module { module, .. } => Home::Module(module),
             _ => Home::Notes(effect),

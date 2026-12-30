@@ -57,9 +57,11 @@ pub enum Part {
     Close,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Finger {
+pub(super) enum Finger {
     Letter(S),
     Pointer,
+    /// One of several on a touch screen.
+    Touch(crate::touch::Id),
 }
 /// Where the drawn keys are, shared by drawing and by the pointer.
 #[derive(Clone, Copy, Debug)]
@@ -80,7 +82,7 @@ impl Keys {
     pub fn last(&self) -> u8 {
         (self.low as u32 + self.octaves as u32 * 12).min(127) as u8
     }
-    fn whites(&self) -> f32 {
+    pub fn whites(&self) -> f32 {
         let all = (self.low..=self.last()).filter(|k| !black(*k)).count();
         all.max(1) as f32
     }
@@ -198,7 +200,7 @@ impl Piano {
     pub(super) fn drain(&mut self) -> impl Iterator<Item = (Instant, LiveMidi, usize)> {
         std::mem::take(&mut self.queue).into_iter()
     }
-    fn press(&mut self, finger: Finger, key: u8, velocity: u8) {
+    pub(super) fn press(&mut self, finger: Finger, key: u8, velocity: u8) {
         self.lift(finger);
         if self.latch && self.latched.contains(&key) {
             // Playing a latched note again ends it.
@@ -220,7 +222,20 @@ impl Piano {
             velocity,
         });
     }
-    fn lift(&mut self, finger: Finger) {
+    /// Whether this finger was the first on its key, and so has its note.
+    pub(super) fn leads(&self, finger: Finger, key: u8) -> bool {
+        self.down.iter().find(|d| d.1 == key).is_some_and(|d| d.0 == finger)
+    }
+    /// The pitch, timbre or pressure of one note that is held.
+    pub(super) fn express(&mut self, key: u8, lane: session::expression::Lane, value: i16) {
+        self.say(LiveMidi::Express {
+            channel: CHANNEL,
+            key,
+            lane,
+            value,
+        });
+    }
+    pub(super) fn lift(&mut self, finger: Finger) {
         let Some(i) = self.down.iter().position(|d| d.0 == finger) else {
             return;
         };
@@ -286,10 +301,11 @@ impl Piano {
 impl Studio {
     /// Height the panel takes above the status line.
     pub fn piano_room(&self) -> f32 {
-        match self.playing.panel && !self.windows.shared() {
+        let keys = match self.playing.panel && !self.windows.shared() {
             true => crate::workspace::PIANO,
             false => 0.,
-        }
+        };
+        keys + self.touch_strip()
     }
     /// Turn the letters into a piano, or back into shortcuts.
     pub fn piano_toggle(&mut self) -> Result<()> {
@@ -427,7 +443,7 @@ impl Studio {
         }
     }
     /// Have an output ready for the notes.
-    fn piano_ready(&mut self) {
+    pub(super) fn piano_ready(&mut self) {
         // Tests must not open a sound card.
         let shut = cfg!(test) || self.playing.mute;
         if shut || self.play.is_some() || self.midi.idle_cue.is_some() {
@@ -448,10 +464,10 @@ impl Studio {
             self.midi.listened();
         }
     }
-    fn piano_keys(&self) -> Option<Keys> {
-        let part = Action::Piano(Part::Keys);
-        let h = self.hits.iter().rfind(|h| h.action == part)?;
-        Some(self.piano_shape(h.x, h.y, h.w, h.h))
+    /// The key at a place, on the panel or on the page of keys.
+    fn piano_at(&self, x: f32, y: f32) -> Option<(u8, u8)> {
+        let all = [Action::Piano(Part::Keys), Action::Touch(touch::Part::Board)];
+        all.into_iter().find_map(|a| self.board_of(a)?.at(x, y))
     }
     pub fn piano_shape(&self, x: f32, y: f32, w: f32, h: f32) -> Keys {
         shape(&self.prefs.set, x, y, w, h)
@@ -459,7 +475,7 @@ impl Studio {
     pub(super) fn piano_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         match part {
             Part::Keys => {
-                let found = self.piano_keys().and_then(|k| k.at(x, y));
+                let found = self.piano_at(x, y);
                 if let Some((key, velocity)) = found {
                     self.piano_ready();
                     self.playing.press(Finger::Pointer, key, velocity);
@@ -477,7 +493,7 @@ impl Studio {
             Part::Close => self.piano_panel(),
         }
     }
-    fn say_key(&mut self, key: u8, velocity: u8) {
+    pub(super) fn say_key(&mut self, key: u8, velocity: u8) {
         let name = name(key);
         self.status = format!("{name}   •   Velocity {velocity}");
     }
@@ -487,7 +503,7 @@ impl Studio {
         let Some((_, now)) = held.copied() else {
             return false;
         };
-        let found = self.piano_keys().and_then(|k| k.at(x, y));
+        let found = self.piano_at(x, y);
         if let Some((_, velocity)) = found.filter(|f| f.0 == now) {
             self.playing.rise = Some(velocity);
         }

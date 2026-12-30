@@ -97,7 +97,7 @@ impl Unit {
         }
     }
     fn holds(self, l: Option<&Lane>, p: &Param) -> bool {
-        match (self, p) {
+        match (self, p.base()) {
             (Self::Instrument, p) => p.played(),
             (Self::NoteFx, Param::Notes { .. } | Param::NoteNode { .. })
             | (Self::Container, Param::Within { .. } | Param::Rig(_) | Param::Edge { .. })
@@ -206,7 +206,7 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
         .iter()
         .chain(clips.flat_map(|c| &c.curves))
         .collect();
-    let has = |f: fn(&Param) -> bool| curves.iter().any(|c| f(&c.param));
+    let has = |f: fn(&Param) -> bool| curves.iter().any(|c| f(c.param.base()));
     if l.depth != 0. || l.pan_depth != 0. || has(|p| matches!(p, Param::Tremolo | Param::AutoPan)) {
         out.push((Unit::Motion, true));
     }
@@ -229,7 +229,7 @@ pub fn of_bus(b: &routing::Bus) -> Vec<(Unit, bool)> {
     if b.effects != sound::Patch::default() {
         out.push((Unit::Sound, b.effects.enabled));
     }
-    let moves = |c: &automation::Curve| matches!(c.param, Param::Sidechain(_));
+    let moves = |c: &automation::Curve| matches!(c.param.base(), Param::Sidechain(_));
     if b.dynamics != Default::default() || b.curves.iter().any(moves) {
         out.push((Unit::Sidechain, b.dynamics.key != routing::Key::None));
     }

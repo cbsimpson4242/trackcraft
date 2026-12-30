@@ -43,7 +43,7 @@ pub fn x11_window(window: &sdl2::video::Window) -> Option<u64> {
         if known != sys::SDL_bool::SDL_TRUE || !x11 {
             return None;
         }
-        Some(info.info.x11.window as u64)
+        Some(info.info.x11.window)
     }
 }
 /// A chord by the numbers of X11, which are the characters themselves for most.

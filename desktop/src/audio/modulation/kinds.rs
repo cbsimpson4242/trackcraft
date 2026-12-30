@@ -403,6 +403,8 @@ const OFFERED: &[Spec] = &[
     ONE,
     time("Smooth", 5_000., 5.),
 ];
+/// How far any of the curves goes. It is only there for voices to know.
+const CARRIED: &[Spec] = &[lin("Reach", 0., 1., 1., Unit::Percent).fixed()];
 const SONG: &[Spec] = &[
     pick("Bars", count(64), 0),
     lin("Tempo from", 30., 300., 60., Unit::Number),
@@ -652,6 +654,11 @@ impl Kind {
                 "A value of its own for each stacked voice",
                 STACKED,
             ),
+            Kind::Carried => (
+                "Event curves",
+                "Curves that notes and events carry along",
+                CARRIED,
+            ),
             _ => return None,
         })
     }
@@ -716,7 +723,7 @@ impl Modulator {
         let is = |i: usize, v: f32| self.param(i) == v;
         match self.kind {
             Kind::Vibrato | Kind::After | Kind::Pitches | Kind::Count => true,
-            Kind::Channel | Kind::Voice | Kind::Stack => true,
+            Kind::Channel | Kind::Voice | Kind::Stack | Kind::Carried => true,
             Kind::Drawn => !is(6, 0.),
             Kind::Path => !is(11, 2.),
             Kind::Scan => is(7, 1.),
@@ -750,7 +757,7 @@ impl Modulator {
             Kind::Signal => two(4),
             Kind::Vibrato | Kind::Blend | Kind::Sets | Kind::Pitches => true,
             Kind::Channel | Kind::Voice | Kind::Voicing | Kind::Stack => true,
-            Kind::Hold | Kind::Select | Kind::Mix => true,
+            Kind::Hold | Kind::Select | Kind::Mix | Kind::Carried => true,
             _ => false,
         }
     }

@@ -85,6 +85,17 @@ impl Default for Sketch {
         }
     }
 }
+/// The tools in hand in a window: one for each editor. The lanes share that of
+/// the arrangement, and the piano roll has two switches for its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct InHand {
+    pub arrange: super::tools::Tool,
+    pub audio: super::tools::Tool,
+    pub curve: super::tools::Tool,
+    pub notes: super::roll::tools::Tool,
+    pub select: bool,
+}
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Glass {
     #[serde(default)]
@@ -97,6 +108,8 @@ pub struct Glass {
     pub help: Option<Reading>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Sketch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<InHand>,
     pub panels: Vec<Panel>,
 }
 /// What is kept with the settings.
@@ -212,6 +225,7 @@ fn built_in(id: &str) -> Option<Vec<Glass>> {
         piano: false,
         help: None,
         sketch: None,
+        tools: None,
         panels,
     };
     Some(all.into_iter().map(glass).collect())

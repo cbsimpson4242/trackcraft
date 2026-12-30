@@ -11,10 +11,13 @@ use super::{
     draw, frames, lerp, order, ranged, shape, soft, Hill, Kind, Lengths, Moment, Stage, State,
     Struck, FS, STAGE_EACH,
 };
-use crate::audio::{
-    automation::ease,
-    curves::modulated,
-    modular::dsp::{Blend, Table},
+use crate::{
+    audio::{
+        automation::ease,
+        curves::modulated,
+        modular::dsp::{Blend, Table},
+    },
+    session::carried::{Carry, Place, Trace},
 };
 
 /// What a track knows about a note besides its key and velocity.
@@ -68,6 +71,11 @@ pub(super) struct More {
     fresh: bool,
     /// On its way back through a loop.
     back: bool,
+    /// The curve of the note, how far it has come, and frames whose beats have
+    /// not been counted yet.
+    trace: Option<&'static Trace>,
+    run: Place,
+    ahead: f64,
 }
 impl Default for More {
     fn default() -> Self {
@@ -84,6 +92,9 @@ impl Default for More {
             high: false,
             fresh: false,
             back: false,
+            trace: None,
+            run: Place::default(),
+            ahead: 0.,
         }
     }
 }
@@ -505,6 +516,11 @@ impl State {
     pub fn supply(&mut self, value: f32) {
         self.more.aux[0] = value;
     }
+    /// Take on the curve that a note carries for a setting, by its number.
+    pub fn carry(&mut self, c: &Carry, setting: u32) {
+        self.more.trace = c.find(setting);
+        (self.more.run, self.more.ahead) = (c.place(), 0.);
+    }
     /// Take in where the song is: its share, the bars that have passed, the
     /// beats since the last change of tempo, beats a minute, and whether the
     /// song goes on at all and plays a fill.
@@ -630,6 +646,21 @@ impl State {
                 self.choose(channel, p[SIDES], dt, |k| {
                     p.get(k as usize).copied().unwrap_or(0.)
                 });
+            }
+            Kind::Carried => {
+                let Some(t) = self.more.trace else {
+                    self.level = self.more.aux[0];
+                    return;
+                };
+                let run = &mut self.more.run;
+                run.frames += dt as f64;
+                self.more.ahead += dt as f64;
+                // Where nobody knows the tempo, it is made up for at the next
+                // look.
+                if now.tempo > 0. {
+                    run.beats += now.gone(std::mem::take(&mut self.more.ahead));
+                }
+                self.level = t.at(*run);
             }
             Kind::Global => self.trail(ranged(2. * self.more.aux[0] - 1., p[1]), p[2], dt),
             Kind::Offered => {
@@ -1019,6 +1050,7 @@ impl State {
             Kind::Signal | Kind::Reshape | Kind::Global | Kind::Hold | Kind::Offered => {
                 each(self.level, &none)
             }
+            Kind::Carried => each(self.level, &none),
             Kind::Select | Kind::Mix | Kind::Compare | Kind::Toggle => each(self.level, &none),
             _ => return false,
         }

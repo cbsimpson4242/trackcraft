@@ -129,7 +129,9 @@ pub(super) struct MidiState {
     drifted: Option<Instant>,
     velocity: u8,
     length: usize,
-    grid: usize,
+    pub(super) grid: usize,
+    /// Ticks of the grid that all editors share, if `GRIDS` has none of them.
+    pub(super) step: Option<u32>,
     // Last note added, as (tick, key). Velocity and length also adjust it.
     pub(super) last: Option<(u32, u8)>,
     take: Option<Take>,
@@ -189,6 +191,7 @@ impl Default for MidiState {
             velocity: 96,
             length: 1,
             grid: 3,
+            step: None,
             last: None,
             take: None,
             target: 0,
@@ -852,6 +855,8 @@ impl Studio {
             }
             4 if d < 0 => {
                 self.midi.grid = cycle(self.midi.grid, GRIDS.len(), 1);
+                self.midi.step = None;
+                self.snap_follow(GRIDS[self.midi.grid].0);
                 self.status = format!("Quantize grid {}", GRIDS[self.midi.grid].1);
             }
             4 => {
@@ -1022,7 +1027,7 @@ impl Studio {
         self.hits.iter().find(found).copied()
     }
     /// Rectangle of the note grid as last drawn.
-    fn roll_grid(&self) -> Area {
+    pub(super) fn roll_grid(&self) -> Area {
         self.roll_part(Part::Grid).map_or(
             Area {
                 x: 0.,
@@ -1058,6 +1063,7 @@ impl Studio {
         if part != Part::Ruler {
             self.midi.until = None;
             self.midi.roll.press(part, area(hit), grid, x, y);
+            self.layers_follow();
             if !self.midi.roll.holding() {
                 return Ok(());
             }
@@ -1110,6 +1116,10 @@ impl Studio {
         if self.midi.until.is_none() {
             self.roll_voice(None, 0);
         }
+        if let Some((a, b)) = self.midi.roll.marked() {
+            self.midi.roll.release();
+            return self.notes_mark(a, b);
+        }
         let result = match self.midi.roll.release() {
             Some(edit) => self.roll_apply(edit),
             None => Ok(()),
@@ -1146,6 +1156,7 @@ impl Studio {
                 return self.curves_secondary(part, x, y);
             }
             Some(Action::Help(_)) => return Ok(()),
+            Some(Action::Carried(part)) => return self.carried_secondary(part, x, y),
             _ => return self.adjust_at(x, y, -1),
         };
         // The left button's gesture goes on.
@@ -1235,6 +1246,9 @@ impl Studio {
         if self.roll_drag().is_some() {
             return Ok(());
         }
+        if matches!(k, Key::Zoom(_) | Key::Fit) {
+            self.view_keep(tools::Editor::Notes, k != Key::Fit);
+        }
         let held = |d: &Drag| d.hit.action == Roll(Part::Keyboard);
         if !(k.held() && self.drag.as_ref().is_some_and(held)) {
             self.release()?;
@@ -1243,6 +1257,14 @@ impl Studio {
         match k {
             Key::Operators => return self.open_notefx(Page::Operators),
             Key::Effects => return self.open_notefx(Page::Devices),
+            // The lane comes back in the place of the curves for settings.
+            Key::Feel(roll::Way::Lane(_)) if std::mem::take(&mut self.carried.open) => {
+                self.carried.focus = false;
+                if let Some(says) = self.midi.roll.feel_says() {
+                    self.status = says;
+                    return Ok(());
+                }
+            }
             _ => {}
         }
         if let Key::Desk(act, d) = k {
@@ -1251,7 +1273,9 @@ impl Studio {
             }
         }
         let grid = self.roll_grid();
-        if let Some(edit) = self.midi.roll.key(k, grid)? {
+        let edit = self.midi.roll.key(k, grid)?;
+        self.layers_follow();
+        if let Some(edit) = edit {
             self.roll_apply(edit)?;
         }
         if self.midi.roll.holding() && self.drag.is_none() {
@@ -1273,7 +1297,9 @@ impl Studio {
         match k {
             Key::Grid(d) => {
                 self.midi.grid = cycle(self.midi.grid, GRIDS.len(), d as i32);
+                self.midi.step = None;
                 self.midi.roll.grid = GRIDS[self.midi.grid].0;
+                self.snap_follow(GRIDS[self.midi.grid].0);
                 self.status = format!("Grid {}", GRIDS[self.midi.grid].1);
             }
             Key::Locate => {
@@ -1330,6 +1356,7 @@ impl Studio {
         };
         if let Some(key) = heard {
             self.midi.until = Some(Instant::now() + Duration::from_millis(220));
+            let key = self.midi.roll.deck().real(key);
             self.roll_voice(Some(key), self.midi.velocity);
         }
         Ok(())
@@ -1338,7 +1365,7 @@ impl Studio {
     fn roll_says(&self) -> String {
         let roll = &self.midi.roll;
         let (tick, key) = roll.cursor;
-        let name = session::key::note_name(key, roll.key_at(tick));
+        let name = roll.row_name(key, tick);
         let mut out = format!("{name} at {}", roll.meters.place(tick));
         let here = roll
             .notes()
@@ -1359,6 +1386,14 @@ impl Studio {
     }
     /// Move the playhead to a tick of the open clip, in its first round.
     fn roll_locate(&mut self, tick: f64) -> Result<()> {
+        let at = self.roll_frame(tick)?;
+        self.finish_write();
+        self.cursor = at;
+        self.midi.roll.playhead = Some(tick);
+        Ok(())
+    }
+    /// Where a tick of the open clip is heard in the arrangement.
+    pub(super) fn roll_frame(&self, tick: f64) -> Result<u64> {
         const ELSEWHERE: &str = "This clip does not play that position";
         let t = self.sheet_track().context("Select a track")?;
         let slot = matches!(
@@ -1384,15 +1419,10 @@ impl Studio {
         let selected = t.lane.clips.get(self.now.clip);
         let mates = t.lane.clips.iter();
         let mates = mates.filter(|c| selected.is_some_and(|own| own.shares(c)));
-        let at = own
-            .into_iter()
+        own.into_iter()
             .chain(mates)
             .find_map(place)
-            .context(ELSEWHERE)?;
-        self.finish_write();
-        self.cursor = at;
-        self.midi.roll.playhead = Some(tick);
-        Ok(())
+            .context(ELSEWHERE)
     }
     fn roll_scrub(&mut self, x: f32) {
         let grid = self.roll_grid();
@@ -1421,7 +1451,9 @@ impl Studio {
     }
     /// Modifier keys, read before each event.
     pub fn modifiers(&mut self, shift: bool, ctrl: bool, alt: bool) {
-        let mods = roll::Mods { shift, ctrl, alt };
+        let (shift, ctrl, alt) = self.touch_mods((shift, ctrl, alt));
+        let mut mods = roll::Mods { shift, ctrl, alt };
+        self.tool_mask(&mut mods);
         if self.midi.roll.mods == mods {
             return;
         }
@@ -1448,7 +1480,14 @@ impl Studio {
         }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(p)) if !matches!(p, Part::Do(_)) => p,
+            Some(Action::Carried(_)) => Part::Feel,
             Some(Grid(part)) => return self.grid_wheel(part, across, up),
+            Some(a @ Action::Hand(tools::Part::Strip)) if up != 0. => {
+                if let Some(hit) = self.hit(x, y).filter(|h| h.action == a) {
+                    self.strip_wheel(hit, x, up);
+                }
+                return Ok(());
+            }
             Some(Action::Patch(part)) => {
                 self.patch_wheel(part, x, y, across, up);
                 return Ok(());
@@ -1458,8 +1497,11 @@ impl Studio {
             _ => return self.action(if up > 0. { ZoomIn } else { ZoomOut }),
         };
         let grid = self.roll_grid();
+        let m = self.midi.roll.mods;
+        if (m.ctrl && !m.alt && !m.shift) || (part == Part::Ruler && !m.alt) {
+            self.view_keep(tools::Editor::Notes, true);
+        }
         let roll = &mut self.midi.roll;
-        let m = roll.mods;
         let lanes = matches!(part, Part::Velocity | Part::Release | Part::Feel);
         let time = lanes || part == Part::TimeBar || m.shift;
         let mut sideways = across;
@@ -1485,10 +1527,12 @@ impl Studio {
         Ok(())
     }
     pub(super) fn roll_show_selection(&mut self) {
+        self.view_keep(tools::Editor::Notes, false);
         let grid = self.roll_grid();
         self.midi.roll.show_picked(grid);
     }
     pub(super) fn roll_pinch(&mut self, factor: f64, x: f32) {
+        self.view_keep(tools::Editor::Notes, true);
         let grid = self.roll_grid();
         self.midi.roll.zoom(grid, factor, x);
         self.midi.roll.follow = false;
@@ -1649,7 +1693,7 @@ impl Studio {
     }
     /// The master fader, moved by a control.
     pub(super) fn midi_master(&mut self, v: f32) -> Result<()> {
-        let fresh = self.midi.gesture != Some((self.now.id, Target::Master));
+        let fresh = self.midi.gesture != Some((self.now.id, Target::Master)) && !self.touch_joins();
         let base = (fresh || self.saved == self.now.id).then(|| self.now.clone());
         self.now.session.master = v.clamp(0., 1.5);
         if let Some(base) = base {
@@ -1962,7 +2006,8 @@ impl Studio {
             return Ok(());
         }
         let gesture = Some((self.now.id, owner, param.clone()));
-        let fresh = self.midi.moved != gesture || self.saved == self.now.id;
+        let fresh = self.midi.moved != gesture && !self.touch_joins();
+        let fresh = fresh || self.saved == self.now.id;
         let base = fresh.then(|| self.now.clone());
         auto::write(&mut self.now.session, owner, &param, v)?;
         if let Some(base) = base {
@@ -2003,6 +2048,15 @@ impl Studio {
         Ok(())
     }
 
+    /// Begin a step of its own with the next move, or be heard as soon as `soon`
+    /// says instead of after the last one.
+    pub(super) fn param_rest(&mut self, soon: Option<Instant>) {
+        match soon {
+            Some(_) if self.midi.rebuild_at.is_some() => self.midi.rebuild_at = soon,
+            Some(_) => {}
+            None => (self.midi.moved, self.midi.gesture) = (None, None),
+        }
+    }
     /// Hand the new value of a sound device or patch module to a running mix.
     fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
         use audio::routing::Place;

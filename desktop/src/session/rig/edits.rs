@@ -37,7 +37,7 @@ fn unlead(outer: &mut Vec<Curve>, id: u16, inner: Vec<Curve>) {
         })
         .collect();
     // Those that were there keep their places.
-    outer.retain_mut(|c| match &c.param {
+    outer.retain_mut(|c| match c.param.base() {
         Param::Within { cell, .. } if *cell == id => {
             let at = inner.iter().position(|x| x.param == c.param);
             at.map(|i| *c = inner.remove(i)).is_some()
@@ -58,6 +58,8 @@ impl Lane {
     /// What gets none goes. Returns how many were lost.
     pub fn readdress(&mut self, to: &dyn Fn(&Param) -> Option<Param>) -> usize {
         let mut lost = 0;
+        // What is laid over a setting goes where that goes.
+        let to = |p: &Param| p.through(to);
         let mut turn = |p: &mut Param| match to(p) {
             Some(new) => {
                 *p = new;
@@ -76,13 +78,19 @@ impl Lane {
         for m in &mut self.modulation.list {
             m.routes.retain_mut(|r| turn(&mut r.to));
         }
-        lost
+        let gone = std::cell::Cell::new(0);
+        self.rename_carried(|p| {
+            let new = to(p).map(|new| *p = new).is_some();
+            gone.set(gone.get() + !new as usize);
+            new
+        });
+        lost + gone.get()
     }
 }
 /// How an address changes when what was behind one way is behind another.
 fn moved(p: &Param, from: Way, to: Way) -> Option<Param> {
     Some(match p.past(from) {
-        Some(p) => p.clone().under(to),
+        Some(p) => p.into_owned().under(to),
         None => p.clone(),
     })
 }
@@ -123,6 +131,8 @@ impl Track {
         let Self { mut lane, bank, .. } = inner;
         unlead(&mut new.lane.curves, id, std::mem::take(&mut lane.curves));
         new.lane.strands.unlead(id, std::mem::take(&mut lane.strands));
+        let carries = new.lane.carries().next().is_some();
+        let carried = carries.then(|| lane.all_carried());
         let clips = std::mem::take(&mut lane.clips);
         for (to, from) in new.lane.clips.iter_mut().zip(clips) {
             unlead(&mut to.curves, id, from.curves);
@@ -132,6 +142,11 @@ impl Track {
             if let (Some(to), Some(from)) = (to, from) {
                 unlead(&mut to.curves, id, from.curves);
             }
+        }
+        // Notes and events are those of the track, with what has become of the
+        // curves that they carry into the chain.
+        if let Some(inner) = carried {
+            new.lane.unlead_carried(id, inner);
         }
         // What it only had from around it.
         let (q, old) = (lane.sequence.as_mut(), was.sequence.as_ref());

@@ -134,6 +134,7 @@ fn a_chord_and_its_stacks_are_spread_apart() {
             key: 60.,
             velocity: 0.5,
             seed: 9,
+            carry: Default::default(),
         };
         s.strike(m.kind, &m.params, &note, 7);
         s.tell(Tag {

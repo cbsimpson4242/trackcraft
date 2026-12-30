@@ -820,3 +820,10 @@ impl Studio {
         }
     }
 }
+/// Where a node has its curve or pad, and the corner of the node.
+pub(super) fn drawn_area(p: &Patch, id: u16) -> Option<(Area, (f32, f32))> {
+    let i = p.index_of(id)?;
+    let at = places(p)[i];
+    let a = shape(p.nodes[i].kind).curve?;
+    Some((a, (at[0] as f32 * GRID, at[1] as f32 * GRID)))
+}

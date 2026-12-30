@@ -303,7 +303,8 @@ impl Screens {
     /// The window an event is about, with its scale and size. One that is
     /// clicked, typed into or dropped on gets the keys.
     pub fn aim(&mut self, app: &mut Studio, e: &Event) -> (u32, f32, f32, f32) {
-        let at = e.get_window_id().and_then(|id| self.at(id));
+        let own = e.get_window_id().or_else(|| crate::touch::feed::window(e));
+        let at = own.and_then(|id| self.at(id));
         let focus = app.window_focus();
         let g = match at {
             Some(k) => &self.list[k],
@@ -317,6 +318,7 @@ impl Screens {
             Event::KeyDown { .. }
                 | Event::TextInput { .. }
                 | Event::MouseButtonDown { .. }
+                | Event::FingerDown { .. }
                 | Event::DropFile { .. }
                 | Event::Window {
                     win_event: WindowEvent::FocusGained,
@@ -331,6 +333,16 @@ impl Screens {
             app.windows_screens(displays(&self.video));
         }
         (g.id, g.view.scale, g.view.width, g.view.height)
+    }
+    /// Tell how large the window is that fingers are on, and a millimetre of it.
+    /// Returns its size in units of the interface.
+    pub fn glass(&self, app: &mut Studio, id: u32) -> (f32, f32) {
+        let own = self.list.iter().find(|g| g.id == id);
+        let g = own.unwrap_or(&self.list[0]);
+        app.touch_window(g.view.width, g.view.height);
+        let dots = app.touch_dots();
+        app.touch_density(crate::touch::feed::density(&g.window, dots, g.view.sx));
+        (g.view.width, g.view.height)
     }
     /// The window as SDL knows it.
     pub fn sdl(&self, id: u32) -> &Window {

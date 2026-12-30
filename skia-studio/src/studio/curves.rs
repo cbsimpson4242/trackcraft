@@ -869,6 +869,25 @@ impl Studio {
             Part::Canvas => self.curves_grab(x, y),
         }
     }
+    /// Give the keys to the point nearest to a place, without changing it.
+    pub(in crate::studio) fn curves_near(&mut self, x: f32, y: f32) {
+        let (Some(f), Some((d, limits))) = (self.curves_frame(), self.curves_shown()) else {
+            return;
+        };
+        let far = |p: &crate::audio::curves::Dot| {
+            let (px, py) = f.spot(p.at, p.level);
+            (px - x).hypot(py - y)
+        };
+        let all = d.points.iter().enumerate().map(|(i, p)| (i, far(p)));
+        let near = all.min_by(|a, b| a.1.total_cmp(&b.1)).map(|n| n.0);
+        let at = match limits.even {
+            true => Some(under(&d, limits, f.read(x, y).0)),
+            false => near,
+        };
+        if let Some(b) = &mut self.desk.board {
+            (b.at, b.listing) = (at.unwrap_or(b.at), false);
+        }
+    }
     fn curves_grab(&mut self, x: f32, y: f32) -> Result<()> {
         self.editable()?;
         self.curves_follow();

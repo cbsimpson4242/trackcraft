@@ -16,6 +16,8 @@ use crate::audio::wavetable::Own;
 use session::preset;
 use std::{collections::HashMap, fs, sync::OnceLock};
 
+#[path = "patch/fingers.rs"]
+mod fingers;
 #[path = "patch/marks.rs"]
 mod marks;
 pub use marks::{

@@ -10,10 +10,14 @@ mod paint;
 mod screens;
 #[allow(dead_code, unused_imports)]
 mod session;
+#[path = "../../skia-studio/src/stop.rs"]
+mod stop;
 #[path = "../../skia-studio/src/studio.rs"]
 mod studio;
 #[path = "../../skia-studio/src/theme.rs"]
 mod theme;
+#[path = "../../skia-studio/src/touch.rs"]
+mod touch;
 #[path = "../../skia-studio/src/workspace.rs"]
 mod workspace;
 use anyhow::{anyhow, Context, Result};
@@ -177,6 +181,8 @@ fn run() -> Result<()> {
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     app.help_welcome();
+    touch::feed::prepare();
+    stop::listen();
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();
@@ -199,8 +205,11 @@ fn run() -> Result<()> {
     .map(|k| Cursor::from_system(k).ok());
     let mut current = 0;
     let mut pump = sdl.event_pump().map_err(|e| anyhow!(e))?;
+    touch::feed::listen();
     let mut redraw = true;
     let mut last = Instant::now();
+    let mut script = touch::replay::Replay::wanted();
+    let mut ending = false;
     let text_input = video.text_input();
     text_input.stop();
     // The last key was a shortcut, whatever is held by the time its text comes.
@@ -217,12 +226,25 @@ fn run() -> Result<()> {
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             let often = app.busy() || app.in_session();
-            if let Some(e) = pump.wait_event_timeout(if often { 50 } else { 350 }) {
+            let most = if often { 50 } else { 350 };
+            let script = script.as_ref().map(|s| s.rest(touch::feed::now()).as_millis() as u32);
+            if let Some(e) = pump.wait_event_timeout(script.unwrap_or(most).clamp(1, most)) {
                 events.push(e)
             }
         }
         events.extend(pump.poll_iter());
         redraw |= screens.measure(&mut app);
+        let focus = app.window_focus();
+        let glass = screens.glass(&mut app, focus);
+        if let Some(s) = &mut script {
+            for c in s.due(touch::feed::now()) {
+                redraw = true;
+                if !touch::replay::push(&c, glass) {
+                    let r = app.touch(c);
+                    report(&mut app, r);
+                }
+            }
+        }
         for e in events {
             redraw = true;
             let (id, scale, width, height) = screens.aim(&mut app, &e);
@@ -232,12 +254,19 @@ fn run() -> Result<()> {
                 m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD),
                 m.intersects(Mod::LALTMOD | Mod::RALTMOD),
             );
+            let fed = touch::feed::read(&e, (width, height), touch::feed::screen);
+            if let sdl2::event::Event::FingerDown { .. } = e {
+                screens.glass(&mut app, id);
+            }
+            app.touch_heard(&e, fed);
             let r = match e {
                 // The panels of another window come back to the main one.
                 Event::Window {
                     win_event: WindowEvent::Close,
                     ..
                 } if id != app.window_ids()[0] => app.window_close(id),
+                _ if fed == touch::feed::Fed::Nothing => Ok(()),
+                _ if matches!(fed, touch::feed::Fed::Contact(_)) => app.touch_fed(fed),
                 Event::Quit { .. }
                 | Event::Window {
                     win_event: WindowEvent::Close,
@@ -353,6 +382,8 @@ fn run() -> Result<()> {
                 } => {
                     if matches!(e, Event::Window { .. }) {
                         app.piano_blur();
+                        let r = app.touch_lost();
+                        report(&mut app, r);
                     }
                     sdl.mouse().capture(false);
                     app.window_release()
@@ -365,21 +396,33 @@ fn run() -> Result<()> {
             // Without a clipboard the words stay in this program.
             let _ = video.clipboard().set_clipboard_text(&text);
         }
+        ending |= stop::asked();
+        if ending {
+            match app.stop() {
+                Ok(true) => break,
+                // Something is being written, and will be done soon.
+                Ok(false) => {}
+                Err(e) => {
+                    // The next signal ends it all the same.
+                    ending = false;
+                    report(&mut app, Err(e));
+                    redraw = true;
+                }
+            }
+        }
         if app.finished() {
             break;
         }
         app.window_under();
         let cursor = match app.hover {
-            _ if app.roll_pointer().or(app.wave_pointer()).is_some() => {
-                match app.roll_pointer().or(app.wave_pointer()) {
-                    Some(Pointer::Hand) => 1,
-                    Some(Pointer::Resize) => 2,
-                    Some(Pointer::Level) => 3,
-                    Some(Pointer::Move) => 4,
-                    Some(Pointer::Draw) => 5,
-                    Some(Pointer::Arrow) | None => 0,
-                }
-            }
+            _ if app.any_pointer().is_some() => match app.any_pointer() {
+                Some(Pointer::Hand) => 1,
+                Some(Pointer::Resize) => 2,
+                Some(Pointer::Level) => 3,
+                Some(Pointer::Move) => 4,
+                Some(Pointer::Draw) => 5,
+                Some(Pointer::Arrow) | None => 0,
+            },
             Some(
                 Action::Left(..)
                 | Action::Right(..)
@@ -431,6 +474,8 @@ fn run() -> Result<()> {
             current = cursor;
         }
         redraw |= app.animating() || app.busy() || app.in_session();
+        let r = app.touch_tick(touch::feed::now());
+        report(&mut app, r);
         let r = app.tick();
         report(&mut app, r);
         if !redraw {
