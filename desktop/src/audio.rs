@@ -2122,28 +2122,28 @@ impl Capture {
 }
 
 /// Frames of a take between moments when all of it can be read.
-const FLUSH: u32 = 2048;
+const FLUSH: u64 = 2048;
 struct TakeFile<'a> {
     file: &'a File,
-    wav: WavWriter<BufWriter<&'a File>>,
+    wav: session::wave::Writer,
     /// Most frames to keep.
     limit: u64,
     stats: &'a Stats,
 }
 impl TakeFile<'_> {
     fn put(&mut self, [l, r]: Frame) -> Result<()> {
-        if u64::from(self.wav.duration()) >= self.limit {
+        if self.wav.frames() >= self.limit {
             // Keep what fits. The queue still drains, so the take ends whole.
             self.stats.full.store(true, Relaxed);
             return Ok(());
         }
         self.wav.write_sample(l)?;
         self.wav.write_sample(r)?;
-        if self.wav.duration().is_multiple_of(FLUSH) {
+        if self.wav.frames().is_multiple_of(FLUSH) {
             // The launcher may already be playing the start of this take.
             self.wav.flush()?;
         }
-        if self.wav.duration().is_multiple_of(RATE) {
+        if self.wav.frames().is_multiple_of(RATE.into()) {
             self.wav.flush()?;
             self.file.sync_data()?;
         }
@@ -2161,7 +2161,7 @@ fn write_take(
 ) -> Result<()> {
     let mut out = TakeFile {
         limit,
-        wav: WavWriter::new(BufWriter::new(&file), session::spec())?,
+        wav: session::wave::Writer::steady(file.try_clone()?)?,
         file: &file,
         stats,
     };

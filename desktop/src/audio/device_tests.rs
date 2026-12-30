@@ -8,13 +8,18 @@ use tempfile::tempdir;
 /// Counts what the current thread allocates, to hold callbacks to none.
 struct Counted;
 thread_local!(static ALLOCATIONS: Cell<u64> = const { Cell::new(0) });
+thread_local!(static LARGEST: Cell<usize> = const { Cell::new(0) });
 fn count() {
     let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+}
+fn weigh(size: usize) {
+    let _ = LARGEST.try_with(|n| n.set(n.get().max(size)));
 }
 // SAFETY: every call goes to the system allocator unchanged.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count();
+        weigh(layout.size());
         System.alloc(layout)
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
@@ -23,6 +28,7 @@ unsafe impl GlobalAlloc for Counted {
     }
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         count();
+        weigh(size);
         System.realloc(p, layout, size)
     }
 }
@@ -32,6 +38,12 @@ pub(crate) fn allocations(f: impl FnOnce()) -> u64 {
     let before = allocated();
     f();
     allocated() - before
+}
+/// The largest block that this thread asks for in the meantime.
+pub(crate) fn largest(f: impl FnOnce()) -> usize {
+    LARGEST.set(0);
+    f();
+    LARGEST.get()
 }
 /// What this thread has allocated so far.
 pub(super) fn allocated() -> u64 {
@@ -664,9 +676,9 @@ fn a_project_from_the_64_track_build_opens_and_sounds_the_same() -> Result<()> {
 }
 
 #[test]
-fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
+fn a_whole_day_is_playable_to_the_last_frame() -> Result<()> {
     let end = session::MAX_FRAMES;
-    assert_eq!(end, RATE as u64 * 3600 * 12);
+    assert_eq!(end, RATE as u64 * 3600 * 24);
     let mut s = song(5_000, noise)?;
     s.timing(session::Marker {
         frame: end - 9_000,
@@ -709,8 +721,8 @@ fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
     let over = dir.path().join("over.tcs");
     s.save(&over, false)?;
     assert!(Session::open(&over).is_err());
-    // A mix and its stems may last as long as the arrangement. A bounce becomes
-    // a source, so it keeps the limit of a source.
+    // A mix and its stems may last as long as the arrangement. So may a bounce,
+    // as a source holds as much.
     s.tracks[0].lane.clips[0].start = end - 5_000;
     let stop = mastering::Progress::default();
     stop.cancel();
@@ -727,14 +739,13 @@ fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
         let e = mastering::render_stems(&s, &path, opts, &stop).unwrap_err();
         assert!(e.to_string().contains("length limit"), "{e:#}");
     }
-    let e = mastering::bounce(&s, 0).err().unwrap();
-    assert!(e.to_string().contains("three hours"), "{e:#}");
+    const { assert!(session::MAX_MEDIA >= session::MAX_FRAMES) };
     Ok(())
 }
 
 #[test]
-#[ignore = "renders twelve hours twice"]
-fn the_end_of_twelve_hours_exports_as_it_plays() -> Result<()> {
+#[ignore = "renders a whole day twice"]
+fn the_end_of_a_whole_day_exports_as_it_plays() -> Result<()> {
     let end = session::MAX_FRAMES;
     let mut s = song(5_000, noise)?;
     s.tracks[0].lane.clips[0].start = end - 5_000;

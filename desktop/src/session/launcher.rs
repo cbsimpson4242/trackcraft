@@ -10,7 +10,6 @@ use super::{
 use crate::audio::{automation, Launch};
 use std::{
     borrow::Cow,
-    io::{Seek, SeekFrom},
 };
 
 /// Scenes a project shows until some are added or removed.
@@ -666,8 +665,8 @@ pub(super) fn splice(
         "Invalid splice"
     );
     let temp = NamedTempFile::new()?;
-    let mut out = BufWriter::with_capacity(1 << 16, temp.as_file());
-    let data = old.copy(keep, &mut out)?;
+    let mut out = wave::Writer::new(temp.reopen()?, keep)?;
+    old.copy(keep, &mut out)?;
     let mut peaks = old.peaks[..(keep / PEAK as u64) as usize].to_vec();
     let mut at = keep as usize * 2;
     // The last window of a finished file already covers its shorter rest.
@@ -678,7 +677,7 @@ pub(super) fn splice(
     };
     fill(&mut |x| {
         ensure!(x.is_finite(), "Non-finite sample in audio");
-        out.write_all(&x.to_le_bytes())?;
+        out.write_sample(x)?;
         peak = peak.max(x.abs());
         at += 1;
         if at.is_multiple_of(window) {
@@ -693,16 +692,9 @@ pub(super) fn splice(
     let frames = at as u64 / 2;
     ensure!(
         at.is_multiple_of(2) && (1..=MAX_MEDIA).contains(&frames),
-        "A track holds up to three hours of audio"
+        media::LONG
     );
-    let size = |bytes: u64| u32::try_from(bytes).context("Track audio is too large");
-    let bytes = data + frames * 8;
-    out.seek(SeekFrom::Start(4))?;
-    out.write_all(&size(bytes - 8)?.to_le_bytes())?;
-    out.seek(SeekFrom::Start(data - 4))?;
-    out.write_all(&size(frames * 8)?.to_le_bytes())?;
-    out.flush()?;
-    drop(out);
+    let (bytes, _) = out.finalize()?;
     let path = temp.path().to_owned();
     Ok(Media {
         path,
@@ -757,20 +749,22 @@ impl Track {
     /// file. Frames the file does not have are silent.
     pub fn append_take(&self, path: &Path, skip: i64, len: u64) -> Result<Self> {
         ensure!(!self.takes_notes(), "This track records notes");
-        let mut wav = WavReader::open(path)?;
-        ensure!(wav.spec() == spec(), "Unexpected take format");
+        let found = wave::open(path).context("Unexpected take format")?;
         let lead = (-skip).clamp(0, len as i64) as u64;
         let first = skip.max(0) as u64;
-        let count = u64::from(wav.duration())
+        let count = found
+            .frames
             .saturating_sub(first)
             .min(len - lead);
-        if count > 0 {
-            wav.seek(first as u32)?;
-        }
+        let mut wav = media::Reader::plain(found);
         let media = splice(&self.media, self.media.frames, |write| {
             (0..lead * 2).try_for_each(|_| write(0.))?;
-            for x in wav.samples::<f32>().take(count as usize * 2) {
-                write(x?)?;
+            let mut block = vec![0f32; 1 << 13];
+            for at in (0..count).step_by(block.len() / 2) {
+                let n = (count - at).min(block.len() as u64 / 2) as usize;
+                let block = &mut block[..n * 2];
+                wav.read(first + at, block)?;
+                block.iter().try_for_each(|x| write(*x))?;
             }
             (0..(len - lead - count) * 2).try_for_each(|_| write(0.))
         })?;

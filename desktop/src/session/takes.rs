@@ -909,7 +909,7 @@ impl Track {
         ensure!(!self.takes_notes(), "This track records notes");
         ensure!(
             self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let at = self.media.frames;
         let mut out = Build::new(&self.media, at);
@@ -930,7 +930,7 @@ impl Track {
         ensure!(!self.takes_notes(), "This track records notes");
         ensure!(
             len > 0 && self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let lead = (-skip).clamp(0, len as i64) as u64;
         let first = skip.max(0) as u64;

@@ -223,7 +223,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     let list = dir.join(PROJECT);
     ensure!(list.is_file(), "This folder holds no TrackCraft project");
     ensure!(
-        list.metadata()?.len() <= MAX_HEADER * 4,
+        list.metadata()?.len() <= crate::session::head::MAX_HEADER * 4,
         "The project description is too large"
     );
     let folder: Folder = serde_json::from_slice(&fs::read(&list)?).context("project.json")?;
@@ -257,7 +257,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         let made = decode::decode(&file, Default::default(), progress).context(name.clone())?;
         let media = made.parts[0].media.clone();
         // A plain file of ours has eight bytes for each frame and a head.
-        let frames = bytes.saturating_sub(media::header(0)?.len() as u64) / 8;
+        let frames = wave::frames_in(bytes)?;
         ensure!(
             media.frames == frames,
             "{name} has {} frames instead of {frames}. Its length must stay",

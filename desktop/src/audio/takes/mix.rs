@@ -20,7 +20,7 @@ pub struct Done {
     /// The first performance frame in it, and how many there are.
     pub start: u64,
     pub frames: u64,
-    /// The same sound for the project, which holds up to three hours.
+    /// The same sound for the project, which holds up to 24 hours.
     pub tape: session::takes::Tape,
     /// Where silence stands in for what the disk was too slow for, counted
     /// from the start.

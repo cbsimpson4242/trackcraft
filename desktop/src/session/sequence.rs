@@ -1249,14 +1249,8 @@ fn patch(
     if to <= from {
         return Ok(None);
     }
-    let mut reader = WavReader::open(&old.path)?;
-    ensure!(
-        reader.spec() == spec() && u64::from(reader.duration()) == old.frames,
-        "Sequence audio changed on disk"
-    );
-    // The samples start where the header ends.
-    reader.seek(0)?;
-    let data = reader.into_inner().stream_position()?;
+    let wave::Opened { data, frames, .. } = wave::open(&old.path)?;
+    ensure!(frames == old.frames, "Sequence audio changed on disk");
     let temp = NamedTempFile::new()?;
     std::fs::copy(&old.path, temp.path())?;
     let mut out = BufWriter::new(File::options().write(true).open(temp.path())?);

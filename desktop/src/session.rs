@@ -34,6 +34,7 @@ pub mod folders;
 pub mod follow;
 #[allow(dead_code)] // Classic plays them but has no page for them.
 pub mod globals;
+mod head;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
 pub mod interchange;
@@ -78,6 +79,7 @@ mod timing;
 pub mod transfer;
 #[cfg(test)]
 mod warp_tests;
+pub(crate) mod wave;
 #[cfg(test)]
 pub use edits::pattern;
 pub use media::{Frames, Reader};
@@ -104,11 +106,12 @@ pub const MAX_TRACKS: usize = 4096;
 /// 256 of them read the number of a group as one byte and refuse a higher one,
 /// just as they refuse levels for more groups than that.
 pub const MAX_GROUPS: usize = 4096;
-/// Longest arrangement.
-pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 12;
-/// Longest audio one track can hold. A WAV file counts its bytes in 32 bits,
-/// which stereo float at 48 kHz fills after three hours and six minutes.
-pub const MAX_MEDIA: u64 = RATE as u64 * 3600 * 3;
+/// Longest arrangement: a whole day.
+pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 24;
+/// Longest audio one track can hold, which is as long as an arrangement. Past
+/// three hours and six minutes the files have another form, see `wave`. Builds
+/// that knew three hours refuse a longer one by its size in the header.
+pub const MAX_MEDIA: u64 = MAX_FRAMES;
 const MAGIC: &[u8; 8] = b"TCSTUD01";
 /// A project whose clips have notes of their own. Earlier versions cannot read
 /// that, and say so when they see this. Later forms count on.
@@ -117,7 +120,6 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
-const MAX_HEADER: u64 = 32 << 20;
 
 pub fn spec() -> WavSpec {
     WavSpec {
@@ -531,28 +533,28 @@ impl Track {
 }
 
 fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
-    let mut reader = WavReader::open(path)?;
-    let frames = u64::from(reader.duration());
+    let found = wave::open(path)?;
+    let frames = found.frames;
     ensure!(
-        reader.spec() == spec() && (1..=MAX_MEDIA).contains(&frames),
+        (1..=MAX_MEDIA).contains(&frames),
         "Invalid or empty 48 kHz stereo media"
     );
-    let mut peaks = Vec::new();
-    let mut peak = 0f32;
-    let mut count = 0;
-    for sample in reader.samples::<f32>() {
-        let x = sample?;
-        ensure!(x.is_finite(), "Non-finite sample in audio");
-        peak = peak.max(x.abs());
-        count += 1;
-        if count % (PEAK * 2) == 0 {
-            peaks.push(peak);
-            peak = 0.;
+    // Before there is any room for so much of it.
+    ensure!(found.whole()?, "Incomplete stereo audio");
+    let mut reader = media::Reader::plain(found);
+    let mut peaks = Vec::with_capacity(frames.div_ceil(PEAK as u64) as usize);
+    let mut block = vec![0f32; PEAK * 2 * 16];
+    for at in (0..frames).step_by(block.len() / 2) {
+        let n = (frames - at).min(block.len() as u64 / 2) as usize;
+        let block = &mut block[..n * 2];
+        reader.read(at, block)?;
+        for window in block.chunks(PEAK * 2) {
+            ensure!(
+                window.iter().all(|x| x.is_finite()),
+                "Non-finite sample in audio"
+            );
+            peaks.push(window.iter().fold(0f32, |p, x| p.max(x.abs())));
         }
-    }
-    ensure!(count as u64 == frames * 2, "Incomplete stereo audio");
-    if count % (PEAK * 2) != 0 {
-        peaks.push(peak);
     }
     Ok(Media {
         path: path.into(),
@@ -567,10 +569,10 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
 
 pub(crate) fn create(
     name: String,
-    fill: impl FnOnce(&mut WavWriter<BufWriter<&File>>) -> Result<()>,
+    fill: impl FnOnce(&mut wave::Writer) -> Result<()>,
 ) -> Result<Track> {
     let temp = NamedTempFile::new()?;
-    let mut wav = WavWriter::new(BufWriter::new(temp.as_file()), spec())?;
+    let mut wav = wave::Writer::new(temp.reopen()?, 0)?;
     fill(&mut wav)?;
     wav.finalize()?;
     let path = temp.path().to_owned();
@@ -804,18 +806,16 @@ impl Session {
     /// The bytes of the project file.
     fn write_to<W: Write>(&self, out: &mut W) -> Result<()> {
         let (manifest, banked, states) = self.manifest();
-        let header = serde_json::to_vec(&manifest)?;
         ensure!(
-            header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
-            "Edit list too large"
+            self.tracks.len() <= MAX_TRACKS,
+            "A project holds up to {MAX_TRACKS} tracks"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,
         })?;
-        out.write_all(&(header.len() as u64).to_le_bytes())?;
-        out.write_all(&header)?;
+        head::write(&manifest, out)?;
         for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
             ensure!(t.media.store(out)? == *bytes, "Media changed during save");
         }
@@ -828,7 +828,9 @@ impl Session {
 
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(path.is_file(), "Select a regular .tcs project file");
-        let mut input = BufReader::new(File::open(path)?);
+        let file = File::open(path)?;
+        let left = file.metadata()?.len().saturating_sub(8);
+        let mut input = BufReader::new(file);
         let mut buf = [0; 8];
         input.read_exact(&mut buf)?;
         if &buf == b"TRKCRF01" {
@@ -842,12 +844,7 @@ impl Session {
             [MAGIC, PHRASED, EVENTED].contains(&&buf),
             "Not a TrackCraft desktop session"
         );
-        input.read_exact(&mut buf)?;
-        let size = u64::from_le_bytes(buf);
-        ensure!(size <= MAX_HEADER, "Manifest too large");
-        let mut header = vec![0; size as usize];
-        input.read_exact(&mut header)?;
-        let m: Manifest = serde_json::from_slice(&header)?;
+        let m: Manifest = head::read(&mut input, left)?;
         ensure!(
             (1..=32).contains(&m.meter)
                 && m.bpm.valid()

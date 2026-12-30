@@ -167,12 +167,11 @@ pub(super) struct Take {
 }
 impl Take {
     pub fn open(path: &Path, slot: usize, base: u64, skip: i64) -> Result<Self> {
-        let mut file = WavReader::open(path)?.into_inner();
-        let data = file.stream_position()?;
+        let found = session::wave::open(path)?;
         Ok(Self {
             slot,
-            file: file.into_inner(),
-            data,
+            file: found.file,
+            data: found.data,
             base,
             skip,
         })
