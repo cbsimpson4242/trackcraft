@@ -14,13 +14,15 @@
 //! - `desk` is what one playback knows of all this, and `bay` has the hardware inside of device chains.
 //! - `volts` has the voltages that devices send to gear, and `claims` says who
 //!   uses which channel.
-//! - `loopback` measures a round trip.
+//! - `loopback` measures a round trip, `silent` counts gaps, and `checkup` reads
+//!   what the system says about itself.
 #![allow(dead_code)] // Classic opens its own streams and has none of this.
 use super::*;
 use std::collections::BTreeMap;
 
 pub mod bay;
 pub mod calibrate;
+pub mod checkup;
 pub mod claims;
 pub mod desk;
 pub mod direct;
@@ -33,6 +35,7 @@ pub mod ports;
 pub mod rig;
 pub mod server;
 pub mod shelf;
+pub mod silent;
 #[cfg(test)]
 mod tests;
 pub mod volts;

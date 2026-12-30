@@ -83,8 +83,8 @@ A mix on more than one core asks the system for real-time priority, so that it g
 
 # page.audio
 title: Audio page
-see: page.audio-device, page.audio-set, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, guide.audio-hardware, page.settings
-Everything about the audio device and its connectors, in seven parts. “Page” goes through them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, and the routes that are missing.
+see: page.audio-device, page.audio-set, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, page.audio-check, guide.audio-hardware, page.settings
+Everything about the audio device and its connectors, in eight parts. “Page” goes through them: the device, several devices as one, the monitors, the connectors, hardware outside of the computer, what is in use, the routes that are missing, and a check of the system.
 The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
 If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
 ! go.audio
@@ -114,6 +114,20 @@ Each device tells how long sound takes through it. The set waits for the slowest
 A device that is pulled out leaves the others playing, and the line at the bottom says so. Its channels are silent until it is back, which the program notices by itself. If it was the one with the clock, another one takes over after a short gap.
 A device that runs dry has a gap of its own with a soft end and a soft start, and the others do not hear of it. When it is more than two milliseconds off, it jumps to the right place at once. “Its gaps” counts both, and so do the dropouts of the [page.audio-device|device].
 ! go.audio-set
+
+# page.audio-check
+title: System check
+see: page.audio, page.audio-device, page.engine, guide.audio-hardware, page.sync
+Looks at what the computer has for sound without gaps, and says in plain words what to do where something is missing. Nothing is changed from here: every line only reads, and what it advises you do yourself in the settings of the system.
+A line that is marked is worth a look. Click it, or press <focus.raise>, to read all of it in the line at the bottom. “Look again” reads everything anew and names what is marked.
+- “Real-time priority” is the right to go ahead of everything else that the computer does. Most systems give it to the members of a group for audio. The page tells whether the threads that mix and the processes of plug-ins got it, which is only known after something has played.
+- “Limits of the user” are what the system allows you to have: memory that is kept from the disk, open files, and processes. Every plug-in needs some.
+- “Processor and timer” says whether the processor slows down to save power, and how exactly the system can wake a thread.
+- “The device as asked” compares the rate and the block of the [page.audio-device|device] with what you chose, and names other programs that have a sound card open.
+- “MIDI ports” lists the ports that are used for something and could not be opened.
+## The silent test
+“Silent test” sends a tone through the device for five seconds, at no level at all, and counts the times that it ran dry. Stop playback first. If there are gaps, choose a larger buffer, then look at the lines that are marked. No gap in a silent test does not promise one for a large song: look at “Dropouts” and at the [page.engine|load] while it plays.
+! go.audio-check
 
 # page.audio-monitors
 title: Monitors

@@ -208,6 +208,7 @@ impl Inset {
                 Face::Monitors => "Audio monitors",
                 Face::Connectors => "Audio connectors",
                 Face::Hardware => "Audio hardware",
+                Face::Check => "Audio system check",
                 Face::Used => "Audio in use",
                 Face::Missing => "Audio missing routes",
             }),

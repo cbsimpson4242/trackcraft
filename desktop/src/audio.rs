@@ -1670,7 +1670,9 @@ impl Playback {
         let mut heard = phones::Phones::new(setup);
         // What is told later is too late for all that is made beforehand.
         (click.on, heard.beat) = (beating, beat);
-        let worker = thread::spawn(move || -> Result<()> {
+        // The name is what the check of the system looks for.
+        let named = thread::Builder::new().name("playback".into());
+        let worker = named.spawn(move || -> Result<()> {
             let mut _media = Box::new(snapshot);
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
@@ -1859,7 +1861,7 @@ impl Playback {
                 }
             }
             Ok(())
-        });
+        })?;
         crew.raise(&worker);
         let (cue, keys) = audition::Cue::pair(rate);
         let (preview, port) = preview::Booth::pair(rate);

@@ -996,6 +996,7 @@ fn show_me_goes_to_the_thing_and_changes_nothing() -> Result<()> {
     for (id, group, label) in [
         ("page.audio-device", "Device", "Buffer size"),
         ("page.audio-set", "The set", "Add a device"),
+        ("page.audio-check", "Limits of the user", "Open files"),
         ("page.audio-monitors", "For all", "Dim by"),
         ("page.audio-connectors", "Connector", "Width"),
         ("page.audio-hardware", "Test signal", "Comes back on"),

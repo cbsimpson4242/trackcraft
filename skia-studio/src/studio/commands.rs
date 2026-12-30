@@ -586,10 +586,12 @@ fn device(r: &mut Rows) {
         ("go.audio-hardware", "Audio page: hardware", "Measure a round trip, and play a song with hardware once in real time", Face::Hardware),
         ("go.audio-used", "Audio page: in use", "Which speakers, tracks, devices and modules use a connector, where two clash, and the offsets of clocks", Face::Used),
         ("go.audio-missing", "Audio page: missing routes", "What the project asks for and this device does not have", Face::Missing),
+        ("go.audio-check", "Audio page: system check", "What the computer has for sound without gaps, and a silent test of the device", Face::Check),
     ] {
         r.add(id, &[], name, about, Call(match face {
             Face::Device => |a| a.open_face(Face::Device),
             Face::Set => |a| a.open_face(Face::Set),
+            Face::Check => |a| a.open_face(Face::Check),
             Face::Monitors => |a| a.open_face(Face::Monitors),
             Face::Connectors => |a| a.open_face(Face::Connectors),
             Face::Hardware => |a| a.open_face(Face::Hardware),

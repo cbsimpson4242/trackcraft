@@ -88,7 +88,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 33] = [
+const SHOWN: [(&str, Way); 34] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
@@ -98,6 +98,7 @@ const SHOWN: [(&str, Way); 33] = [
     ("audio hardware", |a| run(a, "go.audio-hardware")),
     ("audio in use", |a| run(a, "go.audio-used")),
     ("several audio devices", |a| run(a, "go.audio-set")),
+    ("audio system check", |a| run(a, "go.audio-check")),
     ("stem types", |a| {
         a.now.track = 0;
         run(a, "stem.drums")?;

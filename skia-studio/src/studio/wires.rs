@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 #[path = "volts/used.rs"]
 mod used;
+#[path = "wires/check.rs"]
+mod check;
 #[path = "wires/set.rs"]
 mod set;
 
@@ -50,9 +52,10 @@ pub(super) enum Face {
     Hardware,
     Used,
     Missing,
+    Check,
 }
 impl Face {
-    pub const ALL: [Face; 7] = [
+    pub const ALL: [Face; 8] = [
         Face::Device,
         Face::Set,
         Face::Monitors,
@@ -60,6 +63,7 @@ impl Face {
         Face::Hardware,
         Face::Used,
         Face::Missing,
+        Face::Check,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -70,6 +74,7 @@ impl Face {
             Face::Hardware => "Hardware",
             Face::Used => "In use",
             Face::Missing => "Missing routes",
+            Face::Check => "System check",
         }
     }
 }
@@ -127,6 +132,8 @@ pub(super) struct Wires {
     card: usize,
     /// The last look at what the devices are.
     learnt: Option<Instant>,
+    /// What the system has for sound.
+    check: check::Checked,
     /// As in the file, to see changes.
     saved: Kept,
     /// The page is on show in place of the Session page.
@@ -178,6 +185,7 @@ impl Default for Wires {
             shelf: Arc::new(Real),
             card: 0,
             learnt: None,
+            check: Default::default(),
             saved: Kept::default(),
             open: false,
             face: Face::Device,
@@ -927,6 +935,7 @@ impl Studio {
                 self.status = note;
             }
         }
+        self.check_tick();
         self.server_tick()?;
         self.wires.played = self.play.is_some();
         self.wires_stir();
@@ -934,7 +943,7 @@ impl Studio {
     }
     /// Whether the window has to be drawn again for the device.
     pub(super) fn wires_active(&self) -> bool {
-        self.wires.stirred || self.wires.probe.is_some() || self.tuner_active()
+        self.wires.stirred || self.wires.probe.is_some() || self.wires.check.testing() || self.tuner_active()
     }
     /// The parts of the page that are on show in any window, each with the page
     /// of its list.
@@ -1223,6 +1232,7 @@ impl Studio {
             Face::Connectors => self.port_rows(&mut all),
             Face::Hardware => self.hardware_rows(&mut all),
             Face::Used => self.used_rows(&mut all),
+            Face::Check => self.check_rows(&mut all),
             Face::Missing => {
                 let gone = self.gone();
                 let (leaf, pages) = self.leaf(gone.len());
@@ -1528,6 +1538,7 @@ impl Studio {
                 Face::Connectors => return self.port_tool_at(group, &label, k, d),
                 Face::Hardware => return self.hardware_tool(&label, d),
                 Face::Used => return self.used_tool(group, &label, k, d),
+                Face::Check => return self.check_tool(group, &label),
                 Face::Missing => {
                     let gone = self.gone();
                     let at = self.leaf(gone.len()).0 * LIST + k - 5;
@@ -1614,6 +1625,7 @@ impl Studio {
     /// Let go of the device after a change of its settings.
     fn device_changed(&mut self) {
         (self.wires.probe, self.wires.found) = (None, None);
+        self.wires.check.stop();
         self.tuner_stop();
         self.midi.idle_cue = None;
         self.wires.tried = None;
