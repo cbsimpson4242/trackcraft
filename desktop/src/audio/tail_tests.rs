@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What has rung out is at rest.
+//!
+//! A level that only ever gets smaller ends below the normal range of its
+//! numbers, where many processors take dozens of times as long for a sum. So
+//! everything that decays has to settle at exactly nothing long before. Here
+//! each instrument, effect, patch module and modulator that the program knows
+//! gets a short sound, rings out and is then watched for a second: nothing may
+//! work with such a number or give one, and no second of the silence may take
+//! much longer than the sound did.
+use super::{
+    instruments::{self, still, Act, Event, Host, Program, Wave},
+    modular::{self, dsp::random, Cable, Engine, Node},
+    modulation::{
+        self,
+        kernel::{Moment, State, Struck},
+        Home, Modulator,
+    },
+    sound::{self, Module, Rack, Route, Source},
+};
+use crate::session::RATE;
+use trackcraft_native::{
+    dsp::{Effect, Meter},
+    project::Device,
+};
+
+const BLOCK: usize = 256;
+/// Blocks of a second.
+const SECOND: usize = RATE as usize / BLOCK;
+/// How much longer a second of silence may take than one of the sound.
+const SLOWER: f64 = 3.;
+
+/// Finds out whether any work is done with numbers below the normal range. The
+/// processor stops at the first such instruction, as at a division by zero.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+mod below {
+    use std::{arch::asm, cell::Cell, ffi::c_void, sync::Once};
+
+    /// Where the kernel puts the registers of a thread that stopped: the plain
+    /// ones, and among them the place in the program, the flags and the address
+    /// of the other ones.
+    const PLAIN: usize = 40;
+    const PLACE: usize = 16;
+    const FLAGS: usize = 17;
+    const OTHERS: usize = 23;
+    /// Among the others, the control word and the sixteen times four floats.
+    const CONTROL: usize = 24;
+    const FLOATS: usize = 160;
+    /// In the flags: stop again after one instruction.
+    const STEP: u64 = 1 << 8;
+    /// In the control word: do not stop at such numbers. Below it stands what
+    /// has been met so far.
+    const PASS: u32 = 1 << 8;
+    const MET: u32 = 0x3f;
+    /// The signals of a stop at a number and of one after a step.
+    const NUMBER: i32 = 8;
+    const STEPPED: i32 = 5;
+
+    thread_local! {
+        static FOUND: Cell<bool> = const { Cell::new(false) };
+    }
+
+    type Handler = unsafe extern "C" fn(i32, *mut c_void, *mut u8);
+    /// As the plugins' own process has it, where a handler gets the number
+    /// alone.
+    #[repr(C)]
+    struct Action {
+        handler: unsafe extern "C" fn(i32),
+        mask: [u64; 16],
+        flags: i32,
+        restorer: usize,
+    }
+    extern "C" {
+        fn sigaction(signal: i32, action: *const Action, old: *mut Action) -> i32;
+    }
+    /// The registers that an instruction works with, as far as it names them.
+    ///
+    /// # Safety
+    /// There has to be an instruction at `at`.
+    unsafe fn named(mut at: *const u8) -> [Option<usize>; 2] {
+        let mut next = || {
+            // SAFETY: goes no further than the instruction does.
+            unsafe {
+                at = at.add(1);
+                *at.sub(1)
+            }
+        };
+        let mut byte = next();
+        while matches!(byte, 0x66 | 0xf2 | 0xf3) {
+            byte = next();
+        }
+        let mut high = 0;
+        if byte & 0xf0 == 0x40 {
+            (high, byte) = (byte as usize, next());
+        }
+        if byte != 0x0f {
+            return [None; 2];
+        }
+        next();
+        let which = next() as usize;
+        let second = (which >> 6 == 3).then_some(which & 7 | (high & 1) << 3);
+        [Some(which >> 3 & 7 | (high & 4) << 1), second]
+    }
+    /// Compilers take registers for four numbers where they need two, and load
+    /// what stands behind those along with them: some flags, a count or half of
+    /// an address. That is no number of the program.
+    fn left_over(place: usize, x: u32) -> bool {
+        place % 4 >= 2 && (x < 0x1_0000 || x & !0x0101_0101 == 0)
+    }
+    unsafe extern "C" fn stopped(signal: i32, _: *mut c_void, at: *mut u8) {
+        // SAFETY: the kernel lends the registers of the thread that stopped,
+        // which is this one, and gives them back as they are left here.
+        unsafe {
+            let plain = at.add(PLAIN).cast::<u64>();
+            let others = *plain.add(OTHERS) as *mut u8;
+            let control = others.add(CONTROL).cast::<u32>();
+            if signal == STEPPED {
+                *plain.add(FLAGS) &= !STEP;
+                *control &= !PASS;
+                return;
+            }
+            *control |= PASS;
+            let floats = std::slice::from_raw_parts(others.add(FLOATS).cast::<u32>(), 64);
+            let mut tiny = named(*plain.add(PLACE) as *const u8)
+                .into_iter()
+                .flatten()
+                .flat_map(|r| (r * 4..r * 4 + 4).map(|i| (i, floats[i])))
+                .filter(|(_, x)| f32::from_bits(*x).is_subnormal())
+                .peekable();
+            if tiny.peek().is_some() && tiny.all(|(i, x)| left_over(i, x)) {
+                // Get over this instruction and look out for the next one.
+                *plain.add(FLAGS) |= STEP;
+            } else {
+                // One is enough, the rest may run.
+                FOUND.set(true);
+            }
+        }
+    }
+    pub fn meets(work: impl FnOnce()) -> bool {
+        static READY: Once = Once::new();
+        READY.call_once(|| {
+            let action = Action {
+                // SAFETY: with these flags it gets all three.
+                handler: unsafe {
+                    std::mem::transmute::<Handler, unsafe extern "C" fn(i32)>(stopped)
+                },
+                mask: [0; 16],
+                // With the registers as a third argument.
+                flags: 4,
+                restorer: 0,
+            };
+            for signal in [NUMBER, STEPPED] {
+                // SAFETY: laid out as the C library has it, and no other test
+                // uses these two.
+                let failed = unsafe { sigaction(signal, &action, std::ptr::null_mut()) };
+                assert_eq!(failed, 0);
+            }
+        });
+        FOUND.set(false);
+        let mut usual = 0u32;
+        // SAFETY: this changes where the processor stops and no result, and it
+        // is as before once the work is done.
+        unsafe {
+            asm!("stmxcsr [{}]", in(reg) &raw mut usual, options(nostack));
+            let watch = usual & !(PASS | MET);
+            asm!("ldmxcsr [{}]", in(reg) &raw const watch, options(nostack));
+            work();
+            asm!("ldmxcsr [{}]", in(reg) &raw const usual, options(nostack));
+        }
+        FOUND.get()
+    }
+    #[test]
+    fn finds_numbers_below_the_normal_range() {
+        use std::hint::black_box;
+        let half = |x: f32| {
+            move || {
+                black_box(black_box(x) * black_box(0.5));
+            }
+        };
+        assert!(meets(half(1e-40)) && meets(half(-1e-45)));
+        assert!(!meets(half(1e-37)) && !meets(half(0.)));
+        let long = |x: f64| {
+            move || {
+                black_box(black_box(x) * 0.5);
+            }
+        };
+        assert!(meets(long(1e-310)) && !meets(long(1e-300)));
+    }
+}
+/// Elsewhere only what comes out and how long it takes can be judged.
+#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+mod below {
+    pub fn meets(work: impl FnOnce()) -> bool {
+        work();
+        false
+    }
+}
+
+/// Processor time of this thread.
+fn busy_seconds() -> f64 {
+    #[repr(C)]
+    struct Time(i64, i64);
+    extern "C" {
+        fn clock_gettime(clock: i32, time: *mut Time) -> i32;
+    }
+    let mut t = Time(0, 0);
+    // SAFETY: a clock that every Linux system has, and a place for its answer.
+    assert_eq!(unsafe { clock_gettime(3, &mut t) }, 0);
+    t.0 as f64 + t.1 as f64 / 1e9
+}
+fn noise(at: usize) -> f32 {
+    random(9, at as u64) * 0.5
+}
+/// Stereo noise for one block out of many.
+fn hiss(at: usize, y: &mut [f32]) {
+    for (k, v) in y.iter_mut().enumerate() {
+        *v = noise(at * BLOCK * 2 + k);
+    }
+}
+
+/// What to do with a device: how many blocks there is something to hear, for
+/// how many seconds it rings out, and whether the first tells how long the
+/// second may take.
+struct Course {
+    loud: usize,
+    tail: usize,
+    timed: bool,
+}
+impl Course {
+    /// What is wrong with the device that `make` gives, if anything.
+    fn judge<P: FnMut(usize, &mut [f32])>(&self, make: impl Fn() -> P) -> Option<String> {
+        let mut slow = f64::MAX;
+        // What only this machine was slow with is not slow each time.
+        for _ in 0..3 {
+            let mut play = make();
+            let mut y = [0f32; BLOCK * 2];
+            let mut at = 0;
+            let mut run = |blocks: usize| {
+                let begun = busy_seconds();
+                for _ in 0..blocks {
+                    y.fill(0.);
+                    play(at, &mut y);
+                    at += 1;
+                }
+                (busy_seconds() - begun) / blocks as f64
+            };
+            let loud = run(self.loud);
+            let worst = (1..self.tail).map(|_| run(SECOND)).fold(0., f64::max);
+            let (mut met, mut given) = (0, 0);
+            for i in at..at + SECOND {
+                y.fill(0.);
+                met += usize::from(below::meets(|| play(i, &mut y)));
+                given += y.iter().filter(|x| x.is_subnormal()).count();
+            }
+            if met + given > 0 {
+                return Some(format!(
+                    "works with numbers below the normal range in {met} of {SECOND} blocks, \
+                     and gives {given}"
+                ));
+            }
+            slow = slow.min(worst / loud);
+            if !self.timed || slow < SLOWER {
+                return None;
+            }
+        }
+        Some(format!("takes {slow:.1} times as long as when it sounds"))
+    }
+}
+/// All that is wrong, by the name of the device.
+#[derive(Default)]
+struct Report {
+    seen: usize,
+    wrong: Vec<String>,
+}
+impl Report {
+    fn add(&mut self, name: String, wrong: Option<String>) {
+        self.seen += 1;
+        self.wrong.extend(wrong.map(|w| format!("{name} {w}")));
+    }
+    fn close(self, least: usize) {
+        println!("{} ways to ring out", self.seen);
+        assert!(self.seen >= least, "only {} were heard", self.seen);
+        assert!(self.wrong.is_empty(), "{:#?}", self.wrong);
+    }
+}
+/// The settings of a round: as they come, all of them high or low, or any.
+fn place(round: u64, seed: u64, i: usize) -> f32 {
+    match round {
+        1 => 1.,
+        2 => 0.,
+        _ => (random(round, seed * 300 + i as u64) * 0.7 + 0.5).clamp(0., 1.),
+    }
+}
+
+/// Eight keys, for a moment or for as long as anybody listens.
+fn keys(name: &str, p: &instruments::Patch, all: &mut Report) {
+    let base = match p.kind {
+        instruments::Kind::Drums => p.base(),
+        _ => 48,
+    };
+    let wave = || Wave::Memory((0..96_000).map(noise).collect());
+    for held in [false, true] {
+        let course = Course {
+            loud: 20,
+            tail: 12,
+            timed: true,
+        };
+        let wrong = course.judge(|| {
+            let mut host = Host::new(Program::new(p, vec![wave()], 7, 120).unwrap());
+            move |i, y: &mut [f32]| {
+                for k in 0..8 {
+                    let act = match i {
+                        0 => Act::On {
+                            key: base + k as u8,
+                            velocity: 100,
+                            time: 0,
+                            curves: still(),
+                        },
+                        24 if !held => Act::Off,
+                        _ => break,
+                    };
+                    host.event(&Event {
+                        at: 0,
+                        act,
+                        channel: 0,
+                        tag: 0,
+                        id: k,
+                    });
+                }
+                let out = y.as_chunks_mut::<2>().0;
+                host.render(out, None);
+                host.program.finish(out);
+            }
+        });
+        all.add(format!("{name}, held: {held},"), wrong);
+    }
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_instrument_comes_to_rest() {
+    let mut all = Report::default();
+    for kind in instruments::Kind::ALL {
+        let mut one = |name: String, mut p: instruments::Patch| {
+            if kind == instruments::Kind::Sampler {
+                p.zones = vec![instruments::Zone::new("A".into(), 0, 48_000, 60)];
+                p.zones[0].repeat = Some((10_000, 40_000));
+            }
+            keys(&format!("{kind:?} {name}"), &p, &mut all);
+        };
+        one("as it comes".into(), instruments::Patch::new(kind));
+        for p in instruments::factory(kind) {
+            one(p.name.clone(), p);
+        }
+        let layout = kind.layout();
+        for round in 3..5 {
+            let mut p = instruments::Patch::new(kind);
+            for i in 0..layout.len() {
+                let s = layout.param(i);
+                let part = place(round, kind as u64, i);
+                p.set(&layout.id(i), s.min + (s.max - s.min) * part);
+            }
+            one(format!("at random {round}"), p);
+        }
+    }
+    all.close(instruments::Kind::ALL.len() * 8);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_drum_comes_to_rest() {
+    let mut all = Report::default();
+    for m in 1..instruments::percussion::MODELS.len() {
+        let mut p = instruments::Patch::new(instruments::Kind::Drum);
+        p.dress_alone(m);
+        keys(&format!("drum {m}"), &p, &mut all);
+    }
+    all.close(instruments::percussion::MODELS.len() * 2 - 2);
+}
+
+/// Settings that move to other places while there is something to hear.
+fn moves(round: u64) -> Option<u64> {
+    match round {
+        5 => Some(2),
+        6 => Some(4),
+        _ => None,
+    }
+}
+fn effect(kind: sound::Kind, all: &mut Report) {
+    let seed = kind as u64;
+    for round in 0..8 {
+        let mut m = Module::new(kind);
+        let specs = kind.specs();
+        if round > 0 {
+            for (i, s) in specs.iter().enumerate() {
+                m.params[i] = s.land(place(if round == 5 { 1 } else { round }, seed, i));
+            }
+        }
+        let mut p = sound::Patch {
+            enabled: true,
+            modules: vec![m],
+            ..Default::default()
+        };
+        if round == 7 {
+            // The envelope of the sound holds the settings and lets them go.
+            p.routes = (0..specs.len().min(8))
+                .map(|i| Route {
+                    source: Source::Follower,
+                    module: 0,
+                    param: i as u8,
+                    depth: 0.5,
+                })
+                .collect();
+        }
+        assert!(p.valid(), "{kind:?} {round}");
+        let course = Course {
+            loud: 50,
+            tail: 20,
+            timed: moves(round).is_none(),
+        };
+        let wrong = course.judge(|| {
+            let mut rack = Rack::new(&p, 120).unwrap();
+            move |i, y: &mut [f32]| {
+                if i < 50 {
+                    hiss(i, y);
+                }
+                if let Some(to) = moves(round).filter(|_| i == 45) {
+                    for (k, s) in specs.iter().enumerate() {
+                        rack.set(0, k, s.land(place(to, seed, k)));
+                    }
+                }
+                if rack.listens() {
+                    rack.hear(y);
+                }
+                match i {
+                    0 => rack.play(&[(3, 50, 100)]),
+                    40 => rack.play(&[(3, 50, 0)]),
+                    _ => {}
+                }
+                rack.process(y, (i * BLOCK) as u64);
+            }
+        });
+        all.add(format!("{kind:?} {round}"), wrong);
+    }
+}
+/// A third of the effects, so that a machine can do several at a time.
+fn effects(third: usize) {
+    let mut all = Report::default();
+    for kind in sound::Kind::ALL.into_iter().skip(third).step_by(3) {
+        effect(kind, &mut all);
+    }
+    all.close(8 * (sound::Kind::ALL.len() / 3));
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_first_effect_of_three_comes_to_rest() {
+    effects(0);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_second_effect_of_three_comes_to_rest() {
+    effects(1);
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_third_effect_of_three_comes_to_rest() {
+    effects(2);
+}
+/// The effects of the mixer, the meter behind it and the factory racks.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn the_mixer_comes_to_rest() {
+    let mut all = Report::default();
+    let course = Course {
+        loud: 50,
+        tail: 30,
+        timed: true,
+    };
+    for (kind, set) in [
+        ("filter", &[][..]),
+        ("filter", &[("cutoff", 30.), ("resonance", 16.)]),
+        ("filter", &[("cutoff", 20_000.), ("resonance", -6.)]),
+        ("drive", &[]),
+        ("delay", &[]),
+        ("delay", &[("time", 0.0625), ("feedback", 85.)]),
+        ("delay", &[("time", 2.), ("feedback", 85.)]),
+    ] {
+        let device = Device {
+            kind: kind.into(),
+            enabled: true,
+            params: set
+                .iter()
+                .map(|(k, v)| (k.to_string(), (*v).into()))
+                .collect(),
+        };
+        let wrong = course.judge(|| {
+            let mut effect = Effect::new(&device, RATE, 120., 2);
+            move |i, y: &mut [f32]| {
+                if i < 50 {
+                    hiss(i, y);
+                }
+                effect.process(y, 2);
+            }
+        });
+        all.add(format!("{kind} {set:?}"), wrong);
+    }
+    let wrong = course.judge(|| {
+        let mut meter = Meter::new(RATE, 2, false);
+        move |i, y: &mut [f32]| {
+            if i < 50 {
+                hiss(i, y);
+            }
+            meter.push(y);
+        }
+    });
+    all.add("the meter".into(), wrong);
+    for n in 0..=sound::PRESETS.len() {
+        let wrong = course.judge(|| {
+            let mut rack = Rack::new(&sound::Patch::preset(n), 120).unwrap();
+            move |i, y: &mut [f32]| {
+                if i < 50 {
+                    hiss(i, y);
+                }
+                rack.process(y, (i * BLOCK) as u64);
+            }
+        });
+        all.add(format!("rack {n}"), wrong);
+    }
+    all.close(12);
+}
+
+/// One module of a patch with something at each input, and all it gives.
+fn around(n: Node) -> Option<(modular::Patch, u16)> {
+    let info = n.kind.info();
+    let mut p = modular::Patch {
+        enabled: true,
+        voices: 2,
+        ..Default::default()
+    };
+    let ends = [modular::Kind::Input, modular::Kind::Output].map(Node::new);
+    let mut ids = [0; 3];
+    for (id, n) in ids.iter_mut().zip(ends.into_iter().chain([n])) {
+        *id = p.add(n).ok().map(|i| p.nodes[i].id)?;
+    }
+    let [enter, leave, own] = ids;
+    // Not every kind of cable fits everywhere. Enough of them do.
+    for i in 0..info.ins.len() {
+        let _ = p.connect(Cable {
+            from: enter,
+            output: 0,
+            to: own,
+            input: i as u8,
+            amount: [1., 0.5, 0.2][i % 3],
+        });
+    }
+    for o in 0..info.outs.len() {
+        let _ = p.connect(Cable {
+            from: own,
+            output: o as u8,
+            to: leave,
+            input: 0,
+            amount: 1. / (o + 1) as f32,
+        });
+    }
+    Some((p, own))
+}
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_patch_module_comes_to_rest() {
+    let mut all = Report::default();
+    let mut one = |name: String, p: &modular::Patch, turn: Option<(u16, modular::Kind)>| {
+        if Engine::wide(p, 120, false).is_err() {
+            return;
+        }
+        let course = Course {
+            loud: 50,
+            tail: 15,
+            timed: turn.is_none(),
+        };
+        let wrong = course.judge(|| {
+            let mut engine = Engine::wide(p, 120, false).unwrap();
+            move |i, y: &mut [f32]| {
+                if i < 50 {
+                    hiss(i, y);
+                }
+                let notes: &[_] = match i {
+                    0 => &[(0, 57, 100)],
+                    40 => &[(0, 57, 0)],
+                    _ => &[],
+                };
+                if let Some((id, kind)) = turn.filter(|_| i == 38) {
+                    for (k, s) in kind.info().params.iter().enumerate() {
+                        engine.tweak(id, k, s.min);
+                    }
+                }
+                engine.process(y, notes, (i * BLOCK) as u64);
+            }
+        });
+        all.add(name, wrong);
+    };
+    for i in 0..=modular::PRESETS.len() {
+        one(format!("patch {i}"), &modular::Patch::preset(i), None);
+    }
+    for &kind in modular::Kind::ALL {
+        for round in 0..6 {
+            let mut n = Node::new(kind);
+            if round > 0 {
+                for (i, s) in kind.info().params.iter().enumerate() {
+                    let round = if round == 5 { 1 } else { round };
+                    n.params[i] = s.value(place(round, kind as u64, i));
+                }
+            }
+            if let Some((p, id)) = around(n) {
+                let turn = (round == 5).then_some((id, kind));
+                one(format!("{kind:?} {round}"), &p, turn);
+            }
+        }
+    }
+    all.close(modular::Kind::ALL.len() * 5);
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
+fn every_modulator_comes_to_rest() {
+    /// Looks at the clock in a block, and frames between them.
+    const LOOKS: usize = 16;
+    let mut all = Report::default();
+    for kind in modulation::Kind::ALL {
+        for round in 0..5 {
+            let mut m = Modulator::new(kind, Home::Track);
+            if round > 0 {
+                for (i, s) in kind.specs().iter().enumerate() {
+                    m.params[i] = s.land(place(round, kind as u64, i));
+                }
+            }
+            let course = Course {
+                loud: 100,
+                tail: 30,
+                // Some have next to nothing to do until something happens.
+                timed: false,
+            };
+            let p = &m.params;
+            let wrong = course.judge(|| {
+                let mut s = State::default();
+                move |i, y: &mut [f32]| {
+                    let tempo = 2. / RATE as f64;
+                    for (t, y) in y.as_chunks_mut::<2>().0.iter_mut().enumerate().take(LOOKS) {
+                        let frame = ((i * LOOKS + t) * LOOKS) as f64;
+                        let now = Moment {
+                            frame,
+                            beat: frame * tempo,
+                            tempo,
+                            bend: 0.,
+                        };
+                        let heard = [if i < 100 { noise(i).abs() } else { 0. }; LOOKS];
+                        s.advance(kind, p, &now, LOOKS as f32, &heard);
+                        match (i, t) {
+                            (0, 0) => {
+                                let struck = Struck {
+                                    key: 64.,
+                                    velocity: 0.7,
+                                    seed: 99,
+                                    touch: [0.3, -0.2],
+                                    lift: None,
+                                    stack: [0, 1],
+                                };
+                                s.strike(kind, p, &struck, 5);
+                            }
+                            (80, 0) => s.lift(kind, p, None),
+                            _ => {}
+                        }
+                        let given = s.read(kind, p, &now, 5);
+                        *y = [given[0], given[1]];
+                    }
+                }
+            });
+            all.add(format!("{kind:?} {round}"), wrong);
+        }
+    }
+    all.close(modulation::Kind::ALL.len() * 5);
+}

@@ -60,6 +60,8 @@ mod repeat_tests;
 #[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
+mod tail_tests;
+#[cfg(test)]
 mod tempo_tests;
 #[cfg(test)]
 pub(crate) mod tests;
