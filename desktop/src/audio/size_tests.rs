@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Projects as large as they may be, and one step beyond. Whatever goes past
+//! what earlier builds could hold is refused by them, which `earlier` stands
+//! for: it follows the rules that they read a project with.
+use super::device_tests::{allocations, listen, noise, track};
+use super::*;
+use crate::session::{MAX_FRAMES, MAX_GROUPS, MAX_TRACKS};
+use routing::{Output, Send, MAX_BUSES, MAX_SENDS};
+use serde_json::Value;
+use std::{fs, time::Instant};
+use tempfile::tempdir;
+
+/// Tracks that feed buses in turn and send to `sends` of them. Eight sources
+/// are enough, as every track places and mixes them in its own way.
+pub(super) fn vast(tracks: usize, buses: usize, sends: usize) -> Result<Session> {
+    let mut s = Session {
+        master: 0.9,
+        ..Session::default()
+    };
+    for b in 0..buses {
+        s.routing.add(&format!("Bus {}", b + 1))?;
+        // The last ones collect what the others hold.
+        if b < buses.saturating_sub(4) {
+            s.routing.buses[b].gain = 0.5 + (b % 50) as f32 / 100.;
+        }
+    }
+    let ids: Vec<u16> = s.routing.buses.iter().map(|b| b.id).collect();
+    for b in 0..buses.saturating_sub(4) {
+        s.routing.buses[b].output = Output::Bus(ids[buses - 4 + b % 4]);
+    }
+    let sources = (0..8u64).map(|i| track(1_500, |n| noise(n * 7 + i) / 256.));
+    let sources = sources.collect::<Result<Vec<_>>>()?;
+    for i in 0..tracks {
+        let mut t = sources[i % 8].clone();
+        let l = &mut t.lane;
+        l.name = format!("Track {}", i + 1);
+        l.clips[0].start = (i % 500) as u64 * 3;
+        l.volume = 0.5 + (i % 256) as f64 / 512.;
+        l.pan = (i % 200) as f64 / 100. - 1.;
+        if buses > 0 {
+            l.routing.output = Output::Bus(ids[i % buses]);
+        }
+        l.routing.sends = (0..sends)
+            .map(|k| Send {
+                bus: ids[(i + k + 1) % buses],
+                level: 0.05 + k as f32 / 200.,
+                pre: k % 5 == 4,
+            })
+            .collect();
+        s.tracks.push(t);
+    }
+    Ok(s)
+}
+
+/// What a project file says ahead of its audio.
+fn header(file: &Path) -> Result<Value> {
+    let bytes = fs::read(file)?;
+    let size = u64::from_le_bytes(bytes[8..16].try_into()?) as usize;
+    Ok(serde_json::from_slice(&bytes[16..16 + size])?)
+}
+/// Put another header in front of the audio of a project.
+fn with_header(file: &Path, edit: impl FnOnce(&mut Value)) -> Result<PathBuf> {
+    let bytes = fs::read(file)?;
+    let size = u64::from_le_bytes(bytes[8..16].try_into()?) as usize;
+    let mut head: Value = serde_json::from_slice(&bytes[16..16 + size])?;
+    edit(&mut head);
+    let head = serde_json::to_vec(&head)?;
+    let mut out = bytes[..8].to_vec();
+    out.extend((head.len() as u64).to_le_bytes());
+    out.extend(&head);
+    out.extend(&bytes[16 + size..]);
+    let path = file.with_extension("edited.tcs");
+    fs::write(&path, out)?;
+    Ok(path)
+}
+/// How the builds before this one read a project, as far as sizes go: 32 MiB of
+/// header, 256 tracks, 32 buses, 16 sends, one byte for the number of a group
+/// and 256 of them, three hours for a source and twelve for the timeline.
+fn earlier(file: &Path) -> Result<(), &'static str> {
+    let bytes = fs::read(file).map_err(|_| "no file")?;
+    if u64::from_le_bytes(bytes[8..16].try_into().unwrap()) > 32 << 20 {
+        return Err("Manifest too large");
+    }
+    let head = header(file).map_err(|_| "no JSON")?;
+    let list = |v: &Value, name: &str| v[name].as_array().cloned().unwrap_or_default();
+    let tracks = list(&head, "tracks");
+    let most = |v: &Value| list(v, "sends").len() <= 16;
+    for t in &tracks {
+        // A field of one byte takes no more.
+        if t[0]["group"].as_u64().unwrap_or(0) > 255 {
+            return Err("invalid value");
+        }
+    }
+    let buses = list(&head["routing"], "buses");
+    if buses.len() > 32
+        || !buses.iter().all(most)
+        || list(&head, "extra_groups").len() >= 256
+        || tracks.len() > 256
+    {
+        return Err("Bad project settings");
+    }
+    for t in &tracks {
+        if t[1].as_u64().unwrap() > 48_000 * 3600 * 3 * 8 + 4096 || !most(&t[0]["routing"]) {
+            return Err("Invalid track settings");
+        }
+        let far = |c: &Value| {
+            c["start"].as_u64().unwrap() + c["len"].as_u64().unwrap() > 48_000 * 3600 * 12
+        };
+        if list(&t[0], "clips").iter().any(far) {
+            return Err("Invalid clip placement");
+        }
+    }
+    Ok(())
+}
+fn saved(s: &Session, dir: &Path, name: &str) -> Result<PathBuf> {
+    let path = dir.join(name).with_extension("tcs");
+    s.save(&path, true)?;
+    Ok(path)
+}
+fn refusal(path: &Path) -> String {
+    let e = Session::open(path).err().expect("refused");
+    format!("{e:#}")
+}
+
+#[test]
+fn a_channel_has_64_sends_and_no_more() -> Result<()> {
+    assert_eq!(MAX_SENDS, 64);
+    let dir = tempdir()?;
+    let mut s = vast(3, 70, 64)?;
+    // A bus has as many, to those behind it.
+    let to: Vec<Send> = (3..67)
+        .map(|b| Send {
+            bus: s.routing.buses[b].id,
+            level: 0.02,
+            pre: false,
+        })
+        .collect();
+    s.routing.buses[0].sends = to;
+    s.routing.buses[0].output = Output::Master;
+    routing::check(&s)?;
+    let path = saved(&s, dir.path(), "full")?;
+    let open = Session::open(&path)?;
+    assert!(open
+        .tracks
+        .iter()
+        .zip(&s.tracks)
+        .all(|(a, b)| a.lane == b.lane));
+    assert_eq!(open.routing, s.routing);
+    let mix = super::tests::render(&s)?;
+    assert!(super::tests::render(&open)? == mix);
+    // Every one of them is heard, the last as well.
+    let mut less = s.clone();
+    less.tracks[2].lane.routing.sends.pop();
+    assert!(super::tests::render(&less)? != mix);
+    // One more is refused, on a track and on a bus.
+    let extra = |sends: &mut Vec<Send>, bus: u16| {
+        sends.push(Send {
+            bus,
+            level: 0.,
+            pre: false,
+        })
+    };
+    let mut over = s.clone();
+    let spare = over.routing.buses[68].id;
+    extra(&mut over.tracks[0].lane.routing.sends, spare);
+    assert!(!over.tracks[0].lane.routing.valid());
+    let path = saved(&over, dir.path(), "over")?;
+    assert!(refusal(&path).contains("Invalid track settings"));
+    let mut over = s.clone();
+    extra(&mut over.routing.buses[0].sends, spare);
+    let path = saved(&over, dir.path(), "over")?;
+    assert!(refusal(&path).contains("Bad project settings"));
+    // Up to 16 an earlier build reads it, and with 17 it says no.
+    let mut s = vast(3, 20, 16)?;
+    assert_eq!(earlier(&saved(&s, dir.path(), "old")?), Ok(()));
+    let spare = s.routing.buses[18].id;
+    extra(&mut s.tracks[0].lane.routing.sends, spare);
+    let path = saved(&s, dir.path(), "new")?;
+    assert!(Session::open(&path).is_ok());
+    assert_eq!(earlier(&path), Err("Invalid track settings"));
+    Ok(())
+}
+
+#[test]
+fn levels_of_all_64_sends_move_along_their_lanes() -> Result<()> {
+    use automation::{Curve, Owner, Param, Point, Shape};
+    let mut s = vast(1, 66, 64)?;
+    s.tracks[0].lane.clips[0].start = 0;
+    let level = |s: &Session| -> Result<Vec<f32>> {
+        let mut g = Graph::new(s, 0, false)?;
+        let mut out = [[0.; 2]; BLOCK];
+        for _ in 0..3 {
+            g.block(&mut out)?;
+        }
+        let r = g.router.as_ref().unwrap();
+        Ok((0..r.len()).map(|i| r.level(i)[0]).collect())
+    };
+    let before = level(&s)?;
+    let last = s.tracks[0].lane.routing.sends[63].bus;
+    let param = Param::Send(last);
+    assert!(automation::info(&s, Owner::Track(0), &param).is_some());
+    let line = [0, 1].map(|at| Point::new(at, 0., Shape::Linear));
+    s.tracks[0].lane.curves.push(Curve {
+        param,
+        label: String::new(),
+        points: line.to_vec(),
+    });
+    let after = level(&s)?;
+    // Tracks come before the buses.
+    let at = s.tracks.len() + s.routing.index(last).unwrap();
+    let apart: Vec<usize> = (0..before.len())
+        .filter(|i| before[*i] != after[*i])
+        .collect();
+    // Only that bus and what it feeds.
+    assert!(apart.contains(&at) && after[at] < before[at], "{apart:?}");
+    assert!(apart.iter().all(|i| *i == at || *i >= 62), "{apart:?}");
+    Ok(())
+}
+
+#[test]
+fn a_project_has_1024_buses_and_no_more() -> Result<()> {
+    assert_eq!(MAX_BUSES, 1024);
+    let dir = tempdir()?;
+    let mut s = vast(1_030, MAX_BUSES, 1)?;
+    // A chain as long as can be: each one waits for the one ahead of it.
+    for b in 0..500 {
+        let next = s.routing.buses[b + 1].id;
+        s.routing.buses[b].output = Output::Bus(next);
+    }
+    routing::check(&s)?;
+    let e = s.routing.add("One more").unwrap_err();
+    assert_eq!(e.to_string(), "Up to 1024 buses");
+    let path = saved(&s, dir.path(), "full")?;
+    let open = Session::open(&path)?;
+    assert_eq!(open.routing, s.routing);
+    let mix = super::tests::render(&open)?;
+    assert!(mix.iter().any(|x| x.abs() > 1e-3) && mix.iter().all(|x| x.is_finite()));
+    // The last one is part of it.
+    let mut quiet = open.clone();
+    quiet.routing.buses[MAX_BUSES - 1].gain = 0.;
+    assert!(super::tests::render(&quiet)? != mix);
+    let more = with_header(&path, |h| {
+        let all = h["routing"]["buses"].as_array_mut().unwrap();
+        let mut one = all[MAX_BUSES - 1].clone();
+        one["id"] = 5_000.into();
+        all.push(one);
+    })?;
+    assert!(refusal(&more).contains("Bad project settings"));
+    // Earlier builds take 32.
+    let path = saved(&vast(4, 32, 2)?, dir.path(), "old")?;
+    assert_eq!(earlier(&path), Ok(()));
+    let path = saved(&vast(4, 33, 2)?, dir.path(), "new")?;
+    assert_eq!(earlier(&path), Err("Bad project settings"));
+    Ok(())
+}
+
+#[test]
+fn a_project_has_4096_tracks_and_no_more() -> Result<()> {
+    assert_eq!(MAX_TRACKS, 4096);
+    let dir = tempdir()?;
+    let mut s = vast(MAX_TRACKS, 4, 1)?;
+    let path = saved(&s, dir.path(), "full")?;
+    let open = Session::open(&path)?;
+    assert_eq!(open.tracks.len(), MAX_TRACKS);
+    assert!(open
+        .tracks
+        .iter()
+        .zip(&s.tracks)
+        .all(|(a, b)| a.lane == b.lane));
+    let mix = super::tests::render(&open)?;
+    let mut quiet = open.clone();
+    quiet.tracks[MAX_TRACKS - 1].lane.mute = true;
+    assert!(super::tests::render(&quiet)? != mix);
+    let more = with_header(&path, |h| {
+        let all = h["tracks"].as_array_mut().unwrap();
+        all.push(all[0].clone());
+    })?;
+    assert!(refusal(&more).contains("Bad project settings"));
+    // One more is refused wherever it comes from, and nothing is written.
+    let e = s.duplicate_rows(&[0], None).unwrap_err();
+    assert!(e.to_string().contains("Track limit reached"), "{e:#}");
+    s.tracks.push(s.tracks[0].clone());
+    let over = dir.path().join("over.tcs");
+    let e = s.save(&over, false).unwrap_err();
+    assert_eq!(e.to_string(), "A project holds up to 4096 tracks");
+    assert!(!over.exists());
+    let path = saved(&vast(256, 1, 0)?, dir.path(), "old")?;
+    assert_eq!(earlier(&path), Ok(()));
+    let path = saved(&vast(257, 1, 0)?, dir.path(), "new")?;
+    assert_eq!(earlier(&path), Err("Bad project settings"));
+    Ok(())
+}
+
+/// A group is a number from 0. Old projects have at most 255 there, which is
+/// written as it always was.
+#[test]
+fn a_project_has_4096_numbered_groups_and_no_more() -> Result<()> {
+    assert_eq!(MAX_GROUPS, 4096);
+    let dir = tempdir()?;
+    let mut s = vast(4, 0, 0)?;
+    for (t, g) in s.tracks.iter_mut().zip([0, 255, 256, 4095]) {
+        (t.lane.group, t.lane.bus) = (g, true);
+    }
+    s.extra_groups = vec![1.; MAX_GROUPS - 1];
+    s.extra_groups[4094] = 0.25;
+    assert_eq!((s.group_gain(4095), s.group_gain(4094)), (0.25, 1.));
+    let path = saved(&s, dir.path(), "full")?;
+    let open = Session::open(&path)?;
+    let groups: Vec<u16> = open.tracks.iter().map(|t| t.lane.group).collect();
+    assert_eq!(groups, [0, 255, 256, 4095]);
+    let mix = super::tests::render(&open)?;
+    let mut quiet = open.clone();
+    quiet.extra_groups[4094] = 0.;
+    assert!(super::tests::render(&quiet)? != mix);
+    let over = with_header(&path, |h| h["tracks"][0][0]["group"] = 4096.into())?;
+    assert!(refusal(&over).contains("Invalid track settings"));
+    let over = with_header(&path, |h| {
+        h["extra_groups"].as_array_mut().unwrap().push(1.into())
+    })?;
+    assert!(refusal(&over).contains("Bad project settings"));
+    // One of two things tells an earlier build.
+    assert_eq!(earlier(&path), Err("invalid value"));
+    s.tracks.truncate(2);
+    s.extra_groups.truncate(256);
+    let path = saved(&s, dir.path(), "levels")?;
+    assert_eq!(earlier(&path), Err("Bad project settings"));
+    s.extra_groups.truncate(255);
+    let path = saved(&s, dir.path(), "old")?;
+    assert_eq!(earlier(&path), Ok(()));
+    assert_eq!(header(&path)?["tracks"][1][0]["group"], 255);
+    Ok(())
+}
+
+/// Past twelve hours a place on the timeline tells an earlier build.
+#[test]
+fn the_second_half_of_a_day_is_refused_by_earlier_builds() -> Result<()> {
+    let dir = tempdir()?;
+    let mut s = vast(1, 0, 0)?;
+    s.tracks[0].lane.clips[0].start = MAX_FRAMES / 2 - 1_500;
+    assert_eq!(earlier(&saved(&s, dir.path(), "old")?), Ok(()));
+    s.tracks[0].lane.clips[0].start += 1;
+    let path = saved(&s, dir.path(), "new")?;
+    assert_eq!(earlier(&path), Err("Invalid clip placement"));
+    assert!(Session::open(&path).is_ok());
+    Ok(())
+}
+
+/// Files of 1,000 tracks, in the largest form that is compared as a whole.
+#[test]
+fn a_thousand_tracks_play_save_reopen_and_export_the_same() -> Result<()> {
+    let dir = tempdir()?;
+    let s = vast(1_000, 100, 32)?;
+    let path = saved(&s, dir.path(), "big")?;
+    let open = Session::open(&path)?;
+    assert!(open
+        .tracks
+        .iter()
+        .zip(&s.tracks)
+        .all(|(a, b)| a.lane == b.lane));
+    let again = saved(&open, dir.path(), "again")?;
+    assert!(fs::read(&path)? == fs::read(&again)?);
+    // Offline on any number of threads, and in an export on one and on eight.
+    let end = s.end() as usize;
+    let one = super::tests::render(&s)?;
+    assert_eq!(one.len(), end * 2);
+    for threads in [2, 3, 4, 8] {
+        let mut g = Graph::new(&open, 0, false)?;
+        g.pool = pool::Pool::offline(threads);
+        let (mut all, mut out) = (vec![], [[0.; 2]; BLOCK]);
+        while all.len() < one.len() {
+            let n = g.block(&mut out)?;
+            all.extend_from_slice(out[..n].as_flattened());
+        }
+        assert!(all == one, "{threads} threads");
+    }
+    let mut files = vec![];
+    for threads in [1, 8] {
+        pool::FORCED.set(threads);
+        let mix = dir.path().join(format!("{threads}.wav"));
+        let made = mastering::render(&s, &mix, Default::default(), &Default::default());
+        pool::FORCED.set(0);
+        made?;
+        files.push(fs::read(&mix)?);
+    }
+    assert!(files[0] == files[1]);
+    let wav = WavReader::new(&files[0][..])?;
+    let wav: Vec<f32> = wav.into_samples().collect::<hound::Result<_>>()?;
+    assert!(wav == one);
+    // Live it is the same again.
+    let (mut p, mut speaker) = Playback::prepare(&open, 0, false, RATE, 0)?;
+    let heard = listen(&p, &mut speaker, usize::MAX);
+    p.stop()?;
+    assert!(heard.as_flattened() == one);
+    Ok(())
+}
+
+/// Neither the thread that renders nor those that help take anything from the
+/// heap, however many tracks, buses and sends there are.
+#[test]
+fn large_projects_render_without_allocating() -> Result<()> {
+    let s = vast(1_000, 200, 32)?;
+    let mut g = Graph::new(&s, 0, true)?;
+    let mut out = [[0.; 2]; BLOCK];
+    for _ in 0..16 {
+        g.block(&mut out)?;
+    }
+    let taken = allocations(|| {
+        for _ in 0..8 {
+            g.block(&mut out).unwrap();
+        }
+    });
+    assert_eq!(taken, 0);
+    g.pool = pool::Pool::offline(4);
+    for _ in 0..16 {
+        g.block(&mut out)?;
+    }
+    *g.plan.allocated.get_mut() = 0;
+    for _ in 0..8 {
+        g.block(&mut out)?;
+    }
+    assert_eq!(*g.plan.allocated.get_mut(), 0);
+    Ok(())
+}
+
+/// While a project plays, 300 buses are added to its four, and tracks begin to
+/// use them. The levels get room for that before the new graph takes over. The
+/// sound does not show where, and no block is late.
+#[test]
+fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
+    let mut s = vast(40, 4, 2)?;
+    for t in &mut s.tracks {
+        t.media = track(RATE as u64 * 3, |n| noise(n) / 256.)?.media;
+        (t.lane.clips[0].start, t.lane.clips[0].len) = (0, t.media.frames);
+    }
+    let mut more = s.clone();
+    for b in 0..300 {
+        more.routing.add(&format!("New {b}"))?;
+    }
+    let play = |swap: bool| -> Result<(Vec<Frame>, u64, f32)> {
+        let (mut p, mut speaker) = Playback::prepare(&s, 0, false, RATE, 512)?;
+        // As a device asks for it: 512 frames whenever they are due.
+        let begun = Instant::now();
+        let (mut heard, mut data) = (vec![], [0f32; 1024]);
+        for k in 0..200u32 {
+            let due = begun + Duration::from_secs_f64(f64::from(k * 512) / f64::from(RATE));
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+            if swap && k == 60 {
+                assert!(p.replace_graph(&more, false)?);
+                // There is room at once, whatever plays by now.
+                assert_eq!(p.routing().bus(303), [0.; 3]);
+            }
+            assert_eq!(allocations(|| speaker.fill(&mut data)), 0);
+            heard.extend(data.as_chunks::<2>().0);
+        }
+        let late = p.meter().1;
+        let level = p.routing().bus(3)[0];
+        p.stop()?;
+        Ok((heard, late, level))
+    };
+    let (plain, _, _) = play(false)?;
+    let (swapped, late, level) = play(true)?;
+    assert_eq!(late, 0, "blocks came late");
+    assert!(level > 0.);
+    let apart = plain.iter().zip(&swapped).position(|(a, b)| a != b);
+    assert_eq!(apart, None);
+    Ok(())
+}
+
+/// Memory of this process in MiB, now.
+fn memory() -> u64 {
+    let text = fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    let pages = text.split(' ').nth(1).and_then(|x| x.parse::<u64>().ok());
+    pages.unwrap_or(0) * 4 / 1024
+}
+/// The slowest of the usual blocks, and the usual one, in milliseconds.
+fn load(s: &Session, threads: usize, blocks: usize) -> Result<(f64, f64)> {
+    let mut graph = Graph::new(s, 0, true)?;
+    graph.pool = pool::Pool::offline(threads);
+    let mut block = [[0.; 2]; BLOCK];
+    let mut all = vec![];
+    for _ in 0..blocks {
+        let at = Instant::now();
+        graph.block(&mut block)?;
+        all.push(at.elapsed().as_secs_f64() * 1e3);
+    }
+    all.sort_by(f64::total_cmp);
+    Ok((all[blocks / 2], all[blocks * 99 / 100]))
+}
+/// `cargo test --release thousand_tracks_take -- --include-ignored --nocapture`
+#[test]
+#[ignore = "measures the speed of very large sessions"]
+fn what_a_thousand_tracks_take() -> Result<()> {
+    let sources = (0..8u64).map(|i| track(RATE as u64 * 5, |n| noise(n * 7 + i) / 256.));
+    let sources = sources.collect::<Result<Vec<_>>>()?;
+    let mut per_track = vec![];
+    for (tracks, buses, sends) in [
+        (250, 50, 8),
+        (500, 100, 16),
+        (1_000, 200, 0),
+        (1_000, 200, 32),
+    ] {
+        let mut s = vast(tracks, buses, sends)?;
+        // Long clips, so this is streaming rather than constant seeking.
+        for (i, t) in s.tracks.iter_mut().enumerate() {
+            t.media = sources[i % 8].media.clone();
+            t.lane.clips[0].start = 0;
+            t.lane.clips[0].len = t.media.frames;
+        }
+        let (usual, slow) = load(&s, 1, 700)?;
+        let (usual_4, slow_4) = load(&s, 4, 700)?;
+        println!(
+            "{tracks} tracks, {buses} buses, {sends} sends: {usual:.2} ms a block and {slow:.2} ms for one in a hundred, on 4 threads {usual_4:.2} and {slow_4:.2}, of {:.1} ms",
+            BLOCK as f64 / RATE as f64 * 1e3
+        );
+        let ways = tracks * (1 + sends);
+        per_track.push(usual / ways as f64);
+        let before = memory();
+        let at = Instant::now();
+        let graph = Graph::new(&s, 0, true)?;
+        println!(
+            "    engine built in {:.0} ms with {} MiB",
+            at.elapsed().as_secs_f64() * 1e3,
+            memory().saturating_sub(before)
+        );
+        drop(graph);
+        let dir = tempdir()?;
+        let file = dir.path().join("a.tcs");
+        for t in &mut s.tracks {
+            t.media = sources[0].media.clone();
+        }
+        let at = Instant::now();
+        s.save(&file, false)?;
+        let save = at.elapsed();
+        let at = Instant::now();
+        let back = Session::open(&file)?;
+        println!(
+            "    saved in {:.0} ms, opened in {:.0} ms, {} MiB in the file",
+            save.as_secs_f64() * 1e3,
+            at.elapsed().as_secs_f64() * 1e3,
+            fs::metadata(&file)?.len() >> 20
+        );
+        assert_eq!(back.tracks.len(), tracks);
+        let at = Instant::now();
+        let copy = s.clone();
+        let cloned = at.elapsed();
+        let at = Instant::now();
+        routing::check(&copy)?;
+        println!(
+            "    copied in {:.2} ms, routing looked over in {:.2} ms",
+            cloned.as_secs_f64() * 1e3,
+            at.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    // A way into a bus costs no more in a project four times as large.
+    println!("ms for each way: {per_track:?}");
+    Ok(())
+}

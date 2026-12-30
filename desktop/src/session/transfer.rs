@@ -365,6 +365,8 @@ impl Session {
         }
         // Tracks that others listen to need an identity nobody has.
         let mut ids: Vec<(u16, u16)> = vec![];
+        // Whatever was taken for one of them is taken for the next one.
+        let mut from = 1;
         for t in &what.tracks {
             let old = t.lane.routing.id;
             if old != 0 {
@@ -380,7 +382,8 @@ impl Session {
                         || ids.iter().any(|x| x.1 == id)
                         || self.is_heard(id)
                 };
-                let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                let new = (from..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                from = new.max(from);
                 ids.push((old, new));
             }
         }
@@ -398,6 +401,8 @@ impl Session {
             .sound(&mut self.routing.buses[i].effects);
         }
         let mut fresh = vec![];
+        let names = self.tracks.iter().map(|t| t.lane.name.as_str());
+        let names: std::collections::HashSet<&str> = names.collect();
         for t in &what.tracks {
             let mut t = t.clone();
             let l = &mut t.lane;
@@ -405,7 +410,7 @@ impl Session {
             l.folder = folder(l.folder);
             let inside = folders.iter().any(|f| f.0 == old_folder);
             if home {
-                l.name = copy_name(&l.name, |n| self.tracks.iter().any(|t| t.lane.name == n));
+                l.name = copy_name(&l.name, |n| names.contains(n));
             }
             let r = &mut l.routing;
             r.id = track(r.id).unwrap_or(0);

@@ -1527,3 +1527,6 @@ fn rack_of(s: &mut Session, lane: Lane) -> Result<Rack<'_>> {
 #[cfg(test)]
 #[path = "mixer_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "size_tests.rs"]
+mod size_tests;

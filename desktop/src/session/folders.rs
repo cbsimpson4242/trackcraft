@@ -13,7 +13,7 @@ use crate::audio::{
     automation::Owner,
     routing::{self, Key, Output},
 };
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 pub const MAX_FOLDERS: usize = 128;
 /// Colours a track or folder may choose. Zero goes by position, one to twelve
@@ -591,10 +591,12 @@ impl Session {
         // Keys that listen to a copied track follow its copy among copies, and
         // everything else goes on listening to the original.
         let mut ids: Vec<(u16, u16)> = vec![];
+        // Whatever was taken for one copy is taken for the next one.
+        let mut from = 1;
+        let names = self.tracks.iter().map(|t| t.lane.name.as_str());
+        let names: HashSet<&str> = names.collect();
         for c in &mut copies {
-            c.lane.name = copy_name(&c.lane.name, |n| {
-                self.tracks.iter().any(|t| t.lane.name == n)
-            });
+            c.lane.name = copy_name(&c.lane.name, |n| names.contains(n));
             let old = std::mem::take(&mut c.lane.routing.id);
             if old != 0 {
                 let taken = |id: u16| {
@@ -604,7 +606,8 @@ impl Session {
                         || ids.iter().any(|x| x.1 == id)
                         || self.is_heard(id)
                 };
-                let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                let new = (from..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                from = new.max(from);
                 c.lane.routing.id = new;
                 ids.push((old, new));
             }
