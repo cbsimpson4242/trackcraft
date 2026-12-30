@@ -24,6 +24,8 @@ use std::{
 
 /// The switch.
 const SWITCH: &str = "TRACKCRAFT_TOUCH_SCRIPT";
+/// So often the file is looked at.
+const LOOKS: Duration = Duration::from_millis(30);
 /// Stands for a screen of its own.
 const DEVICE: i64 = 0x7463;
 
@@ -107,19 +109,23 @@ impl Replay {
         }
         Ok(())
     }
-    /// Contacts whose time has come. Fingers are put into the queue, as shares
-    /// of a window of that `size`, and what the queue cannot take is returned.
-    pub fn play(&mut self, size: (f32, f32), now: Duration) -> Vec<Contact> {
+    /// How long to wait for the next contact, or to look for new lines.
+    pub fn rest(&self, now: Duration) -> Duration {
+        let next = self.waiting.iter().map(|c| c.at.saturating_sub(now)).min();
+        next.map_or(LOOKS, |t| t.min(LOOKS))
+    }
+    /// Contacts whose time has come. A picture is needed only if there are some.
+    pub fn due(&mut self, now: Duration) -> Vec<Contact> {
         // A file that is not there yet may come.
         let _ = self.more(now);
         let (due, later) = self.waiting.drain(..).partition(|c| c.at <= now);
         self.waiting = later;
-        let due: Vec<Contact> = due;
-        due.into_iter().filter(|c| !push(c, size)).collect()
+        due
     }
 }
-/// Hand a finger to the windowing library. False if it has no such event.
-fn push(c: &Contact, size: (f32, f32)) -> bool {
+/// Put a finger into the queue of the windowing library, as a share of a window
+/// of that `size`. False if it has no such event.
+pub fn push(c: &Contact, size: (f32, f32)) -> bool {
     use sdl2::sys::{SDL_Event, SDL_EventType as Type, SDL_PushEvent, SDL_TouchFingerEvent};
     let kind = match (c.kind, c.phase) {
         (Kind::Finger, Phase::Down) => Type::SDL_FINGERDOWN,
@@ -143,4 +149,46 @@ fn push(c: &Contact, size: (f32, f32)) -> bool {
     };
     // SAFETY: the library copies the event, which is complete.
     unsafe { SDL_PushEvent(&mut e) >= 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window waits for as long as this says, and draws only what is due.
+    #[test]
+    fn a_script_only_wakes_the_window_for_its_contacts() -> Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("hand");
+        let mut r = Replay {
+            file: file.clone(),
+            read: 0,
+            left: String::new(),
+            waiting: vec![],
+        };
+        let ms = Duration::from_millis;
+        // No such file yet, and then nothing in it.
+        for t in 0..5 {
+            assert!(r.due(ms(t * 30)).is_empty());
+            assert_eq!(r.rest(ms(t * 30)), LOOKS);
+            std::fs::write(&file, "")?;
+        }
+        let mut f = std::fs::OpenOptions::new().append(true).open(&file)?;
+        write!(f, "0 down finger 1 10 20\n12 move finger 1 11 20\n500 up finger 1 1")?;
+        let now = ms(1_000);
+        let first = r.due(now);
+        assert_eq!(first.len(), 1);
+        assert_eq!((first[0].phase, first[0].at), (Phase::Down, now));
+        assert_eq!(r.rest(now), ms(12));
+        assert_eq!(r.rest(now + ms(20)), Duration::ZERO);
+        assert_eq!(r.due(now + ms(20)).len(), 1);
+        // The last line is not complete.
+        assert_eq!(r.rest(now + ms(20)), LOOKS);
+        writeln!(f, "1 20")?;
+        assert!(r.due(now + ms(40)).is_empty());
+        assert_eq!(r.rest(now + ms(40)), LOOKS);
+        assert_eq!(r.due(now + ms(540))[0].phase, Phase::Up);
+        Ok(())
+    }
 }

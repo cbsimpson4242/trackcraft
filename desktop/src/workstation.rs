@@ -238,7 +238,9 @@ fn run() -> Result<()> {
         let mut events = Vec::new();
         if !redraw && !app.animating() {
             let often = app.busy() || app.in_session();
-            if let Some(e) = pump.wait_event_timeout(if often { 50 } else { 350 }) {
+            let most = if often { 50 } else { 350 };
+            let script = script.as_ref().map(|s| s.rest(touch::feed::now()).as_millis() as u32);
+            if let Some(e) = pump.wait_event_timeout(script.unwrap_or(most).clamp(1, most)) {
                 events.push(e)
             }
         }
@@ -262,10 +264,12 @@ fn run() -> Result<()> {
         app.touch_window(width, height);
         app.touch_density(touch::feed::density(&window, app.touch_dots(), sx));
         if let Some(s) = &mut script {
-            redraw = true;
-            for c in s.play(glass, touch::feed::now()) {
-                let r = app.touch(c);
-                report(&mut app, r);
+            for c in s.due(touch::feed::now()) {
+                redraw = true;
+                if !touch::replay::push(&c, glass) {
+                    let r = app.touch(c);
+                    report(&mut app, r);
+                }
             }
         }
         for e in events {
