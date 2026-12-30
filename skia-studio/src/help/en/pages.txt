@@ -144,6 +144,8 @@ Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth,
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
 “Parts”, “File names” and “Tags” decide [guide.export-files|what becomes a file, what it is called and what it says about itself].
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
+- FLAC, AIFF, AIFF-C, WAV and ALAC keep every sample as it is. MP3, AAC, Vorbis and Opus are smaller and leave something out; “Quality” says how much.
+- MP3, AAC, ALAC, Vorbis and Opus are written by an encoder program that has to be installed beside this one. If there is none, or if it does not know the format, “Format” says so, and the footer names what is missing.
 - Stems are one file for every track, all of the same length, so that they line up in another program.
 - Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
 - A track with an [panel.track-ports|output of its own] is not part of the master. Stems put it into a folder of its own, named Direct outputs.

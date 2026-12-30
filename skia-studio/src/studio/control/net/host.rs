@@ -464,7 +464,12 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
                         Err(format!("{id} cannot be run from the network"))
                     }
                     (Spot::Command, _) if many => Err("Commands are run one by one".into()),
-                    _ => w.act(x.place, &x.at, &values),
+                    _ => {
+                        w.a.shelf.guest = true;
+                        let done = w.act(x.place, &x.at, &values);
+                        w.a.shelf.guest = false;
+                        done
+                    }
                 }
             }
             _ if values.is_empty() && !readable(x.place) => {
