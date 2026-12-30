@@ -146,6 +146,7 @@ fn report(app: &mut Studio, r: Result<()>) {
     if let Err(e) = r {
         eprintln!("{e:#}");
         app.status = format!("{e:#}");
+        app.access_fail(&format!("{e:#}"));
     }
 }
 fn run() -> Result<()> {
@@ -187,6 +188,8 @@ fn run() -> Result<()> {
     attrs.set_double_buffer(true);
     let mut screens = screens::Screens::open(&video, &mut app)?;
     app.look_for_plugins();
+    let wake = screens::waker(&sdl)?;
+    app.access_start(studio::access::bus::session(), wake);
     let fonts = paint::Fonts::new()?;
     let cursors = [
         SystemCursor::Arrow,
@@ -431,9 +434,11 @@ fn run() -> Result<()> {
             current = cursor;
         }
         redraw |= app.animating() || app.busy() || app.in_session();
+        redraw |= app.access_tick();
         let r = app.tick();
         report(&mut app, r);
         if !redraw {
+            app.access_show(screens.active(), false);
             continue;
         }
         let remaining = Duration::from_millis(16).saturating_sub(last.elapsed());
@@ -442,6 +447,7 @@ fn run() -> Result<()> {
         }
         last = Instant::now();
         screens.draw(&mut app, &fonts)?;
+        app.access_show(screens.active(), true);
         redraw = false;
     }
     Ok(())

@@ -225,6 +225,15 @@ impl Control {
     pub fn lowers(&self) -> bool {
         self.right != "="
     }
+    /// It turns the same value the other way, and does not do something else.
+    pub fn turns(&self) -> bool {
+        const BACK: [&str; 7] = ["goes ", "moves ", "makes ", "halves ", "bends ", "slips ", "gathers "];
+        self.right.is_empty() || BACK.iter().any(|b| self.right.starts_with(b))
+    }
+    /// What the right button does, if that is something else.
+    pub fn aside(&self) -> Option<&'static str> {
+        (self.lowers() && !self.turns()).then_some(self.right)
+    }
     /// Named controls can have keys. "*" rows only describe.
     pub fn named(&self) -> bool {
         self.label != "*"
@@ -546,6 +555,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Help", "Manual", "=", "@help.manual"),
             ("Help", "Shortcuts", "=", "@help.shortcuts"),
             ("Help", "Tour", "=", "@help.tour"),
+            ("Screen reader", "Support", "goes back one", "Whether one is told what is shown. Automatic waits for one, On is always ready"),
+            ("Screen reader", "Listening", "=", "Whether a screen reader or another program is told now. Opens the help about it"),
         ],
     ),
     (

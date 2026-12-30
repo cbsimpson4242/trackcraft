@@ -2747,6 +2747,8 @@ impl Studio {
     }
 }
 
+#[path = "access/windows.rs"]
+mod shown;
 #[cfg(test)]
 #[path = "windows_tests.rs"]
 mod tests;

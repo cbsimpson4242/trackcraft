@@ -1464,7 +1464,7 @@ impl Roll {
             .ok()
     }
     /// Note at the cursor, or the latest one still sounding there.
-    fn beneath(&self) -> Option<usize> {
+    pub(super) fn beneath(&self) -> Option<usize> {
         let (tick, key) = self.cursor;
         self.at(self.cursor).or_else(|| {
             let end = self.notes.partition_point(|n| n.tick <= tick);

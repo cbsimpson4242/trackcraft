@@ -1083,7 +1083,7 @@ impl Studio {
         Ok(())
     }
     /// Choose a value of a column, or let go of it.
-    fn browser_value(&mut self, k: usize, at: usize) -> Result<()> {
+    pub(super) fn browser_value(&mut self, k: usize, at: usize) -> Result<()> {
         let name = self.browser.column(k).get(at).map(|v| v.0.clone());
         let name = name.context("Nothing to choose here")?;
         self.browser.filter.toggle(Facet::ALL[k], &name);

@@ -153,7 +153,11 @@ impl Studio {
         if self.mixer_ready() {
             use mixer::{Part as M, Spot as S};
             let Some(s) = self.mixer.strips.get(self.mixer.at) else {
-                return Some(Strip(M::Master));
+                return Some(Strip(match self.mixer.spot {
+                    S::Desk(k) => M::Desk(k as u8),
+                    S::Law => M::Law,
+                    _ => M::Master,
+                }));
             };
             let at = self.mixer.at as u16;
             // The faders of tracks are the same as in the arrangement.
@@ -299,7 +303,7 @@ impl Studio {
         })
     }
     /// The module of the patch that the pointer or the focus is on.
-    fn help_node(&self, keys: bool) -> Place {
+    pub(in crate::studio) fn help_node(&self, keys: bool) -> Place {
         let none = || Place::topic("page.modular");
         let Some(p) = self.patch_shown() else {
             return none();

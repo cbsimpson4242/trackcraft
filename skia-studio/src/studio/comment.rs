@@ -355,7 +355,7 @@ impl Writing {
             self.changed();
         }
     }
-    fn go(&mut self, go: Go, select: bool) {
+    pub(super) fn go(&mut self, go: Go, select: bool) {
         self.typing = false;
         let (a, b) = self.selection();
         self.at = match go {

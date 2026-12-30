@@ -684,6 +684,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "patch.save",
         "audio.waves",
         "help.write-manual",
+        "help.speak",
         "project.reopen-all",
         "sync.session",
         "sync.together",

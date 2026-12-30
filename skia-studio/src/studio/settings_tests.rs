@@ -49,6 +49,8 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Network control",
             "Manual",
             "Tour",
+            // This only tells something.
+            "Listening",
             // These ask for text or need some first. See the browser's tests.
             "Library folder",
             "Other folders",
@@ -185,7 +187,7 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
         assert_eq!(
             groups,
-            [&want[..], &["Playing notes", "Help", "Displays"]].concat()
+            [&want[..], &["Screen reader", "Playing notes", "Help", "Displays"]].concat()
         );
         // Whole names, and values that are not cut.
         audit::begin();

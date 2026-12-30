@@ -93,6 +93,14 @@ choices! {
     }
 }
 choices! {
+    /// Whether the program can be read aloud and used by other programs.
+    Reader {
+        #[default] Auto "Automatic",
+        On "On",
+        Off "Off",
+    }
+}
+choices! {
     /// Where the help panel goes.
     Side {
         #[default] Free "Opposite",
@@ -146,6 +154,7 @@ pub struct Settings {
     /// Help: notes about controls, the panel, the folder of another language,
     /// and whether the tour was taken or declined.
     pub hints: Hints,
+    pub reader: Reader,
     pub help_side: Side,
     pub help_width: u16,
     pub language: String,
@@ -180,6 +189,7 @@ impl Default for Settings {
             low: 3,
             octaves: 4,
             hints: Default::default(),
+            reader: Default::default(),
             help_side: Default::default(),
             help_width: help::WIDTH,
             language: String::new(),
@@ -314,6 +324,7 @@ impl Studio {
             self.arrange.zoom = b.rows.zoom();
             self.reveal_row(session::folders::Row::Track(self.now.track));
         }
+        self.access_settle(false);
         self.store_settings();
     }
     /// A project that is new here begins with what is set.
@@ -520,6 +531,13 @@ impl Studio {
                 arrange::count(s.bars as usize, "bar"),
                 false,
             ),
+            tool(
+                "Screen reader",
+                "Support",
+                s.reader.name(),
+                s.reader != Reader::Off,
+            ),
+            tool("Screen reader", "Listening", self.access_line(), false),
             tool("Playing notes", "Computer keys", key("keys.piano"), play.on),
             tool("Playing notes", "Octave", play.octave_name(), false),
             tool("Playing notes", "Velocity", play.velocity, false),
@@ -618,6 +636,8 @@ impl Studio {
             (_, "Controllers") => return self.perform(commands::index("go.controllers")),
             (_, "Network control") => return self.perform(commands::index("go.network")),
             (_, "Hints") => self.prefer(|s| s.hints.step(d)),
+            ("Screen reader", "Support") => self.prefer(|s| s.reader.step(d)),
+            (_, "Listening") => return self.access_help(),
             (_, "Help panel") => self.prefer(|s| s.help_side.step(d)),
             (_, "Language") => return self.language_step(d),
             (_, "Manual") => return self.perform(commands::index("help.manual")),
