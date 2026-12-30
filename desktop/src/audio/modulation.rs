@@ -26,12 +26,16 @@ use serde::{Deserialize, Serialize};
 mod cues;
 pub(super) mod follow;
 pub mod kernel;
+pub mod keyed;
 pub mod kinds;
 mod link;
 pub mod round;
 pub mod run;
 pub mod rush;
 mod sift;
+pub mod shapes;
+pub mod shaping;
+pub mod spreads;
 pub mod voices;
 pub use cues::Mouth;
 pub use follow::Ear;
@@ -39,7 +43,13 @@ pub use run::Scope;
 #[cfg(test)]
 mod later_tests;
 #[cfg(test)]
+mod keyed_tests;
+#[cfg(test)]
+mod shaping_tests;
+#[cfg(test)]
 mod newer_tests;
+#[cfg(test)]
+mod spreads_tests;
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +118,10 @@ pub enum Kind {
     Offered,
     /// The place of a voice in the stack of its note.
     Stack,
+    /// Two values that make way for each other.
+    Fader,
+    /// Another modulator through a polynomial.
+    Formula,
 }
 
 /// The numbers as text, for settings that count something.
@@ -321,6 +335,8 @@ const FOLLOWER: &[Spec] = &[
     log("High cut", 200., 20_000., 20_000., Unit::Hz),
     pick("Averaging", &["Peak", "Mean", "Root mean square"], 0),
     time("Averaged over", 1_000., 10.),
+    pick("Rise shape", &shapes::SHAPES, 0).later(),
+    pick("Fall shape", &shapes::SHAPES, 0).later(),
 ];
 const MACRO: &[Spec] = &[share("Value", 0.), ONE];
 const BUTTON: &[Spec] = &[
@@ -330,10 +346,8 @@ const BUTTON: &[Spec] = &[
 ];
 const PAD: &[Spec] = &[share("Across", 0.5), share("Up", 0.5), BOTH];
 const VELOCITY: &[Spec] = &[bend("Curve", 0.)];
-const KEY: &[Spec] = &[
-    lin("Centre", 0., 127., 60., Unit::Key),
-    lin("Span", 1., 127., 24., Unit::Semitones),
-];
+const CENTRE: Spec = lin("Centre", 0., 127., 60., Unit::Key);
+const SPAN: Spec = lin("Span", 1., 127., 24., Unit::Semitones);
 const PRESSURE: &[Spec] = &[bend("Curve", 0.), time("Smooth", 1_000., 5.)];
 const TIMBRE: &[Spec] = &[time("Smooth", 1_000., 5.)];
 const LIFT: &[Spec] = &[share("Where unknown", 0.5)];
@@ -353,7 +367,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -398,6 +412,8 @@ impl Kind {
         Self::Voicing,
         Self::Offered,
         Self::Stack,
+        Self::Fader,
+        Self::Formula,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -436,7 +452,7 @@ impl Kind {
             Self::Button => "Switches many settings at once",
             Self::Pad => "Two values from one point",
             Self::Velocity => "How hard a key was struck",
-            Self::Key => "How far a key lies from a centre note",
+            Self::Key => "How far a key lies from a centre note, or a curve over the keys",
             Self::Pressure => "How hard a key is pressed while it is down, for each note",
             Self::Timbre => "How far a finger slides along its key, for each note",
             Self::Lift => "How fast a key came up",
@@ -459,7 +475,7 @@ impl Kind {
             Self::Button => BUTTON,
             Self::Pad => PAD,
             Self::Velocity => VELOCITY,
-            Self::Key => KEY,
+            Self::Key => kinds::KEYED,
             Self::Pressure => PRESSURE,
             Self::Timbre => TIMBRE,
             Self::Lift => LIFT,
@@ -475,7 +491,7 @@ impl Kind {
             Self::Macro | Self::Button | Self::Pad => Some(0),
             Self::Midi => Some(3),
             Self::Blend => Some(2),
-            Self::Select => Some(0),
+            Self::Select | Self::Fader => Some(0),
             _ => None,
         }
     }

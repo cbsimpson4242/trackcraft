@@ -45,6 +45,94 @@ fn follows(set: &[(&str, f32)], frames: usize, f: impl Fn(usize) -> [f32; 2]) ->
     }
     out
 }
+/// A second of nothing, half a second of a level, and nothing again: what
+/// comes out so many milliseconds after each step.
+fn stepped(set: &[(&str, f32)], level: f32, after: &[f32]) -> [Vec<f32>; 2] {
+    let rate = RATE as usize;
+    let on = rate..rate * 3 / 2;
+    let y = follows(set, rate * 5 / 2, |i| [f32::from(on.contains(&i)) * level; 2]);
+    [rate, rate * 3 / 2].map(|from| {
+        // It hears a block late, and is looked at behind each block.
+        let read = |ms: &f32| {
+            let at = from as f32 + ms * rate as f32 / 1000.;
+            let block = (at / BLOCK as f32).round() as usize;
+            y[block]
+        };
+        after.iter().map(read).collect()
+    })
+}
+#[test]
+fn a_follower_goes_up_and_down_in_three_shapes() {
+    let near = |got: &[f32], want: &[f32], what: &str| {
+        // A block is 2 ms or so, in which a straight line of 200 ms goes
+        // a hundredth of the way.
+        let same = got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.03);
+        assert!(same, "{what}: {got:?}, not {want:?}");
+    };
+    let ms = [50., 100., 150., 220.];
+    let set = |up: f32, down: f32| {
+        [
+            ("Attack", 200.),
+            ("Release", 200.),
+            ("Rise shape", up),
+            ("Fall shape", down),
+        ]
+    };
+    let e = |ms: f32| (-ms / 200.).exp();
+    let [up, _] = stepped(&set(0., 1.), 1., &ms);
+    near(&up, &ms.map(|x| 1. - e(x)), "rounded up");
+    let [up, down] = stepped(&set(1., 1.), 1., &ms);
+    near(&up, &[0.25, 0.5, 0.75, 1.], "straight up");
+    near(&down, &[0.75, 0.5, 0.25, 0.], "straight down");
+    // 0.05 * 21 ^ (t / 200 ms) - 0.05
+    let [up, down] = stepped(&set(2., 2.), 1., &ms);
+    near(&up, &[0.057, 0.179, 0.441, 1.], "late up");
+    near(&down, &[0.943, 0.821, 0.559, 0.], "late down");
+    let [_, down] = stepped(&set(1., 0.), 1., &ms);
+    near(&down, &ms.map(e), "rounded down");
+    // Half the level takes half the time, unless gain makes up for it.
+    let [up, _] = stepped(&set(1., 1.), 0.5, &ms);
+    near(&up, &[0.25, 0.5, 0.5, 0.5], "half way");
+    let mut louder = set(1., 1.).to_vec();
+    louder.push(("Gain", 6.0206));
+    let [up, down] = stepped(&louder, 0.5, &ms);
+    near(&up, &[0.25, 0.5, 0.75, 1.], "half way with gain");
+    near(&down, &[0.75, 0.5, 0.25, 0.], "and back");
+    // With an average that is much quicker than this it is the same.
+    let mut mean = set(1., 2.).to_vec();
+    mean.extend([("Averaging", 1.), ("Averaged over", 1.)]);
+    let [up, down] = stepped(&mean, 1., &ms);
+    near(&up, &[0.25, 0.5, 0.75, 1.], "of the mean");
+    near(&down, &[0.943, 0.821, 0.559, 0.], "of the mean, late");
+    // Files without them stay as they were.
+    let m = unit(Kind::Follower, &[("Averaged over", 20.)]);
+    let v = serde_json::to_value(&m).unwrap();
+    assert_eq!(v["params"].as_array().map(Vec::len), Some(8));
+    assert!(Kind::Follower.specs()[8..].iter().all(|s| s.later));
+}
+#[test]
+fn the_meter_of_a_follower_shows_what_it_hears() {
+    let read = |set: &[(&str, f32)], hz: f32| {
+        let m = unit(Kind::Follower, set);
+        let ear = Arc::new(Ear::made(false, true));
+        let mut l = Listener::new(ear.clone(), None, false);
+        let mut s = State::default();
+        for block in 0..RATE as usize / BLOCK {
+            let from = block * BLOCK;
+            let pcm = (from..from + BLOCK).flat_map(|i| [0.5 * sine(hz, i); 2]);
+            l.listen(BLOCK);
+            ear.write(&pcm.collect::<Vec<_>>());
+            l.between([m.params[4], m.params[5]], 0, BLOCK);
+            s.advance(m.kind, &m.params, &Moment::default(), 0., &l.now[..BLOCK]);
+        }
+        s.hears(&m.params)
+    };
+    near(read(&[], 1_000.), 0.5, 0.01);
+    near(read(&[("Averaging", 2.)], 1_000.), 0.5, 0.01);
+    near(read(&[("Gain", 12.)], 1_000.), 1.99, 0.03);
+    // What a filter takes away is not shown.
+    assert!(read(&[("Low cut", 2_000.)], 100.) < 0.05);
+}
 #[test]
 fn a_follower_takes_peaks_means_and_powers() {
     // So quick that nothing but the average is left.
@@ -265,8 +353,21 @@ fn a_phase_is_the_same_at_both_its_ends() {
                 continue;
             }
             let read = |v: f32| {
-                let m = unit(kind, &[(s.name, v)]);
+                let mut m = unit(kind, &[(s.name, v)]);
                 let mut state = State::default();
+                if kind == Kind::Stack {
+                    // Only two of its spreads are waves, for stacked voices.
+                    spreads::choose(&mut m.params, 7);
+                    let note = Struck {
+                        touch: [0.; 2],
+                        lift: None,
+                        stack: [1, 5],
+                        key: 60.,
+                        velocity: 0.5,
+                        seed: 1,
+                    };
+                    state.strike(kind, &m.params, &note, 7);
+                }
                 state.advance(kind, &m.params, &now, 16., &[]);
                 state.read(kind, &m.params, &now, 7)[0]
             };

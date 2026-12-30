@@ -4,7 +4,7 @@
 //! What is written says nothing about the computer or its user.
 use super::{
     article::{keys, plain},
-    search,
+    pictures, search,
     text::{Book, Span},
     *,
 };
@@ -134,6 +134,20 @@ pub fn manual(texts: &Texts, map: &keymap::Keymap) -> (String, String) {
                 Piece::Item(all) => {
                     wrap(&mut txt, &plain(texts, map, all), "- ", "  ");
                     html += &format!("<ul><li>{}</li></ul>\n", rich(all));
+                }
+                Piece::Picture {
+                    title,
+                    values,
+                    about,
+                } => {
+                    let line = format!("{title}: {}", plain(texts, map, about));
+                    wrap(&mut txt, &line, "- ", "  ");
+                    html += &format!(
+                        "<dl><dt>{}</dt><dd>{}</dd><dd>{}</dd></dl>\n",
+                        escape(title),
+                        pictures::drawing(values),
+                        rich(about)
+                    );
                 }
                 Piece::Heading(h) => {
                     txt += &format!("\n{h}:\n");

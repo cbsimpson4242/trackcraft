@@ -39,7 +39,7 @@ mod later_tests;
 #[cfg(test)]
 #[path = "modulation_tests.rs"]
 mod tests;
-pub use later::forecast;
+pub use later::{forecast, formed, stacked};
 
 /// The tool page with everything about one modulator.
 pub const PAGE: usize = 12;
@@ -248,8 +248,15 @@ fn percent(v: f32) -> String {
 /// that repeat are shown one at a time.
 fn shown(m: &Modulator, step: usize) -> Vec<(&'static str, Option<usize>)> {
     let specs = m.kind.specs();
-    let rows = m.kind.rows();
-    let once = |i: &usize| rows.is_none_or(|r| *i < r.head || *i >= r.head + r.most * r.each);
+    let rows = m.rows();
+    let sets = [m.kind.rows(), m.kind.points()];
+    let once = |i: &usize| {
+        if later::goes_on(m.kind, *i) {
+            return false;
+        }
+        let mut sets = sets.iter().flatten();
+        sets.all(|r| *i < r.head || *i >= r.head + r.most * r.each)
+    };
     let feeds = m.kind.feeds().iter();
     let mut out: Vec<_> = feeds.map(|name| (*name, None)).collect();
     let all = (0..specs.len()).filter(once);
@@ -259,11 +266,13 @@ fn shown(m: &Modulator, step: usize) -> Vec<(&'static str, Option<usize>)> {
         Kind::Cue => out.insert(0, ("Track", None)),
         Kind::Midi => out.insert(2, ("Port", None)),
         Kind::Global => out.insert(1, ("Position", None)),
+        Kind::Key => out.push(("Begin with", None)),
+        Kind::Formula => out.push(("All numbers", None)),
         Kind::Scan => out.extend([("Own table", None), ("Load table", None)]),
         _ => {}
     }
     if let Some(r) = rows {
-        if m.kind.drawn() {
+        if m.drawn() {
             out.push(("Add point or remove", None));
         }
         out.push((r.one, None));
@@ -365,8 +374,8 @@ const ABOUT: [(&str, &str); 42] = [
 /// click does and what the setting is for.
 pub fn settings() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str, &'static str, &'static str)> = vec![];
-    for kind in Kind::ALL {
-        let all = shown(&Modulator::new(kind, Home::Track), 0);
+    for (kind, m) in later::settled() {
+        let all = shown(&m, 0);
         let n = all.len();
         for (i, (label, param)) in all.into_iter().enumerate() {
             let group = card(i, n);
@@ -1304,7 +1313,13 @@ impl Studio {
                     }
                 }
                 (Some(_), "Module") if m.kind == Kind::Offered => self.sway_offered(m),
-                (Some(i), _) => specs[i].show(m.param(i)),
+                (Some(i), "Place") if m.kind == Kind::Key => later::key_at(m.param(i)),
+                (_, "Begin with") => later::layout(m),
+                (_, "All numbers") => "Type".into(),
+                (Some(i), _) => match later::joined(m, i) {
+                    Some(both) => both.into(),
+                    None => specs[i].show(m.param(i)),
+                },
                 (_, "Position") => {
                     let knob = Param::Global(m.param(0) as u8);
                     let v = self.param_now(Owner::PROJECT, &knob).unwrap_or(0.);
@@ -1316,7 +1331,7 @@ impl Studio {
                     own => waves::named(own.as_ref()),
                 },
                 (_, "Load table") => "Browse".into(),
-                (_, label) if m.kind.rows().is_some_and(|r| r.one == label) => {
+                (_, label) if m.rows().is_some_and(|r| r.one == label) => {
                     self.sway_row_name(m)
                 }
                 (_, "Port") => match m.port.as_str() {
@@ -1445,6 +1460,10 @@ impl Studio {
             // Steps are taken from what is shown, which a curve may have moved.
             let v = match kind {
                 Kind::Offered if param == 0 => self.sway_offer(m, d),
+                // Points of the curve over the keys go from key to key.
+                Kind::Key if spec.name.ends_with("Place") => {
+                    model::keyed::snapped(m.param(param) + d as f32 / model::keyed::LAST)
+                }
                 _ => spec.step(m.param(param), d, fine),
             };
             let v = if spec.steps() > 0 { v.round() } else { v };
@@ -1453,7 +1472,11 @@ impl Studio {
             let base = self.now.clone();
             let (owner, way) = (self.sway_owner().context(NO_TRACKS)?, self.sway_way());
             let all = model::all_mut_in(&mut self.now.session, owner, way).context(NONE)?;
-            all.get_mut(id).context(NONE)?.params[param] = v;
+            let m = all.get_mut(id).context(NONE)?;
+            match later::joined(m, param) {
+                Some(_) => later::join(m, d),
+                None => m.params[param] = v,
+            }
             self.commit(base);
             return self.rebuild();
         }
@@ -1465,6 +1488,8 @@ impl Studio {
                 }
                 None => self.sway_key(Key::Point(d > 0)),
             },
+            "All numbers" => self.sway_numbers_ask(),
+            "Begin with" => self.sway_layout(None, d),
             "Position" => {
                 let step = if fine { 0.005 } else { 0.05 };
                 let knob = m.param(0) as usize;
@@ -1482,7 +1507,7 @@ impl Studio {
                 self.commit(base);
                 self.rebuild()
             }
-            one if kind.rows().is_some_and(|r| r.one == one) => {
+            one if m.rows().is_some_and(|r| r.one == one) => {
                 self.sway.step = cycle(self.sway_step(), d, m.used().max(1));
                 Ok(())
             }
@@ -1956,13 +1981,16 @@ impl Studio {
             }
             Part::Picture => {
                 self.sway_ready(true)?;
+                if let Some(why) = self.sway_undrawn() {
+                    anyhow::bail!(why);
+                }
                 self.sway.grab = Some(Grab::Picture {
                     hit,
                     base: self.now.clone(),
                     changed: false,
                     bend: None,
                 });
-                if self.sway_chosen().is_some_and(|m| m.kind.drawn()) {
+                if self.sway_chosen().is_some_and(Modulator::drawn) {
                     return self.sway_point_press(hit, x, y);
                 }
                 self.sway_draw(x, y);
@@ -2080,7 +2108,7 @@ impl Studio {
         let Some(m) = self.sway_chosen() else { return };
         let count = m.used().max(1);
         let place = ((across * count as f32) as usize).min(count - 1);
-        let rows = m.kind.rows();
+        let rows = m.rows();
         match m.kind {
             Kind::Pad => {
                 self.sway_set(0, across, Hold::Drag);
@@ -2094,7 +2122,7 @@ impl Studio {
             }
             Kind::Button => {}
             Kind::Global => self.sway_knob(up),
-            Kind::Select => self.sway_set(0, across, Hold::Drag),
+            Kind::Select | Kind::Fader => self.sway_set(0, across, Hold::Drag),
             Kind::Blend => {
                 self.sway_set(2, across, Hold::Drag);
                 let m = self.sway_chosen();
@@ -2102,7 +2130,7 @@ impl Studio {
                     self.sway_set(3, up, Hold::Drag);
                 }
             }
-            kind if kind.drawn() => self.sway_point_drag(across, up, y, bend),
+            _ if m.drawn() => self.sway_point_drag(across, up, y, bend),
             _ if rows.is_some() => {
                 let Some(r) = rows else { return };
                 let at = r.head + place * r.each + r.level;
@@ -2177,10 +2205,13 @@ impl Studio {
                         Ok(())
                     })?;
                 }
-                Part::Picture if self.sway_chosen().is_some_and(|m| m.kind.drawn()) => {
+                Part::Picture if self.sway_chosen().is_some_and(Modulator::drawn) => {
                     self.sway_point_erase(hit, x, y)?
                 }
-                Part::Picture => self.sway_reset()?,
+                Part::Picture => match self.sway_undrawn() {
+                    Some(why) => anyhow::bail!(why),
+                    None => self.sway_reset()?,
+                },
                 Part::Cell(route, step) => self.sway_cell_clear(route, step)?,
                 Part::Card(..) => return self.sway_lower(hit),
                 part => return self.sway_press(part, hit, 0., 0.).map(|_| true),
@@ -2212,7 +2243,7 @@ impl Studio {
             let knob = Param::Global(m.param(0) as u8);
             return self.sway_change(|s, _| auto::write(s, Owner::PROJECT, &knob, 0.));
         }
-        let params: Vec<usize> = match (kind, kind.rows()) {
+        let params: Vec<usize> = match (kind, m.rows()) {
             (Kind::Pad, _) => vec![0, 1],
             (Kind::Blend, _) => vec![2, 3],
             (_, Some(r)) => vec![r.head + self.sway_step() * r.each + r.level],

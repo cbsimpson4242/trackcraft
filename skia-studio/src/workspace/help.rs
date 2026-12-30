@@ -23,6 +23,8 @@ const STEP_Y: f32 = 18.;
 /// Buttons, and rows of the lists.
 const BUTTON: f32 = 24.;
 const ROW: f32 = 24.;
+/// Width and height of a small picture beside a text.
+const PICTURE: (f32, f32) = (76., 38.);
 /// The manual: title and field, the buttons, and the line at the bottom.
 const ABOVE: f32 = 92.;
 const BELOW: f32 = 30.;
@@ -69,6 +71,8 @@ pub struct Laid {
     words: Vec<Word>,
     /// Upper edge and height of every link, and upper edges of named rows.
     links: Vec<(f32, f32)>,
+    /// Small pictures, with their upper edges.
+    pictures: Vec<(f32, Vec<f32>)>,
     rows: HashMap<String, (f32, f32)>,
     height: f32,
 }
@@ -187,6 +191,7 @@ fn lay(d: &Draw<'_>, v: &View<'_>, r: &Reader, width: f32) -> Laid {
             key: [width, d.sx, d.sy].map(f32::to_bits),
             words: vec![],
             links: vec![],
+            pictures: vec![],
             rows: HashMap::new(),
             height: 0.,
         },
@@ -212,6 +217,19 @@ fn lay(d: &Draw<'_>, v: &View<'_>, r: &Reader, width: f32) -> Laid {
                 f.spans(texts, map, all, Style::Body);
                 f.line();
                 f.y += 3.;
+            }
+            Piece::Picture {
+                title,
+                values,
+                about,
+            } => {
+                f.laid.pictures.push((f.y, values.clone()));
+                (f.x, f.left) = (PICTURE.0 + 12., PICTURE.0 + 12.);
+                f.text(title, Style::Bold, None);
+                f.line();
+                f.spans(texts, map, about, Style::Body);
+                f.line();
+                f.y = f.y.max(top + PICTURE.1) + 7.;
             }
             Piece::Heading(h) => {
                 f.y += if f.y > 0. { 10. } else { 0. };
@@ -305,6 +323,12 @@ fn article(d: &mut Draw<'_>, v: &View<'_>, r: &Reader, x: f32, y: f32, w: f32, h
         d.rect(x, y + top - from - 4., 2., *tall, 0., RED);
     }
     let left = x + 8.;
+    for (top, values) in &laid.pictures {
+        let top = y + top - from;
+        if top + PICTURE.1 >= y && top <= y + h {
+            levels(d, values, left, top + 2.);
+        }
+    }
     let mut hits: Vec<(usize, f32, f32, f32)> = vec![];
     for word in &laid.words {
         let top = y + word.y - from;
@@ -356,6 +380,22 @@ fn article(d: &mut Draw<'_>, v: &View<'_>, r: &Reader, x: f32, y: f32, w: f32, h
         let shown = steps(h);
         let top = steps(from).min(steps(whole) - shown);
         thumb(d, x + w - 5., y, h, top, shown, steps(whole));
+    }
+}
+/// Values from -1 to 1, up and down from the line in the middle.
+fn levels(d: &mut Draw<'_>, all: &[f32], x: f32, y: f32) {
+    let (w, h) = (PICTURE.0, PICTURE.1 - 2.);
+    let ((x, y, w, h), (_, unit)) = (d.snap(x, y, w, h), d.unit());
+    d.rect(x, y, w, h, 0., WELL);
+    let middle = d.py(y + h / 2.);
+    d.rect(x, middle, w, unit, 0., RULE);
+    let each = (w - 4.) / all.len().max(1) as f32;
+    for (i, v) in all.iter().enumerate() {
+        let left = d.px(x + 2. + i as f32 * each);
+        let wide = d.px(x + 2. + (i + 1) as f32 * each) - left - 2.;
+        let tall = d.py(v.abs() * (h / 2. - 2.)).max(unit);
+        let top = if *v > 0. { middle - tall } else { middle };
+        d.rect(left, top, wide, tall, 0., HOT);
     }
 }
 /// An outline of whole pixels that covers nothing.

@@ -191,6 +191,11 @@ pub fn modulator_limits(m: &Modulator) -> Option<Limits> {
             both: m.both(),
             ..POINTS
         }),
+        _ if m.drawn() => Some(Limits {
+            most: m.rows().map_or(MOST, |r| r.most),
+            both: m.both(),
+            ..POINTS
+        }),
         _ => None,
     }
 }
@@ -242,7 +247,14 @@ pub fn of_modulator(m: &Modulator) -> Option<Drawing> {
 }
 pub fn to_modulator(m: &mut Modulator, d: &Drawing) -> Result<()> {
     d.check()?;
-    ensure!(modulator_limits(m).is_some(), "This modulator has no curve");
+    let limits = modulator_limits(m);
+    ensure!(limits.is_some(), "This modulator has no curve");
+    let most = limits.map_or(MOST, |l| l.most);
+    ensure!(
+        d.points.len() <= most || m.kind == modulation::Kind::Steps,
+        "This curve has {} points, and {most} fit here",
+        d.points.len()
+    );
     let bends = Bends::Modulator;
     let d = d.upward();
     match m.kind {
@@ -272,7 +284,7 @@ pub fn to_modulator(m: &mut Modulator, d: &Drawing) -> Result<()> {
             }
         }
         _ => {
-            let head = m.kind.rows().map_or(0, |r| r.head);
+            let head = m.rows().map_or(0, |r| r.head);
             m.use_points(d.points.len());
             for (i, q) in d.points.iter().enumerate() {
                 let (way, bend) = way_of(bends, q);

@@ -6,8 +6,9 @@
 use super::{
     super::kinds::{
         BLEND_HEAD, CORNERS, COUNT_HEAD, DRAWN_HEAD, FEEDS, PATH_HEAD, POINTS, POINT_EACH,
-        RESHAPE_HEAD, SEGMENTS, SETS_HEAD, SIDES, STACK_HEAD, VOICE_HEAD,
+        RESHAPE_HEAD, SEGMENTS, SETS_HEAD, SIDES, VOICE_HEAD,
     },
+    super::{shapes, shaping, spreads},
     draw, frames, lerp, order, ranged, shape, soft, Hill, Kind, Lengths, Moment, Stage, State,
     Struck, FS, STAGE_EACH,
 };
@@ -68,6 +69,12 @@ pub(super) struct More {
     fresh: bool,
     /// On its way back through a loop.
     back: bool,
+}
+impl More {
+    /// Keep what a follower heard for its meter.
+    pub fn meter(&mut self, heard: &[f32]) {
+        self.aux[1] = shapes::peak(self.aux[1], heard);
+    }
 }
 impl Default for More {
     fn default() -> Self {
@@ -189,6 +196,13 @@ fn unswung(beat: f64, grid: f64, swing: f64) -> f64 {
     } else {
         grid + (at - late) / (1. - swing)
     }
+}
+
+/// The number, 0 to 1, that Stack position draws for a voice.
+pub fn chance(p: &[f32], own: u32, seed: u32, at: usize) -> f32 {
+    let note = if p[1] >= 0.5 { seed } else { 0 };
+    let chosen = (p[2] as u32 + 1).wrapping_mul(0x9E37_79B9);
+    draw(own ^ chosen ^ note, at as i64)
 }
 
 /// The looped path.
@@ -648,11 +662,17 @@ impl State {
         };
         let rates = [pole(p[1]), pole(p[2])];
         let (over, power) = (pole(p[7]), p[6] >= 1.5);
+        let ways = shapes::Ways::new(p);
+        self.more.meter(heard);
         for x in heard {
             let x = if power { x * x } else { *x };
             let mean = &mut self.more.aux[0];
             *mean += (x - *mean) * over;
             let x = if power { mean.sqrt() } else { *mean };
+            if let Some(ways) = &ways {
+                self.level = ways.follow(self.level, x);
+                continue;
+            }
             let rate = rates[usize::from(x <= self.level)];
             self.level += (x - self.level) * rate;
         }
@@ -661,6 +681,10 @@ impl State {
                 *x = 0.;
             }
         }
+    }
+    /// The peaks that a follower hears, behind its filters and its gain.
+    pub fn hears(&self, p: &[f32]) -> f32 {
+        self.more.aux[1] * 10f32.powf(p[3] / 20.)
     }
     /// The sound itself goes through gain, filter and rectifier, frame by frame.
     pub fn wave(&mut self, p: &[f32], heard: &[f32], mut each: impl FnMut(usize, f32)) {
@@ -788,6 +812,15 @@ impl State {
                 };
                 let v = traced(kind, p, RESHAPE_HEAD, at.clamp(0., 1.));
                 self.level = ranged(2. * v - 1., p[3]);
+            }
+            Kind::Formula => {
+                let both = |v: f32| if p[1] >= 0.5 { v } else { 2. * v - 1. };
+                let at = match p[0] as usize {
+                    0 => x[0],
+                    1 => both(self.key / 127.),
+                    _ => both(self.velocity),
+                };
+                self.level = shaping::formed(p, at);
             }
             Kind::Hold => {
                 let take = match p[0] as usize {
@@ -976,17 +1009,7 @@ impl State {
             }
             Kind::Stack => {
                 let [at, count] = self.more.stack.map(usize::from);
-                let v = match p[0] as usize {
-                    _ if count == 0 => 0.,
-                    0 if count == 1 => 0.,
-                    0 => 2. * at as f32 / (count - 1) as f32 - 1.,
-                    1 => {
-                        let note = if p[1] >= 0.5 { self.seed } else { 0 };
-                        let chosen = (p[2] as u32 + 1).wrapping_mul(0x9E37_79B9);
-                        draw(own ^ chosen ^ note, at as i64) * 2. - 1.
-                    }
-                    _ => amount(STACK_HEAD, at.min(SIDES - 1)),
-                };
+                let v = spreads::value(p, at, count, || chance(p, own, self.seed, at));
                 each(v, &none);
             }
             Kind::Song => {
@@ -1016,6 +1039,13 @@ impl State {
                     *y = x;
                 }
             }
+            Kind::Fader => {
+                let all = shaping::faded(p[1] as usize, p[0]);
+                for (y, v) in out.iter_mut().zip(all) {
+                    *y = ranged(2. * v - 1., p[2]);
+                }
+            }
+            Kind::Formula => each(self.level, &none),
             Kind::Signal | Kind::Reshape | Kind::Global | Kind::Hold | Kind::Offered => {
                 each(self.level, &none)
             }

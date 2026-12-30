@@ -303,7 +303,7 @@ fn no_topic_is_short_or_says_what_another_says() {
     for t in blocks().filter(|t| t.id != "words") {
         let shared = t.id.starts_with("shared.");
         let text = |l: &Line| match l {
-            Line::Text(x) | Line::Item(x) => Some(x.clone()),
+            Line::Text(x) | Line::Item(x) | Line::Picture(_, x) => Some(x.clone()),
             _ => None,
         };
         let body: Vec<String> = t.lines.iter().filter_map(text).collect();
@@ -639,6 +639,8 @@ fn drawn() -> String {
         include_str!("../browser/keep.rs"),
         include_str!("../../workspace/browser.rs"),
         include_str!("../../workspace/curves.rs"),
+        include_str!("../../workspace/modulation_more.rs"),
+        include_str!("../nest/panel.rs"),
         include_str!("../windows.rs"),
         include_str!("../displays.rs"),
         include_str!("../../../../desktop/src/session/library/query.rs"),
@@ -704,4 +706,32 @@ fn what_the_help_has() {
     println!("{words} words, {facts} settings and ports, {commands} commands");
     println!("{controls} controls, {aliased} of them with an action");
     assert!(words > 30_000);
+}
+
+/// A line with a picture names one that there is, and none is left out.
+#[test]
+fn every_small_picture_is_shown_once() {
+    let mut told: Vec<String> = vec![];
+    for t in blocks() {
+        for l in &t.lines {
+            if let Line::Picture(name, text) = l {
+                assert!(
+                    text.chars().count() >= 15,
+                    "{} says little of {name}",
+                    t.id
+                );
+                told.push(name.clone());
+            }
+        }
+    }
+    let all = pictures::all();
+    assert_eq!(told, all);
+    let shown: Vec<_> = all.iter().filter_map(|n| pictures::find(n)).collect();
+    assert_eq!(shown.len(), all.len());
+    for (i, (name, values)) in shown.iter().enumerate() {
+        assert!(values.iter().all(|v| (-1. ..=1.).contains(v)), "{name}");
+        assert!(shown[..i].iter().all(|s| s.1 != *values), "{name}");
+        let made = pictures::drawing(values);
+        assert_eq!(made.matches("<rect").count(), values.len());
+    }
 }

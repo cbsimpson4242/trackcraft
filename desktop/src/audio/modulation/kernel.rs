@@ -12,7 +12,7 @@ use crate::{
 
 mod later;
 #[allow(unused_imports)] // Classic draws no pictures of them.
-pub use later::{corner, curve, lined, scan, Tag};
+pub use later::{chance, corner, curve, lined, scan, Tag};
 
 const FS: f64 = RATE as f64;
 
@@ -389,6 +389,12 @@ impl State {
             }
             Kind::Follower if p[6] >= 0.5 => self.averaged(p, heard),
             Kind::Follower => {
+                self.more.meter(heard);
+                if let Some(ways) = super::shapes::Ways::new(p) {
+                    let all = heard.iter();
+                    self.level = all.fold(self.level, |level, x| ways.follow(level, *x));
+                    return;
+                }
                 let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
                 let rates = [pole(p[1]), pole(p[2])];
                 for x in heard {
@@ -555,7 +561,7 @@ impl State {
             Kind::Velocity => one(ease(self.velocity, p[0])),
             Kind::Pressure => one(ease(self.level.clamp(0., 1.), p[0])),
             Kind::Timbre => one(self.level),
-            Kind::Key => one(((self.key - p[0]) / p[1]).clamp(-1., 1.)),
+            Kind::Key => one(super::keyed::value(p, self.key)),
             Kind::Lift => one(self.lift.unwrap_or(p[0])),
             Kind::Button | Kind::Gate | Kind::Midi | Kind::Maths => one(self.level),
             _ => {
