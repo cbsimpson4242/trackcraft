@@ -9,7 +9,7 @@ use super::{
     performance::Command,
     pool::Pool,
     routing::{self, Key, Output, Send},
-    sound, *,
+    sound, trim, typed, *,
 };
 use session::{
     control,
@@ -27,6 +27,8 @@ use std::time::Instant;
 mod chosen;
 #[path = "graph_tests/deeper.rs"]
 mod deeper;
+#[path = "graph_tests/marks.rs"]
+mod marks;
 #[path = "graph_tests/union.rs"]
 pub(crate) mod union;
 
@@ -527,6 +529,10 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     if d.one(2) {
         desk(d, &mut s, plain);
     }
+    // With numbers of their own, so that all of the rest is as it was.
+    if !plain && seed % 3 != 0 {
+        marks::types(&mut Dice::new(seed + 11_000), &mut s)?;
+    }
     Ok(s)
 }
 /// Sides of the crossfader, what is cued, what is deactivated, and actions
@@ -945,7 +951,7 @@ pub(super) fn assert_alike(a: &Session, b: &Session, seed: u64, frames: usize) -
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 16];
+    let mut keys = [0; 18];
     let mut playing = std::collections::HashSet::new();
     let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 24 } {
@@ -984,6 +990,10 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         keys[13] += s.tracks.iter().any(|t| t.lane.routing.side.is_some()) as usize;
         keys[14] += s.tracks.iter().any(|t| t.lane.rest.track) as usize;
         keys[15] += s.routing.buses.iter().any(|b| b.cue && b.side.is_some()) as usize;
+        let trims = &s.routing.master;
+        keys[16] += (s.typed() && trims.trims.types().next().is_some()) as usize;
+        let moves = |c: &Curve| matches!(c.param, automation::Param::Trim(_));
+        keys[17] += trims.curves.iter().any(moves) as usize;
     }
     assert!(
         SLOW || ways.iter().chain(&keys).all(|n| *n > 1),
@@ -1261,9 +1271,16 @@ fn compare_exports(
         let stems = dir.path().join(format!("{n}.stems"));
         let made = mastering::render(s, &mix, opts, &Progress::default());
         let apart = mastering::render_stems(s, &stems, opts, &Progress::default());
+        // Files of stem types are there as well, unless too many buses would be.
+        let types = dir.path().join(format!("{n}.types"));
+        let typed = typed::render(s, &types, opts, &Progress::default());
         pool::FORCED.set(0);
+        let typed = match typed {
+            Ok(_) => read(&types)?,
+            Err(e) => vec![(PathBuf::from(format!("{e:#}")), vec![])],
+        };
         let files = match (made, apart) {
-            (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?].concat()),
+            (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?, typed].concat()),
             (Err(e), _) | (_, Err(e)) => Err(format!("{e:#}")),
         };
         done += files.is_ok() as usize;
@@ -1284,6 +1301,7 @@ fn compare_exports(
         // Many stems take a lot of room.
         let _ = std::fs::remove_file(&mix);
         let _ = std::fs::remove_dir_all(&stems);
+        let _ = std::fs::remove_dir_all(&types);
     }
     Ok(done)
 }

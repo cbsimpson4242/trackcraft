@@ -228,6 +228,9 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
         last.into_iter().for_each(|m| m.off = d.one(3));
     }
     s.tracks.extend(rest);
+    // Those that came later have types as well.
+    marks::types(&mut Dice::new(12_000 + n as u64), &mut s)?;
+    marks::circles(&mut Dice::new(13_000 + n as u64), &mut s)?;
     if n > 0 {
         winds(d, &mut s)?;
     }
@@ -369,10 +372,20 @@ fn complete(songs: &[Session]) {
     let missing = Mover::ALL.iter().filter(|k| !movers.contains(k));
     assert_eq!(missing.map(|k| k.name()).collect::<Vec<_>>(), [""; 0]);
     assert!(songs.iter().filter(|s| !s.one_tempo()).count() >= songs.len() - 1);
+    let drawn = lanes().flat_map(|l| &l.modulation.list);
+    let mut drawn = drawn.filter_map(crate::audio::curves::places::of_modulator);
+    assert!(drawn.any(|p| p.points.len() == crate::audio::curves::MOST));
     let mut chains = lanes().filter_map(|l| l.sequence.as_ref());
     assert!(chains.any(|q| q.fx.0.iter().any(|d| d.off)));
     for s in songs {
         assert!(!s.tonal.is_default() && s.seats().len() >= 4);
+        // Things of several types, a trim that is moved and one with a lane.
+        let trims = &s.routing.master;
+        assert!(s.types().used().len() >= 3 && trims.trims.types().next().is_some());
+        let trim = |c: &Curve| matches!(c.param, automation::Param::Trim(_));
+        assert!(trims.curves.iter().any(trim));
+        let all = s.tracks.iter().flat_map(|t| &t.lane.modulation.list);
+        assert!(all.flat_map(|m| &m.routes).any(|r| r.around));
         let lanes = || s.tracks.iter().map(|t| &t.lane);
         assert!(lanes().any(|l| l.routing.cue) && lanes().any(|l| l.routing.side.is_some()));
         assert!(matches!(s.awake(), std::borrow::Cow::Owned(_)));
