@@ -1,0 +1,11 @@
+[
+  {"name": "sound", "filters": ["audio::sound::", "audio::modular::", "audio::mastering::"]},
+  {"name": "plug-ins", "filters": ["audio::plugins::", "audio::instruments::", "audio::rig::", "audio::guests::"]},
+  {"name": "automation", "filters": ["audio::automation::", "audio::modulation::", "audio::notes::", "audio::stage_tests::"]},
+  {"name": "audio", "filters": ["audio::"],
+   "skip": ["audio::sound::", "audio::modular::", "audio::mastering::",
+            "audio::plugins::", "audio::instruments::", "audio::rig::", "audio::guests::",
+            "audio::automation::", "audio::modulation::", "audio::notes::", "audio::stage_tests::"]},
+  {"name": "interchange", "filters": ["session::interchange::"]},
+  {"name": "session"}
+]
