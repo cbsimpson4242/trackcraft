@@ -6,7 +6,6 @@ use crate::{
     audio::automation::{self as auto, Owner, Param, Point, Shape},
     session::notefx::{rows::ROWS, strokes::strum, Chain, Device, Kind, MAX_DEVICES},
 };
-use anyhow::Context as _;
 use commands::index;
 
 const TRACK: Owner = Owner::Track(0);

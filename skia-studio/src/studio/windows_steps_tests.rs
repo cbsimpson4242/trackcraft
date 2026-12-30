@@ -3,7 +3,7 @@
 //! keeps its page, its chosen step and what is dragged there.
 use super::*;
 use crate::{
-    session::notefx::{rows::Cell, Device, Kind},
+    session::notefx::{Device, Kind},
     studio::rows::Part,
 };
 

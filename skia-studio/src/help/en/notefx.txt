@@ -122,7 +122,7 @@ A note lands anywhere between the most that it may be early and the most that it
 = Velocity: Greatest change of strength, up or down.
 = Chance: How many of the notes are heard at all.
 = Seed
-= May be early: How long before its written time a note may begin. No note begins before its clip does.
+= May be early: How long before its written time a note may begin. No note begins before its clip does, and in a looped clip none before the round that it belongs to: the first beat of a loop is never early.
 
 # notefx.Length
 see: notefx.Latch, notefx.Quantize

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Histograms of a selection, as they are used: with keys, with the pointer,
 //! by typing, and for more notes than anybody selects.
-use super::super::super::{shell_tests::*, *};
+use super::super::super::shell_tests::*;
 use super::{Dial, Of, Value, *};
 use crate::session::{
     edits::Cut, expression::Lane, notefx::Operators, sequence::Expression, stretch::Progress,
