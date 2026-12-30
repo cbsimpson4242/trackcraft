@@ -29,6 +29,6 @@ pub(super) fn register(r: &mut Rows) {
     r.add("rows.leave", &["Esc"], "Leave the steps", "Give the keys to the controls beside the steps", Call(Studio::rows_leave));
 
     r.section("Step rows of the track", Context::Global, 0);
-    r.add("rows.open", &[], "Steps of the step rows", "Open the steps of the Step rows or Strum effect of the selected track, with the keys on them", Call(Studio::rows_open));
-    r.add("rows.write", &[], "Write step rows to a clip", "Make a clip of the notes that the open Step rows or Strum effect plays, from the bar at the playhead on, and turn it off", Call(Studio::rows_write)).when(Studio::rows_unwritten);
+    r.add("rows.open", &[], "Steps of the step rows", "Open the steps of the Step rows or Strum effect of the selected track, with the keys on them", Call(Studio::rows_open)).when(Studio::rows_shut);
+    r.add("rows.write", &[], "Write step rows to a clip", "Make a clip of what the open Step rows or Strum effect plays from this bar on, and turn it off", Call(Studio::rows_write)).when(Studio::rows_unwritten);
 }

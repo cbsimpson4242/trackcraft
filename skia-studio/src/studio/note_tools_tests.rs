@@ -147,3 +147,46 @@ fn the_help_says_how_many_effects_a_track_may_have() {
     assert!(text.contains(&says), "the help does not say \"{says}\"");
     assert!(MAX_DEVICES >= Kind::ALL.len() + 16);
 }
+
+/// Controls that come and go with the effect on show are found by name while
+/// they are there, and say what is needed while they are not.
+#[test]
+fn the_palette_leads_to_the_controls_of_the_note_tools() -> Result<()> {
+    use controls::Sheet;
+    let effects = [Kind::Rows, Kind::Strum, Kind::Humanize];
+    let mut led = std::collections::BTreeSet::new();
+    let mut all = std::collections::BTreeSet::new();
+    for held in [0, 2] {
+        for i in 0..effects.len() {
+            let mut a = having(effects.map(full).to_vec())?;
+            let own = crate::session::notefx::rows::at(0, 1);
+            a.midi_fx("", |c| c.0[0] = c.0[0].clone().with(own, held))?;
+            a.desk.height = 740.;
+            a.midi.fx.device = i;
+            for (n, c) in commands::registry().list.iter().enumerate() {
+                let commands::Run::Control(sheet @ Sheet::NoteFx, group, label, 1) = c.run else {
+                    continue;
+                };
+                all.insert((group, label));
+                let why = a.missing(sheet, group, label);
+                let found = a.show_control(sheet, group, label);
+                assert_eq!(why, a.blocked_in(n, &a.layers()), "{group} {label}");
+                match why {
+                    None => {
+                        let t = &a.panel.tools[found.with_context(|| c.id.to_string())?];
+                        assert_eq!((t.group, t.label.as_str()), (group, label));
+                        led.insert((group, label));
+                    }
+                    Some(why) => assert!(found.is_err(), "{label} is there despite: {why}"),
+                }
+            }
+        }
+    }
+    // Patterns of other effects have these. Another test looks at them.
+    for label in ["Show", "Steps", "Reset steps"] {
+        led.insert(("Note effects", label));
+    }
+    led.insert(("Steps 13-16", "Part"));
+    assert_eq!(led, all);
+    Ok(())
+}

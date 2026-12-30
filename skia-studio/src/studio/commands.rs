@@ -2785,6 +2785,7 @@ impl Studio {
                         .then_some("The chosen pad has no such control")
                 })
             }
+            (Sheet::NoteFx, ..) => return self.notefx_missing(group, label),
             (Sheet::Hosted, ..) => return self.hosted_missing(group, label),
             (Sheet::Container, ..) => return self.container_missing(group, label),
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {

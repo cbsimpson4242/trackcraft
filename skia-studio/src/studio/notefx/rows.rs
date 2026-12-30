@@ -215,6 +215,53 @@ impl Studio {
         }
         self.live.running.then_some(commands::LIVE)
     }
+    /// Why the steps cannot be opened.
+    pub(in crate::studio) fn rows_shut(&self) -> Option<&'static str> {
+        if self.midi_recording() {
+            return Some(commands::TAKING);
+        }
+        let none = self.fx_chain().is_none();
+        none.then_some("Select a synth, drum or sampler track")
+    }
+    /// Why the pages of note effects have no such control now, for those that
+    /// come and go with the effect that is shown.
+    pub(in crate::studio) fn notefx_missing(
+        &self,
+        group: &str,
+        label: &str,
+    ) -> Option<&'static str> {
+        let chain = self.fx_chain().unwrap_or_default();
+        if (group, label) == ("More settings", "Timing shape") {
+            let at = self.midi.fx.device.min(chain.all().len().max(1) - 1);
+            let own = chain.get(at).is_some_and(|d| d.kind == Kind::Humanize);
+            return (!own).then_some("Choose the note effect Humanize first");
+        }
+        let shown = self.fx_arp(&chain).and_then(|i| chain.get(i));
+        let rows = shown.filter(|d| d.kind == Kind::Rows);
+        let strum = shown.is_some_and(strums);
+        match (group, label) {
+            ("Steps 13-16", "Part") | ("Note effects", "Show" | "Steps" | "Reset steps") => {
+                (rows.is_some() || strum).then_some("The effect that is shown has other steps")
+            }
+            ("Note effects", "Value" | "Randomize row" | "Shift row") => (rows.is_none() && !strum)
+                .then_some("Choose the note effect Step rows or Strum first"),
+            ("Pattern" | "Strings" | "Clip", _) | ("Note effects", "Pattern" | "Use pattern") => {
+                (!strum).then_some("Choose the note effect Strum first")
+            }
+            ("This row" | "All rows", _) | ("Note effects", "Row" | "Mute row" | "Row channel") => {
+                let Some(d) = rows else {
+                    return Some("Choose the note effect Step rows first");
+                };
+                let row = self.midi.fx.rows.row.min(ROWS - 1);
+                match (label, d.get(at(row, own::PLAYS)) == 0) {
+                    ("Key", false) => Some("This row plays held keys, and none of its own"),
+                    ("Moved by", true) => Some("This row plays a key of its own"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
     /// Follow the song, once for every picture.
     pub(in crate::studio) fn rows_refresh(&mut self) {
         let at = self.rows_at();
