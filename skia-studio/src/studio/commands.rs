@@ -1953,7 +1953,7 @@ fn canvas(r: &mut Rows) {
                 (0, _) => ("patch.set.power".into(), "Patch on or off".into()),
                 (6, _) => (
                     "patch.set.legato".into(),
-                    "Let a patch with a single voice play legato, on or off".into(),
+                    "Let a patch of one voice play legato, on or off".into(),
                 ),
                 (_, 1) => (format!("patch.set.{id}").into(), format!("Patch {id}").into()),
                 _ => (format!("patch.set.{id}.lower").into(), format!("Patch {id}, lower").into()),
