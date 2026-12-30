@@ -11,7 +11,15 @@ TrackCraft is a native Rust digital audio workstation for Linux (Linux is the on
 
 ## Build machine
 
-In a cloud session the start hook (`.claude/hooks/session-start.sh`) sets the commit identity and installs the system packages. If something is missing, install it yourself and say so in your report: `xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang`, and Rust through rustup with `clippy`.
+In a cloud session the start hook (`.claude/hooks/session-start.sh`) sets the commit identity, installs the system packages and the Rust version of the merge gate, and prints what it found. If something is missing, install it yourself and say so in your report: `xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libgl1-mesa-dri libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang zip unzip gzip`, and Rust through rustup with `clippy`. Without `ffmpeg`, `zip`, `unzip` or `gzip` some tests pass without testing anything.
+
+- The Rust version stands once, as `RUST_VERSION` in `.github/workflows/checks.yml`. Clippy of 1.97 and later has complaints about the current code, so a newer version needs those answered first. Never use another version for a check that you report without saying so.
+- Not every cloud session can reach the usual address of the rustup installer. `https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init` is the same program from the host that also serves the toolchains. Cargo's registry and the prebuilt Skia archive, which the build fetches by itself, can be reached.
+- A cloud session has had 4 cores and 16 GB. There a cold release build of the Skia tests took 7 minutes and the Skia suite with ignored tests 43; the Classic suite built in 2 minutes and ran in 74, in one command.
+- Start the long suites in the background with their output in a file outside the repository, and build nothing else while one runs.
+- Cloud sessions run as root, so the program's audio threads are given real-time priority, which the machines of the merge gate do not give. Then `the_sound_is_the_same_wherever_plugins_run` and `a_crash_takes_along_what_shares_the_process_and_nothing_else` fail even alone: a waiting audio thread can keep a core from the plug-in process that it waits for. That is a fault of the program and stays open until it is fixed. To show that a failure is this one, run the test under `setpriv --inh-caps=-sys_nice --bounding-set=-sys_nice`, and report both results.
+- `sixty_four_voices_render_faster_than_they_play` fails on some processors, here and in the merge gate, however quiet the machine is. The organ's key click decays into numbers that those processors are slow with. That is a fault of the program as well and stays open until it is fixed. Another machine may pass; that does not make it a fluke.
+- Newer versions of cargo put test programs and build output into other folders below `target/`. Take the path from cargo's output instead of guessing it.
 
 Builds use `--locked`. Never add a crate dependency and never change a `Cargo.lock`.
 
@@ -29,8 +37,19 @@ python3 -m unittest discover -s tools/tests
 
 - The Classic suite (`desktop/`) is slow in a debug build. It may be run as two commands, one with the test filter `audio::` and one with `--skip audio::`; add the counts.
 - Use a test-name filter while iterating. Run every suite in full on your final commit and report pass, fail and ignored counts with the commit they ran on. If you could not run something, say so plainly; never report a check you did not run.
+- `python3 tools/ci/retry_alone.py -- cargo test ... -- ...` runs a suite as given and then every failed test alone, three times, and says whether that makes it pass.
 - A few wall-clock tests fail now and then on a loaded machine (controller learn, control surface, playback priming, drawing speed, plug-in crash and latency tests, export cancel, some save and undo time limits). If one fails, show that it passes alone three times in a row. Never loosen a time limit or a tolerance, and never weaken or delete a test to get green. Where an existing test describes behaviour that is now deliberately different, change it and list it with the reason.
 - Look at your work in the real program: run it under a private X display (`Xvfb`), drive it with `xdotool`, capture with FFmpeg's `x11grab`, and look at the screenshots at about 1440×900 and 1160×740, in two themes and at one interface scale other than 100%. Keep screenshots, exports and logs out of git.
+
+## Merge gate
+
+`.github/workflows/checks.yml` runs for pull requests, for pushes to `main` and to branches named `ci/**`, and by hand. A branch may be merged when its job `Merge gate` is green; that job needs all others but the one whose name says that it is known to fail.
+
+- The gate runs the checks above with the same commands. A test that fails there is run alone three times on the same machine; the summary of the run names it. It is never skipped.
+- The hosted machines have 4 cores and processors of more than one make, and the summary of the machine stands at the top of each job. The whole gate takes 45 to 60 minutes. The build cache saves less than a minute, since the program itself is most of every build.
+- The Classic suite is split by test names in `tools/ci/classic_shards.json`. The last shard takes whatever no other one takes, so a new test needs no change there, and the gate fails unless the shards together ran every test exactly once. Split a shard when it gets much longer than the others.
+- Every commit of a pull request needs the project's address as author and committer. A merge or an update of the branch made on the hosting site has another one and fails: rebase or merge in your own clone.
+- Only actions published by the hosting site itself, no secrets, and read access alone.
 
 ## Engineering rules
 
