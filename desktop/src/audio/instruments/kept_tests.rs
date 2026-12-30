@@ -27,17 +27,6 @@ fn sum(all: impl Iterator<Item = u32>) -> u64 {
         (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
     })
 }
-/// The functions of this machine's library, as they round.
-fn library() -> u64 {
-    let x = (1..4000).map(|i| std::hint::black_box(i as f32 * 0.013));
-    sum(x.flat_map(|x| {
-        let y = x as f64;
-        let single = [x.sin(), x.exp(), x.ln(), x.tanh(), x.powf(0.7), x.exp2()];
-        let double = [y.sin(), y.exp(), y.ln(), y.tan(), y.powf(0.7), y.cos()];
-        let low = double.map(|v| v.to_bits() as u32);
-        single.map(f32::to_bits).into_iter().chain(low)
-    }))
-}
 /// Noise, a tone and quiet, in stereo.
 fn signal() -> Vec<f32> {
     (0..FRAMES * 2)
@@ -191,7 +180,6 @@ fn moved(kind: modulation::Kind, p: &[f32]) -> Vec<f32> {
 
 #[derive(Serialize, Deserialize)]
 struct Kept {
-    library: u64,
     all: Vec<Entry>,
 }
 #[derive(Serialize, Deserialize)]
@@ -353,10 +341,7 @@ fn write_what_everything_that_plays_gives() {
             all.push(modulator(&set, &format!("modulator {kind:?} {round}")));
         }
     }
-    let kept = Kept {
-        library: library(),
-        all,
-    };
+    let kept = Kept { all };
     std::fs::write(path, serde_json::to_string(&kept).unwrap()).unwrap();
 }
 
@@ -375,29 +360,21 @@ fn write_the_playing_sounds_again() {
         old.sum = new.sum;
         kept_again.take(&old.name, &mut old.heard, new.heard);
     }
-    kept.library = library();
     kept_again.write("kept_players.json", &serde_json::to_string(&kept).unwrap());
 }
 
 #[test]
 fn everything_that_plays_sounds_as_it_did_before_it_got_more_settings() {
     let kept = kept();
-    // Bits can only be compared where sines are rounded alike.
-    let exact = kept.library == library();
     let mut now = factory_sounds();
-    let mut same = 0;
     for old in &kept.all {
         let name = &old.name;
         let new = again(old, &mut now);
         assert_eq!(new.text, old.text, "{name} is saved differently");
         for (got, want) in new.heard.iter().zip(&old.heard) {
-            assert!((got - want).abs() <= 1e-4 + want.abs() * 1e-3, "{name}");
+            assert!(got.to_bits() == want.to_bits(), "{name}: {got} was {want}");
         }
-        assert!(
-            new.sum == old.sum || !exact,
-            "{name} is not the same to the bit"
-        );
-        same += usize::from(new.sum == old.sum);
+        assert_eq!(new.sum, old.sum, "{name} is not the same to the bit");
     }
-    println!("{same} of {} are the same to the bit", kept.all.len());
+    println!("{} are the same to the bit", kept.all.len());
 }

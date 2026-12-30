@@ -4,7 +4,7 @@
 //!
 //! The fixture was written by the program as it was then: every factory sound
 //! and some random settings, with a hash of each bit of what they played, and
-//! a few of the samples for machines whose maths library rounds differently.
+//! a few of the samples.
 use super::{voices::still, *};
 use crate::audio::same_tests::{Again, Later};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,6 @@ struct Known {
 }
 #[derive(Serialize, Deserialize)]
 struct Fixture {
-    maths: String,
     sounds: Vec<Known>,
 }
 fn hash(all: impl Iterator<Item = f32>) -> String {
@@ -25,16 +24,6 @@ fn hash(all: impl Iterator<Item = f32>) -> String {
         (h ^ x.to_bits() as u64).wrapping_mul(0x0100_0000_01b3)
     });
     format!("{h:016x}")
-}
-/// The maths library, as far as sounds depend on it.
-fn maths() -> String {
-    let all = (0..4_000).map(|i| i as f32 * 0.007_3 - 9.);
-    hash(all.flat_map(|x| {
-        let y = x as f64;
-        let more = [y.sin(), y.exp(), y.exp2(), y.tan(), y.tanh(), y.abs().ln()];
-        let less = [x.sin(), x.exp(), x.exp2(), x.tan(), x.tanh(), 10f32.powf(x)];
-        less.into_iter().chain(more.map(|y| y as f32))
-    }))
 }
 /// Two notes that overlap, a harder one after them, and wheels in between.
 fn play(p: &Patch) -> Vec<[f32; 2]> {
@@ -118,7 +107,6 @@ fn write_the_instrument_sounds_again() {
         k.hash = now.hash;
         again.take(&named(i, &k.patch), &mut k.some, now.some);
     }
-    known.maths = maths();
     again.write(
         "sounds-before.json",
         &serde_json::to_string(&known).unwrap(),
@@ -129,16 +117,13 @@ fn write_the_instrument_sounds_again() {
 fn every_instrument_sounds_as_it_did() {
     let known = include_str!("../fixtures/sounds-before.json");
     let known: Fixture = serde_json::from_str(known).unwrap();
-    let same = known.maths == maths();
     assert!(known.sounds.len() > 80);
     for k in &known.sounds {
         let now = listen(k.patch.clone());
         let name = format!("{:?} {}", k.patch.kind, k.patch.name);
-        if same {
-            assert_eq!(now.hash, k.hash, "{name}");
-        }
         for (a, b) in now.some.iter().zip(&k.some) {
-            assert!((a - b).abs() < 1e-4, "{name}: {a} {b}");
+            assert!(a.to_bits() == b.to_bits(), "{name}: {a} was {b}");
         }
+        assert_eq!(now.hash, k.hash, "{name}");
     }
 }

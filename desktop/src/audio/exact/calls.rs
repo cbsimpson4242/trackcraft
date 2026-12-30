@@ -3,7 +3,7 @@
 //!
 //! `x.sin()` sounds a little different on another machine; `x.xsin()` does not.
 //! A file that is not in `LEFT` may have none of these calls, and one that is
-//! may not get more of them.
+//! only so many, each of them for something that is only shown.
 use std::path::{Path, PathBuf};
 
 const NAMES: [&str; 25] = [
@@ -12,31 +12,18 @@ const NAMES: [&str; 25] = [
     "powf", "cbrt", "hypot",
 ];
 
-/// Why a file may still call the system.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Why {
-    /// Heard, and not converted yet. Projects may sound different by rounding
-    /// where the libraries differ. Take the calls over with `Exact`, write the
-    /// references again that move, and delete the line.
-    Heard,
-    /// Decides something before it sounds, such as where an attack is, or is
-    /// worked out once and then kept as a number. Not converted yet either.
-    Decided,
-    /// Drawn, measured for a display, or written as text. Nobody hears it.
-    Shown,
-}
-use Why::*;
-
-/// Files below `desktop/src`, or below `native/src` with `native/` before their
-/// names, how many calls each may have, and why.
+/// Files that may call the system, how many calls each has, and why nobody can
+/// hear them. Names are those below `desktop/src`, or below `native/src` with
+/// `native/` before them. Whatever is heard, decides something before it
+/// sounds or is kept as a number has no place here.
 #[rustfmt::skip]
-const LEFT: &[(&str, usize, Why)] = &[
-    ("audio/instruments/parts/draw.rs", 1, Shown),
-    ("audio/instruments/pictures.rs", 1, Shown),
-    ("audio/load.rs", 1, Shown),
-    ("audio/modular/tap.rs", 3, Shown),
-    ("audio/sound/picture.rs", 36, Shown),
-    ("audio/sound/view.rs", 3, Shown),
+const LEFT: &[(&str, usize, &str)] = &[
+    ("audio/instruments/parts/draw.rs", 1, "the pitch at which a part is drawn"),
+    ("audio/instruments/pictures.rs", 1, "the picture of a sampler's grains"),
+    ("audio/load.rs", 1, "how smoothly the load of the processor is shown"),
+    ("audio/modular/tap.rs", 3, "the spectrum that a patch's display shows"),
+    ("audio/sound/picture.rs", 36, "the pictures of the devices"),
+    ("audio/sound/view.rs", 3, "the spectrum that a device's display shows"),
 ];
 
 /// Rust without its comments and texts, which may speak of anything. Lines stay
@@ -169,12 +156,7 @@ fn nothing_new_that_sounds_asks_the_system_for_its_maths() {
     }
     assert_eq!(seen, LEFT.len(), "LEFT names a file that is gone");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    println!("{left} calls are left, in {seen} files: {:?}", {
-        [Heard, Decided, Shown].map(|w| {
-            let of = LEFT.iter().filter(|l| l.2 == w);
-            (w, of.map(|l| l.1).sum::<usize>())
-        })
-    });
+    println!("{left} calls are left, in {seen} files, and none is heard");
 }
 #[test]
 fn the_search_finds_calls_and_nothing_else() {

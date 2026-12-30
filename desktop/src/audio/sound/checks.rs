@@ -174,8 +174,7 @@ fn earlier_sounds_open_unchanged_and_sound_the_same() {
         let heard = earlier(&p, &input);
         assert_eq!(heard.len(), entry.heard.len());
         for (i, (got, want)) in heard.iter().zip(&entry.heard).enumerate() {
-            let near = 1e-5 + want.abs() * 1e-5;
-            assert!((got - want).abs() <= near, "{text} {i}: {got} {want}");
+            assert!(got.to_bits() == want.to_bits(), "{text} {i}: {got} {want}");
         }
     }
 }

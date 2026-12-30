@@ -58,7 +58,7 @@ pub mod simulated;
 #[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
-mod same_tests;
+pub(crate) mod same_tests;
 #[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
@@ -78,7 +78,6 @@ mod crew;
 pub mod curves;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
-#[allow(dead_code)] // Few devices use them yet, so some have no caller.
 pub mod exact;
 mod graph;
 mod guests;

@@ -44,7 +44,7 @@ fn a_project_with_drawn_curves_and_later_drums_is_unchanged() -> Result<()> {
         include_bytes!("../fixtures/drawn-header.json"),
         include_bytes!("../fixtures/drawn-mix.json"),
         &TRACKS,
-        1e-6,
+        0.,
     )?;
     let l = &s.tracks[0].lane;
     let kit = l.sequence.as_ref().and_then(|q| q.patch.as_ref());

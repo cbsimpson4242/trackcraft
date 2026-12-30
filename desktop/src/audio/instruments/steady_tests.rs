@@ -149,7 +149,7 @@ fn every_way_sounds_as_it_did_before_it_had_more_settings() {
     for ((name, p), before) in all.iter().zip(BEFORE) {
         let x = render(p);
         for (a, b) in levels(&x).iter().flatten().zip(before.iter().flatten()) {
-            assert!((a - b).abs() < 2e-6, "{name}: {a} was {b}");
+            assert!(a.to_bits() == b.to_bits(), "{name}: {a} was {b}");
         }
     }
 }
