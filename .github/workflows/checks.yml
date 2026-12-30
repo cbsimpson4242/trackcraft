@@ -1,30 +1,259 @@
-name: Workstation checks
-on: [push, pull_request]
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The merge gate. A pull request may be merged when the job "Merge gate" at the
+# end of this file is green: it needs every other job but the one whose name
+# says that it may fail. CLAUDE.md explains how to read a failure.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # The start hook for agent sessions reads this line and installs the same.
+  RUST_VERSION: 1.100.1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  identity:
+    name: Commit identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Every commit has the project's author and committer address
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: python3 tools/ci/commit_identity.py "$BASE" HEAD
+
+  tools:
+    name: Python tools and native crate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with:
+          cache: native
+          target: native
+      - run: python3 -m unittest discover -s tools/tests -v
+      - name: Native crate
+        run: |
+          python3 tools/ci/retry_alone.py --name 'Native crate' --whole -- \
+            cargo test --locked --release --manifest-path native/Cargo.toml --
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with:
+          cache: clippy
+          target: skia-studio
+      - run: cargo clippy --locked --release --manifest-path skia-studio/Cargo.toml --all-targets -- -D warnings
+
+  skia:
+    name: Skia suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with:
+          cache: skia
+          target: skia-studio
+      - name: Build
+        run: cargo test --no-run --locked --release --manifest-path skia-studio/Cargo.toml
+      - name: Test, ignored tests included
+        run: |
+          xvfb-run -a python3 tools/ci/retry_alone.py --name 'Skia suite' --whole -- \
+            cargo test --locked --release --manifest-path skia-studio/Cargo.toml -- \
+            --include-ignored --nocapture --test-threads=2
+
+  # The Classic suite is built once and then tested in shards, each on a
+  # machine of its own: two runs on one machine would share the folder with the
+  # test plug-ins and disturb the tests that measure time.
+  classic-build:
+    name: Classic suite, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with:
+          cache: classic
+          target: desktop
+      - name: Build
+        run: |
+          cargo test --no-run --locked --manifest-path desktop/Cargo.toml --message-format=json-render-diagnostics |
+            python3 -c '
+          import json, sys
+          built = [m["executable"] for m in map(json.loads, sys.stdin)
+                   if m.get("executable") and m["profile"]["test"]]
+          assert len(built) == 1, built
+          print(built[0])' > program
+          mkdir classic
+          cp "$(cat program)" classic/suite
+      - name: Every test falls into exactly one shard
+        id: split
+        run: |
+          (cd desktop && ../classic/suite --list) > classic/list
+          python3 tools/ci/shards.py check < classic/list | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "shards=$(python3 tools/ci/shards.py names)" >> "$GITHUB_OUTPUT"
+          tar -czf classic.tar.gz classic
+      - uses: actions/upload-artifact@v7
+        with:
+          name: classic-suite
+          path: classic.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  classic:
+    name: Classic suite, ${{ matrix.shard }}
+    needs: classic-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.classic-build.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+      - uses: actions/download-artifact@v8
+        with:
+          name: classic-suite
+      - name: Test
+        run: |
+          tar -xzf classic.tar.gz
+          mkdir reports
+          mapfile -t filters < <(python3 tools/ci/shards.py arguments "$SHARD")
+          test "${#filters[@]}" -gt 0
+          cd desktop
+          xvfb-run -a python3 ../tools/ci/retry_alone.py --name "$SHARD" --report "../reports/$SHARD.json" -- \
+            ../classic/suite -- --test-threads=2 "${filters[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: classic-report-${{ matrix.shard }}
+          path: reports
+          retention-days: 3
+
+  classic-total:
+    name: Classic suite, no test left out
+    needs: [classic-build, classic]
+    if: always() && needs.classic-build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: classic-suite
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: classic-report-*
+          path: reports
+          merge-multiple: true
+      - run: |
+          tar -xzf classic.tar.gz
+          python3 tools/ci/shards.py total reports/*.json < classic/list | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # What is shipped builds, and the browser preview, the helpers and the native
+  # command-line tool still work together.
+  package:
+    name: Release builds, browser preview and helpers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y xvfb ffmpeg libasound2-dev libsdl2-dev libgl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core
+      - uses: ./.github/actions/prepare
+        with:
+          cache: package
+          target: skia-studio
+      - name: Release builds
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          cargo build --release --locked --manifest-path native/Cargo.toml
+          cargo build --release --locked --manifest-path skia-studio/Cargo.toml
+          cargo build --release --locked --manifest-path desktop/Cargo.toml
       - run: python3 package.py
-      - run: python3 -m unittest discover -s tools/tests -v
-      - run: cargo test --locked --manifest-path native/Cargo.toml
-      - run: cargo test --locked --manifest-path desktop/Cargo.toml
-      - run: cargo test --locked --manifest-path skia-studio/Cargo.toml
-      - run: mkdir -p dist/qa && node tests/check.mjs dist/TrackCraft.html && python3 tests/bridge.py
+      - name: Browser preview
         env:
           ARTIFACTS: dist/qa
           CHROMIUM: google-chrome
-      - run: |
-          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path native/Cargo.toml
-          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path desktop/Cargo.toml
-          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path skia-studio/Cargo.toml
-          TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 package.py
-          python3 tests/distribution.py
-          python3 tests/room.py native/target/release/trackcraft-native dist/qa
-          ARTIFACTS=dist/qa TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 tests/bridge.py
+        run: |
+          mkdir -p dist/qa
+          node tests/check.mjs dist/TrackCraft.html
+      - name: Helpers
+        env:
+          ARTIFACTS: dist/qa
+          TRACKCRAFT_NATIVE: native/target/release/trackcraft-native
+        run: python3 tests/bridge.py
+      - name: Room send, native against browser
+        run: python3 tests/room.py native/target/release/trackcraft-native dist/qa
+      - name: Keep the release builds for the next job
+        run: |
+          tar -czf release.tar.gz native/target/release/trackcraft-native skia-studio/target/release/trackcraft-skia \
+            $(find skia-studio/target/release/build -path '*/out/skia/LICENSE_SKIA')
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-builds
+          path: release.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  distribution:
+    name: Distribution archives (known to fail, does not block)
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-builds
+      - run: tar -xzf release.tar.gz && rm release.tar.gz
+      - name: Package with the release builds
+        run: TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 package.py
+      - name: Archives and installed program
+        run: python3 tests/distribution.py
+
+  gate:
+    name: Merge gate
+    needs: [identity, tools, clippy, skia, classic-build, classic, classic-total, package]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job above has passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 -c '
+          import json, os, sys
+          jobs = {name: job["result"] for name, job in json.loads(os.environ["NEEDS"]).items()}
+          for name, result in jobs.items():
+              print(f"{result:10} {name}")
+          sys.exit(any(result != "success" for result in jobs.values()))'

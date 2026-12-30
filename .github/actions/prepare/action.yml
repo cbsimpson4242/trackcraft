@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Prepare a build
+description: System packages, the pinned Rust toolchain and the build cache of one job
+inputs:
+  cache:
+    description: Name of this job's build cache; empty for a job that builds nothing
+    default: ''
+  target:
+    description: The crate whose build output is cached
+    default: ''
+runs:
+  using: composite
+  steps:
+    # zip, unzip and gzip are here because some tests pass without testing
+    # anything when these programs are missing.
+    - name: Install system packages
+      shell: bash
+      run: |
+        for try in 1 2 3; do
+          sudo apt-get update -qq &&
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev \
+            libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang \
+            libgl1-mesa-dri zip unzip gzip > /dev/null && exit 0
+          sleep 20
+        done
+        exit 1
+    - name: Restore the build cache
+      if: inputs.cache != ''
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.target }}/target
+        key: ${{ inputs.cache }}-${{ runner.os }}-rust-${{ env.RUST_VERSION }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.target), format('{0}/Cargo.toml', inputs.target)) }}
+    - name: Install Rust ${{ env.RUST_VERSION }}
+      if: inputs.cache != ''
+      shell: bash
+      run: |
+        rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
+        rustup default "$RUST_VERSION"
+        rustc -Vv
+        cargo clippy --version
+        ldd --version | head -1
+        nproc
+        free -g
