@@ -1,0 +1,746 @@
+diff --git a/desktop/src/audio/mastering.rs b/desktop/src/audio/mastering.rs
+index b59e17d8..554837fe 100644
+--- a/desktop/src/audio/mastering.rs
++++ b/desktop/src/audio/mastering.rs
+@@ -22,6 +22,9 @@ pub(crate) mod flac;
+ pub mod names;
+ #[allow(dead_code)]
+ pub mod ranges;
++mod packed;
++#[allow(dead_code)]
++pub mod tags;
+ #[allow(unused_imports)]
+ pub use super::stems::{render as render_stems, Summary as Stems};
+ pub(super) use delivery::Printer;
+diff --git a/desktop/src/audio/mastering/aiff.rs b/desktop/src/audio/mastering/aiff.rs
+index 89a9e827..54da9e75 100644
+--- a/desktop/src/audio/mastering/aiff.rs
++++ b/desktop/src/audio/mastering/aiff.rs
+@@ -30,6 +30,8 @@ pub(super) struct Writer<W: Write + Seek> {
+     count: u64,
+     data: u64,
+     raw: Vec<u8>,
++    /// Chunks to follow the audio.
++    pub more: Vec<u8>,
+ }
+ impl<W: Write + Seek> Writer<W> {
+     pub fn new(mut out: W, rate: u32, bits: u16, float: bool) -> Result<Self> {
+@@ -67,6 +69,7 @@ impl<W: Write + Seek> Writer<W> {
+             count,
+             data,
+             raw: vec![],
++            more: vec![],
+         })
+     }
+     fn put(&mut self) -> Result<()> {
+@@ -94,7 +97,8 @@ impl<W: Write + Seek> Writer<W> {
+     }
+     pub fn finish(mut self) -> Result<W> {
+         // Stereo frames have an even length at any depth.
+-        let form = self.data + 12 + self.bytes - 8;
++        self.out.write_all(&self.more)?;
++        let form = self.data + 12 + self.bytes - 8 + self.more.len() as u64;
+         let frames = self.bytes / self.frame;
+         for (at, v) in [(4, form), (self.count, frames), (self.data, self.bytes + 8)] {
+             self.out.seek(SeekFrom::Start(at))?;
+diff --git a/desktop/src/audio/mastering/delivery.rs b/desktop/src/audio/mastering/delivery.rs
+index 34ce99a7..167cabb7 100644
+--- a/desktop/src/audio/mastering/delivery.rs
++++ b/desktop/src/audio/mastering/delivery.rs
+@@ -1,11 +1,11 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //! What a finished file holds: format, rate, depth, dither and the encoders.
+ //! Loudness and peaks are taken from the samples that were delivered.
+-use super::{super::*, aiff, flac, Progress, Stage};
++use super::{super::*, aiff, flac, packed, tags::Tags, Progress, Stage};
+ use std::{fmt, io::Seek, io::SeekFrom, io::Write, process::Command, process::Stdio};
+ use trackcraft_native::{
+     dsp::Meter,
+-    media::{DecodeSpec, Decoder, EncodeOptions, Encoder, FrameSource},
++    media::{DecodeSpec, Decoder, Encoder, FrameSource},
+     util,
+ };
+ 
+@@ -20,6 +20,9 @@ pub enum Format {
+     Aiff,
+     /// AIFF-C, for floating point.
+     Aifc,
++    /// Lossy and lossless coding in an MP4 file.
++    Aac,
++    Alac,
+ }
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Quality {
+@@ -49,7 +52,7 @@ impl Dither {
+ pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+ use Quality::{Kbps, Vbr};
+ impl Format {
+-    pub const ALL: [Self; 7] = [
++    pub const ALL: [Self; 9] = [
+         Self::Wav,
+         Self::Flac,
+         Self::Mp3,
+@@ -57,6 +60,8 @@ impl Format {
+         Self::Opus,
+         Self::Aiff,
+         Self::Aifc,
++        Self::Aac,
++        Self::Alac,
+     ];
+     pub fn name(self) -> &'static str {
+         match self {
+@@ -67,6 +72,8 @@ impl Format {
+             Self::Opus => "Opus",
+             Self::Aiff => "AIFF",
+             Self::Aifc => "AIFF-C",
++            Self::Aac => "AAC",
++            Self::Alac => "ALAC",
+         }
+     }
+     pub fn extension(self) -> &'static str {
+@@ -78,6 +85,7 @@ impl Format {
+             Self::Opus => "opus",
+             Self::Aiff => "aiff",
+             Self::Aifc => "aifc",
++            Self::Aac | Self::Alac => "m4a",
+         }
+     }
+     /// Rates the format itself can hold.
+@@ -85,6 +93,7 @@ impl Format {
+         match self {
+             Self::Mp3 => &RATES[..2],
+             Self::Opus => &RATES[1..2],
++            Self::Aac => &RATES[..4],
+             _ => &RATES,
+         }
+     }
+@@ -92,7 +101,7 @@ impl Format {
+     pub fn depths(self) -> &'static [u16] {
+         match self {
+             Self::Wav | Self::Aiff => &[16, 24, 32],
+-            Self::Flac => &[16, 24],
++            Self::Flac | Self::Alac => &[16, 24],
+             Self::Aifc => &[32],
+             _ => &[],
+         }
+@@ -101,6 +110,7 @@ impl Format {
+         match self {
+             Self::Mp3 => &[Kbps(128), Kbps(192), Kbps(256), Kbps(320), Vbr(2), Vbr(0)],
+             Self::Vorbis => &[Vbr(3), Vbr(5), Vbr(6), Vbr(8), Vbr(10)],
++            Self::Aac => packed::AAC,
+             Self::Opus => &[Kbps(96), Kbps(128), Kbps(160), Kbps(192), Kbps(256)],
+             _ => &[],
+         }
+@@ -117,10 +127,16 @@ impl Format {
+             Self::Mp3 => Some("libmp3lame"),
+             Self::Vorbis => Some("libvorbis"),
+             Self::Opus => Some("libopus"),
++            Self::Aac => Some("aac"),
++            Self::Alac => Some("alac"),
+             _ => None,
+         }
+     }
+     pub fn lossy(self) -> bool {
++        matches!(self, Self::Mp3 | Self::Vorbis | Self::Opus | Self::Aac)
++    }
++    /// Another program writes the file.
++    pub fn packed(self) -> bool {
+         self.encoder().is_some()
+     }
+ }
+@@ -134,7 +150,7 @@ impl Codecs {
+     }
+     /// Look only when a format depends on the answer.
+     pub(in crate::audio) fn needed(format: Format) -> Self {
+-        if format.lossy() {
++        if format.packed() {
+             Self::find()
+         } else {
+             Self(Ok(vec![]))
+@@ -247,6 +263,8 @@ struct Wav<W: Write + Seek> {
+     out: W,
+     frame: u32,
+     bytes: u64,
++    /// Chunks to follow the audio.
++    more: Vec<u8>,
+ }
+ impl<W: Write + Seek> Wav<W> {
+     fn new(mut out: W, rate: u32, bits: u16) -> Result<Self> {
+@@ -266,6 +284,7 @@ impl<W: Write + Seek> Wav<W> {
+             out,
+             frame,
+             bytes: 0,
++            more: vec![],
+         })
+     }
+     fn write(&mut self, raw: &[u8]) -> Result<()> {
+@@ -274,7 +293,8 @@ impl<W: Write + Seek> Wav<W> {
+         Ok(())
+     }
+     fn finish(mut self) -> Result<W> {
+-        let riff = self.bytes + 72;
++        self.out.write_all(&self.more)?;
++        let riff = self.bytes + 72 + self.more.len() as u64;
+         let mut patch = |at: u64, bytes: &[u8]| -> Result<()> {
+             self.out.seek(SeekFrom::Start(at))?;
+             Ok(self.out.write_all(bytes)?)
+@@ -414,6 +434,10 @@ pub struct Printer {
+ impl Printer {
+     /// Write to a file that already exists and belongs to this export.
+     pub fn new(path: Option<&Path>, spec: Spec, seed: u64) -> Result<Self> {
++        Self::tagged(path, spec, seed, &Tags::default())
++    }
++    /// The same with what the file says about itself.
++    pub fn tagged(path: Option<&Path>, spec: Spec, seed: u64, tags: &Tags) -> Result<Self> {
+         spec.check()?;
+         let open = |path: &Path| -> Result<Out> {
+             let file = File::options()
+@@ -425,31 +449,33 @@ impl Printer {
+         };
+         let sink = match (path, spec.format) {
+             (None, f) => {
+-                ensure!(!f.lossy(), "Measuring {} needs a file", f.name());
++                ensure!(!f.packed(), "Measuring {} needs a file", f.name());
+                 Sink::None
+             }
+-            (Some(p), Format::Wav) => Sink::Wav(Wav::new(open(p)?, spec.rate, spec.bits)?),
++            (Some(p), Format::Wav) => Sink::Wav(Wav {
++                more: tags.wav(),
++                ..Wav::new(open(p)?, spec.rate, spec.bits)?
++            }),
+             (Some(p), Format::Aiff | Format::Aifc) => {
+                 let float = spec.float();
+-                Sink::Aiff(aiff::Writer::new(open(p)?, spec.rate, spec.bits, float)?)
++                let mut aiff = aiff::Writer::new(open(p)?, spec.rate, spec.bits, float)?;
++                aiff.more = tags.aiff();
++                Sink::Aiff(aiff)
+             }
+             (Some(p), Format::Flac) => {
+-                Sink::Flac(Box::new(flac::Writer::new(open(p)?, spec.rate, spec.bits)?))
++                let more = match tags.is_empty() {
++                    true => vec![],
++                    false => tags.comments(),
++                };
++                let flac = flac::Writer::tagged(open(p)?, spec.rate, spec.bits, more)?;
++                Sink::Flac(Box::new(flac))
+             }
+             (Some(p), f) => {
+                 let log = tempfile::NamedTempFile::new()?;
+                 // Only the extension picks the container. The path itself is
+                 // passed whole, behind FFmpeg's `file:` prefix.
+                 let kind = PathBuf::from("out").with_extension(f.extension());
+-                let (kbps, quality) = match spec.quality {
+-                    Kbps(n) => (Some(n), None),
+-                    Vbr(n) => (None, Some(n.to_string())),
+-                };
+-                let options = EncodeOptions {
+-                    bits: 24,
+-                    mp3_bitrate: kbps,
+-                    quality,
+-                };
++                let options = packed::options(&spec, tags);
+                 let to = Some(log.path().to_owned());
+                 Sink::Codec {
+                     encoder: Encoder::start(&kind, p, spec.rate, 2, &options, to)?,
+@@ -500,6 +526,12 @@ impl Printer {
+             }
+             Sink::Flac(flac) => flac.write(&self.ints)?,
+             Sink::Aiff(aiff) => aiff.ints(&self.ints)?,
++            Sink::Codec { encoder, .. } => {
++                // Every step is a number that floating point has.
++                let step = 1. / self.round.scale as f32;
++                let pcm: Vec<f32> = self.ints.iter().map(|v| *v as f32 * step).collect();
++                encoder.write(&pcm)?;
++            }
+             _ => {}
+         }
+         let step = 1. / self.round.scale as f32;
+@@ -522,7 +554,11 @@ impl Printer {
+                 encoder.finish()?;
+                 drop(log);
+                 File::open(&path)?.sync_all()?;
+-                return measure(&path, self.spec, self.frames, progress);
++                let mut level = measure(&path, self.spec, self.frames, progress)?;
++                if !self.spec.float() {
++                    level.clipped = self.round.clipped;
++                }
++                return Ok(level);
+             }
+         }
+         let mut level = level(&mut self.meter, self.frames);
+diff --git a/desktop/src/audio/mastering/flac.rs b/desktop/src/audio/mastering/flac.rs
+index 5295672d..207762b1 100644
+--- a/desktop/src/audio/mastering/flac.rs
++++ b/desktop/src/audio/mastering/flac.rs
+@@ -680,9 +680,16 @@ pub(crate) struct Writer<W: Write + Seek> {
+     total: u64,
+     sizes: (usize, usize),
+     md5: Md5,
++    /// No other block of metadata follows the first one.
++    last: bool,
+ }
+ impl<W: Write + Seek> Writer<W> {
++    #[cfg(test)]
+     pub fn new(out: W, rate: u32, bits: u16) -> Result<Self> {
++        Self::tagged(out, rate, bits, vec![])
++    }
++    /// With a block of comments, if there are any.
++    pub fn tagged(out: W, rate: u32, bits: u16, more: Vec<u8>) -> Result<Self> {
+         ensure!(matches!(bits, 16 | 24), "FLAC holds 16 or 24 bits");
+         ensure!(rate > 0 && rate < 1 << 20, "Unsupported FLAC rate");
+         let mut w = Self {
+@@ -694,15 +701,22 @@ impl<W: Write + Seek> Writer<W> {
+             total: 0,
+             sizes: (usize::MAX, 0),
+             md5: Md5::new(),
++            last: more.is_empty(),
+         };
+         w.header([0; 16])?;
++        if !w.last {
++            ensure!(more.len() < 1 << 24, "These tags are too long");
++            // The last block, with comments in it.
++            w.out.write_all(&(0x8400_0000 | more.len() as u32).to_be_bytes())?;
++            w.out.write_all(&more)?;
++        }
+         Ok(w)
+     }
+     fn header(&mut self, md5: [u8; 16]) -> Result<()> {
+         let mut h = Bits::default();
+         h.bytes.extend(b"fLaC");
+-        // The only metadata block: 34 bytes of stream information.
+-        h.put(0x8000_0022, 32);
++        // 34 bytes of stream information. It says whether it is the only block.
++        h.put(if self.last { 0x8000_0022 } else { 0x22 }, 32);
+         h.put(BLOCK as u64, 16);
+         h.put(BLOCK as u64, 16);
+         let known = self.sizes.1 > 0;
+diff --git a/desktop/src/audio/mastering/packed.rs b/desktop/src/audio/mastering/packed.rs
+new file mode 100644
+index 00000000..02c905f2
+--- /dev/null
++++ b/desktop/src/audio/mastering/packed.rs
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! MP4 files with AAC or ALAC in them, and what the encoder program is told
++//! for these and the other formats that it makes.
++//!
++//! ALAC keeps every bit, so the samples are rounded and dithered here like
++//! those of WAV and FLAC, and the program gets whole steps as floating point.
++//! It has nothing left to round then.
++use super::{
++    delivery::{
++        Quality::{self, Kbps, Vbr},
++        Spec,
++    },
++    tags::Tags,
++    Format,
++};
++use trackcraft_native::media::EncodeOptions;
++
++pub(super) const AAC: &[Quality] = &[Kbps(128), Kbps(192), Kbps(256), Kbps(320)];
++pub(super) fn options(spec: &Spec, tags: &Tags) -> EncodeOptions {
++    let (kbps, quality) = match spec.quality {
++        _ if !spec.format.lossy() => (None, None),
++        Kbps(n) => (Some(n), None),
++        Vbr(n) => (None, Some(n.to_string())),
++    };
++    let mut extra: Vec<String> = vec![];
++    if spec.format == Format::Alac {
++        // Samples of one channel after the other, in 16 or in the upper 24 of
++        // 32 bits.
++        extra.extend(match spec.bits {
++            16 => ["-sample_fmt", "s16p"].map(String::from).to_vec(),
++            _ => ["-sample_fmt", "s32p", "-bits_per_raw_sample", "24"]
++                .map(String::from)
++                .to_vec(),
++        });
++    }
++    extra.extend(tags.options(spec.format));
++    EncodeOptions {
++        bits: 24,
++        mp3_bitrate: kbps,
++        quality,
++        codec: (spec.format == Format::Alac).then_some("alac"),
++        extra,
++    }
++}
+diff --git a/desktop/src/audio/mastering/tags.rs b/desktop/src/audio/mastering/tags.rs
+new file mode 100644
+index 00000000..5cac5ffc
+--- /dev/null
++++ b/desktop/src/audio/mastering/tags.rs
+@@ -0,0 +1,311 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! What a finished file says about itself: title, artist, album, year, comment,
++//! tempo and key, in the way that each format has for it.
++//!
++//! WAV has a list of texts for the first five, and like AIFF it can carry the
++//! block that MP3 files begin with, which has all of them. FLAC, Ogg and Opus
++//! have lines of text. An MP4 file has no place for a key, and holds the
++//! tempo as a whole number.
++use super::Format;
++
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Tags {
++    pub title: String,
++    pub artist: String,
++    pub album: String,
++    pub year: String,
++    pub comment: String,
++    /// Beats a minute. Zero for none.
++    pub tempo: f64,
++    /// As in `F#m`.
++    pub key: String,
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Tag {
++    Title,
++    Artist,
++    Album,
++    Year,
++    Comment,
++    Tempo,
++    Key,
++}
++impl Tag {
++    pub const ALL: [Self; 7] = [
++        Self::Title,
++        Self::Artist,
++        Self::Album,
++        Self::Year,
++        Self::Comment,
++        Self::Tempo,
++        Self::Key,
++    ];
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::Title => "title",
++            Self::Artist => "artist",
++            Self::Album => "album",
++            Self::Year => "year",
++            Self::Comment => "comment",
++            Self::Tempo => "tempo",
++            Self::Key => "key",
++        }
++    }
++}
++/// The tags that files of a format can hold.
++pub fn takes(format: Format) -> &'static [Tag] {
++    match format {
++        Format::Aac | Format::Alac => &Tag::ALL[..6],
++        _ => &Tag::ALL,
++    }
++}
++fn number(tempo: f64) -> String {
++    format!("{}", (tempo * 100.).round() / 100.)
++}
++impl Tags {
++    pub fn is_empty(&self) -> bool {
++        self.all().next().is_none()
++    }
++    fn say(&self, t: Tag) -> String {
++        let text = match t {
++            Tag::Title => &self.title,
++            Tag::Artist => &self.artist,
++            Tag::Album => &self.album,
++            Tag::Year => &self.year,
++            Tag::Comment => &self.comment,
++            Tag::Key => &self.key,
++            Tag::Tempo if self.tempo > 0. => return number(self.tempo),
++            Tag::Tempo => return String::new(),
++        };
++        text.trim().replace('\0', "")
++    }
++    /// Those that say something.
++    fn all(&self) -> impl Iterator<Item = (Tag, String)> + '_ {
++        let all = Tag::ALL.into_iter().map(|t| (t, self.say(t)));
++        all.filter(|t| !t.1.is_empty())
++    }
++    /// What an encoder program is told, for the container that it writes.
++    pub fn options(&self, format: Format) -> Vec<String> {
++        let mut out = vec![];
++        for (tag, text) in self.all().filter(|t| takes(format).contains(&t.0)) {
++            let name = match (format, tag) {
++                (_, Tag::Title | Tag::Artist | Tag::Album | Tag::Comment) => tag.name(),
++                (_, Tag::Year) => "date",
++                (Format::Mp3, Tag::Tempo) => "TBPM",
++                (Format::Mp3, Tag::Key) => "TKEY",
++                (Format::Aac | Format::Alac, Tag::Tempo) => {
++                    let whole = self.tempo.round().clamp(1., 65_535.);
++                    out.extend(["-metadata".into(), format!("tmpo={whole}")]);
++                    continue;
++                }
++                (_, Tag::Tempo) => "BPM",
++                (_, Tag::Key) => "KEY",
++            };
++            out.extend(["-metadata".into(), format!("{name}={text}")]);
++        }
++        out
++    }
++    /// The lines of FLAC and Ogg files, behind the name of the program.
++    pub fn comments(&self) -> Vec<u8> {
++        let lines: Vec<String> = self
++            .all()
++            .map(|(tag, text)| {
++                let name = match tag {
++                    Tag::Year => "DATE".into(),
++                    Tag::Tempo => "BPM".into(),
++                    t => t.name().to_uppercase(),
++                };
++                format!("{name}={text}")
++            })
++            .collect();
++        let mut out = vec![];
++        let mut put = |text: &[u8]| {
++            out.extend((text.len() as u32).to_le_bytes());
++            out.extend(text);
++        };
++        put(b"TrackCraft");
++        let mut all = vec![];
++        for l in &lines {
++            all.extend((l.len() as u32).to_le_bytes());
++            all.extend(l.as_bytes());
++        }
++        out.extend((lines.len() as u32).to_le_bytes());
++        out.extend(all);
++        out
++    }
++    /// The block at the start of MP3 files, version 2.3, which WAV and AIFF
++    /// files can have as well.
++    pub fn block(&self) -> Vec<u8> {
++        let wide = |text: &str| -> Vec<u8> {
++            let units = std::iter::once(0xfeff).chain(text.encode_utf16());
++            units.flat_map(u16::to_le_bytes).collect()
++        };
++        let mut frames = vec![];
++        for (tag, text) in self.all() {
++            let (name, body) = match tag {
++                Tag::Comment => {
++                    // A language, and an empty description before the text.
++                    let body = [b"\x01und".to_vec(), wide(""), vec![0; 2], wide(&text)];
++                    (b"COMM", body.concat())
++                }
++                tag => {
++                    let name = match tag {
++                        Tag::Title => b"TIT2",
++                        Tag::Artist => b"TPE1",
++                        Tag::Album => b"TALB",
++                        Tag::Year => b"TYER",
++                        Tag::Tempo => b"TBPM",
++                        _ => b"TKEY",
++                    };
++                    (name, [vec![1], wide(&text)].concat())
++                }
++            };
++            frames.extend(name);
++            frames.extend((body.len() as u32).to_be_bytes());
++            frames.extend([0, 0]);
++            frames.extend(body);
++        }
++        let n = frames.len() as u32;
++        let mut out = b"ID3\x03\0\0".to_vec();
++        // Seven bits of its size in each byte.
++        out.extend([21, 14, 7, 0].map(|s| (n >> s & 0x7f) as u8));
++        out.extend(frames);
++        out
++    }
++    /// The chunks of a WAV file, to follow its audio.
++    pub fn wav(&self) -> Vec<u8> {
++        if self.is_empty() {
++            return vec![];
++        }
++        let mut list = b"INFO".to_vec();
++        for (tag, text) in self.all() {
++            let name = match tag {
++                Tag::Title => b"INAM",
++                Tag::Artist => b"IART",
++                Tag::Album => b"IPRD",
++                Tag::Year => b"ICRD",
++                Tag::Comment => b"ICMT",
++                Tag::Tempo | Tag::Key => continue,
++            };
++            chunk(&mut list, name, &[text.as_bytes(), b"\0"].concat(), false);
++        }
++        let mut out = vec![];
++        if list.len() > 4 {
++            chunk(&mut out, b"LIST", &list, false);
++        }
++        chunk(&mut out, b"id3 ", &self.block(), false);
++        out
++    }
++    /// The same for AIFF and AIFF-C.
++    pub fn aiff(&self) -> Vec<u8> {
++        if self.is_empty() {
++            return vec![];
++        }
++        let mut out = vec![];
++        for (tag, text) in self.all() {
++            let name = match tag {
++                Tag::Title => b"NAME",
++                Tag::Artist => b"AUTH",
++                Tag::Comment => b"ANNO",
++                _ => continue,
++            };
++            chunk(&mut out, name, text.as_bytes(), true);
++        }
++        chunk(&mut out, b"ID3 ", &self.block(), true);
++        out
++    }
++}
++/// A named piece of a file. The next one begins at an even place.
++fn chunk(out: &mut Vec<u8>, name: &[u8; 4], body: &[u8], big: bool) {
++    let n = body.len() as u32;
++    out.extend(name);
++    out.extend(if big {
++        n.to_be_bytes()
++    } else {
++        n.to_le_bytes()
++    });
++    out.extend(body);
++    if !body.len().is_multiple_of(2) {
++        out.push(0);
++    }
++}
++
++#[cfg(test)]
++pub(super) mod tests {
++    use super::*;
++    use std::collections::BTreeMap;
++
++    pub fn all() -> Tags {
++        Tags {
++            title: "Evening = song".into(),
++            artist: "Ärla & Co".into(),
++            album: "Third".into(),
++            year: "2026".into(),
++            comment: "Two lines\nof it".into(),
++            tempo: 97.5,
++            key: "F#m".into(),
++        }
++    }
++    /// The block, read by the letter of its format.
++    pub fn frames(raw: &[u8]) -> BTreeMap<String, String> {
++        assert_eq!(&raw[..5], b"ID3\x03\0");
++        let size = raw[6..10].iter().fold(0, |n, b| n << 7 | usize::from(*b));
++        assert_eq!(size + 10, raw.len());
++        let text = |b: &[u8]| -> String {
++            let units: Vec<u16> = b
++                .chunks_exact(2)
++                .map(|b| u16::from_le_bytes([b[0], b[1]]))
++                .collect();
++            assert_eq!(units[0], 0xfeff);
++            String::from_utf16(&units[1..]).unwrap()
++        };
++        let (mut at, mut out) = (10, BTreeMap::new());
++        while at < raw.len() {
++            let name = String::from_utf8(raw[at..at + 4].to_vec()).unwrap();
++            let len = u32::from_be_bytes(raw[at + 4..at + 8].try_into().unwrap()) as usize;
++            let body = &raw[at + 10..at + 10 + len];
++            assert_eq!(body[0], 1);
++            let from = if name == "COMM" { 8 } else { 1 };
++            out.insert(name, text(&body[from..]));
++            at += 10 + len;
++        }
++        out
++    }
++    pub fn check(found: &BTreeMap<String, String>, names: [&str; 7]) {
++        let want = [
++            "Evening = song",
++            "Ärla & Co",
++            "Third",
++            "2026",
++            "Two lines\nof it",
++            "97.5",
++            "F#m",
++        ];
++        for (name, want) in names.into_iter().zip(want) {
++            assert_eq!(found.get(name).map(String::as_str), Some(want), "{name}");
++        }
++    }
++
++    #[test]
++    fn the_block_holds_everything() {
++        let found = frames(&all().block());
++        check(
++            &found,
++            ["TIT2", "TPE1", "TALB", "TYER", "COMM", "TBPM", "TKEY"],
++        );
++        assert!(Tags::default().is_empty() && Tags::default().wav().is_empty());
++        assert!(Tags::default().aiff().is_empty());
++    }
++    #[test]
++    fn encoders_are_told_in_their_own_words() {
++        let tags = all();
++        let told = |f| tags.options(f).join("|");
++        let mp3 = told(Format::Mp3);
++        assert!(mp3.starts_with("-metadata|title=Evening = song|-metadata|artist="));
++        assert!(mp3.contains("|TBPM=97.5|") && mp3.ends_with("|TKEY=F#m"));
++        assert!(told(Format::Opus).contains("|BPM=97.5|-metadata|KEY=F#m"));
++        let mp4 = told(Format::Alac);
++        assert!(mp4.ends_with("|tmpo=98") && !mp4.contains("F#m"));
++        assert!(Tags::default().options(Format::Mp3).is_empty());
++    }
++}
+diff --git a/native/src/main.rs b/native/src/main.rs
+index d0f5f905..19522fc9 100644
+--- a/native/src/main.rs
++++ b/native/src/main.rs
+@@ -303,7 +303,7 @@ fn cmd_render(argv: Vec<String>) -> Result<()> {
+         }
+     }
+     o.gain = gain;
+-    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, mp3_bitrate, quality }, overwrite, log_dir: Some(temp.path.clone()) };
++    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, mp3_bitrate, quality, ..Default::default() }, overwrite, log_dir: Some(temp.path.clone()) };
+     let mut sink: Box<dyn Sink> = match (&output, analyze_only) {
+         (Some(path), false) => open_output(path, rate, channels, &spec)?,
+         _ => Box::new(NullSink),
+@@ -437,7 +437,7 @@ fn cmd_capture(argv: Vec<String>) -> Result<()> {
+     let temp = TempDir::new(temp_base.as_deref())?;
+     let (mut rec, rate) = audio_io::Recorder::open(backend, &params, Some(temp.path.join("capture.log")))?;
+     let ch = params.channels;
+-    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, mp3_bitrate: None, quality: None }, overwrite, log_dir: Some(temp.path.clone()) };
++    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, ..Default::default() }, overwrite, log_dir: Some(temp.path.clone()) };
+     let mut sink = open_output(&output, rate, ch, &spec)?;
+     let mut meter = dsp::Meter::new(rate, ch, true_peak);
+     let total = duration.map(|d| (d * rate as f64).round() as u64);
+diff --git a/native/src/media.rs b/native/src/media.rs
+index ef035a4f..03ac0311 100644
+--- a/native/src/media.rs
++++ b/native/src/media.rs
+@@ -184,11 +184,15 @@ impl FrameSource for Decoder {
+ 
+ // ------------------------------------------------------------ encoders
+ 
+-#[derive(Clone, Debug)]
++#[derive(Clone, Debug, Default)]
+ pub struct EncodeOptions {
+     pub bits: u32,
+     pub mp3_bitrate: Option<u32>,
+     pub quality: Option<String>,
++    /// In place of the usual codec of the container.
++    pub codec: Option<&'static str>,
++    /// More options for the file, such as tags, one argument each.
++    pub extra: Vec<String>,
+ }
+ 
+ pub fn container_for(path: &Path) -> Result<(&'static str, Vec<&'static str>)> {
+@@ -215,7 +219,10 @@ pub struct Encoder {
+ impl Encoder {
+     pub fn start(dest_format_from: &Path, write_to: &Path, rate: u32, channels: usize, opt: &EncodeOptions, log: Option<PathBuf>) -> Result<Encoder> {
+         let ffmpeg = tool("ffmpeg")?;
+-        let (fmt, codec) = container_for(dest_format_from)?;
++        let (fmt, mut codec) = container_for(dest_format_from)?;
++        if let Some(name) = opt.codec {
++            codec = vec!["-c:a", name];
++        }
+         let mut a: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "f32le"].iter().map(os).collect();
+         a.extend([os("-ar"), os(rate.to_string()), os("-ac"), os(channels.to_string()), os("-i"), os("pipe:0")]);
+         a.extend(codec.iter().map(os));
+@@ -242,6 +249,7 @@ impl Encoder {
+             "aiff" => a.extend([os("-c:a"), os(if opt.bits > 16 { "pcm_s24be" } else { "pcm_s16be" })]),
+             _ => {}
+         }
++        a.extend(opt.extra.iter().map(os));
+         a.extend([os("-f"), os(fmt), os("-y"), ffmpeg_path(write_to)?]);
+         let label = format!("ffmpeg {fmt} encoder");
+         let mut proc = Proc::spawn(&ffmpeg, &a, Stdio::piped(), Stdio::null(), log, &label)?;
