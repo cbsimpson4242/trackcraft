@@ -932,6 +932,8 @@ pub fn idle(m: &Module, n: usize) -> bool {
     match m.kind {
         Kind::DelayPlus | Kind::PingPong => either(2, 1, 3),
         Kind::DualDelay => either(1, 2, 3) || either(1, 5, 6),
+        // A space takes the place of the impulse.
+        Kind::Convolver => n == 1 && p[impulse::SPACE] != 0.,
         Kind::FourTap => (0..4).any(|t| either(1, 3 + t * 4, 4 + t * 4)),
         Kind::Echo => either(2, 1, 3),
         Kind::Tremolo => either(2, 1, 3),
@@ -1044,8 +1046,13 @@ fn idle_later(m: &Module, n: usize) -> bool {
             bends.contains(&n) && choice(p[shaper]) == 0 || m.kind == Kind::FilterPair && edge
         }
         Kind::Convolver => n == impulse::BEND && p[impulse::FADE] == 0.,
-        // The cutoff of a tap without a filter.
-        Kind::FourTap => (0..4).any(|t| n == echoes::tap(t)[1] && p[n - 1] == 0.),
+        Kind::DelayPlus | Kind::DualDelay | Kind::PingPong | Kind::FourTap => {
+            // A blur takes the place of the character, and a tap without a
+            // filter has no use for a cutoff.
+            let four = m.kind == Kind::FourTap;
+            n == echoes::character(m.kind) && p[echoes::blur(m.kind)] != 0.
+                || four && (0..4).any(|t| n == echoes::tap(t)[1] && p[n - 1] == 0.)
+        }
         _ => false,
     }
 }

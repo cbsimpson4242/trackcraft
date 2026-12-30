@@ -34,6 +34,7 @@ order: 50
 = Freeze: Holds what is on the tape and repeats it without end. Nothing new is recorded meanwhile, and filters and drive leave the held sound as it is. Switch it off and the echoes fade as usual.
 = Reverse: Plays every repeat backwards. Pieces as long as the echo time are turned around, and they begin on the beat while Sync is on. Pieces are a minute long at most.
 = Character: Plain keeps each repeat clear. Soft cloud and Long cloud dissolve it, a little more on every round, while the first repeat still comes in time.
+= Blur: More ways to dissolve the repeats, each in the place of what Character does. Haze is a cloud that wavers. Droplets scatters small echoes around each repeat. Coil lets the bass come after the treble, as a long spring does. Smoke gets duller and drifts from side to side. Glimmer adds an octave above to every round.
 = Loop boost: Adds to the feedback until the echoes grow by themselves and sing on. A limiter inside the loop keeps them at a safe level.
 
 # device.Gain
@@ -442,10 +443,10 @@ Set the decay first, then the size, then balance Early and Tail. Longer pre-dela
 
 # device.Convolver
 see: device.ReverbPlus, device.Reverb, page.files
-Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Eight impulses are built in, and you can load your own.
+Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Sixteen spaces are built in, and you can load your own.
 Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file. A file with four channels is read as left to left, left to right, right to left and right to right.
 = Mix
-= Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded.
+= Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded. Space offers more of them.
 = Start: Cuts the beginning of the impulse away.
 = End: Cuts the end away.
 = Stretch: Makes the impulse longer and lower or shorter and higher, like tape.
@@ -461,6 +462,7 @@ Choose File as the impulse and load a sound file on the device's page. The recor
 = Fade in: Lets the space swell from nothing over this part of its length.
 = Fade bend: Shape of what Fade does. Above zero the space keeps its level first and falls late, below zero it falls at once.
 = Fade out: Rounds off this last part of the space, so that a short End does not cut hard.
+= Space: Eight more spaces, one of which takes the place of Impulse. Glass box is small and hard, Cellar low and dull. Stairwell and Tunnel are long and narrow, and their echoes come one behind the other. Cistern goes on for eight seconds. Forest has no walls, only trunks. Canyon answers late and from both sides. Cut hall stands still and is shut at once.
 
 # device.DelayPlus
 share: delay
@@ -483,6 +485,7 @@ An echo that keeps to the tempo and may last several bars. The tone, sway and wa
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 
 # device.DualDelay
@@ -510,6 +513,7 @@ Two delays in one: each side has its own time and its own feedback. Different no
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 
 # device.PingPong
@@ -534,6 +538,7 @@ An echo that jumps from one side to the other with every repeat. The input is ta
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 
 # device.FourTap
@@ -560,6 +565,7 @@ Set the four lengths to a pattern first, then place the taps between the speaker
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 = Crossfeed: How much of what goes round again changes sides on the way.
 = # Filter: A filter for this tap alone. It also colours what this tap sends back.

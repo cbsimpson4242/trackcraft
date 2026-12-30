@@ -22,10 +22,12 @@ mod pitch;
 mod place;
 mod quiet;
 mod space;
+mod spaces;
 mod spectral;
 mod stored;
 mod swirl;
 mod tools;
+mod veil;
 
 /// Every device added since the first rack.
 pub(super) fn added() -> impl Iterator<Item = Kind> {

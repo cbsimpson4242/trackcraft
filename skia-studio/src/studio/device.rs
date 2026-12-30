@@ -1527,6 +1527,7 @@ impl Studio {
         let at = p.index_of(id).context("The convolver is gone")?;
         let m = p.module_mut(at).unwrap();
         m.params[1] = impulse::FILE as f32;
+        m.params[impulse::SPACE] = 0.;
         m.impulse = Some(file);
         self.sound_apply(p)?;
         self.viewer.wanted = None;

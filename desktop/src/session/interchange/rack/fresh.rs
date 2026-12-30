@@ -43,6 +43,11 @@ pub(super) fn fresh(p: &Param) -> bool {
                 sound::Kind::FreqSplit => kind.first() + 3,
                 // Behind the shape of each of the first bands.
                 sound::Kind::EqPlus => kind.first() + 8,
+                sound::Kind::Convolver => sound::impulse::SPACE,
+                sound::Kind::DelayPlus
+                | sound::Kind::DualDelay
+                | sound::Kind::PingPong
+                | sound::Kind::FourTap => kind.specs().len() - 1,
                 // Behind the shaper of an earlier round.
                 sound::Kind::FilterPair => kind.first() + 3,
                 _ => return false,

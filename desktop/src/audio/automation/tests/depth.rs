@@ -10,7 +10,10 @@ pub(super) fn everywhere(s: &Session, what: &str) -> Result<Vec<f32>> {
     same(&render(s)?, &mix);
     let heard = mix.iter().any(|x| x.abs() > 0.01);
     assert!(heard && mix.iter().all(|x| x.is_finite()), "{what}");
-    assert!(crate::audio::graph_tests::assert_same(s, 5, 20_000, 1)?, "{what}");
+    assert!(
+        crate::audio::graph_tests::assert_same(s, 5, 20_000, 1)?,
+        "{what}"
+    );
     let dir = tempdir()?;
     let own = dir.path().join("a.tcs");
     s.save(&own, false)?;
@@ -70,7 +73,7 @@ fn balls_that_meet_are_the_same_everywhere() -> Result<()> {
 }
 
 /// Eight chains with bands that move, hits that are held and seen early, and
-/// the later bands of an equalizer, with settings that go their own way.
+/// the later bands of an equalizer, blurred echoes and a further space, with settings that go their own way.
 #[test]
 fn deeper_splits_are_the_same_everywhere() -> Result<()> {
     use sound::{eq, Kind as S, Module};
@@ -82,7 +85,10 @@ fn deeper_splits_are_the_same_everywhere() -> Result<()> {
         }
         m
     };
-    let mut eight = set(S::FreqSplit, &[("Chains", 4.), ("Bands", 1.), ("Move", 1.5)]);
+    let mut eight = set(
+        S::FreqSplit,
+        &[("Chains", 4.), ("Bands", 1.), ("Move", 1.5)],
+    );
     for (i, db) in [(0, -6.), (4, 9.), (6, -20.), (7, 6.)] {
         eight.chains[i].push(set(S::Gain, &[("Gain", db)]));
     }
@@ -93,7 +99,12 @@ fn deeper_splits_are_the_same_everywhere() -> Result<()> {
     for (n, v) in [1., 900., 9.].into_iter().enumerate() {
         bands.params[eq::place(12, n)] = v;
     }
-    for m in [eight, hits, bands] {
+    let haze = &[("Blur", 1.), ("Mix", 0.6), ("Feedback", 0.7)];
+    let haze = set(S::DelayPlus, haze);
+    let mut glimmer = set(S::FourTap, &[("Blur", 5.), ("Mix", 0.6)]);
+    glimmer.params[2] = 0.6;
+    let space = set(S::Convolver, &[("Space", 2.), ("Paths", 2.)]);
+    for m in [eight, hits, bands, haze, glimmer, space] {
         let mut seq = Sequence::new(120, 2);
         seq.notes = [(0, 48), (240, 64), (480, 55), (900, 60)]
             .into_iter()

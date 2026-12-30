@@ -61,7 +61,7 @@ impl Turn {
         }
     }
 }
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
@@ -211,6 +211,7 @@ pub(super) struct Back {
     pub cuts: [Cell; 2],
     smear: [Smear; 2],
     cloud: Cloud,
+    pub veil: Veil,
 }
 /// What `Back` does, on one frame.
 #[derive(Clone, Copy)]
@@ -220,6 +221,8 @@ pub(super) struct Way {
     pub diffusion: f32,
     pub drive: f32,
     pub cloud: usize,
+    /// Takes the place of the cloud, if it is not zero.
+    pub veil: usize,
 }
 impl Back {
     pub fn new() -> Self {
@@ -227,6 +230,7 @@ impl Back {
             cuts: Default::default(),
             smear: [Smear::new(0), Smear::new(1)],
             cloud: Cloud::new(),
+            veil: Veil::new(),
         }
     }
     #[inline]
@@ -251,7 +255,8 @@ impl Back {
             }
             v[ch] = y;
         }
-        self.cloud.run(v, w.cloud)
+        let v = self.cloud.run(v, if w.veil > 0 { 0 } else { w.cloud });
+        self.veil.run(v, w.veil)
     }
 }
 

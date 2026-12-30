@@ -349,6 +349,12 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Mix", 0.5),
                 ],
             ),
+            ("Under the ground", &[("Space", 5.), ("Mix", 0.25)]),
+            (
+                "Out among trees",
+                &[("Space", 6.), ("Low cut", 150.), ("Mix", 0.4)],
+            ),
+            ("Shut at once", &[("Space", 8.), ("Mix", 0.45)]),
         ],
         Kind::DelayPlus => &[
             (
@@ -398,6 +404,25 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Low cut", 200.),
                     ("High cut", 3500.),
                     ("Mix", 0.3),
+                ],
+            ),
+            (
+                "Rising light",
+                &[
+                    ("Length", 1.),
+                    ("Blur", 5.),
+                    ("Feedback", 0.75),
+                    ("Low cut", 200.),
+                    ("Mix", 0.4),
+                ],
+            ),
+            (
+                "Wound wire",
+                &[
+                    ("Length", 0.5),
+                    ("Blur", 3.),
+                    ("Feedback", 0.6),
+                    ("High cut", 5000.),
                 ],
             ),
         ],
