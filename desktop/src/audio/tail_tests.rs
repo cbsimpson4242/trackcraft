@@ -27,6 +27,8 @@ use trackcraft_native::{
 const BLOCK: usize = 256;
 /// Blocks of a second.
 const SECOND: usize = RATE as usize / BLOCK;
+/// Blocks in which nothing has had the time to decay: 21 ms.
+const FIRST: usize = 4;
 /// How much longer a second of silence may take than one of the sound.
 const SLOWER: f64 = 3.;
 
@@ -56,8 +58,16 @@ mod below {
     const NUMBER: i32 = 8;
     const STEPPED: i32 = 5;
 
+    /// How much of each kind is remembered. There are one or two as a rule.
+    const KEPT: usize = 16;
+
     thread_local! {
         static FOUND: Cell<bool> = const { Cell::new(false) };
+        /// Whether to remember what is met instead, and what that was: numbers
+        /// in registers, and places where the number stood in memory.
+        static LEARNS: Cell<bool> = const { Cell::new(false) };
+        static NUMBERS: Cell<[u32; KEPT]> = const { Cell::new([0; KEPT]) };
+        static PLACES: Cell<[u64; KEPT]> = const { Cell::new([0; KEPT]) };
     }
 
     type Handler = unsafe extern "C" fn(i32, *mut c_void, *mut u8);
@@ -101,11 +111,27 @@ mod below {
         let second = (which >> 6 == 3).then_some(which & 7 | (high & 1) << 3);
         [Some(which >> 3 & 7 | (high & 4) << 1), second]
     }
+    /// Some flags, a count or half of an address, read as a number.
+    fn small(x: u32) -> bool {
+        x < 0x1_0000 || x & !0x0101_0101 == 0
+    }
     /// Compilers take registers for four numbers where they need two, and load
-    /// what stands behind those along with them: some flags, a count or half of
-    /// an address. That is no number of the program.
+    /// what stands behind those along with them. They also begin to work with a
+    /// setting before they ask whether it is a number or a choice, and throw
+    /// away what comes out. Neither is a number of the program. Where that
+    /// happens changes with every build, but a choice is there from the start,
+    /// before anything can have decayed.
     fn left_over(place: usize, x: u32) -> bool {
-        place % 4 >= 2 && (x < 0x1_0000 || x & !0x0101_0101 == 0)
+        small(x) && (place % 4 >= 2 || NUMBERS.get().contains(&x))
+    }
+    fn keep<T: Copy + Default + PartialEq>(list: &Cell<[T; KEPT]>, x: T) {
+        let mut all = list.get();
+        if !all.contains(&x) {
+            if let Some(free) = all.iter_mut().find(|y| **y == T::default()) {
+                *free = x;
+                list.set(all);
+            }
+        }
     }
     unsafe extern "C" fn stopped(signal: i32, _: *mut c_void, at: *mut u8) {
         // SAFETY: the kernel lends the registers of the thread that stopped,
@@ -121,13 +147,27 @@ mod below {
             }
             *control |= PASS;
             let floats = std::slice::from_raw_parts(others.add(FLOATS).cast::<u32>(), 64);
-            let mut tiny = named(*plain.add(PLACE) as *const u8)
-                .into_iter()
-                .flatten()
-                .flat_map(|r| (r * 4..r * 4 + 4).map(|i| (i, floats[i])))
-                .filter(|(_, x)| f32::from_bits(*x).is_subnormal())
-                .peekable();
-            if tiny.peek().is_some() && tiny.all(|(i, x)| left_over(i, x)) {
+            let place = *plain.add(PLACE);
+            let learns = LEARNS.get();
+            let (mut any, mut fine) = (false, true);
+            for r in named(place as *const u8).into_iter().flatten() {
+                for (i, x) in floats.iter().enumerate().skip(r * 4).take(4) {
+                    if f32::from_bits(*x).is_subnormal() {
+                        any = true;
+                        if learns && small(*x) {
+                            NUMBERS.with(|n| keep(n, *x));
+                        }
+                        fine &= left_over(i, *x);
+                    }
+                }
+            }
+            if !any {
+                if learns {
+                    PLACES.with(|p| keep(p, place));
+                }
+                fine = PLACES.get().contains(&place);
+            }
+            if fine || learns {
                 // Get over this instruction and look out for the next one.
                 *plain.add(FLAGS) |= STEP;
             } else {
@@ -135,6 +175,17 @@ mod below {
                 FOUND.set(true);
             }
         }
+    }
+    /// Remembers what is there from the start, in place of what was before.
+    pub fn learn(work: impl FnOnce()) {
+        NUMBERS.set([0; KEPT]);
+        PLACES.set([0; KEPT]);
+        learn_more(work);
+    }
+    pub fn learn_more(work: impl FnOnce()) {
+        LEARNS.set(true);
+        meets(work);
+        LEARNS.set(false);
     }
     pub fn meets(work: impl FnOnce()) -> bool {
         static READY: Once = Once::new();
@@ -186,10 +237,31 @@ mod below {
         };
         assert!(meets(long(1e-310)) && !meets(long(1e-300)));
     }
+    #[test]
+    fn gets_over_what_was_there_from_the_start() {
+        let square = |bits: u32| {
+            move || {
+                // SAFETY: a multiplication and nothing else.
+                unsafe { asm!("mulss {0}, {0}", inout(xmm_reg) f32::from_bits(bits) => _) }
+            }
+        };
+        learn(|| ());
+        assert!(meets(square(6)) && meets(square(30)));
+        learn(square(6));
+        assert!(!meets(square(6)));
+        // Not any other one, and nothing that is no small count.
+        assert!(meets(square(30)) && meets(square(0x8000_0006)));
+        learn_more(square(0x7f_0000));
+        assert!(!meets(square(6)) && meets(square(0x7f_0000)));
+        learn(|| ());
+        assert!(meets(square(6)));
+    }
 }
 /// Elsewhere only what comes out and how long it takes can be judged.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
 mod below {
+    pub fn learn(_: impl FnOnce()) {}
+    pub fn learn_more(_: impl FnOnce()) {}
     pub fn meets(work: impl FnOnce()) -> bool {
         work();
         false
@@ -220,15 +292,30 @@ fn hiss(at: usize, y: &mut [f32]) {
 
 /// What to do with a device: how many blocks there is something to hear, for
 /// how many seconds it rings out, and whether the first tells how long the
-/// second may take.
+/// second may take. Some settings may move shortly before the first is over.
 struct Course {
     loud: usize,
     tail: usize,
     timed: bool,
+    moved: bool,
 }
 impl Course {
+    /// Has a look at the first moments, and at those after settings have moved.
+    fn learn(&self, mut play: impl FnMut(usize, &mut [f32])) {
+        let mut y = [0f32; BLOCK * 2];
+        let mut one = |i| {
+            y.fill(0.);
+            play(i, &mut y);
+        };
+        below::learn(|| (0..FIRST).for_each(&mut one));
+        if self.moved {
+            (FIRST..self.loud - FIRST).for_each(&mut one);
+            below::learn_more(|| (self.loud - FIRST..self.loud).for_each(&mut one));
+        }
+    }
     /// What is wrong with the device that `make` gives, if anything.
     fn judge<P: FnMut(usize, &mut [f32])>(&self, make: impl Fn() -> P) -> Option<String> {
+        self.learn(make());
         let mut slow = f64::MAX;
         // What only this machine was slow with is not slow each time.
         for _ in 0..3 {
@@ -304,6 +391,7 @@ fn keys(name: &str, p: &instruments::Patch, all: &mut Report) {
             loud: 20,
             tail: 12,
             timed: true,
+            moved: false,
         };
         let wrong = course.judge(|| {
             let mut host = Host::new(Program::new(p, vec![wave()], 7, 120).unwrap());
@@ -415,6 +503,7 @@ fn effect(kind: sound::Kind, all: &mut Report) {
             loud: 50,
             tail: 20,
             timed: moves(round).is_none(),
+            moved: moves(round).is_some(),
         };
         let wrong = course.judge(|| {
             let mut rack = Rack::new(&p, 120).unwrap();
@@ -473,6 +562,7 @@ fn the_mixer_comes_to_rest() {
         loud: 50,
         tail: 30,
         timed: true,
+        moved: false,
     };
     for (kind, set) in [
         ("filter", &[][..]),
@@ -574,6 +664,7 @@ fn every_patch_module_comes_to_rest() {
             loud: 50,
             tail: 15,
             timed: turn.is_none(),
+            moved: turn.is_some(),
         };
         let wrong = course.judge(|| {
             let mut engine = Engine::wide(p, 120, false).unwrap();
@@ -636,6 +727,7 @@ fn every_modulator_comes_to_rest() {
                 tail: 30,
                 // Some have next to nothing to do until something happens.
                 timed: false,
+                moved: false,
             };
             let p = &m.params;
             let wrong = course.judge(|| {
