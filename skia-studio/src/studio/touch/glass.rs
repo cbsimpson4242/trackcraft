@@ -86,13 +86,20 @@ impl Studio {
         let wide = wide.clamp(WIDER.0, WIDER.1);
         let gw = self.touch.mm(SIZE.0).min(w - 16.);
         let gh = self.touch.mm(SIZE.1).min(h - 16.);
-        // What is under the finger stays there, unless an edge is near.
-        let place = |at: f32, size: f32, all: f32| {
+        // What is under the finger stays there, unless an edge is near. There
+        // the control is moved inside, so that its name can be read.
+        let place = |at: f32, size: f32, all: f32, (start, len): (f32, f32)| {
             let corner = (at - size / 2.).clamp(8., (all - size - 8.).max(8.));
-            let from = (at - (at - corner) / wide).clamp(0., (all - size / wide).max(0.));
-            (corner.round(), from)
+            let (part, most) = (size / wide, (all - size / wide).max(0.));
+            let from = (at - (at - corner) / wide).clamp(0., most);
+            let whole = from.max(start + len + 3. - part).min(start - 3.).clamp(0., most);
+            // The same tap again must not mean something else.
+            let under = whole + (at - corner) / wide;
+            let fits = len + 6. <= part && (start..start + len).contains(&under);
+            (corner.round(), if fits { whole } else { from })
         };
-        let ((gx, fx), (gy, fy)) = (place(x, gw, w), place(y, gh, h));
+        let (gx, fx) = place(x, gw, w, (hit.x, hit.w));
+        let (gy, fy) = place(y, gh, h, (hit.y, hit.h));
         Glass {
             x: gx,
             y: gy,

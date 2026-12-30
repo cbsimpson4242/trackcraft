@@ -71,6 +71,17 @@ fn the_ring_chooses_by_direction_and_by_what_is_below() -> Result<()> {
     Ok(())
 }
 #[test]
+fn a_ring_that_is_closed_takes_its_words_along() -> Result<()> {
+    let mut a = fingers(wide(3)?);
+    let p = at(&a, 60_000, 1);
+    rest(&mut a, 0, p)?;
+    lift(&mut a, 700, p)?;
+    assert!(a.ring().is_some() && a.status.contains("Slide"), "{}", a.status);
+    key(&mut a, "Esc")?;
+    assert!(a.ring().is_none() && a.status.is_empty(), "{}", a.status);
+    Ok(())
+}
+#[test]
 fn a_slide_runs_an_action_and_the_middle_leaves_it_open() -> Result<()> {
     let mut a = fingers(wide(3)?);
     let clips = |a: &Studio| a.now.session.tracks[1].lane.clips.len();

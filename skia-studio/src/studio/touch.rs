@@ -249,7 +249,7 @@ impl Studio {
         let all = self.touch.gestures.clear();
         self.touch.view.stop();
         self.touch.glass = None;
-        self.touch.ring = None;
+        self.ring_shut();
         self.touch_all(all)
     }
     /// One contact has changed.
@@ -272,6 +272,10 @@ impl Studio {
                 self.hover = None;
             }
             let idle = self.touch.lone.is_none() && self.touch.grips.rests();
+            if idle && self.hover.is_none() {
+                // No value stays beside a curve that nothing points at.
+                self.strand_hover(0., 0.);
+            }
             if idle && std::mem::take(&mut self.touch.did) {
                 self.mods_spent();
             }

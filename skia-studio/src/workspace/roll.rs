@@ -832,7 +832,10 @@ fn note(
 fn velocities(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, a: Area, c: u32) {
     let (roll, playing) = (v.roll, v.playing);
     let (ux, uy) = d.unit();
-    d.text(14., a.y + 8., 10., "Velocity", MID);
+    // The strip for fingers takes some height, and then the buttons need this.
+    if !room::on() || a.h >= 46. {
+        d.text(14., a.y + 8., 10., "Velocity", MID);
+    }
     let value = roll.focus().filter(|_| roll.holding());
     if let Some(n) = value {
         d.text(14., a.y + 22., 11., &n.velocity.to_string(), TEXT);

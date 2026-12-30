@@ -257,6 +257,23 @@ fn every_handle_of_the_frame_takes_a_finger_and_none_covers_another() -> Result<
     Ok(())
 }
 #[test]
+fn no_value_stays_beside_a_curve_when_the_finger_is_gone() -> Result<()> {
+    let mut a = lane(&VOLUME, &HILL, 116)?;
+    let (p, t) = (spot(&a, &VOLUME, HILL[1].0, HILL[1].1), later(&a));
+    let to = (p.0, p.1 + 20.);
+    // Slower than the time in which a second finger could join it.
+    let mut text = format!("{t} down finger 1 {} {}\n", p.0, p.1);
+    for k in 1..=5 {
+        text += &format!("{} move finger 1 {} {}\n", t + 30 * k, p.0, p.1 + 4. * k as f32);
+    }
+    hand(&mut a, &text)?;
+    assert!(a.arrange.strands.over.is_some(), "a value to go by");
+    lift(&mut a, t + 200, to)?;
+    assert!(curve(&a, &VOLUME)[1].value < HILL[1].1 - 0.1);
+    assert!(a.arrange.strands.over.is_none(), "it covers what the next finger needs");
+    Ok(())
+}
+#[test]
 fn a_finger_changes_all_chosen_points_with_a_handle() -> Result<()> {
     let values = |a: &Studio| -> Vec<f32> { curve(a, &VOLUME).iter().map(|p| p.value).collect() };
     let times = |a: &Studio| -> Vec<u64> { curve(a, &VOLUME).iter().map(|p| p.at).collect() };
@@ -438,6 +455,26 @@ fn a_finger_adds_moves_bends_and_removes_points_of_event_curves() -> Result<()> 
 }
 fn find_top(a: &Studio, action: Action) -> Hit {
     *a.hits.iter().rfind(|h| h.action == action).expect("on show")
+}
+#[test]
+fn a_button_at_the_edge_is_whole_in_the_glass() -> Result<()> {
+    let mut a = fingers(in_roll()?);
+    a.prefs.set.glass = true;
+    see(&mut a);
+    let h = find(&a, Action::Carried(OPEN));
+    for part in [0.1, 0.5, 0.9] {
+        let (t, p) = (later(&a), (h.x + h.w * part, h.y + h.h / 2.));
+        tap(&mut a, t, p)?;
+        let g = *a.touch_glass().context("a glass")?;
+        let (right, low) = (g.from.0 + g.w / g.wide, g.from.1 + g.h / g.wide);
+        assert!(g.from.0 <= h.x && right >= h.x + h.w, "{part}: {g:?} {h:?}");
+        assert!(g.from.1 <= h.y && low >= h.y + h.h, "{part}: {g:?} {h:?}");
+        // The same tap again means the same button.
+        let (x, y) = g.below(p).context("in the glass")?;
+        assert_eq!(a.hit(x, y).map(|h| h.action), Some(h.action), "{part}");
+        a.touch.glass = None;
+    }
+    Ok(())
 }
 #[test]
 fn dials_of_the_pages_beside_the_events_turn_under_a_finger() -> Result<()> {

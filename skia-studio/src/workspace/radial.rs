@@ -41,11 +41,11 @@ pub(super) fn ring(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         let face = if on && !off { mix(PANEL, HOT, 0.25) } else { PANEL };
         d.bezel(x, y, pw, ph, 7., edge, face);
         let ink = if off { DIM } else { TEXT };
-        let lines = halves(d, item.name, pw - 12.);
+        let (size, lines) = halves(item.name, pw - 12., |s, size| d.measure(s, size));
         for (n, line) in lines.iter().enumerate() {
             let dy = (n as f32 * 2. - (lines.len() - 1) as f32) * 7.;
-            let line = fit(d, line, 12., pw - 12.);
-            d.center(px, py + dy, 12., &line, ink);
+            let line = fit(d, line, size, pw - 12.);
+            d.center(px, py + dy, size, &line, ink);
         }
         d.hit(Action::Touch(Part::Ring(n as u8)), x, y, pw, ph);
     }
@@ -63,16 +63,19 @@ pub(super) fn ring(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     d.hit(middle, cx - rad, cy - rad, 2. * rad, 2. * rad);
 }
 
-/// A long name on two lines, as even as its words allow.
-fn halves<'a>(d: &Draw<'_>, name: &'a str, most: f32) -> Vec<&'a str> {
-    if d.measure(name, 12.) <= most {
-        return vec![name];
+/// A long name on two lines, as even as its words allow, and a little smaller
+/// where that is still too wide.
+fn halves(name: &str, most: f32, measure: impl Fn(&str, f32) -> f32) -> (f32, Vec<&str>) {
+    if measure(name, 12.) <= most {
+        return (12., vec![name]);
     }
-    let longer = |n: &usize| name[..*n].len().max(name[n + 1..].len());
-    match name.match_indices(' ').map(|m| m.0).min_by_key(longer) {
-        Some(n) => vec![&name[..n], &name[n + 1..]],
-        None => vec![name],
-    }
+    let wider = |n: usize, size| measure(&name[..n], size).max(measure(&name[n + 1..], size));
+    let cuts = name.match_indices(' ').map(|m| m.0);
+    let Some(n) = cuts.min_by(|a, b| wider(*a, 12.).total_cmp(&wider(*b, 12.))) else {
+        return (12., vec![name]);
+    };
+    let size = [12., 11., 10.].into_iter().find(|s| wider(n, *s) <= most);
+    (size.unwrap_or(10.), vec![&name[..n], &name[n + 1..]])
 }
 pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(0., y, w, STRIP_KEYS, 0., BASE);
@@ -118,5 +121,38 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         d.center(x + kw / 2., ky + kh / 2. - 1., 12., label, TEXT);
         d.hit(a, x, ky, kw, kh);
         x += kw + 4.;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::studio::{commands, touch::ring::Under};
+    /// At the smallest ring, for all that the settings may put in it.
+    #[test]
+    fn every_name_in_a_ring_is_whole() {
+        let mut surface = skia_safe::surfaces::raster_n32_premul((8, 8)).unwrap();
+        let d = Draw {
+            canvas: surface.canvas(),
+            fonts: &crate::paint::Fonts::new().unwrap(),
+            hits: &mut vec![],
+            sx: 1.,
+            sy: 1.,
+        };
+        let most = PILL.0 - 12.;
+        let mut cut = vec![];
+        for c in &commands::registry().list {
+            let (size, lines) = halves(&c.name, most, |s, size| d.measure(s, size));
+            assert_eq!(lines.join(" "), c.name);
+            if lines.iter().any(|l| d.measure(l, size) > most) {
+                cut.push((c.id.as_ref(), c.name.as_ref()));
+            }
+        }
+        for u in Under::ALL {
+            for id in u.usual() {
+                assert!(!cut.iter().any(|c| c.0 == id), "{id} in {}", u.name());
+            }
+        }
+        assert!(cut.is_empty(), "{cut:?}");
     }
 }

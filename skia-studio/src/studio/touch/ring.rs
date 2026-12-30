@@ -416,7 +416,7 @@ impl Studio {
     }
     /// The same for the pointer, where it is now, or for what has the keys.
     pub(in crate::studio) fn ring_here(&mut self) -> Result<()> {
-        if self.touch.ring.take().is_some() {
+        if self.ring_shut() {
             return Ok(());
         }
         ensure!(!self.overlay() && !self.typing(), "Close this first");
@@ -503,7 +503,17 @@ impl Studio {
         })
     }
     pub(super) fn ring_undo(&mut self, id: Id) {
-        self.touch.ring.take_if(|r| r.held == Some(id));
+        if self.touch.ring.as_ref().is_some_and(|r| r.held == Some(id)) {
+            self.ring_shut();
+        }
+    }
+    /// Close it with nothing done. What it said goes with it.
+    pub(super) fn ring_shut(&mut self) -> bool {
+        let open = self.touch.ring.take().is_some();
+        if open {
+            self.status.clear();
+        }
+        open
     }
     fn ring_run(&mut self, n: usize) -> Result<()> {
         let Some(r) = self.touch.ring.take() else {
@@ -537,7 +547,7 @@ impl Studio {
                 Ok(())
             }
             _ => {
-                self.touch.ring = None;
+                self.ring_shut();
                 Ok(())
             }
         }
@@ -550,7 +560,9 @@ impl Studio {
             r.pick = Some(r.pick.map_or(0, |n| (n + d) % AROUND));
         };
         match key {
-            K::ESCAPE => self.touch.ring = None,
+            K::ESCAPE => {
+                self.ring_shut();
+            }
             K::RIGHT | K::DOWN => step(r, 1),
             K::LEFT | K::UP => step(r, AROUND - 1),
             K::TAB | K::PAGEDOWN | K::PAGEUP => r.more = !r.more,
@@ -563,7 +575,7 @@ impl Studio {
             // The key that opened it closes it.
             K::APPLICATION => return None,
             _ => {
-                self.touch.ring = None;
+                self.ring_shut();
                 return None;
             }
         }
