@@ -214,8 +214,9 @@ fn a_clip_is_dragged_out_of_the_program_on_x11() {
     x.tool(&format!("mousemove {} {cy} sleep 0.1 mouseup 1", cx + 100));
     app.until("STEPS 1");
     rest(&mut app);
-    // At the edge the view has moved along a little.
-    assert_ne!(clip(&mut app).0, cx, "{:?}", app.heard);
+    // As far as the pointer, give or take a line of the grid.
+    let by = clip(&mut app).0 - cx;
+    assert!((80..120).contains(&by), "by {by}: {:?}", app.heard);
     x.tool("key ctrl+z");
     app.until("STEPS 0");
     rest(&mut app);

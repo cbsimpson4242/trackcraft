@@ -123,6 +123,8 @@ pub struct Out {
     phase: Phase,
     /// The display system has been told about what is dragged now.
     begun: bool,
+    /// What the arrangement showed before it scrolled along on the way out.
+    view: Option<(u64, usize)>,
     /// Tells the drags apart that files are written for.
     number: u32,
     job: Option<Job>,
@@ -444,6 +446,7 @@ impl Studio {
             (Phase::Idle, true) => {
                 self.out.phase = Phase::Watched;
                 self.out.begun = false;
+                self.out.view = Some((self.start, self.first));
                 self.out.order(Order::Watch);
             }
             (Phase::Watched, false) => return self.out_idle(),
@@ -492,6 +495,10 @@ impl Studio {
             self.arrange.ghost = None;
         }
         self.arrange.drop = None;
+        // Else what comes back would lie beside the pointer.
+        if let Some(view) = self.out.view {
+            (self.start, self.first) = view;
+        }
     }
     /// The button came up outside. The drag is no longer about anything here.
     pub fn out_alone(&mut self) {

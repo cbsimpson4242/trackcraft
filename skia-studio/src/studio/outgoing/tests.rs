@@ -295,6 +295,49 @@ fn a_clip_goes_out_at_the_edge_and_lies_where_it_was() -> Result<()> {
     Ok(())
 }
 #[test]
+fn the_view_does_not_stay_scrolled_after_the_way_out() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path());
+    let from = at(&a, 10_000, 0);
+    let first = a.now.session.tracks[0].lane.clips[0].start;
+    let view = (a.start, a.first);
+    let field = a.field().unwrap();
+    let edge = (field.x + field.w - 2., from.1);
+    let scroll = |a: &mut Studio| {
+        let began = Instant::now();
+        while a.start < view.0 + a.span / 10 {
+            assert!(began.elapsed().as_secs() < 20, "it does not scroll");
+            a.arrange_tick();
+        }
+    };
+    pull(&mut a, from, edge)?;
+    scroll(&mut a);
+    a.out_news(News::Left);
+    assert_eq!((a.start, a.first), view);
+    // Back inside the clip lies below the pointer, wherever it was before.
+    let by = 80.;
+    a.out_news(News::Back(None));
+    a.window_motion(a.window_focus(), from.0 + by, from.1);
+    a.arrange_tick();
+    a.window_release()?;
+    a.out_home();
+    let moved = a.now.session.tracks[0].lane.clips[0].start - first;
+    let want = by as f64 * a.span as f64 / field.w as f64;
+    let step = a.span as f64 / 40.;
+    assert!((moved as f64 - want).abs() < step, "{moved} for {want}");
+    // The same if it never comes back.
+    a.action(Action::Undo)?;
+    see(&mut a);
+    let view = (a.start, a.first);
+    let from = at(&a, 10_000, 0);
+    pull(&mut a, from, edge)?;
+    scroll(&mut a);
+    a.out_news(News::Left);
+    a.out_news(News::End(End::Refused));
+    assert_eq!((a.start, a.first), view);
+    Ok(())
+}
+#[test]
 fn every_end_of_a_drag_leaves_the_project_alone_and_says_why() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = open(dir.path());
