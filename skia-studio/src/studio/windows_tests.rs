@@ -12,12 +12,14 @@ use skia_safe::{surfaces, Bitmap};
 mod line;
 #[path = "windows_shared_tests.rs"]
 mod shared;
+#[path = "windows_small_tests.rs"]
+mod small;
 #[path = "windows_sharp_tests.rs"]
 mod sharp;
-#[path = "stemview/windows_tests.rs"]
-mod stems;
 #[path = "pins_windows_tests.rs"]
 mod pinned;
+#[path = "stemview/windows_tests.rs"]
+mod stems;
 #[path = "windows_steps_tests.rs"]
 mod steps;
 

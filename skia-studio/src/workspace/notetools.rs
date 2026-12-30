@@ -233,7 +233,7 @@ pub(super) fn releases(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32
 }
 /// The mute of a row of drums, at the left of its name.
 pub(super) fn row_mute(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, key: u8, right: f32) {
-    if f.row < 11. {
+    if f.row < 11. || !d.whole(f.y(key.into()) + f.row / 2., 8.) {
         return;
     }
     let part = Part::RowMute(key);

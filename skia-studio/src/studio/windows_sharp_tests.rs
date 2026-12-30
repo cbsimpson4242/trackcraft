@@ -58,7 +58,7 @@ fn blurred(a: &mut Studio, what: &str, size: (u32, u32)) -> Vec<String> {
     }
     wrong
 }
-fn made(profile: &str, look: theme::Theme) -> Result<Studio> {
+pub fn made(profile: &str, look: theme::Theme) -> Result<Studio> {
     let mut a = quiet()?;
     known(&mut a, true);
     a.dress(look, 0);
@@ -86,7 +86,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
     Ok(())
 }
 
-type Way = fn(&mut Studio) -> Result<()>;
+pub type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
 pub const SHOWN: [(&str, Way); 35] = [
     ("pinned commands", |a| pinned(a, 4)),

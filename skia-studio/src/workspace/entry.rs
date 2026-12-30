@@ -39,14 +39,16 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         let widths: Vec<f32> = a.choices.iter().map(|c| d.measure(c, 11.) + 32.).collect();
         let sum = widths.iter().sum::<f32>() + 10. * (widths.len() - 1) as f32;
         let pw = (sum + 40.).max(420.);
-        let ph = 104. + a.lines.len() as f32 * 18.;
+        // A name may be of any length, so lines go on below.
+        let lines = a.lines.iter().flat_map(|l| palette::wrap(d, l, 12., pw - 40.));
+        let lines: Vec<String> = lines.collect();
+        let ph = 104. + lines.len() as f32 * 18.;
         let (x, y) = (d.px((w - pw) / 2.), d.py((h - ph) / 2.));
         panel(d, x, y, pw, ph);
         let title = fit_bold(d, &a.title, 14., pw - 40.);
         d.bold(x + 20., y + 26., 14., &title, TEXT);
-        for (n, line) in a.lines.iter().enumerate() {
-            let line = fit(d, line, 12., pw - 40.);
-            d.text(x + 20., y + 52. + n as f32 * 18., 12., &line, MID);
+        for (n, line) in lines.iter().enumerate() {
+            d.text(x + 20., y + 52. + n as f32 * 18., 12., line, MID);
         }
         let mut at = x + pw - 20. - sum;
         for (n, (c, cw)) in a.choices.iter().zip(widths).enumerate() {
@@ -57,7 +59,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         // The workspace stays readable, as a filter works while it is typed.
         cover(d, w, h, 60);
         let pw = (w - 80.).min(520.);
-        let ph = if e.note.is_empty() { 112. } else { 130. };
+        let notes = match e.note.is_empty() {
+            true => vec![],
+            false => palette::wrap(d, &e.note, 11., pw - 32.),
+        };
+        let ph = 112. + (notes.len() * 18) as f32;
         let (x, y) = (d.px((w - pw) / 2.), d.py(TOP + 40.));
         panel(d, x, y, pw, ph);
         let title = fit_bold(d, &e.title, 13., pw - 32.);
@@ -78,9 +84,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         d.text(fx + 10., cy, 13., &shown, TEXT);
         let end = d.px(fx + 11. + tw);
         d.caret(end, cy - 8., 16.);
-        if !e.note.is_empty() {
-            let note = fit(d, &e.note, 11., pw - 32.);
-            d.text(x + 16., y + 82., 11., &note, MID);
+        for (n, note) in notes.iter().enumerate() {
+            d.text(x + 16., y + 82. + n as f32 * 18., 11., note, MID);
         }
         let by = y + ph - 36.;
         if e.adds {

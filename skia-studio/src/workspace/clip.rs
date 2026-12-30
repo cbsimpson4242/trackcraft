@@ -261,6 +261,8 @@ pub(super) fn heading(
     d.rect(a.x, a.y, a.w, a.h, 0., mix(PANEL, LIFT, hot * 0.06));
     d.clip(a.x, a.y, a.w, a.h);
     let mut clear = f32::NEG_INFINITY;
+    // What is being worked on stands in the corner, and no number under it.
+    let last = a.x + a.w - progress(d, v).map_or(0., |p| p.2);
     lines(axis, sections, |i, l| {
         let s = &sections[i];
         let meter = s.meter.max(1) as u64;
@@ -294,7 +296,7 @@ pub(super) fn heading(
         };
         let end = l.x + 4. + d.measure(&label, 10.);
         let room = axis.px(l.fine.max(0.25) * beat(s));
-        if l.x + 4. < clear || (!strong && room < 34.) {
+        if l.x + 4. < clear || end > last || (!strong && room < 34.) {
             return;
         }
         d.text(
@@ -755,17 +757,22 @@ fn cursors(d: &mut Draw<'_>, v: &View<'_>, f: &Frame, ruler: Area, c: &Clip) {
     );
     d.restore();
 }
-/// What is being rendered or analyzed, in the corner of the ruler.
-pub(super) fn working(d: &mut Draw<'_>, v: &View<'_>, a: Area) {
-    let Some((doing, percent)) = v.wave.progress() else {
-        return;
-    };
+/// What is being rendered or analyzed, how far it is, and the room it takes.
+fn progress(d: &Draw<'_>, v: &View<'_>) -> Option<(String, u64, f32)> {
+    let (doing, percent) = v.wave.progress()?;
     let label = if v.wave.working() {
         format!("{doing}  {percent}%   Esc cancels")
     } else {
         format!("{doing}  {percent}%")
     };
     let w = d.measure(&label, 10.) + 16.;
+    Some((label, percent, w))
+}
+/// That, in the corner of the ruler.
+pub(super) fn working(d: &mut Draw<'_>, v: &View<'_>, a: Area) {
+    let Some((label, percent, w)) = progress(d, v) else {
+        return;
+    };
     let x = a.x + a.w - w;
     d.rect(x, a.y, w, a.h, 0., PANEL);
     d.text(x + 8., a.y + 8., 10., &label, TEXT);

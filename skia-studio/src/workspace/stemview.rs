@@ -58,7 +58,10 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     let fold = part(Part::Fold(id));
     let ink = mix(MID, TEXT, heat(v, fold) * 2.);
     triangle(d, x + 13., y + 15., g.open, ink);
-    let name = fit_bold(d, &s.name, 11., w - 28.);
+    // The whole of it is written below, where the fader of others is.
+    let rest = s.lane == Lane::Stem(REST);
+    let name = if rest { "No type" } else { &s.name };
+    let name = fit_bold(d, name, 11., w - 28.);
     d.bold(x + 22., y + 15., 11., &name, TEXT);
     d.hit(fold, x + 3., y + 5., 19., 20.);
     let (ix, iw) = (x + 6., w - 12.);

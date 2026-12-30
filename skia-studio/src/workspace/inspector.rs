@@ -108,15 +108,16 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     for k in first..i.rows.len() {
         let r = &i.rows[k];
         let begins = k == 0 || i.rows[k - 1].section != r.section || k == first;
+        let title = if begins { TITLE } else { 0. };
+        if at + title + high(r) > top + room + 0.5 && (k > first || high(r) == line_h()) {
+            break;
+        }
         if begins {
             let (ly, uy) = (d.py(at), d.unit().1);
             d.rect(0., ly, w, uy, 0., INK);
             d.rect(0., ly + uy, w, uy, 0., RULE);
             d.bold(12., at + 12., 11., r.section, TEXT);
             at += TITLE;
-        }
-        if at + high(r) > top + room + 0.5 && (k > first || high(r) == line_h()) {
-            break;
         }
         row(d, v, k, at, w);
         if let Field::Spread(of, value) = r.field {

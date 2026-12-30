@@ -1280,10 +1280,10 @@ fn clips_in_a_lane(performing: bool) -> Result<Studio> {
     a.live.running = performing;
     Ok(a)
 }
-type State = (&'static str, fn() -> Result<Studio>);
-#[test]
-fn reasons_agree_with_what_the_actions_do() -> Result<()> {
-    let states: [State; 34] = [
+pub type State = (&'static str, fn() -> Result<Studio>);
+/// The program in every situation that other commands work in.
+pub fn states() -> [State; 34] {
+    [
         ("devices", fresh),
         ("notes", notes),
         ("picked", || {
@@ -1449,21 +1449,28 @@ fn reasons_agree_with_what_the_actions_do() -> Result<()> {
             a.live.running = true;
             Ok(a)
         }),
-    ];
-    for (name, state) in states {
+    ]
+}
+/// Whether the tests can run a command wherever they are.
+pub fn harmless(c: &Command) -> bool {
+    let known = matches!(
+        c.run,
+        Run::Do(_)
+            | Run::Curve(_)
+            | Run::Wave(_)
+            | Run::Note(_)
+            | Run::Call(_)
+            | Run::Grid(_)
+            | Run::Knob(..)
+    );
+    known && !heavy(&c.id)
+}
+#[test]
+fn reasons_agree_with_what_the_actions_do() -> Result<()> {
+    for (name, state) in states() {
         let (mut free, mut held) = (0, 0);
         for (i, c) in registry().list.iter().enumerate() {
-            let known = matches!(
-                c.run,
-                Run::Do(_)
-                    | Run::Curve(_)
-                    | Run::Wave(_)
-                    | Run::Note(_)
-                    | Run::Call(_)
-                    | Run::Grid(_)
-                    | Run::Knob(..)
-            );
-            if !known || heavy(&c.id) {
+            if !harmless(c) {
                 continue;
             }
             let mut a = state()?;
@@ -1532,18 +1539,9 @@ pub fn documented(a: &Studio) {
         );
     }
 }
-#[test]
-fn every_control_is_described_and_every_description_is_used() -> Result<()> {
-    let mut seen = std::collections::HashSet::new();
-    let mut look = |a: &Studio| {
-        documented(a);
-        let sheet = a.sheet().unwrap();
-        for t in &a.panel.tools {
-            if let Some(c) = controls::find(sheet, t.group, &t.label) {
-                seen.insert(c.id());
-            }
-        }
-    };
+/// Every page of controls in every state that changes what is on it. Used by
+/// the test of the smallest window, too.
+pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     use Sheet::*;
     for sheet in [
         Session,
@@ -1604,7 +1602,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         a.desk.height = 740.;
         a.open_sheet(sheet)?;
         assert_eq!(a.sheet(), Some(sheet));
-        look(&a);
+        look(&mut a);
         for _ in 0..6 {
             if a.panel.tools[0].label != "Page" {
                 break;
@@ -1615,38 +1613,38 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
                 // Past the last page of a patch lies its canvas.
                 a.open_sheet(sheet)?;
             }
-            look(&a);
+            look(&mut a);
         }
         if sheet == Stretch {
             // Slices have gaps to fill, other modes have formants.
             for _ in 0..4 {
                 a.adjust(16, 1)?;
                 a.refresh_tools(740.);
-                look(&a);
+                look(&mut a);
             }
         }
         if sheet == Takes {
             // Tracks of audio and of notes have other sources.
             a.now.track = 1;
             a.refresh_tools(740.);
-            look(&a);
+            look(&mut a);
         }
         if sheet == Wires {
             // With a device that has something for every list.
-            wires::tests::every_face(&mut a, &mut look)?;
+            wires::tests::every_face(&mut a, look)?;
         }
         if sheet == Exchange {
             a.exchange.last = Some(Default::default());
             a.exchange.results = true;
             a.refresh_tools(740.);
-            look(&a);
+            look(&mut a);
         }
         if sheet == Bounce {
             let format = a.panel.tools.iter().position(|t| t.label == "Format");
             for _ in 0..6 {
                 a.adjust(format.context("Format")?, 1)?;
                 a.refresh_tools(740.);
-                look(&a);
+                look(&mut a);
             }
         }
         if sheet == Master {
@@ -1654,7 +1652,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             for _ in 0..6 {
                 a.adjust(4, 1)?;
                 a.refresh_tools(740.);
-                look(&a);
+                look(&mut a);
             }
         }
         assert_eq!(a.sheet(), Some(sheet));
@@ -1662,14 +1660,14 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     let mut a = empty()?;
     a.action(Tab(Page::Tools(3)))?;
     a.refresh_tools(740.);
-    look(&a);
+    look(&mut a);
     for kind in Kind::ALL {
         let mut a = playing(kind)?;
-        look(&a);
+        look(&mut a);
         for _ in 0..18 {
             a.adjust(0, 1)?;
             a.refresh_tools(740.);
-            look(&a);
+            look(&mut a);
             for t in &a.panel.tools {
                 assert!(
                     controls::plays(kind, t.group, &t.label),
@@ -1680,11 +1678,11 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         }
         for n in 0..7 * usize::from(kind == Kind::Parts) {
             build(&mut a, n)?;
-            look(&a);
+            look(&mut a);
             for _ in 0..5 {
                 a.adjust(0, 1)?;
                 a.refresh_tools(740.);
-                look(&a);
+                look(&mut a);
             }
         }
         for engine in 1..KNOBS.len() * usize::from(kind == Kind::Drums) {
@@ -1698,22 +1696,22 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
             }
             assert!(a.panel.tools[0].value.contains("Pads"));
             sound(&mut a, engine)?;
-            look(&a);
+            look(&mut a);
         }
         for sheet in [Midi, Detail] {
             a.open_sheet(sheet)?;
-            look(&a);
+            look(&mut a);
         }
     }
     // Containers of instruments, also without a layer and with those of pads.
     for kind in session::rig::Kind::ALL {
         let mut a = contained(kind)?;
-        look(&a);
+        look(&mut a);
         if kind.room().contains(&0) {
             let rig = a.now.session.tracks[0].lane.rig.as_mut().unwrap();
             let cells = std::mem::take(&mut rig.cells);
             a.refresh_tools(740.);
-            look(&a);
+            look(&mut a);
             let t = &mut a.now.session.tracks[0];
             t.lane.rig.as_mut().unwrap().cells = cells;
             t.add_cell(Default::default(), None, session::Lane::cell("B".into()))?;
@@ -1721,7 +1719,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
                 c.pad = (kind == session::rig::Kind::Pads).then_some(0);
             }
             a.refresh_tools(740.);
-            look(&a);
+            look(&mut a);
         }
     }
     // Note effects with long patterns have more pages of steps.
@@ -1733,42 +1731,42 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     for _ in session::notefx::Kind::ALL {
         a.adjust(1, 1)?;
         a.refresh_tools(740.);
-        look(&a);
+        look(&mut a);
     }
     a.adjust(0, 1)?;
     a.refresh_tools(740.);
     for _ in 0..4 {
         a.adjust(20, 1)?;
         a.refresh_tools(740.);
-        look(&a);
+        look(&mut a);
     }
     // And a generator has a page of its own there. A row plays keys of its own
     // or those that are held.
     a.midi_effects_for_test([session::notefx::Kind::Rows])?;
     for _ in 0..2 {
         a.refresh_tools(740.);
-        look(&a);
+        look(&mut a);
         a.adjust(7, 1)?;
     }
     a.midi_effects_for_test([session::notefx::Kind::Strum])?;
     a.refresh_tools(740.);
-    look(&a);
+    look(&mut a);
     // Every device has settings of its own, and buses have devices as well.
     for kind in Kinds::ALL {
         let mut a = graph()?;
         a.now.session.routing.add("Group")?;
         a.now.session.tracks[0].lane.sound.modules[0] = Module::new(kind);
         a.refresh_tools(740.);
-        look(&a);
+        look(&mut a);
         let sets = picture::sets(&Module::new(kind)).map_or(0, |s| s.3);
         for _ in 0..sets {
             a.adjust(16, 1)?;
             a.refresh_tools(740.);
-            look(&a);
+            look(&mut a);
         }
         a.adjust(3, 1)?;
         a.refresh_tools(740.);
-        look(&a);
+        look(&mut a);
     }
     // Every kind of modulator, in every state that shows other settings.
     for kind in crate::audio::modulation::Kind::ALL {
@@ -1777,7 +1775,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         a.open_modulators()?;
         a.refresh_tools(740.);
         assert_eq!(a.sheet(), Some(Modulators));
-        look(&a);
+        look(&mut a);
     }
     // A route to a phase may go on around its ends.
     use crate::audio::{
@@ -1800,13 +1798,37 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
     modulation::assign(&mut a.now.session, owner, from, 0, &to, 0.2)?;
     a.open_modulators()?;
     a.refresh_tools(740.);
-    look(&a);
+    look(&mut a);
     for mode in 2..=3 {
         let mut a = fresh()?;
         a.library_open(mode)?;
         a.refresh_tools(740.);
-        look(&a);
+        look(&mut a);
     }
+    let dir = tempfile::tempdir()?;
+    for i in 0..12 {
+        std::fs::create_dir(dir.path().join(format!("{i}")))?;
+    }
+    let mut a = fresh()?;
+    a.browse(dir.path().into())?;
+    a.refresh_tools(740.);
+    look(&mut a);
+    Ok(())
+}
+#[test]
+fn every_control_is_described_and_every_description_is_used() -> Result<()> {
+    use Sheet::*;
+    let mut seen = std::collections::HashSet::new();
+    let mut look = |a: &mut Studio| {
+        documented(a);
+        let sheet = a.sheet().unwrap();
+        for t in &a.panel.tools {
+            if let Some(c) = controls::find(sheet, t.group, &t.label) {
+                seen.insert(c.id());
+            }
+        }
+    };
+    every_page(&mut look)?;
     use device::Part::{Handle, Open, Power, Scroll};
     for part in [Handle(1), Open(0), Power(0), Scroll(1), Scroll(-1)] {
         let row = controls::row_of(Device(part));
@@ -1819,14 +1841,6 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         let id = row.and_then(|c| c.alias());
         assert!(registry().find(id.unwrap()).is_some(), "{part:?}");
     }
-    let dir = tempfile::tempdir()?;
-    for i in 0..12 {
-        std::fs::create_dir(dir.path().join(format!("{i}")))?;
-    }
-    let mut a = fresh()?;
-    a.browse(dir.path().into())?;
-    a.refresh_tools(740.);
-    look(&a);
     for c in controls::all() {
         // The library page is covered by its own tests, which have a folder.
         // The last two draw their own controls, which are looked at there, and

@@ -52,7 +52,7 @@ pub fn editor_rows(h: f32) -> usize {
 }
 /// Categories of the shortcuts page in view at once.
 pub fn editor_shelf(h: f32) -> usize {
-    let h = editor_height(h.max(LEAST));
+    let h = editor_height(known(h));
     ((h - UNDER - BELOW - 6.) / SHELF).max(1.) as usize
 }
 
@@ -249,8 +249,8 @@ fn press(
         d.rect(x - 1., y - 1., w + 2., 28., 5., INK);
     }
     key(d, x, y, w, 25., false, RED, heat(v, a));
-    let label = fit(d, label, 11., w - 8.);
-    d.center(x + w / 2., y + 13., 11., &label, TEXT);
+    let (label, size) = snug(d, label, 11., w - 6.);
+    d.center(x + w / 2., y + 13., size, &label, TEXT);
     d.hit(a, x, y, w, 26.);
 }
 fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
@@ -481,6 +481,16 @@ fn broken(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> Vec<String> {
                 l.push_str(word);
             }
             _ => lines.push(word.into()),
+        }
+        // A path may be longer than a line. It goes on in the next one.
+        while let Some(l) = lines.last_mut().filter(|l| wide(l) > room) {
+            let fits = |n: &usize| wide(&l[..*n]) <= room;
+            let ends = l.char_indices().map(|c| c.0).skip(1);
+            let Some(at) = ends.take_while(fits).last() else {
+                break;
+            };
+            let rest = l.split_off(at);
+            lines.push(rest);
         }
     }
     lines

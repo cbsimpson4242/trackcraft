@@ -251,11 +251,20 @@ pub(super) fn corners(d: &mut Draw<'_>, v: &View<'_>, area: Area, accent: u32) {
     let names = v.studio.strips();
     for (i, s) in names.iter().take(4).enumerate() {
         let ty = if i < 2 { y + h - 9. } else { y + 9. };
-        let name = fit(d, &s.name, 10., w / 2. - 8.);
         let ink = if s.on && !s.off { TEXT } else { DIM };
-        match i % 2 {
-            0 => d.text(x + 4., ty, 10., &name, ink),
-            _ => d.right(x + w - 4., ty, 10., &name, ink),
+        let most = w / 2. - 8.;
+        let whole = d.measure(&s.name, 9.) <= most;
+        let parts = match s.name.split_once(' ').filter(|_| !whole) {
+            Some((a, b)) if i < 2 => vec![(a, ty - 11.), (b, ty)],
+            Some((a, b)) => vec![(a, ty), (b, ty + 11.)],
+            None => vec![(&*s.name, ty)],
+        };
+        for (name, ty) in parts {
+            let (name, size) = snug(d, name, 10., most);
+            match i % 2 {
+                0 => d.text(x + 4., ty, size, &name, ink),
+                _ => d.right(x + w - 4., ty, size, &name, ink),
+            }
         }
     }
     let hot = heat(v, act(Part::Pad));
@@ -298,11 +307,20 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, i: usize, s: &Strip, (x, y, w, h): Area
     d.bezel(x, y, w, h, 3., rim, PANEL);
     let a = part(Knob::Name);
     let ink = if s.on && !s.off { TEXT } else { DIM };
-    let name = fit(d, &s.name, 9., w - 6.);
-    d.center(x + w / 2., y + 9., 9., &name, mix(ink, HOT, heat(v, a)));
-    if s.off {
-        let long = d.measure(&name, 9.);
-        rows::struck(d, x + (w - long) / 2., y + 9., long);
+    let ink = mix(ink, HOT, heat(v, a));
+    // A narrow strip has the two halves of a name below each other.
+    let whole = d.measure(&s.name, 9.) <= w - 6.;
+    let lines = match s.name.split_once(' ').filter(|_| !whole) {
+        Some((a, b)) => vec![(a, 8., 5.5), (b, 8., 13.5)],
+        None => vec![(&*s.name, 9., 9.)],
+    };
+    for (name, size, down) in lines {
+        let name = fit(d, name, size, w - 6.);
+        d.center(x + w / 2., y + down, size, &name, ink);
+        if s.off {
+            let long = d.measure(&name, size);
+            rows::struck(d, x + (w - long) / 2., y + down, long);
+        }
     }
     d.hit(a, x, y, w, 17.);
     let value = |p: &crate::audio::automation::Param| v.studio.nest_value(p);

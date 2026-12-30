@@ -202,20 +202,28 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     }
     hands::mark(d, v, w, h);
     footer(d, v, w, h - FOOT);
+    d.over();
     curves::draw(d, v, w, h - strip);
+    d.over();
     browser::over(d, v, w, h - v.studio.touch_floor());
     browser::carried(d, v);
     // The help explains what lies below it, also the window of the browser.
+    d.over();
     help::draw(d, v, w, h);
     // A key for the other hand stays within reach over all of these.
     if strip > 0. {
         radial::strip(d, v, w, h - FOOT - strip);
     }
+    d.over();
     entry::draw(d, v, w, h);
+    d.over();
     dialog::draw(d, v, w, h);
+    d.over();
     comment::draw(d, v, w, h);
+    d.over();
     palette::draw(d, v, w, h);
     let piano = if v.piano.panel { PIANO } else { 0. };
+    d.over();
     notice::draw(d, v, w, h - FOOT - strip - pins - piano);
 }
 /// What lies between the header and the status line.
@@ -338,24 +346,58 @@ fn heat(v: &View<'_>, a: Action) -> f32 {
         0.
     }
 }
+#[cfg_attr(test, track_caller)]
 fn trim(label: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(label) <= max {
         return label.into();
     }
     let mut chars: Vec<char> = label.chars().collect();
+    let mut short = String::new();
     while chars.pop().is_some() {
-        let short: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
+        short = chars.iter().collect::<String>().trim_end().to_string() + "…";
         if measure(&short) <= max {
-            return short;
+            break;
         }
+        short.clear();
     }
-    String::new()
+    #[cfg(test)]
+    crate::paint::marks::short(label, &short);
+    short
 }
+#[cfg_attr(test, track_caller)]
 fn fit(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     trim(label, max, |s| d.measure(s, size))
 }
+#[cfg_attr(test, track_caller)]
 fn fit_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> String {
     trim(label, max, |s| d.measure_bold(s, size))
+}
+/// Sizes for a text that has little room, down to the smallest in use.
+const SIZES: [f32; 5] = [11., 10.5, 10., 9.5, 9.];
+/// A text as large as there is room for, up to `size`. It is cut only if the
+/// smallest is too large as well.
+#[cfg_attr(test, track_caller)]
+fn snug(d: &Draw<'_>, label: &str, size: f32, max: f32) -> (String, f32) {
+    let size = largest(size, |s| d.measure(label, s) <= max);
+    (fit(d, label, size, max), size)
+}
+#[cfg_attr(test, track_caller)]
+fn snug_bold(d: &Draw<'_>, label: &str, size: f32, max: f32) -> (String, f32) {
+    let size = largest(size, |s| d.measure_bold(label, s) <= max);
+    (fit_bold(d, label, size, max), size)
+}
+fn largest(size: f32, fits: impl Fn(f32) -> bool) -> f32 {
+    let smaller = SIZES.into_iter().filter(|s| *s < size);
+    let last = SIZES[SIZES.len() - 1].min(size);
+    let mut all = std::iter::once(size).chain(smaller);
+    all.find(|s| fits(*s)).unwrap_or(last)
+}
+/// The first of several ways to say something that there is room for, or
+/// nothing.
+fn told<'a>(d: &Draw<'_>, ways: &[&'a str], size: f32, max: f32) -> (&'a str, f32) {
+    let all = ways.iter().flat_map(|w| [size, size - 1.].map(|s| (*w, s)));
+    let mut all = all.filter(|(w, s)| d.measure(w, *s) <= max);
+    all.next().unwrap_or(("", size))
 }
 /// Frames in one beat of the meter, where it goes fastest.
 fn beat(s: &Section) -> f64 {
@@ -1653,7 +1695,7 @@ fn clip(
             audio::curve(d, (at(a), at(b)), (wy, wh), rise, shape, ink);
         }
     }
-    if vr - vl > 26. {
+    if vr - vl > 26. && d.whole(y + 1. + bar / 2., 10.) {
         let max = vr - vl - 14.;
         let own = match c.cue().name.as_str() {
             "" => &t.lane.name,
@@ -1943,8 +1985,20 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
 /// Titled group panel of a tool page.
 fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
     d.bezel(x, y, w, h, 5., EDGE, PANEL);
-    let title = fit_bold(d, title, 11., w - 20.);
-    d.bold(x + 10., y + 13., 11., &title, TEXT);
+    let least = SIZES[SIZES.len() - 1];
+    let long = d.measure_bold(title, least) > w - 20.;
+    match title.rsplit_once(' ').filter(|_| long) {
+        Some((a, b)) => {
+            for (part, down) in [(a, 9.), (b, 20.)] {
+                let part = fit_bold(d, part, least, w - 20.);
+                d.bold(x + 10., y + down, least, &part, TEXT);
+            }
+        }
+        None => {
+            let (title, size) = snug_bold(d, title, 11., w - 20.);
+            d.bold(x + 10., y + 13., size, &title, TEXT);
+        }
+    }
 }
 fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
@@ -2125,27 +2179,56 @@ fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f
         d.rect(x + 13., y + h - 5., (w - 23.) * t.level.min(1.), 2., 0., c);
     }
     let (left, inner, cy) = (x + 13., w - 23., y + h / 2.);
-    // Short labels lend the value their spare room.
     let gap = 8.;
-    let spare = inner - d.measure(&t.label, 11.) - gap;
+    let ink = if t.active { HOT } else { MID };
     // Half the name of a key helps nobody. It gives way to the label.
     let keys = ["Ctrl ", "Alt ", "Shift "];
-    let value = if keys.iter().any(|k| t.value.starts_with(k)) && d.measure(&t.value, 11.) > spare {
-        String::new()
-    } else {
-        fit(d, &t.value, 11., spare.max(inner * 0.45))
+    let key = keys.iter().any(|k| t.value.starts_with(k));
+    let both = |d: &Draw<'_>, size: f32| {
+        let used = d.measure(&t.value, size);
+        d.measure(&t.label, size) + if used > 0. { used + gap } else { 0. }
     };
-    let used = d.measure(&value, 11.);
-    let room = inner - if used > 0. { used + gap } else { 0. };
-    let label = fit(d, &t.label, 11., room);
-    d.text(left, cy, 11., &label, TEXT);
-    d.right(
-        left + inner,
-        cy,
-        11.,
-        &value,
-        if t.active { HOT } else { MID },
-    );
+    let fits = SIZES.into_iter().find(|s| both(d, *s) <= inner);
+    if let Some(size) = fits.filter(|s| !key || *s == SIZES[0]) {
+        d.text(left, cy, size, &t.label, TEXT);
+        d.right(left + inner, cy, size, &t.value, ink);
+    } else if !key && h >= 20. {
+        // One below the other, and a long one in two lines where they fit.
+        let least = SIZES[SIZES.len() - 1];
+        let mut lines = vec![];
+        for (text, ink) in [(&*t.label, TEXT), (&*t.value, ink)] {
+            let long = d.measure(text, least) > inner;
+            match text.rsplit_once(' ').filter(|_| long && h >= 34.) {
+                Some((a, b)) => lines.extend([(a, ink), (b, ink)]),
+                None => lines.push((text, ink)),
+            }
+        }
+        if h < 46. {
+            lines.truncate(3);
+        }
+        let step = (h * 0.46).min(14.).min((h - 2.) / lines.len() as f32);
+        let mut at = cy - step * (lines.len() as f32 - 1.) / 2.;
+        for (text, ink) in lines {
+            let (text, size) = snug(d, text, 10f32.min(step - 1.).max(least), inner);
+            d.text(left, at, size, &text, ink);
+            at += step;
+        }
+    } else if !key
+        && t.value.starts_with(char::is_alphabetic)
+        && d.measure(&t.value, SIZES[SIZES.len() - 1]) <= inner
+    {
+        // Too low for both. A choice in words says by itself what it is of.
+        let (value, size) = snug(d, &t.value, 11., inner);
+        d.text(left, cy, size, &value, ink);
+    } else {
+        let (label, size) = snug(d, &t.label, 11., inner);
+        d.text(left, cy, size, &label, TEXT);
+        let spare = inner - d.measure(&label, size) - gap;
+        if !key && spare > 24. {
+            let value = fit(d, &t.value, size, spare);
+            d.right(left + inner, cy, size, &value, ink);
+        }
+    }
     modulation::tool_marks(d, v, i, x, y, w, h);
     d.hit(a, x, y, w, h);
 }
@@ -2223,7 +2306,9 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
         Fx::Delay => "Tempo synced echo",
         Fx::Dry => "",
     };
-    d.right(x + w - 12., y + 15., 11., kind, DIM);
+    let named = d.measure_bold(fx_name(dev.fx), 12.);
+    let (kind, size) = told(d, &[kind], 11., w - 90. - named);
+    d.right(x + w - 12., y + 15., size, kind, DIM);
 
     let accent = if dev.enabled { RED } else { IDLE };
     let r = ((h - 128.) / 2.5).clamp(26., 38.);
@@ -2265,7 +2350,9 @@ fn device(d: &mut Draw<'_>, v: &View<'_>, k: usize, dev: &Device, x: f32, y: f32
             transfer(d, dev, x + 116., gy, w - 128., gh, accent);
         }
         Fx::Delay => {
-            let step = (r * 2.9).max(88.);
+            // Three dials beside each other, also in a narrow pane.
+            let step = (r * 2.9).max(88.).min((w - 112.) / 2.);
+            let r = r.min(step / 2.6);
             control(
                 d,
                 v,
@@ -2372,6 +2459,8 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
         };
         d.right(l - 5., yy + 0.5, 9., &label, DIM);
     }
+    // A narrow card has room for the tens alone.
+    let tight = fx(100.) - fx(50.) < 24.;
     for (f, label) in [
         (50., "50"),
         (100., "100"),
@@ -2384,7 +2473,9 @@ fn response(d: &mut Draw<'_>, dev: &Device, x: f32, y: f32, w: f32, h: f32, acce
     ] {
         let xx = d.px(fx(f));
         d.rect(xx, t, 1., b - t, 0., SCREEN_GRID);
-        d.center(xx, b + 9., 9., label, DIM);
+        if !(tight && label.starts_with('5')) {
+            d.center(xx, b + 9., 9., label, DIM);
+        }
     }
     let cx = fx(dev.amount.clamp(20., 20000.));
     let left = cx - d.unit().0 / 2.;
@@ -2561,11 +2652,11 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Device(part) => device::describe(v, part),
         Action::Nest(part) => v.studio.nest_about(part),
         Action::Rows(part) => notefx::rows::describe(v, part),
+        Action::Pins(part) => crate::studio::pins::describe(part),
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
         Action::Event(part) => events::describe(v, part),
-        Action::Pins(part) => crate::studio::pins::describe(part),
         Action::Carried(part) => carried::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
@@ -2611,8 +2702,6 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let cy = y + FOOT / 2. + 0.5;
     let live = v.playing || v.recording;
     d.circle(15., cy, 3., if live { RED } else { FAINT });
-    let status = fit(d, v.status, 11., w * 0.45);
-    d.text(26., cy, 11., &status, TEXT);
     // The way to every action, for the pointer and as a reminder of its key.
     let open = Action::Command(commands::index("help.palette") as u16);
     let label = match key_of(v, open) {
@@ -2639,7 +2728,7 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     // Focus speaks up only while its page is showing.
     let page = matches!(v.tab, Tab::Tools(_));
     let focus = v.focus.filter(|_| page).map(Action::Tool);
-    if let Some(a) = v.active.or(v.hover).or(focus) {
+    let about = v.active.or(v.hover).or(focus).map(|a| {
         let mut text = match a {
             _ if sync_mark::at(a) => sync_mark::describe(v),
             // These are registered actions, which say it better.
@@ -2659,6 +2748,14 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
                 text += &format!(" ({})", help.keys);
             }
         }
+        text
+    });
+    let about = about.filter(|t| !t.is_empty());
+    // What was said last has the whole line unless something else is told.
+    let room = if about.is_some() { w * 0.45 } else { right - 38. };
+    let status = fit(d, v.status, 11., room);
+    d.text(26., cy, 11., &status, TEXT);
+    if let Some(text) = about {
         let text = fit(d, &text, 11., right - 26. - d.measure(&status, 11.) - 30.);
         d.right(right, cy, 11., &text, MID);
     }

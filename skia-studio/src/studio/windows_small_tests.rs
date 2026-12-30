@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Everything that can be on show, in the smallest window that the program
+//! promises to work in: no text is cut off, lies over another one or leaves
+//! what it is written on.
+use super::{sharp::{made as in_layout, Way, SHOWN}, *};
+use crate::{
+    paint::marks::{self, Mark},
+    studio::{commands::tests::every_page, lists::Scope},
+    theme::Theme,
+    Viewport, LEAST,
+};
+use skia_safe::{PictureRecorder, Rect};
+use std::collections::{BTreeMap, BTreeSet};
+
+const _: () = assert!(PROFILES.len() == 7);
+const SMALL: (u32, u32) = SIZES[1];
+/// Whole pixels, and a scale between.
+const SCALES: [f32; 2] = [1., 1.25];
+
+/// What a window shows, in the order of drawing, in pixels.
+fn marked(a: &mut Studio, id: u32, dense: f32) -> Vec<Mark> {
+    let pixels = |n: u32| (n as f32 * dense).round() as u32;
+    let all = (pixels(SMALL.0), pixels(SMALL.1));
+    let least = a.window_least().unwrap_or(LEAST);
+    let (v, ..) = Viewport::on(SMALL, all, 1., a.fixed_scale(), least, 0.);
+    let mut book = PictureRecorder::new();
+    let canvas = book.begin_recording(Rect::from_wh(all.0 as f32, all.1 as f32), false);
+    canvas.scale((v.sx, v.sy));
+    marks::watch();
+    // Reading them takes longer than the rest.
+    thread_local!(static FONTS: Fonts = fonts());
+    FONTS.with(|f| a.window_paint(id, canvas, f, (v.sx, v.sy), (v.width, v.height)));
+    marks::taken()
+}
+/// A text of the program itself, not a name that somebody gave.
+fn own(text: &str) -> bool {
+    use std::sync::OnceLock;
+    static ALL: OnceLock<BTreeSet<String>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        fn read(dir: &Path, out: &mut BTreeSet<String>) {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let f = f.unwrap().path();
+                let name = f.file_name().unwrap().to_string_lossy().to_string();
+                if f.is_dir() {
+                    read(&f, out);
+                } else if name.ends_with(".rs") && !name.contains("tests") {
+                    let text = std::fs::read_to_string(&f).unwrap();
+                    out.extend(text.split('"').skip(1).map(String::from));
+                }
+            }
+        }
+        let mut all = BTreeSet::new();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        read(&root.join("src"), &mut all);
+        read(&root.join("../desktop/src"), &mut all);
+        all
+    });
+    all.contains(text)
+}
+fn common(a: &Rect, b: &Rect) -> Rect {
+    let mut c = *a;
+    if !c.intersect(*b) {
+        c = Rect::default();
+    }
+    c
+}
+fn holds(a: &Rect, b: &Rect, slack: f32) -> bool {
+    a.left <= b.left + slack
+        && a.top <= b.top + slack
+        && a.right >= b.right - slack
+        && a.bottom >= b.bottom - slack
+}
+/// What is wrong with a text, and where that is.
+struct Fault {
+    text: String,
+    what: String,
+    from: marks::From,
+    at: Rect,
+}
+/// Names that somebody gave stay as short as they have to be.
+fn given(a: &Studio) -> BTreeSet<String> {
+    fn names(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+        match v {
+            serde_json::Value::Object(all) => {
+                for (k, v) in all {
+                    match v.as_str() {
+                        Some(s) if ["name", "title"].contains(&k.as_str()) => {
+                            out.insert(s.into());
+                        }
+                        _ => names(v, out),
+                    }
+                }
+            }
+            serde_json::Value::Array(all) => all.iter().for_each(|v| names(v, out)),
+            _ => {}
+        }
+    }
+    let mut all = BTreeSet::from([a.title.clone()]);
+    let s = &a.now.session;
+    let lanes: Vec<_> = s.tracks.iter().map(|t| &t.lane).collect();
+    let parts = serde_json::json!([lanes, s.routing, s.folders, s.launcher, s.cues]);
+    names(&parts, &mut all);
+    all
+}
+/// Texts of one layer that can still be seen: where, and drawn by what.
+type Live<'a> = Vec<(&'a str, Rect, marks::From)>;
+fn crossing(live: &Live, slack: f32, bad: &mut Vec<Fault>) {
+    for (i, (a, ra, from)) in live.iter().enumerate() {
+        for (b, rb, other) in &live[i + 1..] {
+            let c = common(ra, rb);
+            if c.width() > slack && c.height() > slack && !(a == b && ra == rb) {
+                bad.push(Fault {
+                    text: a.to_string(),
+                    what: format!("lies over “{b}” of {}", short(other)),
+                    from,
+                    at: *ra,
+                });
+            }
+        }
+    }
+}
+fn short(from: marks::From) -> String {
+    let file = from.file().rsplit("src/").next().unwrap_or_default();
+    format!("{file}:{}", from.line())
+}
+/// What is wrong with a picture. `s` is the size of a point.
+fn faults(all: &[Mark], s: f32, given: &BTreeSet<String>) -> Vec<Fault> {
+    let mut bad = vec![];
+    let slack = 1.5 * s;
+    let own = |t: &str| own(t) && !given.contains(t) && t.chars().any(char::is_alphabetic);
+    // As a button is, and no panel.
+    let small = |f: &Rect| f.height() < 40. * s && f.width() < 160. * s;
+    let mut live: Live = vec![];
+    for (n, m) in all.iter().enumerate() {
+        let mut say = |text: &str, what: String, from, at| {
+            bad.push(Fault { text: text.into(), what, from, at })
+        };
+        match m {
+            Mark::Over => {
+                crossing(&live, slack, &mut bad);
+                live.clear();
+            }
+            Mark::Short(whole, _, from) => {
+                if own(whole) {
+                    say(whole, "has no room".into(), from, Rect::default());
+                }
+            }
+            Mark::Fill(f) => {
+                // Lines for the playhead, the grid and the like may cross.
+                let thin = f.width() <= 3. * s || f.height() <= 3. * s;
+                live.retain(|(text, ink, from)| {
+                    let c = common(ink, f);
+                    if c.is_empty() {
+                        return true;
+                    }
+                    if holds(f, ink, 0.5) {
+                        if small(f) {
+                            say(text, format!("is covered by something small, {f:?}"), from, *ink);
+                        }
+                        return false;
+                    }
+                    if !small(f) {
+                        // A panel over the page. What looks out from below it
+                        // is not to be read.
+                        return c.width() < ink.width() / 3.;
+                    }
+                    if !thin && c.width() > slack && c.height() > slack {
+                        say(text, "is covered in part".into(), from, *ink);
+                    }
+                    true
+                });
+            }
+            Mark::Text { text, ink, seen, from } => {
+                let on = common(ink, seen);
+                if on.width() < 1. || on.height() < 1. {
+                    // Scrolled out of view, or beside the window.
+                    if own(text) && ink.left >= seen.right && !seen.is_empty() {
+                        say(text, "is outside".into(), from, *ink);
+                    }
+                    continue;
+                }
+                if !holds(seen, ink, slack) {
+                    say(text, "is cut off".into(), from, *ink);
+                }
+                // What it begins on: the last solid thing below its first
+                // letter, with those beside it that are as high. A bar behind
+                // it that shows a value is none.
+                let p = (ink.left + 1., (ink.top + ink.bottom) / 2.);
+                let has = |r: &Rect| p.0 >= r.left && p.0 < r.right && p.1 >= r.top && p.1 < r.bottom;
+                let fills = all[..n].iter().rev().filter_map(|m| match m {
+                    Mark::Fill(f) => Some(f),
+                    _ => None,
+                });
+                // Lines and keys are no boxes for a text, and an overlay does
+                // not lie on what it covers.
+                let layer = all[..n].iter().rev().take_while(|m| **m != Mark::Over);
+                let fills = fills.take(layer.filter(|m| matches!(m, Mark::Fill(_))).count());
+                let fills = fills.filter(|f| f.width() > 8. * s && f.height() > 8. * s);
+                if let Some(f) = fills.clone().find(|f| has(f)) {
+                    let mut row = *f;
+                    for g in fills.take(400) {
+                        let same = (g.top - f.top).abs() < 3. * s && (g.bottom - f.bottom).abs() < 3. * s;
+                        if same && g.left <= row.right + 3. * s && g.right >= row.left - 3. * s {
+                            row.join(*g);
+                        }
+                    }
+                    if !holds(&row, &on, slack) {
+                        let [l, t, r, b] = [f.left, f.top, f.right, f.bottom].map(|x| (x / s) as i32);
+                        say(text, format!("leaves what it is on, {l} {t} to {r} {b}"), from, *ink);
+                    }
+                }
+                live.push((text, on, from));
+            }
+        }
+    }
+    crossing(&live, slack, &mut bad);
+    bad
+}
+
+/// What was found, by the line that draws it, and where that was.
+#[derive(Default)]
+struct Found(BTreeMap<String, BTreeMap<String, BTreeSet<String>>>, usize);
+impl Found {
+    /// Look at every window of the program in every theme at every scale.
+    fn look(&mut self, a: &mut Studio, what: &str) {
+        let _ = a.tick();
+        let given = given(a);
+        for (w, id) in a.window_ids().into_iter().enumerate() {
+            for s in SCALES {
+                // What was drawn first may be laid out for another size.
+                marked(a, id, s);
+                for theme in Theme::ALL {
+                    a.dress(theme, 0);
+                    self.judge(a, id, s, &given, &format!("{what}, window {w}, {theme:?}, {s}"));
+                }
+            }
+        }
+    }
+    /// One window as it is dressed now.
+    fn once(&mut self, a: &mut Studio, w: usize, s: f32, what: &str) {
+        let (id, given) = (a.window_ids()[w], given(a));
+        self.judge(a, id, s, &given, what);
+    }
+    fn judge(&mut self, a: &mut Studio, id: u32, s: f32, given: &BTreeSet<String>, what: &str) {
+        self.1 += 1;
+        for f in faults(&marked(a, id, s), s, given) {
+            let at = [f.at.left, f.at.top].map(|x| x / s);
+            let texts = self.0.entry(short(f.from)).or_default();
+            let all = texts.entry(format!("“{}” {}", f.text, f.what)).or_default();
+            all.insert(format!("{what}, at {at:.0?}"));
+        }
+    }
+    fn none(self) -> Result<()> {
+        let mut lines = vec![];
+        for (from, texts) in &self.0 {
+            lines.push(format!("{from}: {} texts", texts.len()));
+            for (text, all) in texts {
+                let first = all.first().unwrap();
+                lines.push(format!("  {text}: {} times, first {first}", all.len()));
+            }
+        }
+        ensure!(lines.is_empty(), "in {} pictures\n{}", self.1, lines.join("\n"));
+        ensure!(self.1 > 20, "only {} pictures", self.1);
+        Ok(())
+    }
+}
+/// The program as it is, in another arrangement of windows.
+fn arrange(a: &mut Studio, profile: &str) -> Result<()> {
+    a.windows_start(TWO.to_vec());
+    a.windows_use(profile)?;
+    side_by_side(a);
+    seen(a);
+    Ok(())
+}
+
+fn pages_in(profile: &str) -> Result<()> {
+    let mut found = Found::default();
+    let mut wrong = None;
+    every_page(&mut |a| {
+        let sheet = a.sheet();
+        if a.windows.screens.is_empty() {
+            if let Err(e) = arrange(a, profile) {
+                wrong = Some(e);
+            }
+        }
+        // Other windows may have begun with another page.
+        if let Some(Err(e)) = sheet.map(|s| a.open_sheet(s)) {
+            wrong = Some(e);
+        }
+        found.look(a, &format!("{sheet:?} {profile:?}"));
+        a.desk.height = 740.;
+        a.refresh_tools(740.);
+        assert_eq!(a.sheet(), sheet, "{profile:?}");
+    })?;
+    wrong.map_or(Ok(()), Err)?;
+    found.none()
+}
+fn shown_in(profile: &str) -> Result<()> {
+    let mut found = Found::default();
+    for (name, open) in SHOWN {
+        let mut a = in_layout(profile, Theme::Dark)?;
+        let what = format!("{name} {profile:?}");
+        open(&mut a).with_context(|| what.clone())?;
+        a.windows_settle();
+        found.look(&mut a, &what);
+    }
+    for (name, mut a) in touch::sizes::pages()? {
+        arrange(&mut a, profile)?;
+        found.look(&mut a, &format!("{name} {profile:?}"));
+    }
+    found.none()
+}
+/// A test for each arrangement, so that they run side by side.
+macro_rules! arrangements {
+    ($($pages:ident $shown:ident $n:literal)*) => { $(
+        #[test]
+        fn $pages() -> Result<()> {
+            pages_in(PROFILES[$n])
+        }
+        #[test]
+        fn $shown() -> Result<()> {
+            shown_in(PROFILES[$n])
+        }
+    )* };
+}
+arrangements! {
+    pages_have_room_in_one_window panels_have_room_in_one_window 0
+    pages_have_room_on_a_small_display panels_have_room_on_a_small_display 1
+    pages_have_room_on_a_tablet panels_have_room_on_a_tablet 2
+    pages_have_room_beside_the_mixer panels_have_room_beside_the_mixer 3
+    pages_have_room_beside_the_arrangement panels_have_room_beside_the_arrangement 4
+    pages_have_room_in_a_studio panels_have_room_in_a_studio 5
+    pages_have_room_on_three_displays panels_have_room_on_three_displays 6
+}
+/// Every list. A new one does not compile until it is here, too.
+fn lists() -> Vec<Scope> {
+    use Scope::*;
+    let all = vec![
+        All, History, Recent, Templates, Versions, Tracks, Flags, Keys, KeyHere, Ghosts, Devices,
+        Panels, Displays, PluginMenu, PluginPrograms, PluginPresets, PluginWords, Plugins,
+        PluginTroubles, PluginFolders, Remotes, RemoteSettings, Curves, KeySets, Pins, PinMenu,
+    ];
+    let known = |s: &Scope| match s {
+        All | History | Recent | Templates | Versions | Tracks | Flags | Keys | KeyHere => true,
+        Ghosts | Devices | Panels | Displays | PluginMenu | PluginPrograms => true,
+        PluginPresets | PluginWords | Plugins | PluginTroubles | PluginFolders => true,
+        Remotes | RemoteSettings | Curves | KeySets | Pins | PinMenu => true,
+    };
+    assert!(all.iter().all(known));
+    all
+}
+/// What lies over the page, by its words.
+fn over(a: &Studio) -> Option<String> {
+    let d = &a.desk;
+    let ask = d.ask.as_ref().map(|q| format!("question {} {:?}", q.title, q.lines));
+    let entry = d.entry.as_ref().map(|e| format!("field {} {}", e.title, e.note));
+    let form = d.dialog.as_ref().map(|f| format!("form {}", f.title));
+    let list = d.palette.as_ref().map(|p| format!("list {:?}", p.scope));
+    ask.or(entry).or(form).or(list)
+}
+/// Everything that a command opens over the page, wherever it does.
+#[test]
+fn whatever_a_command_opens_has_room() -> Result<()> {
+    let mut found = Found::default();
+    let mut seen = BTreeSet::new();
+    let all = &commands::registry().list;
+    // What a command opens is known after a few places that it works in.
+    let mut tried = vec![0; all.len()];
+    for (name, state) in commands::tests::states() {
+        let here = state()?;
+        for (i, c) in all.iter().enumerate() {
+            let known = tried[i] > 2 || !commands::tests::harmless(c);
+            if known || here.blocked_in(i, &here.layers()).is_some() {
+                continue;
+            }
+            tried[i] += 1;
+            let mut a = state()?;
+            if a.perform(i).is_err() {
+                continue;
+            }
+            let Some(what) = over(&a).filter(|w| seen.insert(w.clone())) else {
+                continue;
+            };
+            for profile in ["", "dual-studio", "tablet"] {
+                let mut a = state()?;
+                arrange(&mut a, profile)?;
+                let there = a.blocked_in(i, &a.layers()).is_none() && a.perform(i).is_ok();
+                if there && over(&a).is_some() {
+                    found.look(&mut a, &format!("{what} on {name} {profile:?}"));
+                }
+            }
+        }
+    }
+    let kinds = ["field ", "form ", "list "];
+    let count = kinds.map(|k| seen.iter().filter(|s| s.starts_with(k)).count());
+    ensure!(count[0] > 10 && count[1] > 0 && count[2] > 8, "{count:?}");
+    // Those that need more than a command: a plug-in, or a file.
+    for profile in PROFILES {
+        let mut a = wide(4)?;
+        arrange(&mut a, profile)?;
+        for scope in lists() {
+            a.desk.palette = None;
+            a.show_list(scope)?;
+            found.look(&mut a, &format!("list {scope:?} {profile:?}"));
+            if a.desk.palette.is_some() {
+                a.type_text("zzzz")?;
+                found.look(&mut a, &format!("nothing in {scope:?} {profile:?}"));
+            }
+        }
+    }
+    found.none()
+}
+
+/// Every question that waits for an answer, and the longest ones that a file
+/// name or a fault of the disk can make.
+#[test]
+fn every_question_has_room() -> Result<()> {
+    use crate::studio::entry::{Ask, Matter};
+    let mut found = Found::default();
+    let name = "A project with a rather long name for the second album";
+    let long = |matter, title: String, choices: &[&'static str]| Ask {
+        matter,
+        title,
+        lines: vec!["No room is left on the disk that holds the folder of the projects".into(); 4],
+        choices: choices.to_vec(),
+        at: 0,
+    };
+    for profile in PROFILES {
+        let new = || -> Result<Studio> {
+            let mut a = wide(4)?;
+            arrange(&mut a, profile)?;
+            Ok(a)
+        };
+        let mut all = vec![];
+        let mut a = new()?;
+        run(&mut a, "track.mute")?;
+        a.title = name.into();
+        a.tab_close(0)?;
+        all.push(a);
+        let mut a = new()?;
+        a.desk.map.save_set("A set of shortcuts with a long name")?;
+        run(&mut a, "keyset.delete")?;
+        all.push(a);
+        for ask in [
+            long(
+                Matter::Overwrite,
+                format!("{name}.tcs was changed by something else"),
+                &["Overwrite", "Save under another name", "Cancel"],
+            ),
+            long(
+                Matter::Unsaved,
+                format!("{name} was not saved"),
+                &["Save under another name", "Try again", "Cancel"],
+            ),
+            long(
+                Matter::Recover,
+                "TrackCraft ended with unsaved work last time".into(),
+                &["Recover", "Leave in snapshots"],
+            ),
+            long(Matter::EmptyTrash, "Delete 1000 templates for good?".into(), &["Delete for good", "Cancel"]),
+        ] {
+            let mut a = new()?;
+            a.ask(ask);
+            all.push(a);
+        }
+        for mut a in all {
+            let what = a.desk.ask.as_ref().context("no question")?.title.clone();
+            found.look(&mut a, &format!("{what} {profile:?}"));
+        }
+    }
+    found.none()
+}
+/// The page of shortcuts with each of its questions, the tour, messages,
+/// cards and notes about controls, and the large keys for fingers.
+#[test]
+fn what_explains_the_program_has_room() -> Result<()> {
+    use crate::studio::{help, palette};
+    use sdl2::keyboard::{Keycode as K, Mod};
+    let mut found = Found::default();
+    for profile in PROFILES {
+        let new = || -> Result<Studio> {
+            let mut a = wide(4)?;
+            arrange(&mut a, profile)?;
+            Ok(a)
+        };
+        let mut a = new()?;
+        run(&mut a, "help.shortcuts")?;
+        found.look(&mut a, &format!("shortcuts {profile:?}"));
+        let (undo, redo) = (commands::index("edit.undo"), commands::index("edit.redo"));
+        let key = Some(Chord::of(K::S, Mod::LCTRLMOD));
+        let ask = |add, chord| palette::Mode::Ask { command: undo, chord, add, other: redo, at: 0 };
+        let modes = [
+            palette::Mode::Capture { command: undo, add: false },
+            palette::Mode::Capture { command: undo, add: true },
+            palette::Mode::Find,
+            palette::Mode::ResetAll { at: 0 },
+            ask(false, key),
+            ask(true, key),
+            ask(false, None),
+        ];
+        for (n, mode) in modes.into_iter().enumerate() {
+            a.desk.editor.as_mut().context("no page")?.mode = mode;
+            found.look(&mut a, &format!("shortcuts, question {n} {profile:?}"));
+        }
+        let mut a = new()?;
+        run(&mut a, "help.tour")?;
+        for n in 0..help::tour::count() {
+            found.look(&mut a, &format!("tour {n} {profile:?}"));
+            a.tour_step(1)?;
+        }
+        let mut a = new()?;
+        let long = "The second verse begins in four bars, and the choir comes in with it";
+        a.control.notice.show(long, Instant::now() + std::time::Duration::from_secs(600));
+        found.look(&mut a, &format!("message {profile:?}"));
+        // Every kind of control on the page, by the card and by the note.
+        let mut a = new()?;
+        a.desk.help.live = true;
+        seen(&mut a);
+        let hits: Vec<Hit> = a.hits.iter().copied().step_by(9).collect();
+        for card in [true, false] {
+            a.desk.explain = card;
+            for h in &hits {
+                a.motion(h.x + h.w / 2., h.y + h.h / 2.);
+                marked(&mut a, 0, 1.);
+                a.hint_wait_over();
+                found.look(&mut a, &format!("card {card} on {:?} {profile:?}", h.action));
+            }
+        }
+        for (name, mut a) in touch::sizes::pages()? {
+            arrange(&mut a, profile)?;
+            a.prefs.set.fingers = settings::Fingers::On;
+            a.touch_window(1160., 740.);
+            found.look(&mut a, &format!("{name} for fingers {profile:?}"));
+        }
+    }
+    found.none()
+}
+/// Every article, as the panel of the help lays it out.
+#[test]
+fn every_article_has_room() -> Result<()> {
+    let mut found = Found::default();
+    let mut a = wide(4)?;
+    arrange(&mut a, "")?;
+    let all: Vec<String> = help::article::english().topics().map(|t| t.id.clone()).collect();
+    ensure!(all.len() > 500, "{} topics", all.len());
+    for id in all {
+        a.help_open(help::Place::topic(id.clone()));
+        found.once(&mut a, 0, 1.25, &format!("article {id}"));
+    }
+    found.none()
+}
+/// A question that only one arrangement shows holds up all others.
+#[test]
+fn whatever_waits_for_an_answer_is_drawn_in_every_arrangement() -> Result<()> {
+    let kinds: [(&str, Way, &str); 7] = [
+        ("form", |a| run(a, "track.new"), "New track"),
+        ("list", |a| run(a, "help.palette"), "Find an action"),
+        ("shortcuts", |a| run(a, "help.shortcuts"), "Shortcuts"),
+        ("field", |a| run(a, "track.rename"), "Rename track"),
+        ("manual", |a| run(a, "help.manual"), "Manual"),
+        ("tour", |a| run(a, "help.tour"), "Not now"),
+        ("question", |a| run(a, "help.shortcuts").and_then(|_| {
+            a.desk.editor.as_mut().context("no page")?.mode = crate::studio::palette::Mode::ResetAll { at: 0 };
+            Ok(())
+        }), "Cancel"),
+    ];
+    for profile in PROFILES {
+        for (name, open, word) in kinds {
+            let mut a = wide(4)?;
+            arrange(&mut a, profile)?;
+            let id = a.window_ids()[0];
+            marked(&mut a, id, 1.);
+            open(&mut a).context(name)?;
+            let all = a.window_ids().into_iter().flat_map(|id| marked(&mut a, id, 1.));
+            let words: Vec<String> = all.collect::<Vec<_>>().into_iter().filter_map(|m| match m {
+                Mark::Text { text, .. } => Some(text),
+                _ => None,
+            }).collect();
+            ensure!(words.iter().any(|w| w.contains(word)), "{name} {profile:?}: {words:?}");
+        }
+    }
+    Ok(())
+}

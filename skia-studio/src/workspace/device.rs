@@ -1284,14 +1284,17 @@ impl Row {
         let count = weights.len();
         let gaps = left + 24. + GAP * count.saturating_sub(1) as f32;
         let unit = ((w - gaps) / weights.iter().sum::<f32>()).min(190.);
-        let scrolls = unit < 104.;
+        let scrolls = unit < 84.;
         let unit = if scrolls { 108. } else { unit };
-        let widths: Vec<f32> = weights.iter().map(|x| x * unit).collect();
         let (from, to) = if scrolls {
             (left + 40., w - 40.)
         } else {
             (left + 12., w - 12.)
         };
+        // The widest one is in view as a whole in a narrow pane, too.
+        let most = (to - from).max(200.);
+        let widths = weights.iter().map(|x| (x * unit).min(most));
+        let widths: Vec<f32> = widths.collect();
         let fits = |first: usize| {
             let mut x = from;
             let mut n = 0;
@@ -1337,6 +1340,23 @@ fn shown_lane<'a>(v: &View<'a>) -> &'a crate::session::Lane {
     let top = &v.session.tracks[v.selected].lane;
     v.studio.lane().unwrap_or(top)
 }
+/// The device behind the last one that there is room for. Half its dials would
+/// only be in the way, so it says its name and comes into view with a click.
+fn ahead(d: &mut Draw<'_>, v: &View<'_>, name: &str, (x, y, w, h): (f32, f32, f32, f32)) {
+    if w < 40. {
+        return;
+    }
+    let a = Action::Device(Part::Scroll(1));
+    let hot = heat(v, a);
+    d.bezel(x, y, w, h, 6., PLATE_RIM, PLATE);
+    d.hit(a, x, y, w, h);
+    let lines = palette::wrap(d, name, 11., w - 12.);
+    let top = y + h / 2. - (lines.len() as f32 - 1.) * 7.;
+    for (n, line) in lines.iter().enumerate() {
+        let ink = if hot > 0. { TEXT } else { MID };
+        d.center(x + w / 2., top + n as f32 * 14., 11., line, ink);
+    }
+}
 /// The devices of the chain on show, between two edges.
 pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: f32) {
     let lane = shown_lane(v);
@@ -1379,7 +1399,24 @@ pub(super) fn row(d: &mut Draw<'_>, v: &View<'_>, left: f32, w: f32, y: f32, h: 
             // Signal path between units.
             d.rect(x - GAP, y + h / 2. - 1., GAP, 2., 0., FAINT);
         }
-        let cw = r.widths[i];
+        let mut cw = r.widths[i];
+        let room = r.to - x;
+        // The last one draws in a little before it gives up its dials. In a
+        // window below the smallest display it is cut, or they would be far.
+        if i > r.first && room < cw && room > cw * 0.6 {
+            cw = room;
+        }
+        if i > r.first && w > 1000. && x + cw > r.to + 0.5 {
+            let name = match chain.get(i) {
+                Some(dev) => fx_name(dev.fx).to_string(),
+                None => {
+                    let m = lane.sound.module(i - lane.chain.len());
+                    m.map(device_name).unwrap_or_default()
+                }
+            };
+            ahead(d, v, &name, (x, y + 9., r.to - x, h - 18.));
+            break;
+        }
         let hits = d.hits.len();
         match chain.get(i) {
             Some(dev) => device(d, v, i, dev, x, y + 9., cw, h - 18.),

@@ -332,10 +332,10 @@ fn article(d: &mut Draw<'_>, v: &View<'_>, r: &Reader, x: f32, y: f32, w: f32, h
     let mut hits: Vec<(usize, f32, f32, f32)> = vec![];
     for word in &laid.words {
         let top = y + word.y - from;
-        if top + STEP_Y < y || top > y + h {
+        let (at, cy) = (left + word.x, top + STEP_Y / 2.);
+        if !d.whole(cy, SIZE) {
             continue;
         }
-        let (at, cy) = (left + word.x, top + STEP_Y / 2.);
         match word.style {
             Style::Body => d.text(at, cy, SIZE, &word.text, TEXT),
             Style::Quiet => d.text(at, cy, 11., &word.text, MID),

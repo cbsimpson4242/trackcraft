@@ -56,13 +56,18 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let end = switch(d, v, Action::Piano(Keys::Latch), (x, ky, 60., kh), "Latch", v.piano.latch);
     let end = switch(d, v, hands::command("keys.slides"), (end, ky, 60., kh), "Slides", s.slides);
     let end = switch(d, v, hands::command("keys.strike"), (end, ky, 96., kh), s.strike.name(), false);
-    let said = match (s.board, s.slides) {
-        (Shape::Scale, _) => v.studio.board_scale().label(),
-        (_, true) => "Lower is louder. Slide along the keys to bend, up and down for the timbre".into(),
-        (_, false) => "Lower is louder. Slide to play the keys on the way".into(),
+    let scale = v.studio.board_scale().label();
+    let said: &[&str] = match (s.board, s.slides) {
+        (Shape::Scale, _) => &[&scale],
+        (_, true) => &[
+            "Lower is louder. Slide along the keys to bend, up and down for the timbre",
+            "Lower is louder. Slide to bend, up and down for the timbre",
+            "Lower is louder. Slide to bend",
+        ],
+        (_, false) => &["Lower is louder. Slide to play the keys on the way", "Lower is louder"],
     };
-    let said = fit(d, &said, 11., w - end - 20.);
-    d.text(end + 6., ky + kh / 2., 11., &said, MID);
+    let (said, size) = told(d, said, 11., w - end - 20.);
+    d.text(end + 6., ky + kh / 2., size, said, MID);
 
     let (x, top, w, h) = (12., y + BAR, w - 24., (h - BAR - 8.).max(40.));
     d.rect(x - 2., top - 2., w + 4., h + 4., 4., INK);

@@ -382,7 +382,9 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
         d.text(x + 12., y + 17., 11., "Tracks", TEXT);
         let add = Action::Command(commands::index("track.new") as u16);
         let w = room::or(22., 28.);
-        button(d, v, add, x + HEAD - 90. - w, y + 8., w, 18., "+", false, true);
+        let bx = x + HEAD - 90. - w;
+        button(d, v, add, bx, y + 8., w, 18., "", false, true);
+        d.center(bx + w / 2., y + 17., 13., "+", TEXT);
     } else {
         // The filter in force, which a click takes away.
         let label = fit(d, &format!("“{}”", v.arrange.filter), 11., HEAD - 118.);
