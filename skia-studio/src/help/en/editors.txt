@@ -123,7 +123,7 @@ title: Folders of tracks
 see: panel.track-head, page.buses, page.mixer
 A folder holds tracks, or other folders, and shows them as one row when it is folded. It keeps a large project in order, and it can have a bus of its own.
 With a bus, every track in the folder plays through it. The folder then has a fader, a pan, mute, solo and devices of its own, which act on all of its tracks at once. Without a bus it is only a heading.
-Select some tracks and press <track.group> to put them into a new folder. Drag a track into a folder or out of it. Double-click a folder to fold it. Removing a folder keeps its tracks; deleting it deletes them too.
+Select some tracks and press <track.group> to put them into a new folder. Drag a track into a folder or out of it. Double-click a folder to fold it. Removing a folder keeps its tracks; deleting it deletes them too. A project can have up to 128 folders.
 ! track.group track.ungroup track.folder-bus track.fold track.fold-all
 
 # page.clip

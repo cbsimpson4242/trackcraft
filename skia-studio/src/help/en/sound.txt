@@ -43,7 +43,7 @@ title: Sound page
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
 Where devices are added, ordered and set by the numbers. Its sheets are Modules, Modulation, Sources, Library and Device.
 “Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” switches between the track and the buses. The Library sheet loads finished sounds and keeps your own.
-A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and splits can lie inside each other four deep.
+A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and up to 16 containers can lie inside each other, or eight with layers.
 The older modulation sheets with two LFOs, a follower and macros still work. The [page.modulation|modulators] can do more and are easier to assign.
 ! go.sound
 
