@@ -560,7 +560,8 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
             d.text(x + 6., y + 8.5, 11., &s.label, TEXT);
         }
     }
-    for p in v.studio.spray_drops() {
+    let drops = v.studio.spray_drops();
+    for p in drops {
         let Some((ry, rh)) = place(p.track) else {
             continue;
         };
@@ -569,7 +570,13 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
         if r > l {
             let (x, y) = (d.px(l), d.py(ry + 2.));
             let (w, h) = ((r - l).max(2. * ux), rh - 5.);
-            d.wash(x, y, w, h, LIFT, 60);
+            // Shaded as far as the next one, so that many do not get dark.
+            let after = drops
+                .iter()
+                .filter(|o| o.track == p.track && o.start > p.start);
+            let next = after.map(|o| d.px(axis.at(o.start as f64)));
+            let next = next.fold(x + w, f32::min);
+            d.wash(x, y, (next - x).max(0.), h, LIFT, 60);
             d.rect(x, y, ux, h, 0., HOT);
             d.rect(x, y, w, ux, 0., TEXT);
             d.rect(x, y + h - ux, w, ux, 0., TEXT);
