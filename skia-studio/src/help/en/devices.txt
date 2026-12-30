@@ -34,6 +34,7 @@ order: 50
 = Freeze: Holds what is on the tape and repeats it without end. Nothing new is recorded meanwhile, and filters and drive leave the held sound as it is. Switch it off and the echoes fade as usual.
 = Reverse: Plays every repeat backwards. Pieces as long as the echo time are turned around, and they begin on the beat while Sync is on. Pieces are a minute long at most.
 = Character: Plain keeps each repeat clear. Soft cloud and Long cloud dissolve it, a little more on every round, while the first repeat still comes in time.
+= Blur: More ways to dissolve the repeats, each in the place of what Character does. Haze is a cloud that wavers. Droplets scatters small echoes around each repeat. Coil lets the bass come after the treble, as a long spring does. Smoke gets duller and drifts from side to side. Glimmer adds an octave above to every round.
 = Loop boost: Adds to the feedback until the echoes grow by themselves and sing on. A limiter inside the loop keeps them at a safe level.
 
 # device.Gain
@@ -76,7 +77,7 @@ A simple soft distortion. It raises the level into a curve that rounds the peaks
 # device.Eq
 see: device.EqPlus, device.Tilt, device.Emphasis
 Three bands to shape the tone: a shelf for the bass, a bell in the middle and a shelf for the treble. Each does nothing while its gain is at zero.
-For more bands, cuts and separate sides use the equalizer with eight bands.
+For more bands, cuts and separate sides use the equalizer with sixteen bands.
 = Mix
 = Low freq: Below this the bass shelf works.
 = Low gain: Raises or lowers the bass.
@@ -276,8 +277,9 @@ Changes the beginning of notes and their tail, whatever their level. There is no
 
 # device.EqPlus
 see: device.Eq, device.Contour, device.Spectrum
-Eight bands, each with its own shape and side, over a live curve. A bell or shelf at zero gain changes nothing at all, down to the last bit.
+Sixteen bands, each with its own shape and side, over a live curve. A bell or shelf at zero gain changes nothing at all, down to the last bit.
 Drag a point in the curve to set frequency and gain. The number of a point is the number of its band.
+- Click beside the points to add a band there. The first eight wait as small dots on the zero line; those above them stay out of sight until a click or Band brings them in.
 - Bell raises or lowers a region. Low shelf and High shelf do the same with everything below or above.
 - Low cut and High cut take away what lies outside, as steep as Slope says.
 - Notch removes a narrow place. Band-pass keeps only a region.
@@ -441,10 +443,10 @@ Set the decay first, then the size, then balance Early and Tail. Longer pre-dela
 
 # device.Convolver
 see: device.ReverbPlus, device.Reverb, page.files
-Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Eight impulses are built in, and you can load your own.
+Puts the sound into a recorded or calculated space, given as an impulse: the answer of a room to one click. Sixteen spaces are built in, and you can load your own.
 Choose File as the impulse and load a sound file on the device's page. The recording is then stored with the sound, so the project needs no extra file. A file with four channels is read as left to left, left to right, right to left and right to right.
 = Mix
-= Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded.
+= Impulse: The space. The built-in ones are calculated by the program; File is the one you have loaded. Space offers more of them.
 = Start: Cuts the beginning of the impulse away.
 = End: Cuts the end away.
 = Stretch: Makes the impulse longer and lower or shorter and higher, like tape.
@@ -460,6 +462,7 @@ Choose File as the impulse and load a sound file on the device's page. The recor
 = Fade in: Lets the space swell from nothing over this part of its length.
 = Fade bend: Shape of what Fade does. Above zero the space keeps its level first and falls late, below zero it falls at once.
 = Fade out: Rounds off this last part of the space, so that a short End does not cut hard.
+= Space: Eight more spaces, one of which takes the place of Impulse. Glass box is small and hard, Cellar low and dull. Stairwell and Tunnel are long and narrow, and their echoes come one behind the other. Cistern goes on for eight seconds. Forest has no walls, only trunks. Canyon answers late and from both sides. Cut hall stands still and is shut at once.
 
 # device.DelayPlus
 share: delay
@@ -482,6 +485,7 @@ An echo that keeps to the tempo and may last several bars. The tone, sway and wa
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 
 # device.DualDelay
@@ -509,6 +513,7 @@ Two delays in one: each side has its own time and its own feedback. Different no
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 
 # device.PingPong
@@ -533,6 +538,7 @@ An echo that jumps from one side to the other with every repeat. The input is ta
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 
 # device.FourTap
@@ -559,6 +565,7 @@ Set the four lengths to a pattern first, then place the taps between the speaker
 = Freeze
 = Reverse
 = Character
+= Blur
 = Loop boost
 = Crossfeed: How much of what goes round again changes sides on the way.
 = # Filter: A filter for this tap alone. It also colours what this tap sends back.
@@ -854,6 +861,8 @@ Two filters, one after the other or side by side. Each has its own type, and bot
 = Shaper: Bends the wave with one of six shapes on top of what Drive does. Soft, Tube and Diode round it, Hard cuts it off, and the two folds turn it back.
 = Shape drive: How hard the wave is pushed into the shaper.
 = Shaper at: Before both filters, between the first and the second, or after both.
+= # Character: One of three rougher low-passes in the place of the type. Fizz is bright, and its resonance breaks up when it gets loud. Grit drives its own way back until it snarls. Ripple has four peaks below the cutoff, like the teeth of a comb.
+= # Edge: How far the character goes: how soon Fizz breaks up, how hard Grit bites, or where the ripples crowd. In the middle they are evenly apart, lower down they lie in the bass, higher up next to the cutoff.
 
 # device.Ladder
 see: device.FilterPair, device.Lowpass, module.Ladder
@@ -917,13 +926,15 @@ Select a chain on the device's page and add devices to it, for example a distort
 
 # device.FreqSplit
 see: device.BandSplit, device.HarmonicSplit
-Divides the spectrum into four bands with a chain each. It works on short spectra, so the bands can be cut far more sharply than with filters.
+Divides the spectrum into four to eight bands with a chain each. It works on short spectra, so the bands can be cut far more sharply than with filters.
 = Mix
 = Cross #: Border between this band and the next. A border never falls below the one before it.
+= Cross 4: Border between the chains High and Band 5. Like those above it, it counts when Chains asks for that many and Bands stands at its first choice.
+= Chains: How many chains share the spectrum. High is the fourth from below, and Band 5 to Band 8 lie above it. What is in a chain that is not used stays there and is not heard.
 = Slope: Width of the passage from one band to the next, in octaves. Small values cut sharply.
 = Window
-= Bands: How many bands the spectrum is cut into. With more than four they take turns: the first goes to the first chain, the fifth to the first again. Cross 1 and Cross 3 are then the lowest and the highest border and Cross 2 is the middle one. Take a long window for many bands.
-= Place: Moves all bands upward by this many of them. At four every chain has its old bands again.
+= Bands: How many bands the spectrum is cut into. The first choice gives each chain one band. With the others they take turns: once every chain has one, the next band goes to the first chain again. Cross 1 and Cross 3 are then the lowest and the highest border and Cross 2 is the middle one. Take a long window for many bands.
+= Place: Moves all bands upward by this many of them. Moved by as many as there are chains, each has its old bands again.
 = Move: How many bands they travel in one beat, upward or downward. At zero they stand still.
 
 # device.HarmonicSplit
@@ -945,6 +956,12 @@ Separates hits from held tones, with a chain for each. Turn a room drum dry, or 
 = Balance: Moves the border: above zero more goes to the hits, below zero more to the tones.
 = Sharpness: How strictly the two are divided. Low values let them share.
 = Window
+= Look-ahead: Opens the chain for the hits this long before each of them, so that nothing of their beginning is lost. The device gets later by as much, in whole steps of a quarter window, and everything else waits for it. The value is fixed while it plays.
+= Hold: Leaves that chain open for this long after a hit, so that its body goes with it and not to the tones.
+= Low sense: Moves the border for the bass alone, as Balance does for everything. Above zero more of a kick goes to the hits.
+= Mid sense: The same for the middle, where voices and snares are.
+= High sense: The same for the treble, where cymbals and strings share the room.
+- The page shows a meter for each chain: how much bass, middle and treble goes there at this moment.
 
 # device.LoudSplit
 see: device.TransientSplit, device.Expander
@@ -1092,6 +1109,8 @@ Draw a curve for the setting Layer to change the effect with every part of the s
 = Layer: Which layer the sound goes through. A number above the last one takes the last one.
 = Crossfade: How long the change from one layer to the next takes.
 = Tails: Keep lets echoes and reverb of the layer before ring out. Cut fades them together with the layer.
+= Free layers: Lets the notes of the track choose the layer. First free takes the first layer that no held note has, Next free goes on to the next such layer. The sound of the whole track passes through the layer of the latest note, and echoes of the others ring out if Tails is set to Keep. Layer counts until the first note comes. A lane or modulator can change between the two, but not switch it on from Off.
+= Notes each: Notes that may be held on one layer before it is no longer free. If none is free, the layer with the fewest gets the note. Muted layers get none.
 
 # device.Layer
 see: device.Layers, device.Selector, guide.devices-inside

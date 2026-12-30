@@ -45,6 +45,7 @@ impl Bench {
             touch: [0.; 2],
             lift: None,
             stack: [0; 2],
+            slice: [0.; 3],
             key: key as f32,
             velocity: velocity as f32 / 127.,
             seed: key as u32 * 31,

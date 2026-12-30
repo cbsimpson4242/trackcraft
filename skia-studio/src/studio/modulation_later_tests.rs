@@ -965,7 +965,8 @@ fn every_kind_draws_at_every_size() -> Result<()> {
             a.sway.id = m.id;
             a.sway.step = 1;
             see(&mut a);
-            let hand = m.kind.played().is_some() || m.kind.rows().is_some();
+            let rows = m.kind.rows().is_some() || m.kind.points().is_some();
+            let hand = m.kind.played().is_some() || rows;
             if hand || m.kind == Kind::Global {
                 let h = find(&a, Sway(Part::Picture));
                 assert!(h.w > 100. && h.h > 20., "{:?} {h:?}", m.kind);
@@ -1024,5 +1025,153 @@ fn a_route_to_a_phase_can_go_on_around_its_ends() -> Result<()> {
     assert!(text(&a)?.contains("around"));
     a.action(Undo)?;
     assert!(!around(&a) && !text(&a)?.contains("around"));
+    Ok(())
+}
+
+/// The spreads of a stack are chosen by keys. The picture can be drawn in where
+/// there is something to draw, and says so everywhere else.
+#[test]
+fn a_stack_has_twelve_spreads_and_two_that_are_drawn() -> Result<()> {
+    use crate::audio::modulation::spreads;
+    let mut a = app(Kind::Stack)?;
+    let labels = |a: &Studio| -> Vec<String> {
+        let all = a.panel.tools.iter().map(|t| t.label.clone());
+        all.filter(|l| ["Voice", "Point", "Exponent", "Points"].contains(&l.as_str()))
+            .collect()
+    };
+    assert_eq!((a.sway_stack(), labels(&a)), (8, ["Exponent", "Points", "Voice"].map(String::from).to_vec()));
+    for (i, name) in spreads::NAMES.iter().enumerate() {
+        assert_eq!(value(&a, "Spread"), *name);
+        look(&mut a, SIZES[0]);
+        let own = list(&a)[0].clone();
+        let steps = a.undo.len();
+        let h = find(&a, Sway(Part::Picture));
+        let hit = a.press(h.x + h.w * 0.4, h.y + h.h * 0.2);
+        a.release()?;
+        let free = [spreads::AMOUNTS, spreads::CURVE].contains(&i);
+        assert_eq!(list(&a)[0] != own, free, "{name}");
+        assert_eq!(a.undo.len() - steps, usize::from(free), "{name}");
+        if !free {
+            let why = hit.err().map_or(a.status.clone(), |e| e.to_string());
+            assert!(why.contains("Drawn curve"), "{name}: {why}");
+            assert_eq!(stacked(&own, 8).len(), 8);
+        }
+        fresh(&mut a);
+        let point = labels(&a).iter().any(|l| l == "Point");
+        assert_eq!(point, i == spreads::CURVE, "{name}");
+        if i + 1 < spreads::NAMES.len() {
+            turn(&mut a, "Spread", 1)?;
+        }
+    }
+    Ok(())
+}
+
+/// The curve over the keys by its controls, its commands and the pointer.
+#[test]
+fn keys_have_a_curve_that_is_laid_out_and_drawn() -> Result<()> {
+    use crate::audio::modulation::keyed::LAYOUTS;
+    let mut a = app(Kind::Key)?;
+    assert_eq!((value(&a, "Begin with"), value(&a, "Value from")), ("None".into(), "Centre and span".into()));
+    for size in SIZES {
+        look(&mut a, size);
+    }
+    // Nothing can be drawn into the line of centre and span.
+    let picture = |a: &mut Studio| {
+        look(a, SIZES[0]);
+        find(a, Sway(Part::Picture))
+    };
+    let h = picture(&mut a);
+    let why = a.press(h.x + h.w * 0.4, h.y + h.h * 0.2).unwrap_err();
+    assert!(why.to_string().contains("Drawn curve"), "{why}");
+    a.release()?;
+    let steps = a.undo.len();
+    for (i, id) in ["line", "split", "octaves"].iter().enumerate() {
+        a.perform(commands::index(&format!("modulator.keys-{id}")))?;
+        fresh(&mut a);
+        assert_eq!(value(&a, "Begin with"), LAYOUTS[i]);
+        assert_eq!(a.undo.len(), steps + i + 1);
+        for size in SIZES {
+            look(&mut a, size);
+        }
+    }
+    turn(&mut a, "Begin with", 1)?;
+    assert_eq!(value(&a, "Begin with"), LAYOUTS[0]);
+    // A click adds a point on a key, and says which one that is.
+    let h = picture(&mut a);
+    a.press(h.x + h.w * 0.5, h.y + h.h * 0.25)?;
+    a.release()?;
+    fresh(&mut a);
+    let m = list(&a)[0].clone();
+    assert_eq!((m.used(), value(&a, "Begin with")), (3, "Your own".into()));
+    let key = m.point(1)[0] * 127.;
+    assert!((key - key.round()).abs() < 1e-4 && (key - 64.).abs() < 4., "{key}");
+    let named = value(&a, "Place");
+    turn(&mut a, "Place", 1)?;
+    assert!(value(&a, "Place") != named);
+    assert!((list(&a)[0].point(1)[0] * 127. - key - 1.).abs() < 1e-4);
+    // Another kind has no such thing.
+    a.sway_edit(|all| {
+        all.list[0] = Modulator { id: all.list[0].id, ..Modulator::new(Kind::Lfo, Home::Track) };
+        Ok(())
+    })?;
+    fresh(&mut a);
+    assert!(a.perform(commands::index("modulator.keys-line")).is_err());
+    Ok(())
+}
+/// The crossfader by its picture, and the polynomial by typing.
+#[test]
+fn a_crossfader_is_dragged_and_a_polynomial_is_typed() -> Result<()> {
+    let mut a = app(Kind::Fader)?;
+    for law in 0..3 {
+        assert_eq!(list(&a)[0].param(1), law as f32);
+        for size in SIZES {
+            look(&mut a, size);
+        }
+        turn(&mut a, "Law", 1)?;
+    }
+    look(&mut a, SIZES[0]);
+    let steps = a.undo.len();
+    let h = find(&a, Sway(Part::Picture));
+    a.press(h.x + h.w * 0.25, h.y + h.h * 0.5)?;
+    a.motion(h.x + h.w * 0.75, h.y + h.h * 0.2);
+    a.release()?;
+    assert!((list(&a)[0].param(0) - 0.75).abs() < 0.01);
+    assert_eq!(a.undo.len(), steps + 1);
+    look(&mut a, SIZES[0]);
+    a.secondary(h.x + h.w * 0.25, h.y + h.h * 0.5)?;
+    assert_eq!(list(&a)[0].param(0), 0.5);
+
+    let mut a = app(Kind::Formula)?;
+    let run = commands::index("modulator.numbers");
+    for size in SIZES {
+        look(&mut a, size);
+    }
+    let steps = a.undo.len();
+    let say = |a: &mut Studio, text: &str| {
+        a.perform(run)?;
+        assert!(a.entering());
+        a.type_text(text)?;
+        press(a, "Enter")
+    };
+    say(&mut a, "0  5 0, -20 0 16")?;
+    assert_eq!(list(&a)[0].params[3..], [0., 5., 0., -20., 0., 16.]);
+    assert_eq!(a.undo.len(), steps + 1);
+    for size in SIZES {
+        look(&mut a, size);
+    }
+    say(&mut a, "0,5; -1.25")?;
+    assert_eq!(list(&a)[0].params[3..], [0.5, -1.25, 0., 0., 0., 0.]);
+    // What cannot be meant is refused, and stays there for another try.
+    for wrong in ["1 two", "1 2 3 4 5 6 7", "40", "nan", ";"] {
+        assert!(say(&mut a, wrong).is_err(), "{wrong}");
+        assert!(a.entering());
+        press(&mut a, "Esc")?;
+    }
+    assert_eq!(a.undo.len(), steps + 2);
+    // The same from the control on the page.
+    fresh(&mut a);
+    turn(&mut a, "All numbers", 1)?;
+    assert!(a.entering());
+    press(&mut a, "Esc")?;
     Ok(())
 }

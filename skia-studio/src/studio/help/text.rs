@@ -10,6 +10,7 @@
 //! share: filter, amp          blocks of settings kept under `# shared.filter`
 //! A paragraph on one line.
 //! - An item of a list.
+//! * spread.0: What the small picture of that name shows.
 //! ## A heading
 //! = Mix: What a setting does. Its range comes from the table.
 //! = Drive                     the same as in the shared block
@@ -43,6 +44,8 @@ pub struct Row {
 pub enum Line {
     Text(String),
     Item(String),
+    /// The name of a picture, and what is said beside it.
+    Picture(String, String),
     Heading(String),
     /// By its place in `Topic::rows`.
     Row(usize),
@@ -118,7 +121,9 @@ impl Topic {
     /// All words of its own, for a search and for counting.
     pub fn words(&self) -> impl Iterator<Item = &str> {
         let lines = self.lines.iter().filter_map(|l| match l {
-            Line::Text(t) | Line::Item(t) | Line::Heading(t) => Some(t.as_str()),
+            Line::Text(t) | Line::Item(t) | Line::Heading(t) | Line::Picture(_, t) => {
+                Some(t.as_str())
+            }
             Line::Commands { text, .. } => Some(text.as_str()),
             Line::Row(_) => None,
         });
@@ -200,6 +205,10 @@ pub fn parse(file: &str) -> (Vec<Topic>, Vec<String>) {
             t.lines.push(Line::Heading(x.trim().into()));
         } else if let Some(x) = mark("- ") {
             t.lines.push(Line::Item(x.trim().into()));
+        } else if let Some(x) = mark("* ") {
+            let (name, text) = x.split_once(": ").unwrap_or((x, ""));
+            let line = Line::Picture(name.trim().into(), text.trim().into());
+            t.lines.push(line);
         } else if let Some(x) = mark("! ") {
             let (ids, text) = x.split_once(": ").unwrap_or((x, ""));
             t.lines.push(Line::Commands {

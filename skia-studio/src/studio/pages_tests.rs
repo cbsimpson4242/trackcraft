@@ -76,6 +76,9 @@ fn players() -> Vec<(String, Sound)> {
                 (z.low, z.high) = (36 + i * 12, 47 + i * 12);
                 (z.way, z.beats) = (way, 4.);
                 z.marks = (1..4).map(|k| k * 24_000).collect();
+                for (slice, which, v) in [(1, 0, 0.5), (2, 1, -1.), (3, 2, 1.)] {
+                    z.set_worth(slice, which, v);
+                }
                 z
             })
             .collect();

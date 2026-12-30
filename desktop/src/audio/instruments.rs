@@ -36,6 +36,7 @@ mod deeper;
 mod drums;
 pub mod dsp;
 mod groups;
+mod lone;
 pub mod motion;
 mod operators;
 mod organ;
@@ -50,9 +51,10 @@ mod sampler;
 mod score;
 mod single;
 mod voices;
+mod worth;
 pub mod zones;
 pub use drums::{
-    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, LATER, MODEL, MUTE, PADS,
+    knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, LATER, LATEST, MODEL, MUTE, PADS,
     PAD_SIZE, SAMPLE, SOLO,
 };
 pub use groups::COUNT as GROUP_COUNT;
@@ -63,6 +65,7 @@ pub use parts::{
 };
 pub use pieces::Pick;
 pub use presets::factory;
+pub use worth::VALUES;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
 pub use voices::{
@@ -148,7 +151,7 @@ impl Kind {
     }
     /// Whether it came after everything else that files count.
     pub fn last_round(self, id: &str) -> bool {
-        matches!(self, Self::Drums | Self::Drum) && id.ends_with(".later")
+        matches!(self, Self::Drums | Self::Drum) && (id.ends_with(".later") || id.ends_with(".latest"))
     }
     /// The same for those since containers had chains.
     pub fn latest(self, id: &str) -> bool {
@@ -194,6 +197,26 @@ pub struct Pad {
     /// Deactivated: no note begins a voice of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// More samples, which hits play in turn with the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<u16>,
+    /// They are drawn by chance instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random: bool,
+}
+impl Pad {
+    /// The most samples of one pad.
+    pub const VARIANTS: usize = 64;
+    /// Its samples, the first one first.
+    pub fn takes(&self) -> impl Iterator<Item = u16> + '_ {
+        self.sample.into_iter().chain(self.variants.iter().copied())
+    }
+    /// Let it play these, or none.
+    pub fn play(&mut self, all: &[u16], random: bool) {
+        self.sample = all.first().copied();
+        self.variants = all.get(1..).unwrap_or(&[]).to_vec();
+        self.random = random && !self.variants.is_empty();
+    }
 }
 
 /// An instrument with its settings, as a project keeps it. Samples are kept
@@ -363,8 +386,8 @@ impl Patch {
     /// The drum voice on a pad, or zero.
     pub fn pad_model(&self, i: usize) -> usize {
         let i = i.min(PADS - 1);
-        let [early, later] = [MODEL, LATER].map(|k| self.at(pad_place(i, k)) as usize);
-        percussion::chosen(early, later)
+        let three = [MODEL, LATER, LATEST].map(|k| self.at(pad_place(i, k)) as usize);
+        percussion::chosen(three[0], three[1], three[2])
     }
     /// Knobs of the sound on a pad. It does not use those called `-`. The last
     /// two are only for drum voices.
@@ -378,9 +401,10 @@ impl Patch {
     /// Put a drum voice on a pad with its knobs where they usually stand, or
     /// take it off again with zero.
     pub fn dress(&mut self, pad: usize, model: usize) {
-        let two = percussion::settings_of(model);
-        self.put(pad_place(pad, MODEL), two[0]);
-        self.put(pad_place(pad, LATER), two[1]);
+        let three = percussion::settings_of(model);
+        self.put(pad_place(pad, MODEL), three[0]);
+        self.put(pad_place(pad, LATER), three[1]);
+        self.put(pad_place(pad, LATEST), three[2]);
         let m = &percussion::MODELS[model % percussion::MODELS.len()];
         self.put(pad_place(pad, 2), m.decay);
         for (i, k) in [3, 4, 5, 6, 14, 15].into_iter().zip(m.knobs) {
@@ -390,9 +414,10 @@ impl Patch {
     /// The same for the drum voice instrument.
     pub fn dress_alone(&mut self, model: usize) {
         let m = &percussion::MODELS[model.clamp(1, percussion::MODELS.len() - 1)];
-        let two = percussion::settings_of(model.max(1));
-        self.set("hit.model", two[0].max(1.) - 1.);
-        self.set("hit.later", two[1]);
+        let three = percussion::settings_of(model.max(1));
+        self.set("hit.model", three[0].max(1.) - 1.);
+        self.set("hit.later", three[1]);
+        self.set("hit.latest", three[2]);
         self.set("hit.decay", m.decay);
         for (id, k) in ["a", "b", "c", "d", "e", "f"].into_iter().zip(m.knobs) {
             self.set(&format!("knob.{id}"), k.1);
@@ -409,8 +434,9 @@ impl Patch {
     }
     /// The model of the drum voice instrument.
     pub fn alone(&self) -> usize {
-        let two = ["hit.model", "hit.later"].map(|id| self.get(id).unwrap_or(0.) as usize);
-        percussion::chosen(two[0] + 1, two[1])
+        let three = ["hit.model", "hit.later", "hit.latest"];
+        let three = three.map(|id| self.get(id).unwrap_or(0.) as usize);
+        percussion::chosen(three[0] + 1, three[1], three[2])
     }
     /// What a pad is called: its own name, or what it plays. None if empty.
     pub fn pad_name(&self, i: usize) -> Option<String> {
@@ -424,7 +450,7 @@ impl Patch {
     }
     /// Samples that are used, for a check against the bank.
     pub(crate) fn samples(&self) -> impl Iterator<Item = u16> + '_ {
-        let pads = self.pads.iter().filter_map(|p| p.sample);
+        let pads = self.pads.iter().flat_map(Pad::takes);
         self.zones.iter().map(|z| z.sample).chain(pads)
     }
     /// Renumber samples without gaps, and return which ones are left.
@@ -440,7 +466,8 @@ impl Patch {
         self.zones
             .iter_mut()
             .for_each(|z| z.sample = place(z.sample));
-        let pads = self.pads.iter_mut().filter_map(|p| p.sample.as_mut());
+        let pads = self.pads.iter_mut();
+        let pads = pads.flat_map(|p| p.sample.iter_mut().chain(&mut p.variants));
         pads.for_each(|i| *i = place(*i));
     }
     /// Whether this patch can play from sources of these lengths in frames.
@@ -504,6 +531,13 @@ struct Pulse {
     place: i64,
 }
 impl Program {
+    /// The free values of the slice that a voice is about to play.
+    fn worth(&self, s: &voices::Start) -> worth::Values {
+        match &self.set {
+            Set::Sampler(set) => set.worth(s),
+            _ => [0.; worth::VALUES],
+        }
+    }
     pub fn new(patch: &Patch, waves: Vec<Wave>, seed: u32, bpm: impl Into<Bpm>) -> Result<Self> {
         let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
         ensure!(patch.fits(&frames), "Missing sample for this instrument");
@@ -900,7 +934,11 @@ impl Program {
     /// Whether a note can depend on others that have long been silent: on the
     /// key a glide comes from, or on whose turn it is.
     pub fn recalls(&self) -> bool {
-        let turns = matches!(&self.set, Set::Sampler(s) if s.turns() || s.counts());
+        let turns = match &self.set {
+            Set::Sampler(s) => s.turns() || s.counts(),
+            Set::Drums(s) => s.turns(),
+            _ => false,
+        };
         turns || self.rules().glide > 0.
     }
     /// Longest time a note rings after its key comes up.
@@ -988,3 +1026,5 @@ mod stack_tests;
 mod steady_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worth_tests;

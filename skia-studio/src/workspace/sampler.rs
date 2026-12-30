@@ -251,6 +251,9 @@ pub(super) fn wave(
             d.poly(&[(l, y + h), (r, y), (r, y + h)], mix(WELL, c, 0.32));
         }
     }
+    if !handles {
+        slices::on_wave(d, v, s, (x, y, w, h), &at, c);
+    }
     d.clip(x, y, w, h);
     let (cx, columns) = (w.max(1.) as usize, s.sight.columns);
     // Quiet samples fill the picture as well.
@@ -659,6 +662,15 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::Mark(Mark::Fade) => "Drag where the end of the loop starts to blend".into(),
         Part::Mark(_) => "Drag the loop, right-click removes it".into(),
         Part::Whole => "Click or drag to look elsewhere in the sample".into(),
+        Part::Cut(i) => format!(
+            "Slice {}: drag up or down to set the value that is shown",
+            i + 1
+        ),
+        Part::Worth(i, which) => format!(
+            "Value {} of slice {}: drag across, right-click sets 0",
+            which + 1,
+            i + 1
+        ),
         Part::Strip(pad, fader) => {
             let name = s.patch.pad_name(pad as usize);
             let name = name.unwrap_or(format!("Pad {}", pad + 1));

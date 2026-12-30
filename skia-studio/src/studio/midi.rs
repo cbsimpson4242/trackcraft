@@ -1120,6 +1120,17 @@ impl Studio {
     }
     /// Right click: delete the note under the pointer, or step a button back.
     pub fn secondary(&mut self, x: f32, y: f32) -> Result<()> {
+        if self.midi.roll.mods.alt && !self.typing() {
+            let hit = self.hit(x, y).map(|h| h.action);
+            if hit == Some(Action::Patch(patch::Part::Canvas)) {
+                self.patch_point(x, y);
+            }
+            // With Alt a right click gives a value to the other layers.
+            if let Some((owner, p)) = hit.and_then(|a| self.parameter(a)) {
+                self.release()?;
+                return self.value_across(owner, p);
+            }
+        }
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Roll(part)) => part,
             Some(Grid(part)) => {

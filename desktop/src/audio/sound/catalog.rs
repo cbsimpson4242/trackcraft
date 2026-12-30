@@ -101,7 +101,9 @@ pub(super) fn settled(kind: Kind, p: &[f32], n: usize) -> bool {
 }
 pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
     match kind {
-        Kind::FreqSplit => &["Low", "Low mid", "High mid", "High"],
+        Kind::FreqSplit => &[
+            "Low", "Low mid", "High mid", "High", "Band 5", "Band 6", "Band 7", "Band 8",
+        ],
         Kind::HarmonicSplit => &["Harmonics", "Rest", "Even"],
         Kind::TransientSplit => &["Transients", "Tones"],
         Kind::LoudSplit => &["Loud", "Quiet", "Middle"],
@@ -120,6 +122,7 @@ pub(super) fn parts(kind: Kind) -> &'static [&'static str] {
 pub(super) fn first_parts(kind: Kind) -> usize {
     match kind {
         Kind::HarmonicSplit | Kind::LoudSplit => 2,
+        Kind::FreqSplit => spectral::PARTS,
         kind => parts(kind).len(),
     }
 }
@@ -163,6 +166,7 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
         Kind::Resonator => kit::choice(p[2]) > 0,
         Kind::Vocoder => kit::choice(p[4]) > 0,
         Kind::Crusher => fx::crush::follows(p),
+        Kind::Selector => kit::choice(p[nest::FREE]) > 0,
         Kind::Ladder | Kind::FilterPair | Kind::Comb => filters::follows(kind, p),
         _ => false,
     }

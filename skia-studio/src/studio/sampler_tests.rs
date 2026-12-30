@@ -651,7 +651,7 @@ fn pads_step_through_engines_and_drum_voices() -> Result<()> {
 
 #[test]
 fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result<()> {
-    use crate::audio::instruments::{LATER, MODEL};
+    use crate::audio::instruments::{LATER, LATEST, MODEL};
     let names = percussion::NAMES;
     let mut a = studio(Kind::Drum)?;
     let all = names.len() - 1;
@@ -667,14 +667,16 @@ fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result
             let m = patch(&a).alone();
             assert_eq!(value(&a, "Sound"), names[m]);
             assert!(a.status.ends_with(names[m]), "{}", a.status);
-            assert!(!a.midi_tools().iter().any(|t| t.label == "Further sound"));
+            assert!(!a.midi_tools().iter().any(|t| ["Further sound", "Latest sound"].contains(&&*t.label)));
             for t in a.midi_tools() {
                 assert!(t.label.chars().count() <= 16 && t.value.chars().count() <= 18);
             }
             let id = if m < percussion::EARLY {
                 "hit.model"
-            } else {
+            } else if m < percussion::heavy::FIRST {
                 "hit.later"
+            } else {
+                "hit.latest"
             };
             let Some(Param::Patch { id: found, .. }) = a.inst_target(place(&a)) else {
                 panic!("no setting for {}", names[m]);
@@ -686,7 +688,7 @@ fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result
     // The same on a pad, whose sound is one control as well.
     let mut a = studio(Kind::Drums)?;
     open(&mut a, Page::Pads);
-    for (m, k) in [(5, MODEL), (names.len() - 1, LATER)] {
+    for (m, k) in [(5, MODEL), (40, LATER), (names.len() - 1, LATEST)] {
         a.patch_edit("", |p, _| {
             p.dress(0, m);
             p.pad_mut(0).name.clear();
@@ -706,9 +708,9 @@ fn every_factory_drum_can_be_loaded_from_its_page() -> Result<()> {
     let mut a = studio(Kind::Drum)?;
     open(&mut a, Page::Presets);
     let all = factory(Kind::Drum);
-    assert_eq!(all.len(), 24);
+    assert_eq!(all.len(), 25);
     let mut seen = vec![];
-    for shown in ["1 to 16", "17 to 24"] {
+    for shown in ["1 to 16", "17 to 25"] {
         assert_eq!(value(&a, "Sounds"), shown);
         for t in a.midi_tools() {
             let Some(f) = all.iter().find(|f| f.name == t.label) else {
@@ -725,7 +727,7 @@ fn every_factory_drum_can_be_loaded_from_its_page() -> Result<()> {
     // It comes round, goes back too, and leaves what lies behind it in place.
     assert_eq!(value(&a, "Sounds"), "1 to 16");
     control(&mut a, "Sounds", -1)?;
-    assert_eq!(value(&a, "Sounds"), "17 to 24");
+    assert_eq!(value(&a, "Sounds"), "17 to 25");
     control(&mut a, "Slot", 1)?;
     assert_eq!(value(&a, "Slot"), "2");
     Ok(())
@@ -1065,5 +1067,172 @@ fn step_input_waits_while_a_chord_is_learned() -> Result<()> {
     press(&mut a, 91, true)?;
     press(&mut a, 91, false)?;
     assert_eq!(notes(&a), before + 1, "{}", a.status);
+    Ok(())
+}
+
+/// Slices get values from the page's controls, from the list and from the
+/// waveform, one step each.
+#[test]
+fn slice_values_are_set_by_keys_and_by_dragging() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    a.offer(&file(dir.path(), "loop.wav", &loop_of_hits())?)?;
+    finish(&mut a)?;
+    a.zone_change(0, "", |z| {
+        z.marks = vec![24_000, 48_000, 72_000];
+        Ok(())
+    })?;
+    open(&mut a, Page::Slices);
+    let worth = |a: &Studio, i: usize| patch(a).zones[0].worth(i);
+    assert_eq!((value(&a, "Slice"), value(&a, "Value 1")), ("1 of 4".into(), "0%".into()));
+    control(&mut a, "Slice", 1)?;
+    let undo = a.undo.len();
+    for _ in 0..3 {
+        control(&mut a, "Value 2", 1)?;
+    }
+    assert_eq!((worth(&a, 1), a.undo.len()), ([0., 0.15, 0.], undo + 1));
+    a.midi.roll.mods.ctrl = true;
+    control(&mut a, "Value 2", -1)?;
+    a.midi.roll.mods.ctrl = false;
+    assert_eq!(value(&a, "Value 2"), "+14%");
+    // On the waveform, half the picture up is half of all there is.
+    control(&mut a, "On wave", -1)?;
+    assert_eq!(value(&a, "On wave"), "Value 3");
+    a.hits.clear();
+    place(&mut a, Part::Cut(2), 200., 0., 100., 200.);
+    let undo = a.undo.len();
+    a.press(250., 100.)?;
+    a.motion(250., 50.);
+    a.release()?;
+    assert_eq!((worth(&a, 2), a.undo.len()), ([0., 0., 0.5], undo + 1));
+    assert_eq!(value(&a, "Slice"), "3 of 4");
+    // In the list, across.
+    place(&mut a, Part::Worth(3, 0), 0., 300., 100., 14.);
+    a.press(50., 305.)?;
+    a.motion(25., 305.);
+    a.release()?;
+    assert_eq!(worth(&a, 3), [-0.5, 0., 0.]);
+    a.secondary(50., 305.)?;
+    assert_eq!(worth(&a, 3), [0.; 3]);
+    a.action(Undo)?;
+    assert_eq!(worth(&a, 3), [-0.5, 0., 0.]);
+    // A cut that is dragged takes the values along, and slices on keys keep
+    // their own.
+    let mark = Mark::Slice(1);
+    a.wave_put(0, mark, 50_000, 96_000)?;
+    assert_eq!(worth(&a, 2), [0., 0., 0.5]);
+    control(&mut a, "Lay on keys", 1)?;
+    let all: Vec<_> = patch(&a).zones.iter().map(|z| z.worth(0)).collect();
+    assert_eq!(all, [[0.; 3], [0., 0.14, 0.], [0., 0., 0.5], [-0.5, 0., 0.]]);
+    a.action(Undo)?;
+    // Without cuts only the first slice is left.
+    control(&mut a, "Clear slices", 1)?;
+    assert!(patch(&a).zones[0].values.is_empty());
+    assert_eq!(value(&a, "Slice"), "1 of 1");
+    Ok(())
+}
+/// The wheel turns a long list, and the chosen slice stays on show.
+#[test]
+fn the_list_of_slices_scrolls() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = studio(Kind::Sampler)?;
+    a.offer(&file(dir.path(), "loop.wav", &loop_of_hits())?)?;
+    finish(&mut a)?;
+    a.zone_change(0, "", |z| {
+        z.marks = (1..32).map(|i| i * 3_000).collect();
+        Ok(())
+    })?;
+    open(&mut a, Page::Slices);
+    for i in 0..8 {
+        place(&mut a, Part::Worth(i, 0), 0., 14. * i as f32, 100., 14.);
+    }
+    assert!(a.more_wheel(10., 20., 0., -1.));
+    let cut = a.midi.inst.more.cut;
+    assert_eq!((cut.top, cut.slice), (3, 3));
+    for _ in 0..20 {
+        a.more_wheel(10., 20., 0., -1.);
+    }
+    a.hits.clear();
+    let cut = a.midi.inst.more.cut;
+    assert!(cut.top <= 24 && cut.slice >= cut.top, "{cut:?}");
+    Ok(())
+}
+/// Files that are dropped together on a pad or a zone become its variants.
+#[test]
+fn files_that_are_dropped_together_become_variants() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let names = ["one.wav", "two.wav", "three.wav"];
+    for (name, key) in names.iter().zip([57., 60., 63.]) {
+        file(dir.path(), name, &tone(key, 24_000))?;
+    }
+    let drop = |a: &mut Studio| -> Result<()> {
+        for name in names {
+            a.offer(&dir.path().join(name))?;
+        }
+        finish(a)
+    };
+    let mut a = studio(Kind::Drums)?;
+    open(&mut a, Page::Pads);
+    control(&mut a, "Files together", 1)?;
+    a.hover = Some(Action::Cell(5));
+    let undo = a.undo.len();
+    drop(&mut a)?;
+    assert_eq!(a.undo.len(), undo + 1, "one drop is one step");
+    let pad = patch(&a).pad(5);
+    assert_eq!((pad.name.as_str(), pad.takes().count(), pad.random), ("one", 3, false));
+    assert!(patch(&a).pad(6).sample.is_none() && a.midi.inst.pad == 5);
+    assert_eq!(value(&a, "Chosen"), "In turn");
+    control(&mut a, "Chosen", 1)?;
+    assert!(patch(&a).pad(5).random);
+    // One more by itself, and one less.
+    a.midi.inst.waiting.push((
+        dir.path().join("two.wav"),
+        Target::Join(variants::Joins::PadMore(5)),
+    ));
+    finish(&mut a)?;
+    let pad = patch(&a).pad(5);
+    assert_eq!((pad.takes().count(), pad.random), (4, true));
+    control(&mut a, "Add variant", -1)?;
+    assert_eq!(value(&a, "Add variant"), "3 samples");
+    // Dropped anew they take the place of what was there.
+    drop(&mut a)?;
+    let pad = patch(&a).pad(5);
+    assert_eq!((pad.takes().count(), pad.random), (3, false));
+
+    let mut a = studio(Kind::Sampler)?;
+    a.offer(&dir.path().join("two.wav"))?;
+    finish(&mut a)?;
+    a.zone_change(0, "", |z| {
+        (z.low, z.high, z.soft) = (50, 70, 20);
+        Ok(())
+    })?;
+    open(&mut a, Page::Zones);
+    a.midi.inst.several = 2;
+    a.hover = Some(Action::Cell(0));
+    let undo = a.undo.len();
+    drop(&mut a)?;
+    assert_eq!(a.undo.len(), undo + 1, "one drop is one step");
+    let zones = &patch(&a).zones;
+    assert_eq!(zones.len(), 4);
+    for (i, z) in zones.iter().enumerate() {
+        assert_eq!((z.low, z.high, z.soft, z.root), (50, 70, 20, 60));
+        assert_eq!(z.sample as usize, i);
+        let share = i as f32 / 4.;
+        assert_eq!((z.turn, z.chance), (0, Some((share, share + 0.25))));
+    }
+    control(&mut a, "Chosen", 1)?;
+    let turns: Vec<_> = patch(&a).zones.iter().map(|z| (z.turn, z.chance)).collect();
+    assert_eq!(turns, [(1, None), (2, None), (3, None), (4, None)]);
+    // They stay together when more come, in the way they have.
+    a.hover = Some(Action::Cell(2));
+    a.offer(&dir.path().join("one.wav"))?;
+    finish(&mut a)?;
+    let turns: Vec<_> = patch(&a).zones.iter().map(|z| z.turn).collect();
+    assert_eq!((turns, a.midi.inst.zone), (vec![1, 2, 3, 4, 5], 4));
+    // Beside the zones a file is a zone of its own, as ever.
+    a.hover = None;
+    a.offer(&dir.path().join("one.wav"))?;
+    finish(&mut a)?;
+    assert_eq!(patch(&a).zones.last().unwrap().turn, 0);
     Ok(())
 }

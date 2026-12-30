@@ -128,6 +128,17 @@ A kick whose start is roughened by a second tone. It goes from round to hard and
 = Index time
 = Click: Loudness of the noise at the very start.
 
+# drum.fold-kick
+see: drum.fm-kick, drum.sweep-kick, drum.zap
+A kick for effects and hard music. Its wave is folded back on itself until it buzzes, and opens into a round low note with a rumble underneath.
+Turn Fold and Fold time up for a stroke that tears, or both down and Rumble up for a deep thud with a long floor.
+= Sweep: How far above its note the pitch begins.
+= Fold: How often the wave is folded at the start. At zero it is a plain sine.
+= Fold time: How long it takes to open into the plain tone.
+= Drive
+= Rumble: Loudness of the unsteady low tone that swells after the stroke.
+= Grit: Loudness of the noise at the start, which follows the wave.
+
 # drum.tone-snare
 see: drum.bridge-snare, drum.fm-snare
 A snare of two tones and a layer of noise. It is dry and clear and sits well in electronic music.

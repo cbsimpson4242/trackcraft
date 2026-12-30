@@ -747,7 +747,12 @@ kinds! {
             lin("Shift", -24., 24., 0., Semitones),
             lin("Sharpness", 0., 1., 0.5, Percent),
             choice("Voice", &["Tenor", "Soprano", "Alto", "High tenor", "Bass"]),
-            choice("Wiring", &["Side by side", "In a row", "Turned"])
+            choice("Wiring", &["Side by side", "In a row", "Turned"]),
+            choice("From vowel", &super::run::spoken::FROM),
+            choice("From speaker", &super::run::spoken::SPEAKERS),
+            choice("To vowel", &super::run::spoken::NAMES),
+            choice("To speaker", &super::run::spoken::SPEAKERS),
+            lin("Morph", 0., 1., 0., Percent)
         ];
     DcBlock "DC block" Filter "Takes away a steady offset" [AUDIO] [AUDIO] [];
 
@@ -1828,6 +1833,22 @@ kinds! {
             lin("Gain", -24., 24., 6., Db),
             choice("Type", super::run::sixteen::TYPES)
         ];
+
+    // ------------------------------------------- fourth part, `run/rough.rs`
+    Fizz "Fizz filter" Filter "Bright low-pass whose resonance breaks up into fizz"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance"), ctl("Break-up")] [AUDIO]
+        [CUTOFF, RESONANCE, lin("Drive", 0., 36., 0., Db), lin("Break-up", 0., 1., 0.5, Percent)];
+    Grit "Grit filter" Filter "Rough low-pass that drives its own way back"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance"), ctl("Bite")] [AUDIO]
+        [CUTOFF, RESONANCE, lin("Drive", 0., 36., 0., Db), lin("Bite", 0., 1., 0.5, Percent)];
+    Ripple "Ripple pass" Filter "Low-pass with four peaks like those of a comb below its cutoff"
+        [AUDIO, pitch("Cutoff"), ctl("Ripple"), ctl("Crowding")] [AUDIO]
+        [
+            CUTOFF,
+            lin("Ripple", 0., 1., 0.5, Percent),
+            lin("Drive", 0., 36., 0., Db),
+            lin("Crowding", -1., 1., 0., Percent)
+        ];
 }
 
 impl Kind {
@@ -1852,6 +1873,9 @@ impl Kind {
                 | Kind::ToggleOut
                 | Kind::SharedPhase
                 | Kind::Sixteen
+                | Kind::Fizz
+                | Kind::Grit
+                | Kind::Ripple
         )
     }
     /// Always hears the key of the project.
@@ -1895,6 +1919,16 @@ impl Kind {
         match self {
             Kind::LineOut => Some(Kind::LineIn),
             Kind::TakeOut => Some(Kind::Recorder),
+            _ => None,
+        }
+    }
+    /// One of the three filters with a character of their own.
+    pub fn rough(self) -> Option<super::run::rough::Model> {
+        use super::run::rough::Model;
+        match self {
+            Kind::Fizz => Some(Model::Fizz),
+            Kind::Grit => Some(Model::Grit),
+            Kind::Ripple => Some(Model::Ripple),
             _ => None,
         }
     }

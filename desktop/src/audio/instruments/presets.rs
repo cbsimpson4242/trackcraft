@@ -537,7 +537,7 @@ fn voiced((name, rows): &(&str, [Voiced; 16])) -> Patch {
 /// Sounds of the drum voice instrument: a model, and what is turned from where
 /// it usually stands.
 #[rustfmt::skip]
-const DRUM: [(&str, &str, Values); 24] = [
+const DRUM: [(&str, &str, Values); 25] = [
     ("Round kick", "Sweep kick", &[]),
     ("Long bridge kick", "Bridge kick", &[("hit.decay", 1500.), ("knob.a", 25.), ("voice.mode", 1.)]),
     ("Dry snare", "Bridge snare", &[("hit.decay", 190.), ("knob.a", 45.)]),
@@ -562,6 +562,7 @@ const DRUM: [(&str, &str, Values); 24] = [
     ("Glass hats", "FM open hat", &[("knob.a", 75.), ("hit.decay", 450.), ("voice.mode", 1.)]),
     ("Dark crash", "Split cymbal", &[("knob.a", 80.), ("knob.b", 25.), ("hit.decay", 2600.)]),
     ("Beating cymbal", "FM cymbal", &[("knob.f", 75.), ("knob.c", 15.), ("hit.decay", 2800.)]),
+    ("Falling wall", "Fold kick", &[("knob.b", 80.), ("knob.c", 70.), ("knob.e", 80.), ("hit.decay", 1600.)]),
 ];
 
 /// The kit from before the drum machine, one key on each pad. It sounds the

@@ -689,6 +689,89 @@ fn a_pad_of_the_drum_machine_gets_a_chain_in_the_pad_mixer() -> Result<()> {
     assert_eq!(l.sequence, clean.sequence);
     Ok(())
 }
+/// "Effects" keeps the sound of the pad and asks for what comes behind it.
+#[test]
+fn a_pad_keeps_its_sound_when_it_gets_effects() -> Result<()> {
+    let mut a = studio()?;
+    a.now.session.tracks.truncate(1);
+    // On an instrument without pads there is nothing to put them behind.
+    let id = commands::index("nest.pad-effects");
+    assert!(a.perform(id).is_err() || a.pad_cell(0).is_none());
+    a.nest_add(
+        New::Instrument(Some(instruments::Kind::Drums)),
+        Where::Instead,
+    )?;
+    a.open_instrument()?;
+    // The first note plays the third pad.
+    let mut kit = a.now.session.tracks[0].sequence()?;
+    let key = kit.notes.first().context("no notes")?.key;
+    let mut pads = instruments::Patch::new(instruments::Kind::Drums);
+    pads.dress(2, 5);
+    pads.dress(3, 9);
+    pads.set("kit.base", f32::from(key) - 2.);
+    kit.play_with(pads);
+    a.now.session.reinstrument(0, kit, vec![])?;
+    let dir = tempfile::tempdir()?;
+    let heard = |a: &Studio| -> Result<Vec<f32>> {
+        let path = dir.path().join("mix.wav");
+        let _ = std::fs::remove_file(&path);
+        crate::audio::export(&a.now.session, &path)?;
+        let all: Result<Vec<f32>, _> = hound::WavReader::open(&path)?.into_samples().collect();
+        Ok(all?)
+    };
+    let before = heard(&a)?;
+    let clean = a.now.session.clone();
+    a.midi.inst.pad = 2;
+    a.refresh_tools(900.);
+    let mut turns = 0;
+    let at = loop {
+        let strip = a.panel.tools.iter().any(|t| t.group == "Pad strip");
+        let own = |t: &crate::bridge::Tool| t.label == "Effects";
+        match a.panel.tools.iter().position(own).filter(|_| strip) {
+            Some(at) => break at,
+            None => a.adjust(0, 1)?,
+        }
+        a.refresh_tools(900.);
+        turns += 1;
+        assert!(turns < 40, "no pad mixer");
+    };
+    a.adjust(at, 1)?;
+    assert!(a.desk.palette.is_some(), "it asks for a device");
+    let rig = a.now.session.tracks[0].lane.rig.as_ref();
+    let rig = rig.context("no chain")?;
+    assert_eq!((rig.cells.len(), rig.cells[0].pad), (1, Some(2)));
+    let cell = rig.cells[0].id;
+    // The same sound out of the chain, before anything is behind it.
+    let same = heard(&a)?;
+    assert_eq!(before.len(), same.len());
+    let off = before.iter().zip(&same).map(|(a, b)| (a - b).abs());
+    let off = off.fold(0f32, f32::max);
+    assert!(off < 1e-4, "{off}");
+    assert!(before.iter().any(|x| x.abs() > 0.01));
+    let drive = a.nest_entries(None);
+    let drive = drive.iter().position(|e| e.name == "Drive");
+    a.nest_run(drive.context("no drive")?)?;
+    a.desk.palette = None;
+    assert_eq!(a.way(), Way::new(&[cell]));
+    assert_eq!(a.lane().unwrap().sound.modules[0].kind, Sound::Drive);
+    assert_ne!(heard(&a)?, same);
+    // One step back for the device, and one for the chain.
+    a.perform(commands::index("edit.undo"))?;
+    a.perform(commands::index("edit.undo"))?;
+    assert_eq!(a.now.session.tracks[0].lane, clean.tracks[0].lane);
+    // An empty pad says so, and gets nothing.
+    a.walk_to(Way::default());
+    a.open_instrument()?;
+    let kit = &a.now.session.tracks[0].lane.sequence;
+    let kit = kit.as_ref().and_then(|q| q.patch.as_deref());
+    let kit = kit.context("no kit")?;
+    let empty = (0..64).find(|p| kit.pad_name(*p).is_none());
+    a.midi.inst.pad = empty.context("no empty pad")?;
+    let no = a.pad_effects().expect_err("it is empty");
+    assert!(no.to_string().contains("no sound yet"), "{no}");
+    assert!(a.now.session.tracks[0].lane.rig.is_none());
+    Ok(())
+}
 /// Tracks play notes from a print of them where they can, and an edit of the
 /// tree has to be in that at once.
 #[test]
@@ -1058,5 +1141,112 @@ fn settings_in_containers_have_lanes_like_any_other() -> Result<()> {
     let n = a.undo.len() - steps;
     undo_all(&mut a, n)?;
     assert!(heard(&a.now.session, "last.wav")? == with);
+    Ok(())
+}
+
+/// One value goes to every layer: by the button, by the pointer and by name.
+#[test]
+fn a_value_goes_to_all_layers_in_one_step() -> Result<()> {
+    let mut a = studio()?;
+    let layer = |id: u16, kinds: &[Sound]| {
+        let mut m = crate::audio::sound::Module::new(Sound::Layer);
+        m.id = id;
+        let all = kinds.iter().enumerate().map(|(i, k)| {
+            let mut m = crate::audio::sound::Module::new(*k);
+            m.id = id + 1 + i as u16;
+            m
+        });
+        m.chains[0] = all.collect();
+        m
+    };
+    let mut all = crate::audio::sound::Module::new(Sound::Layers);
+    all.id = 1;
+    all.chains[0] = vec![
+        layer(10, &[Sound::Lowpass]),
+        layer(20, &[Sound::Lowpass]),
+        layer(30, &[Sound::Drive]),
+        layer(40, &[Sound::Lowpass]),
+    ];
+    all.chains[0][2].name = "Rough".into();
+    let t = &mut a.now.session.tracks[0];
+    t.lane.sound = Patch {
+        enabled: true,
+        modules: vec![all],
+        ..Patch::default()
+    };
+    a.now.session.check_whole()?;
+    draw(&mut a, 1440., 900.)?;
+    let run = commands::index("nest.value-layers");
+    let why = |a: &Studio| a.blocked_in(run, &a.layers());
+    // The control of a layer comes first here, then that of the filter in it.
+    let row = a.tree().into_iter().find(|r| r.item == Item::Module(21));
+    let row = row.context("no filter")?;
+    a.nest_show(&row)?;
+    draw(&mut a, 1440., 900.)?;
+    let cutoff = |id| auto::Param::Module {
+        module: id,
+        kind: Sound::Lowpass,
+        param: 1,
+    };
+    let track = Owner::Track(0);
+    let knob = |a: &Studio| {
+        let hits = a.hits.iter().rev();
+        let mut mine = hits.filter(|h| a.parameter(h.action) == Some((track, cutoff(21))));
+        mine.next().copied().map(middle).context("no cutoff on screen")
+    };
+    auto::write(&mut a.now.session, track, &cutoff(21), 0.35)?;
+    let read = |a: &Studio, id| auto::read(&a.now.session, track, &cutoff(id));
+    let old = [11, 41].map(|id| read(&a, id));
+    let steps = a.undo.len();
+    let (x, y) = knob(&a)?;
+    a.modifiers(false, false, true);
+    a.secondary(x, y)?;
+    a.modifiers(false, false, false);
+    assert_eq!([11, 41].map(|id| read(&a, id)), [read(&a, 21); 2]);
+    assert_eq!(a.undo.len(), steps + 1);
+    for part in ["in 2 more layers", "“Rough” has no such device"] {
+        assert!(a.status.contains(part), "{}", a.status);
+    }
+    // Once more there is nothing to do.
+    let (x, y) = knob(&a)?;
+    a.modifiers(false, false, true);
+    a.secondary(x, y)?;
+    a.modifiers(false, false, false);
+    assert_eq!(a.undo.len(), steps + 1);
+    assert!(a.status.contains("already"), "{}", a.status);
+    a.action(Action::Undo)?;
+    assert_eq!([11, 41].map(|id| read(&a, id)), old);
+
+    // The command and the button take the control that has the focus.
+    while a.focused_parameter() != Some((track, cutoff(21))) {
+        let before = a.panel.focus;
+        a.perform(commands::index("focus.next"))?;
+        ensure!(a.panel.focus != before, "no control can be reached");
+    }
+    assert_eq!(why(&a), None);
+    a.perform(run)?;
+    assert_eq!([11, 41].map(|id| read(&a, id)), [read(&a, 21); 2]);
+    a.action(Action::Undo)?;
+    assert_eq!([11, 41].map(|id| read(&a, id)), old);
+    for (w, h) in [(1440., 900.), (1160., 740.)] {
+        draw(&mut a, w, h)?;
+        if a.tab != Tab::Devices {
+            a.action(Action::Tab(Tab::Devices))?;
+            draw(&mut a, w, h)?;
+        }
+        for b in panel::Button::ALL {
+            let h = hit(&a, Part::Do(b));
+            assert!(h.w > 20. && !b.about().is_empty());
+        }
+    }
+    // Outside of all layers it says so.
+    let t = &mut a.now.session.tracks[0];
+    t.lane.sound.modules = vec![crate::audio::sound::Module::new(Sound::Lowpass)];
+    t.lane.sound.modules[0].id = 21;
+    draw(&mut a, 1440., 900.)?;
+    let told = a.value_across(track, cutoff(21)).unwrap_err().to_string();
+    assert!(told.contains("not in a layer"), "{told}");
+    // Messages from outside cannot do it, as little as other edits of devices.
+    assert!(!crate::studio::control::net::host::allowed("nest.value-layers"));
     Ok(())
 }

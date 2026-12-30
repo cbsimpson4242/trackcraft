@@ -43,15 +43,23 @@ pub enum Button {
     Wrap,
     Unwrap,
     Remove,
+    Layers,
 }
 impl Button {
-    pub const ALL: [Self; 4] = [Self::Add, Self::Wrap, Self::Unwrap, Self::Remove];
+    pub const ALL: [Self; 5] = [
+        Self::Add,
+        Self::Wrap,
+        Self::Unwrap,
+        Self::Remove,
+        Self::Layers,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Add => "Add",
             Self::Wrap => "Wrap",
             Self::Unwrap => "Unwrap",
             Self::Remove => "Remove",
+            Self::Layers => "To all",
         }
     }
     /// The action that it stands for.
@@ -61,6 +69,7 @@ impl Button {
             Self::Wrap => "tree.wrap",
             Self::Unwrap => "tree.unwrap",
             Self::Remove => "tree.remove",
+            Self::Layers => "nest.value-layers",
         }
     }
     pub fn about(self) -> &'static str {
@@ -69,6 +78,7 @@ impl Button {
             Self::Wrap => "Put the chosen devices into a container",
             Self::Unwrap => "Put what is in the container in its place",
             Self::Remove => "Remove the chosen devices",
+            Self::Layers => "Copy the value of the control in focus to all layers",
         }
     }
 }
@@ -288,6 +298,7 @@ impl Studio {
                     Button::Wrap => self.nest_list(Where::Around)?,
                     Button::Unwrap => self.nest_unwrap()?,
                     Button::Remove => self.nest_delete()?,
+                    Button::Layers => self.value_to_layers()?,
                 }
             }
             Part::Strip(i, k) => self.strip_press(i, k, h, x, y)?,

@@ -22,7 +22,13 @@ const NODES: [Node; 7] = [
     Node::Steps,
     Node::Array,
 ];
-const MOVERS: [Mover; 4] = [Mover::Drawn, Mover::Reshape, Mover::Path, Mover::Steps];
+const MOVERS: [Mover; 5] = [
+    Mover::Drawn,
+    Mover::Reshape,
+    Mover::Path,
+    Mover::Steps,
+    Mover::Stack,
+];
 
 fn open(dir: &Path) -> Result<Studio> {
     let mut a = Studio::new(None)?;
@@ -44,6 +50,12 @@ fn with_node(a: &mut Studio, kind: Node) -> Result<()> {
 fn with_mover(a: &mut Studio, kind: Mover) -> Result<()> {
     a.action(Tab(Tab::Tools(PAGE)))?;
     a.sway_new(kind)?;
+    if kind == Mover::Stack {
+        // Its voices lie along a curve only if it is told so.
+        let all = &mut a.now.session.tracks[0].lane.modulation.list;
+        let m = all.last_mut().context("no modulator")?;
+        audio::modulation::spreads::choose(&mut m.params, audio::modulation::spreads::CURVE);
+    }
     a.action(Tab(Tab::Tools(PAGE)))?;
     see(a);
     Ok(())

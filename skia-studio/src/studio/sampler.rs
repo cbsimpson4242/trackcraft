@@ -11,7 +11,7 @@ use super::*;
 use crate::{
     audio::{
         automation::{self as auto, Owner, Param},
-        instruments::{percussion, Own, Way, CHOKES, MUTE, SOLO, UNCHOKED},
+        instruments::{percussion, Own, Way, CHOKES, MUTE, SOLO, UNCHOKED, VALUES},
     },
     session::{
         analysis::{self, Cuts, Pitch, Trigger},
@@ -193,6 +193,11 @@ pub enum Mark {
     Fade,
     Slice(u16),
 }
+impl Heard {
+    pub fn beats(&self) -> f32 {
+        self.beats
+    }
+}
 impl Mark {
     fn name(self) -> String {
         match self {
@@ -263,7 +268,10 @@ impl Mark {
                 };
                 let high = z.marks.get(i + 1).map_or(all, |m| *m).saturating_sub(1);
                 if let Some(m) = z.marks.get_mut(i) {
-                    *m = at.clamp(low, high.max(low));
+                    let was = std::mem::replace(m, at.clamp(low, high.max(low)));
+                    let to = *m;
+                    // Its values go along.
+                    z.carry_worth(was, to);
                 }
             }
         }
@@ -302,6 +310,9 @@ pub enum Part {
     /// The whole sample above the waveform.
     Whole,
     Strip(u8, Fader),
+    /// A slice on the waveform, and one of its values in the list.
+    Cut(u16),
+    Worth(u16, u8),
 }
 impl Part {
     /// Shape of the pointer over it, as the window counts them: an arrow, a
@@ -310,8 +321,8 @@ impl Part {
         match self {
             Self::Map => 0,
             Self::Edge(_, Side::Low | Side::High) | Self::Mark(_) | Self::Root(_) => 2,
-            Self::Edge(..) | Self::Strip(_, Fader::Level) => 3,
-            Self::Strip(_, Fader::Pan) => 2,
+            Self::Edge(..) | Self::Strip(_, Fader::Level) | Self::Cut(_) => 3,
+            Self::Strip(_, Fader::Pan) | Self::Worth(..) => 2,
             Self::Zone(_) => 4,
             Self::Wave => 5,
             _ => 1,
@@ -409,6 +420,8 @@ pub(super) struct State {
     /// Zones that are worked on together, and pitches that were found.
     chosen: Chosen,
     offer: Option<Offer>,
+    /// The slice on show in the list of them.
+    pub cut: super::variants::Cut,
 }
 impl Default for State {
     fn default() -> Self {
@@ -432,6 +445,7 @@ impl Default for State {
             font: None,
             chosen: Chosen::default(),
             offer: None,
+            cut: Default::default(),
         }
     }
 }
@@ -505,6 +519,7 @@ pub struct Sight<'a> {
     pub heard: Option<(f32, u8)>,
     /// Zones that are chosen together.
     pub chosen: &'a [usize],
+    pub cut: super::variants::Cut,
 }
 impl Editor {
     pub(super) fn sight(&self, z: Option<&Zone>, all: u64) -> Sight<'_> {
@@ -523,6 +538,7 @@ impl Editor {
             hit: &s.hit.1,
             heard: s.heard.map(|(t, k)| (t.elapsed().as_secs_f32(), k)),
             chosen: &[],
+            cut: s.cut,
         }
     }
 }
@@ -755,6 +771,7 @@ impl Studio {
                     format!("{known} of {}", all.len())
                 });
                 out.push(tool("Playing", "Find pitches", known, false));
+                out.extend(self.slice_values(&s));
             }
             Page::Mixer => {
                 out.clear();
@@ -766,6 +783,8 @@ impl Studio {
                 let on = chain.is_some();
                 let chain = chain.unwrap_or("Add".into());
                 out.push(tool("Instrument", "Chain", chain, on));
+                let own = if on { "Add device" } else { "Own sound" };
+                out.push(tool("Instrument", "Effects", own, false));
                 let name = format!("Pad {}", s.pad + 1);
                 out.push(tool("Pad strip", "Strip", name, false));
                 for (i, name) in STRIP {
@@ -784,13 +803,14 @@ impl Studio {
         if page == Page::Mixer {
             return match i {
                 0 => self.pad_chain(d),
-                1 => {
+                1 => self.pad_effects(),
+                2 => {
                     self.midi.inst.pad = cycle(pad, PADS, d);
                     self.inst_hear();
                     Ok(())
                 }
                 _ => {
-                    let k = STRIP.get(i - 2).context("Control changed")?.0;
+                    let k = STRIP.get(i - 3).context("Control changed")?.0;
                     let at = crate::audio::instruments::pad_place(pad, k);
                     self.inst_param(i + 2, at, d, fine)
                 }
@@ -868,6 +888,7 @@ impl Studio {
             (Page::Slices, 7) => self.zone_change(zone, "Slices cleared", |z| {
                 z.marks.clear();
                 z.tones.clear();
+                z.tidy_worth();
                 Ok(())
             }),
             (Page::Slices, 9) => {
@@ -890,12 +911,13 @@ impl Studio {
                 Ok(())
             }),
             (Page::Slices, 16) => self.slice_names(),
+            (Page::Slices, 17..) => self.slice_value(i - 17, i + 2, d, fine),
             _ => Ok(()),
         }
     }
     /// The setting behind a control of these pages. `i` counts as above.
     pub(super) fn more_target(&self, s: Shown<'_>, i: usize) -> Option<usize> {
-        let k = STRIP.get(i.checked_sub(2)?)?.0;
+        let k = STRIP.get(i.checked_sub(3)?)?.0;
         (s.page == Page::Mixer).then(|| crate::audio::instruments::pad_place(s.pad, k))
     }
 
@@ -1015,6 +1037,7 @@ impl Studio {
         let count = marks.len() + 1;
         self.zone_change(zone, "", |z| {
             z.marks = marks;
+            z.tidy_worth();
             Ok(())
         })?;
         self.status = format!("{count} slices   •   Lay on keys gives each a key of its own");
@@ -1300,6 +1323,7 @@ impl Studio {
                 self.zone_change(zone, "", |z| match mark {
                     Mark::Slice(i) if (i as usize) < z.marks.len() => {
                         z.marks.remove(i as usize);
+                        z.tidy_worth();
                         Ok(())
                     }
                     Mark::LoopStart | Mark::LoopEnd | Mark::Fade if z.repeat.is_some() => {
@@ -1395,6 +1419,7 @@ impl Studio {
             Part::Wave | Part::Mark(_) => Part::Wave,
             part => part,
         };
+        let rows = self.slice_rows();
         let area = self.picture(area).unwrap_or((x, y, 1., 1.));
         let mut view = (0, 1);
         match part {
@@ -1448,6 +1473,8 @@ impl Studio {
                     _ => {}
                 }
             }
+            Part::Cut(i) => self.slice_press(i as usize, None),
+            Part::Worth(i, _) => self.slice_press(i as usize, rows.map(|r| *r.start())),
             Part::Map => return Ok(()),
         }
         self.midi.inst.more.drag = Some(Drag {
@@ -1546,6 +1573,24 @@ impl Studio {
                 self.midi.inst.more.preview = Some(p);
                 return Ok(());
             }
+            Part::Cut(i) | Part::Worth(i, _) => {
+                let zone = self.midi.inst.zone.min(p.zones.len() - 1);
+                let z = &mut p.zones[zone];
+                let (which, by) = match d.part {
+                    Part::Worth(_, which) => (which as usize, (x - d.from.0) / d.area.2.max(1.)),
+                    // From the lowest to the highest over the picture.
+                    _ => {
+                        let which = self.midi.inst.more.cut.which % VALUES;
+                        (which, (d.from.1 - y) / d.area.3.max(1.))
+                    }
+                };
+                let by = if self.midi.roll.mods.ctrl { by / 5. } else { by };
+                let next = z.worth(i as usize)[which] + 2. * by;
+                z.set_worth(i as usize, which, (next * 100.).round() / 100.);
+                self.midi.inst.more.preview = Some(p);
+                self.slice_said();
+                return Ok(());
+            }
             _ => return Ok(()),
         }
         self.midi.inst.more.preview = Some(p);
@@ -1592,12 +1637,37 @@ impl Studio {
                 self.inst_hear();
                 Ok(())
             }
+            Part::Cut(i) | Part::Worth(i, _) => {
+                let which = match part {
+                    Part::Worth(_, which) => which as usize,
+                    _ => self.midi.inst.more.cut.which % VALUES,
+                };
+                self.slice_press(i as usize, None);
+                let zone = self.midi.inst.zone;
+                self.zone_change(zone, "Back to zero", |z| {
+                    z.set_worth(i as usize, which, 0.);
+                    Ok(())
+                })
+            }
             _ => Ok(()),
         }
+    }
+    /// The rows of the list of slices that are on show.
+    fn slice_rows(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        let rows = self.hits.iter().filter_map(|h| match h.action {
+            Action::Sampler(Part::Worth(i, _)) => Some(i as usize),
+            _ => None,
+        });
+        let (first, last) = (rows.clone().min()?, rows.max()?);
+        Some(first..=last)
     }
     /// Zoom and scroll the waveform. False elsewhere.
     pub(in crate::studio) fn more_wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> bool {
         let over = self.hit(x, y).map(|h| h.action);
+        if let (Some(Action::Sampler(Part::Worth(..))), Some(rows)) = (over, self.slice_rows()) {
+            self.slice_scroll(rows, up);
+            return true;
+        }
         if !matches!(
             over,
             Some(Action::Sampler(Part::Wave | Part::Mark(_) | Part::Whole))

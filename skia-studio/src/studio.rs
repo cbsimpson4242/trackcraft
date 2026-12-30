@@ -160,7 +160,7 @@ pub mod windows;
 #[path = "studio/wires.rs"]
 mod wires;
 pub use midi::{
-    instrument::{sampler, Page as InstrumentPage, Shown},
+    instrument::{sampler, variants, Page as InstrumentPage, Shown},
     notefx::Change,
     notefx::{lane_name, NoteDevice},
 };

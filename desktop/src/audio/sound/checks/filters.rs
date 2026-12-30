@@ -260,3 +260,56 @@ fn an_envelope_can_come_from_the_side_chain() {
     };
     assert!(run(1.) > 30. * run(0.));
 }
+
+/// Each filter of the pair can be one of three characters in the place of its
+/// type, comes in without a click, and is drawn as it sounds.
+#[test]
+fn a_pair_has_three_characters() {
+    let pair = |set: &[(&str, f32)]| patch(vec![named(Kind::FilterPair, set)]);
+    let set = |c: f32, edge: f32| {
+        [
+            ("1 Type", 0.),
+            ("1 Cutoff", 1500.),
+            ("1 Resonance", 0.5),
+            ("1 Character", c),
+            ("1 Edge", edge),
+            ("2 Type", 2.),
+            ("2 Cutoff", 200.),
+        ]
+    };
+    for c in 1..4 {
+        for edge in [0., 0.4, 1.] {
+            let p = pair(&set(c as f32, edge));
+            let q = p.modules[0].params.clone();
+            for hz in [100., 400., 1000., 2000., 6000.] {
+                let (got, want) = (quiet(&p, hz as f32), filters::pair_db(&q, hz));
+                assert!((got - want).abs() < 0.5, "{c} {edge} {hz}: {got} {want}");
+            }
+        }
+    }
+    // Without a character the edge does nothing, and the type takes no part
+    // with one.
+    let x = noise(3000);
+    let play = |set: &[(&str, f32)]| render(&pair(set), &x);
+    assert_eq!(play(&[]), play(&[("1 Edge", 0.9), ("2 Edge", 0.1)]));
+    let fizz = |kind: f32| play(&[("1 Character", 1.), ("1 Type", kind)]);
+    assert_eq!(fizz(0.), fizz(5.));
+    // Silence stays silence, at every setting.
+    let still = vec![0.; 4000];
+    for c in 1..4 {
+        let all = [("1 Character", c as f32), ("1 Resonance", 1.), ("1 Drive", 36.), ("1 Edge", 1.)];
+        assert_eq!(render(&pair(&all), &still), still);
+        assert!(render(&pair(&all), &x).iter().all(|y| y.abs() < 16.));
+    }
+    let mut rack = Rack::new(&pair(&[("1 Cutoff", 2000.)]), 120).unwrap();
+    let mut y = sine(300., 0.1, 48000);
+    for (i, b) in y.chunks_mut(512).enumerate() {
+        if i > 20 && i % 10 == 0 {
+            rack.set(0, filters::character(0), (i / 10 % 4) as f32);
+        }
+        rack.process(b, i as u64 * 256);
+    }
+    let left: Vec<f32> = y.iter().step_by(2).skip(4000).copied().collect();
+    let jump = left.windows(2).map(|w| (w[0] - w[1]).abs());
+    assert!(jump.fold(0f32, f32::max) < 0.04);
+}

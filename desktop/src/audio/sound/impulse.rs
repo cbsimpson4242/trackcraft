@@ -9,6 +9,10 @@ use super::{
 use serde::{de::Error, Deserializer, Serializer};
 use std::sync::{Mutex, Weak};
 
+#[path = "impulse/spaces.rs"]
+mod spaces;
+pub use spaces::SPACES;
+
 /// Longest impulse taken from a file, in frames, and after stretching.
 pub const LONGEST: usize = RATE as usize * 10;
 const STRETCHED: usize = RATE as usize * 20;
@@ -32,6 +36,8 @@ const PATHS: &[&str] = &["Auto", "Two", "Four"];
 const LATER: usize = 12;
 pub(super) const FADE: usize = 6;
 pub(super) const BEND: usize = LATER + 3;
+/// More spaces, one of which takes the place of the impulse.
+pub const SPACE: usize = LATER + 5;
 
 pub(super) const SPECS: &[Spec] = &[
     lin("Mix", 0., 1., 0.3, Percent),
@@ -51,6 +57,7 @@ pub(super) const SPECS: &[Spec] = &[
     lin("Fade in", 0., 1., 0., Percent).fixed().later(),
     lin("Fade bend", -1., 1., 0., Percent).fixed().later(),
     lin("Fade out", 0., 1., 0., Percent).fixed().later(),
+    pick("Space", SPACES, 0).fixed().later(),
 ];
 
 /// A recording of a space: interleaved stereo at the engine's rate.
@@ -242,7 +249,12 @@ pub fn shape(m: &Module) -> Vec<f32> {
 pub fn shapes(m: &Module) -> (Vec<f32>, Option<Vec<f32>>) {
     let which = choice(m.params[1]);
     let paths = choice(m.params[LATER]);
+    let space = choice(m.params[SPACE]);
     let (mut own, mut cross) = match &m.impulse {
+        _ if space > 0 => {
+            let make = |pair| form(&air(spaces::make(space - 1, pair)), m);
+            (make(0), (paths == 2).then(|| make(1)))
+        }
         Some(i) if which == FILE => {
             let cross = match (&i.cross, paths) {
                 (Some(x), 0 | 2) => Some(form(x, m)),
@@ -536,7 +548,8 @@ static KNOWN: Mutex<Vec<Known>> = Mutex::new(vec![]);
 fn kernel(m: &Module) -> Arc<Kernels> {
     let used = m.params[1..7].iter().chain(&m.params[LATER..]);
     let key: Vec<u32> = used.map(|v| v.to_bits()).collect();
-    let file = m.impulse.as_ref().filter(|_| choice(m.params[1]) == FILE);
+    let own = choice(m.params[1]) == FILE && choice(m.params[SPACE]) == 0;
+    let file = m.impulse.as_ref().filter(|_| own);
     let file = file.map(|i| i.pcm.clone());
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     known.retain(|k| k.2.strong_count() > 0);

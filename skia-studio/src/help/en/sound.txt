@@ -60,7 +60,7 @@ Every device has factory settings under “Preset”. They are good places to st
 title: Plug-in pages
 see: panel.plugin-approval, page.sound, page.mix, page.automation, page.remotes
 Hosted CLAP and VST3 plug-ins on a track or bus: their parameters, presets, latency and connections, and the way to their own windows.
-Plug-ins run outside of this program, at first each in a process of its own. If one crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the sound it had. <plugin.bring-back> does this for all that have stopped. Under “This plug-in” several can share a process, which saves memory; a crash then takes all of them along.
+Plug-ins run outside of this program, at first each in a process of its own. If one crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the sound it had. <plugin.bring-back> does this for all that have stopped. Under “This plug-in” several can share a process, which saves memory; a crash then takes all of them along. They can share it with all others, with those of the same track, or with those of the same maker.
 “Page” steps through what there is about a plug-in: the plug-in as a whole, its parameters by eights, its connections, its process and window, its ports, its programs and its messages.
 On Wayland most plug-ins need XWayland for their window. Where that is missing, the button says so, and the parameters here still work.
 Turn a knob in the plug-in’s own window, and “Last touched” finds the same parameter here, so that you can automate or learn it. “Parameter menu” has more for it, such as its [page.lanes|lane] in the arrangement. Lanes and learned controls work for every parameter, also in a container. A plug-in that makes notes can be recorded to a new track.
@@ -69,6 +69,7 @@ Some CLAP instruments let a setting move for one note alone. Modulators that fol
 “Stacked voices” starts several voices for each note, where the plug-in can play one key more than once.
 ## Finding plug-ins
 <plugin.list> shows the plug-ins of this computer. New ones are looked for with <plugin.look>, and at every start if you turn that on. To learn about a plug-in it is run once, with your permissions, so only keep plug-ins that you trust in those folders. What does not work is listed under <plugin.troubles> and is left alone until its file changes.
+Many plug-ins are installed twice, as CLAP and as VST3. <plugin.format> steps through three choices: list both, only the CLAP one, or only the VST3 one. Once there is such a plug-in, the same is at the end of the list as “Plug-ins in two formats”. They count as the same plug-in if name, maker and kind agree. A plug-in that has one format alone always stays on the list, and so does the other format if the preferred one does not work. Projects keep the format that they were made with.
 ## Presets and programs
 “All presets” lists the presets that the plug-in brings along, where it tells of them. Once they have been listed here, the [page.browser|browser] has them as well and can load the plug-in with one of them. “All programs” does the same for plug-ins with lists of programs.
 ## Exclusive messages
@@ -76,7 +77,7 @@ Some plug-ins that stand for a hardware device speak with exclusive MIDI message
 ## Its window
 “Opens as” chooses between the plug-in’s own window and the parameters on this page. “Keys” says who gets play, stop, record and loop while the window of a plug-in has the keyboard. “In front” keeps such windows in front of the program on X11. On Wayland that is not possible; see [page.display-system|what can be done there].
 ! plugin.page plugin.window plugin.controls plugin.reload plugin.bypass plugin.next-preset plugin.previous-preset plugin.outputs plugin.record plugin.mix
-! plugin.list plugin.look plugin.look-at-start plugin.troubles plugin.folders plugin.add-folder plugin.bring-back
+! plugin.list plugin.look plugin.look-at-start plugin.format plugin.troubles plugin.folders plugin.add-folder plugin.bring-back
 ! plugin.presets plugin.programs plugin.menu plugin.parameter-menu plugin.send-message
 
 # panel.plugin-approval
@@ -107,6 +108,8 @@ Drop audio files on the page, or use “Add sample”. Files whose names contain
 In the waveform, drag the start, the end, the loop and the cuts. A click places the cursor, and many actions work there. “Snap” keeps markers on places where the wave crosses zero, which avoids clicks.
 “Find pitch” listens to a zone and shows its key and how many cents it is off. Nothing changes until you press it again. The card “Together” of the map does the same for all zones, or for those you choose there with Ctrl and a click.
 Slices can begin at attacks, on beats, in equal parts, or where a sung or played line goes to another note. “Plays” on that page then says which slice a note plays: by key, by velocity, by the knob “Slice”, in turn or at random. With “In tune” a slice with a known pitch follows the keys.
+Each slice has three values of its own, “Value 1” to “Value 3”, which the modulator [modulator.Slice|Slice values] hands to the notes that play it. Drag them in the list, or drag a slice on the waveform up and down; “On wave” says which of the three that sets. With keys, choose the “Slice” and then turn its values. A right click sets one back to zero. The values belong to the cut before the slice and move with it.
+“Files together” decides what becomes of several files that you drop at once on a zone. “Apart” gives each a zone of its own. “In turn” and “At random” put them beside the zone under the pointer, on the same keys, and each note plays one of them all. “Add variant” chooses one more file, and “Chosen” changes between the two ways later.
 Zones with the same “Shared group” have a level, a tuning and an envelope in common. The knob “Select” of the zone groups chooses which groups play.
 A clip in the arrangement can become a sampler as well: in its audio editor, <audio.sampler> cuts it at its attacks and <audio.sampler-grid> on the grid. A track whose notes play live is bounced first, if you agree. The new zones can be cut again here, at the notes of a line for example.
 Files in the SFZ and SF2 formats bring all their zones along. A sampler can have up to 1024 zones.
@@ -120,7 +123,8 @@ title: Pads and pad mixer
 see: page.instruments, instrument.Drums, page.piano, page.sampler
 The pads of the drum machine in banks of sixteen, and a mixer with a strip for each of them. Every pad plays a drum voice or a sample.
 Click a pad to hear and choose it. Drop a sample on a pad to use it there. “Sound” chooses the drum voice, and the knobs under Character shape it; each voice has knobs of its own.
-Pads with the same choke group cut each other off, as an open and a closed hi-hat do. The pad mixer sets level, pan, mute and solo of the pads without touching the notes. In the piano roll, the drum view shows a row for each pad.
+A pad can hold several samples. Set “Files together” to “In turn” or “At random” and drop the files on it at once: each hit then plays the next one, or any. “Apart” puts them on one pad after the other instead. “Add variant” adds a single file, a right click there takes the last one away, and “Chosen” changes how a hit picks its sample.
+Pads with the same choke group cut each other off, as an open and a closed hi-hat do. The pad mixer sets level, pan, mute and solo of the pads without touching the notes. “Effects” there puts devices behind the sound of one pad. In the piano roll, the drum view shows a row for each pad.
 
 # page.modular
 title: Patch canvas

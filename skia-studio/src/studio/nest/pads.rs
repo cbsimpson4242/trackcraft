@@ -5,7 +5,9 @@ use super::{
     tree::{cell_name, Row},
     *,
 };
-use crate::session::rig::Kind;
+use crate::{audio::instruments, session::rig::Kind};
+
+const NO_KIT: &str = "Open a drum machine and choose a pad first";
 
 impl Studio {
     /// The chain that plays instead of a pad on show, by its address.
@@ -73,6 +75,35 @@ impl Studio {
         })?;
         self.status = format!("Pad {n} plays its own sound again   •   Ctrl+Z to undo");
         Ok(())
+    }
+    /// Put devices behind the sound that the pad has: its chain begins with a
+    /// drum machine that plays this pad alone. If it has a chain, that is asked
+    /// for a device.
+    pub(in crate::studio) fn pad_effects(&mut self) -> Result<()> {
+        let (pad, way) = (self.midi.inst.pad, self.way());
+        if self.pad_cell(pad).is_none() {
+            let n = pad + 1;
+            let s = self.inst().context(NO_KIT)?;
+            ensure!(s.patch.kind == instruments::Kind::Drums, NO_KIT);
+            let own = s.patch.lone_pad(pad);
+            let own = own.with_context(|| format!("Pad {n} has no sound yet"))?;
+            self.nest_change(&format!("Effects on pad {n}"), |t, _| {
+                let id = t.add_pad(way, pad)?;
+                let home = way.then(id);
+                let l = t.lane.within_mut(home.path());
+                let l = l.context("This chain is gone")?;
+                let q = l.sequence.as_mut().context(NO_KIT)?;
+                q.play_with(own);
+                Ok(None)
+            })?;
+        }
+        self.pad_fill()
+    }
+    /// Why the chosen pad cannot have effects.
+    pub(in crate::studio) fn padless(&self) -> Option<&'static str> {
+        let kit = self.inst();
+        let kit = kit.filter(|s| s.patch.kind == instruments::Kind::Drums);
+        kit.is_none().then_some(NO_KIT)
     }
     /// Search for a device to put into the chain of the pad.
     pub(in crate::studio) fn pad_fill(&mut self) -> Result<()> {

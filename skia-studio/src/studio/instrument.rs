@@ -24,6 +24,8 @@ use crate::{
 use std::sync::Arc;
 #[path = "sampler.rs"]
 pub mod sampler;
+#[path = "variants.rs"]
+pub mod variants;
 #[path = "waves.rs"]
 pub(in crate::studio) mod waves;
 
@@ -200,6 +202,8 @@ enum Target {
     Sound,
     /// The same, on a new track.
     Track,
+    /// Variants of a pad or zone.
+    Join(variants::Joins),
 }
 struct Job {
     worker: JoinHandle<Result<sampler::Done>>,
@@ -225,6 +229,8 @@ pub(in crate::studio) struct Editor {
     waiting: Vec<(PathBuf, Target)>,
     /// The file that is read now, if it holds several samples.
     file: Option<PathBuf>,
+    /// What files that are dropped together become, of `variants::SEVERAL`.
+    several: usize,
     /// The pictures of zones and pads.
     more: sampler::State,
     pub waves: waves::State,
@@ -372,6 +378,29 @@ fn add_zones(
         patch.zones.push(z);
     }
     Ok(())
+}
+/// Let a pad play a whole sample, open and as it was recorded.
+fn put_sample(p: &mut Patch, bank: &mut Bank, pad: usize, heard: sampler::Heard) {
+    let at = |i: usize| crate::audio::instruments::pad_place(pad, i);
+    for (i, x) in [
+        (0, SAMPLE as f32),
+        (1, 0.),
+        (2, 1e9),
+        (3, 100.),
+        (4, 0.),
+        (11, 0.),
+        (crate::audio::instruments::MODEL, 0.),
+        (crate::audio::instruments::LATER, 0.),
+        (crate::audio::instruments::LATEST, 0.),
+    ] {
+        p.put(at(i), x);
+    }
+    *p.pad_mut(pad) = crate::audio::instruments::Pad {
+        name: heard.name,
+        sample: Some(bank.len() as u16),
+        ..Default::default()
+    };
+    bank.push(heard.media);
 }
 /// Lay the zones out again from their names.
 fn remap(patch: &mut Patch) {
@@ -569,6 +598,7 @@ impl Studio {
                     out.push(tool("Level", name, show(i), changed(i)));
                 }
                 out.push(tool("Level", "Clear pad", "", false));
+                out.extend(self.variants_tools(&s));
             }
             Page::Zones => {
                 out.push(tool("Instrument", "Add sample", load, loading));
@@ -683,6 +713,7 @@ impl Studio {
                     once,
                 ));
                 out.push(tool("Loop", "Listen", "", false));
+                out.extend(self.variants_tools(&s));
             }
             Page::Presets => {
                 out.push(tool("Instrument", "Reset", "Defaults", false));
@@ -742,7 +773,7 @@ impl Studio {
             out.extend((0..layout.len()).filter(|&i| {
                 let id = layout.id(i);
                 let here = id.split_once('.').is_some_and(|(a, _)| a == *prefix);
-                here && id != "hit.later" && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
+                here && !["hit.later", "hit.latest"].contains(&&*id) && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
             }));
         }
         out
@@ -1083,8 +1114,9 @@ impl Studio {
             (Page::Settings(_), _) => {
                 let at = self.inst_setting(s, i)?;
                 let layout = kind.layout();
-                // The one of the two that names the drum now.
+                // The one of the three that names the drum now.
                 let at = match kind == Kind::Drum && layout.id(at) == "hit.model" {
+                    true if s.patch.get("hit.latest") > Some(0.) => layout.find("hit.latest")?,
                     true if s.patch.get("hit.later") > Some(0.) => layout.find("hit.later")?,
                     _ => at,
                 };
@@ -1092,9 +1124,9 @@ impl Studio {
             }
             (Page::Waves, _) => self.waves_target(s, i.checked_sub(2)?)?,
             (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => {
-                use crate::audio::instruments::{LATER, MODEL};
-                let later = s.patch.at(at(LATER)) > 0.;
-                at(if later { LATER } else { MODEL })
+                use crate::audio::instruments::{LATER, LATEST, MODEL};
+                let on = |k: &usize| s.patch.at(at(*k)) > 0.;
+                at([LATEST, LATER].into_iter().find(on).unwrap_or(MODEL))
             }
             (Page::Pads, 14..=19) if s.patch.pad_model(s.pad) > 0 => {
                 let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
@@ -1141,7 +1173,7 @@ impl Studio {
                 "It reads a table of the project. The Wavetables page changes it"
             );
             let next = param.turn(p.at(k), d, fine);
-            if p.kind == Kind::Drum && ["hit.model", "hit.later"].contains(&&*id) {
+            if p.kind == Kind::Drum && ["hit.model", "hit.later", "hit.latest"].contains(&&*id) {
                 // Another drum comes with its knobs where they usually stand.
                 p.dress_alone(cycle(p.alone() - 1, NAMES.len() - 1, d) + 1);
                 said = format!("Sound   •   {}", NAMES[p.alone()]);
@@ -1156,6 +1188,11 @@ impl Studio {
     }
     fn inst_pads(&mut self, i: usize, d: i32, fine: bool, pad: usize) -> Result<()> {
         let at = |i: usize| crate::audio::instruments::pad_place(pad, i);
+        // The card of variants comes last. A drum voice has two more knobs.
+        let voice = self.inst().is_some_and(|s| s.patch.pad_model(pad) > 0);
+        if let Some(k) = i.checked_sub(if voice { 26 } else { 24 }) {
+            return self.variants_page(k, i, d);
+        }
         match i {
             3..=5 => self.inst_param(i, i - 3, d, fine),
             6 | 7 => {
@@ -1177,7 +1214,7 @@ impl Studio {
             }
             9 => self.inst_param(i, at(9), d, fine),
             10 if d < 0 => self.patch_edit("Sample removed from this pad", |p, _| {
-                p.pad_mut(pad).sample = None;
+                p.pad_mut(pad).play(&[], false);
                 if p.pad_model(pad) == 0 && p.at(at(0)) as usize == SAMPLE {
                     p.put(at(0), 0.);
                     p.pad_mut(pad).name.clear();
@@ -1275,6 +1312,7 @@ impl Studio {
                 self.inst_listen();
                 return Ok(());
             }
+            24.. => return self.variants_page(i - 24, i, d),
             _ => {}
         }
         let t = &self.now.session.tracks[self.now.track];
@@ -1423,6 +1461,7 @@ impl Studio {
             Target::Pad(i) => format!("Choose a sample for pad {}", i + 1),
             Target::Zones => "Choose a sample to add".into(),
             Target::Folder => "Choose any sample. Its whole folder is loaded".into(),
+            Target::Join(_) => "Choose a sample to play in turn with what is there".into(),
             Target::Sound | Target::Track => "Choose a file with several samples".into(),
         };
         Ok(())
@@ -1440,11 +1479,23 @@ impl Studio {
             (Some(Target::Pad(_)), _) if several => return Ok(false),
             (Some(_), _) if several => Target::Sound,
             (Some(t), _) => t,
-            (None, Some((Page::Pads | Page::Mixer, pad))) if !several => match self.hover {
-                Some(Action::Cell(i)) if i < PADS => Target::Pad(i),
-                Some(Action::Sampler(sampler::Part::Strip(i, _))) => Target::Pad(i as usize),
-                _ => Target::Pad(pad),
-            },
+            (None, Some((page, pad))) if !several && !path.is_dir() => {
+                let over = match self.hover {
+                    Some(Action::Cell(i)) if i < PADS => i,
+                    Some(Action::Sampler(sampler::Part::Strip(i, _))) => i as usize,
+                    _ => pad,
+                };
+                match (self.joins(page, over), page) {
+                    (Some(to), _) => Target::Join(to),
+                    (None, Page::Pads | Page::Mixer) => Target::Pad(over),
+                    (
+                        None,
+                        Page::Zones | Page::Map | Page::Wave | Page::Setup | Page::Slices,
+                    ) => Target::Zones,
+                    _ => return Ok(false),
+                }
+            }
+            (None, Some((Page::Pads | Page::Mixer, pad))) if !several => Target::Pad(pad),
             (None, Some(_)) if several && self.inst_kind() == Some(Kind::Sampler) => Target::Sound,
             // Anywhere else it makes a track of its own.
             _ if several => Target::Track,
@@ -1454,7 +1505,7 @@ impl Studio {
             ) => Target::Zones,
             _ => return Ok(false),
         };
-        let folder = path.is_dir() && !matches!(target, Target::Pad(_));
+        let folder = path.is_dir() && !matches!(target, Target::Pad(_) | Target::Join(_));
         if !audio_file(path) && !folder && !several {
             return Ok(false);
         }
@@ -1464,7 +1515,7 @@ impl Studio {
             (Target::Pad(_), Some((_, Target::Pad(i)))) => Target::Pad((i + 1).min(PADS - 1)),
             (target, _) => target,
         };
-        if !matches!(target, Target::Zones | Target::Pad(_)) {
+        if !matches!(target, Target::Zones | Target::Pad(_) | Target::Join(_)) {
             ensure!(!self.midi.inst.loading(), "Wait for the last samples");
         }
         self.midi.inst.waiting.push((path.to_owned(), target));
@@ -1493,6 +1544,10 @@ impl Studio {
         let target = e.waiting[0].1;
         let count = match target {
             Target::Zones => e.waiting.iter().take_while(|w| w.1 == target).count(),
+            Target::Join(first) => {
+                let mine = |t: Target| matches!(t, Target::Join(j) if j.with(first));
+                e.waiting.iter().take_while(|w| mine(w.1)).count()
+            }
             _ => 1,
         };
         let files: Vec<PathBuf> = e.waiting.drain(..count).map(|w| w.0).collect();
@@ -1552,6 +1607,7 @@ impl Studio {
         };
         let wanted = match job.target {
             Target::Pad(_) => Kind::Drums,
+            Target::Join(to) => to.kind(),
             _ => Kind::Sampler,
         };
         ensure!(
@@ -1568,32 +1624,13 @@ impl Studio {
                 self.inst_edit("", |seq, bank| {
                     let p = seq.patch.as_deref_mut().context("Choose an instrument")?;
                     let heard = loaded.into_iter().next().context("No sample")?;
-                    let sampler::Heard { name, media, .. } = heard;
-                    let at = |i: usize| crate::audio::instruments::pad_place(pad, i);
-                    // The whole sample, open and as it was recorded.
-                    for (i, x) in [
-                        (0, SAMPLE as f32),
-                        (1, 0.),
-                        (2, 1e9),
-                        (3, 100.),
-                        (4, 0.),
-                        (11, 0.),
-                        (crate::audio::instruments::MODEL, 0.),
-                        (crate::audio::instruments::LATER, 0.),
-                    ] {
-                        p.put(at(i), x);
-                    }
-                    *p.pad_mut(pad) = crate::audio::instruments::Pad {
-                        name,
-                        sample: Some(bank.len() as u16),
-                        off: false,
-                    };
-                    bank.push(media);
+                    put_sample(p, bank, pad, heard);
                     Ok(())
                 })?;
                 self.midi.inst.pad = pad;
                 self.status = format!("Sample on pad {}", pad + 1);
             }
+            Target::Join(to) => self.variants_take(to, loaded)?,
             target => {
                 let all = target == Target::Folder;
                 let sure: Vec<_> = loaded.iter().filter_map(|h| h.pitch).collect();
@@ -1755,8 +1792,14 @@ mod tests {
                 for (i, t) in tools.iter().enumerate() {
                     // Files are tested against private folders.
                     let files = shown == Page::Presets && ["Save", "Load"].contains(&&*t.label);
-                    let browse = ["Load sample", "Add sample", "Add folder", "Load file"]
-                        .contains(&&*t.label);
+                    let browse = [
+                        "Load sample",
+                        "Add sample",
+                        "Add variant",
+                        "Add folder",
+                        "Load file",
+                    ]
+                    .contains(&&*t.label);
                     // This one has a test of its own.
                     let patch = t.label == "To a patch";
                     if files || patch || (browse && i > 0) || i == 1 {
@@ -1770,10 +1813,10 @@ mod tests {
                     }
                 }
             }
-            // Every setting has its place on one of the pages. Two of a drum
+            // Every setting has its place on one of the pages. Three of a drum
             // choose its sound together, in one place.
             if kind != Kind::Drums {
-                let two = usize::from(kind == Kind::Drum);
+                let two = 2 * usize::from(kind == Kind::Drum);
                 assert_eq!(seen.len() + two, kind.layout().len(), "{kind:?}");
             }
         }

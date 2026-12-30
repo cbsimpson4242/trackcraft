@@ -150,7 +150,8 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         (
             Sheet::Instrument,
             "Instrument" | "Keys" | "Range" | "Loop" | "Marker" | "Playing" | "Blend" | "Choke"
-            | "Own envelope" | "Cut" | "To keys" | "Together" | "Sampler file",
+            | "Own envelope" | "Cut" | "To keys" | "Together" | "Sampler file" | "Slice values"
+            | "Variants",
             _,
         ) => "page.sampler",
         (Sheet::Instrument, ..) => return None,

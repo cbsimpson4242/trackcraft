@@ -175,6 +175,7 @@ fn moved(kind: modulation::Kind, p: &[f32]) -> Vec<f32> {
                 touch: [0.3, -0.2],
                 lift: Some(0.4),
                 stack: [0, 1],
+                slice: [0.; 3],
             };
             s.strike(kind, p, &note, 5);
         }

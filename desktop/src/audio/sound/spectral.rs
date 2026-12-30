@@ -20,8 +20,9 @@ const fn window(default: usize) -> Spec {
 fn size(p: f32) -> usize {
     1024 << choice(p).min(3)
 }
-/// Most parts any split has.
+/// Parts of a split by frequency from the start, and the most it can have.
 pub const PARTS: usize = 4;
+pub const MOST: usize = 8;
 
 pub(super) const FREQ: &[Spec] = &[
     MIX,
@@ -33,7 +34,20 @@ pub(super) const FREQ: &[Spec] = &[
     pick("Bands", BANDS, 0).later(),
     lin("Place", 0., PARTS as f32, 0., Number).later(),
     lin("Move", -8., 8., 0., Number).later(),
+    pick("Chains", CHAINS, 0).later(),
+    log("Cross 4", 400., 20000., 7000., Hz).later(),
+    log("Cross 5", 400., 20000., 9000., Hz).later(),
+    log("Cross 6", 400., 20000., 11500., Hz).later(),
+    log("Cross 7", 400., 20000., 15000., Hz).later(),
 ];
+/// How many chains there are to share the bands.
+const CHAINS: &[&str] = &["4", "5", "6", "7", "8"];
+const HOW_MANY: usize = 9;
+/// Where the borders above the third one are set.
+pub const UPPER: usize = 10;
+pub fn chains(p: &[f32]) -> usize {
+    PARTS + choice(p[HOW_MANY]).min(MOST - PARTS)
+}
 /// How many bands take turns at the outputs.
 const BANDS: &[&str] = &["4", "8", "12", "16", "24", "32"];
 const COUNTS: [usize; 6] = [4, 8, 12, 16, 24, 32];
@@ -56,6 +70,12 @@ pub(super) const TRANSIENT: &[Spec] = &[
     lin("Balance", -1., 1., 0., Number),
     lin("Sharpness", 0., 1., 0.5, Percent),
     pick("Window", &["512", "1024", "2048"], 1).fixed(),
+    // What `parted.rs` does with them stands there.
+    lin("Look-ahead", 0., 50., 0., Ms).fixed().later(),
+    lin("Hold", 0., 500., 0., Ms).later(),
+    lin("Low sense", -1., 1., 0., Percent).later(),
+    lin("Mid sense", -1., 1., 0., Percent).later(),
+    lin("High sense", -1., 1., 0., Percent).later(),
 ];
 pub(super) const LOUD: &[Spec] = &[
     MIX,
@@ -92,7 +112,7 @@ pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
         // Half the median waits for frames to come.
         Kind::TransientSplit => {
             let n = 512 << choice(last).min(2);
-            n + WAIT * n / 4
+            n + (WAIT + parted::ahead(p, n / 4)) * n / 4
         }
         Kind::Freeze => 1024 << choice(last).min(4),
         Kind::PitchPlus => 1024 << choice(last).min(2),
@@ -218,7 +238,9 @@ pub(super) struct Splitter {
     past: Vec<[Box<[f32]>; 3]>,
     head: usize,
     ready: bool,
-    tuned: [f32; 6],
+    tuned: [f32; 11],
+    /// What the split of hits and tones does besides.
+    pub hits: Option<Box<parted::Hits>>,
     /// Pitch found in the last frame, in bins, and how sure it is.
     pub pitch: [f32; 2],
 }
@@ -239,11 +261,9 @@ impl Splitter {
         for (k, v) in octaves.iter_mut().enumerate() {
             *v = (k.max(1) as f32 * RATE / n as f32).log2();
         }
-        let past = if kind == Kind::TransientSplit {
-            SPAN
-        } else {
-            0
-        };
+        let hits = (kind == Kind::TransientSplit).then(|| Box::new(parted::Hits::new(n, p)));
+        // Those it judges by, and those that wait for hits after them.
+        let past = hits.as_ref().map_or(0, |h| SPAN + h.waits());
         Self {
             kind,
             frames: Frames::new(n, 4, 1, parts - 1),
@@ -265,7 +285,8 @@ impl Splitter {
                 .collect(),
             head: 0,
             ready: false,
-            tuned: [0.; 6],
+            tuned: [0.; 11],
+            hits,
             pitch: [0.; 2],
         }
     }
@@ -283,9 +304,9 @@ impl Splitter {
         self.speed = speed;
     }
     /// Write the parts of `buf` to `out`. Their sum is the delayed input.
-    pub fn run(&mut self, p: &[f32], buf: &[f32], out: &mut [Buf; PARTS]) {
+    pub fn run(&mut self, p: &[f32], buf: &[f32], out: &mut [Buf; MOST]) {
         for (i, f) in buf.chunks_exact(2).enumerate() {
-            let mut y = [[0f32; 2]; PARTS];
+            let mut y = [[0f32; 2]; MOST];
             let full = self.frames.step([f[0], f[1]], &mut y[..self.parts - 1]);
             let mut rest = [f[0], f[1]];
             self.dry.run(&mut rest);
@@ -327,10 +348,10 @@ impl Splitter {
             }
         }
         self.ready = true;
-        let used = if self.kind == Kind::FreqSplit || three(self.kind, p) {
-            self.parts - 1
-        } else {
-            self.rest
+        let used = match self.kind {
+            Kind::FreqSplit => chains(p) - 1,
+            kind if three(kind, p) => self.parts - 1,
+            _ => self.rest,
         };
         for part in 0..used {
             let mask = &self.masks[part];
@@ -350,27 +371,32 @@ impl Splitter {
         }
     }
     fn by_frequency(&mut self, p: &[f32]) {
-        self.moved = (self.moved + self.speed * self.frames.hop as f64).rem_euclid(PARTS as f64);
+        let count = chains(p);
+        self.moved = (self.moved + self.speed * self.frames.hop as f64).rem_euclid(count as f64);
         let place = self.moved as f32 + p[DEALT + 1];
-        let now = [p[1], p[2], p[3], p[4], p[DEALT], place];
+        let mut now = [p[1], p[2], p[3], p[4], p[DEALT], place, count as f32, 0., 0., 0., 0.];
+        now[7..].copy_from_slice(&p[UPPER..UPPER + 4]);
         if self.tuned == now {
             return;
         }
         self.tuned = now;
+        // The last of the first four is what the others leave.
+        let parts = (0..count).filter(|i| *i != self.rest);
         if let Some(deal) = Deal::new(p, place) {
             for (k, octave) in self.octaves.iter().enumerate() {
                 let shares = deal.shares(*octave);
-                for (mask, share) in self.masks.iter_mut().zip(shares) {
-                    mask[k] = share;
+                for (mask, part) in self.masks.iter_mut().zip(parts.clone()) {
+                    mask[k] = shares[part];
                 }
             }
             return;
         }
         let f = crossings(p);
+        let f = &f[..count - 1];
         let bin = RATE / self.frames.n as f32;
         for k in 0..self.bins {
-            for (i, mask) in self.masks.iter_mut().enumerate() {
-                mask[k] = share(k as f32 * bin, i, &f, p[4]);
+            for (mask, i) in self.masks.iter_mut().zip(parts.clone()) {
+                mask[k] = share(k as f32 * bin, i, f, p[4]);
             }
         }
     }
@@ -491,14 +517,16 @@ impl Splitter {
     }
     fn by_steadiness(&mut self, p: &[f32]) {
         // Store this frame, then judge the one in the middle of the span.
-        self.head = (self.head + 1) % SPAN;
+        let count = self.past.len();
+        self.head = (self.head + 1) % count;
         let slot = &mut self.past[self.head];
         slot[0].copy_from_slice(&self.re);
         slot[1].copy_from_slice(&self.im);
         slot[2].copy_from_slice(&self.level);
-        let middle = (self.head + SPAN - WAIT) % SPAN;
+        let middle = (self.head + count - WAIT) % count;
+        let Some(hits) = &mut self.hits else { return };
         let hard = 1. + 5. * p[2];
-        let bias = amp(p[1] * 18.);
+        let bias = hits.bias(p);
         let level = &self.past[middle][2];
         let mut across = Median::new();
         for i in 0..NEAR {
@@ -513,42 +541,55 @@ impl Splitter {
                 across.remove(level[k - NEAR - 1]);
             }
             let mut along = [0f32; SPAN];
-            for (v, frame) in along.iter_mut().zip(&self.past) {
-                *v = frame[2][k];
+            for (i, v) in along.iter_mut().enumerate() {
+                *v = self.past[(self.head + count - i) % count][2][k];
             }
             let tone = middle_of(&mut along);
-            let hit = across.middle() * bias;
+            let hit = across.middle() * bias[k];
             let (a, b) = (hit.powf(hard), tone.powf(hard));
             self.masks[0][k] = if a + b > 1e-30 { a / (a + b) } else { 0. };
         }
-        self.re.copy_from_slice(&self.past[middle][0]);
-        self.im.copy_from_slice(&self.past[middle][1]);
+        hits.shape(p, &mut self.masks[0]);
+        let heard = &self.past[(middle + count - hits.waits()) % count];
+        self.re.copy_from_slice(&heard[0]);
+        self.im.copy_from_slice(&heard[1]);
+        hits.measure(&self.re, &self.im, &self.masks[0]);
     }
 }
 fn three(kind: Kind, p: &[f32]) -> bool {
     let at = kind.first();
     matches!(kind, Kind::HarmonicSplit | Kind::LoudSplit) && choice(p[at]) == 1
 }
-/// Many bands that take turns at the four outputs. Borders are in octaves.
+/// Many bands that take turns at the outputs. Borders are in octaves.
 pub struct Deal {
     borders: [f32; 34],
     widths: [f32; 34],
     count: usize,
     /// The output that gets what lies under the first border.
     first: usize,
+    outputs: usize,
 }
 impl Deal {
     /// None if there is only one band for each output, at its own place.
     pub fn new(p: &[f32], place: f32) -> Option<Self> {
-        let bands = COUNTS[choice(p[DEALT]).min(COUNTS.len() - 1)];
-        if bands == PARTS && place == 0. {
+        let outputs = chains(p);
+        // The fewest are one for each of them, with borders of their own.
+        let own = choice(p[DEALT]) == 0;
+        let bands = match own {
+            true => outputs,
+            false => COUNTS[choice(p[DEALT]).min(COUNTS.len() - 1)],
+        };
+        if own && place == 0. {
             return None;
         }
+        let set = crossings(p).map(f32::log2);
         // The second crossover divides them into halves.
-        let [low, middle, high] = crossings(p).map(f32::log2);
+        let [low, middle, high, ..] = set;
         let half = (bands - 2) / 2;
         let edge = |i: usize| {
-            if i <= half {
+            if own && outputs > PARTS {
+                set[i]
+            } else if i <= half {
                 low + (middle - low) * i as f32 / half as f32
             } else {
                 middle + (high - middle) * (i - half) as f32 / half as f32
@@ -571,11 +612,12 @@ impl Deal {
             borders: [0.; 34],
             widths: [p[4]; 34],
             count: 0,
-            first: (-whole).rem_euclid(PARTS as f32) as usize % PARTS,
+            first: (-whole).rem_euclid(outputs as f32) as usize % outputs,
+            outputs,
         };
         if part > 0. {
             // One more has come in under the first.
-            deal.first = (deal.first + PARTS - 1) % PARTS;
+            deal.first = (deal.first + outputs - 1) % outputs;
             deal.borders[0] = at(part);
             deal.count = 1;
         }
@@ -592,8 +634,8 @@ impl Deal {
         Some(deal)
     }
     /// What each output gets of a height in octaves. All of it adds up to one.
-    pub fn shares(&self, octave: f32) -> [f32; PARTS] {
-        let mut out = [0.; PARTS];
+    pub fn shares(&self, octave: f32) -> [f32; MOST] {
+        let mut out = [0.; MOST];
         let mut before = 0f32;
         let mut part = self.first;
         for i in 0..self.count {
@@ -601,7 +643,7 @@ impl Deal {
             let under = (t * t * (3. - 2. * t)).max(before);
             out[part] += under - before;
             before = under;
-            part = (part + 1) % PARTS;
+            part = (part + 1) % self.outputs;
             if before >= 1. {
                 break;
             }
@@ -611,7 +653,7 @@ impl Deal {
     }
 }
 /// How much of a frequency falls to one part. All parts add up to one.
-pub fn share(hz: f32, part: usize, crossings: &[f32; 3], slope: f32) -> f32 {
+pub fn share(hz: f32, part: usize, crossings: &[f32], slope: f32) -> f32 {
     // What lies under a crossover, over a slope given in octaves.
     let under = |i: usize| {
         let octaves = (hz / crossings[i]).max(1e-6).log2();
@@ -626,11 +668,14 @@ pub fn share(hz: f32, part: usize, crossings: &[f32; 3], slope: f32) -> f32 {
     };
     to - before
 }
-/// Crossovers in order.
-pub fn crossings(p: &[f32]) -> [f32; 3] {
-    let mut f = [p[1], p[2], p[3]];
-    f[1] = f[1].max(f[0]);
-    f[2] = f[2].max(f[1]);
+/// Crossovers in order, those of all chains there can be.
+pub fn crossings(p: &[f32]) -> [f32; MOST - 1] {
+    let mut f = [0.; MOST - 1];
+    f[..3].copy_from_slice(&p[1..4]);
+    f[3..].copy_from_slice(&p[UPPER..UPPER + 4]);
+    for i in 1..f.len() {
+        f[i] = f[i].max(f[i - 1]);
+    }
     f
 }
 fn middle_of(v: &mut [f32; SPAN]) -> f32 {

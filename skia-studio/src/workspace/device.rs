@@ -8,7 +8,7 @@ use super::*;
 mod tuning;
 use crate::{
     audio::sound::{
-        catalog, contour, dynamics,
+        catalog, contour, dynamics, eq,
         picture::{idle, sets, telling, Handle, Picture, RANGE},
         tools, view, Kind, Module, Routing,
     },
@@ -314,6 +314,9 @@ pub(super) fn graph(
             room,
         } => tuning::offset(d, &p, (*moved, *wanted, *room), accent, labels),
         Picture::Pad { x, y } => pad(d, &p, (*x, *y), &s.module, accent, small),
+        Picture::Parts(parts) if s.module.kind == Kind::TransientSplit => {
+            tuning::hits(d, &p, parts, s, accent, small)
+        }
         Picture::Parts(parts) => part_list(d, &p, parts, &s.module, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
@@ -478,7 +481,13 @@ fn response(
         let c = match (kind, i) {
             // Bands of a split each have a colour of their own.
             (Kind::Multiband | Kind::FreqSplit | Kind::Split, i) => {
-                [accent, ORANGE, GREEN, COOL][i % 4]
+                // The other four are lighter ones of the same.
+                let c = [accent, ORANGE, GREEN, COOL][i % 4];
+                if i < 4 {
+                    c
+                } else {
+                    mix(c, LIFT, 0.45)
+                }
             }
             (Kind::Isolator | Kind::BandSplit | Kind::Clipper, i) => {
                 [accent, COLORS[0], COOL][i % 3]
@@ -1113,8 +1122,12 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     let hot = held || v.hover == Some(Action::Device(part));
     let eq = s.module.kind == Kind::EqPlus;
     if eq && !h.on && !hot {
-        // Bands that are off wait small on the zero line.
+        // Bands that are off wait small on the zero line. Those above the
+        // eighth come with a click, or once they are chosen.
         if v.device.set != i {
+            if i >= eq::BANDS {
+                return;
+            }
             d.circle(x, y, 2.5, FAINT);
             put(d, part, x - 8., y - 8., 16., 16.);
             return;
@@ -1129,7 +1142,8 @@ fn handle(d: &mut Draw<'_>, v: &View<'_>, s: &Shown, p: &Plot, i: usize, h: &Han
     let face = if h.on { accent } else { FAINT };
     d.circle(x, y, r, if hot { mix(face, LIFT, 0.25) } else { face });
     if s.handles.len() > 1 {
-        d.center(x, y, 10., &(i + 1).to_string(), INK);
+        let size = if i >= 9 { 9. } else { 10. };
+        d.center(x, y, size, &(i + 1).to_string(), INK);
     } else {
         d.circle(x, y, 2.5, TEXT);
     }

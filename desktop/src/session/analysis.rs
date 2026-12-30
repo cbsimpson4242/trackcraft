@@ -565,11 +565,15 @@ pub fn apart(z: &Zone, marks: &[u64], first: u8, trigger: Trigger) -> Result<Vec
                 marks: vec![],
                 pick: Default::default(),
                 tuned: false,
+                // A slice by itself is the first and only one.
+                values: vec![],
                 tones: tone.map(|c| (w[0], c)).into_iter().collect(),
                 cents: (z.cents + off).clamp(-1200, 1200),
                 beats: z.beats * (w[1] - w[0]) as f32 / whole,
                 ..z.clone()
             };
+            let worth = z.worth(i);
+            (0..worth.len()).for_each(|k| s.set_worth(0, k, worth[k]));
             trigger.set(&mut s, w[1], z.end);
             s
         })

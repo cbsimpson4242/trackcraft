@@ -109,3 +109,73 @@ fn plugins_are_found_listed_added_and_tried_again() -> Result<()> {
     assert_eq!(rows(&b).len(), 2);
     Ok(())
 }
+
+/// Of a plug-in in two formats the list offers both, or the one that is wanted.
+#[test]
+fn one_format_of_two_can_stay_off_the_list() -> Result<()> {
+    let _dir = setup();
+    let mut a = project(&[])?;
+    a.refresh_tools(900.);
+    let entry = |path: &str, names: &[&str]| -> Result<File> {
+        let found = names.iter().map(|n| Found {
+            id: format!("id.{n}"),
+            name: n.to_string(),
+            maker: "Honest works".into(),
+            ..Found::default()
+        });
+        let found: Vec<_> = found.collect();
+        let mark = serde_json::json!({
+            "path": path, "binary": path, "inode": 1, "size": 1,
+            "modified": [1, 0], "changed": [1, 0],
+        });
+        Ok(serde_json::from_value(serde_json::json!({ "mark": mark, "found": found }))?)
+    };
+    let files = vec![
+        entry("/none/a.clap", &["Good", "Alone here"])?,
+        entry("/none/b.vst3", &["Good", "Alone there"])?,
+    ];
+    let known = Census::change(|c| {
+        c.files = files;
+        Ok(())
+    })?;
+    let first = serde_json::to_string(&known)?;
+    assert!(!first.contains("prefer"), "{first}");
+    a.hosted.census.list = known.into();
+    let listed = |a: &mut Studio| -> Result<Vec<(String, String)>> {
+        command(a, "plugin.list")?;
+        let all = rows(a).into_iter().filter(|r| r.2.contains("/none/"));
+        let all = all.map(|r| (r.0, r.1.split(' ').next().unwrap().to_string()));
+        let all = all.collect();
+        press(a, "Esc")?;
+        Ok(all)
+    };
+    let row = |name: &str, format: &str| (name.to_string(), format.to_string());
+    let [alone_here, alone_there] = [row("Alone here", "CLAP"), row("Alone there", "VST3")];
+    let both = [
+        row("Good", "CLAP"),
+        alone_here.clone(),
+        row("Good", "VST3"),
+        alone_there.clone(),
+    ];
+    assert_eq!(listed(&mut a)?, both);
+    // By command.
+    command(&mut a, "plugin.format")?;
+    assert!(a.status.starts_with("Only CLAP"), "{}", a.status);
+    assert!(a.status.contains("1 plug-in left out"), "{}", a.status);
+    assert_eq!(listed(&mut a)?, [both[0].clone(), alone_here.clone(), alone_there.clone()]);
+    // From the list itself, which stays open and shows what is left.
+    command(&mut a, "plugin.list")?;
+    choose(&mut a, "two formats")?;
+    let all = rows(&a);
+    let now = all.iter().find(|r| r.0 == "Plug-ins in two formats");
+    let now = &now.context("the choice is gone")?.2;
+    assert_eq!(now, "Only VST3 where there is a choice   •   1 left out");
+    press(&mut a, "Esc")?;
+    assert_eq!(listed(&mut a)?, [alone_here, both[2].clone(), alone_there]);
+    // It is kept for the next start, and comes round.
+    assert_eq!(Census::load().prefer, Prefer::Vst3);
+    command(&mut a, "plugin.format")?;
+    assert_eq!(listed(&mut a)?, both);
+    assert_eq!(serde_json::to_string(&Census::load())?, first);
+    Ok(())
+}

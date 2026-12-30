@@ -38,6 +38,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 use trackcraft_native::dsp::{lowpass, Effect};
 
+#[path = "automation/twins.rs"]
+pub mod twins;
 #[path = "automation/tempo.rs"]
 pub mod song;
 

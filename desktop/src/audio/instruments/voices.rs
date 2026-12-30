@@ -854,7 +854,10 @@ impl Program {
                 };
                 s.layers(&self.waves, (key, velocity), lot, lowest, late, out)
             }
-            Set::Drums(s) => s.layers(&self.waves, key, lowest, out),
+            Set::Drums(s) => {
+                let lot = (turn, hash(seed, 0x7A4E));
+                s.layers(&self.waves, key, lot, lowest, out)
+            }
             Set::Single(s) => s.layers(out),
             Set::Classic(s) => {
                 out[0] = s.layer(&self.waves[0], key);
@@ -888,6 +891,8 @@ pub struct Voice {
     velocity: f32,
     /// Its place in the stack of its note.
     place: [u8; 2],
+    /// Free values of the slice it plays.
+    slice: [f32; 3],
     lanes: [Ramp; LANES],
     wheels: [Ramp; LANES],
     /// Level and pan at both ends of this tick.
@@ -919,6 +924,7 @@ impl Voice {
             note: s.key,
             velocity: s.velocity,
             place: s.place,
+            slice: p.worth(s),
             lanes: s.curves.map(Ramp::new),
             wheels: s.wheels.map(|x| Ramp::new(Curve::flat(x))),
             level: [0.; 2],
@@ -1178,6 +1184,7 @@ fn heard(crew: &mut Crew, slot: usize, v: &Voice, order: &Order, program: &Progr
                     touch: v.touch(),
                     lift: None,
                     stack: v.place,
+                    slice: v.slice,
                 };
                 crew.again(slot, v.age, note);
             } else {
@@ -1205,7 +1212,7 @@ fn follow(
         unreachable!("voices begin with their start");
     };
     g.place(at, p);
-    g.crew.strike(slot, at, struck(start), p);
+    begin(&mut g.crew, slot, at, start, p);
     let mut v = Voice::new(g.crew.program(), start);
     let mut waste = [[0f32; 2]; TICK];
     let ends = orders[1..].iter().map(|o| (o.1, Some(&o.2)));
@@ -1241,8 +1248,19 @@ fn follow(
     }
     v
 }
-fn struck(s: &Start) -> Struck {
+/// Strike the modulators of a voice. A knob that they move may choose another
+/// slice than it does at rest, whose values they then go by.
+fn begin(crew: &mut Crew, slot: usize, at: u64, s: &Start, p: &Program) {
+    let worth = p.worth(s);
+    crew.strike(slot, at, struck(s, worth), p);
+    let moved = crew.program().worth(s);
+    if moved != worth {
+        crew.strike(slot, at, struck(s, moved), p);
+    }
+}
+fn struck(s: &Start, slice: [f32; 3]) -> Struck {
     Struck {
+        slice,
         key: s.key as f32,
         velocity: s.velocity,
         seed: s.seed,
@@ -1308,7 +1326,7 @@ impl Host {
                 };
                 let p = match crew.as_deref_mut() {
                     Some(crew) => {
-                        crew.strike(i, e.at, struck(s), p);
+                        begin(crew, i, e.at, s, p);
                         crew.program()
                     }
                     None => p,

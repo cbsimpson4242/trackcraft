@@ -36,6 +36,8 @@ pub const SETS_HEAD: usize = 5;
 pub const COUNT_HEAD: usize = 5;
 pub const VOICE_HEAD: usize = 3;
 pub const STACK_HEAD: usize = 3;
+/// The points of its curve, behind how many there are.
+pub const STACK_POINTS: usize = STACK_HEAD + SIDES + 6;
 
 macro_rules! numbered {
     ($what:literal: $($n:literal)*) => { [$(concat!($n, " ", $what)),*] };
@@ -376,8 +378,8 @@ const NUMBER: &[Spec] = &{
 };
 /// The first voices lie far apart, however few there are.
 const STACKED: &[Spec] = &{
-    let mut out = [const { amount("", 0.) }; STACK_HEAD + SIDES];
-    out[0] = pick("Spread", &["Even", "Random", "Drawn"], 0);
+    let mut out = [const { amount("", 0.) }; STACK_POINTS + POINTS * POINT_EACH + 1];
+    out[0] = pick("Spread", super::spreads::FIRST, 0);
     out[1] = pick("Random", &["Always the same", "New each note"], 0);
     out[2] = pick("Seed", count(100), 0);
     const LEVELS: [f32; SIDES] = [
@@ -386,6 +388,38 @@ const STACKED: &[Spec] = &{
     let mut i = 0;
     while i < SIDES {
         out[STACK_HEAD + i] = amount(VOICE[i], LEVELS[i]);
+        i += 1;
+    }
+    out[STACK_HEAD + SIDES] = pick("More spreads", super::spreads::MORE, 0).later();
+    let at = STACK_HEAD + SIDES + 1;
+    out[at] = log("Exponent", 0.25, 4., 2., Unit::Number).later();
+    out[at + 1] = amount("Each voice", 0.1).later();
+    out[at + 2] = lin("Rounds", 0.25, 8., 1., Unit::Number).later();
+    out[at + 3] = share("Phase", 0.).later();
+    out[at + 4] = pick("Points", count(FEW), 1);
+    let mut out = curve(out, false);
+    i = at + 4;
+    while i < out.len() {
+        out[i].later = true;
+        i += 1;
+    }
+    out
+};
+/// The points of the curve over the keys, behind how many there are.
+pub const KEY_POINT_MOST: usize = 8;
+pub const KEY_POINTS: usize = 4;
+pub(super) const KEYED: &[Spec] = &{
+    let mut out = [const { share("", 0.).later() }; KEY_POINTS + KEY_POINT_MOST * POINT_EACH];
+    (out[0], out[1]) = (super::CENTRE, super::SPAN);
+    out[2] = pick("Value from", &["Centre and span", "Drawn curve"], 0).later();
+    out[3] = pick("Points", count(KEY_POINT_MOST), 1).later();
+    let mut i = 0;
+    while i < KEY_POINT_MOST {
+        let at = KEY_POINTS + i * POINT_EACH;
+        let end = if i == 0 { 0. } else { 1. };
+        out[at] = share(POINT_PLACE[i], end).later();
+        out[at + 1] = share(POINT_LEVEL[i], end).later();
+        out[at + 2] = bend(POINT_BEND[i], 0.).later();
         i += 1;
     }
     out
@@ -473,8 +507,11 @@ pub struct Rows {
     pub labels: &'static [&'static str],
     /// The one that is drawn as a level.
     pub level: usize,
+    /// The setting that says how many are in use, less one.
+    pub count: usize,
 }
 const LEVEL: &[&str] = &["Level"];
+const POINT: &[&str] = &["Place", "Level", "Bend"];
 impl Kind {
     pub fn rows(self) -> Option<Rows> {
         let row = |one, head, most, labels: &'static [&'static str]| {
@@ -485,9 +522,9 @@ impl Kind {
                 most,
                 labels,
                 level: usize::from(labels.len() > 1),
+                count: 0,
             })
         };
-        const POINT: &[&str] = &["Place", "Level", "Bend"];
         const PART: &[&str] = &["Time", "Level", "Bend"];
         match self {
             Kind::Steps => row("Step", STEP_HEAD, STEPS, LEVEL),
@@ -509,9 +546,28 @@ impl Kind {
     pub fn drawn(self) -> bool {
         matches!(self, Kind::Drawn | Kind::Reshape)
     }
+    /// The points that it has besides, for a curve that a setting asks for.
+    pub fn points(self) -> Option<Rows> {
+        let row = |head, most, count| {
+            Some(Rows {
+                one: "Point",
+                head,
+                each: POINT_EACH,
+                most,
+                labels: POINT,
+                level: 1,
+                count,
+            })
+        };
+        match self {
+            Kind::Stack => row(STACK_POINTS, POINTS, STACK_POINTS - 1),
+            Kind::Key => row(KEY_POINTS, KEY_POINT_MOST, KEY_POINTS - 1),
+            _ => None,
+        }
+    }
     /// Each line of its curve can go a way of its own.
     pub fn lined(self) -> bool {
-        self.drawn() || self == Kind::Path
+        self.drawn() || self == Kind::Path || self.points().is_some()
     }
     /// Names of the others it takes in.
     pub fn feeds(self) -> &'static [&'static str] {
@@ -519,7 +575,7 @@ impl Kind {
             Kind::Maths => &["First", "Second"],
             Kind::Select | Kind::Mix => &["First", "Second", "Third", "Fourth"],
             Kind::Hold => &["Input", "Trigger"],
-            Kind::Reshape | Kind::Compare => &["Input"],
+            Kind::Reshape | Kind::Compare | Kind::Formula => &["Input"],
             Kind::Sets | Kind::Toggle | Kind::Ramp => &["Trigger"],
             _ => &[],
         }
@@ -652,6 +708,21 @@ impl Kind {
                 "A value of its own for each stacked voice",
                 STACKED,
             ),
+            Kind::Fader => (
+                "Crossfader",
+                "One knob that turns one thing down while another comes up",
+                super::shaping::FADER,
+            ),
+            Kind::Formula => (
+                "Polynomial",
+                "Bends a modulator, the key or velocity by numbers you type",
+                super::shaping::FORMULA,
+            ),
+            Kind::Slice => (
+                "Slice values",
+                "Three values that you give each slice of a sampler zone",
+                &[BOTH],
+            ),
             _ => return None,
         })
     }
@@ -661,7 +732,7 @@ impl Kind {
             - match self {
                 Kind::Drawn | Kind::Reshape | Kind::Voice => 1,
                 Kind::Path => 3,
-                Kind::Follower => 4,
+                Kind::Follower => 6,
                 _ => 0,
             }
     }
@@ -675,6 +746,8 @@ impl Kind {
             Kind::Voice => &VOICE_OUTS,
             Kind::Song => &["Song", "Bars", "Beat", "Tempo", "Playing", "Fill"],
             Kind::Voicing => &["Mode", "Glide", "Detune"],
+            Kind::Fader => &super::shaping::FADE_OUTS,
+            Kind::Slice => &["Value 1", "Value 2", "Value 3"],
             _ => &["Output"],
         }
     }
@@ -695,16 +768,38 @@ impl Modulator {
     pub(crate) fn fed_mut(&mut self) -> impl Iterator<Item = &mut Option<Input>> + '_ {
         self.inputs.iter_mut().chain(&mut self.more)
     }
+    /// Whether it follows a curve of points that can be drawn, as it is set now.
+    pub fn drawn(&self) -> bool {
+        match self.kind {
+            Kind::Stack => super::spreads::way(&self.params) == super::spreads::CURVE,
+            Kind::Key => self.param(2) >= 0.5,
+            kind => kind.drawn(),
+        }
+    }
+    /// The settings that repeat and count now.
+    pub fn rows(&self) -> Option<Rows> {
+        match self.kind.points() {
+            Some(rows) if self.drawn() => Some(rows),
+            _ => self.kind.rows(),
+        }
+    }
     /// How many of the settings that repeat are in use.
     pub fn used(&self) -> usize {
-        let Some(rows) = self.kind.rows() else {
+        let Some(rows) = self.rows() else {
             return 0;
         };
         match self.kind {
+            _ if self.drawn() => {
+                let more = match rows.most > FEW {
+                    true => self.param(rows.head + rows.each * rows.most) as usize,
+                    false => 0,
+                };
+                (self.param(rows.count) as usize + 1 + more).min(rows.most)
+            }
             Kind::Pitches | Kind::Channel | Kind::Stack => rows.most,
             Kind::Blend => [4, 8][usize::from(self.param(0) >= 0.5)],
             Kind::Voice => self.param(1) as usize + 1,
-            Kind::Drawn | Kind::Reshape | Kind::Path => {
+            Kind::Path => {
                 let more = self.param(rows.head + rows.each * rows.most) as usize;
                 (self.param(0) as usize + 1 + more).min(rows.most)
             }
@@ -716,7 +811,7 @@ impl Modulator {
         let is = |i: usize, v: f32| self.param(i) == v;
         match self.kind {
             Kind::Vibrato | Kind::After | Kind::Pitches | Kind::Count => true,
-            Kind::Channel | Kind::Voice | Kind::Stack => true,
+            Kind::Channel | Kind::Voice | Kind::Stack | Kind::Slice => true,
             Kind::Drawn => !is(6, 0.),
             Kind::Path => !is(11, 2.),
             Kind::Scan => is(7, 1.),
@@ -724,6 +819,7 @@ impl Modulator {
             Kind::Ramp => is(0, 1.),
             Kind::Sets => is(1, 1.) || is(1, 2.),
             Kind::Reshape => !is(1, 0.),
+            Kind::Formula => !is(0, 0.),
             Kind::Hold => is(0, 1.),
             Kind::Toggle => is(0, 0.),
             Kind::Voicing => !is(3, 0.),
@@ -736,8 +832,9 @@ impl Modulator {
         match self.kind {
             Kind::Lfo => two(6),
             Kind::Steps | Kind::Random => two(4),
-            Kind::Pad => two(2),
+            Kind::Pad | Kind::Fader | Kind::Formula => two(2),
             Kind::Macro | Kind::Global | Kind::Offered => two(1),
+            Kind::Slice => two(0),
             Kind::Midi => self.param(0) == 1.,
             Kind::Key | Kind::Timbre | Kind::Maths => true,
             Kind::Drawn => two(5),
@@ -763,12 +860,14 @@ impl Modulator {
             Kind::Path => FEW_SEGMENTS,
             _ => FEW,
         };
-        let Some(rows) = self.kind.rows() else {
+        let Some(rows) = self.rows() else {
             return;
         };
         let end = rows.head + rows.each * rows.most;
-        self.params[0] = n.clamp(1, few) as f32 - 1.;
-        self.params[end] = n.saturating_sub(few) as f32;
+        self.params[rows.count] = n.clamp(1, few) as f32 - 1.;
+        if rows.most > few {
+            self.params[end] = n.saturating_sub(few) as f32;
+        }
         let specs = self.kind.specs();
         let all = self.params.iter_mut().zip(specs);
         for (v, s) in all.take(end).skip(rows.head + rows.each * n) {
@@ -778,7 +877,7 @@ impl Modulator {
     }
     /// The curve that goes through its points, at a place.
     pub fn traced(&self, x: f32) -> f32 {
-        let head = self.kind.rows().map_or(0, |r| r.head);
+        let head = self.rows().map_or(0, |r| r.head);
         let mut ways = [0.; POINTS];
         for (to, way) in ways.iter_mut().zip(self.ways.codes()) {
             *to = way;
@@ -787,18 +886,25 @@ impl Modulator {
     }
     /// Place, level and bend of a point.
     pub fn point(&self, i: usize) -> [f32; 3] {
-        let head = self.kind.rows().map_or(0, |r| r.head) + i * POINT_EACH;
+        let head = self.rows().map_or(0, |r| r.head) + i * POINT_EACH;
         [0, 1, 2].map(|k| self.param(head + k))
+    }
+    /// Where a point can stand: on a key, if that is what the curve goes over.
+    fn stop(&self, place: f32) -> f32 {
+        match self.kind {
+            Kind::Key => super::keyed::snapped(place),
+            _ => place.clamp(0., 1.),
+        }
     }
     /// Add a point where the curve is, or at a level. Returns its place among
     /// the others, or None if there are as many as fit.
     pub fn point_add(&mut self, place: f32, level: Option<f32>) -> Option<usize> {
-        let rows = self.kind.rows().filter(|_| self.kind.drawn())?;
+        let rows = self.rows().filter(|_| self.drawn())?;
         let n = self.used();
         if n >= rows.most {
             return None;
         }
-        let place = place.clamp(0., 1.);
+        let place = self.stop(place);
         let here = self.traced(place);
         let at = (0..n).position(|i| self.point(i)[0] > place).unwrap_or(n);
         let from = rows.head + at * POINT_EACH;
@@ -813,7 +919,7 @@ impl Modulator {
     }
     /// Take a point out. A curve keeps two of them.
     pub fn point_remove(&mut self, i: usize) -> bool {
-        let Some(rows) = self.kind.rows().filter(|_| self.kind.drawn()) else {
+        let Some(rows) = self.rows().filter(|_| self.drawn()) else {
             return false;
         };
         let n = self.used();
@@ -829,7 +935,7 @@ impl Modulator {
     }
     /// Move a point, between those beside it.
     pub fn point_move(&mut self, i: usize, place: f32, level: f32) {
-        let Some(rows) = self.kind.rows().filter(|_| self.kind.drawn()) else {
+        let Some(rows) = self.rows().filter(|_| self.drawn()) else {
             return;
         };
         let n = self.used();
@@ -839,7 +945,7 @@ impl Modulator {
         let low = i.checked_sub(1).map_or(0., |j| self.point(j)[0]);
         let high = if i + 1 < n { self.point(i + 1)[0] } else { 1. };
         let at = rows.head + i * POINT_EACH;
-        self.params[at] = place.clamp(low, high.max(low));
+        self.params[at] = self.stop(place).clamp(low, high.max(low));
         self.params[at + 1] = level.clamp(0., 1.);
     }
 }

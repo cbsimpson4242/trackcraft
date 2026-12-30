@@ -1152,6 +1152,7 @@ fn hosted(r: &mut Rows) {
     r.add("plugin.list", &[], "List of plug-ins", "Choose from the plug-ins of this computer and add one to the channel on show", Call(Studio::plugs_list)).when(tracks);
     r.add("plugin.look", &[], "Look for plug-ins", "Find new and changed plug-ins. Each of them is run once, with your permissions", Call(Studio::plugs_look_now)).when(recording_or_live);
     r.add("plugin.look-at-start", &[], "Look for plug-ins at start", "Whether new plug-ins are found by themselves whenever the program starts", Call(Studio::plugs_at_start));
+    r.add("plugin.format", &[], "Plug-ins in two formats", "Whether the list offers both formats of the same plug-in, or only one of them", Call(Studio::plugs_format));
     r.add("plugin.troubles", &[], "Plug-ins that do not work", "See what is wrong with them, and try one again", Call(Studio::plugs_troubles)).when(|a| recording_or_live(a).or_else(|| a.plugs_well()));
     r.add("plugin.folders", &[], "Folders with plug-ins", "See where plug-ins are looked for beside the usual places, and take a folder off the list", Call(Studio::plugs_folders));
     r.add("plugin.add-folder", &[], "Add plug-in folder", "Type a folder to look for plug-ins in", Call(Studio::plugs_type_folder)).when(recording_or_live);
@@ -1994,6 +1995,10 @@ fn modulators(r: &mut Rows) {
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
     key!("modulator.output", ["Alt+Shift+P"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
     r.add("modulator.around", &[], "Route comes round or stops", "Let the chosen route of a modulator go on around the ends of a phase or a root, or stop there", Call(Studio::sway_around)).when(Studio::sway_around_refusal);
+    r.add("modulator.keys-line", &[], "Key curve: straight line", "Let the modulator Keys rise evenly from the lowest key to the highest", Call(|a| a.sway_layout(Some(0), 1))).when(Studio::sway_layout_refusal);
+    r.add("modulator.keys-split", &[], "Key curve: split at centre", "Let the modulator Keys jump from its lowest value to its highest at the key Centre", Call(|a| a.sway_layout(Some(1), 1))).when(Studio::sway_layout_refusal);
+    r.add("modulator.keys-octaves", &[], "Key curve: octave steps", "Let the modulator Keys go up one step with every octave", Call(|a| a.sway_layout(Some(2), 1))).when(Studio::sway_layout_refusal);
+    r.add("modulator.numbers", &[], "Type polynomial", "Type the numbers of all powers of a polynomial in one line", Call(Studio::sway_numbers_ask)).when(Studio::sway_numbers_refusal);
     r.add("modulator.name-knob", &[], "Name project knob", "Name the knob of the project that this modulator reads", Call(Studio::sway_knob_ask)).when(Studio::sway_knob_refusal);
     for kind in crate::audio::modulation::Kind::ALL {
         // One action for each kind, to be found by name.

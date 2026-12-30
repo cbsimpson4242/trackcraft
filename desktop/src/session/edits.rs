@@ -373,7 +373,7 @@ impl Session {
                 *patch.pad_mut(i) = Pad {
                     name,
                     sample,
-                    off: false,
+                    ..Pad::default()
                 };
             } else {
                 let key = slices.root + i as u8;

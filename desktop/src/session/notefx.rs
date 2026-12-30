@@ -25,6 +25,7 @@ mod grid;
 mod hits;
 mod keep;
 mod many;
+mod meet;
 mod more;
 mod moves;
 mod moving;
@@ -56,7 +57,8 @@ pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
 pub use {
     again::{echoes, struck},
     chords::place as listens_at,
-    hits::{hits, Hit},
+    hits::{hits, Hit, MEETS},
+    meet::meeting,
     moves::bend_of,
     tuning::{pitch_from, preset, root_of, twelve},
 };
@@ -2577,6 +2579,8 @@ mod joint_tests;
 mod later_tests;
 #[cfg(test)]
 mod more_tests;
+#[cfg(test)]
+mod meet_tests;
 #[cfg(test)]
 mod moving_tests;
 mod nest_tests;

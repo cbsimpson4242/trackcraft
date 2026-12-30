@@ -60,6 +60,8 @@ const SELECT: &[Spec] = &[
     key("First switch", 24.),
     // 128 to 130 are pressure, pitch bend and programs.
     number("Controller", 0., 130., 1.),
+    pick("Free layers", notefx::nest::FREE, 0).later(),
+    number("Notes each", 1., 32., 1.).later(),
 ];
 const CORNERS: &[Spec] = &[
     GAIN,

@@ -9,13 +9,13 @@
 //! One that crashes or never answers is blocked, with the reason, and is left
 //! alone until its file changes or somebody asks for another try. A file is only
 //! looked at again when its size or its time has changed.
-use super::*;
+use super::{twice::Prefer, *};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 const CENSUS: &str = "plugin-census.json";
 pub const MAX_FOLDERS: usize = 32;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     #[default]
     Effect,
@@ -83,6 +83,9 @@ pub struct Census {
     /// Folders beside the usual ones.
     pub folders: Vec<PathBuf>,
     pub files: Vec<Entry>,
+    /// Which format is offered of a plugin that is here in both.
+    #[serde(skip_serializing_if = "plain")]
+    pub prefer: Prefer,
 }
 impl Default for Census {
     fn default() -> Self {
@@ -91,6 +94,7 @@ impl Default for Census {
             at_start: true,
             folders: vec![],
             files: vec![],
+            prefer: Prefer::Both,
         }
     }
 }
@@ -149,6 +153,20 @@ impl Census {
     /// Every plugin that can be used, with its file.
     pub fn usable(&self) -> impl Iterator<Item = (&Entry, &Found)> {
         self.all().filter(|x| x.1.problem.is_empty())
+    }
+    /// The same, without those that stand back behind another format.
+    pub fn offered(&self) -> impl Iterator<Item = (&Entry, &Found)> {
+        let all = self.usable().map(|(e, f)| (e.path(), f));
+        let hidden = twice::hidden(self.prefer, all);
+        self.usable().filter(move |(e, f)| !hidden(e.path(), f))
+    }
+    /// How many are here in two formats.
+    pub fn doubled(&self) -> usize {
+        let both = Self {
+            prefer: Prefer::Clap,
+            ..self.clone()
+        };
+        both.usable().count() - both.offered().count()
     }
     /// Those with a problem, whether they are blocked or not.
     pub fn troubled(&self) -> impl Iterator<Item = (&Entry, &Found)> {

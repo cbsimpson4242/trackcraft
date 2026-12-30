@@ -28,6 +28,7 @@ mod edits;
 mod moves;
 #[allow(dead_code)]
 mod parcel;
+mod stored;
 #[allow(unused_imports)] // Classic moves none.
 pub use {moves::Berth, parcel::Parcel};
 
@@ -105,16 +106,13 @@ pub struct Cell {
     /// mixes it with the others.
     pub lane: Lane,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(from = "stored::Read")]
 pub struct Rig {
     pub kind: Kind,
-    #[serde(default = "yes", skip_serializing_if = "is_on")]
     pub on: bool,
     /// Deactivated.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// In plain units, in the order of `Rig::specs`.
     pub params: Vec<f32>,
@@ -122,7 +120,6 @@ pub struct Rig {
     /// Highest address ever given.
     pub last: u16,
     /// Pages of remote controls, where they are not the usual one.
-    #[serde(default, skip_serializing_if = "Book::is_empty")]
     pub remotes: Book,
 }
 fn yes() -> bool {

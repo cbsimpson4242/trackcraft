@@ -76,6 +76,8 @@ mod roll;
 mod rows;
 #[path = "workspace/sampler.rs"]
 mod sampler;
+#[path = "workspace/slices.rs"]
+mod slices;
 #[path = "workspace/lanes.rs"]
 mod strands;
 #[path = "workspace/sync_mark.rs"]

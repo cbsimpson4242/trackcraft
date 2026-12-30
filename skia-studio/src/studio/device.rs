@@ -311,15 +311,19 @@ impl Viewer {
     }
 }
 
+/// Why no more bands can be added.
+const FULL: &str = "All sixteen bands are in use";
+
 /// The set a parameter belongs to, and its name without the number.
 fn split_name(name: &str) -> &str {
     match name.split_once(' ') {
-        Some((n, rest)) if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => rest,
+        Some((n, rest)) if n.bytes().all(|c| c.is_ascii_digit()) && !n.is_empty() => rest,
         _ => name,
     }
 }
-fn numbered(name: &str, number: char) -> bool {
-    split_name(name) != name && name.starts_with(number)
+fn numbered(name: &str, number: usize) -> bool {
+    let own = name.split_once(' ');
+    own.is_some_and(|(n, _)| n.parse() == Ok(number))
 }
 /// Parameters on the page: all but those of other sets.
 fn visible(m: &Module, set: usize) -> Vec<usize> {
@@ -327,14 +331,18 @@ fn visible(m: &Module, set: usize) -> Vec<usize> {
     let Some((_, first, size, count)) = picture::sets(m) else {
         return (0..n).collect();
     };
-    let own = first + set.min(count - 1) * size;
+    let set = set.min(count - 1);
+    if m.kind == Kind::EqPlus {
+        let own = (0..eq::FIELDS).map(|f| eq::place(set, f));
+        return own.chain(0..first).collect();
+    }
+    let own = first + set * size;
     // Sets are numbered, whatever comes after them is not.
     let rest = (first..n).filter(|&i| split_name(m.kind.specs()[i].name) == m.kind.specs()[i].name);
     // Settings that a band or tap got later stand behind all sets.
-    let number = char::from_digit(set.min(count - 1) as u32 + 1, 10);
     let later = (first + size * count..n)
         .filter(|&i| m.kind.specs()[i].later)
-        .filter(|&i| number.is_some_and(|c| numbered(m.kind.specs()[i].name, c)));
+        .filter(|&i| numbered(m.kind.specs()[i].name, set + 1));
     let own = (own..own + size).chain(later);
     own.chain(0..first).chain(rest).collect()
 }
@@ -1056,9 +1064,9 @@ impl Studio {
             return Ok(());
         };
         let m = p.module_mut(at).unwrap();
-        let free = (0..eq::BANDS).find(|b| eq::kind(&m.params, *b) == 0);
-        let band = free.context("All eight bands are in use")?;
-        let at = eq::HEAD + band * eq::EACH;
+        let free = (0..eq::ALL).find(|b| eq::kind(&m.params, *b) == 0);
+        let band = free.context(FULL)?;
+        let at = eq::place(band, 0);
         let specs = m.kind.specs();
         m.params[at] = 1.;
         m.params[at + 1] = hz.clamp(specs[at + 1].min, specs[at + 1].max);
@@ -1082,8 +1090,8 @@ impl Studio {
                 let m = p.module_mut(at).unwrap();
                 let specs = m.kind.specs();
                 if m.kind == Kind::EqPlus {
-                    m.params[eq::HEAD + i * eq::EACH] = 0.;
-                    m.params[eq::SHAPE + i] = 0.;
+                    m.params[eq::place(i, 0)] = 0.;
+                    m.params[eq::place(i, eq::EACH)] = 0.;
                 } else if let Some(h) = picture::handles(m).get(i) {
                     for n in [h.across, h.up].into_iter().flatten() {
                         m.params[n] = specs[n].default;
@@ -1430,8 +1438,8 @@ impl Studio {
             if s.module.kind != Kind::EqPlus {
                 return Some("Only the equalizer has bands to add");
             }
-            if (0..eq::BANDS).all(|b| eq::kind(&s.module.params, b) != 0) {
-                return Some("All eight bands are in use");
+            if (0..eq::ALL).all(|b| eq::kind(&s.module.params, b) != 0) {
+                return Some(FULL);
             }
         } else if s.handles.is_empty() {
             return Some("There is nothing to move on this graph");
@@ -1519,6 +1527,7 @@ impl Studio {
         let at = p.index_of(id).context("The convolver is gone")?;
         let m = p.module_mut(at).unwrap();
         m.params[1] = impulse::FILE as f32;
+        m.params[impulse::SPACE] = 0.;
         m.impulse = Some(file);
         self.sound_apply(p)?;
         self.viewer.wanted = None;

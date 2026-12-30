@@ -38,7 +38,14 @@ pub enum Mode {
     Controller,
     /// None at all: every layer plays.
     All,
+    /// By who has room for another note: the first of them, or the next one
+    /// behind the one before.
+    First,
+    Next,
 }
+/// These go before the older ways, as a setting of their own, so automation of
+/// those reads as before.
+pub const FREE: &[&str] = &["Off", "First free", "Next free"];
 impl Mode {
     fn of(v: i16) -> Self {
         use Mode::*;
@@ -55,12 +62,14 @@ pub mod select {
     pub const SEED: usize = 3;
     pub const SWITCH: usize = 4;
     pub const CONTROL: usize = 5;
+    pub const FREE: usize = 6;
+    pub const ROOM: usize = 7;
     /// Only ahead of an instrument: the one that is meant.
-    pub const MINE: usize = 6;
+    pub const MINE: usize = 8;
     /// Whether it chooses at all.
-    pub const ALL: usize = 7;
+    pub const ALL: usize = 9;
     /// They are the pads of a drum machine.
-    pub const PADS: usize = 8;
+    pub const PADS: usize = 10;
 }
 pub mod layer {
     pub const VELOCITY: usize = 0;
@@ -79,6 +88,8 @@ pub const SELECT: &[Spec] = &[
     spec("First switch", (0, 127), 24, 1, Show::Key),
     // As everywhere, 128 to 130 are pressure, pitch bend and programs.
     spec("Controller", (0, 130), 1, 1, Show::Number),
+    choice("Free layers", FREE),
+    spec("Notes each", (1, 32), 1, 1, Show::Number),
 ];
 const GATE: &[Spec] = &[
     SELECT[0],
@@ -87,6 +98,8 @@ const GATE: &[Spec] = &[
     SELECT[3],
     SELECT[4],
     SELECT[5],
+    SELECT[6],
+    SELECT[7],
     spec("Mine", (0, LAYERS as i16), 0, 1, Show::Number),
     choice("All", OFF_ON),
     choice("Pads", OFF_ON),
@@ -267,7 +280,7 @@ const KNOWN: usize = HELD;
 
 /// Settings that may move, of a container or of one of its layers.
 struct Knobs {
-    v: [i16; 9],
+    v: [i16; select::PADS + 1],
     dials: Option<Box<Dials>>,
 }
 impl Knobs {
@@ -397,6 +410,16 @@ impl Nest {
         self.layers.iter().all(quiet)
     }
     fn mode(&self) -> Mode {
+        let chooses = match self.kind {
+            Kind::Selector => true,
+            Kind::Gate => self.knobs.v[select::ALL] == 0,
+            _ => false,
+        };
+        match self.knobs.v[select::FREE] {
+            1 if chooses => return Mode::First,
+            2 if chooses => return Mode::Next,
+            _ => {}
+        }
         match self.kind {
             Kind::Selector => Mode::of(self.knobs.v[select::MODE]),
             Kind::Gate if self.knobs.v[select::ALL] == 0 => Mode::of(self.knobs.v[select::MODE]),
@@ -464,6 +487,7 @@ impl Nest {
                     None => return Some(0),
                 }
             }
+            Mode::First | Mode::Next => return Some(self.free(mode == Mode::Next, e)),
             Mode::All => {
                 let solo = |l: &Branch| l.on && l.knobs.v[layer::SOLO] != 0;
                 let some = self.mine.is_none() && self.layers.iter().any(solo);
@@ -479,9 +503,36 @@ impl Nest {
         };
         Some(1 << one)
     }
+    /// The first layer that takes the note and has room for it, from the start or
+    /// from behind the one before. Where all are full it is the one with the
+    /// fewest notes. A note takes its room until its key comes up.
+    fn free(&mut self, next: bool, e: &Event) -> u32 {
+        let n = self.layers.len();
+        let room = self.knobs.v[select::ROOM].max(1) as usize;
+        let from = if next { self.count as usize } else { 0 };
+        let mut best: Option<(usize, usize)> = None;
+        for i in (0..n).map(|k| (from + k) % n) {
+            if !self.layers[i].on || !Self::within(&self.layers[i], e) {
+                continue;
+            }
+            let held = self.known.iter().filter(|k| k.1 >> i & 1 != 0).count();
+            if held < room {
+                best = Some((i, held));
+                break;
+            }
+            if best.is_none_or(|b| held < b.1) {
+                best = Some((i, held));
+            }
+        }
+        let Some((i, _)) = best else { return 0 };
+        self.count = i as u64 + 1;
+        1 << i
+    }
     /// End what sounds elsewhere, if it shall not finish there.
     fn stop_others(&mut self, t: Time, mask: u32) {
-        let stops = self.mode() != Mode::All && self.knobs.v[select::HELD] == 1;
+        // Whoever asks for a free layer wants the others to go on.
+        let one = !matches!(self.mode(), Mode::All | Mode::First | Mode::Next);
+        let stops = one && self.knobs.v[select::HELD] == 1;
         if !stops {
             return;
         }

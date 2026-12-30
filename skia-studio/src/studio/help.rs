@@ -32,6 +32,8 @@ mod focus;
 mod hints;
 #[path = "help/pages.rs"]
 pub mod pages;
+#[path = "help/pictures.rs"]
+pub mod pictures;
 #[path = "help/search.rs"]
 mod search;
 #[path = "help/show.rs"]

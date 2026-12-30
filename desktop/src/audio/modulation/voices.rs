@@ -58,7 +58,7 @@ const SHARED: [&str; 14] = [
     "amp_form.type",
 ];
 /// The same for each pad, and what a drum is.
-const KEPT: [&str; 5] = [".choke", ".mute", ".solo", ".model", ".later"];
+const KEPT: [&str; 6] = [".choke", ".mute", ".solo", ".model", ".later", ".latest"];
 impl Seat {
     /// None for parameters that a whole track shares. Places in a layout are
     /// found by `within`.

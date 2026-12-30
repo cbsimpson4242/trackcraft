@@ -8,6 +8,7 @@ use hound::{WavReader, WavWriter};
 use std::path::Path;
 use tempfile::tempdir;
 
+mod depth;
 mod devices;
 mod effects;
 mod later;
@@ -16,6 +17,7 @@ mod newer;
 mod offers;
 mod patches;
 mod players;
+mod slices;
 mod stacked;
 mod strands;
 mod swift;

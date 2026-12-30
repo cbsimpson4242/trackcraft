@@ -110,7 +110,7 @@ pub(super) const CUT: u8 = session::notefx::nest::CUT;
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
-/// Voices that a pass has room for from the start.
+/// What a pass has room for from the start of what patches send beside notes.
 const ROOM: usize = 64;
 /// How many of them have modulators of their own ready before they are struck.
 const SOLOS: usize = 64;
@@ -301,16 +301,21 @@ impl Notes {
         fn room<T>() -> Vec<T> {
             Vec::with_capacity(128)
         }
+        // What may come up to the most that a block carries, where a release
+        // still follows for every key.
+        fn crowd<T>() -> Vec<T> {
+            Vec::with_capacity(CROWD + 129)
+        }
         Self {
             held: room(),
-            events: room(),
+            events: crowd(),
             tells: room(),
             touches: room(),
             lifts: room(),
-            controls: room(),
+            controls: crowd(),
             cuts: room(),
-            carried: room(),
-            channels: room(),
+            carried: crowd(),
+            channels: crowd(),
             feels: room(),
             struck: room(),
             ..Self::default()
@@ -580,6 +585,7 @@ impl Voice {
             touch: [0.; 2],
             lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
             // The older instruments have no stacks.
+            slice: [0.; 3],
             stack: [0; 2],
         }
     }
@@ -914,7 +920,7 @@ impl Live {
             spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
-            cues: Vec::with_capacity(4 * ROOM),
+            cues: Vec::with_capacity(2 * VOICES),
         })
     }
     /// How late note effects hear modulators, which are worked out after the
@@ -1034,8 +1040,8 @@ impl Live {
             },
             stage,
             player: self.player.clone(),
-            voices: Vec::with_capacity(64),
-            asides: Vec::with_capacity(64),
+            voices: Vec::with_capacity(VOICES),
+            asides: Vec::with_capacity(ROOM),
             shapes: vec![],
             origin: 0,
             end: u64::MAX / 2,
@@ -1344,7 +1350,7 @@ impl Live {
             stage,
             player: self.player.clone(),
             // Room for a crowded passage, so that nothing grows as it plays.
-            voices: Vec::with_capacity(ROOM),
+            voices: Vec::with_capacity(VOICES),
             asides: Vec::with_capacity(ROOM),
             shapes: if e.shapes.iter().any(shaped) {
                 e.shapes
@@ -1814,6 +1820,8 @@ fn level(c: &Clip, frame: u64) -> f32 {
     }
 }
 
+#[cfg(test)]
+mod crowd_tests;
 #[cfg(test)]
 mod curve_tests;
 #[cfg(test)]

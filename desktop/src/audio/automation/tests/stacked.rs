@@ -188,3 +188,68 @@ fn stacks_with_every_modulator_are_the_same_everywhere() -> Result<()> {
     }
     Ok(())
 }
+/// All twelve spreads in one project, with every later setting moved while it
+/// plays: the same on any number of threads, live, in a file and after it was
+/// saved.
+#[test]
+fn every_spread_is_the_same_everywhere() -> Result<()> {
+    use modulation::spreads;
+    let to = [
+        Param::Voice(Place::Tune),
+        Param::Voice(Place::Pan),
+        setting(I::Polysynth, "filter.cutoff"),
+    ];
+    let mut s = keys(&synth(I::Polysynth, 6), &PART)?;
+    let mut last = render(&s)?;
+    for i in 0..spreads::NAMES.len() {
+        let mut m = Modulator::new(Kind::Stack, Home::Instrument);
+        spreads::choose(&mut m.params, i);
+        if i == spreads::CURVE {
+            m.point_add(0.4, Some(0.9)).context("no point")?;
+        }
+        let id = modulation::all_mut(&mut s, TRACK)
+            .context("no track")?
+            .add(m)?;
+        assign(&mut s, TRACK, id, 0, &to[i % 3], 0.05)?;
+        let now = render(&s)?;
+        assert!(super::apart(&now, &last) > 1e-4, "{}", spreads::NAMES[i]);
+        last = now;
+        // Something moves what this spread listens to.
+        let name = [(5, "Exponent"), (6, "Each voice"), (7, "Phase"), (8, "Rounds")];
+        let place = kinds_place(name.iter().find(|n| n.0 == i).map_or("Phase", |n| n.1));
+        let knob = Param::Modulator {
+            modulator: id,
+            kind: Kind::Stack,
+            param: place,
+        };
+        let mut lfo = Modulator::new(Kind::Lfo, Home::Track);
+        let rate = Kind::Lfo.specs().iter().position(|s| s.name == "Rate");
+        lfo.params[rate.context("no rate")?] = 3.;
+        let lfo = modulation::all_mut(&mut s, TRACK)
+            .context("no track")?
+            .add(lfo)?;
+        assign(&mut s, TRACK, lfo, 0, &knob, 0.3)?;
+        let now = render(&s)?;
+        let heard = super::apart(&now, &last) > 1e-6;
+        assert_eq!(heard, (5..9).contains(&i), "{}", spreads::NAMES[i]);
+        last = now;
+    }
+    assert!(crate::audio::graph_tests::assert_same(&s, 5, 20_000, 1)?);
+    let dir = tempdir()?;
+    let own = dir.path().join("a.tcs");
+    s.save(&own, false)?;
+    same(&render(&Session::open(&own)?)?, &last);
+    let mut g = Graph::new(&s, 0, true)?;
+    let mut buf = [[0.; 2]; BLOCK];
+    for round in 0..150 {
+        let count = allocations(|| {
+            g.block(&mut buf).unwrap();
+        });
+        assert!(count == 0 || round < 3, "{count} in block {round}");
+    }
+    Ok(())
+}
+fn kinds_place(name: &str) -> u8 {
+    let mut all = Kind::Stack.specs().iter();
+    all.position(|s| s.name == name).unwrap() as u8
+}

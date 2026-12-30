@@ -53,7 +53,7 @@ use kinds::Info;
 pub use kinds::{Family, Kind, Normal, Port, Signal, FEW, POINT, POINTS, STEPS, STEP_HEAD, TABLES};
 pub use many::Many;
 pub use remarks::{Frame as Region, Note as Remark, MAX_REMARKS, MAX_TEXT};
-pub use run::{curve, sixteen};
+pub use run::{curve, rough, sixteen, spoken};
 pub use sample::{Sample, MAX_SECONDS};
 pub use spec::{key_name, Spec, Unit};
 pub use tap::{spectrum, Picture, Tap, Trace, PICTURES, TRACE, WIDE};

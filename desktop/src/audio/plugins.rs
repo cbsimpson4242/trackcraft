@@ -97,6 +97,7 @@ mod state;
 pub(crate) mod studio_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod twice;
 #[cfg(test)]
 mod voice_tests;
 mod vst3;

@@ -12,6 +12,9 @@ use crate::audio::{
 };
 use serde_json::{json, Value};
 
+#[path = "rack/fresh.rs"]
+mod fresh;
+
 pub const VENDOR: &str = "TrackCraft";
 const PREFIX: &str = "com.trackcraft.";
 
@@ -152,12 +155,14 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
         _ => false,
     };
+    let (fresh, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::fresh);
     let (end, all): (Vec<_>, Vec<_>) = all.into_iter().partition(latest);
     let (last, all): (Vec<_>, Vec<_>) = all.into_iter().partition(newest);
     let (late, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(added);
     all.extend(late);
     all.extend(last);
     all.extend(end);
+    all.extend(fresh);
     all
 }
 

@@ -45,6 +45,7 @@ see: guide.keyboard, page.settings, panel.inspector, page.automation
 A left click raises a setting or takes the next choice. A right click lowers it or goes back one, or does what the line at the bottom of the window says. Knobs and faders turn when you drag them up and down, and pans when you drag them sideways.
 - Hold Ctrl on instrument and modulator pages for small steps.
 - Alt+click on a knob shows its automation curve.
+- Alt with a right click gives the value of a control to the same device in [guide.devices-inside|all other layers] of a container.
 - The wheel scrolls lists and panels. Over a timeline it moves or zooms the view.
 - Audio, MIDI, project and preset files can be dropped on the window. A drum pad, a sampler and a convolver take the files that are dropped on them.
 Rest the pointer on a control for a moment, and a note with its name, value and key appears. The [page.settings|settings page] says how soon, or turns the notes off.

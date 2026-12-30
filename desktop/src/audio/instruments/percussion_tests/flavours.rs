@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the drums that came later are held to beyond what every drum is.
 use super::*;
-use crate::audio::instruments::percussion::{self, flavours::FIRST, EARLY, LATER};
+use crate::audio::instruments::percussion::{self, flavours::FIRST, EARLY, LATER, LATEST};
 
 fn model(name: &str) -> usize {
     NAMES.iter().position(|n| *n == name).unwrap()
@@ -22,16 +22,18 @@ fn line(x: &[[f32; 2]], hertz: f64) -> f64 {
 }
 
 #[test]
-fn two_settings_stand_for_every_drum_and_the_old_one_reads_as_before() {
-    assert_eq!((NAMES.len(), EARLY), (41, FIRST));
-    assert_eq!(LATER.len(), 15);
+fn three_settings_stand_for_every_drum_and_the_old_one_reads_as_before() {
+    assert_eq!((NAMES.len(), EARLY), (42, FIRST));
+    assert_eq!((LATER.len(), LATEST), (15, &["-", "Fold kick"][..]));
     for (m, known) in NAMES.iter().enumerate().skip(1) {
-        let [early, later] = percussion::settings_of(m).map(|x| x as usize);
-        assert_eq!(percussion::chosen(early, later), m);
-        assert_eq!(later > 0, m >= EARLY);
+        let [early, later, latest] = percussion::settings_of(m).map(|x| x as usize);
+        assert_eq!(percussion::chosen(early, later, latest), m);
+        assert_eq!((later > 0, latest > 0), ((EARLY..41).contains(&m), m >= 41));
         assert_eq!(pad(m).pad_model(0), m);
         assert_eq!(alone(m).alone(), m);
-        let name = if later > 0 {
+        let name = if latest > 0 {
+            LATEST[latest]
+        } else if later > 0 {
             LATER[later]
         } else {
             NAMES[early]
@@ -40,7 +42,8 @@ fn two_settings_stand_for_every_drum_and_the_old_one_reads_as_before() {
         // One of the first is saved without a word of the other setting.
         let text =
             serde_json::to_string(&pad(m)).unwrap() + &serde_json::to_string(&alone(m)).unwrap();
-        assert_eq!(text.contains("later"), m >= EARLY, "{name}");
+        assert_eq!(text.contains("later"), later > 0, "{name}");
+        assert_eq!(text.contains("latest"), latest > 0, "{name}");
         let back: Patch = serde_json::from_str(&serde_json::to_string(&pad(m)).unwrap()).unwrap();
         assert_eq!(back.pad_model(0), m);
     }

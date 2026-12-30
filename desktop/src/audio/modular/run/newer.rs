@@ -138,6 +138,9 @@ impl Work<'_> {
         let p = &self.p;
         match self.kind {
             Kind::Sixteen => return self.sixteen(io, out),
+            Kind::Fizz => return self.rough(io, out, rough::Model::Fizz),
+            Kind::Grit => return self.rough(io, out, rough::Model::Grit),
+            Kind::Ripple => return self.rough(io, out, rough::Model::Ripple),
             Kind::Tuner => {
                 let Space::Tuner(t) = &mut *self.space else {
                     return;

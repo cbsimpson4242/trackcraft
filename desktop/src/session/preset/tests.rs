@@ -318,6 +318,7 @@ fn every_drum_voice_comes_back_on_another_pad() {
             if ![
                 instruments::MODEL,
                 instruments::LATER,
+                instruments::LATEST,
                 instruments::MUTE,
                 instruments::SOLO,
             ]
