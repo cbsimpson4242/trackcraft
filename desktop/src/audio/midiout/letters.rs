@@ -98,6 +98,8 @@ pub struct Sender {
     pub kind: Kind,
     pub port: Option<String>,
     pub rest: Vec<midi_out::Rest>,
+    /// The setting that lets it start and stop the gear, and whether that is on.
+    pub starts: Option<(usize, bool)>,
 }
 /// All of them, in the order of the project.
 pub fn senders(s: &Session) -> Vec<Sender> {
@@ -110,6 +112,7 @@ pub fn senders(s: &Session) -> Vec<Sender> {
                 kind: m.kind,
                 port: m.port.clone(),
                 rest: midi_out::rest(m),
+                starts: midi_out::transport(m.kind).map(|i| (i, m.params[i] >= 0.5)),
             });
         }
     });

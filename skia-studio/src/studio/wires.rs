@@ -1418,6 +1418,15 @@ impl Studio {
         self.status = format!("{} {}, which is not on this device", g.name, g.wants);
         Ok(())
     }
+    /// Go to a device of any chain.
+    pub(super) fn device_show(&mut self, owner: auto::Owner, way: Way, module: u16) -> Result<()> {
+        self.route_show(Route::Gear(Who::Device {
+            owner,
+            way,
+            module,
+            param: 0,
+        }))
+    }
     /// Go to what wants a connector.
     fn route_show(&mut self, from: Route) -> Result<()> {
         match from {

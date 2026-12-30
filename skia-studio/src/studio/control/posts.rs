@@ -24,7 +24,24 @@ pub struct Route {
     pub out: Out,
     /// Milliseconds, as in `ports::Setup::latency`.
     pub latency: f32,
+    pub may: May,
 }
+/// What the port takes from this device of all that has one source only: the
+/// ticks of a clock, and start, stop, continue and song position. The device
+/// writes them in any case. See `studio::clocks`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct May {
+    pub ticks: bool,
+    pub transport: bool,
+}
+impl May {
+    /// Whether it has something that it did not have before.
+    pub fn gains(self, old: Self) -> bool {
+        self.ticks && !old.ticks || self.transport && !old.transport
+    }
+}
+/// Frames within which there are never two ticks.
+const BESIDE: i64 = 8;
 /// One device with what waits to be sent.
 pub struct Post {
     pub route: Route,
@@ -59,6 +76,16 @@ impl Post {
     }
     /// Go on with another route for the same device and port.
     pub fn turn(&mut self, route: Route, playing: bool) {
+        let now = route.may;
+        if self.route.may.transport && !now.transport {
+            // Somebody else starts the receiver from now on.
+            self.halt();
+        }
+        if now.gains(self.route.may) {
+            // The receiver was not told by this one so far. The device is made
+            // again and says where the song is.
+            (self.running, self.tick) = (false, i64::MIN);
+        }
         let old = std::mem::replace(&mut self.route, route);
         if playing {
             // The song has it as well, and on time.
@@ -95,9 +122,21 @@ impl Post {
     /// It ended, or the device is no longer there.
     pub fn stop(&mut self) {
         self.waiting.clear();
-        if std::mem::take(&mut self.running) && self.started {
+        self.halt();
+    }
+    fn halt(&mut self) {
+        let told = self.started && self.route.may.transport;
+        if std::mem::take(&mut self.running) && told {
             self.route.out.now(vec![0xfc]);
         }
+    }
+    /// Another playback of the same song goes on from the same place. Its
+    /// frames are `shift` more than those of the one before it, and it has all
+    /// from frame `start` on. The receiver does not notice.
+    pub fn go_on(&mut self, shift: i64, start: i64) {
+        self.waiting.iter_mut().for_each(|l| l.at += shift);
+        self.waiting.retain(|l| l.at < start);
+        self.tick = self.tick.saturating_add(shift);
     }
     /// Frames between a letter and the moment it has to be sent.
     fn lead(&self) -> f64 {
@@ -137,20 +176,26 @@ impl Post {
                     false => change && was != Some(l.bytes),
                 }
             }
-            Why::Halt => std::mem::take(&mut self.running),
+            Why::Halt => {
+                let was = std::mem::take(&mut self.running);
+                was && self.route.may.transport
+            }
             Why::Begin { first } => {
                 let send = !(first && self.running);
                 if send {
                     (self.running, self.started) = (true, !l.bytes.get().is_empty());
                 }
-                send
+                send && self.route.may.transport
             }
             Why::Tick { loose } => {
-                let send = l.at > self.tick && (self.running || !loose);
+                // Where one playback goes on in place of another, the same tick
+                // may lie on the frame beside it.
+                let new = l.at > self.tick.saturating_add(BESIDE);
+                let send = new && (self.running || !loose);
                 if send {
                     self.tick = l.at;
                 }
-                send
+                send && self.route.may.ticks
             }
         };
         if send {

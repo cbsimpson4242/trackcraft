@@ -1078,13 +1078,13 @@ The picture has a bar for the song. While it follows scenes, there is one for ea
 = On load: Sends the song when the project is opened and whenever the port is connected.
 = On start: Sends it every time playback starts.
 = On change: Sends it when the number changes.
-= Transport: Starts the gear when playback starts and stops it at the end. In the middle of the song, and when a loop goes back, it is told the place first and goes on from the next sixteenth.
+= Transport: Starts the gear when playback starts and stops it at the end. In the middle of the song, and when a loop goes back, it is told the place first and goes on from the next sixteenth. If a clock starts and stops the same port already, this device leaves that to it.
 
 # device.MidiClock
-see: page.ports, page.transport, device.VoltClock, device.MidiSong
-Sends a clock to one MIDI port, with a rate and an offset of its own. The clock of the program, which you switch on for a port on the [page.ports|MIDI ports page], always has 24 ticks in a quarter note and leaves with the mix. Take this device where gear needs another rate or reacts late.
+see: page.sync-midi, page.ports, page.transport, device.VoltClock, device.MidiSong
+Sends a clock to one MIDI port, with a rate and an offset of its own. The clock of the program, which you switch on for a port on the [page.sync-midi|Sync page], always has 24 ticks in a quarter note. Take this device where gear needs another rate, or an offset that belongs to the song.
 Pick the port with “To port” under Slots, as presets have none. The track sounds the same with it and without it, and an export does not tick.
-A port gets one clock. If the program sends it one already, or another of these devices does, this one stays silent and says so.
+A port gets one clock. If the program sends it one already, or another of these devices further up does, this one stays silent and says so. The same goes for a port that the program follows.
 Every tick follows the tempo of the song, also while that changes.
 = Ticks: Ticks in a quarter note. 24 is what gear expects; with 12 it runs at half speed, with 48 at twice the speed.
 = Transport: Also starts and stops the gear, and tells it the place when playback begins in the middle or a loop goes back. It then goes on from the next sixteenth.

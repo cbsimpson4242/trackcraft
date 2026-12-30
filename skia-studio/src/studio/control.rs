@@ -59,7 +59,7 @@ pub mod stations;
 pub mod surface;
 #[cfg(test)]
 #[path = "control/tests.rs"]
-mod tests;
+pub(super) mod tests;
 #[path = "control/walk.rs"]
 pub mod walk;
 
@@ -139,7 +139,7 @@ pub struct Control {
     /// What the threads for clock and instruments were told last.
     pub(super) clocked: Vec<String>,
     routed: Vec<((usize, Seat), session::control::Output, u64, u32)>,
-    posted: Vec<(audio::midiout::letters::Sender, u64, u32)>,
+    pub(super) posted: Vec<senders::Posted>,
     /// Counts openings of each port.
     opened: HashMap<String, u64>,
     /// A port for notes that vanished since this was last looked at.
@@ -354,6 +354,7 @@ impl Studio {
             .collect();
         self.control.clocked = want;
         self.sync.disconnect();
+        self.clocks_make_way();
         if !outs.is_empty() {
             let port = |o| Box::new(o) as Box<dyn std::io::Write + Send>;
             let ports = outs.into_iter().map(port).zip(self.sync_ways()).collect();
@@ -365,7 +366,7 @@ impl Studio {
         Ok(())
     }
     /// Tell the thread that plays instruments which tracks go where.
-    fn instruments_connect(&mut self) {
+    pub(super) fn instruments_connect(&mut self) {
         // A project may name a port that was never used on this computer.
         let ports = &self.control.ports;
         let fresh =
@@ -404,10 +405,14 @@ impl Studio {
             return;
         }
         let fresh = !self.control.external.running();
+        let gains = self.clocks_gain(&posted);
         (self.control.routed, self.control.posted) = (want, posted);
         self.control.external.routes(routes, posts);
         if let Some(p) = self.play.as_ref().filter(|_| fresh) {
             self.control.external.play(p.clock());
+        }
+        if gains {
+            self.clocks_begin();
         }
     }
     /// The port that a track sends to has to be open for that.

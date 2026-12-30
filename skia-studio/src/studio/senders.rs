@@ -6,35 +6,22 @@ use crate::{
     audio::{
         automation::Owner,
         midiout::letters::{self, Seat, Sender},
-        sound::{midi_out, Kind, Module},
+        sound::{midi_out, Module},
     },
     session::rig::Way,
 };
+
+/// A device as the thread at the ports was told of it: with the opening of its
+/// port, the latency of that, and what it may send there.
+pub(super) type Posted = (Sender, u64, u32, posts::May);
 
 impl Studio {
     /// Those of the project, in order.
     pub(super) fn senders(&self) -> Vec<Sender> {
         letters::senders(&self.now.session)
     }
-    /// Why one of them may not send. A port has one clock and no more.
-    fn sender_refused(&self, all: &[Sender], at: usize) -> Option<String> {
-        let own = &all[at];
-        let port = own.port.as_ref().filter(|_| own.kind == Kind::MidiClock)?;
-        let setup = self.control.ports.setups.get(port);
-        if setup.is_some_and(|s| s.roles.clock_out) {
-            let key = self.key_text("go.ports");
-            return Some(format!(
-                "Silent, the program sends this port its clock already. {key} turns that off"
-            ));
-        }
-        let same = |x: &&Sender| x.kind == Kind::MidiClock && x.port.as_ref() == Some(port);
-        let other = all[..at].iter().find(same)?;
-        let name = audio::io::bay::name(&self.now.session, other.seat.owner);
-        let name = name.unwrap_or_default();
-        Some(format!("Silent, a clock on {name} has this port already"))
-    }
     /// What the thread at the ports has to know, and what to compare it by.
-    pub(super) fn posts(&self) -> (Vec<(Sender, u64, u32)>, Vec<posts::Route>) {
+    pub(super) fn posts(&self) -> (Vec<Posted>, Vec<posts::Route>) {
         let all = self.senders();
         let (mut want, mut routes) = (vec![], vec![]);
         for (i, s) in all.iter().enumerate() {
@@ -44,13 +31,11 @@ impl Studio {
             let Some(out) = self.control.ports.out(port) else {
                 continue;
             };
-            if self.sender_refused(&all, i).is_some() {
-                continue;
-            }
             let setup = self.control.ports.setups.get(port);
             let latency = setup.map_or(0., |s| s.latency);
             let serial = self.control.opening(port);
-            want.push((s.clone(), serial, latency.to_bits()));
+            let may = self.may(&all, i);
+            want.push((s.clone(), serial, latency.to_bits(), may));
             routes.push(posts::Route {
                 seat: s.seat,
                 port: port.clone(),
@@ -58,6 +43,7 @@ impl Studio {
                 serial,
                 out,
                 latency,
+                may,
             });
         }
         (want, routes)
@@ -86,7 +72,7 @@ impl Studio {
         let all = self.senders();
         let own = all.iter().position(|s| s.seat == seat);
         if let Some(no) = own.and_then(|i| self.sender_refused(&all, i)) {
-            return Some((no, true));
+            return Some(no);
         }
         Some((format!("Sends to {name}"), false))
     }

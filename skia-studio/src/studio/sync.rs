@@ -44,7 +44,9 @@ mod send;
 mod wire;
 pub(super) use follow::Follower;
 pub(super) use net::PORTS;
-use send::{send, Order, Sender, Way};
+pub(super) use code::Tape;
+pub(super) use send::Way;
+use send::{send, stays, Order, Sender};
 
 /// Ticks in a quarter note, and in the sixteenths song positions count.
 const PPQN: f64 = 24.;
@@ -259,6 +261,8 @@ pub(super) struct Sync {
     pub midi: bool,
     port: usize,
     from: bool,
+    /// The page of the devices there that send a clock.
+    leaf: usize,
 }
 impl Sync {
     pub fn enabled(&self) -> bool {
@@ -310,6 +314,15 @@ impl Sync {
     }
     pub fn stop(&mut self) {
         self.order(Order::Stop);
+    }
+    /// Wait until all that was ordered so far has been done, so that others can
+    /// go on at the same ports.
+    pub fn settle(&self) {
+        if self.enabled() {
+            let (tx, rx) = mpsc::channel();
+            self.order(Order::Settle(tx));
+            let _ = rx.recv_timeout(Duration::from_millis(500));
+        }
     }
     pub fn disconnect(&mut self) {
         // The worker stops the receiver and puts out its lights first.

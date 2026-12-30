@@ -13,7 +13,10 @@ use super::{
 };
 use crate::{
     audio::{
-        midiout::{letters::rank_of, Pulse, What},
+        midiout::{
+            letters::{rank_of, Letter, Seat},
+            Pulse, What,
+        },
         performance::Clock,
     },
     session::{
@@ -54,11 +57,26 @@ impl Route {
 }
 enum Order {
     Play(Clock),
+    /// The song goes on with this clock in place of the one before it.
+    GoOn(Clock, Turn),
+    /// Tell when all orders before this one are carried out.
+    Settle(mpsc::Sender<()>),
     Stop,
     Routes(Vec<Route>, Vec<posts::Route>),
     /// A key played by hand, on the track it is heard with.
     Thru(usize, LiveMidi),
     Panic,
+}
+
+/// How a playback that takes over is placed against the one before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn {
+    /// Its performance frames less those of the one before it.
+    pub shift: i64,
+    /// Its first frame.
+    pub start: i64,
+    /// The song goes on where it was, so receivers have to hear nothing of it.
+    pub same: bool,
 }
 
 /// One track's notes on their way.
@@ -276,6 +294,20 @@ impl External {
             self.send(Order::Play(clock));
         }
     }
+    pub fn go_on(&mut self, clock: Clock, turn: Turn) {
+        if self.running() {
+            self.send(Order::GoOn(clock, turn));
+        }
+    }
+    /// Wait until everything that was ordered so far has been done, so that
+    /// another thread can go on at the same ports.
+    pub fn settle(&mut self) {
+        if self.running() {
+            let (tx, rx) = mpsc::channel();
+            self.send(Order::Settle(tx));
+            let _ = rx.recv_timeout(Duration::from_millis(500));
+        }
+    }
     pub fn stop(&mut self) {
         if self.running() {
             self.send(Order::Stop);
@@ -356,7 +388,11 @@ fn run(orders: &mpsc::Receiver<Order>) {
     let mut lines: Vec<Line> = vec![];
     let mut posts: Vec<Post> = vec![];
     let mut now: Option<(Clock, Option<sync::Glide>)> = None;
+    // Letters of devices that are not known here yet. The order that names them
+    // may be waiting behind them.
+    let mut early: Vec<(Seat, Letter)> = vec![];
     loop {
+        early.clear();
         let order = match &mut now {
             None => match orders.recv() {
                 Ok(order) => Some(order),
@@ -372,8 +408,9 @@ fn run(orders: &mpsc::Receiver<Order>) {
                     }
                 }
                 for (seat, letter) in clock.board.letters() {
-                    if let Some(p) = posts.iter_mut().find(|p| p.route.seat == seat) {
-                        p.push(letter);
+                    match posts.iter_mut().find(|p| p.route.seat == seat) {
+                        Some(p) => p.push(letter),
+                        None => early.push((seat, letter)),
                     }
                 }
                 let mut wait = POLL;
@@ -407,6 +444,19 @@ fn run(orders: &mpsc::Receiver<Order>) {
                 posts.iter_mut().for_each(Post::play);
                 now = Some((clock, None));
             }
+            Some(Order::GoOn(clock, turn)) => {
+                lines.iter_mut().for_each(Line::quiet);
+                for p in &mut posts {
+                    match turn.same && now.is_some() {
+                        true => p.go_on(turn.shift, turn.start),
+                        false => p.play(),
+                    }
+                }
+                now = Some((clock, None));
+            }
+            Some(Order::Settle(done)) => {
+                let _ = done.send(());
+            }
             Some(Order::Stop) => {
                 now = None;
                 lines.iter_mut().for_each(Line::quiet);
@@ -429,6 +479,11 @@ fn run(orders: &mpsc::Receiver<Order>) {
                     }
                 }
                 old.iter_mut().for_each(Post::stop);
+                for (seat, letter) in early.drain(..) {
+                    if let Some(p) = posts.iter_mut().find(|p| p.route.seat == seat) {
+                        p.push(letter);
+                    }
+                }
                 let same = |a: &Route, b: &Route| {
                     let plain = |o: &Output| Output {
                         controls: vec![],

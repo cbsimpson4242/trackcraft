@@ -14,7 +14,7 @@ use crate::{
 };
 use launch::Now;
 
-pub(super) struct Rig {
+pub(in crate::studio) struct Rig {
     pub a: Studio,
     pub desk: Desk,
     /// The audio device, and frames it has played.

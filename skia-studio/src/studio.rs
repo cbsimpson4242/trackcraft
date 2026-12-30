@@ -150,6 +150,8 @@ mod timeline;
 mod tracks;
 #[path = "studio/plug_windows.rs"]
 pub mod plug_windows;
+#[path = "studio/clocks.rs"]
+mod clocks;
 #[path = "studio/volts.rs"]
 mod volts;
 #[path = "studio/windows.rs"]

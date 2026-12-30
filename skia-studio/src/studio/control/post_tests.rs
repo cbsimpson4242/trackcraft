@@ -142,13 +142,16 @@ fn a_device_that_is_switched_off_stops_its_gear() -> Result<()> {
     ])?;
     r.play()?;
     r.run(30_000)?;
+    // The clock has the port, and so it alone starts the gear.
     let got = r.back_from("gear");
-    assert_eq!(count(&got, &[0xfa]), 2, "{got:02x?}");
+    assert_eq!(count(&got, &[0xfa]), 1, "{got:02x?}");
     for i in 0..2 {
         module(&mut r, i, |m| m.off = true)?;
-        r.run(5_000)?;
+        r.run(15_000)?;
         let got = r.back_from("gear");
         assert_eq!(count(&got, &[0xfc]), 1, "{i} {got:02x?}");
+        // Without it the song device goes on.
+        assert_eq!(count(&got, &[0xfb]), 1 - i, "{i} {got:02x?}");
     }
     r.run(20_000)?;
     assert!(r.back_from("gear").is_empty());
@@ -220,6 +223,10 @@ fn one_order_for_everything_that_is_due_at_once() -> Result<()> {
             serial: 1,
             out: out.clone(),
             latency: 0.,
+            may: posts::May {
+                ticks: true,
+                transport: true,
+            },
         })
     };
     let mut line = Line::new(Route {

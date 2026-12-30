@@ -36,6 +36,11 @@ pub fn sends(kind: Kind) -> bool {
         Kind::MidiControl | Kind::MidiProgram | Kind::MidiSong | Kind::MidiClock
     )
 }
+/// Position of the setting that lets a device start and stop its gear.
+pub fn transport(kind: Kind) -> Option<usize> {
+    let find = || kind.specs().iter().position(|s| s.name == "Transport");
+    sends(kind).then(find).flatten()
+}
 pub(super) fn latency(p: &[f32]) -> usize {
     let late = super::super::io::volts::frames(p[clock::OFFSET_AT]);
     kit::whole((-late).max(0) as usize)

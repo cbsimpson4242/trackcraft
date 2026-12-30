@@ -69,6 +69,10 @@ impl Prefs {
         };
         stamp.near(self.rate)
     }
+    /// How a port is sent the clock.
+    pub fn way_to(&self, port: &str) -> Way {
+        self.ports.get(port).map(|w| w.to).unwrap_or_default()
+    }
     pub fn tape(&self) -> Tape {
         Tape {
             rate: self.rate,

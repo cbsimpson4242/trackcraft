@@ -14,12 +14,16 @@ use crate::studio::entry::What;
 const LEAD: &str = "Follow";
 const CODE: &str = "Time code";
 const PORT: &str = "Port";
+pub(super) const DEVICES: &str = "Clocks of devices";
+/// Rows for those at once.
+const ROWS: usize = 4;
 
 impl Studio {
     pub(super) fn sync_words(&self) -> &'static str {
         match (self.following(), self.sync.enabled()) {
             (true, _) => "Follows",
             (_, true) => "Sends",
+            _ if self.clock_devices() => "From devices",
             _ => "Off",
         }
     }
@@ -28,6 +32,16 @@ impl Studio {
         let all = self.control.ports.all();
         let at = self.sync.port.min(all.len().saturating_sub(1));
         all.into_iter().nth(at).map(|p| (p.0, p.1))
+    }
+    /// The page with this port chosen, as it is used.
+    pub(in crate::studio) fn sync_show_port(&mut self, id: &str) -> Result<()> {
+        self.open_sync_midi()?;
+        let ports = &self.control.ports;
+        let at = ports.all().iter().position(|p| p.0 == id);
+        self.sync.port = at.context("This port is not connected")?;
+        let setup = ports.setups.get(id);
+        self.sync.from = setup.is_some_and(|s| s.roles.clock_in && !s.roles.clock_out);
+        Ok(())
     }
     fn sync_way(&self, id: &str) -> Way {
         let ways = self.sync.prefs.ports.get(id).copied().unwrap_or_default();
@@ -65,8 +79,9 @@ impl Studio {
             true => s.roles.clock_in,
             false => s.roles.clock_out,
         });
+        let (given, device) = id.map_or_else(|| (none(), false), |id| self.beat_words(id));
         let port = port.map_or("No port found".into(), |p| p.1);
-        vec![
+        let mut all = vec![
             tool(
                 LEAD,
                 "Follow a port",
@@ -130,6 +145,7 @@ impl Studio {
                 false,
             ),
             tool(PORT, "In use", on(used), used),
+            tool(PORT, "Given by", given, device),
             tool(PORT, "Clock", on(way.clock), way.clock),
             tool(PORT, "Transport", on(way.transport), way.transport),
             tool(PORT, "Time code", on(way.code), way.code),
@@ -153,7 +169,36 @@ impl Studio {
                 way.keep && !self.sync.from,
             ),
             tool(PAGE, "Back to Sync", self.key_text("go.sync"), false),
-        ]
+        ];
+        let rows = self.clock_rows();
+        let (leaf, leaves) = self.sync_leaf(rows.len());
+        let turn = format!("{} of {leaves}", leaf + 1);
+        all.push(tool(PAGE, "More clocks", turn, false));
+        if rows.is_empty() {
+            all.push(tool(DEVICES, "No clock device", "–", false));
+        }
+        let rows = rows.into_iter().skip(leaf * ROWS).take(ROWS);
+        all.extend(rows.map(|r| tool(DEVICES, &r.name, r.words, r.silent)));
+        all
+    }
+    /// The part of the list of devices on show, and how many there are.
+    fn sync_leaf(&self, rows: usize) -> (usize, usize) {
+        let leaves = rows.div_ceil(ROWS).max(1);
+        (self.sync.leaf.min(leaves - 1), leaves)
+    }
+    /// Go to a device that sends a clock, and say how it does. `k` is its row.
+    pub(in crate::studio) fn sync_device(&mut self, k: usize) -> Result<()> {
+        let rows = self.clock_rows();
+        let before = self.panel.tools.iter().take(k);
+        let at = before.filter(|t| t.group == DEVICES).count();
+        let at = at + self.sync_leaf(rows.len()).0 * ROWS;
+        let Some(r) = rows.into_iter().nth(at) else {
+            self.status = "No device of this song sends a clock".into();
+            return Ok(());
+        };
+        self.device_show(r.seat.owner, r.seat.way, r.seat.module)?;
+        self.status = format!("{}   •   {}", r.name, r.words);
+        Ok(())
     }
     pub(super) fn sync_midi_tool(&mut self, what: &str, d: i32) -> Result<()> {
         match what {
@@ -207,6 +252,16 @@ impl Studio {
                 return Ok(());
             }
             "In use" => return self.sync_use(),
+            "Given by" => {
+                let (id, name) = self.sync_port().context("No MIDI port found")?;
+                self.status = format!("Clock and start of {name}: {}", self.beat_words(&id).0);
+                return Ok(());
+            }
+            "More clocks" => {
+                let (leaf, leaves) = self.sync_leaf(self.clock_rows().len());
+                self.sync.leaf = (leaf as i32 + d.signum()).rem_euclid(leaves as i32) as usize;
+                return Ok(());
+            }
             "Locked to" | "State" | "Incoming tempo" | "Incoming code" | "Incoming jitter"
             | "Off by" => {
                 self.status = match (self.followed(), what) {
@@ -257,7 +312,7 @@ impl Studio {
     }
     /// Choices for MIDI have changed. Nothing that plays is interrupted.
     fn sync_chosen(&mut self) {
-        self.sync.ways(self.sync_ways(), self.sync.prefs.tape());
+        self.clocks_share(self.sync_ways(), self.sync.prefs.tape());
         self.follow_choose();
         self.sync_store();
     }

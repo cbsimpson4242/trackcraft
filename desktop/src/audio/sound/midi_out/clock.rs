@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A MIDI clock for one port, with a rate and an offset of its own. The clock
-//! that the program sends to every port with that role has neither.
+//! A MIDI clock for one port, with a rate of its own, at a place in the chain.
+//! The clock that the program sends as chosen on its Sync page comes before it
+//! where both want one port.
 use super::*;
 
 /// Position of the offset.
