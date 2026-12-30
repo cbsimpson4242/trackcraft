@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Keep the build output
+description: Save the crate registry and the built dependencies for the next run
+inputs:
+  key:
+    description: The key that the prepare action gave
+    required: true
+  target:
+    description: The same target folders as in the prepare action
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Drop what is built from this repository
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        # A fresh checkout builds these again anyway; only dependencies are worth keeping.
+        while read -r folder; do
+          [ -n "$folder" ] || continue
+          find "$folder" -depth -name '*trackcraft*' -exec rm -rf {} +
+          rm -rf "$folder"/*/incremental
+          du -sh "$folder"
+        done <<< "$TARGET"
+    - uses: actions/cache/save@v6
+      with:
+        key: ${{ inputs.key }}
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.target }}

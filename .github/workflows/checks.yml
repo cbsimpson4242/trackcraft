@@ -1,30 +1,233 @@
-name: Workstation checks
-on: [push, pull_request]
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The merge gate. The job "Merge gate" at the end is the one to require: it
+# passes only if every job it needs has passed.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  # Every commit on main keeps its own result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  # The version that every job builds, tests and lints with. The start hook for
+  # cloud sessions reads it from here.
+  RUST_TOOLCHAIN: 1.100.1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  commits:
+    name: Commit identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
         with:
-          node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y xvfb ffmpeg libasound2-dev libsdl2-dev libgl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core
-      - run: python3 package.py
-      - run: python3 -m unittest discover -s tools/tests -v
-      - run: cargo test --locked --manifest-path native/Cargo.toml
-      - run: cargo test --locked --manifest-path desktop/Cargo.toml
-      - run: cargo test --locked --manifest-path skia-studio/Cargo.toml
-      - run: mkdir -p dist/qa && node tests/check.mjs dist/TrackCraft.html && python3 tests/bridge.py
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Every new commit has the project's author and committer address
         env:
-          ARTIFACTS: dist/qa
-          CHROMIUM: google-chrome
-      - run: |
-          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path native/Cargo.toml
-          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path desktop/Cargo.toml
-          RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --locked --manifest-path skia-studio/Cargo.toml
-          TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 package.py
-          python3 tests/distribution.py
-          python3 tests/room.py native/target/release/trackcraft-native dist/qa
-          ARTIFACTS=dist/qa TRACKCRAFT_NATIVE=native/target/release/trackcraft-native python3 tests/bridge.py
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # The log is public, so a wrong address is not printed.
+          list=$(git log --format='%h%x09%ae%x09%ce' "$BASE..$HEAD")
+          awk -F '\t' -v want=trackcraft@users.noreply.github.com '
+            NF { n++ }
+            NF && $2 != want { print $1 ": the author address is not the project address"; bad = 1 }
+            NF && $3 != want { print $1 ": the committer address is not the project address"; bad = 1 }
+            END { print n + 0 " commits checked"; exit bad }' <<< "$list"
+
+  quick:
+    name: Python tools and native crate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        id: prepare
+        with:
+          cache: native
+          target: native/target
+      - run: python3 -m unittest discover -s tools/tests
+      - name: Native crate
+        run: >
+          python3 tools/ci/retry_alone.py --title 'Native crate' --
+          cargo test --locked --release --manifest-path native/Cargo.toml
+      - uses: ./.github/actions/keep
+        if: always() && steps.prepare.outputs.hit != 'true' && steps.prepare.outputs.key
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          target: native/target
+
+  clippy:
+    name: Clippy for the Skia editor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        id: prepare
+        with:
+          cache: clippy
+          target: skia-studio/target
+      - run: cargo clippy --locked --release --manifest-path skia-studio/Cargo.toml --all-targets -- -D warnings
+      - uses: ./.github/actions/keep
+        if: always() && steps.prepare.outputs.hit != 'true' && steps.prepare.outputs.key
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          target: skia-studio/target
+
+  skia:
+    name: Skia release suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        id: prepare
+        with:
+          cache: skia-suite
+          target: skia-studio/target
+      - name: Build
+        run: cargo test --locked --release --manifest-path skia-studio/Cargo.toml --no-run
+      - name: Every test, ignored ones included
+        run: >
+          python3 tools/ci/retry_alone.py --title 'Skia release suite' --
+          xvfb-run -a cargo test --locked --release --manifest-path skia-studio/Cargo.toml
+          -- --include-ignored --nocapture --test-threads=2
+      - uses: ./.github/actions/keep
+        if: always() && steps.prepare.outputs.hit != 'true' && steps.prepare.outputs.key
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          target: skia-studio/target
+
+  classic:
+    name: Classic suite (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of tools/ci/shards.py. The gate fails if one is missing here.
+        part: [plugins, devices, engine, rest]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        id: prepare
+        with:
+          cache: classic-suite
+          target: desktop/target
+      - name: Build
+        run: cargo test --locked --manifest-path desktop/Cargo.toml --no-run
+      - name: Every test is in exactly one part
+        run: |
+          mkdir -p counts
+          python3 tools/ci/shards.py check --write counts/plan.json -- cargo test --locked --manifest-path desktop/Cargo.toml
+      - name: Tests of this part
+        run: |
+          python3 tools/ci/retry_alone.py --title "Classic suite, $PART" --report "counts/$PART.json" -- \
+            xvfb-run -a cargo test --locked --manifest-path desktop/Cargo.toml \
+            -- --test-threads=2 $(python3 tools/ci/shards.py args "$PART")
+      - name: This part ran what it lists
+        run: python3 tools/ci/shards.py count counts/plan.json "$PART" "counts/$PART.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: counts-${{ matrix.part }}
+          path: counts
+          retention-days: 7
+      - uses: ./.github/actions/keep
+        # One part is enough: they all build the same.
+        if: always() && matrix.part == 'plugins' && steps.prepare.outputs.hit != 'true' && steps.prepare.outputs.key
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          target: desktop/target
+
+  packages:
+    name: Packages and browser preview (may fail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      ARTIFACTS: dist/qa
+      CHROMIUM: google-chrome
+      TRACKCRAFT_NATIVE: native/target/release/trackcraft-native
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        id: prepare
+        with:
+          cache: packages
+          target: |
+            native/target
+            skia-studio/target
+      # Every step runs whatever the one before it did, so that each shows its own result.
+      - name: Package the page and the sources
+        run: mkdir -p dist/qa && env -u TRACKCRAFT_NATIVE python3 package.py
+      - name: Browser preview in a real browser
+        if: '!cancelled()'
+        run: node tests/check.mjs dist/TrackCraft.html
+      - name: Release builds
+        if: '!cancelled()'
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          cargo build --release --locked --manifest-path native/Cargo.toml
+          cargo build --release --locked --manifest-path skia-studio/Cargo.toml
+      - name: Bridge helpers
+        if: '!cancelled()'
+        run: python3 tests/bridge.py
+      - name: Room sound, native against browser
+        if: '!cancelled()'
+        run: python3 tests/room.py "$TRACKCRAFT_NATIVE" dist/qa
+      - name: Package the program
+        if: '!cancelled()'
+        run: python3 package.py
+      - name: Distribution
+        if: '!cancelled()'
+        run: python3 tests/distribution.py
+      - uses: ./.github/actions/keep
+        if: always() && steps.prepare.outputs.hit != 'true' && steps.prepare.outputs.key
+        with:
+          key: ${{ steps.prepare.outputs.key }}
+          target: |
+            native/target
+            skia-studio/target
+
+  gate:
+    name: Merge gate
+    # A skipped job counts as passed for a required check, so this one always runs.
+    if: always()
+    needs: [commits, quick, clippy, skia, classic]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every job has passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'END'
+          import json, os, sys
+          results = {name: job['result'] for name, job in json.loads(os.environ['NEEDS']).items()}
+          for name, result in results.items():
+              print(f'{name}: {result}')
+          sys.exit(any(result != 'success' for result in results.values()))
+          END
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: counts-*
+          path: counts
+          merge-multiple: true
+      - name: The parts of the Classic suite add up to all of it
+        run: |
+          plan=$(mktemp)
+          mv counts/plan.json "$plan"
+          python3 tools/ci/shards.py total "$plan" counts/*.json
