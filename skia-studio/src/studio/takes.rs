@@ -6,7 +6,7 @@ use super::*;
 use session::{
     edits::Cut,
     stretch::Progress,
-    takes::{Place, Takes, FADE, MAX_FADE},
+    takes::{Place, Takes, FADE, MAX_FADE, MAX_REGIONS},
 };
 
 /// Height of one lane, and the most that are shown of one track at once.
@@ -352,6 +352,10 @@ impl Studio {
         self.lanes_edit(label, |t| {
             count = t.cut(at);
             ensure!(count > 0, "This is split already");
+            ensure!(
+                t.comp.len() <= MAX_REGIONS,
+                "A comp has up to {MAX_REGIONS} regions. Join some first"
+            );
             Ok(vec![])
         })?;
         let regions = self.comp()?.1.comp.len();

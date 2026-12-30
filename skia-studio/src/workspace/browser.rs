@@ -263,11 +263,7 @@ fn arrow(d: &mut Draw<'_>, v: &View<'_>, k: Key, x: f32, y: f32, on: bool) {
 /// How many there are, and how they are sorted.
 fn summary(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let b = &v.studio.browser;
-    let all = b.found.as_ref().map_or(0, |f| f.from.items.len());
-    let mut text = match b.count() {
-        n if n == all => count(n, "result"),
-        n => format!("{n} of {all}"),
-    };
+    let mut text = b.total();
     if b.busy() {
         let files = b.found.as_ref().map_or(0, |f| f.from.files);
         text = format!("{text}, reading {}", count(files, "file"));

@@ -309,6 +309,18 @@ impl Browser {
     pub fn count(&self) -> usize {
         self.found.as_ref().map_or(0, Found::len)
     }
+    /// The same in words, beside all that there are.
+    pub fn total(&self) -> String {
+        let from = self.found.as_ref().map(|f| &f.from);
+        let text = match (self.count(), from.map_or(0, |f| f.items.len())) {
+            (n, all) if n == all => super::arrange::count(n, "result"),
+            (n, all) => format!("{n} of {all}"),
+        };
+        match from.is_some_and(|f| f.limited) {
+            true => text + ", more files are not listed",
+            false => text,
+        }
+    }
     /// Folders are still being read.
     pub fn busy(&self) -> bool {
         let found = self.found.as_ref();

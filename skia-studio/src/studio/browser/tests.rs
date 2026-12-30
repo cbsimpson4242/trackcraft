@@ -1360,3 +1360,24 @@ fn the_help_knows_every_part_of_the_browser() -> Result<()> {
     assert_eq!(a.desk.help.hint.shown, None);
     Ok(())
 }
+/// Files beyond those that the library lists are spoken of.
+#[test]
+fn a_library_that_is_full_says_so() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    key(&mut a, "Ctrl+Shift+J")?;
+    settle(&mut a)?;
+    let before = a.browser.total();
+    assert!(a.browser.count() > 0 && !before.contains("not listed"));
+    let mut found = a.browser.found.take().context("Nothing was found")?;
+    let from = lib::Catalogue {
+        items: found.from.items.clone(),
+        limited: true,
+        ..Default::default()
+    };
+    found.from = Arc::new(from);
+    a.browser.found = Some(found);
+    let text = format!("{before}, more files are not listed");
+    assert_eq!(a.browser.total(), text);
+    Ok(())
+}

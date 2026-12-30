@@ -72,3 +72,17 @@ fn scenes_beyond_the_limit_are_told() -> Result<()> {
     assert!(lost(&report, &text));
     Ok(())
 }
+/// A report has room for so many lines. It says so when there were more.
+#[test]
+fn a_report_that_is_full_says_so() {
+    for (count, over) in [(200, 0), (203, 3)] {
+        let mut report = Report::default();
+        (0..count).for_each(|i| report.lost(format!("Thing {i}")));
+        // What was said already takes no room.
+        report.lost("Thing 0");
+        report.sort();
+        assert_eq!(report.0.len(), 200 + usize::from(over > 0));
+        let text = format!("{over} more things that this report has no room for");
+        assert_eq!(lost(&report, &text), over > 0);
+    }
+}
