@@ -185,7 +185,7 @@ Autosave writes recovery copies of unsaved work at the interval that you choose.
 
 # page.exchange
 title: Import and export page
-see: page.export, page.files, page.browser
+see: page.export, page.files, page.browser, guide.set-files
 How imported files become tracks, and how the project gets into other programs.
 DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
 - Imports run in the background. A file that cannot be read says why, and the others go on.
@@ -193,6 +193,24 @@ DAWproject is an open format that keeps tracks, clips, notes, levels and automat
 - “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.
 - One import or export runs at a time. Undo takes an import back in one step.
 ! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
+
+# guide.set-files
+title: Reading .als files (an experiment)
+see: page.exchange, page.files, page.browser, page.start
+A file with the ending .als holds a set of another program: its tracks, clips and scenes. It opens like a project of your own and becomes a new project; the file itself is only read and stays as it is.
+This is an experiment. There is no public description of these files, so what is known about them comes from looking at them. A set can come out incomplete or slightly wrong, and nobody promises that it sounds as it did. Listen to it beside the original before you rely on it, and read “Results”, which lists what was changed and what was left out.
+## What comes along
+- Tracks with notes or audio, their groups and the tracks that others send to, with names, colours, volume, pan, mute, solo and sends.
+- Clips in the arrangement and in the launcher, with their loops, fades, pitch and level, and the notes with velocity and chance.
+- Scenes, markers, the tempo and the meter with their changes, and the automation curves of volume, pan and mute.
+- Audio that follows the tempo keeps its fixed points. Its way of stretching becomes the closest one that there is here, and that sounds different.
+## What does not
+- Every instrument and effect, the settings of plug-ins among them. Tracks with notes get the instrument that is used here for notes without one, so choose your sounds again.
+- Automation curves of devices and sends and those inside clips, bends of single notes, and velocities that are drawn at random.
+- Outputs of their own. Such tracks go to the master.
+## Audio files
+A set only names its audio. It is looked for in the folder of the set and below, and nowhere else. If something is missing, let the other program gather all files of the set into its folder first, and open that one. A clip whose audio is not found is left out, and “Results” says which.
+! file.browse file.results
 
 # page.library
 title: File library
