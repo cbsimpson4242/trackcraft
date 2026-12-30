@@ -100,8 +100,10 @@ pub use studio::{synth, Device, Voice};
 pub const RATE: u32 = 48000;
 pub const PEAK: usize = 1024;
 pub const MAX_TRACKS: usize = 4096;
-/// Numbered mix groups. Every value of a lane's `group` byte names one.
-pub const MAX_GROUPS: usize = u8::MAX as usize + 1;
+/// Numbered mix groups, one for each track that there can be. Builds that knew
+/// 256 of them read the number of a group as one byte and refuse a higher one,
+/// just as they refuse levels for more groups than that.
+pub const MAX_GROUPS: usize = 4096;
 /// Longest arrangement.
 pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 12;
 /// Longest audio one track can hold. A WAV file counts its bytes in 32 bits,
@@ -226,7 +228,7 @@ pub struct Lane {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feed: Option<hosted::Feed>,
     #[serde(default)]
-    pub group: u8,
+    pub group: u16,
     #[serde(default)]
     pub pan_curve: Vec<(u64, f32)>,
     #[serde(default)]
@@ -659,7 +661,7 @@ impl Default for Session {
 }
 
 impl Session {
-    pub fn group_gain(&self, id: u8) -> f32 {
+    pub fn group_gain(&self, id: u16) -> f32 {
         if id == 0 {
             self.bus_gain
         } else {

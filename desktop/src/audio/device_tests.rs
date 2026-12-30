@@ -554,7 +554,7 @@ fn large(count: usize, buses: bool) -> Result<Session> {
         l.volume = 0.5 + (i % LARGE) as f64 / 512.;
         l.pan = (i % LARGE) as f64 / 128. - 1.;
         // Pairs: the even track feeds a group that ducks the odd one.
-        l.group = (LARGE - 1 - (i / 2) % LARGE) as u8;
+        l.group = (LARGE - 1 - (i / 2) % LARGE) as u16;
         l.bus = i % 2 == 0;
         l.duck = i % 2 == 1;
         s.tracks.push(t);

@@ -17,7 +17,7 @@ Leave some room below 0 dB on the master. A track that is too loud is better tur
 title: Mix page
 see: page.mixer, page.buses, page.plugins, panel.plugin-approval
 Two sheets for the selected track. The first has the numbered groups, a send to the room reverb, tremolo and auto pan, and simple curves for gain and pan. The second lists the inserts and finds plug-in files.
-The groups are the quick way to give several tracks one fader: choose the same number on each of them. For more than that, use a [page.folders|folder] or a [page.buses|bus].
+The groups are the quick way to give several tracks one fader: choose the same number on each of them. The numbers go up to 4096. For more than that, use a [page.folders|folder] or a [page.buses|bus].
 The curves here are the same as those on the [page.automation|automation page], which shows them as a graph.
 ! go.mix
 

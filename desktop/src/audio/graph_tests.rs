@@ -340,7 +340,7 @@ pub(super) fn song(seed: u64) -> Result<Session> {
         l.pan = d.real() as f64 * 2. - 1.;
         l.mute = d.one(9);
         l.solo = d.one(40);
-        l.group = d.of(3) as u8;
+        l.group = d.of(3) as u16;
         (l.bus, l.duck) = (d.one(5), d.one(5));
         if d.one(3) {
             l.send = d.real() as f64;

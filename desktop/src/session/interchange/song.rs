@@ -363,7 +363,7 @@ pub struct Exact {
     pub buses: BTreeMap<String, routing::Bus>,
     /// Groups that are numbered groups here.
     #[serde(default)]
-    pub groups: BTreeMap<String, u8>,
+    pub groups: BTreeMap<String, u16>,
     #[serde(default)]
     pub retired: u16,
     /// The bus that everything passes on its way to the master.
@@ -1115,7 +1115,10 @@ impl Builder<'_> {
             Role::Folder { bus: false } => return Ok(Place::Gone),
             _ => {}
         }
-        if let Some(&n) = exact.and_then(|x| x.groups.get(&strip.key)) {
+        if let Some(&n) = exact
+            .and_then(|x| x.groups.get(&strip.key))
+            .filter(|n| usize::from(**n) < MAX_GROUPS)
+        {
             let gain = strip.volume.clamp(0., 2.) as f32;
             match n {
                 0 => s.bus_gain = gain,
@@ -2358,7 +2361,7 @@ impl Builder<'_> {
             _ => None,
         };
         // A group that did not get a bus passes its tracks on.
-        let resolve = |mut out: Out| -> (Output, Option<u8>) {
+        let resolve = |mut out: Out| -> (Output, Option<u16>) {
             for _ in 0..song.strips.len() + 1 {
                 match out {
                     Out::Master => return (Output::Master, None),
@@ -2609,7 +2612,7 @@ enum Place {
     Tracks(Vec<usize>),
     Bus(u16),
     /// One of the older numbered groups.
-    Group(u8),
+    Group(u16),
     Gone,
 }
 /// The tempo that most of these clips play at. Their notes keep its grid.
