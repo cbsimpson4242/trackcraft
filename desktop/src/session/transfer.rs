@@ -58,7 +58,7 @@ pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
 
 /// Let the address of a send follow its bus. False if there is none.
 fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
-    if let Param::Send(x) = param.base_mut() {
+    if let Some(x) = param.sends_to_mut() {
         match bus(*x) {
             Some(new) => *x = new,
             None => return false,
@@ -177,9 +177,10 @@ impl Session {
                     if let Some(q) = &mut l.sequence {
                         q.fx.relisten(|_| 0);
                     }
+                    l.routing.sends.clear();
                     l.modulation.repoint(|_| None, |_| None);
                 });
-                t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
+                t.lane.rename_carried(|p| p.sends_to().is_none());
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -428,16 +429,6 @@ impl Session {
                 Output::Master if !inside => outer,
                 o => o,
             };
-            r.sends.retain_mut(|s| match bus(s.bus) {
-                Some(x) => {
-                    s.bus = x;
-                    true
-                }
-                None => {
-                    lose(s.bus);
-                    false
-                }
-            });
             r.dynamics.key = match r.dynamics.key {
                 Key::Bus(x) => bus(x).map_or(Key::None, Key::Bus),
                 Key::Track(x) => match track(x) {
@@ -461,6 +452,22 @@ impl Session {
             l.strands.rename(|p| follow_bus(p, bus));
             l.rename_carried(|p| follow_bus(p, bus));
             l.lanes_mut(&mut |l| {
+                // Layers of an instrument have sends as well. Several old buses
+                // may have led to one of the same name.
+                let mut seen = vec![];
+                l.routing.sends.retain_mut(|s| match bus(s.bus) {
+                    Some(x) => {
+                        s.bus = x;
+                        !seen.contains(&x) && {
+                            seen.push(x);
+                            true
+                        }
+                    }
+                    None => {
+                        lose(s.bus);
+                        false
+                    }
+                });
                 l.modular.relisten(there);
                 if let Some(q) = &mut l.sequence {
                     q.fx.relisten(there);
@@ -471,16 +478,6 @@ impl Session {
                 l.modulation.repoint(bus, heard);
             });
             fresh.push(t);
-        }
-        // Several old buses may have led to one of the same name.
-        for t in &mut fresh {
-            let sends = &mut t.lane.routing.sends;
-            let mut seen = vec![];
-            sends.retain(|s| {
-                let new = !seen.contains(&s.bus);
-                seen.push(s.bus);
-                new
-            });
         }
         self.tracks.splice(at..at, fresh);
         self.settle_folders();

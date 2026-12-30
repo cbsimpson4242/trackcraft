@@ -1163,7 +1163,7 @@ impl Modulators {
         let names: Vec<_> = self.list.iter().map(|m| self.title(m.id)).collect();
         for (m, name) in self.list.iter_mut().zip(names) {
             m.routes.retain_mut(|r| {
-                let Param::Send(id) = &mut r.to else {
+                let Some(id) = r.to.sends_to_mut() else {
                     return true;
                 };
                 match bus(*id) {
@@ -1190,10 +1190,7 @@ impl Modulators {
     /// The buses whose sends are moved.
     pub fn sends(&self) -> impl Iterator<Item = u16> + '_ {
         let routes = self.list.iter().flat_map(|m| &m.routes);
-        routes.filter_map(|r| match r.to {
-            Param::Send(id) => Some(id),
-            _ => None,
-        })
+        routes.filter_map(|r| r.to.sends_to())
     }
     /// What copies of some devices need of these: every modulator that is at
     /// home on one of them or moves a setting of one. `target` tells which

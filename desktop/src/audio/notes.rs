@@ -267,6 +267,19 @@ impl Notes {
         });
         program.map_or([1.; 2], |p| p.outlet(pad))
     }
+    /// What a pad of the drum machine has played since the last look.
+    pub fn look(&mut self, pad: usize) -> Option<(f32, [f32; 2])> {
+        let live = self.live.as_mut()?;
+        live.looked = true;
+        let all = live.stages.iter_mut().map(|s| {
+            let pads = s.host.pads.get_or_insert_with(super::within::Pads::new);
+            pads.take(pad)
+        });
+        // Several stages are only there while one takes over from another.
+        let all = all.reduce(|a, b| (a.0.max(b.0), [a.1[0] + b.1[0], a.1[1] + b.1[1]]));
+        // Before the first note it is still, and told from there on.
+        all.or(live.player.program.as_ref().map(|_| Default::default()))
+    }
     /// Play a note from elsewhere, on a frame of the block that has begun, from
     /// the receiver at this place on or from the first device.
     pub fn give(&mut self, place: Option<usize>, t: &Told) {
@@ -851,6 +864,8 @@ struct Live {
     stages: Vec<Stage>,
     running: Vec<Running>,
     serial: u32,
+    /// Somebody has looked at single pads, so new stages tell them at once.
+    looked: bool,
     /// Frames a finished pass can still be heard.
     reach: u64,
     /// Playback has jumped. Earlier passes may still ring.
@@ -960,6 +975,7 @@ impl Live {
             stages: vec![],
             running: vec![],
             serial: 0,
+            looked: false,
             jumped: false,
             arranged: Some(0),
             turned: None,
@@ -1150,6 +1166,7 @@ impl Live {
         next.stages = std::mem::take(&mut self.stages);
         (next.serial, next.owners) = (self.serial, self.owners);
         (next.jumped, next.arranged) = (self.jumped, self.arranged);
+        next.looked |= self.looked;
         let mut loose = [false; 128];
         for r in &mut next.running {
             r.old = true;
@@ -1364,11 +1381,13 @@ impl Live {
         };
         let guide = self.guide(program);
         let place = self.stages.partition_point(|s| s.since <= since);
+        let mut host = Host::new(program.clone()).guided(guide);
+        host.pads = self.looked.then(super::within::Pads::new);
         let stage = Stage {
             id: self.serial,
             since,
             over: false,
-            host: Host::new(program.clone()).guided(guide),
+            host,
             events: Vec::with_capacity(self.plan.crowd()),
             past: None,
         };

@@ -7,6 +7,10 @@ use super::{
 use anyhow::Result;
 use std::collections::HashMap;
 
+#[path = "padline.rs"]
+mod padline;
+pub use padline::PadLine;
+
 /// Frames rendered before they are handed on. All voices sound in parallel.
 const WINDOW: u64 = 1 << 15;
 

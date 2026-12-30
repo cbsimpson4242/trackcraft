@@ -326,7 +326,7 @@ impl Settings {
 const METAL: [f32; 6] = [1., 1.342, 1.2312, 1.6532, 1.9523, 2.1523];
 #[derive(Clone)]
 pub struct Sound {
-    pad: usize,
+    pub(super) pad: usize,
     /// Which of its samples.
     take: usize,
     seed: u32,

@@ -119,10 +119,13 @@ impl Book {
                 Some(Whose::Bus(id)) => bus(id).map(|id| Some(Whose::Bus(id))),
                 None => Some(None),
             };
-            let param = match s.param {
-                Param::Send(id) => bus(id).map(Param::Send),
-                ref p => Some(p.clone()),
-            };
+            let mut param = Some(s.param.clone());
+            if let Some(id) = param.as_mut().and_then(Param::sends_to_mut) {
+                match bus(*id) {
+                    Some(new) => *id = new,
+                    None => param = None,
+                }
+            }
             match of.zip(param) {
                 Some((of, param)) => (s.of, s.param) = (of, param),
                 None => *slot = None,

@@ -158,6 +158,9 @@ impl Session {
         for &i in &tracks {
             let r = &self.tracks[i].lane.routing;
             into(r.output, &r.sends, &mut next);
+            for l in self.tracks[i].lane.layers() {
+                into(Output::Off, &l.routing.sends, &mut next);
+            }
         }
         for b in self
             .routing

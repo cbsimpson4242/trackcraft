@@ -16,7 +16,7 @@ use std::sync::{
 use trackcraft_native::{dsp::Meter, mixer::BlockMixer};
 
 /// Time an average level takes to follow, in seconds.
-pub(super) const WINDOW: f32 = 0.3;
+pub(crate) const WINDOW: f32 = 0.3;
 /// Loudness bins of a tenth of a unit, from -70 up.
 const BINS: usize = 900;
 const FLOOR: f64 = -70.;
@@ -33,6 +33,8 @@ pub struct Levels {
     pub types: super::trim::Meters,
     /// Of strips with a tall meter.
     pub ears: super::ears::Ears,
+    /// Of layers and pads whose strips are in view.
+    pub within: super::within::Within,
 }
 impl Levels {
     pub fn new(tracks: usize, buses: usize) -> Self {
@@ -47,6 +49,7 @@ impl Levels {
             again: Default::default(),
             types: Default::default(),
             ears: Default::default(),
+            within: Default::default(),
         }
     }
     /// Another graph is about to have this many.
@@ -105,7 +108,6 @@ pub(super) struct Tap {
     seen: usize,
     /// Energy and number of blocks by loudness, for the two gates.
     bins: Vec<(f64, u64)>,
-    heads: super::ears::Heads,
 }
 fn lufs(energy: f64) -> f64 {
     if energy <= 0. {
@@ -125,7 +127,6 @@ impl Tap {
             meter: Meter::new(RATE, 2, true),
             seen: 0,
             bins: vec![(0., 0); BINS],
-            heads: super::ears::Heads::new(),
         }
     }
     pub fn hear(&mut self, mixer: &BlockMixer, router: Option<&Router>, mix: &[Frame]) {
@@ -152,7 +153,7 @@ impl Tap {
                 }
             }
         }
-        self.heads.hear(&self.out.ears, n, |at| match (at, router) {
+        self.out.ears.hear(n, |at| match (at, router) {
             (At::Track(i), Some(r)) => (i < r.tracks()).then(|| r.stem(i)),
             (At::Track(i), None) => mixer.stem(i),
             (At::Bus(i), r) => {

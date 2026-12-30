@@ -172,18 +172,23 @@ impl Hold {
         self.of.as_ref().map(|o| o.0)
     }
     pub fn apply(&mut self, all: &Bank, late: usize, post: &mut [f32]) {
-        let from = self.from.take();
-        match (&self.of, from) {
-            (Some((n, _)), _) => self.gain = all.apply(*n, late, from, post),
+        self.gain = self.pass(all, late, post);
+        self.from = None;
+    }
+    /// The same for another signal of the strip, ahead of `apply`. Returns the
+    /// gain that it has ended with.
+    pub fn pass(&self, all: &Bank, late: usize, post: &mut [f32]) -> f32 {
+        match (&self.of, self.from) {
+            (Some((n, _)), from) => all.apply(*n, late, from, post),
             (None, Some(from)) => {
                 for (i, f) in post.chunks_exact_mut(2).take(all.frames).enumerate() {
                     let gain = from + (1. - from) * (i + 1) as f32 / all.frames as f32;
                     f[0] *= gain;
                     f[1] *= gain;
                 }
-                self.gain = 1.;
+                1.
             }
-            _ => {}
+            _ => self.gain,
         }
     }
     /// Go on from the same strip in another graph.

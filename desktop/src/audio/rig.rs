@@ -20,6 +20,7 @@ use super::{
     modulation::{self, Home},
     plugins::Tap as Ear,
     sound::{lin, pick, Grid, Spec, Unit, Wait},
+    within::{self, Inner},
     *,
 };
 use session::{
@@ -33,6 +34,7 @@ use session::{
 use std::borrow::Cow;
 
 mod replace;
+pub(super) mod sends;
 use replace::{Replacer, LOOK};
 
 const WHOLE: Grid = Grid {
@@ -95,7 +97,6 @@ pub fn reaches(param: &Param) -> bool {
     !matches!(
         param.inmost(),
         Param::Room
-            | Param::Send(_)
             | Param::Sidechain(_)
             | Param::Insert { .. }
             | Param::Global(_)
@@ -444,6 +445,11 @@ pub(super) struct Cell {
     /// The pad of the drum machine whose strip it has.
     pad: Option<(usize, Option<[f32; 2]>)>,
     pub peak: f32,
+    /// The highest since a meter looked last, and the sum of squares of each
+    /// side, unless none has looked yet.
+    pub loud: f32,
+    pub power: Option<[f32; 2]>,
+    outs: sends::Outs,
 }
 /// A container in the place of a track's instrument.
 pub(super) struct Engine {
@@ -461,6 +467,8 @@ pub(super) struct Engine {
     pub beside: bool,
     input: Vec<f32>,
     replacer: Option<Box<Replacer>>,
+    /// What its layers send to buses.
+    spouts: Vec<sends::Spout>,
 }
 impl Cell {
     pub fn parts(&mut self) -> (&mut Source, &mut Strip) {
@@ -496,6 +504,7 @@ impl Engine {
             beside: rig.kind.beside(),
             input: vec![0.; if rig.kind.beside() { BLOCK * 2 } else { 0 }],
             replacer: None,
+            spouts: sends::spouts(&t.lane),
         };
         if !rig.on {
             return Ok(Some(out));
@@ -514,6 +523,7 @@ impl Engine {
                 let modulation = modulation::run::Engine::new(&own, owner, &mut lines);
                 let lane = &own.tracks[track].lane;
                 let strip = Strip::new(lane, solo && !lane.solo, &mut lines);
+                let outs = sends::Outs::new(c, &out.spouts, &mut lines);
                 let source = Source::made(&own, track, when, map, (lines, modulation), true)?;
                 Ok(Cell {
                     id: c.id,
@@ -524,6 +534,9 @@ impl Engine {
                     corner: i,
                     pad: c.pad.map(|p| (p.into(), None)),
                     peak: 0.,
+                    loud: 0.,
+                    power: None,
+                    outs,
                 })
             };
             out.cells
@@ -547,6 +560,7 @@ impl Engine {
         f(&mut self.gain);
         self.point.iter_mut().flatten().for_each(&mut *f);
         self.replacer.iter_mut().for_each(|r| r.visit(f));
+        self.cells.iter_mut().for_each(|c| c.outs.visit(f));
     }
     /// Lay the sound of all chains together for some frames of the timeline.
     pub fn play(
@@ -567,6 +581,7 @@ impl Engine {
             }
         }
         dst.fill(0.);
+        self.dry(dst.len());
         for c in &mut self.cells {
             c.peak = 0.;
             let sides = c.pad.as_mut().zip(notes).map(|((pad, sides), notes)| {
@@ -579,28 +594,50 @@ impl Engine {
             let buf = &mut self.block[..dst.len()];
             buf.fill(0.);
             c.source.deck.shift = shift;
+            c.source.begin_spouts(buf.len());
             c.source.read(span.clone(), buf)?;
             c.source.soft.run(buf);
+            c.source.fill_spouts(buf.len());
             for (i, (y, x)) in dst.chunks_exact_mut(2).zip(buf.chunks_exact(2)).enumerate() {
                 let at = start + i as u64;
                 let m = c.strip.matrix(at, shift);
                 let open = c.strip.open(at, shift);
                 let mut z = [m[0] * x[0] + m[1] * x[1], m[2] * x[0] + m[3] * x[1]];
                 z = z.map(|v| v * open);
+                let mut way = sends::Way {
+                    matrix: m,
+                    sides: [1.; 2],
+                    open,
+                    part: 1.,
+                    gate: open,
+                };
                 if let Some((a, b)) = sides {
                     // The strip of its pad, from one block to the next.
                     let t = (i + 1) as f32 * 2. / buf.len() as f32;
                     z = std::array::from_fn(|k| z[k] * (a[k] + (b[k] - a[k]) * t));
+                    let pad = sends::pad([a, b], t);
+                    (way.sides, way.open) = (pad.0, open * pad.1);
                 }
                 c.wait.run(&mut z);
                 if let Some([across, up]) = &mut self.point {
                     let (x, y) = (across.at(at), up.at(at));
-                    z = z.map(|v| v * sound::nest::corners(x, y, self.power)[c.corner]);
+                    way.part = sound::nest::corners(x, y, self.power)[c.corner];
+                    z = z.map(|v| v * way.part);
+                }
+                if !c.outs.is_empty() {
+                    let inner = c.source.rig.as_ref();
+                    c.outs
+                        .run((i, at), [x[0], x[1]], inner, &way, &mut self.spouts);
                 }
                 y[0] += z[0];
                 y[1] += z[1];
                 c.peak = c.peak.max(z[0].abs()).max(z[1].abs());
+                if let Some(sum) = &mut c.power {
+                    sum[0] += z[0] * z[0];
+                    sum[1] += z[1] * z[1];
+                }
             }
+            c.loud = c.loud.max(c.peak);
         }
         if !self.gain.still() || self.gain.rest() != GAIN.norm(0.) {
             for (i, y) in dst.chunks_exact_mut(2).enumerate() {
@@ -612,6 +649,7 @@ impl Engine {
                 };
                 y[0] *= gain;
                 y[1] *= gain;
+                Self::weigh(&mut self.spouts, i, gain);
             }
         }
         let input = self.input[..if self.beside { dst.len() } else { 0 }].chunks_exact(2);
@@ -622,6 +660,7 @@ impl Engine {
                 r.dry.run(&mut x);
                 wet = r.mix(start + i as u64);
                 x = x.map(|x| x * (1. - wet));
+                Self::weigh(&mut self.spouts, i, wet);
             }
             y[0] = y[0] * wet + x[0];
             y[1] = y[1] * wet + x[1];
@@ -697,6 +736,24 @@ impl Source {
         for c in self.inner() {
             c.source.each(way.then(c.id), f);
         }
+    }
+    /// The peak of a layer or pad since the last look, and its average in a
+    /// block of `n` frames that has just been played.
+    pub(super) fn look(&mut self, who: &Inner, n: usize) -> Option<(f32, f32)> {
+        let path = who.way.path();
+        let (peak, sum) = match who.pad {
+            Some(pad) => {
+                let notes = self.within(path)?.notes.as_mut()?;
+                notes.look(pad.into())?
+            }
+            None => {
+                let (id, outer) = path.split_last()?;
+                let c = self.within(outer)?.inner().find(|c| c.id == *id)?;
+                let sum = c.power.replace([0.; 2]).unwrap_or_default();
+                (std::mem::take(&mut c.loud), sum)
+            }
+        };
+        Some((peak, within::mean(sum, n)))
     }
     /// The one at the end of a way.
     pub(super) fn within(&mut self, path: &[u16]) -> Option<&mut Source> {
@@ -900,7 +957,8 @@ impl Source {
             });
             c.source.tweak(&p, norm);
         }
-        if let (Some(rig), Param::Rig(_)) = (&mut self.rig, param) {
+        let own = matches!(param, Param::Rig(_) | Param::Within { .. });
+        if let Some(rig) = self.rig.as_mut().filter(|_| own) {
             rig.visit(&mut |l| {
                 if l.param == *param {
                     l.move_rest(norm);
@@ -953,6 +1011,7 @@ impl Source {
                 std::mem::swap(&mut new.wait, &mut old.wait);
             }
         }
+        self.adopt_spouts(old);
         let Some(rig) = &mut self.rig else { return };
         for (ear, wait) in &mut rig.keys {
             let mut before = old.rig.iter_mut().flat_map(|r| &mut r.keys);
@@ -969,6 +1028,7 @@ impl Source {
                 c.strip.visit(&mut |l| automation::follow(l, &mut lines));
                 c.strip.gate = o.strip.gate;
                 c.wait.adopt(&mut o.wait, 0);
+                c.outs.adopt(&mut o.outs);
                 c.source.adopt(&mut o.source);
             } else {
                 // It joins what the track is playing.

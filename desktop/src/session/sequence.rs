@@ -19,8 +19,10 @@ use std::{
 };
 
 mod live;
+mod pads;
 mod tape;
 pub use live::Live;
+pub use pads::PadLevels;
 pub(crate) use live::{Alone, Moving, Second};
 
 pub const PPQ: u32 = 480;

@@ -72,6 +72,20 @@ impl Param {
             other => other,
         }
     }
+    /// The bus of a send, of the strip itself or of a layer in its instrument.
+    pub fn sends_to(&self) -> Option<u16> {
+        match self.inmost() {
+            Param::Send(id) => Some(*id),
+            _ => None,
+        }
+    }
+    pub fn sends_to_mut(&mut self) -> Option<&mut u16> {
+        match self {
+            Param::Send(id) => Some(id),
+            Param::Within { param, .. } | Param::Over(_, param) => param.sends_to_mut(),
+            _ => None,
+        }
+    }
     /// The same setting's curve of another kind, None being the absolute one.
     pub fn kind(&self, layer: Option<Layer>) -> Param {
         let base = self.base().clone();

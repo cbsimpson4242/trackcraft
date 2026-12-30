@@ -20,8 +20,12 @@ use session::{
 mod asleep;
 #[path = "tests/beside.rs"]
 mod beside;
+#[path = "tests/meters.rs"]
+mod meters;
 #[path = "tests/moves.rs"]
 mod moves;
+#[path = "tests/sends.rs"]
+mod sends;
 #[path = "tests/stacks.rs"]
 mod stacks;
 #[path = "tests/twins.rs"]

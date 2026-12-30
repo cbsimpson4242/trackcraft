@@ -2523,7 +2523,7 @@ impl Builder<'_> {
     /// TrackCraft did, which only its own notes on the project can tell apart.
     fn modulators(&mut self, s: &mut Session, exact: bool) {
         for t in s.tracks.iter_mut().filter(|_| !exact) {
-            t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
+            t.lane.rename_carried(|p| p.sends_to().is_none());
         }
         let tracks = s.tracks.iter_mut().map(|t| &mut t.lane);
         // Those in chains go with what stores the chains.

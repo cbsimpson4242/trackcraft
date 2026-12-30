@@ -315,6 +315,10 @@ impl Track {
         } = cells.remove(0);
         automation::settle_notes(&mut c);
         ensure!(
+            c.routing.sends.is_empty(),
+            "This layer has sends of its own, which would leave from elsewhere on the track. Remove them first"
+        );
+        ensure!(
             l.modular.nodes.is_empty() || c.modular.nodes.is_empty(),
             "Both this layer and the track have a patch"
         );

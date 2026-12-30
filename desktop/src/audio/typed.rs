@@ -124,7 +124,10 @@ impl Ways {
         let mut whole = vec![true; tracks];
         for (k, b) in buses.iter().enumerate() {
             let sent = |all: &[Send]| all.iter().any(|x| x.bus == b.id);
-            let sent = s.tracks.iter().any(|t| sent(&t.lane.routing.sends))
+            let sent = s
+                .tracks
+                .iter()
+                .any(|t| t.lane.lanes().iter().any(|l| sent(&l.routing.sends)))
                 || buses.iter().any(|x| sent(&x.sends));
             whole.push(sent || !to.contains(&Way::Bus(tracks + k)));
         }
