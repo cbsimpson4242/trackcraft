@@ -11,6 +11,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # Tests that measure speed depend on it.
+    - name: The machine
+      shell: bash
+      run: |
+        lscpu | grep -E '^(Model name|CPU\(s\)|Flags)' | cut -c1-900
+        free -g
+        ldd --version | head -1
     # zip, unzip and gzip are here because some tests pass without testing
     # anything when these programs are missing. A stalled download is given up
     # and tried again; the installation itself is never cut off.
@@ -45,6 +52,3 @@ runs:
         rustup default "$RUST_VERSION"
         rustc -Vv
         cargo clippy --version
-        ldd --version | head -1
-        nproc
-        free -g
