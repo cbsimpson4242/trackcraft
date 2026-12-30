@@ -112,7 +112,7 @@ see: page.lanes, page.automation, page.expression, page.groove, panel.inspector
 A point of an automation curve can have a range. Each time the song passes it, the point lands somewhere inside that range, and the lines to both sides follow. A band around the curve shows where it may be. The points of [page.expression|curves in notes] can have ranges as well: every note that plays throws them once, when it begins.
 What comes out is decided by numbers that the project keeps. So an export sounds like playback, and so does the next export. Going back to a place in the song plays the same values again.
 ## Setting one
-- <lanes.range-wider> and <lanes.range-narrower> change the range of the selected points, or of all points in marked time. <lanes.range-type> takes a number, in percent of the whole setting.
+- <lanes.range-wider> and <lanes.range-narrower> change the range of the selected points, or of all points in marked time. <lanes.range-type> takes a number, in percent of the whole setting. “Random” above the lane does the same: a click makes the range wider, a right-click narrower.
 - Hold Ctrl and Alt and drag up or down from a point. The ends of the range of a selected point can be dragged without them.
 - Under “Points” the [panel.inspector|inspector] has the range of all selected points. A number there is for each of them.
 - On the [page.automation|automation page] “Range” does it, or <automation.range-wider> and <automation.range-narrower>.

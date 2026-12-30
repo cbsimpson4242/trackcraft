@@ -561,13 +561,14 @@ fn the_groove_of_the_song_is_written_shown_and_found() -> Result<()> {
     }
     assert_eq!(a.now.session.play.groove, rest, "the knob stays, its curve moves");
     let curve = lane(&a, Owner::PROJECT, &shuffle);
-    assert!(curve.last().unwrap().value > curve[0].value, "{curve:?}");
+    // Three clicks, and behind them the value that was there before.
+    let top = curve.iter().rev().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
+    assert!(top.value > curve[0].value && curve.last().unwrap().value == curve[0].value, "{curve:?}");
     assert_eq!(a.undo.len(), 1);
     drop(l);
     a.pause()?;
     // The page shows where the curve has it, and the piano roll leans on that.
-    let at = curve.last().unwrap().at;
-    a.cursor = at;
+    a.cursor = top.at;
     let shown = a.midi_tools()[4].value.clone();
     assert!(shown.ends_with("% now"), "{shown}");
     a.roll_sync();
@@ -575,6 +576,8 @@ fn the_groove_of_the_song_is_written_shown_and_found() -> Result<()> {
     a.strand_show(Owner::PROJECT, shuffle.clone())?;
     a.strand_device(Owner::PROJECT, &shuffle)?;
     assert_eq!((a.tab, a.panel.focus), (Tab::Tools(3), Some(4)));
+    // The lane that was opened, and then what was written.
+    a.action(Undo)?;
     a.action(Undo)?;
     assert!(lane(&a, Owner::PROJECT, &shuffle).is_empty());
     assert!(!a.midi_tools()[4].value.contains("now"));

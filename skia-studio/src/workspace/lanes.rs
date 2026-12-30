@@ -334,7 +334,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             let way = place.map(|p| v.studio.strand_way_name(p));
             what.push((Do::Way, way.unwrap_or("Straight").into()));
             what.push((Do::Thin, "Thin".into()));
-            what.push((Do::Range, "Range".into()));
+            what.push((Do::Range, "Random".into()));
             what.push((Do::Dice, "New dice".into()));
         }
         Tool::Range => {
