@@ -892,7 +892,7 @@ fn stem_types(r: &mut Rows) {
     use session::stemtypes::Type;
     use Run::Call;
     r.section("Stem types", Context::Global, 0);
-    r.add("stem.drums", &[], "Mark as drums", "Say that the selected tracks, folder or bus are drums. The sound stays the same", Call(|a| a.stem_mark(Some(Type::Drums))))
+    r.add("stem.drums", &[], "Mark as drums", "Say that the selected tracks, folder or bus are drums. Nothing sounds different unless drums have a trim", Call(|a| a.stem_mark(Some(Type::Drums))))
         .when(Studio::stem_mark_refusal);
     r.add("stem.bass", &[], "Mark as bass", "Say that the selected tracks, folder or bus are the bass", Call(|a| a.stem_mark(Some(Type::Bass))))
         .when(Studio::stem_mark_refusal);
@@ -919,6 +919,12 @@ fn stem_types(r: &mut Rows) {
     r.add("stem.disarm", &[], "Disarm all of this stem type", "Tracks of the type of the selected one no longer record", Call(|a| a.stem_all(All::Disarm)))
         .when(Studio::stem_all_refusal);
     r.add("stem.color", &[], "Color all of this stem type", "Give every track of this type the color of the selected one", Call(|a| a.stem_all(All::Color)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.trim-up", &[], "Raise trim of this stem type", "Make everything of the type of the selected track louder by a decibel", Call(|a| a.stem_trim(1))).repeats()
+        .when(Studio::stem_all_refusal);
+    r.add("stem.trim-down", &[], "Lower trim of this stem type", "Make everything of the type of the selected track softer by a decibel", Call(|a| a.stem_trim(-1))).repeats()
+        .when(Studio::stem_all_refusal);
+    r.add("stem.trim-reset", &[], "Reset trim of this stem type", "Play everything of the type of the selected track at the level of its own faders", Call(Studio::stem_trim_reset))
         .when(Studio::stem_all_refusal);
 }
 /// Audio made of what is there. See `bounce.rs`.
@@ -962,6 +968,7 @@ fn views(r: &mut Rows) {
         .when(|a| a.capturing().then_some(TAKING));
     r.add("view.mix", &["Ctrl+2"], "Mix layout", "The mixer in the whole window", Call(|a| a.layout_show(Kind::Mix)))
         .when(|a| a.capturing().then_some(TAKING));
+    r.add("view.stems", &[], "Stems view", "Show a strip for each stem type in the mixer of this window, or one for each track again", Call(Studio::stems_view));
     r.add("view.edit", &["Ctrl+3"], "Edit layout", "A tall panel for notes, clips and devices", Call(|a| a.layout_show(Kind::Edit)))
         .when(|a| a.capturing().then_some(TAKING));
     r.add("view.inspector", &["Alt+I"], "Show or hide inspector", "Hide the panel at the left, or bring it back", Call(Studio::layout_side));
@@ -1389,7 +1396,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.rest", &["Shift+M"], "Deactivate strip", "Take the strip out of the project's work, or bring it back as it was", K(Desk_::RestStrip));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
     r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
-    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
+    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder or stem type", K(Desk_::Fold));
     r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
     r.add("mixer.rest-insert", &["Shift+B"], "Deactivate insert", "Take the insert with the focus out of the project's work, or bring it back as it was", K(Desk_::Rest));
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
@@ -3108,6 +3115,7 @@ fn action_of(a: Action) -> Option<usize> {
         _ => None,
     };
     let named = match a {
+        Strip(M::Stems) => Some("view.stems"),
         Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),

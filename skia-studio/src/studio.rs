@@ -138,6 +138,8 @@ mod sound;
 mod stems;
 #[path = "studio/stemtypes.rs"]
 mod stemtypes;
+#[path = "studio/stemview.rs"]
+pub mod stemview;
 #[path = "studio/lanes.rs"]
 pub mod strands;
 #[path = "studio/sync.rs"]

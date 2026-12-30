@@ -29,6 +29,9 @@ pub enum All {
 impl Studio {
     /// The chosen tracks or folder, or the bus whose strip has the focus.
     fn stem_target(&self) -> Option<Target> {
+        if self.stem_strip_type().is_some() {
+            return None;
+        }
         let strip = self.mixer.strips.get(self.mixer.at).map(|s| s.lane);
         if let Some(StripLane::Bus(id)) = strip.filter(|_| self.mixer_ready()) {
             return Some(Target::Bus(id));
@@ -45,6 +48,10 @@ impl Studio {
         (!rows.is_empty()).then_some(Target::Rows(rows))
     }
     pub(super) fn stem_mark_refusal(&self) -> Option<&'static str> {
+        // The trim of a type goes with it, so this is an edit of the song.
+        if self.live.running {
+            return Some(commands::LIVE);
+        }
         if self.capturing() {
             return Some(commands::TAKING);
         }
@@ -54,6 +61,9 @@ impl Studio {
     }
     /// The type of what is selected, its own or that of what it is in.
     pub fn stem_here(&self) -> Option<Type> {
+        if let Some(of) = self.stem_strip_type() {
+            return of;
+        }
         let types = self.now.session.types();
         match self.stem_target()? {
             Target::Bus(id) => types.of(Owner::Bus(id), &self.now.session).cloned(),
@@ -78,7 +88,7 @@ impl Studio {
     pub fn stem_mark(&mut self, to: Option<Type>) -> Result<()> {
         let target = self.stem_target().context("Select a track first")?;
         let name = to.as_ref().map(|t| t.name().to_owned());
-        self.arrange_mark("Stem type", |s| match target {
+        self.arrange_change("Stem type", |s| match target {
             Target::Bus(id) => s.set_bus_type(id, to),
             Target::Rows(rows) => {
                 rows.into_iter().for_each(|r| s.set_type(r, to.clone()));

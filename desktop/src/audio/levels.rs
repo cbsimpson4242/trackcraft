@@ -15,7 +15,7 @@ use std::sync::{
 use trackcraft_native::{dsp::Meter, mixer::BlockMixer};
 
 /// Time an average level takes to follow, in seconds.
-const WINDOW: f32 = 0.3;
+pub(super) const WINDOW: f32 = 0.3;
 /// Loudness bins of a tenth of a unit, from -70 up.
 const BINS: usize = 900;
 const FLOOR: f64 = -70.;
@@ -28,6 +28,8 @@ pub struct Levels {
     integrated: AtomicU32,
     peak: AtomicU32,
     again: AtomicBool,
+    /// Of the stem types.
+    pub types: super::trim::Meters,
 }
 impl Default for Levels {
     fn default() -> Self {
@@ -40,6 +42,7 @@ impl Default for Levels {
             integrated: none(),
             peak: none(),
             again: Default::default(),
+            types: Default::default(),
         }
     }
 }
@@ -88,7 +91,7 @@ impl Levels {
 
 /// The renderer's side.
 pub(super) struct Tap {
-    out: Arc<Levels>,
+    pub out: Arc<Levels>,
     meter: Meter,
     /// Tenths of a second of the meter that were counted.
     seen: usize,

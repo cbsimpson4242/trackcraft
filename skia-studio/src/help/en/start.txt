@@ -159,8 +159,8 @@ It is started as: program, source file, folder, and the names of the parts, such
 
 # guide.stem-types
 title: Stem types
-see: guide.stems, page.mixer, page.folders, page.export, panel.inspector
-A mark that says what part of the music a track, folder or bus is: drums, bass, voice, melody, harmony, effects, other, or a name of your own. It changes nothing about the sound. With it you can select, solo, mute or color everything of one type at once, and [page.export|export] a file for each.
+see: guide.stems, guide.stems-view, page.mixer, page.folders, page.export, panel.inspector
+A mark that says what part of the music a track, folder or bus is: drums, bass, voice, melody, harmony, effects, other, or a name of your own. It changes nothing about the sound by itself. With it you can select, solo, mute or color everything of one type at once, [guide.stems-view|mix] it with one fader, and [page.export|export] a file for each.
 ## Give something a type
 Select tracks or a folder, or the strip of a bus in the mixer, and use one of the commands in the palette, such as <stem.drums>. The inspector has the row “Stem type”: step through the types there, or type a name. <stem.name> asks for one, too, and <stem.none> takes the mark away.
 Two letters beside the name of a row or strip are its sign, such as Dr for drums. A bright one is a mark of its own, a dim one comes from what it is in.
@@ -176,7 +176,27 @@ These go by the type of whatever is selected.
 - <stem.solo> and <stem.mute> switch all of them, and buses of the type that only others send to. If some are on and some are not, all of them are switched on first.
 - <stem.disarm> keeps them from recording.
 - <stem.color> gives them the color of the selected track.
+- <stem.trim-up> and <stem.trim-down> move the trim of the type, and <stem.trim-reset> sets it to 0 dB. It is the fader of the [guide.stems-view|stems view].
 ! stem.*
+
+# guide.stems-view
+title: Stems view
+see: guide.stem-types, page.mixer, page.automation, page.folders, page.export
+The mixer with one strip for each [guide.stem-types|stem type] instead of one for each track. “Stems” on the master strip and <view.stems> change over between the two. Each window remembers which one it shows.
+## The strip of a type
+- The fader is a trim: a level of its own behind the faders of the members. These stay where they are, so the balance among them stays as well. At 0 dB it does nothing.
+- M and S mute and solo all members, with the switches of the members themselves. If some are on and some are not, all are switched on first. C puts them on the cue.
+- The meter shows the members added up, behind their faders and the trim.
+- A click on the triangle or on the names opens the type, and its own strips appear beside it. So does <mixer.fold>.
+What has no type is at the end, without a fader.
+## Automation
+A trim has a lane like any fader: select the strip and press <go.automate>, or click the fader with Alt. The lane is with those of the master.
+A trim never moves the fader of a track, and never writes to its lane. What you hear is the level of the track, by its fader or its lane, and then the trim on top. So a lane of a track and a lane of its type work together, and it makes no difference which one you draw first.
+## What the trim acts on
+- It acts on the output of a member, on sends behind its fader and on keys that listen there. Sends ahead of the fader keep their level.
+- A bus counts as a member if nothing else of its type plays into it. Otherwise the same sound would be turned down twice.
+- Stems, exports and recordings of the mix have the trims in them. A [page.bounce|bounce] leaves out the trim of the type that the new track gets, because it still plays through that one.
+! view.stems
 
 # guide.wavetables
 title: Wavetables of your own

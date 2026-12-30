@@ -119,6 +119,8 @@ pub use steer::MOST as STEER;
 mod stems;
 #[allow(dead_code)] // Classic records onto new tracks only.
 pub mod takes;
+#[allow(dead_code)] // Classic plays the trims of stem types, and shows none.
+pub mod trim;
 pub mod wavetable;
 pub use deck::Launch;
 #[allow(unused_imports)]
@@ -847,7 +849,8 @@ impl Graph {
         // Others may have to wait for a track that cannot be read ahead.
         let tied = |s: &Source| s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0 || s.prompts();
         let fed = |s: &Source| s.feed.is_some();
-        let wanted = lead > 0 || sources.iter().any(|s| tied(s) || fed(s));
+        // So is a strip with a stem type, for the trim of that type.
+        let wanted = lead > 0 || s.typed() || sources.iter().any(|s| tied(s) || fed(s));
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
@@ -1438,6 +1441,7 @@ enum Update {
     Cue(Vec<bool>, Vec<(u16, bool)>),
     /// The controls of the whole mix.
     Desk(master::Rests),
+    Trims(Vec<(crate::session::stemtypes::Type, f32)>),
     /// Other threads to share the mix with, or none.
     Crew(Option<pool::Pool>),
     /// A setting of a modulator, or the amount of a route.
@@ -1677,6 +1681,7 @@ impl Playback {
                         Update::Beat(beat) => heard.beat = beat,
                         Update::Cue(tracks, buses) => graph.listen_to(&tracks, &buses),
                         Update::Desk(rests) => graph.desk.rest(rests),
+                        Update::Trims(rests) => graph.desk.trims.rest(&rests),
                         Update::Tweak(owner, param, v) => graph.tweak(owner, &param, v),
                         Update::Taps(new) => taps = new,
                         Update::Mix(new) => mix = new,
@@ -1755,6 +1760,7 @@ impl Playback {
                     }
                     routes.publish(graph.router.as_ref());
                     tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
+                    graph.desk.trims.hear(graph.router.as_ref(), &tap.out.types);
                 }
                 if !count {
                     strands.fold(&graph, &mut buf[..n]);
@@ -1919,6 +1925,9 @@ impl Playback {
         let _ = self.changes.send(Update::Cue(tracks, buses));
         let rests = master::rests(&s.routing.master);
         let _ = self.changes.send(Update::Desk(rests));
+        if s.typed() {
+            let _ = self.changes.send(Update::Trims(trim::rests(&s)));
+        }
     }
     pub fn update(&self, s: &Session) {
         let s = &*s.awake();
