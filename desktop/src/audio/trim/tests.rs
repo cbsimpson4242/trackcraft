@@ -407,3 +407,43 @@ fn a_bounce_does_not_turn_anything_down_twice() -> Result<()> {
     }
     Ok(())
 }
+/// What is printed goes without its trim, which the new track has ahead of it.
+/// What its sidechain listens to has the same trim, and is heard with it.
+#[test]
+fn a_bounce_hears_others_of_its_type_as_the_song_does() -> Result<()> {
+    use bounce::{Order, Point as At, Source, Spot, Tail, What};
+    let mut s = song(20_000)?;
+    trim(&mut s, Type::Drums, 0.5);
+    let key = super::super::routing::track_key(&mut s, 1)?;
+    s.tracks[0].lane.routing.dynamics = super::super::routing::Dynamics {
+        key,
+        threshold_db: -30.,
+        ..Default::default()
+    };
+    let was = render(&s)?;
+    let mut loud = s.clone();
+    loud.tracks[1].lane.volume = 2.;
+    let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+    assert!(far(&render(&loud)?, &was) > 0.05);
+    for spots in [
+        vec![Spot::Track(0)],
+        vec![Spot::Track(0), Spot::Track(1)],
+        vec![Spot::Track(1), Spot::Track(3), Spot::Track(0)],
+    ] {
+        let o = Order {
+            what: What::Spots(spots.clone(), None),
+            point: At::Strip,
+            tail: Tail::Silent,
+            returns: false,
+        };
+        let dir = tempfile::tempdir()?;
+        let progress = crate::audio::mastering::Progress::default();
+        let takes = s.print(&o, false, dir.path(), &progress)?;
+        assert_eq!(takes.len(), spots.len());
+        let mut new = s.clone();
+        new.onto_tracks(&takes, Source::Mute)?;
+        let off = far(&render(&new)?, &was);
+        assert!(off < 1e-5, "{spots:?}: {off}");
+    }
+    Ok(())
+}

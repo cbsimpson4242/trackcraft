@@ -16,7 +16,7 @@
 //! The members are those of `Session::members`: a bus that others of its type
 //! play into is none, or they would be turned down twice.
 use super::{
-    automation::{follow, Curve, Line, Owner, Param, Scene, Visit},
+    automation::{follow, Line, Owner, Param, Scene, Visit},
     modulation::run::Engine,
     routing::{Router, Stretch},
     Frame, BLOCK, RATE,
@@ -210,18 +210,6 @@ pub fn types(s: &Session) -> Vec<Type> {
     all.dedup();
     all
 }
-/// Take the trim of a type out of a copy of a project, for sound that is going
-/// to be of that type again.
-pub fn rest(s: &mut Session, of: &Type) {
-    let m = &mut s.routing.master;
-    *m.trims.gain_mut(of) = 1.;
-    let own = |p: &Param| matches!(p.base(), Param::Trim(t) if t == of);
-    m.curves.retain(|c: &Curve| !own(&c.param));
-    for m in &mut m.modulation.list {
-        m.routes.retain(|r| !own(&r.to));
-    }
-}
-
 /// Whether a trim does anything at all.
 pub fn moves(s: &Session, of: &Type) -> bool {
     let m = &s.routing.master;
