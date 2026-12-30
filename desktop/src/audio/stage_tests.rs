@@ -12,7 +12,7 @@ use tempfile::tempdir;
 #[path = "stage_tests/deeper.rs"]
 mod deeper;
 #[path = "stage_tests/drawn.rs"]
-mod drawn;
+pub(crate) mod drawn;
 #[path = "stage_tests/joint.rs"]
 mod joint;
 

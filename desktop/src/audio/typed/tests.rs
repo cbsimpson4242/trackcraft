@@ -26,7 +26,7 @@ fn track(name: &str, k: u32) -> Result<Track> {
     (t.lane.volume, t.lane.pan) = (0.8, k as f64 * 0.2 - 0.4);
     Ok(t)
 }
-fn with(kinds: &[Kind]) -> Patch {
+pub(super) fn with(kinds: &[Kind]) -> Patch {
     let mut p = Patch {
         enabled: true,
         ..Patch::default()
@@ -70,7 +70,7 @@ fn song(whole: &[Kind]) -> Result<Session> {
     s.set_bus_type(room, Some(Type::Effects))?;
     Ok(s)
 }
-fn float() -> Options {
+pub(super) fn float() -> Options {
     Options {
         spec: Spec {
             bits: 32,
@@ -92,6 +92,14 @@ fn read(dir: &Path) -> Result<BTreeMap<String, Vec<f32>>> {
 }
 /// The files, what is said about them, and how far they are from the mix.
 fn go(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary, f32)> {
+    let (files, told, off) = parts(s, opts)?;
+    let sum = |i: usize| files.values().map(|f| f[i]).sum::<f32>();
+    let len = files.values().next().map_or(0, Vec::len);
+    assert!((0..len).any(|i| sum(i).abs() > 0.02));
+    Ok((files, told, off))
+}
+/// The same for what may be silent.
+pub(super) fn parts(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary, f32)> {
     let dir = tempfile::tempdir()?;
     let progress = Progress::default();
     let told = render(s, &dir.path().join("a.stems"), opts, &progress)?;
@@ -104,7 +112,6 @@ fn go(s: &Session, opts: Options) -> Result<(BTreeMap<String, Vec<f32>>, Summary
     let sum = |i: usize| files.values().map(|f| f64::from(f[i])).sum::<f64>();
     let off = (0..mix.len()).map(|i| (f64::from(mix[i]) - sum(i)).abs() as f32);
     let off = off.fold(0f32, f32::max);
-    assert!(mix.iter().any(|x| x.abs() > 0.02));
     Ok((files, told, off))
 }
 fn names(files: &BTreeMap<String, Vec<f32>>) -> Vec<&str> {
@@ -314,6 +321,135 @@ fn devices_that_are_said_to_add_up_do() -> Result<()> {
         let (_, told, _) = go(&s, float())?;
         assert!(told.adds_up(), "{kind:?}: {:.1} dB", told.apart);
     }
+    Ok(())
+}
+/// The same with settings anywhere in their range, and in the places inside of
+/// echoes and reverbs.
+#[test]
+fn devices_that_are_said_to_add_up_do_so_with_any_settings() -> Result<()> {
+    let mut seed = 77u64;
+    let mut roll = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut wrong = vec![];
+    for kind in Kind::ALL.into_iter().filter(|k| linear(*k)) {
+        for round in 0..4 {
+            let mut p = with(&[kind]);
+            let m = &mut p.modules[0];
+            for (v, spec) in m.params.iter_mut().zip(kind.specs()) {
+                *v = spec.value(roll());
+            }
+            if let Some((at, choice)) = unless(kind) {
+                if m.params[at].round() as usize == choice {
+                    m.params[at] = 0.;
+                }
+            }
+            let set = m.params.clone();
+            let last = kind.slots().len().wrapping_sub(1);
+            if let Some(chain) = m.room(last) {
+                chain.push(Module {
+                    id: 9,
+                    ..Module::new(Kind::Eq)
+                });
+            }
+            let mut s = song(&[])?;
+            let main = s.routing.index(s.routing.main).unwrap();
+            s.routing.buses[main].effects = p;
+            s.check_whole()?;
+            assert!(uneven(&s).is_empty());
+            let dir = tempfile::tempdir()?;
+            let told = render(&s, &dir.path().join("a.stems"), float(), &Progress::default())?;
+            // What is louder is further apart by as much.
+            if told.apart - told.peak.max(0.) > CLOSE {
+                wrong.push(format!("{kind:?} {round}: {:.1} dB, {set:?}", told.apart));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+#[test]
+fn what_is_inside_of_a_shared_device_is_told_as_well() -> Result<()> {
+    let mut s = song(&[Kind::Reverb])?;
+    let main = s.routing.index(s.routing.main).unwrap();
+    let wet = |s: &mut Session, m: Module| {
+        let host = &mut s.routing.buses[main].effects.modules[0];
+        *host.room(0).unwrap() = vec![m];
+    };
+    let mut inside = Module::new(Kind::Compressor);
+    inside.id = 9;
+    wet(&mut s, inside.clone());
+    s.check_whole()?;
+    assert_eq!(uneven(&s), [("Mix".into(), inside.title())]);
+    inside.on = false;
+    wet(&mut s, inside.clone());
+    assert!(uneven(&s).is_empty());
+    // Deactivated with what it is in.
+    (inside.on, inside.off) = (true, true);
+    wet(&mut s, inside.clone());
+    assert!(uneven(&s).is_empty());
+    let mut hardware = Module::new(Kind::HardwareFx);
+    hardware.id = 9;
+    wet(&mut s, hardware);
+    let dir = tempfile::tempdir()?;
+    let e = render(&s, &dir.path().join("a.stems"), float(), &Progress::default());
+    let e = e.unwrap_err().to_string();
+    assert!(e.contains("hardware effect"), "{e}");
+    // A phaser is fine until it bends what goes round in it, or could.
+    let mut s = song(&[Kind::Phaser])?;
+    assert!(uneven(&s).is_empty());
+    let (at, choice) = unless(Kind::Phaser).unwrap();
+    s.routing.buses[main].effects.modules[0].params[at] = choice as f32;
+    assert_eq!(uneven(&s).len(), 1);
+    s.routing.buses[main].effects.modules[0].params[at] = 0.;
+    let own = Param::Module {
+        module: 1,
+        kind: Kind::Phaser,
+        param: at as u8,
+    };
+    let point = vec![automation::Point::new(0, 0.3, automation::Shape::Hold)];
+    let bus = Owner::Bus(s.routing.main);
+    automation::store(&mut s, bus, &own, point)?;
+    assert_eq!(uneven(&s).len(), 1);
+    // The follower inside of a sound hears the part that is there.
+    let mut s = song(&[Kind::Gain])?;
+    s.routing.buses[main].effects.routes = vec![sound::Route {
+        source: Source::Follower,
+        module: 1,
+        param: 0,
+        depth: 0.5,
+    }];
+    s.check_whole()?;
+    let (_, told, _) = go(&s, float())?;
+    assert!(!told.adds_up());
+    assert_eq!(uneven(&s), [("Mix".into(), "Follower".into())]);
+    Ok(())
+}
+/// Every kind of modulator on a bus that several types share.
+#[test]
+fn modulators_of_a_shared_bus_move_each_part_alike() -> Result<()> {
+    use modulation::{assign, Home, Kind as Mover, Modulator};
+    let mut told_of = vec![];
+    for kind in Mover::ALL {
+        let mut s = song(&[Kind::Gain, Kind::Eq])?;
+        let main = Owner::Bus(s.routing.main);
+        let mut all = automation::list(&s, main).into_iter();
+        let gain = |p: &automation::Param| matches!(p, automation::Param::Module { kind: Kind::Gain, param: 0, .. });
+        let gain = all.find(gain).unwrap();
+        let all = modulation::all_mut(&mut s, main).unwrap();
+        let Ok(id) = all.add(Modulator::new(kind, Home::Track)) else {
+            continue;
+        };
+        if assign(&mut s, main, id, 0, &gain, 0.4).is_err() || s.check_whole().is_err() {
+            continue;
+        }
+        let told = uneven(&s);
+        let (_, sum, _) = parts(&s, float())?;
+        assert!(sum.adds_up() || !told.is_empty(), "{kind:?}: {:.1} dB", sum.apart);
+        told_of.extend(told.into_iter().map(|t| t.1));
+    }
+    assert_eq!(told_of, [Mover::Follower.name(), Mover::Signal.name()]);
     Ok(())
 }
 #[test]

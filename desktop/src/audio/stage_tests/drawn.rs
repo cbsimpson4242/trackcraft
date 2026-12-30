@@ -97,7 +97,7 @@ fn track(name: &str, keys: [u8; 6], sound: instruments::Patch) -> Result<session
     t.lane.volume = 0.5;
     Ok(t)
 }
-fn project() -> Result<Session> {
+pub(crate) fn project() -> Result<Session> {
     let kit = instruments::factory(Sort::Drums).into_iter();
     let kit = kit.rev().find(|p| p.name == "Ringing circuits");
     let sound = instruments::factory(Sort::Polysynth).swap_remove(0);

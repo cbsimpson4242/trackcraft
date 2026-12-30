@@ -17,11 +17,11 @@
 //! than to the whole, so with one of them they do not. The mix is in the same
 //! pass, so the difference is measured and told.
 use super::{
-    automation::Owner,
+    automation::{Owner, Param},
     mastering::{Codecs, Options, Plan, Printer, Progress, Stage},
     modulation::Kind as Follow,
     routing::{Bus, Output, Send, MAX_BUSES, MAX_SENDS},
-    sound::Kind,
+    sound::{Kind, Module, Source},
     *,
 };
 use crate::session::stemtypes::Type;
@@ -201,6 +201,37 @@ pub fn linear(kind: Kind) -> bool {
             | Kind::Convolver
     )
 }
+/// The setting that decides whether a device of those is one after all, and the
+/// choice with which it is not: a phaser that bends what goes round in it.
+fn unless(kind: Kind) -> Option<(usize, usize)> {
+    let character = |s: &sound::Spec| s.name == "Character";
+    let at = kind.specs().iter().position(character)?;
+    (kind == Kind::Phaser).then_some((at, 1))
+}
+/// A device that nobody promises that of, which is this one or inside of it.
+/// `moves` tells whether something else than a hand moves a setting.
+fn bent<'a>(m: &'a Module, moves: &dyn Fn(&Param) -> bool) -> Option<&'a Module> {
+    if !m.on || m.off {
+        return None;
+    }
+    let warm = unless(m.kind).is_some_and(|(at, choice)| {
+        let own = Param::Module {
+            module: m.id,
+            kind: m.kind,
+            param: at as u8,
+        };
+        m.params[at].round() as usize == choice || moves(&own)
+    });
+    if warm || !linear(m.kind) {
+        return Some(m);
+    }
+    m.chains.iter().flatten().find_map(|m| bent(m, moves))
+}
+/// Whether a device is hardware, or has some inside of it.
+fn wired(m: &Module) -> bool {
+    let inside = || m.chains.iter().flatten().any(wired);
+    m.on && !m.off && (m.kind == Kind::HardwareFx || inside())
+}
 /// Shared buses with something on them that may treat a part in another way
 /// than the whole, with what that is. While there are none, the files of all
 /// types add up to the mix.
@@ -212,23 +243,25 @@ pub fn uneven(s: &Session) -> Vec<(String, String)> {
         if !ways.divided(s.tracks.len() + k) {
             continue;
         }
-        let on = b
-            .effects
-            .modules
-            .iter()
-            .filter(|m| m.on && b.effects.enabled);
-        let mut on = on.filter(|m| !linear(m.kind));
+        let on = b.effects.modules.iter().filter(|_| b.effects.enabled);
+        let moves = |p: &Param| {
+            let mut routes = b.modulation.list.iter().flat_map(|m| &m.routes);
+            b.curves.iter().any(|c| c.param == *p && !c.points.is_empty())
+                || routes.any(|r| r.to == *p)
+        };
         // One that follows the sound of the bus moves with each part instead.
-        let follows = b
-            .modulation
-            .list
-            .iter()
-            .find(|m| m.on && m.kind == Follow::Follower && m.key == 0);
-        match (on.next(), follows) {
-            (Some(m), _) => found.push((b.name.clone(), m.title())),
-            (_, Some(_)) => found.push((b.name.clone(), "Follower".into())),
-            _ => {}
-        }
+        let ear = |k| matches!(k, Follow::Follower | Follow::Signal);
+        let mut ears = b.modulation.list.iter();
+        let ear = ears.find(|m| m.on && ear(m.kind) && m.key == 0);
+        let inner = b.effects.routes.iter();
+        let mut inner = inner.filter(|r| b.effects.enabled && r.source == Source::Follower);
+        let what = on
+            .filter_map(|m| bent(m, &moves))
+            .map(Module::title)
+            .next()
+            .or_else(|| ear.map(|m| m.kind.name().into()))
+            .or_else(|| inner.next().map(|_| Follow::Follower.name().into()));
+        found.extend(what.map(|what| (b.name.clone(), what)));
     }
     found
 }
@@ -298,7 +331,7 @@ fn apart(s: &Session) -> Result<Apart> {
     for &i in &divided {
         let old = s.routing.buses[i - tracks].clone();
         ensure!(
-            !old.effects.modules.iter().any(|m| m.kind == Kind::HardwareFx && m.on),
+            !old.effects.modules.iter().any(wired),
             "{} has a hardware effect that several stem types share. It can play all of them, but not each",
             old.name
         );
@@ -539,6 +572,9 @@ fn channel(graph: &Graph, i: usize, part: &Range<usize>, out: &mut [f32]) -> Res
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "typed/joint_tests.rs"]
+mod joint_tests;
 #[cfg(test)]
 #[path = "typed/tests.rs"]
 mod tests;
