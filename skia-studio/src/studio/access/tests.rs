@@ -294,6 +294,20 @@ fn every_page_of_every_instrument_is_told() {
     }
     l.end();
 }
+/// The bars of slices on the picture are told by the controls beside it, and a
+/// picture in a topic of the help by its title.
+#[test]
+fn slices_and_pictures_of_the_help_are_told() {
+    let mut a = song();
+    plays(&mut a, Instrument::Sampler);
+    a.help_open(help::Place::topic("modulator.Stack"));
+    shell_tests::see(&mut a);
+    let (tree, _) = a.access_tree(true);
+    let line = "Even: Equal steps from -1 for the first voice";
+    let found = |n: &tree::Node| n.name.starts_with(line);
+    let some: Vec<_> = tree.nodes.iter().map(|n| &n.name).collect();
+    assert!(tree.nodes.iter().any(found), "{some:?}");
+}
 #[test]
 fn every_device_and_container_is_told() {
     let mut l = Look::default();

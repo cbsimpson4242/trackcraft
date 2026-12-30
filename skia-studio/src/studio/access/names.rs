@@ -514,7 +514,10 @@ impl Studio {
                     };
                     self.gauged(a, Card::new(Role::Button, label, rooms))
                 }
-                sampler::Part::Map
+                // The values of the chosen slice are controls of the page.
+                sampler::Part::Cut(_)
+                | sampler::Part::Worth(..)
+                | sampler::Part::Map
                 | sampler::Part::Zone(_)
                 | sampler::Part::Edge(..)
                 | sampler::Part::Root(_)

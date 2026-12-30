@@ -729,6 +729,9 @@ impl Studio {
             let text = match piece {
                 Piece::Text(t) | Piece::Item(t) => plain(texts, map, t),
                 _ if short => continue,
+                Piece::Picture { title, about, .. } => {
+                    format!("{title}: {}", plain(texts, map, about))
+                }
                 Piece::Heading(t) => format!("{t}."),
                 Piece::Setting { name, range, about } => {
                     say::list([name.as_str(), &plain(texts, map, about), range])
