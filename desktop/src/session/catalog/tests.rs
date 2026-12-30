@@ -109,7 +109,7 @@ fn what_cannot_be_opened_is_told_and_never_waited_for() -> Result<()> {
         "audio", "empty", "header", "huge", "locked", "mark", "newer", "other", "whole",
     ];
     if all_powerful {
-        want.insert(5, "inside");
+        want.insert(4, "inside");
     }
     assert_eq!(names, want);
     for f in &l.all {

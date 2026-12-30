@@ -45,6 +45,8 @@ fn autosave(a: &mut Studio) -> Result<()> {
 fn the_first_save_asks_for_a_name_and_the_next_ones_go_over_that_file() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = home(dir.path(), true)?;
+    // The start page comes first. This is about the project behind it.
+    keys(&mut a, "Esc")?;
     assert_eq!(a.window_title(), "After Hours • TrackCraft");
     a.action(Mute(0))?;
     assert_eq!(a.window_title(), "* After Hours • TrackCraft");

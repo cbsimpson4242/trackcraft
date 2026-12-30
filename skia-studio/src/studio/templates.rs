@@ -776,7 +776,7 @@ pub(super) fn keeps(keep: Keep) -> [Item; 3] {
         Item::switch(
             "Automation",
             keep.automation,
-            "Curves of tracks, clips and buses",
+            "Automation curves of tracks, clips and buses",
         ),
     ]
 }

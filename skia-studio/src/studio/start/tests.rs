@@ -439,3 +439,38 @@ fn it_fits_the_smallest_window_in_every_theme() -> Result<()> {
         assert_eq!(rows.count(), 6);
     })
 }
+
+#[test]
+fn the_program_starts_with_the_page_whatever_the_windows_showed_last() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let screen = displays::Screen {
+        x: 0,
+        y: 0,
+        w: 1440,
+        h: 900,
+    };
+    for (off, page) in [(false, Tab::Devices), (false, Tab::Mixer), (true, Tab::Mixer)] {
+        let begin = |fresh| -> Result<Studio> {
+            let mut a = Studio::new(None)?;
+            a.shelf.root = Some(dir.path().join("music"));
+            a.load_settings(Some(dir.path().join("config/settings.json")));
+            a.open_shelf(Some(dir.path().join("config/projects.json")), fresh);
+            a.windows_start(vec![screen]);
+            Ok(a)
+        };
+        // The windows of the last time, with another page in them.
+        let mut a = begin(true)?;
+        if a.starting() == off {
+            a.start_toggle();
+        }
+        a.action(Action::Tab(page))?;
+        a.windows_keep();
+        drop(a);
+        let a = begin(true)?;
+        assert_eq!(a.starting(), !off, "{page:?}");
+        assert_eq!(a.status == super::INTRO, !off);
+        // With a file to open there is no question what to work on.
+        assert!(!begin(false)?.starting());
+    }
+    Ok(())
+}

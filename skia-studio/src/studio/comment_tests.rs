@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::super::{shell_tests::*, *};
+use super::super::shell_tests::*;
 use super::*;
 use inspector::Field;
 use layout::Kind as Layout;

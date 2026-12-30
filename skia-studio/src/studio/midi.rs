@@ -3,8 +3,8 @@
 use super::roll::{Area, Edit, Key, Roll};
 use super::*;
 use crate::audio::automation::{self as auto, Owner, Param, Tone};
-#[cfg(test)]
 use crate::session::catalog::usual::Kind;
+#[cfg(test)]
 use crate::session::MidiInput;
 use crate::session::{
     mpe::{Zone, Zones},

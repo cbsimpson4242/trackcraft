@@ -4,12 +4,16 @@
 use super::*;
 use crate::studio::templates::Key as S;
 
+/// The way to it, with those to the other pages.
+#[rustfmt::skip]
+pub(super) fn go(r: &mut Rows) {
+    use Run::Call;
+    r.add("go.templates", &[], "Templates page", "What new projects can begin with: describe, copy, delete, and choose the usual one", Call(Studio::open_stock))
+        .when(|a| a.capturing().then_some(TAKING));
+}
 #[rustfmt::skip]
 pub(super) fn templates(r: &mut Rows) {
     use Run::Call;
-    r.section("Go to", Context::Global, 0);
-    r.add("go.templates", &[], "Templates page", "What new projects can begin with: describe, copy, delete, and choose the usual one", Call(Studio::open_stock))
-        .when(|a| a.capturing().then_some(TAKING));
     r.section("Templates page", Context::Stock, 0);
     let mut add = |id: &'static str, keys: &[&str], name, about, run: fn(&mut Studio) -> Result<()>| {
         r.add(id, keys, name, about, Call(run));

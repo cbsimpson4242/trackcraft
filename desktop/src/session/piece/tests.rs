@@ -179,7 +179,7 @@ fn what_is_not_kept_leaves_the_devices_alone() -> Result<()> {
         let count = |on: bool| usize::from(on);
         assert_eq!(heard(&p), [count(audio), count(clips), count(audio)]);
         assert!(devices(&p) == devices(&s));
-        assert_eq!(p.tracks[1].takes_notes(), true);
+        assert!(p.tracks[1].takes_notes());
         assert_eq!(p.tracks[0].media.frames < 100, !audio);
         let moves = !p.tracks[0].lane.curves.is_empty() || !p.tracks[0].lane.automation.is_empty();
         assert_eq!(moves, automation);

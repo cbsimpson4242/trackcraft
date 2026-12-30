@@ -390,6 +390,7 @@ fn build(r: &mut Rows) {
     markers(r);
     project_key(r);
     tracks(r);
+    newtracks::tracks(r);
     ahead::cue(r);
     ahead::rest(r);
     ahead::comments(r);
@@ -430,7 +431,6 @@ fn build(r: &mut Rows) {
     browser(r);
     start::start(r);
     templates::templates(r);
-    newtracks::tracks(r);
 }
 
 const SHIFT_ALT: u8 = SHIFT | ALT;
@@ -635,7 +635,7 @@ fn presets(r: &mut Rows) {
         .when(|a| save(a, pad(a)));
     r.add("preset.save-chain", &[], "Save chain as preset", "Keep all devices of this channel with their modulators, in order", Call(Studio::chain_save))
         .when(|a| save(a, a.no_chain()));
-    r.add("preset.save-track", &[], "Save track as preset", "Keep the track or folder: devices, mixer settings, sends and color, and its clips, automation and tracks if you say so", Call(Studio::track_save))
+    r.add("preset.save-track", &[], "Save track as preset", "Keep the track or folder with its devices and mixer settings, and what it plays if you like", Call(Studio::track_save))
         .when(|a| save(a, a.now.session.tracks.is_empty().then_some(NO_TRACKS)));
     r.add("preset.save-clip", &[], "Save clip as preset", "Keep the selected clip with its notes or audio and its own curves", Call(Studio::clip_save))
         .when(|a| save(a, a.no_clip()));
@@ -1053,6 +1053,8 @@ fn pages(r: &mut Rows) {
     r.add("go.modulators", &["Ctrl+F11"], "Go to Modulator page", "Settings and routes of the modulators of this device or track", Call(Studio::open_modulators))
         .when(|a| a.now.session.tracks.is_empty().then_some(NO_TRACKS));
     r.add("go.patch", &["F12"], "Go to Patch page", "Canvas of nodes and cables for modular instruments and effects", tools(11));
+    start::go(r);
+    templates::go(r);
 }
 #[rustfmt::skip]
 fn controllers(r: &mut Rows) {
