@@ -107,6 +107,19 @@ pub(in crate::studio) fn every_face(a: &mut Studio, look: &mut impl FnMut(&Studi
         t.lane.routing.output = Output::Port(Jack::Mono(41 + i as u8));
     }
     a.wires_tick()?;
+    // A plug-in that listens to a track, and a port that is sent the clock.
+    let _dir = audio::plugins::tests::setup();
+    let s = &mut a.now.session;
+    let listener = audio::plugins::studio_tests::studio("listen");
+    session::hosted::insert(s, auto::Owner::Track(0), listener, None)?;
+    let key = audio::routing::track_key(s, 1)?;
+    let (seat, ..) = s.seats()[0];
+    s.plugin_mut(seat).context("no plug-in")?.key = Some(audio::plugins::Tap {
+        key,
+        pre: false,
+        first: false,
+    });
+    a.control.ports.setup_mut("drums").roles.clock_out = true;
     for face in Face::ALL {
         (a.wires.face, a.wires.leaf) = (face, 0);
         for input in [false, true] {
