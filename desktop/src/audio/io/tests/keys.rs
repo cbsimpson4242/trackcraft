@@ -65,6 +65,36 @@ fn an_input_of_the_device_is_the_key_of_one_device() -> Result<()> {
     assert!(p.stats.underruns.load(Relaxed) == 0);
     Ok(())
 }
+/// The input comes to the same frame, however many threads work out the tracks.
+#[test]
+fn keys_from_an_input_are_the_same_on_any_number_of_threads() -> Result<()> {
+    let mut first: Option<Vec<[f32; 2]>> = None;
+    for threads in [1, 2, 3, 4, 8] {
+        crate::audio::pool::FORCED.set(threads);
+        let d = taped(2, 4, 256);
+        d.bench().air = Some(Box::new(|at, c| {
+            f32::from((20_000 + 3_000 * c as u64..24_000 + 3_000 * c as u64).contains(&at)) * 0.9
+        }));
+        let second = Module {
+            id: 4,
+            ..press(Mono(1))
+        };
+        let s = song(vec![
+            tone(vec![press(Mono(3)), second]),
+            tone(vec![press(Mono(2))]),
+        ]);
+        let rig = d.rig();
+        let p = play(&rig, &s)?;
+        d.run(50_000);
+        crate::audio::pool::FORCED.set(0);
+        assert!(zero(&p) < 15_000);
+        let out = pair(&d, 0)[19_000..48_000].to_vec();
+        let one = first.get_or_insert_with(|| out.clone());
+        assert!(out.iter().any(|f| f[0] != out[0][0]));
+        assert!(*one == out, "{threads} threads");
+    }
+    Ok(())
+}
 #[test]
 fn a_mix_without_the_device_says_what_it_needs() -> Result<()> {
     let s = song(vec![tone(vec![press(Mono(1))])]);

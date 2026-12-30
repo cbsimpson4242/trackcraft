@@ -90,10 +90,11 @@ fn hills(d: &mut Dice) -> Drawing {
 
 /// Sources of their own for devices, modules of patches and modulators, and
 /// for keys of channels: tracks and buses behind and ahead of their faders,
-/// inputs, and the chain of the device. What would feed back stays as it was.
+/// and the chain of the device. What would feed back stays as it was. A song
+/// that hears an input plays in real time only, see `io/tests/keys.rs`.
 /// Tells how many devices of the song listen to something of their own.
 pub(super) fn keys(d: &mut Dice, s: &mut Session) -> Result<usize> {
-    use crate::audio::{io::Jack, modular, plugins::Tap, routing::Key, sound};
+    use crate::audio::{modular, plugins::Tap, routing::Key, sound};
     use session::listening::Who;
     let mut owners: Vec<Owner> = (0..s.tracks.len()).map(Owner::Track).collect();
     owners.extend(s.routing.buses.iter().map(|b| Owner::Bus(b.id)));
@@ -141,7 +142,6 @@ pub(super) fn keys(d: &mut Dice, s: &mut Session) -> Result<usize> {
         }
         let tap = match d.of(8) {
             0 if who.takes_own() => Tap::OWN,
-            1 if who.takes_all() => Tap::input(Jack::Mono(d.of(4) as _)),
             _ => {
                 let from = d.pick(&owners);
                 let tap = s.source_of(from)?;
