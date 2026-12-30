@@ -10,6 +10,8 @@ use skia_safe::{surfaces, Bitmap};
 
 #[path = "windows_shared_tests.rs"]
 mod shared;
+#[path = "stemview/windows_tests.rs"]
+mod stems;
 
 const PROFILES: [&str; 7] = [
     "",

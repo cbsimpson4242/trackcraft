@@ -143,7 +143,8 @@ In a mono recording nothing tells the middle from the sides, so a voice is found
 ## Split a clip
 Select one or more clips of audio, or mark some time on audio tracks, and run <stems.split>. It is on the [page.bounce|Bounce page], too. You can go on working meanwhile: the clip shows how far it is, and more splits wait in line. <stems.cancel> stops them.
 - The parts go to new tracks below the source, in a folder with its name. Their clips lie at the same place, with the same events, fades and stretch.
-- The folder takes over the devices, the volume, the pan and the sends of the source. The song sounds as it did until you change something. If the track has devices of the older kind, or modulators, each new track gets a copy of all of them instead.
+- The folder takes over the devices, the volume, the pan and the sends of the source. The song sounds as it did until you change something. If the track has devices of the older kind, or modulators, or a clip that moves one of its devices with an automation curve of its own, each new track gets a copy of all of them instead.
+- The automation lanes go with what they move, and a curve that was switched off stays off. A part whose type already has a trim in the [guide.stems-view|stems view] takes that on at once.
 - The source stays where it is, and its clips are muted. One undo takes everything back.
 - If the project is saved while a split is under way, whoever opens it later begins that split again.
 ## Settings

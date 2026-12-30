@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What part of the music a track, folder or bus is, such as the drums. Marks
-//! change nothing about the sound. Commands, the export by type and the stems
-//! view of the mixer go by them.
+//! What part of the music a track, folder or bus is, such as the drums. A mark
+//! alone changes nothing about the sound; the trim of its type does. Commands,
+//! the export by type and the stems view of the mixer go by them.
 //!
 //! A mark counts for what is inside, until something there has one of its own.
 //! So the type of a strip is, in this order: its own mark, that of the nearest

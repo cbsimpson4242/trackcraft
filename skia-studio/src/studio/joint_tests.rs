@@ -241,6 +241,7 @@ fn every_setting_there_is_has_a_lane_that_is_kept() -> Result<()> {
         "on Tempo ", "on Crossfade ", "on CueLevel ", "on CueMix ", "on Global ",
         "on Volume ", "on Rig ", "on Edge ", "in Rig ", "in Volume ", "on Room ",
         "on Module HardwareFx", "in Module HardwareSynth", "on Patch stack", "in Patch stack",
+        "on Trim ",
     ] {
         assert!(found.contains(sort), "{sort} is not in {found:?}");
     }

@@ -352,5 +352,8 @@ pub fn told(gain: f32) -> String {
 }
 
 #[cfg(test)]
+#[path = "stemview/joint_tests.rs"]
+mod joint_tests;
+#[cfg(test)]
 #[path = "stemview/tests.rs"]
 mod tests;
