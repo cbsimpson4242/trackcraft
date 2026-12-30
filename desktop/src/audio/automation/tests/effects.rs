@@ -62,6 +62,13 @@ fn effect(kind: Kind) -> Effect {
             (s.velocity, s.pitch) = (60 + (i * 37 % 100) as u8, (i * 5 % 13) as i8);
         }
     }
+    // What has nothing to play has nothing to be heard: rows without a step, a
+    // pattern that is off.
+    match kind {
+        Kind::Rows => (0..notefx::rows::ROWS).for_each(|r| d.shake_row(r, r as u64)),
+        Kind::Strum => d = d.strummed(6),
+        _ => {}
+    }
     d
 }
 fn own(s: &Session) -> Vec<Param> {

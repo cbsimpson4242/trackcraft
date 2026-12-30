@@ -585,7 +585,7 @@ fn any_settings_end_every_note_and_do_not_depend_on_blocks() {
                 d.values[0] = 1;
             }
             let longest = notes.iter().map(|n| n.1 - n.0).max().unwrap() * SUB;
-            let late = more::wait(&d) + d.tail(longest, unit(120.into()));
+            let late = more::wait(&d, unit(120.into())) + d.tail(longest, unit(120.into()));
             let last = notes.iter().map(|n| n.1).max().unwrap() * SUB;
             let out = drive(
                 std::slice::from_ref(&d),

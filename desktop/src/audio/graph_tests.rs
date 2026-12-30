@@ -29,6 +29,8 @@ mod chosen;
 mod deeper;
 #[path = "graph_tests/marks.rs"]
 mod marks;
+#[path = "graph_tests/steps.rs"]
+mod steps;
 #[path = "graph_tests/union.rs"]
 pub(crate) mod union;
 
@@ -705,6 +707,7 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
                 if let (Note::ChordFit, Key::Track(id)) = (fx.kind, d.pick(&tracks)) {
                     fx.values[1] = id as i16;
                 }
+                steps::stir(d, &mut fx);
                 if fx.kind == Note::Patch && d.one(3) {
                     fx.patch = Some(Program::new(modular::Patch::preset(38 + d.of(3)))?);
                 }
@@ -1022,6 +1025,7 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
     let mut effects = std::collections::HashSet::new();
     let mut modules = std::collections::HashSet::new();
     let mut guided = 0;
+    let mut seen = steps::Seen::default();
     for seed in 300..if SLOW { 303 } else { 330 } {
         let s = newer(seed)?;
         heard += usize::from(assert_same(&s, seed, LEN as usize / 4, 1)?);
@@ -1031,6 +1035,7 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
             for fx in l.sequence.iter().flat_map(|q| &q.fx.0) {
                 effects.insert(fx.kind.name());
                 guided += usize::from(session::notefx::source(fx).is_some());
+                seen.note(fx);
             }
         }
     }
@@ -1038,6 +1043,7 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
     println!("{} effects, {} modules", effects.len(), modules.len());
     assert!(SLOW || effects.len() == Note::ALL.len() && guided > 1);
     assert!(SLOW || modules.len() > 150);
+    assert!(SLOW || seen.all());
     Ok(())
 }
 /// The same with every device that is new or got more settings.

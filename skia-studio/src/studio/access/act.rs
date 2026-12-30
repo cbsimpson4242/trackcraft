@@ -189,6 +189,7 @@ impl Studio {
             Way::Text => ensure!(self.typing(), NO),
             Way::Found(_) | Way::Value(..) => bail!(GONE),
             Way::Input(i) => self.browser.form.as_mut().context(GONE)?.at = *i,
+            Way::Step(row, step) => self.rows_choose(*row, *step)?,
             Way::Shape(i) => {
                 let b = self.desk.board.as_mut().context(GONE)?;
                 (b.at, b.listing) = (*i, false);
@@ -196,7 +197,12 @@ impl Studio {
             Way::Hit(a) => match *a {
                 Clip(i, j) => return self.access_go(&with(spot, Way::Clip(i, j))),
                 Action::Inspect(inspector::Part::Row(n)) => {
-                    self.inspector.at = self.inspector.top + n;
+                    self.inspector.at = n;
+                    self.inspector.focus = true;
+                    self.arrange.focus = false;
+                }
+                Action::Inspect(inspector::Part::Dial(k, _)) => {
+                    self.inspector.at = k;
                     self.inspector.focus = true;
                     self.arrange.focus = false;
                 }
@@ -281,6 +287,11 @@ impl Studio {
                     false => self.inspect_adjust(1, false),
                 }
             }
+            // Typed, as nothing is dragged here.
+            Way::Hit(Action::Inspect(inspector::Part::Dial(_, dial))) => {
+                self.access_go(spot)?;
+                self.spread_ask(Some(*dial))
+            }
             Way::Hit(a) => self.access_click(spot, *a, false),
             Way::Palette(_) => {
                 self.access_go(spot)?;
@@ -338,6 +349,10 @@ impl Studio {
                     false => Ok(()),
                 }
             }
+            Way::Step(..) => {
+                self.access_go(spot)?;
+                self.rows_toggle()
+            }
             Way::Search | Way::Start(_) | Way::Stock(_) | Way::Inside(_) | Way::Item(_) => {
                 self.front_press(&spot.way)
             }
@@ -381,6 +396,10 @@ impl Studio {
                     self.access_go(spot)?;
                     self.inspect_adjust(d, false)
                 }
+                Action::Inspect(inspector::Part::Dial(k, dial)) => {
+                    self.access_go(spot)?;
+                    self.spread_click(k, dial, d)
+                }
                 Action::Patch(patch::Part::Setting(k)) => {
                     self.focus_panel();
                     self.patch_key(patch::Key::Set(k, d), false)
@@ -407,6 +426,10 @@ impl Studio {
                     None => self.access_click(spot, a, d < 0),
                 },
             },
+            Way::Step(..) => {
+                self.access_go(spot)?;
+                self.rows_nudge(d, false)
+            }
             Way::Item(_) => self.front_step(&spot.way, d),
             _ => bail!("This has no value"),
         }

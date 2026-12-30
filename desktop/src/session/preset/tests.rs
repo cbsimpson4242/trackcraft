@@ -387,14 +387,33 @@ fn the_older_instruments_come_back_too() {
         voice_returns(&with(t), classic_name(instrument));
     }
 }
+/// Out of a preset a device is what it was, to the last byte: settings that came
+/// later and are at rest are not written into the project.
+#[test]
+fn a_note_effect_from_a_preset_is_written_as_it_was() {
+    for kind in notefx::Kind::ALL {
+        let mut s = with(keys());
+        let fx = &mut s.tracks[0].lane.sequence.as_mut().unwrap().fx;
+        fx.0.push(notefx::Device::new(kind));
+        let new = moved(&s, Which::Notes(0), with(keys()), kind.name());
+        let text = |s: &Session| {
+            let mut d = s.tracks[0].lane.sequence.as_ref().unwrap().fx.0[0].clone();
+            d.id = 0;
+            serde_json::to_string(&d).unwrap()
+        };
+        assert_eq!(text(&new), text(&s), "{kind:?}");
+    }
+}
 #[test]
 fn every_note_effect_comes_back_with_every_setting() {
     for (n, kind) in notefx::Kind::ALL.into_iter().enumerate() {
         let mut d = notefx::Device::new(kind);
         for (k, s) in kind.specs().iter().enumerate() {
             let x = f32::from(s.min) + f32::from(s.max - s.min) * chance(n * 50 + k);
-            d.values[k] = x.round() as i16;
+            d = d.with(k, x.round() as i16);
         }
+        // As the editor keeps it.
+        d.trim();
         for (k, s) in d.pattern().iter_mut().enumerate() {
             s.velocity = 20 + k as u8;
             s.skip = kind == notefx::Kind::Arpeggiator && k % 3 == 1;

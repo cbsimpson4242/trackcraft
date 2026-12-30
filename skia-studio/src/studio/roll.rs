@@ -18,6 +18,8 @@ pub mod meters;
 pub use feel::Way;
 #[path = "roll/fold.rs"]
 pub mod fold;
+#[path = "roll/spread.rs"]
+pub mod spread;
 #[path = "roll/tools.rs"]
 pub mod tools;
 use tools::{level_of, put_level, Act, Drag};
@@ -363,6 +365,8 @@ pub struct Roll {
     /// Revision and track the notes came from. None if there are no notes to edit.
     source: Option<(u64, usize)>,
     held: Option<Held>,
+    /// The notes with values that the inspector is trying on them.
+    cast: Option<spread::Cast>,
     clipboard: Vec<Note>,
     /// Note cursor as tick and key, and the corner an extended selection started from.
     pub cursor: (u32, u8),
@@ -417,6 +421,7 @@ impl Default for Roll {
             ticks: BAR,
             source: None,
             held: None,
+            cast: None,
             clipboard: vec![],
             cursor: (0, 60),
             anchor: None,
@@ -503,6 +508,7 @@ impl Roll {
     pub fn unload(&mut self) {
         self.source = None;
         self.held = None;
+        self.cast = None;
         self.feel.forget();
         self.notes.clear();
         self.picked.clear();
@@ -517,10 +523,12 @@ impl Roll {
     }
     /// Take the notes of a new revision. On the same track, notes that appear
     /// become the selection, so undo leaves what it restored selected. If none
-    /// appear, the selection stays.
+    /// appear, the selection stays. It also stays beside them if every note that
+    /// went was part of it: those were edited together, and some had no change.
     pub fn load(&mut self, source: (u64, usize), notes: Vec<Note>, ticks: u32) {
         let same = self.source.is_some_and(|s| s.1 == source.1);
         self.held = None;
+        self.cast = None;
         if !same || notes != self.notes {
             self.feel.forget();
         }
@@ -530,17 +538,22 @@ impl Roll {
         if same {
             if notes != self.notes {
                 let mut old = self.notes.iter().zip(&self.picked).peekable();
+                let mut went = vec![];
                 let kept: Vec<Option<bool>> = notes
                     .iter()
                     .map(|n| {
-                        while old.next_if(|o| o.0 < n).is_some() {}
+                        while let Some(o) = old.next_if(|o| o.0 < n) {
+                            went.push(*o.1);
+                        }
                         old.next_if(|o| o.0 == n).map(|o| *o.1)
                     })
                     .collect();
+                went.extend(old.map(|o| *o.1));
                 let fresh = kept.contains(&None);
+                let stay = !fresh || (!went.is_empty() && !went.contains(&false));
                 self.picked = kept
                     .iter()
-                    .map(|k| if fresh { k.is_none() } else { *k == Some(true) })
+                    .map(|k| k.map_or(fresh, |on| on && stay))
                     .collect();
                 self.notes = notes;
             }
@@ -558,6 +571,7 @@ impl Roll {
     /// Take an edit that has been committed as `source`.
     pub fn accept(&mut self, source: (u64, usize), edit: Edit) {
         self.held = None;
+        self.cast = None;
         self.hover = None;
         self.source = Some(source);
         self.notes = edit.notes;
@@ -857,6 +871,9 @@ impl Roll {
     }
     /// Note `i` with the running gesture applied.
     pub fn shown(&self, i: usize) -> Note {
+        if let Some(n) = self.cast_note(i) {
+            return n;
+        }
         let mut n = self.notes[i];
         let Some(h) = &self.held else { return n };
         let on = self.picked[i];

@@ -255,6 +255,9 @@ impl Studio {
             self.panel.focus = Some(0);
             return;
         }
+        if self.rows_tab(step) {
+            return;
+        }
         let len = self.panel.tools.len().max(1) as i32;
         self.panel.focus = Some(
             (self
@@ -306,6 +309,9 @@ impl Studio {
                     self.inspector.at = k;
                     return self.inspect_adjust(d, false);
                 }
+                Action::Inspect(inspector::Part::Dial(k, dial)) => {
+                    return self.spread_click(k, dial, d);
+                }
                 Action::Project(projects::Part::Tab(k)) => return self.tab_close(k),
                 FadeIn(i, j) => return self.fade_shape(i, j, true),
                 FadeOut(i, j) => return self.fade_shape(i, j, false),
@@ -332,6 +338,7 @@ impl Studio {
         self.arrange_refresh();
         self.mixer_refresh();
         self.inspect_refresh();
+        self.rows_refresh();
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }

@@ -704,6 +704,8 @@ fn notes_of(n: Node, unknown: &mut Vec<String>) -> Result<notefx::Device> {
         named::close_nodes(p, unknown)?;
     }
     let mut out: notefx::Device = wire::read(Value::Object(map), unknown)?;
+    // A preset names every setting. A project leaves out later ones at rest.
+    out.trim();
     for chain in inside {
         let all = chain.into_iter().map(|n| notes_of(n, unknown));
         out.chains.push(notefx::Chain(all.collect::<Result<_>>()?));
@@ -1583,7 +1585,7 @@ impl Session {
                 hosted::MAX_PLAYERS
             );
             let notes = l.sequence.as_ref().is_none_or(|s| s.fx.valid());
-            ensure!(notes, notefx::Chain::FULL);
+            ensure!(notes, notefx::Chain::full());
             ensure!(l.modulation.valid(), "These modulators do not fit here");
             l.modular.check()
         })

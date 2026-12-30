@@ -4,6 +4,8 @@
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
 use super::{arrange::On, comment::brief, launch::Knob, Change as Operate, *};
+#[path = "inspector/spread.rs"]
+pub mod spread;
 use crate::audio::{
     automation::Owner,
     automation::Param,
@@ -107,6 +109,11 @@ pub enum Field {
     /// Its pages of remote controls, and one of them.
     Remotes,
     Remote(usize),
+    /// How one value of several notes, events or clips is spread, whether that
+    /// is shown, and the seed that its chaos goes by.
+    Spread(spread::Of, spread::Value),
+    Histograms,
+    Seed,
     /// A note effect, by position, and one parameter of a plug-in.
     Player(usize),
     Knob(u64, u32),
@@ -116,6 +123,8 @@ pub enum Field {
 pub enum Part {
     /// A row in view, by its place in the list.
     Row(usize),
+    /// One of the controls below a histogram.
+    Dial(usize, spread::Dial),
     /// The panel where no row is.
     Panel,
     /// Hides the panel, or brings it back.
@@ -162,6 +171,7 @@ pub struct Inspector {
     pub at: usize,
     pub focus: bool,
     pub top: usize,
+    pub spread: spread::Spreads,
     grab: Option<Grab>,
 }
 struct Grab {
@@ -373,6 +383,7 @@ impl Inspector {
 impl Studio {
     /// Which rows there are now, and what they say.
     pub(super) fn inspect_refresh(&mut self) {
+        self.spread_refresh();
         let mut rows = vec![];
         let s = &self.now.session;
         let mut row = |section, field, label: &str, (value, mixed): (String, bool), typed| {
@@ -387,6 +398,7 @@ impl Studio {
                 color: None,
             })
         };
+        let mut spreads = self.spread_rows().into_iter().peekable();
         // Notes come first while they are being edited.
         let notes = self.picked_notes();
         if !notes.is_empty() {
@@ -450,6 +462,9 @@ impl Studio {
                 agree(all().map(|n| n.ops.mute), |m| on_off(*m)),
                 true,
             );
+        }
+        while let Some((of, field, label, value)) = spreads.next_if(|r| r.0 != spread::Of::Clips) {
+            row(of.section(), field, label, (value, false), true);
         }
         let note = |text: &String| match brief(text) {
             "" => "None".to_string(),
@@ -607,6 +622,9 @@ impl Studio {
                 agree(all().map(|c| c.cue().mode), |m| format!("{m:?}")),
                 false,
             );
+        }
+        for (of, field, label, value) in spreads {
+            row(of.section(), field, label, (value, false), true);
         }
         if let Some(f) = self.arrange.folder.and_then(|id| s.folder(id)) {
             const F: &str = "Folder";
@@ -1111,6 +1129,9 @@ impl Studio {
         self.inspect_do(f, Change::Step(d, false))
     }
     pub(super) fn inspect_type(&mut self) -> Result<()> {
+        if self.spread_focus().is_some() {
+            return self.spread_ask(None);
+        }
         self.release()?;
         let r = self.inspector.rows.get(self.inspector.at);
         let r = r.context("Nothing is selected")?;
@@ -1136,6 +1157,7 @@ impl Studio {
             Field::Desk(0) => "Percent towards a side, such as 30 A, 30 B or C",
             Field::Desk(_) => "Percent of the cue. 50 has both at full level",
             Field::Pan => "30 L, 30 R or C",
+            Field::Seed => "A number from 1 up. The same one gives the same chaos",
             Field::Pitch => "A key such as C#4, or its number",
             Field::At => "Bar, beat and sixteenth, or ticks such as 960 ticks",
             Field::For => "Ticks. A beat has 480",
@@ -1157,6 +1179,7 @@ impl Studio {
     pub(super) fn inspect_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
         match part {
             Part::Fold => return self.layout_side(),
+            Part::Dial(k, dial) => return self.spread_press(k, dial, x, y),
             Part::Panel => {
                 self.inspector.focus = true;
                 self.arrange.focus = false;
@@ -1226,6 +1249,9 @@ impl Studio {
                 | Field::ClipActive
                 | Field::SlotActive
                 | Field::Comment
+                | Field::Spread(..)
+                | Field::Histograms
+                | Field::Seed
                 | Field::Follow(_)
                 | Field::Desk(_)
                 | Field::Law
@@ -1240,6 +1266,9 @@ impl Studio {
         )
     }
     pub(super) fn inspect_motion(&mut self, x: f32, y: f32) -> bool {
+        if self.spread_motion(x, y) {
+            return true;
+        }
         let Some(g) = &self.inspector.grab else {
             return false;
         };
@@ -1276,6 +1305,9 @@ impl Studio {
         true
     }
     pub(super) fn inspect_release(&mut self) -> Result<bool> {
+        if self.inspector.spread.holding() {
+            return self.spread_finish().map(|()| true);
+        }
         let Some(g) = self.inspector.grab.take() else {
             return Ok(false);
         };
@@ -1355,6 +1387,27 @@ impl Studio {
             (Field::Bus, _) => return self.folder_bus(),
             (Field::Remotes, _) => return self.remote_use_strip(0),
             (Field::Remote(page), _) => return self.remote_use_strip(page),
+            (Field::Spread(of, v), _) => {
+                return match &change {
+                    Change::Step(d, fine) => {
+                        self.spread_turn((of, v), Default::default(), *d, *fine)
+                    }
+                    Change::Set(t) => self.spread_typed((of, v), None, t),
+                };
+            }
+            (Field::Histograms, _) => {
+                let shown = !self.inspector.spread.hidden;
+                return match &change {
+                    Change::Set(t) if switch(t)? == shown => Ok(()),
+                    _ => self.spread_toggle(),
+                };
+            }
+            (Field::Seed, _) => {
+                return match &change {
+                    Change::Step(d, _) => self.spread_reseed(*d),
+                    Change::Set(t) => self.spread_seed_set(t),
+                };
+            }
             (Field::Comment, _) => {
                 let r = self.inspector.rows.get(self.inspector.at);
                 let about = self.comment_in(r.map_or("", |r| r.section));

@@ -142,7 +142,7 @@ impl Studio {
             return Some(Action::Stock(self.stock_spot()));
         }
         if self.inspector.focus {
-            let row = self.inspector.at.checked_sub(self.inspector.top)?;
+            let row = self.inspector.at;
             return Some(Action::Inspect(inspector::Part::Row(row)));
         }
         if self.arrange.focus {
@@ -190,6 +190,10 @@ impl Studio {
         if self.tree_ready() {
             let rows = self.tree();
             return (!rows.is_empty()).then(|| Action::Nest(Nested::Row(self.tree_at(&rows))));
+        }
+        if self.rows_ready() {
+            let r = &self.midi.fx.rows;
+            return Some(Action::Rows(rows::Part::Cell(r.row as u8, r.step as u8)));
         }
         if self.grid_ready() {
             use launch::Part as G;
@@ -401,6 +405,7 @@ impl Studio {
             },
             Action::Sampler(sampler::Part::Strip(..)) => page("page.pads".into()),
             Action::Sampler(_) => page("page.sampler".into()),
+            Action::Rows(_) => page("page.step-rows".into()),
             Roll(roll::Part::Velocity | roll::Part::Release) => page("page.velocity".into()),
             Roll(roll::Part::Feel) => page("page.expression".into()),
             Roll(roll::Part::Panel | roll::Part::Tools(_)) => page("page.note-tools".into()),
@@ -678,13 +683,16 @@ impl Studio {
     /// A row of the inspector: the thing behind it, or the panel.
     fn help_field(&self, a: Action) -> Place {
         let panel = Place::topic("panel.inspector");
+        if let Inspect(inspector::Part::Dial(..)) = a {
+            return Place::topic("panel.histograms");
+        }
         let Inspect(inspector::Part::Row(n)) = a else {
             return match commands::action_at(a) {
                 Some(i) => of_command(i),
                 None => panel,
             };
         };
-        let Some(row) = self.inspector.rows.get(self.inspector.top + n) else {
+        let Some(row) = self.inspector.rows.get(n) else {
             return panel;
         };
         use inspector::Field as F;
@@ -707,6 +715,7 @@ impl Studio {
                 fx.map_or(panel, |d| topic(Thing::NoteFx(d.kind)))
             }
             F::Modulator(_) => Place::topic("panel.modulators"),
+            F::Spread(..) | F::Histograms | F::Seed => Place::topic("panel.histograms"),
             F::Patch => Place::topic("page.modular"),
             F::Plugin | F::Knob(..) => Place::topic("page.plugins"),
             F::Device | F::Power | F::Amount => {

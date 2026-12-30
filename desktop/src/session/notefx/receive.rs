@@ -247,6 +247,8 @@ impl Plan {
             flow,
             chords: chords.collect(),
             keys: self.keys(&span, &timing),
+            songs: Arc::from([]),
+            opens: false,
             first,
             skip: Some(first),
         };

@@ -17,7 +17,7 @@ use crate::audio::{
     bounce::{self, Cut, Print, Share, Tap},
     mastering::Progress,
     modulation::{self, Home},
-    routing::{Key, Output, Side},
+    routing::{Dynamics, Key, Output, Side},
     sound::Kind,
     trim,
 };
@@ -213,9 +213,12 @@ impl Session {
                 out.1 |= t.first;
             }
         });
-        let buses = self.routing.buses.iter().map(|b| b.dynamics);
-        let mut keys = buses.chain(self.tracks.iter().map(|t| t.lane.routing.dynamics));
-        out.0 |= id != 0 && keys.any(|d| d.pre && d.key == Key::Track(id));
+        // The sidechains of other tracks and of buses are none of their devices.
+        let others = self.tracks.iter().enumerate().filter(|t| t.0 != track);
+        let others = others.map(|(_, t)| &t.lane.routing.dynamics);
+        let buses = self.routing.buses.iter().map(|b| &b.dynamics);
+        let ahead = |d: &Dynamics| d.pre && d.key == Key::Track(id);
+        out.0 |= id != 0 && others.chain(buses).any(ahead);
         out
     }
     /// Whether a channel is deactivated as a whole.

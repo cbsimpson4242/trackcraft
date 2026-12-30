@@ -149,6 +149,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
                     if kind == Note::Patch {
                         fx.patch = Program::new(modular::Patch::notes()).ok();
                     }
+                    steps::stir(d, &mut fx);
                     fx
                 })
                 .collect(),

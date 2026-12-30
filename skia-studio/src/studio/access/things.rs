@@ -977,6 +977,11 @@ impl Studio {
             if !away {
                 return own;
             }
+        } else if self.rows_at().is_some() {
+            let own = self.tell_steps(s);
+            if self.rows_ready() {
+                return own;
+            }
         } else if self.events_shown() {
             let own = self.tell_events(s);
             if !away {

@@ -15,6 +15,8 @@ use crate::audio::instruments::Kind as Instrument;
 
 #[path = "front_tests.rs"]
 mod front;
+#[path = "steps_tests.rs"]
+mod steps;
 
 /// The project as it would be saved, whether it was edited yet or not.
 fn saved(a: &Studio) -> Vec<u8> {

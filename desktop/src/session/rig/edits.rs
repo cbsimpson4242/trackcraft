@@ -319,7 +319,7 @@ impl Track {
         });
         let mut all = std::mem::take(&mut q.fx);
         all.0.extend(fx.0);
-        ensure!(all.valid(), notefx::Chain::FULL);
+        ensure!(all.valid(), notefx::Chain::full());
         *q = Sequence {
             bpm: q.bpm,
             bars: q.bars,

@@ -1012,7 +1012,12 @@ pub fn note_ahead(l: &Lane) -> i64 {
         true => l
             .sequence
             .as_ref()
-            .map_or(0, |s| s.fx.wait_with(&note_dials(l))),
+            .map_or(0, |s| {
+                // At the fastest tempo that one of its clips comes along.
+                let flows = l.clips.iter().filter_map(|c| c.flow.as_ref());
+                let all = flows.map(|f| f.range().1).fold(s.bpm.f64(), f64::max);
+                s.fx.wait_until(&note_dials(l), all.into())
+            }),
         false => 0,
     }
 }

@@ -3,12 +3,14 @@
 //! of every page chooses the next one.
 use super::browser::slots::{self, Shelf};
 use super::*;
+#[path = "notefx/rows.rs"]
+pub mod rows;
 use crate::{
     bridge::Tool,
     session::notefx::{
         arp, listens_at, nest, source, steps, twelve, Chain, Chords, Device, Groove, Kind,
         Occurrence, Operators, Play, ScaleFile, Step, FIELDS, FILE, LONG, NOTES, OWN, PATTERN,
-        SKIP, STEPS,
+        SHAPES, SKIP, STEPS,
     },
 };
 
@@ -62,6 +64,8 @@ pub(in crate::studio) struct Editor {
     chords: Option<(u64, u16, Chords)>,
     /// A chord that is being taken from a keyboard.
     learn: Option<Learn>,
+    /// The page of a generator with rows of steps.
+    pub(in crate::studio) rows: rows::Rows,
 }
 /// The keys that are down and all of the chord so far, for one effect of one
 /// track.
@@ -79,6 +83,8 @@ pub struct NoteDevice<'a> {
     /// The pattern page is open, on these sixteen steps.
     pub part: Option<usize>,
     pub lane: usize,
+    /// What the page of rows is at.
+    pub rows: Option<rows::Sight>,
 }
 /// Cards of the pattern page, for every sixteen steps of the longest one.
 const GROUPS: [&str; LONG / 4] = [
@@ -294,8 +300,10 @@ impl Studio {
         let used = tracks.filter_map(|t| t.lane.sequence.as_ref().map(|s| s.seed));
         used.max().unwrap_or(0) % 999_999 + 1
     }
-    fn fx_apply(&mut self, status: &str, chain: Chain) -> Result<()> {
-        ensure!(chain.valid(), Chain::FULL);
+    fn fx_apply(&mut self, status: &str, mut chain: Chain) -> Result<()> {
+        // What is at rest is not written down, as before there was more of it.
+        chain.each_mut(&mut |d| d.trim());
+        ensure!(chain.valid(), Chain::full());
         let seed = self.fresh_seed();
         let way = self.way();
         if way.out().is_some() {
@@ -440,10 +448,17 @@ impl Studio {
                     let value = if on { "Hold a chord" } else { "Off" };
                     out.push(tool("More settings", "Learn chord", value, on));
                 }
+                if let Some(d) = device.filter(|d| d.kind == Kind::Humanize) {
+                    let name = d.shape().map_or("Your own", |i| SHAPES[i].0);
+                    out.push(tool("More settings", "Timing shape", name, d.shape().is_some()));
+                }
                 out
             }
             Page::Pattern => {
                 let device = self.fx_arp(&chain).and_then(|i| chain.get(i));
+                if let Some(d) = device.filter(|d| matches!(d.kind, Kind::Rows | Kind::Strum)) {
+                    return self.rows_tools(turn, self.rows_shown().unwrap_or(d));
+                }
                 let length = device.map_or(0, pattern_length);
                 let part = device.map_or(0, |d| self.fx_part(d));
                 let long = device.is_some_and(|d| d.kind.pattern() > STEPS);
@@ -667,6 +682,7 @@ impl Studio {
             return None;
         }
         let chain = &self.lane()?.sequence.as_ref()?.fx;
+        let mut rows = None;
         let (device, part) = match page {
             Page::Devices => {
                 let at = self.midi.fx.device.min(chain.all().len().saturating_sub(1));
@@ -674,6 +690,10 @@ impl Studio {
             }
             Page::Pattern => {
                 let d = chain.get(self.fx_arp(chain)?)?;
+                if matches!(d.kind, Kind::Rows | Kind::Strum) {
+                    rows = Some(self.rows_sight());
+                }
+                let d = self.rows_shown().unwrap_or(d);
                 (d, Some(self.fx_part(d)))
             }
             _ => return None,
@@ -684,6 +704,7 @@ impl Studio {
             key: self.key_here(),
             part,
             lane: self.midi.fx.lane % LANES,
+            rows,
         })
     }
     fn fx_part(&self, d: &Device) -> usize {
@@ -878,6 +899,10 @@ impl Studio {
                 let k = i.checked_sub(8).filter(|k| *k < BANK)?;
                 (at, bank * BANK + k)
             }
+            Page::Pattern if self.rows_at().is_some() => {
+                let at = self.rows_at()?;
+                (at, self.rows_param(chain.get(at)?, i)?)
+            }
             Page::Pattern if i == 2 => {
                 let at = self.fx_arp(chain)?;
                 (at, place_of(chain.get(at)?))
@@ -899,7 +924,7 @@ impl Studio {
     /// The chosen device with a pattern, or the first one.
     fn fx_arp(&self, chain: &Chain) -> Option<usize> {
         let all = chain.all();
-        let arp = |i: &usize| all[*i].kind.pattern() > 0;
+        let arp = |i: &usize| all[*i].kind.pattern() > 0 || matches!(all[*i].kind, Kind::Rows | Kind::Strum);
         let chosen = self.midi.fx.device.min(all.len().saturating_sub(1));
         let first = || (0..all.len()).find(arp);
         (!chain.is_empty())
@@ -938,6 +963,18 @@ impl Studio {
         match chain.get(shown).map(|d| (d.kind, d.kind.specs().len())) {
             Some((Kind::Retune, _)) if i == 8 + BANK => return self.fx_browse(shown),
             Some((Kind::Chord, _)) if i == 8 + BANK => return self.fx_learn(shown, d),
+            Some((Kind::Humanize, _)) if i == 8 + BANK => {
+                let device = chain.get_mut(shown).context("This effect is gone")?;
+                let n = SHAPES.len();
+                let next = match device.shape() {
+                    Some(now) => cycle(now, n, d),
+                    None if d > 0 => 0,
+                    None => n - 1,
+                };
+                *device = device.clone().shaped(next);
+                let status = format!("Timing shape   •   {}", SHAPES[next].0);
+                return self.fx_apply(&status, chain);
+            }
             Some((_, n)) if i >= 8 => {
                 let k = bank.min(n.div_ceil(BANK).max(1) - 1) * BANK + i - 8;
                 if listens == Some(k) {
@@ -1164,6 +1201,9 @@ impl Studio {
         Ok(true)
     }
     fn fx_pattern(&mut self, i: usize, d: i32) -> Result<()> {
+        if self.rows_at().is_some() {
+            return self.rows_tool(i, d);
+        }
         let mut chain = self.fx_notes()?;
         if i == 1 {
             self.midi.fx.lane = cycle(self.midi.fx.lane % LANES, LANES, d);

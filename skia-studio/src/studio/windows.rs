@@ -105,6 +105,8 @@ struct Page {
     note: Option<midi::notefx::Page>,
     /// The part of the audio page, and the page of its list.
     audio: (Face, usize),
+    /// The step that is chosen there, a drag over them and the play heads.
+    steps: rows::Rows,
     /// The page of the instrument, and the oscillator on that of wavetables.
     instrument: (usize, usize),
     control: Option<control::pages::Kind>,
@@ -134,6 +136,8 @@ const DISPLAY: usize = 18;
 const STEMS: usize = usize::MAX;
 const START: usize = 19;
 const TEMPLATES: usize = 20;
+/// Not one either, as the page of a note effect says it.
+const STEPS: usize = usize::MAX - 1;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,6 +162,8 @@ pub(super) enum Inset {
     Start,
     /// All templates.
     Templates,
+    /// The steps of a note effect.
+    Steps,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
     /// The window for drawn curves, and its list of pictures while that has the
@@ -182,7 +188,7 @@ impl Inset {
             Self::Events => Some(Tab::Notes),
             Self::Stems => Some(Tab::Mixer),
             Self::Bounce => Some(Tab::Tools(2)),
-            Self::Control(_) => Some(Tab::Tools(3)),
+            Self::Control(_) | Self::Steps => Some(Tab::Tools(3)),
         }
     }
     pub fn name(self) -> Option<&'static str> {
@@ -207,6 +213,7 @@ impl Inset {
             Self::Stems => Some("Stems"),
             Self::Start => Some("Start"),
             Self::Templates => Some("Templates"),
+            Self::Steps => Some("Steps"),
             Self::Control(kind) => Some(kind.title()),
             Self::Curve => Some("Curve window"),
             Self::Pictures => Some("Pictures of curves"),
@@ -226,6 +233,7 @@ impl Inset {
             Self::Stems,
             Self::Start,
             Self::Templates,
+            Self::Steps,
         ];
         let audio = Face::ALL.map(Self::Audio);
         audio.into_iter().chain(own).chain(control)
@@ -239,6 +247,7 @@ impl Inset {
         open: impl Fn(usize) -> bool,
     ) -> Self {
         match tab {
+            Tab::Tools(3) if control.is_none() && open(STEPS) => Self::Steps,
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
             Tab::Tools(0) if open(START) => Self::Start,
             Tab::Tools(0) if open(TEMPLATES) => Self::Templates,
@@ -266,7 +275,12 @@ impl Inset {
     /// The flags that open it.
     fn places(self) -> &'static [usize] {
         match self {
-            Self::None | Self::Control(_) | Self::Curve | Self::Pictures | Self::Stems => &[],
+            Self::None
+            | Self::Steps
+            | Self::Control(_)
+            | Self::Curve
+            | Self::Pictures
+            | Self::Stems => &[],
             Self::Audio(_) => &[AUDIO],
             Self::Cue => &[CUE],
             Self::Bounce => &[BOUNCE],
@@ -284,6 +298,7 @@ impl Page {
     fn inset(&self, layout: &layout::Layout) -> Inset {
         Inset::of(self.tab, self.control, self.audio.0, |k| match k {
             STEMS => layout.stems,
+            STEPS => self.note == Some(midi::notefx::Page::Pattern),
             k => self.open[k],
         })
     }
@@ -302,6 +317,7 @@ impl Default for Page {
             back: None,
             note: None,
             audio: Default::default(),
+            steps: Default::default(),
             instrument: (0, 0),
             control: None,
             station: Default::default(),
@@ -758,6 +774,7 @@ impl Studio {
         let (face, leaf) = self.wires.seen();
         swap(face, &mut o.audio.0);
         swap(leaf, &mut o.audio.1);
+        swap(&mut self.midi.fx.rows, &mut o.steps);
         let (page, oscillator) = self.midi.inst.seen();
         swap(page, &mut o.instrument.0);
         swap(oscillator, &mut o.instrument.1);
@@ -966,6 +983,7 @@ impl Studio {
             STEMS => self.layout.stems,
             START => self.front.open,
             TEMPLATES => self.stock.open,
+            STEPS => self.midi.fx.page == Some(midi::notefx::Page::Pattern),
             _ => false,
         })
     }
@@ -1033,6 +1051,9 @@ impl Studio {
                 self.layout.stems |= inset == Inset::Stems;
                 self.front.open = inset == Inset::Start;
                 self.stock.open = inset == Inset::Templates;
+                if inset == Inset::Steps {
+                    self.midi.fx.page = Some(midi::notefx::Page::Pattern);
+                }
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,
@@ -2688,6 +2709,9 @@ impl Pane {
         }
         if let Inset::Audio(face) = inset {
             out.own.page.audio = (face, 0);
+        }
+        if inset == Inset::Steps {
+            out.own.page.note = Some(midi::notefx::Page::Pattern);
         }
         // Settings can be on top of it when it is kept again.
         out.usual = (p.show != Show::Upper).then_some((tab, inset));

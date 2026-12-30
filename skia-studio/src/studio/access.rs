@@ -29,6 +29,8 @@ pub(in crate::studio) mod say;
 mod serve;
 #[path = "access/speech.rs"]
 mod speech;
+#[path = "access/steps.rs"]
+mod steps;
 #[path = "access/things.rs"]
 mod things;
 #[path = "access/tree.rs"]

@@ -43,6 +43,8 @@ pub(super) enum Way {
     Choice(usize),
     /// The text that is being typed.
     Text,
+    /// A step of a row on the page of a note effect.
+    Step(usize, usize),
     /// A result of the browser, and a value in one of its columns.
     Found(usize),
     Value(usize, usize),
@@ -468,6 +470,7 @@ impl Studio {
             }
             Action::Event(events::Part::Clip(k, _)) => format!("event {k}"),
             Overlay(spot) => self.tell_place(spot)?,
+            Action::Rows(rows::Part::Cell(r, s)) => format!("step {r} {s}"),
             Action::Start(part) => self.start_made(part)?,
             Action::Stock(part) => self.stock_made(part)?,
             Action::Library(part) => match part {
@@ -554,7 +557,7 @@ impl Studio {
         };
         let own = match a {
             Action::Inspect(inspector::Part::Row(n)) => {
-                let row = self.inspector.rows.get(self.inspector.top + n);
+                let row = self.inspector.rows.get(n);
                 row.and_then(|r| names::field(r.field))
             }
             _ => names::brief(a),

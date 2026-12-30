@@ -88,7 +88,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 22] = [
+const SHOWN: [(&str, Way); 25] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
@@ -120,6 +120,15 @@ const SHOWN: [(&str, Way); 22] = [
     ("pictures of curves", |a| {
         drawn_curve(a)?;
         a.curves_key(curves::Key::Side)
+    }),
+    ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
+    ("strokes", |a| steps(a, session::notefx::Kind::Strum)),
+    ("histograms", |a| {
+        a.pick_clips(vec![(0, 0), (1, 0)]);
+        seen(a);
+        run(a, "view.inspect")?;
+        ensure!(!a.inspector.spread.lines().is_empty(), "No histograms");
+        Ok(())
     }),
     ("start page", |a| {
         homely(a, |a, _| run(a, "go.start"))
@@ -153,6 +162,14 @@ fn homely(a: &mut Studio, open: fn(&mut Studio, &Path) -> Result<()>) -> Result<
         seen(a);
     }
     Ok(())
+}
+fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
+    let seq = session::Sequence::new(120, 2);
+    let t = session::sequence_track("Notes".into(), seq, session::Voice::Saw, 0, &[])?;
+    a.now.session.tracks[0] = t;
+    a.now.track = 0;
+    a.midi_effects_for_test([kind])?;
+    run(a, "rows.open")
 }
 fn drawn_curve(a: &mut Studio) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};

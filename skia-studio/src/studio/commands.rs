@@ -74,7 +74,11 @@ pub enum Context {
     Strands,
     /// The panel at the left.
     Inspector,
+    /// A histogram in it.
+    Spread,
     Mixer,
+    /// The steps of a generator on its page.
+    Rows,
     /// The row of modulators under a page.
     Modulators,
     /// The page of one modulator, where its curve can be drawn.
@@ -127,7 +131,9 @@ impl Context {
             Self::Takes => "Take lanes",
             Self::Strands => "Automation lanes",
             Self::Inspector => "Inspector",
+            Self::Spread => "Histograms",
             Self::Mixer => "Mixer",
+            Self::Rows => "Step rows",
             Self::Modulators => "Pages with modulators",
             Self::Drawn => "Page of a modulator",
             Self::Assigning => "Assigning a modulator",
@@ -167,7 +173,9 @@ impl Context {
             Self::Takes => "Show the takes of a recorded clip first",
             Self::Strands => "Open an automation lane first",
             Self::Inspector => "Give the inspector the keys first",
+            Self::Spread => "Choose a histogram in the inspector first",
             Self::Mixer => "Open the mixer first",
+            Self::Rows => "Give the steps of a Step rows or Strum effect the keys first",
             Self::Modulators => "Open a page of a device or track first",
             Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
@@ -419,6 +427,8 @@ fn build(r: &mut Rows) {
     recording(r);
     lanes::register(r);
     inspector(r);
+    spread::register(r);
+    rows::register(r);
     mixer(r);
     notes(r);
     note_tools(r);
@@ -2548,6 +2558,7 @@ impl Studio {
             _ if self.start_shown() => Some(Context::Start),
             _ if self.stock_shown() => Some(Context::Stock),
             _ if self.tree_ready() => Some(Context::Tree),
+            _ if self.rows_ready() => Some(Context::Rows),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.events_shown() => Some(Context::Events),
@@ -2570,6 +2581,9 @@ impl Studio {
         let sheet = self.sheet().map(Context::Sheet);
         // While the arrangement or the inspector has the keys, theirs go first.
         let away = self.arrange.focus || self.inspector.focus;
+        // A histogram has a few keys of its own, before those of all rows.
+        let drawn = self.spread_ready().then_some(Context::Spread);
+        let before: Vec<_> = drawn.into_iter().chain(before).collect();
         let assigning = (self.sway.assign && !away).then_some(Context::Assigning);
         let row = self.sway_strip().then_some(Context::Modulators);
         let mine = assigning.filter(|_| row.is_some()).into_iter();
@@ -2691,6 +2705,7 @@ impl Studio {
             return Ok(());
         };
         let c = &registry().list[i];
+        self.spread_yields(c.context)?;
         let own = matches!(
             c.run,
             Run::Note(_)
@@ -2746,6 +2761,7 @@ impl Studio {
         done
     }
     fn perform_now(&mut self, i: usize) -> Result<()> {
+        self.spread_yields(registry().list[i].context)?;
         match registry().list[i].run {
             Run::Do(a) => self.action(a),
             Run::Note(k) => self.roll_command(k),
@@ -2919,6 +2935,7 @@ impl Studio {
                         .then_some("The chosen pad has no such control")
                 })
             }
+            (Sheet::NoteFx, ..) => return self.notefx_missing(group, label),
             (Sheet::Hosted, ..) => return self.hosted_missing(group, label),
             (Sheet::Container, ..) => return self.container_missing(group, label),
             (Sheet::Stretch, "Sound", "Fill gaps" | "Formants") => {
@@ -3371,6 +3388,10 @@ mod contents;
 mod inside;
 #[path = "commands/lanes.rs"]
 mod lanes;
+#[path = "commands/rows.rs"]
+mod rows;
+#[path = "commands/spread.rs"]
+mod spread;
 #[path = "command_sync.rs"]
 mod sync;
 #[path = "start/keys.rs"]

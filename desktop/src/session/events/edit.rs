@@ -56,6 +56,8 @@ pub enum Op {
     Gain(f32),
     SetGain(f32),
     Pan(f32),
+    /// A value of its own for each of them, in order of time.
+    Each(Knob, Vec<f64>),
     /// None turns it around.
     Mute(Option<bool>),
     /// Bring peaks, or the loudness in LUFS, to a level in decibels.
@@ -97,6 +99,17 @@ pub enum Op {
     Onsets(Mark),
     /// Events that were copied, from this frame on over what is there.
     Paste(Vec<Clip>, u64),
+}
+/// Values that `Op::Each` can give: a linear gain, a place from -1 to 1,
+/// hundredths of a semitone and frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Knob {
+    Gain,
+    Pan,
+    Pitch,
+    Formant,
+    FadeIn,
+    FadeOut,
 }
 /// Changes to the onsets of an event, at content frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -508,6 +521,7 @@ impl Session {
             }),
             Op::SetGain(to) => each(s, |e| e.level.gain = to.clamp(0., level::MAX_GAIN)),
             Op::Pan(to) => each(s, |e| e.level.pan = to.clamp(-1., 1.)),
+            Op::Each(knob, to) => self.give_each(t, &mut s.events, &picks, zero, progress, (*knob, to))?,
             Op::Mute(to) => {
                 let to = to.unwrap_or(!picks.iter().all(|&k| s.events[k].silent));
                 each(s, |e| e.silent = to);

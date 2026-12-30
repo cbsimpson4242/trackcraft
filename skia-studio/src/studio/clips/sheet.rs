@@ -16,7 +16,9 @@
 //! that bar otherwise.
 use super::super::roll::tools::Ghost;
 use super::*;
-use crate::session::{clips::Repeat, flow::Flow, takes::Place, Clip, Note, Track};
+use crate::session::{
+    clips::Repeat, flow::Flow, takes::Place, Clip, Note, Track, MAX_TAPE_NOTES,
+};
 use std::collections::{BTreeMap, HashSet};
 
 #[path = "steps.rs"]
@@ -468,8 +470,13 @@ impl Studio {
     /// Render one finished edit and commit it as one undo step.
     pub(in crate::studio) fn roll_apply(&mut self, edit: Edit) -> Result<()> {
         self.finish_write();
-        ensure!(edit.notes.len() <= MAX_NOTES, "This sequence is full");
         let look = self.sheet_look();
+        // Every clip of a track holds more than one of them.
+        let most = match look {
+            Look::All => MAX_TAPE_NOTES,
+            _ => MAX_NOTES,
+        };
+        ensure!(edit.notes.len() <= most, "This sequence is full");
         if edit.notes == self.midi.roll.notes() {
             let source = (self.now.id, self.sheet_number(look));
             self.midi.roll.accept(source, edit);
@@ -625,7 +632,9 @@ impl Studio {
                 let l = &s.tracks[i].lane;
                 let (voice, swing) = (l.voice, l.swing);
                 let mut seq = s.content(i, place)?;
-                seq.notes.retain(|n| !gone.contains(n));
+                let mut gone = gone;
+                gone.sort_unstable();
+                seq.notes.retain(|n| gone.binary_search(n).is_err());
                 let end = new.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
                 seq.bars = seq.bars.max(end.div_ceil(BAR));
                 seq.notes.extend(new);

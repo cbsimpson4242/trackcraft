@@ -20,6 +20,12 @@ pub enum What {
     Filter,
     /// Value of a field of the inspector.
     Field(inspector::Field),
+    /// One control of a histogram there, or all three.
+    Spread(
+        inspector::spread::Of,
+        inspector::spread::Value,
+        Option<inspector::spread::Dial>,
+    ),
     /// Title or author of the project.
     Info(usize),
     /// File of the project.
@@ -214,6 +220,7 @@ impl Studio {
                 Ok(())
             }
             What::Field(f) => self.inspect_typed(*f, text),
+            What::Spread(of, v, dial) => self.spread_typed((*of, *v), *dial, text),
             What::Info(n) => self.info_set(*n, text),
             What::Collect => self.collect(text),
             What::Manual => self.help_write(text),

@@ -988,6 +988,44 @@ fn a_key_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {
     }
     Ok(())
 }
+/// The sidechain of another track or of a bus that listens ahead of the fader
+/// would hear the fader once that is printed.
+#[test]
+fn a_sidechain_ahead_of_the_fader_is_not_given_another_sound() -> Result<()> {
+    let mut plain = song()?;
+    let own = routing::track_key(&mut plain, 0)?;
+    let hall = plain.routing.add("Hall")?;
+    let all = |point| order(What::Spots(vec![Spot::Track(0)], None), point, Tail::Silent);
+    let key = |pre| Dynamics {
+        key: own,
+        pre,
+        threshold_db: -40.,
+        ..Default::default()
+    };
+    type Give = fn(&mut Session, Dynamics);
+    let track: Give = |s, d| s.tracks[1].lane.routing.dynamics = d;
+    let bus: Give = |s, d| {
+        let hall = s.routing.buses.iter_mut().find(|b| b.name == "Hall");
+        hall.unwrap().dynamics = d;
+    };
+    for (what, change) in [("track", track), ("bus", bus)] {
+        let mut s = plain.clone();
+        s.tracks[1].lane.routing.output = Output::Bus(hall);
+        change(&mut s, key(true));
+        s.check_whole()?;
+        let why = s.bounce_length(&all(Point::Strip), true).unwrap_err();
+        assert!(why.to_string().contains("ahead of its fader"), "{what}: {why}");
+        let was = render(&s)?;
+        let new = render(&inside(&s, &all(Point::Devices))?)?;
+        near(&new, &was, 1e-5, what);
+        // Behind the fader it hears the same as before.
+        change(&mut s, key(false));
+        let was = render(&s)?;
+        let new = render(&inside(&s, &all(Point::Strip))?)?;
+        near(&new, &was, 1e-5, what);
+    }
+    Ok(())
+}
 /// A send ahead of the fader would get what is behind it once that is printed.
 #[test]
 fn a_send_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {

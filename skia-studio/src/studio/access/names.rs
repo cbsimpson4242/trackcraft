@@ -139,6 +139,9 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Repeats => "How many times it plays within its length",
         F::When => "In which rounds of the loop it plays",
         F::Stem => "What part of the music it is, for one file and one strip per type",
+        F::Spread(..) => "Where these values lie. Raising it moves all of them together",
+        F::Histograms => "Whether the values of what is selected are shown as histograms",
+        F::Seed => "Another number lets chance fall differently",
         F::Remotes => "Its own pages of remote controls. Opening this shows them",
         F::Remote(_) => "One of its pages of remote controls. Raising it puts the knobs there",
         _ => return None,
@@ -433,7 +436,8 @@ impl Studio {
             }
             Tool(i) => self.tool_card(i)?,
             Inspect(part) => match part {
-                inspector::Part::Row(n) => self.field_card(self.inspector.top + n)?,
+                inspector::Part::Row(n) => self.field_card(n)?,
+                inspector::Part::Dial(k, dial) => self.dial_card(k, dial)?,
                 inspector::Part::Fold => plain("Inspector").on(self.layout.side_open()),
                 inspector::Part::Panel | inspector::Part::Edge => return None,
             },
@@ -695,6 +699,7 @@ impl Studio {
                 | curves::Part::Canvas
                 | curves::Part::Row(_) => return None,
             },
+            Action::Rows(part) => self.steps_card(part)?,
             Action::Start(part) => self.start_card(part, self.titled(a))?,
             Action::Stock(part) => self.stock_card(part, self.titled(a))?,
             Action::Library(part) => match part {
@@ -861,7 +866,7 @@ impl Studio {
             room("side", Role::Panel, "Inspector"),
             room(format!("side {}", r.section), Role::Panel, r.section),
         ];
-        let a = Inspect(inspector::Part::Row(at.wrapping_sub(self.inspector.top)));
+        let a = Inspect(inspector::Part::Row(at));
         let text = match r.mixed {
             true => "Several values",
             false => r.value.as_str(),

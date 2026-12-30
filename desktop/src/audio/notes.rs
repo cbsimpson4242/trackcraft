@@ -121,8 +121,9 @@ pub(super) const CUT: u8 = session::notefx::nest::CUT;
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
-/// What a pass has room for from the start of what patches send beside notes.
-const ROOM: usize = 64;
+/// Movements and controllers that a pass has room for from the start, those that
+/// patches send beside notes among them.
+const ROOM: usize = 1024;
 /// How many of them have modulators of their own ready before they are struck.
 const SOLOS: usize = 64;
 /// Stages whose modulators are kept ready.
@@ -206,9 +207,10 @@ impl Notes {
         sections: Arc<[session::Section]>,
     ) -> Result<Option<Self>> {
         if let Some(plan) = Plan::of(s, t, sections) {
+            let crowd = plan.crowd();
             return Ok(Some(Self {
                 live: Some(Box::new(Live::new(plan, t, hosted)?)),
-                ..Self::roomy()
+                ..Self::roomy(crowd)
             }));
         }
         let wanted = hosted
@@ -226,10 +228,11 @@ impl Notes {
         sections: Arc<[session::Section]>,
     ) -> Result<Self> {
         let plan = Plan::always(s, t, sections)?;
+        let crowd = plan.crowd();
         Ok(Self {
             live: Some(Box::new(Live::new(plan, t, true)?)),
             told: Some(Vec::with_capacity(CROWD)),
-            ..Self::roomy()
+            ..Self::roomy(crowd)
         })
     }
     /// Notes come from elsewhere, too, whatever clips there are.
@@ -314,32 +317,32 @@ impl Notes {
         }
     }
     /// With room for a busy block, which is hard to find while it plays.
-    fn roomy() -> Self {
-        fn room<T>() -> Vec<T> {
-            Vec::with_capacity(128)
+    fn roomy(most: usize) -> Self {
+        fn room<T>(most: usize) -> Vec<T> {
+            Vec::with_capacity(most)
         }
         // What may come up to the most that a block carries, where a release
         // still follows for every key.
-        fn crowd<T>() -> Vec<T> {
-            Vec::with_capacity(CROWD + 129)
+        fn crowd<T>(most: usize) -> Vec<T> {
+            Vec::with_capacity(most.max(CROWD + 129))
         }
         Self {
-            held: room(),
-            events: crowd(),
-            tells: room(),
-            touches: room(),
-            lifts: room(),
-            controls: crowd(),
-            cuts: room(),
-            carried: crowd(),
-            channels: crowd(),
-            feels: room(),
-            struck: room(),
+            held: room(most),
+            events: crowd(most),
+            tells: room(most),
+            touches: room(most),
+            lifts: room(most),
+            controls: crowd(most),
+            cuts: room(most),
+            carried: crowd(most),
+            channels: crowd(most),
+            feels: room(most),
+            struck: room(most),
             ..Self::default()
         }
     }
     fn new(t: &session::Track) -> Self {
-        let mut out = Self::roomy();
+        let mut out = Self::roomy(ROOM);
         if let Ok(seq) = t.sequence() {
             let at = |tick| seq.frame(tick, t.lane.swing);
             for n in &seq.notes {
@@ -912,6 +915,7 @@ impl Live {
             true if !hosted => plan.line(),
             _ => Arc::from([]),
         };
+        let crowd = plan.crowd();
         Ok(Self {
             reach: plan.tail()
                 + ring
@@ -942,7 +946,7 @@ impl Live {
             spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
-            cues: Vec::with_capacity(2 * VOICES),
+            cues: Vec::with_capacity(crowd.max(2 * VOICES)),
         })
     }
     /// How late note effects hear modulators, which are worked out after the
@@ -1343,7 +1347,7 @@ impl Live {
             since,
             over: false,
             host: Host::new(program.clone()).guided(guide),
-            events: Vec::with_capacity(256),
+            events: Vec::with_capacity(self.plan.crowd()),
             past: None,
         };
         self.stages.insert(place, stage);

@@ -81,7 +81,7 @@ impl notefx::Chain {
         let list = out.list(to.home).context("This effect holds no others")?;
         let at = to.at.min(list.len());
         list.insert(at, d);
-        ensure!(out.valid(), Self::FULL);
+        ensure!(out.valid(), Self::full());
         *self = out;
         self.place(id).context(GONE)
     }
@@ -107,7 +107,7 @@ impl notefx::Chain {
         let mut d = Device::new(kind);
         *d.inside_mut().context("Choose a container")? = inside;
         list.insert(at, d);
-        ensure!(out.valid(), Self::FULL);
+        ensure!(out.valid(), Self::full());
         *self = out;
         Ok(first)
     }

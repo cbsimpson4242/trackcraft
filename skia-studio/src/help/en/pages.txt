@@ -431,8 +431,34 @@ see: page.arranger, page.clips, panel.track-head, panel.text
 The panel at the left of the arrangement and the mixer. It lists the properties of whatever is selected: notes, clips, a folder or tracks.
 With several things selected, a row says whether they agree. Raising or lowering a value moves all of them and keeps their differences. A value that you type makes them equal.
 Drag a value up or down, right-click to lower it, double-click to type it. Shift makes small steps. The wheel scrolls the list. The panel’s right edge sets its width.
+With two or more notes, events or clips selected, [panel.histograms|histograms] show how their values are spread.
 ! view.inspector view.inspect view.side-*
 ! inspector.*
+
+# panel.histograms
+title: Histograms of a selection
+see: panel.inspector, page.piano, page.events, page.clips, panel.text
+Pictures in the inspector of how the values of a selection lie together. They appear as soon as two or more notes, events or clips are selected, one for each value.
+Notes have velocity, release velocity, gain, pan, timbre, pressure, chance, length and how far they begin from the grid. Events and clips have gain, pan, pitch, formants and fades; clips of notes have no pitch of their own.
+## Three controls
+- Centre is the average. Moving it moves all values together.
+- Spread is how far the values lie from their centre. 100% is what it was, 0% makes all of them equal, and more than 100% moves them apart.
+- Chaos lets chance move each value, at most as far as it says and to either side.
+Everything counts from the values that the selection had when you began. While you turn a control, the editor shows what comes out and the old values stay behind the new ones in the picture. Turned back to where it began, nothing has changed.
+At a limit nothing changes places: the values on that side of the centre move closer together so that they still fit. Notes stay inside their clip, and no two notes of one key fall on the same start.
+A note with a drawn curve keeps its shape. For gain and pressure its highest point counts, for pan and timbre its beginning.
+## Chance
+Chaos goes by a seed. The same seed always moves the same values in the same way, so the outcome can be repeated. “Seed” shows it, and <spread.reseed> takes the next one.
+## With the pointer
+Drag a control to the right or up for more, and hold Shift for small steps. A right click goes one step down, and a double-click asks for a number. Each drag is one undo step.
+## With the keys
+<view.inspect> gives the inspector the keys, and <inspector.next> goes to a histogram. There the arrows turn the centre, with Shift the spread and with Ctrl the chaos. The change stays open while you go on turning. It is kept as one undo step as soon as you go to another row or do anything else, and <spread.drop> gives it up.
+<spread.type> asks for all three numbers at once, such as 80, 50%, 5. A part that you leave empty stays as it is.
+## By name
+The commands below work from anywhere, without the panel. They ask for one number, for the histogram with the focus or else for the first. The name of another value may go first, as in pan 20 or length 240.
+Pitch and formants of audio are rendered when you are done, so they are heard only then.
+! spread.*
+! values.*
 
 # panel.track-ports
 title: Input and output of a track

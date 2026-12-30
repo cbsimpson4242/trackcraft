@@ -14,6 +14,8 @@ mod shared;
 mod sharp;
 #[path = "stemview/windows_tests.rs"]
 mod stems;
+#[path = "windows_steps_tests.rs"]
+mod steps;
 
 const PROFILES: [&str; 7] = [
     "",
