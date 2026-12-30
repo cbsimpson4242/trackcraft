@@ -18,6 +18,10 @@ mod aiff;
 #[allow(dead_code)]
 mod delivery;
 pub(crate) mod flac;
+#[allow(dead_code)] // The export page does not offer these yet.
+pub mod names;
+#[allow(dead_code)]
+pub mod ranges;
 #[allow(unused_imports)]
 pub use super::stems::{render as render_stems, Summary as Stems};
 pub(super) use delivery::Printer;
