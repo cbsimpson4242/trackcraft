@@ -920,8 +920,9 @@ fn a_pass_in_real_time_writes_aiff() -> Result<()> {
     while a.shows("Format", "Format") != "AIFF" {
         a.press("Format", "Format", 1)?;
     }
+    let dir = a.app.place("Skia")?;
     let there = || -> Result<Vec<PathBuf>> {
-        let all = std::fs::read_dir(folder("Skia")?)?;
+        let all = std::fs::read_dir(&dir)?;
         all.map(|f| Ok(f?.path())).collect::<Result<_>>()
     };
     for stems in [false, true] {
