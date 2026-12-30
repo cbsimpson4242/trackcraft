@@ -49,7 +49,13 @@ pub(super) fn draw(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, acc
     }
     let text = format!("{late} ms after");
     let wide = d.measure(&text, 9.);
-    d.right(to.max(line + 6. + wide).min(x + w), low + 9., 9., &text, MID);
+    d.right(
+        to.max(line + 6. + wide).min(x + w),
+        low + 9.,
+        9.,
+        &text,
+        MID,
+    );
     let wait = crate::session::notefx::Chain(vec![n.device.clone()]).wait_ms(n.bpm);
     let text = match wait > 0. {
         true => format!("Live keys wait {wait:.0} ms"),

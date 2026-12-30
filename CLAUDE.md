@@ -46,6 +46,10 @@ python3 -m unittest discover -s tools/tests
 - A new device changes every randomly built test song; follow how the last added devices handled that and say what you did.
 - Wrap-around ("Comes round") belongs to a modulation route, never to automation. A patch module with an unwired pitch input runs per voice.
 - Put new code in new files where you can, keep edits to shared files (`session.rs`, `audio.rs`, `studio.rs`, `workspace.rs`, `workstation.rs`, `commands.rs`, `command_tests.rs`, `stage_tests.rs`, the kind lists) small and local, and do not reformat or reorder code you are not changing. Other branches are changing this program at the same time.
+- A note effect or module saved before it got more settings has fewer `values` than settings. Read and write them with `get`, `with` and `put`, never `values[i]`, and call `trim()` on whatever loads or builds a device, or an old project no longer saves as it was.
+- The number of note effects in a chain grows with the kinds (`MAX_DEVICES`), and a test compares it with the number in the help. A new kind that says nothing until it is filled in gets something to play in `effect()` in `automation/tests/effects.rs`, and its own data is shaken in `audio/graph_tests/steps.rs`.
+- A note effect that plays early reports it as latency. No note begins before its clip does, nor before the round of a loop that it belongs to.
+- What a page remembers (its chosen row, a drag) belongs to its window: trade it in `windows.rs` with the page. A gesture that shows a preview also keeps hints away (`busy` in `help/hints.rs`).
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
 ## Commits, branches and privacy

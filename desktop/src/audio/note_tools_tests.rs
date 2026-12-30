@@ -19,7 +19,7 @@ use session::{
     key::Key,
     notefx::{
         rows::{self, all, at, own, Cell, ROWS},
-        strokes::{strum, Stroke, Strings, Way},
+        strokes::{strum, Strings, Stroke, Way},
         Chain, Device, Kind,
     },
     sequence::instrument_track,
@@ -74,7 +74,10 @@ fn kit(models: &[usize], decay: f32) -> Sound {
     p
 }
 fn dry() -> usize {
-    percussion::NAMES.iter().position(|n| *n == "Rimshot").unwrap()
+    percussion::NAMES
+        .iter()
+        .position(|n| *n == "Rimshot")
+        .unwrap()
 }
 /// Where something begins after silence, on the left.
 fn attacks(pcm: &[f32]) -> Vec<usize> {
@@ -207,7 +210,17 @@ fn modules() -> Result<Patch> {
         ..Patch::default()
     };
     let kinds = [
-        SharedPhase, ScaleSteps, RootKey, ToggleIn, ToggleOut, Note, Saw, Ad, Vca, Tuner, Sixteen,
+        SharedPhase,
+        ScaleSteps,
+        RootKey,
+        ToggleIn,
+        ToggleOut,
+        Note,
+        Saw,
+        Ad,
+        Vca,
+        Tuner,
+        Sixteen,
         Output,
     ];
     for k in kinds {
@@ -317,7 +330,9 @@ fn strokes_are_heard_on_the_grid_and_go_over_the_strings_in_order() -> Result<()
         of(Way::Down, 100, Strings::Lower),
         of(Way::Up, 50, Strings::Upper),
     ];
-    let keys = (0..3).map(|i| note(0, BASE + i, 2 * BAR)).collect::<Vec<_>>();
+    let keys = (0..3)
+        .map(|i| note(0, BASE + i, 2 * BAR))
+        .collect::<Vec<_>>();
     // Forty milliseconds from one string to the next one.
     let gap = 1_920;
     let mut d = Device::new(Kind::Strum)
@@ -329,7 +344,14 @@ fn strokes_are_heard_on_the_grid_and_go_over_the_strings_in_order() -> Result<()
     // When each string is struck, as (beat, how many come before it, speed).
     let want: [&[(usize, usize)]; 3] = [
         &[(0, 0), (1, gap), (3, 0), (5, 0), (6, gap)],
-        &[(0, gap), (1, gap / 2), (3, gap), (4, 2 * gap), (5, gap), (6, gap / 2)],
+        &[
+            (0, gap),
+            (1, gap / 2),
+            (3, gap),
+            (4, 2 * gap),
+            (5, gap),
+            (6, gap / 2),
+        ],
         &[(0, 2 * gap), (1, 0), (4, 0), (5, 2 * gap), (6, 0)],
     ];
     let mut alone = vec![];
@@ -343,12 +365,21 @@ fn strokes_are_heard_on_the_grid_and_go_over_the_strings_in_order() -> Result<()
             let late = |beat: usize| beat % 2 * BEAT * swing as usize / 100;
             let mut want: Vec<_> = want.iter().map(|(b, k)| b * BEAT + late(*b) + k).collect();
             want.retain(|t| *t < 8 * BEAT);
-            on_time(&attacks(&render(&s)?), &want, &format!("string {i}, {swing}"));
+            on_time(
+                &attacks(&render(&s)?),
+                &want,
+                &format!("string {i}, {swing}"),
+            );
             alone.push(s);
         }
     }
     // Without a pattern it is the one stroke that it always was.
-    let s = song(kit(&[dry(); 3], 15.), keys, 2, vec![Device::new(Kind::Strum).with(strum::TIME, 40)])?;
+    let s = song(
+        kit(&[dry(); 3], 15.),
+        keys,
+        2,
+        vec![Device::new(Kind::Strum).with(strum::TIME, 40)],
+    )?;
     on_time(&attacks(&render(&s)?), &[0, gap, 2 * gap], "no pattern");
     live_is_exported(&alone[4], 77_777)?;
     Ok(())
@@ -358,9 +389,17 @@ fn strokes_are_heard_on_the_grid_and_go_over_the_strings_in_order() -> Result<()
 fn early_notes_are_heard_before_their_time_and_never_by_more() -> Result<()> {
     // A bar of silence, so that all of them can come early.
     let beats: Vec<usize> = (4..32).collect();
-    let notes = || beats.iter().map(|b| note(*b as u32 * 480, BASE, 200)).collect::<Vec<_>>();
+    let notes = || {
+        beats
+            .iter()
+            .map(|b| note(*b as u32 * 480, BASE, 200))
+            .collect::<Vec<_>>()
+    };
     for (late, early) in [(0, 60), (25, 40), (30, 0)] {
-        let d = Device::new(Kind::Humanize).with(0, late).with(1, 0).with(4, early);
+        let d = Device::new(Kind::Humanize)
+            .with(0, late)
+            .with(1, 0)
+            .with(4, early);
         let mut s = song(kit(&[dry()], 15.), notes(), 8, vec![d])?;
         let got = attacks(&render(&s)?);
         assert_eq!(got.len(), beats.len());
@@ -373,7 +412,10 @@ fn early_notes_are_heard_before_their_time_and_never_by_more() -> Result<()> {
         let low = off.iter().copied().fold(f64::MAX, f64::min);
         let high = off.iter().copied().fold(f64::MIN, f64::max);
         let wide = most - least;
-        assert!(low < least + 0.2 * wide && high > most - 0.2 * wide, "{off:?}");
+        assert!(
+            low < least + 0.2 * wide && high > most - 0.2 * wide,
+            "{off:?}"
+        );
         let wait = s.tracks[0].lane.sequence.as_ref().unwrap().fx.wait_ms(120);
         assert!((wait - f64::from(early)).abs() < 0.1, "{wait}");
         // A track beside it, without the effect, is where it was.

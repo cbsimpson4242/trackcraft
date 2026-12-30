@@ -49,9 +49,16 @@ fn every_setting_of_the_note_tools_has_a_lane_that_is_kept() -> Result<()> {
         let mut names = std::collections::BTreeSet::new();
         for (n, p) in all.iter().enumerate() {
             let info = auto::info(&s, TRACK, p).with_context(|| format!("{p:?}"))?;
-            assert!(names.insert(info.label()), "two are called {}", info.label());
+            assert!(
+                names.insert(info.label()),
+                "two are called {}",
+                info.label()
+            );
             assert_eq!(auto::fixed(&s, TRACK, p), None, "{}", info.label());
-            let line = vec![Point::new(0, 0.25, Shape::Hold), Point::new(9_600, 0.75, Shape::Hold)];
+            let line = vec![
+                Point::new(0, 0.25, Shape::Hold),
+                Point::new(9_600, 0.75, Shape::Hold),
+            ];
             auto::store(&mut one, TRACK, p, line)?;
             let over = one.with_shelf(TRACK, |f| f.cover = Some(p.clone()));
             assert!(over.is_some(), "{}", info.label());
@@ -86,7 +93,15 @@ fn a_strum_pattern_is_kept_as_a_preset_and_used_again() -> Result<()> {
     see(&mut a);
     // Up, a muted one, softer, faster, over the upper strings, and a swing.
     for k in [
-        "Right", "Space", "Right", "Space", "Space", "Alt+Down", "Page Down", "Alt+Up", "Page Down",
+        "Right",
+        "Space",
+        "Right",
+        "Space",
+        "Space",
+        "Alt+Down",
+        "Page Down",
+        "Alt+Up",
+        "Page Down",
         "Alt+Up",
     ] {
         key(&mut a, k)?;
@@ -94,7 +109,10 @@ fn a_strum_pattern_is_kept_as_a_preset_and_used_again() -> Result<()> {
     a.adjust(8, 1)?;
     let made = fx(&a, 1);
     assert_eq!(made.get(strum::PATTERN), 1);
-    assert!(made.strokes.len() == 3 && made.get(strum::SWING) > 0, "{made:?}");
+    assert!(
+        made.strokes.len() == 3 && made.get(strum::SWING) > 0,
+        "{made:?}"
+    );
     a.perform(index("preset.save"))?;
     a.type_text("Evening strum")?;
     key(&mut a, "Enter")?;
@@ -112,7 +130,11 @@ fn a_strum_pattern_is_kept_as_a_preset_and_used_again() -> Result<()> {
     settle(&mut a)?;
     let mut got = fx(&a, 0);
     got.id = made.id;
-    assert!(got.name.is_empty() || got.name == "Evening strum", "{}", got.name);
+    assert!(
+        got.name.is_empty() || got.name == "Evening strum",
+        "{}",
+        got.name
+    );
     got.name = made.name.clone();
     assert_eq!(got, made);
     Ok(())
