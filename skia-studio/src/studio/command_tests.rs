@@ -1575,6 +1575,7 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         Network,
         Wires,
         Cue,
+        Outgoing,
         Bounce,
         Sync,
         SyncMidi,
@@ -1634,6 +1635,11 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         if sheet == Wires {
             // With a device that has something for every list.
             wires::tests::every_face(&mut a, &mut look)?;
+        }
+        if sheet == Outgoing {
+            a.out_made(["/x/Mix.wav".into()]);
+            a.refresh_tools(740.);
+            look(&a);
         }
         if sheet == Exchange {
             a.exchange.last = Some(Default::default());
