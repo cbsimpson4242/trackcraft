@@ -144,6 +144,19 @@ impl<S: FrameSource> FrameSource for Resampler<S> {
 
 // ------------------------------------------------------------ devices
 
+/// What is left of a recursive state, or nothing at all once it has decayed
+/// below `least`. A state that only ever gets smaller would otherwise end in
+/// numbers below the normal range, which many processors are slow with. The
+/// levels are 400 and 500 decibels below full scale.
+#[inline(always)]
+fn rest(x: f64, least: f64) -> f64 {
+    if x.abs() < least {
+        0.0
+    } else {
+        x
+    }
+}
+
 #[derive(Clone)]
 pub enum Effect {
     Filter { enabled: bool, b: [f64; 3], a: [f64; 2], z: Vec<[f64; 2]> },
@@ -236,8 +249,8 @@ impl Effect {
                         let i = x[f * ch + c] as f64;
                         // Transposed direct form II.
                         let y = b[0] * i + s[0];
-                        s[0] = b[1] * i - a[0] * y + s[1];
-                        s[1] = b[2] * i - a[1] * y;
+                        s[0] = rest(b[1] * i - a[0] * y + s[1], 1e-25);
+                        s[1] = rest(b[2] * i - a[1] * y, 1e-25);
                         x[f * ch + c] = y as f32;
                     }
                 }
@@ -263,7 +276,7 @@ impl Effect {
                         let r1 = (*pos + len - d_int - 1) % len;
                         let y = line[r0] as f64 * (1.0 - frac) + line[r1] as f64 * frac;
                         let i = x[f * ch + c] as f64;
-                        line[*pos] = (i + *feedback * y) as f32;
+                        line[*pos] = rest(i + *feedback * y, 1e-20) as f32;
                         x[f * ch + c] = ((1.0 - wet) * i + wet * y) as f32;
                     }
                     *pos = (*pos + 1) % len;
@@ -390,8 +403,8 @@ impl Meter {
                 let mut y = v;
                 for (s, bq) in self.z[c].iter_mut().zip(self.k.iter()) {
                     let o = bq.b[0] * y + s[0];
-                    s[0] = bq.b[1] * y - bq.a[0] * o + s[1];
-                    s[1] = bq.b[2] * y - bq.a[1] * o;
+                    s[0] = rest(bq.b[1] * y - bq.a[0] * o + s[1], 1e-25);
+                    s[1] = rest(bq.b[2] * y - bq.a[1] * o, 1e-25);
                     y = o;
                 }
                 e += self.weights[c] * y * y;
