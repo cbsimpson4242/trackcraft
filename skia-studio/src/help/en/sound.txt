@@ -233,8 +233,14 @@ A mapping can follow the selected track, or always belong to one. It is kept in 
 # page.remotes
 title: Remote controls page
 see: page.controllers, page.mappings, page.plugins
-Eight knobs that always belong to the device in focus. Bind them once to eight knobs of a control surface, and they work for every device that you choose.
-Each device has pages of eight parameters that are made for it. You can change what is on a knob, name it, and add pages; the changes are kept in the project. Alt+click a knob to automate its parameter.
+Eight knobs for whatever you work on. Bind them once to eight knobs of a control surface with “Learn knob”, and they follow you from device to device and from page to page.
+There are four sorts of pages, and “Pages of” steps through them. Those of the device come first; those for its kind of device, those of the track, and those of the project follow. The knobs go through them in that order, too: <remote.next-page> goes on from the last page of the device to the first of the track, and then to those of the project, and leaves out whatever has no pages. <remote.next-level> goes straight to the next sort.
+A device shows its own pages if you made some, or else those that you made for its kind, or else those that its maker arranged, or else pages that make themselves from its settings. “Made by” says which of them you see.
+Pages of a track, folder or bus hold any setting there: devices at any depth, volume and pan, sends, and the amounts of modulators. “Track” chooses whose pages you see. They are saved with the project and with presets of the track. Pages of the project hold settings of every track. The volume of the master is not among them.
+Pages for a kind of device are kept with your own settings and not in the project. Every device of that kind without pages of its own shows them, in every project. Undo does not reach them.
+To fill a knob, choose it under “Knob” and use “Touch”: the next control that you click, on whatever page, goes there and does not move. With the keys, put the focus on the control and press <remote.take>. A knob in the window of a plug-in counts when you turn it. “Find” lists every setting that fits, to be searched by name.
+<remote.page-add> adds a page, <remote.page-copy> doubles it, <remote.page-name> renames it, <remote.page-earlier> and <remote.page-later> move it, and <remote.page-remove> removes it. <remote.knob-earlier> and <remote.knob-later> move a knob, and <remote.knob-clear> clears it. Alt+click a knob to automate its parameter.
+Tags are words such as mix, perform or envelope. <remote.list> finds pages by name or tag, “Only tag” keeps that list to one tag, and a controller script can ask for the page with a tag.
 ! go.remotes remote.*
 
 # page.track-midi

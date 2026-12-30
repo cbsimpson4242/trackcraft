@@ -30,10 +30,11 @@ fn kind(p: &Place) -> String {
         _ => format!("{what}, only to be read"),
     }
 }
-const CHAPTERS: [&str; 11] = [
+const CHAPTERS: [&str; 12] = [
     "Transport",
     "Tracks and the bank",
     "The device in focus",
+    "Remote pages",
     "Browser",
     "Windows",
     "Launcher",
@@ -49,6 +50,7 @@ fn chapter(p: &Place) -> &'static str {
         "transport" => "Transport",
         "track" | "bank" | "tracks" => "Tracks and the bank",
         "device" => "The device in focus",
+        "remote" => "Remote pages",
         "browser" => "Browser",
         "window" => "Windows",
         "grid" | "scenes" => "Launcher",
@@ -111,6 +113,7 @@ pub fn text() -> String {
          see: guide.script-language, guide.addresses, guide.command-ids, guide.controller\n\
          Each place has two names: one for scripts, and in brackets the same as the address of a network message. The letter n stands for a number that counts from 1.\n\
          Volumes, pans and all other settings go from 0 to 1. A place that is not there now, such as a track beyond the last, is none.\n\
+         A script cannot call something of its own like the first word of a place. Only remote may be used again, and then means what the script says.\n\
          ## More about a setting\n\
          Behind the name of a setting there may be one more word, such as track.level.text or /track/level/text:\n",
     );

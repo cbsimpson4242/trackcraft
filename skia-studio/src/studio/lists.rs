@@ -35,6 +35,9 @@ pub enum Scope {
     Plugins,
     PluginTroubles,
     PluginFolders,
+    /// Pages of remote controls, and the settings that a knob can be on.
+    Remotes,
+    RemoteSettings,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -59,6 +62,8 @@ impl Scope {
             Self::PluginWords => "What the plug-in said, the last first",
             Self::Plugins => "Plug-ins by name, maker or kind   •   Enter adds one here",
             Self::PluginTroubles => "Plug-ins that do not work   •   Enter tries one again",
+            Self::Remotes => "Remote pages by name or tag   •   Enter puts the knobs on one",
+            Self::RemoteSettings => "Settings for this knob   •   Enter puts it on one",
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
         }
     }
@@ -185,6 +190,7 @@ impl Studio {
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_entries(scope, why)
             }
+            Scope::Remotes | Scope::RemoteSettings => self.remote_entries(scope),
             _ => self.guest_entries(scope, why),
         }
     }
@@ -204,6 +210,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
             Scope::Devices => self.nest_start(),
             Scope::Displays => self.window_entry_start(),
+            Scope::Remotes | Scope::RemoteSettings => self.remote_entry_start(scope),
             _ => 0,
         }
     }
@@ -261,6 +268,7 @@ impl Studio {
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_run(scope, n, name)
             }
+            Scope::Remotes | Scope::RemoteSettings => self.remote_entry_run(scope, n),
             _ => self.guest_entry_run(scope, n, name),
         }
     }

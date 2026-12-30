@@ -25,7 +25,12 @@ struct Mackie {
     zoom: bool,
     /// Strips whose level is shown while a finger is on their fader.
     touched: [bool; mcu::STRIPS + 1],
+    /// Whose page the knobs are on, and since when. It stands in the lower
+    /// line for a moment, whoever turned the page.
+    page: Option<(String, Instant)>,
 }
+/// How long the name of a page stands in place of the values.
+const NAMED: Duration = Duration::from_millis(1500);
 pub struct Unit {
     pub port: String,
     pub profile: Arc<Profile>,
@@ -756,7 +761,23 @@ impl Studio {
         out.extend(self.mackie(u).surface.show(&face));
         out
     }
+    /// The name of the page that the knobs are on, while it is news.
+    fn mackie_page(&mut self, u: usize) -> Option<String> {
+        if self.mackie(u).mode != Mode::Device {
+            self.mackie(u).page = None;
+            return None;
+        }
+        let name = self.remote_page().map(|p| p.0.name).unwrap_or_default();
+        let name = format!("{}: {name}", self.level_title(self.remote_level()));
+        let page = &mut self.mackie(u).page;
+        if page.as_ref().is_none_or(|p| p.0 != name) {
+            *page = Some((name, Instant::now()));
+        }
+        let (name, since) = page.as_ref()?;
+        (since.elapsed() < NAMED).then(|| name.clone())
+    }
     fn mackie_face(&mut self, u: usize) -> Face {
+        let named = self.mackie_page(u);
         let unit = &self.control.units[u];
         let m = unit.mackie.as_ref().expect("a Mackie unit");
         let mut face = Face {
@@ -811,6 +832,7 @@ impl Studio {
             (s.arm, s.select) = (self.live.armed(at), at == self.now.track);
             s.level = self.peaks.get(at).copied().unwrap_or(0.);
         }
+        face.banner = named;
         face.assignment = match m.mode {
             Mode::Pan => "PN".into(),
             Mode::Send => format!("S{}", m.send + 1),

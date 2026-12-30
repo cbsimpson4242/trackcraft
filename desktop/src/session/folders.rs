@@ -79,6 +79,9 @@ pub struct Folder {
     pub look: Look,
     /// Tracks before it. Only an empty folder needs this.
     pub at: usize,
+    /// Pages of remote controls for what lies in it.
+    #[serde(skip_serializing_if = "control::Book::is_empty")]
+    pub remotes: control::Book,
 }
 
 /// One row of the arrangement, by position in `tracks` or `folders`.
@@ -638,14 +641,15 @@ impl Session {
         let count = copies.len();
         self.tracks.splice(at..at, copies);
         if let Some(id) = folder {
-            self.copy_folders(id, at..at + count)?;
+            self.copy_folders(id, at..at + count, &ids)?;
         }
         self.settle_folders();
         routing::check(self)?;
         Ok(at)
     }
     /// Folders and buses for copied tracks at `new`, as those of folder `id`.
-    fn copy_folders(&mut self, id: u16, new: Range<usize>) -> Result<()> {
+    /// `ids` are the old and new numbers of the tracks.
+    fn copy_folders(&mut self, id: u16, new: Range<usize>, names: &[(u16, u16)]) -> Result<()> {
         let inside: Vec<Folder> = self
             .folders
             .iter()
@@ -697,6 +701,12 @@ impl Session {
             b.output = output(b.output);
             let shelf = self.strands.of(*old).clone();
             self.with_shelf(Owner::Bus(*new), |l| *l = shelf);
+        }
+        // Their pages find what was copied. Sends still lead where they did.
+        let find = |all: &[(u16, u16)], x| all.iter().find(|p| p.0 == x).map(|p| p.1);
+        for (_, new) in &ids {
+            let book = &mut self.folder_mut(*new).unwrap().remotes;
+            book.repoint(&|x| find(names, x), &|x| find(&buses, x).or(Some(x)));
         }
         for t in &mut self.tracks[new] {
             t.lane.folder = folder(t.lane.folder);

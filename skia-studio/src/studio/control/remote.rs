@@ -4,6 +4,15 @@
 //! parameters, in order and by group. Changed pages are kept inside the
 //! device, so they go along with its presets.
 use super::*;
+
+#[path = "remote/edit.rs"]
+mod edit;
+#[path = "remote/kinds.rs"]
+mod kinds;
+#[path = "remote/levels.rs"]
+mod levels;
+#[path = "remote/sheet.rs"]
+mod sheet;
 use crate::{
     audio::modulation::Kind as Mover,
     session::{
@@ -11,6 +20,11 @@ use crate::{
         rig::Way,
     },
 };
+pub use edit::Catch;
+pub use kinds::Kinds;
+pub(in crate::studio) use levels::owner_in;
+pub use levels::{Focus, Leaf, Level, Seat, Source};
+pub(in crate::studio) use sheet::{SECTION, SHEET};
 
 /// A device of a track, as far as knobs go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,8 +317,12 @@ fn made(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let mut out: Vec<Page> = vec![];
     let mut at = SLOTS;
     let mut group = String::new();
+    let whose = |param: &Param| match place {
+        Place::Project => Owner::PROJECT,
+        _ => owner_of(track, param),
+    };
     for param in params(s, track, place) {
-        let Some(info) = auto::info(s, owner_of(track, &param), &param) else {
+        let Some(info) = auto::info(s, whose(&param), &param) else {
             continue;
         };
         // Groups of one or two settings share a page.
@@ -322,10 +340,7 @@ fn made(s: &Session, track: usize, place: Place) -> Vec<Page> {
         }
         group = info.group;
         let page = out.last_mut().expect("a page was just made");
-        page.slots[at] = Some(Slot {
-            name: String::new(),
-            param,
-        });
+        page.slots[at] = Some(Slot::new(param));
         at += 1;
     }
     // Pages of one group after another are told apart by number.
@@ -340,7 +355,16 @@ fn made(s: &Session, track: usize, place: Place) -> Vec<Page> {
     out
 }
 /// The pages of a device, its own or the ones that are made for it.
+#[cfg(test)]
 pub fn pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
+    let own = own_pages(s, track, place);
+    match own.is_empty() {
+        true => given_pages(s, track, place).0,
+        false => own,
+    }
+}
+/// The pages that somebody made for this device. None until then.
+pub fn own_pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
     let Some(l) = s.tracks.get(track).map(|t| &t.lane) else {
         return vec![];
     };
@@ -361,14 +385,17 @@ pub fn pages(s: &Session, track: usize, place: Place) -> Vec<Page> {
             slot.param = slot.param.clone().under(way);
         }
     }
-    if !own.is_empty() {
-        return own;
-    }
-    // Then those that a plug-in has arranged itself.
-    let declared = guest_of(l, place).map_or(vec![], |p| declared(p, place));
+    own
+}
+/// Those that a plug-in has arranged itself, which is said beside them, or the
+/// ones that follow from the settings.
+pub fn given_pages(s: &Session, track: usize, place: Place) -> (Vec<Page>, bool) {
+    let l = s.tracks.get(track).map(|t| &t.lane);
+    let guest = l.and_then(|l| guest_of(l, place));
+    let declared = guest.map_or(vec![], |p| declared(p, place));
     match declared.is_empty() {
-        true => made(s, track, place),
-        false => declared,
+        true => (made(s, track, place), false),
+        false => (declared, true),
     }
 }
 /// The plug-in in a place, if there is one.
@@ -398,10 +425,7 @@ fn declared(p: &audio::plugins::Plugin, place: Place) -> Vec<Page> {
     };
     let slot = |id: Option<u32>| {
         let id = id.filter(|id| p.params().iter().any(|x| x.id == *id))?;
-        Some(Slot {
-            name: String::new(),
-            param: param(id).under(way),
-        })
+        Some(Slot::new(param(id).under(way)))
     };
     let page = |x: &audio::plugins::offers::Page| Page {
         module: module_of(place),
@@ -410,48 +434,9 @@ fn declared(p: &audio::plugins::Plugin, place: Place) -> Vec<Page> {
             false => format!("{} {}", x.section, x.name),
         },
         slots: x.params.map(slot),
+        ..Page::default()
     };
     i.offered(|o| o.pages.iter().take(MAX_PAGES).map(page).collect())
-}
-/// Change the pages of a device. What was made for it so far becomes its own.
-fn change(
-    s: &mut Session,
-    track: usize,
-    place: Place,
-    edit: impl FnOnce(&mut Vec<Page>) -> Result<()>,
-) -> Result<()> {
-    let mut mine = pages(s, track, place);
-    edit(&mut mine)?;
-    ensure!(mine.len() <= MAX_PAGES, "This device has too many pages");
-    // A device has to have its identity stored before anything names it.
-    for slot in mine.iter().flat_map(|p| p.slots.iter().flatten()) {
-        auto::settle(s, owner_of(track, &slot.param), &slot.param);
-    }
-    let way = place.split().0;
-    for slot in mine.iter_mut().flat_map(|p| p.slots.iter_mut().flatten()) {
-        if let Some(own) = slot.param.past(way).cloned() {
-            slot.param = own;
-        }
-    }
-    let id = module_of(place);
-    let book = match place {
-        Place::Project => Some(&mut s.routing.master.remotes),
-        place => book_mut(&mut s.tracks[track].lane, place),
-    };
-    let book = book.context("This device is gone")?;
-    book.0.retain(|p| p.module != id);
-    book.0.extend(mine);
-    ensure!(book.valid(), "This device has too many pages");
-    Ok(())
-}
-
-/// What the knobs are on now.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Focus {
-    pub device: usize,
-    pub page: usize,
-    /// The place being edited.
-    pub slot: usize,
 }
 /// A place as a knob or the page shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -482,10 +467,7 @@ impl Studio {
     }
     /// The device in focus, with its name.
     pub(super) fn remote_place(&self) -> Option<(Place, String)> {
-        let l = &self.now.session.tracks.get(self.now.track)?.lane;
-        let all = places(l);
-        let at = self.control.focus.device.min(all.len().checked_sub(1)?);
-        all.into_iter().nth(at)
+        self.seat_place(&self.seat())
     }
     /// Keep the focus on its device where others came or went ahead of it.
     pub(super) fn remote_stay(&mut self) {
@@ -493,28 +475,25 @@ impl Studio {
         let at = control.focus.device;
         control.focus.device = control.stay.find(&s.session, s.id, s.track, at);
     }
+    #[cfg(test)]
     pub(in crate::studio) fn remote_pages(&self) -> Vec<Page> {
-        let place = self.remote_place().map(|p| p.0);
-        place.map_or(vec![], |p| pages(&self.now.session, self.now.track, p))
+        self.level_pages(self.remote_level())
     }
     /// The page in focus with its position and their number.
     pub(super) fn remote_page(&self) -> Option<(Page, usize, usize)> {
         if let Some(page) = &self.control.glance {
             return Some(page.clone());
         }
-        let mut all = self.remote_pages();
-        let n = all.len();
-        let at = self.control.focus.page.min(n.checked_sub(1)?);
-        Some((all.swap_remove(at), at, n))
+        self.seat_page(&self.seat())
     }
     /// What one of the eight knobs is on.
     pub(in crate::studio) fn remote(&self, i: usize) -> Option<Shown> {
-        self.remote_on(&self.remote_page()?.0, i)
+        self.remote_on(self.remote_level(), &self.remote_page()?.0, i)
     }
     /// The same of a page that is at hand. A large patch has very many.
-    pub(super) fn remote_on(&self, page: &Page, i: usize) -> Option<Shown> {
+    pub(super) fn remote_on(&self, level: Level, page: &Page, i: usize) -> Option<Shown> {
         let slot = page.slots.get(i)?.clone()?;
-        let owner = owner_of(self.now.track, &slot.param);
+        let owner = self.slot_owner(level, &slot)?;
         self.shown(owner, slot.param, slot.name)
     }
     /// A parameter with its value, under this name or its own.
@@ -557,157 +536,14 @@ impl Studio {
         let l = self.now.session.tracks.get(self.now.track).map(|t| &t.lane);
         let place = self.remote_place().map(|p| p.0);
         let on = l.zip(place).is_some_and(|(l, place)| {
-            let own =
-                book(l, place).is_none_or(|b| b.0.iter().all(|p| p.module != module_of(place)));
-            own && guest_of(l, place).is_some_and(|p| p.uid() == uid)
+            let source = self.device_pages(self.now.track, place).1;
+            source == Source::Declared && guest_of(l, place).is_some_and(|p| p.uid() == uid)
         });
+        let on = on && self.remote_level() == Level::Device;
         if on && self.control.focus.page != page {
             self.control.focus.page = page;
             self.remote_says();
         }
-    }
-    pub(in crate::studio) fn remote_turn(&mut self, d: i32) -> Result<()> {
-        let n = self.remote_pages().len();
-        ensure!(n > 0, "This device has no remote controls");
-        let at = self.control.focus.page.min(n - 1) as i32;
-        self.control.focus.page = (at + d).rem_euclid(n as i32) as usize;
-        self.remote_says();
-        Ok(())
-    }
-    fn remote_says(&mut self) {
-        let device = self.remote_place().map(|p| p.1).unwrap_or_default();
-        self.status = match self.remote_page() {
-            Some((page, i, n)) => {
-                format!(
-                    "Remote controls   •   {device}   •   {} {}/{n}",
-                    page.name,
-                    i + 1
-                )
-            }
-            None => format!("Remote controls   •   {device} has none"),
-        };
-    }
-    /// Change the page in focus as one undo step.
-    fn remote_edit(
-        &mut self,
-        status: &str,
-        edit: impl FnOnce(&mut Vec<Page>, &mut Focus) -> Result<()>,
-    ) -> Result<()> {
-        ensure!(!self.live.running, commands::LIVE);
-        ensure!(!self.capturing(), commands::TAKING);
-        let place = self.remote_place().context("This track has no devices")?.0;
-        let track = self.now.track;
-        let mut focus = self.control.focus;
-        let base = self.now.clone();
-        let result = change(&mut self.now.session, track, place, |all| {
-            focus.page = focus.page.min(all.len().saturating_sub(1));
-            edit(all, &mut focus)
-        });
-        if let Err(e) = result {
-            self.now = base;
-            return Err(e);
-        }
-        self.control.focus = focus;
-        self.commit(base);
-        self.status = status.into();
-        Ok(())
-    }
-    /// Put a parameter on the chosen place, or the next free one.
-    fn remote_put(&mut self, param: Param) -> Result<()> {
-        let owner = owner_of(self.now.track, &param);
-        let name = auto::info(&self.now.session, owner, &param)
-            .context("This parameter no longer exists")?
-            .label();
-        let slot = Slot {
-            name: String::new(),
-            param,
-        };
-        self.remote_edit(&format!("Remote control set to {name}"), |all, f| {
-            if all.is_empty() {
-                all.push(Page {
-                    name: "Page 1".into(),
-                    ..Page::default()
-                });
-            }
-            all[f.page].slots[f.slot % SLOTS] = Some(slot);
-            Ok(())
-        })
-    }
-    /// Give the place being edited the next or previous parameter.
-    pub(super) fn remote_choose(&mut self, d: i32) -> Result<()> {
-        let place = self.remote_place().context("This track has no devices")?.0;
-        let all = params(&self.now.session, self.now.track, place);
-        ensure!(!all.is_empty(), "This device has no parameters");
-        let slot = self.control.focus.slot % SLOTS;
-        let now = self.remote_page().and_then(|p| p.0.slots[slot].clone());
-        let at = now.and_then(|n| all.iter().position(|p| *p == n.param));
-        let n = all.len() as i32;
-        let next = match at {
-            Some(i) => (i as i32 + d).rem_euclid(n),
-            None if d < 0 => n - 1,
-            None => 0,
-        };
-        self.remote_put(all[next as usize].clone())
-    }
-    pub(super) fn remote_clear(&mut self) -> Result<()> {
-        self.remote_edit("Remote control removed", |all, f| {
-            let page = all.get_mut(f.page).context("This device has no pages")?;
-            page.slots[f.slot % SLOTS] = None;
-            Ok(())
-        })
-    }
-    pub(super) fn remote_add(&mut self) -> Result<()> {
-        let module = self.remote_place().map_or(0, |p| module_of(p.0));
-        self.remote_edit("Page added", |all, f| {
-            f.page = (f.page + 1).min(all.len());
-            let page = Page {
-                module,
-                name: format!("Page {}", all.len() + 1),
-                ..Page::default()
-            };
-            all.insert(f.page, page);
-            Ok(())
-        })
-    }
-    pub(super) fn remote_remove(&mut self) -> Result<()> {
-        self.remote_edit("Page removed", |all, f| {
-            ensure!(all.len() > 1, "Keep at least one page");
-            all.remove(f.page);
-            f.page = f.page.min(all.len() - 1);
-            Ok(())
-        })
-    }
-    /// Back to the pages that are made for the device.
-    pub(super) fn remote_reset(&mut self) -> Result<()> {
-        self.remote_edit("Pages follow the device again", |all, f| {
-            all.clear();
-            f.page = 0;
-            Ok(())
-        })
-    }
-    /// The name of the page, or of the place being edited.
-    pub(in crate::studio) fn remote_label(&self, slot: bool) -> String {
-        let Some((page, ..)) = self.remote_page() else {
-            return String::new();
-        };
-        if !slot {
-            return page.name;
-        }
-        let shown = self.remote(self.control.focus.slot % SLOTS);
-        shown.map_or(String::new(), |s| s.name)
-    }
-    pub(in crate::studio) fn remote_rename(&mut self, slot: bool, name: &str) -> Result<()> {
-        let name: String = name.trim().chars().take(80).collect();
-        self.remote_edit("Renamed", |all, f| {
-            let page = all.get_mut(f.page).context("This device has no pages")?;
-            if slot {
-                let slot = page.slots[f.slot % SLOTS].as_mut();
-                slot.context("Choose a parameter first")?.name = name;
-            } else {
-                page.name = name;
-            }
-            Ok(())
-        })
     }
     /// The parameter with the keyboard focus: that of a control, of a point in
     /// a device's graph, or of a setting on the patch canvas.
@@ -728,33 +564,5 @@ impl Studio {
             .hosted_touched()
             .context("Turn a knob in the window of a plug-in first")?;
         self.learn(owner, param, 1)
-    }
-    /// Put the control with the keyboard focus on the page of its device.
-    pub(in crate::studio) fn remote_take(&mut self) -> Result<()> {
-        let (owner, param) = self
-            .focused_parameter()
-            .context("Move the focus to a control with a parameter first")?;
-        ensure!(
-            owner == owner_of(self.now.track, &param),
-            "Only devices of the selected track have remote controls"
-        );
-        let l = &self.now.session.tracks[self.now.track].lane;
-        let all = places(l);
-        let of =
-            |p: &(Place, String)| params(&self.now.session, self.now.track, p.0).contains(&param);
-        let device = all.iter().position(of);
-        let device = device.context("This control belongs to the track, not to a device")?;
-        if device != self.control.focus.device {
-            self.control.focus = Focus {
-                device,
-                ..Focus::default()
-            };
-        }
-        let free = self.remote_page().and_then(|p| {
-            let mut slots = p.0.slots.iter();
-            slots.position(Option::is_none)
-        });
-        self.control.focus.slot = free.unwrap_or(self.control.focus.slot);
-        self.remote_put(param)
     }
 }

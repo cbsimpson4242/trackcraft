@@ -26,6 +26,7 @@ pub const SCENE: &str = "Scene";
 pub const MARKER: &str = "Marker";
 pub const MASTER: &str = "Master";
 pub const PROJECT: &str = "Project";
+const REMOTES: &str = control::remote::SECTION;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -100,6 +101,9 @@ pub enum Field {
     Plugin,
     /// A modulator of the track, or of the folder's bus.
     Modulator(u16),
+    /// Its pages of remote controls, and one of them.
+    Remotes,
+    Remote(usize),
     /// A note effect, by position, and one parameter of a plug-in.
     Player(usize),
     Knob(u64, u32),
@@ -840,6 +844,18 @@ impl Studio {
                 row("Modulators", field, label, (value, false), true);
             }
         }
+        if self.arrange.folder.is_some() || !s.tracks.is_empty() {
+            let pages = self.remote_rows();
+            let text = match pages.len() {
+                0 => "None".into(),
+                n => arrange::count(n, "page"),
+            };
+            let section = REMOTES;
+            row(section, Field::Remotes, "Pages", (text, false), false);
+            for (i, (name, text)) in pages.into_iter().enumerate() {
+                row(section, Field::Remote(i), &name, (text, false), false);
+            }
+        }
         if let Some(text) = self.marker_here().and_then(|m| self.comment_of(&m)) {
             let text = note(&text.to_string());
             row(MARKER, Field::Comment, "Comment", (text, false), true);
@@ -956,7 +972,7 @@ impl Studio {
             return Some("Nothing is selected");
         };
         // The launcher and the master are for playing with.
-        let free = matches!(r.section, SLOT | SCENE | MASTER) || r.field == Field::Active;
+        let free = matches!(r.section, SLOT | SCENE | MASTER | REMOTES) || r.field == Field::Active;
         if self.live.running && !free {
             return Some(commands::LIVE);
         }
@@ -1030,6 +1046,8 @@ impl Studio {
                 self.show_plugin(uid)?;
             }
             Field::Knob(uid, _) => self.show_plugin(uid)?,
+            Field::Remotes => self.remote_show_strip(0)?,
+            Field::Remote(page) => self.remote_show_strip(page)?,
             Field::Instrument if self.now.session.tracks[track].lane.rigged().is_some() => {
                 self.tree_go(Path::default(), Item::Rig);
                 self.open_container()?;
@@ -1060,7 +1078,7 @@ impl Studio {
         }
         let own = matches!(
             r.section,
-            "Devices" | "Modulators" | "Clip" | "Notes" | "In the launcher"
+            "Devices" | "Modulators" | "Clip" | "Notes" | "In the launcher" | REMOTES
         );
         (!own).then_some("This property has no page of its own")
     }
@@ -1173,6 +1191,8 @@ impl Studio {
                 | Field::Module(_)
                 | Field::Nested(..)
                 | Field::Player(_)
+                | Field::Remotes
+                | Field::Remote(_)
                 | Field::Patch
                 | Field::Bus
                 | Field::Cue
@@ -1308,6 +1328,8 @@ impl Studio {
                 return Ok(());
             }
             (Field::Bus, _) => return self.folder_bus(),
+            (Field::Remotes, _) => return self.remote_use_strip(0),
+            (Field::Remote(page), _) => return self.remote_use_strip(page),
             (Field::Comment, _) => {
                 let r = self.inspector.rows.get(self.inspector.at);
                 let about = self.comment_in(r.map_or("", |r| r.section));

@@ -18,6 +18,9 @@ use crate::session::{control::Page, interchange, tempo};
 use audio::{instruments::Kind as Plays, routing::Side};
 use std::{fmt::Write as _, rc::Rc};
 
+#[path = "reach/remotes.rs"]
+mod remotes;
+
 /// Tracks of a bank, and of the window on the launcher, at first.
 const BANK: usize = 8;
 
@@ -51,9 +54,11 @@ pub struct Cursor {
     /// The device that the focus of its own is on.
     stay: remote::Stay,
     pages: Option<Pages>,
+    sight: Option<remotes::Sight>,
 }
 struct Pages {
-    of: (u64, usize, usize),
+    of: (u64, u64, usize, usize),
+    place: Option<remote::Place>,
     list: Vec<Page>,
 }
 impl Default for Cursor {
@@ -77,6 +82,7 @@ impl Default for Cursor {
             version: None,
             stay: Default::default(),
             pages: None,
+            sight: None,
         }
     }
 }
@@ -440,8 +446,14 @@ impl<'a> Reach<'a> {
                 let pages = self.pages();
                 let page = pages.get(f.page.min(pages.len().max(1) - 1));
                 let slot = page.and_then(|p| p.slots.get(n)).cloned().flatten();
-                slot.map(|s| Knob::Param(remote::owner_of(track, &s.param), s.param))
+                let place = self.c.pages.as_ref().and_then(|p| p.place);
+                let session = &self.a.now.session;
+                slot.zip(place).and_then(|(s, place)| {
+                    let owner = remote::owner_in(session, track, place, &s)?;
+                    Some(Knob::Param(owner, s.param))
+                })
             }
+            Spot::Remote(_) => self.remote_knob(Self::nth(at, 0)?),
             Spot::Bus(strip) => {
                 let Some(b) = s.routing.buses.get(Self::nth(at, 0)?) else {
                     return Ok(None);
@@ -561,7 +573,7 @@ impl<'a> Reach<'a> {
                 let i = self.track(of, at).ok().and_then(|t| t.0);
                 i.map_or(0, |i| s.tracks[i].lane.routing.sends.len().max(1))
             }
-            (Spot::Knob, _) => session::control::SLOTS,
+            (Spot::Knob | Spot::Remote(_), _) => session::control::SLOTS,
             (Spot::Bus(_), _) => s.routing.buses.len(),
             (Spot::ColumnStop | Spot::ColumnBusy, _) => self.c.extent.0,
             (Spot::SceneLaunch | Spot::SceneName | Spot::SceneState, _) => self.c.extent.1,
@@ -635,12 +647,12 @@ impl<'a> Reach<'a> {
     /// The pages of the device, which are asked for many times in a row.
     fn pages(&mut self) -> &[Page] {
         let track = self.c.at(self.a);
-        let of = (self.a.now.id, track, self.c.focus(self.a).device);
+        let device = self.c.focus(self.a).device;
+        let of = (self.a.now.id, self.a.control.kinds_at, track, device);
         if self.c.pages.as_ref().is_none_or(|p| p.of != of) {
             let place = self.device().map(|d| d.2);
-            let s = &self.a.now.session;
-            let list = place.map_or(vec![], |p| remote::pages(s, track, p));
-            self.c.pages = Some(Pages { of, list });
+            let list = place.map_or(vec![], |p| self.a.device_pages(track, p).0);
+            self.c.pages = Some(Pages { of, place, list });
         }
         &self.c.pages.as_ref().expect("made just now").list
     }
@@ -672,10 +684,8 @@ impl<'a> Reach<'a> {
         found.context("Presets are for devices. Choose one first")
     }
     fn go_page(&mut self, to: usize) {
-        let f = Focus {
-            page: to,
-            ..self.c.focus(self.a)
-        };
+        let mut f = self.c.focus(self.a);
+        f.turn(remote::Level::Device, to);
         self.c.look(self.a, f);
     }
 
@@ -941,7 +951,15 @@ impl World for Reach<'_> {
                     return Ok(own.into());
                 }
             }
+            if let (Spot::Remote(_), Aspect::Name) = (p.spot, aspect) {
+                if let Some(own) = self.remote_named(Self::nth(at, 0)?) {
+                    return Ok(own.into());
+                }
+            }
             return Ok(knob.map_or(Value::None, |k| self.read_knob(k, aspect)));
+        }
+        if let Spot::Remote(what) = p.spot {
+            return Ok(self.read_remote(what));
         }
         let a = &*self.a;
         let s = &a.now.session;
@@ -1278,6 +1296,7 @@ impl World for Reach<'_> {
                     self.go_page(place.min(count - 1));
                 }
             }
+            Spot::Remote(what) => self.write_remote(what, place),
             Spot::DeviceActive => {
                 let Some((i, part)) = self.part() else {
                     return Ok(());
@@ -1414,6 +1433,10 @@ impl World for Reach<'_> {
         let word = *p.parts.last().expect("a path has parts");
         // Two of a kind differ by their last word.
         let way: i64 = if word.starts_with("previous") { -1 } else { 1 };
+        if let Spot::Remote(what) = p.spot {
+            self.do_remote(what, way, args);
+            return Ok(());
+        }
         let by = arg(0)?.round().clamp(-1e6, 1e6) as i64;
         let near =
             |at: usize, by: i64, n: usize| (at as i64 + by).clamp(0, n.max(1) as i64 - 1) as usize;
@@ -1622,6 +1645,11 @@ impl World for Reach<'_> {
                 let id = Self::words(at, 0)?;
                 if commands::registry().find(&id).is_none() {
                     return Err(format!("There is no command called {id}"));
+                }
+                // Pages for a kind of device are a file of this computer.
+                let kept = self.a.view_level() == remote::Level::Kind;
+                if self.far && kept && &*id == "remote.take" {
+                    return Err("Pages for a kind of device are made at the computer".into());
                 }
                 if self.c.window > 0 && id.starts_with("go.") {
                     if let Err(e) = self.a.window_to(self.c.window - 1, true) {

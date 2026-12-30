@@ -1146,7 +1146,13 @@ impl Studio {
                     l.bypass = false;
                 }
                 // Curves name them by position.
-                (Spot::Player(n), Owner::Track(i)) => s.tracks[i].remove_player(seat.way, n)?,
+                (Spot::Player(n), Owner::Track(i)) => {
+                    let lent = s.lend_slots(i);
+                    s.tracks[i].remove_player(seat.way, n)?;
+                    if lent {
+                        s.return_slots(i);
+                    }
+                }
                 (Spot::Module(id), _) => {
                     let sound = sound_of(s, seat)?;
                     let at = sound.index_of(id).context("This plug-in is gone")?;
@@ -1166,10 +1172,14 @@ impl Studio {
         self.change(|s, _, _| {
             match (seat.spot, seat.owner.host()) {
                 (Spot::Player(n), Owner::Track(i)) => {
+                    let lent = s.lend_slots(i);
                     let t = &mut s.tracks[i];
                     let last = t.lane.within(seat.way.path()).context(NONE)?.players.len() - 1;
                     let to = (n as i32 + d).clamp(0, last as i32) as usize;
                     t.carry_player(seat.way, n, seat.way, to)?;
+                    if lent {
+                        s.return_slots(i);
+                    }
                 }
                 (Spot::Module(id), _) => {
                     let sound = sound_of(s, seat)?;

@@ -57,6 +57,8 @@ pub enum What {
     Station(u64, usize),
     /// Port that network control listens at.
     Listen,
+    /// Words that a page of remote controls is found by.
+    RemoteTags,
     /// Value and time of points in an automation lane, or how often one repeats.
     Strand(strands::Ask),
     /// Time code of the first bar.
@@ -214,6 +216,7 @@ impl Studio {
             What::Displays(again) => self.profile_named(*again, text),
             What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
             What::Strand(ask) => self.strand_typed(*ask, text),
+            What::RemoteTags => self.remote_tag(text),
         }
     }
 

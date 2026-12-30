@@ -807,6 +807,9 @@ impl Studio {
             if hit.action == Action::Patch(patch::Part::Canvas) {
                 self.patch_point(x, y);
             }
+            if self.remote_touch(hit.action)? {
+                return Ok(());
+            }
             // Ctrl makes small steps on the instrument pages. Alt does it there.
             let mods = self.midi.roll.mods;
             if let (Volume(i) | Pan(i), true) = (hit.action, mods.ctrl || mods.shift) {

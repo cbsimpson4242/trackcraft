@@ -6,6 +6,10 @@
 use super::walk::Step;
 use std::sync::OnceLock;
 
+#[path = "places/more.rs"]
+mod more;
+pub use more::Remote;
+
 /// What is kept at a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -118,6 +122,7 @@ pub enum Spot {
     PageName,
     PageMove,
     Knob,
+    Remote(Remote),
     Browser(Browse),
     Window(Glass),
     Buses,
@@ -602,7 +607,7 @@ pub fn all() -> &'static [Place] {
             about,
         };
         let mut out = vec![];
-        for (path, kind, write, spot, about) in ROWS {
+        for (path, kind, write, spot, about) in ROWS.iter().chain(more::ROWS) {
             out.push(place(path, *kind, *write, *spot, about));
         }
         for (root, of) in [
@@ -623,6 +628,11 @@ pub fn all() -> &'static [Place] {
 /// Whether a word begins the path of a place.
 pub fn root(name: &str) -> bool {
     all().iter().any(|p| p.parts[0] == name)
+}
+/// Words that begin places since scripts were written without them. A script
+/// that calls something of its own like this goes on to mean that.
+pub fn later(name: &str) -> bool {
+    more::ROOTS.contains(&name)
 }
 /// The place of a path, with `None` where a number or text stands.
 pub fn find(path: &[Option<&str>]) -> Option<&'static Place> {

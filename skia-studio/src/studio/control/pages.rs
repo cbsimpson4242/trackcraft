@@ -51,6 +51,8 @@ pub struct Page {
     /// Position among the controllers of an outside instrument.
     cc: usize,
     pub station: station_pages::Chosen,
+    /// The list of remote pages shows only those with this tag.
+    pub(super) tag: Option<String>,
 }
 /// Mappings listed at once.
 const ROWS: usize = 8;
@@ -90,7 +92,7 @@ fn yes(on: bool) -> &'static str {
         "Off"
     }
 }
-fn around(i: usize, d: i32, n: usize) -> usize {
+pub(super) fn around(i: usize, d: i32, n: usize) -> usize {
     (i as i64 + d as i64).rem_euclid(n.max(1) as i64) as usize
 }
 /// Another of several names, or none, in a circle.
@@ -597,86 +599,6 @@ impl Studio {
         Ok(self.now.session.tracks[track].lane.routing.id)
     }
 
-    fn remote_tools(&self, all: &mut Vec<Tool>) {
-        let g = "Remote controls";
-        let device = self.remote_place().map_or("None".into(), |p| p.1);
-        all.push(tool(g, "Device", device, false));
-        let page = self.remote_page();
-        let name = page.as_ref().map_or("None".into(), |(p, i, n)| {
-            format!("{} {}/{n}", p.name, i + 1)
-        });
-        all.push(tool(g, "Knobs", name, false));
-        let learning = self.control_learning().is_some();
-        let text = if learning { "Move a knob" } else { "Start" };
-        all.push(tool(g, "Learn knob", text, learning));
-        let slot = self.control.focus.slot % session::control::SLOTS;
-        let knob = |i| self.remote_on(&page.as_ref()?.0, i);
-        for i in 0..session::control::SLOTS {
-            let (name, text) = match knob(i) {
-                Some(r) => (r.name, r.text),
-                None => ("Empty".into(), "-".into()),
-            };
-            let group = if i < 4 { "Knobs 1-4" } else { "Knobs 5-8" };
-            all.push(tool(group, &format!("{} {name}", i + 1), text, i == slot));
-        }
-        let e = "Edit knob";
-        all.push(tool(e, "Knob", slot + 1, false));
-        let shown = knob(slot);
-        let name = shown.as_ref().map_or("None".into(), |r| r.name.clone());
-        all.push(tool(e, "Parameter", name, false));
-        all.push(tool(e, "Name", "Rename", false));
-        all.push(tool(e, "Clear knob", "Remove", false));
-        let p = "Pages";
-        all.push(tool(p, "Add page", "New", false));
-        all.push(tool(p, "Remove page", "Remove", false));
-        all.push(tool(p, "Page name", "Rename", false));
-        all.push(tool(p, "Reset pages", "Automatic", false));
-    }
-    fn remote_tool(&mut self, k: usize, d: i32) -> Result<()> {
-        match k {
-            1 => self.remote_device(d),
-            2 => self.remote_turn(d),
-            3 if self.control_learning().is_some() => {
-                self.control_cancel_learn();
-                self.status = "Controller learning cancelled".into();
-                Ok(())
-            }
-            3 => {
-                let slot = self.control.focus.slot % session::control::SLOTS;
-                let name = format!("Remote control {}", slot + 1);
-                self.control_learn_goal(Goal::Remote(slot as u8), name)
-            }
-            4..=11 => {
-                self.control.focus.slot = k - 4;
-                let r = self
-                    .remote(k - 4)
-                    .context("Choose a parameter for it first")?;
-                let one = match r.steps {
-                    0 => 0.02,
-                    n => 1. / n as f32,
-                };
-                let fine = if self.midi.roll.mods.ctrl { 0.2 } else { 1. };
-                let one = if r.steps == 0 { one * fine } else { one };
-                let v = (r.value + d as f32 * one).clamp(0., 1.);
-                self.control_set(Aim::Param(r.owner, r.param), v, Duration::ZERO);
-                Ok(())
-            }
-            12 => {
-                let slots = session::control::SLOTS;
-                self.control.focus.slot = around(self.control.focus.slot, d, slots);
-                Ok(())
-            }
-            13 => self.remote_choose(d),
-            14 => self.library_open(6),
-            15 => self.remote_clear(),
-            16 => self.remote_add(),
-            17 => self.remote_remove(),
-            18 => self.library_open(5),
-            19 => self.remote_reset(),
-            _ => Ok(()),
-        }
-    }
-
     fn track_tools(&self, all: &mut Vec<Tool>) {
         let none = session::control::Midi::default();
         let t = self.now.session.tracks.get(self.now.track);
@@ -1032,15 +954,16 @@ impl Studio {
         }
     }
     /// The parameter behind a control of these pages.
-    pub(in crate::studio) fn control_param(&self, k: usize) -> Option<Param> {
-        match self.control.page.open? {
-            Kind::Remote => Some(self.remote(k.checked_sub(4)?)?.param),
+    pub(in crate::studio) fn control_param(&self, k: usize) -> Option<(Owner, Param)> {
+        let param = match self.control.page.open? {
             Kind::Track if k == 11 => {
                 let cc = self.output().ok()?.controls.get(self.control.page.cc)?;
-                Some(Param::Control(cc.0))
+                Param::Control(cc.0)
             }
-            _ => None,
-        }
+            Kind::Remote => return self.remote_param(k),
+            _ => return None,
+        };
+        Some((Owner::Track(self.now.track), param))
     }
 }
 

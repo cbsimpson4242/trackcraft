@@ -372,8 +372,13 @@ impl Session {
     pub fn put_rack(&mut self, site: impl Into<Site>, rack: &Rack, to: Put) -> Result<Done> {
         let Site { owner, way } = site.into();
         let owner = owner.host();
+        let lent = matches!(owner, Owner::Track(i) if self.lend_slots(i));
         let (Owner::Track(i), false) = (owner, way.path().is_empty()) else {
-            return self.put_on(owner, rack, to);
+            let done = self.put_on(owner, rack, to);
+            if let (Owner::Track(i), true) = (owner, lent) {
+                self.return_slots(i);
+            }
+            return done;
         };
         let outer = self.tracks.get(i).context("Choose a track")?.clone();
         let mut inner = outer.inside(way)?;
@@ -482,6 +487,9 @@ impl Session {
         let fits = t.lane.rig.as_ref().is_none_or(|r| r.valid());
         ensure!(fits, "This does not fit into a chain of a container");
         self.tracks[i] = t;
+        if lent {
+            self.return_slots(i);
+        }
         self.settle_plugins();
         self.share_waves();
         Ok(done)

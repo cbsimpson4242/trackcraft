@@ -41,6 +41,9 @@ pub mod reach;
 pub mod reference;
 #[path = "control/remote.rs"]
 pub mod remote;
+#[cfg(test)]
+#[path = "control/remote_tests.rs"]
+mod remote_tests;
 #[path = "control/script.rs"]
 pub mod script;
 #[path = "control/station_pages.rs"]
@@ -126,6 +129,11 @@ pub struct Control {
     /// which look at it many times.
     glance: Option<(session::control::Page, usize, usize)>,
     pub page: pages::Page,
+    /// Pages for kinds of devices, and how often they were changed.
+    kinds: remote::Kinds,
+    kinds_at: u64,
+    /// A place on a page that waits for a control.
+    catch: Option<remote::Catch>,
     /// Addresses of settings, as scripts and the network name them.
     book: reach::Book,
     pub stations: stations::Stations,
@@ -161,6 +169,9 @@ impl Default for Control {
             stay: Default::default(),
             glance: None,
             page: Default::default(),
+            kinds: Default::default(),
+            kinds_at: 0,
+            catch: None,
             book: Default::default(),
             stations: Default::default(),
             net: Default::default(),
@@ -180,6 +191,7 @@ impl Control {
     pub fn moved_on(&mut self) {
         self.learn = None;
         self.fresh = None;
+        self.catch = None;
         self.glance = None;
         self.focus = Default::default();
         self.stay = Default::default();
@@ -234,6 +246,7 @@ impl Studio {
                 }
             }
         }
+        self.kinds_load();
         self.stations_load();
         self.control.ports.watch();
     }
@@ -478,6 +491,7 @@ impl Studio {
             self.midi_hush();
         }
         self.remote_stay();
+        self.remote_listen();
         let far = self.net_tick();
         self.stations_tick();
         self.surfaces_show();
