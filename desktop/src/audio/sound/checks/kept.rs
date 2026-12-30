@@ -3,7 +3,7 @@
 //! set to, and what they made of a second of sound, was written by the build
 //! before. New settings at their defaults must not change a bit of it.
 use super::*;
-use crate::audio::same_tests::Later;
+use crate::audio::{exact::Exact, same_tests::Later};
 
 /// A second of bursts, a tone, a click and quiet.
 fn signal() -> Vec<f32> {
@@ -13,7 +13,7 @@ fn signal() -> Vec<f32> {
             let (n, ch) = (i / 2, i % 2);
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let noise = seed as i32 as f32 / i32::MAX as f32;
-            let tone = ((n * (ch + 1) * 3) as f64 * 0.007).sin() as f32;
+            let tone = ((n * (ch + 1) * 3) as f64 * 0.007).xsin() as f32;
             match n {
                 0..18_000 if n % 6000 < 2000 => noise * 0.6 + tone * 0.2,
                 0..18_000 => noise * 0.03,

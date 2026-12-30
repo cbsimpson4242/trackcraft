@@ -26,7 +26,7 @@ fn cycles(d: &mut Dice, long: bool) -> Result<Own> {
         let x = k as f32 / (count - 1) as f32;
         pcm.extend((0..size).map(|i| {
             let t = i as f32 / size as f32 * std::f32::consts::TAU;
-            t.sin() * (1. - x) + (t * (1 + rich) as f32).sin() * x + (t * 2.).cos() * 0.2
+            t.xsin() * (1. - x) + (t * (1 + rich) as f32).xsin() * x + (t * 2.).xcos() * 0.2
         }));
     }
     Own::new(if long { "Long" } else { "Short" }, &pcm, size)

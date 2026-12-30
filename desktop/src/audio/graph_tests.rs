@@ -4,6 +4,7 @@
 use super::{
     automation::{self, Curve, Owner, Point, Shape},
     device_tests::allocations,
+    exact::Exact,
     instruments, modular,
     modulation::{self, Home, Input, Kind as Mover, Modulator},
     performance::Command,
@@ -68,7 +69,7 @@ pub(super) fn noise(frames: u64, seed: u64) -> Result<session::Track> {
         let mut dice = Dice::new(seed);
         for n in 0..frames {
             // Bursts, so that gates and followers have something to do.
-            let level = (-((n % 12_000) as f32) / 3_000.).exp() * 0.5;
+            let level = (-((n % 12_000) as f32) / 3_000.).xexp() * 0.5;
             w.write_sample((dice.real() - 0.5) * level)?;
             w.write_sample((dice.real() - 0.5) * level)?;
         }
@@ -142,7 +143,7 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
         let mut sound = vec![0f32; 80_000];
         for (i, x) in sound.iter_mut().enumerate() {
             let beat = 1. - (i / 2 % 8_000) as f32 / 8_000.;
-            *x = ((i / 2) as f32 * step).sin() * 0.3 * beat + (d.real() - 0.5) * 0.02;
+            *x = ((i / 2) as f32 * step).xsin() * 0.3 * beat + (d.real() - 0.5) * 0.02;
         }
         bank.push(session::bank::keep(&sound)?);
     }

@@ -5,6 +5,7 @@
 //! not change a bit of it.
 use super::{voices::still, *};
 use crate::audio::{
+    exact::Exact,
     modular::{self, dsp::random, Cable, Engine, Node},
     modulation::{
         self,
@@ -42,7 +43,7 @@ fn signal() -> Vec<f32> {
     (0..FRAMES * 2)
         .map(|i| {
             let (n, ch) = (i / 2, i % 2);
-            let tone = ((n * (ch + 2)) as f64 * 0.021).sin() as f32;
+            let tone = ((n * (ch + 2)) as f64 * 0.021).xsin() as f32;
             match n {
                 0..3_000 => random(7, i as u64) * 0.5 + tone * 0.2,
                 3_000..7_000 => tone * 0.7,
