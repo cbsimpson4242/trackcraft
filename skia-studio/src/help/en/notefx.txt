@@ -225,6 +225,10 @@ A ball flies through a room and strikes the note at every wall. Where it hits se
 = Played note: Whether the throw itself is heard.
 = After release
 = Pitch counts: Whether the far wall lies so many semitones away or so many notes of the project's key.
+= Collisions: Puts the balls of all notes that are held into one room. Where two of them meet, both bounce back and both are struck, which counts as one of their hits. The picture then shows two notes, the second one thrown a little later.
+= Ball size: Width of a ball as a share of the room. Large balls meet often, small ones hardly ever. It counts while collisions are on.
+= Scatter: How far each ball is thrown away from the angle by chance, up to any direction at all. At zero the notes of a chord fly the same way and never meet. It counts while collisions are on.
+= Seed: Throws the scattered balls in other directions. The same number gives the same ones every time, also in an export.
 
 # notefx.Quantize
 see: notefx.Humanize, page.groove, page.piano

@@ -23,6 +23,7 @@ pub(super) fn fresh(p: &Param) -> bool {
             *param as usize,
             match kind {
                 notefx::Kind::Selector => notefx::nest::select::FREE,
+                notefx::Kind::Reflect => notefx::MEETS,
                 _ => return false,
             },
         ),
