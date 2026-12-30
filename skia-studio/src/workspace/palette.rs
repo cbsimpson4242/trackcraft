@@ -451,10 +451,13 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
 
 /// Lines no wider than `room`, broken between words.
 pub(super) fn wrap(d: &Draw<'_>, text: &str, size: f32, room: f32) -> Vec<String> {
+    broken(text, room, |t| d.measure(t, size))
+}
+fn broken(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for word in text.split_whitespace() {
         match lines.last_mut() {
-            Some(l) if d.measure(&format!("{l} {word}"), size) <= room => {
+            Some(l) if wide(&format!("{l} {word}")) <= room => {
                 l.push(' ');
                 l.push_str(word);
             }
@@ -494,7 +497,7 @@ fn card(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     if !help.keys.is_empty() {
         lines.push(format!("Keys: {}", help.keys));
     }
-    let titles = wrap(d, &help.title, 12., room - 10.);
+    let titles = broken(&help.title, room - 10., |t| d.measure_bold(t, 12.));
     let (cw, ch) = (room + 24., 16. + (titles.len() + lines.len()) as f32 * 16.);
     let x = (hit.x + hit.w / 2. - cw / 2.).min(w - cw - 8.).max(8.);
     // Over the arrangement rather than over the controls next to this one.

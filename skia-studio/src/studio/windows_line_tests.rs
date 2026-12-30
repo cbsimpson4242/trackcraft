@@ -233,3 +233,23 @@ fn modifier_keys_and_the_ring_are_drawn_in_every_layout() -> Result<()> {
     }
     Ok(())
 }
+
+/// The touch layout has keys for its pages, so nothing shows of the row of tabs
+/// that a page has elsewhere, however high that is.
+#[test]
+fn no_tabs_look_out_from_behind_the_bar_of_the_touch_layout() -> Result<()> {
+    for fingers in [settings::Fingers::Off, settings::Fingers::On] {
+        let mut a = wide(4)?;
+        a.windows_start(TWO.to_vec());
+        a.windows_use("tablet")?;
+        a.prefs.set.fingers = fingers;
+        a.action(Action::Tab(Tab::Devices))?;
+        for _ in 0..2 {
+            seen(&mut a);
+        }
+        assert!(a.window_hits(0).len() > 30);
+        let tabs = |h: &&Hit| matches!(h.action, Action::Tab(_)) && h.h > 0.5;
+        assert!(!a.window_hits(0).iter().any(|h| tabs(&h)), "{fingers:?}");
+    }
+    Ok(())
+}

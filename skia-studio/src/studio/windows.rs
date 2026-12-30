@@ -1631,7 +1631,9 @@ impl Studio {
     fn shifted(&self, r: Rect) -> (f32, f32) {
         let above = match self.windows.pane().show {
             // Its divider, and in the touch layout its row of tabs.
-            Show::Lower if self.windows.mode == Mode::Tablet => TOP + GAP + 31.,
+            Show::Lower if self.windows.mode == Mode::Tablet => {
+                TOP + GAP + if self.touch_mode() { 37. } else { 31. }
+            }
             Show::Lower => TOP + GAP,
             _ => TOP,
         };
