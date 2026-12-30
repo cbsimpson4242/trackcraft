@@ -579,7 +579,7 @@ fn the_groove_of_the_song_is_written_shown_and_found() -> Result<()> {
     // The lane that was opened, and then what was written.
     a.action(Undo)?;
     a.action(Undo)?;
-    assert!(lane(&a, Owner::PROJECT, &shuffle).is_empty());
+    assert!(auto::points(&a.now.session, Owner::PROJECT, &shuffle).is_none_or(|p| p.is_empty()));
     assert!(!a.midi_tools()[4].value.contains("now"));
     // By hand, with nothing written, each move is one step.
     a.envelope.mode = 0;

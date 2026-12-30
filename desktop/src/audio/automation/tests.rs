@@ -267,7 +267,9 @@ fn turn(s: &mut Session, owner: Owner, p: &Param, v: f32) -> Result<()> {
 
 #[test]
 fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
-    let base = rich()?;
+    let mut base = rich()?;
+    // Shuffle and accents are heard only while they are on.
+    (base.play.groove.on, base.play.groove.accent) = (true, 60);
     let plain = render(&base)?;
     let mut silent = vec![];
     let mut count = 0;
