@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     audio::instruments::{
-        dsp::{response, Slow},
+        dsp::{response, Adsr, Slow},
         parts_picture, pictures, Kind, Patch, PADS,
     },
     studio::{InstrumentPage as Page, Shown},
@@ -187,6 +187,42 @@ fn part(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) 
         }
         _ => {}
     }
+}
+/// How loud a note is from its start to its end, without words.
+pub(super) fn small(d: &mut Draw<'_>, l: &crate::session::Lane, area: Area, accent: u32) {
+    let Some(q) = &l.sequence else { return };
+    let (adsr, held) = match &q.patch {
+        Some(p) if p.kind == Kind::Parts => {
+            let all = parts_picture::outline(p, false).levels;
+            let last = all.len() - 1;
+            return trace(d, area, accent, true, |t| {
+                all[((t * last as f32).round() as usize).min(last)]
+            });
+        }
+        Some(p) => (pictures::envelope(p, "amp_env"), 0.25),
+        None => {
+            let ms = |v: u16| f32::from(v).max(1.) / 1000.;
+            let fs = crate::session::RATE as f32;
+            let adsr = Adsr {
+                attack: ms(q.attack) * fs,
+                sustain: 1.,
+                release: ms(q.release) * fs,
+                ..Adsr::default()
+            };
+            (adsr, 0.4)
+        }
+    };
+    let on = adsr.attack + adsr.hold + adsr.decay;
+    let all = (on + adsr.release) / (1. - held);
+    let up = all * held + on;
+    trace(d, area, accent, true, |t| {
+        let at = t * all;
+        if at < up {
+            adsr.level(at)
+        } else {
+            adsr.sustain * crate::audio::instruments::dsp::fall((at - up) / adsr.release)
+        }
+    });
 }
 fn paint(d: &mut Draw<'_>, p: &Patch, picture: Picture, area: Area, accent: u32) {
     if p.kind == Kind::Parts {

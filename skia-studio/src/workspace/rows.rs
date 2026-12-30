@@ -672,7 +672,7 @@ fn head(
         latch(d, v, Action::Solo(i), right - 31., p - kh / 2., 22., kh);
     }
     // Loudness beside the name, as a thin bar.
-    let level = meter_at(peak(v, i)) * (h - 5.);
+    let level = v.studio.law().gain(peak(v, i)) * (h - 5.);
     d.rect(right - 5., y + 2., 3., h - 5., 0., INK);
     d.rect(
         right - 5.,
@@ -807,7 +807,7 @@ fn folder(
             d.hit(a, right - bx, p - kh / 2., 22., kh);
         }
         let l = v.mixer.level(s.lane);
-        let level = meter_at(l.peak) * (h - 5.);
+        let level = v.studio.law().gain(l.peak) * (h - 5.);
         d.rect(right - 5., y + 2., 3., h - 5., 0., INK);
         d.rect(
             right - 5.,

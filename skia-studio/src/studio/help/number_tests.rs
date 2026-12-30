@@ -60,6 +60,7 @@ fn said() -> Vec<(&'static str, &'static str, usize)> {
             projects::MOST_TABS,
         ),
         ("page.session", "have up to # tracks", MAX_TRACKS),
+        ("page.mixer-meters", "up to # at once", crate::audio::ears::EARS),
         ("page.session", "last up to # hours", hours),
         ("page.project", "Up to # are kept", projects::VERSIONS),
         ("page.project", "up to # steps", history::HISTORY),

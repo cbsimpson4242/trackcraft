@@ -408,7 +408,7 @@ impl Studio {
         Some((to?, i, side))
     }
     /// The place right before or behind a row, for devices of a family.
-    fn nest_near(&self, family: Family, row: &Row, behind: bool) -> Option<Place> {
+    pub(in crate::studio) fn nest_near(&self, family: Family, row: &Row, behind: bool) -> Option<Place> {
         let l = self.lane_at(row.way).ok()?;
         let more = usize::from(behind);
         match (family, row.item) {

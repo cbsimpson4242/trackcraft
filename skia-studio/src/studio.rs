@@ -167,6 +167,8 @@ mod stems;
 mod stemtypes;
 #[path = "studio/stemview.rs"]
 pub mod stemview;
+#[path = "studio/strips.rs"]
+pub mod strips;
 #[path = "studio/lanes.rs"]
 pub mod strands;
 #[path = "studio/stretch.rs"]

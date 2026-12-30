@@ -608,11 +608,10 @@ impl Studio {
             Key::Mark => self.strand_mark_here(&place)?,
             Key::Reach(d) => self.strand_reach_lane(&place, d)?,
             Key::Use => return self.strand_use(place),
+            Key::Lane(d) if place.cell => return self.row_step(d),
             Key::Lane(d) => {
-                let seen = &self.arrange.strands.seen;
                 let at = self.arrange.strands.here().context(NO_LANE)?;
-                let to = usize::try_from(at as i64 + i64::from(d)).ok();
-                let to = to.and_then(|i| seen.get(i)).context(match d > 0 {
+                let to = self.arrange.strands.beside(at, d).context(match d > 0 {
                     true => "No lane below this one",
                     false => "No lane above this one",
                 })?;
@@ -644,7 +643,11 @@ impl Studio {
         let l = &mut self.arrange.strands;
         l.focus = false;
         l.drop_marks();
-        self.status = "The keys belong to the arrangement again".into();
+        self.status = match l.at.as_ref().is_some_and(|p| p.cell) {
+            true => "The keys belong to the strips again",
+            false => "The keys belong to the arrangement again",
+        }
+        .into();
         Ok(())
     }
     /// The next point from the one that is selected, or from the playhead.
@@ -858,7 +861,8 @@ impl Studio {
         let place = self.strand_lane()?;
         let tempo = place.param == Param::Tempo;
         let mut marked = vec![(place.owner, place.param)];
-        for s in self.arrange.strands.seen.iter().filter(|s| all && !s.folded) {
+        let seen = self.arrange.strands.seen.iter();
+        for s in seen.filter(|s| all && !s.folded && s.place.cell == place.cell) {
             let one = (s.place.owner, s.place.param.clone());
             if (one.1 == Param::Tempo) == tempo && !marked.contains(&one) {
                 marked.push(one);
@@ -888,7 +892,8 @@ impl Studio {
     ) {
         let l = &self.arrange.strands;
         let moves = l.held.is_some() && !matches!(l.how(), Some(How::Mark(_) | How::MarkAll(_)));
-        for s in l.seen.iter().filter(|s| !s.folded) {
+        let cell = l.at.as_ref().is_some_and(|p| p.cell);
+        for s in l.seen.iter().filter(|s| !s.folded && (cell || !s.place.cell)) {
             let (owner, param) = (s.place.owner, &s.place.param);
             // What moves now is not what it moves to.
             if moves && l.held.as_ref().is_some_and(|h| h.has(owner, param)) {
@@ -962,11 +967,8 @@ impl Studio {
             self.strand_mark_here(place)?;
         }
         let at = self.arrange.strands.here().context(NO_LANE)?;
-        let to = usize::try_from(at as i64 + i64::from(d)).ok();
-        let seen = &self.arrange.strands.seen;
-        let next = to
-            .and_then(|i| seen.get(i))
-            .context("No other lane there")?;
+        let next = self.arrange.strands.beside(at, d);
+        let next = next.context("No other lane there")?;
         let next = next.place.clone();
         ensure!(
             next.param != Param::Tempo && place.param != Param::Tempo,
@@ -1039,6 +1041,7 @@ impl Studio {
         let from = self.arrange.strands.here().unwrap_or(0);
         let seen = self.arrange.strands.seen.iter().skip(from + 1);
         let more = seen.filter(|s| !s.place.cover && s.place.param != Param::Tempo);
+        let more = more.filter(|s| s.place.cell == place.cell);
         let to: Vec<(Owner, Param)> = [place]
             .into_iter()
             .chain(more.map(|s| &s.place))
@@ -1326,7 +1329,7 @@ impl Studio {
         at.map_or("Straight", |i| shape_name(points[i].shape))
     }
     /// Name the lane and what is selected in it in the status line.
-    pub(super) fn strand_say(&mut self) {
+    pub(in crate::studio) fn strand_say(&mut self) {
         let Some(p) = self.arrange.strands.at.clone() else {
             return;
         };
@@ -1470,9 +1473,9 @@ impl Studio {
                 _ => None,
             },
             Lane(d) | Reach(d) => {
-                let to = l.here().and_then(|i| i.checked_add_signed(d as isize));
-                let other = to.and_then(|i| l.seen.get(i));
+                let other = l.here().and_then(|i| l.beside(i, d));
                 match other {
+                    None if p.cell && matches!(k, Lane(_)) => self.row_edge(d),
                     None => Some("No other lane there"),
                     Some(s) if matches!(k, Reach(_)) => {
                         let tempo = s.place.param == Param::Tempo || p.param == Param::Tempo;
@@ -1481,6 +1484,7 @@ impl Studio {
                     _ => None,
                 }
             }
+            Order(_) | Fold if p.cell => Some(super::ROW),
             Order(_) if p.cover || p.param == Param::Tempo => Some("This one stays at the top"),
             Size(_) | Fold if p.cover => Some("A curve over clips is as high as its track"),
             _ => None,

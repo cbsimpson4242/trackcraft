@@ -100,11 +100,11 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
         _ => about.into(),
     }
 }
-fn action(p: Part) -> Action {
+pub(super) fn action(p: Part) -> Action {
     Action::Arrange(Spot::Strand(p))
 }
 /// Colour of the curves of an owner.
-fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
+pub(super) fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
     let folder = |id: u16| v.session.folders.iter().position(|f| f.bus == id);
     match owner {
         Owner::Track(i) | Owner::Clip(i, _) => hue(v, i),
@@ -210,7 +210,8 @@ pub(super) fn below(
     let l = &v.arrange.strands;
     for (n, s) in l.seen.iter().enumerate() {
         let at = y + s.top;
-        let here = s.row == row && !s.place.cover && s.place.param != Param::Tempo;
+        let cell = s.place.cell;
+        let here = s.row == row && !s.place.cover && !cell && s.place.param != Param::Tempo;
         if here && at < bottom && at + s.h > edge {
             lane(d, v, axis, sections, (n, s), at);
         }
@@ -218,7 +219,7 @@ pub(super) fn below(
     for b in l.bars.iter().filter(|b| b.row == row) {
         // The bar stays for as long as one of its lanes is in view.
         let mine = l.seen.iter().rev();
-        let mine = mine.filter(|s| s.row == row && !s.place.cover);
+        let mine = mine.filter(|s| s.row == row && !s.place.cover && !s.place.cell);
         let last = { mine }.find(|s| s.place.owner == b.owner);
         let end = last.map_or(b.top + STRIP_H, |s| s.top + s.h);
         let at = (y + b.top).max(edge.min(y + end - STRIP_H));
@@ -233,7 +234,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
     let shelf = v.session.shelf(owner);
     let x = axis.x - HEAD;
     let a = action(Part::Bar(owner));
-    let ours = l.at.as_ref().is_some_and(|p| p.owner == owner);
+    let ours = l.at.as_ref().is_some_and(|p| p.owner == owner && !p.cell);
     let base = mix(BAR_LOW, LIFT, heat(v, a) * 0.05);
     d.rect(x, y, HEAD + axis.w, STRIP_H - 1., 0., base);
     d.rect(x, y + STRIP_H - 1., HEAD + axis.w, 1., 0., INK);
@@ -267,7 +268,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         press(d, v, Part::Back(owner), at, ky, 36., "Back", true, AMBER);
     }
     let end = axis.x + axis.w - 6.;
-    let mut at = axis.x + 8.;
+    let at = axis.x + 8.;
     if !ours {
         let n = shelf
             .shown()
@@ -290,6 +291,12 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         d.text(at, y + 10.5, 10., &text, DIM);
         return;
     }
+    tools(d, v, owner, (at, end, ky));
+}
+/// What can be done to the lane with the focus, in a bar from `at` to `end`.
+pub(super) fn tools(d: &mut Draw<'_>, v: &View<'_>, owner: Owner, (at, end, ky): (f32, f32, f32)) {
+    let l = &v.arrange.strands;
+    let mut at = at;
     let room = end - at;
     // A key takes the room of its word, for as long as there is some.
     let mut put = |d: &mut Draw<'_>, p: Part, label: &str, lit: bool| {
@@ -369,8 +376,29 @@ fn lane(
 ) {
     name(d, v, (n, s), axis.x - HEAD, y);
     let h = s.h - 1.;
-    d.rect(axis.x, y, axis.w, h, 0., mix(WELL, INK, 0.3));
     d.rect(axis.x, y + h, axis.w, 1., 0., INK);
+    ground(d, v, axis, sections, (n, s), (y, h));
+}
+/// The same below a strip of the mixer, which has its name above it.
+pub(super) fn field(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    sections: &[Section],
+    (n, s): (usize, &Seen),
+    y: f32,
+) {
+    ground(d, v, axis, sections, (n, s), (y, s.h));
+}
+fn ground(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    sections: &[Section],
+    (n, s): (usize, &Seen),
+    (y, h): (f32, f32),
+) {
+    d.rect(axis.x, y, axis.w, h, 0., mix(WELL, INK, 0.3));
     d.clip(axis.x, y, axis.w, h);
     // The clips behind it, for what happens when.
     if let Owner::Track(i) = s.place.owner {
@@ -867,7 +895,8 @@ pub(super) fn working(
 /// The frame around points, and the place of a lane that is being moved.
 pub(super) fn over(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, tops: impl Fn(usize) -> f32) {
     let l = &v.arrange.strands;
-    if let Some((a, b)) = l.band() {
+    let ours = l.at.as_ref().is_some_and(|p| !p.cell);
+    if let Some((a, b)) = l.band().filter(|_| ours) {
         let (x, r) = (axis.at(a.0).max(axis.x), axis.at(b.0).min(axis.x + axis.w));
         if r > x {
             d.wash(x, a.1, r - x, b.1 - a.1, LIFT, 22);

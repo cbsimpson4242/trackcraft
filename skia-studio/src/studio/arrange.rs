@@ -502,6 +502,7 @@ impl Studio {
         a.heights = a
             .strands
             .arrange(s, &a.rows, self.tempo.height(), &a.own, &a.heights);
+        self.row_cells();
         self.first = self.first.min(self.arrange.last());
     }
     pub(super) fn last_row(&self) -> usize {
@@ -1818,10 +1819,10 @@ impl Studio {
         if let Part::Block(row, n) = part {
             return self.block_press(row, n, x, y);
         }
-        self.arrange.focus = true;
         if let Part::Strand(p) = part {
             return self.strand_press(p, x, y);
         }
+        self.arrange.focus = true;
         self.arrange.strands.focus = false;
         if let Part::Takes(p) = part {
             return self.lanes_press(p, x);

@@ -175,6 +175,19 @@ choices! {
         Pan "Moves the view",
     }
 }
+choices! {
+    /// How the height of a meter goes with the level, see `strips/law.rs`.
+    Law {
+        /// The same height for each decibel, from -54 up.
+        #[default] Even "Even steps",
+        /// The same from -90 up, for quiet music.
+        Deep "Even, down to -90",
+        /// Half of the height for the upper twenty decibels.
+        Upper "Wide at the top",
+        /// Zero stands twenty decibels below full scale.
+        Twenty "Zero at -20 dB",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
 pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -250,6 +263,8 @@ pub struct Settings {
     pub feel: crate::touch::pen::Feel,
     pub barrel: Barrel,
     pub tilt: bool,
+    /// The mixer: the law of the meters.
+    pub law: Law,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -301,6 +316,7 @@ impl Default for Settings {
             feel: Default::default(),
             barrel: Default::default(),
             tilt: false,
+            law: Default::default(),
             other: Map::new(),
         }
     }
@@ -547,6 +563,7 @@ impl Studio {
             ),
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
+            tool("Look", "Meter law", s.law.name(), false),
             tool("Look", "Back to session", key("go.session"), false),
             tool(
                 "Saving",
@@ -746,6 +763,7 @@ impl Studio {
             (_, "Space") => self.prefer(|s| s.pause.step(d)),
             (_, "Stop") => self.prefer(|s| s.stop.step(d)),
             (_, "Follow playhead") => self.prefer(|s| s.follow.step(d)),
+            (_, "Meter law") => self.prefer(|s| s.law.step(d)),
             (_, "Snap at first") => self.prefer(|s| s.snap = !s.snap),
             (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),

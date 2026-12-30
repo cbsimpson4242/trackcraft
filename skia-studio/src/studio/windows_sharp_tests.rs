@@ -87,8 +87,23 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 }
 
 type Way = fn(&mut Studio) -> Result<()>;
+const PAN: crate::audio::automation::Param = crate::audio::automation::Param::Balance;
+/// The mixer with curves that its strips follow, or do not.
+fn mixing(a: &mut Studio) -> Result<()> {
+    use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+    let at = |t, v| Point::new(t, v, Shape::Linear);
+    let line = vec![at(0, 0.2), at(48_000, 0.2), at(96_000, 0.7), at(192_000, 0.7)];
+    for (i, p) in [(0, Param::Volume), (1, PAN), (1, Param::Volume)] {
+        auto::store(&mut a.now.session, Owner::Track(i), &p, line.clone())?;
+    }
+    a.strand_touch(Owner::Track(1), &Param::Volume);
+    run(a, "go.mixer")?;
+    a.arrange.focus = false;
+    a.layout.strips.lanes = 132;
+    Ok(())
+}
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 32] = [
+const SHOWN: [(&str, Way); 36] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
@@ -139,6 +154,27 @@ const SHOWN: [(&str, Way); 32] = [
         let line = vec![at(0, 0.2), at(48_000, 0.2), at(96_000, 0.7), at(192_000, 0.7)];
         auto::store(&mut a.now.session, Owner::Track(0), &Param::Pan, line)?;
         a.strand_show(Owner::Track(0), Param::Pan)
+    }),
+    ("mixer lanes", |a| {
+        mixing(a)?;
+        a.strand_show(crate::audio::automation::Owner::Track(1), PAN)
+    }),
+    ("tall meters", |a| {
+        mixing(a)?;
+        run(a, "mixer.tall")?;
+        for (k, l) in a.mixer.tracks.iter_mut().enumerate() {
+            let level = 0.9 / (k + 1) as f32;
+            (l.top, l.clip) = (Some(level * 1.3), k == 0);
+        }
+        Ok(())
+    }),
+    ("pictures of devices", |a| {
+        mixing(a)?;
+        run(a, "mixer.pictures")
+    }),
+    ("mixer list", |a| {
+        mixing(a)?;
+        run(a, "mixer.show")
     }),
     ("curve window", |a| drawn_curve(a)),
     ("pictures of curves", |a| {

@@ -538,6 +538,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Look", "Contrast", "", "How far text and lines stand out from what is behind them"),
             ("Look", "Interface scale", "goes back one", "Size of everything, as far as there is room. Automatic follows the window"),
             ("Look", "Track height", "goes back one", "Height of the rows of the arrangement, here and in new projects"),
+            ("Look", "Meter law", "goes back one", "How high a level stands in the meters: the same for each decibel, or more room for loud or quiet sound"),
             ("Look", "Back to session", "=", "Return to the session controls"),
             ("Saving", "Autosave", "goes back one", "How often unsaved work gets a recovery copy. The project's file is not touched"),
             ("Saving", "Snapshots", "=", "@project.versions"),

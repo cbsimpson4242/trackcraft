@@ -179,6 +179,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Fold(_) => "Hides or shows the tracks in it",
             M::Device(_) => "Takes the next one",
             M::Stems => "Shows one strip for each stem type, or for each track again",
+            M::Auto(..) | M::View(_) => return None,
             _ => return None,
         },
         Grid(part) => match part {
@@ -248,6 +249,14 @@ impl Studio {
                 c.steps = true;
             }
             c.number = Some(n);
+        }
+        c
+    }
+    /// The same on a strip, with how it stands to its curve.
+    fn strip_gauge(&self, a: Action, c: Card) -> Card {
+        let mut c = self.gauged(a, c);
+        if let Some(told) = self.strip_told(a) {
+            c.value = format!("{}, {told}", c.value);
         }
         c
     }
@@ -409,8 +418,8 @@ impl Studio {
                 let on = self.now.session.tracks.get(i)?.lane.solo;
                 Card::new(Role::Toggle, "Solo", self.track_room(i)).on(on)
             }
-            Volume(i) => self.gauged(a, Card::new(Role::Slider, "Volume", self.track_room(i))),
-            Pan(i) => self.gauged(a, Card::new(Role::Slider, "Pan", self.track_room(i))),
+            Volume(i) => self.strip_gauge(a, Card::new(Role::Slider, "Volume", self.track_room(i))),
+            Pan(i) => self.strip_gauge(a, Card::new(Role::Slider, "Pan", self.track_room(i))),
             Master => self.master_card("Master volume", bar()),
             Strip(part) => self.strip_card(v, a, part)?,
 
@@ -894,8 +903,8 @@ impl Studio {
         let said = || say::name(&crate::workspace::said(v, a));
         Some(match part {
             M::Select(n) => Card::new(Role::Button, "Select this strip", own(n)?.1),
-            M::Volume(n) => self.gauged(a, Card::new(Role::Slider, "Volume", own(n)?.1)),
-            M::Pan(n) => self.gauged(a, Card::new(Role::Slider, "Pan", own(n)?.1)),
+            M::Volume(n) => self.strip_gauge(a, Card::new(Role::Slider, "Volume", own(n)?.1)),
+            M::Pan(n) => self.strip_gauge(a, Card::new(Role::Slider, "Pan", own(n)?.1)),
             M::Mute(n) => {
                 let (s, r) = own(n)?;
                 Card::new(Role::Toggle, "Mute", r).on(s.mute)
@@ -949,7 +958,7 @@ impl Studio {
                 let (s, r) = own(n)?;
                 let (_, name, _, early) = s.sends.get(k as usize)?;
                 let early = if *early { ", before the fader" } else { "" };
-                self.gauged(
+                self.strip_gauge(
                     a,
                     Card::new(Role::Slider, format!("Send to {name}{early}"), r),
                 )
@@ -1001,6 +1010,47 @@ impl Studio {
             M::Stems => {
                 Card::new(Role::Toggle, "One strip for each stem type", master())
                     .on(self.mixer.stems.on)
+            }
+            M::Auto(n, piece) => {
+                let room = own(n)?.1;
+                let owner = self.strip_owner(n as usize)?;
+                let mode = self.strand_own_mode(owner);
+                match piece {
+                    strips::Piece::Mode => {
+                        let mut c = Card::new(Role::Spin, "Write mode", room);
+                        c.value = if mode == 0 { "Off" } else { envelope::MODES[mode] }.into();
+                        c.steps = true;
+                        c
+                    }
+                    strips::Piece::Read => {
+                        let on = !self.now.session.shelf(owner).deaf;
+                        Card::new(Role::Toggle, "Follow automation", room).on(on)
+                    }
+                    strips::Piece::Back => {
+                        Card::new(Role::Button, "Hand back to automation", room)
+                    }
+                }
+            }
+            M::View(part) => {
+                use strips::View as W;
+                let rooms = vec![room("mixer", Role::Panel, "Mixer")];
+                let list = self.strips_list();
+                if let Some((_, name, on)) = list.into_iter().find(|x| x.0 == part) {
+                    return Some(Card::new(Role::Toggle, name, rooms).on(on));
+                }
+                match part {
+                    W::Menu => {
+                        let mut c = Card::new(Role::Button, "What the mixer shows", rooms);
+                        c.folded = Some(!self.mixer.own.menu);
+                        c
+                    }
+                    W::Row(of) => {
+                        let on = of.is(&self.mixer.own.row.0);
+                        let name = format!("Lanes: {}", of.name());
+                        Card::new(Role::Toggle, name, rooms).on(on)
+                    }
+                    _ => return None,
+                }
             }
             M::Bar => return None,
         })

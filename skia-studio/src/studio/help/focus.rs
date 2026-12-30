@@ -461,6 +461,9 @@ impl Studio {
                 page("guide.stems-view".into())
             }
             Strip(mixer::Part::Cue(_) | mixer::Part::Side(_)) => page("page.cue".into()),
+            Strip(mixer::Part::View(strips::View::Row(_) | strips::View::Edge)) => {
+                page("page.mixer-lanes".into())
+            }
             Master | Strip(_) if commands::action_at(a).is_none() => page("page.mixer".into()),
             Curve => page("page.automation".into()),
             ToggleFx(i) | Amount(i) | Feedback(i) | Mix(i) => {

@@ -3,16 +3,74 @@ order: 25
 
 # page.mixer
 title: Mixer
-see: guide.stems-view, guide.stem-types, page.cue, page.mix, page.buses, panel.track-head, page.automation
+see: page.mixer-lanes, page.mixer-meters, page.mixer-devices, guide.stems-view, guide.stem-types, page.cue, page.mix, page.buses, panel.track-head, page.automation
 A strip for every track, folder and bus, and the master at the right. Each has a fader, a pan, a meter, mute, solo, its output, sends and the devices that are inserted. The cue and the side of the [page.cue|crossfader] are there as well.
 Drag a fader up and down, and right-click it for 0 dB. The number above the meter is the highest peak so far. It turns red once the level went over 0 dB; a click clears it. Inserts are listed from top to bottom in the order in which the sound passes them. Click one to open it, drag it to another place, right-click it to switch it off.
 On the keyboard, <mixer.left> and <mixer.right> choose a strip, <mixer.next-part> goes through its controls, and Up and Down change them.
 Leave some room below 0 dB on the master. A track that is too loud is better turned down before its devices, because a fader comes after them.
 - “Stems” at the top of the master strip shows [guide.stems-view|one strip for each stem type] in place of all these, and goes back again.
+- “Show” on the master strip opens a list of what else this mixer can show, such as [page.mixer-meters|tall meters], [page.mixer-devices|pictures of devices] or [page.mixer-lanes|automation lanes below the strips]. Each window chooses for itself and keeps its choice. <mixer.show> does the same.
 - When a strip has more inserts or sends than there is room for, its last line counts those that are out of sight. Click it to see the next ones, or go through all of them with <mixer.next-part>.
 - The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
 ! go.mixer
 ! mixer.*
+
+# page.mixer-lanes
+title: Automation in the mixer
+see: page.lanes, page.mixer, page.automation, page.relative, page.automation-clips
+How each strip stands to its automation, and one lane below every strip for the same setting of all of them.
+## On each strip
+A lamp beside a fader, a pan or a send says that it has an automation curve. A small mark shows where the curve is, beside where the control is.
+- A bright dot: the control follows its automation curve.
+- A ring: it was moved by hand and stays there, until it is handed back.
+- A pale dot with a line through it: its curve is switched off, or the strip does not follow its curves.
+- A red dot: a hand is writing the curve.
+A key with A, T, L or W stands beside the name, or a line with “Write”, “Read” and “Back” where the strips are high enough. It steps through the write modes of this strip: off, touch, latch and write, as <mixer.auto-mode> does. “Read” or <mixer.auto-read> lets the strip follow its curves or not. After a control was moved by hand, “Back” or <mixer.auto-back> hands it back to its curve.
+## Lanes below the strips
+<mixer.lanes> shows a lane below every strip, over the time that the arrangement shows, with the play head. All of them are for one setting: choose the faders, pans, mutes or sends in their bar, or find any other setting of the chosen strip with <mixer.lane-find>. A strip that does not have the setting has no lane. For a [guide.stems-view|stem type], the lane of the fader is that of its trim.
+Above each lane are the value now and, if it is not the same, that of the curve. Click there, or press <mixer.lane-here>, to give the keys to a lane. From then on it is a [page.lanes|lane like those in the arrangement], with the same tools and keys, and an edit here is the same as there. The arrows for the lane above and below go to the strips beside it. Escape gives the keys back to the strips.
+- The wheel over a lane shows more or less time, and Shift with the wheel goes along in time. The arrangement goes with it.
+- Drag the upper edge of the bar for the height of the lanes.
+! mixer.auto*
+! mixer.lane*
+
+# page.mixer-meters
+title: Meters of the mixer
+see: page.mixer, page.settings, page.audio-monitors, guide.stems-view
+What the meters say, how to make them take most of a strip, and the laws that they can follow.
+Beside every fader are the peak and, thinner, the average of the last third of a second. A line stays at the highest peak for a moment. The number above turns red once a peak went over 0 dB, until you click it.
+## Tall meters
+<mixer.tall> or “Tall meters” in the list behind “Show” gives most of each strip to its meter. The inserts and sends are hidden meanwhile. Four columns stand beside the fader, with the marks of the scale at their left:
+- P is the peak. The line across it is the highest peak of the last moments, and the one that reaches over its edge is the true peak.
+- A is the average.
+- S is the loudness of the last three seconds in LUFS, which is also the number after “Short”. It begins after three seconds of playback.
+- R comes down from the top and is the gain reduction of the first dynamics device of the strip that reports one, with a mark for every 6 dB down to 24 dB. A strip without such a device has no such column.
+“True” is the highest true peak since the marks were cleared, in decibels of full scale. A signal can go higher between two samples than at either of them, which a converter or an encoder brings out. Here the places between samples are worked out four times as densely, which finds a steady tone below 20 kHz within half a decibel.
+Click the meter or the number above it, or press <mixer.clear>, to forget the red marks and the true peaks of all strips.
+Loudness and true peak are measured only of strips that a window shows this way, up to 64 at once, and only while they are in view. A [guide.stems-view|stem type] has its peak and its average.
+## The law of the scale
+“Meter law” on the [page.settings|settings page] chooses how high a level stands. It is the same for the meters of tracks, buses and the master everywhere, and changes nothing that is measured.
+- Even steps: every decibel is as high as any other, from -54 dB to +6 dB.
+- Even, down to -90: the same for quiet music, with less room for each decibel.
+- Wide at the top: more than half of the height for the 26 dB from -20 to +6, and little for what is far below.
+- Zero at -20 dB: from -60 dB up, with 0 where the level is 20 dB below full scale, and +20 at full scale. It suits music that is mixed with much headroom.
+! mixer.tall mixer.clear
+
+# page.mixer-devices
+title: Devices on the strips
+see: page.mixer, page.devices, page.device-list, page.mixer-meters
+Every strip lists its devices in the order in which the sound passes them. They can be opened, switched, moved and drawn there.
+Click a device to open it, and right-click it, or press <mixer.bypass>, to switch it on or off. Drag it to another place of its strip. <mixer.carry-up> and <mixer.carry-down> do the same.
+## Pictures of what they do
+<mixer.pictures> or “Pictures of devices” in the list behind “Show” draws a small picture below the name of each device:
+- A filter or an equaliser shows its response, and a device that listens to the sound has the spectrum behind it.
+- A dynamics device shows how far it has turned the sound down over the last moments, from the top, with a line for every 6 dB. The number is the reduction now.
+- An instrument shows how loud a note is from its start until it has died away.
+- What has nothing to draw has its name alone, and so does a device that holds others, which are listed below it.
+The pictures say what the page of the device says. They are kept up only for strips in view. [page.mixer-meters|Tall meters] need the same room, so that one of the two is on show.
+## To another strip
+Drag a sound device to another strip, ahead of a device there or into the free space for the end. <mixer.carry-left> and <mixer.carry-right> take the one with the focus to the strip beside it. It is moved with its settings, its modulators, its automation curves and clips, and what controllers move. Routes of modulators that stay behind, and automation curves that clips carry, cannot follow; the line at the bottom counts them. The older inserts, note effects, plug-ins and patches stay on their track: copy those on the [page.devices|Devices tab].
+! mixer.pictures mixer.carry*
 
 # page.mix
 title: Mix page

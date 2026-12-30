@@ -70,6 +70,7 @@ fn a_lane_leads_to_the_other_kinds_of_its_setting() -> Result<()> {
         .with_shelf(FIRST, |f| f.cover = Some(VOLUME.clone()));
     a.strand_give(Place {
         cover: true,
+        cell: false,
         ..Place::new(FIRST, VOLUME)
     });
     see(&mut a);

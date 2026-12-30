@@ -19,6 +19,9 @@ impl Studio {
         if let Some(why) = auto::fixed(&self.now.session, owner, &param) {
             anyhow::bail!(why);
         }
+        if place.cell {
+            return self.row_show(owner, param);
+        }
         let cover = place.cover;
         self.strand_shelf("Another kind of curve", owner, |f| match cover {
             true => f.cover = Some(param.clone()),
@@ -35,6 +38,7 @@ impl Studio {
             owner,
             param,
             cover,
+            cell: false,
         };
         self.strand_give(now.clone());
         self.strand_reveal();

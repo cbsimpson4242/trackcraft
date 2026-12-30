@@ -447,6 +447,7 @@ fn build(r: &mut Rows) {
     spread::register(r);
     rows::register(r);
     mixer(r);
+    beside::register(r);
     notes(r);
     note_tools(r);
     launcher(r);
@@ -1482,7 +1483,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.up-fine", &["Shift+Up"], "Raise strip control finely", "Raise the control by a tenth of a step", K(Desk_::Fine(1)));
     r.add("mixer.down-fine", &["Shift+Down"], "Lower strip control finely", "Lower the control by a tenth of a step", K(Desk_::Fine(-1)));
     r.add("mixer.reset", &["0"], "Reset strip control", "Set a fader or send to 0 dB, or a pan to the middle", K(Desk_::Reset));
-    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud, and measure loudness from now on", K(Desk_::Clear));
+    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud and their true peaks, and measure loudness from now on", K(Desk_::Clear));
     r.add("mixer.mute", &["M"], "Mute strip", "Silence the track, folder or bus, or bring it back", K(Desk_::Mute));
     r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
     r.add("mixer.solo-only", &["Shift+O"], "Solo strip alone", "Hear only this strip, and clear every other solo", K(Desk_::SoloOnly));
@@ -2574,11 +2575,11 @@ impl Studio {
             return vec![Context::Events, Context::Arrange, Context::Global];
         }
         if self.blocks_ready() && !self.inspector.focus {
-            let below = [Context::Strands, Context::Arrange, Context::Global];
+            let below = [Context::Strands, self.strand_ground(), Context::Global];
             return [&[Context::Blocks][..], &below].concat();
         }
         if self.strands_ready() && !self.inspector.focus {
-            return vec![Context::Strands, Context::Arrange, Context::Global];
+            return vec![Context::Strands, self.strand_ground(), Context::Global];
         }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
@@ -2738,7 +2739,8 @@ impl Studio {
         if let Some(done) = self.ring_key(chord.key) {
             return done;
         }
-        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+        let escape = chord.key == sdl2::keyboard::Keycode::Escape;
+        if escape && (self.tool_cancel() || self.strips_dismiss()) {
             return Ok(());
         }
         let found = self.resolve(chord);
@@ -3327,6 +3329,7 @@ fn action_of(a: Action) -> Option<usize> {
     };
     let named = match a {
         Strip(M::Stems) => Some("view.stems"),
+        Strip(part @ (M::Auto(..) | M::View(_))) => beside::of(part),
         Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),
@@ -3454,6 +3457,8 @@ mod hands;
 mod inside;
 #[path = "touch/keys.rs"]
 mod glass;
+#[path = "strips/keys.rs"]
+mod beside;
 #[path = "commands/lanes.rs"]
 mod lanes;
 #[path = "commands/rows.rs"]

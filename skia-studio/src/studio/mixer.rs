@@ -16,6 +16,7 @@ use crate::audio::{
 };
 use session::{folders::Row, rig::Way as Path, stemtypes::Type};
 use std::collections::{HashMap, HashSet};
+use strips::pictures;
 
 /// What a strip is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +65,9 @@ pub enum Part {
     Bar,
     /// Turns the stems view on and off.
     Stems,
+    /// Automation of a strip, and what the mixer shows. See `strips.rs`.
+    Auto(u16, strips::Piece),
+    View(strips::View),
 }
 /// Kinds of insert, in the order the signal takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +92,8 @@ pub struct Insert {
     pub off: bool,
     /// How many devices it is inside of.
     pub depth: u8,
+    /// What a strip with pictures shows of it.
+    pub pic: Option<pictures::Pic>,
 }
 #[derive(Clone, Debug)]
 pub struct Strip {
@@ -138,6 +144,12 @@ pub struct Level {
     pub clip: bool,
     /// Processor time the strip takes, of the time a block lasts.
     pub load: f32,
+    /// Of strips with a tall meter: loudness of the last seconds in LUFS, the
+    /// highest true peak since the marks were cleared as linear gain, and the
+    /// gain reduction of the first dynamics device in decibels above zero.
+    pub short: Option<f32>,
+    pub top: Option<f32>,
+    pub cut: Option<f32>,
 }
 impl Level {
     pub(super) fn hear(&mut self, peak: f32, rms: f32, fall: f32, now: Instant) {
@@ -150,6 +162,11 @@ impl Level {
             self.hold = (self.hold * fall).max(self.peak);
         }
         self.clip |= peak > 1.;
+        (self.short, self.cut) = (None, None);
+    }
+    /// Forget what was too high.
+    fn clear(&mut self) {
+        (self.clip, self.top) = (false, None);
     }
 }
 /// The part of a strip that keys work on.
@@ -213,6 +230,12 @@ pub struct Mixer {
     pub loud: Loud,
     grab: Option<Grab>,
     pub stems: stemview::View,
+    /// What this window looks at beside the strips.
+    pub own: strips::Own,
+    /// What the strips were put together for.
+    pub(super) built: strips::Built,
+    /// Devices that are drawn on strips, for all windows.
+    pub pool: device::pool::Pool,
 }
 struct Grab {
     part: Part,
@@ -222,7 +245,7 @@ struct Grab {
     base: Revision,
     changed: bool,
     /// An insert on its way to another place, and where that is.
-    over: Option<u16>,
+    over: Option<(u16, u16)>,
     /// When the engine may get another graph.
     next: Option<Instant>,
 }
@@ -246,7 +269,16 @@ impl Mixer {
     pub fn carried(&self) -> Option<(u16, u16, u16)> {
         let g = self.grab.as_ref()?;
         match (g.part, g.over) {
-            (Part::Insert(n, k), Some(to)) => Some((n, k, to)),
+            (Part::Insert(n, k), Some((m, to))) if n == m => Some((n, k, to)),
+            _ => None,
+        }
+    }
+    /// The same on its way to another strip, with that one and the insert that
+    /// it goes ahead of. One past the last is the end.
+    pub fn borne(&self) -> Option<(u16, u16, u16, u16)> {
+        let g = self.grab.as_ref()?;
+        match (g.part, g.over) {
+            (Part::Insert(n, k), Some((m, to))) if n != m => Some((n, k, m, to)),
             _ => None,
         }
     }
@@ -259,6 +291,7 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
         on: m.on && sound.enabled,
         off: m.off,
         depth: 0,
+        pic: None,
     });
     let chain = chain.iter().enumerate().map(|(k, d)| Insert {
         slot: Slot::Device(k),
@@ -266,6 +299,7 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
         on: d.enabled,
         off: d.off,
         depth: 0,
+        pic: None,
     });
     modules.chain(chain).collect()
 }
@@ -305,6 +339,7 @@ fn nested(all: &mut Vec<Insert>, sound: &audio::sound::Patch, rows: Vec<tree::Ro
             on: r.on,
             off: r.off,
             depth: r.depth.min(255) as u8,
+            pic: None,
         };
         all.insert(*i, new);
         *i += 1;
@@ -365,6 +400,7 @@ impl Studio {
                                 on: l_.modular.enabled,
                                 off: l_.rest.patch,
                                 depth: 0,
+                                pic: None,
                             },
                         );
                     }
@@ -377,6 +413,7 @@ impl Studio {
                                 on: !l_.bypass,
                                 off: l_.rest.plugin,
                                 depth: 0,
+                                pic: None,
                             },
                         );
                     }
@@ -386,6 +423,7 @@ impl Studio {
                         on: p.on,
                         off: p.off,
                         depth: 0,
+                        pic: None,
                     });
                     inserts.splice(0..0, players);
                     if l_.rig.is_some() || l_.sound.modules.iter().any(|m| m.contains()) {
@@ -448,8 +486,11 @@ impl Studio {
                 x.stem = now.clone().map(|t| (t, own));
             }
         }
+        self.strips_pictured(&mut strips);
         self.stem_strips(&mut strips);
+        let built = self.strips_built();
         let m = &mut self.mixer;
+        m.built = built;
         m.strips = strips;
         // As many as were drawn last.
         let drawn = |h: &&Hit| matches!(h.action, Strip(Part::Select(_)));
@@ -481,7 +522,7 @@ impl Studio {
             Row::Folder(k) => Lane::Folder(k, self.now.session.folders[k].bus),
         }
     }
-    fn mixer_reveal(&mut self) {
+    pub(super) fn mixer_reveal(&mut self) {
         let m = &mut self.mixer;
         let shown = m.shown.max(1);
         if let Some(at) = m.place(m.at).filter(|_| m.at < m.strips.len()) {
@@ -526,6 +567,10 @@ impl Studio {
         if let Some(p) = play {
             self.mixer.loud = p.levels().loud();
         }
+        let loud = self.mixer.loud;
+        self.mixer.master.short = play.map(|_| loud.short);
+        self.mixer.master.top = Some(10f32.powf(loud.peak / 20.));
+        self.strips_tick();
         self.stem_tick(fall, now);
     }
     /// Something in the mixer still moves by itself.
@@ -620,6 +665,7 @@ impl Studio {
     pub(super) fn mixer_select(&mut self, n: usize) -> Result<()> {
         self.arrange.focus = false;
         self.inspector.focus = false;
+        self.strips_keys_back();
         self.mixer.at = n.min(self.mixer.strips.len());
         match self.mixer.strips.get(n).map(|s| s.lane) {
             Some(Lane::Track(i)) => {
@@ -642,6 +688,9 @@ impl Studio {
         Ok(())
     }
     pub(super) fn mixer_press(&mut self, part: Part, hit: Hit, x: f32, y: f32) -> Result<()> {
+        if !matches!(part, Part::View(_)) {
+            self.mixer.own.menu = false;
+        }
         let twice = self.wave.twice();
         let n = match part {
             Part::Select(n)
@@ -735,6 +784,19 @@ impl Studio {
             Part::Device(input) => return self.device_step(input, 1),
             Part::Master => self.mixer.at = self.mixer.strips.len(),
             Part::Stems => return self.stems_view(),
+            Part::Auto(n, p) => return self.strip_piece(n.into(), p, 1),
+            Part::View(strips::View::Edge) => {
+                self.mixer.grab = Some(Grab {
+                    part,
+                    from: (x, y),
+                    travel: f32::from(self.layout.strips.lanes),
+                    base: self.now.clone(),
+                    changed: false,
+                    over: None,
+                    next: None,
+                })
+            }
+            Part::View(p) => return self.strips_view(p, 1),
         }
         Ok(())
     }
@@ -742,9 +804,12 @@ impl Studio {
     fn clear_marks(&mut self, clips: bool, loud: bool) {
         let m = &mut self.mixer;
         if clips {
-            m.tracks.iter_mut().for_each(|l| l.clip = false);
-            m.buses.iter_mut().for_each(|l| l.1.clip = false);
-            m.master.clip = false;
+            m.tracks.iter_mut().for_each(Level::clear);
+            m.buses.iter_mut().for_each(|l| l.1.clear());
+            m.master.clear();
+            if let Some(p) = &self.play {
+                p.levels().ears.again();
+            }
             self.status = "Clip marks cleared".into();
         }
         if loud {
@@ -771,6 +836,12 @@ impl Studio {
             }
             return true;
         }
+        if g.part == Part::View(strips::View::Edge) {
+            // What is drawn is all there is room for.
+            let to = (g.travel + dy).max(0.) as u16;
+            let _ = self.row_height(|_| to);
+            return true;
+        }
         if !g.changed && dx.abs().max(dy.abs()) < 2. {
             return true;
         }
@@ -780,11 +851,17 @@ impl Studio {
                 Action::Strip(Part::Insert(m, to))
                     if m == n && y >= h.y && y < h.y + h.h && to != k =>
                 {
-                    Some(to)
+                    Some((n, to))
                 }
                 _ => None,
             });
-            g.over = over;
+            let over = match self.strip_below(x).filter(|m| *m != n) {
+                Some(m) => self.insert_goal((n, k), m, (x, y)),
+                None => over,
+            };
+            if let Some(g) = &mut self.mixer.grab {
+                g.over = over;
+            }
             return true;
         }
         g.changed = true;
@@ -835,7 +912,11 @@ impl Studio {
             return Ok(false);
         };
         if let (Part::Insert(n, k), Some(to)) = (g.part, g.over) {
-            self.mixer_carry(n as usize, k as usize, to as usize)?;
+            let (m, to) = to;
+            match m == n {
+                true => self.mixer_carry(n as usize, k as usize, to as usize)?,
+                false => self.insert_across((n, k), (m, to))?,
+            }
             return Ok(true);
         }
         if let (Part::Insert(..), false) = (g.part, g.changed) {
@@ -877,6 +958,8 @@ impl Studio {
                 return self.law_step(-1);
             }
             Part::Device(input) => return self.device_step(input, -1),
+            Part::Auto(n, p) => return self.strip_piece(n.into(), p, -1),
+            Part::View(p) => return self.strips_view(p, -1),
             _ => return Ok(()),
         };
         self.strip(n)?;
@@ -1297,6 +1380,11 @@ impl Studio {
         let slot = |k: usize| s.inserts.get(k).map(|i| i.slot);
         let (a, b) = (slot(from), slot(to));
         let lane = s.lane;
+        if let (Some(a), Some(b), Lane::Track(i)) = (a, b, lane) {
+            if matches!((a, b), (Slot::Nested(..), _) | (_, Slot::Nested(..))) {
+                return self.nested_carry(i, a, b, to > from);
+            }
+        }
         let words = "Modules stay before devices. Move it among its own kind";
         let (a, b) = a.zip(b).context("Already the last insert")?;
         self.arrange_change("Move insert", |s| {

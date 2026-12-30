@@ -178,6 +178,7 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         (Sheet::NoteFx, "Shuffle" | "Accent" | "Random choices", _)
         | (Sheet::NoteFx, "Note effects", "Groove" | "This track" | "This clip") => "page.groove",
         (Sheet::Settings, "Library", _) => "page.settings-library",
+        (Sheet::Settings, "Look", "Meter law") => "page.mixer-meters",
         _ => of_sheet(c.sheet),
     })
 }
@@ -263,6 +264,9 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.mix", "go.mix"),
     ("page.buses", "go.routing"),
     ("page.mixer", "view.mix"),
+    ("page.mixer-lanes", "view.mix mixer.lanes"),
+    ("page.mixer-meters", "view.mix mixer.tall"),
+    ("page.mixer-devices", "view.mix mixer.pictures"),
     ("page.devices", "go.devices"),
     ("page.sound", "go.sound"),
     ("page.device", "go.device"),

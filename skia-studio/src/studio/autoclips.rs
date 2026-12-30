@@ -242,7 +242,7 @@ impl Studio {
         let at = held.and_then(|h| h.blocks.get(i)).context(GONE)?.at;
         self.blocks_pick(vec![at_of(&place, at)]);
         self.inspector.focus = false;
-        (self.arrange.focus, self.arrange.strands.focus) = (true, true);
+        (self.arrange.focus, self.arrange.strands.focus) = (!place.cell, true);
         Ok(())
     }
     /// Selected blocks that are there, those of one lane together and in the
@@ -645,6 +645,7 @@ impl Studio {
         let mut to = (1..).map(|n| at + n * i64::from(d.signum()));
         let fits = |i: i64| {
             let s = usize::try_from(i).ok().and_then(|i| seen.get(i));
+            let s = s.filter(|s| s.place.cell == place.cell);
             s.map(|s| !s.place.cover && s.place.param != Param::Tempo)
         };
         let to = to.find(|i| fits(*i) != Some(false));

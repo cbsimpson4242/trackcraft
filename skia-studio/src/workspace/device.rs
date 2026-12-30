@@ -179,6 +179,9 @@ fn reduction(s: &Shown) -> Option<String> {
         Kind::DeEsser,
         Kind::TruePeak,
         Kind::Multiband,
+        Kind::Compressor,
+        Kind::Limiter,
+        Kind::Gate,
     ];
     let deep = kinds.contains(&s.module.kind).then(|| {
         let bands = if s.module.kind == Kind::Multiband {
