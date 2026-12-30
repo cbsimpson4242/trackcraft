@@ -353,6 +353,7 @@ fn measure(d: &Double, task: Task) -> Result<Found> {
         last = now;
         ensure!(Instant::now() < until, "no end");
         d.turn();
+        thread::sleep(Duration::from_micros(50));
     }
 }
 

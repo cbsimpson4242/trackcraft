@@ -191,9 +191,7 @@ mod tests {
         })?;
         let mut all = vec![];
         while all.len() < frames * 2 {
-            while out.rx.slots() < 256 && !out.rx.is_abandoned() {
-                thread::yield_now();
-            }
+            out.until_there(256);
             let mut block = [0f32; 512];
             out.fill(&mut block);
             all.extend(block);

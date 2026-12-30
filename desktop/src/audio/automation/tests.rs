@@ -877,9 +877,7 @@ fn listen(p: &Playback, speaker: &mut Speaker, frames: usize) -> Vec<Frame> {
     let mut out: Vec<Frame> = vec![];
     while out.len() < frames && !p.done() {
         let mut data = [0f32; 512];
-        while speaker.rx.slots() < 256 && !speaker.rx.is_abandoned() {
-            std::thread::yield_now();
-        }
+        speaker.until_there(256);
         let n = speaker.rx.slots().min(256);
         speaker.fill(&mut data);
         out.extend(data[..n * 2].chunks_exact(2).map(|f| [f[0], f[1]]));
