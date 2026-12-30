@@ -651,7 +651,7 @@ fn pads_step_through_engines_and_drum_voices() -> Result<()> {
 
 #[test]
 fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result<()> {
-    use crate::audio::instruments::{LATER, MODEL};
+    use crate::audio::instruments::{LATER, LATEST, MODEL};
     let names = percussion::NAMES;
     let mut a = studio(Kind::Drum)?;
     let all = names.len() - 1;
@@ -667,14 +667,16 @@ fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result
             let m = patch(&a).alone();
             assert_eq!(value(&a, "Sound"), names[m]);
             assert!(a.status.ends_with(names[m]), "{}", a.status);
-            assert!(!a.midi_tools().iter().any(|t| t.label == "Further sound"));
+            assert!(!a.midi_tools().iter().any(|t| ["Further sound", "Latest sound"].contains(&&*t.label)));
             for t in a.midi_tools() {
                 assert!(t.label.chars().count() <= 16 && t.value.chars().count() <= 18);
             }
             let id = if m < percussion::EARLY {
                 "hit.model"
-            } else {
+            } else if m < percussion::heavy::FIRST {
                 "hit.later"
+            } else {
+                "hit.latest"
             };
             let Some(Param::Patch { id: found, .. }) = a.inst_target(place(&a)) else {
                 panic!("no setting for {}", names[m]);
@@ -686,7 +688,7 @@ fn one_control_steps_through_all_drums_and_a_curve_finds_its_setting() -> Result
     // The same on a pad, whose sound is one control as well.
     let mut a = studio(Kind::Drums)?;
     open(&mut a, Page::Pads);
-    for (m, k) in [(5, MODEL), (names.len() - 1, LATER)] {
+    for (m, k) in [(5, MODEL), (40, LATER), (names.len() - 1, LATEST)] {
         a.patch_edit("", |p, _| {
             p.dress(0, m);
             p.pad_mut(0).name.clear();
@@ -706,9 +708,9 @@ fn every_factory_drum_can_be_loaded_from_its_page() -> Result<()> {
     let mut a = studio(Kind::Drum)?;
     open(&mut a, Page::Presets);
     let all = factory(Kind::Drum);
-    assert_eq!(all.len(), 24);
+    assert_eq!(all.len(), 25);
     let mut seen = vec![];
-    for shown in ["1 to 16", "17 to 24"] {
+    for shown in ["1 to 16", "17 to 25"] {
         assert_eq!(value(&a, "Sounds"), shown);
         for t in a.midi_tools() {
             let Some(f) = all.iter().find(|f| f.name == t.label) else {
@@ -725,7 +727,7 @@ fn every_factory_drum_can_be_loaded_from_its_page() -> Result<()> {
     // It comes round, goes back too, and leaves what lies behind it in place.
     assert_eq!(value(&a, "Sounds"), "1 to 16");
     control(&mut a, "Sounds", -1)?;
-    assert_eq!(value(&a, "Sounds"), "17 to 24");
+    assert_eq!(value(&a, "Sounds"), "17 to 25");
     control(&mut a, "Slot", 1)?;
     assert_eq!(value(&a, "Slot"), "2");
     Ok(())

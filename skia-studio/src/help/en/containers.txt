@@ -108,6 +108,7 @@ Drag the point on the [page.container|container page], or let two modulators mov
 see: page.pads, instrument.Drums, container.Layers, page.container
 Chains for single pads of the drum machine. A pad with a chain plays the instrument of the chain instead of its own sound; all other pads stay as they are.
 Choose a pad on the [page.pads|pads page], then add a chain for it from the list of new devices. The chain gets the note C4, so an instrument plays at its normal pitch. Level, pan, mute, solo and choke group of the pad still count. Under “Pad” on the container page a chain moves to another pad.
+To keep the sound of a pad and only add effects to it, choose the pad and press <nest.pad-effects>, or “Effects” in the pad mixer. The chain then begins with a drum machine that has this pad alone, with its samples and settings, and what you choose from the list stands behind it. From then on the sound is shaped there. Automation curves and modulators of the pad stay with the big drum machine, where only level, pan, mute, solo and choke group still work for it.
 = Gain: Level of the chains of all pads, but not of the sounds that the drum machine plays itself.
 
 # container.Replacer

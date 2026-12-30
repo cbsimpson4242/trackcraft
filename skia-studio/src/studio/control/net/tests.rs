@@ -674,6 +674,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "go.controllers",
         "launcher.comment",
         "nest.value-layers",
+        "nest.pad-effects",
         "preset.next",
         "preset.replace",
         "browse.use",

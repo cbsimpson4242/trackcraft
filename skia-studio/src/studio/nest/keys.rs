@@ -75,6 +75,9 @@ fn copied(a: &Studio) -> Option<&'static str> {
 fn shared(a: &Studio) -> Option<&'static str> {
     editing(a).or_else(|| a.layers_refusal())
 }
+fn padded(a: &Studio) -> Option<&'static str> {
+    editing(a).or_else(|| a.padless())
+}
 fn contained(a: &Studio) -> Option<&'static str> {
     let none = a.container().is_none();
     looking(a).or_else(|| none.then_some("This track has no instrument container"))
@@ -95,6 +98,7 @@ pub(super) fn all(r: &mut Rows) {
     r.add("nest.beside-previous", &["Ctrl+Alt+Shift+["], "Previous chain of container", "Go to the chain before this one", Call(|a| a.nest_walk(|a| a.tree_beside(-1)))).when(walking).repeats();
     r.add("nest.container", &["Ctrl+Shift+Insert"], "Instrument container page", "Show how the container of this track mixes and chooses its layers", Call(Studio::open_container)).when(contained);
     r.add("nest.value-layers", &[], "Copy value to all layers", "Give the setting with the focus to the same device in every other layer", Call(Studio::value_to_layers)).when(shared);
+    r.add("nest.pad-effects", &[], "Effects on a pad", "Put devices behind the sound of the chosen pad of the drum machine", Call(Studio::pad_effects)).when(padded);
 
     r.section("List of devices", Context::Tree, 0);
     r.add("tree.down", &["Down"], "Next device in list", "Choose the row below", Call(|a| a.tree_move(1, false))).repeats();

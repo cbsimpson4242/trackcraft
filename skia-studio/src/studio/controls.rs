@@ -1120,6 +1120,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Pad strip", "Mute", "=", "Silence this pad"),
             ("Pad strip", "Solo", "=", "Hear only this pad and other solos"),
             ("Instrument", "Chain", "takes it away", "Have a chain with any instrument play this pad, or show it"),
+            ("Instrument", "Effects", "=", "Put a device behind the sound of this pad alone"),
             ("Character", "*", "", "Shapes this drum voice. Each sound has knobs of its own"),
         ],
     ),
@@ -1751,7 +1752,7 @@ fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, boo
         let param = layout.param(i);
         // Knobs of a drum are called after what they do for it, and its second
         // choice of a sound goes on where the first one ends.
-        if prefix == "knob" || id == "hit.later" {
+        if prefix == "knob" || id == "hit.later" || id == "hit.latest" {
             return None;
         }
         match &group.title {
@@ -1795,7 +1796,7 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         | ("Marker" | "Playing" | "Blend" | "Choke" | "Own envelope" | "Cut", _)
         | ("To keys" | "Together" | "Sampler file" | "Slice values", _) => kind == Kind::Sampler,
         ("Variants", _) => matches!(kind, Kind::Drums | Kind::Sampler),
-        ("Instrument", "Chain") | ("Pad strip", _) => kind == Kind::Drums,
+        ("Instrument", "Chain" | "Effects") | ("Pad strip", _) => kind == Kind::Drums,
         ("Even more sounds", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Character", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Instrument" | "Factory sounds" | "More sounds" | "Your sounds", _) => true,

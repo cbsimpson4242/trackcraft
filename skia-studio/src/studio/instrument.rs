@@ -391,6 +391,7 @@ fn put_sample(p: &mut Patch, bank: &mut Bank, pad: usize, heard: sampler::Heard)
         (11, 0.),
         (crate::audio::instruments::MODEL, 0.),
         (crate::audio::instruments::LATER, 0.),
+        (crate::audio::instruments::LATEST, 0.),
     ] {
         p.put(at(i), x);
     }
@@ -772,7 +773,7 @@ impl Studio {
             out.extend((0..layout.len()).filter(|&i| {
                 let id = layout.id(i);
                 let here = id.split_once('.').is_some_and(|(a, _)| a == *prefix);
-                here && id != "hit.later" && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
+                here && !["hit.later", "hit.latest"].contains(&&*id) && (s.patch.kind != Kind::Parts || shows(s.patch, &id))
             }));
         }
         out
@@ -1113,8 +1114,9 @@ impl Studio {
             (Page::Settings(_), _) => {
                 let at = self.inst_setting(s, i)?;
                 let layout = kind.layout();
-                // The one of the two that names the drum now.
+                // The one of the three that names the drum now.
                 let at = match kind == Kind::Drum && layout.id(at) == "hit.model" {
+                    true if s.patch.get("hit.latest") > Some(0.) => layout.find("hit.latest")?,
                     true if s.patch.get("hit.later") > Some(0.) => layout.find("hit.later")?,
                     _ => at,
                 };
@@ -1122,9 +1124,9 @@ impl Studio {
             }
             (Page::Waves, _) => self.waves_target(s, i.checked_sub(2)?)?,
             (Page::Pads, 8) if s.patch.pad_model(s.pad) > 0 => {
-                use crate::audio::instruments::{LATER, MODEL};
-                let later = s.patch.at(at(LATER)) > 0.;
-                at(if later { LATER } else { MODEL })
+                use crate::audio::instruments::{LATER, LATEST, MODEL};
+                let on = |k: &usize| s.patch.at(at(*k)) > 0.;
+                at([LATEST, LATER].into_iter().find(on).unwrap_or(MODEL))
             }
             (Page::Pads, 14..=19) if s.patch.pad_model(s.pad) > 0 => {
                 let used = s.patch.pad_knobs(s.pad)[i - 14] != "-";
@@ -1171,7 +1173,7 @@ impl Studio {
                 "It reads a table of the project. The Wavetables page changes it"
             );
             let next = param.turn(p.at(k), d, fine);
-            if p.kind == Kind::Drum && ["hit.model", "hit.later"].contains(&&*id) {
+            if p.kind == Kind::Drum && ["hit.model", "hit.later", "hit.latest"].contains(&&*id) {
                 // Another drum comes with its knobs where they usually stand.
                 p.dress_alone(cycle(p.alone() - 1, NAMES.len() - 1, d) + 1);
                 said = format!("Sound   •   {}", NAMES[p.alone()]);
@@ -1811,10 +1813,10 @@ mod tests {
                     }
                 }
             }
-            // Every setting has its place on one of the pages. Two of a drum
+            // Every setting has its place on one of the pages. Three of a drum
             // choose its sound together, in one place.
             if kind != Kind::Drums {
-                let two = usize::from(kind == Kind::Drum);
+                let two = 2 * usize::from(kind == Kind::Drum);
                 assert_eq!(seen.len() + two, kind.layout().len(), "{kind:?}");
             }
         }

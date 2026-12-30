@@ -34,6 +34,8 @@ pub(super) fn fresh(p: &Param) -> bool {
                 _ => return false,
             },
         ),
+        // Drum voices of a third round.
+        Param::Patch { id, .. } => return id.ends_with(".latest"),
         // Only a selector has so many.
         Param::Rig(param) => (*param as usize, 1 + notefx::nest::select::FREE),
         Param::Module { kind, param, .. } => (
@@ -41,13 +43,13 @@ pub(super) fn fresh(p: &Param) -> bool {
             match kind {
                 sound::Kind::Selector | sound::Kind::TransientSplit => kind.first(),
                 sound::Kind::FreqSplit => kind.first() + 3,
-                // Behind the shape of each of the first bands.
-                sound::Kind::EqPlus => kind.first() + 8,
                 sound::Kind::Convolver => sound::impulse::SPACE,
                 sound::Kind::DelayPlus
                 | sound::Kind::DualDelay
                 | sound::Kind::PingPong
                 | sound::Kind::FourTap => kind.specs().len() - 1,
+                // Behind the shape of each of the first bands.
+                sound::Kind::EqPlus => kind.first() + 8,
                 // Behind the shaper of an earlier round.
                 sound::Kind::FilterPair => kind.first() + 3,
                 _ => return false,

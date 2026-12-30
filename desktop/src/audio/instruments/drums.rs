@@ -73,6 +73,7 @@ const PAD: &[Param] = &[
     choice("mute", "Mute", &["Off", "On"], 0),
     choice("solo", "Solo", &["Off", "On"], 0),
     choice("later", "Further voice", percussion::LATER, 0),
+    choice("latest", "Latest voice", percussion::LATEST, 0),
 ];
 /// Settings that pads had first.
 pub const FIRST: usize = 13;
@@ -85,6 +86,7 @@ pub const ACCENT: usize = 16;
 pub const MUTE: usize = 17;
 pub const SOLO: usize = 18;
 pub const LATER: usize = 19;
+pub const LATEST: usize = 20;
 const KIT: &[Param] = &[
     key("base", "First key", 64., 36.),
     choice("soft", "Soft clip", &["Off", "On"], 0),
@@ -204,7 +206,7 @@ impl Set {
             pad.accent = r.share();
             pad.open = r.index() == 0;
             pad.solo = r.index() == 1;
-            pad.strike.model = percussion::chosen(pad.strike.model, r.index());
+            pad.strike.model = percussion::chosen(pad.strike.model, r.index(), r.index());
         }
         for (pad, off) in self.pads.iter_mut().zip(self.off) {
             pad.open &= !off;
