@@ -253,6 +253,12 @@ pub(super) struct Echoes {
     last: [f32; 2],
     fresh: bool,
 }
+/// Sine of a phase in cycles. A call of its own, which keeps the loop over
+/// frames around it short enough for the compiler to do it well.
+#[inline(never)]
+fn sine(phase: f32) -> f32 {
+    (TAU * phase).xsin()
+}
 impl Echoes {
     pub fn new(kind: Kind) -> Self {
         Self {
@@ -484,7 +490,7 @@ impl Echoes {
             let x = [f[0], f[1]];
             let depth = p.get(n + 3, i);
             for (ch, sway) in self.sway.iter_mut().enumerate() {
-                let wave = (TAU * (self.phase as f32 + ch as f32 * 0.25)).xsin();
+                let wave = sine(self.phase as f32 + ch as f32 * 0.25);
                 *sway += (wave * depth * depth * 0.006 * RATE - *sway) * smooth;
                 *sway = flush(*sway);
             }

@@ -672,10 +672,11 @@ impl Device for Ess {
         self.ahead.run(buf);
         let (k, g) = (std::f64::consts::SQRT_2, self.g);
         let a = 1. / (1. + g * (g + k));
+        let turn = pole(8.);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let own = [level[i * 2], level[i * 2 + 1]];
             let loudest = own[0].max(own[1]);
-            self.listen = flush(self.listen + (f32::from(listen) - self.listen) * pole(8.));
+            self.listen = flush(self.listen + (f32::from(listen) - self.listen) * turn);
             for ch in 0..2 {
                 let level = own[ch] + (loudest - own[ch]) * q[8];
                 let target = -(over(level, p.get(2, i), 6.) * 0.8).min(p.get(3, i));

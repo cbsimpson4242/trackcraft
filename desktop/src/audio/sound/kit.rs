@@ -312,8 +312,10 @@ impl Cell {
             Free::High => 3,
             Free::Notch => 2,
         };
-        // Squared error, normal matrix and gradient.
-        let look = |at: &[f64; 4], sums: Option<&mut [[f64; 5]; 4]>| {
+        // Squared error, normal matrix and gradient. The error at each point is
+        // written down without sums, and read again with them: the logarithms
+        // take most of the time.
+        let look = |at: &[f64; 4], off: &mut [f64; N], sums: Option<&mut [[f64; 5]; 4]>| {
             let [g, k2, mut h, mut b] = at.map(f64::xexp);
             match free {
                 Free::Two => {}
@@ -322,11 +324,13 @@ impl Cell {
             }
             let mut error = 0.;
             let mut sums = sums;
-            for (t, want) in points {
+            for ((t, want), e) in points.into_iter().zip(off) {
                 let (z, y) = (l * g - h * t, b * b * g * t);
                 let (n, d) = (z * z + y, (g - t).powi(2) + k2 * g * t);
-                let e = DB * ((n + 1e-6 * d) / d).xln() - want;
-                error += e * e;
+                if sums.is_none() {
+                    *e = DB * ((n + 1e-6 * d) / d).xln() - want;
+                    error += *e * *e;
+                }
                 if let Some(m) = sums.as_deref_mut() {
                     let (n, d) = (DB / (n + 1e-6 * d), DB / d);
                     let tie = if free == Free::Notch {
@@ -344,17 +348,18 @@ impl Cell {
                         for j in 0..count {
                             m[i][j] += slope[i] * slope[j];
                         }
-                        m[i][4] -= slope[i] * e;
+                        m[i][4] -= slope[i] * *e;
                     }
                 }
             }
             error
         };
         let mut damp = 1e-2;
-        let mut best = look(&at, None);
+        let mut off = [0f64; N];
+        let mut best = look(&at, &mut off, None);
         for _ in 0..40 {
             let mut m = [[0f64; 5]; 4];
-            look(&at, Some(&mut m));
+            look(&at, &mut off, Some(&mut m));
             let mut improved = 0.;
             for _ in 0..6 {
                 let mut a = m;
@@ -374,9 +379,10 @@ impl Cell {
                 for i in 0..count {
                     next[i] = (next[i] + (a[i][4] / a[i][i]).clamp(-1.5, 1.5)).clamp(-30., 12.);
                 }
-                let error = look(&next, None);
+                let mut far = [0f64; N];
+                let error = look(&next, &mut far, None);
                 if error < best {
-                    (improved, best, at) = (best - error, error, next);
+                    (improved, best, at, off) = (best - error, error, next, far);
                     damp *= 0.2;
                     break;
                 }

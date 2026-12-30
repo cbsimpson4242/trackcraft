@@ -6,6 +6,7 @@ use super::{
     kit::{bessel, choice, on, Cell, Dice, Tape},
     *,
 };
+use crate::audio::exact;
 use serde::{de::Error, Deserializer, Serializer};
 use std::sync::{Mutex, Weak};
 
@@ -412,11 +413,12 @@ fn generate(which: usize, pair: usize) -> Vec<f32> {
     for ch in 0..2 {
         let mut dice = Dice::new(715 + which as u32 * 31 + (pair * 2 + ch) as u32 * 7919);
         let mut low = [0f64; 2];
+        let two = exact::Base::new(2.);
         for i in 0..n {
             let t = i as f64 / RATE as f64;
             // The cutoff falls so that the treble is gone in its own time.
             let octaves = t * (1. / r.treble - 1. / r.decay) * 3.;
-            let hz = (r.bright / 2f64.xpowf(octaves)).max(250.);
+            let hz = (r.bright / two.to(octaves)).max(250.);
             let a = 1. - (-std::f64::consts::TAU * hz / RATE as f64).xexp();
             low[0] += (dice.roll() as f64 - low[0]) * a;
             low[1] += (low[0] - low[1]) * a;

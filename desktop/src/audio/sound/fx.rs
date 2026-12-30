@@ -395,7 +395,9 @@ pub(super) struct Fx {
     fresh: bool,
 }
 
-/// Oscillator value, `offset` cycles ahead.
+/// Oscillator value, `offset` cycles ahead. A call of its own, as the loops over
+/// channels around it are only unrolled while they are short.
+#[inline(never)]
 fn sine(phase: f64, offset: f32) -> f32 {
     (TAU * (phase as f32 + offset)).xsin()
 }
@@ -531,6 +533,9 @@ impl Fx {
         } = self;
         let frame_ms = RATE / 1000.;
         let smooth = pole(3.);
+        // Worked out once, as every frame needs them.
+        let tape = pole(80.);
+        let [half, ten, late, fall, long_fall] = [0.5, 10., 25., 60., 600.].map(pole);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let time = (at + i + 1) as f32 / TICK as f32;
             let p = |n: usize| from[n] + (to[n] - from[n]) * time;
@@ -604,7 +609,7 @@ impl Fx {
                 }
                 State::Echo(line, low, high) => {
                     // Slow enough for time changes to sound like tape.
-                    let rate = if *fresh { 1. } else { pole(80.) };
+                    let rate = if *fresh { 1. } else { tape };
                     let mut d = glide(&mut lag[0], step[0] as f32, rate);
                     if around.is_some() {
                         // What goes round is put back a tick late at most.
@@ -699,7 +704,7 @@ impl Fx {
                     open,
                 } => {
                     let peak = x[0].abs().max(x[1].abs());
-                    *envelope = peak.max(flush(*envelope * (1. - pole(10.))));
+                    *envelope = peak.max(flush(*envelope * (1. - ten)));
                     let level = 20. * envelope.max(1e-6).xlog10();
                     if level >= p(1) {
                         *open = true;
@@ -718,15 +723,15 @@ impl Fx {
                 State::Transient([quick, slow, long, gain]) => {
                     let peak = x[0].abs().max(x[1].abs());
                     let follow = |e: &mut f32, attack: f32, release: f32| {
-                        let ms = if peak > *e { attack } else { release };
-                        glide(e, peak, pole(ms)).max(1e-6)
+                        let rate = if peak > *e { attack } else { release };
+                        glide(e, peak, rate).max(1e-6)
                     };
-                    let quick = follow(quick, 0.5, 60.);
-                    let slow = follow(slow, 25., 60.);
-                    let long = follow(long, 0.5, 600.);
+                    let quick = follow(quick, half, fall);
+                    let slow = follow(slow, late, fall);
+                    let long = follow(long, half, long_fall);
                     let onset = (1. - slow / quick).clamp(0., 1.);
                     let tail = (1. - quick / long).clamp(0., 1.);
-                    let db = glide(gain, p(1) * onset + p(2) * tail, pole(0.5));
+                    let db = glide(gain, p(1) * onset + p(2) * tail, half);
                     let level = amp(db + p(3));
                     for y in f {
                         *y *= level;

@@ -2,7 +2,7 @@
 //! The bits of every function. If one of these fails, this machine or this
 //! compiler calculates differently, and every test that compares sound will
 //! fail as well: begin here.
-use super::Exact;
+use super::{Base, Exact};
 
 /// Numbers that a table can be read for, from all over what sounds need.
 #[allow(clippy::approx_constant)]
@@ -231,6 +231,26 @@ fn the_ends_of_every_function_are_what_they_should_be() {
     }
 }
 
+/// Working out the logarithm once is the same as each time.
+#[test]
+fn a_kept_base_has_the_bits_of_a_power() {
+    let powers = (0..4000).map(|n| (n - 2000) as f64 * 0.173);
+    let odd = [0., -0., 1., f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+    let powers: Vec<f64> = powers.chain(odd).chain([1e300, -1e300, 5e-324]).collect();
+    for base in [2., 10., 0.16, 1., 1e-300, 5e-324, 0., f64::INFINITY] {
+        let kept = Base::new(base);
+        for y in &powers {
+            let (a, b) = (kept.to(*y), base.xpowf(*y));
+            assert!(
+                a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan(),
+                "{base:?} to {y:?}"
+            );
+        }
+    }
+}
+
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
+mod far;
 mod known;
 #[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod proof;

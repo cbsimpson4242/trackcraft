@@ -10,10 +10,12 @@
 //! nor fuses it.
 //!
 //! Every method has the name of the one it replaces with an `x` before it.
-//! Measured against 200 bits of the true values, over what sounds need and far
-//! beyond: those for `f64` are within one unit in the last place, but `xtan`,
-//! `xtanh`, `xexp_m1`, `xasinh` and `xatan2`, which are within three. Those for
-//! `f32` are within 0.501 units, so nearly always the nearest number there is.
+//! Those for `f64` are within one unit in the last place of the true value, but
+//! `xtan`, `xtanh`, `xexp_m1`, `xasinh` and `xatan2`, which are within three.
+//! Those for `f32` are within 0.501 units, so nearly always the nearest number
+//! there is. `tests/proof.rs` tries that against true values it works out
+//! itself, and every single `f32` where it is asked to; `tests/far.rs` holds
+//! the hardest cases.
 //!
 //! Zeros, numbers without end and NaN are treated as the system does.
 //!
@@ -352,19 +354,35 @@ fn powf(x: f64, y: f64) -> f64 {
         Ok(v) => v,
         Err(v) => return v,
     };
-    // Beyond that, every number but one gives zero or no end, and closer to
-    // zero gives one. The products below stay within bounds.
-    let y = y.clamp(-1e20, 1e20);
-    let (a, b) = match ln_any(x) {
-        Ok(v) => v,
-        Err(v) => (v, 0.),
-    };
-    let (p, q) = product(a, y);
-    let size = exp_sum(p, q + b * y);
+    let size = raised(ln_any(x).unwrap_or_else(|v| (v, 0.)), y);
     if minus {
         -size
     } else {
         size
+    }
+}
+/// The power of a number whose logarithm is known in two parts.
+#[inline(always)]
+fn raised((a, b): (f64, f64), y: f64) -> f64 {
+    // Beyond that, every number but one gives zero or no end, and closer to
+    // zero gives one. The products below stay within bounds.
+    let y = y.clamp(-1e20, 1e20);
+    let (p, q) = product(a, y);
+    exp_sum(p, q + b * y)
+}
+/// A positive number for many powers, whose logarithm is worked out once.
+pub struct Base(f64, (f64, f64));
+impl Base {
+    pub fn new(base: f64) -> Self {
+        Self(base, ln_any(base).unwrap_or_else(|v| (v, 0.)))
+    }
+    /// The bits of `base.xpowf(y)`.
+    #[inline]
+    pub fn to(&self, y: f64) -> f64 {
+        match power_of(self.0, y) {
+            Ok(_) => raised(self.1, y),
+            Err(v) => v,
+        }
     }
 }
 
@@ -844,7 +862,19 @@ impl Exact for f32 {
     }
     #[inline]
     fn xcbrt(self) -> f32 {
-        cbrt(self as f64) as f32
+        if self == 0. || !self.is_finite() {
+            return self;
+        }
+        let a = self.abs() as f64;
+        // One over the root to a thirtieth, from a third of the exponent. Each
+        // step takes its error to the fifth and the fourth power. No division.
+        let y = f64::from_bits(0x553e_f0ff_289d_d796 - a.to_bits() / 3);
+        let h = 1. - a * y * y * y;
+        let series = 1. / 3. + h * (2. / 9. + h * (14. / 81. + h * (35. / 243.)));
+        let y = y + y * h * series;
+        let h = 1. - a * y * y * y;
+        let y = y + y * h * (1. / 3. + h * (2. / 9. + h * (14. / 81.)));
+        ((a * y * y) as f32).copysign(self)
     }
     #[inline]
     fn xhypot(self, y: f32) -> f32 {
