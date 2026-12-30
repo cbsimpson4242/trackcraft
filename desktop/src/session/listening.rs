@@ -257,7 +257,7 @@ impl Session {
                 .map(|p| format!("{}, {}", p.name(), p.side_name(at))),
             Who::Module(track, way, id) => (self.tracks.get(track))
                 .and_then(|t| t.lane.within(way.path()))
-                .and_then(|l| Some(format!("{} in the patch", l.modular.node(id)?.title()))),
+                .and_then(|l| Some(format!("Patch: {}", l.modular.node(id)?.title()))),
             Who::Modulator(owner, way, id) => {
                 modulation::all_in(self, owner, way).map(|m| m.title(id))
             }

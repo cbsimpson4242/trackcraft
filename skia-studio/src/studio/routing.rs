@@ -846,10 +846,13 @@ mod tests {
         let steps = a.undo.len();
         assert!(a.routing_tool(9, 1).is_err());
         assert_eq!(a.undo.len(), steps);
-        // The first key offered is the first track, which gains an identity.
+        // The key comes from a list, where the first track gains an identity.
         page(&mut a, 2);
         a.routing_tool(4, 1)?;
         a.routing_tool(5, 1)?;
+        let name = a.now.session.tracks[0].lane.name.clone();
+        a.type_text(&name)?;
+        a.key(keymap::Chord::parse("Enter").unwrap(), false)?;
         check(&a);
         let key = a.now.session.routing.buses[0].dynamics.key;
         assert_eq!(key, Key::Track(a.now.session.tracks[0].lane.routing.id));

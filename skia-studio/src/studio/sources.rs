@@ -35,9 +35,9 @@ pub(super) const LINES: usize = 8;
 const SHOWS: [&str; 3] = ["Who hears it", "What it hears", "The whole project"];
 const GROUP: &str = "Listening";
 const PLACES: [(&str, bool, bool); 3] = [
-    ("After its fader", false, false),
-    ("Before its fader", true, false),
-    ("Before its devices", false, true),
+    ("After fader", false, false),
+    ("Before fader", true, false),
+    ("Before devices", false, true),
 ];
 
 /// What a window remembers of them.
@@ -213,7 +213,7 @@ impl Studio {
     /// What a control shows for something that can listen.
     pub(super) fn heard_name(&self, who: Who) -> String {
         if !self.keyed(who) {
-            return "Its own signal".into();
+            return "Own signal".into();
         }
         match self.now.session.ear(who) {
             Some(t) => self.tap_name(&t),
@@ -650,12 +650,12 @@ impl Studio {
         let on = self.source_hears();
         let db = 20. * self.sources.level.max(1e-9).log10();
         let level = match (&self.sources.look, &self.play) {
-            (Some(_), Some(_)) if db > -90. => format!("{db:.1} dB"),
+            (Some(_), Some(_)) if db > -90. => format!("{db:.0} dB"),
             (Some(_), Some(_)) => "Silent".into(),
             _ => "—".into(),
         };
         let text = if on { "On" } else { "Off" };
-        let mut t = tool(group, HEAR, format!("{text}   {level}"), on);
+        let mut t = tool(group, HEAR, format!("{text}  {level}"), on);
         t.level = ((db + 60.) / 60.).clamp(0., 1.);
         t
     }

@@ -1481,7 +1481,6 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Chain", "Takes from", "goes back one", "Choose the track or bus whose sound this receiver brings here"),
             ("Chain", "Taken", "goes back one", "After its fader, before it, or before all of its devices"),
             ("Chain", "Key from", "goes back one", "Choose what this device listens to from a list with a search"),
-            ("Chain", "Key taken", "goes back one", "After its fader, before it, or before all of its devices"),
             ("Slots", "Hear key", "=", "Hear the key in place of this device, with its level. It ends when you leave the page"),
             ("Chain", "Tuned by", "goes back one", "Choose the calibration that this instrument is tuned with"),
             ("Chain", "Calibrate", "=", "Play a row of tones on the gear, listen, and correct what is out of tune"),

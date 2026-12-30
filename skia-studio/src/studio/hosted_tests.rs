@@ -366,7 +366,7 @@ fn connections_are_made_from_the_page() -> Result<()> {
     let other = a.now.session.tracks[1].lane.name.clone();
     assert_eq!(value(&a, "Listens to"), other);
     click(&mut a, "Taken", 1)?;
-    assert_eq!(value(&a, "Taken"), "Before its fader");
+    assert_eq!(value(&a, "Taken"), "Before fader");
     // A bus that this track feeds cannot be heard by it.
     let id = a.now.session.routing.add("Group")?;
     a.now.session.tracks[0].lane.routing.output = audio::routing::Output::Bus(id);

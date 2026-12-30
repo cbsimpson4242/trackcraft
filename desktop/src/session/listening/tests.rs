@@ -35,8 +35,10 @@ fn everything_that_can_listen_gets_a_source_and_is_listed_with_it() -> Result<()
     s.tracks[1].lane.sound = rack.clone();
     s.routing.buses[0].effects = rack.clone();
     let ids: Vec<u16> = rack.modules.iter().map(|m| m.id).collect();
-    let mut patch = modular::Patch::default();
-    patch.enabled = true;
+    let mut patch = modular::Patch {
+        enabled: true,
+        ..Default::default()
+    };
     let at = patch.add(modular::Node::new(modular::Kind::Sidechain))?;
     let node = patch.nodes[at].id;
     s.tracks[1].lane.modular = patch;

@@ -594,7 +594,7 @@ fn a_receiver_is_told_what_to_take_on_its_page() -> Result<()> {
         tap(&a).key,
         Key::Track(a.now.session.tracks[1].lane.routing.id)
     );
-    for want in ["Before its fader", "Before its devices", "After its fader"] {
+    for want in ["Before fader", "Before devices", "After fader"] {
         turn(&mut a, "Taken", 1)?;
         assert_eq!(text(&a, "Taken"), want);
     }

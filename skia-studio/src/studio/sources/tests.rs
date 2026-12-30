@@ -41,7 +41,7 @@ fn a_device_gets_its_source_from_a_list_with_a_search() -> Result<()> {
     a.open_device(0)?;
     a.refresh_tools(900.);
     assert_eq!(value(&a, "Key from"), "Kick");
-    assert_eq!(value(&a, "Key taken"), "After its fader");
+    assert_eq!(value(&a, "Taken"), "After fader");
     click(&mut a, "Key from", 1)?;
     // It begins at what is heard now, and offers the places over there.
     let p = a.desk.palette.as_ref().unwrap();
@@ -49,9 +49,9 @@ fn a_device_gets_its_source_from_a_list_with_a_search() -> Result<()> {
     for name in [
         "Its own signal",
         "Key of the channel, which has none yet",
-        "Kick, after its fader",
-        "Kick, before its fader",
-        "Kick, before its devices",
+        "Kick, after fader",
+        "Kick, before fader",
+        "Kick, before devices",
         "Pad",
         "Drums",
     ] {
@@ -70,12 +70,12 @@ fn a_device_gets_its_source_from_a_list_with_a_search() -> Result<()> {
     assert!(a.status.contains("Comp+ listens to: Pad"), "{}", a.status);
     // The same by a command, and the place over there.
     run(&mut a, "source.choose")?;
-    choose(&mut a, "pad, before its fader")?;
+    choose(&mut a, "pad, before fader")?;
     assert!(device(&a, 1).tap.unwrap().pre);
     run(&mut a, "source.place")?;
     assert!(device(&a, 1).tap.unwrap().first);
     a.refresh_tools(900.);
-    assert_eq!(value(&a, "Key taken"), "Before its devices");
+    assert_eq!(value(&a, "Taken"), "Before devices");
     // Another source is taken at the same place.
     run(&mut a, "source.choose")?;
     choose(&mut a, "kick")?;
@@ -86,7 +86,7 @@ fn a_device_gets_its_source_from_a_list_with_a_search() -> Result<()> {
     run(&mut a, "source.choose")?;
     choose(&mut a, "its own signal")?;
     assert!(!device(&a, 1).asks() && device(&a, 1).tap.is_none());
-    assert_eq!(value(&a, "Key from"), "Its own signal");
+    assert_eq!(value(&a, "Key from"), "Own signal");
     a.source_ask(who)?;
     choose(&mut a, "key of the channel")?;
     assert!(device(&a, 1).asks() && device(&a, 1).tap.is_none());
@@ -151,7 +151,6 @@ fn everybody_who_listens_is_on_the_page_and_in_the_inspector() -> Result<()> {
     assert_eq!(value(&a, "Lines"), "None");
     a.now.session.tracks[2].lane.routing.dynamics.key = Key::Bus(bus);
     click(&mut a, "Show", 1)?;
-    click(&mut a, "Show", 1)?;
     assert_eq!(value(&a, "Lines"), "1 to 3 of 3");
     Ok(())
 }
@@ -198,7 +197,7 @@ fn every_device_with_a_key_shows_its_source() -> Result<()> {
             super::super::ears_tests::with(vec![Module::new(kind)]);
         a.open_device(0)?;
         a.refresh_tools(900.);
-        assert_eq!(value(&a, "Key from"), "Its own signal", "{kind:?}");
+        assert_eq!(value(&a, "Key from"), "Own signal", "{kind:?}");
         run(&mut a, "source.choose")?;
         choose(&mut a, "kick")?;
         assert_eq!(value(&a, "Key from"), "Kick", "{kind:?}");
@@ -206,5 +205,36 @@ fn every_device_with_a_key_shows_its_source() -> Result<()> {
         count += 1;
     }
     assert!(count > 5, "{count}");
+    Ok(())
+}
+
+/// A modulator hears the block before, so it may listen to its own track too.
+#[test]
+fn a_modulator_gets_its_source_from_the_same_list() -> Result<()> {
+    use crate::audio::modulation;
+    let (mut a, bus) = studio()?;
+    a.now.track = 0;
+    a.sway_add(modulation::Kind::Follower)?;
+    a.open_modulators()?;
+    a.refresh_tools(900.);
+    let tap = |a: &Studio| {
+        let all = &a.now.session.tracks[0].lane.modulation.list;
+        let id = all.last().unwrap().id;
+        let way = Default::default();
+        a.now.session.ear(Who::Modulator(Owner::Track(0), way, id))
+    };
+    let depth = a.undo.len();
+    click(&mut a, "Source", 1)?;
+    choose(&mut a, "drums")?;
+    assert_eq!(tap(&a).map(|t| t.key), Some(Key::Bus(bus)));
+    assert_eq!((value(&a, "Source").as_str(), a.undo.len()), ("Drums", depth + 1));
+    // By command as well, and nothing here would feed back.
+    run(&mut a, "source.choose")?;
+    choose(&mut a, "kick")?;
+    let own = a.now.session.tracks[0].lane.routing.id;
+    assert_eq!(tap(&a).map(|t| t.key), Some(Key::Track(own)));
+    a.action(Undo)?;
+    a.action(Undo)?;
+    assert_eq!(tap(&a), None);
     Ok(())
 }

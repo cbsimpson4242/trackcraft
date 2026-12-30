@@ -36,7 +36,7 @@ fn an_input_of_the_device_is_the_key_of_one_device() -> Result<()> {
     let burst = 20_000..24_000u64;
     let on = burst.clone();
     d.bench().air = Some(Box::new(move |at, c| {
-        f32::from(c == 3 && on.contains(&(at as u64))) * 0.9
+        f32::from(c == 3 && on.contains(&at)) * 0.9
     }));
     let s = song(vec![tone(vec![press(Mono(3))]), {
         let mut t = tone(vec![]);

@@ -229,8 +229,9 @@ impl Studio {
         let wrong = match (group, label) {
             ("Sound", "Track sound") => bus,
             ("Sound", "Bus sound") => !bus,
-            ("Chain", "Takes from" | "Taken") => !receives,
-            (_, "Key from" | "Key taken" | sources::HEAR) => !keyed(label),
+            ("Chain", "Takes from") => !receives,
+            (_, "Taken") => !receives && !keyed(label),
+            (_, "Key from" | sources::HEAR) => !keyed(label),
             ("Chain", "Edit chain" | "Add inside") if self.sound.page % PAGES.len() == DEVICE => {
                 receives || volts || keyed("Key from")
             }
@@ -260,8 +261,8 @@ impl Studio {
             "Split routing" => "Only a split has a routing",
             "Notes to port" => "Only a hardware instrument sends notes",
             "To port" => "Only a device that sends MIDI messages has a port for them",
-            "Takes from" | "Taken" => "Only a receiver takes the sound of another channel",
-            "Key from" | "Key taken" | sources::HEAR => "The chosen device has no such control",
+            "Takes from" => "Only a receiver takes the sound of another channel",
+            "Taken" | "Key from" | sources::HEAR => "The chosen device has no such control",
             "Edit chain" | "Add inside" if keyed("Key from") => "This device holds no devices",
             "Edit chain" | "Add inside" if volts => "A voltage instrument holds no devices",
             "Edit chain" | "Add inside" => "A receiver holds no devices",
@@ -563,6 +564,11 @@ impl Studio {
                 return done;
             }
         }
+        if self.sound.page % PAGES.len() == DEVICE {
+            if let Some(done) = self.key_tool(i, d) {
+                return done;
+            }
+        }
         if self.sound.page % PAGES.len() == DEVICE && i == 15 && compared {
             return self.reference_step(d);
         }
@@ -576,11 +582,6 @@ impl Studio {
         }
         if let Some(pull) = self.sound_pull(i) {
             return self.sound_slot(pull, p);
-        }
-        if self.sound.page % PAGES.len() == DEVICE {
-            if let Some(done) = self.key_tool(i, d) {
-                return done;
-            }
         }
         if self.sound.page % PAGES.len() == DEVICE && self.receiver_tool(i) {
             return self.receiver_turn(i, d);

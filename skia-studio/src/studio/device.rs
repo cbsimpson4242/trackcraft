@@ -10,7 +10,7 @@ use crate::audio::sound::{
     tap::{Tap, LEVELS, VIEW},
     view, Spec, Unit, OUTLET,
 };
-use crate::audio::{automation as auto, plugins::Tap as Tapped, routing::Key as Source};
+use crate::audio::{automation as auto, routing::Key as Source};
 use envelope::Hold;
 use session::listening::Who;
 use std::sync::Arc;
@@ -57,14 +57,6 @@ pub const GROUP: &str = "Settings";
 const TAKES: usize = 6;
 /// The one for what a device reads, or for what is heard of its key.
 const LAST: usize = 11;
-const TAKEN: [&str; 3] = ["After fader", "Before fader", "Before devices"];
-fn taken(t: &Tapped) -> usize {
-    match (t.first, t.pre) {
-        (true, _) => 2,
-        (_, true) => 1,
-        _ => 0,
-    }
-}
 /// What was asked of which player, and in which chain.
 type Sent = (usize, Way, Vec<(u16, *const Tap)>);
 /// Points in a curve.
@@ -570,7 +562,7 @@ pub(super) fn last_is_key(m: &Module) -> bool {
 }
 /// Whether the page has this one of them.
 pub(super) fn keyed(m: &Module, label: &str) -> bool {
-    let labels = ["Key from", "Key taken", sources::HEAR];
+    let labels = ["Key from", "Taken", sources::HEAR];
     let at = labels.iter().position(|l| *l == label);
     at.is_some_and(|at| key_slots(m)[at].is_some())
 }
@@ -683,8 +675,8 @@ impl Studio {
             // It has no chains, and somewhere to take its sound from instead.
             let key = m.tap.map_or(Source::None, |t| t.key);
             out[TAKES] = tool("Chain", "Takes from", self.key_name(key), m.tap.is_some());
-            let place = m.tap.map_or("—", |t| TAKEN[taken(&t)]);
-            out[TAKES + 1] = tool("Chain", "Taken", place, false);
+            let who = Who::Device(self.sound_owner(), self.sound_way(), m.id);
+            out[TAKES + 1] = tool("Chain", "Taken", self.source_place(who), false);
         }
         let who = Who::Device(self.sound_owner(), self.sound_way(), m.id);
         let [from, taken, hear] = key_slots(m);
@@ -693,7 +685,7 @@ impl Studio {
             out[i] = tool(out[i].group, "Key from", self.heard_name(who), own);
         }
         if let Some(i) = taken {
-            out[i] = tool(out[i].group, "Key taken", self.source_place(who), false);
+            out[i] = tool(out[i].group, "Taken", self.source_place(who), false);
         }
         if let Some(i) = hear {
             out[i] = self.source_meter(out[i].group);
