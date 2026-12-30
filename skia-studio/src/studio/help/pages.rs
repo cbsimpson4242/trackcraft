@@ -198,6 +198,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.displays", "display.choose"),
     ("page.browser", "file.library"),
     ("panel.browser-window", "browser.popup"),
+    ("page.project-inside", "file.library"),
     ("page.presets", "preset.replace"),
     ("page.previews", "file.library"),
     ("page.collections", "file.library"),

@@ -3,11 +3,11 @@ order: 15
 
 # page.browser
 title: Browser
-see: guide.sounds, panel.browser-filters, page.previews, page.presets, page.collections, panel.browser-window, page.settings-library
+see: guide.sounds, page.project-inside, panel.browser-filters, page.previews, page.presets, page.collections, panel.browser-window, page.settings-library
 One list of everything that can be put into a project: devices as they come, presets, samples, MIDI files, projects and plug-ins. <file.library> opens it as a panel at the right of the arrangement. The same key closes it, or gives it the keys back if something else has them.
 Type to search. Every word has to be somewhere in the name, the tags, the creator or the comment of a result, in any order. The arrows go through the results, and the lower part of the panel tells more about the chosen one.
 ## Use a result
-<browse.use> puts it where it belongs. A device or an effect goes on the selected track, or on the bus whose page is open. An instrument takes the place of the one that is there; if the track holds audio, it gets a track of its own. Samples, clips and drum patterns go to the playhead, or into the chosen slot of the clip launcher. A project opens in a tab, and a MIDI file becomes new tracks. <browse.use-new> always makes a new track.
+<browse.use> puts it where it belongs. A device or an effect goes on the selected track, or on the bus whose page is open. An instrument takes the place of the one that is there; if the track holds audio, it gets a track of its own. Samples, clips and drum patterns go to the playhead, or into the chosen slot of the clip launcher. A project opens in a tab, and <browse.inside> shows [page.project-inside|what is in it] instead. A MIDI file becomes new tracks. <browse.use-new> always makes a new track.
 With the pointer, double-click a result, or drag it to a track, a slot, a device, a drum pad or the empty space below the tracks. A frame shows where it will go. Undo takes it back in one step.
 ## Keys and letters
 While the browser has the keys, letters belong to the search, also when the computer keyboard plays notes. <browse.close> gives the keys back to the project and leaves the panel open. If the help is open beside it, whichever you went to last has the keys.
@@ -21,6 +21,25 @@ see: page.browser, page.presets, panel.browser-filters
 The browser over the whole program, with more room: all columns of filters at once, and everything that is known about the chosen result beside the list. It closes by itself when a result is used, and <browse.close> cancels it.
 <browser.popup> opens it to add something. <browse.swap> changes between the window and the panel and keeps the search. While the window is open nothing behind it can be used, except the help. It cannot be opened during a recording or a performance in the clip launcher, because you could not stop them from there.
 ! browser.popup
+
+# page.project-inside
+title: Inside another project
+see: page.browser, page.start, page.previews, panel.track-ports, page.tabs
+Takes tracks, buses, scenes and clips out of a project without opening it in a tab. Choose a project in the browser and press <browse.inside>, or “Inside” at the end of its row. On the [page.start|start page], <start.inside> does the same for every project that is listed there.
+The list has its tracks in their folders, its buses, scenes, and the clips of the song and of the launcher. Type to search in it. <browse.side> goes from one group to the next, <browse.mark> marks several, and <browse.close> goes back to the results. The list comes from the beginning of the file, so it is there at once, however long the project is.
+## Bring something in
+<browse.use> brings in what is marked, or the chosen part. With the pointer, double-click it, or drag it to where it should be. Undo takes all of it back in one step.
+- A track or a folder comes with its devices, clips, curves, automation lanes and sends, and with the audio they play. It goes below the selected track, or below the one you drop it on, and its clips are at the same places in time.
+- A bus comes with its devices, under another name if there is one of the same name.
+- A clip goes to the playhead of the selected track, into the chosen slot of the launcher, or where you drop it. If the track cannot play it, or with <browse.use-new>, it gets a track of its own with the devices that it had.
+- A scene becomes a new scene. Its clips go to tracks here that have the same name and the same devices; for the others a track comes along, without anything in the arrangement.
+Notes follow the tempo of this project, as they do when you paste tracks from another tab. Audio stays as it was, unless it was made to follow the tempo.
+## Buses that are not here
+Sends find a bus of the same name. If there is none, the program asks: each missing bus can be brought along with its devices, or left out, and then the sends to it are left out as well. The bus of a folder counts too when a track leaves that folder.
+## What happens to the files
+The other project is only read, never written. The audio that comes along belongs to this project from then on and is written into its file with the next save, like everything that you record or import.
+<browse.hear> plays the chosen part at its own tempo, with the buses that it feeds, for up to half a minute. Plug-ins are not started for it, so parts that need one have to be brought in to be heard.
+! browse.inside start.inside
 
 # panel.browser-filters
 title: Filters of the browser

@@ -1804,7 +1804,9 @@ impl Studio {
         let cell = self.live.grab.is_some_and(|g| {
             g.moved && matches!(g.part, launch::Part::Cell(..) | launch::Part::Scene(_))
         });
-        let found = self.browser.carry.as_ref().is_some_and(|c| c.begun);
+        let inside = self.browser.inside.as_ref();
+        let found = self.browser.carry.as_ref().is_some_and(|c| c.begun)
+            || inside.is_some_and(|i| i.carried().is_some());
         cell || found
             || self.drag.as_ref().is_some_and(clip)
             || self.drag.is_none() && self.arrange.carries_row()
@@ -1814,7 +1816,8 @@ impl Studio {
     /// window or in another, if what is dragged can be let go there.
     fn over(&self, w: usize, x: f32, y: f32) -> Option<(usize, usize, f32, f32)> {
         let takes = |w: usize, p: usize| {
-            if self.browser.carry.is_some() {
+            let inside = self.browser.inside.as_ref();
+            if self.browser.carry.is_some() || inside.is_some_and(|i| i.carried().is_some()) {
                 // It says by itself what it can be put on.
                 return true;
             }

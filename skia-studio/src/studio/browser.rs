@@ -26,6 +26,8 @@ use std::{
 };
 #[path = "browser/hear.rs"]
 mod hear;
+#[path = "browser/inside.rs"]
+pub mod inside;
 #[path = "browser/keep.rs"]
 pub mod keep;
 #[path = "browser/slots.rs"]
@@ -35,6 +37,9 @@ mod take;
 #[cfg(test)]
 #[path = "browser/tests.rs"]
 pub mod tests;
+#[cfg(test)]
+#[path = "browser/inside_tests.rs"]
+mod inside_tests;
 pub use keep::Form;
 pub use take::{Goal, Target};
 
@@ -103,6 +108,8 @@ pub enum Part {
     /// A result, by its place in view, and the star at its end.
     Row(u16),
     Star(u16),
+    /// Look into the project of a row.
+    Look(u16),
     /// The scroll bar beside the results.
     Bar,
     Do(Key),
@@ -114,7 +121,11 @@ impl Part {
     /// The action that a button stands for.
     pub(super) fn command(self) -> Option<&'static str> {
         let Self::Do(k) = self else {
-            return matches!(self, Self::Star(_)).then_some("browse.favorite");
+            return match self {
+                Self::Star(_) => Some("browse.favorite"),
+                Self::Look(_) => Some("browse.inside"),
+                _ => None,
+            };
         };
         Some(match k {
             Key::Move(d) if d < 0 => "browse.up",
@@ -147,6 +158,7 @@ impl Part {
             Key::Search => "browse.search",
             Key::Collect => "browse.collect",
             Key::Delete => "browse.delete",
+            Key::Inside => "browse.inside",
         })
     }
 }
@@ -178,6 +190,8 @@ pub enum Key {
     Search,
     Collect,
     Delete,
+    /// Look into a project.
+    Inside,
 }
 /// The place behind the ten columns.
 pub const RESULTS: usize = Facet::ALL.len();
@@ -214,6 +228,8 @@ pub struct Browser {
     pub goal: Option<Goal>,
     pub form: Option<Form>,
     pub carry: Option<Carry>,
+    /// The project that is looked into, in the place of the results.
+    pub inside: Option<inside::Inside>,
     /// Asked twice before a file is deleted.
     sure: Option<String>,
     pub(super) book: Arc<Book>,
@@ -270,6 +286,7 @@ impl Default for Browser {
             goal: None,
             form: None,
             carry: None,
+            inside: None,
             sure: None,
             book: Default::default(),
             notes: None,
@@ -364,6 +381,7 @@ impl Browser {
             || self.take.active()
             || self.hear.active()
             || self.keep.active()
+            || self.inside.as_ref().is_some_and(inside::Inside::active)
     }
 }
 impl Drop for Browser {
@@ -589,6 +607,9 @@ impl Studio {
         if let Some(form) = &b.form {
             return Part::Input(form.at as u8);
         }
+        if let Some(i) = &b.inside {
+            return Part::Row(i.at.saturating_sub(i.top) as u16);
+        }
         if b.focus < RESULTS {
             let (at, top) = b.values[b.focus];
             return match b.column(b.focus).is_empty() {
@@ -670,6 +691,9 @@ impl Studio {
         if let Some(g) = &goal {
             g.narrow(&mut b.filter);
         }
+        if goal.is_some() {
+            b.inside = None;
+        }
         b.goal = goal;
         b.fresh = !b.filter.text.is_empty();
         self.browser_ask();
@@ -687,6 +711,7 @@ impl Studio {
             (b.at, b.top, b.stay) = (0, 0, None);
         }
         (b.shown, b.keys, b.goal, b.carry) = (None, false, None, None);
+        b.inside = None;
         self.status = "Browser closed".into();
         Ok(())
     }
@@ -697,6 +722,7 @@ impl Studio {
         self.browser.take.forget();
         self.browser.form = None;
         self.browser.carry = None;
+        self.inside_forget();
         if self.browser.shown == Some(Place::Popup) {
             self.browser.shown = None;
         }
@@ -784,6 +810,7 @@ impl Studio {
         self.keep_tick()?;
         self.hear_tick();
         self.slots_tick();
+        self.inside_tick()?;
         self.take_ready()?;
         kept
     }
@@ -828,6 +855,10 @@ impl Studio {
         ensure!(
             self.browser.form.is_none(),
             "Finish what is being typed in the browser first"
+        );
+        ensure!(
+            self.browser.inside.is_none(),
+            "The browser shows what is in a project. Go back to the results first"
         );
         if self.browser.shown.is_none() {
             self.browser_show(Place::Panel, None)?;
@@ -895,6 +926,10 @@ impl Studio {
             return Ok(());
         }
         self.browser.far = false;
+        if self.browser.inside.is_some() {
+            self.inside_type(text);
+            return Ok(());
+        }
         let before = self.browser.filter.text.clone();
         if std::mem::take(&mut self.browser.fresh) {
             self.browser.filter.text.clear();
@@ -913,6 +948,9 @@ impl Studio {
         }
         ensure!(self.browser.shown.is_some(), "Open the browser first");
         self.browser.far = false;
+        if self.browser.inside.is_some() && self.inside_key(k)? {
+            return Ok(());
+        }
         let fresh = std::mem::take(&mut self.browser.fresh);
         let page = self.browser_shown_rows().max(2) as i32 - 1;
         let columns = self.browser.focus < RESULTS;
@@ -1033,6 +1071,7 @@ impl Studio {
             Key::Collect => return self.collect_open(),
             Key::Delete if columns && self.browser.focus == 0 => return self.collection_delete(),
             Key::Delete => return self.browser_delete(),
+            Key::Inside => return self.browser_inside(),
         }
         Ok(())
     }
@@ -1160,6 +1199,9 @@ impl Studio {
             self.browser.keys = true;
         }
         self.browser.fresh = false;
+        if self.browser.inside.is_some() {
+            return self.inside_press(part, hit, x, y);
+        }
         let twice = Duration::from_millis(400);
         match part {
             Part::Backdrop => return self.browser_key(Key::Close),
@@ -1179,6 +1221,11 @@ impl Studio {
                 let at = self.browser.values[k].1 + n as usize;
                 self.browser.values[k].0 = at;
                 return self.browser_value(k, at);
+            }
+            Part::Look(n) => {
+                self.browser.at = self.browser.top + n as usize;
+                self.browser.focus = RESULTS;
+                return self.browser_inside();
             }
             Part::Star(n) => {
                 self.browser.at = self.browser.top + n as usize;
@@ -1238,7 +1285,7 @@ impl Studio {
     /// True while a result is carried.
     pub(super) fn browser_motion(&mut self, x: f32, y: f32) -> bool {
         let Some(c) = &mut self.browser.carry else {
-            return false;
+            return self.inside_motion(x, y);
         };
         c.at = (x, y);
         c.begun |= (x - c.from.0).abs().max((y - c.from.1).abs()) > 6.;
@@ -1254,7 +1301,7 @@ impl Studio {
     }
     pub(super) fn browser_release(&mut self) -> Result<()> {
         let Some(c) = self.browser.carry.take() else {
-            return Ok(());
+            return self.inside_release();
         };
         if !c.begun {
             return Ok(());
@@ -1267,6 +1314,9 @@ impl Studio {
     /// A right click goes back where a left one goes on.
     pub(super) fn browser_secondary(&mut self, part: Part) -> Result<()> {
         self.browser_takes_keys();
+        if self.browser.form.is_none() && self.browser.inside.is_some() {
+            return self.inside_secondary(part);
+        }
         match part {
             Part::Turn(k, d) => self.form_press(Part::Turn(k, -d)),
             Part::Do(Key::Order(d)) => self.browser_key(Key::Order(-d)),
@@ -1294,6 +1344,10 @@ impl Studio {
             return true;
         }
         let lines = (up * 3.) as i64;
+        if self.browser.inside.is_some() {
+            self.inside_wheel(lines);
+            return true;
+        }
         let to = |top: usize, shown: usize, count: usize| {
             (top as i64 - lines).clamp(0, count.saturating_sub(shown) as i64) as usize
         };

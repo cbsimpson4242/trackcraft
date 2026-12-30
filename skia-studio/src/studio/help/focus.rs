@@ -548,6 +548,7 @@ impl Studio {
             return of_command(i);
         }
         Place::topic(match part {
+            _ if b.inside.is_some() => "page.project-inside",
             B::Column(_) | B::Value(..) => "panel.browser-filters",
             _ if b.goal.is_some() => "page.presets",
             _ if self.browser_over() => "panel.browser-window",

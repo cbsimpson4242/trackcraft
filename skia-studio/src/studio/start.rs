@@ -43,6 +43,7 @@ pub enum Part {
     Pin(u16),
     Find(u16),
     Folder(u16),
+    Inside(u16),
     Remove(u16),
     Do(Key),
 }
@@ -62,6 +63,8 @@ pub enum Key {
     Restore,
     Find,
     Folder,
+    /// Look into it in the browser.
+    Inside,
     Sort,
     Again,
     AddFolder,
@@ -76,6 +79,7 @@ impl Part {
             Self::Pin(_) => "start.pin",
             Self::Find(_) => "start.find",
             Self::Folder(_) => "start.folder",
+            Self::Inside(_) => "start.inside",
             Self::Remove(_) => "start.remove",
             Self::Do(k) => match k {
                 Key::Sort => "start.sort",
@@ -405,6 +409,7 @@ impl Studio {
             Part::Pin(n) => (row(self, n), Key::Pin),
             Part::Find(n) => (row(self, n), Key::Find),
             Part::Folder(n) => (row(self, n), Key::Folder),
+            Part::Inside(n) => (row(self, n), Key::Inside),
             Part::Remove(n) => (row(self, n), Key::Remove),
         };
         self.front.at = Some(at);
@@ -540,6 +545,12 @@ impl Studio {
             }
             Key::Find => return self.start_find(),
             Key::Folder => return self.start_folder(),
+            Key::Inside => {
+                let path = self.start_file()?;
+                ensure!(path.is_file(), "This project is not there. Find it first");
+                self.start_leave()?;
+                return self.inside_open(path);
+            }
             Key::Sort => {
                 let s = &mut self.shelf.settings;
                 s.order = match s.order {

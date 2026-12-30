@@ -31,7 +31,7 @@ const CARD: f32 = 148.;
 const CARD_HIGH: f32 = 40.;
 const COPY: f32 = 186.;
 /// Buttons at the end of a row.
-const TOOLS: [(&str, f32); 2] = [("Folder", 48.), ("Remove", 54.)];
+const TOOLS: [(&str, f32); 3] = [("Inside", 46.), ("Folder", 48.), ("Remove", 54.)];
 
 /// Where the columns of the list begin, from the left edge. The comment takes
 /// what is left.
@@ -317,7 +317,8 @@ fn row(
     let mut end = c.tools;
     for (k, (label, bw)) in TOOLS.iter().enumerate() {
         let part = match k {
-            0 => Part::Folder(n as u16),
+            0 => Part::Inside(n as u16),
+            1 => Part::Folder(n as u16),
             _ => Part::Remove(n as u16),
         };
         text_button(d, v, part, (end, y, *bw, h), label, on);

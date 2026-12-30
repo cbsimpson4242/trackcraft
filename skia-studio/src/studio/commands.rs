@@ -676,6 +676,7 @@ fn browser(r: &mut Rows) {
     add("browse.sort-back", &["Alt+Shift+O"], "Sort by the one before", "Go back through the ways to sort", |a| a.browser_key(B::Order(-1)));
     add("browse.swap", &["Alt+W"], "Panel or window", "Go from the panel to the window and back", |a| a.browser_key(B::Swap));
     add("browse.delete", &["Alt+Delete"], "Delete preset or collection", "Delete your own preset from disk, or the chosen collection. It asks first", |a| a.browser_key(B::Delete));
+    add("browse.inside", &["Alt+I"], "Look into project", "List the tracks, buses, scenes and clips of the chosen project, to bring some of them in", |a| a.browser_key(B::Inside));
     let mut held = |id: &'static str, keys: &[&str], name, about, run: fn(&mut Studio) -> Result<()>| {
         r.add(id, keys, name, about, Run::Call(run)).repeats();
     };

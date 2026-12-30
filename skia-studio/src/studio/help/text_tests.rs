@@ -638,6 +638,8 @@ fn drawn() -> String {
         include_str!("../wires.rs"),
         include_str!("../browser/keep.rs"),
         include_str!("../../workspace/browser.rs"),
+        include_str!("../../workspace/inside.rs"),
+        include_str!("../browser/inside.rs"),
         include_str!("../../workspace/start.rs"),
         include_str!("../../workspace/templates.rs"),
         include_str!("../templates.rs"),

@@ -668,6 +668,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "preset.replace",
         "browse.use",
         "browse.delete",
+        "browse.inside",
+        "start.inside",
         "browser.popup",
         "plugin.reload",
         "engine.reset",

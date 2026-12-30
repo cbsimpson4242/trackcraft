@@ -23,6 +23,7 @@ pub(super) fn start(r: &mut Rows) {
     add("start.pin", &["Alt+P"], "Pin project", "Keep the project at the top of the list, or let it go again", |a| a.start_key(S::Pin));
     add("start.find", &["Alt+L"], "Find missing project", "Point at the new place of a project that was moved or renamed", |a| a.start_key(S::Find));
     add("start.folder", &["Alt+F"], "Open folder of project", "Show the folder that the project's file is in", |a| a.start_key(S::Folder));
+    add("start.inside", &["Alt+I"], "Look into project from start page", "Go back to the open project, with the tracks, scenes and clips of the chosen one in the browser, to bring some of them in", |a| a.start_key(S::Inside));
     add("start.remove", &["Alt+Delete"], "Take project off the list", "It is no longer listed here. The file stays", |a| a.start_key(S::Remove));
     add("start.restore", &["Alt+Z"], "List removed projects again", "Bring everything back that was taken off the list", |a| a.start_key(S::Restore));
     add("start.sort", &["Alt+O"], "Sort projects", "By date, the latest first, or by name", |a| a.start_key(S::Sort));

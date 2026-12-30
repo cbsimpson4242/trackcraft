@@ -754,7 +754,7 @@ impl Studio {
         });
     }
     /// The window has done its work. The panel stays.
-    fn browser_done(&mut self) -> Result<()> {
+    pub(super) fn browser_done(&mut self) -> Result<()> {
         if self.browser.shown == Some(Place::Popup) {
             self.browser_close()?;
         }

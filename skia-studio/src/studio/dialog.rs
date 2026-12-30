@@ -16,6 +16,8 @@ pub enum Purpose {
     NewTrack,
     /// Let new ones of a kind begin like this one.
     Usual(session::catalog::usual::Kind, newtracks::Source),
+    /// Bring buses of another project along, or leave them out.
+    Bring,
 }
 impl Purpose {
     /// The help topic about it.
@@ -23,6 +25,7 @@ impl Purpose {
         match self {
             Self::Template | Self::About(_) => "page.templates",
             Self::NewTrack | Self::Usual(..) => "page.new-tracks",
+            Self::Bring => "page.project-inside",
         }
     }
 }
@@ -246,6 +249,7 @@ impl Studio {
             Purpose::About(path) => self.template_told(&path, &mut f),
             Purpose::NewTrack => self.new_done(&f),
             Purpose::Usual(kind, source) => self.usual_done(kind, source, &f),
+            Purpose::Bring => self.inside_done(&f),
         };
         match done {
             Ok(true) => Ok(()),

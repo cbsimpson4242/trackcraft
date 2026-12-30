@@ -190,7 +190,7 @@ impl Stage {
         s.conform()?;
         Ok(s.tracks[0].lane.clips[0].len)
     }
-    fn show(mut s: Session, from: u64, frames: u64) -> Show {
+    pub(super) fn show(mut s: Session, from: u64, frames: u64) -> Show {
         // Nothing outside the program plays along.
         for t in &mut s.tracks {
             t.lane.midi.output = None;
@@ -356,7 +356,7 @@ impl Studio {
             Ok(Stage::show(s, stage.at, len + TAIL))
         })
     }
-    fn hear(
+    pub(super) fn hear(
         &mut self,
         name: String,
         make: impl FnOnce() -> Result<Show> + Send + 'static,
