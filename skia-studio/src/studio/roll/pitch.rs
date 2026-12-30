@@ -8,6 +8,7 @@
 //! waves along a note, and with Alt a straight line in their place.
 use super::super::tools::Tool;
 use super::*;
+use crate::audio::exact::Exact;
 use crate::session::expression::MAX_POINTS;
 
 /// What pitch goes to while it is drawn.
@@ -151,7 +152,7 @@ fn waved(old: &[Point], (a, b): (u16, u16), waves: f64, depth: u16) -> (Vec<Poin
         for k in 1..=count {
             let at = k as f64 / (waves * per);
             let t = a + ((b - a) as f64 * at).round() as u16;
-            let turn = (k as f64 / per * std::f64::consts::TAU).sin() as f32;
+            let turn = (k as f64 / per * std::f64::consts::TAU).xsin() as f32;
             let v = read(old, t) + turn * f32::from(depth);
             if t < b {
                 out.push((t, Lane::Pitch.fit(v)));

@@ -1590,4 +1590,4 @@ fn rack_of(s: &mut Session, lane: Lane) -> Result<Rack<'_>> {
 mod tests;
 #[cfg(test)]
 #[path = "size_tests.rs"]
-mod size_tests;
+pub(super) mod size_tests;

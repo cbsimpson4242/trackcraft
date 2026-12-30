@@ -6,6 +6,7 @@ use super::{
     fft::{hann, Fft},
     RATE,
 };
+use crate::audio::exact::Exact;
 
 /// Frames that one look takes, half of them ahead of its moment.
 pub const REACH: usize = 1 << 14;
@@ -32,7 +33,7 @@ impl Default for Keys {
 }
 /// Pitch of a key, or of a place between two.
 fn hertz(key: f32) -> f32 {
-    440. * ((key - 69.) / 12.).exp2()
+    440. * ((key - 69.) / 12.).xexp2()
 }
 impl Keys {
     /// `frames` are `REACH` interleaved ones. A sine at full scale gives 255 on
@@ -62,7 +63,7 @@ impl Keys {
             for key in first..end {
                 let at = |by: f32| hertz(f32::from(key) + by) / bin;
                 let power = between(&self.power[..=n / 2], at(-0.5), at(0.5));
-                let level = 10. * power.max(1e-14).log10();
+                let level = 10. * power.max(1e-14).xlog10();
                 out[usize::from(key)] = ((1. + level / RANGE).clamp(0., 1.) * 255.) as u8;
             }
             first = end;
@@ -91,7 +92,7 @@ mod tests {
     fn sine(all: &[(f32, f32)], right: bool) -> Vec<f32> {
         let wave = |i: usize| {
             let t = i as f32 / RATE;
-            let part = |(key, level): &(f32, f32)| (std::f32::consts::TAU * hertz(*key) * t).sin() * level;
+            let part = |(key, level): &(f32, f32)| (std::f32::consts::TAU * hertz(*key) * t).xsin() * level;
             all.iter().map(part).sum::<f32>()
         };
         (0..REACH)

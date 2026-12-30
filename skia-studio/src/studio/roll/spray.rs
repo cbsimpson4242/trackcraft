@@ -3,6 +3,7 @@
 //! worked out from a seed and from where the stroke began, so the same stroke
 //! is the same notes every time. `studio/tools/spray.rs` does this for clips.
 use super::*;
+use crate::audio::exact::Exact;
 use crate::session::notefx::hash;
 
 /// Settings of the tool, for notes and for clips.
@@ -82,7 +83,7 @@ impl Way {
     /// Places on the way to here, with their numbers.
     pub fn to(&mut self, at: (f64, f64)) -> Vec<(u32, f64, f64)> {
         let (dx, dy) = (at.0 - self.last.0, at.1 - self.last.1);
-        let long = dx.hypot(dy / ROWS);
+        let long = dx.xhypot(dy / ROWS);
         let mut out = vec![];
         while self.left <= long && self.count < MAX_NOTES as u32 {
             let t = if long > 0. { self.left / long } else { 0. };

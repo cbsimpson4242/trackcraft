@@ -970,7 +970,7 @@ fn every_tool_has_a_row_and_says_what_it_does() {
         let value = r.desk_value(i.act);
         assert_eq!(
             value.is_empty(),
-            i.look == desk::Look::Do && i.act != Act::GhostTracks,
+            i.look == desk::Look::Do && !matches!(i.act, Act::GhostTracks | Act::BehindTrack),
             "{}",
             i.id
         );

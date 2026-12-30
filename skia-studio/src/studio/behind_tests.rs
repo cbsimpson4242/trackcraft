@@ -2,11 +2,13 @@
 //! Sound behind the notes, against recordings whose tones and times are known.
 use super::super::super::{
     commands,
+    mixer::size_tests::frame,
     shell_tests::*,
     tools::tests::{all_looks, bytes, in_roll, nothing, BAR, BEAT, KEYS},
 };
 use super::*;
 use crate::{
+    paint,
     session::{notefx::Groove, tempo, Bpm, PPQ},
     theme::{self, Theme, *},
 };
@@ -304,14 +306,13 @@ fn drawing_stays_quick_with_a_picture_behind_the_notes() -> Result<()> {
         })
         .collect();
     a.now.id += 1;
+    let fonts = paint::Fonts::new()?;
     let time = |a: &mut Studio, kind: Kind| -> Result<f64> {
         a.midi.roll.tools.look.behind.kind = kind;
         done(a)?;
         let mut best = f64::MAX;
         for _ in 0..12 {
-            let t = Instant::now();
-            look(a, (1920, 1080));
-            best = best.min(t.elapsed().as_secs_f64() * 1000.);
+            best = best.min(frame(a, &fonts)?);
         }
         Ok(best)
     };

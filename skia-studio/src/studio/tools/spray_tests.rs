@@ -17,7 +17,14 @@ fn ready() -> Result<Studio> {
 }
 fn stroke(a: &mut Studio, from: (u64, usize), to: (u64, usize)) -> Result<()> {
     let (p, q) = (at(a, from.0, from.1), at(a, to.0, to.1));
-    drag(a, p, q)
+    a.press(p.0, p.1)?;
+    for k in 1..=4 {
+        // The program goes on between two moves of the pointer.
+        a.tick()?;
+        let t = k as f32 / 4.;
+        a.motion(p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+    }
+    a.release()
 }
 
 #[test]
@@ -40,6 +47,17 @@ fn a_stroke_is_one_step_and_the_same_every_time() -> Result<()> {
     a.pick_clips(vec![(BASS, 0)]);
     stroke(&mut a, (4 * BAR, BASS), (7 * BAR - BEAT, BASS))?;
     assert_ne!((spans(&a, BASS), heard(&a, BASS)), first, "another seed");
+    Ok(())
+}
+
+#[test]
+fn a_stroke_of_any_tool_goes_on_while_pictures_are_drawn() -> Result<()> {
+    for tool in [Tool::Knife, Tool::Eraser, Tool::Spray] {
+        let mut a = ready()?;
+        a.tool_pick(Editor::Arrange, tool)?;
+        see(&mut a);
+        once(&mut a, tool.name(), |a| stroke(a, (BEAT, KEYS), (BEAT, SOUND)))?;
+    }
     Ok(())
 }
 
