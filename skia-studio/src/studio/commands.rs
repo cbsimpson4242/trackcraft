@@ -923,6 +923,7 @@ fn bounces(r: &mut Rows) {
     r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Write what leaves the master to a file while the transport runs, or stop doing it", Call(Studio::master_toggle));
     r.add("master.add", &["Ctrl+Alt+Shift+A"], "Add recording of the master", "Put the last recording of the master on a new muted track", Call(Studio::master_add))
         .when(Studio::master_add_refusal);
+    r.add("master.begin", &[], "Recordings of the master begin", "With the transport, or with the first sound that is heard", Call(Studio::master_begin));
 }
 #[rustfmt::skip]
 fn views(r: &mut Rows) {

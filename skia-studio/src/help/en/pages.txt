@@ -284,6 +284,7 @@ What a [device.Receiver|receiver] or a [notefx.Receiver|note receiver] brings is
 Notes cannot be taken from audio. If other tracks follow the notes of a track, it is not replaced; the program says so. Bounce it to a new track, and the old one goes on giving its notes.
 ## Recording the master
 While “Record master” is on, every run of the transport writes what leaves the master to a file, with all that you do by hand. This also works while you launch clips. “Add recording” puts the last one on a new muted track, at the place where it began.
+“Files begin” with Play, or with the first sound: then the silence ahead of it is left out, so you can switch the recording on, start the transport and take your time. Silence alone makes no file. “Add recording” puts the whole run into the project either way, so that it is in its place.
 Only the master is recorded. The cue, previews, the metronome and tracks with an output of their own are not in it.
 The files have the format that is chosen here: WAV, AIFF or one of the others.
 ! bounce.*
