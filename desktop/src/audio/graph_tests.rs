@@ -530,7 +530,7 @@ pub(super) fn song(seed: u64) -> Result<Session> {
         desk(d, &mut s, plain);
     }
     // With numbers of their own, so that all of the rest is as it was.
-    if !plain && seed % 3 != 0 {
+    if !plain && !seed.is_multiple_of(3) {
         marks::types(&mut Dice::new(seed + 11_000), &mut s)?;
     }
     Ok(s)
