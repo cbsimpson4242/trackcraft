@@ -151,6 +151,7 @@ fn launched_rounds_hear_the_chord_of_the_song_they_play_over() -> Result<()> {
             cycle: 0,
             straight: false,
             song,
+            pass: 0,
         });
         let mut out = vec![];
         pass.advance(900_000, |c| {

@@ -614,6 +614,15 @@ impl Studio {
                     ),
                     tool("Random choices", "Project seed", s.play.seed, false),
                     tool("Random choices", "New track seed", self.fx_seed(), false),
+                    tool(
+                        "Random choices",
+                        "New dice",
+                        match self.dice_song_refusal() {
+                            None => "For all ranges",
+                            Some(_) => "No ranges",
+                        },
+                        false,
+                    ),
                 ]
             }
             Page::Library => {
@@ -1301,6 +1310,7 @@ impl Studio {
                 });
             }
             13 => return self.fx_reseed(d),
+            14 => return self.dice_song(),
             _ => {}
         }
         self.change(|s, track, clip| {

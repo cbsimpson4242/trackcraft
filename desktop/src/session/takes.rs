@@ -420,9 +420,9 @@ impl Takes {
                 });
                 let Some(own) = own else { continue };
                 let begun = own.points.first().is_some_and(|p| p.at <= a);
-                if let Some(v) = automation::value(&own.points, a).filter(|_| begun) {
+                if let Some(p) = automation::dice::here(&own.points, a).filter(|_| begun) {
                     let shape = automation::Shape::Hold;
-                    line.points.push(Point::new(a, v, shape));
+                    line.points.push(Point { shape, ..p });
                 }
                 let inside = own.points.iter().filter(|p| a < p.at && p.at < b);
                 line.points.extend(inside);

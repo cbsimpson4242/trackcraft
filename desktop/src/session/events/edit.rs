@@ -739,7 +739,7 @@ impl Session {
                         e.curves.push(automation::Curve {
                             param: param.clone(),
                             label: String::new(),
-                            points: points.clone(),
+                            points: points.iter().map(|p| p.plain()).collect(),
                         });
                     }
                 });

@@ -221,6 +221,7 @@ fn the_scale_effect_follows_the_key_of_the_project() -> Result<()> {
         cycle: 0,
         straight: false,
         song: Song { at, lap, from: 0 },
+        pass: 0,
     };
     let keys = |v: Vec<(u64, u8)>| v.into_iter().map(|k| k.1).collect::<Vec<_>>();
     // Its own key, up from what does not belong.

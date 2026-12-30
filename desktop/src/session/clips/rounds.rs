@@ -6,7 +6,7 @@
 //! automation. Those have their points in the first round. What lies behind the
 //! end of the loop is hidden and kept.
 use super::{laid::Path, *};
-use crate::audio::automation::{Curve, Point};
+use crate::audio::automation::{dice::Pass, Curve, Point};
 use crate::session::events::Turn;
 
 /// The way of one clip.
@@ -81,6 +81,14 @@ impl Cycle<'_> {
                 0 => x.min(t.end() - 1),
                 n => (x - (t.begins(n) - t.from)).min(t.end() - 1),
             },
+        }
+    }
+    /// The round that a frame of the source is in.
+    pub fn number(&self, x: u64) -> u64 {
+        match self {
+            Self::Once => 0,
+            Self::Notes(path, swing) => path.fold(path.axis.whole(x, *swing)).1,
+            Self::Events(t) => t.round(x),
         }
     }
     /// Where a frame of the first round is in another one.
@@ -220,6 +228,7 @@ impl Cycle<'_> {
             for p in &mut inner {
                 p.at = self.place(r, p.at);
             }
+            auto::dice::on_pass(&mut inner, Pass::round(r.number));
             // The last value of a round is there to its end.
             if let Some(p) = inner.last_mut().filter(|p| p.at + 1 < r.to) {
                 let held = Point { at: r.to - 1, ..*p };
@@ -238,7 +247,10 @@ impl Cycle<'_> {
         if !self.repeats() {
             return;
         }
-        points.iter_mut().for_each(|p| p.at = self.fold(p.at));
+        for p in points.iter_mut() {
+            *p = p.on(Pass::round(self.number(p.at)).less());
+            p.at = self.fold(p.at);
+        }
         points.sort_by_key(|p| p.at);
         auto::keep_last(points);
     }

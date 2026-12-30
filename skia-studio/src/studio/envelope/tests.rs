@@ -199,8 +199,9 @@ fn every_control_takes_focus_and_both_directions() -> Result<()> {
         } else {
             a.adjust_at(5., 5., d)
         };
-        // Only learning needs something that is not here.
-        assert!(r.is_ok() || c == Control::Learn, "{c:?} {d}: {r:?}");
+        // Only learning and new dice need something that is not here.
+        let lacks = matches!(c, Control::Learn | Control::Dice);
+        assert!(r.is_ok() || lacks, "{c:?} {d}: {r:?}");
         a.release()?;
         a.curve_refresh();
         a.envelope.finder = None;
@@ -885,3 +886,6 @@ fn an_s_is_one_of_the_shapes_to_choose() -> Result<()> {
     assert_eq!(first, Shape::Smooth(0.5, 0., 1.));
     Ok(())
 }
+
+#[path = "dice_tests.rs"]
+mod dice_tests;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Stem types with their trims, routes that go around the ends of a setting and
-//! drawn curves with all the points there can be, for songs made up at random.
+//! Stem types with their trims, routes that go around the ends of a setting,
+//! drawn curves with all the points there can be and points with random ranges,
+//! for songs made up at random.
 //! Each takes numbers of its own, so that the rest of a song is the same with
 //! and without it.
 use super::*;
@@ -68,6 +69,53 @@ pub(super) fn circles(d: &mut Dice, s: &mut Session) -> Result<()> {
         for r in all.list.iter_mut().flat_map(|m| &mut m.routes) {
             r.around = modulation::round::meets(&r.to);
         }
+    }
+    Ok(())
+}
+/// Random ranges for half of the points of all curves and of all notes, and a
+/// seed for them.
+pub(super) fn ranges(d: &mut Dice, s: &mut Session) -> Result<()> {
+    s.play.seed = d.next() as u32;
+    let mut owners: Vec<Owner> = (0..s.tracks.len()).map(Owner::Track).collect();
+    owners.extend(s.routing.buses.iter().map(|b| Owner::Bus(b.id)));
+    owners.push(Owner::PROJECT);
+    let roll = |d: &mut Dice, points: &mut Vec<Point>| {
+        for p in points.iter_mut() {
+            if d.one(2) {
+                *p = p.ranged(0.01 + d.real() * 0.4, d.next() as u32);
+            }
+        }
+    };
+    for owner in owners {
+        let all: Vec<_> = automation::curves(s, owner).iter().map(|c| c.param.clone()).collect();
+        for param in all {
+            // Automation clips keep curves of their own.
+            if param == automation::Param::Tempo || s.held(owner, &param).is_some() {
+                continue;
+            }
+            let mut points = automation::points(s, owner, &param).unwrap_or_default();
+            roll(d, &mut points);
+            automation::store(s, owner, &param, points)?;
+        }
+    }
+    let bend = |d: &mut Dice, n: &mut session::Note| {
+        for lane in Lane::ALL {
+            let points = n.expression.points(lane);
+            if points.is_empty() {
+                continue;
+            }
+            // A little of the pitch goes a long way.
+            let most = lane.widest() as usize / if lane == Lane::Pitch { 40 } else { 2 };
+            let points = points.into_iter().map(|p| (p, d.of(most) as i16)).collect();
+            n.expression.curves = n.expression.curves.with_ranges(lane, points);
+        }
+    };
+    for t in &mut s.tracks {
+        for c in t.lane.all_clips_mut() {
+            c.curves.iter_mut().for_each(|c| roll(d, &mut c.points));
+        }
+        let notes = t.lane.sequence.iter_mut().flat_map(|q| &mut q.notes);
+        notes.for_each(|n| bend(d, n));
     }
     Ok(())
 }

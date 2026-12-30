@@ -7,7 +7,10 @@ use super::{
     notefx::{Part, Plan, Song, Turn},
     *,
 };
-use crate::audio::{automation, Launch};
+use crate::audio::{
+    automation::{self, dice, dice::Pass},
+    Launch,
+};
 use std::{
     borrow::Cow,
 };
@@ -1220,15 +1223,21 @@ impl Place {
                 cycle: round.cycle,
                 song: None,
                 hush: None,
+                pass: 0,
             },
             straight: c.straight,
         }
     }
+    /// The same in a launch that began there, or in that lap.
+    fn on(mut self, pass: Pass) -> Self {
+        self.turn.pass = Pass::of(self.turn.pass).and(pass).key();
+        self
+    }
     fn same_play(&self, other: &Self) -> bool {
         self.start.abs_diff(other.start) <= 1
             && self.turn.to.abs_diff(other.turn.to) <= 1
-            && (self.turn.from, self.turn.cycle, self.straight)
-                == (other.turn.from, other.turn.cycle, other.straight)
+            && (self.turn.from, self.turn.cycle, self.straight, self.turn.pass)
+                == (other.turn.from, other.turn.cycle, other.straight, other.turn.pass)
     }
     /// Everything of it is silent from performance frame `at` on.
     fn hush(&mut self, at: u64) {
@@ -1243,6 +1252,8 @@ struct Score {
     /// The loop the timeline ran in, if some notes ask where in the song they
     /// are. Later laps must not count as later bars.
     lap: Option<Lap>,
+    /// Whether ranges of its notes are thrown anew on every pass.
+    random: bool,
     /// One for each clip.
     heard: Vec<Option<Place>>,
     /// Clips before this one were already cut off by a loop wrap.
@@ -1271,12 +1282,20 @@ impl Score {
                 plan.tail() + ring
             },
             lap: lap.filter(|_| plan.fills()),
+            random: plan.random(),
             heard: vec![],
             settled: 0,
         }))
     }
+    /// A pass matters to nobody without ranges.
+    fn own(&self, mut place: Place) -> Place {
+        if !self.random {
+            place.turn.pass = 0;
+        }
+        place
+    }
     fn add(&mut self, place: Option<Place>) {
-        let mut place = place;
+        let mut place = place.map(|p| self.own(p));
         if let (Some(p), Some(lap)) = (&mut place, self.lap) {
             let end = p.start + (p.turn.to - p.turn.from) as i64;
             if end > lap.to as i64 {
@@ -1292,6 +1311,7 @@ impl Score {
         let Some(last) = self.heard.iter().rev().flatten().next().copied() else {
             return;
         };
+        let by = &self.own(*by);
         if ends(&last) > at as i64 + 1 && !last.same_play(by) {
             let all = self.heard.iter_mut().rev().flatten();
             all.take_while(|p| p.same_play(&last))
@@ -1337,8 +1357,8 @@ fn mark(clips: &mut [Clip], heard: &[Option<Place>]) {
 enum Heard {
     Arrangement,
     Silence,
-    /// The last one is the tempo it keeps.
-    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm),
+    /// The last ones are the tempo it keeps, and where it was launched first.
+    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm, u64),
 }
 impl Heard {
     fn of(e: &Launch, lane: &Lane) -> Result<Self> {
@@ -1355,7 +1375,7 @@ impl Heard {
         };
         let motion = Motion::new(clip, e.bpm);
         let from = (e.from, e.open, e.cycle);
-        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm))
+        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm, e.first))
     }
     /// Clips that play frames `a..b`. `since` is when this began to sound.
     /// `places` tell for each original clip which play of its notes it is.
@@ -1379,14 +1399,18 @@ impl Heard {
                 Ok(())
             }
             Self::Silence => Ok(()),
-            Self::Clip(c, motion, from, bpm) => {
-                let mut add = |part: Clip, place| {
+            Self::Clip(c, motion, from, bpm, first) => {
+                let mut add = |part: Clip, place: Option<Place>| {
                     // Copies of the clip in the slot, which goes on without them.
                     let mut part = part.unlinked();
                     if c.notes.is_some() {
                         part.called_like(c);
                     }
-                    add(part, place)
+                    // Its dice fall as they did in that round of that launch.
+                    let round = motion.turn((from.0, from.0, 0), part.start - since);
+                    let pass = Pass::time(since).and(Pass::turn(round.cycle as u64));
+                    dice::curves_on(&mut part.curves, pass);
+                    add(part, place.map(|p| p.on(Pass::time(*first))))
                 };
                 pieces(c, motion, *from, a, a - since, b - a, keys, Some((ground, *bpm)), &mut add)
             }
@@ -1490,9 +1514,10 @@ impl Session {
                             let begin = if k == 0 { 0 } else { lap.from };
                             let mut c = c.slice(begin, lap.to)?;
                             c.start += k * lap.len();
+                            dice::curves_on(&mut c.curves, Pass::time(k * lap.len()));
                             let place = place.map(|p| Place {
                                 start: p.start + (k * lap.len()) as i64,
-                                ..p
+                                ..p.on(Pass::time(k * lap.len()))
                             });
                             Some((c.slice(0, end)?, place))
                         })
@@ -1555,10 +1580,11 @@ impl Session {
                 }
                 changed |= !matches!(after, Heard::Arrangement);
                 let before = std::mem::replace(&mut state, after);
-                if let (Heard::Clip(c, motion, from, _), Some(score), true) =
+                if let (Heard::Clip(c, motion, from, ..), Some(score), true) =
                     (&state, &mut score, e.joins)
                 {
                     let by = Place::of_round(c, motion.turn(*from, 0), e.frame);
+                    let by = by.on(Pass::time(e.first));
                     score.replaced(e.frame, &by);
                 }
                 let hard = e.hard || e.frame == 0;

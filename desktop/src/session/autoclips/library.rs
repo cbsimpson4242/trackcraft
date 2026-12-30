@@ -61,6 +61,7 @@ impl Saved {
             pace: self.pace,
             cycle: self.cycle,
             link: 0,
+            turn: 0,
             points: self.points.clone(),
         }
     }

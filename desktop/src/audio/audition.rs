@@ -1005,6 +1005,7 @@ mod tests {
                 cycle: 0,
                 straight: true,
                 song: Default::default(),
+                pass: 0,
             });
             let mut written = vec![];
             pass.advance(150_000, |c| written.push(c));

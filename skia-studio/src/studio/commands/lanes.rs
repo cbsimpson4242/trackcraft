@@ -63,6 +63,8 @@ pub(super) fn register(r: &mut Rows) {
     r.add("lanes.kind-offset", &[], "Lane that moves the value up and down", "Open a relative lane for this setting. Its middle changes nothing", Call(|a| a.strand_kind_here(Some(Layer::Add)))).when(|a| a.strand_kind_refusal(Some(Layer::Add)));
     r.add("lanes.kind-scale", &[], "Lane that scales the value", "Open a relative lane for this setting that takes its value towards zero. Its top changes nothing", Call(|a| a.strand_kind_here(Some(Layer::Scale)))).when(|a| a.strand_kind_refusal(Some(Layer::Scale)));
 
+    r.add("lanes.dice-song", &[], "New dice for the whole song", "Throw every random range of points in the song anew, in curves and in notes", Call(Studio::dice_song)).when(|a| a.dice_song_refusal());
+
     r.section("Arrangement: automation", Context::Arrange, 0);
     r.add("lanes.open", &["Alt+1"], "Automation lanes", "Open the lanes of this track, give them the keys, or hide them", Call(Studio::strand_open_here)).when(some_host);
     r.add("lanes.choose", &["Alt+2"], "Find a setting for a lane", "List everything of this track that can be automated, by where it lives", Call(Studio::strand_choose_here)).when(some_host);
@@ -135,6 +137,11 @@ pub(super) fn register(r: &mut Rows) {
     r.add("lanes.repeat", &["Ctrl+Shift+D"], "Repeat automation", "Type how often to repeat it", Call(|a| a.strand_ask(Ask::Times))).when(|a| a.strand_refusal(Key::Duplicate));
     key!("lanes.reverse", ["X"], "Reverse automation in time", "Turn marked time or the selected points around", Key::Reverse);
     key!("lanes.mirror", ["I"], "Mirror automation values", "Turn values upside down", Key::Mirror);
+    key!("lanes.range-wider", ["Y"], "Wider random range", "Let the selected points land further from their values, each time they are played", Key::Range(1)).repeats();
+    key!("lanes.range-narrower", ["Shift+Y"], "Narrower random range", "Keep the selected points closer to their values, down to no range at all", Key::Range(-1)).repeats();
+    r.add("lanes.range-type", &["Alt+Shift+Enter", "Alt+Shift+Keypad Enter"], "Type a random range", "Type how far the selected points may land from their values", Call(|a| a.strand_ask(Ask::Range))).when(|a| a.strand_refusal(Key::Range(1)));
+    key!("lanes.range-dice", ["E"], "New dice for random ranges", "Throw the selected points anew, those in marked time, or all of the lane", Key::Dice);
+    key!("lanes.range-none", ["Shift+E"], "Remove random ranges", "Let the selected points land on their values again, or all of the lane", Key::NoRange);
     key!("lanes.thin", ["K"], "Thin automation", "Remove points as long as the curve stays within the tolerance", Key::Thin);
 
     r.section("Automation lanes: tools", ctx, 0);

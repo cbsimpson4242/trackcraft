@@ -82,6 +82,7 @@ A lane of a [page.rest|deactivated] device or track is drawn as resting. Its cur
 ! lanes.mark lanes.mark-* lanes.earlier* lanes.later* lanes.copy lanes.cut lanes.paste lanes.duplicate lanes.repeat lanes.grow lanes.shrink lanes.anchor lanes.tilt-* lanes.longer lanes.shorter lanes.reverse lanes.mirror lanes.thin
 ## Tools
 ! lanes.tool lanes.tool-* lanes.use lanes.wave lanes.wave-back lanes.period-* lanes.depth-* lanes.seed lanes.seed-back lanes.looser lanes.closer
+A point can have a [page.random-ranges|random range], and land somewhere else each time.
 ## The lane itself
 ! lanes.up lanes.lower-lane lanes.leave lanes.help lanes.device lanes.taller lanes.down lanes.fold lanes.move-* lanes.remove
 
@@ -99,6 +100,26 @@ A curve lands in the lane of the same setting there. If that lane has a rule of 
 ## New lanes
 “New lanes” under Playing in the settings chooses the rule that a lane begins with when you open it for a setting without a curve.
 ! lanes.rule lanes.rule-*
+
+# page.random-ranges
+title: Random ranges of points
+see: page.lanes, page.automation, page.expression, page.groove, panel.inspector
+A point of an automation curve can have a range. Each time the song passes it, the point lands somewhere inside that range, and the lines to both sides follow. A band around the curve shows where it may be. The points of [page.expression|curves in notes] can have ranges as well: every note that plays throws them once, when it begins.
+What comes out is decided by numbers that the project keeps. So an export sounds like playback, and so does the next export. Going back to a place in the song plays the same values again.
+## Setting one
+- <lanes.range-wider> and <lanes.range-narrower> change the range of the selected points, or of all points in marked time. <lanes.range-type> takes a number, in percent of the whole setting.
+- Hold Ctrl and Alt and drag up or down from a point. The ends of the range of a selected point can be dragged without them.
+- Under “Points” the [panel.inspector|inspector] has the range of all selected points. A number there is for each of them.
+- On the [page.automation|automation page] “Range” does it, or <automation.range-wider> and <automation.range-narrower>.
+- In the piano roll it works in the same way on the chosen points of the expression lane, with <notes.range-wider> and <notes.range-narrower>.
+A range never leads out of the setting: a value beyond its ends stops there. For a setting with steps, one step is the least that makes a difference.
+## New dice
+<lanes.range-dice>, <automation.range-dice> and <notes.range-dice> throw the points again: the ranges stay, and other values come out from then on. <lanes.dice-song> does it for every range in the song. Each of them can be undone.
+## What counts as another pass
+Every round of a clip that loops, of an automation clip that repeats, of a loop in the arrangement and of a clip in the launcher has values of its own. So has every launch. When playback starts or jumps, counting starts over. A copy of a point sounds like the first one until it gets new dice.
+## Where there are none
+The tempo has no ranges, because the length of the song would change with it. Drawn curves in modulators and modules have none either: they are a shape that many notes read at their own speeds, and random modulators do this better. Event curves have none.
+! lanes.range-* lanes.dice-song automation.range-* notes.range-*
 
 # page.events
 title: Events in an audio clip
@@ -220,6 +241,7 @@ Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with 
 title: Expression lanes
 see: page.piano, page.note-detail, page.track-midi, page.modulation
 Curves for single notes: pitch, pressure, timbre, gain and pan, from the beginning of a note to its end. Two notes of a chord can bend in different directions.
+A point can have a [page.random-ranges|random range], so that no two notes are quite alike.
 Select notes, then choose a lane with <notes.lane-next>. Draw in the lane, drag its points, Ctrl+drag to choose several, and right-click to remove one. Keyboards that send expression for every note record these curves by themselves.
 Pressure and timbre do nothing until the instrument or a modulator uses them.
 ! notes.lane-* notes.point-* notes.curve-* notes.pitch-*
@@ -349,6 +371,7 @@ One automation curve on a large graph. A track, a clip and a bus can each have c
 A curve inside a clip moves, repeats and splits with the clip. If the clip loops, the curve is drawn in every round and has its points in the first.
 Click the graph to add a point, and drag it. Shift+drag selects several points, Alt+drag between two points bends the line, and a right click removes a point. To begin from a knob, Alt+click it, or press <go.automate> while it has the focus.
 “Mode” decides what happens when you turn a control during playback. Read only plays the curve. Touch writes while you hold the control. Latch goes on writing until playback stops. Write replaces the curve from the moment playback starts. “Shape” sets how a line goes from one point to the next.
+“Range” lets the selected points land somewhere else each time, and “New dice” throws them again. More is under [page.random-ranges|random ranges].
 “Kind” goes between the curve of the value itself and the [page.relative|relative ones], and “Flatten” makes one curve of them. A curve of a clip has a kind as well.
 ! go.automation go.automate
 ! automation.*

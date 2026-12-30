@@ -40,12 +40,16 @@ use trackcraft_native::dsp::{lowpass, Effect};
 
 #[path = "automation/twins.rs"]
 pub mod twins;
+#[path = "automation/dice.rs"]
+pub mod dice;
 #[path = "automation/merge.rs"]
 mod merge;
 #[path = "automation/relative.rs"]
 pub mod relative;
 #[path = "automation/tempo.rs"]
 pub mod song;
+pub use dice::Dice;
+use dice::{Pass, Throw};
 pub use merge::{merged, merged_clip, soft};
 pub use relative::Layer;
 
@@ -135,10 +139,18 @@ pub struct Point {
     pub value: f32,
     /// The way to the next point.
     pub shape: Shape,
+    /// How far from its value it may land on each pass.
+    pub dice: Dice,
 }
 impl Point {
     pub fn new(at: u64, value: f32, shape: Shape) -> Self {
-        Self { at, value, shape }
+        let dice = Dice::None;
+        Self {
+            at,
+            value,
+            shape,
+            dice,
+        }
     }
 }
 /// Straight lines are by far the most common, and are stored without a shape.
@@ -147,20 +159,28 @@ impl Point {
 enum Wire {
     Line(u64, f32),
     Bent(u64, f32, Shape),
+    Random(u64, f32, Shape, Dice),
 }
 impl From<Wire> for Point {
     fn from(w: Wire) -> Self {
         match w {
             Wire::Line(at, value) => Self::new(at, value, Shape::Linear),
             Wire::Bent(at, value, shape) => Self::new(at, value, shape),
+            Wire::Random(at, value, shape, dice) => Self {
+                at,
+                value,
+                shape,
+                dice,
+            },
         }
     }
 }
 impl From<Point> for Wire {
     fn from(p: Point) -> Self {
-        match p.shape {
-            Shape::Linear => Wire::Line(p.at, p.value),
-            shape => Wire::Bent(p.at, p.value, shape),
+        match (p.shape, p.dice) {
+            (Shape::Linear, Dice::None) => Wire::Line(p.at, p.value),
+            (shape, Dice::None) => Wire::Bent(p.at, p.value, shape),
+            (shape, dice) => Wire::Random(p.at, p.value, shape, dice),
         }
     }
 }
@@ -197,6 +217,7 @@ pub fn valid_points(end: u64, points: &[Point]) -> bool {
             // Range checks also reject NaN.
             p.at <= end
                 && (0. ..=1.).contains(&p.value)
+                && p.dice.valid()
                 && match p.shape {
                     Shape::Curve(c) => (-1. ..=1.).contains(&c),
                     Shape::Smooth(c, from, to) => {
@@ -211,6 +232,7 @@ fn between(a: &Point, b: &Point, frame: u64) -> f32 {
     along(a, b, || (frame - a.at) as f32 / (b.at - a.at) as f32)
 }
 /// The value at a share of the way from one point to the next.
+#[inline]
 fn along(a: &Point, b: &Point, t: impl Fn() -> f32) -> f32 {
     match a.shape {
         Shape::Hold => a.value,
@@ -268,7 +290,7 @@ pub(crate) fn stirs(points: &[Point], (from, to): (u64, u64)) -> bool {
     let first = points.partition_point(|p| p.at <= from).saturating_sub(1);
     let last = points.partition_point(|p| p.at <= to);
     let near = &points[first..(last + 1).min(points.len())];
-    near.iter().any(|p| p.value != near[0].value)
+    near.iter().any(|p| !p.level(&near[0]) || p.dice.some())
 }
 /// Add a point on the curve without changing it. Returns its position.
 pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
@@ -278,8 +300,13 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
     };
     let here = value(points, at)?;
     let mut shape = Shape::Linear;
+    let mut dice = Dice::None;
     if let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| points[j]), points.get(i).copied()) {
         shape = a.shape;
+        if a.dice.some() || b.dice.some() {
+            let one = |p: Point, value| Point { value, ..p }.plain();
+            dice = Dice::between(&a, &b, between(&one(a, 0.), &one(b, 1.), at));
+        }
         if let Shape::Curve(c) = a.shape {
             // Both parts of the curve are curves of the same family.
             let t = (at - a.at) as f32 / (b.at - a.at) as f32;
@@ -299,9 +326,12 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
             shape = part(middle, to);
         }
     } else if let Some(last) = points.last().filter(|_| i > 0) {
-        shape = last.shape;
+        (shape, dice) = (last.shape, last.dice);
+    } else if let Some(first) = points.first() {
+        dice = first.dice;
     }
-    points.insert(i, Point::new(at, here, shape));
+    let here = Point::new(at, here, shape);
+    points.insert(i, Point { dice, ..here });
     Some(i)
 }
 
@@ -2321,11 +2351,11 @@ pub(crate) fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
             Shape::Smooth(c, from, to) => Shape::Smooth(c, 1. - to, 1. - from),
             shape => shape,
         };
-        out.push(Point::new(at, p.value, shape));
+        out.push(Point { at, shape, ..*p });
         // A held value stood before its step and now follows it.
-        let stands = |b: &Point| b.shape == Shape::Hold && b.value != p.value;
+        let stands = |b: &Point| b.shape == Shape::Hold && !b.level(p);
         if let Some(b) = before.filter(|b| stands(b) && f(b.at) > at + 1) {
-            out.push(Point::new(at + 1, b.value, Shape::Hold));
+            out.push(Point { at: at + 1, ..b });
         }
     }
     out.dedup_by_key(|p| p.at);
@@ -2380,7 +2410,9 @@ pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> V
 /// step between them is a held one, so it is crossed softly.
 pub(crate) fn join(points: &mut [Point], next: &[Point]) {
     if let (Some(a), Some(b)) = (points.last_mut(), next.first()) {
-        let step = (a.value - b.value).abs() > STEP;
+        // Dice may make a step of anything.
+        let thrown = a.dice.some() || b.dice.some();
+        let step = (a.value - b.value).abs() > STEP || thrown && !a.level(b);
         a.shape = if step { Shape::Hold } else { Shape::Linear };
     }
 }
@@ -2626,6 +2658,9 @@ fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
         Param::Gain => l.pan_curve.len(),
         _ => l.automation.len(),
     };
+    if dice::diced(points) {
+        return false;
+    }
     // The last point leads nowhere, so its shape only matters on its own.
     let (Some(last), lead) = (points.last(), &points[..points.len().saturating_sub(1)]) else {
         match param {
@@ -2760,6 +2795,7 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
         cut(&mut out, to - 1);
         out.retain(|p| (from..to).contains(&p.at));
         out.iter_mut().for_each(|p| p.at += shift);
+        dice::on_pass(&mut out, Pass::time(shift));
         out
     };
     for owner in owners {
@@ -2776,7 +2812,8 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
             let mine = |w: &&Written| w.owner == owner && w.param == param;
             let hands: Vec<_> = written.iter().filter(mine).collect();
             // One value all the way is the same in every round.
-            if hands.is_empty() && old.iter().all(|p| p.value == old[0].value) {
+            let still = |p: &Point| p.value == old[0].value && !p.dice.some();
+            if hands.is_empty() && old.iter().all(still) {
                 continue;
             }
             let round = |shift: u64| match hands.iter().rev().find(|w| w.shift <= shift) {
@@ -2828,9 +2865,21 @@ pub struct Data {
     own: Option<Vec<Point>>,
     /// The same of what the clips of a track lay over a setting themselves.
     clips: Option<Box<Data>>,
+    /// The seed of the project, if anything here has dice.
+    seed: Option<u32>,
 }
 impl Data {
     pub fn of(s: &Session, owner: Owner, param: &Param) -> Self {
+        let mut out = Self::bare(s, owner, param);
+        if random(s, owner, param) {
+            out.seed = Some(s.play.throws());
+            if let Some(c) = &mut out.clips {
+                c.seed = out.seed;
+            }
+        }
+        out
+    }
+    fn bare(s: &Session, owner: Owner, param: &Param) -> Self {
         let owner = owner.host();
         if let Param::Over(..) = param {
             return Self::over(s, owner, param);
@@ -2881,6 +2930,15 @@ impl Data {
     }
 }
 
+/// Whether a curve of a setting has points with a range, that of its owner or
+/// one of the owner's clips.
+pub fn random(s: &Session, owner: Owner, param: &Param) -> bool {
+    let mine = |c: &Curve| c.param == *param && dice::diced(&c.points);
+    let owner = owner.host();
+    curves(s, owner).iter().any(mine)
+        || track_of(s, owner).is_some_and(|l| played(l).any(|c| c.curves.iter().any(mine)))
+}
+
 /// What a track plays from some moment on, as its lines see it.
 #[derive(Clone)]
 pub(super) enum Scene {
@@ -2926,6 +2984,7 @@ struct Stretch {
     over: bool,
     /// Frame of the curve, minus performance frame.
     off: i64,
+    pass: Pass,
 }
 impl Stretch {
     fn frame(&self, at: u64) -> u64 {
@@ -3193,6 +3252,7 @@ impl Line {
             run,
             over,
             off: -(shift as i64),
+            pass: Pass::time(shift),
         };
         let What::Clip {
             clip,
@@ -3232,6 +3292,7 @@ impl Line {
             run,
             over: false,
             off: at as i64 - first as i64,
+            pass: Pass::time(*began).and(Pass::turn(round.cycle as u64)),
         }
     }
     fn read(&self, s: &Stretch) -> &[Point] {
@@ -3243,7 +3304,7 @@ impl Line {
     }
     /// The value in a stretch, as `exact`.
     fn plainly(&self, s: &Stretch, at: u64) -> f32 {
-        value(self.read(s), s.frame(at)).unwrap_or(self.rest)
+        dice::value_on(self.read(s), s.frame(at), self.throw(s.pass)).unwrap_or(self.rest)
     }
     /// As `soft`, for a performance frame: every step within the curves and
     /// between them is crossed as it will be once they are printed.
@@ -3256,6 +3317,7 @@ impl Line {
         let mut rest = 0.;
         loop {
             let p = self.read(&s);
+            let t = self.throw(s.pass);
             let first = s.frame(s.from);
             let i = p.partition_point(|p| p.at <= s.frame(at.min(s.to - 1)));
             for j in (1..i).rev() {
@@ -3264,7 +3326,7 @@ impl Line {
                     break;
                 }
                 if p[j - 1].shape == Shape::Hold {
-                    rest += (p[j - 1].value - p[j].value) * left(since);
+                    rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * left(since);
                 }
             }
             let since = at - s.from;
@@ -3279,6 +3341,20 @@ impl Line {
             s = before;
         }
     }
+    /// Whoever reads points on some pass.
+    #[inline]
+    fn throw(&self, pass: Pass) -> Throw {
+        let seed = self.data.seed.unwrap_or(0);
+        Throw { seed, pass }
+    }
+    /// The same for a frame of the performance that is read on the timeline.
+    #[inline]
+    fn at_lap(&self, at: i64) -> Throw {
+        match self.data.seed {
+            Some(_) => self.throw(Pass::time(self.ahead(at))),
+            None => Throw::default(),
+        }
+    }
     /// Performance frame of a timeline frame, once something was launched.
     fn moment(&self, frame: i64) -> Option<u64> {
         let on = !self.runs.is_empty();
@@ -3290,11 +3366,14 @@ impl Line {
     }
     /// Timeline frame of a performance frame, in the lap it belongs to.
     fn timeline(&self, at: i64) -> u64 {
-        let shift = match self.wrap {
+        at.wrapping_sub(self.ahead(at) as i64).max(0) as u64
+    }
+    /// How far the performance was ahead of the timeline there.
+    fn ahead(&self, at: i64) -> u64 {
+        match self.wrap {
             Some((wrap, before)) if at < wrap as i64 => before,
             _ => self.shift,
-        };
-        at.wrapping_sub(shift as i64).max(0) as u64
+        }
     }
     /// Hold this value, 0 to 1, until released with None.
     pub fn touch(&mut self, value: Option<f32>) {
@@ -3353,19 +3432,23 @@ impl Line {
         self.seat
     }
     /// The curve alone at a frame, whose last point passed is `i - 1`.
-    fn exact(&self, i: usize, frame: u64) -> f32 {
+    fn exact(&self, i: usize, frame: u64, t: Throw) -> f32 {
         let p = &self.data.points;
         match (i.checked_sub(1).map(|j| &p[j]), p.get(i)) {
-            (Some(a), Some(b)) => between(a, b, frame),
-            (Some(a), None) => a.value,
-            (None, Some(b)) => b.value,
+            (Some(a), Some(b)) => match a.dice.some() || b.dice.some() {
+                true => between(&a.cast(t), &b.cast(t), frame),
+                false => between(a, b, frame),
+            },
+            (Some(a), None) => a.thrown(t),
+            (None, Some(b)) => b.thrown(t),
             (None, None) => self.rest,
         }
     }
     /// As `exact`, crossing held steps over `SOFT` frames. `at` is the frame in
     /// the performance.
     fn soft(&self, i: usize, frame: u64, at: i64) -> f32 {
-        let now = self.exact(i, frame);
+        let t = self.at_lap(at);
+        let now = self.exact(i, frame, t);
         let p = &self.data.points;
         if self.data.plain {
             return now;
@@ -3379,7 +3462,7 @@ impl Line {
             }
             if p[j - 1].shape == Shape::Hold {
                 let left = (SOFT - 1 - since) as f32 / SOFT as f32;
-                rest += (p[j - 1].value - p[j].value) * left;
+                rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * left;
             }
         }
         now + rest
@@ -3393,8 +3476,11 @@ impl Line {
         if since >= SOFT || self.data.points.is_empty() {
             return 0.;
         }
-        let read = |frame| value(&self.data.points, frame).unwrap_or(self.rest);
-        let step = read((at - 1).saturating_sub(old)) - read(at - self.shift);
+        let read = |frame, shift| {
+            let t = self.throw(Pass::time(shift));
+            dice::value_on(&self.data.points, frame, t).unwrap_or(self.rest)
+        };
+        let step = read((at - 1).saturating_sub(old), old) - read(at - self.shift, self.shift);
         if step.abs() > STEP {
             step * (SOFT - 1 - since) as f32 / SOFT as f32
         } else {
@@ -3464,7 +3550,7 @@ impl Line {
         let frame = self.timeline(now);
         let i = self.seat(frame);
         if hard {
-            self.exact(i, frame)
+            self.exact(i, frame, self.at_lap(now))
         } else {
             self.soft(i, frame, now)
         }
@@ -3649,7 +3735,14 @@ pub fn changed(old: &Session, new: &Session) -> Vec<(Owner, Param)> {
         if matches!(owner, Owner::Track(_)) {
             all.extend([Param::Gain, Param::Pan]);
         }
-        all.retain(|p| points(old, owner, p) != points(new, owner, p));
+        // With other dice every range lands elsewhere.
+        let again = |now: &Option<Vec<Point>>| {
+            old.play.throws() != new.play.throws() && now.as_ref().is_some_and(|p| dice::diced(p))
+        };
+        all.retain(|p| {
+            let now = points(new, owner, p);
+            points(old, owner, p) != now || again(&now)
+        });
         out.extend(all.into_iter().map(|p| (owner, p)));
     }
     out

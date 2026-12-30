@@ -693,6 +693,7 @@ fn later(id: &str) -> bool {
         "layers.",
         "select.",
         "notes.same-",
+        "automation.range-",
         "text.add",
     ];
     // The canvas has learned more, on letters that did nothing there.

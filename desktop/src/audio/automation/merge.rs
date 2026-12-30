@@ -275,7 +275,14 @@ fn together(
         Some(p) => p,
         None => vec![Point::new(0, read(s, owner, param)?, Shape::Linear)],
     };
-    let over = over.into_iter().map(|(l, p)| Voice::new(Some(l), p));
+    // What they come to is one curve without dice: that of the first pass.
+    let first = Throw {
+        seed: s.play.throws(),
+        pass: Pass::FIRST,
+    };
+    let own = dice::thrown(&own, first);
+    let over = over.into_iter();
+    let over = over.map(|(l, p)| Voice::new(Some(l), dice::thrown(&p, first)));
     let merge = Merge {
         mix: relative::mix(s, owner, param)?,
         voices: over.chain([Voice::new(None, own)]).collect(),

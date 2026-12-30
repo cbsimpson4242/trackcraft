@@ -36,6 +36,7 @@ fn stage(under: bool) -> Result<Session> {
         pace: EVEN,
         cycle: None,
         link: 0,
+        turn: 0,
         points,
     };
     let round = one(1, 2, line(&[(0, 0.1), (2, 0.9)]));

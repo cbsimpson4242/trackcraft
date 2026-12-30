@@ -730,6 +730,7 @@ impl Studio {
                 own.map_or(panel, |d| topic(Thing::Insert(d.fx)))
             }
             F::Sound => Place::topic("page.devices"),
+            F::Range | F::Dice => Place::topic("page.random-ranges"),
             F::Input | F::Output | F::Source | F::Heard | F::Monitor => {
                 Place::topic("panel.track-ports")
             }

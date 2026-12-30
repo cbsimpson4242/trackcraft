@@ -38,6 +38,10 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Do(Do::Reverse) => "Turn the marked time or the selected points around",
         Part::Do(Do::Mirror) => "Turn values upside down",
         Part::Do(Do::Thin) => "Remove points that hardly matter",
+        Part::Do(Do::Range) => {
+            "How far the selected points may land from their values, anew each time. Right-click makes it less"
+        }
+        Part::Do(Do::Dice) => "Other places for the points inside their random ranges",
         Part::Do(Do::Again) => "Repeat the marked time after itself, right-click asks how often",
         Part::Do(Do::Follow) => {
             "Take the curves of lanes without a rule of their own along when clips are moved, copied, split or deleted"
@@ -330,6 +334,8 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             let way = place.map(|p| v.studio.strand_way_name(p));
             what.push((Do::Way, way.unwrap_or("Straight").into()));
             what.push((Do::Thin, "Thin".into()));
+            what.push((Do::Range, "Range".into()));
+            what.push((Do::Dice, "New dice".into()));
         }
         Tool::Range => {
             what.push((
@@ -665,9 +671,15 @@ fn curve_in(
         }
     }
     if s.folded {
+        curve::band(d, &e, axis, ink, 0.26);
         let (line, wide) = d.level(line, 1.2);
         d.path(&line, wide, ink);
         return;
+    }
+    let chosen = v.arrange.strands.times(owner, param);
+    match v.studio.blocky(&s.place) {
+        true => drop(curve::band(d, &e, axis, ink, 0.26)),
+        false => curve::ranges(d, &e, axis, chosen, ink),
     }
     d.rimmed(line, 1.8, 1.1, ink);
     if !on_air && !points.is_empty() {
@@ -683,7 +695,6 @@ fn curve_in(
         let ink = mix(ink, LIFT, 0.35);
         own_curves(d, v, axis, &e, (i, param), (y, s.h), ink);
     }
-    let chosen = v.arrange.strands.times(owner, param);
     if !v.studio.blocky(&s.place) {
         handles(d, axis, &e, chosen, ink);
         frame(d, v, axis, &e, (n, s), y);
@@ -737,7 +748,9 @@ fn own_curves(
         }
         match &all.points {
             Some(points) => {
-                let line = Envelope { points, ..*e }.trace(&part, d.sx);
+                let own = Envelope { points, ..*e };
+                curve::band(d, &own, &part, ink, 0.26);
+                let line = own.trace(&part, d.sx);
                 d.rimmed(line, 1.5, 1., ink);
             }
             None => {

@@ -104,17 +104,16 @@ impl Bundle {
 }
 
 fn moves(points: &[Point]) -> bool {
-    points.iter().any(|p| p.value != points[0].value)
+    points.iter().any(|p| !p.level(&points[0]))
 }
 /// A curve that has nothing of its own between two frames any more: it stays
 /// where it was before them.
 pub fn rest(points: &[Point], (from, to): (u64, u64)) -> Vec<Point> {
     let before = from.saturating_sub(1);
-    let v = auto::value(points, if from > 0 { before } else { to }).unwrap_or(0.);
-    let inner = vec![
-        Point::new(from, v, Shape::Hold),
-        Point::new(to, v, Shape::Linear),
-    ];
+    let there = auto::dice::here(points, if from > 0 { before } else { to });
+    let there = there.unwrap_or(Point::new(0, 0., Shape::Hold));
+    let end = |at, shape| Point { at, shape, ..there };
+    let inner = vec![end(from, Shape::Hold), end(to, Shape::Linear)];
     let mut out = draw::lay(points, (from, to), inner);
     // Two points that say the same need only one to say it.
     let mut i = 1;
@@ -122,7 +121,7 @@ pub fn rest(points: &[Point], (from, to): (u64, u64)) -> Vec<Point> {
         let (a, b, c) = (out[i - 1], out[i], out[i + 1]);
         let ours = (from.saturating_sub(1)..=to + 1).contains(&b.at);
         let held = a.shape == Shape::Hold && b.shape == Shape::Hold;
-        if ours && a.value == b.value && (held || b.value == c.value) {
+        if ours && a.level(&b) && (held || b.level(&c)) {
             out.remove(i);
         } else {
             i += 1;

@@ -437,11 +437,7 @@ impl Session {
         let stand = |(n, p): (usize, &Param)| Curve {
             param: p.clone(),
             label: String::new(),
-            points: vec![Point {
-                at: FAR + n as u64,
-                value: 0.,
-                shape: Default::default(),
-            }],
+            points: vec![Point::new(FAR + n as u64, 0., Default::default())],
         };
         let stands: Vec<_> = around.iter().enumerate().map(stand).collect();
         inner.lane.curves.extend(stands);

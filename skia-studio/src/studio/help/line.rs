@@ -34,6 +34,7 @@ impl Studio {
             S::Graph(n) if blocks(n) => "page.automation-clips",
             S::Kind(_) => "page.relative",
             S::Rule(_) | S::Do(strands::Do::Rule | strands::Do::Follow) => "page.lane-rules",
+            S::Do(strands::Do::Range | strands::Do::Dice) => "page.random-ranges",
             _ => "page.lanes",
         }
     }

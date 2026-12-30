@@ -1189,7 +1189,8 @@ impl Studio {
                     C::Mode => envelope::MODES[p.mode].to_string(),
                     C::Learn => p.learn.clone(),
                     C::Kind => p.kind.map_or(String::new(), |k| k.name().into()),
-                    C::Add | C::Remove | C::Scale | C::Flatten | C::Graph => String::new(),
+                    C::Range => p.random.clone(),
+                    C::Add | C::Remove | C::Scale | C::Flatten | C::Dice | C::Graph => String::new(),
                 };
                 let lowers = row.is_some_and(|r| r.turns());
                 let rooms = self.group("Automation curve");

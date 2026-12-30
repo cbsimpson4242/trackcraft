@@ -11,6 +11,7 @@
 //! where its key comes up, wherever an effect has put those. Those of the
 //! collection turn their knobs, on every stage alike.
 use super::{
+    automation::dice::Pass as Throws,
     deck::Ramp,
     modulation::carried::Coming,
     instruments::{Act, Host, Program, Shape, LAST},
@@ -151,8 +152,8 @@ pub(super) enum Next<'a> {
     /// A launch, or nothing.
     New,
     /// A round that takes the place of what played, as if it had been there
-    /// before.
-    Joins(&'a Clip, (i64, Round)),
+    /// before, and where that was launched first.
+    Joins(&'a Clip, (i64, Round), u64),
     /// The arrangement, which the performance is this far ahead of.
     Back(u64),
 }
@@ -474,16 +475,17 @@ impl Notes {
         self.span((c.offset, c.offset + c.len), start, stop, offset)
     }
     /// Play a launched clip whose notes are played live. The first of `rounds`
-    /// sounds at `at`, the others came before it. See `Song` for `lap`.
+    /// sounds at `at`, the others came before it. `since` is where it was
+    /// launched first, and the loop that `Song` asks for.
     pub fn play(
         &mut self,
         c: &Clip,
         rounds: impl Iterator<Item = (i64, Round)>,
         at: u64,
-        lap: Option<Lap>,
+        since: (u64, Option<Lap>),
     ) {
         if let Some(live) = &mut self.live {
-            live.play(c, rounds, at, lap);
+            live.play(c, rounds, at, since);
         }
     }
     /// Play frames from source frame `offset` on. Notes are held up to the end
@@ -641,16 +643,17 @@ impl Voice {
 enum Source {
     /// Part of the arrangement, in the lap that is this far ahead.
     Part(usize, u64),
-    /// Start, source frames and number of a round, and its groove.
-    Round(u64, (u64, u64), u32, bool),
+    /// Start, source frames and number of a round, its groove, and what its
+    /// ranges go by if it has any.
+    Round(u64, (u64, u64), u32, (bool, u32)),
     /// Whatever comes from elsewhere.
     Open,
 }
 impl Source {
-    fn round(c: &Clip, (start, r): (i64, Round)) -> Self {
+    fn round(c: &Clip, (start, r): (i64, Round), pass: u32) -> Self {
         let start = (start + EPOCH as i64) as u64;
         let part = (c.offset + r.from, c.offset + r.to);
-        Self::Round(start, part, r.cycle, c.straight)
+        Self::Round(start, part, r.cycle, (c.straight, pass))
     }
     fn is(self, other: Self) -> bool {
         match (self, other) {
@@ -1085,6 +1088,7 @@ impl Live {
                 cycle: 0,
                 straight: true,
                 song: Song::default(),
+                pass: 0,
             },
             stage,
             player: self.player.clone(),
@@ -1181,7 +1185,10 @@ impl Live {
     fn transition(&mut self, at: u64, next: Next) {
         let at = at + EPOCH;
         let joins = match next {
-            Next::Joins(c, r) => Some(Source::round(c, r)),
+            Next::Joins(c, r, first) => {
+                let pass = Throws::time(first).key();
+                Some(Source::round(c, r, self.dice(pass)))
+            }
             Next::Back(shift) => {
                 self.give_back(at, shift + EPOCH);
                 None
@@ -1228,7 +1235,8 @@ impl Live {
         for (i, p) in self.parts.iter().enumerate().filter(|(_, p)| here(p)) {
             let span = p.span(shift);
             let part = (span.from, span.to);
-            let round = Source::Round(span.start, part, span.cycle, span.straight);
+            let own = (span.straight, self.dice(self.passes(span.pass, shift)));
+            let round = Source::Round(span.start, part, span.cycle, own);
             let same = |r: &&mut Running| r.source.is_some_and(|s| s.is(round));
             if let Some(r) = self.running.iter_mut().find(same) {
                 r.source = Some(Source::Part(i, shift));
@@ -1252,7 +1260,8 @@ impl Live {
     }
     fn start_part(&mut self, i: usize, at: u64, shift: u64) {
         let (p, source) = (&self.parts[i], Source::Part(i, shift));
-        let (span, begin, end) = (p.span(shift), p.begin + shift, p.end + shift);
+        let (mut span, begin, end) = (p.span(shift), p.begin + shift, p.end + shift);
+        span.pass = self.passes(span.pass, shift);
         let hush = p.turn.hush.map(|h| span.start + h);
         if hush.is_some_and(|h| h + BLEND <= at) || self.playing(source) {
             return;
@@ -1276,12 +1285,13 @@ impl Live {
         c: &Clip,
         rounds: impl Iterator<Item = (i64, Round)>,
         at: u64,
-        lap: Option<Lap>,
+        (first, lap): (u64, Option<Lap>),
     ) {
         let at = at + EPOCH;
+        let pass = Throws::time(first).key();
         for (i, (began, r)) in rounds.enumerate() {
             let start = (began + EPOCH as i64) as u64;
-            let source = Source::round(c, (began, r));
+            let source = Source::round(c, (began, r), self.dice(pass));
             let len = r.to - r.from;
             if i > 0 && start + len + self.reach <= at || self.playing(source) {
                 break;
@@ -1310,6 +1320,7 @@ impl Live {
                     cycle: r.cycle,
                     straight: c.straight,
                     song: Song::new(began, lap),
+                    pass,
                 },
                 stop: None,
                 hush: None,
@@ -1328,6 +1339,17 @@ impl Live {
             if !self.jumped {
                 break;
             }
+        }
+    }
+    /// What the ranges of a part go by in the lap that is this far ahead.
+    fn passes(&self, own: u32, shift: u64) -> u32 {
+        Throws::of(own).and(Throws::time(shift - EPOCH)).key()
+    }
+    /// The same, if the notes have any.
+    fn dice(&self, pass: u32) -> u32 {
+        match self.plan.random() {
+            true => pass,
+            false => 0,
         }
     }
     fn playing(&self, source: Source) -> bool {

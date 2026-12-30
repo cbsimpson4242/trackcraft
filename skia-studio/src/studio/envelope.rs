@@ -39,9 +39,11 @@ pub enum Control {
     Learn,
     Kind,
     Flatten,
+    Range,
+    Dice,
     Graph,
 }
-const CONTROLS: [Control; 13] = [
+const CONTROLS: [Control; 15] = [
     Control::Owner,
     Control::Lanes,
     Control::Add,
@@ -54,6 +56,8 @@ const CONTROLS: [Control; 13] = [
     Control::Learn,
     Control::Kind,
     Control::Flatten,
+    Control::Range,
+    Control::Dice,
     Control::Graph,
 ];
 
@@ -88,6 +92,9 @@ pub enum Key {
     Grow(i32),
     Stretch(i32),
     Bend(i32),
+    /// Wider or narrower random ranges, and new dice for them.
+    Range(i32),
+    Dice,
     Lane(i32),
     Owner(i32),
     Insert,
@@ -113,7 +120,17 @@ impl Key {
         use Key::*;
         !matches!(
             self,
-            Focus(_) | Adjust(_) | Insert | Delete | Copy | Cut | Paste | Escape | Choose | Help
+            Focus(_)
+                | Adjust(_)
+                | Insert
+                | Delete
+                | Copy
+                | Cut
+                | Paste
+                | Escape
+                | Choose
+                | Help
+                | Dice
         )
     }
 }
@@ -174,6 +191,7 @@ pub struct Page {
     pub shape: String,
     pub bend: String,
     pub value: String,
+    pub random: String,
     pub learn: String,
     pub learning: bool,
     pub kind: Option<auto::Layer>,
@@ -204,6 +222,14 @@ enum Grab {
     },
     /// The way from one point to the next.
     Bend { at: u64, all: Vec<Point> },
+    /// The random range of the chosen points, by its upper end or its lower
+    /// one, with the chance for new dice.
+    Range {
+        up: bool,
+        all: Vec<Point>,
+        chosen: Vec<u64>,
+        chance: u32,
+    },
     /// A frame around points, added to these.
     Frame { from: (u64, f32), keep: Vec<u64> },
     /// The parameter itself, while curves are being written.
@@ -710,6 +736,18 @@ impl Studio {
         let writes = self.strand_writes(self.curve_owner());
         let grab = if writes && !on_clip && !self.on_tempo() {
             Grab::Hand
+        } else if let Some((up, at)) = self.curve_range_hit(h, &points, (x, y), found)? {
+            if at.is_some_and(|at| !self.envelope.selected.contains(&at)) {
+                self.envelope.selected = at.into_iter().collect();
+            }
+            let chosen = self.envelope.selected.clone();
+            let chance = super::dice::chance();
+            Grab::Range {
+                up,
+                all: points,
+                chosen,
+                chance,
+            }
         } else if mods.shift {
             let keep = self.envelope.selected.clone();
             Grab::Frame { from: spot, keep }
@@ -841,6 +879,19 @@ impl Studio {
                 }
                 all
             }
+            Some(Grab::Range {
+                up,
+                all,
+                chosen,
+                chance,
+            }) => {
+                let by = (from - y) / h.h.max(1.) * if *up { 1. } else { -1. };
+                let by = match scale.map_or(0, |s| s.steps()) {
+                    0 => by,
+                    n => (by * n as f32).round() / n as f32,
+                };
+                super::dice::widened(all, chosen, super::dice::Turn::By(by), *chance)
+            }
             Some(Grab::Points { at, all, chosen }) => {
                 let Some(held) = all.iter().find(|p| p.at == *at) else {
                     return;
@@ -911,10 +962,14 @@ impl Studio {
             (Some(p), 1) => {
                 let i = points.iter().position(|q| q.at == p.at).unwrap_or(0);
                 format!(
-                    "Point {} of {}   •   {}   •   {:.3} s",
+                    "Point {} of {}   •   {}{}   •   {:.3} s",
                     i + 1,
                     points.len(),
                     show(p.value),
+                    match p.spread() {
+                        0. => String::new(),
+                        s => format!(" {}", super::dice::show(s)),
+                    },
                     p.at as f64 / RATE as f64
                 )
             }
@@ -1058,6 +1113,8 @@ impl Studio {
                 self.status = format!("Times stretched by {:.0}%", by * 100.);
             }
             Key::Bend(d) => return self.curve_bend(Some(k), d as f32 * 0.05),
+            Key::Range(d) => return self.curve_range_step(d),
+            Key::Dice => return self.curve_dice(),
             Key::Lane(d) => return self.curve_control(Control::Lanes, d),
             Key::Owner(d) => return self.curve_control(Control::Owner, d),
             Key::Insert if self.on_tempo() => {
@@ -1136,6 +1193,7 @@ impl Studio {
                         at: from + p.at,
                         value: land(scale, p.value),
                         shape: if steps { Shape::Hold } else { p.shape },
+                        ..*p
                     })
                     .collect();
                 let end = new.last().map_or(from, |p| p.at);
@@ -1208,6 +1266,8 @@ impl Studio {
             }
             Lane(d) => self.control_refusal(Control::Lanes, d),
             Bend(d) => self.control_refusal(Control::Bend, d),
+            Range(d) => self.control_refusal(Control::Range, d),
+            Dice => self.control_refusal(Control::Dice, 1),
             Insert if self.curve_param().is_none() => Some("Add a curve first"),
             Paste if self.curve_param().is_none() => Some("Add a curve first"),
             Paste if self.envelope.copied.is_empty() => Some("Copy some points first"),
@@ -1234,7 +1294,7 @@ impl Studio {
         let param = self.curve_param();
         if matches!(
             c,
-            Remove | Shape | Bend | Value | Scale | Kind | Flatten | Graph
+            Remove | Shape | Bend | Value | Scale | Kind | Flatten | Range | Dice | Graph
         ) {
             if let Some(why) = self.curve_locked() {
                 return Some(why);
@@ -1257,6 +1317,8 @@ impl Studio {
             Bend if points.len() < 2 => Some("A curve needs two points"),
             Scale if points.is_empty() => Some("There are no points yet"),
             Kind => self.curve_kind_refusal(d),
+            Range => self.curve_range_refusal(false),
+            Dice => self.curve_range_refusal(true),
             Flatten => self.curve_flatten_refusal(d),
             Graph => self.curve_refusal(if d > 0 { Key::Insert } else { Key::Delete }),
             Learn if self.curve_scale().is_none() => Some("This parameter no longer exists"),
@@ -1432,6 +1494,8 @@ impl Studio {
                 }
                 self.curve_edit(None, all)?;
             }
+            Control::Range => return self.curve_range_step(d),
+            Control::Dice => return self.curve_dice(),
             Control::Bend => return self.curve_bend(Some(Key::Bend(d)), d as f32 * 0.1),
             Control::Value => {
                 if self.curve_chosen().is_err() {
@@ -1754,6 +1818,7 @@ impl Studio {
                 None => self.curve_at(owner, p, at),
             };
             page.value = page.show(value);
+            page.random = self.curve_range_shown(&page.points);
             (page.learn, page.learning) = self.learned(owner, p);
         }
         if let Some(f) = &e.finder {
@@ -1795,10 +1860,14 @@ pub fn hint(c: Control) -> &'static str {
         Control::Learn => "Move this parameter with a MIDI controller. Right click forgets it",
         Control::Kind => "Whether this curve is the value itself, moves it up and down, or scales it",
         Control::Flatten => "Put the curves over this setting into its own. Right click splits its own into a flat one and an offset",
+        Control::Range => "How far the selected points may land from their values. Dragging the ends of a range, or a point with Ctrl+Alt, changes it too",
+        Control::Dice => "Other places for the selected points inside their ranges, or for all of them",
         Control::Graph => "Points of this curve. Raise adds one at the playhead, lower removes",
     }
 }
 
+#[path = "envelope/dice.rs"]
+mod dice;
 #[path = "envelope/kinds.rs"]
 mod kinds;
 #[cfg(test)]

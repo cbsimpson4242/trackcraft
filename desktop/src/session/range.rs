@@ -155,9 +155,9 @@ pub(super) fn without(mut points: Vec<Point>, a: u64, b: u64) -> Vec<Point> {
         cut(&mut points, b);
     } else if last.at <= b {
         // Its last value goes on after the gap.
-        let v = value(&points, b).unwrap_or(last.value);
         points.retain(|p| p.at < b);
-        points.push(Point::new(b, v, Shape::Linear));
+        let shape = Shape::Linear;
+        points.push(Point { at: b, shape, ..last });
     }
     let mut head: Vec<Point> = points.iter().filter(|p| p.at < a).copied().collect();
     let tail: Vec<Point> = points
@@ -189,7 +189,8 @@ pub(super) fn with_rest(mut points: Vec<Point>, at: u64, len: u64) -> Vec<Point>
         p.at += len;
     }
     if i > 0 && len > 0 {
-        points.insert(i, Point::new(at, here.value, Shape::Linear));
+        let shape = Shape::Linear;
+        points.insert(i, Point { at, shape, ..here });
     }
     points.retain(|p| p.at <= MAX_FRAMES);
     points

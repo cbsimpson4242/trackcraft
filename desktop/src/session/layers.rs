@@ -239,7 +239,7 @@ impl Session {
         };
         let first = points[0].at;
         for p in &mut points {
-            p.value = ((p.value - middle + 1.) / 2.).clamp(0., 1.);
+            *p = p.through(|v| ((v - middle + 1.) / 2.).clamp(0., 1.));
         }
         let flat = auto::Point::new(first, middle, auto::Shape::Linear);
         kinds.iter().for_each(|p| self.drop_blocks(owner, p));

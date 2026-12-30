@@ -18,7 +18,7 @@ const LINE: f32 = 20.;
 const COLUMN: f32 = 250.;
 
 /// Key list, shown over the graph. Keys come from the registry.
-const KEYS: [roll::Line; 24] = [
+const KEYS: [roll::Line; 27] = [
     (
         &["automation.previous-point", "automation.next-point"],
         "Previous or next point",
@@ -62,6 +62,11 @@ const KEYS: [roll::Line; 24] = [
         "Bend the line",
     ),
     (
+        &["automation.range-wider", "automation.range-narrower"],
+        "Wider or narrower random range",
+    ),
+    (&["automation.range-dice"], "New dice for random ranges"),
+    (
         &["automation.copy", "automation.cut", "automation.paste"],
         "Copy, cut, paste at the playhead",
     ),
@@ -89,6 +94,7 @@ const KEYS: [roll::Line; 24] = [
     (&["edit.snap"], "Snap to grid"),
     (&[], "Click adds a point, drag moves it"),
     (&[], "Shift+drag selects, Alt+drag bends"),
+    (&[], "Ctrl+Alt+drag sets a random range"),
     (&[], "Right-click removes a point"),
     (&[], "Ctrl or Alt+click a knob anywhere"),
 ];
@@ -284,7 +290,7 @@ fn cap(
 
 fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
     let (x, w) = (12., right - 12.);
-    let kh = ((h - 60.) / 7.4).clamp(19., 25.);
+    let kh = ((h - 65.) / 8.4).clamp(19., 25.);
     let half = (w - 6.) / 2.;
     let top = y + 7.;
     let rows = [
@@ -328,6 +334,14 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             "Flatten",
             String::new(),
         ),
+        (
+            Control::Range,
+            "Range",
+            p.random.clone(),
+            Control::Dice,
+            "New dice",
+            String::new(),
+        ),
     ];
     let step = kh + 5.;
     let keys = y + h - 4. - rows.len() as f32 * step;
@@ -346,6 +360,8 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             Control::Add | Control::Mode => true,
             Control::Shape | Control::Bend => points && !steps,
             Control::Scale => points,
+            Control::Range => points && p.range.is_none(),
+            Control::Dice => p.points.iter().any(|p| p.dice.some()),
             _ => some,
         };
         let lit = |c: Control| match c {
@@ -617,6 +633,7 @@ fn graph(
         (None, _) => axis.clone(),
     };
     if own.w > 0. {
+        ranges(d, e, &own, &p.selected, ink);
         let line = e.trace(&own, d.sx);
         d.rimmed(line, 2., 1.25, ink);
     }
@@ -682,6 +699,81 @@ fn graph(
         d.center(cx, cy, 11., text, TEXT);
     }
     d.hit(Action::Curve, x, e.y, w, e.h);
+}
+/// Where a curve may be, as a band around it, and how far each point may land.
+/// The ends of the selected ones are handles.
+pub(super) fn ranges(d: &mut Draw<'_>, e: &Envelope<'_>, axis: &Axis, chosen: &[u64], ink: u32) {
+    if !band(d, e, axis, ink, 0.26) {
+        return;
+    }
+    let (ux, uy) = d.unit();
+    let mut last = f32::MIN;
+    for p in e.seen(axis).iter().filter(|p| p.dice.some()) {
+        let x = d.px(axis.at(p.at as f64));
+        let on = chosen.contains(&p.at);
+        // Dense ones are a band and nothing more.
+        if !on && x - last < 9. {
+            continue;
+        }
+        last = x;
+        let (low, high) = p.reach();
+        let (top, foot) = (d.py(e.at(high)), d.py(e.at(low)));
+        whisker(d, (x, top, foot), if on { TEXT } else { mix(WELL, ink, 0.7) }, on, (ux, uy));
+    }
+}
+/// A line from the highest to the lowest place, with a bar at both ends.
+pub(super) fn whisker(
+    d: &mut Draw<'_>,
+    (x, top, foot): (f32, f32, f32),
+    ink: u32,
+    on: bool,
+    (ux, uy): (f32, f32),
+) {
+    let half = if on { crate::studio::strands::dice::CAP } else { 3. };
+    let wide = d.px(x + half) - d.px(x - half);
+    let thick = if on { 2. * uy } else { uy };
+    d.rect(x, top, ux, foot - top, 0., ink);
+    for y in [top, foot - thick] {
+        if on {
+            d.rect(d.px(x - half) - ux, y - uy, wide + 2. * ux, thick + 2. * uy, 0., INK);
+        }
+        d.rect(d.px(x - half), y, wide, thick, 0., ink);
+    }
+}
+/// The band alone. False if there is none.
+pub(super) fn band(
+    d: &mut Draw<'_>,
+    e: &Envelope<'_>,
+    axis: &Axis,
+    ink: u32,
+    strength: f32,
+) -> bool {
+    // Those beside the view reach into it.
+    let end = axis.start + axis.span;
+    let a = e.points.partition_point(|p| (p.at as f64) < axis.start);
+    let b = e.points.partition_point(|p| p.at as f64 <= end);
+    let near = &e.points[a.saturating_sub(1)..(b + 1).min(e.points.len())];
+    if !near.iter().any(|p| p.dice.some()) {
+        return false;
+    }
+    let edge = |up: bool| {
+        let to = |p: &Point| {
+            let (low, high) = p.reach();
+            Point::new(p.at, if up { high } else { low }, p.shape)
+        };
+        let points: Vec<Point> = near.iter().map(to).collect();
+        Envelope {
+            points: &points,
+            ..*e
+        }
+        .trace(axis, d.sx)
+    };
+    let mut area = edge(true);
+    let mut lower = edge(false);
+    lower.reverse();
+    area.extend(lower);
+    d.glaze(&area, ink, strength);
+    true
 }
 /// The part of a clip that is not a repeat of something before it.
 pub(super) fn until_again(part: &Axis, all: &auto::Heard) -> Axis {

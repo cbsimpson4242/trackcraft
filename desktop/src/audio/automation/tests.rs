@@ -9,6 +9,7 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod depth;
+mod dice;
 mod blocks;
 mod carried;
 mod together;

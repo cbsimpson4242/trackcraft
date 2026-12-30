@@ -949,6 +949,8 @@ pub fn write(
     let known =
         |e: &std::ffi::OsStr| e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi");
     ensure!(path.extension().is_some_and(known), "Use .mid or .midi");
+    let settled = s.settled();
+    let s = settled.as_ref().unwrap_or(s);
     let plain = s.flattened();
     let s = plain.as_ref().unwrap_or(s);
     let clock = Clock::of(s);

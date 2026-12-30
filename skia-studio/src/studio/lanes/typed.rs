@@ -13,6 +13,8 @@ pub enum Ask {
     Point,
     /// How often a stretch is repeated.
     Times,
+    /// Random range of the selected points.
+    Range,
     /// Name of automation clips, and of one in the library.
     Name,
     Save,
@@ -205,6 +207,18 @@ impl Studio {
                 let note = "How many times it comes again after itself";
                 self.enter(What::Strand(ask), "Repeat automation", "4".into(), note);
             }
+            Ask::Range => {
+                if let Some(why) = self.strand_range_refusal(false) {
+                    anyhow::bail!(why);
+                }
+                let all = self.strand_spreads();
+                let title = format!("Random range of {}", arrange::count(all.len(), "point"));
+                let (text, mixed) =
+                    inspector::agree(all.into_iter(), |s| super::super::dice::show(*s));
+                let text = if mixed || text == "None" { String::new() } else { text };
+                let note = "Percent of the setting to both sides, such as 10. 0 takes it away";
+                self.enter(What::Strand(ask), &title, text, note);
+            }
             Ask::Name => return self.strand_key(Key::Block(blocks::Deed::Name)),
             Ask::Save => return self.strand_key(Key::Block(blocks::Deed::Save)),
         }
@@ -215,6 +229,11 @@ impl Studio {
         match ask {
             Ask::Name => return self.blocks_named(text),
             Ask::Save => return self.blocks_save(text),
+            Ask::Range => {
+                let to = super::super::dice::share(text)?;
+                return self
+                    .strand_range_turn(None, |_| Ok(super::super::dice::Turn::Is(to)));
+            }
             _ => {}
         }
         if ask == Ask::Times {

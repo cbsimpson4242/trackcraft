@@ -15,6 +15,8 @@ use anyhow::{ensure, Context, Result};
 mod carry;
 #[path = "roll/deck.rs"]
 pub mod deck;
+#[path = "roll/dice.rs"]
+pub mod dice;
 #[path = "roll/feel.rs"]
 pub mod feel;
 #[path = "roll/look.rs"]
@@ -154,7 +156,7 @@ impl Key {
                     | Zoom(_)
                     | Height(_)
                     | Scroll(..)
-                    | Feel(Way::Pick(_) | Way::Join(_))
+                    | Feel(Way::Pick(_) | Way::Join(_) | Way::Range(1 | -1))
             )
             || matches!(self, Desk(act, _) if act.repeats())
     }

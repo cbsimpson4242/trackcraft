@@ -62,6 +62,9 @@ pub enum How {
     Block(blocks::Grip),
     /// A handle of the frame around selected points.
     Pull(frame::Pull),
+    /// The random range of the selected points, by its upper end or its lower
+    /// one, with the chance for new dice.
+    Range(bool, u32),
 }
 pub struct Held {
     pub how: How,
@@ -110,6 +113,7 @@ impl How {
             How::Height(_) => "Height of a lane",
             How::Block(g) => g.label(),
             How::Pull(p) => p.label(),
+            How::Range(..) => "Random range",
             _ => "Automation",
         }
     }
@@ -444,6 +448,15 @@ impl Studio {
         let how = match self.strand_hand_tool() {
             Tool::Point => {
                 let found = self.strand_near(n, x, y);
+                let cap = self
+                    .strand_cap(n, x, y)
+                    .filter(|_| !mods.shift && !mods.alt && !mods.ctrl);
+                if cap.is_some() || mods.ctrl && mods.alt {
+                    let how = self.strand_range_grab(&place, found, cap)?;
+                    self.strand_hold(how, place, x, y);
+                    self.strand_was();
+                    return Ok(());
+                }
                 let pull = self
                     .strand_pull(n, x, y)
                     .filter(|_| !mods.shift && !mods.alt);
@@ -532,7 +545,7 @@ impl Studio {
         let l = &self.arrange.strands;
         let Some(h) = &l.held else { return };
         let list: Vec<(Owner, Param)> = match h.how {
-            How::Points(_) | How::Pull(_) => l
+            How::Points(_) | How::Pull(_) | How::Range(..) => l
                 .chosen
                 .iter()
                 .map(|c| (c.owner, c.param.clone()))
@@ -747,6 +760,12 @@ impl Studio {
             How::Pull(pull) => {
                 let edits = self.strand_pulled(pull, (frame, dx), (v - v0) * slow);
                 return self.strand_draft(edits);
+            }
+            How::Range(up, chance) => {
+                let by = (v - v0) * slow * if up { 1. } else { -1. };
+                let edits = self.strand_ranged(&was, &chosen, by, chance);
+                self.strand_draft(edits);
+                return self.strand_range_say();
             }
             How::Press => {
                 if at.cover || dy.abs() < 5. {

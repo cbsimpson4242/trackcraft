@@ -30,6 +30,8 @@ mod clips_tests;
 #[cfg(test)]
 #[path = "lanes/draw_tests.rs"]
 mod draw_tests;
+#[path = "lanes/dice.rs"]
+pub mod dice;
 #[path = "lanes/edit.rs"]
 mod edit;
 #[path = "lanes/fingers.rs"]
@@ -135,6 +137,9 @@ pub enum Do {
     Mirror,
     Thin,
     Again,
+    /// Random ranges of the selected points, and new dice for them.
+    Range,
+    Dice,
     Follow,
     Rule,
     /// Something about automation clips.

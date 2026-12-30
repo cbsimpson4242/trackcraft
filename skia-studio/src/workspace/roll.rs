@@ -661,6 +661,7 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         };
         let place = |p: (u16, i16)| (f.x(roll.feel_tick(i, p.0)), roll.feel_y(&a, p.1));
         let ends = [(0, first.1), (u16::MAX, last.1)].map(place);
+        spread(d, roll, f, a, (i, &points), c);
         let mut from = ends[0];
         let way = points.iter().map(|p| place(*p)).chain([ends[1]]);
         for to in way {
@@ -712,6 +713,52 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         }
     }
     d.restore();
+}
+/// The random ranges of the points of a note, as a band around its curve.
+fn spread(
+    d: &mut Draw<'_>,
+    roll: &Roll,
+    f: &Frame,
+    a: Area,
+    (i, points): (usize, &[(u16, i16)]),
+    c: u32,
+) {
+    let lane = roll.feel.lane.unwrap_or(Lane::Pitch);
+    let (low, high) = lane.range();
+    let wide: Vec<i16> = points.iter().map(|p| roll.feel_wide(i, p.0)).collect();
+    if wide.iter().all(|w| *w == 0) {
+        return;
+    }
+    let edge = |up: bool| {
+        let at = |(p, w): (&(u16, i16), &i16)| {
+            let to = p.1.saturating_add(if up { *w } else { -*w });
+            (p.0, to.clamp(low, high))
+        };
+        let mut all: Vec<(u16, i16)> = points.iter().zip(&wide).map(at).collect();
+        // Before the first point and after the last one it stays level.
+        let (first, last) = (all[0].1, all[all.len() - 1].1);
+        all.insert(0, (0, first));
+        all.push((u16::MAX, last));
+        let place = |p: &(u16, i16)| (f.x(roll.feel_tick(i, p.0)), roll.feel_y(&a, p.1));
+        all.iter().map(place).collect::<Vec<_>>()
+    };
+    let mut area = edge(true);
+    let mut under = edge(false);
+    let ink = mix(c, LIFT, 0.45);
+    let ends: Vec<_> = area.iter().zip(&under).map(|(t, b)| (t.0, t.1, b.1)).collect();
+    under.reverse();
+    area.extend(under);
+    d.glaze(&area, ink, 0.26);
+    let unit = d.unit();
+    let ends = &ends[1..ends.len() - 1];
+    for ((x, t, b), p) in ends.iter().zip(points) {
+        if roll.feel_wide(i, p.0) == 0 {
+            continue;
+        }
+        let on = roll.feel_chosen((i, p.0));
+        let at = (d.px(*x), d.py(*t), d.py(*b));
+        curve::whisker(d, at, if on { HOT } else { mix(LANE, ink, 0.7) }, on, unit);
+    }
 }
 #[allow(clippy::too_many_arguments)]
 fn note(

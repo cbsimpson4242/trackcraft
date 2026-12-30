@@ -470,8 +470,22 @@ pub struct Play {
     /// last of every so many bars.
     pub fill: u8,
     pub groove: Groove,
+    /// Another start for the random ranges of points alone, once they were
+    /// all given new dice.
+    #[serde(skip_serializing_if = "none")]
+    pub dice: u32,
+}
+fn none(x: &u32) -> bool {
+    *x == 0
 }
 impl Play {
+    /// The seed that random ranges are thrown with.
+    pub fn throws(&self) -> u32 {
+        match self.dice {
+            0 => self.seed,
+            n => hash(self.seed as u64, n as u64) as u32,
+        }
+    }
     pub const FILLS: [(u8, &'static str); 6] = [
         (0, "Off"),
         (1, "On"),
@@ -2154,6 +2168,8 @@ pub struct Plan {
     moving: Moving,
     /// What `ahead` says.
     early: u64,
+    /// What `random` says.
+    random: bool,
 }
 /// One play of part of a sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2168,6 +2184,9 @@ pub struct Span {
     /// Leave the project's groove out.
     pub straight: bool,
     pub song: Song,
+    /// What the random ranges of its notes go by besides the cycle. See
+    /// `audio::automation::dice::Pass`.
+    pub pass: u32,
 }
 impl Span {
     pub fn end(&self) -> u64 {
@@ -2227,6 +2246,12 @@ pub struct Turn {
     /// included, because something else took over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hush: Option<u64>,
+    /// See `Span`. Omitted for the first time that something plays.
+    #[serde(default, skip_serializing_if = "first")]
+    pub pass: u32,
+}
+fn first(x: &u32) -> bool {
+    *x == 0
 }
 impl Turn {
     pub(super) fn valid(&self) -> bool {
@@ -2316,6 +2341,7 @@ impl Part {
             cycle: self.turn.cycle,
             straight: self.straight,
             song: self.song(),
+            pass: self.turn.pass,
         }
     }
     fn song(&self) -> Song {
@@ -2407,6 +2433,8 @@ impl Plan {
         let groove = s.play.groove.audible() && !seq.straight;
         seq.fx.active()
             || seq.notes.iter().any(|n| !n.ops.is_default())
+            // Written audio has thrown them once.
+            || seq.notes.iter().any(|n| n.expression.curves.random())
             // Rendered audio cannot follow modulators.
             || crate::audio::modulation::plays_live(&t.lane)
             || crate::audio::instruments::follows_key(&t.lane)
@@ -2446,6 +2474,7 @@ impl Plan {
             chords: vec![],
             moving: Moving::default(),
             early: 0,
+            random: seq.notes.iter().any(|n| n.expression.curves.random()),
         };
         plan.early = plan.look_ahead();
         plan
@@ -2506,6 +2535,10 @@ impl Plan {
             && self.chords == other.chords
             && self.moving == other.moving
     }
+    /// Whether some notes have random ranges, which every pass throws anew.
+    pub fn random(&self) -> bool {
+        self.random
+    }
     /// Whether it matters where in the song a pass lies.
     pub fn fills(&self) -> bool {
         let fill = |n: &Note| matches!(n.ops.occurrence, Occurrence::Fill | Occurrence::NotFill);
@@ -2561,8 +2594,8 @@ impl Plan {
                             // Rounds that keep a tempo differ by a frame.
                             p.printed
                                 && p.turn.to.abs_diff(t.to) <= 1
-                                && (p.turn.from, p.turn.cycle, p.turn.song)
-                                    == (t.from, t.cycle, t.song)
+                                && (p.turn.from, p.turn.cycle, p.turn.song, p.turn.pass)
+                                    == (t.from, t.cycle, t.song, t.pass)
                         }
                         None => !p.printed,
                     }
@@ -2585,6 +2618,7 @@ impl Plan {
                 cycle: tally.next(&(), (from, to)),
                 song: None,
                 hush: None,
+                pass: 0,
             });
             tally.played((), (from, to), turn.cycle);
             places[i] = Some(out.len());
@@ -2662,6 +2696,7 @@ impl Plan {
         let accent = timing.is_some() && self.play.groove.accent > 0;
         let timing = timing.unwrap_or(&self.straight).along(flow);
         let seed = hash(self.seed, span.cycle as u64);
+        let ranges = hash(hash(seed, 0x5EED), span.pass as u64 | (self.play.dice as u64) << 32);
         let mut input = vec![];
         let first = timing.time(span.from);
         let last = {
@@ -2685,7 +2720,10 @@ impl Plan {
             // A note that comes in late or ends early keeps its place on
             // the curves.
             let share = |t: Time| (t - whole.0) as f64 / (whole.1 - whole.0).max(1) as f64;
-            let mut expression = n.expression.part(share(a), share(b));
+            // Its ranges are thrown before anything is cut away.
+            let mut own = n.expression;
+            own.curves = own.curves.thrown(hash(ranges, id));
+            let mut expression = own.part(share(a), share(b));
             if !expression.carry.is_empty() {
                 // Its curves count from its attack, or from the first of all if
                 // they go on through repeats.
@@ -3206,6 +3244,7 @@ mod tests {
             cycle,
             straight: false,
             song: Song::new(96_000 * cycle as i64, None),
+            pass: 0,
         }
     }
     /// Attacks of one pass as (tick, key, velocity), at 120 BPM.
