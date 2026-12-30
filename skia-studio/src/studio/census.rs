@@ -138,7 +138,13 @@ impl Studio {
             c.prefer = c.prefer.next();
             Ok(())
         });
-        let now = turned.context("This choice cannot be kept")?;
+        let now = match turned {
+            Ok(now) => now,
+            Err(e) => {
+                self.status = format!("This choice cannot be kept: {e:#}");
+                return Ok(());
+            }
+        };
         let left = now.usable().count() - now.offered().count();
         self.status = match now.prefer {
             Prefer::Both => "A plug-in in two formats is listed twice".into(),

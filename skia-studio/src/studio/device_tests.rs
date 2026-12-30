@@ -291,7 +291,11 @@ fn sixteen_bands_fit_and_come_when_they_are_wanted() -> Result<()> {
     let (x, y) = middle(find(&a, Device(Part::Handle(15))));
     a.secondary(x, y)?;
     assert_eq!(on(&a), 15);
+    // It stays for as long as it is chosen or the pointer rests on it.
     a.sound.set = 0;
+    draw(&mut a, 1440., 900.)?;
+    assert!(shown(&a, 15));
+    a.motion(5., 5.);
     draw(&mut a, 1440., 900.)?;
     assert!(!shown(&a, 15) && shown(&a, 14));
     Ok(())
