@@ -397,6 +397,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Outputs in use", "*", "takes the connector away from it", "What plays to an output. Click to go there"),
             ("Inputs in use", "*", "takes the connector away from it", "What listens to an input. Click to go there"),
             ("Clock offsets", "*", "", "How much later the device sends its clock, or earlier"),
+            ("Plug-ins", "*", "takes its side input away", "What a plug-in hears besides its chain, or the track of a further output. Click to go there"),
+            ("Ports of the clock", "*", "=", "A MIDI port that is sent the clock of the program, or that the program follows. Click to go to the Sync page"),
             ("Audio", "Missing outputs", "=", "Hear tracks whose output is missing with the master, or not at all"),
             ("Device", "Sound system", "goes back one", "Straight to the sound card, or through a sound server with the JACK interface"),
             ("Device", "Output device", "goes back one", "Choose the device that plays"),

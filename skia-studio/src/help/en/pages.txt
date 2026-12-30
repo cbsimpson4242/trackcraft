@@ -94,12 +94,15 @@ An effect or an instrument outside of the computer cannot play faster than it do
 
 # page.audio-used
 title: Connectors in use
-see: page.audio, page.audio-connectors, device.VoltClock, device.VoltSynth, device.MidiClock
+see: page.audio, page.audio-connectors, page.sync-midi, page.plugins, device.VoltClock, device.VoltSynth, device.MidiClock
 Everything in the project that plays to an output of the device or listens to an input: speakers, tracks, buses, devices for hardware, voltages, and the modules of patches. What is switched off uses nothing and is not listed.
 Sounds may share an output, and any number may listen to one input. A voltage needs its output for itself, because it could harm speakers and would be wrong with a sound on top of it. Where one is chosen, an output that is taken is passed over, with the reason below. A project may still bring such a clash along, for example after a device was duplicated. Then what is heard keeps the output, and of two voltages the first one does. The other is silent, stands at the top here, and says who is in its way.
 Click a row to go to what it is about. A right click, or <focus.lower>, takes the connector away from it: a track goes back to the master, and a device has none. Undo brings it back.
 ## Offsets of clocks
 Every device that sends a clock is listed with its port and its offset, in steps of a millisecond. More than zero is later. Less than zero is earlier, and for that the sound is held back a little. So gear that reacts slowly gets a clock of its own that is ahead.
+## Plug-ins and MIDI ports
+Under “Plug-ins” is what plug-ins hear and give besides the signal of their chain: every side input that listens to a track or bus, and every further output with the track that it is heard on. Under “Ports of the clock” are the MIDI ports that are sent the clock of the program or that the program follows, with what goes there. Click a row to go to it. A right click takes a side input away.
+Each window remembers which of the parts of this page it shows.
 ! go.audio-used
 
 # page.audio-missing

@@ -187,6 +187,11 @@ impl Default for Wires {
     }
 }
 impl Wires {
+    /// The part of the page that is on show, and the page of its list. They
+    /// belong to the view of a window.
+    pub(super) fn seen(&mut self) -> (&mut Face, &mut usize) {
+        (&mut self.face, &mut self.leaf)
+    }
     /// All of it belongs to the program. Only the page stays with a project.
     pub fn moved_on(&mut self) {
         (self.open, self.played) = (false, false);
@@ -787,7 +792,7 @@ impl Studio {
             }
         }
         self.pass_tick()?;
-        if self.wires_shown() {
+        if !self.wires_shown().is_empty() {
             self.wires_look();
         }
         let report = self.wires.rig.report();
@@ -830,19 +835,26 @@ impl Studio {
     pub(super) fn wires_active(&self) -> bool {
         self.wires.stirred || self.wires.probe.is_some() || self.tuner_active()
     }
-    /// The page is on show in some window.
-    fn wires_shown(&self) -> bool {
-        self.wires.open && self.tab == Tab::Tools(0) || self.windows.others().any(|o| o.listens())
+    /// The parts of the page that are on show in any window, each with the page
+    /// of its list.
+    fn wires_shown(&self) -> Vec<(Face, usize)> {
+        let own = self.wires.open && self.tab == Tab::Tools(0);
+        let own = own.then_some((self.wires.face, self.wires.leaf));
+        let others = self.windows.others().filter_map(|o| o.listens());
+        own.into_iter().chain(others).collect()
     }
     fn wires_stir(&mut self) {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut all = DefaultHasher::new();
         self.status.hash(&mut all);
-        if self.wires_shown() {
+        let own = (self.wires.face, self.wires.leaf);
+        for part in self.wires_shown() {
+            (self.wires.face, self.wires.leaf) = part;
             for t in self.wires_tools() {
                 (t.label, t.value, t.active).hash(&mut all);
             }
         }
+        (self.wires.face, self.wires.leaf) = own;
         let now = all.finish();
         self.wires.stirred = std::mem::replace(&mut self.wires.shown, now) != now;
     }

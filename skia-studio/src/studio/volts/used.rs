@@ -4,6 +4,10 @@
 //! clocks of the project are moved.
 use super::*;
 
+#[path = "ties.rs"]
+mod ties;
+use ties::{PLUGINS, PORTS};
+
 /// Rows of each list.
 const ROWS: usize = 6;
 const OUTPUTS: &str = "Outputs in use";
@@ -113,14 +117,16 @@ impl Studio {
         all
     }
     /// The page of the lists, and how many there are.
-    fn used_leaf(&self, counts: [usize; 3]) -> (usize, usize) {
+    fn used_leaf(&self, counts: [usize; 5]) -> (usize, usize) {
         let most = counts.into_iter().max().unwrap_or(0);
         let pages = most.div_ceil(ROWS).max(1);
         (self.wires.leaf.min(pages - 1), pages)
     }
     pub(super) fn used_rows(&self, all: &mut Vec<Tool>) {
         let (outs, ins, beats) = (self.used(false), self.used(true), self.beats());
-        let (leaf, pages) = self.used_leaf([outs.len(), ins.len(), beats.len()]);
+        let ties = [(PLUGINS, self.plug_ties()), (PORTS, self.port_ties())];
+        let counts = [outs.len(), ins.len(), beats.len(), ties[0].1.len(), ties[1].1.len()];
+        let (leaf, pages) = self.used_leaf(counts);
         let clashes = outs.iter().filter(|u| u.clash.is_some()).count();
         all.push(tool("Audio", "Clashes", clashes, clashes > 0));
         let turn = format!("{} of {pages}", leaf + 1);
@@ -146,10 +152,19 @@ impl Studio {
             let value = format!("{:+.1} ms • {}", b.ms, b.port);
             all.push(tool(CLOCKS, &b.name, value, b.ms != 0.));
         }
+        for (group, list) in ties {
+            if list.is_empty() {
+                all.push(tool(group, "None", "–", false));
+            }
+            let shown = list.into_iter().skip(leaf * ROWS).take(ROWS);
+            all.extend(shown.map(|t| tool(group, &t.name, t.value, false)));
+        }
     }
     pub(super) fn used_tool(&mut self, group: &str, label: &str, k: usize, d: i32) -> Result<()> {
         let (outs, ins, beats) = (self.used(false), self.used(true), self.beats());
-        let (leaf, pages) = self.used_leaf([outs.len(), ins.len(), beats.len()]);
+        let (plugs, ports) = (self.plug_ties(), self.port_ties());
+        let counts = [outs.len(), ins.len(), beats.len(), plugs.len(), ports.len()];
+        let (leaf, pages) = self.used_leaf(counts);
         match label {
             "Clashes" => {
                 self.status = match outs.iter().find_map(|u| Some((u, u.clash.as_ref()?))) {
@@ -176,6 +191,13 @@ impl Studio {
                 return Ok(());
             };
             return self.beat_move(b, d, k);
+        }
+        if let Some(list) = match group {
+            PLUGINS => Some(plugs),
+            PORTS => Some(ports),
+            _ => None,
+        } {
+            return self.tie_tool(list.into_iter().nth(at), d);
         }
         let (list, input) = match group == INPUTS {
             true => (&ins, true),

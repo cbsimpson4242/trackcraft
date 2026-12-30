@@ -71,7 +71,11 @@ fn face_of(group: &str, label: &str) -> Option<Face> {
             Face::Device
         }
         ("Audio", "Clashes" | "More in use")
-        | ("Outputs in use" | "Inputs in use" | "Clock offsets", _) => Face::Used,
+        | (
+            "Outputs in use" | "Inputs in use" | "Clock offsets" | "Plug-ins"
+            | "Ports of the clock",
+            _,
+        ) => Face::Used,
         ("Audio", _) | ("Not on this device" | "More of them" | "Even more", _) => Face::Missing,
         ("Main speakers" | "Second speakers" | "Headphones" | "For all", _) => Face::Monitors,
         ("Test signal" | "Round trip" | "Hardware devices" | "Real time", _) => Face::Hardware,

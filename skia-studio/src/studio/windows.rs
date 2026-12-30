@@ -12,6 +12,7 @@
 //! arrangement or the mixer of one pane, or over one window.
 use super::{
     displays::{Mode, Place, Screen},
+    wires::Face,
     *,
 };
 use crate::{
@@ -102,6 +103,8 @@ struct Page {
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
     note: Option<midi::notefx::Page>,
+    /// The part of the audio page, and the page of its list.
+    audio: (Face, usize),
     /// The page of the instrument, and the oscillator on that of wavetables.
     instrument: (usize, usize),
     control: Option<control::pages::Kind>,
@@ -132,7 +135,8 @@ const EVENTS: usize = 17;
 pub(super) enum Inset {
     #[default]
     None,
-    Audio,
+    /// The audio page with the part of it that is on show.
+    Audio(Face),
     Cue,
     Bounce,
     Sync,
@@ -154,7 +158,7 @@ impl Inset {
     pub fn tab(self) -> Option<Tab> {
         match self {
             Self::None | Self::Curve | Self::Pictures => None,
-            Self::Audio | Self::Cue | Self::Sync | Self::Clock => Some(Tab::Tools(0)),
+            Self::Audio(_) | Self::Cue | Self::Sync | Self::Clock => Some(Tab::Tools(0)),
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
@@ -164,7 +168,15 @@ impl Inset {
     pub fn name(self) -> Option<&'static str> {
         match self {
             Self::None => None,
-            Self::Audio => Some("Audio"),
+            // The first one has the name that all of them had.
+            Self::Audio(face) => Some(match face {
+                Face::Device => "Audio",
+                Face::Monitors => "Audio monitors",
+                Face::Connectors => "Audio connectors",
+                Face::Hardware => "Audio hardware",
+                Face::Used => "Audio in use",
+                Face::Missing => "Audio missing routes",
+            }),
             Self::Cue => Some("Cue"),
             Self::Bounce => Some("Bounce"),
             Self::Sync => Some("Sync"),
@@ -180,7 +192,6 @@ impl Inset {
     pub fn all() -> impl Iterator<Item = Self> {
         let control = control::pages::KINDS.map(Self::Control);
         let own = [
-            Self::Audio,
             Self::Cue,
             Self::Bounce,
             Self::Sync,
@@ -188,14 +199,20 @@ impl Inset {
             Self::Plugins,
             Self::Events,
         ];
-        own.into_iter().chain(control)
+        let audio = Face::ALL.map(Self::Audio);
+        audio.into_iter().chain(own).chain(control)
     }
     /// The one on show, by the flags of the pages that are open. Others may lie
     /// above it for a moment.
-    fn of(tab: Tab, control: Option<control::pages::Kind>, open: impl Fn(usize) -> bool) -> Self {
+    fn of(
+        tab: Tab,
+        control: Option<control::pages::Kind>,
+        face: Face,
+        open: impl Fn(usize) -> bool,
+    ) -> Self {
         match tab {
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
-            Tab::Tools(0) if open(AUDIO) => Self::Audio,
+            Tab::Tools(0) if open(AUDIO) => Self::Audio(face),
             Tab::Tools(0) if open(SETTINGS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
             Tab::Tools(0) if open(SYNC) && open(SYNC_MIDI) => Self::Clock,
@@ -218,7 +235,7 @@ impl Inset {
     fn places(self) -> &'static [usize] {
         match self {
             Self::None | Self::Control(_) | Self::Curve | Self::Pictures => &[],
-            Self::Audio => &[AUDIO],
+            Self::Audio(_) => &[AUDIO],
             Self::Cue => &[CUE],
             Self::Bounce => &[BOUNCE],
             Self::Sync => &[SYNC],
@@ -230,7 +247,7 @@ impl Inset {
 }
 impl Page {
     fn inset(&self) -> Inset {
-        Inset::of(self.tab, self.control, |k| self.open[k])
+        Inset::of(self.tab, self.control, self.audio.0, |k| self.open[k])
     }
     /// Looked at and left again. The audio page and the cue are some to keep on
     /// a screen.
@@ -246,6 +263,7 @@ impl Default for Page {
             bounced: None,
             back: None,
             note: None,
+            audio: Default::default(),
             instrument: (0, 0),
             control: None,
             station: Default::default(),
@@ -316,9 +334,9 @@ impl Default for State {
     }
 }
 impl State {
-    /// The audio page is on show.
-    pub fn listens(&self) -> bool {
-        self.page.inset() == Inset::Audio
+    /// The part of the audio page that is on show, with the page of its list.
+    pub fn listens(&self) -> Option<(Face, usize)> {
+        matches!(self.page.inset(), Inset::Audio(_)).then_some(self.page.audio)
     }
     pub fn mixes(&self) -> bool {
         self.layout.mixing() || self.page.tab == Tab::Mixer
@@ -696,6 +714,9 @@ impl Studio {
         }
         swap(&mut self.printer.about, &mut o.bounced);
         swap(&mut self.midi.fx.page, &mut o.note);
+        let (face, leaf) = self.wires.seen();
+        swap(face, &mut o.audio.0);
+        swap(leaf, &mut o.audio.1);
         let (page, oscillator) = self.midi.inst.seen();
         swap(page, &mut o.instrument.0);
         swap(oscillator, &mut o.instrument.1);
@@ -886,7 +907,8 @@ impl Studio {
     /// The page on show that is there in place of a usual one, if it is one to
     /// keep on a screen.
     fn inset(&self) -> Inset {
-        Inset::of(self.tab, self.control.page.open, |k| match k {
+        let face = self.wires_face();
+        Inset::of(self.tab, self.control.page.open, face, |k| match k {
             AUDIO => self.wires.open,
             SETTINGS => self.prefs.page,
             CUE => self.phones.open,
@@ -948,7 +970,10 @@ impl Studio {
                 let usual = self.windows.pane().usual;
                 let (tab, inset) = usual.unwrap_or((Tab::Devices, Inset::None));
                 self.tab = tab;
-                self.wires.open = inset == Inset::Audio;
+                self.wires.open = matches!(inset, Inset::Audio(_));
+                if let Inset::Audio(face) = inset {
+                    *self.wires.seen().0 = face;
+                }
                 self.phones.open = inset == Inset::Cue;
                 self.printer.page = inset == Inset::Bounce;
                 self.sync.open = matches!(inset, Inset::Sync | Inset::Clock);
@@ -2573,6 +2598,9 @@ impl Pane {
         }
         if let Inset::Control(kind) = inset {
             out.own.page.control = Some(kind);
+        }
+        if let Inset::Audio(face) = inset {
+            out.own.page.audio = (face, 0);
         }
         // Settings can be on top of it when it is kept again.
         out.usual = (p.show != Show::Upper).then_some((tab, inset));
