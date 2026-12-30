@@ -155,7 +155,7 @@ mod wires;
 pub use midi::{
     instrument::{sampler, Page as InstrumentPage, Shown},
     notefx::Change,
-    notefx::{lane_name, NoteDevice},
+    notefx::{lane_name, rows, NoteDevice},
 };
 use panels::*;
 use roll::Part;
@@ -878,6 +878,10 @@ impl Studio {
                 self.focus_panel();
                 return self.more_press(part, x, y);
             }
+            if let Action::Rows(part) = hit.action {
+                self.focus_panel();
+                return self.rows_press(part, x, y);
+            }
             if let Action::Patch(part) = hit.action {
                 self.focus_panel();
                 return self.patch_press(part, x, y);
@@ -995,6 +999,7 @@ impl Studio {
             || self.device_motion(x, y)
             || self.more_motion(x, y)
             || self.nest_motion(x, y)
+            || self.rows_motion(x, y)
             || self.tab_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
@@ -1119,6 +1124,7 @@ impl Studio {
         self.device_release()?;
         self.more_release()?;
         self.nest_release()?;
+        self.rows_release()?;
         self.patch_release()?;
         if self.inspect_release()? || self.mixer_release()? || self.arrange_release()? {
             return Ok(());

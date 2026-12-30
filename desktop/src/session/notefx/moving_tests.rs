@@ -112,7 +112,11 @@ fn addresses_reach_every_setting_and_step() {
         let all: Vec<u16> = d.settings().collect();
         // Beside velocity, gate and pitch one has a chance, the other a skip.
         let steps = 4;
-        assert_eq!(all.len(), kind.specs().len() + kind.pattern() * steps);
+        // The steps of a generator have addresses behind all of these.
+        let cells = (0..rows::ROWS).map(|r| d.row_steps(r) * rows::CELL.len());
+        let cells = if kind == Kind::Rows { cells.sum() } else { 0 };
+        let own = kind.specs().len() + kind.pattern() * steps;
+        assert_eq!(all.len(), own + cells);
         for &p in &all {
             let (spec, _) = d.setting(p).unwrap();
             assert!(!d.setting_name(p).unwrap().is_empty());

@@ -13,7 +13,7 @@ use crate::{
     session::{
         edits::Cut,
         elastic::{Edit, Warp, MAX_CENTS, MAX_FORMANT},
-        events::{onsets_of, Cross, Mark, Onset, Op, SENSE},
+        events::{onsets_of, Cross, Knob, Mark, Onset, Op, SENSE},
         level::MAX_GAIN,
         stretch::{Mode, Progress, GLIDE, THROAT},
         takes::Place,
@@ -231,7 +231,7 @@ pub enum Part {
 }
 
 /// Edits one after the other, each of some events by number.
-type Steps = Vec<(Vec<usize>, Op)>;
+pub(super) type Steps = Vec<(Vec<usize>, Op)>;
 /// A point curve that is being drawn: the event, and where it goes.
 pub struct Draft {
     pub event: usize,
@@ -685,7 +685,7 @@ impl Studio {
     }
     /// Edit as one undo step: at once if that needs no audio to be read or
     /// written, and otherwise away from the window.
-    fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
+    pub(super) fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
         let (track, place) = self.events_host().context("Select an audio clip first")?;
         if !self.wave.working() && steps.iter().all(|s| light(&s.1)) {
             self.editable()?;
@@ -1786,6 +1786,7 @@ fn light(op: &Op) -> bool {
             | Op::Delete { .. }
             | Op::SetGain(_)
             | Op::Pan(_)
+            | Op::Each(Knob::Gain | Knob::Pan | Knob::FadeIn | Knob::FadeOut, _)
             | Op::Mute(_)
             | Op::Swap
             | Op::Shift(_)

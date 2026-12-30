@@ -8,6 +8,7 @@ use crate::{
         curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
         pace, patch, piano, projects,
         roll::{self, Part},
+        rows,
         sampler, windows,
     },
 };
@@ -63,6 +64,7 @@ pub enum Action {
     /// A pad or zone on an instrument page.
     Cell(usize),
     Sampler(sampler::Part), // pictures of the sampler and the pad mixer
+    Rows(rows::Part),       // steps of a generator
     Record,
     Resize,
     New,

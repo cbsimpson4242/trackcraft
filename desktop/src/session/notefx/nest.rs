@@ -325,13 +325,15 @@ pub(super) struct Nest {
 }
 impl Nest {
     pub fn new(d: &Device, at: usize, seed: u64, bpm: Bpm, clock: &Clock, moving: &Moving) -> Self {
-        let wait = wait(d, at, moving);
+        let unit = clock.most();
+        let wait = wait(d, at, moving, unit);
         let chain = |c: Option<&Chain>, first: usize| {
             let c = c.cloned().unwrap_or_default();
-            let shift = wait - c.wait_at(first, moving);
+            let shift = wait - c.wait_at(first, moving, unit);
             let stages = stages(&c, first, seed, bpm, clock.later(shift), moving);
             (shift, stages)
         };
+        let room = d.chains.iter().map(rows::room).fold(QUEUE, usize::max);
         let branch =
             |on: bool, d: Option<(&Device, usize)>, (shift, stages): (Time, Vec<Stage>)| {
                 let still = Device::new(Kind::Layer);
@@ -342,8 +344,8 @@ impl Nest {
                     stages,
                     shift,
                     later: more::Later::new(),
-                    from: Vec::with_capacity(QUEUE),
-                    to: Vec::with_capacity(QUEUE),
+                    from: Vec::with_capacity(room),
+                    to: Vec::with_capacity(room),
                 }
             };
         let layers = if d.kind.layered() {
@@ -675,11 +677,11 @@ impl Nest {
 }
 
 /// How long a device holds notes back at most, with everything inside.
-pub(super) fn wait(d: &Device, at: usize, moving: &Moving) -> Time {
+pub(super) fn wait(d: &Device, at: usize, moving: &Moving, unit: f64) -> Time {
     if d.kind.holds() {
-        return longest(d, at, &|c, first| c.wait_at(first, moving));
+        return longest(d, at, &|c, first| c.wait_at(first, moving, unit));
     }
-    d.most(&moving.of(at), more::wait)
+    d.most(&moving.of(at), |d| more::wait(d, unit))
 }
 /// The running devices of one chain, which begins at place `first`.
 pub(super) fn stages(

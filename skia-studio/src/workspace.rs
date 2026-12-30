@@ -2429,6 +2429,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Sampler(part) => sampler::describe(v, part),
         Action::Device(part) => device::describe(v, part),
         Action::Nest(part) => v.studio.nest_about(part),
+        Action::Rows(part) => notefx::rows::describe(v, part),
         Action::Patch(part) => patch::describe(v, part),
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),

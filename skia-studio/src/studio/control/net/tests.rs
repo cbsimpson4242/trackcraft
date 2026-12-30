@@ -645,6 +645,10 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "board.up",
         "board.line",
         "board.remove",
+        "spread.up",
+        "spread.reseed",
+        "rows.toggle",
+        "rows.write",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -663,6 +667,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "focus.raise",
         "focus.next",
         "inspector.open",
+        "spread.type",
+        "values.centre",
         "mixer.open",
         "view.theme",
         "control.learn-last",

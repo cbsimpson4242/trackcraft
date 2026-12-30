@@ -2,9 +2,13 @@
 //! Pictures of the note effects that have one: what a note goes through, from
 //! the same lists that the engine plays.
 use super::*;
+#[path = "notefx/early.rs"]
+mod early;
+#[path = "notefx/rows.rs"]
+pub(super) mod rows;
 use crate::{
     session::notefx::{
-        arp, bend_of, echoes, hits, pitch_from, root_of, steps, struck, Hit, Kind, Step, LONG,
+        arp, bend_of, echoes, hits, pitch_from, root_of, steps, strokes, struck, Hit, Kind, Step, LONG,
         PPQ_TIME, RATES, STEPS, SUB,
     },
     studio::{lane_name, NoteDevice},
@@ -13,13 +17,15 @@ use crate::{
 /// Whether a device has a picture beside its settings.
 pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
     match n.device.kind {
-        Kind::StepPlayer => true,
+        Kind::StepPlayer | Kind::Rows => true,
+        Kind::Strum => n.rows.is_some() || n.device.get(strokes::strum::PATTERN) != 0,
         Kind::Arpeggiator => n.part.is_some(),
         _ if n.part.is_some() => false,
         Kind::Bend
         | Kind::Bounce
         | Kind::Reflect
         | Kind::Quantize
+        | Kind::Humanize
         | Kind::NoteMap
         | Kind::Retune
         | Kind::Echo
@@ -34,6 +40,9 @@ pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
 type Area = (f32, f32, f32, f32);
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y: f32, h: f32) {
+    if let Some(sight) = n.rows {
+        return rows::page(d, v, n.device, sight, (w, y, h));
+    }
     let share = if n.part.is_some() { 0.28 } else { 0.27 };
     let side = ((w - 24.) * share).round();
     let left = w - side - 10.;
@@ -61,6 +70,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y
         Kind::Reflect => room(d, n, area, accent),
         Kind::Quantize => grid(d, n, area, accent),
         Kind::StepPlayer | Kind::Arpeggiator => pattern(d, n, area, accent),
+        Kind::Rows => rows::draw(d, v, n.device, None, area, accent),
+        Kind::Strum => rows::strokes(d, v, n.device, None, area, accent),
+        Kind::Humanize => early::draw(d, n, area, accent),
         Kind::Echo => strikes(d, n, &echoes(n.device, n.bpm), area, accent),
         Kind::Repeats => strikes(d, n, &struck(n.device, n.bpm), area, accent),
         Kind::NoteMap => map(d, n, area, accent),
@@ -76,6 +88,9 @@ fn title(n: &NoteDevice<'_>) -> &'static str {
         Kind::Reflect => "The room, and when it sounds",
         Kind::Quantize => "Where notes go",
         Kind::StepPlayer | Kind::Arpeggiator => "Steps",
+        Kind::Rows => "Rows of steps",
+        Kind::Strum => "Strokes",
+        Kind::Humanize => "Where notes land",
         Kind::Repeats => "Sixteen steps of a held note",
         Kind::NoteMap => "From below, to above",
         Kind::Retune => "Cents from equal steps",

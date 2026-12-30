@@ -22,14 +22,18 @@ pub(super) struct Setup {
     pub flow: Option<Flow>,
     pub chords: Vec<(u16, Vec<(Time, u16)>)>,
     pub keys: Keys,
+    pub songs: Arc<[(Time, Time)]>,
+    /// It is a clip that begins and ends, so generators may run in it.
+    pub opens: bool,
     /// When patches begin to play, and from when on all of it counts.
     pub first: Time,
     pub skip: Option<Time>,
 }
 impl Setup {
-    /// Patches play from the first frame on, with or without notes.
+    /// Patches and generators play from the first frame on, with or without
+    /// notes.
     fn start(&self, engine: &Engine) -> Time {
-        if engine.hears() {
+        if engine.hears() || engine.opens {
             self.first
         } else {
             Time::MIN
@@ -41,6 +45,10 @@ impl Setup {
         let mut engine = engine.keyed(self.keys.clone());
         for (track, list) in &self.chords {
             engine.chords(*track, list);
+        }
+        engine.songs = self.songs.clone();
+        if self.opens {
+            engine.opens = engine.open(self.first);
         }
         engine.patches(|p| p.start(self.first));
         if let Some(to) = self.skip {

@@ -67,6 +67,8 @@ pub mod rig;
 pub mod saving;
 #[allow(dead_code)]
 pub(crate) mod sequence;
+#[allow(dead_code)] // Classic has no histograms.
+pub mod spread;
 pub mod stretch;
 pub mod takes;
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
