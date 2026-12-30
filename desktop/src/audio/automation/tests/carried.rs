@@ -448,7 +448,8 @@ fn carried_curves_sound_the_same_live_and_exported() -> Result<()> {
             }
             pool::FORCED.set(0);
             p.stop()?;
-            let apart = file.iter().zip(&live).position(|(a, b)| a != b);
+            // What is louder than a device can play is cut there, but not in a file.
+            let apart = file.iter().zip(&live).position(|(a, b)| a.clamp(-1., 1.) != *b);
             assert_eq!(apart, None, "seed {seed}, {threads} threads");
         }
         let path = dir.path().join(format!("{seed}.tcs"));
