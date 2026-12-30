@@ -584,6 +584,13 @@ impl Studio {
             }
         })
     }
+    /// What a row is called: a strum has one, and no number for it.
+    fn rows_named(&self, row: usize) -> String {
+        match self.rows_device().is_some_and(|d| strums(&d)) {
+            true => "The pattern".into(),
+            false => format!("Row {}", row + 1),
+        }
+    }
     /// Why this device has no ties and no other rows.
     pub(in crate::studio) fn rows_single(&self) -> Option<&'static str> {
         let one = self.rows_device().is_some_and(|d| strums(&d));
@@ -607,7 +614,7 @@ impl Studio {
     pub(in crate::studio) fn rows_shift(&mut self, by: i32) -> Result<()> {
         let row = self.midi.fx.rows.row.min(ROWS - 1);
         let to = if by > 0 { "later" } else { "earlier" };
-        let status = format!("Row {} turned one step {to}", row + 1);
+        let status = format!("{} turned one step {to}", self.rows_named(row));
         self.rows_edit(&status, |d| match strums(d) {
             true => {
                 let n = d.stroke_count();
@@ -624,7 +631,7 @@ impl Studio {
     pub(in crate::studio) fn rows_random(&mut self, d: i32) -> Result<()> {
         let row = self.midi.fx.rows.row.min(ROWS - 1);
         if d < 0 {
-            let status = format!("Row {} is empty", row + 1);
+            let status = format!("{} is empty", self.rows_named(row));
             return self.rows_edit(&status, |d| {
                 let all = if strums(d) { strokes::MOST } else { LONG };
                 (0..all).for_each(|i| wipe(d, (row, i)))
@@ -632,7 +639,10 @@ impl Studio {
         }
         self.midi.fx.rows.rolls += 1;
         let seed = hash(self.now.id, self.midi.fx.rows.rolls);
-        let status = format!("Row {} by chance   •   Ctrl+Z brings it back", row + 1);
+        let status = format!(
+            "{} by chance   •   Ctrl+Z brings it back",
+            self.rows_named(row)
+        );
         self.rows_edit(&status, |d| match strums(d) {
             true => d.shake_strokes(seed),
             false => d.shake_row(row, seed),
