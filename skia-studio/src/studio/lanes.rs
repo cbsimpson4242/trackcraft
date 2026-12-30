@@ -1024,15 +1024,8 @@ impl Studio {
             }
         }
     }
-    fn strand_went(&mut self, (i, from, to): (usize, u64, u64), now: Option<u64>, copy: bool) {
-        let went = session::lanes::Went {
-            track: i,
-            from,
-            to,
-            now: now.map(|at| (i, at)),
-            copy,
-        };
-        if let Err(e) = self.now.session.carry_curves(&[went]) {
+    fn strand_went(&mut self, all: &[session::lanes::Went]) {
+        if let Err(e) = self.now.session.carry_curves(all) {
             self.status = format!("{e:#}");
         }
     }
@@ -1045,13 +1038,31 @@ impl Studio {
         let (Some(c), Some(time)) = (clip, base.session.heard_time((i, j))) else {
             return;
         };
+        // A clip may be all that a folder has there.
+        let blocks = base.session.whole_blocks(&[(i, j)]);
+        let (owner, from, to) = (Owner::Track(i), time.1, time.2);
+        let went = |now: Option<u64>, copy| -> Vec<_> {
+            let own = session::lanes::Went {
+                owner,
+                from,
+                to,
+                now: now.map(|at| (owner, at)),
+                copy,
+            };
+            let folders = blocks.iter().map(|b| b.went(now, copy));
+            [own].into_iter().chain(folders).collect()
+        };
         match a {
-            Action::Duplicate => self.strand_went(time, Some(c.end()), true),
-            Action::Delete => self.strand_went(time, None, false),
+            Action::Duplicate => self.strand_went(&went(Some(c.end()), true)),
+            Action::Delete => self.strand_went(&went(None, false)),
             Action::Split => {
                 let at = self.cursor;
-                if let Err(e) = self.now.session.cut_curves(i, at) {
-                    self.status = format!("{e:#}");
+                let cut = blocks.iter().filter(|b| b.span.0 < at && at < b.span.1);
+                let owners: Vec<_> = cut.map(|b| b.owner()).chain([owner]).collect();
+                for owner in owners {
+                    if let Err(e) = self.now.session.cut_curves(owner, at) {
+                        self.status = format!("{e:#}");
+                    }
                 }
             }
             _ => {}

@@ -25,7 +25,7 @@ const THREE: [Param; 3] = [Param::Pan, Param::Volume, Param::Balance];
 
 /// Two tracks with notes, each with a clip of two bars and one of one bar
 /// behind a gap, and three curves that move all the time.
-fn song() -> Result<Session> {
+pub(super) fn song() -> Result<Session> {
     let mut s = Session {
         bpm: 120.into(),
         ..Session::default()
@@ -79,7 +79,7 @@ fn sound() -> Result<Session> {
     }
     Ok(s)
 }
-fn curve(s: &Session, o: Owner, p: &Param) -> Vec<Point> {
+pub(super) fn curve(s: &Session, o: Owner, p: &Param) -> Vec<Point> {
     auto::points(s, o, p).unwrap_or_default()
 }
 fn bent(mut s: Session) -> Result<Session> {

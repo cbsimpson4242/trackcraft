@@ -14,10 +14,13 @@ use std::borrow::Cow;
 mod along;
 mod carry;
 pub mod draw;
+pub mod groups;
 pub mod rules;
 pub mod stretch;
 #[cfg(test)]
 mod along_tests;
+#[cfg(test)]
+mod groups_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

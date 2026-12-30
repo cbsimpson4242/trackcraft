@@ -15,6 +15,8 @@
 //!   there. A lane with a rule of its own takes it only if that rule is to
 //!   follow. One without takes it if the project wants that or the lane that it
 //!   comes from says so itself, and then has that rule as well.
+//! - The lanes of a folder's bus go along with the blocks of clips that its row
+//!   shows, see `groups.rs`. They do so only by a rule of their own.
 //! - A change of tempo leaves every lane on its beats, a locked one, too.
 //! - Drawing, recording and erasing in the lane itself is no edit of clips. It
 //!   works in every lane.
@@ -100,10 +102,11 @@ impl Session {
     pub fn goes_along(&self, owner: Owner) -> bool {
         self.strands.follow || self.shelf(owner).has(Rule::Follows)
     }
-    /// Some curve of some track may go along, or is locked and says that it
-    /// does not.
+    /// Some curve of some track or folder may go along, or is locked and says
+    /// that it does not.
     pub fn any_along(&self) -> bool {
-        let rules = self.tracks.iter().flat_map(|t| &t.lane.strands.rules);
+        let buses = self.strands.buses.iter().flat_map(|b| &b.1.rules);
+        let rules = self.tracks.iter().flat_map(|t| &t.lane.strands.rules).chain(buses);
         self.strands.follow || rules.into_iter().any(|r| r.1 != Rule::Stays)
     }
     /// Curves of an owner that go along with clips.
@@ -114,6 +117,24 @@ impl Session {
         let mut all = self.drawn(owner);
         all.retain(|p| self.follows(owner, p));
         all
+    }
+    /// Those that go along where clips move, but not time. A folder has no
+    /// clips of its own, so its lanes have to say it themselves.
+    pub(in crate::session) fn with_clips(&self, owner: Owner) -> Vec<Param> {
+        let mut all = self.go_along(owner);
+        all.retain(|p| self.with_clip(owner, p));
+        all
+    }
+    pub(in crate::session) fn with_clip(&self, owner: Owner, param: &Param) -> bool {
+        self.clip_rule(owner, param) == Rule::Follows
+    }
+    /// The rule of a lane as it counts when clips move.
+    pub fn clip_rule(&self, owner: Owner, param: &Param) -> Rule {
+        let own = self.shelf(owner).rule(param);
+        own.unwrap_or_else(|| match owner {
+            Owner::Bus(_) => Rule::Stays,
+            _ => self.usual_rule(),
+        })
     }
     /// Whether the lane of a setting takes what a clip brings along. `own` says
     /// that the lane it comes from follows clips by a rule of its own.
@@ -131,10 +152,9 @@ impl Session {
             self.strands.kept.push(name);
         }
     }
-    /// The same for all locked lanes of a track that move over a stretch, where
-    /// they would have gone along with clips otherwise.
-    pub(in crate::session) fn kept_over(&mut self, track: usize, span: (u64, u64)) {
-        let owner = Owner::Track(track);
+    /// The same for all locked lanes of a track or folder that move over a
+    /// stretch, where they would have gone along with clips otherwise.
+    pub(in crate::session) fn kept_over(&mut self, owner: Owner, span: (u64, u64)) {
         if !self.shelf(owner).has(Rule::Locked) {
             return;
         }

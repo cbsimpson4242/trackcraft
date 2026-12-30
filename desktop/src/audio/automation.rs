@@ -292,7 +292,9 @@ pub fn around(points: &[Point], (from, to): (u64, u64)) -> &[Point] {
 pub(crate) fn stirs(points: &[Point], (from, to): (u64, u64)) -> bool {
     let first = points.partition_point(|p| p.at <= from).saturating_sub(1);
     let last = points.partition_point(|p| p.at <= to);
-    let near = &points[first..(last + 1).min(points.len())];
+    // What comes behind has no say where the last one before it holds.
+    let held = last > first && points[last - 1].shape == Shape::Hold;
+    let near = &points[first..(last + usize::from(!held)).min(points.len())];
     near.iter().any(|p| !p.level(&near[0]) || p.dice.some())
 }
 /// Add a point on the curve without changing it. Returns its position.
@@ -341,7 +343,7 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
 // --------------------------------------------------------------- parameters
 
 /// What `Param` is relative to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Owner {
     /// By position.
     Track(usize),

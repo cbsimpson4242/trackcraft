@@ -27,17 +27,36 @@ impl Studio {
     /// What a lane does, in two or three words, and whether it says so itself.
     pub fn strand_rule_name(&self, owner: Owner, param: &Param) -> (&'static str, bool) {
         let own = self.now.session.shelf(owner).rule(param);
-        (own.map_or("As project", Rule::name), own.is_some())
+        // The switch of the project is about tracks and their clips.
+        let none = match owner.host() {
+            Owner::Bus(_) => "No rule",
+            _ => "As project",
+        };
+        (own.map_or(none, Rule::name), own.is_some())
     }
     fn strand_rule_say(&mut self, place: &Place) {
         let s = &self.now.session;
-        let rule = s.rule(place.owner, &place.param);
+        let rule = s.clip_rule(place.owner, &place.param);
         let (_, name) = self.strand_name(place.owner, &place.param);
-        let whose = match self.strand_rule_name(place.owner, &place.param).1 {
-            true => "",
-            false => ", as the project has it",
+        let own = self.strand_rule_name(place.owner, &place.param).1;
+        let bus = match place.owner {
+            Owner::Bus(id) => Some(id),
+            _ => None,
         };
-        self.status = format!("{name}: {}{whose}. It {}", rule.name(), rule.says());
+        let whose = match (own, bus) {
+            (true, _) => "",
+            (false, Some(_)) => ", as it has no rule",
+            (false, None) => ", as the project has it",
+        };
+        let folder = |id: u16| s.folders.iter().any(|f| id != 0 && f.bus == id);
+        let says = match (rule, bus) {
+            (Rule::Follows, Some(id)) if folder(id) => {
+                "goes along with whole blocks of clips in its folder"
+            }
+            (Rule::Follows, Some(_)) => "goes along with time. There are no clips below it",
+            _ => rule.says(),
+        };
+        self.status = format!("{name}: {}{whose}. It {says}", rule.name());
     }
     pub(super) fn strand_rule(&mut self, place: &Place, rule: Option<Rule>) -> Result<()> {
         ensure!(place.param != Param::Tempo, NO_RULE);

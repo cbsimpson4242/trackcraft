@@ -529,10 +529,10 @@ fn blocks_go_along_with_a_clip_that_is_moved_or_copied() -> Result<()> {
     let v = |s: &Session, f| at(s, &Param::Volume, f);
     let was = s.clone();
     let went = |copy| lanes::Went {
-        track: 0,
+        owner: Owner::Track(0),
         from: BEAT,
         to: 3 * BEAT,
-        now: Some((0, 6 * BEAT)),
+        now: Some((Owner::Track(0), 6 * BEAT)),
         copy,
     };
     s.carry_curves(&[went(true)])?;

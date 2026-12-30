@@ -197,12 +197,14 @@ fn every_kind_of_automation_moves_with_the_clip_below_it() -> Result<()> {
         auto::value(&all, at).unwrap_or(-1.)
     };
     let (from, len, to_there) = (FULL / 2, FULL, FULL * 4);
+    // The rule of a lane counts wherever curves are carried.
+    s.strands.follow = true;
     let was = s.clone();
     s.carry_curves(&[session::lanes::Went {
-        track: 0,
+        owner: Owner::Track(0),
         from,
         to: from + len,
-        now: Some((0, to_there)),
+        now: Some((Owner::Track(0), to_there)),
         copy: true,
     }])?;
     s.check_whole()?;

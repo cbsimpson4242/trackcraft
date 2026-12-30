@@ -130,7 +130,7 @@ impl Session {
             *t.context("The track changed meanwhile. Repeat the edit")? = after;
         }
         for i in done.locked {
-            self.kept_over(i, (done.range.0, done.range.1 - 1));
+            self.kept_over(Owner::Track(i), (done.range.0, done.range.1 - 1));
         }
         self.time_curves(done.range, Time::Reverse, &done.curves)?;
         Ok(())

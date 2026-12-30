@@ -279,6 +279,7 @@ fn over(
             }
             // Lanes that are meant as well: those that were marked, and all of
             // these tracks where curves go along with clips.
+            let folders = a.lanes.as_deref().map_or(vec![], |l| v.session.folder_lanes(l));
             for s in a.strands.seen.iter().filter(|s| !s.place.cover) {
                 let row = s.row.and_then(|r| places.iter().find(|p| p.0 == r));
                 let Some(&(_, ry, _)) = row else { continue };
@@ -287,7 +288,8 @@ fn over(
                     auto::Owner::Track(i) => a.lanes.as_ref().is_none_or(|x| x.contains(&i)),
                     _ => a.lanes.is_none(),
                 };
-                let marked = a.curves.iter().any(|c| c.0 == owner && c.1 == *param);
+                let mut meant = a.curves.iter().chain(&folders);
+                let marked = meant.any(|c| c.0 == owner && c.1 == *param);
                 if marked || track && v.session.follows(owner, param) {
                     d.wash(l, ry + s.top, r - l, s.h - 1., LIFT, 26);
                 }

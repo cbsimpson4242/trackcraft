@@ -519,7 +519,7 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
             d.rect(x, q - 2.5, 4., 5., 1., ink);
         }
         let at = small(d, Part::Rule(id), 16., own_rule, LIT);
-        rule_mark(d, at, q, v.session.rule(owner, param), if own_rule { HOT } else { MID });
+        rule_mark(d, at, q, v.session.clip_rule(owner, param), if own_rule { HOT } else { MID });
         if v.studio.strand_several(owner, param) {
             let on = v.studio.strand_written(owner, param);
             let at = small(d, Part::Into(id), 14., false, LIT);

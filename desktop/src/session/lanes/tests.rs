@@ -405,10 +405,10 @@ fn a_curve_without_a_home_on_the_other_track_stays() {
         .unwrap();
     store(&mut s, FIRST, &eq, mixed()).unwrap();
     let went = Went {
-        track: 0,
+        owner: FIRST,
         from: 1_000,
         to: 2_000,
-        now: Some((1, 1_000)),
+        now: Some((Owner::Track(1), 1_000)),
         copy: false,
     };
     assert_eq!(s.carry_curves(&[went]).unwrap(), 1);
