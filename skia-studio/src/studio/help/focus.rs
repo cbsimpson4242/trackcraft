@@ -133,7 +133,7 @@ impl Studio {
             return Some(Action::Library(self.browser_spot()));
         }
         if self.inspector.focus {
-            let row = self.inspector.at.checked_sub(self.inspector.top)?;
+            let row = self.inspector.at;
             return Some(Action::Inspect(inspector::Part::Row(row)));
         }
         if self.arrange.focus {
@@ -642,13 +642,16 @@ impl Studio {
     /// A row of the inspector: the thing behind it, or the panel.
     fn help_field(&self, a: Action) -> Place {
         let panel = Place::topic("panel.inspector");
+        if let Inspect(inspector::Part::Dial(..)) = a {
+            return Place::topic("panel.histograms");
+        }
         let Inspect(inspector::Part::Row(n)) = a else {
             return match commands::action_at(a) {
                 Some(i) => of_command(i),
                 None => panel,
             };
         };
-        let Some(row) = self.inspector.rows.get(self.inspector.top + n) else {
+        let Some(row) = self.inspector.rows.get(n) else {
             return panel;
         };
         use inspector::Field as F;
@@ -671,6 +674,7 @@ impl Studio {
                 fx.map_or(panel, |d| topic(Thing::NoteFx(d.kind)))
             }
             F::Modulator(_) => Place::topic("panel.modulators"),
+            F::Spread(..) | F::Histograms | F::Seed => Place::topic("panel.histograms"),
             F::Patch => Place::topic("page.modular"),
             F::Plugin | F::Knob(..) => Place::topic("page.plugins"),
             F::Device | F::Power | F::Amount => {

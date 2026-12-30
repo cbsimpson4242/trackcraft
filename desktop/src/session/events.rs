@@ -33,6 +33,7 @@ mod carry;
 mod edit;
 mod outline;
 mod shape;
+mod spread;
 mod whole;
 pub(super) use carry::{merged, renders};
 pub use edit::*;

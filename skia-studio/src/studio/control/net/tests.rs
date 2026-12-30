@@ -640,6 +640,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "lanes.show-setting",
         "events.split",
         "events.quantize",
+        "spread.up",
+        "spread.reseed",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -658,6 +660,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "focus.raise",
         "focus.next",
         "inspector.open",
+        "spread.type",
+        "values.centre",
         "mixer.open",
         "view.theme",
         "control.learn-last",

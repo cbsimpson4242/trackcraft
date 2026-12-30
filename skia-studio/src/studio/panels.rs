@@ -278,6 +278,9 @@ impl Studio {
                     self.inspector.at = k;
                     return self.inspect_adjust(d, false);
                 }
+                Action::Inspect(inspector::Part::Dial(k, dial)) => {
+                    return self.spread_click(k, dial, d);
+                }
                 Action::Project(projects::Part::Tab(k)) => return self.tab_close(k),
                 FadeIn(i, j) => return self.fade_shape(i, j, true),
                 FadeOut(i, j) => return self.fade_shape(i, j, false),

@@ -2,7 +2,9 @@
 //! The panel at the left with the properties of the selection. Its rows are
 //! made in `studio/inspector.rs`.
 use super::*;
-use crate::studio::inspector::{Part, Tint};
+use crate::studio::inspector::{Field, Part, Row, Tint};
+#[path = "inspector/spread.rs"]
+mod spread;
 
 const LINE: f32 = 20.;
 const TITLE: f32 = 22.;
@@ -13,9 +15,17 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Row(_) => {
             "Drag or right-click changes it, double-click types a value. Shift makes small steps"
         }
+        Part::Dial(_, dial) => spread::describe(dial),
         Part::Panel => "Properties of what is selected. The wheel scrolls",
         Part::Fold => "Hide or show this panel",
         Part::Edge => "Drag to change the width of this panel",
+    }
+}
+/// Height of a row. One with a histogram is taller.
+fn high(r: &Row) -> f32 {
+    match r.field {
+        Field::Spread(..) => LINE + spread::MORE,
+        _ => LINE,
     }
 }
 /// A small arrow that hides the panel, or brings it back.
@@ -71,7 +81,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     // Rows with a title above the first one of every section.
     let height = |k: usize| {
         let first = k == 0 || i.rows[k - 1].section != i.rows[k].section;
-        LINE + if first { TITLE } else { 0. }
+        high(&i.rows[k]) + if first { TITLE } else { 0. }
     };
     let all: f32 = (0..i.rows.len()).map(height).sum();
     // The row with the focus is always in view, unless the wheel says else.
@@ -103,11 +113,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
             d.bold(12., at + 12., 11., r.section, TEXT);
             at += TITLE;
         }
-        if at + LINE > top + room + 0.5 {
+        if at + high(r) > top + room + 0.5 && (k > first || high(r) == LINE) {
             break;
         }
         row(d, v, k, at, w);
-        at += LINE;
+        if let Field::Spread(of, value) = r.field {
+            spread::draw(d, v, k, (of, value), at + LINE, w);
+        }
+        at += high(r);
     }
     d.restore();
     if all > room {
