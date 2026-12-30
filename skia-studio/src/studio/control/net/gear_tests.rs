@@ -115,6 +115,47 @@ fn nothing_that_comes_in_reaches_a_connector_that_was_silent() -> Result<()> {
     Ok(())
 }
 
+/// An input can be the key of a device as well.
+#[test]
+fn a_key_from_an_input_is_refused_like_any_other_input() -> Result<()> {
+    use crate::{audio::plugins::Tap, session::listening::Who};
+    let (mut r, mut c) = listen(song()?)?;
+    let way = Default::default();
+    r.a.change(|s, _, _| {
+        let sound = &mut s.tracks[0].lane.sound;
+        sound.enabled = true;
+        let at = sound.insert(None, Module::new(Fx::CompPlus))?;
+        let id = sound.modules[at].id;
+        s.listen(Who::Device(Owner::Track(0), way, id), Some(Tap::input(Jack::Mono(7))))?;
+        s.tracks[0].lane.sound.modules[at].off = true;
+        Ok(())
+    })?;
+    let comp = |r: &Rig| {
+        let all = r.now.session.tracks[0].lane.sound.modules.clone();
+        all.iter().position(|m| m.kind == Fx::CompPlus).unwrap()
+    };
+    let at = comp(&r);
+    let id = r.now.session.tracks[0].lane.sound.modules[at].id;
+    r.a.change(|s, _, _| {
+        s.tracks[0].lane.sound.modules[at].off = false;
+        Ok(())
+    })?;
+    c.take();
+    // It is reached now, and stays so whatever else is done.
+    let level = r.now.session.tracks[0].lane.mute;
+    c.send(&mut r, "/tracks/1/mute", &[int(i32::from(!level))])?;
+    fine(&mut c, "another control");
+    c.send(&mut r, "/tracks/1/mute", &[int(i32::from(level))])?;
+    c.take();
+    // Without it nobody brings it back from outside.
+    r.a.change(|s, _, _| s.listen(Who::Device(Owner::Track(0), way, id), None))?;
+    let kept = r.now.id;
+    c.send(&mut r, "/history/undo", &[])?;
+    refused(&mut c, "a key from an input");
+    assert_eq!(r.now.id, kept);
+    Ok(())
+}
+
 #[test]
 fn values_and_notes_are_free_and_connectors_are_not() -> Result<()> {
     let (mut r, mut c) = listen(song()?)?;

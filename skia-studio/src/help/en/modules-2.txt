@@ -611,11 +611,11 @@ Use it in effects that treat left and right differently. For the usual stereo ca
 > Right: The right side alone.
 
 # module.Sidechain
-see: module.Input, module.Follower
-Brings in the sound of another track. Follow its loudness, or use it as the voice for a filter. It arrives a moment late, one block of the audio engine.
-= Track: The track that is heard. Choose it by name on the card.
+see: module.Input, module.Follower, guide.listening
+Brings in the sound of another track, of a bus or of an input of the audio device. Follow its loudness, or use it as the voice for a filter. It arrives a moment late, one block of the audio engine.
+= Track: What is heard. Click it to choose from a list. Every such module has its own.
 = Gain: Level of that sound.
-> Audio: The sound of the other track.
+> Audio: The sound that is heard.
 
 # module.Macro
 see: module.Pad, module.ValueOut, modulator.Macro

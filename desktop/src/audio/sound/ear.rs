@@ -7,11 +7,9 @@
 //! into the rack itself, and an input of the audio device.
 use super::{link::KeyRing, *};
 use crate::audio::{
+    aside::Inlet,
     automation::Owner,
-    io::{
-        bay::{Bay, Loop},
-        Jack,
-    },
+    io::{bay::Bay, Jack},
     plugins::Tap as Ear,
     routing::Key,
 };
@@ -23,6 +21,11 @@ impl Ear {
         key: Key::Own,
         pre: false,
         first: false,
+    };
+    /// No source at all, for modules of a patch, which would go by another one.
+    pub const NOTHING: Self = Self {
+        key: Key::None,
+        ..Self::OWN
     };
     pub fn input(jack: Jack) -> Self {
         Self {
@@ -36,6 +39,28 @@ impl Ear {
             Key::Track(_) | Key::Bus(_) => true,
             Key::Input(jack) => jack.valid() && *self == Self::input(jack),
             Key::Own => *self == Self::OWN,
+        }
+    }
+    /// Behind the fader of a track or bus.
+    pub fn at(key: Key) -> Option<Self> {
+        (key != Key::None).then_some(Self { key, ..Self::OWN })
+    }
+    /// A track behind its fader, by its number, which is all that modulators
+    /// and patches of older projects have.
+    pub fn track(id: u16) -> Option<Self> {
+        (id != 0).then_some(Self {
+            key: Key::Track(id),
+            ..Self::OWN
+        })
+    }
+    pub fn plain(&self) -> Option<u16> {
+        match *self {
+            Self {
+                key: Key::Track(id),
+                pre: false,
+                first: false,
+            } => Some(id),
+            _ => None,
         }
     }
     /// Needs no other track or bus.
@@ -86,8 +111,8 @@ impl Module {
 pub(super) fn list(patch: &Patch) -> Vec<Ear> {
     fn walk(list: &[Module], out: &mut Vec<Ear>) {
         for m in list.iter().filter(|m| m.on) {
-            let hosted = m.hosted.as_deref().filter(|p| p.has().side);
-            for ear in m.ear().into_iter().chain(hosted.and_then(|p| p.key)) {
+            let hosted = m.hosted.iter().flat_map(|p| p.ears()).map(|t| t.1);
+            for ear in m.ear().into_iter().chain(hosted) {
                 if !out.contains(&ear) {
                     out.push(ear);
                 }
@@ -110,20 +135,15 @@ pub fn jacks(patch: &Patch) -> impl Iterator<Item = Jack> {
 pub(super) struct Ring {
     pub ear: Ear,
     pub ring: KeyRing,
-    /// The input that it is, how much of the block at hand has come from there,
-    /// and where that block began.
-    way: Option<Arc<Loop>>,
-    began: u64,
-    done: u64,
+    /// For one that is an input.
+    inlet: Inlet,
 }
 impl Ring {
     pub fn all(patch: &Patch, latency: usize) -> Vec<Self> {
         let new = |ear| Self {
             ear,
             ring: KeyRing::new(latency),
-            way: None,
-            began: u64::MAX,
-            done: 0,
+            inlet: Inlet::default(),
         };
         list(patch).into_iter().map(new).collect()
     }
@@ -132,18 +152,9 @@ impl Ring {
         match self.ear.key {
             Key::Own => self.ring.write(buf),
             Key::Input(_) => {
+                let inlet = &mut self.inlet;
                 let frames = buf.len() / 2;
-                let Some(way) = &self.way else {
-                    return self.ring.fill(frames, |_| [0.; 2]);
-                };
-                if way.now() != self.began {
-                    (self.began, self.done) = (way.now(), 0);
-                }
-                let from = self.began.wrapping_add(self.done);
-                self.ring
-                    .fill(frames, |i| way.hear(from.wrapping_add(i as u64)));
-                self.done += frames as u64;
-                way.heard(self.began.wrapping_add(self.done));
+                self.ring.fill(|put| inlet.read(frames, |_, x| put(x)));
             }
             _ => {}
         }
@@ -180,8 +191,7 @@ impl Rack {
     pub(super) fn plug_ears(&mut self, owner: Owner, way: Way, bay: &Bay) {
         for e in &mut self.ears {
             if let Some(jack) = e.ear.jack() {
-                e.way = bay.find_key(owner, way, jack);
-                e.began = u64::MAX;
+                e.inlet.plug(owner, way, jack, bay);
             }
         }
     }

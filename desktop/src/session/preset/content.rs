@@ -318,6 +318,13 @@ impl TrackSound {
             used.push(id);
         }
         let buses = s.routing.buses.iter().filter(|b| used.contains(&b.id));
+        if let Key::Track(id) = r.dynamics.key {
+            let all = &mut rack.heard.tracks;
+            let own = s.tracks.iter().find(|t| t.lane.routing.id == id);
+            if let Some(t) = own.filter(|_| all.iter().all(|x| x.0 != id)) {
+                all.push((id, t.lane.name.clone()));
+            }
+        }
         Ok(Self {
             keys: t.takes_notes(),
             rack,
@@ -332,8 +339,11 @@ impl TrackSound {
         if let Some(o) = &mut l.midi.output {
             o.port.clear();
         }
-        if let Key::Track(_) = l.routing.dynamics.key {
-            l.routing.dynamics.key = Key::None;
+        if let Key::Track(id) = l.routing.dynamics.key {
+            // It is found again by name.
+            if !self.rack.heard.tracks.iter().any(|x| x.0 == id) {
+                l.routing.dynamics.key = Key::None;
+            }
         }
         if let takes::Input::Track(_) = l.record.input {
             l.record.input = Default::default();
@@ -459,7 +469,10 @@ impl Content {
     /// so that earlier builds go on reading what they understand.
     pub(super) fn format(&self) -> u32 {
         match self {
+            // What something listens to has a name since then.
+            _ if self.rack().is_some_and(|r| !r.heard.is_empty()) => 4,
             Self::Clip(c) if c.deeper() => 2,
+            Self::Whole(w) if !w.piece.outside.is_empty() => 4,
             Self::Whole(_) => 3,
             _ => 1,
         }
@@ -779,7 +792,11 @@ impl Session {
             sequence: new.lane.sequence,
             ..t.lane.clone()
         };
-        let all = transfer::Tracks::alone(new, t.buses.clone());
+        let mut all = transfer::Tracks::alone(new, t.buses.clone());
+        if let Key::Track(id) = t.lane.routing.dynamics.key {
+            let own = t.rack.heard.tracks.iter().filter(|x| x.0 == id);
+            all.strangers = own.cloned().collect();
+        }
         let (at, lost) = self.drop_tracks(&all, to, false)?;
         let mut done = Done::default();
         // Its pages wait until the devices have their new names.
@@ -801,7 +818,7 @@ impl Session {
             new.map(|new| *p = new).is_some()
         });
         done.lost
-            .extend(lost.iter().map(|b| format!("the send to {b}")));
+            .extend(lost);
         Ok((at, done))
     }
     /// A clip from a preset. Its notes keep their beats and follow the tempo of

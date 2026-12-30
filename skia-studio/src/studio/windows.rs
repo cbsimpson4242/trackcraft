@@ -119,6 +119,8 @@ struct Page {
     sway: modulation::Rig,
     patch: patch::Sight,
     nest: nest::Sight,
+    /// The side input and the list of listeners on show.
+    sources: sources::Sight,
     grid: (usize, usize),
 }
 /// Places in `Page::open` that a window is named after.
@@ -343,6 +345,7 @@ impl Default for Page {
             sway: Default::default(),
             patch: Default::default(),
             nest: Default::default(),
+            sources: Default::default(),
             grid: (0, 0),
         }
     }
@@ -813,6 +816,7 @@ impl Studio {
         swap(&mut self.sway.wheels, &mut o.sway.wheels);
         self.patch.trade(&mut o.patch);
         self.nest.trade(&mut o.nest);
+        swap(&mut self.sources.sight, &mut o.sources);
         swap(&mut self.live.left, &mut o.grid.0);
         swap(&mut self.live.top, &mut o.grid.1);
     }

@@ -11,9 +11,10 @@
 use super::{
     kit::whole,
     link::Cue,
+    overheard::Over,
     *,
 };
-use crate::audio::plugins::{Feed, Host, Midi, Plugin};
+use crate::audio::plugins::{sides::Sides, Feed, Host, Midi, Plugin};
 use crate::session::Section;
 use anyhow::Context;
 
@@ -86,7 +87,8 @@ struct Slot {
     lag: usize,
     behind: usize,
     /// Which of the rings it listens to.
-    ear: Option<usize>,
+    /// Its side inputs with a source, and where in the rack that is.
+    ears: Vec<(u8, usize)>,
     hears: bool,
     /// The timeline frame and the tempo section it expects next.
     next: Option<(u64, u64)>,
@@ -145,7 +147,7 @@ impl Desk {
                 pad: Wait::new(whole(late) - late),
                 lag: 0,
                 behind: 0,
-                ear: None,
+                ears: vec![],
                 next: None,
             });
             Ok(())
@@ -154,21 +156,23 @@ impl Desk {
         for s in &mut slots {
             let plugin = patch.index_of(s.id).and_then(|i| patch.module(i));
             let plugin = plugin.and_then(|m| m.hosted.as_deref());
-            let ear = plugin.filter(|p| p.has().side).and_then(|p| p.key);
-            s.ear = ear.and_then(|e| ears.iter().position(|x| *x == e));
+            let heard = plugin.into_iter().flat_map(|p| p.ears());
+            let place = |(at, e)| Some((at as u8, ears.iter().position(|x| *x == e)?));
+            s.ears = heard.filter_map(place).collect();
         }
         lags(&patch.modules, 0, &mut |id, lag| {
             for s in slots.iter_mut().filter(|s| s.id == id) {
                 (s.lag, s.behind) = (lag, lag);
             }
         });
+        let most = slots.iter().map(|s| s.ears.len()).max().unwrap_or(0);
         let desk = Self {
             slots,
             moments: Vec::with_capacity(MOST / TICK + 2),
             sections: Vec::with_capacity(16),
             notes: Vec::with_capacity(NOTES),
             midi: Vec::with_capacity(NOTES),
-            side: vec![0.; MOST * 2].into(),
+            side: vec![0.; MOST * 2 * most].into(),
             room: (0..MAX_DEPTH * (ROOMS + 1))
                 .map(|_| vec![0.; MOST * 2].into())
                 .collect(),
@@ -244,10 +248,16 @@ impl Proc {
     pub(super) fn blend(&mut self, buf: &mut [f32], dry: &mut [f32], at: usize) {
         self.wait.run(dry);
         let (from, to) = (self.from[0], self.to[0]);
+        // A plug-in has its key in its place already, and that is heard alone.
+        let heard = match (&self.over, &self.dsp) {
+            (Some(over), Dsp::Plugin) if self.kind == Kind::Plugin => over.share(),
+            _ => 0.,
+        };
         if self.kind.mixes() && (from < 1. || to < 1.) {
             let frames = buf.chunks_exact_mut(2).zip(dry.chunks_exact(2));
             for (i, (f, d)) in frames.enumerate() {
                 let mix = from + (to - from) * ((at + i + 1) as f32 / TICK as f32);
+                let mix = mix + (1. - mix) * heard;
                 for (y, x) in f.iter_mut().zip(d) {
                     *y = x + (*y - x) * mix;
                 }
@@ -338,7 +348,7 @@ impl Scene<'_> {
                 continue;
             }
             if matches!(p.dsp, Dsp::Plugin) {
-                self.host(p.id, buf)?;
+                self.host(p.id, buf, &mut p.over)?;
                 for i in 0..self.desk.moments.len() {
                     let m = self.desk.moments[i];
                     self.tick(p, &m);
@@ -464,11 +474,14 @@ impl Scene<'_> {
                 y[0] = y[0] * own + x[0] * share;
                 y[1] = y[1] * own + x[1] * share;
             }
-            p.blend(&mut buf[part.clone()], &mut dry[part], Self::phase(&m));
+            p.blend(&mut buf[part.clone()], &mut dry[part.clone()], Self::phase(&m));
+            if let Some(over) = &mut p.over {
+                over.run(&mut buf[part], |k| [other[k * 2], other[k * 2 + 1]]);
+            }
         }
     }
     /// The block of one plug-in, in as many parts as its place in the song has.
-    fn host(&mut self, id: u16, buf: &mut [f32]) -> Result<()> {
+    fn host(&mut self, id: u16, buf: &mut [f32], over: &mut Option<Over>) -> Result<()> {
         let Desk {
             slots,
             moments,
@@ -511,22 +524,30 @@ impl Scene<'_> {
                 }
             }
             let part = from * 2..(from + n) * 2;
-            let heard = match slot.ear {
-                Some(i) => {
-                    let side = &mut side[..n * 2];
-                    // The key is in step with what comes into the rack.
-                    self.rack.ears[i].ring.read(from, slot.lag, side);
-                    &*side
-                }
-                None => &[],
+            // The keys are in step with what comes into the rack.
+            let mut which = 0;
+            for (&(at, i), side) in slot.ears.iter().zip(side.chunks_exact_mut(n * 2)) {
+                self.rack.ears[i].ring.read(from, slot.lag, side);
+                which |= 1 << at;
+            }
+            let sides = Sides {
+                which,
+                pcm: &side[..slot.ears.len() * n * 2],
             };
             let feed = Feed {
                 midi,
-                side: heard,
+                sides,
                 ..Default::default()
             };
             slot.host
                 .process_fed(&mut buf[part.clone()], &[], &[], feed)?;
+            if let Some(over) = over {
+                let at = slot.ears.iter().position(|e| usize::from(e.0) == over.side());
+                let key = at.and_then(|at| side.chunks_exact(n * 2).nth(at));
+                over.run(&mut buf[part], |i| {
+                    key.map_or([0.; 2], |k| [k[i * 2], k[i * 2 + 1]])
+                });
+            }
             from += n;
         }
         slot.pad.run(buf);

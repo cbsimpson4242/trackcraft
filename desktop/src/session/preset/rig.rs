@@ -22,6 +22,7 @@ use crate::{
         sound::{self, Module},
     },
     session::{
+        heard::{self, Listens},
         self,
         bank::Bank,
         control::Goal,
@@ -388,12 +389,31 @@ impl Session {
         let known = self.routing.buses.iter();
         let known = known.filter(|b| sends.contains(&b.id));
         out.buses = known.map(|b| (b.id, b.name.clone())).collect();
+        out.heard = heard::Names::of(self, &mut out);
         Ok(out)
     }
     /// Put devices on a track or bus, or into one chain of a track. On an
     /// error, some of them may be there: work on a copy, as every edit does.
     pub fn put_rack(&mut self, site: impl Into<Site>, rack: &Rack, to: Put) -> Result<Done> {
-        let Site { owner, way } = site.into();
+        let site = site.into();
+        if !rack.away {
+            return self.put_here(site, rack, to);
+        }
+        // What its devices listened to is looked for by name.
+        let mut rack = rack.clone();
+        rack.away = false;
+        let mut left = std::mem::take(&mut rack.left);
+        let names = std::mem::take(&mut rack.heard);
+        let found = names.find(self, &mut left)?;
+        rack.keys_mut(&mut |key| found.key(key));
+        rack.left = left;
+        let mut done = self.put_here(site, &rack, to)?;
+        let ring = self.unring(site.owner).into_iter();
+        let ring = ring.map(|n| format!("the source {n}, which would feed back"));
+        done.lost.extend(ring);
+        Ok(done)
+    }
+    fn put_here(&mut self, Site { owner, way }: Site, rack: &Rack, to: Put) -> Result<Done> {
         let owner = owner.host();
         let lent = matches!(owner, Owner::Track(i) if self.lend_slots(i));
         let (Owner::Track(i), false) = (owner, way.path().is_empty()) else {

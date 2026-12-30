@@ -75,11 +75,30 @@ pub fn taps_mut(p: &mut sound::Patch, f: &mut dyn FnMut(&mut Option<plugins::Tap
     fn walk(list: &mut [sound::Module], f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
         for m in list {
             f(&mut m.tap);
-            m.hosted.iter_mut().for_each(|p| f(&mut p.key));
+            m.hosted.iter_mut().for_each(|p| p.taps_mut(f));
             m.chains.iter_mut().for_each(|c| walk(c, f));
         }
     }
     walk(&mut p.modules, f);
+}
+/// The same for all that a chain of a track has, but for its containers.
+pub fn chain_taps_mut(l: &mut Lane, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
+    l.players.iter_mut().for_each(|p| p.plugin.taps_mut(f));
+    l.plugin.iter_mut().for_each(|p| p.taps_mut(f));
+    taps_mut(&mut l.sound, f);
+    l.modulation.list.iter_mut().for_each(|m| f(&mut m.tap));
+    for tap in l.modular.nodes.iter_mut().map(|n| &mut n.tap) {
+        let own = tap.is_some();
+        f(tap);
+        if own && tap.is_none() {
+            *tap = Some(plugins::Tap::NOTHING);
+        }
+    }
+}
+/// And for a bus.
+pub fn bus_taps_mut(b: &mut routing::Bus, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
+    taps_mut(&mut b.effects, f);
+    b.modulation.list.iter_mut().for_each(|m| f(&mut m.tap));
 }
 /// What receivers and devices with a key of their own take, and whether they
 /// are on and listen.
@@ -92,11 +111,7 @@ fn received(p: &sound::Patch) -> impl Iterator<Item = (bool, plugins::Tap)> + '_
 impl Lane {
     /// Everything on this track that can listen to another one, on all levels.
     pub fn taps_mut(&mut self, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
-        self.lanes_mut(&mut |l| {
-            l.players.iter_mut().for_each(|p| f(&mut p.plugin.key));
-            l.plugin.iter_mut().for_each(|p| f(&mut p.key));
-            taps_mut(&mut l.sound, f);
-        });
+        self.lanes_mut(&mut |l| chain_taps_mut(l, f));
     }
     /// Every plug-in of the track in signal order, and whether it is in use.
     /// Those in the chains of a container are not among them.
@@ -155,9 +170,10 @@ impl Session {
     }
     pub fn taps_mut(&mut self, f: &mut dyn FnMut(&mut Option<plugins::Tap>)) {
         self.tracks.iter_mut().for_each(|t| t.lane.taps_mut(f));
-        for b in &mut self.routing.buses {
-            taps_mut(&mut b.effects, f);
-        }
+        let buses = self.routing.buses.iter_mut();
+        buses.for_each(|b| bus_taps_mut(b, f));
+        let master = self.routing.master.modulation.list.iter_mut();
+        master.for_each(|m| f(&mut m.tap));
     }
     pub fn hosted_mut(&mut self, f: &mut dyn FnMut(&mut Plugin)) {
         self.tracks.iter_mut().for_each(|t| t.lane.hosted_mut(f));
@@ -222,16 +238,13 @@ impl Session {
                 p.lend_uid();
                 known.insert(p.uid());
             }
-            if let Some(tap) = p.key {
-                let lost = match tap.key {
-                    Key::Bus(id) => !buses.contains(&id),
-                    Key::Track(_) | Key::Input(_) | Key::Own => false,
-                    Key::None => true,
-                };
-                if lost {
-                    p.key = None;
-                }
-            }
+            p.taps_mut(&mut |tap| {
+                *tap = tap.filter(|t| match t.key {
+                    Key::Bus(id) => buses.contains(&id),
+                    Key::Track(_) | Key::Input(_) | Key::Own => true,
+                    Key::None => false,
+                })
+            });
         });
     }
     /// Switch off every plug-in that was not approved on this computer. Returns
@@ -311,10 +324,14 @@ impl Session {
         let lanes = self.tracks.iter().flat_map(|t| t.lane.lanes());
         let sounds = lanes.clone().map(|l| &l.sound);
         let mut sounds = sounds.chain(self.routing.buses.iter().map(|b| &b.effects));
-        let mut notes = lanes.filter_map(|l| l.sequence.as_ref());
-        all.any(|(_, _, p)| p.key.is_some_and(|t| t.key == Key::Track(id)))
+        let mut notes = lanes.clone().filter_map(|l| l.sequence.as_ref());
+        let on = |t: Option<plugins::Tap>| t.is_some_and(|t| t.key == Key::Track(id));
+        let mut nodes = lanes.flat_map(|l| &l.modular.nodes);
+        all.any(|(_, _, p)| p.taps().any(|t| t.1.key == Key::Track(id)))
             || sounds.any(|p| received(p).any(|t| t.1.key == Key::Track(id)))
             || notes.any(|q| q.fx.hears(id))
+            || nodes.any(|n| on(n.tap))
+            || crate::audio::modulation::followed(self, id)
             || self
                 .tracks
                 .iter()
@@ -459,6 +476,10 @@ impl Renamed<'_> {
             None => *place = None,
         }
     }
+    /// And those of a bus.
+    pub fn bus(&self, b: &mut routing::Bus) {
+        bus_taps_mut(b, &mut |t| self.tap(t));
+    }
     pub fn lane(&self, l: &mut Lane) {
         l.taps_mut(&mut |t| self.tap(t));
         l.feed = l.feed.and_then(|f| {
@@ -549,7 +570,7 @@ pub fn insert(
 /// Everything that listens for itself, so that a mix can order its work.
 pub fn keys(p: &sound::Patch) -> Vec<plugins::Tap> {
     let all = modules(p).filter(|(_, on, _)| *on);
-    let all = all.filter_map(|(_, _, p)| p.key.filter(|_| p.has().side));
+    let all = all.flat_map(|(_, _, p)| p.ears()).map(|t| t.1);
     let own = received(p).filter(|t| t.0).map(|t| t.1);
     let mut out = vec![];
     for key in all.chain(own) {

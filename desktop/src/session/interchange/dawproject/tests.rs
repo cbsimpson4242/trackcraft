@@ -2020,3 +2020,30 @@ fn comments_sides_and_what_is_deactivated_return_exactly() -> Result<()> {
     assert_eq!(b.scene(0).comment, s.scene(0).comment);
     Ok(())
 }
+
+/// What devices listen to is known by numbers that only this program writes.
+#[test]
+fn sources_of_devices_come_back_and_are_said_to_be_gone_without_their_numbers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = crate::session::heard::tests::busy()?;
+    let count = |s: &Session| s.listeners().iter().filter(|l| !l.shared).count();
+    let back = round(&s, dir.path(), |_| {})?;
+    same(&s, &back.session);
+    assert_eq!(count(&back.session), count(&s));
+    let report = back.report.to_string();
+    let line = "Kept: What devices listen to, which only TrackCraft can store: ";
+    assert!(report.contains(line), "{report}");
+    // Another program has written it, and left out what it does not know.
+    let own = |e: &Entry| e.0 != EXTRA;
+    let back = round(&s, dir.path(), |all| all.retain(own))?;
+    let report = back.report.to_string();
+    assert!(!report.contains(line) || count(&back.session) > 0, "{report}");
+    let mut b = back.session;
+    b.taps_mut(&mut |t| {
+        let far = |t: &crate::audio::plugins::Tap| {
+            matches!(t.key, routing::Key::Track(_) | routing::Key::Bus(_))
+        };
+        assert!(!t.as_ref().is_some_and(far), "{t:?}");
+    });
+    Ok(())
+}

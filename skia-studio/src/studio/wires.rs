@@ -1516,8 +1516,8 @@ impl Studio {
                 let hears =
                     |t: Option<audio::plugins::Tap>| t.and_then(|t| t.jack()) == Some(jack);
                 let one = all.find(|m| {
-                    let plug = m.hosted.as_deref().and_then(|p| p.key);
-                    m.on && (hears(m.ear()) || hears(plug))
+                    let plug = m.hosted.iter().flat_map(|p| p.taps()).any(|t| hears(Some(t.1)));
+                    m.on && (hears(m.ear()) || plug)
                 });
                 let id = one.map(|m| m.id).context("This device is gone")?;
                 self.device_show(owner, way, id)?;

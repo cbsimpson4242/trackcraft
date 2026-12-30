@@ -12,6 +12,7 @@ use crate::{
     session::{
         catalog::usual::{Kind, New},
         folders::Place,
+        heard::Listens,
         piece::Keep,
     },
 };
@@ -127,7 +128,10 @@ impl Whole {
         // Ports without a name are left out. One that has been here before has
         // none any more, and its names stay.
         let none = Side::default();
-        self.piece.uproot(&none, &none);
+        self.piece.uproot_ports(&none, &none);
+        if self.ports.is_empty() {
+            self.piece.uproot_keys(&none);
+        }
     }
     pub(super) fn find_ports(&mut self, inputs: &Side, outputs: &Side) {
         let names = std::mem::take(&mut self.ports);

@@ -2403,7 +2403,7 @@ impl Work<'_> {
             Kind::Sidechain => {
                 for ch in 0..io.chans {
                     for i in r.clone() {
-                        out[ch][i] = io.key[ch][i] * p[1];
+                        out[ch][i] = io.key.map_or(0., |k| k[ch][i]) * p[1];
                     }
                 }
             }

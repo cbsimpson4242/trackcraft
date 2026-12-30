@@ -1396,9 +1396,9 @@ fn notes_and_knobs_reach_the_patch() {
         &[(0, 0, 1, 0, 1.)],
     );
     let mut e = Engine::new(&p, 120).unwrap();
-    assert_eq!(e.sidechain(), Some(7));
+    assert_eq!(e.listens_to(), [crate::audio::plugins::Tap::track(7).unwrap()]);
     let key = noise(100);
-    e.feed(&key);
+    e.feed_all(&key);
     let mut y = vec![0.; 400];
     e.process(&mut y[..100], &[], 0);
     e.process(&mut y[100..], &[], 50);

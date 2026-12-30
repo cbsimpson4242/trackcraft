@@ -8,8 +8,10 @@ use super::{
 };
 use crate::audio::{
     modulation::{Home, Modulators},
+    routing::Key,
     sound::{nest::Spot, Module, Patch},
 };
+use heard::Listens;
 use notefx::Device;
 use std::borrow::Cow;
 
@@ -25,6 +27,23 @@ pub struct Parcel {
     pages: Vec<control::Page>,
     /// Routes that lead to something else, by name.
     pub left: Vec<String>,
+    /// What its devices listen to, by name.
+    heard: heard::Names,
+}
+impl Listens for Parcel {
+    fn keys_mut(&mut self, f: &mut dyn FnMut(Key) -> Option<Key>) {
+        let mut sound = Patch {
+            modules: std::mem::take(&mut self.modules),
+            ..Patch::default()
+        };
+        sound.keys_mut(f);
+        self.modules = sound.modules;
+        let mut notes = notefx::Chain(std::mem::take(&mut self.notes));
+        notes.keys_mut(f);
+        self.notes = notes.0;
+        self.cells.iter_mut().for_each(|c| c.lane.keys_mut(f));
+        self.modulation.keys_mut(f);
+    }
 }
 
 impl Parcel {
@@ -131,19 +150,17 @@ impl Parcel {
     pub fn count(&self) -> usize {
         self.modules.len() + self.notes.len() + self.cells.len()
     }
-    /// The other tracks of its project are not here. Returns what heard them.
-    pub fn abroad(&mut self) -> Vec<String> {
-        let mut sound = Patch {
-            modules: std::mem::take(&mut self.modules),
-            ..Patch::default()
-        };
-        crate::session::hosted::taps_mut(&mut sound, &mut |t| *t = None);
-        self.modules = sound.modules;
-        let mut notes = notefx::Chain(std::mem::take(&mut self.notes));
-        notes.relisten(|_| 0);
-        self.notes = notes.0;
-        self.cells.iter_mut().for_each(|c| c.lane.forget_others());
-        self.modulation.repoint(|_| None, |_| None)
+    /// Take the names of what its devices listen to along.
+    pub fn name_sources(&mut self, s: &Session) {
+        self.heard = heard::Names::of(s, self);
+    }
+    /// It came to another project. What its devices listened to is looked for by
+    /// name. Returns what is not here.
+    pub fn abroad(&mut self, s: &mut Session) -> Result<Vec<String>> {
+        let mut lost = vec![];
+        let found = std::mem::take(&mut self.heard).find(s, &mut lost)?;
+        self.keys_mut(&mut |key| found.key(key));
+        Ok(lost)
     }
     /// Put its sound devices into a sound. Returns the address of the first
     /// one and how many routes were lost.

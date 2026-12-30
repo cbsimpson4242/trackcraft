@@ -519,14 +519,15 @@ fn an_equalizer_in_a_container_compares_with_what_receivers_take() -> Result<()>
         let at = a.panel.tools.iter().position(|t| t.label == label);
         at.unwrap_or_else(|| panic!("no {label}"))
     };
-    // All that a control goes through until it is back at nothing.
-    let names = |a: &mut Studio, label: &str| -> Result<Vec<String>> {
+    // All that a control goes through until it is back at nothing. Where a
+    // click opens a list, a right click goes through backwards.
+    let names = |a: &mut Studio, label: &str, d: i32| -> Result<Vec<String>> {
         a.nest_open()?;
         a.refresh_tools(900.);
         let nothing = a.panel.tools[find(a, label)].value.clone();
         let mut all = vec![];
         loop {
-            a.adjust(find(a, label), 1)?;
+            a.adjust(find(a, label), d)?;
             a.refresh_tools(900.);
             let now = a.panel.tools[find(a, label)].value.clone();
             if now == nothing {
@@ -538,11 +539,11 @@ fn an_equalizer_in_a_container_compares_with_what_receivers_take() -> Result<()>
     a.nest_add(New::Module(Sound::Layers), Where::Behind)?;
     a.nest_add(New::Module(Sound::Receiver), Where::Inside)?;
     assert_eq!(a.sound_at().1.unwrap().kind, Sound::Receiver);
-    let takes = names(&mut a, "Takes from")?;
+    let takes = names(&mut a, "Takes from", -1)?;
     a.nest_add(New::Module(Sound::EqPlus), Where::Behind)?;
     assert_eq!(a.sound_at().1.unwrap().kind, Sound::EqPlus);
     let undo = a.undo.len();
-    let mut compares = names(&mut a, "Reference")?;
+    let mut compares = names(&mut a, "Reference", 1)?;
     let tracks = a.now.session.tracks.iter().skip(1);
     let tracks: Vec<_> = tracks.map(|t| t.lane.name.clone()).collect();
     assert_eq!(compares[..tracks.len()], tracks);
@@ -577,17 +578,23 @@ fn a_receiver_is_told_what_to_take_on_its_page() -> Result<()> {
     assert_eq!(text(&a, "Takes from"), "Nothing");
     assert!(turn(&mut a, "Taken", 1).is_err());
     let depth = a.undo.len();
-    turn(&mut a, "Takes from", 1)?;
-    assert_eq!(a.undo.len(), depth + 1);
-    // The track itself is left out.
     let name = a.now.session.tracks[1].lane.name.clone();
+    let list = |a: &mut Studio, text: &str| -> Result<()> {
+        turn(a, "Takes from", 1)?;
+        a.type_text(text)?;
+        a.key(keymap::Chord::parse("Enter").unwrap(), false)?;
+        a.refresh_tools(900.);
+        Ok(())
+    };
+    list(&mut a, &name)?;
+    assert_eq!(a.undo.len(), depth + 1);
     assert_eq!(text(&a, "Takes from"), name);
     let tap = |a: &Studio| a.now.session.tracks[0].lane.sound.modules[0].tap.unwrap();
     assert_eq!(
         tap(&a).key,
         Key::Track(a.now.session.tracks[1].lane.routing.id)
     );
-    for want in ["Before fader", "Before devices", "After fader"] {
+    for want in ["Before its fader", "Before its devices", "After its fader"] {
         turn(&mut a, "Taken", 1)?;
         assert_eq!(text(&a, "Taken"), want);
     }
@@ -599,11 +606,23 @@ fn a_receiver_is_told_what_to_take_on_its_page() -> Result<()> {
     a.nest_add(New::Module(Sound::Receiver), Where::Behind)?;
     a.nest_open()?;
     a.refresh_tools(900.);
+    // The list says so, and going through without it leaves that one out.
     turn(&mut a, "Takes from", 1)?;
+    let first = a.now.session.tracks[0].lane.name.clone();
+    let rows = &a.desk.palette.as_ref().unwrap().rows;
+    let row = rows.iter().find(|r| r.name == first).unwrap();
+    assert_eq!(row.why, Some("This would feed back into itself"));
+    a.toggle_palette()?;
+    let others = a.now.session.tracks.len() + a.now.session.routing.buses.len();
+    let mut said = false;
+    for _ in 0..others {
+        turn(&mut a, "Takes from", -1)?;
+        said |= a.status.contains("feed back");
+    }
     let own = a.now.session.tracks[0].lane.routing.id;
     let row = a.now.session.tracks[1].lane.sound.modules.last().unwrap();
     assert_ne!(row.tap.map(|t| t.key), Some(Key::Track(own)));
-    assert!(a.status.contains("feed back"), "{}", a.status);
+    assert!(said, "{}", a.status);
     draw(&mut a, 1160., 740.)?;
     // On any other device these two are the chains.
     a.nest_add(New::Module(Sound::Layers), Where::Behind)?;

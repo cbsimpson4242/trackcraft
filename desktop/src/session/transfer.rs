@@ -32,6 +32,8 @@ pub struct Tracks {
     pub(super) shelves: Vec<super::lanes::Shelf>,
     /// The other buses of the project, to find the same ones elsewhere.
     pub(super) others: Vec<(u16, String)>,
+    /// Tracks that something here listens to and that did not come along.
+    pub(super) strangers: Vec<(u16, String)>,
 }
 
 /// Two sources hold the same audio in a range. Files that only look alike by
@@ -75,19 +77,36 @@ impl Tracks {
             own: vec![],
             shelves: vec![],
             others,
+            strangers: vec![],
         }
     }
-    /// Names of followers that listen to a track which did not come along.
-    pub fn deaf(&self) -> Vec<String> {
+    /// See which tracks something here listens to that are not here. One that
+    /// is there by name only counts like any other.
+    pub(super) fn meet(&mut self, from: &Session) {
+        let mut names = heard::Names::default();
+        let mut all: Vec<&mut dyn heard::Listens> = vec![];
+        for t in &mut self.tracks {
+            all.push(&mut t.lane);
+        }
+        for b in &mut self.own {
+            all.push(b);
+        }
+        for one in all {
+            let mut own = heard::Names::of(from, one);
+            one.keys_mut(&mut |key| {
+                if let Key::Track(id) = key {
+                    let by_name = from.outside.iter().find(|x| x.0 == id);
+                    own.tracks.extend(by_name.cloned());
+                }
+                Some(key)
+            });
+            names.tracks.extend(own.tracks);
+        }
         let known = |id: u16| self.tracks.iter().any(|t| t.lane.routing.id == id);
-        let lanes = self.tracks.iter().flat_map(|t| t.lane.lanes());
-        let tracks = lanes.map(|l| &l.modulation);
-        let all = tracks.chain(self.own.iter().map(|b| &b.modulation));
-        all.flat_map(|all| {
-            let deaf = all.list.iter().filter(|m| m.key != 0 && !known(m.key));
-            deaf.map(|m| all.title(m.id))
-        })
-        .collect()
+        names.tracks.retain(|x| !known(x.0));
+        names.tracks.sort_unstable();
+        names.tracks.dedup();
+        self.strangers = names.tracks;
     }
 }
 
@@ -222,13 +241,16 @@ impl Session {
         let is_own = |b: &&Bus| folders.iter().any(|f| f.bus == b.id);
         let buses = &self.routing.buses;
         let shelf = |b: &Bus| self.strands.of(b.id).clone();
-        Ok(Tracks {
+        let mut out = Tracks {
+            strangers: vec![],
             tracks,
             own: buses.iter().filter(is_own).cloned().collect(),
             shelves: buses.iter().filter(is_own).map(shelf).collect(),
             others: buses.iter().map(|b| (b.id, b.name.clone())).collect(),
             folders,
-        })
+        };
+        out.meet(self);
+        Ok(out)
     }
     /// Put tracks at a place. In the project they are `home` to, they go on
     /// feeding the same buses. Elsewhere they look for buses of the same name:
@@ -313,9 +335,11 @@ impl Session {
             f.parent = folder(f.parent);
         }
         let mut lost: Vec<String> = vec![];
+        let mut absent = vec![];
         let mut lose = |id: u16| {
             let name = what.others.iter().find(|b| b.0 == id);
             let name = name.map_or("a bus".to_string(), |b| b.1.clone());
+            let name = format!("the send to {name}");
             if !lost.contains(&name) {
                 lost.push(name);
             }
@@ -356,9 +380,6 @@ impl Session {
             if let Key::Bus(x) = b.dynamics.key {
                 b.dynamics.key = bus(x).map_or(Key::None, Key::Bus);
             }
-            if let (Key::Track(_), false) = (b.dynamics.key, home) {
-                b.dynamics.key = Key::None;
-            }
             for x in b.modulation.sends().filter(|x| bus(*x).is_none()) {
                 lose(x);
             }
@@ -366,6 +387,22 @@ impl Session {
         }
         // Tracks that others listen to need an identity nobody has.
         let mut ids: Vec<(u16, u16)> = vec![];
+        // The ones that stayed behind are looked for by name. They may be here
+        // by name only as well.
+        for (old, name) in what.strangers.iter().filter(|_| !home) {
+            let mut all = self.tracks.iter();
+            let same = all.position(|t| t.lane.name.eq_ignore_ascii_case(name));
+            let by_name = self.outside.iter().find(|x| x.1 == *name);
+            match (same, by_name) {
+                (Some(i), _) => {
+                    if let Key::Track(new) = routing::track_key(self, i)? {
+                        ids.push((*old, new));
+                    }
+                }
+                (_, Some((new, _))) => ids.push((*old, *new)),
+                _ => absent.push(format!("the source {name}")),
+            }
+        }
         // Whatever was taken for one of them is taken for the next one.
         let mut from = 1;
         for t in &what.tracks {
@@ -381,6 +418,7 @@ impl Session {
                             .iter()
                             .any(|b| b.dynamics.key == Key::Track(id))
                         || ids.iter().any(|x| x.1 == id)
+                        || self.outside.iter().any(|x| x.0 == id)
                         || self.is_heard(id)
                 };
                 let new = (from..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
@@ -394,12 +432,16 @@ impl Session {
         for (_, id) in &buses[..what.own.len()] {
             let i = self.routing.index(*id).unwrap();
             self.routing.buses[i].modulation.repoint(bus, heard);
+            if let Key::Track(x) = self.routing.buses[i].dynamics.key {
+                let new = heard(x).map_or(Key::None, Key::Track);
+                self.routing.buses[i].dynamics.key = new;
+            }
             super::hosted::Renamed {
                 track: &track,
                 bus: &bus,
                 home,
             }
-            .sound(&mut self.routing.buses[i].effects);
+            .bus(&mut self.routing.buses[i]);
         }
         for (_, new) in &folders {
             let book = &mut self.folder_mut(*new).unwrap().remotes;
@@ -482,8 +524,18 @@ impl Session {
                 new
             });
         }
+        lost.append(&mut absent);
+        let count = fresh.len();
         self.tracks.splice(at..at, fresh);
         self.settle_folders();
+        if !home && !what.strangers.is_empty() {
+            // What is called the same here may hear these tracks in turn.
+            for i in at..at + count {
+                let names = self.unring(Owner::Track(i));
+                let names = names.into_iter();
+                lost.extend(names.map(|n| format!("the source {n}, which would feed back")));
+            }
+        }
         routing::check(self)?;
         Ok((at, lost))
     }
@@ -584,7 +636,7 @@ mod tests {
             index: 1,
         };
         let (at, lost) = b.drop_tracks(&lifted, place, false)?;
-        assert_eq!((at, lost), (1, vec!["Rare".to_string()]));
+        assert_eq!((at, lost), (1, vec!["the send to Rare".to_string()]));
         assert_eq!(b.folders[0].name, "Synths");
         assert_eq!(b.folders[0].look.color, 4);
         assert_eq!(b.tracks[1].lane.name, "Lead");

@@ -6,6 +6,7 @@ use super::{
     long::Long,
     offers::{Deed, Item, Offers, Purpose, Tell},
     room::Room,
+    sides::{Sides, MAX_SIDES},
     *,
 };
 use std::sync::atomic::Ordering::SeqCst;
@@ -225,8 +226,8 @@ pub struct Block<'a> {
     pub notes: &'a [Note],
     /// Controllers and the like, in time order.
     pub midi: &'a [Midi],
-    /// What the side-chain hears.
-    pub side: Option<&'a [f32]>,
+    /// What its side inputs hear.
+    pub sides: Sides<'a>,
     /// The first of the further outputs, stereo and one after another.
     pub outs: &'a mut Vec<f32>,
     pub wanted: usize,
@@ -596,7 +597,7 @@ impl Player {
         self.ended.reserve(MAX_NOTES);
         self.lists.sets.reserve(256);
         self.lists.midi.reserve(MAX_NOTES);
-        self.lists.side.reserve(2 * MAX_FRAMES);
+        self.lists.side.reserve(2 * MAX_FRAMES * MAX_SIDES);
     }
     /// One block, with whatever comes ahead of it.
     pub fn play(
@@ -652,6 +653,7 @@ impl Player {
             lists.sets.clear();
             lists.midi.clear();
             lists.side.clear();
+            lists.which = 0;
             return self.block(effect, op, data, 0, lists, reply);
         }
         let (also, op, data) = wire::Also::read(data, lists)?;
@@ -772,7 +774,7 @@ impl Player {
         let frames = pcm.len() / 2;
         ensure!(
             lists.midi.iter().all(|m| usize::from(m.at) < frames)
-                && (lists.side.is_empty() || lists.side.len() == pcm.len()),
+                && lists.sides().fits(pcm.len()),
             "Invalid plugin block"
         );
         self.keys.read(notes, frames, &self.ids)?;
@@ -792,7 +794,7 @@ impl Player {
                 pcm,
                 notes: &self.keys.notes,
                 midi: &lists.midi,
-                side: Some(&lists.side[..]).filter(|s| !s.is_empty()),
+                sides: lists.sides(),
                 outs: &mut self.outs,
                 wanted: outs,
                 heard: &mut self.heard,
@@ -828,7 +830,7 @@ impl Player {
                 pcm: &mut pcm,
                 notes: &notes,
                 midi: &[],
-                side: None,
+                sides: Sides::default(),
                 outs: &mut self.outs,
                 wanted: 0,
                 heard: &mut self.heard,

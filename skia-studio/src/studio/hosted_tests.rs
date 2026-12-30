@@ -356,16 +356,24 @@ fn connections_are_made_from_the_page() -> Result<()> {
         click(&mut a, "Page", -1)?;
     }
     assert_eq!(value(&a, "Listens to"), "Nothing");
+    // A click opens the list of everything, and a right click goes back one.
     click(&mut a, "Listens to", 1)?;
+    assert_eq!(a.desk.palette.as_ref().unwrap().scope, crate::studio::lists::Scope::Sources);
+    let first = a.now.session.tracks[1].lane.name.clone();
+    a.type_text(&first)?;
+    press(&mut a, "Enter")?;
+    a.refresh_tools(900.);
     let other = a.now.session.tracks[1].lane.name.clone();
     assert_eq!(value(&a, "Listens to"), other);
     click(&mut a, "Taken", 1)?;
-    assert_eq!(value(&a, "Taken"), "Before fader");
+    assert_eq!(value(&a, "Taken"), "Before its fader");
     // A bus that this track feeds cannot be heard by it.
     let id = a.now.session.routing.add("Group")?;
     a.now.session.tracks[0].lane.routing.output = audio::routing::Output::Bus(id);
-    click(&mut a, "Listens to", 1)?;
+    click(&mut a, "Listens to", -1)?;
     assert_eq!(value(&a, "Listens to"), "Nothing");
+    click(&mut a, "Listens to", -1)?;
+    assert_ne!(value(&a, "Listens to"), "Group");
     assert!(a.status.contains("Group would feed back"), "{}", a.status);
 
     // Effects on everything go to a bus in front of the master.

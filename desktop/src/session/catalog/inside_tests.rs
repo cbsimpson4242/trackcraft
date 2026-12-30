@@ -213,7 +213,7 @@ fn a_folder_brought_along_sounds_as_in_its_own_project() -> Result<()> {
     // Without them the sends are left out, and it is said.
     let mut dry = Session::default();
     let new = dry.bring(&from.s, &[folder], &[], g)?;
-    assert_eq!(new.lost, ["Echo"]);
+    assert_eq!(new.lost, ["the send to Echo"]);
     assert!(dry.tracks.iter().all(|t| t.lane.routing.sends.is_empty()));
     // One of the same name is used, whatever is on it.
     let mut other = Session::default();

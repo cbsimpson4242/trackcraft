@@ -44,6 +44,7 @@ pub mod nest;
 mod offset;
 pub mod outboard;
 mod over;
+pub mod overheard;
 pub mod parted;
 mod passive;
 pub mod picture;
@@ -1545,6 +1546,8 @@ struct Proc {
     /// Holds the dry signal back for the module's own latency.
     wait: Wait,
     tap: Option<Arc<Tap>>,
+    /// Whoever looks at its key.
+    over: Option<overheard::Over>,
     /// A follower that listens to what comes in here.
     ear: Option<Arc<Ear>>,
     /// For the kinds that `rush` knows.
@@ -1613,6 +1616,7 @@ impl Proc {
             own: None,
             wait: Wait::new(m.latency()),
             tap: None,
+            over: None,
             ear: None,
             swift: rush::sounds(m.kind).next().map(|_| {
                 Box::new(Swift {
@@ -1845,6 +1849,9 @@ impl Proc {
         self.blend(buf, &mut dry[..buf.len()], at);
         if let (Some(tap), Dsp::Device(device)) = (&self.tap, &mut self.dsp) {
             device.show(tap);
+        }
+        if let Some(over) = &mut self.over {
+            over.run(buf, |i| cue.key(i));
         }
     }
     /// What the device itself does, and all that is inside of it. `dry` is a

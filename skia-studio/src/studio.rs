@@ -122,6 +122,9 @@ pub mod start;
 #[path = "studio/templates.rs"]
 pub mod templates;
 #[cfg(test)]
+#[path = "studio/ears_tests.rs"]
+mod ears_tests;
+#[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
 #[cfg(test)]
@@ -147,6 +150,8 @@ mod rest;
 pub mod roll;
 #[path = "studio/routing.rs"]
 mod routing;
+#[path = "studio/sources.rs"]
+mod sources;
 #[path = "studio/saving.rs"]
 mod saving;
 #[path = "studio/senders.rs"]
@@ -319,6 +324,8 @@ pub struct Studio {
     mixer: mixer::Mixer,
     /// Words for the next undo step, where comparing would say less.
     saying: Option<String>,
+    /// Why the last edit was taken back, for whoever builds the mix next.
+    refused: Option<String>,
     /// The window waits for open projects to be saved or let go.
     closing: bool,
     /// This tab closes once it is saved.
@@ -344,6 +351,7 @@ pub struct Studio {
     pub(crate) browser: browser::Browser,
     routing: routing::Editor,
     routes: bool,
+    sources: sources::Sources,
     nest: nest::Nest,
     modular: modular::Editor,
     patch: patch::Canvas,
@@ -456,6 +464,7 @@ impl Studio {
             inspector: Default::default(),
             mixer: Default::default(),
             saying: None,
+            refused: None,
             closing: false,
             leaving: false,
             done: false,
@@ -477,6 +486,7 @@ impl Studio {
             browser: Default::default(),
             routing: Default::default(),
             routes: false,
+            sources: Default::default(),
             nest: Default::default(),
             modular: Default::default(),
             patch: Default::default(),
@@ -667,6 +677,7 @@ impl Studio {
         self.write_tick();
         self.strand_tick();
         self.device_tick();
+        self.source_tick(decay);
         self.sway_tick();
         self.grid_drift();
         self.patch_tick();
@@ -720,6 +731,15 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        let refused = self.refused.take();
+        let done = self.rebuild_now();
+        match refused {
+            // The project is as it was, and so is what plays.
+            Some(why) => anyhow::bail!(why),
+            None => done,
+        }
+    }
+    fn rebuild_now(&mut self) -> Result<()> {
         self.net_guarded()?;
         if !self.live.running {
             // A performance keeps the loop that it began with.
@@ -779,6 +799,15 @@ impl Studio {
         self.arrange_refresh();
     }
     fn commit(&mut self, base: Revision) {
+        // Whatever somebody does, nothing gets into its own signal.
+        self.refused = audio::routing::ring::made(&base.session, &self.now.session);
+        if let Some(why) = &self.refused {
+            self.status = why.clone();
+            self.now = base;
+            self.saying = None;
+            self.tidy();
+            return;
+        }
         let base = self.trial_base(base);
         self.strand_left();
         if !self.absorb(&base) {

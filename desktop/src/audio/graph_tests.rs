@@ -538,6 +538,9 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     if !plain && !seed.is_multiple_of(3) {
         marks::types(&mut Dice::new(seed + 11_000), &mut s)?;
     }
+    if !plain && seed.is_multiple_of(2) {
+        marks::keys(&mut Dice::new(seed + 14_000), &mut s)?;
+    }
     Ok(s)
 }
 /// Sides of the crossfader, what is cued, what is deactivated, and actions
@@ -964,7 +967,7 @@ pub(super) fn assert_alike(a: &Session, b: &Session, seed: u64, frames: usize) -
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 18];
+    let mut keys = [0; 19];
     let mut playing = std::collections::HashSet::new();
     let mut kinds = std::collections::HashSet::new();
     for seed in 1..=if SLOW { 4 } else { 32 } {
@@ -973,7 +976,7 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);
         ways[way] += 1;
         keys[0] += g.routed as usize;
-        keys[1] += g.sources.iter().any(|s| s.key.is_some()) as usize;
+        keys[1] += g.sources.iter().any(|s| !s.synth.found().is_empty()) as usize;
         keys[2] += g.sources.iter().any(|s| s.rack.listens()) as usize;
         keys[3] += assert_same(&s, seed, LEN as usize / 3, 1)? as usize;
         keys[4] += g.sources.iter().any(|s| s.external.is_some()) as usize;
@@ -1007,6 +1010,12 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         keys[16] += (s.typed() && trims.trims.types().next().is_some()) as usize;
         let moves = |c: &Curve| matches!(c.param, automation::Param::Trim(_));
         keys[17] += trims.curves.iter().any(moves) as usize;
+        let own = s.listeners().into_iter().filter(|l| !l.shared);
+        let own = own.filter(|l| matches!(l.who, session::listening::Who::Device(..)));
+        let mut own: Vec<_> = own.map(|l| format!("{:?}", l.tap)).collect();
+        own.sort();
+        own.dedup();
+        keys[18] += (own.len() > 1) as usize;
     }
     assert!(
         SLOW || ways.iter().chain(&keys).all(|n| *n > 1),

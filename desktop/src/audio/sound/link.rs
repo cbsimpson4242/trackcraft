@@ -2,7 +2,11 @@
 //! What connects a rack to the engine around it: latency, the sidechain key,
 //! the notes its track is playing, edits while it runs and the taps that show
 //! it on screen.
-use super::{kit::whole, *};
+use super::{
+    kit::whole,
+    overheard::{Keyhole, Over},
+    *,
+};
 
 /// Instead of a module, for a tap on what leaves the whole sound. Modules get
 /// the lowest numbers that are free, and never so many.
@@ -220,6 +224,18 @@ impl Rack {
             });
         }
     }
+    /// Look at the keys of these modules, and at no others.
+    pub(in crate::audio) fn look<'a>(
+        &mut self,
+        all: impl Iterator<Item = (u16, &'a Arc<Keyhole>)> + Clone,
+    ) {
+        for p in &mut self.modules {
+            p.each(&mut |p| {
+                let found = all.clone().find(|t| t.0 == p.id);
+                Over::look(&mut p.over, found.map(|t| t.1));
+            });
+        }
+    }
 }
 
 /// The sidechain key, one block at a time, with enough history for modules
@@ -247,14 +263,15 @@ impl KeyRing {
         }
     }
     /// As `write`, frame by frame.
-    pub fn fill(&mut self, frames: usize, x: impl Fn(usize) -> [f32; 2]) {
+    pub fn fill(&mut self, fill: impl FnOnce(&mut dyn FnMut([f32; 2]))) {
         self.at = self.head;
-        let mask = self.data.len() - 1;
-        for i in 0..frames {
+        let (data, head) = (&mut self.data, &mut self.head);
+        let mask = data.len() - 1;
+        fill(&mut |x| {
             let clean = |x: f32| if x.is_finite() { x } else { 0. };
-            self.data[self.head & mask] = x(i).map(clean);
-            self.head = self.head.wrapping_add(1);
-        }
+            data[*head & mask] = x.map(clean);
+            *head = head.wrapping_add(1);
+        });
     }
     pub fn advance(&mut self, frames: usize) {
         self.at = self.at.wrapping_add(frames);

@@ -56,7 +56,8 @@ pub enum Seat {
     Modulator,
     /// A module of a patch.
     Node,
-    /// Devices that have an input as their key. Its number is that of the input.
+    /// Whatever in a chain has an input as its key: devices, modulators and
+    /// modules of a patch. Its number is that of the input.
     Key,
 }
 /// A hardware device somewhere in a project.
@@ -137,7 +138,7 @@ pub fn silence(lane: &mut session::Lane) {
     }
     lane.lanes_mut(&mut |l| {
         walk(&mut l.sound.modules);
-        session::hosted::taps_mut(&mut l.sound, &mut |t| {
+        session::hosted::chain_taps_mut(l, &mut |t| {
             t.take_if(|t| t.jack().is_some());
         });
         for m in &mut l.modulation.list {
@@ -148,9 +149,20 @@ pub fn silence(lane: &mut session::Lane) {
         }
     });
 }
-/// The inputs that devices of a chain have as their key.
-fn keys(all: &mut Vec<Spot>, owner: Owner, way: Way, patch: &sound::Patch) {
-    for jack in sound::ear::jacks(patch) {
+/// The inputs that somebody in a chain has as a key.
+fn keys(
+    all: &mut Vec<Spot>,
+    (owner, way): (Owner, Way),
+    patch: &sound::Patch,
+    others: impl Iterator<Item = plugins::Tap>,
+) {
+    let mut jacks: Vec<Jack> = sound::ear::jacks(patch).collect();
+    for jack in others.filter_map(|t| t.jack()) {
+        if !jacks.contains(&jack) {
+            jacks.push(jack);
+        }
+    }
+    for jack in jacks {
         all.push(Spot {
             owner,
             way,
@@ -244,7 +256,7 @@ pub fn spots(s: &Session) -> Vec<Spot> {
     for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
         chains(&t.lane, &mut |way, l| {
             gauges(&mut all, Owner::Track(i), way, &l.modulation);
-            keys(&mut all, Owner::Track(i), way, &l.sound);
+            keys(&mut all, (Owner::Track(i), way), &l.sound, aside::chain(l));
         });
     }
     nodes(s, &mut |owner, way, n, jack| {
@@ -263,10 +275,13 @@ pub fn spots(s: &Session) -> Vec<Spot> {
     let buses = s.routing.buses.iter().filter(|b| !b.off);
     for b in buses {
         gauges(&mut all, Owner::Bus(b.id), Way::default(), &b.modulation);
-        keys(&mut all, Owner::Bus(b.id), Way::default(), &b.effects);
+        let own = (Owner::Bus(b.id), Way::default());
+        keys(&mut all, own, &b.effects, aside::list(&b.modulation));
     }
     let master = &s.routing.master.modulation;
     gauges(&mut all, Owner::PROJECT, Way::default(), master);
+    let own = (Owner::PROJECT, Way::default());
+    keys(&mut all, own, &Default::default(), aside::list(master));
     all
 }
 /// What the user calls a track or a bus.

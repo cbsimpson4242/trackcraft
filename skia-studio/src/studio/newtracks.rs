@@ -103,7 +103,7 @@ impl Studio {
             self.status += " like your default";
         }
         if !new.lost.is_empty() {
-            self.status += &format!("   •   No bus here for {}", new.lost.join(", "));
+            self.status += &format!("   •   Left out: {}", new.lost.join(", "));
         }
         self.status += &trouble;
         Ok(())

@@ -708,6 +708,19 @@ impl Session {
             let at = self.routing.index(*new).unwrap();
             let b = &mut self.routing.buses[at];
             b.output = output(b.output);
+            // What listens to a copied track goes on with its copy.
+            let track = |x: u16| names.iter().find(|p| p.0 == x).map(|p| p.1);
+            if let Key::Track(x) = b.dynamics.key {
+                b.dynamics.key = Key::Track(track(x).unwrap_or(x));
+            }
+            super::hosted::Renamed {
+                track: &track,
+                bus: &Some,
+                home: true,
+            }
+            .bus(b);
+            b.modulation
+                .repoint(Some, |x| Some(track(x).unwrap_or(x)));
             let shelf = self.strands.of(*old).clone();
             self.with_shelf(Owner::Bus(*new), |l| *l = shelf);
         }

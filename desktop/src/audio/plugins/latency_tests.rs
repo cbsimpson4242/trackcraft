@@ -216,7 +216,7 @@ fn a_change_and_a_block_never_overlap() -> Result<()> {
         let changed = (0..).take_while(on).try_for_each(|i| match kind(plugin.path()) {
             Some("clap") => effect.told(&Tell::Layout(70 + i % 2)),
             _ => effect.arrange(Wanted {
-                side: i % 2 == 0,
+                sides: u32::from(i % 2 == 0),
                 ..Wanted::default()
             }),
         });

@@ -344,13 +344,23 @@ impl Studio {
         label: &str,
         edit: impl FnOnce(&mut Track, &Session) -> Result<Option<(Way, Item)>>,
     ) -> Result<()> {
+        self.nest_change_in(label, |s, i, around| {
+            edit(s.tracks.get_mut(i).context(commands::NO_TRACKS)?, around)
+        })
+    }
+    /// The same for an edit that has to know the other tracks.
+    fn nest_change_in(
+        &mut self,
+        label: &str,
+        edit: impl FnOnce(&mut Session, usize, &Session) -> Result<Option<(Way, Item)>>,
+    ) -> Result<()> {
         ensure!(!self.now.session.tracks.is_empty(), commands::NO_TRACKS);
         let i = self.now.track;
         let around = self.now.session.clone();
         let next = self.arrange_change(label, |s| {
             let lent = s.lend_slots(i);
-            let t = s.tracks.get_mut(i).context(commands::NO_TRACKS)?;
-            let next = edit(t, &around)?;
+            let next = edit(s, i, &around)?;
+            let t = s.tracks.get(i).context(commands::NO_TRACKS)?;
             let fits = t.lane.rig.as_ref().is_none_or(|r| r.valid());
             ensure!(fits && t.lane.sound.valid(), "This does not fit together");
             if lent {
@@ -970,7 +980,8 @@ impl Studio {
         }
     }
     pub fn nest_copy(&mut self) -> Result<()> {
-        let new = self.nest_lift()?;
+        let mut new = self.nest_lift()?;
+        new.name_sources(&self.now.session);
         self.status = match new.left.len() {
             0 => format!("{} copied", count(new.count(), "device")),
             _ => format!(
@@ -990,14 +1001,12 @@ impl Studio {
         let Some((from, Copied::Nested(new))) = self.shelf.copied.clone() else {
             return self.paste_copied_devices();
         };
-        let mut new = *new;
-        let deaf = match from == self.key {
-            true => vec![],
-            false => new.abroad(),
-        };
-        self.nest_put("Paste", &new)?;
-        if !deaf.is_empty() {
-            self.status += &format!("   •   Left behind: {}", deaf.join(", "));
+        if from == self.key {
+            return self.nest_put("Paste", &new);
+        }
+        let done = self.nest_put_from("Paste", *new, true)?;
+        if !done.is_empty() {
+            self.status += &format!("   •   Left behind: {}", done.join(", "));
         }
         Ok(())
     }
@@ -1016,71 +1025,30 @@ impl Studio {
         self.nest_lift()
     }
     fn nest_put(&mut self, word: &str, new: &Parcel) -> Result<()> {
+        self.nest_put_from(word, new.clone(), false).map(|_| ())
+    }
+    /// With `abroad` it is from another project, and what its devices listened
+    /// to there is looked for by name. Returns what is not here.
+    fn nest_put_from(&mut self, word: &str, mut new: Parcel, abroad: bool) -> Result<Vec<String>> {
         // Copies go behind the last of several.
         let row = self.chosen_devices().pop();
         let (way, item) = row.map_or((self.way(), Item::Instrument), |r| (r.way, r.item));
         let label = format!("{word} {}", count(new.count(), "device"));
         let seed = self.fresh_seed();
-        self.nest_change(&label, |t, _| {
-            if !new.modules.is_empty() {
-                let l = lane(t, way)?;
-                let layers = new.modules[0].kind == sound::Kind::Layer;
-                let (home, mut spot) = module_spot(l, way, item, Where::Behind)?;
-                if let (true, Item::Module(id)) = (layers, item) {
-                    // A layer goes beside another one.
-                    let own = l.sound.index_of(id).and_then(|i| l.sound.spot(i));
-                    let own = own.context(GONE)?;
-                    let around = own.home.and_then(|(id, _)| l.sound.index_of(id));
-                    let around = around.and_then(|i| l.sound.module(i));
-                    if around.is_some_and(|m| m.kind.layered()) {
-                        spot = Spot {
-                            at: own.at + 1,
-                            ..own
-                        };
-                    }
-                }
-                let l = lane(t, home)?;
-                let (id, _) = new.put_sound(&mut l.sound, &mut l.modulation, spot)?;
-                return Ok(Some((home, Item::Module(id))));
+        let mut lost = vec![];
+        self.nest_change_in(&label, |s, i, _| {
+            if abroad {
+                lost = new.abroad(s)?;
             }
-            with_notes(t)?;
-            if !new.notes.is_empty() {
-                let l = lane(t, way)?;
-                auto::settle_notes(l);
-                let layers = new.notes[0].kind == notefx::Kind::Layer;
-                let (home, mut berth) = note_berth(l, way, item, Where::Behind)?;
-                if let (true, Item::Notes(id)) = (layers, item) {
-                    let all = fx(l)?;
-                    let own = all.berth(id).context(GONE)?;
-                    let around = own.home.and_then(|id| all.get(all.place(id)?));
-                    if around.is_some_and(|d| d.kind.layered()) {
-                        berth = Berth {
-                            at: own.at + 1,
-                            ..own
-                        };
-                    }
-                }
-                let id = t.put_notes(home, berth, new)?;
-                seeded(t, seed);
-                return Ok(Some((home, Item::Notes(id))));
+            let t = s.tracks.get_mut(i).context(commands::NO_TRACKS)?;
+            let next = put_parcel(t, &new, way, item, seed)?;
+            if abroad {
+                let ring = s.unring(auto::Owner::Track(i)).into_iter();
+                lost.extend(ring.map(|n| format!("the source {n}, which would feed back")));
             }
-            match item {
-                Item::Cell(id) => {
-                    let id = t.put_cells(way, Some(id), new)?;
-                    Ok(Some((way, Item::Cell(id))))
-                }
-                Item::Rig => {
-                    let id = t.put_cells(way, None, new)?;
-                    Ok(Some((way, Item::Cell(id))))
-                }
-                _ => {
-                    t.replace_instrument(way, new)?;
-                    let rig = lane(t, way)?.rig.is_some();
-                    let own = if rig { Item::Rig } else { Item::Instrument };
-                    Ok(Some((way, own)))
-                }
-            }
-        })
+            Ok(next)
+        })?;
+        Ok(lost)
     }
 
     // ------------------------------------------------------------------- moves
@@ -1606,4 +1574,72 @@ fn switch(t: &mut Track, way: Way, item: Item, on: bool) -> Result<()> {
         _ => anyhow::bail!("This has no switch"),
     }
     Ok(())
+}
+
+/// Put a parcel beside a row of the list of devices.
+fn put_parcel(
+    t: &mut Track,
+    new: &Parcel,
+    way: Way,
+    item: Item,
+    seed: u32,
+) -> Result<Option<(Way, Item)>> {
+    if !new.modules.is_empty() {
+        let l = lane(t, way)?;
+        let layers = new.modules[0].kind == sound::Kind::Layer;
+        let (home, mut spot) = module_spot(l, way, item, Where::Behind)?;
+        if let (true, Item::Module(id)) = (layers, item) {
+            // A layer goes beside another one.
+            let own = l.sound.index_of(id).and_then(|i| l.sound.spot(i));
+            let own = own.context(GONE)?;
+            let around = own.home.and_then(|(id, _)| l.sound.index_of(id));
+            let around = around.and_then(|i| l.sound.module(i));
+            if around.is_some_and(|m| m.kind.layered()) {
+                spot = Spot {
+                    at: own.at + 1,
+                    ..own
+                };
+            }
+        }
+        let l = lane(t, home)?;
+        let (id, _) = new.put_sound(&mut l.sound, &mut l.modulation, spot)?;
+        return Ok(Some((home, Item::Module(id))));
+    }
+    with_notes(t)?;
+    if !new.notes.is_empty() {
+        let l = lane(t, way)?;
+        auto::settle_notes(l);
+        let layers = new.notes[0].kind == notefx::Kind::Layer;
+        let (home, mut berth) = note_berth(l, way, item, Where::Behind)?;
+        if let (true, Item::Notes(id)) = (layers, item) {
+            let all = fx(l)?;
+            let own = all.berth(id).context(GONE)?;
+            let around = own.home.and_then(|id| all.get(all.place(id)?));
+            if around.is_some_and(|d| d.kind.layered()) {
+                berth = Berth {
+                    at: own.at + 1,
+                    ..own
+                };
+            }
+        }
+        let id = t.put_notes(home, berth, new)?;
+        seeded(t, seed);
+        return Ok(Some((home, Item::Notes(id))));
+    }
+    match item {
+        Item::Cell(id) => {
+            let id = t.put_cells(way, Some(id), new)?;
+            Ok(Some((way, Item::Cell(id))))
+        }
+        Item::Rig => {
+            let id = t.put_cells(way, None, new)?;
+            Ok(Some((way, Item::Cell(id))))
+        }
+        _ => {
+            t.replace_instrument(way, new)?;
+            let rig = lane(t, way)?.rig.is_some();
+            let own = if rig { Item::Rig } else { Item::Instrument };
+            Ok(Some((way, own)))
+        }
+    }
 }

@@ -561,21 +561,14 @@ impl Studio {
         self.reveal_row(Row::Track(at + n - 1));
         self.status = match lost.is_empty() {
             true => format!("{label}   •   Ctrl+Z to undo"),
-            false => format!(
-                "{label}   •   No bus here for the send to {}",
-                lost.join(", ")
-            ),
+            false => format!("{label}   •   Left behind: {}", lost.join(", ")),
         };
-        let deaf = if home { vec![] } else { what.deaf() };
-        if !deaf.is_empty() {
-            self.status += &format!("   •   What {} listened to is not here", deaf.join(" and "));
-        }
         Ok(())
     }
     /// Everything that shapes the sound of the selected track, for another one.
     pub fn copy_devices(&mut self) -> Result<()> {
         let t = self.now.session.tracks.get(self.now.track);
-        let all = Carried::of(&t.context(commands::NO_TRACKS)?.lane);
+        let all = Carried::of(&t.context(commands::NO_TRACKS)?.lane).named(&self.now.session);
         ensure!(all.count() > 0, "This track has no devices");
         self.status = format!("{} copied", count(all.count(), "device"));
         self.copied_from_here(Copied::Devices(Box::new(all)));
@@ -593,14 +586,24 @@ impl Studio {
         ensure!(!tracks.is_empty(), "Select a track first");
         let label = format!("Paste {}", count(new.count(), "device"));
         let lost = self.arrange_change(&label, |s| {
-            // What a side-chain listened to is only here if nothing moved.
-            let buses: Vec<u16> = match home {
-                true => s.routing.buses.iter().map(|b| b.id).collect(),
-                false => vec![],
-            };
-            let mut lost = vec![];
+            if home {
+                let mut lost = vec![];
+                for i in tracks {
+                    lost = new.put(&mut s.tracks[i].lane)?;
+                }
+                return Ok(lost);
+            }
+            let new = new.abroad(s)?;
+            let mut lost: Vec<String> = vec![];
             for i in tracks {
-                lost = new.put(&mut s.tracks[i].lane, home, &buses)?;
+                let own = new.put(&mut s.tracks[i].lane)?;
+                let ring = s.unring(audio::automation::Owner::Track(i)).into_iter();
+                let ring = ring.map(|n| format!("the source {n}, which would feed back"));
+                for text in own.into_iter().chain(ring) {
+                    if !lost.contains(&text) {
+                        lost.push(text);
+                    }
+                }
             }
             Ok(lost)
         })?;

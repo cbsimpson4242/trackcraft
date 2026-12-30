@@ -332,6 +332,59 @@ fn keys_of_devices_are_the_same_on_any_number_of_threads_and_in_a_file() -> Resu
     assert!(n >= LEN * 2 && live[..n] == file[..n]);
     Ok(())
 }
+/// Somebody listens to the key itself, in the place of the device.
+#[test]
+fn the_key_of_a_device_is_heard_and_measured_in_its_place() -> Result<()> {
+    use crate::audio::sound::overheard::Keyhole;
+    let mut s = two()?;
+    put(
+        &mut s.tracks[0].lane.sound,
+        press_by(from(Key::Track(1)), -20.),
+    );
+    let bus = s.routing.add("Bus")?;
+    put(
+        &mut s.routing.buses[0].effects,
+        press_by(from(Key::Track(2)), -40.),
+    );
+    s.tracks[0].lane.routing.output = Output::Bus(bus);
+    let plain = render(&s)?;
+    let ids = [
+        s.tracks[0].lane.sound.modules[0].id,
+        s.routing.buses[0].effects.modules[0].id,
+    ];
+    for (place, id, at) in [
+        (Place::Track(0), ids[0], 1_000),
+        (Place::Bus(0), ids[1], 5_000),
+    ] {
+        let hole = Arc::new(Keyhole::new(0));
+        let mut g = Graph::new(&s, 0, true)?;
+        g.look(&vec![(place, Way::default(), id, hole.clone())]);
+        let play = |g: &mut Graph| -> Result<Vec<[f32; 2]>> {
+            let mut all = vec![];
+            let mut block = [[0.; 2]; BLOCK];
+            for _ in 0..30 {
+                g.block(&mut block)?;
+                all.extend_from_slice(&block);
+            }
+            Ok(all)
+        };
+        // Looking at it changes nothing.
+        assert_eq!(play(&mut g)?, plain[..30 * BLOCK]);
+        assert_eq!(hole.peak(), 0.9);
+        hole.hear(true);
+        let mut g = Graph::new(&s, 0, true)?;
+        g.look(&vec![(place, Way::default(), id, hole.clone())]);
+        let all = play(&mut g)?;
+        let there = |n: usize| (at..at + 1_500).contains(&n);
+        // On the track, the bus behind it still ducks what it gets.
+        let end = if at < 2_000 { 4_900 } else { all.len() };
+        for (n, x) in all.iter().enumerate().take(end).skip(600) {
+            let want = f32::from(there(n)) * 0.9;
+            assert!((x[0] - want).abs() < 1e-6, "{place:?} {n}: {}", x[0]);
+        }
+    }
+    Ok(())
+}
 #[test]
 fn a_running_mix_goes_on_when_the_graph_is_made_again() -> Result<()> {
     let mut s = two()?;

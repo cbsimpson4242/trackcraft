@@ -31,6 +31,7 @@ pub const MARKER: &str = "Marker";
 pub const MASTER: &str = "Master";
 pub const PROJECT: &str = "Project";
 const REMOTES: &str = control::remote::SECTION;
+const EARS: &str = "Listening";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -119,6 +120,10 @@ pub enum Field {
     /// Its pages of remote controls, and one of them.
     Remotes,
     Remote(usize),
+    /// Something on the channel that listens to a source, and something
+    /// anywhere that listens to the channel, by their places.
+    Ear(usize),
+    Listener(usize),
     /// How one value of several notes, events or clips is spread, whether that
     /// is shown, and the seed that its chaos goes by.
     Spread(spread::Of, spread::Value),
@@ -975,6 +980,17 @@ impl Studio {
             }
         }
         if self.arrange.folder.is_some() || !s.tracks.is_empty() {
+            // Who listens to whom, as far as this channel goes.
+            let owner = self.inspected_owner();
+            let all = s.listeners();
+            for (i, l) in self.listeners_among(&all, owner, 1).into_iter().enumerate() {
+                let (name, text) = (s.listener_title(l.who), self.tap_name(&l.tap));
+                row(EARS, Field::Ear(i), &name, (text, false), false);
+            }
+            for (i, l) in self.listeners_among(&all, owner, 0).into_iter().enumerate() {
+                let text = s.listener_name(l.who);
+                row(EARS, Field::Listener(i), "Heard by", (text, false), false);
+            }
             let pages = self.remote_rows();
             let text = match pages.len() {
                 0 => "None".into(),
@@ -1131,7 +1147,7 @@ impl Studio {
         }
     }
     /// The track, or the bus of the folder, that the rows are about.
-    fn inspected_owner(&self) -> Owner {
+    pub(super) fn inspected_owner(&self) -> Owner {
         let folder = self.arrange.folder;
         let folder = folder.and_then(|id| self.now.session.folder(id));
         match folder.filter(|f| f.bus != 0) {
@@ -1178,6 +1194,8 @@ impl Studio {
             Field::Knob(uid, _) => self.show_plugin(uid)?,
             Field::Remotes => self.remote_show_strip(0)?,
             Field::Remote(page) => self.remote_show_strip(page)?,
+            Field::Ear(at) => return self.listener_open(true, at),
+            Field::Listener(at) => return self.listener_open(false, at),
             Field::Instrument if self.now.session.tracks[track].lane.rigged().is_some() => {
                 self.tree_go(Path::default(), Item::Rig);
                 self.open_container()?;
@@ -1208,7 +1226,7 @@ impl Studio {
         }
         let own = matches!(
             r.section,
-            "Devices" | "Modulators" | "Clip" | "Notes" | "In the launcher" | REMOTES
+            "Devices" | "Modulators" | "Clip" | "Notes" | "In the launcher" | REMOTES | EARS
         );
         (!own).then_some("This property has no page of its own")
     }
@@ -1337,6 +1355,8 @@ impl Studio {
                 | Field::Player(_)
                 | Field::Remotes
                 | Field::Remote(_)
+                | Field::Ear(_)
+                | Field::Listener(_)
                 | Field::Patch
                 | Field::Bus
                 | Field::Cue
@@ -1493,6 +1513,8 @@ impl Studio {
             (Field::Bus, _) => return self.folder_bus(),
             (Field::Remotes, _) => return self.remote_use_strip(0),
             (Field::Remote(page), _) => return self.remote_use_strip(page),
+            (Field::Ear(at), Some(d)) => return self.ear_turn(at, d),
+            (Field::Listener(at), _) => return self.listener_open(false, at),
             (Field::Spread(of, v), _) => {
                 return match &change {
                     Change::Step(d, fine) => {

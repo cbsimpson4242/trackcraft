@@ -1106,7 +1106,10 @@ impl Source {
                     lifts: &notes.lifts,
                     brings: &notes.brings,
                     now: (start + shift) as i64,
-                    ..Default::default()
+                    sides: match &mut self.sides {
+                        Some(sides) => sides.take(dst.len() / 2),
+                        None => Default::default(),
+                    },
                 };
                 host.process_fed(dst, &notes.events, &notes.touches, feed)?;
                 if let Some(outs) = &mut self.outs {
@@ -1115,6 +1118,14 @@ impl Source {
                 self.heard.note(host, start + shift);
             } else if self.external.is_none() && !self.hollow {
                 notes.render(dst);
+            }
+            if let (Some(over), Some(sides)) = (&mut self.over, &self.sides) {
+                sides.show(over, dst);
+            }
+            for p in &mut self.players {
+                if let Some(over) = &mut p.over {
+                    p.sides.show(over, dst);
+                }
             }
         }
         if let Some(rig) = &mut self.rig {
@@ -1164,6 +1175,7 @@ impl Source {
         if let Some(raw) = &mut self.raw {
             raw.write(dst);
         }
+        self.hear(Tap::Came, dst);
         self.rack.section(section);
         if let Some(notes) = &self.notes {
             self.rack.play(&notes.events);

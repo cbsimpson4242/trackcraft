@@ -74,6 +74,8 @@ pub(crate) mod guest_tests;
 mod helper;
 mod house;
 #[cfg(test)]
+mod exchange_tests;
+#[cfg(test)]
 mod joint_tests;
 #[cfg(test)]
 mod latency_tests;
@@ -93,7 +95,10 @@ pub mod rank;
 mod room;
 #[cfg(test)]
 mod separation_tests;
+#[cfg(test)]
+mod sides_tests;
 mod shelf;
+pub mod sides;
 mod spread;
 mod stage;
 mod state;
@@ -175,7 +180,7 @@ fn plain<T: Default + PartialEq>(x: &T) -> bool {
 }
 
 /// What a side-chain input listens to, before or behind its fader.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tap {
     pub key: super::routing::Key,
@@ -237,10 +242,17 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Uid::unstored")]
     uid: Uid,
     /// What it was found to have when it last ran.
-    #[serde(default, skip_serializing_if = "plain")]
+    #[serde(
+        default,
+        skip_serializing_if = "plain",
+        serialize_with = "sides::thin"
+    )]
     has: Opened,
+    /// The source of its first side input, and those of all others.
     #[serde(default, skip_serializing_if = "plain")]
     pub key: Option<Tap>,
+    #[serde(default, skip_serializing_if = "plain")]
+    further: Vec<sides::Further>,
     /// Where its editor was, and its scale in percent, if not the screen's own.
     #[serde(default, skip_serializing_if = "plain")]
     pub window: Option<(i32, i32)>,
@@ -358,13 +370,13 @@ impl Plugin {
     pub fn relocate(&mut self, path: PathBuf) {
         self.path = path;
     }
-    /// Leave out what only means something on this computer or in this project:
-    /// where the file is, what it listens to and where its window was. `file`
-    /// stands for it instead.
+    /// Leave out what only means something on this computer: where the file is
+    /// and where its window was. `file` stands for it instead. What it listens
+    /// to is for whoever takes it along.
     pub fn uproot(&mut self, file: PathBuf) {
         self.path = file;
         self.uid = Uid::default();
-        (self.key, self.window, self.held) = (None, None, false);
+        (self.window, self.held) = (None, false);
     }
     /// Without its state, which is kept elsewhere.
     pub fn outline(&self) -> Self {
@@ -448,6 +460,7 @@ impl Plugin {
         self.params.len() <= MAX_PARAMS
             && self.params.iter().all(known)
             && self.remotes.valid()
+            && self.valid_sides()
             && self.has.latency <= super::RATE * 2
             && self.scale.is_none_or(|s| (50..=800).contains(&s))
             && self.ring <= MAX_RING
@@ -466,6 +479,8 @@ impl Plugin {
             &self.id,
             self.instrument,
             self.key,
+            &self.further,
+            self.side_bits(),
             &self.controls,
         ) == (
             old.uid(),
@@ -473,6 +488,8 @@ impl Plugin {
             &old.id,
             old.instrument,
             old.key,
+            &old.further,
+            old.side_bits(),
             &old.controls,
         ) && self.has.latency == old.has.latency
     }
@@ -508,6 +525,7 @@ impl Plugin {
     }
     pub fn note(&mut self, has: Opened) {
         self.has = has;
+        self.refind_sides();
     }
     /// The parameter that switches the plugin off, if it has one.
     pub fn own_bypass(&self) -> Option<&Param> {
@@ -893,8 +911,7 @@ pub struct Feed<'a> {
     pub midi: &'a [Midi],
     /// Exclusive messages, if there are any.
     pub long: Option<&'a long::Long>,
-    /// As long as the block, or empty.
-    pub side: &'a [f32],
+    pub sides: sides::Sides<'a>,
     /// Performance frame of the block, and how fast its keys will come up, for
     /// an instrument.
     pub now: i64,
@@ -943,7 +960,7 @@ impl Host {
     /// and goes on without those that fail; any other has its own.
     pub(super) fn for_mix(plugin: &Plugin, outs: usize) -> Result<Self> {
         let wanted = Wanted {
-            side: plugin.key.is_some(),
+            sides: plugin.side_bits(),
             outs: outs.min(plugin.has.outs.len()) as u8,
             offline: false,
         };
@@ -1008,7 +1025,12 @@ impl Host {
             latency,
             instrument: has.instrument,
             has,
-            message: Vec::with_capacity(MAX_FRAMES * 24 + 4096 + long::ROOM + long::MOST * 6),
+            message: Vec::with_capacity(
+                MAX_FRAMES * (24 + 8 * wanted.sides.count_ones() as usize)
+                    + 4096
+                    + long::ROOM
+                    + long::MOST * 6,
+            ),
             frame: 0,
             dials: vec![],
             outs: wanted.outs.into(),
@@ -1167,7 +1189,7 @@ impl Host {
             "Invalid plugin note"
         );
         ensure!(
-            feed.side.is_empty() || feed.side.len() == pcm.len(),
+            feed.sides.fits(pcm.len()),
             "The side-chain must be as long as the block"
         );
         if let Some(lease) = &self.live {
@@ -1209,7 +1231,7 @@ impl Host {
             transport: self.transport.take(),
             outs: self.outs,
         };
-        also.write(message, &self.sets, feed.midi, feed.side);
+        also.write(message, &self.sets, feed.midi, feed.sides);
         self.sets.clear();
         self.place = None;
         // Whatever moves goes ahead of the operation it is meant for.

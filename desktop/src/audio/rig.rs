@@ -736,6 +736,7 @@ impl Source {
     pub(super) fn outboards(&self) -> bool {
         self.rack.outboard()
             || self.synth.wired()
+            || self.asides().any(|a| a.wired())
             || cells_of(self.rig.iter()).any(|c| c.source.outboards())
     }
     /// A replacer in here plays hardware, so the track cannot be read ahead.

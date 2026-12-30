@@ -8,6 +8,7 @@
 //! its parameters is fetched once it has come to rest, and before a save.
 use super::nest::{edits::Where, tree::Item};
 use super::*;
+use session::listening::Who as Listening;
 use crate::{
     audio::{
         automation::{self as auto, Owner, Param},
@@ -34,7 +35,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 fn stacks(seat: Seat, p: &Plugin) -> bool {
     p.instrument() && seat.spot == Spot::Own
 }
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 8] = [
     "Device",
     "Parameters",
     "Connections",
@@ -42,7 +43,10 @@ const PAGES: [&str; 7] = [
     "Ports",
     "Programs",
     "Messages",
+    "Side inputs",
 ];
+/// The page of what the side inputs listen to.
+pub(super) const SIDES: usize = 7;
 /// Parameters on show at once.
 const BANK: usize = 8;
 /// A plug-in has come to rest after so long.
@@ -90,6 +94,8 @@ pub(super) struct Rack {
     adding: Option<(Owner, Option<u16>)>,
     /// The same for one that goes somewhere into the devices of a track.
     pub(super) within: Option<Within>,
+    /// The plug-in that the next one takes the place of, in its other format.
+    pub(super) exchanging: Option<u64>,
     capture: Option<Capture>,
     /// Channel and class that the scanned file went to last.
     placed: Option<u64>,
@@ -309,7 +315,7 @@ impl Studio {
             p.path().display()
         );
         let wanted = Wanted {
-            side: p.key.is_some(),
+            sides: p.side_bits(),
             ..Wanted::default()
         };
         let i = Instance::start(p, wanted);
@@ -595,9 +601,10 @@ impl Studio {
                 }
             }
             3 => self.hosting_tools(p, &mut out),
+            SIDES => self.side_tools(seat, p, &mut out),
             4.. => self.guest_tools(page, p, &mut out),
             _ => {
-                let source = p.key.map_or("Nothing".into(), |t| self.key_name(t.key));
+                let side = Listening::Side(seat, self.side_shown(p));
                 let track = match seat.owner {
                     Owner::Track(i) => Some(i),
                     _ => None,
@@ -611,21 +618,16 @@ impl Studio {
                     tool(
                         "Side-chain",
                         "Listens to",
-                        if p.has().side {
-                            source
-                        } else {
-                            "No such input".into()
+                        match p.sides().len() {
+                            0 => "No such input".into(),
+                            _ => self.heard_name(side),
                         },
-                        p.key.is_some(),
+                        p.tap(self.side_shown(p)).is_some(),
                     ),
                     tool(
                         "Side-chain",
                         "Taken",
-                        match p.key {
-                            Some(t) if t.pre => "Before fader",
-                            Some(_) => "After fader",
-                            None => "—",
-                        },
+                        self.source_place(side),
                         false,
                     ),
                     tool(
@@ -767,6 +769,7 @@ impl Studio {
         self.hosted.uid = uid;
         match (self.hosted.page, k) {
             (3, _) => self.hosting_tool(p, k, d)?,
+            (SIDES, _) => self.side_tool(seat, p, k, d)?,
             (page @ 4.., _) => self.guest_tool(page, seat, p, k, d)?,
             (0, 2) => self.plugin_power(seat, !on)?,
             (0, 3) => self.plugin_window(uid)?,
@@ -837,16 +840,8 @@ impl Studio {
                 let (owner, param) = self.hosted_param(k).context("Unknown control")?;
                 self.hosted_step(owner, param, d)?;
             }
-            (2, 2) => self.plugin_key(seat, d)?,
-            (2, 3) => {
-                ensure!(p.key.is_some(), "Choose what it listens to first");
-                self.plugin_change(seat, "Side-chain tap", |p| {
-                    if let Some(t) = &mut p.key {
-                        t.pre = !t.pre;
-                    }
-                    Ok(())
-                })?;
-            }
+            (2, 2) => self.side_source(seat, p, d)?,
+            (2, 3) => self.source_turn_place(Listening::Side(seat, self.side_shown(p)), d)?,
             (2, 4) => {
                 let outs: Vec<_> = p.has().outs.iter().map(|o| o.name.clone()).collect();
                 self.status = match outs.is_empty() {
@@ -1249,25 +1244,6 @@ impl Studio {
         self.saying = None;
         done
     }
-    /// The next track or bus that its side-chain can hear.
-    fn plugin_key(&mut self, seat: Seat, d: i32) -> Result<()> {
-        let s = &self.now.session;
-        let p = s.plugin(seat).context(NONE)?;
-        ensure!(p.has().side, "{} has no side-chain input", p.name());
-        // An instrument plays ahead of time, and a key cannot come so early.
-        ensure!(
-            matches!(seat.spot, Spot::Module(_)),
-            "Only plug-ins among the sound devices can listen. Move this one there first"
-        );
-        let key = p.key;
-        self.saying = Some("Side-chain source".into());
-        let done = self.turn_source(seat.owner, key, d, &|s, tap| {
-            s.plugin_mut(seat).context(NONE)?.key = tap;
-            Ok(())
-        });
-        self.saying = None;
-        done
-    }
     /// All that something can listen to, in the order the controls go through.
     pub(super) fn feeds(&self) -> Vec<Feed> {
         let s = &self.now.session;
@@ -1299,15 +1275,7 @@ impl Studio {
     ) -> Result<()> {
         let s = &self.now.session;
         let all = self.feeds();
-        let now = match was.map(|t| t.key) {
-            None | Some(Key::None | Key::Input(_) | Key::Own) => Feed::Nothing,
-            Some(Key::Bus(id)) => Feed::Bus(id),
-            Some(Key::Track(id)) => {
-                let mut tracks = s.tracks.iter();
-                let at = tracks.position(|t| id != 0 && t.lane.routing.id == id);
-                at.map_or(Feed::Nothing, Feed::Track)
-            }
-        };
+        let now = Feed::find(s, was);
         let (pre, first) = was.map_or((false, false), |t| (t.pre, t.first));
         let own = Feed::of(owner);
         let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -1825,6 +1793,7 @@ impl Studio {
         let all = self.now.session.seats().into_iter();
         let waiting = all.filter(|(_, _, p)| !p.approved()).map(|x| x.2.uid());
         self.hosted.waiting = waiting.collect();
+        self.hosted.exchanging = None;
     }
     pub(super) fn plays_notes(&self, owner: Owner) -> bool {
         match owner {
@@ -2073,9 +2042,15 @@ impl Studio {
                     return;
                 };
                 let moved = p.latency() != has.latency;
+                let before = (p.side_bits(), p.taps().collect::<Vec<_>>());
                 p.note(has);
-                if moved && self.play.is_some() {
-                    self.status = format!("{name} has another latency. The mix follows");
+                // Inputs that came, went or changed places while it runs.
+                let sides = before != (p.side_bits(), p.taps().collect::<Vec<_>>());
+                if (moved || sides) && self.play.is_some() {
+                    self.status = match moved {
+                        true => format!("{name} has another latency. The mix follows"),
+                        false => format!("{name} has other side inputs. The mix follows"),
+                    };
                     if let Err(e) = self.rebuild() {
                         self.status = format!("{e:#}");
                     }

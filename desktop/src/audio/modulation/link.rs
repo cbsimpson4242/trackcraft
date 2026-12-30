@@ -14,7 +14,6 @@ use crate::{
     session::{rig::Way, Section, Session},
 };
 use std::sync::Arc;
-use trackcraft_native::mixer::BlockMixer;
 
 impl Source {
     /// Tie everything that reads a parameter of this track to its modulators.
@@ -166,15 +165,15 @@ impl Graph {
         };
         match router {
             Some(r) => {
-                all(&mut |m| m.feed(|k| r.track(k)));
+                all(&mut |m| m.feed(|h| r.aside(h)));
                 r.overhear();
                 let master = desk.engine.iter_mut();
-                master.for_each(|m| m.feed(|k| r.track(k)));
+                master.for_each(|m| m.feed(|h| r.aside(h)));
             }
             None => {
-                all(&mut |m| m.feed(|k| stem(mixer, k)));
+                all(&mut |m| m.feed(|h| h.of(None, mixer)));
                 let master = desk.engine.iter_mut();
-                master.for_each(|m| m.feed(|k| stem(mixer, k)));
+                master.for_each(|m| m.feed(|h| h.of(None, mixer)));
             }
         }
         if sources.iter().all(|s| s.mouth.is_none()) {
@@ -263,10 +262,6 @@ impl Graph {
         }
     }
 }
-fn stem(mixer: &BlockMixer, k: usize) -> &[f32] {
-    mixer.stem(k).unwrap_or(&[])
-}
-
 impl Playback {
     /// Outputs of the modulators that are watched.
     pub fn scope(&self) -> &Arc<Scope> {

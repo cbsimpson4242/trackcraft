@@ -88,7 +88,7 @@ impl Studio {
             id == self.now.id && track < self.now.session.tracks.len(),
             "Approved. Project changed, insert skipped"
         );
-        if self.plugin_waited(&list)? {
+        if self.plugin_exchanged(&list)? || self.plugin_waited(&list)? {
             return Ok(());
         }
         self.mix.classes = list;

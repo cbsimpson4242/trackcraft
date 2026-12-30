@@ -12,6 +12,7 @@ use crate::audio::sound::{
 };
 use crate::audio::{automation as auto, plugins::Tap as Tapped, routing::Key as Source};
 use envelope::Hold;
+use session::listening::Who;
 use std::sync::Arc;
 
 #[path = "device/fingers.rs"]
@@ -54,6 +55,8 @@ pub const FIXED: usize = 16;
 pub const GROUP: &str = "Settings";
 /// The first of two controls that receivers have in the place of chains.
 const TAKES: usize = 6;
+/// The one for what a device reads, or for what is heard of its key.
+const LAST: usize = 11;
 const TAKEN: [&str; 3] = ["After fader", "Before fader", "Before devices"];
 fn taken(t: &Tapped) -> usize {
     match (t.first, t.pre) {
@@ -552,6 +555,29 @@ pub(super) fn edit(
     Ok(String::new())
 }
 
+/// Where the page of a device has the source of its key, where that is taken,
+/// and the key itself. One with chains keeps the controls for those.
+fn key_slots(m: &Module) -> [Option<usize>; 3] {
+    if !m.kind.takes_key() {
+        return [None; 3];
+    }
+    if m.kind.splits() {
+        return [Some(LAST), None, None];
+    }
+    let free = !matches!(m.kind, Kind::EqPlus | Kind::Convolver) && !midi_out::sends(m.kind);
+    [Some(TAKES), Some(TAKES + 1), free.then_some(LAST)]
+}
+/// Whether something of the key takes the place of the impulse file.
+pub(super) fn last_is_key(m: &Module) -> bool {
+    key_slots(m).contains(&Some(LAST))
+}
+/// Whether the page has this one of them.
+pub(super) fn keyed(m: &Module, label: &str) -> bool {
+    let labels = ["Key from", "Key taken", sources::HEAR];
+    let at = labels.iter().position(|l| *l == label);
+    at.is_some_and(|at| key_slots(m)[at].is_some())
+}
+
 impl Studio {
     pub(super) fn device_tools(&self, p: &Patch, f: &Focus) -> Vec<Tool> {
         let e = &self.sound;
@@ -663,6 +689,18 @@ impl Studio {
             let place = m.tap.map_or("—", |t| TAKEN[taken(&t)]);
             out[TAKES + 1] = tool("Chain", "Taken", place, false);
         }
+        let who = Who::Device(self.sound_owner(), self.sound_way(), m.id);
+        let [from, taken, hear] = key_slots(m);
+        if let Some(i) = from {
+            let own = m.tap.is_some() && m.asks();
+            out[i] = tool(out[i].group, "Key from", self.heard_name(who), own);
+        }
+        if let Some(i) = taken {
+            out[i] = tool(out[i].group, "Key taken", self.source_place(who), false);
+        }
+        if let Some(i) = hear {
+            out[i] = self.source_meter(out[i].group);
+        }
         if m.kind == Kind::VoltSynth {
             // Nor has it any chains, but an oscillator that wants to be in tune.
             let name = m.tuning.as_ref().map_or_else(none, |t| t.name.clone());
@@ -731,6 +769,17 @@ impl Studio {
             _ => None,
         }
     }
+    /// What the controls for the key of a device do. None for all others.
+    pub(super) fn key_tool(&mut self, i: usize, d: i32) -> Option<Result<()>> {
+        let m = self.sound_at().1?;
+        let i = Some(i.checked_sub(4)?);
+        let who = Who::Device(self.sound_owner(), self.sound_way(), m.id);
+        match key_slots(m).iter().position(|s| *s == i)? {
+            0 => Some(self.source_tool(who, d)),
+            1 => Some(self.source_turn_place(who, d)),
+            _ => Some(self.source_hear()),
+        }
+    }
     /// Whether this control is one of the two that receivers have.
     pub(super) fn receiver_tool(&self, i: usize) -> bool {
         let receives = self.sound_at().1.is_some_and(|m| m.kind == Kind::Receiver);
@@ -738,40 +787,12 @@ impl Studio {
     }
     /// Another source for the receiver on the page, or another place in it.
     pub(super) fn receiver_turn(&mut self, i: usize, d: i32) -> Result<()> {
-        let (place, way, owner) = (self.sound_place(), self.sound_way(), self.sound_owner());
         let m = self.sound_at().1.context("Add a device first")?;
-        let (id, was) = (m.id, m.tap);
-        let put = |s: &mut Session, tap: Option<Tapped>| {
-            let p = sound::sound_mut(s, place, way).context("This channel is gone")?;
-            let at = p.index_of(id).context("This device is gone")?;
-            p.module_mut(at).context("This device is gone")?.tap = tap;
-            Ok(())
-        };
-        let done = if i - 4 == TAKES {
-            self.saying = Some("Receiver takes from".into());
-            self.turn_source(owner, was, d, &put)
-        } else {
-            let was = was.context("Choose what it takes from first")?;
-            // Buses have no devices ahead of their own.
-            let n = if matches!(was.key, Source::Bus(_)) {
-                2
-            } else {
-                3
-            };
-            let next = (taken(&was) as i32 + d).rem_euclid(n);
-            let tap = Tapped {
-                pre: next == 1,
-                first: next == 2,
-                ..was
-            };
-            self.saying = Some("Receiver is taken".into());
-            self.change(|s, _, _| {
-                put(s, Some(tap))?;
-                crate::audio::routing::check(s)
-            })
-        };
-        self.saying = None;
-        done
+        let who = Who::Device(self.sound_owner(), self.sound_way(), m.id);
+        match i - 4 == TAKES {
+            true => self.source_tool(who, d),
+            false => self.source_turn_place(who, d),
+        }
     }
 
     /// Every sound that the one on the page can be compared with, in the order

@@ -1100,17 +1100,24 @@ fn sidechains_choose_their_track_from_a_list() -> Result<()> {
     a.patch_key(Key::Tab(1), false)?;
     assert_eq!(a.patch.at, At::Knob(0));
     assert!(a.patch_key(Key::Adjust(1, false), false).is_err());
-    type_in(&mut a, Key::Enter, "sub bass")?;
+    // The same list as for devices, with a search.
+    a.patch_key(Key::Enter, false)?;
+    assert_eq!(a.desk.palette.as_ref().unwrap().scope, crate::studio::lists::Scope::Sources);
+    let enter = keymap::Chord::parse("Enter").unwrap();
+    a.type_text("sub bass")?;
+    a.key(enter, false)?;
     let id = a.now.session.tracks[2].lane.routing.id;
     assert!(id > 0);
-    assert_eq!(patch(&a).nodes[0].params[0], id as f32);
+    let from = |a: &Studio| patch(a).nodes[0].ear().map(|t| t.key);
+    use crate::audio::routing::Key as From;
+    assert_eq!(from(&a), Some(From::Track(id)));
     assert!(a.status.contains("Sub Bass"));
     // Both the identity and the setting were one step.
     a.action(Undo)?;
     assert_eq!(a.now.session.tracks[2].lane.routing.id, 0);
-    assert_eq!(patch(&a).nodes[0].params[0], 0.);
+    assert_eq!(from(&a), None);
     a.action(Redo)?;
-    // By pointer, and back to none. The own track is not offered.
+    // By pointer, and back to none. A patch may listen to its own track.
     a.patch_key(Key::Fit, false)?;
     let k = shape(Kind::Sidechain).knobs[0];
     let at = places(patch(&a))[0];
@@ -1120,12 +1127,12 @@ fn sidechains_choose_their_track_from_a_list() -> Result<()> {
     );
     a.press(q.0, q.1)?;
     a.release()?;
-    let popup = a.patch.popup.as_ref().context("No list")?;
-    assert_eq!(popup.rows.len(), a.now.session.tracks.len());
-    assert!(popup.all.iter().all(|r| r.label != "Prism Arp"));
-    a.library_text("no track")?;
-    a.patch_key(Key::Accept(false), false)?;
-    assert_eq!(patch(&a).nodes[0].params[0], 0.);
+    let list = a.desk.palette.as_ref().context("No list")?;
+    let own = list.rows.iter().find(|r| r.name == "Prism Arp");
+    assert!(own.unwrap().about.contains("One block late"));
+    a.type_text("nothing")?;
+    a.key(enter, false)?;
+    assert_eq!(from(&a), None);
     Ok(())
 }
 

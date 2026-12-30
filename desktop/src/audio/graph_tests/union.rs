@@ -232,6 +232,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     // Those that came later have types as well.
     marks::types(&mut Dice::new(12_000 + n as u64), &mut s)?;
     marks::circles(&mut Dice::new(13_000 + n as u64), &mut s)?;
+    marks::keys(&mut Dice::new(15_000 + n as u64), &mut s)?;
     if n > 0 {
         winds(d, &mut s)?;
     }

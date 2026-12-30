@@ -20,7 +20,7 @@
 //! delay is exactly one sample and results never depend on block size. "Line
 //! in" and "Line out" close longer loops in the same way.
 #![allow(dead_code, unused_imports)] // Classic loads patches but does not edit them.
-use super::{curves::Ways, wavetable::Own};
+use super::{curves::Ways, plugins::Tap as Ear, wavetable::Own};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -40,6 +40,7 @@ pub(super) mod part;
 mod remarks;
 mod run;
 mod sample;
+mod sides;
 mod spec;
 mod tap;
 #[cfg(test)]
@@ -107,6 +108,9 @@ pub struct Node {
     /// What the gear behind it was measured to need, for a pitch that leaves as
     /// a voltage.
     pub tuning: Option<super::sound::volts::tuning::Tuning>,
+    /// What one that hears others hears, where that is not a track behind its
+    /// fader. The number of that track is zero then.
+    pub tap: Option<Ear>,
 }
 /// The same in a file. Settings that a kind has gained are only written where
 /// they do something.
@@ -131,6 +135,8 @@ struct Stored {
     tonal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tuning: Option<super::sound::volts::tuning::Tuning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tap: Option<Ear>,
 }
 impl From<Stored> for Node {
     fn from(s: Stored) -> Self {
@@ -152,6 +158,7 @@ impl From<Stored> for Node {
             ways: s.ways,
             tonal: s.tonal,
             tuning: s.tuning,
+            tap: s.tap,
         }
     }
 }
@@ -176,6 +183,7 @@ impl From<Node> for Stored {
             ways: n.ways,
             tonal: n.tonal,
             tuning: n.tuning,
+            tap: n.tap,
         }
     }
 }
@@ -193,6 +201,7 @@ impl Node {
             ways: Ways::default(),
             tonal: false,
             tuning: None,
+            tap: None,
         }
     }
     pub fn title(&self) -> &str {
@@ -402,7 +411,8 @@ impl Patch {
                     && (n.ways.is_empty() || n.kind.drawn().is_some() && n.ways.valid())
                     && (!n.tonal || n.kind.tonal())
                     && (n.tuning.as_ref())
-                        .is_none_or(|t| n.kind == Kind::PitchVoltsOut && t.valid()),
+                        .is_none_or(|t| n.kind == Kind::PitchVoltsOut && t.valid())
+                    && n.valid_ear(),
                 "{} cannot be shown",
                 n.kind.name()
             );

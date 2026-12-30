@@ -143,6 +143,8 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Histograms => "Whether the values of what is selected are shown as histograms",
         F::Seed => "Another number lets chance fall differently",
         F::Remotes => "Its own pages of remote controls. Opening this shows them",
+        F::Ear(_) => "What it listens to. Raising it lists the sources, and opening shows its page",
+        F::Listener(_) => "This listens to the channel. Opening shows its page",
         F::Remote(_) => "One of its pages of remote controls. Raising it puts the knobs there",
         _ => return None,
     })

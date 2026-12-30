@@ -5,7 +5,7 @@
 //! device, so nothing here can clash.
 use super::*;
 use anyhow::bail;
-use crate::session::hosted::{Seat, Spot};
+use crate::session::hosted::Seat;
 
 pub(super) const PLUGINS: &str = "Plug-ins";
 pub(super) const PORTS: &str = "Ports of the clock";
@@ -13,7 +13,7 @@ pub(super) const PORTS: &str = "Ports of the clock";
 /// Where a row leads.
 enum To {
     /// The side input of a plug-in.
-    Side(Seat),
+    Side(Seat, usize),
     /// The track that a further output is heard on.
     Track(usize),
     /// A MIDI port, by its lasting name.
@@ -35,19 +35,23 @@ impl Studio {
         };
         let mut all = vec![];
         for (seat, on, p) in s.seats() {
-            let Some(tap) = p.key.filter(|_| on && p.has().side) else {
-                continue;
-            };
-            let when = match (tap.first, tap.pre) {
-                (true, _) => "before its devices",
-                (_, true) => "before its fader",
-                _ => "after its fader",
-            };
-            all.push(Tie {
-                name: format!("{}: side input", called(seat.owner, p)),
-                value: format!("Hears {} {when}", self.key_name(tap.key)),
-                to: To::Side(seat),
-            });
+            for (at, tap) in p.ears().filter(|_| on) {
+                let when = match (tap.local(), tap.first, tap.pre) {
+                    (true, ..) => "",
+                    (_, true, _) => " before its devices",
+                    (_, _, true) => " before its fader",
+                    _ => " after its fader",
+                };
+                let input = match p.sides().len() {
+                    0 | 1 => "side input".to_string(),
+                    _ => p.side_name(at),
+                };
+                all.push(Tie {
+                    name: format!("{}: {input}", called(seat.owner, p)),
+                    value: format!("Hears {}{when}", self.key_name(tap.key)),
+                    to: To::Side(seat, at),
+                });
+            }
         }
         for (i, t) in s.tracks.iter().enumerate().filter(|t| !t.1.lane.rest.track) {
             let Some((from, out)) = s.feeder(i) else {
@@ -110,10 +114,11 @@ impl Studio {
             return Ok(());
         };
         match (&tie.to, d < 0) {
-            (To::Side(seat), true) => {
-                let seat = *seat;
+            (To::Side(seat, at), true) => {
+                let (seat, at) = (*seat, *at);
                 self.arrange_mark("Side input given up", |s| {
-                    s.plugin_mut(seat).context("This plug-in is gone")?.key = None;
+                    let p = s.plugin_mut(seat).context("This plug-in is gone")?;
+                    p.listen_to(at, None);
                     Ok(())
                 })?;
                 self.rebuild()?;
@@ -124,14 +129,9 @@ impl Studio {
                 bail!("This track is there for the output. Delete it to give the output up")
             }
             (To::Port(_), true) => bail!("The Sync page has the choices for this port. Click to go there"),
-            (To::Side(seat), _) => match seat.spot {
-                Spot::Module(id) => self.device_show(seat.owner, seat.way, id)?,
-                _ => self.route_show(Route::Gear(Who::Modulator {
-                    owner: seat.owner,
-                    way: seat.way,
-                    id: 0,
-                }))?,
-            },
+            (To::Side(seat, at), _) => {
+                self.listener_show(session::listening::Who::Side(*seat, *at))?;
+            }
             (To::Track(i), _) => self.show_track(*i)?,
             (To::Port(id), _) => self.sync_show_port(id)?,
         }
