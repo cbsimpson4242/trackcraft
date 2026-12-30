@@ -441,6 +441,28 @@ impl Studio {
                 self.shelf.settings.reopen,
             ),
             tool(
+                "Saving",
+                "Start page",
+                if self.shelf.settings.no_start {
+                    "Off"
+                } else {
+                    "On start"
+                },
+                !self.shelf.settings.no_start,
+            ),
+            tool(
+                "Saving",
+                "Project folders",
+                arrange::count(self.start_folders().len(), "folder"),
+                false,
+            ),
+            tool(
+                "Saving",
+                "Fewer folders",
+                Self::folder_text(self.start_folders().last()),
+                false,
+            ),
+            tool(
                 "Library",
                 "Library folder",
                 Self::folder_text(self.library_folder().as_ref()),
@@ -587,6 +609,12 @@ impl Studio {
             }
             (_, "Snapshots") => return self.show_list(lists::Scope::Versions),
             (_, "Open last projects") => return self.toggle_reopen(),
+            (_, "Start page") => {
+                self.start_toggle();
+                return Ok(());
+            }
+            (_, "Project folders") => return self.start_ask_folder(),
+            (_, "Fewer folders") => return self.start_drop_folder(),
             (_, "Sync") => return self.open_sync(),
             (_, "Shortcuts") => return self.perform(commands::index("help.shortcuts")),
             (_, "Space") => self.prefer(|s| s.pause.step(d)),

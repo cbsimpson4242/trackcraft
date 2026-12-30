@@ -102,6 +102,8 @@ pub mod modulation;
 pub mod nest;
 #[path = "studio/tempo.rs"]
 pub mod pace;
+#[path = "studio/start.rs"]
+pub mod start;
 #[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;
@@ -265,6 +267,7 @@ pub struct Studio {
     phones: cue::Listening,
     manners: manners::Manners,
     shelf: projects::Shelf,
+    pub(crate) front: start::Start,
     windows: windows::Windows,
     layout: layout::Layout,
     arrange: arrange::Arrange,
@@ -395,6 +398,7 @@ impl Studio {
             phones: Default::default(),
             manners: Default::default(),
             shelf: Default::default(),
+            front: Default::default(),
             windows: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
@@ -538,6 +542,7 @@ impl Studio {
             || self.exchange_pending()
             || self.library_pending()
             || self.browser.active()
+            || self.start_active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
@@ -568,6 +573,7 @@ impl Studio {
         self.browser_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
+        self.start_tick();
         self.mastering_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
@@ -793,6 +799,10 @@ impl Studio {
                 return self.browser_press(part, hit, x, y);
             }
             self.browser.keys = false;
+            if let Action::Start(part) = hit.action {
+                self.focus_panel();
+                return self.start_press(part);
+            }
             if self.strand_finder_shut(hit.action) {
                 return Ok(());
             }
@@ -1348,6 +1358,7 @@ impl Studio {
                 self.routes = false;
                 self.hosted.close();
                 self.shelf.page = false;
+                self.front.open = false;
                 self.prefs.page = false;
                 self.phones.open = false;
                 self.sync.open = false;

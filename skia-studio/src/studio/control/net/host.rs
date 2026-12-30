@@ -193,7 +193,8 @@ pub fn allowed(id: &str) -> bool {
         "recover", "write-", "network", "plugin", "learn", "comment",
     ];
     // These use whatever has the focus, which may be a button for a file or the
-    // window of a plug-in. The last ones are settings of the program.
+    // window of a plug-in. The last ones are settings of the program, and a page
+    // that looks through the user's folders.
     let blind = [
         "focus.",
         "inspector.open",
@@ -204,6 +205,7 @@ pub fn allowed(id: &str) -> bool {
         "mixer.open",
         "view.theme",
         "view.scale",
+        "go.start",
     ];
     kind && !matches!(c.run, commands::Run::Control(..))
         && !files.iter().any(|f| id.contains(f))

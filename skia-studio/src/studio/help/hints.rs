@@ -67,6 +67,9 @@ impl Studio {
                             | browser::Part::Row(_)
                             | browser::Part::Bar
                     )
+                    | Action::Start(
+                        start::Part::Panel | start::Part::Field | start::Part::Row(_)
+                    )
                     | Action::Wave(clip::Part::Wave | clip::Part::Ruler | clip::Part::Markers)
                     | Action::Roll(
                         roll::Part::Grid

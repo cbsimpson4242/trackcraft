@@ -132,6 +132,9 @@ impl Studio {
         if self.browsing() {
             return Some(Action::Library(self.browser_spot()));
         }
+        if self.starting() {
+            return Some(Action::Start(self.start_spot()));
+        }
         if self.inspector.focus {
             let row = self.inspector.at.checked_sub(self.inspector.top)?;
             return Some(Action::Inspect(inspector::Part::Row(row)));
@@ -278,6 +281,7 @@ impl Studio {
             Page::Mixer => "page.mixer",
             Page::Notes if self.wave_clip().is_some() => "page.audio-clip",
             Page::Notes => "page.piano",
+            Page::Tools(0) if tab == self.tab && self.front.open => "page.start",
             Page::Tools(0) => "page.session",
             Page::Tools(1) => "page.takes",
             Page::Tools(2) => "page.clip",
@@ -399,6 +403,10 @@ impl Studio {
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),
             Action::Resize => command("view.dock-shorter"),
             Action::Project(_) => page("page.tabs".into()),
+            Action::Start(part) => match part.command() {
+                Some(id) => command(id),
+                None => page("page.start".into()),
+            },
             Action::Window(part) => page(
                 match part {
                     windows::Part::Panel | windows::Part::Pane(_) | windows::Part::Divider(_) => {

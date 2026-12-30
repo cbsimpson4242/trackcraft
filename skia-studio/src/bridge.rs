@@ -8,7 +8,7 @@ use crate::{
         device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest, pace,
         patch, piano, projects,
         roll::{self, Part},
-        sampler, windows,
+        sampler, start, windows,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,7 @@ pub enum Action {
     Inspect(inspector::Part),
     Strip(mixer::Part),
     Project(projects::Part),
+    Start(start::Part), // the page with all projects
     Piano(piano::Part),
     Tempo(pace::Part),
     /// What is around the panels where a program has several windows.

@@ -1430,7 +1430,7 @@ impl Studio {
     /// Wheel movement: over the roll it scrolls or zooms the notes, elsewhere
     /// it zooms the arrangement.
     pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
-        if self.tempo_wheel(x, y, up)? {
+        if self.tempo_wheel(x, y, up)? || self.start_wheel(x, y, up) {
             return Ok(());
         }
         if let Some(done) = self.device_wheel(x, y, across, up) {

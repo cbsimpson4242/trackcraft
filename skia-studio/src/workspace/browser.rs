@@ -195,7 +195,7 @@ fn window(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.hit(Action::Library(Part::Panel), x, y, w, h);
 }
 #[allow(clippy::too_many_arguments)]
-fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
+pub(super) fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
     d.bezel(x, y, w, h, 4., if on { MID } else { EDGE }, WELL);
     let cy = y + h / 2.;
     let left = x + 10.;

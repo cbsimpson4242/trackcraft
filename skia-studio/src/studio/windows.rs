@@ -97,7 +97,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 18],
+    open: [bool; 19],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -126,6 +126,7 @@ const PLUGINS: usize = 10;
 const SYNC: usize = 15;
 const SYNC_MIDI: usize = 16;
 const EVENTS: usize = 17;
+const START: usize = 18;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,6 +142,8 @@ pub(super) enum Inset {
     Plugins,
     /// Clips of audio are shown as events in the editor.
     Events,
+    /// All projects.
+    Start,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
 }
@@ -149,7 +152,7 @@ impl Inset {
     pub fn tab(self) -> Option<Tab> {
         match self {
             Self::None => None,
-            Self::Audio | Self::Cue | Self::Sync | Self::Clock => Some(Tab::Tools(0)),
+            Self::Audio | Self::Cue | Self::Sync | Self::Clock | Self::Start => Some(Tab::Tools(0)),
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
@@ -166,6 +169,7 @@ impl Inset {
             Self::Clock => Some("MIDI clock"),
             Self::Plugins => Some("Plug-ins"),
             Self::Events => Some("Events"),
+            Self::Start => Some("Start"),
             Self::Control(kind) => Some(kind.title()),
         }
     }
@@ -179,6 +183,7 @@ impl Inset {
             Self::Clock,
             Self::Plugins,
             Self::Events,
+            Self::Start,
         ];
         own.into_iter().chain(control)
     }
@@ -187,6 +192,7 @@ impl Inset {
     fn of(tab: Tab, control: Option<control::pages::Kind>, open: impl Fn(usize) -> bool) -> Self {
         match tab {
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
+            Tab::Tools(0) if open(START) => Self::Start,
             Tab::Tools(0) if open(AUDIO) => Self::Audio,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
@@ -209,6 +215,7 @@ impl Inset {
             Self::Clock => &[SYNC, SYNC_MIDI],
             Self::Plugins => &[PLUGINS],
             Self::Events => &[EVENTS],
+            Self::Start => &[START],
         }
     }
 }
@@ -226,7 +233,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 18],
+            open: [false; 19],
             bounced: None,
             back: None,
             note: None,
@@ -669,6 +676,7 @@ impl Studio {
             &mut self.sync.open,
             &mut self.sync.midi,
             &mut self.events.open,
+            &mut self.front.open,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -873,6 +881,7 @@ impl Studio {
             SYNC_MIDI => self.sync.midi,
             PLUGINS => self.hosted.shown(),
             EVENTS => self.events.open,
+            START => self.front.open,
             _ => false,
         })
     }
@@ -933,6 +942,7 @@ impl Studio {
                 self.sync.midi = inset == Inset::Clock;
                 *self.hosted.opened() = inset == Inset::Plugins;
                 self.events.open = inset == Inset::Events;
+                self.front.open = inset == Inset::Start;
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,

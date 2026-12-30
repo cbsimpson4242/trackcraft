@@ -95,6 +95,8 @@ pub enum Context {
     Chooser,
     /// The browser, while it takes the text.
     Browser,
+    /// The start page, where letters go to its search.
+    Start,
     /// The lists of modules, patches and clips on the patch canvas.
     Modules,
     List,
@@ -133,6 +135,7 @@ impl Context {
             Self::Comment => "Comment field",
             Self::Chooser => "Parameter list",
             Self::Browser => "Browser",
+            Self::Start => "Start page",
             Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
             Self::Help => "Help panel",
@@ -166,6 +169,7 @@ impl Context {
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Library => "Open the library first",
             Self::Browser => "Open the browser first",
+            Self::Start => "Open the start page first",
             Self::Sheet(_) => "Open its page first",
             Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List => {
                 "Only while typing"
@@ -182,6 +186,7 @@ impl Context {
                 | Self::Comment
                 | Self::Chooser
                 | Self::Browser
+                | Self::Start
                 | Self::Modules
                 | Self::List
                 | Self::Manual
@@ -191,7 +196,7 @@ impl Context {
     /// pages and files stay in reach of the parameter list.
     pub fn passes(self, chord: Chord) -> bool {
         let page = (i32::from(Keycode::F1)..=i32::from(Keycode::F12)).contains(&chord.key.into());
-        matches!(self, Self::Chooser | Self::Browser) && (chord.mods & CTRL != 0 || page)
+        matches!(self, Self::Chooser | Self::Browser | Self::Start) && (chord.mods & CTRL != 0 || page)
     }
 }
 
@@ -418,6 +423,7 @@ fn build(r: &mut Rows) {
     fixed(r);
     ahead::writing(r);
     browser(r);
+    start::start(r);
 }
 
 const SHIFT_ALT: u8 = SHIFT | ALT;
@@ -2174,6 +2180,18 @@ fn fixed(r: &mut Rows) {
     r.add("list.close", &["Esc"], "Close", "Close the palette or the shortcuts page", List(Step::Close));
 }
 
+/// What the keys of the start page do not reach: it covers the project.
+const EDITS: [&str; 9] = [
+    "Edit",
+    "Track",
+    "Markers",
+    "Tempo and meter",
+    "Key of the project",
+    "Presets",
+    "Bounce",
+    "View",
+    "Plug-ins",
+];
 /// What the help does everywhere, also over a window that takes every key.
 const HELP: [&str; 6] = [
     "help.focus",
@@ -2307,6 +2325,7 @@ impl Studio {
             0 if self.library_active() => Sheet::Library,
             0 if self.exchange.active => Sheet::Exchange,
             0 if self.mastering.active => Sheet::Master,
+            0 if self.front.open => return None,
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
             0 if self.wires.open => Sheet::Wires,
@@ -2378,6 +2397,9 @@ impl Studio {
         if self.choosing() {
             return vec![Context::Chooser, Context::Global];
         }
+        if self.starting() {
+            return vec![Context::Start, Context::Global];
+        }
         self.layers_below()
     }
     /// The same without the palette and text fields.
@@ -2396,6 +2418,7 @@ impl Studio {
             _ if self.inspector.focus => Some(Context::Inspector),
             _ if self.arrange.focus => Some(Context::Arrange),
             _ if self.mixer_ready() => Some(Context::Mixer),
+            _ if self.start_shown() => Some(Context::Start),
             _ if self.tree_ready() => Some(Context::Tree),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
@@ -2453,6 +2476,7 @@ impl Studio {
                     || self.library_typing()
                     || self.choosing()
                     || self.browsing()
+                    || self.starting()
             }
         }
     }
@@ -2478,6 +2502,10 @@ impl Studio {
         if self.choosing() && !self.library_typing() {
             return self.choose_text(text);
         }
+        if self.starting() {
+            self.start_type(text);
+            return Ok(());
+        }
         self.library_text(text)
     }
     /// The action a key runs on the page now on show.
@@ -2502,7 +2530,9 @@ impl Studio {
         // Fields and lists come first, and let only a few actions through.
         map.find(&layers[..1], chord).or_else(|| {
             let i = map.find(&layers[1..], chord);
-            i.filter(|i| registry().list[*i].typing || layers[0].passes(chord))
+            let i = i.filter(|i| registry().list[*i].typing || layers[0].passes(chord));
+            // The start page covers the project, so nothing there is edited.
+            i.filter(|i| layers[0] != Context::Start || !EDITS.contains(&registry().list[*i].category))
         })
     }
     /// One key press, from any page.
@@ -3050,6 +3080,9 @@ fn action_of(a: Action) -> Option<usize> {
     if let Action::Library(part) = a {
         return part.command().and_then(|id| registry().find(id));
     }
+    if let Action::Start(part) = a {
+        return part.command().and_then(|id| registry().find(id));
+    }
     if let Action::Nest(nest::Part::Do(b)) = a {
         return registry().find(b.command());
     }
@@ -3183,6 +3216,8 @@ mod inside;
 mod lanes;
 #[path = "command_sync.rs"]
 mod sync;
+#[path = "start/keys.rs"]
+mod start;
 #[cfg(test)]
 #[path = "command_tests.rs"]
 pub(super) mod tests;

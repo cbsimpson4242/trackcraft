@@ -72,15 +72,30 @@ pub struct Settings {
     pub(super) record: record::Settings,
     /// How bounces are made, and where files and recordings go.
     pub(super) bounce: bounce::Settings,
+    /// Folders with projects, once others than the usual one were chosen.
+    pub(super) folders: Option<Vec<PathBuf>>,
+    /// Projects at the top of the start page, and those off its list.
+    pub(super) pinned: Vec<PathBuf>,
+    pub(super) hidden: Vec<PathBuf>,
+    pub(super) order: session::catalog::Order,
+    /// Begin with a new project in place of the start page.
+    pub(super) no_start: bool,
 }
 impl Settings {
     fn load(path: &Path) -> Result<Self> {
-        ensure!(path.metadata()?.len() < 1 << 20, "File too large");
+        ensure!(path.metadata()?.len() < 8 << 20, "File too large");
         let mut s: Self = serde_json::from_slice(&fs::read(path)?)?;
         s.recent.retain(|p| p.is_absolute());
         s.recent.truncate(RECENT);
         s.open.retain(|p| p.is_absolute());
         s.open.truncate(MOST_TABS);
+        for list in [&mut s.pinned, &mut s.hidden] {
+            list.retain(|p| p.is_absolute());
+        }
+        if let Some(all) = &mut s.folders {
+            all.retain(|p| p.is_absolute());
+            all.truncate(start::MAX_FOLDERS);
+        }
         Ok(s)
     }
 }
@@ -150,7 +165,7 @@ pub(super) fn bytes(n: u64) -> String {
         n => format!("{} kB", n.div_ceil(1024)),
     }
 }
-pub(super) fn ago(at: SystemTime) -> String {
+pub fn ago(at: SystemTime) -> String {
     let secs = SystemTime::now().duration_since(at).unwrap_or_default();
     match secs.as_secs() {
         0..=59 => "just now".into(),
@@ -307,6 +322,8 @@ impl Studio {
     pub(super) fn pass_to(&mut self, next: &mut Self) {
         self.windows_pass(next);
         next.shelf = std::mem::take(&mut self.shelf);
+        next.front = std::mem::take(&mut self.front);
+        next.front.moved_on();
         next.library = std::mem::take(&mut self.library);
         next.browser = std::mem::take(&mut self.browser);
         // Ports stay open, with everything that has been learned for all
@@ -789,6 +806,9 @@ impl Studio {
             if let Err(e) = self.template_open(&name) {
                 self.status = format!("{e:#}");
             }
+            self.start_first();
+        } else if fresh {
+            self.start_first();
         }
     }
     pub(super) fn keep_settings(&mut self) {
@@ -826,6 +846,7 @@ impl Studio {
         s.recent.retain(|p| p != path);
         s.recent.insert(0, path.into());
         s.recent.truncate(RECENT);
+        s.hidden.retain(|p| p != path);
         self.keep_settings();
         self.note_open();
     }

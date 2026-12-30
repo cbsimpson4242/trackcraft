@@ -699,6 +699,11 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "plugin.send-message",
         "plugin.menu",
         "plugin.parameter-menu",
+        "go.start",
+        "start.use",
+        "start.remove",
+        "start.folder",
+        "start.add-folder",
     ] {
         assert!(!allowed(id), "{id}");
     }

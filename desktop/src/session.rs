@@ -17,6 +17,8 @@ pub mod analysis;
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+#[allow(dead_code)] // Classic has no page with all projects.
+pub mod catalog;
 pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
@@ -827,6 +829,11 @@ impl Session {
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(path.is_file(), "Select a regular .tcs project file");
         let mut input = BufReader::new(File::open(path)?);
+        let m = Self::head(&mut input)?;
+        Self::tracks_of(m, input)
+    }
+    /// What stands before the audio of a project file, with its own checks.
+    fn head(input: &mut impl Read) -> Result<Manifest> {
         let mut buf = [0; 8];
         input.read_exact(&mut buf)?;
         if &buf == b"TRKCRF01" {
@@ -867,6 +874,11 @@ impl Session {
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
         );
+        Ok(m)
+    }
+    /// The tracks with their audio, which follows.
+    fn tracks_of(m: Manifest, mut input: BufReader<File>) -> Result<Self> {
+        let mut buf = [0; 8];
         let mut strands = m.strands;
         strands.rounds = false;
         let mut session = Self {

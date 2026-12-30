@@ -36,6 +36,8 @@ pub(super) struct Browser {
     dir: PathBuf,
     entries: Vec<PathBuf>,
     offset: usize,
+    /// A project that was moved. The file that is chosen takes its place.
+    finding: Option<PathBuf>,
 }
 #[derive(Default)]
 pub(super) struct Panel {
@@ -95,6 +97,11 @@ impl Studio {
         if let Some(name) = self.shelf.settings.template.clone() {
             return self.template_open(&name);
         }
+        self.new_blank()
+    }
+    /// An empty project, whatever others begin with.
+    pub(super) fn new_blank(&mut self) -> Result<()> {
+        ensure!(!self.busy(), "Wait for output first");
         self.tab_open(Self::from_session(Session::default(), "Untitled".into()))?;
         self.tab = Tab::Tools(0);
         self.status = "Empty session  •  R record  •  Ctrl+I browse  •  Drop audio".into();
@@ -121,9 +128,18 @@ impl Studio {
             dir,
             entries,
             offset: 0,
+            finding: None,
         });
         self.tab = Tab::Tools(0);
         self.panel.focus = None;
+        Ok(())
+    }
+    /// What is chosen in the list of files is where this project is now.
+    pub(super) fn files_find(&mut self, dir: PathBuf, was: Option<PathBuf>) -> Result<()> {
+        self.browse(dir)?;
+        if let Some(b) = &mut self.panel.browser {
+            b.finding = was;
+        }
         Ok(())
     }
     fn file_button(&mut self, i: usize) -> Result<()> {
@@ -131,7 +147,8 @@ impl Studio {
         match i {
             0 => {
                 let dir = b.dir.parent().unwrap_or(&b.dir).to_owned();
-                self.browse(dir)?;
+                let was = b.finding.take();
+                self.files_find(dir, was)?;
             }
             1 => b.offset = b.offset.saturating_sub(12),
             2 => {
@@ -150,7 +167,10 @@ impl Studio {
                     .context("File list changed")?
                     .clone();
                 if path.is_dir() {
-                    self.browse(path)?;
+                    let was = b.finding.take();
+                    self.files_find(path, was)?;
+                } else if let Some(was) = b.finding.clone() {
+                    self.start_moved(&was, &path)?;
                 } else {
                     if interchange::project(&path) {
                         // Another project is on show afterwards.
@@ -258,6 +278,10 @@ impl Studio {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
                 Action::Library(part) => return self.browser_secondary(part),
+                Action::Start(part) => {
+                    self.start_secondary(part);
+                    return Ok(());
+                }
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Event(part) => return self.events_secondary(part, x, y),
@@ -361,6 +385,8 @@ impl Studio {
         match page {
             0 if self.exchange.active => self.exchange_tools(),
             0 if self.mastering.active => self.mastering_tools(),
+            // It is drawn whole, and has no controls of this sort.
+            0 if self.front.open => vec![],
             0 if self.shelf.page => self.project_tools(),
             0 if self.engine.open => self.engine_tools(),
             0 if self.wires.open => self.wires_tools(),

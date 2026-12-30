@@ -512,7 +512,7 @@ impl Studio {
         Ok(())
     }
     /// What was typed for a folder, as a whole path.
-    fn folder_of(text: &str) -> Result<PathBuf> {
+    pub(super) fn folder_of(text: &str) -> Result<PathBuf> {
         let text = text.trim();
         let path = match text.strip_prefix("~/") {
             Some(rest) => {
