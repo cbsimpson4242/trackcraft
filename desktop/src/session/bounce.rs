@@ -1318,9 +1318,17 @@ impl Session {
             }
         }
         ensure!(!tracks.is_empty(), "Nothing was bounced");
+        let end = self.end();
         for i in tracks {
             let own: Vec<&Take> = takes.iter().filter(|t| t.spot == Spot::Track(i)).collect();
             self.replace(i, &own)?;
+        }
+        // What rings on past the end is part of the song from here on.
+        if let Some(name) = (self.end() > end).then(|| modulation::spans(self)).flatten() {
+            bail!(
+                "A modulator of {name} follows the whole song, which the tail makes longer. \
+                 Bounce it without a tail, or to a file"
+            );
         }
         Ok(())
     }
