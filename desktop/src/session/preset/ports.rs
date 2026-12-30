@@ -48,14 +48,14 @@ impl Ports {
     }
 }
 /// Where a hardware device has its send and its return.
-pub(super) fn places(kind: Kind) -> (Option<usize>, Option<usize>) {
+pub(in crate::session) fn places(kind: Kind) -> (Option<usize>, Option<usize>) {
     let at = |name: &str| kind.specs().iter().position(|s| s.name == name);
     match bay::hardware(kind) {
         true => (at("Send to"), at("Return")),
         false => (None, None),
     }
 }
-pub(super) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
+pub(in crate::session) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
     for m in list {
         f(m);
         m.chains.iter_mut().for_each(|c| each(c, f));

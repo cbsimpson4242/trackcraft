@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Parts of a project as a small project of their own: templates, tracks that
+//! new ones begin like, and presets of tracks with what is on them. They are
+//! written and read like any project, so nothing of a track is ever forgotten.
+//!
+//! What is kept for other projects says nothing about the machine that it was
+//! made on, see `uproot`.
+use super::{folders::Place, transfer::Tracks, *};
+use crate::audio::{
+    automation::Param,
+    io::{Jack, Side},
+    plugins::Plugin,
+    routing::{Bus, Key, Output},
+    sound::Module,
+};
+
+/// What stays on the tracks of a piece. Their devices and routing always do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keep {
+    /// Clips with notes, in the arrangement and in the launcher.
+    pub clips: bool,
+    /// Clips of audio, with all the audio of their tracks.
+    pub audio: bool,
+    /// Curves, wherever they are.
+    pub automation: bool,
+}
+impl Default for Keep {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+impl Keep {
+    pub const ALL: Self = Self {
+        clips: true,
+        audio: true,
+        automation: true,
+    };
+    pub const NOTHING: Self = Self {
+        clips: false,
+        audio: false,
+        automation: false,
+    };
+}
+
+impl Track {
+    /// The same track with nothing to play.
+    pub fn emptied(&self) -> Result<Self> {
+        self.remade(None)
+    }
+    /// The same instrument and devices with these notes, and one clip of them.
+    pub fn playing(&self, notes: sequence::Sequence) -> Result<Self> {
+        ensure!(self.takes_notes(), "This track plays no notes");
+        self.remade(Some(notes))
+    }
+    fn remade(&self, notes: Option<sequence::Sequence>) -> Result<Self> {
+        let l = &self.lane;
+        let blank = notes.is_none();
+        let mut new = match self.sequence() {
+            Ok(mut seq) => {
+                // The source of an older sampler stands behind its notes.
+                let source = match seq.sample {
+                    Some(s) => self.media.samples(seq.frames(), s.len)?,
+                    None => vec![],
+                };
+                seq.phrases.clear();
+                match notes {
+                    Some(n) => (seq.bars, seq.bpm, seq.notes) = (n.bars, n.bpm, n.notes),
+                    None => (seq.bars, seq.notes) = (1, vec![]),
+                }
+                let bank = self.bank.clone();
+                sequence::blank_track(seq, (l.voice, l.swing), &source, bank)?
+            }
+            Err(_) => import_rest()?,
+        };
+        new.lane = Lane {
+            clips: match blank {
+                true => vec![Clip::blank()],
+                false => new.lane.clips,
+            },
+            slots: Some(vec![]),
+            sequence: new.lane.sequence,
+            notes: vec![],
+            has_appended_audio: false,
+            effect_print: None,
+            ..l.clone()
+        };
+        Ok(new)
+    }
+}
+
+impl Session {
+    /// The tempo, the meter and the key of this project, and nothing in it.
+    pub fn frame(&self) -> Self {
+        Self {
+            play: self.play,
+            meter: self.meter,
+            markers: self.markers.clone(),
+            tempo: self.tempo.clone(),
+            bpm: self.bpm,
+            quantum: self.quantum,
+            tonal: self.tonal.clone(),
+            ..Self::default()
+        }
+    }
+    /// Leave out what is not to be kept.
+    pub fn thin(&mut self, keep: Keep) -> Result<()> {
+        for t in &mut self.tracks {
+            let stays = if t.takes_notes() {
+                keep.clips
+            } else {
+                keep.audio
+            };
+            if !stays {
+                *t = t.emptied()?;
+            }
+            if keep.automation {
+                continue;
+            }
+            let l = &mut t.lane;
+            l.automation.clear();
+            l.pan_curve.clear();
+            l.strands = Default::default();
+            // The chains of a container have none of their own.
+            l.curves.clear();
+            let slots = l.slots.iter_mut().flatten().flatten();
+            l.clips
+                .iter_mut()
+                .chain(slots)
+                .for_each(|c| c.curves.clear());
+        }
+        if !keep.automation {
+            self.routing.buses.iter_mut().for_each(|b| b.curves.clear());
+            self.strands.buses.clear();
+        }
+        Ok(())
+    }
+    /// Tracks, whole folders and buses of this project as a project with
+    /// nothing else in it. Buses that they feed are there by name only.
+    pub fn piece(&self, tracks: &[usize], folders: &[u16], buses: &[u16]) -> Result<Self> {
+        let what = self.lift_with(tracks, folders, buses)?;
+        let mut out = self.frame();
+        for (_, name) in what.wanted() {
+            let same = |b: &Bus| b.name.eq_ignore_ascii_case(&name);
+            if !out.routing.buses.iter().any(same) {
+                out.routing.add(&name)?;
+            }
+        }
+        out.drop_tracks(
+            &what,
+            Place {
+                folder: 0,
+                index: 0,
+            },
+            false,
+        )?;
+        // What came along stands before what is only there by name.
+        out.routing.buses.rotate_right(what.own.len());
+        Ok(out)
+    }
+    /// The same as something to put into a project.
+    pub fn lift_with(&self, tracks: &[usize], folders: &[u16], buses: &[u16]) -> Result<Tracks> {
+        let mut what = match tracks.is_empty() && folders.is_empty() {
+            true => Tracks {
+                tracks: vec![],
+                folders: vec![],
+                own: vec![],
+                shelves: vec![],
+                others: self.bus_names(),
+            },
+            false => self.lift_tracks(tracks, folders)?,
+        };
+        what.along(self, buses);
+        Ok(what)
+    }
+    fn bus_names(&self) -> Vec<(u16, String)> {
+        let all = self.routing.buses.iter();
+        all.map(|b| (b.id, b.name.clone())).collect()
+    }
+    /// Everything in a piece. Buses that nothing but their name is known of are
+    /// left for `drop_tracks` to find.
+    pub fn lift_all(&self) -> Result<Tracks> {
+        let tracks: Vec<usize> = (0..self.tracks.len()).collect();
+        let folders: Vec<u16> = self.folders.iter().map(|f| f.id).collect();
+        let buses: Vec<u16> = match tracks.is_empty() && folders.is_empty() {
+            true => self.routing.buses.iter().take(1).map(|b| b.id).collect(),
+            false => vec![],
+        };
+        self.lift_with(&tracks, &folders, &buses)
+    }
+}
+
+impl Tracks {
+    /// Bring these buses along as well, as they are in their project.
+    pub fn along(&mut self, from: &Session, buses: &[u16]) {
+        for id in buses {
+            let known = self.own.iter().any(|b| b.id == *id);
+            if let Some(b) = from.routing.bus(*id).filter(|_| !known) {
+                self.own.push(b.clone());
+                self.shelves.push(from.strands.of(*id).clone());
+            }
+        }
+        // In their order there, as sums of many signals are not the same in
+        // another one down to the last bit.
+        let own = std::mem::take(&mut self.own);
+        let mut all: Vec<_> = own
+            .into_iter()
+            .zip(std::mem::take(&mut self.shelves))
+            .collect();
+        all.sort_by_key(|(b, _)| from.routing.index(b.id));
+        (self.own, self.shelves) = all.into_iter().unzip();
+    }
+    /// Buses that something here feeds or listens to, and that do not come
+    /// along themselves.
+    pub fn wanted(&self) -> Vec<(u16, String)> {
+        let mut used: Vec<u16> = vec![];
+        let mut key = |k: Key| {
+            if let Key::Bus(id) = k {
+                used.push(id);
+            }
+        };
+        let out = |o: Output, sends: &[crate::audio::routing::Send]| {
+            let own = match o {
+                Output::Bus(id) => Some(id),
+                _ => None,
+            };
+            own.into_iter()
+                .chain(sends.iter().map(|s| s.bus))
+                .collect::<Vec<_>>()
+        };
+        let mut fed = vec![];
+        for t in &self.tracks {
+            let mut l = t.lane.clone();
+            fed.extend(out(l.routing.output, &l.routing.sends));
+            key(l.routing.dynamics.key);
+            if let takes::Input::Bus(id) = l.record.input {
+                fed.push(id);
+            }
+            l.taps_mut(&mut |t| key(t.map_or(Key::None, |t| t.key)));
+            for l in t.lane.lanes() {
+                fed.extend(l.modulation.sends());
+            }
+            let curves = t
+                .lane
+                .curves
+                .iter()
+                .chain(t.lane.clips.iter().flat_map(|c| &c.curves));
+            fed.extend(curves.filter_map(|c| match c.param {
+                Param::Send(id) => Some(id),
+                _ => None,
+            }));
+        }
+        for b in &self.own {
+            let mut b = b.clone();
+            fed.extend(out(b.output, &b.sends));
+            key(b.dynamics.key);
+            hosted::taps_mut(&mut b.effects, &mut |t| key(t.map_or(Key::None, |t| t.key)));
+            fed.extend(b.modulation.sends());
+        }
+        used.extend(fed);
+        used.sort_unstable();
+        used.dedup();
+        let own = |id: &u16| self.own.iter().any(|b| b.id == *id);
+        let all = self
+            .others
+            .iter()
+            .filter(|b| used.contains(&b.0) && !own(&b.0));
+        all.cloned().collect()
+    }
+    /// Those of them that a project has none of the same name for, and what
+    /// these need in turn. In their own project they are all there.
+    pub fn missing(&self, from: &Session, to: &Session) -> Vec<(u16, String)> {
+        let mut all = self.clone();
+        let mut out: Vec<(u16, String)> = vec![];
+        loop {
+            let there = |name: &str| {
+                let mut buses = to.routing.buses.iter();
+                buses.any(|b| b.name.eq_ignore_ascii_case(name))
+            };
+            let mut next = all.wanted();
+            next.retain(|b| !there(&b.1) && !out.iter().any(|x| x.0 == b.0));
+            if next.is_empty() {
+                return out;
+            }
+            all.along(from, &next.iter().map(|b| b.0).collect::<Vec<_>>());
+            out.extend(next);
+        }
+    }
+    /// How many tracks, folders and buses there are.
+    pub fn counts(&self) -> (usize, usize, usize) {
+        (self.tracks.len(), self.folders.len(), self.own.len())
+    }
+}
+
+// ----------------------------------------------------------- other machines
+
+/// Something in a project that is connected to the outside of this machine.
+enum Socket<'a> {
+    Input(&'a mut takes::Input),
+    Output(&'a mut Output),
+    Device(&'a mut Module),
+}
+/// Every place of a project that can have one, always in the same order.
+fn sockets(s: &mut Session, f: &mut dyn FnMut(Socket<'_>)) {
+    fn modules(list: &mut [Module], f: &mut dyn FnMut(Socket<'_>)) {
+        preset::ports::each(list, &mut |m| f(Socket::Device(m)));
+    }
+    for t in &mut s.tracks {
+        f(Socket::Input(&mut t.lane.record.input));
+        f(Socket::Output(&mut t.lane.routing.output));
+        t.lane.lanes_mut(&mut |l| modules(&mut l.sound.modules, f));
+    }
+    for b in &mut s.routing.buses {
+        f(Socket::Output(&mut b.output));
+        modules(&mut b.effects.modules, f);
+    }
+}
+impl Session {
+    /// Leave out everything that only means something here: channels and names
+    /// of devices, MIDI ports, and where plug-ins are. The names that the user
+    /// gave to inputs and outputs are returned, to find the same ones again.
+    pub fn uproot(&mut self, inputs: &Side, outputs: &Side) -> Vec<String> {
+        let mut names = vec![];
+        let name =
+            |side: &Side, jack: Option<Jack>| jack.and_then(|j| side.named(j)).unwrap_or_default();
+        sockets(self, &mut |socket| match socket {
+            Socket::Input(x) => {
+                let jack = match *x {
+                    takes::Input::Mono(n) => Some(Jack::Mono(n)),
+                    takes::Input::Pair(n) => Some(Jack::Pair(n)),
+                    _ => None,
+                };
+                names.push(name(inputs, jack));
+                if jack.is_some() {
+                    *x = Default::default();
+                }
+            }
+            Socket::Output(x) => {
+                let jack = match *x {
+                    Output::Port(j) => Some(j),
+                    _ => None,
+                };
+                names.push(name(outputs, jack));
+                if jack.is_some() {
+                    *x = Output::Master;
+                }
+            }
+            Socket::Device(m) => {
+                let (send, back) = preset::ports::places(m.kind);
+                for (side, at) in [(outputs, send), (inputs, back)] {
+                    if let Some(at) = at {
+                        names.push(name(side, Jack::of_code(m.params[at])));
+                    }
+                }
+                preset::rig_unplug(m);
+            }
+        });
+        for t in &mut self.tracks {
+            t.lane.midi.input.port = None;
+            if let Some(o) = &mut t.lane.midi.output {
+                o.port.clear();
+            }
+        }
+        let mut seen: Vec<control::Mapping> = vec![];
+        for mut m in std::mem::take(&mut self.mappings) {
+            m.from.port.clear();
+            if !seen.iter().any(|x| x.from == m.from && x.to == m.to) {
+                seen.push(m);
+            }
+        }
+        self.mappings = seen;
+        self.hosted_mut(&mut |p: &mut Plugin| {
+            let file = p.path().file_name().unwrap_or_default().into();
+            let key = p.key;
+            p.uproot(file);
+            // It goes on listening to what comes along.
+            p.key = key;
+        });
+        while names.last().is_some_and(String::is_empty) {
+            names.pop();
+        }
+        names
+    }
+    /// Connect what has these names here, and find the plug-ins among the files
+    /// that were approved and all others that are installed. Returns names that
+    /// nothing here has.
+    pub fn replant(
+        &mut self,
+        names: &[String],
+        (inputs, outputs): (&Side, &Side),
+        (trusted, there): (&[PathBuf], &[PathBuf]),
+    ) -> Vec<String> {
+        let mut names = names.iter();
+        let mut lost = vec![];
+        let mut find = |side: &Side| {
+            let name = names.next().filter(|n| !n.is_empty())?;
+            let jack = side.find(name);
+            if jack.is_none() && !lost.contains(name) {
+                lost.push(name.clone());
+            }
+            jack
+        };
+        sockets(self, &mut |socket| match socket {
+            Socket::Input(x) => match find(inputs) {
+                Some(Jack::Mono(n)) => *x = takes::Input::Mono(n),
+                Some(Jack::Pair(n)) => *x = takes::Input::Pair(n),
+                None => {}
+            },
+            Socket::Output(x) => {
+                if let Some(jack) = find(outputs) {
+                    *x = Output::Port(jack);
+                }
+            }
+            Socket::Device(m) => {
+                let (send, back) = preset::ports::places(m.kind);
+                for (side, at) in [(outputs, send), (inputs, back)] {
+                    let jack = at.and_then(|at| Some((at, find(side)?)));
+                    if let Some((at, jack)) = jack {
+                        m.params[at] = Jack::code(Some(jack));
+                    }
+                }
+            }
+        });
+        self.hosted_mut(&mut |p| {
+            // One that says where it is was never uprooted.
+            if p.path().is_absolute() {
+                return;
+            }
+            let name = p.path().file_name().map(|n| n.to_owned());
+            let same = |x: &&PathBuf| x.file_name().map(|n| n.to_owned()) == name;
+            if let Some(path) = trusted.iter().find(same).or(there.iter().find(same)) {
+                p.relocate(path.clone());
+            }
+        });
+        lost
+    }
+    /// Some plug-in is part of it.
+    pub fn has_plugins(&self) -> bool {
+        !self.seats().is_empty()
+    }
+}
+
+#[cfg(test)]
+#[path = "piece/tests.rs"]
+mod tests;

@@ -31,6 +31,7 @@ mod rig;
 mod tests;
 mod wire;
 pub use content::Content;
+pub(super) use rig::unplug as rig_unplug;
 pub use rack::{Done, Put, Rack, Voice, Which};
 #[allow(unused_imports)] // Only the newer editor names one.
 pub use rig::Site;

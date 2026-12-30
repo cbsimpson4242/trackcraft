@@ -7,14 +7,26 @@
 use super::*;
 use std::time::UNIX_EPOCH;
 
+pub mod inside;
 mod scan;
+pub mod shelf;
+mod sketch;
+pub mod usual;
+#[cfg(test)]
+mod inside_tests;
+#[cfg(test)]
+mod shelf_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usual_tests;
 pub use scan::{Index, List, Wish};
+#[allow(unused_imports)] // Only the newer editor draws them.
+pub use sketch::{Line, Sketch, Sort};
 
 /// Whether a file is still the same: its time in nanoseconds, and its size.
 pub type Stamp = (u64, u64);
-fn stamp(m: &std::fs::Metadata) -> Stamp {
+pub fn stamp(m: &std::fs::Metadata) -> Stamp {
     let since = m
         .modified()
         .ok()
@@ -111,6 +123,11 @@ pub fn words(search: &str) -> Vec<String> {
     search.split_whitespace().map(str::to_lowercase).collect()
 }
 
+/// The rows of a project file with what lies on them, for a small picture.
+pub fn sketch(path: &Path) -> Result<Sketch> {
+    let (m, _) = manifest(path)?;
+    Ok(Sketch::of(&m))
+}
 /// Read what a project file says before its audio, without touching the rest.
 /// A file that was only written in part is refused.
 pub fn glance(path: &Path) -> Result<Glance> {
