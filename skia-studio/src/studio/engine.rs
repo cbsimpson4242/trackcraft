@@ -55,6 +55,20 @@ impl Engine {
         (format!("{:.0}% • {micros:.0} µs", share * 100.), share)
     }
 }
+/// What the system said when the mix asked for real-time priority, and when the
+/// plug-ins in other processes did that the mix waits for. Each is None as long
+/// as nothing has played that needs it.
+fn urgency(mix: Option<bool>, guests: Option<bool>) -> &'static str {
+    match (mix, guests) {
+        (None, _) => "",
+        (Some(false), _) => " • without real-time priority, which this system does not allow",
+        (Some(true), None) => " • with real-time priority",
+        (Some(true), Some(true)) => " • with real-time priority, plug-ins as well",
+        (Some(true), Some(false)) => {
+            " • with real-time priority, which this system does not allow for plug-ins"
+        }
+    }
+}
 pub(super) fn percent(x: f32) -> String {
     format!("{:.0}%", x * 100.)
 }
@@ -88,8 +102,8 @@ impl Studio {
             (1, _) => "Mixing on one core".into(),
             (n, _) => format!("Mixing on {n} cores"),
         };
-        if count > 1 && pool::granted() == Some(false) {
-            self.status += " • without real-time priority, which this system does not allow";
+        if count > 1 {
+            self.status += urgency(pool::granted(), audio::plugins::rank::granted());
         }
         let Some(path) = &self.engine.path else {
             return Ok(());
@@ -280,6 +294,20 @@ mod tests {
         Ok(out)
     }
 
+    #[test]
+    fn the_status_line_says_who_has_real_time_priority() {
+        assert_eq!(urgency(None, None), "");
+        for guests in [None, Some(true), Some(false)] {
+            assert!(urgency(Some(false), guests).starts_with(" • without"));
+        }
+        let all = [None, Some(true), Some(false)].map(|g| urgency(Some(true), g));
+        assert!(all
+            .iter()
+            .all(|t| t.starts_with(" • with real-time priority")));
+        assert!(!all[0].contains("plug-ins"));
+        assert!(all[1].contains("plug-ins as well"));
+        assert!(all[2].contains("does not allow for plug-ins"));
+    }
     #[test]
     fn cores_change_by_pointer_and_key_and_are_kept() -> Result<()> {
         let _turn = alone();
