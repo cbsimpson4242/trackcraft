@@ -32,7 +32,7 @@ pub struct Finder {
 /// The window compared with itself, `t` windows apart.
 fn overlap(t: f64) -> f64 {
     let a = std::f64::consts::TAU * t;
-    (1. - t) * (2. / 3. + a.cos() / 3.) + a.sin() / std::f64::consts::TAU
+    (1. - t) * (2. / 3. + a.xcos() / 3.) + a.xsin() / std::f64::consts::TAU
 }
 /// Where a parabola through three values has its top, and how high it is.
 fn crest(a: f64, b: f64, c: f64) -> (f64, f64) {
@@ -153,7 +153,7 @@ impl Finder {
 
 /// A pitch as a note: its key, and how many cents it is off.
 pub fn note(hz: f32, reference: f32) -> (i32, f32) {
-    let at = 69. + 12. * (hz.max(1.) / reference).log2();
+    let at = 69. + 12. * (hz.max(1.) / reference).xlog2();
     let key = at.round();
     (key as i32, (at - key) * 100.)
 }
@@ -240,7 +240,7 @@ impl Reading {
         };
         // A new note is shown at once, the same one settles.
         let last = self.recent[self.count.saturating_sub(1) % 3];
-        if self.count > 0 && (found.hz / last).log2().abs() > 0.04 {
+        if self.count > 0 && (found.hz / last).xlog2().abs() > 0.04 {
             self.count = 0;
         }
         self.recent[self.count % 3] = found.hz;
@@ -249,19 +249,19 @@ impl Reading {
         let hz = self.recent[..known].iter().sum::<f32>() / known as f32;
         let (key, cents) = note(hz, p[0]);
         // The part of the last few periods that beats with the right note.
-        let right = p[0] as f64 * ((key - 69) as f64 / 12.).exp2();
+        let right = p[0] as f64 * ((key - 69) as f64 / 12.).xexp2();
         let (mut re, mut im) = (0f64, 0f64);
         const N: usize = 4096;
         let from = frames.len() - N;
         for i in 0..N {
             let n = head as f64 - (N - i) as f64;
             let a = std::f64::consts::TAU * (n * right / RATE as f64).fract();
-            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / N as f64).cos();
+            let w = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / N as f64).xcos();
             let v = pick(from + i) as f64 * w;
-            re += v * a.cos();
-            im += v * a.sin();
+            re += v * a.xcos();
+            im += v * a.xsin();
         }
-        let phase = (im.atan2(re) / std::f64::consts::TAU).rem_euclid(1.) as f32;
+        let phase = (im.xatan2(re) / std::f64::consts::TAU).rem_euclid(1.) as f32;
         self.now = Some(Heard {
             hz,
             key,

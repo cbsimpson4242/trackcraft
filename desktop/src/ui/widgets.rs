@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Compact workstation controls shared by the transport, headers and dock.
 use super::*;
+use crate::audio::exact::Exact;
 use std::ops::RangeInclusive;
 
 /// Slightly raised surface for cards, strips and the focused lane.
@@ -208,7 +209,7 @@ pub(super) fn gain_value(ui: &mut Ui, v: &mut f64, max: f64) -> Response {
                 if s.eq_ignore_ascii_case("-inf") {
                     return Some(0.);
                 }
-                s.parse::<f64>().ok().map(|d| 10f64.powf(d / 20.))
+                s.parse::<f64>().ok().map(|d| 10f64.xpowf(d / 20.))
             }),
     )
     .on_hover_text("Drag, or click to type a level in dB")

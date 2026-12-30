@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::{
-    audio::sound,
+    audio::{exact::Exact as _, sound},
     session::{
         expression::{self, LIFE},
         interchange::{
@@ -55,14 +55,14 @@ impl Unity {
             Self::Time => v * 1000.,
             Self::Ratio if unit == "linear" && v >= 1. => v,
             Self::Ratio => 1. / (1. - (v / 100.).clamp(0., 0.95)),
-            Self::Plain if unit == "linear" => 20. * v.max(1e-6).log10(),
+            Self::Plain if unit == "linear" => 20. * v.max(1e-6).xlog10(),
             Self::Plain => v,
         }
     }
 }
 fn linear(v: f64, unit: &str) -> f64 {
     match unit {
-        "decibel" => 10f64.powf(v / 20.),
+        "decibel" => 10f64.xpowf(v / 20.),
         "percent" => v / 100.,
         _ => v,
     }

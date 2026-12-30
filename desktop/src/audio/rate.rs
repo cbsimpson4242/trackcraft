@@ -6,6 +6,7 @@
 //! linear phase and its delay is removed: output frame 0 is input frame 0.
 //! Everything the output rate cannot hold is gone by its Nyquist frequency.
 //! Only a filter length of input stays in memory.
+use crate::audio::exact::Exact;
 use anyhow::{ensure, Result};
 use std::{f64::consts::PI, sync::Arc};
 
@@ -87,7 +88,7 @@ impl Kernel {
                     return 0.;
                 }
                 let x = 2. * PI * self.cutoff * t;
-                let sinc = if x == 0. { 1. } else { x.sin() / x };
+                let sinc = if x == 0. { 1. } else { x.xsin() / x };
                 2. * self.cutoff * sinc * bessel(self.beta * edge.sqrt()) / i0
             })
             .collect()

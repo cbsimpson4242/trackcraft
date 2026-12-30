@@ -9,11 +9,11 @@ fn ratios(kind: usize) -> &'static [f32] {
     static ALL: OnceLock<[Vec<f32>; 5]> = OnceLock::new();
     let all = ALL.get_or_init(|| {
         let of = |all: &[(f64, f64)]| -> Vec<f32> {
-            let mut out: Vec<f32> = all.iter().map(|(a, b)| (a / b).log2() as f32).collect();
+            let mut out: Vec<f32> = all.iter().map(|(a, b)| (a / b).xlog2() as f32).collect();
             out.push(1.);
             out
         };
-        let fifths = (0..12).map(|k| (1.5f64.powi(k).log2()).fract() as f32);
+        let fifths = (0..12).map(|k| (1.5f64.powi(k).xlog2()).fract() as f32);
         let mut fifths: Vec<f32> = fifths.collect();
         fifths.sort_by(f32::total_cmp);
         fifths.push(1.);
@@ -78,7 +78,7 @@ fn snap(pitch: f32, root: f32, kind: usize) -> f32 {
         // Nearest as a pitch, not as a number.
         let low = dsp::floor(n);
         let high = low + 1.;
-        let (a, b) = (low.log2(), high.log2());
+        let (a, b) = (low.xlog2(), high.xlog2());
         let y = if x + DEEP - a <= b - x - DEEP { a } else { b };
         return y - DEEP + root / 12.;
     }
@@ -216,7 +216,7 @@ impl Work<'_> {
                                     period
                                 };
                                 c.n[1] = (c.n[1] + 1).min(9);
-                                c.level = (io.rate / s[8] / MIDDLE_C).log2();
+                                c.level = (io.rate / s[8] / MIDDLE_C).xlog2();
                             }
                         }
                     }
@@ -237,7 +237,7 @@ impl Work<'_> {
                     for i in r.clone() {
                         let v = x[0][ch][i];
                         out[ch][i] = if self.kind == Kind::HzToPitch {
-                            ((v * scale + side).abs().max(0.01) / MIDDLE_C).log2()
+                            ((v * scale + side).abs().max(0.01) / MIDDLE_C).xlog2()
                         } else {
                             (MIDDLE_C * exp2(v) + side) / scale
                         };
@@ -299,9 +299,9 @@ impl Work<'_> {
             }
             Kind::LogBase => {
                 let by = 1. / base(p[0]);
-                one(io, out, |x| x.abs().max(1e-7).log2() * by);
+                one(io, out, |x| x.abs().max(1e-7).xlog2() * by);
             }
-            Kind::ToDb => one(io, out, |x| 20. / LOG2_10 * x.abs().max(1e-6).log2()),
+            Kind::ToDb => one(io, out, |x| 20. / LOG2_10 * x.abs().max(1e-6).xlog2()),
             Kind::FromDb => one(io, out, |x| exp2(x * (LOG2_10 / 20.))),
             Kind::WholePower => {
                 let n = p[0] as i32;
@@ -316,10 +316,10 @@ impl Work<'_> {
             Kind::Root => match p[0] as u8 {
                 1 => one(io, out, |x| x),
                 2 => one(io, out, |x| x.abs().sqrt().copysign(x)),
-                3 => one(io, out, f32::cbrt),
+                3 => one(io, out, f32::xcbrt),
                 n => {
                     let by = 1. / n as f32;
-                    one(io, out, |x| x.abs().powf(by).copysign(x));
+                    one(io, out, |x| x.abs().xpowf(by).copysign(x));
                 }
             },
 

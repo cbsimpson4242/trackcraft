@@ -4,6 +4,7 @@
 use super::{
     automation::{self, Curve, Owner, Point, Shape},
     device_tests::allocations,
+    exact::Exact,
     instruments, modular,
     modulation::{self, Home, Input, Kind as Mover, Modulator},
     performance::Command,
@@ -24,7 +25,7 @@ use session::{
 use std::time::Instant;
 
 #[path = "graph_tests/chosen.rs"]
-mod chosen;
+pub(super) mod chosen;
 #[path = "graph_tests/deeper.rs"]
 mod deeper;
 #[path = "graph_tests/marks.rs"]
@@ -72,7 +73,7 @@ pub(super) fn noise(frames: u64, seed: u64) -> Result<session::Track> {
         let mut dice = Dice::new(seed);
         for n in 0..frames {
             // Bursts, so that gates and followers have something to do.
-            let level = (-((n % 12_000) as f32) / 3_000.).exp() * 0.5;
+            let level = (-((n % 12_000) as f32) / 3_000.).xexp() * 0.5;
             w.write_sample((dice.real() - 0.5) * level)?;
             w.write_sample((dice.real() - 0.5) * level)?;
         }
@@ -146,7 +147,7 @@ fn sampler(d: &mut Dice) -> Result<(instruments::Patch, Vec<Arc<session::Media>>
         let mut sound = vec![0f32; 80_000];
         for (i, x) in sound.iter_mut().enumerate() {
             let beat = 1. - (i / 2 % 8_000) as f32 / 8_000.;
-            *x = ((i / 2) as f32 * step).sin() * 0.3 * beat + (d.real() - 0.5) * 0.02;
+            *x = ((i / 2) as f32 * step).xsin() * 0.3 * beat + (d.real() - 0.5) * 0.02;
         }
         bank.push(session::bank::keep(&sound)?);
     }
@@ -736,7 +737,7 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
 }
 /// Any project whose tracks also have the devices of the collection's second
 /// part, and older ones with whatever was added to them.
-fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
+pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
     let mut s = song(seed)?;
     let d = &mut Dice::new(seed + 9_000);
     let mut kinds = sound::Kind::ALL.to_vec();
@@ -922,6 +923,11 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         take.rest.extend(words.map(|b| u32::from_le_bytes(*b)));
     }
     Ok(take)
+}
+/// The mix of a song, and all else that is told about it.
+pub(super) fn played_once(s: &Session, seed: u64, frames: usize) -> Result<[Vec<f32>; 2]> {
+    let take = play(s, seed, &[1], frames)?;
+    Ok([take.mix, take.rest].map(|x| x.into_iter().map(f32::from_bits).collect()))
 }
 /// The number of threads makes no difference, and neither does changing it on
 /// the way.

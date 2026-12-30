@@ -12,6 +12,7 @@
 //! The callback neither allocates nor waits for any of this. What it has done
 //! with goes back through a queue, to be taken apart somewhere else.
 use super::*;
+use crate::audio::exact::Exact;
 use std::time::{Duration, Instant};
 
 /// When a playback begins.
@@ -114,7 +115,7 @@ impl Fade<'_> {
             return;
         }
         let x = (*self.at as f32 + 0.5) / self.most as f32;
-        let up = 0.5 - 0.5 * (std::f32::consts::PI * x).cos();
+        let up = 0.5 - 0.5 * (std::f32::consts::PI * x).xcos();
         *self.at += 1;
         let mut old = [[0.; 2]; io::wiring::STRANDS];
         let speed = self.old.speed();

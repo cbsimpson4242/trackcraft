@@ -6,6 +6,7 @@
 
 use crate::bail;
 use crate::dsp::{Meter, Resampler};
+use crate::exact::Exact;
 use crate::media::{DecodeSpec, Decoder, FrameSource};
 pub use crate::mixer::audible_tracks;
 use crate::mixer::BlockMixer;
@@ -123,7 +124,7 @@ impl Workspace {
         let ch = src.decode_channels();
         let unity = (clip.speed - 1.0).abs() < 1e-12;
         let needs_rb = clip.pitch.abs() > 1e-9 || (clip.stretch && !unity);
-        let pitch_ratio = 2f64.powf(clip.pitch / 12.0);
+        let pitch_ratio = 2f64.xpowf(clip.pitch / 12.0);
         if needs_rb {
             if !(0.01..=100.0).contains(&clip.speed) || !(0.01..=100.0).contains(&pitch_ratio) {
                 bail!("time-stretch ratio {:.4} or pitch ratio {:.4} outside rubberband's 0.01..100 range", clip.speed, pitch_ratio);

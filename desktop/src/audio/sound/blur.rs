@@ -137,7 +137,7 @@ pub(super) fn trail(p: &[f32], points: usize) -> (Vec<f32>, f32) {
     b.tick(p, &tick);
     // The time after which the combs are forty decibels down.
     let round = p[1] * 0.71 / 1000.;
-    let rounds = 2. / -(p[3].max(0.05)).log10();
+    let rounds = 2. / -(p[3].max(0.05)).xlog10();
     let seconds = (p[1] / 1000. * 1.4 + round * rounds).min(2.);
     let frames = ((seconds * RATE) as usize).max(points);
     let mut tops = vec![0f32; points];
@@ -148,6 +148,6 @@ pub(super) fn trail(p: &[f32], points: usize) -> (Vec<f32>, f32) {
         *top = top.max(y[0].abs()).max(y[1].abs());
     }
     let most = tops.iter().fold(1e-9f32, |a, v| a.max(*v));
-    let db = |v: f32| (20. * (v / most).max(1e-4).log10()).max(-72.);
+    let db = |v: f32| (20. * (v / most).max(1e-4).xlog10()).max(-72.);
     (tops.into_iter().map(db).collect(), seconds)
 }

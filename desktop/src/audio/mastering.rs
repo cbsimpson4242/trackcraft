@@ -4,6 +4,7 @@
 //! The engine runs once per export, including plug-ins, so random sources are
 //! never rendered twice. Normalization keeps that one render on disk.
 use super::*;
+use crate::audio::exact::Exact;
 use std::{
     io::{Read, Seek, Write},
     ops::Range,
@@ -294,7 +295,7 @@ impl Delivery {
         );
         let target = f64::from(opts.target.unwrap_or_default());
         let db = (target - first.integrated).min(opts.ceiling as f64 - first.peak);
-        let gain = 10f64.powf(db / 20.) as f32;
+        let gain = 10f64.xpowf(db / 20.) as f32;
         let temp = k.cache.into_inner().map_err(|e| e.into_error())?;
         let mut input = BufReader::with_capacity(1 << 17, temp);
         input.rewind()?;

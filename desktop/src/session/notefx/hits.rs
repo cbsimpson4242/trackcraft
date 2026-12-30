@@ -91,7 +91,7 @@ fn fill(out: &mut Vec<Hit>, d: &Device, unit: f64, least: f64) {
         // The first strike is the note itself, and stands for no bounce.
         for k in 0..=d.get(6) {
             let last = gap < shortest;
-            let level = share(3).powf(k as f64 * share(4));
+            let level = share(3).xpowf(k as f64 * share(4));
             out.push(Hit {
                 at,
                 gap: gap.max(1.),
@@ -110,7 +110,7 @@ fn fill(out: &mut Vec<Hit>, d: &Device, unit: f64, least: f64) {
     }
     let deep = share(5);
     let angle = (d.get(4) as f64).to_radians();
-    let (mut dx, mut dy) = (angle.cos(), angle.sin());
+    let (mut dx, mut dy) = (angle.xcos(), angle.xsin());
     let (mut x, mut y) = (share(6), 0f64);
     // Widths of the room in one unit of engine time.
     let mut speed = 2. / (length(d, unit, 1, 2, 3) as f64).max(1.);
@@ -184,7 +184,7 @@ pub(super) fn bound(d: &Device, unit: f64) -> Time {
     if d.get(13) == 0 {
         return 0;
     }
-    let mut gap = length(d, unit, 1, 2, 3) as f64 * (d.get(5) as f64 / 100.).hypot(1.);
+    let mut gap = length(d, unit, 1, 2, 3) as f64 * (d.get(5) as f64 / 100.).xhypot(1.);
     let slower = 1. / (1. - d.get(7) as f64 / 100.);
     let mut all = 0.;
     for _ in 0..d.get(0) {

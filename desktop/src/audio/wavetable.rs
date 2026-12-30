@@ -13,6 +13,7 @@ use super::{
     modulation::Modulators,
     plugins::{State, Store},
 };
+use crate::audio::exact::Exact;
 use crate::session::{decode, Session};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -198,8 +199,8 @@ pub fn harmonics(cycle: &[f32]) -> Harmonics {
         }
         return (s, c);
     }
-    let sine: Vec<f64> = (0..n).map(|i| (TAU * i as f64 / n as f64).sin()).collect();
-    let cosine: Vec<f64> = (0..n).map(|i| (TAU * i as f64 / n as f64).cos()).collect();
+    let sine: Vec<f64> = (0..n).map(|i| (TAU * i as f64 / n as f64).xsin()).collect();
+    let cosine: Vec<f64> = (0..n).map(|i| (TAU * i as f64 / n as f64).xcos()).collect();
     for h in 1..=top {
         let mut at = 0;
         for x in cycle {
