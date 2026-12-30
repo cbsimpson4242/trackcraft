@@ -2,6 +2,7 @@
 //! Small std-only helpers: errors, argument parsing, child process guards,
 //! private temporary directories, signal flags and time parsing.
 
+use crate::exact::Exact;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -366,14 +367,14 @@ pub fn fmt_time(sec: f64) -> String {
 }
 
 pub fn db_to_gain(db: f64) -> f64 {
-    10f64.powf(db / 20.0)
+    10f64.xpowf(db / 20.0)
 }
 
 pub fn gain_to_db(g: f64) -> f64 {
     if g <= 0.0 {
         f64::NEG_INFINITY
     } else {
-        20.0 * g.log10()
+        20.0 * g.xlog10()
     }
 }
 

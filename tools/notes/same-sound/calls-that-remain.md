@@ -115,7 +115,3 @@ Calls of the system maths library that remain (desktop/src, native/src), file, w
 - desktop/src/session/studio.rs (3, Heard): 178:sin, 194:powf, 206:tanh
 - desktop/src/session/takes.rs (1, Heard): 1043:sin_cos
 - desktop/src/session/tempo.rs (2, Heard): 319:exp_m1, 356:ln_1p
-- native/src/dsp.rs (19, Heard): 60:sin, 162:tanh, 170:tanh, 173:tanh, 184:sin, 184:powf, 185:cos, 289:cos, 289:sin, 294:cos, 294:sin, 297:cos, 297:sin, 340:log10, 348:tan, 349:powf, 350:powf, 357:tan, 484:sin
-- native/src/render.rs (1, Heard): 126:powf
-- native/src/room.rs (1, Heard): 23:sin_cos
-- native/src/util.rs (2, Heard): 369:powf, 376:log10
