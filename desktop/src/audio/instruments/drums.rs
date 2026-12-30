@@ -242,7 +242,7 @@ impl Set {
             return 0;
         }
         if self.variants[pad].1 {
-            return (draw as u64 * count as u64 >> 32) as usize;
+            return ((draw as u64 * count as u64) >> 32) as usize;
         }
         *turn = turn.wrapping_add(1);
         turn.wrapping_sub(1) as usize % count

@@ -93,7 +93,7 @@ impl Studio {
     /// Where a file goes that is dropped on a pad or a zone while files that
     /// come together are to be variants.
     pub(super) fn joins(&self, page: Page, pad: usize) -> Option<Joins> {
-        if self.midi.inst.several % SEVERAL.len() == 0 {
+        if self.midi.inst.several.is_multiple_of(SEVERAL.len()) {
             return None;
         }
         let zones = self.inst()?.patch.zones.len();

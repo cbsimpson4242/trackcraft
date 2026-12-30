@@ -668,9 +668,9 @@ fn any_two_spoken_vowels_can_be_mixed() {
         near(p[2][1], third, 8.5);
     }
     for speaker in 0..3 {
-        for vowel in 0..NAMES.len() {
+        for (vowel, name) in NAMES.iter().enumerate() {
             let p = peaks(speaker, vowel);
-            assert!(p.windows(2).all(|w| w[0][0] < w[1][0]), "{}", NAMES[vowel]);
+            assert!(p.windows(2).all(|w| w[0][0] < w[1][0]), "{name}");
             assert!(p.iter().all(|x| (-40. ..12.).contains(&x[1]) && x[2] > 60.));
         }
     }

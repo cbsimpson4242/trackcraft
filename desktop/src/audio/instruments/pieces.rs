@@ -92,7 +92,9 @@ pub fn parts(z: &Zone, cuts: &[i64]) -> Vec<Part> {
     };
     cuts.iter().copied().zip(ends).map(part).collect()
 }
-/// A zone as a voice plays it.
+/// A zone as a voice plays it. It is made while the sound plays, where nothing
+/// may be put on the heap.
+#[allow(clippy::large_enum_variant)]
 pub enum Piece<'a> {
     Whole(&'a Zone),
     Part(Zone),

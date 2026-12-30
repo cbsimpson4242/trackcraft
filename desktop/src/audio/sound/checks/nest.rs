@@ -497,7 +497,7 @@ fn notes_choose_layers_of_effects_that_are_free() {
         let mut y = x.clone();
         for (i, b) in y.chunks_mut(block * 2).enumerate() {
             let at = i * block;
-            if at >= 2048 && at % 2048 == 0 {
+            if at >= 2048 && at.is_multiple_of(2048) {
                 if let Some((key, velocity)) = events.get(at / 2048 - 1) {
                     rack.play(&[(5, *key, *velocity)]);
                 }

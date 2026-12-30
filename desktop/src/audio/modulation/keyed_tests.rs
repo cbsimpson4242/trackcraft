@@ -73,11 +73,11 @@ fn centre_and_span_are_as_before_and_layouts_do_what_they_say() -> Result<()> {
     let keys = [23., 24., 47., 48., 59., 60., 95., 96., 127.];
     let want = [0, 1, 2, 3, 3, 4, 6, 7, 7].map(|i| steps[i]);
     like(&octaves, &keys, &want);
-    for i in 0..LAYOUTS.len() {
+    for (i, name) in LAYOUTS.iter().enumerate() {
         let mut m = m.clone();
         assert_eq!(laid(&m), None);
         lay(&mut m, i);
-        assert_eq!(laid(&m), Some(i), "{}", LAYOUTS[i]);
+        assert_eq!(laid(&m), Some(i), "{name}");
         let text = serde_json::to_string(&m)?;
         assert_eq!(serde_json::from_str::<Modulator>(&text)?, m);
         // Another one over it leaves nothing behind.
