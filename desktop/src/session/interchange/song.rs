@@ -22,6 +22,7 @@ use super::{
 };
 use crate::audio::{
     automation::{self, Curve, Owner, Param, Point, Shape},
+    exact::Exact as _,
     plugins::{Plugin, Tap},
     routing::{self, Output},
     sound,
@@ -899,7 +900,7 @@ pub fn straight(points: &[Point]) -> Vec<Point> {
         };
         // Even steps in time, and even steps in value where it moves fast.
         let span = next.at - p.at;
-        let weight = (6. * f64::from(bend)).exp2();
+        let weight = (6. * f64::from(bend)).xexp2();
         let even = (1..PARTS).map(|k| k as f64 / PARTS as f64);
         let mut at: Vec<u64> = even
             .flat_map(|y| [y, y * weight / (1. - y + y * weight)])

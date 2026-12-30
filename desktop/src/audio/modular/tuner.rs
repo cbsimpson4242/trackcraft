@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the Tuner module knows: the last stretch of what it hears, and the
 //! pitch in it. The search is the one that the tuner among the effects does.
+use crate::audio::exact::Exact;
 use crate::audio::sound::pitch::Finder;
 
 /// Frames that are looked at together, and between two looks.
@@ -69,7 +70,7 @@ impl Tuner {
             .filter(|f| f.sure > SURE);
         self.found = found.is_some();
         if let Some(f) = found {
-            let new = (f.hz / C4).log2();
+            let new = (f.hz / C4).xlog2();
             // Steady while a note lasts, at once where another one begins.
             self.heard = Some(match self.heard {
                 Some(old) if (new - old).abs() < 0.5 / 12. => old + (new - old) * 0.4,
@@ -90,7 +91,7 @@ impl Tuner {
 /// The nearest key and how many cents a pitch is above it, where A4 has so many
 /// hertz.
 pub fn nearest(pitch: f32, reference: f32) -> (i32, f32) {
-    let key = 60. + 12. * (pitch - (reference / 440.).log2());
+    let key = 60. + 12. * (pitch - (reference / 440.).xlog2());
     let near = key.round();
     (near as i32, (key - near) * 100.)
 }

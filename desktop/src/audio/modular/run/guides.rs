@@ -77,7 +77,7 @@ impl Work<'_> {
             }
             Kind::PhaseCurve => two(io, out, |t, b| {
                 let power = exp2(-3. * (p[0] + b).clamp(-1., 1.));
-                fract(t).powf(power).min(END)
+                fract(t).xpowf(power).min(END)
             }),
             Kind::PhaseRate => {
                 let (times, over) = (p[0] as f64, p[1] as i32);

@@ -556,13 +556,10 @@ pub(super) fn edit(
 }
 
 /// Where the page of a device has the source of its key, where that is taken,
-/// and the key itself. One with chains keeps the controls for those.
+/// and the key itself. Nothing with chains of its own takes a key.
 fn key_slots(m: &Module) -> [Option<usize>; 3] {
     if !m.kind.takes_key() {
         return [None; 3];
-    }
-    if m.kind.splits() {
-        return [Some(LAST), None, None];
     }
     let free = !matches!(m.kind, Kind::EqPlus | Kind::Convolver) && !midi_out::sends(m.kind);
     [Some(TAKES), Some(TAKES + 1), free.then_some(LAST)]
@@ -1057,7 +1054,7 @@ impl Studio {
             Picture::Response { range, .. } => {
                 let (low, high) = picture::RANGE;
                 (
-                    low * (high / low).powf(tx),
+                    low * (high / low).xpowf(tx),
                     range.0 + (range.1 - range.0) * ty,
                 )
             }

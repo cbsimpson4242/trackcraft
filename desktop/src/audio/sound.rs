@@ -14,6 +14,7 @@ use super::{
     automation::{follow, Line as Curve, Param, Visit, TICK as GRID},
     modulation::{rush, Ear},
 };
+use crate::audio::exact::Exact;
 use crate::session::{Bpm, Section};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -245,7 +246,7 @@ impl Spec {
     pub fn norm(&self, value: f32) -> f32 {
         let v = value.clamp(self.min, self.max);
         if self.log {
-            (v / self.min).ln() / (self.max / self.min).ln()
+            (v / self.min).xln() / (self.max / self.min).xln()
         } else {
             (v - self.min) / (self.max - self.min)
         }
@@ -254,7 +255,7 @@ impl Spec {
     pub fn value(&self, norm: f32) -> f32 {
         let n = norm.clamp(0., 1.);
         if self.log {
-            self.min * (self.max / self.min).powf(n)
+            self.min * (self.max / self.min).xpowf(n)
         } else {
             self.min + (self.max - self.min) * n
         }
@@ -803,7 +804,7 @@ impl Shape {
     fn at(self, phase: f64) -> f32 {
         let p = phase.rem_euclid(1.) as f32;
         match self {
-            Shape::Sine => (std::f32::consts::TAU * p).sin(),
+            Shape::Sine => (std::f32::consts::TAU * p).xsin(),
             Shape::Triangle => 1. - 4. * ((p + 0.25).fract() - 0.5).abs(),
             Shape::Saw => 2. * p - 1.,
             Shape::Square if p < 0.5 => 1.,
@@ -1313,11 +1314,11 @@ fn locate(list: &mut Vec<Module>, i: usize) -> Option<(&mut Vec<Module>, usize)>
 }
 
 fn amp(db: f32) -> f32 {
-    10f32.powf(db / 20.)
+    10f32.xpowf(db / 20.)
 }
 /// One-pole coefficient per sample.
 fn pole(ms: f32) -> f32 {
-    1. - (-1000. / (ms * RATE)).exp()
+    1. - (-1000. / (ms * RATE)).xexp()
 }
 /// Remove denormals from recursive state.
 fn flush(x: f32) -> f32 {
@@ -1338,7 +1339,7 @@ struct Svf {
 }
 impl Svf {
     fn tune(&mut self, hz: f32, shift: f32, k: f32, m: [f32; 3]) {
-        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).tan() * shift;
+        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).xtan() * shift;
         let a = 1. / (1. + g * (g + k));
         self.a = [a, g * a, g * g * a];
         self.m = m;
@@ -1353,12 +1354,12 @@ impl Svf {
         self.tune(hz, 1., k, m);
     }
     fn bell(&mut self, hz: f32, db: f32, q: f32) {
-        let a = 10f32.powf(db / 40.);
+        let a = 10f32.xpowf(db / 40.);
         let k = 1. / (q * a);
         self.tune(hz, 1., k, [1., k * (a * a - 1.), 0.]);
     }
     fn shelf(&mut self, high: bool, hz: f32, db: f32, q: f32) {
-        let a = 10f32.powf(db / 40.);
+        let a = 10f32.xpowf(db / 40.);
         let k = 1. / q;
         if high {
             let m = [a * a, k * (1. - a) * a, 1. - a * a];
@@ -1903,7 +1904,7 @@ impl Proc {
                 let (drive, out) = (level(1), level(2));
                 for (i, f) in frames {
                     for x in f {
-                        *x = (*x * ramp(drive.0, drive.1, i)).tanh() * ramp(out.0, out.1, i);
+                        *x = (*x * ramp(drive.0, drive.1, i)).xtanh() * ramp(out.0, out.1, i);
                     }
                 }
             }
@@ -1922,7 +1923,7 @@ impl Proc {
                 let knee = to[5].max(1e-3);
                 for (i, f) in frames {
                     let peak = f[0].abs().max(f[1].abs()).max(1e-6);
-                    let over = 20. * peak.log10() - ramp(from[1], to[1], i);
+                    let over = 20. * peak.xlog10() - ramp(from[1], to[1], i);
                     let over = if 2. * over <= -knee {
                         0.
                     } else if 2. * over < knee {
@@ -2462,7 +2463,7 @@ impl Rack {
 }
 
 #[cfg(test)]
-mod checks;
+pub(super) mod checks;
 #[cfg(test)]
 #[path = "sound/fx_tests.rs"]
 mod fx_tests;

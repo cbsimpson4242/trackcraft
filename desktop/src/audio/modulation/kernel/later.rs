@@ -16,6 +16,7 @@ use crate::{
     audio::{
         automation::ease,
         curves::modulated,
+        exact::Exact,
         modular::dsp::{Blend, Table},
     },
     session::carried::{Carry, Place, Trace},
@@ -173,7 +174,7 @@ fn single(set: usize, k: usize, t: f32) -> f32 {
     };
     match set {
         0 => shape([0, 1, 2, 4][k], t as f64, 0.5, 0),
-        1 => (TAU * (k + 1) as f32 * t).sin(),
+        1 => (TAU * (k + 1) as f32 * t).xsin(),
         2 => {
             if t < [0.5, 0.35, 0.2, 0.1, 0.05][k] {
                 1.
@@ -185,9 +186,9 @@ fn single(set: usize, k: usize, t: f32) -> f32 {
             let n = [2., 3., 4., 6., 8., 16.][k];
             2. * (t * n).floor().min(n - 1.) / (n - 1.) - 1.
         }
-        4 => ((TAU * t).sin() * (k + 1) as f32 * PI / 2.).sin(),
+        4 => ((TAU * t).xsin() * (k + 1) as f32 * PI / 2.).xsin(),
         5 => leaning([0.5, 0.4, 0.3, 0.2, 0.1, 0.02][k]),
-        6 => 2. * (PI * (k + 1) as f32 * t).sin().abs() * (1. - t) - 1.,
+        6 => 2. * (PI * (k + 1) as f32 * t).xsin().abs() * (1. - t) - 1.,
         _ => {
             // Eight numbers around a circle.
             let x = t.clamp(0., 1.) * 8.;
@@ -461,7 +462,7 @@ impl State {
         if len <= 0. || !self.more.begun {
             (self.level, self.more.begun) = (to, true);
         } else {
-            self.level = to + (self.level - to) * (-dt / len).exp();
+            self.level = to + (self.level - to) * (-dt / len).xexp();
         }
     }
     /// On or off, with a time for the way there.
@@ -691,7 +692,7 @@ impl State {
     /// it goes up or down with that.
     pub(super) fn averaged(&mut self, p: &[f32], heard: &[f32]) {
         let pole = |ms: f32| match frames(ms) {
-            n if n > 0. => 1. - (-1. / n).exp(),
+            n if n > 0. => 1. - (-1. / n).xexp(),
             _ => 1.,
         };
         let rates = [pole(p[1]), pole(p[2])];
@@ -718,13 +719,13 @@ impl State {
     }
     /// The peaks that a follower hears, behind its filters and its gain.
     pub fn hears(&self, p: &[f32]) -> f32 {
-        self.more.aux[1] * 10f32.powf(p[3] / 20.)
+        self.more.aux[1] * 10f32.xpowf(p[3] / 20.)
     }
     /// The sound itself goes through gain, filter and rectifier, frame by frame.
     pub fn wave(&mut self, p: &[f32], heard: &[f32], mut each: impl FnMut(usize, f32)) {
-        let gain = 10f32.powf(p[1] / 20.);
+        let gain = 10f32.xpowf(p[1] / 20.);
         let low = p[2] >= 0.5;
-        let pole = 1. - (-std::f32::consts::TAU * p[3] / FS as f32).exp();
+        let pole = 1. - (-std::f32::consts::TAU * p[3] / FS as f32).xexp();
         let size = p[4] >= 0.5;
         for (i, x) in heard.iter().enumerate() {
             let mut x = x * gain;
@@ -1029,7 +1030,7 @@ impl State {
                     0 => part,
                     1 if last == 0 => 0.,
                     1 => 2. * part - 1.,
-                    2 => (-(at as f32)).exp2(),
+                    2 => (-(at as f32)).xexp2(),
                     3 => 1. / (at + 1) as f32,
                     _ => amount(VOICE_HEAD, at % SIDES),
                 };

@@ -34,7 +34,7 @@ fn put(p: &mut Patch, m: Module) {
 }
 /// How far down the first track is at these frames, in decibels.
 fn down(out: &[[f32; 2]], at: usize) -> f32 {
-    20. * (out[at][0] / 0.5).abs().max(1e-6).log10()
+    20. * (out[at][0] / 0.5).abs().max(1e-6).xlog10()
 }
 fn falls(out: &[[f32; 2]], first: f32, second: f32) {
     let near = |at: usize, want: f32| {
@@ -117,7 +117,7 @@ fn a_key_is_taken_ahead_of_a_fader_and_of_devices() -> Result<()> {
     let tool = sound(Kind::Tool, &[("Gain", -20.)]);
     s.tracks[1].lane.sound = tool;
     s.tracks[1].lane.volume = 0.1;
-    let by = |db: f32| (0.9f32 * 10f32.powf(db / 20.)).log10() * 20.;
+    let by = |db: f32| (0.9f32 * 10f32.xpowf(db / 20.)).xlog10() * 20.;
     let left = |level: f32| -(level + 40.) * (1. - 1. / 50.);
     for (pre, first, level) in [
         (false, false, by(-40.)),
@@ -140,7 +140,7 @@ fn the_sound_of_the_chain_is_a_key_wherever_the_device_stands() -> Result<()> {
     let sound = &mut s.tracks[0].lane.sound;
     put(sound, press_by(Some(Ear::OWN), -40.));
     let with = render(&s)?;
-    let fell = 20. * (with[3_000][0] / plain[3_000][0]).log10();
+    let fell = 20. * (with[3_000][0] / plain[3_000][0]).xlog10();
     assert!((fell - fall(-40.)).abs() < 0.6, "{fell}");
     assert!((with[8_000][0] / plain[8_000][0] - 1.).abs() < 0.01);
     // Late devices in front of it change nothing.

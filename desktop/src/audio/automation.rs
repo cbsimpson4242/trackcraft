@@ -28,6 +28,7 @@ use super::{
     modulation::{self, run::Sway},
     plugins, rig, routing, sound, BLOCK,
 };
+use crate::audio::exact::Exact;
 use crate::session::{
     launcher::{Lap, Motion},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
@@ -105,7 +106,7 @@ impl Shape {
 }
 /// The curve family is closed under cutting: any part of one is another.
 fn weight(amount: f32) -> f32 {
-    (6. * amount).exp2()
+    (6. * amount).xexp2()
 }
 pub(super) fn ease(t: f32, amount: f32) -> f32 {
     t / (t + (1. - t) * weight(amount))
@@ -278,8 +279,8 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
             let t = (at - a.at) as f32 / (b.at - a.at) as f32;
             let k = weight(c);
             let middle = t + (1. - t) * k;
-            points[i - 1].shape = Shape::bent((k / middle).log2() / 6.);
-            shape = Shape::bent(middle.log2() / 6.);
+            points[i - 1].shape = Shape::bent((k / middle).xlog2() / 6.);
+            shape = Shape::bent(middle.xlog2() / 6.);
         }
         if let Shape::Smooth(c, from, to) = a.shape {
             let t = (at - a.at) as f32 / (b.at - a.at) as f32;
@@ -640,8 +641,8 @@ impl Scale {
         let n = match r.taper {
             _ if r.max <= r.min => 0.,
             Taper::Lin => (v - r.min) / (r.max - r.min),
-            Taper::Log => (v / r.min).ln() / (r.max / r.min).ln(),
-            Taper::Cube => ((v - r.min) / (r.max - r.min)).cbrt(),
+            Taper::Log => (v / r.min).xln() / (r.max / r.min).xln(),
+            Taper::Cube => ((v - r.min) / (r.max - r.min)).xcbrt(),
         };
         (n as f32).clamp(0., 1.)
     }
@@ -659,7 +660,7 @@ impl Scale {
         }
         let v = match r.taper {
             Taper::Lin => r.min + (r.max - r.min) * n,
-            Taper::Log => r.min * (r.max / r.min).powf(n),
+            Taper::Log => r.min * (r.max / r.min).xpowf(n),
             Taper::Cube => r.min + (r.max - r.min) * n * n * n,
         };
         v.clamp(r.min, r.max)
@@ -700,7 +701,7 @@ impl Scale {
         match r.unit {
             Unit::Gain if v < 0.001 => "-inf dB".into(),
             // Avoid printing negative zero at unity.
-            Unit::Gain => format!("{:.1} dB", (200. * v.log10()).round() / 10. + 0.),
+            Unit::Gain => format!("{:.1} dB", (200. * v.xlog10()).round() / 10. + 0.),
             Unit::Pan => match (v * 100.).round() as i32 {
                 0 => "C".into(),
                 n if n < 0 => format!("{} L", -n),
@@ -3802,7 +3803,7 @@ impl Envelope {
                     true => section.beats + here * section.bpm.f64() / (60. * RATE as f64),
                     false => section.beat_at(frame as f64 - self.lag as f64),
                 };
-                let wave = (beats * self.radians_per_beat).sin() as f32;
+                let wave = (beats * self.radians_per_beat).xsin() as f32;
                 gain *= 1. - self.tremolo.at(frame) * (1. - wave) * 0.5;
                 pan = (pan + self.sweep.at(frame) * wave).clamp(-1., 1.);
             }
@@ -3870,7 +3871,7 @@ impl Insert {
                 let (b, a) = lowpass(v[0], 1., RATE as f64);
                 [b[0], b[1], b[2], a[0], a[1]]
             }
-            Effect::Drive { .. } => [10f64.powf(v[0] / 20.), 0., 0., 0., 0.],
+            Effect::Drive { .. } => [10f64.xpowf(v[0] / 20.), 0., 0., 0., 0.],
             Effect::Delay { .. } => {
                 if let Some(map) = &self.map {
                     self.beat = 60. / tempo::at(map, frame).speed(frame as f64);

@@ -372,7 +372,7 @@ impl Track {
             }
             None => {}
         }
-        let gain = c.volume.max(1e-3).log10() as f32 * 20. + rig.params[0];
+        let gain = c.volume.max(1e-3).xlog10() as f32 * 20. + rig.params[0];
         let set = |m: &mut Module, gain: f32, pan: f32| {
             for (v, spec) in m.params.iter_mut().zip(m.kind.specs()) {
                 match spec.name {

@@ -137,7 +137,7 @@ fn nudge(v: f32, d: i32, hundredths: i32, min: f32, max: f32) -> f32 {
 }
 /// Doubling steps suit times; values stay within the patch's range.
 fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
-    (v * 2f32.powf(d as f32 / 2.)).clamp(min, max)
+    (v * 2f32.xpowf(d as f32 / 2.)).clamp(min, max)
 }
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)
@@ -232,7 +232,7 @@ impl Studio {
             ("Chain", "Takes from" | "Taken") => !receives,
             (_, "Key from" | "Key taken" | sources::HEAR) => !keyed(label),
             ("Chain", "Edit chain" | "Add inside") if self.sound.page % PAGES.len() == DEVICE => {
-                receives || volts || keyed("Key taken")
+                receives || volts || keyed("Key from")
             }
             ("Chain", "Tuned by" | "Calibrate") | ("Slots", "Name tuning") => !volts,
             ("Slots", "Split routing") => !split,
@@ -262,7 +262,7 @@ impl Studio {
             "To port" => "Only a device that sends MIDI messages has a port for them",
             "Takes from" | "Taken" => "Only a receiver takes the sound of another channel",
             "Key from" | "Key taken" | sources::HEAR => "The chosen device has no such control",
-            "Edit chain" | "Add inside" if keyed("Key taken") => "This device holds no devices",
+            "Edit chain" | "Add inside" if keyed("Key from") => "This device holds no devices",
             "Edit chain" | "Add inside" if volts => "A voltage instrument holds no devices",
             "Edit chain" | "Add inside" => "A receiver holds no devices",
             "Tuned by" | "Calibrate" | "Name tuning" => "Only a voltage instrument is calibrated",

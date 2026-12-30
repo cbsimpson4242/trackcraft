@@ -13,6 +13,7 @@ use super::{
     bass::{near, path, peak},
     spectrum::{rise, Grid, Power, Sizes},
 };
+use crate::audio::exact::Exact;
 
 const FINE: f64 = 72.;
 const LOW: f64 = 75.;
@@ -67,8 +68,8 @@ pub struct Sung {
 /// Follow the strongest row that lies in the middle.
 pub fn track(x: &Grid, middle: &Grid, s: &Sizes) -> Vec<Sung> {
     let (n, hop) = s.sung;
-    let count = ((HIGH / LOW).log2() * FINE) as usize + 1;
-    let pitch = |c: usize| LOW * (c as f64 / FINE).exp2();
+    let count = ((HIGH / LOW).xlog2() * FINE) as usize + 1;
+    let pitch = |c: usize| LOW * (c as f64 / FINE).xexp2();
     // Weak overtones count as well, so that a loud one does not decide alone.
     let mut seen = x.clone();
     for (v, m) in seen.data.iter_mut().zip(&middle.data) {
@@ -116,7 +117,7 @@ pub fn track(x: &Grid, middle: &Grid, s: &Sizes) -> Vec<Sung> {
     let moved: Vec<Option<f32>> = (0..out.len())
         .map(|t| {
             let (a, b) = (out[t.checked_sub(1)?], out[t]);
-            let cents = 1200. * (b.at / a.at).log2() as f32;
+            let cents = 1200. * (b.at / a.at).xlog2() as f32;
             (a.sure > 0. && b.sure > 0. && cents.abs() < 90.).then_some(cents)
         })
         .collect();
@@ -143,7 +144,7 @@ pub fn track(x: &Grid, middle: &Grid, s: &Sizes) -> Vec<Sung> {
             .unwrap_or(0.)
             .abs()
             .max(moved.get(t + 1).copied().flatten().unwrap_or(0.).abs());
-        out[t].slide = (c as f64 / 1200.).exp2() - 1.;
+        out[t].slide = (c as f64 / 1200.).xexp2() - 1.;
     }
     out
 }

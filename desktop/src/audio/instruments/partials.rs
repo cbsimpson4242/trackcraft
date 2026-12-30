@@ -2,6 +2,7 @@
 //! Where the partials of a spectrum go: apart from each other or together
 //! around a centre, and to the notes of the project's key.
 use super::{dsp::FS, params::*};
+use crate::audio::exact::Exact;
 use crate::session::key::Key;
 
 pub const PARTIALS: &[Param] = &[
@@ -49,7 +50,7 @@ impl Partials {
             None => apart as f64 * n as f64,
         };
         Some(Warp {
-            power: (self.spread as f64).exp2(),
+            power: (self.spread as f64).xexp2(),
             center: center.max(1e-3),
             snap: self.snap as f64,
             key: self.key,
@@ -68,11 +69,11 @@ pub struct Warp {
 }
 impl Warp {
     pub fn to(&self, bin: f64) -> f64 {
-        let mut out = self.center * (bin.max(1e-3) / self.center).powf(self.power);
+        let mut out = self.center * (bin.max(1e-3) / self.center).xpowf(self.power);
         if self.snap > 0. {
-            let note = 69. + 12. * (out * self.wide / 440.).log2();
+            let note = 69. + 12. * (out * self.wide / 440.).xlog2();
             let off = nearest(self.key, note) - note;
-            out *= (off * self.snap / 12.).exp2();
+            out *= (off * self.snap / 12.).xexp2();
         }
         out
     }

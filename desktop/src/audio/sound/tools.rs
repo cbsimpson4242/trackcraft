@@ -195,7 +195,7 @@ impl Device for Tone {
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let mut hz = p.get(2, i) as f64;
             if kind == 7 {
-                hz = 20. * 1000f64.powf(self.sweep);
+                hz = 20. * 1000f64.xpowf(self.sweep);
                 self.sweep = (self.sweep + 1. / (SWEEP * RATE as f64)).fract();
             }
             let step = hz / RATE as f64;
@@ -219,7 +219,7 @@ impl Device for Tone {
                 4 => self.dice.roll(),
                 5 => self.pink(),
                 6 => f32::from(turned),
-                _ => (std::f64::consts::TAU * t).sin() as f32,
+                _ => (std::f64::consts::TAU * t).xsin() as f32,
             };
             let x = x * p.amp(0, i);
             let through = f32::from(on(p.to[4]));

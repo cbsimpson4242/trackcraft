@@ -28,7 +28,7 @@ pub(super) const RECEIVER: &[Spec] = &[
 /// the mix it is all of both.
 fn shares(level: f32, mix: f32) -> [f32; 2] {
     let gain = if level > -60. {
-        10f32.powf(level / 20.)
+        10f32.xpowf(level / 20.)
     } else {
         0.
     };

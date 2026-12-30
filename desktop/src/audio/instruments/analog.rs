@@ -12,6 +12,7 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
+use crate::audio::exact::Exact;
 use crate::audio::{
     modular::{
         dsp::{aligned, Harmonics, Wave},
@@ -135,7 +136,7 @@ pub const FRAMES: usize = 16;
 fn part(table: usize, t: f32, k: usize) -> (f32, f32) {
     let n = k as f32;
     let odd = k % 2 == 1;
-    let bump = |centre: f32, width: f32| (-((n - centre) / width).powi(2)).exp();
+    let bump = |centre: f32, width: f32| (-((n - centre) / width).powi(2)).xexp();
     let a = match table {
         // A sine opens up through a triangle and a square to a saw.
         0 => {
@@ -156,7 +157,7 @@ fn part(table: usize, t: f32, k: usize) -> (f32, f32) {
         1 => {
             let width = lerp(0.5, 0.04, t);
             let angle = std::f32::consts::PI * n * width;
-            return (0., angle.sin() / n * 1.2);
+            return (0., angle.xsin() / n * 1.2);
         }
         // Each step adds the next harmonic at full strength.
         2 => {
@@ -192,7 +193,7 @@ fn part(table: usize, t: f32, k: usize) -> (f32, f32) {
                 let h = hash(k as u32 * 77, f);
                 let on = (h >> 8) % 100 < 25 + 50 * f / FRAMES as u32;
                 if on || k == 1 {
-                    spread(h) / n.powf(0.7)
+                    spread(h) / n.xpowf(0.7)
                 } else {
                     0.
                 }
@@ -202,12 +203,12 @@ fn part(table: usize, t: f32, k: usize) -> (f32, f32) {
         // A saw with notches that sweep down.
         6 => {
             let delay = lerp(0.02, 0.35, t);
-            (std::f32::consts::PI * n * delay).cos().abs() / n
+            (std::f32::consts::PI * n * delay).xcos().abs() / n
         }
         // Odd harmonics with a soft top that brightens.
         _ => {
-            let top = (-n / lerp(3., 40., t)).exp();
-            top * if odd { 1. } else { 0.25 * t } / n.powf(0.6)
+            let top = (-n / lerp(3., 40., t)).xexp();
+            top * if odd { 1. } else { 0.25 * t } / n.xpowf(0.6)
         }
     };
     (a, 0.)
@@ -339,7 +340,7 @@ impl<'a> Edges<'a> {
         let [a, b, c, d] = self.parts;
         let mut y = 0.;
         if a > 0. {
-            y += a * (std::f32::consts::TAU * p).sin();
+            y += a * (std::f32::consts::TAU * p).xsin();
         }
         if b > 0. {
             y += b * (1. - 4. * ((p + 0.25).fract() - 0.5).abs());
@@ -665,7 +666,7 @@ impl Voice for Sound {
             + m.timbre * set.touch.timbre_cutoff
             + (pitch - 60.) / 12. * set.tone.track
             + deeper.play.cutoff * self.velocity;
-        let cutoff = (set.tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
+        let cutoff = (set.tone.cutoff * octaves.xexp2()).clamp(16., 20_000.);
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
@@ -675,7 +676,7 @@ impl Voice for Sound {
                 + to(|t| t.cutoff2)
                 + (pitch - 60.) / 12. * tone.track
                 + deeper.play.cutoff * self.velocity;
-            let cutoff = (tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
+            let cutoff = (tone.cutoff * octaves.xexp2()).clamp(16., 20_000.);
             let filter = &mut self.deeper.filter;
             filter.tune(tone.mode, cutoff, tone.resonance, tone.drive);
         }
@@ -699,7 +700,7 @@ impl Voice for Sound {
         let each = set.deeper.tone.is_some() && set.deeper.way == Way::Each;
         runs(rush.pitch, n, |part, by| {
             if let Some(by) = by {
-                let factor = (by / 12.).exp2();
+                let factor = (by / 12.).xexp2();
                 self.share = self.base.0.map(|x| x * factor);
             }
             if rush.position == [None; 2] {
@@ -953,7 +954,7 @@ impl Sound {
         }
         self.at = (self.at + n) % (2 * EDGE);
         if set.sub > 0. {
-            let share = self.share[0] * (-set.sub_octave / 12.).exp2();
+            let share = self.share[0] * (-set.sub_octave / 12.).xexp2();
             let (add, saw) = (step(share), t.saw.at(dsp::level(share)));
             for y in out.iter_mut() {
                 let x = if set.sub_square {

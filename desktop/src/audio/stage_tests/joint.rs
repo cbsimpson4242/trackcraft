@@ -34,7 +34,7 @@ fn a_project_with_clips_and_lanes_in_containers_is_unchanged() -> Result<()> {
         include_bytes!("../fixtures/joint-header.json"),
         include_bytes!("../fixtures/joint-mix.json"),
         &TRACKS,
-        1e-6,
+        0.,
     )?;
     let l = &s.tracks[0].lane;
     assert_eq!(l.rig.as_ref().map(|r| r.kind), Some(rig::Kind::Layers));

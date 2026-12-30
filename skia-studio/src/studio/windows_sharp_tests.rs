@@ -87,12 +87,28 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 }
 
 type Way = fn(&mut Studio) -> Result<()>;
+/// Somebody to list: a track that goes by the key of another one.
+fn listening(a: &mut Studio) -> Result<()> {
+    use crate::{audio::automation::Owner, session::listening::Who};
+    let tap = a.now.session.source_of(Owner::Track(0))?;
+    a.now.track = 0;
+    a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
+}
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 32] = [
+const SHOWN: [(&str, Way); 34] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
     ("plug-ins", |a| run(a, "plugin.page")),
+    ("listening", |a| {
+        listening(a)?;
+        run(a, "source.listeners")
+    }),
+    ("palette of sources", |a| {
+        use crate::{audio::automation::Owner, session::listening::Who};
+        listening(a)?;
+        a.source_ask(Who::Channel(Owner::Track(1)))
+    }),
     ("audio", |a| run(a, "go.audio-device")),
     ("audio connectors", |a| run(a, "go.audio-connectors")),
     ("audio hardware", |a| run(a, "go.audio-hardware")),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! SFZ: a text that lists regions, with audio files beside it.
 use super::*;
+use crate::audio::exact::Exact;
 use crate::audio::instruments::{key_of, TURNS, UNCHOKED};
 
 /// Longest text, with everything it includes.
@@ -328,7 +329,7 @@ impl Reader {
                 "volume" | "gain" => z.gain += v.clamp(-144., 48.) as f32,
                 "amplitude" => {
                     let share = (v / 100.).max(1e-3) as f32;
-                    z.gain += 20. * share.log10();
+                    z.gain += 20. * share.xlog10();
                 }
                 "pan" => z.pan = (v / 100.).clamp(-1., 1.) as f32,
                 "offset" => start = place(v),

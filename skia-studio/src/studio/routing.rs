@@ -90,7 +90,7 @@ fn nudge(v: f32, d: i32, min: f32, max: f32) -> f32 {
 }
 /// Doubling every other step suits times and ratios.
 fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
-    (v * 2f32.powf(d as f32 / 2.)).clamp(min, max)
+    (v * 2f32.xpowf(d as f32 / 2.)).clamp(min, max)
 }
 fn decibels(v: f32) -> String {
     if v < 1e-3 {

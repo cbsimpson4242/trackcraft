@@ -77,7 +77,7 @@ fn coloured(kind: usize, x: f32, amount: f32) -> f32 {
     let drive = amp(12. * amount);
     let kind = BENDS[kind.min(3)];
     // Quiet sound comes up by about as much as the loudest goes down.
-    bend(kind, x * drive) / drive.powf(0.7)
+    bend(kind, x * drive) / drive.xpowf(0.7)
 }
 /// Share of the overshoot that is taken away.
 fn slope(p: &[f32]) -> f32 {
@@ -327,7 +327,7 @@ impl Detector {
                 2. * self.0
             }
         };
-        10. * power.max(1e-12).log10()
+        10. * power.max(1e-12).xlog10()
     }
 }
 
@@ -649,7 +649,7 @@ impl Device for Ess {
             let hz = p[1] as f64;
             self.band[0].plain(true, hz, 0.5412);
             self.band[1].plain(true, hz, 1.3066);
-            self.g = (std::f64::consts::PI * hz * 0.8 / RATE as f64).tan();
+            self.g = (std::f64::consts::PI * hz * 0.8 / RATE as f64).xtan();
         }
     }
     fn run(&mut self, p: &Ramp, buf: &mut [f32], _: &Cue) {
@@ -666,20 +666,21 @@ impl Device for Ess {
         for (i, x) in buf.iter().enumerate() {
             let body = &mut self.body[i % 2];
             *body = flush(*body + (x * x - *body) * slow);
-            level[i] = 20. * key[i].abs().max(1e-6).log10();
+            level[i] = 20. * key[i].abs().max(1e-6).xlog10();
             if relative {
                 // The band against the signal's own loudness.
-                level[i] -= 10. * (2. * *body).max(1e-9).log10();
+                level[i] -= 10. * (2. * *body).max(1e-9).xlog10();
             }
         }
         self.band.iter_mut().for_each(Cell::rest);
         self.ahead.run(buf);
         let (k, g) = (std::f64::consts::SQRT_2, self.g);
         let a = 1. / (1. + g * (g + k));
+        let turn = pole(8.);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let own = [level[i * 2], level[i * 2 + 1]];
             let loudest = own[0].max(own[1]);
-            self.listen = flush(self.listen + (f32::from(listen) - self.listen) * pole(8.));
+            self.listen = flush(self.listen + (f32::from(listen) - self.listen) * turn);
             for ch in 0..2 {
                 let level = own[ch] + (loudest - own[ch]) * q[8];
                 let target = -(over(level, p.get(2, i), 6.) * 0.8).min(p.get(3, i));
@@ -857,7 +858,7 @@ impl Device for Multi {
             for b in 0..n {
                 let at = FIRST + b * STEP;
                 let x = bands[b];
-                let own = x.map(|x| 20. * x.abs().max(1e-6).log10());
+                let own = x.map(|x| 20. * x.abs().max(1e-6).xlog10());
                 let loudest = own[0].max(own[1]);
                 let (threshold, ratio, gain) = (p.get(at, i), p.get(at + 1, i), p.get(at + 4, i));
                 let heard = match state(b) {
@@ -932,7 +933,7 @@ impl Peaks {
                 let x = std::f64::consts::PI * t;
                 let r = t / HALF as f64;
                 let window = kit::bessel(3.5 * (1. - r * r).max(0.).sqrt()) / kit::bessel(3.5);
-                *h = (x.sin() / x * window) as f32;
+                *h = (x.xsin() / x * window) as f32;
             }
         }
         let mut meter = [[0.; 16]; 4];
@@ -942,7 +943,7 @@ impl Peaks {
             let r = t / 23.5;
             let window = kit::bessel(7. * (1. - r * r).max(0.).sqrt()) / kit::bessel(7.);
             // Oldest first, after four places left empty.
-            meter[n % 4][15 - n / 4] = (x.sin() / x * window) as f32;
+            meter[n % 4][15 - n / 4] = (x.xsin() / x * window) as f32;
         }
         Self {
             filters,
@@ -1117,7 +1118,7 @@ impl Device for Limit {
         }
     }
     fn show(&mut self, tap: &Tap) {
-        tap.level(0, 20. * self.shown.max(1e-6).log10());
+        tap.level(0, 20. * self.shown.max(1e-6).xlog10());
         self.shown = 1.;
     }
 }

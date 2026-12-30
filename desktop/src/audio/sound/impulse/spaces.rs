@@ -4,6 +4,7 @@
 //! A wood is a number of trunks that each send a little back, a canyon two walls
 //! far apart, and what is too dense to follow is noise that fades.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// The first leaves it to the setting before.
 pub const SPACES: &[&str] = &[
@@ -217,9 +218,9 @@ fn images(w: &Walls, seconds: f64, bright: f64, dull: f64) -> Vec<f32> {
         }
     }
     let end = w.until * RATE as f64;
-    let octaves = (bright / dull).log2();
+    let octaves = (bright / dull).xlog2();
     duller(&mut out, |i| {
-        bright / (octaves * (i as f64 / end).min(1.5)).exp2()
+        bright / (octaves * (i as f64 / end).min(1.5)).xexp2()
     });
     out
 }
@@ -229,7 +230,7 @@ fn duller(out: &mut [f32], hz: impl Fn(usize) -> f64) {
     let mut part = 0.;
     for (i, f) in out.chunks_exact_mut(2).enumerate() {
         if i % 32 == 0 {
-            part = 1. - (-std::f64::consts::TAU * hz(i) / RATE as f64).exp();
+            part = 1. - (-std::f64::consts::TAU * hz(i) / RATE as f64).xexp();
         }
         for (x, low) in f.iter_mut().zip(&mut low) {
             low[0] += (*x as f64 - low[0]) * part;
@@ -252,12 +253,12 @@ fn add(out: &mut [f32], t: &Tail, seed: u32) {
             let s = i as f64 / RATE as f64;
             if i % 32 == 0 {
                 let octaves = s * (1. / t.treble - 1. / t.decay) * 3.;
-                let hz = (t.bright / octaves.exp2()).max(200.);
-                part = 1. - (-std::f64::consts::TAU * hz / RATE as f64).exp();
+                let hz = (t.bright / octaves.xexp2()).max(200.);
+                part = 1. - (-std::f64::consts::TAU * hz / RATE as f64).xexp();
             }
             low[0] += (dice.roll() as f64 - low[0]) * part;
             low[1] += (low[0] - low[1]) * part;
-            let fade = (-6.907_755 * s / t.decay).exp() * (1. - (-s / t.rise).exp());
+            let fade = (-6.907_755 * s / t.decay).xexp() * (1. - (-s / t.rise).xexp());
             // Filtered noise is quieter, so make up for what was taken.
             out[i * 2 + ch] += (low[1] * fade * level * 2. / part.sqrt()) as f32;
         }
@@ -275,7 +276,7 @@ fn forest(seed: u32) -> Vec<f32> {
         // As many on every bit of the ground.
         let away = 170. * roll().sqrt();
         let turn = std::f64::consts::TAU * roll();
-        let trunk = [away * turn.cos(), away * turn.sin(), 0.];
+        let trunk = [away * turn.xcos(), away * turn.xsin(), 0.];
         let thick = 0.4 + 0.6 * roll();
         if away < 2.5 {
             continue;
@@ -291,7 +292,7 @@ fn forest(seed: u32) -> Vec<f32> {
         }
     }
     duller(&mut out, |i| {
-        12_000. / (i as f64 / RATE as f64 * 2.6).exp2()
+        12_000. / (i as f64 / RATE as f64 * 2.6).xexp2()
     });
     out
 }
@@ -315,7 +316,7 @@ fn canyon(seed: u32, there: f64) -> Vec<f32> {
         let long = 0.012 + 0.03 * walls as f64;
         let n = frames(long * 3.);
         let start = frames(way / SPEED) - frames(2. * left.min(right) / SPEED);
-        let part = 1. - (-std::f64::consts::TAU * 7_000. / walls as f64 / RATE as f64).exp();
+        let part = 1. - (-std::f64::consts::TAU * 7_000. / walls as f64 / RATE as f64).xexp();
         for ch in 0..2 {
             let near = if (side > 0.) == (ch == 1) {
                 1.
@@ -326,7 +327,7 @@ fn canyon(seed: u32, there: f64) -> Vec<f32> {
             for i in 0..n {
                 low += (dice.roll() as f64 - low) * part;
                 let s = i as f64 / RATE as f64;
-                let fade = (-s / long).exp() * (s / 0.002).min(1.);
+                let fade = (-s / long).xexp() * (s / 0.002).min(1.);
                 let y = low * fade * level * near / (long * part).sqrt() * 0.1;
                 if let Some(x) = out.get_mut((start + i) * 2 + ch) {
                     *x += y as f32;

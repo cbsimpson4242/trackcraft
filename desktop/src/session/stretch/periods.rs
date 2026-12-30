@@ -15,6 +15,7 @@ use super::{
     tracker::{Mark, Voice},
     *,
 };
+use crate::audio::exact::Exact;
 
 /// Every size of this mode, from the rate alone. In frames.
 struct Sizes {
@@ -83,7 +84,7 @@ struct Planner<'a> {
 }
 impl Planner<'_> {
     fn ratio(&self, s: f64) -> f64 {
-        2f64.powf(self.recipe.cents_at(self.zero + s) / 1200.)
+        2f64.xpowf(self.recipe.cents_at(self.zero + s) / 1200.)
     }
     /// The time at which a source frame sounds.
     fn when(&self, s: f64) -> f64 {
@@ -187,7 +188,7 @@ impl Renderer {
         let runs = seen(voice, recipe.mirror, (zero, zero + span));
         let shaped = recipe.shaped(&part);
         let fastest = match shaped {
-            true => 2f64.powf((recipe.formant as f64 / 1200.).max(0.) + 1.),
+            true => 2f64.xpowf((recipe.formant as f64 / 1200.).max(0.) + 1.),
             false => 1.,
         };
         let sinc = self.sincs.get(fastest);

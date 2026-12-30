@@ -250,7 +250,7 @@ impl Back {
             if w.drive > 0. {
                 // Never louder than it came, so the loop stays tame.
                 let d = amp(w.drive);
-                let warm = (y * d).tanh() / d;
+                let warm = (y * d).xtanh() / d;
                 y += (warm - y) * (w.drive / 2.).min(1.);
             }
             v[ch] = y;

@@ -86,7 +86,7 @@ const JUST: [(f64, f64); 12] = [
 ];
 /// Thousandths of a cent away from equal steps, for the notes above the root.
 pub fn preset(which: usize) -> [i32; 12] {
-    let fifth = 1200. * 1.5f64.log2();
+    let fifth = 1200. * 1.5f64.xlog2();
     let round = |i: usize, c: f64| {
         let off = (c - 100. * i as f64 + 600.).rem_euclid(1200.) - 600.;
         (off * 1000.).round() as i32
@@ -94,10 +94,10 @@ pub fn preset(which: usize) -> [i32; 12] {
     // Fifths up from the root to each note: from three down to eight up.
     let up = |i: usize| (i as i32 * 7 + 3).rem_euclid(12) - 3;
     std::array::from_fn(|i| match which {
-        1 => round(i, 1200. * (JUST[i].0 / JUST[i].1).log2()),
+        1 => round(i, 1200. * (JUST[i].0 / JUST[i].1).xlog2()),
         2 => round(i, fifth * up(i) as f64),
         // Four fifths make a pure third.
-        3 => round(i, 300. * 5f64.log2() * up(i) as f64),
+        3 => round(i, 300. * 5f64.xlog2() * up(i) as f64),
         4 => {
             // Four of the twelve fifths are narrow by a quarter of a comma:
             // C-G, G-D, D-A and B-F#.
@@ -177,7 +177,7 @@ impl ScaleFile {
             if a == 0 || b == 0 {
                 return None;
             }
-            1200. * (a as f64 / b as f64).log2()
+            1200. * (a as f64 / b as f64).xlog2()
         };
         (cents.is_finite() && cents.abs() <= 12_000.).then_some(cents)
     }
