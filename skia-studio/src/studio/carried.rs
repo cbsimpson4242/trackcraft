@@ -510,7 +510,7 @@ impl Studio {
         }
     }
     /// Give some of the chosen ones other curves, as one undo step.
-    fn carried_give(&mut self, who: &[usize], change: Change, done: String) -> Result<()> {
+    pub(super) fn carried_give(&mut self, who: &[usize], change: Change, done: String) -> Result<()> {
         ensure!(!who.is_empty(), NOBODY);
         if self.roll_ready() {
             let edit = self.midi.roll.carry(who, &change, done.clone())?;

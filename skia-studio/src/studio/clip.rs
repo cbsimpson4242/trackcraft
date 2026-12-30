@@ -471,6 +471,10 @@ impl Wave {
         let l = self.listen.as_ref()?;
         Some(("Finding onsets", l.progress.percent().min(100)))
     }
+    #[cfg(test)]
+    pub fn rendered(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| r.handle.is_finished())
+    }
     pub fn working(&self) -> bool {
         self.running.is_some()
     }
@@ -1006,9 +1010,14 @@ impl Studio {
             });
         }
     }
+    /// A hand has hold of something and knows the project as it was. What it
+    /// makes of that would be lost, or the audio that has become ready.
+    fn wave_held(&self) -> bool {
+        self.holding() || self.hands.stroke.is_some() || self.carried_held() || self.touch.busy()
+    }
     pub(super) fn wave_tick(&mut self) -> Result<()> {
         let done = |r: &Running| r.handle.is_finished();
-        let result = if self.wave.running.as_ref().is_some_and(done) && self.drag.is_none() {
+        let result = if self.wave.running.as_ref().is_some_and(done) && !self.wave_held() {
             self.wave_collect()
         } else {
             Ok(())

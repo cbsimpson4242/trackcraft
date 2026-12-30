@@ -36,6 +36,7 @@ pub(super) fn ground(a: Action) -> bool {
             part,
             events::Part::Area | events::Part::Ruler | events::Part::Marks | events::Part::Clip(..)
         ),
+        Action::Carried(part) => matches!(part, carried::Part::Area | carried::Part::List),
         Grid(part) => matches!(part, launch::Part::Area | launch::Part::Cell(..)),
         Action::Patch(part) => matches!(part, patch::Part::Canvas | patch::Part::Popup),
         Device(part) => matches!(part, device::Part::Plot | device::Part::Row),
@@ -163,6 +164,12 @@ impl Studio {
             | Action::Event(events::Part::Area | events::Part::Ruler | events::Part::Marks) => {
                 What::Tool(View::Audio)
             }
+            // They lie over the notes, or over the events of a clip.
+            Action::Carried(carried::Part::Area) if self.roll_ready() => What::Tool(View::Notes),
+            Action::Carried(carried::Part::Area) => What::Tool(View::Audio),
+            Action::Carried(carried::Part::Pick(_) | carried::Part::List) => {
+                What::List(View::Curves)
+            }
             Action::Patch(patch::Part::Canvas) => What::Tool(View::Patch),
             Grid(launch::Part::Area | launch::Part::Label(_) | launch::Part::GroupLabel(_)) => {
                 What::List(View::Grid)
@@ -185,6 +192,10 @@ fn button(a: Action) -> bool {
         Roll(roll::Part::Do(_) | roll::Part::Tools(_) | roll::Part::RowMute(_)) => true,
         Wave(clip::Part::Do(_)) | Action::Event(events::Part::Do(_)) => true,
         Auto(envelope::Part::Do(_) | envelope::Part::Lane(_)) => true,
+        Action::Carried(part) => {
+            use carried::Part as C;
+            matches!(part, C::Trace(_) | C::Do(_) | C::Turn(_))
+        }
         Action::Hand(part) => !matches!(part, tools::Part::Strip),
         Action::Patch(patch::Part::Do(_)) => true,
         Grid(part) => !matches!(part, launch::Part::Across | launch::Part::Down),

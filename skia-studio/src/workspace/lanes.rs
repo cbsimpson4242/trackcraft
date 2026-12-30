@@ -432,18 +432,20 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     };
     let fold = action(Part::Fold(id));
     let ink = mix(MID, TEXT, heat(v, fold) * 2.);
-    triangle(d, x + 15., p, s.folded, ink);
-    d.hit(fold, x + 6., p - 9., 18., 18.);
+    // For fingers beside the edge of the panel at the left, which reaches here.
+    let shift = crate::touch::room::or(0., 12.);
+    triangle(d, x + 15. + shift, p, s.folded, ink);
+    d.hit(fold, x + 6. + shift, p - 9., 18., 18.);
     let now = fit(d, &now, 10., 62.);
     let used = d.measure(&now, 10.);
     let ink = if held { AMBER_INK } else { TEXT };
     d.right(x + HEAD - 8., p, 10., &now, ink);
-    let room = HEAD - 26. - 14. - used;
+    let room = HEAD - 26. - 14. - used - shift;
     let text = if on { fit_bold } else { fit }(d, &label, 11., room);
     let ink = if on_air { TEXT } else { DIM };
     match on {
-        true => d.bold(x + 25., p, 11., &text, ink),
-        false => d.text(x + 25., p, 11., &text, ink),
+        true => d.bold(x + 25. + shift, p, 11., &text, ink),
+        false => d.text(x + 25. + shift, p, 11., &text, ink),
     }
     if s.folded {
         return;
@@ -506,15 +508,17 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
             }
         }
     }
-    let group = fit(d, &group, 10., right - x - 28.);
-    d.text(x + 25., q, 10., &group, DIM);
+    let group = fit(d, &group, 10., right - x - 28. - shift);
+    d.text(x + 25. + shift, q, 10., &group, DIM);
     // The lower edge sets the height.
     let edge = action(Part::Edge(id));
     let hot = heat(v, edge);
     if hot > 0. {
         d.rect(x, y + h - 2., HEAD, 3., 0., mix(FAINT, TEXT, hot));
     }
-    d.hit(edge, x, y + h - 3., HEAD, 5.);
+    // For fingers with all the room below the keys.
+    let above = crate::touch::room::or(3., (y + h - ky - kh - 2.).clamp(3., 10.));
+    d.hit(edge, x, y + h - above, HEAD, above + 2.);
 }
 /// The curve over the clips of a row.
 pub(super) fn cover(
@@ -756,7 +760,8 @@ fn frame(
     for (pull, x, y) in f.pulls() {
         let (x, y) = (d.px(x), d.py(y));
         let hot = on == Some(pull);
-        let half = if hot { 4. } else { 3. };
+        // Larger for fingers, as the place that takes them is.
+        let half = if hot { 4. } else { 3. } * crate::touch::room::or(1., 2.);
         let ink = if hot { HOT } else { TEXT };
         let (w, h) = match pull {
             strands::Pull::Top | strands::Pull::Bottom => (half * 2.5, half),

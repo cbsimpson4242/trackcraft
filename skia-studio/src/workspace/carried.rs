@@ -380,7 +380,7 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
     let chips = s.list.len().div_ceil(2).max(1);
     let count = chips + cells.len().div_ceil(columns);
     let gap = 4.;
-    let row = ((h - 10.) / count as f32).min(28.);
+    let row = ((h - 10.) / count as f32).min(crate::touch::room::or(28., 37.));
     let mut cy = y + 5.;
     if s.list.is_empty() {
         let text = match s.all.len() {

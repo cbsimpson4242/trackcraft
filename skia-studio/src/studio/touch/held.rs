@@ -161,6 +161,18 @@ impl Studio {
             Action::Event(events::Part::Do(k)) => {
                 matches!(k, E::Lane(_) | E::Mode(_) | E::Option(_) | E::Grid(_))
             }
+            Action::Carried(carried::Part::Do(k)) => {
+                use carried::Key as C;
+                matches!(k, C::Shape(_) | C::Figure(_))
+            }
+            Action::Arrange(arrange::Part::Strand(part)) => {
+                use strands::{Do, Part as S};
+                match part {
+                    S::Mode(_) | S::Kind(_) => true,
+                    S::Do(k) => matches!(k, Do::Wave | Do::Period | Do::Depth | Do::Seed | Do::Close | Do::Way),
+                    _ => false,
+                }
+            }
             Strip(mixer::Part::Side(_) | mixer::Part::Law | mixer::Part::Device(_)) => true,
             Grid(launch::Part::Chip(_)) => true,
             _ => false,

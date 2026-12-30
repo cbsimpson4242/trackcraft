@@ -4,13 +4,17 @@
 //! The model lives in `studio/stretch.rs`.
 use super::*;
 use crate::{
+    touch::room,
     session::{elastic::Warp, stretch::Mode},
     studio::stretch::{mode_of, sign, Row, Setting},
 };
 
 const LINE: f32 = 17.;
-/// Space for each of the two arrows beside a value.
-const ARROW: f32 = 18.;
+/// Space for each of the two arrows beside a value, and for it.
+fn arrow() -> f32 {
+    room::or(18., room::LEAST)
+}
+const VALUE: f32 = 76.;
 
 /// The key that opens the page, at the right end of where the mode is told.
 /// Gives the width it takes.
@@ -42,11 +46,13 @@ pub(super) fn run(id: &str) -> Action {
 /// is too low for all of its rows has two columns.
 pub(super) fn width(v: &View<'_>, pane: f32, h: f32) -> f32 {
     match v.studio.stretch_shown() {
-        true if !tall(h) => pane.max(268.) + SECOND,
+        true if !tall(h) => pane.max(268.) + second(),
         _ => pane,
     }
 }
-const SECOND: f32 = 214.;
+fn second() -> f32 {
+    room::or(214., 244.)
+}
 fn tall(h: f32) -> bool {
     // For the mode with the most, so that nothing moves from mode to mode.
     let own = Mode::ALL.iter().map(|m| Setting::of(*m).len()).max();
@@ -85,39 +91,44 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
     let one = tall(h);
     let modes = Mode::ALL.len();
     // Two columns, or all below each other.
-    let left = if one { w } else { w - SECOND };
+    let left = if one { w } else { w - second() };
     let most = if one {
         rows.len()
     } else {
         modes.max(rows.len() - modes)
     };
+    // Rows for fingers take all the room that there is.
+    let line = match room::on() {
+        true => ((h - 34.) / most as f32).clamp(LINE, room::LEAST).floor(),
+        false => LINE,
+    };
     // The foot says more about the marked row, if there is room.
-    let foot = if h >= 66. + LINE * most as f32 {
+    let foot = if h >= 66. + line * most as f32 {
         32.
     } else {
         0.
     };
     let top = y + 26.;
     if !one {
-        d.rect(x + left, top, 1., LINE * most as f32, 0., RULE);
+        d.rect(x + left, top, 1., line * most as f32, 0., RULE);
     }
     for (n, row) in rows.iter().enumerate() {
         let (x, w, k) = match n < modes || one {
             true => (x, left, n),
-            false => (x + left, SECOND, n - modes),
+            false => (x + left, second(), n - modes),
         };
-        let ry = top + k as f32 * LINE;
-        if ry + LINE > y + h - 6. - foot {
+        let ry = top + k as f32 * line;
+        if ry + line > y + h - 6. - foot {
             break;
         }
-        let cy = ry + LINE / 2. - 0.5;
+        let cy = ry + line / 2. - 0.5;
         let action = run(row.id());
         let hot = heat(v, action);
         if n == marked {
             let back = if focus { mix(PANEL, HOT, 0.28) } else { RAISED };
-            d.rect(x + 3., ry, w - 6., LINE - 1., 2., back);
+            d.rect(x + 3., ry, w - 6., line - 1., 2., back);
         } else if hot > 0. {
-            d.rect(x + 3., ry, w - 6., LINE - 1., 2., mix(PANEL, ROW_ON, hot));
+            d.rect(x + 3., ry, w - 6., line - 1., 2., mix(PANEL, ROW_ON, hot));
         }
         // Another kind of row has a line above it.
         if k > 0 && (n == modes || n + 1 == rows.len()) {
@@ -134,18 +145,18 @@ pub(super) fn page(d: &mut Draw<'_>, v: &View<'_>, (x, y, w, h): (f32, f32, f32,
                 d.text(x + 17., cy, 11., m.name(), ink);
                 let about = fit(d, m.about(), 10., w - 70. - 8.);
                 d.text(x + 66., cy, 10., &about, MID);
-                d.hit(action, x + 3., ry, w - 6., LINE);
+                d.hit(action, x + 3., ry, w - 6., line);
             }
             Row::Setting(s) => {
                 let Some(map) = &map else { continue };
                 let what = (s.name(), s.value(map), s.lit(map));
-                setting(d, v, row.id(), what, (x, ry, w));
+                setting(d, v, row.id(), what, (x, ry, w, line));
             }
             Row::Usual => {
                 let mode = v.session.usual_mode();
                 let own = v.session.stretching.is_some();
                 let what = ("New clips", mode.name().into(), own);
-                setting(d, v, row.id(), what, (x, ry, w));
+                setting(d, v, row.id(), what, (x, ry, w, line));
             }
         }
     }
@@ -164,21 +175,22 @@ fn setting(
     v: &View<'_>,
     id: &str,
     (name, value, on): (&str, String, bool),
-    (x, y, w): (f32, f32, f32),
+    (x, y, w, h): (f32, f32, f32, f32),
 ) {
     let (up, down) = (run(id), run(&format!("{id}.lower")));
-    let cy = y + LINE / 2. - 0.5;
+    let arrow = arrow();
+    let cy = y + h / 2. - 0.5;
     let edge = x + w - 9.;
     d.text(x + 17., cy, 11., name, TEXT);
-    let (l, r) = (edge - 112., edge - ARROW);
-    d.center(l + ARROW / 2., cy, 11., "‹", mix(MID, TEXT, heat(v, down)));
-    d.center(r + ARROW / 2., cy, 11., "›", mix(MID, TEXT, heat(v, up)));
-    let value = fit(d, &value, 10., r - l - ARROW - 4.);
+    let (l, r) = (edge - VALUE - 2. * arrow, edge - arrow);
+    d.center(l + arrow / 2., cy, 11., "‹", mix(MID, TEXT, heat(v, down)));
+    d.center(r + arrow / 2., cy, 11., "›", mix(MID, TEXT, heat(v, up)));
+    let value = fit(d, &value, 10., r - l - arrow - 4.);
     let ink = if on { HOT } else { TEXT };
-    d.center((l + ARROW + r) / 2., cy, 10., &value, ink);
-    d.hit(up, x + 3., y, l - x - 3., LINE);
-    d.hit(down, l, y, ARROW, LINE);
-    d.hit(up, l + ARROW, y, x + w - 3. - l - ARROW, LINE);
+    d.center((l + arrow + r) / 2., cy, 10., &value, ink);
+    d.hit(up, x + 3., y, l - x - 3., h);
+    d.hit(down, l, y, arrow, h);
+    d.hit(up, l + arrow, y, x + w - 3. - l - arrow, h);
 }
 fn wrap(d: &Draw<'_>, words: &str, size: f32, w: f32) -> Vec<String> {
     let mut lines = vec![String::new()];

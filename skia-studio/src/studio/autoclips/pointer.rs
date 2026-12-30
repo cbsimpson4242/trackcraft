@@ -5,6 +5,7 @@ use super::{
     super::pointer::{Held, How},
     *,
 };
+use crate::touch::room;
 
 /// Room beside an edge in which the pointer takes hold of it.
 const EDGE: f32 = 6.;
@@ -64,19 +65,24 @@ impl Grip {
 
 impl Studio {
     /// The block of a lane under the pointer, and what of it.
-    pub(super) fn blocks_grip(&self, n: usize, x: f32) -> Option<(u64, Grip)> {
+    pub(in crate::studio) fn blocks_grip(&self, n: usize, x: f32) -> Option<(u64, Grip)> {
         let p = &self.arrange.strands.seen.get(n)?.place;
         let h = self.now.session.held(p.owner, &p.param)?;
         let mods = self.midi.roll.mods;
         let frame = self.strand_spot(n, x, 0.).0 as u64;
+        let slack = room::reach(EDGE / 2.);
+        let sides = |i: usize| {
+            let b = h.blocks.get(i)?;
+            Some((self.strand_x(b.at), self.strand_x(b.end())))
+        };
         let near = |i: usize| {
             let b = h.blocks.get(i)?;
-            let (l, r) = (self.strand_x(b.at), self.strand_x(b.end()));
-            if x < l - EDGE / 2. || x > r + EDGE / 2. {
+            let (l, r) = sides(i)?;
+            if x < l - slack || x > r + slack {
                 return None;
             }
             // Of a narrow block, the middle is left to take hold of all of it.
-            let edge = EDGE.min((r - l) / 4.);
+            let edge = room::or(EDGE, room::LEAST).min((r - l) / room::or(4., 3.));
             let grip = match (x - l < edge, r - x < edge) {
                 (true, _) => Grip::Start,
                 (_, true) if mods.alt => Grip::Pace,
@@ -91,7 +97,11 @@ impl Studio {
         };
         let i = h.blocks.partition_point(|b| b.at <= frame);
         let inside = h.over(frame).and_then(near);
+        // Where a finger is near to two of them, it means the nearer one.
+        let gap = i.checked_sub(1).and_then(sides).zip(sides(i));
+        let later = gap.is_some_and(|(a, b)| b.0 - x < x - a.1) && room::on();
         inside
+            .or_else(|| near(i).filter(|_| later))
             .or_else(|| i.checked_sub(1).and_then(near))
             .or_else(|| near(i))
     }

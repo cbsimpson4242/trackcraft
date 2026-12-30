@@ -22,7 +22,16 @@ impl Studio {
             }
         }
         self.events_hover(x, y);
-        let found = self.events.hover.take().and_then(|h| h.2.event());
+        let over = Action::Carried(carried::Part::Area);
+        let found = match self.hit(x, y) {
+            // The curves of events lie over them.
+            Some(h) if h.action == over => {
+                let s = self.events_scene()?;
+                let stage = self.events_stage().context("Nothing to hold here")?;
+                stage.touch(s.events(), &self.events.picks, self.events.lane, x, y).event()
+            }
+            _ => self.events.hover.take().and_then(|h| h.2.event()),
+        };
         let Some(k) = found else {
             return Ok(false);
         };
@@ -31,5 +40,9 @@ impl Studio {
             self.events.point = None;
         }
         Ok(true)
+    }
+    /// One of the chosen events has operators.
+    pub(in crate::studio) fn events_with_operators(&self) -> bool {
+        self.events_scene().is_ok_and(|s| self.events_acting(&s))
     }
 }

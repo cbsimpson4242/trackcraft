@@ -10,10 +10,13 @@ use super::{
     pointer::{Held, How},
     *,
 };
+use crate::touch::room;
 
 /// Room between points and the frame, and how close the pointer has to be.
 const AROUND: f32 = 9.;
 const NEAR: f32 = 7.;
+/// Handles for fingers are so far apart, and as large.
+const CELL: f32 = room::LEAST;
 
 /// A handle of the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,18 +55,65 @@ pub struct Frame {
     /// The points here are not all on one height, and not all at one time.
     pub high: bool,
     pub long: bool,
+    /// For fingers: so many handles fit below each other. Otherwise zero.
+    pub rows: u8,
 }
 impl Frame {
+    /// The same for fingers, between points from `a` to `b` and inside of the
+    /// view: handles stand beside the points, and a low lane has them side by
+    /// side. None if nothing of it is in view.
+    fn roomy(mut self, (a, b): (f32, f32), (l, r): (f32, f32), (top, bottom): (f32, f32)) -> Option<Self> {
+        if b + CELL < l || a - CELL > r {
+            return None;
+        }
+        self.rows = ((bottom - top) / CELL).clamp(1., 3.) as u8;
+        let down = CELL * f32::from(self.rows - 1);
+        if self.rows == 1 {
+            (self.top, self.bottom) = ((top + bottom) / 2., (top + bottom) / 2.);
+        } else {
+            let (first, last) = (top + CELL / 2., bottom - CELL / 2.);
+            self.top = self.top.clamp(first, (last - down).max(first));
+            self.bottom = self.bottom.clamp(self.top + down, last.max(self.top + down));
+        }
+        // From the middle of the first one to that of the last.
+        let (beside, across) = match (self.rows, self.long) {
+            (1, true) => (2. * CELL, if self.high { 5. } else { 3. } * CELL),
+            _ => (CELL, 2. * CELL),
+        };
+        let (first, last) = (l + CELL / 2., r - CELL / 2.);
+        let short = ((across - (b - a) - 2. * beside) / 2.).max(0.);
+        self.left = (a - beside - short).clamp(first, (last - across).max(first));
+        self.right = (b + beside + short).clamp(self.left + across, last.max(self.left + across));
+        Some(self)
+    }
     /// The handles that there are, with their middles.
     pub fn pulls(&self) -> Vec<(Pull, f32, f32)> {
         let (x, y) = ((self.left + self.right) / 2., (self.top + self.bottom) / 2.);
         let mut out = vec![];
+        if self.rows == 1 {
+            if self.high {
+                out.push((Pull::Top, x - CELL / 2., y));
+                out.push((Pull::Bottom, x + CELL / 2., y));
+            }
+            if self.long {
+                for (late, x, on) in [(false, self.left, CELL), (true, self.right, -CELL)] {
+                    out.push((Pull::Side(late), x, y));
+                    out.push((Pull::Corner(late), x + on, y));
+                }
+            }
+            return out;
+        }
         if self.high {
             out.push((Pull::Top, x, self.top));
             out.push((Pull::Bottom, x, self.bottom));
         }
         if self.long {
             for (late, x) in [(false, self.left), (true, self.right)] {
+                if self.rows == 2 {
+                    out.push((Pull::Side(late), x, self.bottom));
+                    out.push((Pull::Corner(late), x, self.top));
+                    continue;
+                }
                 out.push((Pull::Side(late), x, y));
                 out.push((Pull::Corner(late), x, self.top));
                 out.push((Pull::Corner(late), x, self.bottom));
@@ -124,23 +174,37 @@ impl Studio {
         }
         let (low, high) = session::lanes::stretch::reach(&mine);
         let (from, to) = span(&l.chosen);
-        Some(Frame {
+        let frame = Frame {
             left: x(from) - AROUND,
             right: x(to) + AROUND,
             top: (up(high) - AROUND).max(top + 3.),
             bottom: (up(low) + AROUND).min(bottom - 5.),
             high: high - low > 1e-4,
             long: from < to,
-        })
+            rows: 0,
+        };
+        if room::on() {
+            let view = (x(self.start), x(self.start + self.span));
+            return frame.roomy((x(from), x(to)), view, (top, bottom));
+        }
+        Some(frame)
     }
-    /// The handle under the pointer, unless a point is closer.
+    /// The handle under the pointer, unless a point is closer. A finger always
+    /// has the handle.
     pub(super) fn strand_pull(&self, n: usize, x: f32, y: f32) -> Option<Pull> {
         let far = |px: f32, py: f32| (px - x).hypot(py - y);
         let all = self.strand_frame(n)?.pulls().into_iter();
+        let near = |px: f32, py: f32| match room::on() {
+            true => (px - x).abs().max((py - y).abs()) <= CELL / 2.,
+            false => far(px, py) <= NEAR,
+        };
+        let all = all.filter(|(_, px, py)| near(*px, *py));
         let all = all.map(|(p, px, py)| (p, far(px, py)));
         let (pull, d) = all.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        if d > NEAR {
-            return None;
+        // In a low lane a handle for fingers may stand over a point. It is what
+        // can be seen there, and any other point carries all of them.
+        if room::on() {
+            return Some(pull);
         }
         let place = &self.arrange.strands.seen[n].place;
         let points = self.strand_points(place.owner, &place.param);

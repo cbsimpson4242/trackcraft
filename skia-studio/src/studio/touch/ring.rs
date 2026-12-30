@@ -60,14 +60,42 @@ things! {
         "events.split" "events.duplicate" "events.copy" "events.reverse"
         "events.delete" "events.normalize" "events.cut" "events.mute"
         "events.paste" "events.pitch-up" "events.gain-up" "events.join"
-        "events.sampler" "events.pitch-down" "events.gain-down" "events.all"
+        "events.sampler" "events.pitch-down" "events.gain-down" "stretch.page"
+    ]
+    /// One that plays by chance, on some passes or several times.
+    Acting "Event with operators" "operators" [
+        "events.write-out" "events.chance-up" "events.repeats-more" "events.seed"
+        "events.plain" "events.when-next" "events.repeats-fewer" "events.chance-down"
+        "events.split" "events.duplicate" "events.copy" "events.panel"
+        "events.delete" "stretch.page" "events.cut" "events.mute"
+    ]
+    /// A point of the curve that notes or events carry for a setting.
+    Trace "Event curve" "curve" [
+        "curves.shape" "curves.figure" "curves.copy" "curves.same"
+        "curves.delete" "curves.loop" "curves.paste" "curves.all"
+        "curves.up" "curves.more" "curves.later" "curves.longer"
+        "curves.down" "curves.less" "curves.earlier" "curves.choose"
     ]
     /// A clip in the audio editor that has no events yet.
     Audio "Audio clip" "audio" [
         "audio.normalize" "audio.reverse" "audio.crop" "audio.slice"
         "audio.fit" "audio.sampler" "audio.loop" "audio.events"
         "audio.pitch-up" "audio.gain-up" "audio.follow" "audio.kit"
-        "audio.pitch-down" "audio.gain-down" "audio.whole" "audio.quantize"
+        "audio.pitch-down" "audio.gain-down" "stretch.page" "audio.quantize"
+    ]
+    /// An automation clip in its lane.
+    Block "Automation clip" "block" [
+        "blocks.split" "blocks.duplicate" "blocks.copy" "blocks.mute"
+        "blocks.delete" "blocks.name" "blocks.cut" "blocks.points"
+        "blocks.paste" "blocks.link" "blocks.reverse" "blocks.loop"
+        "blocks.unique" "blocks.color" "blocks.join" "blocks.all"
+    ]
+    /// Points of a lane, or time that is marked in it.
+    Points "Automation" "points" [
+        "lanes.shape" "lanes.duplicate" "lanes.copy" "lanes.type"
+        "lanes.delete" "lanes.reverse" "lanes.cut" "lanes.mirror"
+        "lanes.raise" "lanes.paste" "lanes.longer" "lanes.thin"
+        "lanes.lower" "lanes.relative" "lanes.shorter" "blocks.make"
     ]
     Track "Track" "track" [
         "track.rename" "track.duplicate" "track.copy" "track.color-next"
@@ -239,8 +267,31 @@ impl Studio {
             }
             Action::Event(part @ (events::Part::Clip(..) | events::Part::Area)) => {
                 match self.events_point_at(part, x, y)? {
-                    true => (Under::Event, None),
+                    true => (self.ring_event(), None),
                     false => return Ok(None),
+                }
+            }
+            Action::Carried(carried::Part::Area) => {
+                if self.carried_point_at(x, y)? {
+                    return Ok(Some((Under::Trace, None)));
+                }
+                let below = self.events_shown() && self.events_point_at(events::Part::Area, x, y)?;
+                if !below {
+                    return Ok(None);
+                }
+                self.carried.focus = false;
+                (self.ring_event(), None)
+            }
+            Action::Arrange(A::Strand(strands::Part::Graph(_))) | Action::Tempo(pace::Part::Graph) => {
+                let n = match hit.action {
+                    Action::Arrange(A::Strand(strands::Part::Graph(n))) => Some(n.into()),
+                    _ => self.strand_tempo_lane(),
+                };
+                let Some(n) = n else { return Ok(None) };
+                match self.strand_point_at(n, x, y)? {
+                    Some(strands::fingers::Lies::Block) => (Under::Block, None),
+                    Some(strands::fingers::Lies::Points) => (Under::Points, None),
+                    None => return Ok(None),
                 }
             }
             Wave(clip::Part::Wave) => {
@@ -314,6 +365,14 @@ impl Studio {
             _ => return Ok(None),
         }))
     }
+    /// Events that play by chance, on some passes or several times have more
+    /// that can be done with them.
+    fn ring_event(&self) -> Under {
+        match self.events_with_operators() {
+            true => Under::Acting,
+            false => Under::Event,
+        }
+    }
     fn ring_track(&mut self, row: session::folders::Row, at: (f32, f32)) -> Result<()> {
         self.head_press(row, at.0, at.1)?;
         self.release()
@@ -361,20 +420,38 @@ impl Studio {
             return Ok(());
         }
         ensure!(!self.overlay() && !self.typing(), "Close this first");
+        use commands::Context as C;
         let at = self.hands.at;
-        if let Some(hit) = self.hit(at.0, at.1) {
+        let keys = self.layers_below().first().copied();
+        // Curves and the stretch page are often about something that is not
+        // where the pointer is, and the keys are theirs.
+        let graph = |a| {
+            let lane = |p| matches!(p, arrange::Part::Strand(strands::Part::Graph(_)));
+            matches!(a, Action::Tempo(pace::Part::Graph)) || matches!(a, Action::Arrange(p) if lane(p))
+        };
+        let there = |h: &Hit| match keys {
+            Some(C::Stretch) => false,
+            Some(C::Carried) => h.action == Action::Carried(carried::Part::Area),
+            Some(C::Blocks | C::Strands) => graph(h.action),
+            _ => true,
+        };
+        if let Some(hit) = self.hit(at.0, at.1).filter(there) {
             if self.ring_open(&hit, at, None)? {
                 return Ok(());
             }
         }
-        use commands::Context as C;
         let under = self.layers_below().into_iter().find_map(|c| {
             Some(match c {
                 C::Arrange if self.picked().is_empty() => Under::Empty,
                 C::Arrange => Under::Clip,
                 C::Notes if self.midi.roll.count() > 0 => Under::Note,
                 C::Notes => Under::Grid,
-                C::Events => Under::Event,
+                C::Blocks => Under::Block,
+                C::Strands => Under::Points,
+                C::Carried if self.carried_focused() => Under::Trace,
+                C::Stretch if self.events_shown() => self.ring_event(),
+                C::Stretch => Under::Audio,
+                C::Events => self.ring_event(),
                 C::Audio => Under::Audio,
                 C::Mixer => Under::Strip,
                 C::Launcher => Under::Slot,

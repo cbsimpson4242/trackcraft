@@ -7,6 +7,7 @@ use super::{
     envelope::{land, Hold},
     *,
 };
+use crate::touch::room;
 use session::lanes::{
     draw::{self, Stroke},
     stretch::{pull, push, put, within},
@@ -224,10 +225,11 @@ impl Studio {
     pub(super) fn strand_near(&self, n: usize, x: f32, y: f32) -> Option<u64> {
         let p = &self.arrange.strands.seen[n].place;
         let points = self.strand_points(p.owner, &p.param);
+        let reach = room::reach(REACH);
         // Only those that can be that close are looked at.
         let (a, b) = (
-            self.strand_spot(n, x - REACH, y).0,
-            self.strand_spot(n, x + REACH, y).0,
+            self.strand_spot(n, x - reach, y).0,
+            self.strand_spot(n, x + reach, y).0,
         );
         let i = points.partition_point(|q| (q.at as f64) < a.floor());
         let k = points.partition_point(|q| q.at as f64 <= b.ceil());
@@ -239,7 +241,7 @@ impl Studio {
                     self.strand_height_of(n, q.value) - y,
                 );
                 let far = dx * dx + dy * dy;
-                (far <= REACH * REACH).then_some((far, q.at))
+                (far <= reach * reach).then_some((far, q.at))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|f| f.1)
@@ -275,7 +277,7 @@ impl Studio {
         });
         self.arrange.strands.zone = marked.and_then(|(n, m)| self.strand_zone(n, m, x, y));
     }
-    pub(super) fn strand_tempo_lane(&self) -> Option<usize> {
+    pub(in crate::studio) fn strand_tempo_lane(&self) -> Option<usize> {
         let mut seen = self.arrange.strands.seen.iter();
         seen.position(|s| s.place.param == Param::Tempo)
     }
@@ -580,13 +582,14 @@ impl Studio {
     pub fn strand_zone(&self, n: usize, (a, b): (u64, u64), x: f32, y: f32) -> Option<Zone> {
         let (l, r) = (self.strand_x(a), self.strand_x(b));
         let (_, top, _, h) = self.strand_rect(n)?;
-        if x < l - EDGE || x > r + EDGE {
+        let reach = room::reach(EDGE);
+        if x < l - reach || x > r + reach {
             return None;
         }
-        let band = (h * 0.3).min(12.);
+        let band = (h * room::or(0.3, 0.5)).min(room::or(12., room::LEAST));
         let high = y < top + band;
         // The ends give way where there is hardly anything between them.
-        let edge = EDGE.min((r - l) / 4.).max(2.);
+        let edge = reach.min((r - l) / 4.).max(2.);
         Some(if (x - l).abs() <= edge || x < l {
             match high {
                 true => Zone::Corner(false),
@@ -909,7 +912,7 @@ impl Studio {
                 let v = match self.midi.roll.mods.ctrl {
                     // Level for as long as Ctrl is held.
                     true => stroke.samples().last().map_or(v, |s| s.1),
-                    false => land(scale, self.touch_level().unwrap_or(v)),
+                    false => land(scale, self.strand_inked(&param, v)),
                 };
                 stroke.to(whole, v);
                 let inner = draw::freehand(stroke.samples(), close, steps);

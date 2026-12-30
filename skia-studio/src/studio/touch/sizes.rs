@@ -77,6 +77,7 @@ pub fn pages() -> Result<Vec<(String, Studio)>> {
     let mut a = wide(6)?;
     a.playing.panel = true;
     on("Keys", Tab::Devices, a)?;
+    all.extend(line_tests::pages()?);
     Ok(all)
 }
 
@@ -86,7 +87,9 @@ fn roomy(a: Action) -> bool {
         Play | Stop | Loop | Record | Save | Export | Undo | Redo | Master => true,
         Snap | ZoomIn | ZoomOut | Fit | Split | Duplicate | Delete | Previous | Next => true,
         Mute(_) | Solo(_) | Volume(_) | Pan(_) | Tab(_) | Action::Resize => true,
-        Action::Project(_) | Action::Command(_) => true,
+        Action::Project(_) => true,
+        // Rows of the stretch page are as high as there is room for all.
+        Action::Command(c) => !commands::registry().list[usize::from(c)].id.starts_with("stretch."),
         Action::Hand(_) | Action::Inspect(_) => true,
         Action::Arrange(p) => matches!(
             p,
@@ -117,8 +120,13 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
         look(&mut a, (1160, 740));
         let mut seen = vec![];
         for h in &a.hits.clone() {
-            // The thin strip below the bars goes with them.
-            let thin = h.action == Action::Arrange(arrange::Part::Time);
+            // The thin strip below the bars goes with them, and the ground of
+            // the bar over lanes does what their names do.
+            use strands::Part::Bar;
+            let thin = match h.action {
+                Action::Arrange(arrange::Part::Strand(Bar(_))) => true,
+                a => a == Action::Arrange(arrange::Part::Time),
+            };
             if thin || seen.contains(&h.action) {
                 continue;
             }
@@ -128,8 +136,12 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
                 poor.push(format!("{name}: {h:?} lies outside"));
             }
             let Some((s, at)) = size(&a, h) else {
-                // Below something else, as the ground of a clip with events is.
-                if !aim::ground(h.action) && !fades(h.action) {
+                // Below something else, as the ground of a clip with events is,
+                // or below a list that is open.
+                let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
+                let list = a.carried_desk().finder.is_some()
+                    && a.hit(x, y).is_some_and(|t| matches!(t.action, Action::Carried(_)));
+                if !aim::ground(h.action) && !fades(h.action) && !list {
                     poor.push(format!("{name}: {h:?} is covered"));
                 }
                 continue;
@@ -137,8 +149,16 @@ fn everything_is_nine_millimetres_large_for_a_finger_in_a_small_window() -> Resu
             if s.0 >= ENOUGH && s.1 >= ENOUGH {
                 continue;
             }
-            // The last row in view may be cut off by its edge.
-            let row = matches!(h.action, Select(_) | Clip(..) | Left(..) | Right(..));
+            // The last row in view may be cut off by its edge, and the lower
+            // edge of the last lane by the panel below.
+            use strands::Part::Edge;
+            let panel = a.hits.iter().find(|h| h.action == Action::Resize);
+            let last = panel.is_some_and(|p| p.y < h.y + h.h);
+            let row = match h.action {
+                Select(_) | Clip(..) | Left(..) | Right(..) => true,
+                Action::Arrange(arrange::Part::Strand(Edge(_))) => last,
+                _ => false,
+            };
             let g = enlarged(&mut a, h, at);
             if roomy(h.action) || !row && (g.0 < ENOUGH || g.1 < ENOUGH) {
                 let what = format!("{:?} drawn {}x{}", h.action, h.w, h.h);
@@ -157,7 +177,9 @@ fn sizes_for_fingers_are_drawn_well_in_every_theme_and_scale() -> Result<()> {
     let mut poor = vec![];
     for (name, mut a) in pages()? {
         let few = ["Devices", "Mixer", "Notes", "Audio", "Session", "Launch", "Mix layout", "Keys"];
-        if !few.contains(&name.as_str()) {
+        let line = ["Automation", "Curves", "Settings", "Operators", "Stretch", "Relative"];
+        let line = line.iter().any(|w| name.starts_with(w));
+        if !line && !few.contains(&name.as_str()) {
             continue;
         }
         use super::super::tools::tests::all_looks;

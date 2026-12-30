@@ -435,3 +435,57 @@ fn ten_moving_fingers_leave_time_for_every_picture() -> Result<()> {
     assert!(frame < still * 1.6 + hands + 4., "{frame} ms after {still} ms");
     Ok(())
 }
+/// The letters are a piano over the same notes, and neither takes one away that
+/// the other still holds.
+#[test]
+fn letters_and_fingers_play_side_by_side_on_the_keys_page() -> Result<()> {
+    use sdl2::keyboard::Scancode as S;
+    let mut a = keys(Shape::Piano)?;
+    a.piano_toggle()?;
+    see(&mut a);
+    said(&mut a);
+    // One that a letter has as well.
+    let letters = [S::A, S::S, S::D, S::F, S::G, S::H, S::J, S::K, S::L, S::W, S::E, S::T, S::Y, S::U];
+    let mut found = None;
+    for s in letters {
+        assert!(a.piano_key(Some(s), true, false, false));
+        let on = said(&mut a);
+        a.piano_key(Some(s), false, false, false);
+        said(&mut a);
+        let [LiveMidi::On { key, .. }] = on[..] else { panic!("{on:?}") };
+        let b = board(&a);
+        let h = find(&a, Action::Touch(Part::Board));
+        let y = h.y + h.h * 0.8;
+        let mut across = (0..(h.w as usize)).map(|k| h.x + k as f32 + 0.5);
+        if let Some(x) = across.find(|x| b.at(*x, y).is_some_and(|k| k.0 == key)) {
+            found = Some((s, key, (x, y)));
+            break;
+        }
+    }
+    let (letter, key, (x, y)) = found.context("a key of both")?;
+    for first in [false, true] {
+        let mut t = a.touch.now.as_millis() as u64 + 500;
+        a.piano_key(Some(letter), true, false, false);
+        hand(&mut a, &format!("{t} down finger 1 {x} {y}"))?;
+        assert!(a.playing.lit(key));
+        t += 100;
+        match first {
+            true => drop(a.piano_key(Some(letter), false, false, false)),
+            false => hand(&mut a, &format!("{t} up finger 1 {x} {y}"))?,
+        }
+        assert!(a.playing.lit(key), "the other one still holds it");
+        t += 100;
+        match first {
+            false => drop(a.piano_key(Some(letter), false, false, false)),
+            true => hand(&mut a, &format!("{t} up finger 1 {x} {y}"))?,
+        }
+        assert!(!a.playing.lit(key) && !a.playing.holding());
+        let last = said(&mut a);
+        assert!(matches!(last.last(), Some(LiveMidi::Off { key: k, .. }) if *k == key), "{last:?}");
+    }
+    // Digits, shortcuts and the key of the ring are left to the program.
+    for s in [S::Num1, S::Application, S::F1, S::Up] {
+        assert!(!a.piano_key(Some(s), true, false, false), "{s:?}");
+    }
+    Ok(())
+}

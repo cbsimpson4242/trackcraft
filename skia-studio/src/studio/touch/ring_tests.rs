@@ -13,7 +13,7 @@ use super::*;
 use commands::{index, registry};
 
 /// A studio with sizes for fingers.
-fn fingers(mut a: Studio) -> Studio {
+pub fn fingers(mut a: Studio) -> Studio {
     a.prefs.set.fingers = settings::Fingers::On;
     a.prefs.set.glass = false;
     a.touch_window(1440., 900.);
@@ -22,11 +22,11 @@ fn fingers(mut a: Studio) -> Studio {
     a
 }
 /// A finger that comes down and rests until the ring is there.
-fn rest(a: &mut Studio, ms: u64, (x, y): (f32, f32)) -> Result<()> {
+pub fn rest(a: &mut Studio, ms: u64, (x, y): (f32, f32)) -> Result<()> {
     hand(a, &format!("{ms} down finger 1 {x} {y}"))?;
     a.touch_tick(Duration::from_millis(ms + 600))
 }
-fn lift(a: &mut Studio, ms: u64, (x, y): (f32, f32)) -> Result<()> {
+pub fn lift(a: &mut Studio, ms: u64, (x, y): (f32, f32)) -> Result<()> {
     hand(
         a,
         &format!("{ms} move finger 1 {x} {y}\n{} up finger 1 {x} {y}", ms + 20),

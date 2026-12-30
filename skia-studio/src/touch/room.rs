@@ -16,6 +16,11 @@ pub fn set(on: bool) {
 pub fn on() -> bool {
     ROOMY.with(Cell::get)
 }
+/// How far around a place a press still means it: as far as the mouse has it,
+/// or half of what a finger covers.
+pub fn reach(plain: f32) -> f32 {
+    or(plain, LEAST / 2.)
+}
 /// The usual size, or the one for fingers.
 pub fn or(plain: f32, roomy: f32) -> f32 {
     match on() {

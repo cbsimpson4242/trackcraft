@@ -2,6 +2,7 @@
 //! The pointer on the curves of notes and events. `Canvas` says where things
 //! are, for the drawing as well as for the hand.
 use super::*;
+use crate::touch::room;
 
 /// Distance in which the pointer finds a point, and the end of a curve.
 const NEAR: f32 = 8.;
@@ -50,6 +51,13 @@ enum Hold {
         keep: Vec<u64>,
     },
     Knob(Dial),
+    /// The eraser: points that it touches, or with Alt every one between where
+    /// it came down and where it is. It was here last, and these are gone.
+    Rub {
+        part: bool,
+        last: (f32, f32),
+        gone: Vec<u64>,
+    },
 }
 pub(in crate::studio) struct Grab {
     hold: Hold,
@@ -69,6 +77,16 @@ impl Grab {
             _ => None,
         }
     }
+}
+/// How far a place is from the way between two others.
+fn beside(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let long = dx * dx + dy * dy;
+    let t = match long > 0. {
+        true => (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / long).clamp(0., 1.),
+        false => 0.,
+    };
+    (a.0 + dx * t - p.0).hypot(a.1 + dy * t - p.1)
 }
 /// Points without those that a straight line leaves out by less than this.
 pub fn thin(all: &[Point], most: f32) -> Vec<Point> {
@@ -151,7 +169,7 @@ impl Studio {
     /// one that leads, or one that has the shown curve.
     fn carried_under(&self, s: &Shown, g: &Canvas, x: f32) -> Option<usize> {
         let at = g.at(x);
-        let slack = f64::from(EDGE) * g.span / f64::from(g.area.w.max(1.));
+        let slack = f64::from(room::reach(EDGE)) * g.span / f64::from(g.area.w.max(1.));
         let here = |k: &usize| {
             let h = &s.all[*k];
             h.from - slack <= at && at <= h.to + slack
@@ -228,6 +246,22 @@ impl Studio {
         let h = shown.all[k];
         let mut t = shown.trace.context(NONE)?;
         let mods = self.midi.roll.mods;
+        if self.touch_erases() {
+            self.carried.chosen.clear();
+            let hold = Hold::Rub {
+                part: mods.alt,
+                last: (x, y),
+                gone: vec![],
+            };
+            self.status = "Drag over points of the curve to remove them, with Alt all on the way".into();
+            self.carried_take(hold, h, (x, y))?;
+            if let Some(grab) = &mut self.carried.grab {
+                // It works where it comes down as well.
+                grab.moved = true;
+            }
+            self.carried_motion(x, y);
+            return Ok(());
+        }
         let near = self.carried_near(&g, &h, &t, x, y);
         let at = h.time(&t, g.at(x));
         if let Some(p) = near {
@@ -252,7 +286,9 @@ impl Studio {
             return self.carried_take(hold, h, (x, y));
         }
         let end = g.x(h.place(&t, t.len as f64));
-        if (end - x).abs() <= EDGE && !mods.ctrl && !mods.shift {
+        // A finger takes it by its flag, so that points can be put beside it.
+        let low = !room::on() || y >= g.area.y + g.area.h - room::LEAST.max(g.area.h / 3.);
+        if (end - x).abs() <= room::reach(EDGE) && low && !mods.ctrl && !mods.shift {
             return self.carried_take(Hold::End, h, (x, y));
         }
         if mods.shift {
@@ -281,6 +317,7 @@ impl Studio {
         }
         let value = self.carried_level(g.value(y));
         if mods.ctrl {
+            let value = self.carried_inked(value);
             self.carried.chosen.clear();
             self.carried_take(Hold::Draw { last: (at, value) }, h, (x, y))?;
             self.carried_draw(t);
@@ -334,7 +371,38 @@ impl Studio {
         };
         let all = t.points.iter().filter(seen);
         let best = all.min_by(|a, b| far(a).total_cmp(&far(b)));
-        best.filter(|p| far(p) <= NEAR).copied()
+        best.filter(|p| far(p) <= room::reach(NEAR)).copied()
+    }
+    /// The level that a pen draws where the pointer is at `v`. These curves
+    /// change nothing in their middle, as an offset does.
+    fn carried_inked(&self, v: f32) -> f32 {
+        let add = Some(auto::Layer::Add);
+        let p = self.touch_level();
+        p.map_or(v, |p| strands::fingers::pressed(add, p, v >= 0.5))
+    }
+    /// Choose the point at a place and give the curve the keys, for commands
+    /// that work on what is chosen. False if there is none.
+    pub(in crate::studio) fn carried_point_at(&mut self, x: f32, y: f32) -> Result<bool> {
+        self.roll_sync();
+        let shown = self.carried();
+        let g = self.carried_canvas().context("Nothing to hold here")?;
+        let k = self.carried_under(&shown, &g, x).filter(|k| shown.same.contains(k));
+        let Some((k, t)) = k.zip(shown.trace.as_ref()) else {
+            return Ok(false);
+        };
+        let Some(p) = self.carried_near(&g, &shown.all[k], t, x, y) else {
+            return Ok(false);
+        };
+        self.arrange.focus = false;
+        self.inspector.focus = false;
+        self.events.focus = false;
+        self.focus_panel();
+        self.carried.focus = true;
+        if !self.carried.chosen.contains(&p.at) {
+            self.carried.chosen = vec![p.at];
+        }
+        self.carried_say();
+        Ok(true)
     }
     /// The middle comes easily.
     fn carried_level(&self, v: f32) -> f32 {
@@ -430,12 +498,35 @@ impl Studio {
                 self.carried_draw(t);
             }
             Hold::Draw { last } => {
-                let to = (h.time(&before, g.at(x)), g.value(y));
+                let to = (h.time(&before, g.at(x)), self.carried_inked(g.value(y)));
                 let from = g.x(h.place(&before, last.0));
                 if (x - from).abs() >= APART {
                     let last = std::mem::replace(last, to);
                     self.carried_line(last, to, &g, &h);
                 }
+            }
+            Hold::Rub { part, last, gone } => {
+                let place = |p: &Point| (g.x(h.place(&before, p.at as f64)), g.y(p.value));
+                let reach = room::reach(NEAR);
+                let (from, to) = (std::mem::replace(last, (x, y)), (x, y));
+                let (l, r) = (grab.from.0.min(x), grab.from.0.max(x));
+                let hit = |p: &&Point| match *part {
+                    true => (l..=r).contains(&place(p).0) || beside(place(p), from, to) <= reach,
+                    false => beside(place(p), from, to) <= reach,
+                };
+                if *part {
+                    gone.clear();
+                }
+                let more: Vec<u64> = before.points.iter().filter(hit).map(|p| p.at).collect();
+                gone.extend(more.into_iter().filter(|at| !gone.contains(at)).collect::<Vec<_>>());
+                self.status = match gone.len() {
+                    0 => "Drag over points of the curve to remove them".into(),
+                    1 => "1 point to remove".into(),
+                    n => format!("{n} points to remove"),
+                };
+                let mut t = before;
+                t.points.retain(|p| !gone.contains(&p.at));
+                self.carried_draw(t);
             }
             Hold::Frame { from, to, keep } => {
                 *to = (x, y);
@@ -457,6 +548,9 @@ impl Studio {
             }
         }
         Ok(())
+    }
+    pub(in crate::studio) fn carried_held(&self) -> bool {
+        self.carried.grab.is_some()
     }
     /// The pointer let go. True if it had hold of something.
     pub(super) fn carried_let_go(&mut self) -> bool {
@@ -498,7 +592,7 @@ impl Studio {
                 Hold::Knob(_) | Hold::Bend { .. } => Level,
                 Hold::Points { .. } => Move,
                 Hold::End => Resize,
-                Hold::Draw { .. } | Hold::Frame { .. } => Draw,
+                Hold::Draw { .. } | Hold::Frame { .. } | Hold::Rub { .. } => Draw,
             });
         }
         let Some(Action::Carried(part)) = self.hover else {

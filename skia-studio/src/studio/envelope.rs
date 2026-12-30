@@ -610,7 +610,11 @@ impl Studio {
     pub(super) fn curve_inked(&self, value: f32) -> f32 {
         let (low, high) = self.curve_range();
         match self.touch_level() {
-            Some(v) => land(self.curve_scale(), low + v * (high - low)),
+            Some(p) => {
+                let layer = self.curve_param().and_then(|p| p.layer());
+                let v = strands::fingers::pressed(layer, p, value >= (low + high) / 2.);
+                land(self.curve_scale(), low + v * (high - low))
+            }
             None => value,
         }
     }

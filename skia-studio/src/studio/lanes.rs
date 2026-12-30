@@ -32,8 +32,10 @@ mod clips_tests;
 mod draw_tests;
 #[path = "lanes/edit.rs"]
 mod edit;
+#[path = "lanes/fingers.rs"]
+pub mod fingers;
 #[path = "lanes/frame.rs"]
-mod frame;
+pub mod frame;
 #[path = "lanes/kinds.rs"]
 mod kinds;
 #[path = "lanes/pointer.rs"]
@@ -341,7 +343,8 @@ pub fn owner_of(s: &Session, row: Row) -> Option<Owner> {
 fn high(r: &session::lanes::Row) -> f32 {
     match r.folded {
         true => SHUT,
-        false => f32::from(r.height),
+        // A finger finds something in every open lane.
+        false => f32::from(r.height).max(crate::touch::room::or(0., 35.)),
     }
 }
 /// Where a curve over the clips begins: below their titles, by which these are

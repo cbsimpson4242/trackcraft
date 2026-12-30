@@ -33,6 +33,9 @@ mod ink;
 #[cfg(test)]
 #[path = "touch/ink_tests.rs"]
 mod ink_tests;
+#[cfg(test)]
+#[path = "touch/line_tests.rs"]
+mod line_tests;
 #[path = "touch/page.rs"]
 mod page;
 #[cfg(test)]

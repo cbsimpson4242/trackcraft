@@ -34,6 +34,8 @@ pub(super) enum View {
     Pages,
     /// The palette and the list of shortcuts.
     Overlay,
+    /// The list of settings that notes and events can have curves for.
+    Curves,
 }
 impl View {
     /// Numbers above this are free for areas that belong to one contact.
@@ -42,7 +44,7 @@ impl View {
         self as u32
     }
     fn of(n: u32) -> Self {
-        const ALL: [View; 12] = [
+        const ALL: [View; 13] = [
             View::Lanes,
             View::Heads,
             View::Notes,
@@ -55,6 +57,7 @@ impl View {
             View::Settings,
             View::Pages,
             View::Overlay,
+            View::Curves,
         ];
         ALL.into_iter()
             .find(|v| v.number() == n)
@@ -202,6 +205,12 @@ impl Studio {
                 let by = if dx.abs() > dy.abs() { dx } else { dy };
                 let n = whole(&mut self.touch.view.rest.1, -by, 150.);
                 self.library_turn(n);
+            }
+            View::Curves => {
+                let n = whole(&mut self.touch.view.rest.1, -dy, 22.);
+                if n != 0 {
+                    let _ = self.carried_find_key(envelope::Key::Lane(n));
+                }
             }
             View::Overlay => {
                 let n = whole(&mut self.touch.view.rest.1, dy, 78.);
