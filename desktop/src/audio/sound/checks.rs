@@ -16,6 +16,7 @@ mod five;
 mod forms;
 mod kept;
 mod nest;
+mod parted;
 mod picture;
 mod pitch;
 mod place;

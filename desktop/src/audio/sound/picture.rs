@@ -224,12 +224,13 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
         Kind::FreqSplit => {
             let f = spectral::crossings(p);
             let deal = spectral::Deal::new(p, p[m.kind.first() + 1]);
-            let curves = (0..spectral::PARTS)
+            let count = spectral::chains(p);
+            let curves = (0..count)
                 .map(|b| {
                     sweep(n, |hz| {
                         let share = match &deal {
                             Some(deal) => deal.shares((hz as f32).log2())[b],
-                            None => spectral::share(hz as f32, b, &f, p[4]),
+                            None => spectral::share(hz as f32, b, &f[..count - 1], p[4]),
                         };
                         20. * (share as f64).max(1e-4).log10()
                     })
@@ -238,7 +239,11 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             Picture::Response {
                 curves,
                 range: (-48., 6.),
-                lines: f.to_vec(),
+                // Bands that take turns go by the first three alone.
+                lines: match choice(p[m.kind.first()]) {
+                    0 => f[..count - 1].to_vec(),
+                    _ => f[..3].to_vec(),
+                },
             }
         }
         Kind::DeEsser => {
@@ -789,9 +794,9 @@ pub fn handles(m: &Module) -> Vec<Handle> {
         on: true,
     };
     match m.kind {
-        Kind::EqPlus => (0..eq::BANDS)
+        Kind::EqPlus => (0..eq::ALL)
             .map(|b| {
-                let at = eq::HEAD + b * eq::EACH;
+                let at = eq::place(b, 0);
                 let kind = eq::kind(p, b);
                 let gains = eq::gains(kind);
                 Handle {
@@ -822,8 +827,10 @@ pub fn handles(m: &Module) -> Vec<Handle> {
         Kind::Multiband => (0..2 + choice(p[1]).min(1))
             .map(|i| handle(p[3 + i], 0., Some(3 + i), None, None))
             .collect(),
-        Kind::FreqSplit => (0..3)
-            .map(|i| handle(p[1 + i], 0., Some(1 + i), None, Some(4)))
+        Kind::FreqSplit => (1..4)
+            .chain(spectral::UPPER..spectral::UPPER + spectral::chains(p) - spectral::PARTS)
+            .filter(|i| *i < 4 || choice(p[m.kind.first()]) == 0)
+            .map(|i| handle(p[i], 0., Some(i), None, Some(4)))
             .collect(),
         Kind::CompPlus => vec![handle(p[1], p[1] + p[6], Some(1), None, Some(2))],
         Kind::Compressor => vec![handle(p[1], p[1] + p[6], Some(1), None, Some(2))],
@@ -928,17 +935,7 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::FourTap => (0..4).any(|t| either(1, 3 + t * 4, 4 + t * 4)),
         Kind::Echo => either(2, 1, 3),
         Kind::Tremolo => either(2, 1, 3),
-        Kind::EqPlus if (eq::HEAD..eq::SHAPE).contains(&n) => {
-            let band = (n - eq::HEAD) / eq::EACH;
-            let kind = eq::kind(p, band);
-            match (n - eq::HEAD) % eq::EACH {
-                0 => kind >= eq::TILT,
-                2 => !eq::gains(kind),
-                3 => kind == 0 || kind == eq::TILT,
-                4 => !matches!(kind, 4 | 5 | eq::TURN),
-                _ => kind == 0,
-            }
-        }
+        Kind::EqPlus => eq_idle(p, n),
         Kind::Multiband => n == 5 && choice(p[1]) == 0 || n >= 27 && choice(p[1]) == 0,
         Kind::CompPlus => {
             n == 11 && choice(p[10]) == 0 || n == 2 && choice(p[dynamics::RATIO_BY]) == 1
@@ -971,6 +968,21 @@ pub fn idle(m: &Module, n: usize) -> bool {
         _ => false,
     }
 }
+/// The same for the bands of the equalizer.
+fn eq_idle(p: &[f32], n: usize) -> bool {
+    let Some((band, field)) = eq::band_of(n) else {
+        return false;
+    };
+    let kind = eq::kind(p, band);
+    match field {
+        0 => kind >= eq::TILT,
+        2 => !eq::gains(kind),
+        3 => kind == 0 || kind == eq::TILT,
+        4 => !matches!(kind, 4 | 5 | eq::TURN),
+        eq::EACH => false,
+        _ => kind == 0,
+    }
+}
 /// The same for the chorus, the flanger and the phaser.
 fn idle_sweep(m: &Module, n: usize) -> bool {
     let p = &m.params;
@@ -997,6 +1009,7 @@ fn idle_sweep(m: &Module, n: usize) -> bool {
 fn idle_later(m: &Module, n: usize) -> bool {
     let p = &m.params;
     match m.kind {
+        Kind::EqPlus => eq_idle(p, n),
         Kind::CompPlus => match n {
             dynamics::SLOPE => choice(p[dynamics::RATIO_BY]) == 0,
             dynamics::COLOUR_TYPE => p[dynamics::COLOUR] == 0.,
@@ -1006,6 +1019,11 @@ fn idle_later(m: &Module, n: usize) -> bool {
             }
         },
         Kind::LoudSplit => n == spectral::LOW_THRESHOLD && choice(p[n - 1]) == 0,
+        Kind::FreqSplit => {
+            let own = choice(p[m.kind.first()]) == 0;
+            let used = spectral::UPPER + spectral::chains(p) - spectral::PARTS;
+            n >= spectral::UPPER && (n >= used || !own)
+        }
         Kind::Crusher => match n {
             fx::crush::CYCLE => !fx::crush::follows(p),
             fx::crush::DRIVE => choice(p[fx::crush::SHAPE]) == 0,
@@ -1040,8 +1058,8 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
     let specs = m.kind.specs();
     let mut all: Vec<usize> = match m.kind {
         // The gains of the bands in use.
-        Kind::EqPlus => (0..eq::BANDS)
-            .map(|b| eq::HEAD + b * eq::EACH)
+        Kind::EqPlus => (0..eq::ALL)
+            .map(|b| eq::place(b, 0))
             .filter(|&at| m.params[at] > 0.)
             .map(|at| {
                 let gains = (1. ..=3.).contains(&m.params[at]);
@@ -1069,10 +1087,11 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
     all
 }
 /// Parameters that come in sets, one of which is shown at a time: name of a
-/// set, where the first begins, size and how many are in use.
+/// set, where the first begins, size and how many are in use. An equalizer
+/// has its later bands elsewhere: `eq::place` knows where.
 pub fn sets(m: &Module) -> Option<(&'static str, usize, usize, usize)> {
     Some(match m.kind {
-        Kind::EqPlus => ("Band", eq::HEAD, eq::EACH, eq::BANDS),
+        Kind::EqPlus => ("Band", eq::HEAD, eq::EACH, eq::ALL),
         Kind::Multiband => {
             let count = 3 + choice(m.params[1]).min(1);
             ("Band", dynamics::FIRST, dynamics::STEP, count)

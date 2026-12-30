@@ -720,6 +720,19 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Cross 3", 8000.),
                 ],
             ),
+            (
+                "Eight chains",
+                &[
+                    ("Chains", 4.),
+                    ("Cross 1", 100.),
+                    ("Cross 2", 220.),
+                    ("Cross 3", 480.),
+                    ("Cross 4", 1000.),
+                    ("Cross 5", 2200.),
+                    ("Cross 6", 4700.),
+                    ("Cross 7", 10000.),
+                ],
+            ),
         ],
         Kind::HarmonicSplit => &[
             ("Voice", &[("Lowest", 80.), ("Highest", 600.)]),
@@ -734,6 +747,15 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Drums", &[("Window", 0.), ("Sharpness", 0.7)]),
             ("Plucks", &[("Balance", 0.2)]),
             ("Only the clicks", &[("Balance", -0.5), ("Sharpness", 1.)]),
+            (
+                "Whole drum hits",
+                &[
+                    ("Look-ahead", 10.),
+                    ("Hold", 60.),
+                    ("Low sense", 0.4),
+                    ("Window", 0.),
+                ],
+            ),
         ],
         Kind::LoudSplit => &[
             ("Lift the detail", &[("Threshold", -50.), ("Softness", 12.)]),

@@ -246,6 +246,88 @@ fn bands_are_added_dragged_and_removed_on_the_graph() -> Result<()> {
 }
 
 #[test]
+fn sixteen_bands_fit_and_come_when_they_are_wanted() -> Result<()> {
+    let mut a = studio(&[Kind::EqPlus])?;
+    let steps = a.undo.len();
+    let shown = |a: &Studio, i: usize| {
+        let part = Device(Part::Handle(i));
+        a.hits.iter().any(|h| h.action == part)
+    };
+    // The first eight wait on the line, the others out of sight.
+    assert!((0..8).all(|i| shown(&a, i)) && !(8..16).any(|i| shown(&a, i)));
+    let on = |a: &Studio| {
+        let p = &module(a).params;
+        (0..eq::ALL).filter(|b| eq::kind(p, *b) > 0).count()
+    };
+    let before = on(&a);
+    for n in before..eq::ALL {
+        a.device_key(Key::Add)?;
+        assert_eq!((on(&a), a.undo.len()), (n + 1, steps + n + 1 - before));
+        draw(&mut a, 1160., 740.)?;
+        assert!(shown(&a, a.sound.set), "{n}");
+    }
+    let full = "All sixteen bands are in use";
+    assert_eq!(a.device_refusal(Key::Add), Some(full));
+    assert_eq!(a.device_key(Key::Add).unwrap_err().to_string(), full);
+    // The page speaks of the band that was chosen last.
+    assert_eq!(a.sound.set, 15);
+    let band = labelled(&a, "Band");
+    assert_eq!(a.panel.tools[band].value, "16 of 16");
+    let gain = labelled(&a, "Gain");
+    let steps = a.undo.len();
+    a.adjust(gain, 1)?;
+    assert!(module(&a).params[eq::place(15, 2)] > 0.);
+    assert_eq!(a.undo.len(), steps + 1);
+    // Dragged as any other, and gone with a right click.
+    draw(&mut a, 1440., 900.)?;
+    let (x, y) = middle(find(&a, Device(Part::Handle(15))));
+    a.press(x, y)?;
+    a.motion(x + 90., y - 40.);
+    a.release()?;
+    let p = &module(&a).params;
+    assert!(p[eq::place(15, 1)] > 1500. && p[eq::place(15, 2)] > 2.);
+    assert_eq!(p[eq::place(14, 1)], 1000.);
+    draw(&mut a, 1440., 900.)?;
+    let (x, y) = middle(find(&a, Device(Part::Handle(15))));
+    a.secondary(x, y)?;
+    assert_eq!(on(&a), 15);
+    a.sound.set = 0;
+    draw(&mut a, 1440., 900.)?;
+    assert!(!shown(&a, 15) && shown(&a, 14));
+    Ok(())
+}
+
+/// A split of hits and tones shows its meter, and eight chains their borders.
+#[test]
+fn deeper_splits_draw_what_they_do() -> Result<()> {
+    let mut a = studio(&[Kind::FreqSplit])?;
+    let count = |a: &Studio| {
+        let handle = |h: &&Hit| matches!(h.action, Device(Part::Handle(_)));
+        a.hits.iter().filter(handle).count()
+    };
+    assert_eq!(count(&a), 3);
+    let chains = labelled(&a, "Chains");
+    for n in 1..5 {
+        a.adjust(chains, 1)?;
+        draw(&mut a, 1160., 740.)?;
+        assert_eq!(count(&a), 3 + n);
+    }
+    let bands = labelled(&a, "Bands");
+    a.adjust(bands, 1)?;
+    draw(&mut a, 1160., 740.)?;
+    assert_eq!(count(&a), 3, "bands by turns go by three borders");
+    // Each chain can be chosen and filled.
+    let last = module(&a).chains.len() - 1;
+    assert_eq!(module(&a).kind.parts()[last], "Band 8");
+    for (w, h) in [(1440., 900.), (1160., 740.), (900., 560.)] {
+        let mut a = studio(&[Kind::TransientSplit])?;
+        a.viewer.shown[0].levels = [50., 30., 10., 0., 60., 90., 0., 0.];
+        draw(&mut a, w, h)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn other_graphs_have_points_to_drag_as_well() -> Result<()> {
     let mut a = studio(&[])?;
     for (kind, handle, param) in [

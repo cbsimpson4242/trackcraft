@@ -68,3 +68,54 @@ fn balls_that_meet_are_the_same_everywhere() -> Result<()> {
     assert!(super::apart(&mix[0], &mix[1]) > 1e-3);
     Ok(())
 }
+
+/// Eight chains with bands that move, hits that are held and seen early, and
+/// the later bands of an equalizer, with settings that go their own way.
+#[test]
+fn deeper_splits_are_the_same_everywhere() -> Result<()> {
+    use sound::{eq, Kind as S, Module};
+    let set = |kind: S, list: &[(&str, f32)]| {
+        let mut m = Module::new(kind);
+        for (name, v) in list {
+            let n = kind.specs().iter().position(|s| s.name == *name);
+            m.params[n.unwrap()] = *v;
+        }
+        m
+    };
+    let mut eight = set(S::FreqSplit, &[("Chains", 4.), ("Bands", 1.), ("Move", 1.5)]);
+    for (i, db) in [(0, -6.), (4, 9.), (6, -20.), (7, 6.)] {
+        eight.chains[i].push(set(S::Gain, &[("Gain", db)]));
+    }
+    let hits = &[("Look-ahead", 12.), ("Hold", 90.), ("High sense", 0.7)];
+    let mut hits = set(S::TransientSplit, hits);
+    hits.chains[0].push(set(S::Gain, &[("Gain", -12.)]));
+    let mut bands = Module::new(S::EqPlus);
+    for (n, v) in [1., 900., 9.].into_iter().enumerate() {
+        bands.params[eq::place(12, n)] = v;
+    }
+    for m in [eight, hits, bands] {
+        let mut seq = Sequence::new(120, 2);
+        seq.notes = [(0, 48), (240, 64), (480, 55), (900, 60)]
+            .into_iter()
+            .map(|(tick, key)| Note {
+                tick,
+                key,
+                len: 200,
+                velocity: 100,
+                expression: Default::default(),
+                ops: Default::default(),
+            })
+            .collect();
+        let mut t = session::sequence_track("Keys".into(), seq, Voice::Saw, 0, &[])?;
+        let name = m.kind.name();
+        t.lane.sound.enabled = true;
+        t.lane.sound.insert(None, m)?;
+        let s = Session {
+            master: 1.,
+            tracks: vec![t],
+            ..Session::default()
+        };
+        everywhere(&s, name)?;
+    }
+    Ok(())
+}

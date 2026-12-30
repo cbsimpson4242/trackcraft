@@ -76,7 +76,7 @@ A simple soft distortion. It raises the level into a curve that rounds the peaks
 # device.Eq
 see: device.EqPlus, device.Tilt, device.Emphasis
 Three bands to shape the tone: a shelf for the bass, a bell in the middle and a shelf for the treble. Each does nothing while its gain is at zero.
-For more bands, cuts and separate sides use the equalizer with eight bands.
+For more bands, cuts and separate sides use the equalizer with sixteen bands.
 = Mix
 = Low freq: Below this the bass shelf works.
 = Low gain: Raises or lowers the bass.
@@ -276,8 +276,9 @@ Changes the beginning of notes and their tail, whatever their level. There is no
 
 # device.EqPlus
 see: device.Eq, device.Contour, device.Spectrum
-Eight bands, each with its own shape and side, over a live curve. A bell or shelf at zero gain changes nothing at all, down to the last bit.
+Sixteen bands, each with its own shape and side, over a live curve. A bell or shelf at zero gain changes nothing at all, down to the last bit.
 Drag a point in the curve to set frequency and gain. The number of a point is the number of its band.
+- Click beside the points to add a band there. The first eight wait as small dots on the zero line; those above them stay out of sight until a click or Band brings them in.
 - Bell raises or lowers a region. Low shelf and High shelf do the same with everything below or above.
 - Low cut and High cut take away what lies outside, as steep as Slope says.
 - Notch removes a narrow place. Band-pass keeps only a region.
@@ -919,13 +920,15 @@ Select a chain on the device's page and add devices to it, for example a distort
 
 # device.FreqSplit
 see: device.BandSplit, device.HarmonicSplit
-Divides the spectrum into four bands with a chain each. It works on short spectra, so the bands can be cut far more sharply than with filters.
+Divides the spectrum into four to eight bands with a chain each. It works on short spectra, so the bands can be cut far more sharply than with filters.
 = Mix
 = Cross #: Border between this band and the next. A border never falls below the one before it.
+= Cross 4: Border between the chains High and Band 5. Like those above it, it counts when Chains asks for that many and Bands stands at its first choice.
+= Chains: How many chains share the spectrum. High is the fourth from below, and Band 5 to Band 8 lie above it. What is in a chain that is not used stays there and is not heard.
 = Slope: Width of the passage from one band to the next, in octaves. Small values cut sharply.
 = Window
-= Bands: How many bands the spectrum is cut into. With more than four they take turns: the first goes to the first chain, the fifth to the first again. Cross 1 and Cross 3 are then the lowest and the highest border and Cross 2 is the middle one. Take a long window for many bands.
-= Place: Moves all bands upward by this many of them. At four every chain has its old bands again.
+= Bands: How many bands the spectrum is cut into. The first choice gives each chain one band. With the others they take turns: once every chain has one, the next band goes to the first chain again. Cross 1 and Cross 3 are then the lowest and the highest border and Cross 2 is the middle one. Take a long window for many bands.
+= Place: Moves all bands upward by this many of them. Moved by as many as there are chains, each has its old bands again.
 = Move: How many bands they travel in one beat, upward or downward. At zero they stand still.
 
 # device.HarmonicSplit
@@ -947,6 +950,12 @@ Separates hits from held tones, with a chain for each. Turn a room drum dry, or 
 = Balance: Moves the border: above zero more goes to the hits, below zero more to the tones.
 = Sharpness: How strictly the two are divided. Low values let them share.
 = Window
+= Look-ahead: Opens the chain for the hits this long before each of them, so that nothing of their beginning is lost. The device gets later by as much, in whole steps of a quarter window, and everything else waits for it. The value is fixed while it plays.
+= Hold: Leaves that chain open for this long after a hit, so that its body goes with it and not to the tones.
+= Low sense: Moves the border for the bass alone, as Balance does for everything. Above zero more of a kick goes to the hits.
+= Mid sense: The same for the middle, where voices and snares are.
+= High sense: The same for the treble, where cymbals and strings share the room.
+- The page shows a meter for each chain: how much bass, middle and treble goes there at this moment.
 
 # device.LoudSplit
 see: device.TransientSplit, device.Expander

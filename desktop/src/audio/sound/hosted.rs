@@ -38,6 +38,8 @@ fn shares(level: f32, mix: f32) -> [f32; 2] {
 const MOST: usize = crate::audio::BLOCK;
 /// Notes on their way to plug-ins that are behind a latency.
 const NOTES: usize = 4096;
+/// Most chains that a device has side by side.
+const ROOMS: usize = spectral::MOST;
 
 impl Module {
     /// A device made from a plug-in.
@@ -187,7 +189,7 @@ impl Desk {
             notes: Vec::with_capacity(NOTES),
             midi: Vec::with_capacity(NOTES),
             side: vec![0.; MOST * 2].into(),
-            room: (0..MAX_DEPTH * (MAX_CHAINS + 1))
+            room: (0..MAX_DEPTH * (ROOMS + 1))
                 .map(|_| vec![0.; MOST * 2].into())
                 .collect(),
         };
@@ -274,6 +276,10 @@ impl Proc {
         }
         if let Some(tap) = &self.tap {
             tap.write(dry, buf);
+            if let Dsp::Split(d, _) = &self.dsp {
+                let hits = d.spectral.as_ref().and_then(|s| s.hits.as_ref());
+                hits.into_iter().for_each(|h| h.show(tap));
+            }
         }
     }
 }
@@ -300,10 +306,10 @@ impl Scene<'_> {
     }
     /// Room for one chain of a container at this depth.
     pub fn borrow(&mut self, depth: usize) -> Box<[f32]> {
-        std::mem::take(&mut self.desk.room[depth * (MAX_CHAINS + 1) + MAX_CHAINS])
+        std::mem::take(&mut self.desk.room[depth * (ROOMS + 1) + ROOMS])
     }
     pub fn give_back(&mut self, depth: usize, room: Box<[f32]>) {
-        self.desk.room[depth * (MAX_CHAINS + 1) + MAX_CHAINS] = room;
+        self.desk.room[depth * (ROOMS + 1) + ROOMS] = room;
     }
     pub fn tick(&mut self, p: &mut Proc, m: &Moment) {
         if !m.fresh {
@@ -371,11 +377,11 @@ impl Scene<'_> {
         dry: &mut [f32],
         depth: usize,
     ) -> Result<()> {
-        let first = depth * (MAX_CHAINS + 1);
+        let first = depth * (ROOMS + 1);
         // The devices inside get their ticks when it is their turn.
         let mut chains = std::mem::take(&mut p.inner);
         let count = chains.len();
-        let mut feeds: [Box<[f32]>; MAX_CHAINS] =
+        let mut feeds: [Box<[f32]>; ROOMS] =
             std::array::from_fn(|n| std::mem::take(&mut self.desk.room[first + n]));
         let mut ramps = [([0f32; 2], 0usize); MOST / TICK + 2];
         for i in 0..self.desk.moments.len() {
@@ -387,7 +393,7 @@ impl Scene<'_> {
             let Dsp::Split(divider, routing) = &mut p.dsp else {
                 continue;
             };
-            let mut parts = [[0.; TICK * 2]; spectral::PARTS];
+            let mut parts = [[0.; TICK * 2]; spectral::MOST];
             if let Some(s) = &mut divider.spectral {
                 s.run(&p.to, &buf[part.clone()], &mut parts);
                 for (feed, y) in feeds.iter_mut().zip(&parts).take(count) {

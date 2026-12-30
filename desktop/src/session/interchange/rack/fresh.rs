@@ -39,7 +39,10 @@ pub(super) fn fresh(p: &Param) -> bool {
         Param::Module { kind, param, .. } => (
             *param as usize,
             match kind {
-                sound::Kind::Selector => kind.first(),
+                sound::Kind::Selector | sound::Kind::TransientSplit => kind.first(),
+                sound::Kind::FreqSplit => kind.first() + 3,
+                // Behind the shape of each of the first bands.
+                sound::Kind::EqPlus => kind.first() + 8,
                 // Behind the shaper of an earlier round.
                 sound::Kind::FilterPair => kind.first() + 3,
                 _ => return false,

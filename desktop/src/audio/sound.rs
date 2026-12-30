@@ -42,6 +42,7 @@ pub mod nest;
 mod offset;
 pub mod outboard;
 mod over;
+pub mod parted;
 mod passive;
 pub mod picture;
 pub mod pitch;
@@ -1936,7 +1937,7 @@ impl Proc {
                     bands,
                     waits,
                 } = &mut **divider;
-                let mut parts = [[0.; TICK * 2]; spectral::PARTS];
+                let mut parts = [[0.; TICK * 2]; spectral::MOST];
                 if let Some(s) = spectral {
                     s.run(to, buf, &mut parts);
                 }
