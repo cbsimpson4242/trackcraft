@@ -135,9 +135,6 @@ impl Studio {
         Ok(())
     }
     pub(super) fn open_engine(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.engine.open = true;
         self.status = "Engine load   •   F1 returns to Session".into();

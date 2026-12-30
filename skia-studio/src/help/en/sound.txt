@@ -104,7 +104,7 @@ Your own sounds go into numbered slots, together with their samples. Each slot s
 
 # page.sampler
 title: Sampler pages
-see: page.instruments, page.pads, page.audio-clip, page.library, instrument.Sampler
+see: page.instruments, page.pads, page.audio-clip, page.browser, instrument.Sampler
 Zones say which sample plays on which keys and at which velocities. The pages show the zones as a list and as a map, the waveform of one zone, how it plays, and how to cut it into slices.
 Drop audio files on the page, or use “Add sample”. Files whose names contain a note can be laid out with “Map by names”; for the others “Map by pitch” listens to them, says what it found, and lays them out when you press it again. In the map, drag a zone or its edges, and drag its root key, which plays the sample at its own pitch.
 In the waveform, drag the start, the end, the loop and the cuts. A click places the cursor, and many actions work there. “Snap” keeps markers on places where the wave crosses zero, which avoids clicks.

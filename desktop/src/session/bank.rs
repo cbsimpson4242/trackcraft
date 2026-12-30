@@ -121,19 +121,17 @@ impl Media {
         Ok(kept.insert(Wave::Memory(data.into())).clone())
     }
     /// Let go of decoded audio. It is read again when it is needed.
-    #[allow(dead_code)]
     pub fn rest(&self) {
         *kept(&self.loaded.wave) = None;
         *kept(&self.loaded.live) = None;
     }
     /// Decoded audio is in memory.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_awake(&self) -> bool {
         kept(&self.loaded.wave).is_some() || kept(&self.loaded.live).is_some()
     }
 }
 impl Track {
-    #[allow(dead_code)]
     pub fn rest(&self) {
         self.media.rest();
         self.bank.iter().for_each(|m| m.rest());

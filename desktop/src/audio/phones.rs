@@ -34,8 +34,6 @@ pub struct Setup {
     /// The cue goes to the device beside the mix. Otherwise there is one stereo
     /// output, and the cue is blended into the mix ahead of it.
     pub apart: bool,
-    /// All of it is only a preview, and goes where the cue goes.
-    pub preview: bool,
 }
 
 /// The cue on the mixing thread.
@@ -80,14 +78,9 @@ impl Phones {
     /// Finish a block that begins with performance frame `made`.
     pub fn finish(&mut self, graph: &Graph, click: &click::Click, made: u64, buf: &mut [Frame]) {
         let cue = &mut self.cue[..buf.len()];
-        if self.setup.preview {
-            cue.copy_from_slice(buf);
-            buf.fill([0.; 2]);
-        } else {
-            cue.copy_from_slice(&graph.cue[..buf.len()]);
-            if self.beat != Beat::Main {
-                click.add(made, cue);
-            }
+        cue.copy_from_slice(&graph.cue[..buf.len()]);
+        if self.beat != Beat::Main {
+            click.add(made, cue);
         }
         self.share(buf, graph.desk.levels(graph.lead()));
     }
@@ -97,14 +90,7 @@ impl Phones {
         for ((mix, (cue, blend)), (level, [main, own])) in frames.zip(levels) {
             for ((mix, cue), blend) in mix.iter_mut().zip(cue).zip(blend) {
                 *cue *= level;
-                if self.setup.preview {
-                    // A preview is all there is, wherever the blend stands. On
-                    // outputs of its own it is heard there and nowhere else.
-                    *blend = 0.;
-                    if !self.setup.apart {
-                        *mix += *cue;
-                    }
-                } else if self.setup.apart {
+                if self.setup.apart {
                     *blend = *mix * (main - 1.) + *cue * (own - 1.);
                 } else {
                     *mix = *mix * main + *cue * own;

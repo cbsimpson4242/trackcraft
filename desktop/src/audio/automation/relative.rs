@@ -190,6 +190,7 @@ impl Mix {
     pub fn stepped(&self) -> bool {
         self.steps.is_some()
     }
+    #[cfg(test)]
     pub fn zero(&self) -> f32 {
         self.zero
     }

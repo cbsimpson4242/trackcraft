@@ -139,7 +139,6 @@ pub fn frame(
     d.over();
     notice::draw(d, v, w, end);
     // Fingers are above everything, in this layout as in the others.
-    fingers::carried(d, v, w);
     d.over();
     radial::ring(d, v, w, whole);
 }

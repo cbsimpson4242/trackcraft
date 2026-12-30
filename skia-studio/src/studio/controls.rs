@@ -41,7 +41,6 @@ pub enum Sheet {
     /// MIDI clock and time code, both ways.
     SyncMidi,
     Exchange,
-    Library,
     Takes,
     Recording,
     Clip,
@@ -92,8 +91,7 @@ impl Sheet {
             | Self::Cue
             | Self::Sync
             | Self::SyncMidi
-            | Self::Exchange
-            | Self::Library => 0,
+            | Self::Exchange => 0,
             Self::Takes | Self::Recording => 1,
             Self::Clip | Self::Stretch | Self::Bounce => 2,
             Self::Midi | Self::Detail | Self::NoteFx | Self::Instrument => 3,
@@ -126,7 +124,6 @@ impl Sheet {
             Self::Sync => "Sync page",
             Self::SyncMidi => "Sync page, MIDI",
             Self::Exchange => "Import and export page",
-            Self::Library => "Library",
             Self::Bounce => "Bounce page",
             Self::Takes => "Takes page",
             Self::Recording => "Recording page",
@@ -171,7 +168,6 @@ impl Sheet {
             Self::Sync => "sync-page",
             Self::SyncMidi => "sync-midi-page",
             Self::Exchange => "exchange",
-            Self::Library => "library-page",
             Self::Bounce => "bounce",
             Self::Takes => "takes",
             Self::Recording => "recording",
@@ -628,24 +624,6 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Pen", "Pressure", "goes back one", "How hard a pen has to be pressed for the most"),
             ("Pen", "Side button", "goes back one", "Its side button opens the ring of actions, or takes hold of the view"),
             ("Pen", "Tilt on keys", "=", "Leaning a pen on the Keys page changes the timbre of its note"),
-        ],
-    ),
-    (
-        Sheet::Library,
-        &[
-            ("Library", "Search", "=", "Search file and folder names"),
-            ("Library", "Show", "goes back one", "Show one kind of file, or favorites only"),
-            ("Library", "Page", "goes back one", "Turn to the next page of files"),
-            ("Library", "Add folder", "removes the last folder", "Add a folder to the library"),
-            ("Selected", "Preview", "=", "Hear up to 30 seconds of the selected file, or stop"),
-            ("Selected", "Load", "=", "Open the selected project, or add the file as a track"),
-            ("Selected", "Favorite", "=", "Mark the selected file as a favorite"),
-            ("Selected", "Close", "=", "@library.close"),
-            ("Files", "*", "=", "Select this file"),
-            ("More files", "*", "=", "Select this file"),
-            ("Rename track", "*", "=", "Type a track name. Enter renames and Esc cancels"),
-            ("Rename project", "*", "=", "Type a project name. Enter renames and Esc cancels"),
-            ("Plug-in folder", "*", "=", "Type a folder with plug-ins. Enter adds it and Esc cancels"),
         ],
     ),
     (

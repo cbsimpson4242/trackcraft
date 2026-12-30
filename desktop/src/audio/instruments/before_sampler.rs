@@ -264,7 +264,6 @@ fn zones_of_earlier_builds_sound_the_same_to_the_bit() {
                         pitch: key as f32 + draw(&mut n) * 0.2,
                         pressure: 0.3,
                         timbre: -0.2,
-                        velocity,
                         key,
                     };
                     x.look(set, &p, &mods);

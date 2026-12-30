@@ -103,7 +103,6 @@ pub enum Key {
     Erase,
     /// A key that is being typed. The registry has none, as text comes by
     /// itself.
-    #[cfg_attr(not(test), allow(dead_code))]
     Typed,
     /// The list of keys.
     Help,
@@ -594,7 +593,7 @@ impl Studio {
             Tool(i) => {
                 let track = |p| (Owner::Track(self.now.track), p);
                 match self.tab {
-                    _ if self.library_active() || self.panel.browser.is_some() => None,
+                    _ if self.panel.browser.is_some() => None,
                     Tab::Tools(0) if self.phones.open => self.cue_param(i),
                     Tab::Tools(3) if self.control_page().is_some() => self.control_param(i),
                     Tab::Tools(3) => self.midi_param(i).map(track),

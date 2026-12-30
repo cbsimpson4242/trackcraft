@@ -52,7 +52,6 @@ pub(super) fn tail(d: &Device, unit: f64) -> Time {
 impl Device {
     /// Take the notes of a chord over the lowest of them as those that are
     /// added. Says how many there are.
-    #[allow(dead_code)] // Classic has no page for this.
     pub fn learn(&mut self, chord: &[u8]) -> Result<usize> {
         let mut all = chord.to_vec();
         all.sort_unstable();

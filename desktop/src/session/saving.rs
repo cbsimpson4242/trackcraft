@@ -4,7 +4,6 @@
 //! byte by byte with what was meant to be written. Only then the old version
 //! becomes the backup and the new one takes its name. Whatever goes wrong
 //! before that leaves the project as it was.
-#![allow(dead_code)] // Classic saves in its own way.
 use super::*;
 use std::{io::Read, os::unix::fs::MetadataExt};
 
@@ -25,6 +24,7 @@ impl Stamp {
             place: (m.dev(), m.ino()),
         })
     }
+    #[cfg(test)]
     pub fn len(&self) -> u64 {
         self.len
     }

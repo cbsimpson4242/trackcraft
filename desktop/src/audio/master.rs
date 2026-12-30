@@ -9,7 +9,7 @@
 //! worked out once for each block at the cursor, and everyone reads the part
 //! that belongs to its own sound.
 use super::{
-    automation::{self, follow, Curve, Line, Owner, Param, Visit},
+    automation::{self, Curve, Line, Owner, Param, Visit},
     modulation::{
         run::{Engine, Tap},
         Modulators,
@@ -239,27 +239,6 @@ impl Desk {
         self.trims.visit(&mut *f);
         if let Some(m) = &mut self.engine {
             m.visit(f);
-        }
-    }
-    /// Go on from another graph's.
-    pub fn adopt(&mut self, old: &mut Self) {
-        if let (Some(new), Some(old)) = (&mut self.engine, &mut old.engine) {
-            new.adopt(old);
-        }
-        self.trims.adopt(&mut old.trims);
-        let mut lines = vec![];
-        old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
-        self.visit(&mut |l| follow(l, &mut lines));
-        self.was = if self.law == old.law {
-            old.was
-        } else {
-            (old.law, TURN)
-        };
-        self.made = old.made;
-        for back in 1..=self.past.len() {
-            let at = old.made.wrapping_sub(back);
-            let known = old.made.wrapping_sub(back.min(old.past.len()));
-            self.past[at & (self.past.len() - 1)] = old.past[known & (old.past.len() - 1)];
         }
     }
     /// The controls were moved by hand.

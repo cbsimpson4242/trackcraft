@@ -7,7 +7,6 @@
 //! without a seam, parts render on any thread in any order, and an edit only
 //! renders the parts it changed. An attack at the start of a part therefore
 //! lands on its frame exactly.
-#![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 use crate::audio::automation::{self, Point};
 use std::{
@@ -100,6 +99,7 @@ impl Mode {
         matches!(self, Self::Stretch | Self::Mix | Self::Voice)
     }
     /// Pitch changes can leave resonances where they are, if asked.
+    #[cfg(test)]
     pub fn holds_formants(self) -> bool {
         matches!(self, Self::Stretch | Self::Mix)
     }

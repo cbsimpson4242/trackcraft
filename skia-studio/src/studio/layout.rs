@@ -108,9 +108,6 @@ impl Layout {
 impl Studio {
     pub fn layout_show(&mut self, kind: Kind) -> Result<()> {
         self.release()?;
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.windows.asks(kind);
         self.layout.now_mut().dock = self.panel.dock;
         let first = kind == Kind::Edit && self.layout.sizes[Kind::Edit as usize].dock == 0.;

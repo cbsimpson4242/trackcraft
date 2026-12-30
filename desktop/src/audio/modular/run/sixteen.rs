@@ -36,6 +36,7 @@ pub mod sort {
     pub const LOW_SHELF: usize = 9;
     pub const HIGH_SHELF: usize = 10;
     pub const TILT: usize = 11;
+    #[cfg(test)]
     pub const PASS: usize = 12;
     pub const PASS_TWICE: usize = 13;
     pub const LOW_SINGLE: usize = 14;

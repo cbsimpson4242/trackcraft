@@ -14,7 +14,7 @@ use super::{
     Report,
 };
 use crate::audio::{
-    automation::{self, Curve, Owner, Param, Point, Shape},
+    automation::{Curve, Owner, Param, Point, Shape},
     plugins,
     routing::{self, Output},
 };

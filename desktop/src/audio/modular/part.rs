@@ -10,7 +10,7 @@ use super::{
     Kind, MAX_INS,
 };
 pub use super::{
-    dsp::{amp, exp2, Blend, Rates, Table, BLENDS},
+    dsp::{amp, Blend, Rates, Table, BLENDS},
     run::{line, MIDDLE_C},
 };
 

@@ -506,7 +506,7 @@ impl Ports {
             let opened = (|| -> Result<()> {
                 if !have.0 {
                     let port = self.backend.input(&p)?;
-                    o.input = Some(MidiInput::start(p.name.clone(), port)?);
+                    o.input = Some(MidiInput::start(port)?);
                 }
                 if !have.1 {
                     o.out = Some(Out::start(self.backend.output(&p)?)?);
@@ -600,7 +600,7 @@ impl Ports {
     /// An input that something else has opened. It may do everything.
     #[cfg(test)]
     pub fn adopt(&mut self, input: MidiInput) {
-        let id = input.name.clone();
+        let id = "Test".to_string();
         self.setup_mut(&id).roles = Roles {
             notes: true,
             surface: true,

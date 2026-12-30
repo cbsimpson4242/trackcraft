@@ -169,12 +169,6 @@ impl Session {
             false => end,
         }
     }
-    /// Lay curves over those of a track from a frame on. Returns how many
-    /// belong to settings that the track does not have.
-    pub fn unpack(&mut self, track: usize, at: u64, what: &Bundle) -> Result<usize> {
-        let lost = self.unpack_all(track, &[(at, what)])?;
-        Ok(lost.len())
-    }
     /// The same for many, of which the later ones win. Returns the settings that
     /// the track does not have.
     pub(super) fn unpack_all(

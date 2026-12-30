@@ -18,7 +18,6 @@ pub const HAZE: usize = 1;
 pub const DROPLETS: usize = 2;
 pub const COIL: usize = 3;
 pub const SMOKE: usize = 4;
-pub const GLIMMER: usize = 5;
 
 /// Lengths of the lines in frames.
 const HAZES: [usize; 4] = [691, 1123, 1847, 2659];

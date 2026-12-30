@@ -13,7 +13,6 @@
 //! play as they are, and become events with the next edit of the comp.
 //!
 //! Positions count frames from the start of the comp unless they say otherwise.
-#![allow(dead_code)] // Classic plays comps but does not edit them.
 pub use super::media::Tape;
 mod comp;
 use super::{edits::Cut, media::Build, sequence::Expression, stretch::Progress, *};
@@ -1044,11 +1043,6 @@ fn relocated(mut all: Vec<(u64, u64)>, gone: Option<(u64, u64)>) -> Vec<(u64, u6
         }
     }
     all
-}
-/// Gains of the side that comes and the one that goes, `i` frames into a join.
-/// Their squares always add up to one.
-pub fn join_gains(i: u64, len: u64) -> (f32, f32) {
-    ((i as f32 + 0.5) / len as f32 * std::f32::consts::FRAC_PI_2).xsin_cos()
 }
 /// The notes of a comp with ticks from its start, where only the takes between
 /// some frames are written again. `old` says where on the tape it was, how long

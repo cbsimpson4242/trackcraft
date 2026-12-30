@@ -3,7 +3,6 @@
 //! samples, so every edit renders from those and never from an earlier render.
 //! The result is cached after the track's media, like other rendered edits.
 //! Only parts an edit changed are rendered. See `stretch` for how they sound.
-#![allow(dead_code)]
 use super::{
     onsets::{analyze, Analysis, Tempo},
     stretch::{
@@ -410,12 +409,6 @@ impl Warp {
             && !self.style.gates()
             && self.cache == first
             && self.anchors.iter().all(|&(s, t)| s - first == t)
-    }
-    fn map(&self) -> Vec<(f64, f64)> {
-        self.anchors
-            .iter()
-            .map(|&(s, t)| (t as f64, s as f64))
-            .collect()
     }
 
     /// The map for exactly the part this clip plays, whether or not it has
@@ -1141,6 +1134,7 @@ pub struct Done {
     next: Clip,
     printed: bool,
     /// Frames that had to be rendered.
+    #[cfg(test)]
     pub rendered: u64,
 }
 
@@ -1308,6 +1302,7 @@ impl Session {
                 media: Some(next.media),
                 next: clip_now,
                 printed: next.lane.has_appended_audio,
+                #[cfg(test)]
                 rendered: 0,
             });
         }
@@ -1474,6 +1469,7 @@ impl Session {
             media,
             next,
             printed: !plain,
+            #[cfg(test)]
             rendered,
         })
     }

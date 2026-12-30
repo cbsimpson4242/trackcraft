@@ -87,6 +87,8 @@ mod gear_lanes_tests;
 #[cfg(test)]
 #[path = "studio/joint_tests.rs"]
 mod joint_tests;
+#[path = "studio/names.rs"]
+mod names;
 #[path = "studio/launch.rs"]
 pub mod launch;
 #[cfg(test)]
@@ -94,8 +96,6 @@ pub mod launch;
 pub mod launch_tests;
 #[path = "studio/layout.rs"]
 pub mod layout;
-#[path = "studio/library.rs"]
-mod library;
 #[path = "studio/lists.rs"]
 pub mod lists;
 #[path = "studio/looper.rs"]
@@ -347,7 +347,6 @@ pub struct Studio {
     sound: sound::Editor,
     hosted: hosted::Rack,
     viewer: device::Viewer,
-    library: library::Library,
     pub(crate) browser: browser::Browser,
     routing: routing::Editor,
     routes: bool,
@@ -480,7 +479,6 @@ impl Studio {
             sound: Default::default(),
             hosted: Default::default(),
             viewer: Default::default(),
-            library: Default::default(),
             browser: Default::default(),
             routing: Default::default(),
             routes: false,
@@ -604,7 +602,6 @@ impl Studio {
             || self.splitting()
             || self.mastering_busy()
             || self.exchange_pending()
-            || self.library_pending()
             || self.browser.active()
             || self.start_active()
             || self.stock_active()
@@ -637,7 +634,6 @@ impl Studio {
         self.engine_tick();
         self.wires_tick()?;
         self.save_tick()?;
-        self.library_tick()?;
         self.browser_tick()?;
         self.exchange_tick()?;
         self.projects_tick()?;
@@ -1314,9 +1310,6 @@ impl Studio {
             !self.recording() && !self.midi_recording() && !self.performing(),
             "Stop recording and launching before export"
         );
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.mastering.active = true;
         self.status = "Master export   •   F1 returns to Session".into();

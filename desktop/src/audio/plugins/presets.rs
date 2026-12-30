@@ -131,7 +131,6 @@ pub enum Loaded {
     State(Vec<u8>),
     Own(Preset),
 }
-#[allow(dead_code)] // Classic has no page for them.
 impl Plugin {
     /// The ending of preset files of this plugin's format.
     pub fn preset_ending(&self) -> &'static str {

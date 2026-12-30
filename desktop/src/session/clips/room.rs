@@ -43,13 +43,6 @@ impl Track {
         );
         Ok(at)
     }
-    /// The bar behind everything on the tape.
-    pub(super) fn behind(&self, seq: &Sequence) -> Result<u32> {
-        match seq.phrases.last() {
-            Some(p) => Ok((p.at + p.bars + self.guard(seq)?).max(seq.bars)),
-            None => Ok(seq.bars),
-        }
-    }
     /// Lay notes out as a new phrase. Their ticks count from its start.
     pub(in crate::session) fn add_phrase(
         &self,

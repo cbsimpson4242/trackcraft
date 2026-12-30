@@ -59,6 +59,7 @@ impl Server {
     pub fn new() -> Self {
         Self::default()
     }
+    #[cfg(test)]
     pub fn with(calls: Calls) -> Self {
         Self {
             calls: Some(calls),
@@ -148,7 +149,7 @@ impl System for Server {
         Ok(Open {
             output: Some(shape(outs)),
             input: Some(shape(ins)),
-            hold: Box::new(Hold(self.link.clone())),
+            _hold: Box::new(Hold(self.link.clone())),
         })
     }
     fn news(&mut self) -> Option<String> {

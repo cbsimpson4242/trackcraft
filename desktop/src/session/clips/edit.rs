@@ -659,6 +659,7 @@ impl Session {
                         len: to - from,
                     })
                 }
+                #[cfg(test)]
                 Looping::Ticks(from, to) => {
                     ensure!(
                         from + LEAST <= to && from < whole,
@@ -924,6 +925,7 @@ pub enum Looping {
     /// What it shows now.
     Shown,
     /// These ticks of its content.
+    #[cfg(test)]
     Ticks(u32, u32),
 }
 

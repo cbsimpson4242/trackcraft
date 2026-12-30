@@ -218,7 +218,7 @@ fn kept_as(name: Option<String>) -> String {
 }
 fn keysets_path(text: &str) -> Result<PathBuf> {
     ensure!(!text.is_empty(), "Type a file first");
-    let path = library::expand(text)?;
+    let path = names::expand(text)?;
     ensure!(path.is_absolute(), "Type the whole path of the file");
     Ok(path)
 }

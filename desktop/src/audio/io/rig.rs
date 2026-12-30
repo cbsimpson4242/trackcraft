@@ -208,9 +208,11 @@ enum Job<T> {
     Take(usize),
     Wire(usize, Vec<Route>),
 }
+/// What the callback gives back, since it must not free anything itself.
+#[allow(dead_code)] // They are only dropped, away from the callback.
 enum Old<T> {
-    Seat(#[allow(dead_code)] Box<T>),
-    Wire(#[allow(dead_code)] Vec<Route>),
+    Seat(Box<T>),
+    Wire(Vec<Route>),
 }
 /// The half of the callback that gives sound to the device.
 pub struct Outlet {
@@ -479,7 +481,7 @@ pub struct Shape {
 pub struct Open {
     pub output: Option<Shape>,
     pub input: Option<Shape>,
-    pub hold: Box<dyn Send>,
+    pub _hold: Box<dyn Send>,
 }
 /// One side of a device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -742,7 +744,6 @@ pub struct Plug {
     seat: usize,
     stats: Weak<Stats>,
     /// Keeps the identity of someone who has no numbers to show.
-    #[allow(dead_code)]
     own: Option<Arc<Stats>>,
 }
 impl Drop for Plug {
@@ -915,9 +916,6 @@ impl Rig {
         }
         rig.close();
         Ok(())
-    }
-    pub fn config(&self) -> AudioConfig {
-        locked(&self.0).config.clone()
     }
     pub fn wire(&self, section: Section) {
         let mut rig = locked(&self.0);

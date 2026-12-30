@@ -24,12 +24,9 @@ use crate::audio::{
 };
 
 mod edits;
-#[allow(dead_code)] // Only the default editor moves devices.
 mod moves;
-#[allow(dead_code)]
 mod parcel;
 mod stored;
-#[allow(unused_imports)] // Classic moves none.
 pub use {moves::Berth, parcel::Parcel};
 
 /// Names are part of the file format.
@@ -47,7 +44,6 @@ pub enum Kind {
     Replacer,
 }
 impl Kind {
-    #[allow(dead_code)] // Classic offers none.
     pub const ALL: [Self; 6] = [
         Self::Chain,
         Self::Layers,
@@ -84,7 +80,6 @@ impl Kind {
 /// and loudest note.
 pub const WHOLE: [u8; 4] = [0, 127, 1, 127];
 // Only the newer editor shows these.
-#[allow(dead_code)]
 pub const EDGES: [&str; 4] = ["Lowest key", "Highest key", "Softest", "Loudest"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

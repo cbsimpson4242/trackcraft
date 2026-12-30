@@ -24,6 +24,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+#[path = "browser/files.rs"]
+pub(super) mod files;
 #[path = "browser/hear.rs"]
 mod hear;
 #[path = "browser/inside.rs"]
@@ -333,9 +335,14 @@ impl Browser {
             (n, all) if n == all => super::arrange::count(n, "result"),
             (n, all) => format!("{n} of {all}"),
         };
-        match from.is_some_and(|f| f.limited) {
+        let text = match from.is_some_and(|f| f.limited) {
             true => text + ", more files are not listed",
             false => text,
+        };
+        match from.map_or(0, |f| f.skipped) {
+            0 => text,
+            1 => text + ", 1 folder could not be read",
+            n => format!("{text}, {n} folders could not be read"),
         }
     }
     /// Folders are still being read.
@@ -683,9 +690,6 @@ impl Studio {
             ensure!(!self.live.running, commands::LIVE);
             ensure!(!self.capturing(), commands::TAKING);
         }
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.trial_end();
         self.desk.palette = None;
         self.desk.editor = None;
@@ -851,6 +855,13 @@ impl Studio {
             return Ok(());
         }
         ensure!(!self.browser.far || take::harmless(&item), take::HERE);
+        if item.what == What::Project {
+            // It may be long, so it is read when somebody asks for it.
+            self.hear_stop();
+            self.browser.heard = Some(item.id.clone());
+            self.status = format!("{}   •   A key or its button plays the beginning", item.about.name);
+            return Ok(());
+        }
         match tries {
             true => {
                 self.browser.heard = Some(item.id.clone());

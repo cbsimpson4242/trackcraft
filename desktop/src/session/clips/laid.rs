@@ -384,15 +384,6 @@ impl Track {
     pub(in crate::session) fn apart(&self, c: &Clip) -> Option<(Sequence, Clip, i64)> {
         apart(self.lane.sequence.as_ref()?, self.lane.swing, c)
     }
-    /// One clip of it, as if nothing lay on it.
-    pub(super) fn laid_clip(&self, c: &Clip) -> Vec<Clip> {
-        let mut out = vec![];
-        match &self.lane.sequence {
-            Some(seq) => Path::of(seq, self.lane.swing, c).lay(c, &mut out),
-            None => out.extend(c.stretches((c.start, c.end()), usize::MAX).into_iter().flatten()),
-        }
-        out
-    }
     /// The plain stretches of a clip between two frames of the timeline, for
     /// drawing it. None if there would be more than `most`.
     pub fn laid_between(&self, c: &Clip, (a, b): (u64, u64), most: usize) -> Option<Vec<Clip>> {
@@ -437,6 +428,7 @@ impl Track {
     }
     /// The notes that a clip plays, in order of its repeats, up to timeline
     /// frame `end`. It plays them in slots, too, once through.
+    #[cfg(test)]
     pub fn notes_of(&self, c: &Clip, end: u64) -> Vec<Struck> {
         let mut out = vec![];
         self.each_note(c, end, |x| out.push(x));

@@ -125,9 +125,6 @@ impl Studio {
         ensure!(!self.capturing(), "Stop recording first");
         self.release()?;
         self.finish_write();
-        if self.library_active() {
-            self.library_close()?;
-        }
         let there = self.save_folder()?;
         let note = format!("Goes to {}. A full path works too", there.display());
         self.enter(entry::What::SaveAs, "Save project as", name, &note);
@@ -144,7 +141,7 @@ impl Studio {
     /// The name that was typed for the project.
     pub(super) fn save_named(&mut self, text: &str) -> Result<()> {
         ensure!(!self.filing(), "Wait for the current file to finish");
-        let mut path = library::any_target(text, || self.save_folder())?;
+        let mut path = names::any_target(text, || self.save_folder())?;
         if let Ok(real) = fs::canonicalize(&path) {
             path = real;
         }

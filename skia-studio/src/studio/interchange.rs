@@ -749,7 +749,6 @@ impl Studio {
         if plain && self.show_open(&p.path)? {
             return Ok(());
         }
-        self.library_leave()?;
         // The list has done its work in the project it was opened from.
         let browser = self.panel.browser.take();
         let mut next = Self::from_session(p.session, p.title.clone());
@@ -971,9 +970,6 @@ impl Studio {
             !self.recording() && !self.midi_recording() && !self.performing(),
             "Stop recording and launching before import and export"
         );
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.exchange.active = true;
         self.exchange.results = false;
@@ -1002,7 +998,7 @@ impl Studio {
         let shown = x.active && x.results && self.tab == Tab::Tools(0);
         let (title, report) = x.last.as_ref().filter(|_| shown)?;
         let top = x.top.min(report.0.len().saturating_sub(1));
-        (self.panel.browser.is_none() && !self.library_active())
+        self.panel.browser.is_none()
             .then(|| (title.as_str(), &report.0[top..]))
     }
     pub(super) fn exchange_tools(&self) -> Vec<Tool> {

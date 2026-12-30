@@ -534,7 +534,6 @@ impl Ear {
 /// An open input device. What it hears can be recorded and monitored, both or
 /// neither, and changing that never interrupts it.
 pub struct Line {
-    stream: Option<Stream>,
     /// Its place on a shared device.
     plug: Option<(io::rig::Plug, io::Rig)>,
     stats: Arc<Stats>,
@@ -545,19 +544,6 @@ pub struct Line {
     peaks: Arc<[AtomicU32]>,
 }
 impl Line {
-    /// Open the input device with at least so many channels.
-    pub fn open(config: &AudioConfig, channels: usize) -> Result<Self> {
-        let (d, c, format) = inlet(config, channels)?;
-        let (mut line, ear) = Self::new(c.sample_rate.0, c.channels as usize);
-        let stream = match format {
-            SampleFormat::F32 => ear.build::<f32>(&d, &c),
-            SampleFormat::I16 => ear.build::<i16>(&d, &c),
-            _ => ear.build::<i32>(&d, &c),
-        }?;
-        stream.play()?;
-        line.stream = Some(stream);
-        Ok(line)
-    }
     /// Listen to all channels of a shared device, which has at least so many.
     pub fn through(rig: &io::Rig, channels: usize) -> Result<Self> {
         let shape = rig.input()?;
@@ -594,7 +580,6 @@ impl Line {
             peaks: peaks.clone(),
         };
         let line = Self {
-            stream: None,
             plug: None,
             stats,
             rate,
@@ -660,25 +645,6 @@ impl Line {
         clock.beside(heard, self.rate)
     }
 }
-impl Ear {
-    fn build<T: SizedSample>(mut self, d: &Device, c: &StreamConfig) -> Result<Stream>
-    where
-        f32: FromSample<T>,
-    {
-        let error = self.stats.clone();
-        let rate = c.sample_rate.0 as f64;
-        Ok(d.build_input_stream(
-            c,
-            move |data: &[T], info| {
-                let t = info.timestamp();
-                let late = t.callback.duration_since(&t.capture);
-                self.hear(data, late.map(|d| (d.as_secs_f64() * rate).round() as u64));
-            },
-            move |_| error.failed.store(true, Relaxed),
-            None,
-        )?)
-    }
-}
 /// Finds out which performance frame a frame of the input belongs to, from two
 /// clocks that know nothing of each other. The median of what they say drops
 /// the moments when a callback came late.
@@ -719,32 +685,6 @@ impl Watch {
         let at = began as f64 * RATE as f64 / line.rate as f64 + gap;
         Some((at - line.latency() - output).round() as i64 - offset)
     }
-}
-/// The input device with as few channels as will do, but in stereo if it can.
-fn inlet(config: &AudioConfig, channels: usize) -> Result<(Device, StreamConfig, SampleFormat)> {
-    let (d, mut options) = find_any(true, config)?;
-    let most = options.iter().map(|r| r.channels() as usize).max();
-    let most = most.unwrap_or(0);
-    ensure!(
-        most >= channels.max(1),
-        "Input {channels} is not there. This device has {most}"
-    );
-    let want = channels.max(2).min(most);
-    let fit = options.iter().map(|r| r.channels() as usize);
-    let fit = fit.filter(|c| *c >= want).min().unwrap_or(most);
-    options.retain(|r| r.channels() as usize == fit);
-    let (rate, range) = negotiate(true, &options, config.rate)?;
-    let (stream, format) = settle(range, rate, config);
-    Ok((d, stream, format))
-}
-/// How many inputs a device has, without opening it.
-pub fn inputs(config: &AudioConfig) -> Result<usize> {
-    let (_, options) = find_any(true, config)?;
-    let all = options.iter().map(|r| r.channels() as usize);
-    Ok(all
-        .max()
-        .unwrap_or(0)
-        .min(session::takes::MAX_INPUTS as usize))
 }
 
 // ------------------------------------------------------------------ the mix

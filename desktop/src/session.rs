@@ -14,88 +14,61 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 
 pub mod analysis;
-#[allow(dead_code)] // Classic plays what they come to, but shows none.
 pub mod autoclips;
-#[allow(dead_code)]
 pub mod bank;
-#[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
-#[allow(dead_code)] // Classic has no page with all projects.
 pub mod catalog;
 pub mod carried;
 pub mod clips;
-#[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
 pub mod decode;
 pub mod edits;
 pub mod elastic;
 pub mod events;
-#[allow(dead_code)] // Classic plays curves but does not edit them.
 pub mod expression;
-#[allow(dead_code)] // Classic plays tempo curves but does not draw them.
 pub mod flow;
-#[allow(dead_code)] // Classic shows no folders.
 pub mod folders;
-#[allow(dead_code)] // Classic has no editor for scenes.
 pub mod follow;
-#[allow(dead_code)] // Classic plays them but has no page for them.
 pub mod globals;
 mod head;
-#[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
 pub mod interchange;
-#[allow(dead_code)] // Classic joins no clips.
 pub mod join;
-#[allow(dead_code)] // Classic shows no keys.
 #[cfg(test)]
 mod form_tests;
 pub mod key;
 #[cfg(test)]
 mod key_tests;
-#[allow(dead_code)] // Classic hears which curves are on, but has no lanes.
 pub mod lanes;
-#[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
-#[allow(dead_code)] // Classic plays all kinds of curves, but offers one.
 pub mod layers;
 pub mod level;
 pub mod library;
 mod media;
-#[allow(dead_code)]
 mod midi;
-#[allow(dead_code)]
 pub mod mpe;
-#[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
-#[allow(dead_code)] // Classic has no templates.
 pub mod piece;
 pub mod pitches;
 pub mod preset;
-#[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
 #[cfg(test)]
 pub(crate) mod read_tests;
-#[allow(dead_code)] // Classic has no pointer tools.
 pub mod ranges;
-#[allow(dead_code)] // Classic keeps this but does not offer it.
 pub mod rest;
 pub mod rig;
 pub mod saving;
-#[allow(dead_code)]
 pub(crate) mod sequence;
 pub mod stems;
 pub mod stemtypes;
-#[allow(dead_code)] // Classic has no histograms.
 pub mod spread;
 pub mod stretch;
 pub mod takes;
-#[allow(dead_code)] // Classic plays tempo curves but does not draw them.
 pub mod tempo;
 #[cfg(test)]
 mod tempo_tests;
 mod timing;
-#[allow(dead_code)] // Classic has one project at a time.
 pub mod transfer;
 #[cfg(test)]
 mod warp_tests;
@@ -106,13 +79,14 @@ pub use media::{Frames, Reader};
 pub use tempo::{Bpm, Section};
 pub use timing::Marker;
 mod studio;
-#[allow(unused_imports)]
 pub use midi::{
-    midi_inputs, midi_messages, read_midi, read_sequence, read_sequence_as, write_midi,
-    write_sequence, write_sequence_as, write_sequence_in, Beat, LiveMidi, MidiInput,
-    Parser as Parsed, Recorder, CHANNELS,
+    midi_messages, read_sequence, write_sequence_as, write_sequence_in, Beat, LiveMidi, MidiInput,
+    Recorder, CHANNELS,
 };
-#[allow(unused_imports)]
+#[allow(unused_imports)] // Only Classic has a grid of steps.
+pub use midi::{read_midi, write_midi};
+#[cfg(test)]
+pub use midi::Parser as Parsed;
 pub use sequence::{
     sequence_track, Instrument, Live, Note, Sample, Sequence, BAR, MAX_BARS, MAX_NOTES,
     MAX_TAPE_NOTES, PPQ, STEP,
@@ -545,6 +519,7 @@ impl Track {
         }
     }
 
+    #[allow(dead_code)] // Only Classic records one take at a time.
     pub fn take(path: &Path, start: u64) -> Result<Self> {
         // A take may be edited outside the app. Freeze the session's copy.
         let mut scratch = NamedTempFile::new()?;
@@ -636,7 +611,6 @@ pub fn import(path: &Path) -> Result<Track> {
 
 /// The recording of a space for a convolver, from any audio file. A file with
 /// four channels holds what each side gives to each side.
-#[allow(dead_code)] // Classic has no page for it.
 pub fn import_space(path: &Path) -> Result<crate::audio::sound::impulse::Impulse> {
     use crate::audio::sound::impulse::{Impulse, LONGEST};
     let read = |layout| decode::decode(path, layout, &Default::default());
@@ -664,7 +638,6 @@ pub fn import_space(path: &Path) -> Result<crate::audio::sound::impulse::Impulse
 }
 
 /// A track for audio that holds nothing yet.
-#[allow(dead_code)] // Classic makes tracks from files.
 pub fn import_rest() -> Result<Track> {
     let mut t = create("Audio".into(), |w| {
         w.write_sample(0f32)?;
@@ -1104,7 +1077,6 @@ fn read_parted(header: &[u8]) -> Result<Manifest> {
 /// Swap a small note of the program for a new version, without waiting for the
 /// disk. Whoever reads it finds the old one or the new one, also when the
 /// program dies. The window must never stall for that on a busy disk.
-#[allow(dead_code)] // Classic keeps no notes.
 pub fn swap_file(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
     let mut tmp = NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;

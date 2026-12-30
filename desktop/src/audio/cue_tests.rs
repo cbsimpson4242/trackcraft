@@ -46,7 +46,6 @@ pub(super) fn listen(s: &Session, apart: bool) -> Result<(Playback, Output)> {
     let roll = takes::Roll {
         phones: Setup {
             apart,
-            preview: false,
         },
         ..Default::default()
     };
@@ -179,27 +178,6 @@ fn the_metronome_goes_where_it_is_sent() -> Result<()> {
         let found = (peak(&all[0]) > 0.01, peak(&all[2]) > 0.01);
         assert_eq!(found, (main, cue), "{beat:?}");
     }
-    Ok(())
-}
-#[test]
-fn previews_go_where_the_cue_goes() -> Result<()> {
-    let s = song(60_000)?;
-    let preview = |apart| -> Result<_> {
-        let phones = Setup {
-            apart,
-            preview: true,
-        };
-        let roll = takes::Roll {
-            phones,
-            ..Default::default()
-        };
-        let (_p, mut out) = Playback::simulated_roll(&s, 0, false, RATE, None, roll)?;
-        Ok(hear(&mut out, if apart { 4 } else { 2 }, 4))
-    };
-    let (own, shared) = (preview(true)?, preview(false)?);
-    assert!(own[..2].iter().flatten().all(|x| *x == 0.));
-    assert!(own[2] == shared[0] && own[3] == shared[1]);
-    assert!(own[2][600..].iter().any(|x| x.abs() > 0.1));
     Ok(())
 }
 #[test]
@@ -742,7 +720,6 @@ fn the_cue_keeps_step_at_other_rates() -> Result<()> {
     s.tracks[0].lane.routing.cue = true;
     let phones = Setup {
         apart: true,
-        preview: false,
     };
     let roll = takes::Roll {
         phones,

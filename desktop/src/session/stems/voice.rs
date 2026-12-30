@@ -50,11 +50,6 @@ pub fn middle(p: &Power) -> Grid {
         data: pairs.map(share).collect(),
     }
 }
-/// Whether the sides differ at all.
-pub fn wide(p: &Power) -> bool {
-    let sum = |g: &Grid| g.data.iter().map(|x| *x as f64).sum::<f64>();
-    sum(&p.side) > sum(&p.mid) * 1e-5
-}
 
 /// A pitch at one step, as a place between bins, and how sure it is a voice.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

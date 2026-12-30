@@ -235,7 +235,7 @@ fn a_module_takes_a_table_from_its_list() -> Result<()> {
         a.patch_key(Node::Record, false)?;
         let popup = a.patch.popup.as_ref().context("No list")?;
         assert_eq!(popup.title, "Wavetable for this module");
-        a.library_text(text)?;
+        a.type_text(text)?;
         a.patch_key(Node::Accept(false), false)
     };
     choose(&mut a, 0, "one")?;

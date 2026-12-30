@@ -1225,6 +1225,7 @@ impl Engine {
         self.place = place;
     }
     /// The track that the sidechain listens to, by its routing identity.
+    #[cfg(test)]
     pub fn sidechain(&self) -> Option<u16> {
         self.source.filter(|_| self.active)
     }
@@ -1319,6 +1320,7 @@ impl Engine {
     }
     /// Values that the patch offers for others to follow, by the address of
     /// the module that offers them: the last one of the newest voice.
+    #[cfg(test)]
     pub fn offered(&self) -> impl Iterator<Item = (u16, f32)> + '_ {
         let newest = self.live.iter().max_by_key(|&&s| self.voices[s].serial);
         let offers = |p: &&Proc| p.kind == Kind::ValueOut && p.on;
@@ -1380,6 +1382,7 @@ impl Engine {
         }
     }
     /// Change the expression of a note that sounds. The slide starts over.
+    #[cfg(test)]
     pub fn express(&mut self, key: u8, touch: Touch) {
         for v in self.voices.iter_mut().filter(|v| v.gate && v.key == key) {
             (v.touch, v.age) = (touch, 0.);
@@ -1414,6 +1417,7 @@ impl Engine {
         }
     }
     /// Let go of a key at some speed, 0 to 1.
+    #[cfg(test)]
     pub fn release(&mut self, key: u8, velocity: f32) {
         for v in self.voices.iter_mut().filter(|v| v.key == key) {
             v.release = velocity.clamp(0., 1.);

@@ -197,9 +197,6 @@ impl Stock {
 impl Studio {
     pub fn open_stock(&mut self) -> Result<()> {
         ensure!(!self.capturing(), "Stop recording first");
-        if self.library_active() {
-            self.library_close()?;
-        }
         let back = Some(self.tab).filter(|t| !self.stock.open && *t != Tab::Tools(0));
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.stock.back = back.or(self.stock.back);
@@ -222,7 +219,6 @@ impl Studio {
         self.stock.open
             && self.tab == Tab::Tools(0)
             && self.panel.browser.is_none()
-            && !self.library_active()
     }
     /// Letters go to its search.
     pub fn stocking(&self) -> bool {

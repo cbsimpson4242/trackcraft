@@ -10,7 +10,6 @@
 //!
 //! While the song plays the port is a part of its output, so that a preview can
 //! begin exactly on a beat. Otherwise it has a place of its own on the device.
-#![cfg_attr(not(test), allow(dead_code))] // Classic has no previews.
 use super::{deck::after_lap, performance::Clock, *};
 use session::launcher::Quantum;
 use std::sync::Mutex;

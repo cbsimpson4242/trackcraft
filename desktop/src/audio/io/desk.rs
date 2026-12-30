@@ -4,7 +4,7 @@
 //! sent to. The mixing thread fills them behind the master, the taps of
 //! recordings and the meters, so nothing of it is ever part of the mix.
 use super::{
-    bay::{self, Bay, Crane, Print},
+    bay::{self, Bay, Crane},
     rig::Holes,
     *,
 };
@@ -75,18 +75,13 @@ impl Desk {
     pub fn part_cue(&mut self) {
         self.feeds.extend([Feed::Cue, Feed::Blend]);
     }
-    /// For a shared device, with the hardware that hangs on it. What is only a
-    /// preview goes where the cue goes, whatever its outputs are.
+    /// For a shared device, with the hardware that hangs on it.
     fn shared(s: &Session, rig: &Rig, rate: u32, roll: &takes::Roll) -> Result<Self> {
         let print = roll.print.as_deref();
         let mut desk = Self::plain(s);
-        if roll.phones.preview {
-            desk.feeds = vec![Feed::Cue];
-        } else {
-            desk.fold = false;
-            desk.part_cue();
-            desk.feeds.extend(desk.ports.iter().map(|j| Feed::Port(*j)));
-        }
+        desk.fold = false;
+        desk.part_cue();
+        desk.feeds.extend(desk.ports.iter().map(|j| Feed::Port(*j)));
         if wired(s) {
             let (crane, holes) = bay::connect(s, rig, rate, &desk.stats, print)?;
             desk.feeds.extend(crane.bay.feeds());
@@ -314,10 +309,5 @@ impl Playback {
         let holes = std::mem::take(&mut p.desk.holes);
         p.plug = Some(rig.play(speaker, feeds, true, holes)?);
         Ok(p)
-    }
-    /// Its place on the device, for whoever has to tell it from others.
-    #[cfg(test)]
-    pub(in crate::audio) fn plug(&self) -> Option<&rig::Plug> {
-        self.plug.as_ref()
     }
 }

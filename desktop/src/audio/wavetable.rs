@@ -24,7 +24,6 @@ use std::{
 };
 
 mod cut;
-#[allow(unused_imports)] // Classic cuts none.
 pub use cut::{cut, CYCLES};
 
 /// Most cycles of a table.
@@ -142,16 +141,6 @@ impl Own {
         all.take(self.size())
             .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32767.)
             .collect()
-    }
-    /// A place in a cycle by the shares of both ways, for drawing.
-    pub fn look(&self, cycle: usize, t: f32) -> f32 {
-        let bytes = self.data.bytes().unwrap_or_default();
-        let at = (t.rem_euclid(1.) * self.size() as f32) as usize % self.size().max(1);
-        let at = (cycle * self.size() + at) * 2;
-        match bytes.get(at..at + 2) {
-            Some(b) => i16::from_le_bytes([b[0], b[1]]) as f32 / 32767.,
-            None => 0.,
-        }
     }
     /// What plays it. None if it is damaged.
     pub fn table(&self) -> Option<Arc<Table>> {

@@ -51,9 +51,6 @@ fn step<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
 
 impl Studio {
     pub(in crate::studio) fn open_sync(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         (self.sync.open, self.sync.midi) = (true, false);
         self.status = "Sync   •   F1 returns to Session".into();

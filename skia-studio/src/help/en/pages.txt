@@ -286,14 +286,6 @@ This is an experiment. There is no public description of these files, so what is
 A set only names its audio. It is looked for in the folder of the set and below, and nowhere else. If something is missing, let the other program gather all files of the set into its folder first, and open that one. A clip whose audio is not found is left out, and “Results” says which.
 ! file.browse file.results
 
-# page.library
-title: File library
-see: page.browser, page.files, page.exchange, page.sampler
-A plain list of samples, MIDI files and projects from folders that you choose, with a search over their names. It is reached through the [panel.palette|palette] only. For everyday work use the [page.browser|browser], which finds all of this and presets and devices as well.
-Add a folder, then type into the search field. Choose a file and press “Preview” to hear up to 30 seconds of it. The preview of a project leaves its plug-ins out. “Load” opens a project in a tab, and adds anything else as a track.
-The list takes up to 50,000 files from up to 32 folders. The folders and favorites that it had are in the browser, too.
-! library.close
-
 # page.cue
 title: Crossfader and cue
 see: page.audio-monitors, page.mixer, page.buses, page.launcher, page.automation

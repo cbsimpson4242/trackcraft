@@ -20,9 +20,10 @@ mod shelf_tests;
 mod tests;
 #[cfg(test)]
 mod usual_tests;
-pub use scan::{Index, List, Wish};
-#[allow(unused_imports)] // Only the newer editor draws them.
-pub use sketch::{Line, Sketch, Sort};
+#[cfg(test)]
+pub use scan::List;
+pub use scan::{Index, Wish};
+pub use sketch::{Sketch, Sort};
 
 /// Whether a file is still the same: its time in nanoseconds, and its size.
 pub type Stamp = (u64, u64);

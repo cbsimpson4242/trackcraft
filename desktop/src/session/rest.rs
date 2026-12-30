@@ -397,7 +397,6 @@ impl Track {
 impl Session {
     /// Whether a hosted plug-in is deactivated, by itself or with anything that
     /// it is in.
-    #[allow(dead_code)] // Classic hosts no plug-ins.
     pub fn plugin_rests(&self, seat: hosted::Seat) -> bool {
         use hosted::Spot;
         match (seat.owner.host(), seat.spot) {

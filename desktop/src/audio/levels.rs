@@ -2,7 +2,6 @@
 //! What the mixer view shows beyond peaks: average levels of every track and
 //! bus, and the loudness and true peak of the mix. The renderer measures them
 //! block by block, ahead of the queue. The audio callback has no part in it.
-#![allow(dead_code)] // Classic shows peaks only.
 use super::{
     cells::Row,
     routing::{Router, MAX_BUSES},

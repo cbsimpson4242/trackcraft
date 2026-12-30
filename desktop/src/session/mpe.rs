@@ -135,16 +135,6 @@ impl Zones {
             _ => 0..=15,
         }
     }
-    pub fn describe(&self) -> String {
-        let zone = |name: &str, z: Option<Zone>| z.map(|z| format!("{name} {}", z.members));
-        let zones = [zone("Lower", self.lower), zone("Upper", self.upper)];
-        let zones: Vec<_> = zones.into_iter().flatten().collect();
-        match (zones.is_empty(), self.each) {
-            (false, _) => zones.join(" + "),
-            (true, 0) => "Off".into(),
-            (true, n) => format!("Channel per note ±{n}"),
-        }
-    }
 }
 
 /// Cents, pressure and timbre, in the units of their lanes.
@@ -365,6 +355,7 @@ impl Resolver {
         true
     }
     /// The port went away, and whatever it held is let go.
+    #[cfg(test)]
     pub fn release(&mut self, mut sink: impl FnMut(LiveMidi)) {
         for (channel, key) in self.held.drain(..) {
             sink(LiveMidi::Off { channel, key });

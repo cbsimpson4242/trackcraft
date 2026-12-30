@@ -684,12 +684,6 @@ impl Trail {
             self.all.push((tick, value));
         }
     }
-    pub fn is_empty(&self) -> bool {
-        self.all.is_empty()
-    }
-    pub fn last(&self) -> Option<i16> {
-        self.all.last().map(|p| p.1)
-    }
     /// The curve over a note of this length, thinned.
     pub fn curve(&self, lane: Lane, len: u32) -> Vec<Point> {
         let len = len.max(1) as f64;

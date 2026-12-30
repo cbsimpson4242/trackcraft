@@ -918,7 +918,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         let mut file = reel.files[0].tape.file()?;
         file.seek(SeekFrom::Start(0))?;
         let mut data = vec![];
-        file.read_to_end(&mut data)?;
+        std::io::Read::read_to_end(&mut file, &mut data)?;
         let words = data.as_chunks::<4>().0.iter();
         take.rest.extend(words.map(|b| u32::from_le_bytes(*b)));
     }

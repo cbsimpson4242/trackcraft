@@ -161,6 +161,7 @@ impl Side {
         whole.or_else(|| (0..MOST as u8).map(Jack::Mono).find(same))
     }
     /// Its name, or its numbers.
+    #[cfg(test)]
     pub fn name(&self, jack: Jack) -> String {
         self.named(jack).unwrap_or_else(|| jack.label())
     }

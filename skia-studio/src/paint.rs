@@ -70,7 +70,7 @@ fn stroke(c: u32, w: f32) -> Paint {
         .set_stroke_cap(Cap::Round);
     p
 }
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 impl Draw<'_> {
     pub fn hit(&mut self, action: Action, x: f32, y: f32, w: f32, h: f32) {
         if w > 0. && h > 0. {

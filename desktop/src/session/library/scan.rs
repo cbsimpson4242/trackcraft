@@ -82,6 +82,7 @@ enum Order {
     Places(Places),
     Book(Arc<Book>),
     /// Read all folders again.
+    #[cfg(test)]
     Again,
     /// These files were written by the program itself.
     Look(Vec<PathBuf>),
@@ -130,6 +131,7 @@ impl Library {
     pub fn book(&self, book: Arc<Book>) {
         let _ = self.orders.send(Order::Book(book));
     }
+    #[cfg(test)]
     pub fn again(&self) {
         let _ = self.orders.send(Order::Again);
     }
@@ -388,6 +390,7 @@ impl Keeper {
                     self.walk();
                 }
                 Order::Book(b) => self.note(b),
+                #[cfg(test)]
                 Order::Again => {
                     self.dirs.clear();
                     self.locate();

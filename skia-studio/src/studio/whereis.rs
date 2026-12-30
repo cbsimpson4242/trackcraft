@@ -308,7 +308,7 @@ fn rest(place: Context) -> Is {
         Context::Assigning => Text("Drag the handle of the modulator onto the control"),
         Context::Board => Text("Click, drag or right-click in the window for drawn curves"),
         Context::ZoneMap | Context::Sample => Text("Click and drag in the picture of the sample or the zones"),
-        Context::Library | Context::Sheet(_) => Text("The controls of its page"),
+        Context::Sheet(_) => Text("The controls of its page"),
     }
 }
 fn read(is: &Is, lowers: bool) -> Spot {

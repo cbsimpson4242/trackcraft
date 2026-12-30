@@ -330,7 +330,6 @@ pub struct Sound {
     pad: usize,
     /// Which of its samples.
     take: usize,
-    seed: u32,
     at: u64,
     pitch: f32,
     /// The same as it was looked at last.
@@ -388,7 +387,6 @@ impl Voice for Sound {
         Self {
             pad,
             take: s.part as usize,
-            seed: s.seed,
             at: 0,
             pitch: s.key as f32,
             base: 0.,

@@ -12,7 +12,6 @@
 //! - `volts` has the voltages that devices send to gear, and `claims` says who
 //!   uses which channel.
 //! - `loopback` measures a round trip.
-#![allow(dead_code)] // Classic opens its own streams and has none of this.
 use super::*;
 use std::collections::BTreeMap;
 

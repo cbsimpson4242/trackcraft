@@ -46,6 +46,7 @@ impl Session {
     /// shared with clips elsewhere stay as they are there. Where curves go along
     /// with clips, all curves of these tracks turn around over the same time,
     /// and those of buses and the project with everything.
+    #[cfg(test)]
     pub fn turned_range(
         &self,
         range: (u64, u64),

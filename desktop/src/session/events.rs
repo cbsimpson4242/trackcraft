@@ -27,7 +27,6 @@
 //! `Track::laid` gives every event as a plain stretch, which knows the clip it
 //! is from through its `Over`. A launched clip plays its reel directly. Both go
 //! through `Reel::each`, the one place that knows which event sounds when.
-#![allow(dead_code)] // Classic plays events but does not edit them.
 use super::*;
 mod carry;
 mod edit;

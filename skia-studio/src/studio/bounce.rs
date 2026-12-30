@@ -840,9 +840,6 @@ impl Studio {
 
     pub fn open_bounce(&mut self) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
-        if self.library_active() {
-            self.library_close()?;
-        }
         // Slots and buses lose the focus to the page, and are still meant.
         let (focus, bus) = (self.bounce_focus(), self.bounce_bus());
         let about = (focus == From::Slots || bus.is_some()).then_some((focus, bus));

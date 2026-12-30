@@ -176,7 +176,6 @@ const NAMES: [&str; 12] = [
 /// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     window(d, v, w, h);
-    fingers::carried(d, v, w);
     radial::ring(d, v, w, h);
     fingers::glass(d, v, |d| window(d, v, w, h));
 }

@@ -5,7 +5,7 @@
 use super::{
     preset::{
         content::Content,
-        rack::{Rack, Voice, Which},
+        rack::{Rack, Voice},
         Kind,
     },
     *,
@@ -182,7 +182,9 @@ impl Thing {
         Ok(Content::Rack(kind, Box::new(rack)))
     }
     /// The part of a rack that it is, for a list of devices.
-    pub fn which(self) -> Which {
+    #[cfg(test)]
+    pub fn which(self) -> super::preset::rack::Which {
+        use super::preset::rack::Which;
         match self {
             Self::Module(..) | Self::Row(_) | Self::NoteRow(_) => Which::All,
             Self::Instrument(..) => Which::Voice,

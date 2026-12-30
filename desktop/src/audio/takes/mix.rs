@@ -21,9 +21,11 @@ const FAINT: f32 = 1e-5;
 /// A finished file.
 pub struct Done {
     pub path: PathBuf,
-    /// The first performance frame in it, and how many there are.
-    pub start: u64,
+    /// How many frames there are in it.
     pub frames: u64,
+    /// The first performance frame in it.
+    #[cfg(test)]
+    pub start: u64,
     /// Silence at the start that the file does not have.
     pub skipped: u64,
     /// The same sound for the project, which holds up to 24 hours.
@@ -31,7 +33,6 @@ pub struct Done {
     /// Where silence stands in for what the disk was too slow for, counted
     /// from the start.
     pub holes: Vec<(u64, u64)>,
-    pub report: mastering::Report,
 }
 impl Mix {
     /// Get ready to record what the master of a playback gives to a file in
@@ -95,7 +96,7 @@ impl Mix {
         }
         let dir = kept.parent().unwrap_or(Path::new("."));
         let path = unused(dir, &self.title, spec.format.extension())?;
-        let report = mastering::write(&path, spec, heard - skipped, progress, |out| {
+        mastering::write(&path, spec, heard - skipped, progress, |out| {
             let mut file = session::decode::open(&kept)?.context("The recording is unreadable")?;
             let mut left = heard as usize * 2;
             let mut skip = skipped as usize * 2;
@@ -119,12 +120,12 @@ impl Mix {
         let holes = holes.filter(|h| h.0 < heard);
         Ok(Some(Done {
             path,
-            start,
             frames: heard,
+            #[cfg(test)]
+            start,
             skipped,
             tape: self.reel.files[0].tape.clone(),
             holes: holes.map(|(a, n)| (a, n.min(heard - a))).collect(),
-            report,
         }))
     }
 }

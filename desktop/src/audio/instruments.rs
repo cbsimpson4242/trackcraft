@@ -62,15 +62,17 @@ pub use groups::COUNT as GROUP_COUNT;
 pub use motion::Way;
 pub use params::{Group, Layout, Param, Unit};
 pub use parts::{
-    convert, draw as parts_picture, shows, unfold, Converted, Unfolded, STACKED, TABLED,
+    draw as parts_picture, shows, unfold, STACKED, TABLED,
 };
+#[cfg(test)]
+pub use parts::Unfolded;
 pub use pieces::Pick;
 pub use presets::factory;
 pub use worth::VALUES;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
 pub use voices::{
-    still, Act, Curve, Curves, Event, Host, Lane, Shape, LAST, MAX_STACK, MAX_VOICES,
+    still, Act, Curve, Event, Host, Lane, Shape, LAST, MAX_STACK, MAX_VOICES,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -662,6 +664,7 @@ impl Program {
     }
     /// Turn one parameter while voices play. Allocates nothing, except for a
     /// wavetable that nothing has used yet.
+    #[cfg(test)]
     pub fn set(&mut self, i: usize, value: f32) {
         let Some(kind) = self.kind else { return };
         if let Some(x) = self.values.get_mut(i) {
@@ -1006,6 +1009,7 @@ pub fn room(p: &Patch) -> (usize, usize) {
 }
 
 /// Ids and settings for tools that list or automate parameters.
+#[cfg(test)]
 pub fn list(patch: &Patch) -> impl Iterator<Item = (String, &'static Param, f32)> + '_ {
     let layout = patch.kind.layout();
     (0..layout.len()).map(move |i| (layout.id(i), layout.param(i), patch.values[i]))

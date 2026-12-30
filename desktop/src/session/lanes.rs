@@ -19,7 +19,6 @@ pub mod stretch;
 mod along_tests;
 #[cfg(test)]
 mod tests;
-#[allow(unused_imports)]
 pub use carry::{rest, Bundle, Went};
 pub use along::Turn as Reshape;
 pub(in crate::session) use along::placed;

@@ -963,7 +963,7 @@ fn text_fields_keep_every_key_they_need() -> Result<()> {
         .map
         .bind(index("transport.play"), chord("Y"), false, Clash::Ask)?;
     assert_eq!(a.resolve(chord("Y")).map(id), Some("transport.play"));
-    a.library_open(2)?;
+    a.track_name_open()?;
     assert!(a.typing());
     for k in every_key() {
         for bits in 0..8 {
@@ -1811,12 +1811,6 @@ pub fn every_page(look: &mut dyn FnMut(&mut Studio)) -> Result<()> {
     a.open_modulators()?;
     a.refresh_tools(740.);
     look(&mut a);
-    for mode in 2..=3 {
-        let mut a = fresh()?;
-        a.library_open(mode)?;
-        a.refresh_tools(740.);
-        look(&mut a);
-    }
     let dir = tempfile::tempdir()?;
     for i in 0..12 {
         std::fs::create_dir(dir.path().join(format!("{i}")))?;
@@ -1857,11 +1851,10 @@ fn describe_every_control() -> Result<()> {
         assert!(registry().find(id.unwrap()).is_some(), "{part:?}");
     }
     for c in controls::all() {
-        // The library page is covered by its own tests, which have a folder.
-        // The last two draw their own controls, which are looked at there, and
+        // The first two draw their own controls, which are looked at there, and
         // so are the parts of a device's graph.
         // Those of plug-ins have tests that bring one along.
-        let own = matches!(c.sheet, Library | Automation | Audio | Hosted)
+        let own = matches!(c.sheet, Automation | Audio | Hosted)
             || c.label == "Root key"
             || (c.sheet, c.group) == (Sound, "Graph")
             || (c.sheet, c.group) == (Patch, "Canvas");
@@ -1887,7 +1880,7 @@ fn palette_finds(mut a: Studio) -> Result<usize> {
             continue;
         };
         // Quality shows with lossy formats and Root key with samplers.
-        if sheet == Sheet::Library || matches!(label, "Quality" | "Root key") {
+        if matches!(label, "Quality" | "Root key") {
             continue;
         }
         // These come with an instrument, and have a test of their own.

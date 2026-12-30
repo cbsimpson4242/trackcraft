@@ -371,12 +371,6 @@ impl Reel {
     pub fn acting(&self) -> bool {
         self.list.as_ref().is_some_and(List::acting)
     }
-    /// Whether it matters to it where in the song it plays.
-    pub fn fills(&self) -> bool {
-        use Occurrence::{Fill, NotFill};
-        let fills = |e: &Clip| matches!(e.acts().occurrence, Fill | NotFill);
-        self.acting() && self.list().iter().any(fills)
-    }
     /// What `each` finds once the operators have been asked. Takes nothing from
     /// the heap.
     pub fn each_heard<E>(

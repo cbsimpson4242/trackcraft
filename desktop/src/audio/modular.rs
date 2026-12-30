@@ -19,7 +19,6 @@
 //! somewhere along it. The nodes of a loop take turns frame by frame, so its
 //! delay is exactly one sample and results never depend on block size. "Line
 //! in" and "Line out" close longer loops in the same way.
-#![allow(dead_code, unused_imports)] // Classic loads patches but does not edit them.
 use super::{curves::Ways, wavetable::Own};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -47,17 +46,19 @@ pub(super) mod tests;
 pub(super) mod tuner;
 /// A lane of a held note that moves.
 pub use super::notes::Touch as Move;
-pub use engine::{Engine, Keys, Said, Saying, Touch};
+pub use engine::{Engine, Said, Saying, Touch};
 pub use factory::{effect as preset_is_effect, notes as preset_is_notes, PRESETS};
 #[cfg(test)]
 use kinds::Info;
 pub use kinds::{Family, Kind, Normal, Port, Signal, FEW, POINT, POINTS, STEPS, STEP_HEAD, TABLES};
 pub use many::Many;
-pub use remarks::{Frame as Region, Note as Remark, MAX_REMARKS, MAX_TEXT};
+pub use remarks::{Frame as Region, Note as Remark, MAX_TEXT};
 pub use run::{curve, rough, sixteen, spoken};
 pub use sample::{Sample, MAX_SECONDS};
 pub use spec::{key_name, Spec, Unit};
-pub use tap::{spectrum, Picture, Tap, Trace, PICTURES, TRACE, WIDE};
+pub use tap::{spectrum, Picture, Tap, Trace, PICTURES, TRACE};
+#[cfg(test)]
+pub use tap::WIDE;
 pub use tuner::nearest as tuned;
 
 pub const MAX_NODES: usize = 512;
@@ -78,8 +79,10 @@ pub const MAX_NAME: usize = 24;
 /// Farthest node position in grid units, in every direction.
 pub const MAX_PLACE: i16 = 8000;
 const MAX_INS: usize = 9;
+#[cfg(test)]
 const MAX_OUTS: usize = 8;
 /// The longest settings are those of a drawn curve.
+#[cfg(test)]
 const MAX_PARAMS: usize = 6 + 1 + POINTS * POINT + 3;
 const MAX_FILE: usize = 32 << 20;
 

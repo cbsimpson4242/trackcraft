@@ -270,6 +270,7 @@ pub enum Command {
 pub type Opening = Option<(Option<usize>, usize)>;
 
 impl Playback {
+    #[allow(dead_code)] // Only Classic plays without a shared device.
     pub fn configured(s: &Session, start: u64, cycle: bool, config: &AudioConfig) -> Result<Self> {
         Self::opened(s, start, cycle, config, None)
     }
@@ -315,7 +316,6 @@ impl Playback {
     }
     /// Launch a slot on the tracks from one to another that have it, or stop
     /// what is launched there, or give them back. They all go together.
-    #[allow(dead_code)] // Classic has no folders in its grid.
     pub fn among(&self, tracks: (usize, usize), slot: Option<usize>, stop: bool) -> Result<()> {
         let any = |j: usize| (tracks.0..=tracks.1).any(|i| self.filled(Some(i), j));
         ensure!(slot.is_none_or(any), "Empty slots");
@@ -368,24 +368,7 @@ impl Playback {
         let bank = Bank::new(track, Some(old), new, s)?;
         self.install(track, new, bank)
     }
-    /// The same with one slot that plays from a recording in progress.
-    #[allow(dead_code)] // Skia Studio records to another kind of file.
-    pub fn bank_take(
-        &self,
-        track: usize,
-        t: &session::Track,
-        slot: usize,
-        path: &Path,
-        skip: i64,
-        s: &Session,
-    ) -> Result<()> {
-        let clip = t.lane.launched(slot).context("Empty slot")?;
-        let mut bank = Bank::new(track, Some(t), t, s)?;
-        bank.take = Some(Take::open(path, slot, clip.offset, skip)?);
-        self.install(track, t, bank)
-    }
     /// The same for a recording that is a scratch file of its own.
-    #[allow(dead_code)] // Classic writes another kind.
     pub fn bank_tape(
         &self,
         track: usize,
@@ -442,7 +425,6 @@ impl Playback {
             rate: self.rate,
             start: self.start,
             intro: self.intro,
-            end: self.end,
             lap: self.lap(),
         }
     }
@@ -475,7 +457,6 @@ pub struct Clock {
     rate: u32,
     pub start: u64,
     intro: u64,
-    pub end: u64,
     pub lap: Option<Lap>,
 }
 impl Clock {
@@ -495,7 +476,6 @@ impl Clock {
         Some(self.start as f64 + frames - self.intro as f64)
     }
     /// The same frame, and when it is at the speakers, as the device tells.
-    #[allow(dead_code)]
     pub fn heard(&self) -> Option<Heard> {
         let (frames, at, call) = self.stats.pulse.read_call()?;
         let (rate, own) = (self.rate as f64, RATE as f64);
@@ -508,7 +488,6 @@ impl Clock {
         })
     }
     /// Seconds of sound that the device has got already, but not played.
-    #[allow(dead_code)]
     pub fn ahead(&self) -> f64 {
         let call = self.stats.pulse.read_call();
         call.map_or(0., |(_, _, c)| c.ahead as f64 / self.rate as f64)
@@ -528,17 +507,11 @@ impl Clock {
         // A device that stopped asking does not run on for long.
         Some((frame + (ahead.min(0.25) - behind) * RATE as f64).max(self.start as f64))
     }
-    pub fn done(&self) -> bool {
-        self.stats.finished.load(Relaxed) || self.stats.failed.load(Relaxed)
-    }
     /// Performance frames that the device has taken. Before the start during a
     /// count-in, as far as that can be told.
     pub(super) fn performed(&self) -> u64 {
         let taken = elapsed(self.stats.frames.load(Relaxed), self.rate, RATE);
         (self.start + taken).saturating_sub(self.intro)
-    }
-    pub(super) fn rate(&self) -> u32 {
-        self.rate
     }
     /// The frame of the output at which a performance frame is heard.
     pub(super) fn output_frame(&self, frame: u64) -> u64 {
@@ -552,12 +525,6 @@ impl Clock {
     }
 }
 impl Recording {
-    /// Timeline frames received by some moment near now.
-    pub fn taken_at(&self, at: std::time::Instant) -> Option<f64> {
-        let (frames, then) = self.stats.pulse.read()?;
-        let ahead = at.saturating_duration_since(then).as_secs_f64().min(0.25);
-        Some(frames as f64 * RATE as f64 / self.rate as f64 + ahead * RATE as f64)
-    }
 }
 
 /// Tells tracks which lap of the loop a span belongs to.
@@ -662,6 +629,7 @@ impl Graph {
             self.cursor.seek(at as i64).unwrap();
         }
     }
+    #[cfg(test)]
     pub(super) fn queue(
         &mut self,
         track: Option<usize>,

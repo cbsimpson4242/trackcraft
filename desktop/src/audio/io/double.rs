@@ -203,7 +203,7 @@ impl System for Double {
         Ok(Open {
             output: Some(shape(outs)),
             input: (ins > 0).then(|| shape(ins)),
-            hold: Box::new(Hold(self.0.clone())),
+            _hold: Box::new(Hold(self.0.clone())),
         })
     }
     fn transport(&self) -> Option<(bool, u64)> {

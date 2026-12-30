@@ -3,7 +3,6 @@
 //! shaped fades. Nothing here touches samples on disk. Positions are media
 //! frames, like fades, so they stay with the material through trims, moves and
 //! splits.
-#![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 
 /// +36 dB.

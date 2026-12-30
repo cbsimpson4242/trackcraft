@@ -8,7 +8,7 @@
 use super::{
     spectrum::{Sizes, Sound},
     split::{Chain, PARTS},
-    Quality, Stem, Ways,
+    Quality, Ways,
 };
 use crate::session::{stretch::Progress, Media};
 use anyhow::{bail, Result};
@@ -152,7 +152,3 @@ pub fn mono(media: &Media, (from, to): (u64, u64)) -> Result<bool> {
     Ok(apart <= both * 1e-5)
 }
 
-/// The place of a stem among those of a split.
-pub fn index(ways: Ways, stem: Stem) -> Option<usize> {
-    ways.stems().iter().position(|s| *s == stem)
-}

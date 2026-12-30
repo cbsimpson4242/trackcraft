@@ -747,6 +747,7 @@ impl Track {
     /// This track with `len` frames of a recording behind its own audio.
     /// Existing clips keep their place. `skip` is where the part starts in the
     /// file. Frames the file does not have are silent.
+    #[cfg(test)]
     pub fn append_take(&self, path: &Path, skip: i64, len: u64) -> Result<Self> {
         ensure!(!self.takes_notes(), "This track records notes");
         let found = wave::open(path).context("Unexpected take format")?;
@@ -988,6 +989,7 @@ impl Session {
         self.put_slot(track, slot, Some(clip))
     }
     /// Add notes to a track that keeps its length, as after an overdub.
+    #[cfg(test)]
     pub fn add_notes(&mut self, track: usize, notes: &[Note]) -> Result<()> {
         let t = self.tracks.get(track).context("Choose a track")?;
         let (voice, swing) = (t.lane.voice, t.lane.swing);
@@ -1396,11 +1398,13 @@ impl Heard {
 
 impl Session {
     /// Print heard launches into the arrangement up to `end`.
+    #[allow(dead_code)] // Only Classic, which writes no curves then.
     pub fn capture(&mut self, events: &[Launch], end: u64) -> Result<()> {
         self.capture_laps(events, end, false)
     }
     /// The same for a performance over a looping arrangement when `cycle` is
     /// set. Frames then count on across laps, and every lap is written out.
+    #[allow(dead_code)] // Only Classic, which writes no curves then.
     pub fn capture_laps(&mut self, events: &[Launch], end: u64, cycle: bool) -> Result<()> {
         self.capture_written(events, end, cycle, &[])
     }

@@ -633,5 +633,4 @@ impl Studio {
 pub(in crate::studio) fn note_at(l: &Lane, id: u16) -> Option<usize> {
     auto::note_ids(l).iter().position(|x| *x == id)
 }
-#[allow(unused_imports)]
 pub(super) use notes::locate;

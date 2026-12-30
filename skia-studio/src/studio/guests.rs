@@ -676,7 +676,7 @@ impl Studio {
             "{} takes no exclusive messages",
             i.label
         );
-        self.library_open(7)
+        self.message_open()
     }
     pub(super) fn guest_send(&mut self, uid: u64, text: &str) -> Result<()> {
         let message = message_of(text)?;

@@ -360,9 +360,6 @@ impl Lease {
         }
         .with(plugin.instrument)
     }
-    pub fn tail(&self) -> u32 {
-        self.of.tail.load(Relaxed)
-    }
     /// Adds values that were set by hand. True if there were any.
     pub fn wishes(&self, sets: &mut Vec<(u32, f64)>) -> bool {
         if !self.of.wished.load(Acquire) {
@@ -615,6 +612,7 @@ impl Instance {
         }
     }
     /// Frames of delay as of the last block.
+    #[cfg(test)]
     pub fn latency(&self) -> u32 {
         self.latency.load(Relaxed)
     }
@@ -807,6 +805,7 @@ impl Instance {
         }
     }
     /// Whether it runs inside of the program.
+    #[cfg(test)]
     pub fn inside(&self) -> bool {
         locked(&self.home).as_ref().is_some_and(|h| h.0.is_inside())
     }

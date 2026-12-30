@@ -163,7 +163,6 @@ impl Studio {
             }
             Device(device::Part::Row | device::Part::Open(_)) => What::List(View::Devices),
             Auto(envelope::Part::Pick(_)) => What::List(View::Settings),
-            Tool(_) if self.touch_lists() => What::List(View::Pages),
             Action::Help(help::Part::Panel | help::Part::Link(_) | help::Part::Row(_)) => {
                 What::List(View::Help)
             }
@@ -210,10 +209,6 @@ impl Studio {
             a if button(a) => What::Button,
             _ => What::Tool(View::None),
         }
-    }
-    /// The page of tools has more of them than it shows.
-    fn touch_lists(&self) -> bool {
-        self.library_active()
     }
 }
 /// It only does something when it is let go.

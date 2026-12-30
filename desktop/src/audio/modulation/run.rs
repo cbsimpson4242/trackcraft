@@ -599,9 +599,6 @@ impl Cells {
     pub fn stir(&mut self) {
         self.still.fill(false);
     }
-    pub fn settings(&self, u: &Unit) -> &[f32] {
-        &self.plain[u.first..u.first + u.count]
-    }
     /// Put the settings of a unit where their knobs and routes have them.
     #[inline]
     fn settle(&mut self, plan: &Plan, n: usize) {
@@ -896,6 +893,7 @@ impl Scope {
         }
     }
     /// Outputs of a modulator by its place in the project's list.
+    #[cfg(test)]
     pub fn read(&self, place: usize) -> [f32; 2] {
         let all = self.all(place);
         [all[0], all[1]]

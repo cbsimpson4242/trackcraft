@@ -4,7 +4,7 @@
 use super::{
     edits::{title, New, Place, Where},
     page::Knob,
-    tree::{note_at, Family, Row},
+    tree::{Family, Row},
     *,
 };
 use crate::{
@@ -675,9 +675,5 @@ impl Studio {
             self.nest.scroll = self.nest.scroll.clamp(low, at);
         }
         self.nest.scroll = self.nest.scroll.min(rows.len().saturating_sub(fits));
-    }
-    #[allow(dead_code)] // Only tests ask.
-    pub(in crate::studio) fn note_place(&self, id: u16) -> Option<usize> {
-        note_at(self.lane()?, id)
     }
 }

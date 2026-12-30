@@ -128,7 +128,6 @@ impl Studio {
     pub fn container_open(&self) -> bool {
         self.midi.inst.rack()
             && self.tab == Tab::Tools(3)
-            && !self.library_active()
             && self.control_page().is_none()
             && self.midi.fx.page.is_none()
             && !self.midi.expression

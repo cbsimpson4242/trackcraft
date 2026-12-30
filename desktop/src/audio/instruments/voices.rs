@@ -86,6 +86,7 @@ pub enum Act {
     /// Move one lane of a whole channel, on top of its notes.
     Channel(Lane, f32),
     /// Let go of every key.
+    #[cfg(test)]
     Release,
     /// Silence at once.
     Cut,
@@ -372,6 +373,7 @@ impl Allocator {
                     sink(h.serial, Order::Wheel(lane, value));
                 }
             }
+            #[cfg(test)]
             Act::Release => {
                 self.stack.clear();
                 self.down.clear();
@@ -736,7 +738,6 @@ pub struct Mods {
     pub pitch: f32,
     pub pressure: f32,
     pub timbre: f32,
-    pub velocity: f32,
     pub key: u8,
 }
 /// The part of a voice that differs between instruments.
@@ -1016,7 +1017,6 @@ impl Voice {
             pitch: self.key.middle() + a.middle() + d.middle() * bend + now[0],
             pressure: (b.middle() + e.middle()).clamp(0., 1.),
             timbre: (c.middle() + f.middle()).clamp(-1., 1.),
-            velocity: self.velocity,
             key: self.note,
         };
         let limit = |x: f32| x.clamp(-1., 1.);
@@ -1410,6 +1410,7 @@ impl Host {
     }
     /// Take events from before frame `now` in order, after a seek. Voices
     /// that still ring are played up to there.
+    #[cfg(test)]
     pub fn chase(&mut self, events: &[Event], now: u64) {
         self.catch_up(events, now, None);
     }

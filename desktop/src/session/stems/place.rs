@@ -259,14 +259,6 @@ impl Session {
 }
 
 impl Plan {
-    /// How many frames of audio are looked at.
-    pub fn frames(&self) -> u64 {
-        let own = |p: &Part| {
-            let (used, _) = needed(&p.heard, p.media.frames);
-            used.iter().map(|r| r.1 - r.0).sum::<u64>()
-        };
-        self.parts.iter().map(own).sum()
-    }
     /// What to call it: the name of its track, or how many there are.
     pub fn name(&self) -> String {
         match &self.parts[..] {

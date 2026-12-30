@@ -824,7 +824,7 @@ fn nobody_changes_the_tempo_lane_while_another_device_sets_the_tempo() -> Result
     a.rebuild()?;
     a.tempo_refresh();
     see(&mut a);
-    a.set_midi_input(session::MidiInput::start("Test".into(), std::io::empty())?);
+    a.set_midi_input(session::MidiInput::start(std::io::empty())?);
     a.follow_toggle()?;
     assert!(a.tempo_led());
     let song = Place::new(Owner::PROJECT, Param::Tempo);

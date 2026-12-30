@@ -170,7 +170,7 @@ let d = y.sin_cos().0 + z
 fn one() {}
 fn two() { x.tanh(); self.log("a message") }
 #[cfg(test)]
-#[allow(unused)]
+#[ignore]
 mod tests {
     x.tanh()
 }

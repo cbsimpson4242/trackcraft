@@ -184,6 +184,7 @@ impl ScaleFile {
 }
 
 /// Thousandths of a cent above the lowest key at which a key sounds.
+#[cfg(test)]
 pub fn pitch_of(d: &Device, key: u8) -> i64 {
     pitch_from(d, key, None)
 }

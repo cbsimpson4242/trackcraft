@@ -437,7 +437,7 @@ impl Studio {
     /// The instrument pages are in front, and there is something to show.
     pub fn inst(&self) -> Option<Shown<'_>> {
         let e = &self.midi.inst;
-        if !e.open || self.tab != Tab::Tools(3) || self.library_active() {
+        if !e.open || self.tab != Tab::Tools(3) {
             return None;
         }
         let t = self.now.session.tracks.get(self.now.track)?;

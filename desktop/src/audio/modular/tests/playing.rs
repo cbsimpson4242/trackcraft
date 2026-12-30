@@ -230,7 +230,8 @@ fn a_patch_grows_to_its_limits() {
     let now = std::time::Instant::now();
     let mut e = Engine::new(&p, 120).unwrap();
     // Sorting and preparing happen once for each edit.
-    assert!(now.elapsed().as_millis() < 1500, "{:?}", now.elapsed());
+    let took = now.elapsed();
+    assert!(took.as_millis() < 1500, "{took:?}");
     let mut x = [0.; 512];
     e.process(&mut x, &[(0, 72, 100), (0, 73, 100)], 0);
     assert!(peak(&x) > 0. && peak(&x) <= RAIL);

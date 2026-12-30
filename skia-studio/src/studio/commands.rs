@@ -94,7 +94,6 @@ pub enum Context {
     /// The sampler's zones over keys and velocities, and the sample of one.
     ZoneMap,
     Sample,
-    Library,
     /// Controls of one tool page.
     Sheet(Sheet),
     // Fixed keys of text fields and lists.
@@ -150,7 +149,6 @@ impl Context {
             Self::Assigning => "Assigning a modulator",
             Self::ZoneMap => "Zone map",
             Self::Sample => "Waveform of a sample",
-            Self::Library => "Library list",
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
@@ -197,7 +195,6 @@ impl Context {
             Self::Board => "Open the curve window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
-            Self::Library => "Open the library first",
             Self::Browser => "Open the browser first",
             Self::Start => "Open the start page first",
             Self::Stock => "Open the templates page first",
@@ -472,7 +469,6 @@ fn build(r: &mut Rows) {
     nested::all(r);
     canvas(r);
     modulators(r);
-    library(r);
     page_controls(r);
     fixed(r);
     ahead::writing(r);
@@ -658,7 +654,7 @@ fn files(r: &mut Rows) {
     r.add("file.cancel-exchange", &[], "Cancel import or export", "Stop the import or export that is running. Nothing changes", Call(Studio::exchange_cancel))
         .when(|a| (!a.exchange_pending()).then_some("No import or export is running"));
     r.add("file.library", &["Ctrl+B"], "Browser", "Find devices, presets, samples, clips and plug-ins in a panel beside the work", Call(Studio::browser_panel));
-    r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(|a| a.library_open(3)))
+    r.add("file.rename-project", &["Ctrl+Shift+F2"], "Rename project", "Change the project name. Save as then suggests it", Call(Studio::project_name_open))
         .when(prompts);
 }
 /// The browser and named presets. See `browser.rs`.
@@ -1206,11 +1202,11 @@ fn remotes(r: &mut Rows) {
     r.add("remote.page-up", &["Page Up"], "Previous page here", "Show the page before on the Remotes page", Call(|a| a.view_turn(-1))).repeats();
     r.add("remote.knob-later", &["Alt+Right"], "Move remote to next knob", "Change places with the knob behind it", Call(|a| a.remote_swap(1))).when(recording_or_live);
     r.add("remote.knob-earlier", &["Alt+Left"], "Move remote to previous knob", "Change places with the knob before it", Call(|a| a.remote_swap(-1))).when(recording_or_live);
-    r.add("remote.knob-name", &["Alt+Shift+R"], "Rename remote", "Give the chosen knob a name of its own", Call(|a| a.library_open(6))).when(recording_or_live);
+    r.add("remote.knob-name", &["Alt+Shift+R"], "Rename remote", "Give the chosen knob a name of its own", Call(|a| a.remote_name_open(true))).when(recording_or_live);
     r.add("remote.knob-clear", &["Delete"], "Clear remote", "Leave the chosen knob without a setting", Call(Studio::remote_clear)).when(recording_or_live);
     r.add("remote.page-add", &["Insert"], "Add remote page", "Add an empty page after this one", Call(Studio::remote_add)).when(recording_or_live);
     r.add("remote.page-copy", &["Shift+Insert"], "Duplicate remote page", "Add the same page once more after this one", Call(Studio::remote_double)).when(recording_or_live);
-    r.add("remote.page-name", &["Alt+R"], "Rename remote page", "Give the page another name", Call(|a| a.library_open(5))).when(recording_or_live);
+    r.add("remote.page-name", &["Alt+R"], "Rename remote page", "Give the page another name", Call(|a| a.remote_name_open(false))).when(recording_or_live);
     r.add("remote.page-tags", &["Alt+G"], "Tag remote page", "Give the page words that it is found by", Call(Studio::remote_tag_open)).when(recording_or_live);
     r.add("remote.page-later", &["Alt+Page Down"], "Move remote page back", "Put the page after the next one", Call(|a| a.remote_shift(1))).when(recording_or_live);
     r.add("remote.page-earlier", &["Alt+Page Up"], "Move remote page forward", "Put the page before the one before", Call(|a| a.remote_shift(-1))).when(recording_or_live);
@@ -2138,17 +2134,6 @@ fn modulators(r: &mut Rows) {
     key!("modulator.unassign", ["Delete", "Backspace"], "Stop modulating knob", "Take the route to the knob with the focus away", Sway::Unassign);
     key!("modulator.leave", ["Esc"], "Done assigning", "Let the knobs be turned again", Sway::Leave);
 }
-fn library(r: &mut Rows) {
-    r.section("Library", Context::Library, ANY);
-    r.add(
-        "library.close",
-        &["Esc"],
-        "Close library",
-        "Close the library and return to the page before",
-        Run::Call(|a| a.library_text("\u{1b}")),
-    )
-    .repeats();
-}
 /// The way back from the rows of controls to the canvas.
 fn rows_of_controls(r: &mut Rows) {
     let run = Run::Patch(Nodes::List);
@@ -2236,11 +2221,10 @@ fn sampler(r: &mut Rows) {
 /// Every named control on a tool page is an action too. None has a key until
 /// the user gives it one.
 fn page_controls(r: &mut Rows) {
-    // The library's own category continues here.
     let mut all: Vec<_> = controls::all().collect();
     let place = |c: &controls::Control| {
         let own = matches!(c.sheet, Sheet::Instrument | Sheet::Engine) || c.sheet == Sheet::Wires;
-        (c.sheet != Sheet::Library, c.sheet.page(), own)
+        (c.sheet.page(), own)
     };
     all.sort_by_key(place);
     let (mut fine, mut rows) = (false, false);
@@ -2255,7 +2239,6 @@ fn page_controls(r: &mut Rows) {
             continue;
         }
         let category = match c.sheet {
-            Sheet::Library => "Library",
             Sheet::Instrument => INSTRUMENT,
             Sheet::Engine => "Engine page",
             Sheet::Wires => "Audio device page",
@@ -2488,7 +2471,6 @@ impl Studio {
         let first = self.panel.tools.first().map(|t| t.group);
         Some(match page {
             0 if self.panel.browser.is_some() => Sheet::Files,
-            0 if self.library_active() => Sheet::Library,
             0 if self.exchange.active => Sheet::Exchange,
             0 if self.mastering.active => Sheet::Master,
             0 if self.front.open || self.stock.open => return None,
@@ -2559,7 +2541,7 @@ impl Studio {
         if self.patch_typing() {
             return vec![Context::Modules, Context::Global];
         }
-        if self.entering() || self.library_typing() {
+        if self.entering() {
             return vec![Context::Text, Context::Global];
         }
         if self.choosing() {
@@ -2608,7 +2590,6 @@ impl Studio {
             _ if self.stock_shown() => Some(Context::Stock),
             _ if self.tree_ready() => Some(Context::Tree),
             _ if self.rows_ready() => Some(Context::Rows),
-            _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.events_shown() => Some(Context::Events),
             Page::Notes if self.wave_ready() => Some(Context::Audio),
@@ -2672,7 +2653,7 @@ impl Studio {
             None => {
                 self.commenting()
                     || self.entering()
-                    || self.library_typing()
+                    || self.patch_typing()
                     || self.choosing()
                     || self.browsing()
                     || self.starting()
@@ -2699,7 +2680,7 @@ impl Studio {
         if self.browsing() {
             return self.browser_type(text);
         }
-        if self.choosing() && !self.library_typing() {
+        if self.choosing() && !self.patch_typing() {
             return self.choose_text(text);
         }
         if self.starting() {
@@ -2710,7 +2691,10 @@ impl Studio {
             self.stock_type(text);
             return Ok(());
         }
-        self.library_text(text)
+        if self.patch_typing() {
+            self.patch_text(text);
+        }
+        Ok(())
     }
     /// The action a key runs on the page now on show.
     pub(super) fn resolve(&self, chord: Chord) -> Option<usize> {
@@ -2804,8 +2788,6 @@ impl Studio {
                 self.grid_key(k, repeat)
             }
             Run::Text(t) if self.entering() => self.entry_key(t),
-            Run::Text(entry::ADD) => self.library_text("\n"),
-            Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
             _ => self.perform(i),
         }
@@ -3140,12 +3122,8 @@ impl Studio {
         if self.sheet() == Some(sheet) {
             return Ok(());
         }
-        if self.library_active() {
-            self.library_close()?;
-        }
         match sheet {
             Sheet::Files => self.action(Browse)?,
-            Sheet::Library => self.library_open(0)?,
             Sheet::Master => self.open_mastering()?,
             Sheet::Exchange => self.open_exchange()?,
             Sheet::Engine => self.open_engine()?,

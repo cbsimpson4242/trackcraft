@@ -4,7 +4,6 @@
 //! append-only scratch file, so rendering part of a clip again writes only that
 //! part, and earlier revisions keep reading what they always did. Projects
 //! still store each track as one plain WAV file.
-#![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 use std::{
     os::unix::fs::FileExt,
@@ -160,6 +159,7 @@ impl Media {
         Ok(())
     }
     /// The same audio as one WAV file, for programs that need a file.
+    #[allow(dead_code)] // Only Classic prints an effect on its own.
     pub(super) fn flat(self: &Arc<Self>) -> Result<Arc<Self>> {
         if self.layout.pieces.is_empty() {
             return Ok(self.clone());

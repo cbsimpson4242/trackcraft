@@ -1096,9 +1096,6 @@ impl Studio {
     // -------------------------------------------------------------- the page
 
     pub fn open_audio(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.wires.open = true;
         self.gone_learn();

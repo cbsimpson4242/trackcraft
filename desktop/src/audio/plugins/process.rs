@@ -25,7 +25,6 @@ pub enum Apart {
     /// The program itself, which ends with it.
     Inside,
 }
-#[allow(dead_code)] // Classic follows them, and has no page to choose them on.
 impl Apart {
     pub const ALL: [Self; 5] = [
         Self::Own,
@@ -69,7 +68,6 @@ const RULES: &str = "plugin-processes.json";
 pub(super) fn name(p: &Plugin) -> String {
     format!("{}|{}", p.id, p.path.display())
 }
-#[allow(dead_code)]
 impl Rules {
     /// Without a file, or with a damaged one, each has a process of its own.
     pub fn load() -> Self {

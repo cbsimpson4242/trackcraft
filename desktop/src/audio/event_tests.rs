@@ -300,7 +300,6 @@ fn stems_and_the_cue_have_the_events() -> Result<()> {
     let roll = takes::Roll {
         phones: phones::Setup {
             apart: true,
-            preview: false,
         },
         ..Default::default()
     };

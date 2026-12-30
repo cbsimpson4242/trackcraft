@@ -44,7 +44,6 @@ mod written;
 pub use chords::{source, Chords};
 pub use grid::steps;
 pub use more::Board;
-#[allow(unused_imports)] // Classic has no page for steps.
 pub use moving::{Dial, Look, Moving, What, FIELDS, PATTERN, SKIP};
 use moving::{Dials, Reading};
 pub use pass::Pass;
@@ -55,18 +54,17 @@ use patch::Speaker;
 pub use receive::LOOP;
 pub use receive::{Post, Told};
 pub use shade::Shade;
-pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
-#[allow(unused_imports)] // Classic has no pages for these.
+#[cfg(test)]
+pub use tuning::{pitch_of, TUNINGS};
+pub use tuning::{ScaleFile, FILE, NOTES, OWN};
 pub use {early::SHAPES, written::Probe};
-// Classic has no pages for these.
-#[allow(unused_imports)]
 pub use {
     again::{echoes, struck},
     chords::place as listens_at,
     hits::{hits, Hit, MEETS},
     meet::meeting,
     moves::bend_of,
-    tuning::{pitch_from, preset, root_of, twelve},
+    tuning::{pitch_from, root_of, twelve},
 };
 
 /// Musical time in the engine, in `SUB`ths of a tick from the first note.
@@ -1012,6 +1010,7 @@ impl Chain {
         self.0.iter().any(Device::plays)
     }
     /// A device takes the key of the project.
+    #[cfg(test)]
     pub fn follows(&self) -> bool {
         self.follows_with(&Moving::default())
     }
@@ -1918,6 +1917,7 @@ pub struct Engine {
     live: Option<Arc<AtomicU64>>,
 }
 impl Engine {
+    #[cfg(test)]
     pub fn new(chain: &Chain, seed: u64, bpm: impl Into<Bpm>) -> Self {
         Self::moving(chain, seed, bpm.into(), &Moving::default(), None)
     }
@@ -2087,7 +2087,6 @@ impl Timing {
     }
     /// The tick that sounds at `frame`, between ticks. Notes recorded there
     /// are heard where they were played.
-    #[allow(dead_code)] // Classic records no notes into slots.
     pub fn tick(&self, frame: u64) -> f64 {
         let tick = self.swung(frame);
         let tick = self.groove.map_or(tick, |g| g.unshift(tick));
@@ -2455,10 +2454,6 @@ impl Plan {
     pub fn line(&self) -> Arc<[(u64, Option<key::Key>)]> {
         self.tonal.line()
     }
-    /// Settings of its effects that move, in the order a `Look` counts them.
-    pub fn moving(&self) -> &Moving {
-        &self.moving
-    }
     /// Frames that its effects look ahead at most, with room for what swing
     /// and groove do to them.
     pub fn ahead(&self) -> u64 {
@@ -2772,6 +2767,7 @@ mod more_tests;
 mod meet_tests;
 #[cfg(test)]
 mod moving_tests;
+#[cfg(test)]
 mod nest_tests;
 #[cfg(test)]
 mod same_tests;

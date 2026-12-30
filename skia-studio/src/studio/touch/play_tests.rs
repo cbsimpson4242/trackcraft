@@ -329,12 +329,14 @@ fn two_fingers_hold_two_points_of_a_graph() -> Result<()> {
     Ok(())
 }
 #[test]
-fn the_library_turns_and_previews_and_gives_its_files_to_a_finger() -> Result<()> {
+fn the_browser_scrolls_and_plays_and_gives_its_files_to_a_finger() -> Result<()> {
     let dir = tempfile::tempdir()?;
+    let files = dir.path().join("files");
+    std::fs::create_dir_all(&files)?;
     for i in 0..18 {
         let name = format!("Tone {i:02}.wav");
         let mut w = hound::WavWriter::create(
-            dir.path().join(name),
+            files.join(name),
             hound::WavSpec {
                 channels: 1,
                 sample_rate: 48_000,
@@ -345,44 +347,37 @@ fn the_library_turns_and_previews_and_gives_its_files_to_a_finger() -> Result<()
         (0..4800).try_for_each(|k| w.write_sample((k % 90) as i16 * 100))?;
         w.finalize()?;
     }
-    let mut a = library::fingers_test(dir.path())?;
+    let mut a = wide(1)?;
+    browser::tests::begin(&mut a, dir.path());
+    a.folder_add(files.to_str().context("No text")?)?;
+    a.browser_panel()?;
+    a.browser_type("Tone")?;
+    browser::tests::settle(&mut a)?;
     see(&mut a);
-    let row = |a: &Studio, n: usize| middle(find(a, Tool(8 + n)));
-    // A flick goes to the next page, and one back to the first.
-    let first = a.library_row(8).unwrap();
-    let (x, y) = row(&a, 6);
-    slide(&mut a, 0, 20, &[((x, y), (x - 170., y))])?;
-    assert_ne!(a.library_row(8).unwrap(), first);
+    let row = |a: &Studio, n: u16| middle(find(a, Action::Library(browser::Part::Row(n))));
+    // Two fingers' breadths up, and other results come below the finger.
+    let (x, y) = row(&a, 4);
+    slide(&mut a, 0, 20, &[((x, y), (x, y - 120.))])?;
     see(&mut a);
-    slide(&mut a, 2000, 20, &[((x, y), (x + 170., y))])?;
-    while a.touch.active() {
-        let next = a.touch.now + Duration::from_millis(16);
-        a.touch_tick(next)?;
-    }
-    assert_eq!(a.library_row(8).unwrap(), first);
-    see(&mut a);
-    // A tap is heard.
-    let p = row(&a, 1);
+    let gone = |h: &Hit| h.action == Action::Library(browser::Part::Row(0));
+    assert!(!a.hits.iter().any(gone), "it stayed");
+    // A tap chooses one, and it is heard.
+    let p = row(&a, 8);
+    a.prefs.set.browser.hear = true;
     tap(&mut a, 9000, p)?;
-    assert!(a.library_pending() && a.status.contains("Tone 01"), "{}", a.status);
-    tap(&mut a, 10_000, p)?;
-    assert_eq!(a.status, "Preview stopped");
+    assert_eq!(a.browser.at, 8);
     // One that rests picks the file up, and lifts it into the lanes.
-    let (p, q) = (row(&a, 2), at(&a, 48_000, 0));
+    let (p, q) = (row(&a, 9), at(&a, 48_000, 0));
     let count = a.now.session.tracks.len();
+    let clips = |a: &Studio| -> usize { a.now.session.tracks.iter().map(|t| t.lane.clips.len()).sum() };
+    let had = clips(&a);
     hand(&mut a, &format!("12000 down finger 1 {} {}", p.0, p.1))?;
     a.touch_tick(Duration::from_millis(12_600))?;
-    assert!(a.touch_carries().is_some_and(|c| c.path.ends_with("Tone 02.wav")));
     hand(&mut a, &format!("12700 move finger 1 {} {}", q.0, q.1))?;
     look(&mut a, (1160, 740));
     hand(&mut a, &format!("12800 up finger 1 {} {}", q.0, q.1))?;
-    let limit = Instant::now() + Duration::from_secs(30);
-    while a.now.session.tracks.len() == count {
-        assert!(Instant::now() < limit, "{}", a.status);
-        a.tick()?;
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(a.touch_carries().is_none());
+    browser::tests::settle(&mut a)?;
+    assert!(a.now.session.tracks.len() + clips(&a) > count + had, "{}", a.status);
     Ok(())
 }
 /// The least time of some rounds, as other programs may be at work.

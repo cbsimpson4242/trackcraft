@@ -16,7 +16,6 @@ const NEAR: usize = 8192;
 /// for a steady sound, and more would smear one that moves.
 const PERIODS: f64 = 4.;
 /// Cycles that are made when nobody says how many.
-#[allow(dead_code)] // Classic cuts none.
 pub const CYCLES: usize = 64;
 
 /// Cut interleaved stereo frames into at most `count` cycles at the pitch they

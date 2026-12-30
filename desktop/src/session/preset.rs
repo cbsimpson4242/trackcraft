@@ -17,7 +17,6 @@
 //! not know is left out when the preset is used and stays in the file when its
 //! description changes. Nothing in it says where or by whom it was made, unless
 //! someone writes that into the description.
-#![allow(dead_code)] // Classic has no library.
 use super::{head::MAX_HEADER, *};
 use crate::audio::plugins::{self, Plugin, Store};
 use serde_json::{Map, Value};
@@ -35,7 +34,6 @@ mod wire;
 pub use content::Content;
 pub(super) use rig::unplug as rig_unplug;
 pub use rack::{Done, Put, Rack, Voice, Which};
-#[allow(unused_imports)] // Only the newer editor names one.
 pub use rig::Site;
 
 /// Without the dot.
@@ -692,6 +690,7 @@ impl Rack {
         });
     }
     /// Why it cannot sound as it should on this computer.
+    #[cfg(test)]
     pub fn trouble(&self) -> Option<String> {
         self.plugins().iter().find_map(trouble)
     }

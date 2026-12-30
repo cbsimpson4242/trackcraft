@@ -172,13 +172,12 @@ impl Studio {
         self.show_list(Scope::PluginFolders)
     }
     pub(super) fn plugs_type_folder(&mut self) -> Result<()> {
-        self.library_open(8)
+        self.plugin_folder_open()
     }
     pub(super) fn plugs_add_folder(&mut self, path: &Path) -> Result<()> {
         let now = Census::add_folder(path)?;
         let agreed = now.agreed;
         self.hosted.census.list = now.into();
-        self.library_close()?;
         // One that is on its way does not know of it yet.
         self.hosted.census.look = None;
         if agreed {

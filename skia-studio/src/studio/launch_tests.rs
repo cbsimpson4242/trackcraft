@@ -177,7 +177,7 @@ pub fn stage() -> Result<(Studio, Box<dyn std::any::Any>)> {
     app.arm(2)?;
     let mut rig = Rig::new(app)?;
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     rig.app.action(Grid(Part::Cell(0, 0)))?;
     rig.app
         .action(Grid(Part::Play(count + 1, (count + 1) % 11)))?;
@@ -665,7 +665,7 @@ fn notes_recorded_into_a_slot_loop_from_the_next_frame() -> Result<()> {
     let mut rig = Rig::new(app)?;
     // The controller is ready before the transport gets to the first bar.
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     rig.app.now.track = 2;
     rig.app.live.slot = 4;
     rig.key(Key::Enter(false))?;
@@ -837,7 +837,7 @@ fn overdubbed_notes_join_the_clip_as_it_goes_round() -> Result<()> {
     app.now.track = 2;
     let mut rig = Rig::new(app)?;
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     assert!(rig.key(Key::Overdub).is_err(), "nothing plays yet");
     rig.key(Key::Enter(false))?;
     rig.run(100_352)?;
@@ -899,7 +899,7 @@ fn controller_messages_reach_a_take_through_the_input_port() -> Result<()> {
     let mut rig = Rig::new(app)?;
     let bytes: &[u8] = &[0x90, 60, 100, 0x80, 60, 0];
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), bytes)?);
+        .set_midi_input(MidiInput::start(bytes)?);
     rig.key(Key::Enter(false))?;
     let deadline = Instant::now() + Duration::from_secs(10);
     while rig.app.live.take.as_ref().unwrap().received() < 2 {
@@ -914,14 +914,14 @@ fn an_external_stop_ends_playback_and_two_clocks_never_chase() -> Result<()> {
     let mut rig = Rig::new(studio()?)?;
     let bytes: &[u8] = &[0xfa, 0xf8, 0xf8, 0xfc];
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     rig.app.follow_toggle()?;
     assert_eq!(rig.app.follow_text(), "Waiting");
     assert!(rig.app.sync_toggle().is_err());
     rig.run(4_096)?;
     assert!(rig.app.play.is_some());
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), bytes)?);
+        .set_midi_input(MidiInput::start(bytes)?);
     let deadline = Instant::now() + Duration::from_secs(10);
     while rig.app.play.is_some() {
         assert!(Instant::now() < deadline);
@@ -1030,7 +1030,7 @@ fn the_transport_follows_an_external_clock() -> Result<()> {
         t.lane.clips.push(late);
     }
     app.live.desk = Some(vec![]);
-    app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+    app.set_midi_input(MidiInput::start(std::io::empty())?);
     app.follow_toggle()?;
     let base = Instant::now();
     let time = |s: f64| base + Duration::from_secs_f64(s);
@@ -1151,7 +1151,7 @@ fn notes_played_into_a_clip_with_effects_and_groove_land_where_they_were_played(
     app.arm(2)?;
     let mut rig = Rig::new(app)?;
     rig.app
-        .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        .set_midi_input(MidiInput::start(std::io::empty())?);
     rig.key(Key::Enter(false))?;
     rig.run(100_352)?;
     rig.key(Key::Overdub)?;
@@ -1346,7 +1346,7 @@ fn takes_overdubs_and_prints_work_on_every_new_instrument() -> Result<()> {
         app.arm(2)?;
         let mut rig = Rig::new(app)?;
         rig.app
-            .set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+            .set_midi_input(MidiInput::start(std::io::empty())?);
         rig.key(Key::Enter(false))?;
         rig.run(100_352)?;
         rig.key(Key::Overdub)?;

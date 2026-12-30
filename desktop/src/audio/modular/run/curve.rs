@@ -68,6 +68,7 @@ pub fn areas_of(way: Way, x: f64, bend: f64) -> (f64, f64) {
 }
 impl Curve {
     /// From the settings of a module that begin with the number of points.
+    #[cfg(test)]
     pub fn new(p: &[f32]) -> Self {
         Self::with(p, &[])
     }

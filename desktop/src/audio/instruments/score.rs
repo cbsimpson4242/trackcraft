@@ -59,6 +59,7 @@ impl Score {
     pub fn work(&self) -> u64 {
         self.scripts.iter().map(|s| s.end - s.at).sum()
     }
+    #[cfg(test)]
     pub fn voices(&self) -> usize {
         self.scripts.len()
     }

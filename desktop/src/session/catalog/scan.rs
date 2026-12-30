@@ -102,6 +102,7 @@ impl Index {
         self.shared.waiting.load(Relaxed) > 0
     }
     /// How many files were looked into since the start.
+    #[cfg(test)]
     pub fn read(&self) -> u64 {
         self.shared.read.load(Relaxed)
     }

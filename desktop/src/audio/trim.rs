@@ -16,7 +16,7 @@
 //! The members are those of `Session::members`: a bus that others of its type
 //! play into is none, or they would be turned down twice.
 use super::{
-    automation::{follow, Line, Owner, Param, Scene, Visit},
+    automation::{Line, Owner, Param, Scene, Visit},
     modulation::run::Engine,
     routing::{Router, Stretch},
     Frame, BLOCK, RATE,
@@ -297,23 +297,6 @@ impl Bank {
                 w.line.move_rest(to);
             }
         }
-    }
-    /// Go on from another graph's.
-    pub fn adopt(&mut self, old: &mut Self) {
-        for w in &mut self.ways {
-            let Some(o) = old.ways.iter_mut().find(|o| o.of == w.of) else {
-                continue;
-            };
-            follow(&mut w.line, [&mut o.line]);
-            for back in 1..=w.past.len() {
-                let known = old.made.wrapping_sub(back.min(o.past.len()));
-                let at = old.made.wrapping_sub(back);
-                w.past[at & (w.past.len() - 1)] = o.past[known & (o.past.len() - 1)];
-            }
-            (w.same, w.last) = (o.same, o.last);
-        }
-        self.made = old.made;
-        self.heard = old.made.wrapping_sub(1);
     }
     /// Work out the next block.
     pub fn run(&mut self, spans: &[Stretch], frames: usize) {

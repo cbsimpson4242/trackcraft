@@ -13,6 +13,18 @@ pub const ADD: &str = "+\n";
 pub enum What {
     /// Name of the selected clips.
     Clips,
+    /// Name of a track, by its place and the name that it had.
+    Track(usize, String),
+    /// Name of the project.
+    Project,
+    /// Name of the clip in a slot of a track, or of a scene without one.
+    Launch(Option<usize>, usize),
+    /// Name of a knob of the page of remote controls, or of the page.
+    Remote(bool),
+    /// An exclusive message for a plug-in, by its instance.
+    Message(u64),
+    /// A folder that plug-ins are looked for in.
+    PluginFolder,
     /// Name of the chosen events in a clip.
     Events,
     /// Name of a folder, and of its bus.
@@ -142,7 +154,9 @@ impl Studio {
             | What::Manual
             | What::LibraryFolder
             | What::MoreFolder
-            | What::ProjectFolder => 1024,
+            | What::ProjectFolder
+            | What::PluginFolder
+            | What::Message(_) => 1024,
             What::KeySet(keysets::Text::Write | keysets::Text::Read) => 1024,
             What::KeySet(_) => keymap::sets::LONGEST,
             What::Allowed(_) => 400,
@@ -230,6 +244,12 @@ impl Studio {
     fn entry_done(&mut self, what: &What, text: &str) -> Result<()> {
         match what {
             What::Clips => self.arrange_name(text),
+            What::Track(i, old) => self.track_named(*i, old, text),
+            What::Project => self.project_named(text),
+            What::Launch(track, j) => self.grid_rename(*track, *j, text),
+            What::Remote(knob) => self.remote_rename(*knob, text),
+            What::Message(uid) => self.guest_send(*uid, text),
+            What::PluginFolder => self.plugs_add_folder(&names::expand(text)?),
             What::Events => self.events_named(text),
             What::Folder(id) => self.folder_name(*id, text),
             What::Flag(at) => self.flag_name(*at, text),

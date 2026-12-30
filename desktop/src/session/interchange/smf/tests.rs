@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
-use crate::audio::automation::Point;
+use crate::{audio::automation::Point, session::expression::LIFE};
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
     Note {

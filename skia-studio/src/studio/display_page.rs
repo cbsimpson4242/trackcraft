@@ -261,9 +261,6 @@ impl Studio {
     // -------------------------------------------------------------- the page
 
     pub fn open_display(&mut self) -> Result<()> {
-        if self.library_active() {
-            self.library_close()?;
-        }
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.prefs.display.open = true;
         self.status = "Display system   •   Click a line to read all of it".into();

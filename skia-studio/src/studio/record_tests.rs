@@ -76,7 +76,7 @@ impl Rig {
         app.shelf.root = Some(dir.path().into());
         app.live.desk = Some(vec![]);
         app.tape.room = Some((RATE, 4, vec![]));
-        app.set_midi_input(MidiInput::start("Test".into(), std::io::empty())?);
+        app.set_midi_input(MidiInput::start(std::io::empty())?);
         app.looping = false;
         let base = Instant::now();
         app.live.moment = Some(base);

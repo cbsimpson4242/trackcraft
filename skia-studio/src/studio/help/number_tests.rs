@@ -22,7 +22,7 @@ use crate::{
         range::Info,
         MAX_FRAMES, MAX_GROUPS, MAX_TRACKS, RATE,
     },
-    studio::{history, keymap, library, pins, projects, windows},
+    studio::{browser, history, keymap, pins, projects, windows},
 };
 
 /// The highest value of a setting, as its page has it.
@@ -63,9 +63,7 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.session", "last up to # hours", hours),
         ("page.project", "Up to # are kept", projects::VERSIONS),
         ("page.project", "up to # steps", history::HISTORY),
-        ("page.library", "up to # seconds", library::PREVIEW as usize),
-        ("page.library", "up to # files", library::MAX_FILES),
-        ("page.library", "up to # folders", library::MAX_FOLDERS),
+        ("page.previews", "up to # seconds", browser::files::START as usize),
         ("page.audio-connectors", "up to # letters", io::ports::NAME),
         ("panel.comment", "up to # letters", Info::LONGEST),
         ("panel.shortcuts", "up to # keys", keymap::MOST),

@@ -171,9 +171,6 @@ impl Studio {
     }
     pub fn open_start(&mut self) -> Result<()> {
         ensure!(!self.capturing(), "Stop recording first");
-        if self.library_active() {
-            self.library_close()?;
-        }
         let back = Some(self.tab).filter(|t| !self.front.open && *t != Tab::Tools(0));
         self.action(Action::Tab(Tab::Tools(0)))?;
         self.front.back = back.or(self.front.back);
@@ -211,7 +208,6 @@ impl Studio {
         self.front.open
             && self.tab == Tab::Tools(0)
             && self.panel.browser.is_none()
-            && !self.library_active()
     }
     /// Letters go to its search.
     pub fn starting(&self) -> bool {

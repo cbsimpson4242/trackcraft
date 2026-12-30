@@ -18,6 +18,7 @@ use std::{
 
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 
+#[allow(dead_code)] // Only Classic has a grid of steps.
 pub fn read_midi(path: &Path) -> Result<Vec<(u8, u8, u8)>> {
     ensure!(path.is_file(), "Select a regular MIDI file");
     let mut data = Vec::new();
@@ -59,6 +60,7 @@ pub fn read_midi(path: &Path) -> Result<Vec<(u8, u8, u8)>> {
     Ok(grid.into_iter().map(|((s, k), v)| (s, k, v)).collect())
 }
 
+#[allow(dead_code)] // Only Classic has a grid of steps.
 pub fn write_midi(path: &Path, bpm: impl Into<Bpm>, notes: &[(u8, u8, u8)]) -> Result<()> {
     ensure!(
         path.extension()
@@ -463,6 +465,7 @@ pub struct ImportedMidi {
     pub parts: Vec<Sequence>,
     /// Tempo written in the file. Notes always follow the requested tempo.
     pub bpm: Option<Bpm>,
+    #[cfg(test)]
     pub tempo_changes: bool,
 }
 
@@ -598,12 +601,14 @@ pub fn read_sequence_as(
     Ok(ImportedMidi {
         parts,
         bpm: tempo.first().filter(|t| t.1 > 0).map(|t| written(t.1)),
+        #[cfg(test)]
         tempo_changes: tempo.windows(2).any(|w| w[0].1 != w[1].1),
     })
 }
 
 /// Write straight note times. Swing, groove, note effects and operators are
 /// playback settings and stay out. So do muted notes.
+#[cfg(test)]
 pub fn write_sequence(path: &Path, seq: &Sequence) -> Result<()> {
     write_sequence_as(path, seq, None)
 }
@@ -745,7 +750,6 @@ pub fn write_sequence_in(
 }
 
 /// A message of three bytes, as a plug-in sends it.
-#[allow(dead_code)] // Classic records nothing from plug-ins.
 pub fn midi_messages([status, a, b]: [u8; 3], mut f: impl FnMut(LiveMidi)) {
     let (channel, a, b) = (status & 15, a & 127, b & 127);
     let message = match status >> 4 {
@@ -976,23 +980,9 @@ impl Parser {
 /// instrument, as plug-ins take them as well.
 const EXCLUSIVE: usize = 1 << 16;
 
-/// Raw ALSA MIDI ports, in a stable order.
-pub fn midi_inputs() -> Vec<PathBuf> {
-    let mut ports: Vec<PathBuf> = std::fs::read_dir("/dev/snd")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("midiC"))
-        .map(|e| e.path())
-        .collect();
-    ports.sort();
-    ports
-}
-
 /// One open hardware port. A small worker timestamps messages so a slow
 /// frame cannot shift recorded notes. Dropping this closes the port.
 pub struct MidiInput {
-    pub name: String,
     events: Receiver<(Instant, LiveMidi)>,
     beats: Receiver<(Instant, Beat)>,
     /// Whole exclusive messages, with their first and last byte.
@@ -1002,31 +992,8 @@ pub struct MidiInput {
     worker: Option<JoinHandle<()>>,
 }
 impl MidiInput {
-    #[cfg(target_os = "linux")]
-    pub fn open(path: &Path) -> Result<Self> {
-        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-        // O_NONBLOCK in the generic Linux ABI (x86, Arm and RISC-V). A port
-        // held by another program then fails at once instead of waiting.
-        const O_NONBLOCK: i32 = 0o4000;
-        ensure!(
-            path.metadata()
-                .is_ok_and(|m| m.file_type().is_char_device()),
-            "MIDI input is no longer connected"
-        );
-        let port = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(O_NONBLOCK)
-            .open(path)
-            .context("MIDI input is busy or needs audio group access")?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        Self::start(name.trim_start_matches("midi").into(), port)
-    }
-    #[cfg(not(target_os = "linux"))]
-    pub fn open(_: &Path) -> Result<Self> {
-        bail!("Hardware MIDI input needs Linux")
-    }
     /// `port` must never block. No data may read as WouldBlock or zero bytes.
-    pub fn start(name: String, mut port: impl Read + Send + 'static) -> Result<Self> {
+    pub fn start(mut port: impl Read + Send + 'static) -> Result<Self> {
         let (tx, events) = sync_channel(4096);
         let (pulse, beats) = sync_channel(4096);
         let (long, system) = sync_channel(64);
@@ -1083,7 +1050,6 @@ impl MidiInput {
                 }
             })?;
         Ok(Self {
-            name,
             events,
             beats,
             system,
@@ -1489,7 +1455,6 @@ mod tests {
             }
         }
         let input = MidiInput::start(
-            "test".into(),
             Port(vec![
                 Err(io::ErrorKind::WouldBlock.into()),
                 Ok(vec![0x90, 60]),

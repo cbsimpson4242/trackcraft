@@ -125,6 +125,7 @@ impl Session {
         self.put_slot(track, slot, entry)
     }
 
+    #[allow(dead_code)] // Only Classic changes sounds this way.
     pub fn revoice(
         &mut self,
         track: usize,

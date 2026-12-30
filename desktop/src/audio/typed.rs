@@ -465,6 +465,7 @@ fn also(s: &mut Session, i: usize, from: u16, to: u16) -> Result<()> {
 /// Write a new folder with a file for every type. Range, tail, rate and format
 /// are those of an export of the master, and as with stems of tracks there is
 /// no normalization.
+#[cfg(test)]
 pub fn render(
     session: &Session,
     path: &Path,
