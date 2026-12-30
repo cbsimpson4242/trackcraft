@@ -422,18 +422,21 @@ fn large_projects_render_without_allocating() -> Result<()> {
     Ok(())
 }
 
-/// While a project plays, 300 buses are added to its four, and tracks begin to
-/// use them. The levels get room for that before the new graph takes over. The
-/// sound does not show where, and no block is late.
+/// While a project plays, 300 buses are added to its four. The levels get room
+/// for that before the new graph takes over. The sound does not show where, and
+/// no block is late. Without optimization 300 buses alone take twice the time
+/// that there is, so there it is fewer, and still more than the first room holds.
 #[test]
 fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
-    let mut s = vast(40, 4, 2)?;
+    let slow = cfg!(debug_assertions);
+    let (tracks, new) = if slow { (4, 62) } else { (40, 300) };
+    let mut s = vast(tracks, 4, 2)?;
     for t in &mut s.tracks {
         t.media = track(RATE as u64 * 3, |n| noise(n) / 256.)?.media;
         (t.lane.clips[0].start, t.lane.clips[0].len) = (0, t.media.frames);
     }
     let mut more = s.clone();
-    for b in 0..300 {
+    for b in 0..new {
         more.routing.add(&format!("New {b}"))?;
     }
     let play = |swap: bool| -> Result<(Vec<Frame>, u64, f32)> {
@@ -447,7 +450,7 @@ fn a_playing_project_gets_room_for_more_buses_without_a_gap() -> Result<()> {
             if swap && k == 60 {
                 assert!(p.replace_graph(&more, false)?);
                 // There is room at once, whatever plays by now.
-                assert_eq!(p.routing().bus(303), [0.; 3]);
+                assert_eq!(p.routing().bus(3 + new), [0.; 3]);
             }
             assert_eq!(allocations(|| speaker.fill(&mut data)), 0);
             heard.extend(data.as_chunks::<2>().0);
