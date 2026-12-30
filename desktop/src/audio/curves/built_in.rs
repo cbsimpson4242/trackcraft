@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The curves that come with the program. All of them are worked out here.
 use super::{Dot, Drawing, Line};
+use crate::audio::exact::Exact;
 use std::{f64::consts::TAU, sync::OnceLock};
 
 /// A name, a category and the curve.
@@ -135,7 +136,7 @@ fn make() -> Vec<Known> {
         high * 4. * t * (1. - t)
     };
     add("Pulse", "Bouncing ball", through(false, 64, bounce));
-    let sine = |x: f64| (TAU * x).sin();
+    let sine = |x: f64| (TAU * x).xsin();
     add("Wave", "Sine", through(true, 33, sine));
     let triangle = [
         (0., 0., Straight),
@@ -150,11 +151,11 @@ fn make() -> Vec<Known> {
     add("Wave", "Square", lines(true, &square));
     let arch = [(0., 0., Smooth), (0.5, 1., Smooth), (1., 0., Straight)];
     add("Wave", "Arch", lines(false, &arch));
-    let two = |x: f64| 0.6 * (TAU * x).sin() + 0.4 * (3. * TAU * x).sin();
+    let two = |x: f64| 0.6 * (TAU * x).xsin() + 0.4 * (3. * TAU * x).xsin();
     add("Wave", "First and third", through(true, 64, two));
-    let hollow = |x: f64| (TAU * x).sin() * (0.35 + 0.65 * (5. * TAU * x).cos());
+    let hollow = |x: f64| (TAU * x).xsin() * (0.35 + 0.65 * (5. * TAU * x).xcos());
     add("Wave", "Vowel ripple", through(true, 64, hollow));
-    let faster = |x: f64| (TAU * 5. * x * x).sin() * 0.5 + 0.5;
+    let faster = |x: f64| (TAU * 5. * x * x).xsin() * 0.5 + 0.5;
     add("Wave", "Faster and faster", through(false, 64, faster));
     let four = |n: usize| {
         (0..n)
@@ -195,7 +196,7 @@ fn make() -> Vec<Known> {
         (1., 1., Straight),
     ];
     add("Shape", "Hard limit", lines(true, &clip));
-    let round = |x: f64| (3. * (2. * x - 1.)).tanh() / 3f64.tanh();
+    let round = |x: f64| (3. * (2. * x - 1.)).xtanh() / 3f64.xtanh();
     add("Shape", "Soft limit", through(true, 33, round));
     let fold = [
         (0., 0., Smooth),

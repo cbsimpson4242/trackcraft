@@ -47,6 +47,9 @@ struct Sight {
 pub struct Knobs {
     kept: Vec<Kept>,
     sights: Vec<Sight>,
+    /// The last page of a strip that has only just come into view, as each of
+    /// its knobs asks for it.
+    last: std::cell::RefCell<Option<Sight>>,
     /// The track that the knobs of the program went along with, while the
     /// section is on show.
     here: Option<usize>,
@@ -180,10 +183,15 @@ impl Studio {
     }
     /// The page of a strip, whether it is in view or not.
     fn knobs_page<T>(&self, lane: Lane, f: impl FnOnce(&Sight) -> Option<T>) -> Option<T> {
-        match self.mixer.knobs.sight(lane) {
-            Some(s) => f(s),
-            None => f(&self.knobs_made(lane)?),
+        if let Some(s) = self.mixer.knobs.sight(lane) {
+            return f(s);
         }
+        let of = (self.now.id, self.control.kinds_at, self.knobs_seat(lane)?);
+        let mut last = self.mixer.knobs.last.borrow_mut();
+        if last.as_ref().is_none_or(|s| (s.lane, s.of) != (lane, of)) {
+            *last = self.knobs_made(lane);
+        }
+        f(last.as_ref()?)
     }
     pub fn knobs_head(&self, lane: Lane) -> Option<Head> {
         self.knobs_page(lane, |s| {

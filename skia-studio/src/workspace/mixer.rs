@@ -543,7 +543,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
                 mix(INSERT_RIM, TEXT, hot)
             },
         );
-        d.hit(power, ix - 2., ly - 1., 15., line_h());
+        d.hit(power, ix - 2., ly - 1., room::or(15., room::LEAST), line_h());
     }
     if m.borne().is_some_and(|b| (b.2, b.3) == (id, END)) {
         let shown = lines[first..first + count].iter().sum::<usize>();

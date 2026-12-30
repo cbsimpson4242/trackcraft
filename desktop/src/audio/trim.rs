@@ -21,6 +21,7 @@ use super::{
     routing::{Router, Stretch},
     Frame, BLOCK, RATE,
 };
+use crate::audio::exact::Exact;
 use crate::session::{stemtypes::Type, Session};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -432,7 +433,7 @@ impl Meters {
             return;
         };
         let read = |c: &AtomicU32| f32::from_bits(c.load(Relaxed));
-        let past = |time: f32| (-(frames as f32) / (RATE as f32 * time)).exp();
+        let past = |time: f32| (-(frames as f32) / (RATE as f32 * time)).xexp();
         let held = read(p) * past(0.25);
         let next = if held < 1e-5 { peak } else { peak.max(held) };
         p.store(next.to_bits(), Relaxed);

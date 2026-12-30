@@ -5,6 +5,10 @@
 pub mod audio_io;
 pub mod dsp;
 pub mod ear;
+/// The same file as in the editors, for the same bits.
+#[allow(dead_code)] // The engine does without some.
+#[path = "../../desktop/src/audio/exact/mod.rs"]
+pub mod exact;
 mod jack;
 pub use jack::list_ports as list_jack_ports;
 pub mod media;

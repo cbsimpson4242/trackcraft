@@ -8,6 +8,7 @@ use super::{
     inspector::{self, agree, number, Change, Field},
     *,
 };
+use crate::audio::exact::Exact;
 use crate::session::{
     elastic::{Edit, Warp},
     events::Op,
@@ -266,7 +267,7 @@ impl Setting {
                     // Where the length has it now.
                     None => {
                         let hz = 10_000. / f64::from(style.cycle.length);
-                        let key = 69. + 12. * (hz / 440.).log2();
+                        let key = 69. + 12. * (hz / 440.).xlog2();
                         Some((key.round() as i32).clamp(a.into(), b.into()) as u8)
                     }
                     Some(n) if d < 0 && n <= a => None,

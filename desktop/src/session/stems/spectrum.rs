@@ -5,6 +5,7 @@
 //! `Sizes::of`, which takes the rate. Nothing else knows one.
 use super::super::stretch::Fft;
 use super::Quality;
+use crate::audio::exact::Exact;
 
 /// Left and right, one after another.
 pub type Sound = Vec<[f32; 2]>;
@@ -35,7 +36,7 @@ impl Sizes {
     pub fn of(rate: u32, quality: Quality) -> Self {
         let rate = rate as f64;
         let window = |ms: f64| {
-            let n = (rate * ms / 1000.).log2().round() as u32;
+            let n = (rate * ms / 1000.).xlog2().round() as u32;
             1usize << n.clamp(5, 16)
         };
         let (long, short, sung, over, rounds) = match quality {
@@ -108,7 +109,7 @@ pub struct Look {
 impl Look {
     pub fn new((n, hop): (usize, usize)) -> Self {
         let turn = std::f64::consts::TAU / n as f64;
-        let window = (0..n).map(|i| (0.5 - 0.5 * (turn * i as f64).cos()) as f32);
+        let window = (0..n).map(|i| (0.5 - 0.5 * (turn * i as f64).xcos()) as f32);
         Self {
             n,
             hop,

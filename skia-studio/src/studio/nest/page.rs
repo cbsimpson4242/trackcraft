@@ -409,10 +409,10 @@ impl Studio {
         let now = self.nest_value(&p);
         let next = match info.scale.steps() {
             0 if *p.inmost() == Param::Volume => {
-                let db = 20. * (info.scale.plain(now) as f32).max(1e-3).log10();
+                let db = 20. * (info.scale.plain(now) as f32).max(1e-3).xlog10();
                 let db =
                     ((db * 10.).round() / 10. + if fine { 0.1 } else { 1. } * d as f32).min(6.);
-                let gain = if db <= -60. { 0. } else { 10f32.powf(db / 20.) };
+                let gain = if db <= -60. { 0. } else { 10f32.xpowf(db / 20.) };
                 info.scale.norm(gain as f64)
             }
             0 => ((now * 100.).round() / 100. + if fine { 0.01 } else { 0.05 } * d as f32)

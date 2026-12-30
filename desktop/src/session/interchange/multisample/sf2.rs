@@ -2,6 +2,7 @@
 //! SoundFont 2: presets made of instruments, instruments made of zones, and
 //! all samples in one block at the start.
 use super::*;
+use crate::audio::exact::Exact;
 use std::io::{Seek, SeekFrom};
 
 /// Longest table of any kind.
@@ -289,7 +290,7 @@ fn time(cents: i32) -> f32 {
     match cents {
         // What it uses for none at all.
         ..=-12_000 => 0.,
-        c => ((f64::from(c.min(8_000)) / 1_200.).exp2() * 1_000.) as f32,
+        c => ((f64::from(c.min(8_000)) / 1_200.).xexp2() * 1_000.) as f32,
     }
 }
 
@@ -525,11 +526,11 @@ fn zone(
         // As decibels below the top.
         sustain: match pair.sum(gen::SUSTAIN, 0).clamp(0, 1_440) {
             1_000.. => 0.,
-            v => 100. * 10f32.powf(-v as f32 / 200.),
+            v => 100. * 10f32.xpowf(-v as f32 / 200.),
         },
         release: ms(gen::RELEASE),
         cutoff: (cutoff < 13_500).then(|| {
-            let hertz = 8.176 * (f64::from(cutoff.max(1_500)) / 1_200.).exp2();
+            let hertz = 8.176 * (f64::from(cutoff.max(1_500)) / 1_200.).xexp2();
             hertz.clamp(20., 20_000.) as f32
         }),
     });

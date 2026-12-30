@@ -130,18 +130,18 @@ impl Ear {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::Meter;
+    use crate::{dsp::Meter, exact::Exact};
     use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
     const RATE: u32 = 48_000;
     fn wave(hz: f64, turn: f64, gain: f64, frames: usize) -> Vec<f32> {
-        let at = |n: usize| ((n as f64 * hz / RATE as f64 + turn) * TAU).sin() * gain;
+        let at = |n: usize| ((n as f64 * hz / RATE as f64 + turn) * TAU).xsin() * gain;
         (0..frames)
             .flat_map(|n| [at(n) as f32, at(n) as f32 * 0.5])
             .collect()
     }
     fn db(x: f64) -> f64 {
-        20. * x.log10()
+        20. * x.xlog10()
     }
 
     #[test]

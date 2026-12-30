@@ -174,8 +174,9 @@ const SHOWN: [(&str, Way); 38] = [
     }),
     ("layers unfolded", |a| {
         mixing(a)?;
-        let of = |t: &crate::session::Track| t.lane.sequence.is_some();
-        let i = a.now.session.tracks.iter().position(of).unwrap();
+        let i = 1;
+        let notes = session::sequence::Sequence::new(120, 1);
+        a.now.session.tracks[i].lane.sequence.get_or_insert(notes);
         let (top, kind) = (Default::default(), crate::session::rig::Kind::Layers);
         a.now.session.tracks[i].add_rig(top, kind, 0)?;
         a.mixer_refresh();

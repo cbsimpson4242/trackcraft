@@ -9,6 +9,7 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
+use crate::audio::exact::Exact;
 use crate::audio::modulation::rush::{runs, Rushes};
 
 /// Harmonics of the 16 foot pipe that the drawbars add.
@@ -126,7 +127,7 @@ impl Set {
         // Each step of a drawbar is 3 dB.
         self.bars = std::array::from_fn(|_| match r.raw() {
             x if x <= 0. => 0.,
-            x => 10f32.powf((x - 8.) * 3. / 20.),
+            x => 10f32.xpowf((x - 8.) * 3. / 20.),
         });
         self.percussion = r.index();
         self.percussion_level = r.share();
@@ -261,7 +262,7 @@ impl Voice for Sound {
         let mix = &mut mix[..n];
         runs(rush.pitch, n, |part, by| {
             if let Some(by) = by {
-                let factor = (by as f64 / 12.).exp2();
+                let factor = (by as f64 / 12.).xexp2();
                 let faster = |x: u32| (x as f64 * factor) as u32;
                 self.steps = self.base.0.map(|side| side.map(faster));
                 self.percussion_step = faster(self.base.1);

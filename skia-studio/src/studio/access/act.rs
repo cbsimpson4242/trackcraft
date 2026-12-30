@@ -7,6 +7,7 @@ use super::{
     tree::{Act, Deed, Id, Role, State, Tree},
     *,
 };
+use crate::audio::exact::Exact;
 use crate::{
     audio::automation::{self as auto, Owner, Param},
     bridge::Spot as Over,
@@ -420,7 +421,7 @@ impl Studio {
                 }
                 a if self.access_strip(a)? => self.mixer_do(mixer::Key::Turn(d)),
                 Master => {
-                    let now = 20. * f64::from(self.now.session.master).max(1e-5).log10();
+                    let now = 20. * f64::from(self.now.session.master).max(1e-5).xlog10();
                     self.access_master(now.max(QUIET) + f64::from(d))
                 }
                 a => match self.parameter(a) {
@@ -475,7 +476,7 @@ impl Studio {
     fn access_master(&mut self, db: f64) -> Result<()> {
         let level = match db <= QUIET {
             true => 0.,
-            false => 10f64.powf(db / 20.),
+            false => 10f64.xpowf(db / 20.),
         };
         self.midi.gesture = None;
         self.midi_master(level as f32)?;

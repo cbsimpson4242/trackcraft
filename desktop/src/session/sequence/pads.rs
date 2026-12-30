@@ -3,6 +3,7 @@
 //! has only the sum of them then, so the levels of single pads are worked out
 //! beside it, from the same notes.
 use super::*;
+use crate::audio::exact::Exact;
 use std::sync::atomic::AtomicBool;
 
 /// The levels of all pads of a track, over the time of the song.
@@ -35,7 +36,7 @@ impl PadLevels {
             peak = peak.max(at(frame).0);
             frame += STEP;
         }
-        let keep = (-1. / WINDOW).exp();
+        let keep = (-1. / WINDOW).xexp();
         let (mut square, mut weight) = (0., 1. - keep);
         for k in 0..(4. * WINDOW) as u64 {
             let Some(frame) = to.checked_sub(k * STEP) else {

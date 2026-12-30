@@ -5,16 +5,19 @@
 //! not change a bit of it.
 use super::{voices::still, *};
 use crate::audio::{
+    exact::Exact,
     modular::{self, dsp::random, Cable, Engine, Node},
     modulation::{
         self,
         kernel::{Moment, State, Struck},
         Home, Modulator,
     },
+    same_tests::{Again, Later},
     BLOCK,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::{cell::RefCell, rc::Rc};
 
 const FRAMES: usize = 9_600;
 const EVERY: usize = 2_399;
@@ -24,23 +27,12 @@ fn sum(all: impl Iterator<Item = u32>) -> u64 {
         (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
     })
 }
-/// The functions of this machine's library, as they round.
-fn library() -> u64 {
-    let x = (1..4000).map(|i| std::hint::black_box(i as f32 * 0.013));
-    sum(x.flat_map(|x| {
-        let y = x as f64;
-        let single = [x.sin(), x.exp(), x.ln(), x.tanh(), x.powf(0.7), x.exp2()];
-        let double = [y.sin(), y.exp(), y.ln(), y.tan(), y.powf(0.7), y.cos()];
-        let low = double.map(|v| v.to_bits() as u32);
-        single.map(f32::to_bits).into_iter().chain(low)
-    }))
-}
 /// Noise, a tone and quiet, in stereo.
 fn signal() -> Vec<f32> {
     (0..FRAMES * 2)
         .map(|i| {
             let (n, ch) = (i / 2, i % 2);
-            let tone = ((n * (ch + 2)) as f64 * 0.021).sin() as f32;
+            let tone = ((n * (ch + 2)) as f64 * 0.021).xsin() as f32;
             match n {
                 0..3_000 => random(7, i as u64) * 0.5 + tone * 0.2,
                 3_000..7_000 => tone * 0.7,
@@ -191,7 +183,6 @@ fn moved(kind: modulation::Kind, p: &[f32]) -> Vec<f32> {
 
 #[derive(Serialize, Deserialize)]
 struct Kept {
-    library: u64,
     all: Vec<Entry>,
 }
 #[derive(Serialize, Deserialize)]
@@ -204,6 +195,9 @@ struct Entry {
     text: u64,
     sum: u64,
     heard: Vec<f32>,
+    /// All of it, which is not kept.
+    #[serde(skip)]
+    whole: Vec<f32>,
 }
 fn entry(name: String, set: Value, text: &[u8], y: Vec<f32>) -> Entry {
     Entry {
@@ -211,25 +205,32 @@ fn entry(name: String, set: Value, text: &[u8], y: Vec<f32>) -> Entry {
         set,
         text: sum(text.iter().map(|b| *b as u32)),
         sum: sum(y.iter().map(|x| x.to_bits())),
-        heard: y.into_iter().step_by(EVERY).collect(),
+        heard: y.iter().step_by(EVERY).copied().collect(),
+        whole: y,
     }
 }
+/// A sound that is played when it is asked for.
+type Ready = (String, Box<dyn FnOnce() -> Entry>);
 /// What needs no settings of its own in the reference.
-fn factory_sounds() -> Vec<Entry> {
-    let mut all = vec![];
+fn factory_sounds() -> Vec<Ready> {
+    let mut all: Vec<Ready> = vec![];
     for i in 0..41 {
         let p = modular::Patch::preset(i);
-        let y = patched(&p).unwrap();
-        all.push(entry(
-            format!("patch {i}"),
-            Value::Null,
-            &p.to_json().unwrap(),
-            y,
-        ));
+        let name = format!("patch {i}");
+        let own = name.clone();
+        let play = move || {
+            let y = patched(&p).unwrap();
+            entry(own, Value::Null, &p.to_json().unwrap(), y)
+        };
+        all.push((name, Box::new(play)));
     }
     let mut add = |name: String, p: Patch| {
-        let text = serde_json::to_vec(&p).unwrap();
-        all.push(entry(name, Value::Null, &text, played(&p)));
+        let own = name.clone();
+        let play = move || {
+            let text = serde_json::to_vec(&p).unwrap();
+            entry(own, Value::Null, &text, played(&p))
+        };
+        all.push((name, Box::new(play)));
     };
     for kind in Kind::ALL.into_iter().filter(|k| *k != Kind::Sampler) {
         for p in factory(kind) {
@@ -273,6 +274,34 @@ fn modulator(set: &Value, name: &str) -> Entry {
     entry(name.into(), set.clone(), &text, moved(m.kind, &m.params))
 }
 
+fn kept() -> Kept {
+    serde_json::from_str(include_str!("kept_players.json")).unwrap()
+}
+/// Plays one of the kept sounds again. The second is what `factory_sounds` has.
+fn again(old: &Entry, now: &mut Vec<Ready>) -> Entry {
+    let name = &old.name;
+    match name.split(' ').next() {
+        Some("module") => module(&old.set, name),
+        Some("modulator") => modulator(&old.set, name),
+        _ => {
+            let i = now.iter().position(|e| e.0 == *name).expect(name);
+            now.remove(i).1()
+        }
+    }
+}
+/// Everything that is kept, played in full.
+pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
+    let now = Rc::new(RefCell::new(factory_sounds()));
+    kept().all.into_iter().map(move |e| {
+        let (now, name) = (now.clone(), e.name.clone());
+        let play = move || {
+            let again = again(&e, &mut now.borrow_mut());
+            again.whole
+        };
+        (name, Box::new(play) as _)
+    })
+}
+
 /// Writes the file again. Only for a build whose sound is the right one.
 #[test]
 #[ignore = "writes the reference"]
@@ -280,7 +309,7 @@ fn write_what_everything_that_plays_gives() {
     let Ok(path) = std::env::var("KEPT_PLAYERS") else {
         return;
     };
-    let mut all = factory_sounds();
+    let mut all: Vec<_> = factory_sounds().into_iter().map(|s| s.1()).collect();
     let chance = |a: usize, b: usize, c: usize| {
         let x = random(1601 + a as u64, (b * 300 + c) as u64);
         (x * 0.5 + 0.5).clamp(0., 1.)
@@ -315,36 +344,40 @@ fn write_what_everything_that_plays_gives() {
             all.push(modulator(&set, &format!("modulator {kind:?} {round}")));
         }
     }
-    let kept = Kept {
-        library: library(),
-        all,
-    };
+    let kept = Kept { all };
     std::fs::write(path, serde_json::to_string(&kept).unwrap()).unwrap();
+}
+
+/// Plays the same sounds once more and writes what they are now.
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_playing_sounds_again() {
+    let Some(mut kept_again) = Again::new() else {
+        return;
+    };
+    let mut kept = kept();
+    let mut now = factory_sounds();
+    for old in &mut kept.all {
+        let new = again(old, &mut now);
+        assert_eq!(new.text, old.text, "{} is saved differently", old.name);
+        old.sum = new.sum;
+        kept_again.take(&old.name, &mut old.heard, new.heard);
+    }
+    kept_again.write("kept_players.json", &serde_json::to_string(&kept).unwrap());
 }
 
 #[test]
 fn everything_that_plays_sounds_as_it_did_before_it_got_more_settings() {
-    let kept: Kept = serde_json::from_str(include_str!("kept_players.json")).unwrap();
-    // Bits can only be compared where sines are rounded alike.
-    let exact = kept.library == library();
-    let now = factory_sounds();
-    let mut same = 0;
+    let kept = kept();
+    let mut now = factory_sounds();
     for old in &kept.all {
         let name = &old.name;
-        let new = match name.split(' ').next() {
-            Some("module") => &module(&old.set, name),
-            Some("modulator") => &modulator(&old.set, name),
-            _ => now.iter().find(|e| e.name == *name).expect(name),
-        };
+        let new = again(old, &mut now);
         assert_eq!(new.text, old.text, "{name} is saved differently");
         for (got, want) in new.heard.iter().zip(&old.heard) {
-            assert!((got - want).abs() <= 1e-4 + want.abs() * 1e-3, "{name}");
+            assert!(got.to_bits() == want.to_bits(), "{name}: {got} was {want}");
         }
-        assert!(
-            new.sum == old.sum || !exact,
-            "{name} is not the same to the bit"
-        );
-        same += usize::from(new.sum == old.sum);
+        assert_eq!(new.sum, old.sum, "{name} is not the same to the bit");
     }
-    println!("{same} of {} are the same to the bit", kept.all.len());
+    println!("{} are the same to the bit", kept.all.len());
 }

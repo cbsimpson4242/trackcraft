@@ -7,6 +7,9 @@ use super::*;
 
 /// Most devices that are watched for this.
 pub const MOST: usize = 96;
+/// Most of them that are worked out anew for one picture. While strips fly by,
+/// the others are there with the next ones.
+const FRESH: usize = 16;
 /// Gain reductions that are kept, and seconds from one to the next.
 pub const CUTS: usize = 64;
 const EACH: f32 = 0.05;
@@ -27,6 +30,8 @@ pub struct Seen {
 pub struct Pool {
     all: Vec<Seen>,
     clock: Option<Instant>,
+    /// The next picture shows more than this one, whatever else happens.
+    pub late: bool,
 }
 /// How many bands of a device report a gain reduction, if it does that.
 pub fn reports(kind: Kind) -> Option<usize> {
@@ -85,6 +90,8 @@ impl Studio {
         let mut pool = std::mem::take(&mut self.mixer.pool);
         let bpm = self.now.session.bpm_at(self.cursor);
         let mut old = std::mem::take(&mut pool.all);
+        let mut fresh = 0;
+        pool.late = false;
         for &(place, way, id) in wanted {
             if pool.all.len() == MOST || pool.find((place, way, id)).is_some() {
                 continue;
@@ -111,6 +118,13 @@ impl Studio {
             let which = (place, way, id);
             let same = |x: &Seen| x.which == which && x.shown.module.kind == now.kind;
             let found = old.iter().position(same);
+            if found.is_none() {
+                fresh += 1;
+                pool.late = true;
+                if fresh > FRESH {
+                    continue;
+                }
+            }
             let seen = match found {
                 Some(k) => {
                     let mut x = old.swap_remove(k);

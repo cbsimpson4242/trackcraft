@@ -7,6 +7,7 @@ use super::{
     pieces::{play, Piece, Tape},
     *,
 };
+use crate::audio::exact::Exact;
 
 /// Settings of the repeated window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +53,7 @@ impl Loop {
     fn frames(&self, rate: u32) -> f64 {
         let rate = rate as f64;
         match self.note {
-            Some(n) => rate / (440. * 2f64.powf((n as f64 - 69.) / 12.)),
+            Some(n) => rate / (440. * 2f64.xpowf((n as f64 - 69.) / 12.)),
             None => rate * self.length as f64 / 10_000.,
         }
     }
@@ -81,7 +82,7 @@ impl Renderer {
         let mut tape = Tape::new(&mut self.feed, &part, sinc);
         let ratio = |u: f64| {
             let s = part.s.0 as f64 + chart.source(u);
-            2f64.powf(recipe.cents_at(s) / 1200.)
+            2f64.xpowf(recipe.cents_at(s) / 1200.)
         };
         let base = set.frames(RATE);
         let next = |tape: &mut Tape, now: &Piece| -> Result<Option<Piece>> {

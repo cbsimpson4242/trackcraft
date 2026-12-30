@@ -357,7 +357,7 @@ impl Work<'_> {
             // The pitch wanders by a few cents, each voice on its own.
             let seed = (self.seed << 8 | io.slot as u64) ^ 0x5a5a;
             let c = &mut self.cells[io.slot];
-            let shift = 13 + io.now.times().log2() as u32;
+            let shift = 13 + io.now.times().xlog2() as u32;
             for (i, inc) in inc.iter_mut().enumerate().take(io.b).skip(io.a) {
                 let tick = io.now.tick(i);
                 let n = tick >> shift;

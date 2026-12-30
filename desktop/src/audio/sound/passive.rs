@@ -39,17 +39,17 @@ impl Slide {
     /// `list` in hertz, `v` the position in it.
     pub fn to(&mut self, list: &[f32], v: f32) -> f32 {
         let aim = list[choice(v).min(list.len() - 1)];
-        if self.0 == 0. || (self.0 / aim).ln().abs() < 1e-3 {
+        if self.0 == 0. || (self.0 / aim).xln().abs() < 1e-3 {
             self.0 = aim;
         } else {
-            self.0 *= (aim / self.0).powf(0.06);
+            self.0 *= (aim / self.0).xpowf(0.06);
         }
         self.0
     }
 }
 fn sharp(width: f32) -> f64 {
     // From a narrow peak to one of three octaves.
-    2.6 * 0.16f64.powf(width as f64)
+    2.6 * 0.16f64.xpowf(width as f64)
 }
 /// The four filters as they are set, with their frequencies in hertz.
 pub(super) fn tune(p: &[f32], hz: [f32; 3], cells: &mut [Cell; 4]) {
@@ -80,7 +80,7 @@ pub(super) fn curve(p: &[f32]) -> impl Fn(f64) -> f64 {
 pub(super) fn total(cells: &[Cell], hz: f64) -> f64 {
     let w = std::f64::consts::TAU * hz / RATE as f64;
     let power: f64 = cells.iter().map(|c| c.power(w)).product();
-    10. * power.max(1e-12).log10()
+    10. * power.max(1e-12).xlog10()
 }
 
 pub(super) struct Passive {

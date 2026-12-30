@@ -23,6 +23,7 @@ use super::{
     within::{self, Inner},
     *,
 };
+use crate::audio::exact::Exact;
 use session::{
     notefx::{
         self,
@@ -319,7 +320,7 @@ pub(super) fn heard(t: &session::Track) -> Result<Vec<Heard>> {
     let solo = rig.cells.iter().any(|c| c.on && c.lane.solo);
     let all = match rig.params[0] {
         db if db <= GAIN.min => 0.,
-        db => 10f32.powf(db / 20.),
+        db => 10f32.xpowf(db / 20.),
     };
     let mut out = vec![];
     for (i, c) in rig.cells.iter().enumerate().filter(|(_, c)| c.on) {
@@ -645,7 +646,7 @@ impl Engine {
                 let gain = if db <= GAIN.min {
                     0.
                 } else {
-                    10f32.powf(db / 20.)
+                    10f32.xpowf(db / 20.)
                 };
                 y[0] *= gain;
                 y[1] *= gain;

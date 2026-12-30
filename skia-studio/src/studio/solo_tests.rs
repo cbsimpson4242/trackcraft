@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Solos that end all others by a setting, and those that join them anyway.
-use super::super::{mixer::Part as Of, shell_tests::*, *};
+use super::super::{shell_tests::*, *};
 use super::*;
 use crate::session::{rig::Kind, Lane as Channel};
 

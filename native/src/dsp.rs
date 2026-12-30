@@ -3,6 +3,7 @@
 //! (Web Audio compatible formulas), stereo panner, EBU R128 loudness meter and
 //! a 4x oversampled true-peak estimate.
 
+use crate::exact::Exact;
 use crate::media::FrameSource;
 use crate::util::Result;
 use std::f64::consts::PI;
@@ -57,7 +58,7 @@ impl<S: FrameSource> Resampler<S> {
             let x = i as f64 / TABLE_RES;
             let r = x / half as f64;
             let w = if r >= 1.0 { 0.0 } else { bessel_i0(beta * (1.0 - r * r).sqrt()) / i0b };
-            let s = if x == 0.0 { 1.0 } else { (PI * fc * x).sin() / (PI * fc * x) };
+            let s = if x == 0.0 { 1.0 } else { (PI * fc * x).xsin() / (PI * fc * x) };
             table.push((fc * s * w) as f32);
         }
         Resampler { src, ch, step, start, produced: 0, half, table, table_res: TABLE_RES, buf: Vec::new(), buf_first: (start.floor() as i64 - half - 1).min(0), eof: false, scratch: Vec::new() }
@@ -172,7 +173,7 @@ fn param(d: &crate::project::Device, key: &str, min: f64, max: f64, default: f64
 /// so that playing one only reads them.
 fn curve() -> &'static [f64] {
     static ALL: std::sync::OnceLock<Box<[f64]>> = std::sync::OnceLock::new();
-    ALL.get_or_init(|| (0..4097).map(|i| ((i as f64 - 2048.0) / 2048.0).tanh()).collect())
+    ALL.get_or_init(|| (0..4097).map(|i| ((i as f64 - 2048.0) / 2048.0).xtanh()).collect())
 }
 
 /// The shaping curve the browser uses: tanh sampled at 4097 points.
@@ -180,10 +181,10 @@ fn shaper(curve: &[f64], x: f64) -> f64 {
     const N: f64 = 4097.0;
     let v = (N - 1.0) / 2.0 * (x + 1.0);
     if v <= 0.0 {
-        return (-1.0f64).tanh();
+        return (-1.0f64).xtanh();
     }
     if v >= N - 1.0 {
-        return 1.0f64.tanh();
+        return 1.0f64.xtanh();
     }
     let k = v.floor();
     let f = v - k;
@@ -194,8 +195,8 @@ fn shaper(curve: &[f64], x: f64) -> f64 {
 /// Web Audio low-pass coefficients. `q` is a resonance in dB.
 pub fn lowpass(cutoff: f64, q: f64, fs: f64) -> ([f64; 3], [f64; 2]) {
     let w0 = 2.0 * PI * cutoff.min(fs * 0.49) / fs;
-    let alpha = w0.sin() / (2.0 * 10f64.powf(q / 20.0));
-    let cw = w0.cos();
+    let alpha = w0.xsin() / (2.0 * 10f64.xpowf(q / 20.0));
+    let cw = w0.xcos();
     let a0 = 1.0 + alpha;
     let b = [(1.0 - cw) / 2.0 / a0, (1.0 - cw) / a0, (1.0 - cw) / 2.0 / a0];
     (b, [-2.0 * cw / a0, (1.0 - alpha) / a0])
@@ -299,15 +300,15 @@ pub fn pan_matrix(pan: f64, input_channels: usize) -> [f64; 4] {
     let p = pan.clamp(-1.0, 1.0);
     if input_channels == 1 {
         let x = (p + 1.0) / 2.0;
-        let (gl, gr) = ((x * PI / 2.0).cos(), (x * PI / 2.0).sin());
+        let (gl, gr) = ((x * PI / 2.0).xcos(), (x * PI / 2.0).xsin());
         return [gl, 0.0, gr, 0.0];
     }
     if p <= 0.0 {
         let x = p + 1.0;
-        [1.0, (x * PI / 2.0).cos(), 0.0, (x * PI / 2.0).sin()]
+        [1.0, (x * PI / 2.0).xcos(), 0.0, (x * PI / 2.0).xsin()]
     } else {
         let x = p;
-        [(x * PI / 2.0).cos(), 0.0, (x * PI / 2.0).sin(), 1.0]
+        [(x * PI / 2.0).xcos(), 0.0, (x * PI / 2.0).xsin(), 1.0]
     }
 }
 
@@ -331,16 +332,16 @@ impl Biquad {
 pub(crate) fn weighting(rate: u32) -> [Biquad; 2] {
     let fs = rate as f64;
     let (f0, g, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
-    let k = (PI * f0 / fs).tan();
-    let vh = 10f64.powf(g / 20.0);
-    let vb = vh.powf(0.4996667741545416);
+    let k = (PI * f0 / fs).xtan();
+    let vh = 10f64.xpowf(g / 20.0);
+    let vb = vh.xpowf(0.4996667741545416);
     let a0 = 1.0 + k / q + k * k;
     let pre = Biquad {
         b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
         a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
     };
     let (f0, q) = (38.13547087602444, 0.5003270373238773);
-    let k = (PI * f0 / fs).tan();
+    let k = (PI * f0 / fs).xtan();
     let d = 1.0 + k / q + k * k;
     let rlb = Biquad { b: [1.0, -2.0, 1.0], a: [2.0 * (k * k - 1.0) / d, (1.0 - k / q + k * k) / d] };
     [pre, rlb]
@@ -377,7 +378,7 @@ pub(crate) fn energy_to_lufs(e: f64) -> f64 {
     if e <= 0.0 {
         f64::NEG_INFINITY
     } else {
-        -0.691 + 10.0 * e.log10()
+        -0.691 + 10.0 * e.xlog10()
     }
 }
 
@@ -497,7 +498,7 @@ pub(crate) fn phases() -> [[f64; 12]; 4] {
     for n in 0..taps {
         let t = n as f64 - (taps as f64 - 1.0) / 2.0;
         let x = t / 4.0;
-        let s = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
+        let s = if x == 0.0 { 1.0 } else { (PI * x).xsin() / (PI * x) };
         let r = 2.0 * n as f64 / (taps as f64 - 1.0) - 1.0;
         phases[n % 4][n / 4] = s * bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0b;
     }

@@ -13,6 +13,7 @@ use super::{
     voices::{Layer, Mods, Sound as Voice, Start, LAYERS},
     Group, Layout, Pad, Program, Wave,
 };
+use crate::audio::exact::Exact;
 use crate::{
     audio::modulation::rush::{runs, Rushes},
     session::sequence::{decay as classic_decay, drum as classic},
@@ -258,7 +259,7 @@ impl Set {
             0 => 0.,
             SAMPLE => {
                 let all = self.wave(waves, pad, take).map_or(0, |w| w.len() / 2);
-                let speed = ((s.tune + lowest.min(0.) - 2.) / 12.).exp2();
+                let speed = ((s.tune + lowest.min(0.) - 2.) / 12.).xexp2();
                 let all = all as f32 * (1. - s.start) / speed + REACH as f32;
                 if s.decay >= WHOLE {
                     all
@@ -428,7 +429,7 @@ impl Voice for Sound {
             hit.look(&x.strike, self.pitch, bright);
             return;
         }
-        let up = |low: f32, high: f32, t: f32| low * (high / low).powf(t) * bright.exp2();
+        let up = |low: f32, high: f32, t: f32| low * (high / low).xpowf(t) * bright.xexp2();
         let (mode, cutoff, resonance) = match x.engine {
             SAMPLE => (
                 0,
@@ -454,7 +455,7 @@ impl Voice for Sound {
             9 => 10.,
             _ => 1.,
         };
-        self.sweep *= (-(TICK as f32) / Self::frames(time)).exp();
+        self.sweep *= (-(TICK as f32) / Self::frames(time)).xexp();
     }
     fn rush(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let x = &set.pads[self.pad];
@@ -478,7 +479,7 @@ impl Sound {
         let x = &set.pads[self.pad];
         let [a, b, c, d] = x.knobs;
         let t = tables();
-        let hertz = |f: f32| f / FS * (self.pitch / 12.).exp2();
+        let hertz = |f: f32| f / FS * (self.pitch / 12.).xexp2();
         let drive = |x: f32, d: f32| {
             if d > 0. {
                 soften(x * (1. + d * 8.)) / (1. + d * 8.).sqrt()
@@ -495,7 +496,7 @@ impl Sound {
                         repeat: None,
                         fade: 0,
                     };
-                    let speed = (self.pitch as f64 / 12.).exp2();
+                    let speed = (self.pitch as f64 / 12.).xexp2();
                     self.tape.play(wave, &reel, speed, out);
                 }
                 self.filter.run(out);
@@ -514,7 +515,7 @@ impl Sound {
                 } else {
                     (98., a * 2.)
                 };
-                let add = step(hertz(root) * (octaves * self.sweep).exp2());
+                let add = step(hertz(root) * (octaves * self.sweep).xexp2());
                 let mut side = [[0f32; 2]; TICK];
                 let side = &mut side[..out.len()];
                 for y in side.iter_mut() {
@@ -530,7 +531,7 @@ impl Sound {
                 }
             }
             3 => {
-                let adds = [185., 330.].map(|f| step(hertz(f) * (0.6 * self.sweep).exp2()));
+                let adds = [185., 330.].map(|f| step(hertz(f) * (0.6 * self.sweep).xexp2()));
                 let mut side = [[0f32; 2]; TICK];
                 let side = &mut side[..out.len()];
                 for y in side.iter_mut() {
@@ -583,7 +584,7 @@ impl Sound {
                     let at = (self.at + i as u64) as f32;
                     let hand = (at / gap).floor();
                     let burst = if hand < 3. {
-                        (-(at - hand * gap) / Self::frames(2.5)).exp()
+                        (-(at - hand * gap) / Self::frames(2.5)).xexp()
                     } else {
                         0.
                     };
@@ -617,7 +618,7 @@ impl Sound {
                     .for_each(|y| *y = y.map(|x| drive(x * 1.2, d) * 0.8));
             }
             9 => {
-                let root = hertz(820.) * (0.4 * self.sweep).exp2();
+                let root = hertz(820.) * (0.4 * self.sweep).xexp2();
                 let steps = [step(root), step(root * lerp(1.3, 3.2, a))];
                 for y in out.iter_mut() {
                     let low = read(&t.sine, self.phase[0]) * self.decay[0].next();
@@ -634,7 +635,7 @@ impl Sound {
                 let fall = classic_decay(x.key) / x.stretch();
                 for (i, y) in out.iter_mut().enumerate() {
                     let i = self.at + i as u64;
-                    let level = (-fall * (i as f32 / FS)).exp() * 0.7;
+                    let level = (-fall * (i as f32 / FS)).xexp() * 0.7;
                     let z = classic(x.key, i) * level;
                     *y = [y[0] + z, y[1] + z];
                 }

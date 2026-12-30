@@ -142,7 +142,7 @@ fn pan(at: f32, law: usize) -> [f32; 2] {
         0 if t <= 0. => [1., 0.],
         0 if t >= 1. => [0., 1.],
         0 => {
-            let (s, c) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
+            let (s, c) = (t * std::f32::consts::FRAC_PI_2).xsin_cos();
             [c, s]
         }
         1 => [1. - t, t],

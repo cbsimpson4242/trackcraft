@@ -92,14 +92,14 @@ impl Lane {
     pub fn gain(self, v: f32) -> f64 {
         match (self, f64::from(v)) {
             (Self::Pad(..), v) if v <= 0. => 0.,
-            (Self::Pad(..), v) => 10f64.powf((LOW + v * (HIGH - LOW)) / 20.),
+            (Self::Pad(..), v) => 10f64.xpowf((LOW + v * (HIGH - LOW)) / 20.),
             (_, v) => v * FULL,
         }
     }
     pub fn ungain(self, gain: f64) -> f32 {
         match self {
             Self::Pad(..) => {
-                let db = 20. * gain.max(1e-6).log10();
+                let db = 20. * gain.max(1e-6).xlog10();
                 // As exact as the page of the drum machine has it.
                 let db = (db * 10.).round() / 10.;
                 ((db - LOW) / (HIGH - LOW)).clamp(0., 1.) as f32
@@ -707,7 +707,7 @@ fn pad_strip(of: &Making, way: Way, patch: &instruments::Patch, p: usize, depth:
         folded: None,
         gain: match gain <= LOW {
             true => 0.,
-            false => 10f64.powf(gain / 20.),
+            false => 10f64.xpowf(gain / 20.),
         },
         pan: f64::from(at(PAN)) / 100.,
         mute: at(MUTE) >= 0.5,

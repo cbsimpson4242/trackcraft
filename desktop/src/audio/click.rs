@@ -2,6 +2,7 @@
 //! A click on every beat, over what is played. It is added after the master
 //! and only on the way to a device, so no export, stem or take has it.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// Length of one click, and its two pitches.
 const LEN: u64 = RATE as u64 / 25;
@@ -53,7 +54,7 @@ impl Click {
         let hertz = if first { HIGH } else { LOW };
         let fade = (1. - since as f64 / LEN as f64).powi(2);
         let level = if first { 0.35 } else { 0.22 };
-        ((t * hertz * std::f64::consts::TAU).sin() * fade * level) as f32
+        ((t * hertz * std::f64::consts::TAU).xsin() * fade * level) as f32
     }
     /// `at` is the performance frame of the first one.
     pub fn add(&self, at: u64, out: &mut [Frame]) {

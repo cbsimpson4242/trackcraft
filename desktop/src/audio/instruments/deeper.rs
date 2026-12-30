@@ -10,6 +10,7 @@ use super::{
     dsp::{lerp, Adsr, Env, Filter, FILTERS, TICK, WIDE},
     params::*,
 };
+use crate::audio::exact::Exact;
 use crate::audio::modular::part::{line, rates, Rates};
 use std::sync::OnceLock;
 
@@ -131,7 +132,7 @@ pub fn lines(n: usize, detune: f32, width: f32) -> Lines {
         let side = side * width;
         let gain = 1. / (n as f32).sqrt();
         (
-            (x * detune / 12.).exp2(),
+            (x * detune / 12.).xexp2(),
             [gain * (1. - side).sqrt(), gain * (1. + side).sqrt()],
         )
     })
@@ -239,9 +240,9 @@ impl Set {
             return *e;
         }
         // At full tracking an octave up is twice as fast.
-        let time = (play.time * (60. - key as f32) / 12.).exp2();
+        let time = (play.time * (60. - key as f32) / 12.).xexp2();
         // At full reach the hardest note rises sixteen times as fast.
-        let attack = (-4. * play.attack * velocity).exp2();
+        let attack = (-4. * play.attack * velocity).xexp2();
         e.scaled(time * attack, time)
     }
     /// Whether a voice has envelopes of its own.
@@ -251,13 +252,13 @@ impl Set {
     /// The longest that a time gets on any key.
     pub fn longest(&self, frames: f32) -> f32 {
         let by = self.play.time;
-        frames * (by * 5.).max(by * -5.6).exp2()
+        frames * (by * 5.).max(by * -5.6).xexp2()
     }
     /// Gain by the key: 6 dB for each octave at most.
     pub fn loud(&self, key: u8) -> f32 {
         match self.play.level {
             0. => 1.,
-            by => (by * (key as f32 - 60.) / 12.).clamp(-8., 2.).exp2(),
+            by => (by * (key as f32 - 60.) / 12.).clamp(-8., 2.).xexp2(),
         }
     }
 }

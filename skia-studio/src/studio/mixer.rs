@@ -625,7 +625,8 @@ impl Studio {
     pub(super) fn mixer_active(&self) -> bool {
         let live = |l: &Level| l.hold > 0.001;
         (self.mixer_shown() || self.windows.others().any(|o| o.mixes()))
-            && (live(&self.mixer.master)
+            && (self.mixer.pool.late
+                || live(&self.mixer.master)
                 || self.mixer.tracks.iter().any(live)
                 || self.mixer.buses.iter().any(|b| live(&b.1))
                 || self.mixer.inner.iter().any(|b| live(&b.1)))
@@ -1564,11 +1565,11 @@ impl Studio {
         let n = self.mixer.at;
         let by = if fine { 0.1 } else { 1. } * d as f64;
         let louder = |g: f64| {
-            let db = 20. * g.max(1e-4).log10() + by;
+            let db = 20. * g.max(1e-4).xlog10() + by;
             if db < -72. {
                 0.
             } else {
-                10f64.powf(db / 20.).min(2.)
+                10f64.xpowf(db / 20.).min(2.)
             }
         };
         let Some(s) = self.mixer.strips.get(n) else {

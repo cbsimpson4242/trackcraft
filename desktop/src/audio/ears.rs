@@ -260,7 +260,7 @@ impl Ears {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::Frame;
+    use crate::audio::{exact::Exact, Frame};
 
     impl Ears {
         /// Every strip that is wanted plays this.
@@ -271,7 +271,7 @@ mod tests {
     }
 
     fn tone(level: f32, at: &mut u32) -> Vec<Frame> {
-        let wave = |n: u32| (n as f32 * 997. / RATE as f32 * std::f32::consts::TAU).sin();
+        let wave = |n: u32| (n as f32 * 997. / RATE as f32 * std::f32::consts::TAU).xsin();
         let block = (0..BLOCK as u32)
             .map(|k| [wave(*at + k) * level; 2])
             .collect();
@@ -293,7 +293,7 @@ mod tests {
         let first = out.told(a).unwrap();
         // Two channels of a tone at half of full scale.
         assert!((first.short + 6.02).abs() < 0.1, "{first:?}");
-        assert!((20. * first.peak.log10() + 6.02).abs() < 0.1, "{first:?}");
+        assert!((20. * first.peak.xlog10() + 6.02).abs() < 0.1, "{first:?}");
         // It stays as somebody else joins, and the other begins by itself.
         out.want(&[b, a]);
         out.play(&tone(0.5, &mut at));
