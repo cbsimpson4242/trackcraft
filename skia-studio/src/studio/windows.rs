@@ -102,6 +102,8 @@ struct Page {
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
     note: Option<midi::notefx::Page>,
+    /// The step that is chosen there, a drag over them and the play heads.
+    steps: rows::Rows,
     /// The page of the instrument, and the oscillator on that of wavetables.
     instrument: (usize, usize),
     control: Option<control::pages::Kind>,
@@ -126,6 +128,8 @@ const PLUGINS: usize = 10;
 const SYNC: usize = 15;
 const SYNC_MIDI: usize = 16;
 const EVENTS: usize = 17;
+/// Not in `Page::open`, as the page of a note effect says it.
+const STEPS: usize = 18;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,6 +145,8 @@ pub(super) enum Inset {
     Plugins,
     /// Clips of audio are shown as events in the editor.
     Events,
+    /// The steps of a note effect.
+    Steps,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
     /// The window for drawn curves, and its list of pictures while that has the
@@ -158,7 +164,7 @@ impl Inset {
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
-            Self::Control(_) => Some(Tab::Tools(3)),
+            Self::Control(_) | Self::Steps => Some(Tab::Tools(3)),
         }
     }
     pub fn name(self) -> Option<&'static str> {
@@ -171,6 +177,7 @@ impl Inset {
             Self::Clock => Some("MIDI clock"),
             Self::Plugins => Some("Plug-ins"),
             Self::Events => Some("Events"),
+            Self::Steps => Some("Steps"),
             Self::Control(kind) => Some(kind.title()),
             Self::Curve => Some("Curve window"),
             Self::Pictures => Some("Pictures of curves"),
@@ -187,6 +194,7 @@ impl Inset {
             Self::Clock,
             Self::Plugins,
             Self::Events,
+            Self::Steps,
         ];
         own.into_iter().chain(control)
     }
@@ -194,6 +202,7 @@ impl Inset {
     /// above it for a moment.
     fn of(tab: Tab, control: Option<control::pages::Kind>, open: impl Fn(usize) -> bool) -> Self {
         match tab {
+            Tab::Tools(3) if control.is_none() && open(STEPS) => Self::Steps,
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
             Tab::Tools(0) if open(AUDIO) => Self::Audio,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
@@ -217,7 +226,7 @@ impl Inset {
     /// The flags that open it.
     fn places(self) -> &'static [usize] {
         match self {
-            Self::None | Self::Control(_) | Self::Curve | Self::Pictures => &[],
+            Self::None | Self::Steps | Self::Control(_) | Self::Curve | Self::Pictures => &[],
             Self::Audio => &[AUDIO],
             Self::Cue => &[CUE],
             Self::Bounce => &[BOUNCE],
@@ -230,7 +239,10 @@ impl Inset {
 }
 impl Page {
     fn inset(&self) -> Inset {
-        Inset::of(self.tab, self.control, |k| self.open[k])
+        Inset::of(self.tab, self.control, |k| match k {
+            STEPS => self.note == Some(midi::notefx::Page::Pattern),
+            _ => self.open[k],
+        })
     }
     /// Looked at and left again. The audio page and the cue are some to keep on
     /// a screen.
@@ -246,6 +258,7 @@ impl Default for Page {
             bounced: None,
             back: None,
             note: None,
+            steps: Default::default(),
             instrument: (0, 0),
             control: None,
             station: Default::default(),
@@ -696,6 +709,7 @@ impl Studio {
         }
         swap(&mut self.printer.about, &mut o.bounced);
         swap(&mut self.midi.fx.page, &mut o.note);
+        swap(&mut self.midi.fx.rows, &mut o.steps);
         let (page, oscillator) = self.midi.inst.seen();
         swap(page, &mut o.instrument.0);
         swap(oscillator, &mut o.instrument.1);
@@ -895,6 +909,7 @@ impl Studio {
             SYNC_MIDI => self.sync.midi,
             PLUGINS => self.hosted.shown(),
             EVENTS => self.events.open,
+            STEPS => self.midi.fx.page == Some(midi::notefx::Page::Pattern),
             _ => false,
         })
     }
@@ -955,6 +970,9 @@ impl Studio {
                 self.sync.midi = inset == Inset::Clock;
                 *self.hosted.opened() = inset == Inset::Plugins;
                 self.events.open = inset == Inset::Events;
+                if inset == Inset::Steps {
+                    self.midi.fx.page = Some(midi::notefx::Page::Pattern);
+                }
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,
@@ -2573,6 +2591,9 @@ impl Pane {
         }
         if let Inset::Control(kind) = inset {
             out.own.page.control = Some(kind);
+        }
+        if inset == Inset::Steps {
+            out.own.page.note = Some(midi::notefx::Page::Pattern);
         }
         // Settings can be on top of it when it is kept again.
         out.usual = (p.show != Show::Upper).then_some((tab, inset));
