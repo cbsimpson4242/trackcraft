@@ -8,6 +8,8 @@ The command-line executable uses native/Cargo.lock. Its notices are in third-par
 
 Optional system programs are installed separately, including Chromium, FFmpeg and ffprobe, PipeWire, PulseAudio, ALSA utilities and JACK. FFmpeg capabilities depend on the local build, particularly Rubber Band, LV2 and encoding formats. Only load plugins you trust. Native code in a plugin is not sandboxed by scanning it in a subprocess.
 
+The editor speaks to screen readers over the message bus of the desktop, and to its speech service over a local socket. Both are written out in skia-studio/src/studio/access and add no crate, so skia-studio/Cargo.lock and the notices stay as they were. Neither service is needed: the program starts and works without a bus, a screen reader or a voice. Only the tests need the program dbus-daemon, with which they start a private bus.
+
 The clock helper is supplied as source. Its build uses GPL-2.0-or-later Ableton Link headers and standalone Asio. The optional dependency test used Debian's Link 3.1.2 and Asio 1.30.2 development packages. They are not included. No third-party names or marks convey affiliation or endorsement.
 
 Review all notices, dependency updates, release packaging and project branding again before public distribution.

@@ -11,7 +11,7 @@ cd "${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}" || exit 0
 git config user.name 'Desktop Development'
 git config user.email 'trackcraft@users.noreply.github.com'
 
-packages="xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang"
+packages="xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang dbus"
 missing=""
 for package in $packages; do
   dpkg -s "$package" >/dev/null 2>&1 || missing="$missing $package"
