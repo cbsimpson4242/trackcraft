@@ -408,6 +408,8 @@ fn every_note_effect_comes_back_with_every_setting() {
             let x = f32::from(s.min) + f32::from(s.max - s.min) * chance(n * 50 + k);
             d = d.with(k, x.round() as i16);
         }
+        // As the editor keeps it.
+        d.trim();
         for (k, s) in d.pattern().iter_mut().enumerate() {
             s.velocity = 20 + k as u8;
             s.skip = kind == notefx::Kind::Arpeggiator && k % 3 == 1;
