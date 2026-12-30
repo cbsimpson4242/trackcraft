@@ -330,7 +330,13 @@ impl Studio {
     /// The ports of this machine that are called as a preset says.
     pub(super) fn ports_find(&self, mut content: Content) -> Content {
         let (io, book) = (self.device(), &self.wires.book);
-        content.find_ports(&book.inputs(&io), &book.outputs(&io));
+        // Nobody connects anything from the network.
+        let far = self.browser.take.apart || self.control.net.guard.is_some();
+        let (inputs, outputs) = match far {
+            true => Default::default(),
+            false => (book.inputs(&io), book.outputs(&io)),
+        };
+        content.find_ports(&inputs, &outputs);
         content.find_tunings(&book.tunings);
         content
     }

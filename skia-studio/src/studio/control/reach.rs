@@ -1153,6 +1153,9 @@ impl World for Reach<'_> {
         if p.kind == Kind::Setting {
             let knob = self.knob(p.spot, at)?;
             let Some(knob) = knob else { return Ok(()) };
+            if self.far && matches!(&knob, Knob::Param(_, p) if net::connector(p)) {
+                return Err("Connectors are chosen at the program itself".into());
+            }
             match aspect {
                 Aspect::Touch => self.touch(knob, v.yes()),
                 _ => {

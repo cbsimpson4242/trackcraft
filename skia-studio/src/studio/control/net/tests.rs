@@ -871,3 +871,6 @@ fn network_control_and_the_clock_of_a_session_keep_out_of_each_others_way() -> R
     assert!(!a.control.net.set.on);
     Ok(())
 }
+
+#[path = "gear_tests.rs"]
+mod gear;

@@ -13,6 +13,7 @@ use super::{
         stations::{Feed, Way},
         *,
     },
+    gear,
     osc::{self, Arg, Message},
     server::{Packet, Server},
 };
@@ -117,6 +118,8 @@ struct Later {
 pub struct Net {
     pub set: Setup,
     server: Option<Server>,
+    /// The project before a message, and what it reached: see `gear`.
+    pub guard: Option<(u64, gear::Reached)>,
     /// Why it does not listen, and when that was last tried.
     trouble: Option<(String, Instant)>,
     pub clients: Vec<Client>,
@@ -432,6 +435,49 @@ fn said(address: &str, v: &Value) -> Message {
 fn trouble(text: impl Into<String>) -> Message {
     Message::new("/error", vec![Arg::Text(text.into())])
 }
+/// What a message may do to the connections of the project, and so has to be
+/// looked at. Knobs and notes cannot.
+fn connects(place: &Place, at: &[Index]) -> Option<gear::Step> {
+    let id = match at.first() {
+        Some(Index::Text(id)) => id,
+        _ => "",
+    };
+    Some(match (place.kind, place.spot) {
+        (
+            _,
+            Spot::NotesPlay
+            | Spot::NotesStop
+            | Spot::NotesBend
+            | Spot::NotesPressure
+            | Spot::NotesControl
+            | Spot::NotesOff,
+        ) => return None,
+        // That is as it was before somebody tried something.
+        (_, Spot::Browser(places::Browse::Cancel)) => return None,
+        (_, Spot::Browser(_)) => gear::Step::Other,
+        (_, Spot::Undo) => gear::Step::Undo,
+        (_, Spot::Redo) => gear::Step::Redo,
+        (_, Spot::Command) if id == "edit.undo" => gear::Step::Undo,
+        (_, Spot::Command) if id == "edit.redo" => gear::Step::Redo,
+        (Kind::Action(_) | Kind::Switch, _) => gear::Step::Other,
+        _ => return None,
+    })
+}
+/// Do one thing of a message, unless it lets something reach the gear outside.
+fn within(
+    w: &mut Reach<'_>,
+    place: &Place,
+    at: &[Index],
+    act: impl FnOnce(&mut Reach<'_>) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let Some(step) = connects(place, at) else {
+        return act(w);
+    };
+    w.a.net_guard();
+    let done = act(w);
+    w.a.net_unguard(step)?;
+    done
+}
 /// Carry out one message of a client. Returns what it is told.
 fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
     let first = match m.args.first() {
@@ -465,7 +511,7 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
                         Err(format!("{id} cannot be run from the network"))
                     }
                     (Spot::Command, _) if many => Err("Commands are run one by one".into()),
-                    _ => w.act(x.place, &x.at, &values),
+                    _ => within(w, x.place, &x.at, |w| w.act(x.place, &x.at, &values)),
                 }
             }
             _ if values.is_empty() && !readable(x.place) => {
@@ -486,7 +532,9 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
             {
                 Err(format!("{} can only be read", x.address))
             }
-            _ => w.write(x.place, &x.at, x.aspect, &values[0]),
+            _ => within(w, x.place, &x.at, |w| {
+                w.write(x.place, &x.at, x.aspect, &values[0])
+            }),
         };
         if let Err(e) = done {
             out.push(trouble(e));

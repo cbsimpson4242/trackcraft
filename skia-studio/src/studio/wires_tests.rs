@@ -690,6 +690,16 @@ fn a_preset_of_hardware_takes_the_names_of_ports_along() -> Result<()> {
         "{told}"
     );
     assert_eq!(values(&a), [to(None), four, six]);
+    // Somebody on the network can load it as well, but that connects nothing.
+    a.app.port_named(false, Jack::Pair(6), "to the plate")?;
+    a.app.now.track = 1;
+    a.app.browser_panel()?;
+    search(&mut a.app, "Old plate")?;
+    a.app.browser_reach(true)?;
+    a.app.browser_commit()?;
+    settle(&mut a.app)?;
+    a.app.browser_close()?;
+    assert_eq!(values(&a), [to(None), to(None), four, six]);
     Ok(())
 }
 

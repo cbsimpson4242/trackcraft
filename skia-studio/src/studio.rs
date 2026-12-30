@@ -659,6 +659,7 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        self.net_guarded()?;
         if !self.live.running {
             // A performance keeps the loop that it began with.
             self.now.session.cycle = self.arrange.cycle.or(self.wave_cycle());
