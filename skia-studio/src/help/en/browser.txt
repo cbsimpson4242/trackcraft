@@ -29,7 +29,7 @@ Takes tracks, buses, scenes and clips out of a project without opening it in a t
 The list has its tracks in their folders, its buses, scenes, and the clips of the song and of the launcher. Type to search in it. <browse.side> goes from one group to the next, <browse.mark> marks several, and <browse.close> goes back to the results. The list comes from the beginning of the file, so it is there at once, however long the project is.
 ## Bring something in
 <browse.use> brings in what is marked, or the chosen part. With the pointer, double-click it, or drag it to where it should be. Undo takes all of it back in one step.
-- A track or a folder comes with its devices, clips, curves, automation lanes and sends, and with the audio they play. It goes below the selected track, or below the one you drop it on, and its clips are at the same places in time.
+- A track or a folder comes with its devices, clips, automation curves, lanes and sends, and with the audio they play. It goes below the selected track, or below the one you drop it on, and its clips are at the same places in time.
 - A bus comes with its devices, under another name if there is one of the same name.
 - A clip goes to the playhead of the selected track, into the chosen slot of the launcher, or where you drop it. If the track cannot play it, or with <browse.use-new>, it gets a track of its own with the devices that it had.
 - A scene becomes a new scene. Its clips go to tracks here that have the same name and the same devices; for the others a track comes along, without anything in the arrangement.

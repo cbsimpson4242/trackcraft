@@ -227,7 +227,7 @@ impl Studio {
         if kind != Kind::Bus {
             items.extend(keeps(Keep::NOTHING));
         } else {
-            items.push(Item::switch("Automation", false, "Curves of the bus"));
+            items.push(Item::switch("Automation", false, "Automation curves of the bus"));
         }
         if kind == Kind::Folder {
             let about = "Every new folder brings them along";
