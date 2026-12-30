@@ -258,7 +258,7 @@ The effect [notefx.Strum|Strum] has one row, and its steps are strokes. An arrow
 “Pattern” takes a finished one to begin from. Any change of a stroke turns the pattern on, and “Use pattern” turns it off again.
 ## Keep it as a clip
 “Write to a clip” makes the notes that you hear into a clip, from the bar at the playhead on and as long as “Bars to write” says. It takes the place of what the track has there. The effect and those before it are turned off, so that nothing plays twice; turn them on again to go on with the rows. Where the track has no clip, the rows play as if C4 were held.
-While a curve or a modulator is chosen for a step, it moves the value that the page shows at that moment.
+While an automation curve or a modulator is chosen for a step, it moves the value that the page shows at that moment.
 ! rows.*
 
 # page.operators

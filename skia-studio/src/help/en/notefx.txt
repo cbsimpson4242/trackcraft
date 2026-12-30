@@ -261,7 +261,7 @@ Plays held notes through a pattern of up to 64 steps. Each step has a level, a l
 # notefx.Rows
 see: page.step-rows, notefx.StepPlayer, notefx.Arpeggiator, notefx.Length
 A generator with up to eight rows of steps. Each row has a key, a number of steps, a rate and a direction of its own, so rows of different lengths drift against each other and meet again later.
-Hold a key and the rows play: drums with a key for each row, or a line that follows what you hold. Its [page.step-rows|Steps page] draws the rows and changes the steps. The settings here are the same ones, and all of them can have a curve or a modulator, as can every value of every step.
+Hold a key and the rows play: drums with a key for each row, or a line that follows what you hold. Its [page.step-rows|Steps page] draws the rows and changes the steps. The settings here are the same ones, and all of them can have an automation curve or a modulator, as can every value of every step.
 = Start: With song counts the steps from its first bar, so that they fall in the same place in every pass. First key starts all rows with the first key that is held, Every key starts them again with each new one.
 = Plays: Held keys plays while something is held. All the time plays from the beginning of a clip to its end, whatever the clip holds; keys that you play live are still needed there.
 = Hold: Goes on after the keys are up, until a new chord comes.
