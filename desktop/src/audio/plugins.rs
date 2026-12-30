@@ -89,6 +89,7 @@ mod pass;
 mod pool;
 pub mod presets;
 mod process;
+pub mod rank;
 mod room;
 #[cfg(test)]
 mod separation_tests;
@@ -104,6 +105,8 @@ pub mod twice;
 #[cfg(test)]
 mod voice_tests;
 mod vst3;
+#[cfg(test)]
+mod wait_tests;
 #[allow(dead_code)] // Classic has editors in processes of their own.
 pub mod window;
 mod wire;
@@ -1620,6 +1623,14 @@ impl Link {
                 Err(_) => return Err(self.died()),
             }
         }
+    }
+    /// The same with what has arrived already. Even the shortest limit would let
+    /// the mix sleep until the next tick of the system's clock.
+    fn look(&mut self) -> Result<bool> {
+        self.socket.set_nonblocking(true)?;
+        let done = self.answer(None);
+        self.socket.set_nonblocking(false)?;
+        done
     }
     /// Takes the head off a complete reply.
     fn finish(&mut self) -> Result<()> {

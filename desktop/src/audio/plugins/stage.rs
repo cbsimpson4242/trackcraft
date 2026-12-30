@@ -53,8 +53,17 @@ pub fn serve(effect: &dyn Effect, mut player: Player, mut socket: UnixStream, ho
         };
         let found = unsafe { poll(&mut one, 1, TICK.as_millis() as i32) };
         if found == 0 {
+            let idle = last.elapsed() > TICK * 3;
+            if idle {
+                let was = rank::relax();
+                // A block that came just now may have found it urgent still.
+                if unsafe { poll(&mut one, 1, 0) } != 0 {
+                    rank::resume(was);
+                    continue;
+                }
+            }
             // Notes that were held when playback stopped must not go on.
-            if room.idle.load(SeqCst) && last.elapsed() > TICK * 3 {
+            if room.idle.load(SeqCst) && idle {
                 player.keys.release();
                 let _turn = room.turn();
                 if let Err(e) = player.idle(effect) {
@@ -216,10 +225,14 @@ impl Live {
             here = Some(new);
             answer(&mut blocks, Ok(vec![])).ok()?;
         } else {
-            answer(&mut blocks, Ok(vec![])).ok()?;
             let voice = effect.clone();
             let run = move || {
                 room::working_for(who);
+                // The program decides how urgent this thread is; see `rank.rs`.
+                let number = rank::number().to_ne_bytes();
+                if answer(&mut blocks, Ok(number.to_vec())).is_err() {
+                    return;
+                }
                 house::blocks(voice.as_ref(), player, blocks, home);
             };
             let named = thread::Builder::new().name("audio".into());

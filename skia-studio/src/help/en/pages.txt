@@ -78,6 +78,7 @@ see: page.session, page.mixer
 How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
 Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or [page.bounce|bounce] a finished track to audio. What you do not need now can be [page.rest|deactivated].
 A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
+A mix on more than one core asks the system for real-time priority, so that it goes ahead of everything ordinary. Plug-ins that run outside of this program get it as well, one step below the mix, for as long as they answer in time. Where the system does not allow this, all of it works without. When you change “Cores” the status line says which it is, once something has played.
 ! engine.*
 
 # page.audio
