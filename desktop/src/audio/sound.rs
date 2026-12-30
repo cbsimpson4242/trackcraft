@@ -2356,7 +2356,7 @@ impl Rack {
 }
 
 #[cfg(test)]
-mod checks;
+pub(super) mod checks;
 #[cfg(test)]
 #[path = "sound/fx_tests.rs"]
 mod fx_tests;

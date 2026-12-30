@@ -3,6 +3,7 @@
 //! set to, and what they made of a second of sound, was written by the build
 //! before. New settings at their defaults must not change a bit of it.
 use super::*;
+use crate::audio::same_tests::Later;
 
 /// A second of bursts, a tone, a click and quiet.
 fn signal() -> Vec<f32> {
@@ -69,6 +70,19 @@ struct Entry {
     patch: serde_json::Value,
     sum: u64,
     heard: Vec<f32>,
+}
+
+/// Everything that is kept, played in full.
+pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
+    let kept: Kept = serde_json::from_str(include_str!("kept.json")).unwrap();
+    kept.all.into_iter().enumerate().map(|(i, e)| {
+        let p = Patch::from_json(e.patch.to_string().as_bytes()).unwrap();
+        let name = p.module(0).map_or("nothing", |m| m.kind.name());
+        (
+            format!("device {i} {name}"),
+            Box::new(move || heard(&p)) as _,
+        )
+    })
 }
 
 /// Writes the file again. Only for a build whose sound is the right one.

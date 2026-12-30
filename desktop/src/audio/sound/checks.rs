@@ -14,7 +14,7 @@ mod eq;
 mod filters;
 mod five;
 mod forms;
-mod kept;
+pub(in crate::audio) mod kept;
 mod nest;
 mod picture;
 mod pitch;

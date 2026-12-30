@@ -1,15 +1,16 @@
 Calls of the system maths library that remain (desktop/src, native/src), file, why, line:function
 
 - desktop/src/audio/audition.rs (5, Heard): 30:powf, 53:ln_1p, 53:exp_m1, 133:powf, 168:sin
-- desktop/src/audio/automation.rs (10, Heard): 100:exp2, 254:log2, 255:log2, 595:ln, 595:ln, 596:cbrt, 614:powf, 655:log10, 3632:sin, 3700:powf
+- desktop/src/audio/automation.rs (10, Heard): 100:exp2, 254:log2, 255:log2, 595:ln, 595:ln, 596:cbrt, 614:powf, 655:log10, 3637:sin, 3705:powf
 - desktop/src/audio/click.rs (1, Heard): 56:sin
+- desktop/src/audio/curves/built_in.rs (8, Heard): 138:sin, 153:sin, 153:sin, 155:sin, 155:cos, 157:sin, 198:tanh, 198:tanh
 - desktop/src/audio/handover.rs (1, Heard): 117:cos
-- desktop/src/audio/instruments.rs (1, Heard): 885:tanh
+- desktop/src/audio/instruments.rs (1, Heard): 897:tanh
 - desktop/src/audio/instruments/analog.rs (11, Heard): 138:exp, 159:sin, 195:powf, 205:cos, 209:exp, 210:powf, 342:sin, 668:exp2, 678:exp2, 702:exp2, 956:exp2
 - desktop/src/audio/instruments/bins.rs (6, Heard): 47:cos, 305:log2, 306:exp2, 412:atan2, 419:sin, 419:cos
 - desktop/src/audio/instruments/character.rs (4, Heard): 45:ln_1p, 46:ln_1p, 48:exp_m1, 68:cos
 - desktop/src/audio/instruments/deeper.rs (5, Heard): 134:exp2, 242:exp2, 244:exp2, 254:exp2, 260:exp2
-- desktop/src/audio/instruments/drums.rs (11, Heard): 225:exp2, 378:powf, 378:exp2, 404:exp, 428:exp2, 445:exp2, 464:exp2, 480:exp2, 533:exp, 567:exp2, 584:exp
+- desktop/src/audio/instruments/drums.rs (11, Heard): 228:exp2, 381:powf, 381:exp2, 407:exp, 431:exp2, 448:exp2, 467:exp2, 483:exp2, 536:exp, 570:exp2, 587:exp
 - desktop/src/audio/instruments/dsp.rs (22, Heard): 32:exp2, 67:exp2, 71:log2, 192:sin, 199:sin, 313:tan, 329:powf, 338:tan, 343:hypot, 407:exp2, 527:exp_m1, 527:exp_m1, 531:powf, 539:exp, 540:exp, 555:exp, 556:exp, 601:exp, 603:exp, 687:exp, 732:sin, 830:exp
 - desktop/src/audio/instruments/motion.rs (5, Heard): 252:sin, 253:cos, 712:exp2, 811:exp2, 829:powf
 - desktop/src/audio/instruments/operators.rs (6, Heard): 234:log2, 367:exp2, 384:exp2, 392:exp, 417:exp2, 481:cos
@@ -17,10 +18,11 @@ Calls of the system maths library that remain (desktop/src, native/src), file, w
 - desktop/src/audio/instruments/params.rs (6, Heard): 141:cbrt, 142:ln, 142:ln, 153:powf, 189:exp2, 429:powf
 - desktop/src/audio/instruments/partials.rs (4, Heard): 52:exp2, 71:powf, 73:log2, 75:exp2
 - desktop/src/audio/instruments/parts/draw.rs (1, Shown): 36:log2
-- desktop/src/audio/instruments/percussion.rs (18, Heard): 142:exp, 148:sin_cos, 229:powf, 324:exp2, 326:exp2, 341:powf, 346:exp, 392:exp, 423:exp, 425:exp2, 456:exp2, 511:exp2, 543:exp2, 627:exp, 673:exp, 715:exp2, 752:exp, 796:exp2
+- desktop/src/audio/instruments/percussion.rs (18, Heard): 201:exp, 207:sin_cos, 290:powf, 395:exp2, 397:exp2, 412:powf, 417:exp, 463:exp, 494:exp, 496:exp2, 528:exp2, 575:exp2, 607:exp2, 691:exp, 737:exp, 779:exp2, 816:exp, 860:exp2
+- desktop/src/audio/instruments/percussion/flavours.rs (6, Heard): 56:powf, 101:powf, 128:exp, 139:powf, 208:exp, 312:exp2
 - desktop/src/audio/instruments/pictures.rs (1, Shown): 117:exp2
 - desktop/src/audio/instruments/sampler.rs (6, Heard): 407:sin, 408:cos, 805:exp2, 1116:exp2, 1144:exp2, 1203:powf
-- desktop/src/audio/instruments/single.rs (1, Heard): 143:exp2
+- desktop/src/audio/instruments/single.rs (1, Heard): 146:exp2
 - desktop/src/audio/io/wiring.rs (1, Heard): 72:powf
 - desktop/src/audio/levels.rs (3, Shown): 102:log10, 120:exp, 178:log10
 - desktop/src/audio/load.rs (1, Shown): 127:exp
@@ -30,17 +32,22 @@ Calls of the system maths library that remain (desktop/src, native/src), file, w
 - desktop/src/audio/modular/dsp.rs (19, Heard): 17:powf, 94:powf, 162:sin, 162:atan2, 162:cos, 211:sin_cos, 497:exp, 518:powf, 521:sin, 552:cos, 556:cos, 559:sin, 560:cos, 560:sin, 571:tan, 572:powf, 583:sin, 585:cos, 588:powf
 - desktop/src/audio/modular/engine.rs (1, Heard): 70:exp
 - desktop/src/audio/modular/legacy.rs (15, Heard): 93:ln, 93:ln, 102:powf, 906:powf, 910:exp, 1131:exp2, 1137:sin, 1174:exp2, 1185:sin, 1229:exp2, 1230:tan, 1231:exp2, 1279:tanh, 1281:sin, 1295:exp2
-- desktop/src/audio/modular/run.rs (20, Heard): 804:exp, 805:exp, 1438:powf, 1567:powf, 1862:atan, 1999:exp2, 2139:powf, 2165:log2, 2215:powf, 2217:log2, 2439:exp2, 2445:sin, 2488:exp2, 2502:sin, 2556:exp2, 2557:tan, 2558:exp2, 2606:tanh, 2608:sin, 2629:exp2
+- desktop/src/audio/modular/run.rs (20, Heard): 823:exp, 824:exp, 1481:powf, 1613:powf, 1908:atan, 2045:exp2, 2185:powf, 2211:log2, 2261:powf, 2263:log2, 2485:exp2, 2491:sin, 2534:exp2, 2548:sin, 2602:exp2, 2603:tan, 2604:exp2, 2652:tanh, 2654:sin, 2675:exp2
+- desktop/src/audio/modular/run/curve.rs (2, Heard): 44:exp2, 47:ln
 - desktop/src/audio/modular/run/filters.rs (3, Heard): 137:atan2, 245:atan, 366:log2
 - desktop/src/audio/modular/run/guides.rs (1, Heard): 80:powf
+- desktop/src/audio/modular/run/newer.rs (2, Heard): 112:exp, 113:ln
 - desktop/src/audio/modular/run/shapers.rs (4, Heard): 19:ln, 45:powf, 53:atan, 140:log2
 - desktop/src/audio/modular/run/signals.rs (5, Heard): 30:powf, 178:powf, 241:powf, 250:log2, 250:log2
+- desktop/src/audio/modular/run/sixteen.rs (5, Heard): 99:log2, 157:tan, 160:powf, 177:hypot, 178:hypot
 - desktop/src/audio/modular/run/sums.rs (10, Heard): 12:log2, 16:log2, 81:log2, 81:log2, 219:log2, 240:log2, 302:log2, 304:log2, 319:cbrt, 322:powf
 - desktop/src/audio/modular/run/waves.rs (1, Heard): 360:log2
 - desktop/src/audio/modular/spec.rs (3, Heard): 59:ln, 59:ln, 68:powf
 - desktop/src/audio/modular/tap.rs (3, Shown): 148:cos, 151:hypot, 151:log10
-- desktop/src/audio/modulation/kernel.rs (5, Heard): 46:exp_m1, 146:sin, 391:exp, 433:exp, 551:powf
-- desktop/src/audio/modulation/kernel/later.rs (8, Heard): 144:sin, 156:sin, 156:sin, 158:sin, 410:exp, 615:powf, 617:exp, 905:exp2
+- desktop/src/audio/modular/tuner.rs (2, Heard): 72:log2, 93:log2
+- desktop/src/audio/modulation/kernel.rs (5, Heard): 46:exp_m1, 146:sin, 392:exp, 434:exp, 552:powf
+- desktop/src/audio/modulation/kernel/later.rs (9, Heard): 158:sin, 170:sin, 170:sin, 172:sin, 439:exp, 646:exp, 667:powf, 669:exp, 965:exp2
+- desktop/src/audio/modulation/sift.rs (1, Heard): 18:tan
 - desktop/src/audio/rate.rs (1, Heard): 90:sin
 - desktop/src/audio/resample.rs (1, Heard): 101:sin
 - desktop/src/audio/rig.rs (2, Heard): 313:powf, 603:powf
@@ -109,6 +116,6 @@ Calls of the system maths library that remain (desktop/src, native/src), file, w
 - desktop/src/session/takes.rs (1, Heard): 1043:sin_cos
 - desktop/src/session/tempo.rs (2, Heard): 319:exp_m1, 356:ln_1p
 - native/src/dsp.rs (19, Heard): 60:sin, 162:tanh, 170:tanh, 173:tanh, 184:sin, 184:powf, 185:cos, 289:cos, 289:sin, 294:cos, 294:sin, 297:cos, 297:sin, 340:log10, 348:tan, 349:powf, 350:powf, 357:tan, 484:sin
-- native/src/render.rs (3, Heard): 126:powf, 132:log, 144:log
+- native/src/render.rs (1, Heard): 126:powf
 - native/src/room.rs (1, Heard): 23:sin_cos
 - native/src/util.rs (2, Heard): 369:powf, 376:log10

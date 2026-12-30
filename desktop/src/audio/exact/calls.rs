@@ -27,12 +27,14 @@ enum Why {
 }
 use Why::*;
 
-/// Files below `desktop/src`, how many calls each may have, and why.
+/// Files below `desktop/src`, or below `native/src` with `native/` before their
+/// names, how many calls each may have, and why.
 #[rustfmt::skip]
 const LEFT: &[(&str, usize, Why)] = &[
     ("audio/audition.rs", 5, Heard),
     ("audio/automation.rs", 10, Heard),
     ("audio/click.rs", 1, Heard),
+    ("audio/curves/built_in.rs", 8, Heard),
     ("audio/handover.rs", 1, Heard),
     ("audio/instruments.rs", 1, Heard),
     ("audio/instruments/analog.rs", 11, Heard),
@@ -48,6 +50,7 @@ const LEFT: &[(&str, usize, Why)] = &[
     ("audio/instruments/partials.rs", 4, Heard),
     ("audio/instruments/parts/draw.rs", 1, Shown),
     ("audio/instruments/percussion.rs", 18, Heard),
+    ("audio/instruments/percussion/flavours.rs", 6, Heard),
     ("audio/instruments/pictures.rs", 1, Shown),
     ("audio/instruments/sampler.rs", 6, Heard),
     ("audio/instruments/single.rs", 1, Heard),
@@ -61,16 +64,21 @@ const LEFT: &[(&str, usize, Why)] = &[
     ("audio/modular/engine.rs", 1, Heard),
     ("audio/modular/legacy.rs", 15, Heard),
     ("audio/modular/run.rs", 20, Heard),
+    ("audio/modular/run/curve.rs", 2, Heard),
     ("audio/modular/run/filters.rs", 3, Heard),
     ("audio/modular/run/guides.rs", 1, Heard),
+    ("audio/modular/run/newer.rs", 2, Heard),
     ("audio/modular/run/shapers.rs", 4, Heard),
     ("audio/modular/run/signals.rs", 5, Heard),
+    ("audio/modular/run/sixteen.rs", 5, Heard),
     ("audio/modular/run/sums.rs", 10, Heard),
     ("audio/modular/run/waves.rs", 1, Heard),
     ("audio/modular/spec.rs", 3, Heard),
     ("audio/modular/tap.rs", 3, Shown),
+    ("audio/modular/tuner.rs", 2, Heard),
     ("audio/modulation/kernel.rs", 5, Heard),
-    ("audio/modulation/kernel/later.rs", 8, Heard),
+    ("audio/modulation/kernel/later.rs", 9, Heard),
+    ("audio/modulation/sift.rs", 1, Heard),
     ("audio/rate.rs", 1, Heard),
     ("audio/resample.rs", 1, Heard),
     ("audio/rig.rs", 2, Heard),
@@ -112,6 +120,10 @@ const LEFT: &[(&str, usize, Why)] = &[
     ("audio/steer.rs", 1, Heard),
     ("audio/wavetable.rs", 2, Heard),
     ("audio/wavetable/cut.rs", 7, Decided),
+    ("native/dsp.rs", 19, Heard),
+    ("native/render.rs", 1, Heard),
+    ("native/room.rs", 1, Heard),
+    ("native/util.rs", 2, Heard),
     ("session.rs", 8, Decided),
     ("session/analysis.rs", 15, Decided),
     ("session/decode/aiff.rs", 1, Decided),
@@ -193,7 +205,9 @@ fn calls(text: &str) -> Vec<usize> {
             "." => next == Some('('),
             _ => ["f32:", "f64:"].iter().any(|t| text[..i].ends_with(t)),
         };
-        if called && NAMES.contains(&name) {
+        // The engine writes its messages with `self.log("…")`.
+        let own = name == "log" && text[..i].ends_with("self");
+        if called && !own && NAMES.contains(&name) {
             found.push(1 + text[..i].matches('\n').count());
         }
     }
@@ -224,14 +238,26 @@ fn files(folder: &Path, all: &mut Vec<PathBuf>) {
 
 #[test]
 fn nothing_new_that_sounds_asks_the_system_for_its_maths() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../desktop/src");
-    let mut all = vec![root.join("audio.rs"), root.join("session.rs")];
-    files(&root.join("audio"), &mut all);
-    files(&root.join("session"), &mut all);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let (editor, engine) = (root.join("desktop/src"), root.join("native/src"));
+    let mut all = vec![editor.join("audio.rs"), editor.join("session.rs")];
+    files(&editor.join("audio"), &mut all);
+    files(&editor.join("session"), &mut all);
+    assert!(all.len() > 100, "the sources are where they were");
+    let count = all.len();
+    files(&engine, &mut all);
+    assert!(all.len() > count + 10, "and those of the engine");
     all.sort();
     let (mut wrong, mut seen, mut left) = (vec![], 0, 0);
     for path in &all {
-        let name = path.strip_prefix(&root).unwrap().to_str().unwrap();
+        let name = match path.strip_prefix(&editor) {
+            Ok(name) => name.to_str().unwrap().to_string(),
+            Err(_) => {
+                let name = path.strip_prefix(&engine).unwrap();
+                format!("native/{}", name.to_str().unwrap())
+            }
+        };
+        let name = &name[..];
         if for_tests(name) {
             continue;
         }
@@ -255,7 +281,6 @@ fn nothing_new_that_sounds_asks_the_system_for_its_maths() {
         }
     }
     assert_eq!(seen, LEFT.len(), "LEFT names a file that is gone");
-    assert!(all.len() > 100, "the sources are where they were");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     println!("{left} calls are left, in {seen} files: {:?}", {
         [Heard, Decided, Shown].map(|w| {
@@ -274,7 +299,7 @@ let d = y.sin_cos().0 + z
     .powf(2.);
 #[cfg(test)]
 fn one() {}
-fn two() { x.tanh() }
+fn two() { x.tanh(); self.log("a message") }
 #[cfg(test)]
 #[allow(unused)]
 mod tests {

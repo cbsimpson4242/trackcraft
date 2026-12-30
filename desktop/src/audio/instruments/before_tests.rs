@@ -6,6 +6,7 @@
 //! and some random settings, with a hash of each bit of what they played, and
 //! a few of the samples for machines whose maths library rounds differently.
 use super::{voices::still, *};
+use crate::audio::same_tests::Later;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -88,6 +89,16 @@ fn listen(patch: Patch) -> Known {
         some: out.iter().step_by(601).map(|y| y[0]).collect(),
         patch,
     }
+}
+/// Everything that is kept, played in full.
+pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
+    let known = include_str!("../fixtures/sounds-before.json");
+    let known: Fixture = serde_json::from_str(known).unwrap();
+    known.sounds.into_iter().enumerate().map(|(i, k)| {
+        let name = format!("instrument {i} {:?} {}", k.patch.kind, k.patch.name);
+        let play = move || play(&k.patch).into_iter().flatten().collect();
+        (name, Box::new(play) as _)
+    })
 }
 
 #[test]

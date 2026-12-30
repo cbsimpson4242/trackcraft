@@ -232,3 +232,5 @@ fn the_ends_of_every_function_are_what_they_should_be() {
 }
 
 mod known;
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
+mod proof;

@@ -13,7 +13,7 @@ use crate::audio::{
 use instruments::{Kind as I, Patch};
 use std::collections::BTreeSet;
 
-const SONGS: usize = 5;
+pub(in crate::audio) const SONGS: usize = 5;
 /// Tracks of synths in each.
 const MORE: usize = 4;
 
@@ -67,7 +67,7 @@ fn synth(d: &mut Dice, kind: I, turn: usize) -> Result<Patch> {
     }
     Ok(p)
 }
-fn song_of(n: usize) -> Result<Session> {
+pub(in crate::audio) fn song_of(n: usize) -> Result<Session> {
     let mut s = song(820 + n as u64)?;
     let d = &mut Dice::new(8_200 + n as u64);
     for i in 0..s.tracks.len() {

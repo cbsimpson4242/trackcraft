@@ -24,7 +24,7 @@ use session::{
 use std::time::Instant;
 
 #[path = "graph_tests/chosen.rs"]
-mod chosen;
+pub(super) mod chosen;
 #[path = "graph_tests/deeper.rs"]
 mod deeper;
 #[path = "graph_tests/union.rs"]
@@ -721,7 +721,7 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
 }
 /// Any project whose tracks also have the devices of the collection's second
 /// part, and older ones with whatever was added to them.
-fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
+pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
     let mut s = song(seed)?;
     let d = &mut Dice::new(seed + 9_000);
     let mut kinds = sound::Kind::ALL.to_vec();
@@ -903,6 +903,11 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
         take.rest.extend(words.map(|b| u32::from_le_bytes(*b)));
     }
     Ok(take)
+}
+/// The mix of a song, and all else that is told about it.
+pub(super) fn played_once(s: &Session, seed: u64, frames: usize) -> Result<[Vec<f32>; 2]> {
+    let take = play(s, seed, &[1], frames)?;
+    Ok([take.mix, take.rest].map(|x| x.into_iter().map(f32::from_bits).collect()))
 }
 /// The number of threads makes no difference, and neither does changing it on
 /// the way.
