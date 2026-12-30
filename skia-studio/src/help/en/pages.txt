@@ -408,15 +408,33 @@ Type a few letters. The words may come in any order, and parts of words are enou
 <list.accept> runs the marked row, and <list.other> lowers a control instead of raising it. <help.focus> explains the marked row.
 Other lists look and work the same: tracks, markers, recent projects, templates, snapshots, keys and the undo history.
 ! help.palette
-! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.close
+<list.pin>, or the small pin at the end of a row, puts a command on the [panel.pins|bar of pinned commands] or takes it off.
+! list.up list.down list.page-up list.page-down list.first list.last list.accept list.other list.erase list.wipe list.pin list.close
+
+# panel.pins
+title: Pinned commands
+see: panel.palette, panel.shortcuts, page.windows, panel.touch
+A bar with buttons for commands that you choose, above the line at the bottom of the window. It is made for what has no key, but takes any command. Every window has a bar of its own, with up to 32 buttons, and the program keeps it with the arrangement of the windows.
+<pins.show> shows or hides the bar. It is also on the Help page. Pinning something shows it, too.
+## Putting commands on it
+- In the [panel.palette|palette], press <list.pin> or click the pin at the end of a row.
+- On the [panel.shortcuts|shortcuts page], choose an action and press the button “Pin to the bar”.
+- The button with the plus at the end of the bar, or <pins.add>, lists all commands. Enter puts one on the bar or takes it off, and the list stays open.
+## Using it
+Click or tap a button. It does the same as the key of its command would, with whatever had the keys before. A dim button cannot do anything now, and says why when you press it.
+Hold Ctrl and drag a button to move it. Right-click a button, or rest a finger on it, for a list with what can be done with it. If there are more buttons than fit, the arrows at the ends and the wheel show the others.
+## With the keys
+<pins.focus> gives the bar the keys. <pins.previous> and <pins.next> choose a button, <pins.use> uses it and gives the keys back. <pins.earlier> and <pins.later> move it, and <pins.remove> takes it off. <pins.leave> leaves the bar.
+! pins.*
 
 # panel.shortcuts
 title: Shortcuts page
-see: panel.palette, guide.keyboard, panel.text
+see: panel.palette, panel.pins, guide.keyboard, panel.text
 Every action with its keys, by category, and the place to change them. An action can have up to six keys. The same key can do different things on different pages, where only one of them can have the focus.
 Choose an action and press <list.accept>, then the new key. If the key is taken, the page says by what and lets you swap, take or leave it. <list.find-key> looks up what a key does. Keys that are changed work at once and are kept with the program’s settings.
 <list.left> and <list.right> go through the categories, and the wheel scrolls them.
 Typing in text fields and moving through lists have fixed keys, so that you can always get out of them.
+Below an action without a key stands which control on the screen does the same, or why there is none. The button “Pin to the bar” makes one for it on the [panel.pins|bar of pinned commands].
 ## Sets of shortcuts
 <keyset.list>, also the button “Shortcut sets”, lists the keys of the program and every set that you saved. Enter uses one at once, in every window. The set in use stands at the top of the page, with the number of actions whose keys are not those of the program.
 <keyset.save> gives the keys in use a name. From then on the set follows every change that you make. <keyset.copy> makes a second set of them and goes on with that, so the first stays as it is. <keyset.rename> and <keyset.delete> are about the set in use. There is room for up to 64 sets, with names of up to 40 letters.

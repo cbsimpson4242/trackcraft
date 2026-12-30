@@ -1494,6 +1494,10 @@ impl Studio {
         if self.tempo_wheel(x, y, up)? || self.start_wheel(x, y, up) || self.stock_wheel(x, y, up) {
             return Ok(());
         }
+        if let Some(Action::Pins(_)) = self.hit(x, y).map(|h| h.action) {
+            self.pins_wheel(up);
+            return Ok(());
+        }
         if let Some(done) = self.device_wheel(x, y, across, up) {
             return done;
         }

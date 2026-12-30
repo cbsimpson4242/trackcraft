@@ -305,7 +305,9 @@ impl Studio {
             true => crate::workspace::PIANO,
             false => 0.,
         };
-        keys + self.touch_strip()
+        // The bar of pinned commands goes round all panes as well.
+        let pins = if self.windows.shared() { 0. } else { self.pins_room() };
+        keys + pins + self.touch_strip()
     }
     /// Turn the letters into a piano, or back into shortcuts.
     pub fn piano_toggle(&mut self) -> Result<()> {

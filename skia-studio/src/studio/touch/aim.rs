@@ -58,6 +58,7 @@ pub(super) fn ground(a: Action) -> bool {
         Overlay(spot) => matches!(spot, crate::bridge::Spot::Backdrop | crate::bridge::Spot::Panel),
         Action::Tempo(part) => matches!(part, pace::Part::Graph | pace::Part::Strip),
         Action::Start(part) => matches!(part, start::Part::Panel),
+        Action::Pins(part) => part == pins::Part::Ground,
         Action::Stock(part) => matches!(part, templates::Part::Panel),
         _ => false,
     }
@@ -235,6 +236,7 @@ fn button(a: Action) -> bool {
         Action::Start(_) | Action::Stock(_) => true,
         Action::Rows(part) => !matches!(part, rows::Part::Cell(..)),
         Action::Piano(part) => part != piano::Part::Keys,
+        Action::Pins(_) => true,
         Action::Touch(part) => part != Part::Board,
         Device(device::Part::Power(_) | device::Part::Scroll(_)) => true,
         Strip(part) => {

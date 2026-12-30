@@ -22,7 +22,7 @@ use crate::{
         range::Info,
         MAX_FRAMES, MAX_GROUPS, MAX_TRACKS, RATE,
     },
-    studio::{history, keymap, library, projects, windows},
+    studio::{history, keymap, library, pins, projects, windows},
 };
 
 /// The highest value of a setting, as its page has it.
@@ -71,6 +71,7 @@ fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("panel.shortcuts", "up to # keys", keymap::MOST),
         ("panel.shortcuts", "up to # sets", keymap::sets::MOST_SETS),
         ("panel.shortcuts", "up to # letters", keymap::sets::LONGEST),
+        ("panel.pins", "with up to # buttons", pins::MOST),
         ("page.mix", "The numbers go up to #", MAX_GROUPS),
         ("page.buses", "up to # buses", MAX_BUSES),
         ("page.buses", "up to # sends", MAX_SENDS),

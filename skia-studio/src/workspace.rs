@@ -87,6 +87,8 @@ mod overview;
 pub mod palette;
 #[path = "workspace/patch.rs"]
 mod patch;
+#[path = "workspace/pins.rs"]
+mod pins;
 #[path = "workspace/piano.rs"]
 mod piano;
 #[path = "workspace/radial.rs"]
@@ -150,6 +152,7 @@ fn grip_h() -> f32 {
 /// Height of the panel with piano keys, above the status line.
 pub const PIANO: f32 = 92.;
 pub use fingers::lens;
+pub use pins::PINS;
 pub use radial::STRIP_KEYS;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
@@ -184,7 +187,9 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     // The piano keys take their room from everything but the status line.
     let whole = h;
     let strip = v.studio.touch_strip();
-    let h = h - strip - if v.piano.panel { PIANO } else { 0. };
+    // So does the bar of pinned commands below them.
+    let pins = v.studio.pins_room();
+    let h = h - strip - pins - if v.piano.panel { PIANO } else { 0. };
     panels(d, v, w, h);
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
@@ -192,6 +197,9 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         piano::draw(d, v, 0., h - FOOT, w, PIANO);
     }
     let h = whole;
+    if pins > 0. {
+        pins::draw(d, v, w, h - FOOT - strip - pins);
+    }
     hands::mark(d, v, w, h);
     footer(d, v, w, h - FOOT);
     curves::draw(d, v, w, h - strip);
@@ -208,7 +216,7 @@ fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     comment::draw(d, v, w, h);
     palette::draw(d, v, w, h);
     let piano = if v.piano.panel { PIANO } else { 0. };
-    notice::draw(d, v, w, h - FOOT - strip - piano);
+    notice::draw(d, v, w, h - FOOT - strip - pins - piano);
 }
 /// What lies between the header and the status line.
 fn panels(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
@@ -2557,6 +2565,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
         Action::Event(part) => events::describe(v, part),
+        Action::Pins(part) => crate::studio::pins::describe(part),
         Action::Carried(part) => carried::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),

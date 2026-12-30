@@ -216,6 +216,11 @@ impl Studio {
                     self.focus_panel();
                     self.patch.panel = Some(patch::SETTINGS.len() + k);
                 }
+                Action::Pins(pins::Part::Button(i)) => {
+                    let all = self.desk.pins.commands();
+                    let at = all.iter().position(|c| *c == usize::from(i));
+                    self.pins_go(at.context(GONE)?);
+                }
                 a if self.access_strip(a)? => {}
                 _ => bail!(NO),
             },

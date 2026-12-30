@@ -475,6 +475,7 @@ impl Studio {
             Action::Event(events::Part::Clip(k, _)) => format!("event {k}"),
             Overlay(spot) => self.tell_place(spot)?,
             Action::Command(i) => self.stretch_made(i as usize)?,
+            Action::Pins(part) => format!("pin {part:?}"),
             Action::Touch(touch::Part::Ring(n)) => format!("ring {n}"),
             Action::Rows(rows::Part::Cell(r, s)) => format!("step {r} {s}"),
             Action::Start(part) => self.start_made(part)?,

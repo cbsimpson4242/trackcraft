@@ -88,7 +88,12 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 33] = [
+pub const SHOWN: [(&str, Way); 35] = [
+    ("pinned commands", |a| pinned(a, 4)),
+    ("pinned commands in need of room", |a| {
+        pinned(a, 30)?;
+        run(a, "pins.focus")
+    }),
     ("palette of shortcut sets", |a| run(a, "keyset.list")),
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
@@ -214,6 +219,11 @@ fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
     a.now.track = 0;
     a.midi_effects_for_test([kind])?;
     run(a, "rows.open")
+}
+/// So many commands on the bar.
+fn pinned(a: &mut Studio, count: usize) -> Result<()> {
+    let all = (0..commands::registry().list.len()).filter(|i| pins::fits(*i));
+    all.step_by(23).take(count).try_for_each(|i| a.pins_toggle(i))
 }
 fn drawn_curve(a: &mut Studio) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};

@@ -902,7 +902,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             frame(d, t.x - 2., t.y - 2., t.w + 4., t.h + 4., HOT);
         }
     }
-    let low = h - v.studio.touch_strip() - if v.piano.panel { PIANO } else { 0. };
+    let low = h - v.studio.touch_strip() - v.studio.pins_room() - if v.piano.panel { PIANO } else { 0. };
     if g.panel.is_some() {
         panel(d, v, w, low);
     }

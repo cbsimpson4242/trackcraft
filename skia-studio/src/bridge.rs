@@ -6,7 +6,7 @@ use crate::{
         commands::Desk,
         controls::Sheet,
         curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
-        pace, patch, piano, projects,
+        pace, patch, piano, pins, projects,
         roll::{self, Part},
         rows, sampler, start, templates, tools, touch, windows,
     },
@@ -27,6 +27,8 @@ pub enum Spot {
     Field,
     /// Counted from the first row in view.
     Row(u16),
+    /// Whether the command of a row is on the bar of pinned ones.
+    Pin(u16),
     Category(u16),
     /// The column of the categories, between their rows.
     Shelf,
@@ -55,6 +57,7 @@ pub enum Action {
     Inspect(inspector::Part),
     Strip(mixer::Part),
     Project(projects::Part),
+    Pins(pins::Part), // the bar with pinned commands
     Start(start::Part), // the page with all projects
     Stock(templates::Part), // the page with all templates
     Piano(piano::Part),

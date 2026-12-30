@@ -592,6 +592,7 @@ impl Studio {
             Some(s) if matches!(s.what, What::List(views::View::Browser | views::View::Tree)) => {
                 self.touch_begin(s, &c)
             }
+            Some(Spot { hit: Hit { action: Action::Pins(part @ pins::Part::Button(_)), .. }, .. }) => self.pins_menu(part),
             Some(s) if s.what == What::Button => {
                 self.touch_ask(&s);
                 Ok(())

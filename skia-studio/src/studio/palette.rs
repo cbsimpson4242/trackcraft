@@ -253,7 +253,7 @@ impl Studio {
         let command = |&i: &usize| {
             let c = &reg.list[i];
             let mut about = c.about.to_string();
-            let why = self.palette_blocked(i);
+            let why = self.command_blocked(i);
             if let Run::Knob(knob, _) = c.run {
                 let mut chips = self.grid_chips().into_iter();
                 if let Some(chip) = chips.find(|c| c.knob == knob) {
@@ -298,7 +298,8 @@ impl Studio {
         out.extend(self.palette_places());
         out
     }
-    fn palette_blocked(&self, i: usize) -> Option<&'static str> {
+    /// Why a command cannot run now, wherever its page is.
+    pub fn command_blocked(&self, i: usize) -> Option<&'static str> {
         let c = &registry().list[i];
         match c.run {
             Run::Control(s, group, label, _) if self.sheet() == Some(s) => {
@@ -307,7 +308,7 @@ impl Studio {
                     .or_else(|| self.capturing().then_some("Stop recording first"))
                     .or_else(|| self.missing(s, group, label))
             }
-            _ => self.blocked_in(i, &self.layers_below()),
+            _ => self.blocked_in(i, &self.layers_behind()),
         }
     }
     /// Controls on show whose names change with the song: presets, macros,
@@ -410,6 +411,34 @@ impl Studio {
         }
         out
     }
+    /// Run a command that was chosen by its name.
+    pub(super) fn command_run(&mut self, i: usize, d: i32) -> Result<()> {
+        match registry().list[i].run {
+            Run::Control(sheet, group, label, _) => {
+                let here = self.control(sheet, group, label);
+                let k = self.show_control(sheet, group, label)?;
+                // Only a control already in view is used at once.
+                match here {
+                    Some(_) => self.adjust(k, d),
+                    None => Ok(()),
+                }
+            }
+            Run::Knob(knob, _) => self.grid_knob(knob, d),
+            _ => self.perform(i),
+        }
+    }
+    /// The command of a row, which can be on the bar of pinned ones.
+    pub fn palette_command(&self, row: usize) -> Option<usize> {
+        match self.desk.palette.as_ref()?.rows.get(row)?.pick {
+            Pick::Command(i) | Pick::Listed(Scope::Pins, i) => Some(i),
+            _ => None,
+        }
+    }
+    /// Pin the command of a row, and stay in the list.
+    fn palette_pin(&mut self, row: usize) -> Result<()> {
+        let i = self.palette_command(row);
+        self.pins_toggle(i.context("Only a command can be pinned")?)
+    }
     /// Run the selected row. The palette stays open on one that cannot run.
     fn palette_run(&mut self, d: i32) -> Result<()> {
         let Some(p) = &self.desk.palette else {
@@ -423,6 +452,11 @@ impl Studio {
             let name = e.name.clone();
             if let Some(why) = e.why {
                 anyhow::bail!("{name}: {why}");
+            }
+            if scope == Scope::Pins {
+                // Often more than one is wanted.
+                let at = p.at;
+                return self.palette_pin(at);
             }
             self.desk.palette = None;
             self.hover = None;
@@ -457,19 +491,7 @@ impl Studio {
                 self.desk.recent.retain(|r| *r != i);
                 self.desk.recent.insert(0, i);
                 self.desk.recent.truncate(RECENT);
-                if let Run::Control(sheet, group, label, _) = registry().list[i].run {
-                    let here = self.control(sheet, group, label);
-                    let k = self.show_control(sheet, group, label)?;
-                    // Only a control already in view is used at once.
-                    return match here {
-                        Some(_) => self.adjust(k, d),
-                        None => Ok(()),
-                    };
-                }
-                if let Run::Knob(knob, _) = registry().list[i].run {
-                    return self.grid_knob(knob, d);
-                }
-                self.perform(i)
+                self.command_run(i, d)
             }
             Pick::Tool(group, label) => {
                 let tools = &self.panel.tools;
@@ -552,6 +574,10 @@ impl Studio {
             Step::Last => p.at = count.saturating_sub(1),
             Step::Accept => return self.palette_run(1),
             Step::Other => return self.palette_run(-1),
+            Step::Pin => {
+                let at = p.at;
+                return self.palette_pin(at);
+            }
             Step::Close => {
                 self.desk.palette = None;
                 return Ok(());
@@ -588,6 +614,11 @@ impl Studio {
                     p.at = i;
                     return self.palette_run(d);
                 }
+            }
+            Spot::Pin(i) => {
+                p.at = (p.top + i as usize).min(p.rows.len().saturating_sub(1));
+                let at = p.at;
+                return self.palette_pin(at);
             }
             Spot::Backdrop if d > 0 => self.desk.palette = None,
             _ => {}
@@ -647,7 +678,7 @@ pub enum Mode {
         at: usize,
     },
 }
-pub const BUTTONS: [&str; 9] = [
+pub const BUTTONS: [&str; 10] = [
     "Change key",
     "Add key",
     "Remove keys",
@@ -656,6 +687,7 @@ pub const BUTTONS: [&str; 9] = [
     "Reset all",
     "Write key list",
     "Shortcut sets",
+    "Pin to the bar",
     "Close",
 ];
 const SWAP: &str = "Swap keys";
@@ -919,6 +951,7 @@ impl Studio {
             Step::Clear => return self.editor_button(2),
             Step::Reset => return self.editor_button(3),
             Step::FindKey => return self.editor_button(4),
+            Step::Pin => return self.editor_button(8),
             Step::Close => {
                 self.desk.editor = None;
                 return Ok(());
@@ -986,6 +1019,15 @@ impl Studio {
             7 => {
                 self.desk.map.sets_again();
                 self.palette_open(Scope::KeySets);
+            }
+            8 => {
+                let note = match e.selected() {
+                    Some(i) => self.pins_toggle(i).map_or_else(|e| format!("{e:#}"), |()| self.status.clone()),
+                    None => "Choose an action first".into(),
+                };
+                if let Some(e) = &mut self.desk.editor {
+                    e.note = note;
+                }
             }
             _ => self.desk.editor = None,
         }

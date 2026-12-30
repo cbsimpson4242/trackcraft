@@ -482,6 +482,7 @@ struct Shell {
     board: Option<curves::Board>,
     sketch: displays::Sketch,
     tools: displays::InHand,
+    pins: pins::Bar,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
     scale: f32,
@@ -849,6 +850,7 @@ impl Studio {
         swap(&mut self.desk.comment, &mut o.comment);
         swap(&mut self.desk.board, &mut o.board);
         swap(&mut self.desk.sketch, &mut o.sketch);
+        swap(&mut self.desk.pins, &mut o.pins);
         self.trade_tools(&mut o.tools);
         swap(self.desk.holds(), &mut o.held);
         swap(&mut self.playing.panel, &mut o.piano);
@@ -1621,8 +1623,8 @@ impl Studio {
         let touch = self.windows.mode == Mode::Tablet;
         let piano = if self.playing.panel { PIANO } else { 0. };
         let (top, end) = match touch {
-            true => (DECK, h - 2. * DECK - piano),
-            false => (TOP, h - FOOT - piano - self.touch_strip()),
+            true => (DECK, h - 2. * DECK - piano - self.pins_room()),
+            false => (TOP, h - FOOT - piano - self.pins_room() - self.touch_strip()),
         };
         self.rise();
         self.windows.list[at].arrange(top, end);
@@ -2915,6 +2917,7 @@ impl Studio {
                 .filter(|s| **s != displays::Sketch::default())
                 .cloned(),
             tools: Some(w.shell.tools).filter(|t| *t != displays::InHand::default()),
+            pins: Some(&w.shell.pins.kept).filter(|p| **p != pins::Kept::default()).cloned(),
             panels: w.panes.iter().map(Pane::plan).collect(),
         });
         let out = all.collect();
@@ -2951,6 +2954,7 @@ impl Studio {
         let mut board = main.shell.board.take();
         let sketch = main.shell.sketch.clone();
         let tools = main.shell.tools;
+        let mut pins = Some(main.shell.pins.kept.clone());
         let mut reads = main.shell.help.take().filter(|_| new);
         let scale = main.shell.scale;
         let others = self.windows.list.iter_mut();
@@ -2976,6 +2980,9 @@ impl Studio {
             w.shell.scale = scale;
             w.shell.sketch = g.sketch.clone().unwrap_or_else(|| sketch.clone());
             w.shell.tools = g.tools.unwrap_or(tools);
+            // The main window keeps its bar where these windows had none.
+            let mine = pins.take().unwrap_or_default();
+            w.shell.pins = pins::Bar::again(g.pins.as_ref().unwrap_or(&mine));
             w.shell.help = g.help.as_ref().map(help::Panel::again).or(reads.take());
             if let Some((_, size, place)) = &was {
                 (w.size, w.place) = (*size, *place);

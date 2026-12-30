@@ -89,6 +89,10 @@ pub fn frame(
     if v.piano.panel {
         piano::draw(d, v, 0., end, w, PIANO);
     }
+    if v.studio.pins_room() > 0. {
+        let piano = if v.piano.panel { PIANO } else { 0. };
+        pins::draw(d, v, w, end + piano);
+    }
     if touch {
         let y = h - 2. * DECK;
         pads(d, v, w, y);

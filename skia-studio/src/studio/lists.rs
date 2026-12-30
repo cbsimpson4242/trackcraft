@@ -42,6 +42,9 @@ pub enum Scope {
     Curves,
     /// Sets of shortcuts, and what can be done with them.
     KeySets,
+    /// Every command, for the bar of pinned ones, and what one button can do.
+    Pins,
+    PinMenu,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -71,6 +74,8 @@ impl Scope {
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
             Self::KeySets => "Sets of shortcuts   •   Enter uses one",
+            Self::Pins => "Pin a command   •   Enter puts one on the bar or takes it off",
+            Self::PinMenu => "Pinned command   •   Enter does what it says",
         }
     }
     pub fn none(self) -> &'static str {
@@ -201,6 +206,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
             Scope::Devices => self.nest_entries(why),
             Scope::KeySets => self.keysets_entries(),
+            Scope::Pins | Scope::PinMenu => self.pins_entries(scope),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_entries(scope, why)
@@ -282,6 +288,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
             Scope::Devices => self.nest_run(n),
             Scope::KeySets => self.keysets_run(n, name),
+            Scope::Pins | Scope::PinMenu => self.pins_picked(scope, n),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_run(scope, n, name)

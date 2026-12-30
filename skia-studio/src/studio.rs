@@ -135,6 +135,10 @@ pub mod palette;
 mod panels;
 #[path = "studio/patch.rs"]
 pub mod patch;
+#[path = "studio/pins.rs"]
+pub mod pins;
+#[path = "studio/whereis.rs"]
+pub mod whereis;
 #[path = "studio/piano.rs"]
 pub mod piano;
 #[path = "studio/projects.rs"]
@@ -853,6 +857,9 @@ impl Studio {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
+            if !matches!(hit.action, Overlay(_) | Action::Pins(_)) {
+                self.desk.pins.focus = None;
+            }
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
@@ -864,6 +871,9 @@ impl Studio {
             }
             if let Action::Library(part) = hit.action {
                 return self.browser_press(part, hit, x, y);
+            }
+            if let Action::Pins(part) = hit.action {
+                return self.pins_press(part);
             }
             self.browser.keys = false;
             self.shape.focus = false;
@@ -1095,6 +1105,7 @@ impl Studio {
             || self.nest_motion(x, y)
             || self.rows_motion(x, y)
             || self.tab_motion(x, y)
+            || self.pins_motion(x)
             || self.tool_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
@@ -1216,6 +1227,7 @@ impl Studio {
         self.curves_release()?;
         self.piano_release();
         self.tab_release();
+        self.pins_release();
         self.sway_release()?;
         self.carried_release()?;
         self.grid_release()?;

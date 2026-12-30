@@ -16,6 +16,8 @@ const HEADER: f32 = 52.;
 const FOOTER: f32 = 28.;
 const LINE: f32 = 38.;
 const LIST: f32 = 34.;
+/// The pin at the end of a row, as wide as a finger needs it.
+const PIN: f32 = room::LEAST;
 /// Title and search field, then buttons and the message line.
 const ABOVE: f32 = 86.;
 const BELOW: f32 = 76.;
@@ -170,7 +172,16 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
         let on = p.top + n == p.at;
         row(d, v, Spot::Row(n as u16), left, ry, width, LINE - 2., on);
         let dim = e.why.is_some();
-        let right = left + width - 10.;
+        // A command can go on the bar of pinned ones from here.
+        let right = match v.studio.palette_command(p.top + n) {
+            Some(i) => {
+                let at = (left + width - PIN, ry, PIN, LINE - 2.);
+                let a = Action::Overlay(Spot::Pin(n as u16));
+                pins::mark(d, v, a, at, v.desk.pins.has(i));
+                left + width - PIN - 2.
+            }
+            None => left + width - 10.,
+        };
         let keys: Vec<_> = Some(e.keys.clone())
             .filter(|k| !k.is_empty())
             .into_iter()
@@ -185,7 +196,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
             if dim { DIM } else { TEXT },
         );
         d.right(right, ry + 27., 10., &e.category, DIM);
-        let room = width - 44. - d.measure(&e.category, 10.);
+        let room = right - left - 34. - d.measure(&e.category, 10.);
         // Words as well as colour say that a row cannot run.
         let (about, ink) = match e.why {
             Some(why) => (format!("Not now: {why}"), HOT),
@@ -206,7 +217,7 @@ fn palette(d: &mut Draw<'_>, v: &View<'_>, p: &Palette, w: f32, h: f32) {
     let help = if p.scope != Scope::All {
         "Enter chooses   •   Esc closes   •   Type to search this list"
     } else if p.query.is_empty() {
-        "Enter runs   •   Esc closes   •   Type to search every page"
+        "Enter runs   •   Insert pins to the bar   •   Esc closes   •   Type to search every page"
     } else {
         "Enter runs   •   Shift+Enter lowers a control   •   Esc closes"
     };
@@ -321,7 +332,12 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
             c.context.name().into()
         };
         d.right(right, ry + 24.5, 10., &place, DIM);
-        let about = fit(d, &c.about, 10., width - 44. - d.measure(&place, 10.));
+        // Without a key it is good to know what else does it.
+        let about = match keys.is_empty() {
+            true => crate::studio::whereis::told(i),
+            false => c.about.to_string(),
+        };
+        let about = fit(d, &about, 10., width - 44. - d.measure(&place, 10.));
         d.text(left + 14., ry + 24.5, 10., &about, MID);
     }
     if e.rows.is_empty() {

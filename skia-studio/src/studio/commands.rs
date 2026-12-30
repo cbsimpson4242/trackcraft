@@ -114,6 +114,8 @@ pub enum Context {
     /// The lists of modules, patches and clips on the patch canvas.
     Modules,
     List,
+    /// The bar of pinned commands, while it has the keys.
+    Pins,
     /// The help beside the workspace while it has the keys, and the manual.
     Help,
     Manual,
@@ -157,6 +159,7 @@ impl Context {
             Self::Browser => "Browser",
             Self::Start => "Start page",
             Self::Stock => "Templates page",
+            Self::Pins => "Pinned commands",
             Self::Modules => "Lists on the patch canvas",
             Self::List => "Palette and shortcuts",
             Self::Help => "Help panel",
@@ -202,6 +205,7 @@ impl Context {
             Self::Text | Self::Comment | Self::Chooser | Self::Modules | Self::List => {
                 "Only while typing"
             }
+            Self::Pins => "Go to the pinned commands first",
             Self::Help => "Open the help panel first",
             Self::Manual => "Open the manual first",
         }
@@ -245,6 +249,8 @@ pub enum Step {
     Clear,
     Reset,
     FindKey,
+    /// Put the command of the row on the bar, or take it off.
+    Pin,
     Close,
 }
 
@@ -436,6 +442,7 @@ fn build(r: &mut Rows) {
     scripts(r);
     keys(r);
     keysets::register(r);
+    pins::register(r);
     hosted(r);
     focus(r);
     help(r);
@@ -2325,6 +2332,7 @@ fn fixed(r: &mut Rows) {
     r.add("list.clear-key", &["Delete"], "Remove keys", "Shortcuts page: leave the action without a key", List(Step::Clear));
     r.add("list.reset-key", &["Ctrl+Delete"], "Reset keys", "Shortcuts page: give the action its default keys", List(Step::Reset));
     r.add("list.find-key", &["Ctrl+F"], "Find by key", "Shortcuts page: press a key to see what it does", List(Step::FindKey));
+    r.add("list.pin", &["Insert"], "Pin row", "Put the command on the bar of pinned commands, or take it off", List(Step::Pin));
     r.add("list.close", &["Esc"], "Close", "Close the palette or the shortcuts page", List(Step::Close));
 }
 
@@ -2370,9 +2378,10 @@ fn writable(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 43] = [
+pub(super) const QUICK: [&str; 44] = [
     "help.palette",
     "help.shortcuts",
+    "pins.show",
     "help.explain",
     "help.focus",
     "help.manual",
@@ -2443,6 +2452,8 @@ pub struct Desk {
     pub board: Option<crate::studio::curves::Board>,
     /// How it was used last in this window.
     pub(super) sketch: displays::Sketch,
+    /// Commands that the user has as buttons in this window.
+    pub pins: pins::Bar,
     pub(super) copied: Option<String>,
     /// They were copied just now, and the shared clipboard has yet to get them.
     pub(super) lends: bool,
@@ -2564,6 +2575,14 @@ impl Studio {
     }
     /// The same without the palette and text fields.
     pub(super) fn layers_below(&self) -> Vec<Context> {
+        match self.pins_focused() {
+            true => vec![Context::Pins, Context::Global],
+            false => self.layers_behind(),
+        }
+    }
+    /// The same if the bar of pinned commands had not got the keys. Its buttons
+    /// are about whatever had them before.
+    pub(super) fn layers_behind(&self) -> Vec<Context> {
         if self.drawing() {
             return vec![Context::Board, Context::Global];
         }
@@ -2752,6 +2771,10 @@ impl Studio {
         };
         let c = &registry().list[i];
         self.spread_yields(c.context)?;
+        // Playing does not take the keys from the bar, other commands do.
+        if c.context == Context::Global && c.category != "Transport" {
+            self.desk.pins.focus = None;
+        }
         let own = matches!(
             c.run,
             Run::Note(_)
@@ -3282,7 +3305,7 @@ pub struct Help {
 pub(super) fn action_at(a: Action) -> Option<usize> {
     action_of(a)
 }
-fn action_of(a: Action) -> Option<usize> {
+pub(super) fn action_of(a: Action) -> Option<usize> {
     use launch::Part as Spot;
     let clips = match a {
         Grid(Spot::Arm(_)) => Some(Clips::Arm),
@@ -3361,6 +3384,9 @@ fn action_of(a: Action) -> Option<usize> {
     };
     match a {
         Action::Command(i) => Some(i as usize),
+        Action::Pins(pins::Part::Button(i)) => Some(i as usize),
+        Action::Pins(pins::Part::Add) => registry().find("pins.add"),
+        Action::Pins(_) => None,
         Action::Hand(super::tools::Part::Pick(_, tool)) => registry().find(tool.command()),
         Action::Hand(super::tools::Part::Layer(_, s)) => registry().find(s.command()),
         Action::Hand(super::tools::Part::Back) => registry().find("view.zoom-back"),

@@ -124,6 +124,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Modules => "panel.modules",
         Context::List => "panel.palette",
         Context::Tree => "page.device-list",
+        Context::Pins => "panel.pins",
         Context::Help | Context::Manual => "guide.help",
     }
 }
@@ -215,6 +216,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.display-system", "go.display"),
     ("page.exchange", "file.exchange"),
     ("page.windows", "window.panels"),
+    ("panel.pins", "pins.focus"),
     ("page.displays", "display.choose"),
     ("page.browser", "file.library"),
     ("panel.browser-window", "browser.popup"),

@@ -660,7 +660,9 @@ impl Studio {
                 k => format!("keys {k}"),
             };
             let why = e.why.unwrap_or_default();
-            let name = say::list([&*say::line(&e.name), &say::line(&e.category), &keys, why]);
+            let pinned = self.palette_command(i).is_some_and(|i| self.desk.pins.has(i));
+            let pinned = if pinned { "pinned" } else { "" };
+            let name = say::list([&*say::line(&e.name), &say::line(&e.category), &keys, pinned, why]);
             let mut row = Row::new(format!("palette {i}"), name, Way::Palette(i));
             row.about = say::line(&e.about);
             row.off = e.why.is_some();
@@ -703,7 +705,10 @@ impl Studio {
             };
             let name = say::list([&*c.name, &keys, c.context.name()]);
             let mut row = Row::new(format!("shortcut {i}"), name, Way::Shortcut(i));
-            row.about = c.about.to_string();
+            row.about = match map.keys(e.rows[i]).is_empty() {
+                true => format!("{}. {}", c.about, whereis::told(e.rows[i])),
+                false => c.about.to_string(),
+            };
             row
         });
         for (n, name) in palette::BUTTONS.iter().enumerate() {
@@ -962,6 +967,7 @@ impl Studio {
                 let block = self.tell_blocks(s);
                 return block.or_else(|| self.tell_lane(s));
             }
+            Some(Layer::Pins) => return self.pins_point().map(|p| Focus::Hit(Action::Pins(p))),
             Some(Layer::Events) => return self.tell_events(s),
             Some(Layer::Stretch) => return Some(self.tell_stretch(s)),
             Some(Layer::Carried) => return self.tell_carried(s),
@@ -1078,7 +1084,7 @@ impl Studio {
                 _ => "entry",
             }
             .into(),
-            Spot::Backdrop | Spot::Category(_) | Spot::Shelf => return None,
+            Spot::Backdrop | Spot::Category(_) | Spot::Shelf | Spot::Pin(_) => return None,
         })
     }
     /// What the help says about something, in a sentence or two: about the

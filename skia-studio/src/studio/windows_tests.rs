@@ -16,6 +16,8 @@ mod shared;
 mod sharp;
 #[path = "stemview/windows_tests.rs"]
 mod stems;
+#[path = "pins_windows_tests.rs"]
+mod pinned;
 #[path = "windows_steps_tests.rs"]
 mod steps;
 

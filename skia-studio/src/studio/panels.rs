@@ -280,6 +280,7 @@ impl Studio {
             match hit.action {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
+                Action::Pins(part) => return self.pins_menu(part),
                 Action::Library(part) => return self.browser_secondary(part),
                 Action::Stock(part) => {
                     self.stock_secondary(part);
