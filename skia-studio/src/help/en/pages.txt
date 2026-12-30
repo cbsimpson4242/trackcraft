@@ -21,7 +21,7 @@ Up to 16 projects can be open. If the program ended without being closed, the ne
 
 # page.start
 title: Start page
-see: page.tabs, page.project, page.settings, page.files
+see: page.tabs, page.templates, page.project, page.settings, page.files
 Every project that you have, on one page. It is there when the program starts without a project, and <go.start> opens it at any time. The project that was on show waits behind it.
 Type to search. Every word has to be in the name, the folder, the title, the author or the comment of a project. <start.up> and <start.down> go through the list and on to the cards above it, <start.side> goes from one part to the next, and <start.use> opens what is chosen. A project opens in a tab of its own, or in place of a new one that nothing was done in. <start.close> clears the search first, then goes back.
 ## What is listed
@@ -34,8 +34,27 @@ Type to search. Every word has to be in the name, the folder, the title, the aut
 ## When a project was moved
 A project that is not where it was stays in the list and says so. Choose “Find it” or press <start.find>. If your folders hold one of the same name and size, the program asks whether that is the one. Otherwise the [page.files|list of files] opens: choose the file at its new place, and it takes the old one’s place in all lists.
 ## Begin something new
-The first card is an empty project. The others are your templates; the template stays as it is. Below them are recovery copies, if there are any: work that was not saved when the program last kept a copy, and that is in no project file since. Opening one gives it a tab of its own, and Save as keeps it.
+The first card is an empty project. The others are your templates; the template stays as it is, and “Templates” opens [page.templates|the page] to look after them. Below them are recovery copies, if there are any: work that was not saved when the program last kept a copy, and that is in no project file since. Opening one gives it a tab of its own, and Save as keeps it.
 ! go.start start.*
+
+# page.templates
+title: Templates page
+see: page.start, page.new-tracks, page.project, page.tabs, page.exchange
+What new projects can begin with. <go.templates> opens it at any time, and the project on show waits behind it.
+Each template has a card: its name, what it is for, its tags, and a small picture of its track list with the folders, the colours and the places of the clips. The picture is drawn from the file, so it is always what you will get. The first card is an empty project.
+Type to search names, descriptions and tags. The arrow keys choose a card and <stock.use> starts a project from it, in a tab of its own; with the pointer, one click chooses and the next one starts. <stock.side> goes to the lists beside the cards, and <stock.close> goes back.
+## Look after them
+- <stock.edit> changes the name, the description and the tags.
+- <stock.duplicate> makes a copy under another name.
+- <stock.base> chooses what a new project begins with. A red dot marks that card. Choose it on “Empty project” and new projects are empty again.
+- <stock.discard> moves a template to the trash, after a question. Everything there is listed at the right, and <stock.restore> brings it back. Only <stock.empty> deletes files for good, and it asks first.
+## New tracks
+At the right is what new [page.new-tracks|tracks, folders and buses] begin like. <stock.use> adds one to the project, and <stock.discard> makes them plain again.
+## Make one
+<project.save-template> here or anywhere else keeps the open project as a template. It asks for a name and for what to keep: “Note clips”, “Audio clips” and “Automation” are your choice, while devices, routing, colours and scenes are always kept. Without audio clips a template stays small. If there is a template of this name, it says so first, and the old one goes to the trash.
+A template says nothing about this machine. Channels and MIDI ports are left out, but the names that you gave to inputs and outputs are remembered: where an audio device has one of the same name, it is connected again. Plug-ins are looked for among those installed.
+! go.templates stock.*
+! project.save-template
 
 # page.files
 title: File list
@@ -130,14 +149,29 @@ With “Normalize” on, the file gets the target loudness, but never more level
 - With hardware effects or instruments the song has to be [page.audio-hardware|played once in real time] first.
 ! file.export file.export-options
 
+# page.new-tracks
+title: New tracks and their defaults
+see: page.templates, page.arranger, page.folders, page.buses, page.presets
+“+” above the names of the tracks, or <track.new>, adds an instrument track, an audio track, a folder or a bus below the selected one. Each of them has an action of its own as well, for the palette.
+Without a choice of yours they are plain. To let every new one begin like one of yours, select that and run <track.save-default>. It keeps the devices, the routing, the colour, the remote pages and the settings of the input; “Note clips”, “Audio clips” and “Automation” only if you say so. A default folder has its bus and, if you like, the tracks in it.
+## Where a default is used
+- By every action that adds a track, folder or bus, those on the page of buses among them.
+- By tracks that come into being while you record. They get the name and the input that was armed, and none of the clips of the default.
+- By <track.group>, which puts the selected tracks into a folder like yours, behind the ones that it brings along.
+Groups and returns that are made as part of a routing are plain. <track.new-plain> adds a plain one of the same kind as the selected row, whatever the default is.
+## Look after them
+The [page.templates|templates page] lists the default of each kind. “Make plain” takes one away: its file goes to the trash there, and can be brought back. The project that it was made from never changes.
+As in templates, nothing about this machine is kept: an input is connected again if it has the name that you gave it, and a bus is fed if the project has one of the same name.
+! track.new track.new-* track.save-default
+
 # page.project
 title: Project page
-see: page.tabs, page.session, page.settings
+see: page.tabs, page.templates, page.session, page.settings
 Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
 “Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away. Plug-ins themselves cannot be collected; the page names those that the project needs.
-A template is a project to start new ones from, with its tracks, devices and routing. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
+A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
 Undo reaches back up to 1000 steps, and the history lists them with their names.
-! project.page project.collect project.save-template project.templates project.versions project.snapshot
+! project.page project.collect project.templates project.versions project.snapshot
 ! edit.undo edit.redo edit.history
 
 # page.settings

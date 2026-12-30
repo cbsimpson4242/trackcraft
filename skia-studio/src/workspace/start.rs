@@ -94,8 +94,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         card(d, v, a, (cx, at + 18., CARD, CARD_HIGH), focus(At::New, n));
         let title = fit(d, name, 11., CARD - 20.);
         d.text(cx + 10., at + 18. + 13., 11., &title, TEXT);
-        let about = if n == 0 { "No tracks" } else { "Template" };
-        d.text(cx + 10., at + 18. + 28., 9., about, MID);
+        let known = v.studio.stock.named(name).filter(|_| n > 0);
+        let about = match known.map(|t| t.about.text.as_str()) {
+            _ if n == 0 => "No tracks",
+            Some("") | None => "Template",
+            Some(text) => text,
+        };
+        let about = fit(d, about, 9., CARD - 20.);
+        d.text(cx + 10., at + 18. + 28., 9., &about, MID);
     }
     more(d, x + width, at + 7., s.cards.len() + 1, fits);
     at += 18. + CARD_HIGH + 12.;
@@ -171,6 +177,7 @@ fn head(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, keys: bool) {
     let mut right = x + w;
     right = small(d, v, Key::Close, right, y, "Back to project");
     right = small(d, v, Key::AddFolder, right, y, "Add folder");
+    right = small(d, v, Key::Templates, right, y, "Templates");
     if v.studio.start_hidden() > 0 {
         let label = format!("List {} removed", v.studio.start_hidden());
         right = small(d, v, Key::Restore, right, y, &label);

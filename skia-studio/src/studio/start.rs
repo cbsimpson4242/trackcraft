@@ -65,6 +65,7 @@ pub enum Key {
     Sort,
     Again,
     AddFolder,
+    Templates,
 }
 impl Part {
     /// The action that a click gives, where it has a name.
@@ -81,6 +82,7 @@ impl Part {
                 Key::Again => "start.again",
                 Key::Restore => "start.restore",
                 Key::AddFolder => "start.add-folder",
+                Key::Templates => "start.templates",
                 Key::Close => "start.close",
                 _ => return None,
             },
@@ -173,6 +175,7 @@ impl Studio {
         self.front.top = 0;
         (self.front.first, self.front.seek) = (true, None);
         self.start_look();
+        self.stock_look();
         self.start_fill();
         self.status = INTRO.into();
         Ok(())
@@ -556,6 +559,7 @@ impl Studio {
                 self.status = "Looking for projects".into();
             }
             Key::AddFolder => return self.start_ask_folder(),
+            Key::Templates => return self.open_stock(),
         }
         Ok(())
     }

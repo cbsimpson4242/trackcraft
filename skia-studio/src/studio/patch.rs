@@ -2932,7 +2932,7 @@ impl Studio {
         if let Some(all) = self.windows.dock() {
             return all;
         }
-        if self.start_shown() {
+        if self.start_shown() || self.stock_shown() {
             return f32::INFINITY;
         }
         match self.patch_ready() {

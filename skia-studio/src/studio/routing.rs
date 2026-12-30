@@ -31,7 +31,7 @@ pub(super) struct Editor {
     param: usize,
 }
 impl Editor {
-    fn bus(&self, r: &Routing) -> Option<usize> {
+    pub(super) fn bus(&self, r: &Routing) -> Option<usize> {
         r.buses.len().checked_sub(1).map(|n| self.bus.min(n))
     }
     fn module(&self, p: &Patch) -> Option<(usize, usize)> {
@@ -529,6 +529,10 @@ impl Studio {
         at.unwrap_or(0) / 12 * 12
     }
 
+    /// Let the page of buses be about this one.
+    pub(super) fn bus_show(&mut self, at: usize) {
+        (self.routing.bus, self.routing.module, self.routing.param) = (at, 0, 0);
+    }
     /// Apply control `k`: `d` is 1 for a left click and -1 for a right click.
     pub(super) fn routing_tool(&mut self, k: usize, d: i32) -> Result<()> {
         // A drag in progress owns its own undo step.
@@ -560,11 +564,7 @@ impl Studio {
             (_, 2) => e.page = 4,
             (_, 3) => {
                 if d > 0 {
-                    self.change(|s, _, _| {
-                        let name = fresh(&s.routing, "Bus");
-                        s.routing.add(&name).map(|_| ())
-                    })?;
-                    self.routing.bus = buses;
+                    self.new_track(session::catalog::usual::Kind::Bus, false)?;
                 } else {
                     let at = bus?;
                     self.change(|s, _, _| {

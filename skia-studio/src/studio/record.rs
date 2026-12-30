@@ -20,6 +20,7 @@ use audio::{
         Depth, Keep, Lane, Line, Reel, Roll, Tap, Watch,
     },
 };
+use session::catalog::usual::Kind;
 use session::{
     launcher::Lap,
     takes::{Input, Monitor, Pass as Shot, Take},
@@ -1097,6 +1098,7 @@ impl Studio {
         let s = &mut next.session;
         let (mut takes, mut clips, mut names) = (0, vec![], vec![]);
         let mut raw = vec![];
+        let like = self.usual_piece(Kind::Audio).ok().flatten();
         for (k, target) in pass.targets.iter().enumerate() {
             if target.input.is_none() {
                 let Some(i) = target.track else { continue };
@@ -1151,11 +1153,15 @@ impl Studio {
                 None => {
                     // A new track, or one more where no more audio fits.
                     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
-                    let mut t = session::import_rest()?;
-                    t.lane.name = target.name.clone();
-                    t.lane.record.input = target.input.unwrap_or_default();
-                    s.tracks.push(t);
-                    s.tracks.len() - 1
+                    match &like {
+                        Some(like) => _ = Self::usual_into(s, Kind::Audio, like)?,
+                        None => s.tracks.push(session::import_rest()?),
+                    }
+                    let i = s.tracks.len() - 1;
+                    let l = &mut s.tracks[i].lane;
+                    l.name = target.name.clone();
+                    l.record.input = target.input.unwrap_or_default();
+                    i
                 }
             };
             let hit = lay(s, i)?;
@@ -1318,16 +1324,28 @@ impl Studio {
         };
         ensure!(start + long <= MAX_FRAMES, "At timeline limit");
         let mut hit = (0, 0);
+        let like = self.usual_piece(Kind::Instrument).ok().flatten();
         self.arrange_change("Capture what was played", |s| {
             let i = match track {
                 Some(i) => i,
                 None => {
                     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
                     let seq = session::Sequence::new(bpm, 1);
-                    let mut t =
-                        session::sequence_track("MIDI take".into(), seq, Voice::Saw, 0, &[])?;
-                    t.lane.clips = vec![Clip::blank()];
-                    s.tracks.push(t);
+                    match &like {
+                        Some(like) => {
+                            let i = Self::usual_into(s, Kind::Instrument, like)?;
+                            s.tracks[i] = s.tracks[i].playing(seq)?;
+                            s.tracks[i].lane.name = "MIDI take".into();
+                        }
+                        None => s.tracks.push(session::sequence_track(
+                            "MIDI take".into(),
+                            seq,
+                            Voice::Saw,
+                            0,
+                            &[],
+                        )?),
+                    }
+                    s.tracks.last_mut().unwrap().lane.clips = vec![Clip::blank()];
                     s.tracks.len() - 1
                 }
             };

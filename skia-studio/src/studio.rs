@@ -43,6 +43,10 @@ mod edit;
 mod elastic;
 #[path = "studio/engine.rs"]
 mod engine;
+#[path = "studio/dialog.rs"]
+pub mod dialog;
+#[path = "studio/newtracks.rs"]
+pub mod newtracks;
 #[path = "studio/entry.rs"]
 pub mod entry;
 #[path = "studio/envelope.rs"]
@@ -104,6 +108,8 @@ pub mod nest;
 pub mod pace;
 #[path = "studio/start.rs"]
 pub mod start;
+#[path = "studio/templates.rs"]
+pub mod templates;
 #[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;
@@ -268,6 +274,7 @@ pub struct Studio {
     manners: manners::Manners,
     shelf: projects::Shelf,
     pub(crate) front: start::Start,
+    pub(crate) stock: templates::Stock,
     windows: windows::Windows,
     layout: layout::Layout,
     arrange: arrange::Arrange,
@@ -399,6 +406,7 @@ impl Studio {
             manners: Default::default(),
             shelf: Default::default(),
             front: Default::default(),
+            stock: Default::default(),
             windows: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
@@ -543,6 +551,7 @@ impl Studio {
             || self.library_pending()
             || self.browser.active()
             || self.start_active()
+            || self.stock_active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
@@ -574,6 +583,7 @@ impl Studio {
         self.exchange_tick()?;
         self.projects_tick()?;
         self.start_tick();
+        self.stock_tick();
         self.mastering_tick()?;
         let decay = (-5.0 * self.meter_time.elapsed().as_secs_f32()).exp();
         self.meter_time = Instant::now();
@@ -802,6 +812,10 @@ impl Studio {
             if let Action::Start(part) = hit.action {
                 self.focus_panel();
                 return self.start_press(part);
+            }
+            if let Action::Stock(part) = hit.action {
+                self.focus_panel();
+                return self.stock_press(part);
             }
             if self.strand_finder_shut(hit.action) {
                 return Ok(());
@@ -1359,6 +1373,7 @@ impl Studio {
                 self.hosted.close();
                 self.shelf.page = false;
                 self.front.open = false;
+                self.stock.open = false;
                 self.prefs.page = false;
                 self.phones.open = false;
                 self.sync.open = false;

@@ -34,6 +34,8 @@ mod controllers;
 mod curve;
 #[path = "workspace/device.rs"]
 mod device;
+#[path = "workspace/dialog.rs"]
+mod dialog;
 #[path = "workspace/entry.rs"]
 mod entry;
 #[path = "workspace/events.rs"]
@@ -76,6 +78,8 @@ mod sampler;
 mod strands;
 #[path = "workspace/start.rs"]
 mod start;
+#[path = "workspace/templates.rs"]
+mod templates;
 #[path = "workspace/sync_mark.rs"]
 mod sync_mark;
 #[path = "workspace/tabs.rs"]
@@ -146,6 +150,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     // The help explains what lies below it, also the window of the browser.
     help::draw(d, v, w, h);
     entry::draw(d, v, w, h);
+    dialog::draw(d, v, w, h);
     comment::draw(d, v, w, h);
     palette::draw(d, v, w, h);
 }
@@ -1834,6 +1839,7 @@ fn card(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, title: &str) {
 fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
     match page {
         0 if v.studio.start_shown() => return start::draw(d, v, w, y, h),
+        0 if v.studio.stock_shown() => return templates::draw(d, v, w, y, h),
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
@@ -2408,6 +2414,7 @@ fn hint(a: Action) -> &'static str {
         Action::Strip(part) => mixer::describe(part),
         Action::Project(part) => tabs::describe(part),
         Action::Start(part) => start::describe(part),
+        Action::Stock(part) => templates::describe(part),
         Action::Window(part) => crate::studio::windows::describe(part),
         Action::Piano(part) => piano::describe(part),
         Action::Tempo(part) => tempo_lane::describe(part),

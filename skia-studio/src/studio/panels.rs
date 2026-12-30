@@ -278,6 +278,10 @@ impl Studio {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
                 Action::Library(part) => return self.browser_secondary(part),
+                Action::Stock(part) => {
+                    self.stock_secondary(part);
+                    return Ok(());
+                }
                 Action::Start(part) => {
                     self.start_secondary(part);
                     return Ok(());
@@ -386,7 +390,7 @@ impl Studio {
             0 if self.exchange.active => self.exchange_tools(),
             0 if self.mastering.active => self.mastering_tools(),
             // It is drawn whole, and has no controls of this sort.
-            0 if self.front.open => vec![],
+            0 if self.front.open || self.stock.open => vec![],
             0 if self.shelf.page => self.project_tools(),
             0 if self.engine.open => self.engine_tools(),
             0 if self.wires.open => self.wires_tools(),

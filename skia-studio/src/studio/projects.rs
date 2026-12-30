@@ -80,6 +80,8 @@ pub struct Settings {
     pub(super) order: session::catalog::Order,
     /// Begin with a new project in place of the start page.
     pub(super) no_start: bool,
+    /// What the last template kept.
+    pub(super) keep: session::piece::Keep,
 }
 impl Settings {
     fn load(path: &Path) -> Result<Self> {
@@ -187,7 +189,7 @@ pub(super) fn unstamped(name: &str) -> &str {
     }
 }
 /// A project's name as part of a file name.
-fn plain(title: &str) -> String {
+pub(super) fn plain(title: &str) -> String {
     let ok = |c: char| c.is_alphanumeric() || " -_.()".contains(c);
     let s: String = title.chars().filter(|c| ok(*c)).take(60).collect();
     match s.trim().trim_start_matches('.') {
@@ -324,6 +326,8 @@ impl Studio {
         next.shelf = std::mem::take(&mut self.shelf);
         next.front = std::mem::take(&mut self.front);
         next.front.moved_on();
+        next.stock = std::mem::take(&mut self.stock);
+        next.stock.moved_on();
         next.library = std::mem::take(&mut self.library);
         next.browser = std::mem::take(&mut self.browser);
         // Ports stay open, with everything that has been learned for all
@@ -902,36 +906,6 @@ impl Studio {
             .collect();
         out.sort_by_key(|t| t.0.to_lowercase());
         out
-    }
-    pub fn template_ask(&mut self) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the current file to finish");
-        let name = plain(&self.title);
-        let note = "New projects can start from it. A template of this name is replaced";
-        self.enter(What::Template, "Save as template", name, note);
-        Ok(())
-    }
-    pub(super) fn template_save(&mut self, name: &str) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the current file to finish");
-        ensure!(!name.is_empty(), "Type a name first");
-        let path = self
-            .place("Templates")?
-            .join(format!("{}.tcs", plain(name)));
-        self.hosted_flush();
-        self.now.session.save(&path, true)?;
-        self.status = format!("Template {} saved", stem(&path));
-        Ok(())
-    }
-    /// A new project that begins like a template. The template stays as it is.
-    pub(super) fn template_open(&mut self, name: &str) -> Result<()> {
-        let all = self.templates();
-        let (_, path) = all
-            .iter()
-            .find(|t| t.0 == name)
-            .with_context(|| format!("There is no template {name}"))?;
-        let s = Session::open(path)?;
-        self.tab_open(Self::from_session(s, "Untitled".into()))?;
-        self.status = format!("New project from {name}");
-        Ok(())
     }
     /// Which template new projects begin with: the next one, or none.
     pub(super) fn template_step(&mut self, d: i32) -> Result<()> {

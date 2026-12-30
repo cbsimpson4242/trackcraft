@@ -97,7 +97,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 19],
+    open: [bool; 20],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -127,6 +127,7 @@ const SYNC: usize = 15;
 const SYNC_MIDI: usize = 16;
 const EVENTS: usize = 17;
 const START: usize = 18;
+const TEMPLATES: usize = 19;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +145,8 @@ pub(super) enum Inset {
     Events,
     /// All projects.
     Start,
+    /// All templates.
+    Templates,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
 }
@@ -152,7 +155,7 @@ impl Inset {
     pub fn tab(self) -> Option<Tab> {
         match self {
             Self::None => None,
-            Self::Audio | Self::Cue | Self::Sync | Self::Clock | Self::Start => Some(Tab::Tools(0)),
+            Self::Audio | Self::Cue | Self::Sync | Self::Clock | Self::Start | Self::Templates => Some(Tab::Tools(0)),
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
@@ -170,6 +173,7 @@ impl Inset {
             Self::Plugins => Some("Plug-ins"),
             Self::Events => Some("Events"),
             Self::Start => Some("Start"),
+            Self::Templates => Some("Templates"),
             Self::Control(kind) => Some(kind.title()),
         }
     }
@@ -184,6 +188,7 @@ impl Inset {
             Self::Plugins,
             Self::Events,
             Self::Start,
+            Self::Templates,
         ];
         own.into_iter().chain(control)
     }
@@ -193,6 +198,7 @@ impl Inset {
         match tab {
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
             Tab::Tools(0) if open(START) => Self::Start,
+            Tab::Tools(0) if open(TEMPLATES) => Self::Templates,
             Tab::Tools(0) if open(AUDIO) => Self::Audio,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
@@ -216,6 +222,7 @@ impl Inset {
             Self::Plugins => &[PLUGINS],
             Self::Events => &[EVENTS],
             Self::Start => &[START],
+            Self::Templates => &[TEMPLATES],
         }
     }
 }
@@ -233,7 +240,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 19],
+            open: [false; 20],
             bounced: None,
             back: None,
             note: None,
@@ -677,6 +684,7 @@ impl Studio {
             &mut self.sync.midi,
             &mut self.events.open,
             &mut self.front.open,
+            &mut self.stock.open,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -882,6 +890,7 @@ impl Studio {
             PLUGINS => self.hosted.shown(),
             EVENTS => self.events.open,
             START => self.front.open,
+            TEMPLATES => self.stock.open,
             _ => false,
         })
     }
@@ -943,6 +952,7 @@ impl Studio {
                 *self.hosted.opened() = inset == Inset::Plugins;
                 self.events.open = inset == Inset::Events;
                 self.front.open = inset == Inset::Start;
+                self.stock.open = inset == Inset::Templates;
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,
@@ -1380,6 +1390,7 @@ impl Studio {
         // Questions are in the window with the keys.
         let keys = at == self.windows.focus;
         let ask = self.desk.ask.take_if(|_| !keys);
+        let dialog = self.desk.dialog.take_if(|_| !keys);
         let tour = self.desk.help.tour.take_if(|_| !keys);
         // The note about a control is where that is.
         let (noted, pane) = self.pointed();
@@ -1473,6 +1484,9 @@ impl Studio {
         }
         if ask.is_some() {
             self.desk.ask = ask;
+        }
+        if dialog.is_some() {
+            self.desk.dialog = dialog;
         }
         if tour.is_some() {
             self.desk.help.tour = tour;

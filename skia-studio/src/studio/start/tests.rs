@@ -2,13 +2,7 @@
 //! The start page as a person uses it, in folders made for the test.
 use super::super::{shell_tests::*, *};
 use super::{At, Key, Part};
-use crate::{
-    paint::{self, audit},
-    session::Bpm,
-    theme::{self, Theme},
-    workspace,
-};
-use skia_safe::surfaces;
+use crate::session::Bpm;
 use std::{fs, time::Duration};
 
 struct Home {
@@ -438,61 +432,10 @@ fn it_fits_the_smallest_window_in_every_theme() -> Result<()> {
     fs::copy(h.path("Live/Midnight.tcs"), &copy)?;
     h.a.open_start()?;
     settle(&mut h.a)?;
-    let fonts = fonts();
-    for (theme, contrast) in Theme::ALL.iter().flat_map(|t| [(*t, 0), (*t, 3)]) {
-        h.a.dress(theme, contrast);
-        for (w, tall, scale) in [
-            (1160f32, 740f32, 1f32),
-            (1440., 900., 1.),
-            (1160., 740., 1.25),
-            (1160., 740., 2.),
-        ] {
-            h.a.tick()?;
-            h.a.refresh_tools(tall);
-            let size = ((w * scale) as i32, (tall * scale) as i32);
-            let mut surface = surfaces::raster_n32_premul(size).unwrap();
-            surface.canvas().scale((scale, scale));
-            let mut hits = vec![];
-            audit::begin();
-            workspace::draw(
-                &mut paint::Draw {
-                    canvas: surface.canvas(),
-                    fonts: &fonts,
-                    hits: &mut hits,
-                    sx: scale,
-                    sy: scale,
-                },
-                &h.a.view(),
-                w,
-                tall,
-            );
-            for (text, color, r) in audit::end() {
-                let need = if theme == Theme::HighContrast {
-                    7.
-                } else {
-                    4.5
-                };
-                assert!(
-                    color == theme::FAINT || r >= need,
-                    "{r:.2} {theme:?} {contrast} {scale}: {text}"
-                );
-            }
-            let mine: Vec<_> = hits
-                .iter()
-                .filter(|h| matches!(h.action, Action::Start(_)))
-                .collect();
-            for h in &mine {
-                assert!(
-                    h.x >= 0. && h.y >= 0. && h.x + h.w <= w && h.y + h.h <= tall,
-                    "{:?} is outside at {w}x{tall}",
-                    h.action
-                );
-            }
-            let rows = mine
-                .iter()
-                .filter(|h| matches!(h.action, Action::Start(Part::Row(_))));
-            assert_eq!(rows.count(), 6);
-        }
-    }
-    Ok(())
+    everywhere(&mut h.a, |hits, _| {
+        let rows = hits
+            .iter()
+            .filter(|h| matches!(h.action, Action::Start(Part::Row(_))));
+        assert_eq!(rows.count(), 6);
+    })
 }

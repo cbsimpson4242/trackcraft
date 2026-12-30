@@ -22,8 +22,6 @@ pub enum What {
     Field(inspector::Field),
     /// Title or author of the project.
     Info(usize),
-    /// Name of a template made from this project.
-    Template,
     /// File of the project.
     SaveAs,
     /// File that a self-contained copy goes to.
@@ -93,6 +91,11 @@ pub enum Matter {
     Bounce,
     /// A project of the same name may be the one that is missing.
     Moved(PathBuf, PathBuf),
+    /// Move a template to the trash, and delete what is in there.
+    Discard(PathBuf),
+    EmptyTrash,
+    /// New tracks of a kind have no default any more.
+    Plain(usize),
 }
 pub struct Ask {
     pub matter: Matter,
@@ -201,7 +204,6 @@ impl Studio {
             }
             What::Field(f) => self.inspect_typed(*f, text),
             What::Info(n) => self.info_set(*n, text),
-            What::Template => self.template_save(text),
             What::Collect => self.collect(text),
             What::Manual => self.help_write(text),
             What::SaveAs => self.save_named(text),
@@ -274,6 +276,9 @@ impl Studio {
             Matter::Recover => self.recover_answer(n),
             Matter::Bounce => self.bounce_answer(n),
             Matter::Moved(was, to) => self.moved_answer(was, to, n),
+            Matter::Discard(path) => self.discard_answer(&path, n),
+            Matter::EmptyTrash => self.trash_answer(n),
+            Matter::Plain(k) => self.plain_answer(k, n),
             other => self.save_answer(&other, n),
         }
     }

@@ -28,6 +28,7 @@ pub(super) fn start(r: &mut Rows) {
     add("start.sort", &["Alt+O"], "Sort projects", "By date, the latest first, or by name", |a| a.start_key(S::Sort));
     add("start.again", &["Alt+R"], "Look for projects again", "Go through the project folders now. It happens by itself every few seconds", |a| a.start_key(S::Again));
     add("start.add-folder", &["Alt+A"], "Add project folder", "Look for projects in another folder as well", |a| a.start_key(S::AddFolder));
+    add("start.templates", &["Alt+T"], "Look after templates", "Open the page of all templates", |a| a.start_key(S::Templates));
     let mut held = |id: &'static str, keys: &[&str], name, about, run: fn(&mut Studio) -> Result<()>| {
         r.add(id, keys, name, about, Call(run)).repeats();
     };

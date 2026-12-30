@@ -153,7 +153,10 @@ pub struct Palette {
 impl Studio {
     /// The palette or the shortcuts page is open and takes all input.
     pub fn overlay(&self) -> bool {
-        self.desk.palette.is_some() || self.desk.editor.is_some() || self.desk.ask.is_some()
+        self.desk.palette.is_some()
+            || self.desk.editor.is_some()
+            || self.desk.ask.is_some()
+            || self.desk.dialog.is_some()
     }
     /// Open the palette on one of its lists.
     pub(super) fn palette_open(&mut self, scope: Scope) {
@@ -513,11 +516,16 @@ impl Studio {
                 (e.chord, e.focus) = (None, 0);
                 self.editor_list();
             }
+        } else if self.desk.ask.is_none() {
+            self.dialog_type(text);
         }
     }
     pub(super) fn overlay_step(&mut self, step: Step) -> Result<()> {
         if self.desk.palette.is_none() && self.desk.ask.is_some() {
             return self.ask_step(step);
+        }
+        if self.desk.palette.is_none() && self.desk.dialog.is_some() {
+            return self.dialog_step(step);
         }
         if self.desk.palette.is_none() {
             return self.editor_step(step);
@@ -559,6 +567,9 @@ impl Studio {
     pub fn overlay_press(&mut self, spot: Spot, d: i32) -> Result<()> {
         if self.desk.palette.is_none() && (self.desk.ask.is_some() || self.entering()) {
             return self.entry_press(spot, d);
+        }
+        if self.desk.palette.is_none() && self.desk.dialog.is_some() {
+            return self.dialog_press(spot, d);
         }
         let Some(p) = &mut self.desk.palette else {
             return self.editor_press(spot, d);

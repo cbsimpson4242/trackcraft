@@ -206,6 +206,9 @@ pub fn allowed(id: &str) -> bool {
         "view.theme",
         "view.scale",
         "go.start",
+        "go.templates",
+        "track.new",
+        "track.save-default",
     ];
     kind && !matches!(c.run, commands::Run::Control(..))
         && !files.iter().any(|f| id.contains(f))

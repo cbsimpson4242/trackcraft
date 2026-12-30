@@ -338,6 +338,8 @@ pub(super) fn corner(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32) {
     let clear = Action::Arrange(Part::Clear);
     if v.arrange.filter.is_empty() {
         d.text(x + 12., y + 17., 11., "Tracks", TEXT);
+        let add = Action::Command(commands::index("track.new") as u16);
+        button(d, v, add, x + HEAD - 112., y + 8., 22., 18., "+", false, true);
     } else {
         // The filter in force, which a click takes away.
         let label = fit(d, &format!("“{}”", v.arrange.filter), 11., HEAD - 118.);
