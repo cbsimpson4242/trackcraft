@@ -1,0 +1,48 @@
+function           other processor            newer library
+acosf                   same            same
+asinf                   same            same
+atan             119 (1 ulp)            same
+atan2            104 (1 ulp)            same
+atan2f                  same            same
+atanf                   same            same
+cbrt                    same            same
+cbrtf                   same            same
+cos              269 (1 ulp)            same
+cosf                    same            same
+cosh             249 (1 ulp)   89128 (1 ulp)
+coshf                   same            same
+exp              282 (1 ulp)            same
+exp2                    same            same
+exp2f                   same            same
+expf                    same            same
+expm1            405 (1 ulp)            same
+expm1f                  same            same
+hypot                   same            same
+hypotf                  same            same
+log                9 (1 ulp)            same
+log10              9 (2 ulp)            same
+log10f                  same            same
+log1p             91 (1 ulp)            same
+log1pf                  same            same
+log2              49 (1 ulp)            same
+log2f                   same            same
+logf                    same            same
+pow_0p7          325 (1 ulp)            same
+pow_10x          335 (1 ulp)            same
+pow_2p5          297 (1 ulp)            same
+powf_0p4                same            same
+powf_0p7                same            same
+powf_10x                same            same
+powf_24x                same            same
+powf_2p2                same            same
+powf_2p5                same            same
+rust_asinh        41 (1 ulp)            same
+rust_asinhf             same            same
+sin              284 (1 ulp)            same
+sinf                    same            same
+sinh             358 (2 ulp)  104489 (2 ulp)
+sinhf                   same            same
+tan                8 (1 ulp)            same
+tanf                    same            same
+tanh              56 (3 ulp)   36599 (2 ulp)
+tanhf                   same            same
