@@ -76,7 +76,7 @@ Every result that you stay on is put in its place at once, so you hear it in the
 # panel.preset-form
 title: Saving and describing presets
 see: guide.presets, page.collections, panel.browser-filters, page.settings-library
-The form for a new preset, and for the description of one that is there. <preset.save> saves the device in focus. Other actions save the chosen drum pad, all devices of a channel in order, a whole track without its clips and automation, a clip, the notes of a drum clip, or the shape of a curve.
+The form for a new preset, and for the description of one that is there. <preset.save> saves the device in focus. Other actions save the chosen drum pad, all devices of a channel in order, a whole track or folder, a clip, the notes of a drum clip, or the shape of a curve.
 Only the name is needed. Category, tags, key and tempo are what the filters of the browser look for. Tags are words with commas between them. Where there are arrows beside a field, Left and Right go through what is on offer, and you can type something else as well.
 <browse.side> goes to the next field, <browse.use> confirms and <browse.close> cancels. If there is a preset with this name already, the form says so, and only the second <browse.use> replaces it.
 <browse.describe> opens the same form for a result in the browser. With several results [page.collections|marked], only the fields that you change are changed, and tags are added to each; a minus in front of a tag takes it away. A sample keeps its file as it is, and the library remembers the description.
@@ -106,7 +106,8 @@ title: What a preset holds
 see: guide.sounds, panel.preset-form, page.presets, panel.track-ports
 A preset is one file that holds everything it needs: all settings, the modulators that belong to it, its samples and its [guide.wavetables|wavetables]. It works in any project and on any computer. A project that uses a preset has its own copy, so you can change or delete the preset later.
 - The devices of a channel keep their order, and splits keep what is inside of them.
-- A track is saved with its mixer settings, sends and color, but without clips. Sends find buses of the same name.
+- A track is saved with its mixer settings, sends and color. Sends find buses of the same name. “Clips” and “Automation” on the form keep what is on its timeline as well, and the preset then carries as much audio as the clips play; takes stay behind. For a folder “Tracks in it” keeps everything inside. Used again, all of it lands at once below the selected track, at the same places in time.
+- Notes of such a preset follow the tempo of the project they come to. Audio stays as it was, unless it was made to follow the tempo. Earlier versions of this program cannot read such a preset, and say so.
 - A clip brings its own notes, or its events with as much of the recording as they need, its loop and its curves. In the project it is independent: it is linked to nothing. It also brings the devices of its track, for a new track.
 - [page.lanes|Automation lanes] and curves of a track are not in any preset, as they belong to a place in a song.
 - Plug-ins are not in the file, only their settings. If a plug-in is missing, the browser says so. One that is not approved yet stays off until you approve it.

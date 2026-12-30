@@ -635,7 +635,7 @@ fn presets(r: &mut Rows) {
         .when(|a| save(a, pad(a)));
     r.add("preset.save-chain", &[], "Save chain as preset", "Keep all devices of this channel with their modulators, in order", Call(Studio::chain_save))
         .when(|a| save(a, a.no_chain()));
-    r.add("preset.save-track", &[], "Save track as preset", "Keep the track without its clips: devices, mixer settings, sends and color", Call(Studio::track_save))
+    r.add("preset.save-track", &[], "Save track as preset", "Keep the track or folder: devices, mixer settings, sends and color, and its clips, automation and tracks if you say so", Call(Studio::track_save))
         .when(|a| save(a, a.now.session.tracks.is_empty().then_some(NO_TRACKS)));
     r.add("preset.save-clip", &[], "Save clip as preset", "Keep the selected clip with its notes or audio and its own curves", Call(Studio::clip_save))
         .when(|a| save(a, a.no_clip()));

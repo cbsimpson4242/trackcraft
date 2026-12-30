@@ -222,10 +222,6 @@ fn heard(from: &Session, part: Thing) -> Result<Show> {
         scene: 0,
     };
     let new = s.bring(from, &[part], &along, to)?;
-    ensure!(
-        !s.has_plugins(),
-        "It needs plug-ins, and a preview starts none. Enter brings it in"
-    );
     for j in new.scenes {
         for i in 0..s.tracks.len() {
             if s.tracks[i].lane.slot(j).is_some() {
@@ -233,6 +229,14 @@ fn heard(from: &Session, part: Thing) -> Result<Show> {
             }
         }
     }
+    played(s)
+}
+/// A small project as something to hear, from its first clip on.
+pub(super) fn played(mut s: Session) -> Result<Show> {
+    ensure!(
+        !s.has_plugins(),
+        "It needs plug-ins, and a preview starts none. Enter brings it in"
+    );
     for t in &mut s.tracks {
         (t.lane.mute, t.lane.solo) = (false, false);
     }
@@ -545,7 +549,10 @@ impl Studio {
         };
         const GONE: &str = "The reader stopped";
         if i.look.as_ref().is_some_and(|w| w.is_finished()) {
-            let done = i.look.take().map(|w| w.join().unwrap_or_else(|_| Err(anyhow::anyhow!(GONE))));
+            let done = i
+                .look
+                .take()
+                .map(|w| w.join().unwrap_or_else(|_| Err(anyhow::anyhow!(GONE))));
             match done {
                 Some(Ok(c)) => {
                     // Places in another version of the file mean something else.

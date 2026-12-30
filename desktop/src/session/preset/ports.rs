@@ -64,6 +64,9 @@ pub(in crate::session) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Modul
 impl Content {
     /// Put the user's names in place of channels, as they are in the file.
     pub fn name_ports(&mut self, inputs: &Side, outputs: &Side) {
+        if let Self::Whole(w) = self {
+            return w.name_ports(inputs, outputs);
+        }
         let mut ports = Ports::default();
         let named = |side: &Side, jack| side.named(jack).unwrap_or_default();
         if let Self::Track(t) = self {
@@ -100,6 +103,9 @@ impl Content {
     /// Take the ports that have those names here. What is not here is left open
     /// and listed with what else had to be left out.
     pub fn find_ports(&mut self, inputs: &Side, outputs: &Side) {
+        if let Self::Whole(w) = self {
+            return w.find_ports(inputs, outputs);
+        }
         let Some(rack) = self.rack_mut() else { return };
         let ports = std::mem::take(&mut rack.ports);
         let mut lost = vec![];
