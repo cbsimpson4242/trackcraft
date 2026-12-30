@@ -20,7 +20,7 @@
 //! delay is exactly one sample and results never depend on block size. "Line
 //! in" and "Line out" close longer loops in the same way.
 #![allow(dead_code, unused_imports)] // Classic loads patches but does not edit them.
-use super::wavetable::Own;
+use super::{curves::Ways, wavetable::Own};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -34,6 +34,7 @@ mod factory;
 mod kinds;
 #[cfg(test)]
 mod legacy;
+mod many;
 pub(super) mod part;
 mod remarks;
 mod run;
@@ -42,18 +43,21 @@ mod spec;
 mod tap;
 #[cfg(test)]
 pub(super) mod tests;
+pub(super) mod tuner;
 /// A lane of a held note that moves.
 pub use super::notes::Touch as Move;
 pub use engine::{Engine, Keys, Said, Saying, Touch};
 pub use factory::{effect as preset_is_effect, notes as preset_is_notes, PRESETS};
 #[cfg(test)]
 use kinds::Info;
-pub use kinds::{Family, Kind, Normal, Port, Signal, POINT, POINTS, STEPS, STEP_HEAD, TABLES};
+pub use kinds::{Family, Kind, Normal, Port, Signal, FEW, POINT, POINTS, STEPS, STEP_HEAD, TABLES};
+pub use many::Many;
 pub use remarks::{Frame as Region, Note as Remark, MAX_REMARKS, MAX_TEXT};
-pub use run::curve;
+pub use run::{curve, sixteen};
 pub use sample::{Sample, MAX_SECONDS};
 pub use spec::{key_name, Spec, Unit};
 pub use tap::{spectrum, Picture, Tap, Trace, PICTURES, TRACE, WIDE};
+pub use tuner::nearest as tuned;
 
 pub const MAX_NODES: usize = 512;
 pub const MAX_CABLES: usize = 2048;
@@ -75,7 +79,7 @@ pub const MAX_PLACE: i16 = 8000;
 const MAX_INS: usize = 9;
 const MAX_OUTS: usize = 8;
 /// The longest settings are those of a drawn curve.
-const MAX_PARAMS: usize = 6 + 1 + POINTS * POINT;
+const MAX_PARAMS: usize = 6 + 1 + POINTS * POINT + 3;
 const MAX_FILE: usize = 32 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,6 +98,8 @@ pub struct Node {
     pub sample: Option<Sample>,
     /// A wavetable of the user's own in the place of the chosen one.
     pub waves: Option<Own>,
+    /// How the lines of a drawn curve go, where not as they usually do.
+    pub ways: Ways,
     /// Takes root and scale from the key of the project, for the modules that
     /// have any.
     pub tonal: bool,
@@ -115,6 +121,8 @@ struct Stored {
     sample: Option<Sample>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waves: Option<Own>,
+    #[serde(default, skip_serializing_if = "Ways::is_empty")]
+    ways: Ways,
     #[serde(default, skip_serializing_if = "is_default")]
     tonal: bool,
 }
@@ -135,6 +143,7 @@ impl From<Stored> for Node {
             name: s.name,
             sample: s.sample,
             waves: s.waves,
+            ways: s.ways,
             tonal: s.tonal,
         }
     }
@@ -157,6 +166,7 @@ impl From<Node> for Stored {
             name: n.name,
             sample: n.sample,
             waves: n.waves,
+            ways: n.ways,
             tonal: n.tonal,
         }
     }
@@ -172,6 +182,7 @@ impl Node {
             name: String::new(),
             sample: None,
             waves: None,
+            ways: Ways::default(),
             tonal: false,
         }
     }
@@ -181,6 +192,36 @@ impl Node {
         } else {
             &self.name
         }
+    }
+    /// Points of its drawn curve, or none.
+    pub fn points(&self) -> usize {
+        let count = |head: usize| {
+            let more = self.params[head + 1 + POINTS * POINT];
+            ((self.params[head] as usize).clamp(2, FEW) + more as usize).min(POINTS)
+        };
+        self.kind.drawn().map_or(0, count)
+    }
+    /// Its drawn curve as it is played.
+    pub fn curve(&self) -> Option<curve::Curve> {
+        self.kind.drawn()?;
+        let all = self.params.iter().copied().chain(self.ways.codes());
+        Some(curve::Curve::of(self.kind, &all.collect::<Vec<_>>()))
+    }
+    /// Say how many points there are. What nobody sees goes back to where it
+    /// began, and is not stored.
+    pub fn use_points(&mut self, n: usize) {
+        let Some(head) = self.kind.drawn() else {
+            return;
+        };
+        let end = head + 1 + POINTS * POINT;
+        self.params[head] = n.clamp(2, FEW) as f32;
+        self.params[end] = n.saturating_sub(FEW) as f32;
+        let specs = self.kind.info().params;
+        let all = self.params.iter_mut().zip(specs);
+        for (v, s) in all.take(end).skip(head + 1 + n * POINT) {
+            *v = s.default;
+        }
+        self.ways.cut(n);
     }
     /// Lines of its unison.
     fn lines(&self) -> usize {
@@ -349,6 +390,7 @@ impl Patch {
                     && n.waves
                         .as_ref()
                         .is_none_or(|w| n.kind.tabled().is_some() && w.valid())
+                    && (n.ways.is_empty() || n.kind.drawn().is_some() && n.ways.valid())
                     && (!n.tonal || n.kind.tonal()),
                 "{} cannot be shown",
                 n.kind.name()

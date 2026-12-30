@@ -1199,7 +1199,7 @@ impl Sound {
 }
 impl Zone {
     /// Factors for the left and right channel.
-    fn side(&self) -> [f32; 2] {
+    pub(in crate::audio) fn side(&self) -> [f32; 2] {
         let gain = 10f32.powf(self.gain / 20.);
         [
             gain * (1. - self.pan.max(0.)),

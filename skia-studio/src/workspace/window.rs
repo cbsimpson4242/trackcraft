@@ -94,6 +94,7 @@ pub fn frame(
         footer(d, v, w, h - FOOT);
     }
     let h = if touch { h - 2. * DECK } else { h };
+    curves::draw(d, v, w, h);
     browser::over(d, v, w, h);
     // The help points at things in the panes, which are found by their hits.
     d.hits.splice(0..0, seen.iter().copied());

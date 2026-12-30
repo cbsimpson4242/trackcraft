@@ -94,7 +94,9 @@ fn any_old_patch_sounds_exactly_as_it_did() {
             }
             let mut node = Node::new(kind);
             node.on = dice(12) > 0;
-            for (v, s) in node.params.iter_mut().zip(kind.info().params) {
+            // What came later is not known there, and stays off.
+            let old = &kind.info().params[..kind.first_settings()];
+            for (v, s) in node.params.iter_mut().zip(old) {
                 if dice(2) == 0 {
                     *v = s.value(dice(1000) as f32 / 999.);
                 }

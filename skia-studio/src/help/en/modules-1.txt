@@ -270,6 +270,7 @@ Without a cable in B, the setting B is the line that A has to cross.
 see: module.Input, module.ValueOut
 Where the patch is heard. What is not led here, straight or through other modules, stays silent. All voices are added in front of it.
 = Level: Loudness of the whole patch.
+= Clipping: Off lets anything through, for the track to turn down. Hard cuts at full scale. Soft rounds what is above half of it, and never goes past full scale.
 < Audio: The sound the track plays.
 
 # module.Sine
@@ -356,6 +357,8 @@ Press <patch.record> on it to give it a table from a file, from audio, or one th
 = Unison
 = Detune
 = Spread
+= Begins: Where in its cycle a note starts. At the start is the same every time. By chance is another place for every note. Running on goes on as if the oscillator had never stopped, the same wherever you play from.
+= From: The place where a note starts, and where Reset goes back to.
 < Pitch
 < FM
 < Phase
@@ -425,6 +428,7 @@ A second, lower tone to put under an oscillator. It is always a whole number of 
 = Down: How many octaves below the note.
 = Level
 = Keys
+= More shapes: Three more waves in place of the one above: a saw, a narrow pulse, and a square with round corners.
 < Pitch
 < Level
 > Audio
@@ -441,6 +445,7 @@ Noise in five colors. White is bright, pink is even to the ear, brown rumbles, b
 # module.Sample
 see: module.TableScan, module.TakeOut, page.sampler
 Plays a recording that is stored inside the patch. Choose the file on the module's card. Each note starts it at the pitch that is played.
+<patch.record> takes the audio of a clip, or a whole sampler from another track. Then each note plays the zone of its key and velocity, with the zone’s own root, tuning, level and loop. Zones that take turns are chosen by chance, and where several lie over each other the first one plays. All of them together may last twenty seconds.
 = Root key: The key at which the recording sounds as it was made.
 = Tune
 = Fine
@@ -449,6 +454,9 @@ Plays a recording that is stored inside the patch. Choose the file on the module
 = Loop: Off plays once, Forward repeats, Ping-pong goes forward and back.
 = Level
 = Keys
+= Gated: Stops when the gate closes, with a short fade.
+= Loop from: Where the loop comes back to, if not to the start.
+= Crossfade: Blends the end of the loop into its beginning. The loop gets shorter by as much.
 < Gate: Starts the recording each time it opens.
 < Pitch
 < Start: Is added to the start, so each note can begin elsewhere.
@@ -535,9 +543,12 @@ A rise and a fall that a trigger sets off. It does not wait for the gate to clos
 = Decay
 = Curve
 = Repeat: Starts again at the end for as long as the gate is open.
+= Model: Curved bends as set by the curve. Linear goes in straight lines. Exponential takes the same time for the same number of decibels. Analogue charges and empties like a capacitor, so an attack that starts higher is there sooner.
+= Bias: What the second output adds to the envelope. At -0.5 it swings to both sides of zero.
 < Gate
 > Out
 > End
+> Bias: The envelope with the bias added.
 
 # module.Ar
 see: module.Ad, module.Adsr
@@ -545,9 +556,12 @@ Rises to the top and stays there until the gate closes. The simplest envelope fo
 = Attack
 = Release
 = Curve
+= Model: Curved bends as set by the curve. Linear goes in straight lines. Exponential takes the same time for the same number of decibels. Analogue charges and empties like a capacitor, so an attack that starts higher is there sooner.
+= Bias: What the second output adds to the envelope. At -0.5 it swings to both sides of zero.
 < Gate
 > Out
 > End
+> Bias: The envelope with the bias added.
 
 # module.Adsr
 see: module.Envelope, module.Ahdsr, module.DrawnEnv
@@ -557,9 +571,12 @@ The common envelope with times that are met to the sample. Its end output can st
 = Sustain
 = Release
 = Curve
+= Model: Curved bends as set by the curve. Linear goes in straight lines. Exponential takes the same time for the same number of decibels. Analogue charges and empties like a capacitor, so an attack that starts higher is there sooner.
+= Bias: What the second output adds to the envelope. At -0.5 it swings to both sides of zero.
 < Gate
 > Out
 > End
+> Bias: The envelope with the bias added.
 
 # module.Ahdsr
 see: module.Adsr, module.DrawnEnv
@@ -571,9 +588,12 @@ As the ADSR, but it can stay at the top for a while, and rise and fall have sepa
 = Release
 = Rise curve: Shape of the attack.
 = Fall curve: Shape of the decay and the release.
+= Model: Curved bends as set by the curve. Linear goes in straight lines. Exponential takes the same time for the same number of decibels. Analogue charges and empties like a capacitor, so an attack that starts higher is there sooner.
+= Bias: What the second output adds to the envelope. At -0.5 it swings to both sides of zero.
 < Gate
 > Out
 > End
+> Bias: The envelope with the bias added.
 
 # module.Pluck
 see: module.Envelope, module.PassGate, module.Comb
@@ -749,6 +769,8 @@ Four peaks placed like those of a singing voice. Patch a slow wave to Vowel and 
 = Vowel: From A at the bottom through E, I and O to U at the top.
 = Shift: Moves all peaks. Up is a smaller throat, down a larger one.
 = Sharpness: How narrow the peaks are.
+= Voice: Whose mouth it is: tenor, soprano, alto, high tenor or bass.
+= Wiring: Side by side adds the peaks up. In a row sends the sound through one after another, which keeps what lies between them. Turned adds every other peak upside down, so that no holes appear between them.
 < Audio
 < Vowel: Is added to the vowel; each 1 is one letter further.
 < Shift: Moves the peaks in octaves.

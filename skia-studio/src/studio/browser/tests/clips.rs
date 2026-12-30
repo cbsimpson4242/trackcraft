@@ -172,3 +172,95 @@ fn a_clip_with_events_is_kept_heard_and_dropped_with_all_of_them() -> Result<()>
     a.now.session.check_whole()?;
     Ok(())
 }
+
+/// A kit from the library changes what the clips of a drum track strike, and
+/// nothing about the clips: neither those that repeat nor those that are linked.
+/// The rows of the drum grid have the names of the new drums at once.
+#[test]
+fn a_kit_lands_on_a_track_of_clips_and_leaves_them_as_they_are() -> Result<()> {
+    use instruments::{percussion, Kind as Sort};
+    let dir = tempfile::tempdir()?;
+    let mut a = open(dir.path())?;
+    let mut seq = session::Sequence::new(120, 1);
+    seq.notes = (0..8u32)
+        .map(|i| session::Note {
+            tick: i * 240,
+            key: 36 + i as u8,
+            len: 200,
+            velocity: 100,
+            expression: Default::default(),
+            ops: Default::default(),
+        })
+        .collect();
+    let kits = instruments::factory(Sort::Drums);
+    seq.play_with(kits.first().context("no kit")?.clone());
+    let t = session::sequence::instrument_track("Hits".into(), seq, 0, vec![])?;
+    a.now.session = Session::default();
+    a.now.session.bpm = 120.into();
+    a.now.session.tracks = vec![t];
+    a.tidy();
+    a.arrange_change("Clips", |s| {
+        s.loop_clips(&[(0, 0)], Looping::Shown)?;
+        s.resize_clips(&[(0, 0)], false, BAR as i64)?;
+        s.duplicate_clips(&[(0, 0)], true)?;
+        let own = s.copy_clips(&[(0, 0)], 6 * BAR as i64, Some, false)?;
+        s.transpose_clips(&own, 1)
+    })?;
+    (a.now.track, a.now.clip, a.arrange.focus) = (0, 0, false);
+    a.pick_clips(vec![(0, 0)]);
+    a.arrange.focus = false;
+    a.action(Tab(Tab::Notes))?;
+    see(&mut a);
+    let clips = |a: &Studio| {
+        let t = &a.now.session.tracks[0];
+        let q = t.lane.sequence.as_ref().unwrap();
+        (t.lane.clips.clone(), q.notes.clone())
+    };
+    let was = clips(&a);
+    assert_eq!((was.0.len(), was.0.iter().filter(|c| c.linked()).count()), (3, 2));
+    let sound = render(&a.now.session)?;
+    for name in ["Ringing circuits", "Bent sines"] {
+        if a.browser.shown.is_none() {
+            a.browser_panel()?;
+        }
+        search(&mut a, name)?;
+        assert_eq!(first(&a), name);
+        key(&mut a, "Enter")?;
+        settle(&mut a)?;
+        see(&mut a);
+        assert!(clips(&a) == was, "{name}: {}", a.status);
+        let t = &a.now.session.tracks[0];
+        let p = t.lane.sequence.as_ref().and_then(|q| q.patch.as_ref());
+        let p = p.context("no kit")?;
+        assert_eq!(p.name, name);
+        // Its drums came later, and each row says which one it is.
+        let later = (0..16).filter(|i| p.pad_model(*i) >= percussion::EARLY);
+        assert!(later.count() > 10);
+        assert!(a.midi.roll.drumming());
+        for i in 0..16 {
+            let called = p.pad_name(i).context("an empty pad")?;
+            let row = (36 + i as u8, called);
+            assert!(a.midi.roll.tools.pads.contains(&row), "{row:?}");
+        }
+        let now = render(&a.now.session)?;
+        assert!(loud(&now) > 1e-2 && now != sound);
+    }
+    // A pad without a name of its own is called after its drum.
+    let row = |a: &Studio| {
+        let pads = &a.midi.roll.tools.pads;
+        pads.iter().find(|p| p.0 == 36).map(|p| p.1.clone())
+    };
+    for model in percussion::EARLY..percussion::NAMES.len() {
+        a.arrange_change("Drum", |s| {
+            let q = s.tracks[0].lane.sequence.as_mut().context("no notes")?;
+            let p = q.patch.as_deref_mut().context("no kit")?;
+            p.dress(0, model);
+            p.pad_mut(0).name.clear();
+            Ok(())
+        })?;
+        see(&mut a);
+        assert_eq!(row(&a).as_deref(), Some(percussion::NAMES[model]));
+        assert!(clips(&a) == was);
+    }
+    Ok(())
+}

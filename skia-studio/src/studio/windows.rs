@@ -149,13 +149,23 @@ pub(super) enum Inset {
     Templates,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
+    /// The window for drawn curves, and its list of pictures while that has the
+    /// keys. They lie over any page, which stays the one that is kept. What a
+    /// window remembers of them is a `Sketch`.
+    Curve,
+    Pictures,
 }
 impl Inset {
     /// The page that it is shown in place of.
     pub fn tab(self) -> Option<Tab> {
         match self {
-            Self::None => None,
-            Self::Audio | Self::Cue | Self::Sync | Self::Clock | Self::Start | Self::Templates => Some(Tab::Tools(0)),
+            Self::None | Self::Curve | Self::Pictures => None,
+            Self::Audio
+            | Self::Cue
+            | Self::Sync
+            | Self::Clock
+            | Self::Start
+            | Self::Templates => Some(Tab::Tools(0)),
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
@@ -175,8 +185,11 @@ impl Inset {
             Self::Start => Some("Start"),
             Self::Templates => Some("Templates"),
             Self::Control(kind) => Some(kind.title()),
+            Self::Curve => Some("Curve window"),
+            Self::Pictures => Some("Pictures of curves"),
         }
     }
+    /// Those that take the place of a page.
     pub fn all() -> impl Iterator<Item = Self> {
         let control = control::pages::KINDS.map(Self::Control);
         let own = [
@@ -210,10 +223,18 @@ impl Inset {
             _ => Self::None,
         }
     }
+    /// What lies over the pages of a window.
+    fn above(board: Option<&curves::Board>) -> Self {
+        match board {
+            None => Self::None,
+            Some(b) if b.listing => Self::Pictures,
+            Some(_) => Self::Curve,
+        }
+    }
     /// The flags that open it.
     fn places(self) -> &'static [usize] {
         match self {
-            Self::None | Self::Control(_) => &[],
+            Self::None | Self::Control(_) | Self::Curve | Self::Pictures => &[],
             Self::Audio => &[AUDIO],
             Self::Cue => &[CUE],
             Self::Bounce => &[BOUNCE],
@@ -389,6 +410,9 @@ struct Shell {
     entry: Option<entry::Entry>,
     /// A comment that is being written.
     comment: Option<comment::Writing>,
+    /// The window for drawn curves.
+    board: Option<curves::Board>,
+    sketch: displays::Sketch,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
     scale: f32,
@@ -741,6 +765,8 @@ impl Studio {
         swap(&mut self.desk.editor, &mut o.editor);
         swap(&mut self.desk.entry, &mut o.entry);
         swap(&mut self.desk.comment, &mut o.comment);
+        swap(&mut self.desk.board, &mut o.board);
+        swap(&mut self.desk.sketch, &mut o.sketch);
         swap(self.desk.holds(), &mut o.held);
         swap(&mut self.playing.panel, &mut o.piano);
         swap(&mut self.prefs.shown, &mut o.scale);
@@ -810,6 +836,7 @@ impl Studio {
             w.over.clear();
             w.shell.entry = None;
             w.shell.comment = None;
+            w.shell.board = None;
             w.shell.manual = None;
             w.shell.form = None;
             w.shell.popup = false;
@@ -1355,6 +1382,12 @@ impl Studio {
                 });
             }
         }
+        let board = match seat {
+            Some((at, _)) if at == w => &self.desk.board,
+            _ => &self.windows.list[w].shell.board,
+        };
+        let board = board.as_ref().filter(|b| self.curves_there(b));
+        out.extend(Inset::above(board).name());
         out
     }
     /// The panels of a window, for its title and for whoever reads it aloud.
@@ -1904,6 +1937,7 @@ impl Studio {
             }
             if a.help_wheel(x, y, up)
                 || a.browser_wheel(x, y, up)
+                || a.curves_wheel(x, y, up)
                 || a.wave_wheel(x, y, across, up)
                 || a.shell_wheel(x, y, across, up)
             {
@@ -2596,6 +2630,9 @@ impl Studio {
             pane: w.pane,
             piano: w.shell.piano,
             help: w.shell.help.as_ref().map(help::Panel::kept),
+            sketch: Some(&w.shell.sketch)
+                .filter(|s| **s != displays::Sketch::default())
+                .cloned(),
             panels: w.panes.iter().map(Pane::plan).collect(),
         });
         let out = all.collect();
@@ -2628,6 +2665,8 @@ impl Studio {
         let entry = main.shell.entry.take();
         let mut comment = main.shell.comment.take();
         let form = main.shell.form.take();
+        let mut board = main.shell.board.take();
+        let sketch = main.shell.sketch.clone();
         let mut reads = main.shell.help.take().filter(|_| new);
         let scale = main.shell.scale;
         let others = self.windows.list.iter_mut();
@@ -2651,6 +2690,7 @@ impl Studio {
             w.pane = g.pane.min(w.panes.len() - 1);
             w.shell.piano = g.piano;
             w.shell.scale = scale;
+            w.shell.sketch = g.sketch.clone().unwrap_or_else(|| sketch.clone());
             w.shell.help = g.help.as_ref().map(help::Panel::again).or(reads.take());
             if let Some((_, size, place)) = &was {
                 (w.size, w.place) = (*size, *place);
@@ -2683,6 +2723,7 @@ impl Studio {
         }
         self.windows.list[0].shell.entry = entry;
         self.windows.list[0].shell.comment = comment;
+        self.windows.list[0].shell.board = board.take();
         self.windows.list[0].shell.form = form;
         // There is one browser, whatever a file says.
         let mut one = false;

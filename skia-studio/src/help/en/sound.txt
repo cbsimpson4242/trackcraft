@@ -162,12 +162,35 @@ title: Modulator page
 see: panel.modulators, panel.assigning, page.automation, page.sound
 One modulator with its settings and its routes. A modulator is a small source of movement, such as an LFO, an envelope or a knob, that moves any number of settings on top of where their knobs stand.
 A route goes from a modulator to one setting and has an amount, up or down. Several modulators can move one setting; their movements add up. Amounts and the settings of modulators can be moved by other modulators in turn.
+Some settings end where they begin, such as the phase of a slow wave, the root of a scale or an angle. For these a route has “Past the end”: with “Comes round”, a movement past one end goes on from the other one. <modulator.around> switches it for the chosen route. An [page.lanes|automation curve] of such a setting never comes round, as it says where the setting stands. Modulation goes on from there.
 In a built-in instrument each note can have a movement of its own. Elsewhere there is one movement for the whole track.
-A drawn modulator shows its curve or steps. Click for a point and drag it, and right-click to remove it.
+A drawn modulator shows its curve or steps. Click for a point and drag it, and right-click to remove it. “Edit curve” opens the [panel.curves|curve window], with more room, a grid and pictures of other curves.
 ! go.modulators
-! modulator.point-add modulator.point-remove modulator.name-knob
+! modulator.point-add modulator.point-remove modulator.name-knob modulator.around
 ## Kinds to add
 ! modulator.new.*
+
+# panel.curves
+title: Curve window
+see: page.modulation, page.modular, page.lanes, panel.preset-form, modulator.Drawn, module.DrawnWave, device.Contour
+One large window for every curve that you draw: the drawn, reshaping, path and step modulators, the drawn modules and step rows of a patch, and the spectral curve. <shape.edit> opens it for the one with the focus, as “Edit curve” does on the pages. The curve is played while you change it, and each change is one step to undo.
+Click for a point and drag it, and right-click to remove it. Hold Ctrl and drag to bend the line below the pointer. Hold Shift to leave the grid. A curve has up to 64 points.
+## By keys
+<board.next> goes to the next point. The arrows move it from one line of the grid to the next, and with Shift in small steps. <board.add> adds a point behind it and <board.remove> takes it away.
+- <board.line> changes the line to the next point: hold stays until the end and jumps, line is straight, bent does more of its way early or late, and S-shape is slow at both ends.
+- <board.earlier> and <board.later> bend the line.
+- <board.time> and <board.level> set the grid. The right button beside each number has more lines, the left one fewer.
+- <board.backward> and <board.turn> turn the whole curve round.
+- <board.other> goes to the second curve of a device that has two.
+## Pictures
+At the right are the curves of the program and those that you saved, each with its picture. Click one to use it here. <board.pictures> gives the keys to the pictures, and <board.sort> shows another category.
+<board.save> keeps the curve in your library under a name. It is a preset like others: the [page.browser|browser] finds it under the kind “Drawn curve”, and <browse.use> puts it on the curve with the focus.
+A curve from one place fits any other. An oscillator needs a point at either end and gets them. Steps take the height in the middle of each step, unless the curve is made of steps itself. The spectral curve reads the height at its 32 places. The path keeps its length.
+Whether a line holds or is an S-shape belongs to the drawing. It cannot be moved by automation, as the places, levels and bends of points can.
+## Not automation
+A drawn curve is part of a modulator, a module or a device, which reads it again and again or once for each note. An automation curve moves a setting along the song and is edited in its [page.lanes|lane] or on the [page.automation|automation page]. The browser keeps them apart as well, as “Drawn curve” and “Automation curve”: neither fits the place of the other.
+! shape.*
+! board.*
 
 # panel.modulators
 title: Row of modulators

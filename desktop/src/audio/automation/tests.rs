@@ -12,6 +12,7 @@ mod devices;
 mod effects;
 mod later;
 mod modulated;
+mod newer;
 mod offers;
 mod patches;
 mod players;

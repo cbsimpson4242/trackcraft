@@ -148,7 +148,7 @@ impl Work<'_> {
             _ => {
                 let drawn = self.kind == Kind::DrawnShape;
                 let rates = &mut self.fast[io.slot * 2..][..2];
-                let curve = drawn.then(|| Curve::new(&p[4..]));
+                let curve = drawn.then(|| Curve::of(self.kind, p));
                 let below = p[1] as u8;
                 let rest = curve.map_or(0., |c| match below {
                     0 => c.read(0.5),

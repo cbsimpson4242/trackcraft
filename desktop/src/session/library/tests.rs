@@ -243,11 +243,11 @@ fn the_factory_has_every_device_and_all_of_it_can_be_used() {
         let content = thing
             .content()
             .unwrap_or_else(|e| panic!("{}: {e:#}", i.id));
-        assert!(
-            !i.about.name.is_empty() && !i.devices.is_empty(),
-            "{}",
-            i.id
-        );
+        // A drawn curve is a picture and no device.
+        let drawn = matches!(content, preset::Content::Shape(_));
+        assert!(!i.about.name.is_empty(), "{}", i.id);
+        assert_eq!(i.devices.is_empty(), drawn, "{}", i.id);
+        assert_eq!(i.facts.picture.is_empty(), !drawn, "{}", i.id);
         let kind = content.kind();
         if i.what != What::Device {
             assert_eq!(i.what, What::Preset(kind), "{}", i.id);
@@ -256,10 +256,9 @@ fn the_factory_has_every_device_and_all_of_it_can_be_used() {
         let known = category.is_empty() || kind.categories().contains(&category);
         assert!(known, "{}: {category} is no category of {kind:?}", i.id);
         // What it says to be is there.
-        let rack = content.rack().unwrap();
-        let part = rack.clone().only(thing.which());
-        if !matches!(thing.which(), Which::Pad(_)) {
-            assert!(!part.unwrap().is_empty(), "{}", i.id);
+        let part = content.rack().cloned().map(|r| r.only(thing.which()));
+        if !drawn && !matches!(thing.which(), Which::Pad(_)) {
+            assert!(!part.unwrap().unwrap().is_empty(), "{}", i.id);
         }
         let mut file = vec![];
         let preset = Preset::new(i.about.clone(), &content).unwrap();

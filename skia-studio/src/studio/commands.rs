@@ -91,6 +91,8 @@ pub enum Context {
     Text,
     /// The field for comments, with several lines.
     Comment,
+    /// The window for drawn curves.
+    Board,
     /// The list that finds a parameter to automate.
     Chooser,
     /// The browser, while it takes the text.
@@ -135,6 +137,7 @@ impl Context {
             Self::Sheet(s) => s.name(),
             Self::Text => "Text fields",
             Self::Comment => "Comment field",
+            Self::Board => "Curve window",
             Self::Chooser => "Parameter list",
             Self::Browser => "Browser",
             Self::Start => "Start page",
@@ -168,6 +171,7 @@ impl Context {
             Self::Modulators => "Open a page of a device or track first",
             Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
+            Self::Board => "Open the curve window first",
             Self::ZoneMap => "Open the zone map of a sampler first",
             Self::Sample => "Open the waveform page of a sampler first",
             Self::Library => "Open the library first",
@@ -254,6 +258,8 @@ pub enum Run {
     Text(&'static str),
     /// A key of the field for comments.
     Write(comment::Key),
+    /// A key of the window for drawn curves.
+    Board(curves::Key),
     List(Step),
     /// A key of the help panel, the manual or the tour.
     Help(Pages),
@@ -395,6 +401,7 @@ fn build(r: &mut Rows) {
     ahead::rest(r);
     ahead::comments(r);
     sync::sync(r);
+    drawn::all(r);
     bounces(r);
     views(r);
     windows(r);
@@ -646,7 +653,7 @@ fn presets(r: &mut Rows) {
         .when(|a| save(a, a.no_clip()));
     r.add("preset.save-pattern", &[], "Save drum pattern as preset", "Keep the notes of the selected clip for any drum machine", Call(Studio::pattern_save))
         .when(|a| save(a, a.no_pattern()));
-    r.add("preset.save-curve", &[], "Save curve shape as preset", "Keep the selected points of the automation page, or the whole curve", Call(Studio::curve_save))
+    r.add("preset.save-curve", &[], "Save automation curve as preset", "Keep the selected points of the automation page, or its whole curve", Call(Studio::curve_save))
         .when(|a| save(a, a.curve_drawn().is_err().then_some("Choose a curve with two points first")));
     r.add("preset.default", &[], "Save as default", "New devices of this sort begin like the one in focus", Call(Studio::default_save))
         .when(|a| save(a, a.no_default(false)));
@@ -1976,6 +1983,7 @@ fn modulators(r: &mut Rows) {
     key!("modulator.earlier", ["Alt+Shift+["], "Move modulator earlier", "Move the chosen modulator to the left in its row", Sway::Move(-1));
     key!("modulator.power", ["Alt+U"], "Modulator on or off", "Stop the chosen modulator, or let it move again", Sway::Power);
     key!("modulator.output", ["Alt+Shift+P"], "Next value of modulator", "Assign the next value of a modulator that gives several", Sway::Output);
+    r.add("modulator.around", &[], "Route comes round or stops", "Let the chosen route of a modulator go on around the ends of a phase or a root, or stop there", Call(Studio::sway_around)).when(Studio::sway_around_refusal);
     r.add("modulator.name-knob", &[], "Name project knob", "Name the knob of the project that this modulator reads", Call(Studio::sway_knob_ask)).when(Studio::sway_knob_refusal);
     for kind in crate::audio::modulation::Kind::ALL {
         // One action for each kind, to be found by name.
@@ -2306,6 +2314,10 @@ pub struct Desk {
     held: Option<sdl2::keyboard::Keycode>,
     /// A comment being written, and words copied from one.
     pub comment: Option<comment::Writing>,
+    /// The window for drawn curves.
+    pub board: Option<curves::Board>,
+    /// How it was used last in this window.
+    pub(super) sketch: displays::Sketch,
     pub(super) copied: Option<String>,
     /// They were copied just now, and the shared clipboard has yet to get them.
     pub(super) lends: bool,
@@ -2425,6 +2437,9 @@ impl Studio {
     }
     /// The same without the palette and text fields.
     pub(super) fn layers_below(&self) -> Vec<Context> {
+        if self.drawing() {
+            return vec![Context::Board, Context::Global];
+        }
         if self.lanes_ready() && !self.inspector.focus {
             // Everything else in the arrangement stays in reach.
             return vec![Context::Takes, Context::Arrange, Context::Global];
@@ -2552,6 +2567,13 @@ impl Studio {
                 i.filter(|i| HELP.contains(&&*registry().list[*i].id))
             });
         }
+        if layers[0] == Context::Board {
+            // Nothing behind the window changes by a key that is meant for it.
+            return map.find(&layers[..1], chord).or_else(|| {
+                let i = map.find(&layers[1..], chord);
+                i.filter(|i| drawn::through(&registry().list[*i]))
+            });
+        }
         if !layers[0].fixed() {
             return map.find(&layers, chord);
         }
@@ -2656,6 +2678,7 @@ impl Studio {
                 self.adjust(k, d)
             }
             Run::Write(k) => self.comment_key(k),
+            Run::Board(k) => self.curves_key(k),
             Run::Help(k) => self.help_key(k),
             Run::Text(_) | Run::List(_) => Ok(()),
         }
@@ -2682,6 +2705,7 @@ impl Studio {
             Run::Grid(_) | Run::Knob(..) if self.capturing() => Some(TAKING),
             Run::Grid(k) => self.grid_refusal(k),
             Run::Knob(k, _) => self.knob_refusal(k),
+            Run::Board(k) => self.curves_block(k),
             Run::Control(sheet, group, label, _) => self.missing(sheet, group, label),
             _ => None,
         };
@@ -3238,6 +3262,8 @@ pub fn explain(v: &View<'_>, a: Action) -> Option<Help> {
 
 #[path = "command_cue.rs"]
 mod ahead;
+#[path = "command_curves.rs"]
+mod drawn;
 #[path = "nest/keys.rs"]
 mod nested;
 #[path = "clips/keys.rs"]

@@ -8,9 +8,9 @@
 use super::{envelope::Hold, midi::instrument::waves::Goal, modular::turn, roll::Mods, *};
 use crate::audio::automation::{self as auto, Owner, Param};
 use crate::audio::modular::{
-    self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Node, Patch, Picture, Sample,
-    Signal, Trace, Unit, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE, MAX_SECONDS,
-    MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
+    self, preset_is_effect, preset_is_notes, Cable, Family, Kind, Many, Node, Patch, Picture,
+    Sample, Signal, Trace, Unit, FEW, MAX_AMOUNT, MAX_DETUNE, MAX_GLIDE, MAX_NAME, MAX_PLACE,
+    MAX_SECONDS, MAX_SLOTS, MAX_STACK, MAX_VOICES, POINT, PRESETS, STEPS, STEP_HEAD,
 };
 use crate::audio::wavetable::Own;
 use session::preset;
@@ -208,7 +208,13 @@ pub fn has_screen(kind: Kind) -> bool {
             | Kind::ValueOut
             | Kind::PeakHold
             | Kind::PitchFind
+            | Kind::Tuner
+            | Kind::Sixteen
     )
+}
+/// Those whose picture is larger than a trace.
+fn large(kind: Kind) -> bool {
+    kind.pictured() > 0 || kind == Kind::Sixteen
 }
 /// Modules that show a level instead.
 pub fn has_meter(kind: Kind) -> bool {
@@ -231,14 +237,14 @@ fn measure(kind: Kind) -> Shape {
     };
     let small = knobs <= 2 && !has_screen(kind) && !has_meter(kind);
     let w = match kind {
-        _ if kind.sequence() || kind.drawn().is_some() || kind.pictured() > 0 => 264.,
+        _ if kind.sequence() || kind.drawn().is_some() || large(kind) => 264.,
         _ if small => 112.,
         _ => 176.,
     };
     let mut y = HEAD;
     let screen = (has_screen(kind) || has_meter(kind)).then(|| {
         let h = match kind {
-            _ if kind.pictured() > 0 => CURVE,
+            _ if large(kind) => CURVE,
             _ if has_screen(kind) => SCREEN,
             _ => 10.,
         };
@@ -480,6 +486,8 @@ pub enum Pick {
     Rename,
     /// Audio of a clip, by track and position.
     Clip(usize, usize),
+    /// Every zone of the sampler on a track.
+    Zones(usize),
     Track(usize),
     /// A table of the project, and one that a file has.
     Table(usize),
@@ -639,6 +647,8 @@ pub enum Outcome {
     Load(PathBuf, bool),
     Store(PathBuf, bool),
     Record(u16, usize, usize),
+    /// The same with all zones of a sampler.
+    Zones(u16, usize),
     Listen(u16, usize),
     /// A table for a module, by its row in the list.
     Waves(u16, Pick),
@@ -877,8 +887,35 @@ impl Default for Canvas {
     }
 }
 
+/// What the front of a patch has: its macro knobs, then its buttons, then the
+/// lamps that belong to none of them.
 pub fn macros(p: &Patch) -> impl Iterator<Item = &Node> {
-    p.nodes.iter().filter(|n| n.kind == Kind::Macro)
+    let of = |kind: Kind| p.nodes.iter().filter(move |n| n.kind == kind);
+    let lone = move |n: &&Node| !of(Kind::ToggleIn).any(|b| b.params[1] == n.params[0]);
+    of(Kind::Macro)
+        .chain(of(Kind::ToggleIn))
+        .chain(of(Kind::ToggleOut).filter(lone))
+}
+/// The module whose signal lights a button: the lamp of the same number, or
+/// itself without one.
+pub fn lamp(p: &Patch, n: &Node) -> Option<usize> {
+    let mut all = p.nodes.iter();
+    let lit = |o: &Node| o.kind == Kind::ToggleOut && o.params[0] == n.params[1];
+    match n.kind {
+        Kind::ToggleIn => all.clone().position(lit),
+        _ => None,
+    }
+    .or_else(|| all.position(|o| o.id == n.id))
+}
+/// Whether a button or lamp on the front is lit.
+pub fn lit(c: &Canvas, p: &Patch, n: &Node) -> bool {
+    let trace = lamp(p, n).and_then(|i| c.traces.get(i)?.as_ref());
+    match (trace, n.kind) {
+        (Some(t), _) => t.now > 0.5,
+        // Nothing plays yet.
+        (None, Kind::ToggleIn) => n.params[0] > 0.,
+        _ => false,
+    }
 }
 fn signal(p: &Patch, end: End) -> Option<Signal> {
     let port = match end {
@@ -943,14 +980,49 @@ fn snap(v: f32) -> i16 {
         .round()
         .clamp(-MAX_PLACE as f32, MAX_PLACE as f32) as i16
 }
+/// The setting that goes on where a point beyond the sixteenth is meant.
+pub fn beyond(kind: Kind, param: u8) -> Option<usize> {
+    let count = kind.info().params.len();
+    match param {
+        4 if kind == Kind::DrawnEnv => Some(count - 2),
+        5 if kind == Kind::DrawnEnv => Some(count - 1),
+        _ => None,
+    }
+}
+/// What the sampler of a track plays, if it has one.
+fn zones_of(t: &session::Track) -> &[crate::audio::instruments::Zone] {
+    let patch = t.lane.sequence.as_ref().and_then(|s| s.patch.as_ref());
+    let patch = patch.filter(|p| p.kind == crate::audio::instruments::Kind::Sampler);
+    patch.map_or(&[], |p| &p.zones)
+}
+/// Turn a button on the front over.
+fn push_button(p: &Patch, id: u16) -> Outcome {
+    let mut next = p.clone();
+    let on = p.node(id).is_some_and(|n| n.params[0] > 0.);
+    put(&mut next, id, 0, if on { 0. } else { 1. });
+    edit(
+        if on {
+            "Button released"
+        } else {
+            "Button pressed"
+        },
+        next,
+    )
+}
 /// Move a setting and keep the patch valid.
 fn put(p: &mut Patch, id: u16, param: u8, v: f32) -> Option<f32> {
     let n = p.node_mut(id)?;
     let s = n.kind.info().params.get(param as usize)?;
     let v = if s.whole() { v.round() } else { v }.clamp(s.min, s.max);
     if n.kind.drawn() == Some(param as usize) {
-        // Points come and go without bending the curve.
-        marks::repoint(n, param as usize, v as usize);
+        // Points come and go without bending the curve. The highest number
+        // stands for more of them as well.
+        let few = v as usize;
+        marks::repoint(n, if few < FEW { few } else { n.points().max(FEW) });
+        return Some(v);
+    }
+    if let Some(k) = beyond(n.kind, param).filter(|_| v < FEW as f32) {
+        n.params[k] = 0.;
     }
     n.params[param as usize] = v;
     Some(v)
@@ -1099,7 +1171,7 @@ impl Canvas {
             At::Step(i) => kind.sequence() && (i as usize) < STEPS,
             At::Param(i) => kind.drawn().is_some_and(|from| {
                 let id = self.focus.unwrap_or_default();
-                let count = p.node(id).map_or(0, |n| n.params[from] as usize);
+                let count = p.node(id).map_or(0, Node::points);
                 (from + 1..=from + count * POINT).contains(&(i as usize))
             }),
         };
@@ -1224,10 +1296,9 @@ impl Canvas {
                 return Spot::Step(n.id, i.min(STEPS - 1) as u8);
             }
             if let Some(a) = s.curve.filter(|a| a.has(x, y)) {
-                let Some(from) = n.kind.drawn() else {
+                let Some(curve) = n.curve() else {
                     return Spot::Pad(n.id);
                 };
-                let curve = modular::curve::Curve::new(&n.params[from..]);
                 let off = |k: &usize| {
                     let q = curve.place(*k);
                     let (px, py) = (a.x + a.w * q.0, a.y + a.h * (0.5 - q.1 / 2.));
@@ -1421,11 +1492,14 @@ impl Canvas {
         }
     }
     /// Take hold of a macro knob beside the canvas.
-    pub fn press_macro(&mut self, p: &Patch, k: usize, x: f32, y: f32) {
+    pub fn press_macro(&mut self, p: &Patch, k: usize, x: f32, y: f32) -> Outcome {
         self.panel = Some(SETTINGS.len() + k);
-        if let Some(id) = macros(p).nth(k).map(|n| n.id) {
-            self.turn_from(p, id, 0, x, y);
+        match macros(p).nth(k) {
+            Some(n) if n.kind == Kind::Macro => self.turn_from(p, n.id, 0, x, y),
+            Some(n) if n.kind == Kind::ToggleIn => return push_button(p, n.id),
+            _ => {}
         }
+        Outcome::Nothing
     }
     /// The step under the pointer takes the height of the pointer.
     fn draw_step(&mut self, p: &Patch, x: f32, y: f32) -> Outcome {
@@ -1727,7 +1801,7 @@ impl Canvas {
                 let steps = if kind.sequence() { STEPS } else { 0 };
                 let steps = (0..steps).map(|i| At::Step(i as u8));
                 let from = kind.drawn().unwrap_or(0);
-                let points = kind.drawn().map_or(0, |k| n.params[k] as usize * POINT);
+                let points = n.points() * POINT;
                 let points = (from + 1..=from + points).map(|i| At::Param(i as u8));
                 let all = std::iter::once(At::Body).chain(ins).chain(knobs);
                 all.chain(points).chain(steps).chain(outs).collect()
@@ -2131,7 +2205,7 @@ impl Canvas {
         if let (At::Param(i), Some(from)) = (self.at, kind.and_then(Kind::drawn)) {
             if dx != 0 {
                 // The same setting of the point beside this one.
-                let count = p.node(id).map_or(2, |n| n.params[from] as i32);
+                let count = p.node(id).map_or(2, |n| n.points() as i32);
                 let at = i as i32 - from as i32 - 1;
                 let (k, part) = (at / POINT as i32, at % POINT as i32);
                 let k = (k + dx).clamp(0, count - 1);
@@ -2185,6 +2259,10 @@ impl Canvas {
         if let Some(k) = self.panel {
             if k < SETTINGS.len() {
                 return Ok(self.set(p, k, 1));
+            }
+            let own = macros(p).nth(k - SETTINGS.len());
+            if let Some(n) = own.filter(|n| n.kind == Kind::ToggleIn) {
+                return Ok(push_button(p, n.id));
             }
         }
         let id = self.focus.context("Move the focus to a node first")?;
@@ -2302,7 +2380,25 @@ impl Canvas {
             let n = p.node(id).context("Missing node")?;
             let s = &n.kind.info().params[param as usize];
             let v = turn(s, n.params[param as usize], d, !fine);
-            put(&mut next, id, param, v);
+            if n.kind.drawn() == Some(param.into()) && n.points() + d.max(0) as usize > FEW {
+                // It goes on beyond what the setting can say.
+                let count = n.points().saturating_add_signed(d.signum() as isize);
+                if let Some(n) = next.node_mut(id) {
+                    marks::repoint(n, count);
+                }
+            } else if let Some(k) = beyond(n.kind, param).filter(|k| {
+                let all = n.params[param as usize] + n.params[*k];
+                n.params[*k] > 0. || all as i32 + d.signum() > FEW as i32
+            }) {
+                let all = n.params[param as usize] + n.params[k] + d.signum() as f32;
+                if let Some(n) = next.node_mut(id) {
+                    n.params[param as usize] = FEW as f32;
+                    n.params[k] = all.min(n.points() as f32) - FEW as f32;
+                    n.params[k] = n.params[k].max(0.);
+                }
+            } else {
+                put(&mut next, id, param, v);
+            }
             return Ok(self.unless_same("Setting changed", p, next));
         }
         let c = self
@@ -2585,6 +2681,7 @@ impl Canvas {
                 self.unless_same("Node renamed", p, next)
             }
             (Ask::Record(id), Pick::Clip(track, clip)) => Outcome::Record(id, track, clip),
+            (Ask::Record(id), Pick::Zones(track)) => Outcome::Zones(id, track),
             (Ask::Waves(id), pick) => Outcome::Waves(id, pick),
             (Ask::Listen(id), Pick::Track(track)) => Outcome::Listen(id, track),
             (Ask::Listen(id), _) => {
@@ -2663,7 +2760,8 @@ impl Canvas {
         Outcome::Say(describe(p, n, self.at))
     }
 }
-const TONAL: &str = "Move the focus to a Scale, Note picker or Ratio snap module first";
+const TONAL: &str =
+    "Move the focus to a Scale, Scale steps, Note picker or Ratio snap module first";
 const GIVEN: &str = "The project gives it. K lets the module have its own key";
 fn tonal(p: &Patch, id: u16) -> bool {
     p.node(id).is_some_and(|n| n.kind.tonal())
@@ -2671,7 +2769,12 @@ fn tonal(p: &Patch, id: u16) -> bool {
 /// The key of the project stands in for a setting.
 pub fn given(n: &Node, i: usize) -> bool {
     // The ratios of a pure tuning are a choice of their own.
-    n.tonal && (n.kind != Kind::RatioSnap || i == 0)
+    n.tonal
+        && match n.kind {
+            Kind::RatioSnap => i == 0,
+            Kind::ScaleSteps => i < 2,
+            _ => true,
+        }
 }
 /// A setting's value in words.
 pub fn knob_text(n: &Node, i: usize) -> String {
@@ -2681,6 +2784,12 @@ pub fn knob_text(n: &Node, i: usize) -> String {
     }
     if let Some(own) = n.waves.as_ref().filter(|_| n.kind.tabled() == Some(i)) {
         return own.name.chars().take(15).collect();
+    }
+    if n.kind.drawn() == Some(i) {
+        return n.points().to_string();
+    }
+    if let Some(k) = beyond(n.kind, i as u8) {
+        return s.show(n.params[i] + n.params[k]);
     }
     if n.kind == Kind::Sidechain && i == 0 {
         return if n.params[0] == 0. {
@@ -3135,6 +3244,22 @@ impl Studio {
                     _ => self.waves_put(goal, None)?,
                 }
             }
+            Outcome::Zones(node, track) => {
+                let t = self.now.session.tracks.get(track);
+                let t = t.context("Missing track")?;
+                let read = |sample: u16, from: u64, to: u64| {
+                    let m = t.bank.get(sample as usize).context("Missing sample")?;
+                    let to = to.min(m.frames);
+                    session::sequence::read_frames(&m.path, from, to.saturating_sub(from))
+                };
+                let many = Many::take(zones_of(t), RATE, read)?;
+                let count = many.zones.len();
+                let sample = Sample::many(many)?;
+                let mut next = self.patch_now()?.clone();
+                next.node_mut(node).context("Missing node")?.sample = Some(sample);
+                self.patch_do(edit("Sampler taken", next))?;
+                self.status = format!("{count} zones taken into the patch • Ctrl+Z to undo");
+            }
             Outcome::Record(node, track, clip) => {
                 let t = self
                     .now
@@ -3212,10 +3337,7 @@ impl Studio {
                 c.panel = Some(k);
                 Ok(c.set(p, k, 1))
             }
-            Part::Macro(k) => {
-                c.press_macro(p, k, x, y);
-                Ok(Outcome::Nothing)
-            }
+            Part::Macro(k) => Ok(c.press_macro(p, k, x, y)),
             Part::Do(k) => c.key(p, k, false),
         })?;
         if part == Part::Do(Key::Home) {
@@ -3286,6 +3408,19 @@ impl Studio {
         } else {
             let mut rows = vec![none("No recording")];
             let mut own = vec![];
+            let sampler = matches!(ask, Ask::Record(id) if self
+                .patch_now()
+                .is_ok_and(|p| p.node(id).is_some_and(|n| n.kind == Kind::Sample)));
+            for (i, t) in tracks.clone().filter(|_| sampler) {
+                let count = zones_of(t).len();
+                if count > 0 {
+                    rows.push(Row {
+                        label: format!("{}, whole sampler", t.lane.name),
+                        side: format!("{count} zones"),
+                        pick: Pick::Zones(i),
+                    });
+                }
+            }
             for (i, t) in tracks {
                 for (k, c) in t.lane.clips.iter().enumerate().take(64) {
                     let row = Row {

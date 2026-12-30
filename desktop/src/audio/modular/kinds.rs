@@ -220,6 +220,10 @@ const RESONANCE: Spec = lin("Resonance", 0., 1., 0., Percent);
 const CURVE: Spec = lin("Curve", -1., 1., 0.4, Number);
 const ATTACK: Spec = log("Attack", 0.1, 10000., 5., Ms);
 const DECAY: Spec = log("Decay", 0.5, 20000., 300., Ms);
+/// How an envelope gets from one level to the next.
+const MODEL: Spec = choice("Model", &["Curved", "Linear", "Exponential", "Analogue"]);
+/// Added to the second output of an envelope.
+const BIAS: Spec = lin("Bias", -1., 1., -0.5, Number);
 const SUSTAIN: Spec = lin("Sustain", 0., 1., 0.7, Percent);
 const RELEASE: Spec = log("Release", 0.5, 20000., 200., Ms);
 const RATE: Spec = log("Rate", 0.01, 40., 1., Hz);
@@ -252,9 +256,16 @@ const fn steps(third: Spec, step: Spec) -> [Spec; STEP_HEAD + STEPS] {
 
 /// Most points of a drawn curve, and settings of each: where it is, its level
 /// and how the line to the next one bends.
-pub const POINTS: usize = 16;
+pub const POINTS: usize = 64;
 pub const POINT: usize = 3;
-const DRAWN: usize = 1 + POINTS * POINT;
+/// As many as the first of the two settings that count them goes up to.
+pub const FEW: usize = 16;
+/// The number of points, each of them, and how many more there are than the
+/// number says.
+const DRAWN: usize = 1 + POINTS * POINT + 1;
+/// The same with the points of an envelope that hold and loop.
+const DRAWN_ENV: usize = DRAWN + 2;
+#[rustfmt::skip]
 const POINT_NAMES: [[&str; POINT]; POINTS] = [
     ["1 at", "1 level", "1 bend"],
     ["2 at", "2 level", "2 bend"],
@@ -272,6 +283,54 @@ const POINT_NAMES: [[&str; POINT]; POINTS] = [
     ["14 at", "14 level", "14 bend"],
     ["15 at", "15 level", "15 bend"],
     ["16 at", "16 level", "16 bend"],
+    ["17 at", "17 level", "17 bend"],
+    ["18 at", "18 level", "18 bend"],
+    ["19 at", "19 level", "19 bend"],
+    ["20 at", "20 level", "20 bend"],
+    ["21 at", "21 level", "21 bend"],
+    ["22 at", "22 level", "22 bend"],
+    ["23 at", "23 level", "23 bend"],
+    ["24 at", "24 level", "24 bend"],
+    ["25 at", "25 level", "25 bend"],
+    ["26 at", "26 level", "26 bend"],
+    ["27 at", "27 level", "27 bend"],
+    ["28 at", "28 level", "28 bend"],
+    ["29 at", "29 level", "29 bend"],
+    ["30 at", "30 level", "30 bend"],
+    ["31 at", "31 level", "31 bend"],
+    ["32 at", "32 level", "32 bend"],
+    ["33 at", "33 level", "33 bend"],
+    ["34 at", "34 level", "34 bend"],
+    ["35 at", "35 level", "35 bend"],
+    ["36 at", "36 level", "36 bend"],
+    ["37 at", "37 level", "37 bend"],
+    ["38 at", "38 level", "38 bend"],
+    ["39 at", "39 level", "39 bend"],
+    ["40 at", "40 level", "40 bend"],
+    ["41 at", "41 level", "41 bend"],
+    ["42 at", "42 level", "42 bend"],
+    ["43 at", "43 level", "43 bend"],
+    ["44 at", "44 level", "44 bend"],
+    ["45 at", "45 level", "45 bend"],
+    ["46 at", "46 level", "46 bend"],
+    ["47 at", "47 level", "47 bend"],
+    ["48 at", "48 level", "48 bend"],
+    ["49 at", "49 level", "49 bend"],
+    ["50 at", "50 level", "50 bend"],
+    ["51 at", "51 level", "51 bend"],
+    ["52 at", "52 level", "52 bend"],
+    ["53 at", "53 level", "53 bend"],
+    ["54 at", "54 level", "54 bend"],
+    ["55 at", "55 level", "55 bend"],
+    ["56 at", "56 level", "56 bend"],
+    ["57 at", "57 level", "57 bend"],
+    ["58 at", "58 level", "58 bend"],
+    ["59 at", "59 level", "59 bend"],
+    ["60 at", "60 level", "60 bend"],
+    ["61 at", "61 level", "61 bend"],
+    ["62 at", "62 level", "62 bend"],
+    ["63 at", "63 level", "63 bend"],
+    ["64 at", "64 level", "64 bend"],
 ];
 /// Settings that end in a drawn curve. The first point always lies at the
 /// start and the last one in use at the end.
@@ -279,7 +338,7 @@ const fn drawn<const H: usize, const N: usize>(
     head: [Spec; H],
     points: &[[f32; POINT]],
 ) -> [Spec; N] {
-    let mut out = [lin("Points", 2., POINTS as f32, points.len() as f32, Whole); N];
+    let mut out = [lin("Points", 2., FEW as f32, points.len() as f32, Whole); N];
     let mut i = 0;
     while i < H {
         out[i] = head[i];
@@ -297,6 +356,14 @@ const fn drawn<const H: usize, const N: usize>(
         out[at + 1] = lin(POINT_NAMES[k][1], -1., 1., p[1], Number);
         out[at + 2] = lin(POINT_NAMES[k][2], -1., 1., p[2], Number);
         k += 1;
+    }
+    const MORE: f32 = (POINTS - FEW) as f32;
+    let at = H + 1 + POINTS * POINT;
+    out[at] = lin("More points", 0., MORE, 0., Whole);
+    // Only an envelope has any behind that.
+    if at + 2 < N {
+        out[at + 1] = lin("Hold later", 0., MORE, 0., Whole);
+        out[at + 2] = lin("Loop later", 0., MORE, 0., Whole);
     }
     out
 }
@@ -461,7 +528,8 @@ kinds! {
     Compare "Compare" Logic "Open while A is above B"
         [ctl("A"), ctl("B").or(Normal::Param(0))] [gate("Gate")]
         [lin("B", -8., 8., 0.5, Number)];
-    Output "Audio out" Io "What the track plays" [AUDIO] [] [lin("Level", -60., 12., 0., Db)];
+    Output "Audio out" Io "What the track plays" [AUDIO] []
+        [lin("Level", -60., 12., 0., Db), choice("Clipping", &["Off", "Hard", "Soft"])];
 
     // ------------------------------------------------------- oscillators
     Sine "Sine" Oscillator "Pure tone with phase and through-zero frequency modulation"
@@ -488,7 +556,9 @@ kinds! {
             LINES,
             DETUNE,
             SPREAD,
-            BLEND
+            BLEND,
+            choice("Begins", &["At the start", "By chance", "Running on"]),
+            lin("From", 0., 1., 0., Percent)
         ];
     Swarm "Swarm" Oscillator "Up to nine detuned saws across the stereo field"
         [NOTE_PITCH, ctl("Detune"), LEVEL_IN] [AUDIO]
@@ -516,7 +586,8 @@ kinds! {
             choice("Shape", &["Sine", "Triangle", "Square"]),
             lin("Down", 1., 3., 1., Whole),
             LEVEL,
-            KEYS
+            KEYS,
+            choice("More shapes", &["Off", "Saw", "Narrow", "Round"])
         ];
     Colour "Noise colour" Oscillator "White, pink, brown, blue or violet noise"
         [LEVEL_IN] [AUDIO]
@@ -535,7 +606,10 @@ kinds! {
             lin("End", 0., 1., 1., Percent),
             choice("Loop", &["Off", "Forward", "Ping-pong"]),
             LEVEL,
-            KEYS
+            KEYS,
+            choice("Gated", OFF_ON),
+            lin("Loop from", 0., 1., 0., Percent),
+            lin("Crossfade", 0., 0.5, 0., Percent)
         ];
 
     // ------------------------------------------------------------- phase
@@ -560,14 +634,15 @@ kinds! {
 
     // --------------------------------------------------------- envelopes
     Ad "AD envelope" Envelope "Attack and decay from each trigger, once or in a loop"
-        [NOTE_GATE] [ctl("Out"), gate("End")]
-        [ATTACK, DECAY, CURVE, choice("Repeat", OFF_ON)];
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")]
+        [ATTACK, DECAY, CURVE, choice("Repeat", OFF_ON), MODEL, BIAS];
     Ar "AR envelope" Envelope "Rises while the gate is open, falls after it"
-        [NOTE_GATE] [ctl("Out"), gate("End")] [ATTACK, RELEASE, CURVE];
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")] [ATTACK, RELEASE, CURVE, MODEL, BIAS];
     Adsr "ADSR" Envelope "Attack, decay, sustain and release of exact length"
-        [NOTE_GATE] [ctl("Out"), gate("End")] [ATTACK, DECAY, SUSTAIN, RELEASE, CURVE];
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")]
+        [ATTACK, DECAY, SUSTAIN, RELEASE, CURVE, MODEL, BIAS];
     Ahdsr "AHDSR" Envelope "ADSR with a hold time and two curves"
-        [NOTE_GATE] [ctl("Out"), gate("End")]
+        [NOTE_GATE] [ctl("Out"), gate("End"), ctl("Bias")]
         [
             ATTACK,
             log("Hold", 0.1, 10000., 20., Ms),
@@ -575,7 +650,9 @@ kinds! {
             SUSTAIN,
             RELEASE,
             lin("Rise curve", -1., 1., 0., Number),
-            lin("Fall curve", -1., 1., 0.5, Number)
+            lin("Fall curve", -1., 1., 0.5, Number),
+            MODEL,
+            BIAS
         ];
     Pluck "Pluck" Envelope "Struck at full level, rings out, damped on release"
         [NOTE_GATE, ctl("Velocity").or(Normal::Fixed(1.))] [ctl("Out")]
@@ -668,7 +745,9 @@ kinds! {
         [
             lin("Vowel", 0., 4., 0., Number),
             lin("Shift", -24., 24., 0., Semitones),
-            lin("Sharpness", 0., 1., 0.5, Percent)
+            lin("Sharpness", 0., 1., 0.5, Percent),
+            choice("Voice", &["Tenor", "Soprano", "Alto", "High tenor", "Bass"]),
+            choice("Wiring", &["Side by side", "In a row", "Turned"])
         ];
     DcBlock "DC block" Filter "Takes away a steady offset" [AUDIO] [AUDIO] [];
 
@@ -1017,7 +1096,7 @@ kinds! {
             DETUNE,
             SPREAD
         ];
-    DrawnWave "Drawn wave" Oscillator "One cycle drawn with up to sixteen points"
+    DrawnWave "Drawn wave" Oscillator "One cycle drawn with up to 64 points"
         [NOTE_PITCH, ctl("FM"), phase("Phase"), gate("Reset"), LEVEL_IN] [AUDIO]
         drawn::<4, { 4 + DRAWN }>(
             [TUNE, FINE, LEVEL, KEYS],
@@ -1097,7 +1176,7 @@ kinds! {
     AccentSteps "Accent steps" Sequence "Pattern of plain and accented hits on two outputs"
         [phase("Phase")] [gate("Plain"), gate("Accent"), phase("Phase")]
         steps(lin("Width", 0.02, 0.98, 0.5, Percent), choice("", &["Off", "Plain", "Accent"]));
-    DrawnPhase "Drawn curve" Sequence "Curve of up to sixteen points, read by a phase or the song"
+    DrawnPhase "Drawn curve" Sequence "Curve of up to 64 points, read by a phase or the song"
         [phase("Phase")] [ctl("Out")]
         drawn::<2, { 2 + DRAWN }>(
             [LENGTH, choice("Range", RANGE)],
@@ -1128,7 +1207,7 @@ kinds! {
         ];
 
     // ------------------------------------ slow waves and drawn envelopes
-    DrawnLfo "Drawn LFO" Clock "Slow wave drawn with up to sixteen points"
+    DrawnLfo "Drawn LFO" Clock "Slow wave drawn with up to 64 points"
         [gate("Reset"), pitch("Rate"), phase("Phase")] [ctl("Out")]
         drawn::<6, { 6 + DRAWN }>(
             [
@@ -1153,9 +1232,9 @@ kinds! {
             POSITION,
             BLEND
         ];
-    DrawnEnv "Drawn env" Envelope "Envelope of up to sixteen points that can hold or loop"
+    DrawnEnv "Drawn env" Envelope "Envelope of up to 64 points that can hold or loop"
         [NOTE_GATE] [ctl("Out"), gate("End")]
-        drawn::<6, { 6 + DRAWN }>(
+        drawn::<6, { 6 + DRAWN_ENV }>(
             [
                 choice("Clock", &["Time", "Tempo"]),
                 log("Length", 1., 60000., 1000., Ms),
@@ -1282,7 +1361,7 @@ kinds! {
             lin("Quiet skew", -1., 1., 0., Number),
             MIX
         ];
-    DrawnShape "Drawn shape" Shaper "Level out for level in, drawn with up to sixteen points"
+    DrawnShape "Drawn shape" Shaper "Level out for level in, drawn with up to 64 points"
         [AUDIO, ctl("Drive")] [AUDIO]
         drawn::<4, { 4 + DRAWN }>(
             [
@@ -1710,6 +1789,45 @@ kinds! {
             choice("Range", &["Positive", "Both ways"]),
             log("Smooth", 0.1, 1000., 10., Ms)
         ];
+
+    // -------------------------------------------- third part, `run/newer.rs`
+    Tuner "Tuner" Display "Names the note of a sound and shows how far it is out of tune"
+        [AUDIO] [AUDIO, pitch("Pitch"), ctl("Off by"), gate("Found")]
+        [lin("Reference", 400., 480., 440., Hz), log("Lowest", 25., 500., 40., Hz)];
+    ScaleSteps "Scale steps" Pitch "Turns a signal into notes of a scale, one step after another"
+        [ctl("In"), pitch("Shift")] [pitch("Pitch"), ctl("Step"), gate("New")]
+        [
+            choice("Root", ROOTS),
+            choice("Scale", &SCALES),
+            choice("Reads", &["0 to 1", "Both ways", "Steps"]),
+            lin("Range", 1., 64., 8., Whole),
+            lin("First", -64., 64., 0., Whole),
+            lin("Octave", -5., 5., 0., Whole)
+        ];
+    RootKey "Root key" Pitch "Root and scale of the project as signals, through every change"
+        [NOTE_PITCH] [pitch("Root"), ctl("Scale"), gate("Minor"), gate("Inside"), gate("New")]
+        [lin("Octave", -5., 5., 0., Whole)];
+    ToggleIn "Toggle in" Io "One button on the front of the patch, on or off"
+        [gate("Flip")] [gate("Gate"), gate("Inverse")]
+        [choice("Button", OFF_ON), lin("Number", 1., 32., 1., Whole)];
+    ToggleOut "Toggle out" Io "Lights the button of the same number on the front of the patch"
+        [gate("Light")] [gate("Gate")] [lin("Number", 1., 32., 1., Whole)];
+    SharedPhase "Shared phase" Phase "One phase for all voices, led by the song"
+        [ctl("Offset")] [phase("Phase"), gate("Gate"), ctl("Cycle")]
+        [
+            choice("Counts", &["Beats", "Bars", "Seconds"]),
+            log("Rate", 0.0078125, 64., 1., Number),
+            lin("Offset", 0., 1., 0., Percent),
+            choice("Runs", &["Forward", "Backward", "Up and down"])
+        ];
+    Sixteen "All filters" Filter "Any of the sixteen usual filters, whose cutoff may move at any speed"
+        [AUDIO, pitch("Cutoff"), ctl("Resonance"), ctl("Gain")] [AUDIO]
+        [
+            CUTOFF,
+            RESONANCE,
+            lin("Gain", -24., 24., 6., Db),
+            choice("Type", super::run::sixteen::TYPES)
+        ];
 }
 
 impl Kind {
@@ -1723,6 +1841,23 @@ impl Kind {
     pub(super) fn legacy(self) -> bool {
         (self as usize) < LEGACY
     }
+    /// Modules of the third part, which came after those of the second.
+    pub(super) fn third(self) -> bool {
+        matches!(
+            self,
+            Kind::Tuner
+                | Kind::ScaleSteps
+                | Kind::RootKey
+                | Kind::ToggleIn
+                | Kind::ToggleOut
+                | Kind::SharedPhase
+                | Kind::Sixteen
+        )
+    }
+    /// Always hears the key of the project.
+    pub(super) fn keyed(self) -> bool {
+        self == Kind::RootKey
+    }
     pub(super) fn second(self) -> bool {
         self as usize >= SECOND
     }
@@ -1735,9 +1870,16 @@ impl Kind {
             _ => return None,
         })
     }
+    /// Settings up to the last point that every file has.
+    fn first_drawn(self) -> Option<usize> {
+        Some(self.drawn()? + 1 + FEW * POINT)
+    }
     /// Has a root, and may take that of the project with its scale.
     pub fn tonal(self) -> bool {
-        matches!(self, Kind::Scale | Kind::NotePick | Kind::RatioSnap)
+        matches!(
+            self,
+            Kind::Scale | Kind::NotePick | Kind::RatioSnap | Kind::ScaleSteps
+        )
     }
     /// Can hold a recording.
     pub fn records(self) -> bool {
@@ -1761,6 +1903,8 @@ impl Kind {
         match self {
             Kind::TwinScope => 2,
             Kind::Spectrum => 4,
+            // Pitch, how far it is off, and whether there is any.
+            Kind::Tuner => 3,
             _ => 0,
         }
     }
@@ -1779,6 +1923,10 @@ impl Kind {
                 | Kind::Recorder
                 | Kind::Flatten
                 | Kind::ControlOut
+                | Kind::Tuner
+                | Kind::ToggleIn
+                | Kind::ToggleOut
+                | Kind::SharedPhase
         )
     }
     /// Reads the played note without any input that could replace it.
@@ -1866,6 +2014,7 @@ impl Kind {
             Kind::Sample | Kind::TakeOut | Kind::PassGate | Kind::StackGate => output == 1,
             Kind::Recorder => output > 0,
             Kind::Flatten => output == 1,
+            Kind::Tuner => output > 0,
             _ => false,
         }
     }
@@ -1924,7 +2073,26 @@ impl Kind {
         match self {
             Kind::PhaseTable => 3,
             Kind::TableLfo => 7,
-            _ => self.choir().unwrap_or(self.info().params.len()),
+            Kind::Output => 1,
+            Kind::Sub => 4,
+            Kind::Sample => 8,
+            Kind::Ad => 4,
+            Kind::Ar | Kind::Vowel => 3,
+            Kind::Adsr => 5,
+            Kind::Ahdsr => 7,
+            _ => match self.first_drawn() {
+                Some(count) => count,
+                None => self.choir().unwrap_or(self.info().params.len()),
+            },
+        }
+    }
+    /// Settings that it had before those of the last round.
+    pub fn known_settings(self) -> usize {
+        match self {
+            Kind::Wavetable => 10,
+            Kind::PhaseTable | Kind::TableLfo => self.info().params.len(),
+            _ if self.choir().is_some() => self.info().params.len(),
+            _ => self.first_settings(),
         }
     }
     /// Whether it plays a wavetable, which can be one of the user's own. Then

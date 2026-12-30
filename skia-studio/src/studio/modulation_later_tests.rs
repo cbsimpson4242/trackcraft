@@ -977,3 +977,52 @@ fn every_kind_draws_at_every_size() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_route_to_a_phase_can_go_on_around_its_ends() -> Result<()> {
+    let mut a = app(Kind::Lfo)?;
+    a.sway_add(Kind::Macro)?;
+    fresh(&mut a);
+    let to = |name: &str| Param::Modulator {
+        modulator: list(&a)[0].id,
+        kind: Kind::Lfo,
+        param: Kind::Lfo
+            .specs()
+            .iter()
+            .position(|s| s.name == name)
+            .unwrap() as u8,
+    };
+    let (phase, rate) = (to("Phase"), to("Rate"));
+    let owner = a.sway_owner().unwrap();
+    let command = commands::index("modulator.around");
+    // Nothing is moved yet, and then something whose ends are apart.
+    let missing = |a: &Studio| !a.panel.tools.iter().any(|t| t.label == "Past the end");
+    assert!(missing(&a) && a.perform(command).is_err());
+    a.sway_turn(owner, &rate, 0.2)?;
+    fresh(&mut a);
+    assert!(missing(&a) && a.perform(command).is_err());
+    a.sway_unassign(owner, &rate)?;
+    a.sway_turn(owner, &phase, 0.2)?;
+    fresh(&mut a);
+    assert_eq!(value(&a, "Past the end"), "Stops");
+    // By its control, by its command, and back by an undo.
+    let around = |a: &Studio| list(a)[1].routes[0].around;
+    turn(&mut a, "Past the end", 1)?;
+    assert!(around(&a) && value(&a, "Past the end") == "Comes round");
+    a.perform(command)?;
+    fresh(&mut a);
+    assert!(!around(&a) && value(&a, "Past the end") == "Stops");
+    a.action(Undo)?;
+    assert!(around(&a));
+    // It is saved, and only where it is on.
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("Round.tcs");
+    a.now.session.save(&file, false)?;
+    let b = Studio::new(Some(&file))?;
+    assert!(around(&b));
+    let text = |a: &Studio| serde_json::to_string(&a.now.session.tracks[0].lane.modulation);
+    assert!(text(&a)?.contains("around"));
+    a.action(Undo)?;
+    assert!(!around(&a) && !text(&a)?.contains("around"));
+    Ok(())
+}

@@ -105,7 +105,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
                 let mut seq = notes(d, true);
                 let mut p = instruments::factory(kind).swap_remove(0);
                 if kind == instruments::Kind::Drum {
-                    p.dress_alone(1 + (n * 5 + k) % 26);
+                    p.dress_alone(1 + (n * 7 + k) % (instruments::percussion::NAMES.len() - 1));
                 }
                 seq.play_with(p);
                 session::sequence::instrument_track("Notes".into(), seq, 0, vec![])?

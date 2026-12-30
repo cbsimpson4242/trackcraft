@@ -479,6 +479,30 @@ const VOICED: [(&str, [Voiced; 16]); 8] = [
         ("Zap", "Zap", -7., 1.8, &[("Drive", 45.)], -9., 0., 0.), ("Boom", "Bridge kick", -7., 2.5, &[("Drive", 30.)], -1., 0., 0.),
     ]),
 ];
+/// Kits of the drums that came later.
+#[rustfmt::skip]
+const FURTHER: [(&str, [Voiced; 16]); 2] = [
+    ("Ringing circuits", [
+        ("Kick", "Bridge kick", 1., 0.8, &[("Attack", 60.)], 0., 0., 0.), ("Rim", "Ring rimshot", 0., 1., &[], -8., -18., 0.),
+        ("Snare", "Bridge snare", 1., 0.8, &[("Snap", 60.)], -2., 0., 0.), ("Clap", "Two-band clap", 0., 1., &[], -5., 6., 0.),
+        ("Low tom", "Bridge tom", -5., 1.1, &[], -3., -30., 0.), ("Closed hat", "Rod closed hat", 0., 1., &[], -10., 12., 1.),
+        ("Mid tom", "Bridge tom", 0., 1., &[], -3., 0., 0.), ("Open hat", "Rod open hat", 0., 0.8, &[], -11., 12., 1.),
+        ("High tom", "Bridge tom", 5., 0.9, &[], -3., 30., 0.), ("Cowbell", "Struck cowbell", 0., 1., &[], -10., -22., 0.),
+        ("Crash", "Split cymbal", 0., 1., &[], -8., -14., 0.), ("Claves", "Claves", 0., 1., &[], -10., 24., 0.),
+        ("Low conga", "Low conga", 0., 1., &[], -5., -20., 0.), ("High conga", "High conga", 0., 1., &[], -5., 20., 0.),
+        ("Short cymbal", "Split cymbal", 3., 0.35, &[("High length", 70.)], -11., 20., 0.), ("Low bell", "Struck cowbell", -7., 1.4, &[("Damping", 20.)], -11., 0., 0.),
+    ]),
+    ("Bent sines", [
+        ("Kick", "FM kick", 0., 1., &[], 0., 0., 0.), ("Rim", "FM rimshot", 0., 1., &[], -8., -18., 0.),
+        ("Snare", "FM snare", 0., 1., &[], -3., 0., 0.), ("Clap", "FM clap", 0., 1., &[], -5., 6., 0.),
+        ("Low tom", "FM tom", -5., 1.1, &[], -4., -30., 0.), ("Closed hat", "FM closed hat", 0., 1., &[], -11., 12., 1.),
+        ("Mid tom", "FM tom", 0., 1., &[], -4., 0., 0.), ("Open hat", "FM open hat", 0., 0.8, &[], -12., 12., 1.),
+        ("High tom", "FM tom", 5., 0.9, &[], -4., 30., 0.), ("Cowbell", "FM cowbell", 0., 1., &[], -10., -22., 0.),
+        ("Cymbal", "FM cymbal", 0., 1., &[], -9., -14., 0.), ("Bell", "Alloy bell", 0., 0.8, &[], -11., 24., 0.),
+        ("Low bell", "FM cowbell", -12., 1.6, &[("Index", 65.)], -10., -20., 0.), ("Hard tom", "FM tom", -2., 0.7, &[("Index", 85.), ("Ratio", 60.)], -6., 20., 0.),
+        ("Short cymbal", "FM cymbal", 4., 0.3, &[("Index", 75.)], -12., 18., 0.), ("Zap", "Zap", 0., 1., &[], -9., 0., 0.),
+    ]),
+];
 /// Position of a drum voice by its name.
 fn voice(name: &str) -> usize {
     let at = percussion::NAMES.iter().position(|n| *n == name);
@@ -513,7 +537,7 @@ fn voiced((name, rows): &(&str, [Voiced; 16])) -> Patch {
 /// Sounds of the drum voice instrument: a model, and what is turned from where
 /// it usually stands.
 #[rustfmt::skip]
-const DRUM: [(&str, &str, Values); 10] = [
+const DRUM: [(&str, &str, Values); 24] = [
     ("Round kick", "Sweep kick", &[]),
     ("Long bridge kick", "Bridge kick", &[("hit.decay", 1500.), ("knob.a", 25.), ("voice.mode", 1.)]),
     ("Dry snare", "Bridge snare", &[("hit.decay", 190.), ("knob.a", 45.)]),
@@ -524,6 +548,20 @@ const DRUM: [(&str, &str, Values); 10] = [
     ("Tube melody", "Struck tube", &[("hit.track", 100.), ("knob.a", 15.)]),
     ("Laser line", "Zap", &[("hit.track", 100.), ("knob.c", 45.)]),
     ("Slow riser", "Air sweep", &[("knob.e", 100.), ("hit.decay", 2600.), ("knob.b", 85.), ("knob.f", 70.)]),
+    ("Narrow clap", "Two-band clap", &[("knob.b", 70.), ("knob.c", 25.), ("knob.f", 15.)]),
+    ("Crushed clap", "FM clap", &[("knob.c", 80.), ("knob.d", 45.)]),
+    ("Ringing rim", "Ring rimshot", &[("knob.b", 85.), ("hit.decay", 90.)]),
+    ("Glass rim", "FM rimshot", &[("knob.b", 75.), ("knob.e", 15.), ("hit.decay", 110.)]),
+    ("Open cowbell", "Struck cowbell", &[("hit.track", 100.), ("knob.f", 10.), ("hit.decay", 750.)]),
+    ("Toy cowbell", "FM cowbell", &[("hit.track", 100.), ("knob.a", 65.), ("knob.c", 60.)]),
+    ("Struck toms", "Bridge tom", &[("hit.track", 100.), ("knob.c", 60.)]),
+    ("Sine toms", "FM tom", &[("hit.track", 100.), ("knob.b", 65.), ("knob.e", 45.)]),
+    ("Tin tick", "Rod closed hat", &[("knob.a", 75.), ("hit.decay", 45.)]),
+    ("Long rods", "Rod open hat", &[("knob.a", 80.), ("hit.decay", 1100.), ("voice.mode", 1.)]),
+    ("Glass tick", "FM closed hat", &[("knob.b", 75.), ("knob.e", 10.)]),
+    ("Glass hats", "FM open hat", &[("knob.a", 75.), ("hit.decay", 450.), ("voice.mode", 1.)]),
+    ("Dark crash", "Split cymbal", &[("knob.a", 80.), ("knob.b", 25.), ("hit.decay", 2600.)]),
+    ("Beating cymbal", "FM cymbal", &[("knob.f", 75.), ("knob.c", 15.), ("hit.decay", 2800.)]),
 ];
 
 /// The kit from before the drum machine, one key on each pad. It sounds the
@@ -571,6 +609,7 @@ pub fn factory(kind: Kind) -> Vec<Patch> {
         Kind::Drums => {
             let first = [kit("Studio kit", &STUDIO), kit("Machine kit", &MACHINE)];
             let all = first.into_iter().chain(VOICED.iter().map(voiced));
+            let all = all.chain(FURTHER.iter().map(voiced));
             return all.chain([classic_kit()]).collect();
         }
         Kind::Drum => {

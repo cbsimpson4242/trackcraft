@@ -644,6 +644,7 @@ fn drawn() -> String {
         include_str!("../../workspace/templates.rs"),
         include_str!("../templates.rs"),
         include_str!("../../../../desktop/src/audio/mastering/ranges.rs"),
+        include_str!("../../workspace/curves.rs"),
         include_str!("../windows.rs"),
         include_str!("../displays.rs"),
         include_str!("../../../../desktop/src/session/library/query.rs"),

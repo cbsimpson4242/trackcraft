@@ -5,12 +5,12 @@
 use super::*;
 use crate::{
     audio::modular::{
-        self, Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
+        Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
     },
     studio::patch::{
-        along, curve, describe as tell, given, has_meter, knob_text, macros, mark_text, places,
-        setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part, Popup, Spot,
-        GRID, HEAD as TITLE, SETTINGS,
+        along, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
+        places, setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
+        Popup, Spot, GRID, HEAD as TITLE, SETTINGS,
     },
 };
 
@@ -220,6 +220,12 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32) {
         d.hit(a, at, y, bw, 20.);
         at += bw + 5.;
     }
+    if focus.is_some_and(|n| crate::audio::curves::places::node_limits(n).is_some()) {
+        let wide = d.measure("Edit curve", 10.) + 16.;
+        let right = (at + wide).min(x + w);
+        curves::opener(d, v, right, y + 1.);
+        at = right + 5.;
+    }
     let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let text = format!(
         "{}, {}",
@@ -264,8 +270,8 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
         return;
     }
     if count == 0 {
-        d.text(x + 10., top + 10., 10., "Macro modules show", DIM);
-        d.text(x + 10., top + 23., 10., "their knobs here", DIM);
+        d.text(x + 10., top + 10., 10., "Macro and Toggle in", DIM);
+        d.text(x + 10., top + 23., 10., "show knobs here", DIM);
         return;
     }
     // Two columns once one is not enough.
@@ -280,6 +286,27 @@ fn side(d: &mut Draw<'_>, v: &View<'_>, p: &Patch, x: f32, y: f32, w: f32, h: f3
         if v.patch.panel == Some(SETTINGS.len() + k) {
             d.rect(cx, cy, cw - 2., 34., 4., TEXT);
             d.rect(cx + 2., cy + 2., cw - 6., 30., 3., INK);
+        }
+        if n.kind != Kind::Macro {
+            let on = lit(v.patch, p, n);
+            let (bx, by) = (cx + 6., cy + 6.);
+            if n.kind == Kind::ToggleIn {
+                super::key(d, bx, by, 24., 22., on, LIT, heat(v, a));
+                let ink = if on { HOT } else { DIM };
+                d.circle(bx + 12., by + 11., 4., ink);
+            } else {
+                // A lamp has no edge to press.
+                d.circle(bx + 12., by + 11., 6., INK);
+                d.circle(bx + 12., by + 11., 4.5, if on { HOT } else { FAINT });
+            }
+            let name = fit(d, n.title(), 11., cw - 40.);
+            d.text(cx + 36., cy + 11., 11., &name, TEXT);
+            if columns == 1 {
+                let text = if on { "On" } else { "Off" };
+                d.text(cx + 36., cy + 24., 10., text, if on { HOT } else { MID });
+            }
+            d.hit(a, cx, cy, cw - 2., 34.);
+            continue;
         }
         let origin = if n.params[1] > 0. { 0.5 } else { 0. };
         dial(
@@ -414,9 +441,10 @@ fn canvas(
                     let a = s.knobs[k as usize];
                     Some((k as usize, a.x + a.w / 2., a.y + a.h))
                 }
-                At::Param(k) => s.curve.zip(n.kind.drawn()).map(|(a, from)| {
+                At::Param(k) => s.curve.zip(n.curve()).map(|(a, curve)| {
+                    let from = n.kind.drawn().unwrap_or(0);
                     let point = (k as usize - from - 1) / POINT;
-                    let q = modular::curve::Curve::new(&n.params[from..]).place(point);
+                    let q = curve.place(point);
                     let y = a.y + a.h * (0.5 - q.1 * 0.48);
                     (k as usize, a.x + a.w * q.0, y.max(a.y + 14.))
                 }),
@@ -700,6 +728,8 @@ fn node(
             let here = (x, y, a.w * z, a.h * z);
             if n.kind.records() && (quiet || n.sample.is_none()) {
                 recording(d, n, here, z, hue);
+            } else if n.kind == Kind::Sixteen {
+                marks::response(d, n, here, z, hue);
             } else if n.kind.pictured() > 0 {
                 let k = p.picture(n.id);
                 let shown = k.and_then(|k| c.pictures.get(k)?.as_ref());
@@ -1119,7 +1149,12 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             None => String::new(),
         },
         Part::Macro(k) => macros(p).nth(k).map_or(String::new(), |n| {
-            format!("{}: {} • drag up or down", n.title(), knob_text(n, 0))
+            let state = || if lit(c, p, n) { "on" } else { "off" };
+            match n.kind {
+                Kind::ToggleIn => format!("{}: {} • click to turn it over", n.title(), state()),
+                Kind::ToggleOut => format!("{}: {}", n.title(), state()),
+                _ => format!("{}: {} • drag up or down", n.title(), knob_text(n, 0)),
+            }
         }),
         Part::Popup => match c.popup.as_ref().and_then(|p| p.about()) {
             Some(text) => text.into(),

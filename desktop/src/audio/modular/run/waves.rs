@@ -248,7 +248,7 @@ impl Work<'_> {
                 }
                 let mut raw = [[0.; TIMES]; N];
                 if self.kind == Kind::DrawnWave {
-                    let cycle = Cycle::new(Curve::new(&self.p[4..]));
+                    let cycle = Cycle::new(Curve::of(self.kind, self.p));
                     for i in r.clone() {
                         cycle.sweep((t[i] - by[i]) as f64, by[i] as f64, &mut raw[i]);
                     }

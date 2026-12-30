@@ -333,6 +333,7 @@ impl Studio {
         ensure!(!asked, "Answer the question first");
         // The panel lies below these lists, so they have to go.
         (self.desk.palette, self.desk.editor) = (None, None);
+        self.desk.board = None;
         let known = self.desk.help.panel.as_ref();
         let had = known.is_some_and(|p| p.focus);
         let same = known.is_some_and(|p| p.seen == place);
