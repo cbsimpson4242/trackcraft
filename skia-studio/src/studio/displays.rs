@@ -296,8 +296,13 @@ impl Studio {
     pub fn windows_start(&mut self, screens: Vec<Screen>) {
         self.windows.screens = screens;
         let id = self.prefs.set.windows.at.clone();
+        // The windows bring their pages along, and the program starts with this.
+        let start = self.start_shown();
         if built_in(&id).is_some() || self.prefs.set.windows.kept.contains_key(&id) {
             self.windows_show(&id);
+            if start && !self.start_shown() {
+                self.start_first();
+            }
         }
     }
     /// Displays came or went. Nothing may stay out of sight.

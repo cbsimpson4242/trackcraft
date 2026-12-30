@@ -2114,7 +2114,6 @@ impl Studio {
                 param,
                 base,
                 changed: false,
-                from: _,
                 ..
             }) => {
                 // A click is one step up.

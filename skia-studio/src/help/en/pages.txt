@@ -26,7 +26,7 @@ Every project that you have, on one page. It is there when the program starts wi
 Type to search. Every word has to be in the name, the folder, the title, the author or the comment of a project. <start.up> and <start.down> go through the list and on to the cards above it, <start.side> goes from one part to the next, and <start.use> opens what is chosen. A project opens in a tab of its own, or in place of a new one that nothing was done in. <start.close> clears the search first, then goes back.
 ## What is listed
 - The projects that were open lately, wherever they are, and every project in your project folders and the folders in them. Links to other folders are not followed.
-- The folders are a setting: “Project folders” on the [page.settings|settings page] and <start.add-folder> here add one. Without a choice of yours it is the folder of the program inside your music folder.
+- The folders are a setting: “Project folders” on the [page.settings|settings page] and <start.add-folder> here add one; a right click on the setting, or <focus.lower>, takes the last one away. Without a choice of yours it is the folder of the program inside your music folder.
 - They are read in the background, so you can go on meanwhile. What was found is remembered, and only files that changed are read again.
 - Date and length, the first tempo, the number of tracks and the comment come from the file itself. “From” in front of a tempo means that it changes on the way. A file that cannot be opened says why.
 ## Keep the list tidy

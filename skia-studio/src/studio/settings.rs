@@ -441,28 +441,6 @@ impl Studio {
                 self.shelf.settings.reopen,
             ),
             tool(
-                "Saving",
-                "Start page",
-                if self.shelf.settings.no_start {
-                    "Off"
-                } else {
-                    "On start"
-                },
-                !self.shelf.settings.no_start,
-            ),
-            tool(
-                "Saving",
-                "Project folders",
-                arrange::count(self.start_folders().len(), "folder"),
-                false,
-            ),
-            tool(
-                "Saving",
-                "Fewer folders",
-                Self::folder_text(self.start_folders().last()),
-                false,
-            ),
-            tool(
                 "Library",
                 "Library folder",
                 Self::folder_text(self.library_folder().as_ref()),
@@ -530,6 +508,22 @@ impl Studio {
                 "Sync",
                 self.sync_mark().map_or("Off", |m| m.name),
                 self.sync_mark().is_some(),
+            ),
+            tool(
+                "Projects",
+                "Start page",
+                if self.shelf.settings.no_start {
+                    "Off"
+                } else {
+                    "On start"
+                },
+                !self.shelf.settings.no_start,
+            ),
+            tool(
+                "Projects",
+                "Project folders",
+                arrange::count(self.start_folders().len(), "folder"),
+                false,
             ),
             tool("Editing", "Double-click clip", s.on_clip.name(), false),
             tool("Editing", "Double-click track", s.on_track.name(), false),
@@ -613,8 +607,8 @@ impl Studio {
                 self.start_toggle();
                 return Ok(());
             }
+            (_, "Project folders") if d < 0 => return self.start_drop_folder(),
             (_, "Project folders") => return self.start_ask_folder(),
-            (_, "Fewer folders") => return self.start_drop_folder(),
             (_, "Sync") => return self.open_sync(),
             (_, "Shortcuts") => return self.perform(commands::index("help.shortcuts")),
             (_, "Space") => self.prefer(|s| s.pause.step(d)),

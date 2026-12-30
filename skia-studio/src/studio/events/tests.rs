@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The events of a clip as they are used: with every key, with the pointer in
 //! the editor and in the arrangement, and drawn in every theme and scale.
-use super::super::{shell_tests::*, *};
+use super::super::shell_tests::*;
 use super::{Part, *};
 use crate::session::{clips::Looping, level::Fade, Session};
 use std::time::Duration;
