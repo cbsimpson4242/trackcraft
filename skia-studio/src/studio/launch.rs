@@ -14,6 +14,12 @@ use session::{
     Clip as Region,
 };
 
+#[path = "launch/again.rs"]
+mod again;
+#[path = "launch/comp.rs"]
+pub mod comp;
+#[path = "launch/counts.rs"]
+mod counts;
 #[path = "launch/groups.rs"]
 mod groups;
 
@@ -47,6 +53,9 @@ pub enum Part {
     Chip(usize),
     /// Goes to this page of the settings, where they are too many for one.
     More(usize),
+    /// The takes of the chosen slot, and the field that they lie in.
+    Comp(takes::Part),
+    Lanes,
     /// The key list, while it covers the grid.
     Help,
     /// Scroll bars, and the keys beside the scene names.
@@ -219,7 +228,18 @@ pub enum Knob {
     Which,
     Global,
     TakeBars,
+    /// How often a recording goes round, and which round plays on.
+    Rounds,
+    Keeps,
+    /// How good the round or the take is.
+    Mark,
+    /// The lanes with the takes of the slot.
+    Comp,
     Overdub,
+    /// When edits of a clip that plays are heard.
+    Edits,
+    /// Start the clip that plays once more.
+    Again,
     Print,
 }
 /// One setting under the grid.
@@ -249,6 +269,9 @@ pub struct Grab {
 
 #[derive(Default)]
 pub struct Live {
+    /// The takes of the chosen slot are on show below the grid, and their lanes.
+    pub comp: bool,
+    pub lanes: takes::Lanes,
     /// Focused scene. The focused track is the selected one, unless the scene
     /// key above the slots or a setting below them has the focus.
     pub slot: usize,
@@ -273,6 +296,8 @@ pub struct Live {
     /// The last transition heard on every track, and those announced.
     pub(super) heard: Vec<Launch>,
     pub(super) announced: Vec<Launch>,
+    turns: Vec<Option<counts::Turn>>,
+    ground: counts::Ground,
     pub(super) events: Vec<Launch>,
     /// What was written to curves since the clips were launched.
     pub(super) written: Vec<auto::Written>,
@@ -295,7 +320,9 @@ pub struct Live {
 impl Live {
     pub fn listen(&mut self, play: &Playback) {
         self.now = play.performed();
+        self.ground_on(play);
         for e in play.drain_launches() {
+            self.turn_to(&e);
             if self.heard.len() <= e.track {
                 let track = self.heard.len();
                 self.heard.extend((track..=e.track).map(|track| Launch {
@@ -316,6 +343,9 @@ impl Live {
             }
         }
         self.announced = play.queued();
+        let (tracks, from) = play.drain_banked();
+        self.turn_with(tracks, from);
+        self.turn_on();
     }
     /// Remember what a hand has done, for the print. More of the same movement
     /// takes the place of what is known of it.
@@ -535,6 +565,7 @@ impl Studio {
         live.slot = live.slot.min(scenes - 1);
         live.left = live.left.min(scenes.saturating_sub(l.cols));
         live.top = live.top.min(rows.saturating_sub(l.rows));
+        self.slot_lanes_follow();
     }
     /// Scroll as little as possible to show the focused slot.
     fn grid_reveal(&mut self) {
@@ -584,7 +615,8 @@ impl Studio {
         let (Some(p), Some(base)) = (&self.play, &self.live.base) else {
             return Ok(false);
         };
-        let s = &self.now.session;
+        let view = self.slot_heard()?;
+        let s = view.as_ref().unwrap_or(&self.now.session);
         if !p.carries(s) || !launcher_only(base, s) {
             return Ok(false);
         }
@@ -624,7 +656,10 @@ impl Studio {
                 && old.lane.sequence == new.lane.sequence
                 && (base.play == s.play || !new.takes_notes() && !new.lane.acting());
             if !kept {
-                p.bank(i, old, new, s)?;
+                match self.edits_wait() {
+                    true => p.bank_later(i, old, new, s)?,
+                    false => p.bank(i, old, new, s)?,
+                }
             }
         }
         for (owner, param) in auto::changed(base, s) {
@@ -1206,6 +1241,13 @@ impl Studio {
                 let now = t.whole().map_or("Comp".into(), |k| format!("{}", k + 1));
                 let text = format!("{now} of {}", t.takes.len());
                 add(Knob::Which, "Take", text, true, false);
+                let on = if live.comp { "On" } else { "Off" };
+                add(Knob::Comp, "Lanes", on.into(), live.comp, false);
+                if let Some(k) = t.whole() {
+                    let mark = t.takes[k].mark;
+                    let text = looper::rounds::marks_short(mark);
+                    add(Knob::Mark, "Mark", text, mark > 0, false);
+                }
             }
         } else if live.armed(i) {
             add(Knob::Take, "Record", "Into slot".into(), true, false);
@@ -1225,9 +1267,25 @@ impl Studio {
             s.launcher.take_bars > 0,
             true,
         );
+        let many = !s.launcher.rounds.is_one();
+        add(Knob::Rounds, "Rounds", s.launcher.rounds.name(), many, true);
+        if many {
+            let text = s.launcher.plays.name().into();
+            add(Knob::Keeps, "Then play", text, !s.launcher.plays.is_last(), true);
+        }
+        if let Some(mark) = live.take.as_ref().and_then(|t| t.mark_at(live.now)) {
+            let text = looper::rounds::marks_short(mark);
+            add(Knob::Mark, "Mark", text, mark > 0, true);
+        }
         let on = live.overdubbing();
         let text = if on { "On" } else { "Off" };
         add(Knob::Overdub, "Overdub", text.into(), on, true);
+        if self.again_refusal(false).is_none() {
+            add(Knob::Again, "Again", "On grid".into(), false, true);
+        }
+        let later = self.edits_wait();
+        let text = self.prefs.set.edits.name();
+        add(Knob::Edits, "Edits", text.into(), later, true);
         let text = if live.capture { "On stop" } else { "Off" };
         add(Knob::Print, "Print", text.into(), live.capture, true);
         out
@@ -1305,7 +1363,33 @@ impl Studio {
                 }
                 Ok(())
             }),
+            Knob::Rounds => {
+                let rounds = s.launcher.rounds.step(d);
+                self.grid_change(&format!("Recordings go round: {}", rounds.name()), |s| {
+                    s.launcher.rounds = rounds;
+                    Ok(())
+                })
+            }
+            Knob::Keeps => {
+                use session::takes::rounds::Plays;
+                let plays = match s.launcher.plays {
+                    Plays::Last => Plays::Best,
+                    Plays::Best => Plays::Last,
+                };
+                self.grid_change("Another round plays on after a recording", |s| {
+                    s.launcher.plays = plays;
+                    Ok(())
+                })
+            }
+            Knob::Mark => self.take_mark(d),
+            Knob::Comp => self.slot_lanes_toggle(),
             Knob::Overdub => self.dub_toggle(),
+            // Lowered, it waits for nothing.
+            Knob::Again => self.again(false, d < 0),
+            Knob::Edits => {
+                self.edits_turn(d);
+                Ok(())
+            }
             Knob::Print => {
                 self.live.capture = !self.live.capture;
                 if self.live.capture && self.live.running {
@@ -1476,6 +1560,11 @@ impl Studio {
         self.grid_tidy();
     }
     pub(super) fn grid_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
+        if let Part::Comp(p) = part {
+            return self.comp_press(p, x);
+        }
+        // Everything else belongs to the grid again.
+        self.live.lanes.focus &= matches!(part, Part::Lanes | Part::Chip(_) | Part::More(_));
         let s = &self.now.session;
         let filled = |i: usize, j: usize| s.tracks.get(i).and_then(|t| t.lane.slot(j));
         let mode = match part {
@@ -1526,6 +1615,9 @@ impl Studio {
         self.grid_tidy();
     }
     pub(super) fn grid_motion(&mut self, x: f32, y: f32) -> bool {
+        if self.live.lanes.focus && self.lanes_motion(x) {
+            return true;
+        }
         let Some(g) = &mut self.live.grab else {
             return false;
         };
@@ -1560,6 +1652,9 @@ impl Studio {
         self.grid_scroll(dx, if scene { 0 } else { dy });
     }
     pub(super) fn grid_release(&mut self) -> Result<()> {
+        if self.live.lanes.focus && self.lanes_release()? {
+            return Ok(());
+        }
         if let Some((i, j, true)) = self.live.gate {
             self.live.gate = None;
             self.slot_press(i, j, false)?;
@@ -1637,6 +1732,10 @@ impl Studio {
     /// clears the slot. Settings step down.
     pub(super) fn grid_secondary(&mut self, part: Part) -> Result<()> {
         match part {
+            Part::Comp(p) => {
+                self.live.lanes.focus = true;
+                self.lanes_secondary(p)
+            }
             Part::Chip(k) => self.chip(k, -1, self.midi.roll.mods.shift),
             Part::Cell(i, j) | Part::Play(i, j) => {
                 let s = &self.now.session;
@@ -1686,6 +1785,9 @@ impl Studio {
                 0 => Ok(()),
                 d => self.chip(k, d.signum(), self.midi.roll.mods.shift),
             };
+        }
+        if matches!(part, Part::Lanes | Part::Comp(_)) {
+            return self.lanes_scroll(-step(up));
         }
         let sideways = self.midi.roll.mods.shift || matches!(part, Part::Across | Part::Scene(_));
         if sideways {
@@ -1916,10 +2018,19 @@ impl Studio {
     }
     /// The same for a setting under the grid.
     pub(super) fn knob_refusal(&self, knob: Knob) -> Option<&'static str> {
-        use Knob::{Global, Print, SceneBars, SceneThen, Seed, TakeBars};
+        use Knob::{Global, Keeps, Print, Rounds, SceneBars, SceneThen, Seed, TakeBars};
+        match knob {
+            Knob::Mark => return self.mark_refusal(),
+            Knob::Comp if self.live.comp => return None,
+            Knob::Comp => return self.slot_lanes_refusal(),
+            Keeps if self.now.session.launcher.rounds.is_one() => {
+                return Some("A recording goes round once. Choose more rounds first")
+            }
+            _ => {}
+        }
         if matches!(
             knob,
-            Global | TakeBars | Print | Seed | SceneThen | SceneBars
+            Global | TakeBars | Rounds | Keeps | Print | Seed | SceneThen | SceneBars
         ) {
             return self.follow_refusal(knob);
         }
@@ -1995,6 +2106,7 @@ impl Studio {
         self.live.running = false;
         self.live.heard.clear();
         self.live.announced.clear();
+        self.live.turns_end();
         self.live.gate = None;
         self.live.base = None;
         self.dub_end();

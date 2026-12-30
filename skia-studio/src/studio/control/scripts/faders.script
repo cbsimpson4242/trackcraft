@@ -13,6 +13,7 @@ about "Faders with motors and touch, knobs with rings, a display, meters and tra
 
 setting bank_follows = on "Bank follows the track"
 setting show_meters = on "Meters"
+setting show_clips = off "Rounds of clips in the lower line"
 setting fine_steps = 2 from 1 to 8 "Steps of a knob"
 
 # ---------------------------------------------------------------- controls
@@ -169,6 +170,32 @@ on dial[i] turned(steps)
   touched(i)
 end
 
+# What stands in the lower line. With the setting for it, a track with a clip
+# of the launcher tells its round, as 3/4 or R 3, or the beats that the next one
+# waits for, as -2.
+function lower_line(n, other)
+  if show_clips and not is_busy(n)
+    let at = n + bank.start - grid.track
+    if at >= 1 and at <= grid.width
+      if grid.column[at].wait != none
+        return cell("-" + text(ceil(grid.column[at].wait)))
+      end
+      if grid.column[at].rounds != none
+        return cell(text(grid.column[at].round) + "/" + text(grid.column[at].rounds))
+      end
+      if grid.column[at].round != none
+        return cell("R " + text(grid.column[at].round))
+      end
+    end
+  end
+  return cell(other)
+end
+on change bank.start as first_track
+  if show_clips
+    grid.track = first_track
+  end
+end
+
 mode pan
   bind dial[i] to bank.track[i].pan step fine_steps
   on push[i] pressed(v)
@@ -176,7 +203,7 @@ mode pan
   end
   show around[i] = from_middle(bank.track[i].pan)
   show top[i] = cell(bank.track[i].name)
-  show bottom[i] = cell(choose(is_busy(i), bank.track[i].level.text, bank.track[i].pan.text))
+  show bottom[i] = lower_line(i, choose(is_busy(i), bank.track[i].level.text, bank.track[i].pan.text))
   layer pan_flipped when flip
     bind level[i] to bank.track[i].pan
     bind finger[i] to bank.track[i].pan.touch
@@ -190,7 +217,7 @@ mode sends
   bind dial[i] to bank.track[i].send[send_number] step fine_steps
   show around[i] = from_left(bank.track[i].send[send_number])
   show top[i] = cell(bank.track[i].name)
-  show bottom[i] = cell(choose(is_busy(i), bank.track[i].send[send_number].text, bank.track[i].send_name[send_number]))
+  show bottom[i] = lower_line(i, choose(is_busy(i), bank.track[i].send[send_number].text, bank.track[i].send_name[send_number]))
   layer sends_flipped when flip
     bind level[i] to bank.track[i].send[send_number] taper
     bind finger[i] to bank.track[i].send[send_number].touch

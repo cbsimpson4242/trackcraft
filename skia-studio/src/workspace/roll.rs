@@ -1139,6 +1139,7 @@ fn pane(
         d.center(at + bw / 2. - 1., y + 12., 10., label, ink);
         d.hit(a, at, y + 3., bw - 2., 18.);
     }
+    at -= again::keys(d, v, at, y + 3., 18.);
     let (title, linked) = match &sheet {
         Title::All => ("All clips".to_string(), false),
         Title::Layers(n) => (format!("{n} clips"), false),

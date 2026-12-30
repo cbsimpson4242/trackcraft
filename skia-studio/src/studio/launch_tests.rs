@@ -1645,6 +1645,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
     app.now.session = before;
     let size = (1160, 740);
     let count = app.grid_chips().len();
+    let last = app.grid_chips().iter().rposition(|c| !c.global).unwrap();
     app.live.chip = None;
     let mut pages = 0;
     for k in 0..count {
@@ -1653,7 +1654,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
         let chip = |a: &Studio, k| a.hits.iter().any(|h| h.action == Grid(Part::Chip(k)));
         assert_eq!(app.live.chip, Some(k));
         assert!(chip(&app, k), "setting {k} is not drawn");
-        pages += (k == 0 && !chip(&app, count - 6)) as usize;
+        pages += (k == 0 && !chip(&app, last)) as usize;
     }
     assert_eq!(pages, 1);
     // The pointer turns the pages, all the way round.
@@ -1766,3 +1767,9 @@ fn settings_of_a_slot_are_as_long_as_what_it_plays() -> Result<()> {
 
 #[path = "launch/group_tests.rs"]
 mod groups;
+#[path = "launch/count_tests.rs"]
+mod counts;
+#[path = "launch/again_tests.rs"]
+mod again;
+#[path = "launch/take_tests.rs"]
+mod taking;

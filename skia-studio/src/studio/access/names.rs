@@ -1030,7 +1030,9 @@ impl Studio {
                 };
                 let here = (self.now.track, self.live.slot) == (i, j) && !self.live.head;
                 let name = say::list([text.as_str(), state.as_str()]);
-                Card::new(Role::ListItem, name, vec![self.page_room(), list]).chosen(here)
+                let mut card = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+                card.about = self.live.read_out(i, j).unwrap_or_default();
+                card.chosen(here)
             }
             G::Play(i, j) => {
                 let name = format!("Launch scene {} here", j + 1);
@@ -1043,7 +1045,10 @@ impl Studio {
                 let name = say::list([text.as_str(), &own]);
                 let whole = self.live.head && self.live.folder.is_none();
                 let here = whole && self.live.slot == j;
-                Card::new(Role::ListItem, name, vec![self.page_room(), list]).chosen(here)
+                let mut card = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+                let all = 0..self.now.session.tracks.len();
+                card.about = self.live.read_first(all, j).unwrap_or_default();
+                card.chosen(here)
             }
             G::Label(i) => Card::new(Role::Button, "Select this track", head(i)),
             G::Arm(i) => Card::new(Role::Toggle, "Arm", head(i)).on(self.live.armed(i)),
@@ -1073,7 +1078,31 @@ impl Studio {
             G::Group(..) | G::GroupLabel(_) | G::GroupFold(_) | G::GroupStop(_) | G::GroupBack(_) => {
                 self.group_card(v, part)?
             }
-            G::Area | G::Across | G::Down => return None,
+            G::Comp(part) => {
+                let (takes::Part::Take(i, j, k) | takes::Part::Alone(i, j, k) | takes::Part::Mark(i, j, k)) = part
+                else {
+                    return None;
+                };
+                let t = self.now.session.tracks.get(i)?.lane.slot(j)?.takes.as_ref()?;
+                let list = room(format!("slot takes {i} {j}"), Role::List, "Takes of the slot");
+                match part {
+                    takes::Part::Mark(..) => {
+                        mark_card(t, k, vec![self.page_room(), beside(t, k)?])?
+                    }
+                    takes::Part::Alone(..) => {
+                        let on = self.live.lanes.alone == Some((i, j, k));
+                        let name = format!("Hear take {} alone", k + 1);
+                        Card::new(Role::Toggle, name, vec![self.page_room(), beside(t, k)?]).on(on)
+                    }
+                    _ => {
+                        let l = &self.live.lanes;
+                        let name = things::take_name(l, t, k);
+                        let rooms = vec![self.page_room(), list];
+                        Card::new(Role::ListItem, name, rooms).chosen(l.focus && l.take == k)
+                    }
+                }
+            }
+            G::Area | G::Lanes | G::Across | G::Down => return None,
         })
     }
     fn sway_card_of(&self, v: &View<'_>, a: Action, part: modulation::Part) -> Option<Card> {
@@ -1251,11 +1280,15 @@ impl Studio {
                     let here = self.arrange.lanes_of.focus && self.arrange.lanes_of.take == k;
                     Card::new(Role::ListItem, t.name.clone(), vec![list]).chosen(here)
                 }
+                takes::Part::Mark(i, j, k) => {
+                    let t = s.tracks.get(i)?.lane.clips.get(j)?.takes.as_ref()?;
+                    mark_card(t, k, vec![beside(t, k)?])?
+                }
                 takes::Part::Alone(i, j, k) => {
-                    let list = room(format!("takes {i} {j}"), Role::List, "Takes");
+                    let t = s.tracks.get(i)?.lane.clips.get(j)?.takes.as_ref()?;
                     let on = self.arrange.lanes_of.alone == Some((i, j, k));
                     let name = format!("Hear take {} alone", k + 1);
-                    Card::new(Role::Toggle, name, vec![list]).on(on)
+                    Card::new(Role::Toggle, name, vec![beside(t, k)?]).on(on)
                 }
             },
             A::Strand(p) => self.strand_card(p, said())?,
@@ -1337,6 +1370,22 @@ fn help_key(k: help::Key) -> Option<&'static str> {
         | K::Last
         | K::Fold(_) => return None,
     })
+}
+
+/// Where the marks and the key of a take are, so that its lane is one item of
+/// the list and not three.
+fn beside(t: &session::takes::Takes, k: usize) -> Option<Room> {
+    let name = format!("Controls of {}", t.takes.get(k)?.name);
+    Some(room(format!("take head {k}"), Role::Panel, name))
+}
+/// The marks of a take, as a value that goes up and down.
+fn mark_card(t: &session::takes::Takes, k: usize, rooms: Vec<Room>) -> Option<Card> {
+    let take = t.takes.get(k)?;
+    let text = looper::rounds::marks_text(take.mark);
+    let mut c = Card::new(Role::Spin, format!("Marks of {}", take.name), rooms);
+    c = c.value(&text);
+    c.steps = true;
+    Some(c)
 }
 
 #[cfg(test)]

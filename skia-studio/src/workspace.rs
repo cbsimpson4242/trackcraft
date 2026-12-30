@@ -25,6 +25,8 @@ use std::borrow::Cow;
 pub mod audio;
 #[path = "workspace/browser.rs"]
 pub mod browser;
+#[path = "workspace/again.rs"]
+mod again;
 #[path = "workspace/autoclips.rs"]
 mod autoclips;
 #[path = "workspace/blocks.rs"]

@@ -230,6 +230,7 @@ pub fn allowed(id: &str) -> bool {
         "go.templates",
         "track.new",
         "track.save-default",
+        "launcher.set.edits",
     ];
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.

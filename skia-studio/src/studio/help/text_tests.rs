@@ -636,6 +636,7 @@ fn drawn() -> String {
         include_str!("../modulation.rs"),
         include_str!("../inspector.rs"),
         include_str!("../launch.rs"),
+        include_str!("../../workspace/again.rs"),
         include_str!("../help.rs"),
         include_str!("../wires.rs"),
         include_str!("../browser/keep.rs"),

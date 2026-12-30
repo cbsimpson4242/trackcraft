@@ -120,6 +120,8 @@ struct Page {
     patch: patch::Sight,
     nest: nest::Sight,
     grid: (usize, usize),
+    /// The takes of a slot are on show below the grid, and their lanes.
+    comp: (bool, takes::Lanes),
 }
 /// Places in `Page::open` that a window is named after.
 const SETTINGS: usize = 6;
@@ -344,6 +346,7 @@ impl Default for Page {
             patch: Default::default(),
             nest: Default::default(),
             grid: (0, 0),
+            comp: Default::default(),
         }
     }
 }
@@ -815,6 +818,10 @@ impl Studio {
         self.nest.trade(&mut o.nest);
         swap(&mut self.live.left, &mut o.grid.0);
         swap(&mut self.live.top, &mut o.grid.1);
+        swap(&mut self.live.comp, &mut o.comp.0);
+        swap(&mut self.live.lanes, &mut o.comp.1);
+        // All windows hear the same.
+        swap(&mut self.live.lanes.alone, &mut o.comp.1.alone);
     }
     fn trade(&mut self, o: &mut State) {
         self.trade_page(&mut o.page);

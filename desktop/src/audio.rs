@@ -227,6 +227,7 @@ struct Source {
     /// What automation was told last: what plays, and how far the performance
     /// is ahead of the timeline.
     told: Option<(u64, u64)>,
+    held: Option<performance::again::Held>,
     bus: bool,
     duck: bool,
     reel: deck::Reel,
@@ -393,6 +394,7 @@ impl Source {
             bus: false,
             duck: false,
             told: None,
+            held: None,
             reel: deck::Reel::new(media, live),
             clips: s.spelled(t).laid().into_owned(),
             outside: None,
@@ -1936,6 +1938,7 @@ impl Playback {
         self.crew.grow(s.tracks.len(), buses);
         let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
         *self.slots.borrow_mut() = filled.collect();
+        *self.feedback.banked.borrow_mut() = (0..s.tracks.len()).collect();
         Ok(self
             .changes
             .send(Update::Replace(Box::new(next), Box::new(s.clone()), None))

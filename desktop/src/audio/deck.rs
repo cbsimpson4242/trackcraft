@@ -15,14 +15,14 @@ use session::{
     carried::Carry,
     events::Pass,
     follow,
-    launcher::{boundary, settle, After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND},
+    launcher::{
+        rounds::{line_after, Wait, Ways},
+        After, Edge, Lap, Mode, Motion, Quantum, Round, BLEND,
+    },
     notefx::{Play, Song},
     Clip, Section,
 };
 use std::collections::VecDeque;
-
-/// Waits that a changed setting is followed through at most.
-const PASSED: usize = 1024;
 
 /// One transition of one track. Without a slot the track stops when `stop` is
 /// set, and otherwise returns to the arrangement.
@@ -46,11 +46,21 @@ pub struct Launch {
     pub hard: bool,
     /// Takes back an earlier announcement for the same frame.
     pub void: bool,
+    /// Somebody chose where it starts, so it takes over no position.
+    pub sought: bool,
     pub clip: Option<Arc<Clip>>,
 }
 impl Launch {
     fn turn(&self) -> (u64, u64, u32) {
         (self.from, self.open, self.cycle)
+    }
+    /// Start from another place in the clip.
+    fn seek(&mut self, from: u64) {
+        let Some(clip) = &self.clip else { return };
+        let motion = Motion::new(clip, self.bpm);
+        self.from = motion.adopt(from);
+        self.open = motion.open(self.from, 0);
+        (self.cycle, self.joins, self.sought) = (0, false, true);
     }
     /// Go on from a position that another clip has reached.
     fn join(&mut self, motion: &Motion, at: At) {
@@ -266,13 +276,21 @@ struct Voice {
     joined: bool,
     /// When its next action comes, if it has one.
     due: Option<u64>,
-    /// How often one has come and let it go on, and when it last did.
+    /// See `Wait`.
     passed: u64,
     since: u64,
 }
 impl Voice {
     fn turn(&self) -> (u64, u64, u32) {
         (self.from, self.open, self.cycle)
+    }
+    fn wait(&self) -> Wait {
+        Wait {
+            at: self.at,
+            from: self.from,
+            passed: self.passed,
+            since: self.since,
+        }
     }
     fn position(&self, frame: u64) -> Option<At> {
         reached(&self.motion, self.turn(), frame.saturating_sub(self.at))
@@ -360,6 +378,11 @@ pub(super) struct Deck {
     /// Events with curves for settings of the track in this block.
     sounding: Vec<Sounding>,
     pub report: Option<mpsc::Sender<Launch>>,
+    /// The bank that comes now has waited, and whether a round begins here.
+    pub waited: Option<bool>,
+    /// The clip that plays has a newer version, but was about to end when that
+    /// came.
+    stale: bool,
 }
 /// Slots as the engine keeps them.
 pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
@@ -394,6 +417,8 @@ impl Deck {
             turns: 0,
             sounding: Vec::with_capacity(256),
             report: None,
+            waited: None,
+            stale: false,
         }
     }
     fn tell(&self, e: &Launch) {
@@ -408,7 +433,7 @@ impl Deck {
     /// The next launch point after a performance frame. The loop point counts
     /// as one, since the bars start over there.
     pub fn boundary(&self, after: u64, q: Quantum) -> u64 {
-        after_lap(&self.sections, self.lap, after, q)
+        line_after(&self.sections, self.lap, after, q)
     }
     /// The performance frame so many bars and beats after another.
     pub fn after(&self, at: u64, bars: u16, beats: u8) -> u64 {
@@ -535,6 +560,120 @@ impl Deck {
             }
         }
     }
+    /// The slot that plays now.
+    pub fn playing(&self) -> Option<usize> {
+        match &self.state {
+            State::Playing(v) => Some(v.slot),
+            _ => None,
+        }
+    }
+    /// Queue the clip that plays once more, from this frame in it or where a
+    /// launch would start.
+    pub fn again(&mut self, from: Option<u64>, frame: u64) {
+        let Some(slot) = self.playing().filter(|j| self.slot(*j).is_some()) else {
+            return;
+        };
+        self.cancel(Some(frame));
+        let mut e = self.event(Some(slot), false, frame, None);
+        e.sought = true;
+        if let Some(from) = from {
+            e.seek(from);
+        }
+        self.tell(&e);
+        self.pending.push_back(e);
+    }
+    /// Whether the frames from here on were asked for before.
+    pub fn decided(&self, frame: u64) -> bool {
+        frame < self.time
+    }
+    /// The next frame where something else may play than now.
+    pub fn next_turn(&self) -> Option<u64> {
+        let due = match &self.state {
+            State::Playing(v) => v.due,
+            _ => None,
+        };
+        let queued = self.pending.front().map(|e| e.frame);
+        due.into_iter().chain(queued).min()
+    }
+    /// Where the next round of the clip that plays begins, if these slots have
+    /// something else in store for it than settings of its launch.
+    pub fn next_round(&self, slots: &[Option<Arc<Clip>>]) -> Option<u64> {
+        let State::Playing(v) = &self.state else {
+            return None;
+        };
+        let new = slots.get(v.slot)?.as_ref()?;
+        let bare = |c: &Clip| Clip {
+            launch: None,
+            comment: String::new(),
+            ..c.clone()
+        };
+        let motion = Motion::new(new, v.bpm);
+        if motion == v.motion && bare(new) == bare(&v.clip) {
+            return None;
+        }
+        let round = v.motion.round(v.from, self.time.saturating_sub(v.at));
+        let at = v.at + v.motion.plays(v.from, round);
+        // A clip that is over has no more rounds.
+        (at > self.time).then_some(at)
+    }
+    /// Other slots, while the one that plays keeps its clip for now.
+    pub fn restock(&mut self, slots: &[Option<Arc<Clip>>], follow: u8) {
+        (self.bank, self.follow) = (slots.to_vec(), follow);
+        for i in 0..self.pending.len() {
+            let Some(j) = self.pending[i].slot else {
+                continue;
+            };
+            let (frame, was) = (self.pending[i].frame, self.pending[i].sought);
+            let mut e = self.event(Some(j), false, frame, self.position(frame));
+            if was {
+                e.seek(self.pending[i].from);
+            }
+            if e != self.pending[i] && e.clip.is_some() {
+                self.tell(&e);
+                self.pending[i] = e;
+            }
+        }
+    }
+    /// Another version of the clip that plays, from the start of a round on.
+    fn renew_round(&mut self, clip: Arc<Clip>, motion: Motion, bpm: Bpm, old: Option<Reel>) {
+        let at = self.time;
+        let State::Playing(v) = &self.state else {
+            return;
+        };
+        let before = v.motion.turn(v.turn(), at - v.at);
+        let from = clip.loop_range().0;
+        let mut e = self.event(Some(v.slot), false, at, None);
+        // Nothing is faded, as between any two rounds.
+        (e.hard, e.sought) = (true, true);
+        (e.from, e.open, e.cycle) = (from, from, before.cycle.max(1));
+        let same = motion == v.motion && (clip.offset, clip.len) == (v.clip.offset, v.clip.len);
+        let mut v = v.clone();
+        let waits = v.clip.cue() == clip.cue() && v.passed > 0 && v.due.is_some_and(|d| d > at);
+        v.clip = clip;
+        if same {
+            // The plays that a next action waits for are counted on.
+            e.bpm = v.bpm;
+            if !waits {
+                v.due = self.due_after(&mut v, at);
+            }
+        } else {
+            (v.at, v.since, v.passed, v.bpm) = (at, at, 0, bpm);
+            (v.from, v.open, v.cycle) = (e.from, e.open, e.cycle);
+            (v.motion, v.joined) = (motion, false);
+            v.due = self.due(&v);
+        }
+        self.tell(&e);
+        if self.past.len() == self.past.capacity() {
+            self.past.pop_front();
+        }
+        self.past.push_back((at, self.state.clone()));
+        self.turns += 1;
+        // The hand-over away from an older version may still need its file.
+        if let (Some(old), Some(t)) = (old, self.tails.last_mut()) {
+            t.reel.get_or_insert(old);
+        }
+        self.state = State::Playing(v);
+    }
     /// Forget everything queued. An event for frame `except` follows, so its
     /// predecessor there needs no word of its own.
     pub fn cancel(&mut self, except: Option<u64>) {
@@ -581,6 +720,7 @@ impl Deck {
     /// Make one transition. False if it changes nothing.
     fn enter(&mut self, mut e: Launch, frame: u64) -> bool {
         let reel = self.spare.take();
+        self.stale = false;
         let same = |s: &State| match s {
             State::Arrangement => e.slot.is_none() && !e.stop,
             State::Stopped => e.stop,
@@ -593,7 +733,7 @@ impl Deck {
         if let Some(c) = e.clip.clone().filter(|_| e.slot.is_some()) {
             let motion = Motion::new(&c, e.bpm);
             let entry = motion.entry();
-            if c.cue().legato {
+            if c.cue().legato && !e.sought {
                 // A next action may have come between queueing and now.
                 if let State::Playing(v) = &self.state {
                     match v.position(e.frame) {
@@ -657,50 +797,23 @@ impl Deck {
         };
         true
     }
-    fn due(&self, v: &Voice) -> Option<u64> {
-        let cue = v.clip.cue();
-        if cue.next.is_none() && self.follow == 0 {
-            return None;
+    /// What its waits go by.
+    fn ways(&self) -> Ways<'_> {
+        Ways {
+            map: &self.sections,
+            lap: self.lap,
+            quantum: self.quantum,
+            follow: self.follow,
         }
-        let due = if cue.timed() {
-            self.after(v.since, cue.bars, cue.beats)
-        } else {
-            let due = v.at + v.motion.plays(v.from, cue.plays as u64 * (v.passed + 1));
-            let at = self.timeline(due);
-            (due - at) + settle(&self.sections, at)
-        };
-        Some(self.on_grid(cue, due.max(v.since + 1)))
     }
-    /// The launch point at or after `due`, for a next action that keeps to it.
-    fn on_grid(&self, cue: &session::launcher::Cue, due: u64) -> u64 {
-        match cue.quantum.unwrap_or(self.quantum) {
-            Quantum::Off => due,
-            _ if cue.next.is_none() || !cue.grid => due,
-            q => self.boundary(due - 1, q),
-        }
+    fn due(&self, v: &Voice) -> Option<u64> {
+        self.ways().due(v.clip.cue(), &v.motion, v.wait())
     }
     fn due_after(&self, v: &mut Voice, at: u64) -> Option<u64> {
-        (v.passed, v.since) = (0, v.at);
-        let due = self.due(v)?;
-        if due > at {
-            return Some(due);
-        }
-        if v.clip.cue().timed() {
-            // Counted on from the last one that would have come.
-            let mut last = due;
-            for _ in 0..PASSED {
-                v.since = last;
-                match self.due(v)? {
-                    due if due > at => return Some(due),
-                    due => last = due,
-                }
-            }
-            v.since = at;
-            return self.due(v);
-        }
-        let round = v.motion.round(v.from, at - v.at);
-        let due = v.at + v.motion.plays(v.from, round);
-        Some(self.on_grid(v.clip.cue(), due)).filter(|d| *d > at)
+        let mut w = v.wait();
+        let due = self.ways().due_after(v.clip.cue(), &v.motion, &mut w, at);
+        (v.passed, v.since) = (w.passed, w.since);
+        due
     }
     fn random(&mut self, n: usize) -> usize {
         draw(&mut self.seed, n)
@@ -795,6 +908,7 @@ impl Deck {
                     }
                     None => {
                         self.wait_on(at);
+                        self.freshen(at);
                     }
                 }
             }
@@ -818,11 +932,24 @@ impl Deck {
             return;
         };
         let mut v = v.clone();
-        v.passed += 1;
-        v.since = at;
-        let again = v.clip.cue().chance < 100;
-        v.due = again.then(|| self.due(&v)).flatten().filter(|d| *d > at);
+        let mut w = v.wait();
+        v.due = self.ways().passed(v.clip.cue(), &v.motion, &mut w, at);
+        (v.passed, v.since) = (w.passed, w.since);
         self.state = State::Playing(v);
+    }
+    /// It goes on after all, in its newest version.
+    fn freshen(&mut self, at: u64) {
+        if !std::mem::take(&mut self.stale) {
+            return;
+        }
+        let State::Playing(v) = &self.state else {
+            return;
+        };
+        self.time = self.time.max(at);
+        self.waited = Some(v.motion.turn(v.turn(), at - v.at).since == 0);
+        let (bank, take) = (self.bank.clone(), self.take.take());
+        self.install(bank, self.follow, take, None, true);
+        self.waited = None;
     }
     /// What the notes go on with after a transition at `at`.
     fn following(&self, at: u64) -> Next<'_> {
@@ -973,6 +1100,22 @@ impl Deck {
             t.clips = Some(std::mem::take(clips.0));
         }
     }
+    /// Two changes may come before the next frame is played. Then the clip has
+    /// not gone on in the first version yet, and goes over to the second one
+    /// from what still plays. Returns the file that this is read from.
+    fn retract(&mut self) -> Option<Reel> {
+        let State::Playing(v) = &self.state else {
+            return None;
+        };
+        let e = self.pending.front()?;
+        if !(e.joins && e.slot == Some(v.slot) && e.frame == self.time) {
+            return None;
+        }
+        let mut e = self.pending.pop_front()?;
+        e.void = true;
+        self.tell(&e);
+        self.spare.take()
+    }
     /// Change the slots under whatever plays. `old` is the file that was read
     /// until now, if there is a new one. `same` promises that the new one still
     /// holds the same audio in the same place.
@@ -993,6 +1136,7 @@ impl Deck {
             // A hand-over still under way may need what the new file lacks.
             self.tails.retain(|t| t.reel.is_some());
         }
+        let old = self.retract().or(old);
         let bank = std::mem::replace(&mut self.bank, bank);
         self.follow = follow;
         self.take = take;
@@ -1004,7 +1148,10 @@ impl Deck {
                     self.tell(&e);
                     continue;
                 }
-                let new = self.event(Some(j), false, e.frame, self.position(e.frame));
+                let mut new = self.event(Some(j), false, e.frame, self.position(e.frame));
+                if e.sought {
+                    new.seek(e.from);
+                }
                 if new != e {
                     self.tell(&new);
                     e = new;
@@ -1019,6 +1166,11 @@ impl Deck {
             }
             return;
         };
+        if self.waited.is_some() && self.next_turn().is_some_and(|next| next <= at) {
+            // It is over here, unless its next action lets it go on.
+            (self.spare, self.stale) = (old, true);
+            return;
+        }
         let mut v = v.clone();
         let home = self.home(&bank, v.slot, &v.clip);
         let moved = home != v.slot;
@@ -1046,6 +1198,9 @@ impl Deck {
             tempo::at(&self.sections, at).bpm_at(at)
         };
         let motion = Motion::new(&clip, bpm);
+        if self.waited == Some(true) {
+            return self.renew_round(clip, motion, bpm, old);
+        }
         let region = |c: &Clip| {
             let level = c.level.clone();
             (c.offset, c.len, c.fade_in, c.fade_out, c.silent, level)
@@ -1085,12 +1240,6 @@ pub(super) fn draw(seed: &mut u64, n: usize) -> usize {
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     ((x ^ (x >> 31)) % n as u64) as usize
-}
-/// See `Deck::boundary`.
-pub(super) fn after_lap(map: &[Section], lap: Option<Lap>, after: u64, q: Quantum) -> u64 {
-    let at = lap.map_or(after, |lap| lap.timeline(after));
-    let next = boundary(map, at, q);
-    after - at + lap.map_or(next, |lap| next.min(lap.to))
 }
 
 /// One stretch of frames and what it can read from.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The rest of the table: places beyond strips, devices and the launcher. What
 //! they do is in the files of the folder `reach`.
-use super::{Kind, Row, Spot, BEATS, COUNT, PLACE};
+use super::{Kind, Row, Spot, Turn, BEATS, COUNT, PLACE};
 
 /// The pages that eight knobs are on, of whatever level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -13,6 +13,9 @@ pub enum Remote {
     Pages,
     Name,
     Tags,
+    /// The clip of the launcher on the track of the pages.
+    Clip,
+    ClipTurn(Turn),
     Knob,
     Turn,
     Step,
@@ -126,6 +129,9 @@ pub(super) const ROWS: &[Row] = {
         ("remote.page", PLACE, true, r(R::Page), "Which of them the knobs are on."),
         ("remote.page_name", Text, false, r(R::Name), "What the page is called."),
         ("remote.tags", Text, false, r(R::Tags), "The tags of the page, with commas between them."),
+        ("remote.clip", Text, false, r(R::Clip), "The clip of the launcher that plays or waits on the track of the pages."),
+        ("remote.progress", HALF, false, r(R::ClipTurn(Turn::Progress)), "How much of its round that clip has done, from 0 to 1."),
+        ("remote.turn", Text, false, r(R::ClipTurn(Turn::Words)), "Which round it is in, or when it starts or ends, in a few words for a display."),
         ("remote.knob.#", Setting, true, r(R::Knob), "One of the eight settings of the page."),
         ("remote.next_page", Action(""), false, r(R::Turn), "The next page. Behind the last one of the device come those for its kind, then those of the track, then those of the project, and then the device again. Whatever has no pages is left out."),
         ("remote.previous_page", Action(""), false, r(R::Turn), "The page before, the same way back."),

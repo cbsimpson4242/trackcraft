@@ -79,6 +79,13 @@ choices! {
     }
 }
 choices! {
+    /// When a clip that plays from a slot is heard as it was edited.
+    Edits {
+        #[default] Now "At once",
+        Round "Next round",
+    }
+}
+choices! {
     /// Height of the rows of the arrangement.
     Rows {
         Small "Small",
@@ -196,6 +203,7 @@ pub struct Settings {
     pub follow: Follow,
     pub on_clip: OnClip,
     pub on_track: OnTrack,
+    pub edits: Edits,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -267,6 +275,7 @@ impl Default for Settings {
             follow: Default::default(),
             on_clip: Default::default(),
             on_track: Default::default(),
+            edits: Default::default(),
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -658,6 +667,7 @@ impl Studio {
             ),
             tool("Editing", "Double-click clip", s.on_clip.name(), false),
             tool("Editing", "Double-click track", s.on_track.name(), false),
+            tool("Editing", "Playing slots", s.edits.name(), s.edits == Edits::Round),
             tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
             tool("Editing", "Note length", ticks(&LENGTHS, s.length), false),
             tool("Editing", "Note velocity", s.velocity, false),
@@ -750,6 +760,7 @@ impl Studio {
             (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),
             (_, "Double-click track") => self.prefer(|s| s.on_track.step(d)),
+            (_, "Playing slots") => self.prefer(|s| s.edits.step(d)),
             (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
             (_, "Note length") => {
                 self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))

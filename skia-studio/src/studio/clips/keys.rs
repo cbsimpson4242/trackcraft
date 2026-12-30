@@ -60,6 +60,17 @@ pub(super) fn slots(r: &mut Rows) {
     r.add("launcher.unlink", &["K"], "Make slot unique", "Give the clip in this slot notes of its own", Run::Call(Studio::slot_unlink))
         .when(|a| a.slot_refusal(true).or(busy(a)));
 
+    // From wherever the clip is being worked on.
+    r.section("Clip launcher: play again", Context::Global, 0);
+    r.add("launcher.again", &[], "Start playing clip again", "Start the clip that plays from a slot of this track once more, at its next launch point", Run::Call(|a| a.again(false, false)))
+        .when(|a| a.again_refusal(false));
+    r.add("launcher.again-now", &[], "Start playing clip again at once", "The same without waiting for the launch point", Run::Call(|a| a.again(false, true)))
+        .when(|a| a.again_refusal(false));
+    r.add("launcher.again-cursor", &[], "Start playing clip at the cursor", "Start the clip that plays again where the cursor of its open editor is, at its next launch point", Run::Call(|a| a.again(true, false)))
+        .when(|a| a.again_refusal(true));
+    r.add("launcher.again-cursor-now", &[], "Start playing clip at the cursor at once", "The same without waiting for the launch point", Run::Call(|a| a.again(true, true)))
+        .when(|a| a.again_refusal(true));
+
     r.section("Notes: clips", Context::Notes, 0);
     r.add("notes.next-clip", &["Ctrl+Alt+Page Down"], "Next clip in piano roll", "Open the clip that comes next on this track, or the next slot", Run::Call(|a| a.roll_clip_step(1)))
         .when(|a| a.roll_clip_refusal(1));

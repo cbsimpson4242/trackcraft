@@ -5,6 +5,8 @@ use super::*;
 use crate::session::folders::Row;
 use crate::studio::launch::{Knob, Layout, Live, Now, Part};
 
+#[path = "launcher/comp.rs"]
+mod comp;
 #[path = "launcher/groups.rs"]
 mod groups;
 
@@ -15,7 +17,7 @@ const PALETTE: [u32; 12] = [
 const REC: u32 = TAPE;
 
 /// Key list, shown over the grid. Mirrors `grid_key`.
-const KEYS: [roll::Line; 35] = [
+const KEYS: [roll::Line; 36] = [
     (
         &[
             "launcher.previous",
@@ -55,6 +57,10 @@ const KEYS: [roll::Line; 35] = [
     (
         &["launcher.record", "launcher.record-take"],
         "Record all armed, or a take",
+    ),
+    (
+        &["launcher.takes", "launcher.mark"],
+        "Takes of the slot, mark one",
     ),
     (&["launcher.overdub"], "Overdub notes"),
     (&["transport.play"], "Start or end"),
@@ -177,7 +183,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         return;
     }
     let scenes = s.scene_count();
-    let area = (12., y + 6., w - 24., h - 10.);
+    let under = comp::room(v, h);
+    let area = (12., y + 6., w - 24., h - 10. - under);
     let lines = s.outline(false);
     let l = Layout::new(area, lines.len(), scenes);
     put(d, Part::Area, area.0, area.1, area.2, area.3);
@@ -219,6 +226,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     bars_of(d, v, &l, (left, scenes), (top, lines.len()));
     chips(d, v, &l);
+    if under > 0. {
+        comp::draw(d, v, (12., y + h - under, w - 24., under - 4.));
+    }
     ghost(d, v, w);
 }
 
@@ -382,7 +392,10 @@ fn label(d: &mut Draw<'_>, v: &View<'_>, i: usize, x: f32, y: f32, h: f32) {
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 11., room);
     // Names what the track follows, so a colour is never the only signal.
     let state = match live.sounding(i) {
-        Some(j) => format!("Scene {}", j + 1),
+        Some(j) => match live.count(i).and_then(|c| Some((c.round, c.of?))) {
+            Some((round, of)) => format!("Scene {}, {round} of {of}", j + 1),
+            None => format!("Scene {}", j + 1),
+        },
         None if owned => "Stopped".into(),
         None => "Arrangement".into(),
     };
@@ -444,10 +457,26 @@ fn slot(
         frame(d, REC, mix(WELL, REC, if going { 0.3 } else { 0.1 }));
         mark(d, now, x + 11., cy, REC);
         let long = bars_long(v, live.recorded(), live.now);
-        let texts = if going {
+        let texts = if let Some((c, part)) = live.taken(i, j) {
+            // Which round it is in, over a rail that shows how far.
+            let (l, r) = (sx + 4., sx + sw - 4.);
+            let rail = d.py(y + h - 4.);
+            d.rect(l, rail, r - l, 2., 0., mix(WELL, REC, 0.5));
+            d.rect(l, rail, (d.px(l + (r - l) * part as f32) - l).max(0.), 2., 0., TEXT);
+            match c.of {
+                Some(of) => [
+                    format!("Rec round {} of {of}", c.round),
+                    format!("Rec {}/{of}", c.round),
+                ],
+                None => [format!("Rec round {}", c.round), format!("Rec {}", c.round)],
+            }
+        } else if going {
             [format!("Rec {long} bars"), format!("Rec {long}")]
         } else {
-            ["Rec soon".into(), "Soon".into()]
+            match live.told(i, j) {
+                Some([long, short]) => [format!("Rec {long}"), format!("Rec {short}")],
+                None => ["Rec soon".into(), "Soon".into()],
+            }
         };
         say(d, &texts, x + 21., cy, w - 26., TEXT);
         ring(d);
@@ -551,6 +580,9 @@ fn slot(
         }
     }
     if tall {
+        // How far it is stands at the end of the line, where it never moves
+        // whatever is written before it.
+        let r = r - turn(d, live.told(i, j), l, r, y + 8.5, ink);
         let n = bars_long(v, c.len, c.start);
         let word = match now {
             Now::Queued => "Queued",
@@ -581,6 +613,27 @@ fn slot(
         say(d, &texts, l + own, y + 8.5, r - l - own, ink);
     }
     ring(d);
+}
+/// Which round a clip is in or when it begins, right-aligned. Returns the room
+/// that this takes from whatever else is on the line.
+fn turn(
+    d: &mut Draw<'_>,
+    texts: Option<[String; 2]>,
+    l: f32,
+    r: f32,
+    y: f32,
+    c: u32,
+) -> f32 {
+    let Some(texts) = texts else { return 0. };
+    // Some of the name has to stay readable beside a longer text.
+    let most = [(r - l) * 0.62, r - l];
+    let all = texts.iter().zip(most);
+    let found = all
+        .map(|(t, most)| (t, d.measure_bold(t, 9.), most))
+        .find(|(_, w, most)| w <= most);
+    let Some((text, w, _)) = found else { return 0. };
+    d.bold(r - w, y, 9., text, c);
+    w + 5.
 }
 /// The longest text that fits, or the last one shortened.
 fn say(d: &mut Draw<'_>, texts: &[String], x: f32, y: f32, room: f32, c: u32) {
@@ -744,7 +797,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             return String::new();
         };
         let does = match (live.state(i, j), t.lane.slot(j)) {
-            (Now::Armed, _) => "waits for its first bar, click to cancel".into(),
+            (Now::Armed, _) => match live.told_fully(i, j) {
+                Some(turn) => format!("{turn}, click to cancel"),
+                None => "waits for its first bar, click to cancel".into(),
+            },
             (Now::Recording, _) => "recording, click to end and loop it".into(),
             (now, Some(c)) => {
                 let mode = match c.cue().mode {
@@ -755,6 +811,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 let is = match now {
                     Now::Idle => String::new(),
                     now => format!("{now:?}, ").to_lowercase(),
+                };
+                let is = match live.told_fully(i, j) {
+                    Some(turn) => format!("{is}{turn}, "),
+                    None => is,
                 };
                 format!("{is}{mode}, drag to move, right-click for settings")
             }
@@ -782,6 +842,8 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
         Part::More(_) => "More settings. Tab goes through all of them".into(),
         Part::Turn(_) => "Scroll through the scenes".into(),
         Part::Across | Part::Down => "Drag to scroll".into(),
+        Part::Comp(p) => takes::describe(p).into(),
+        Part::Lanes => "The takes of the chosen slot".into(),
         Part::Help => "Close this list".into(),
         Part::Area => String::new(),
         Part::Chip(k) => live.chips.get(k).map_or(String::new(), |c| {
@@ -818,8 +880,15 @@ fn about(knob: Knob, live: &Live) -> &'static str {
         Knob::Take => "Record into this slot from the next launch point",
         Knob::Global => "Where launches wait for, unless a clip says otherwise",
         Knob::TakeBars => "Length of a recording. An open end stops on the next launch",
+        Knob::Rounds => "How often a recording goes round. Every round is kept as a take",
+        Knob::Keeps => "The last round plays on, or the one with the most marks",
+        Knob::Mark if live.taping() => "How good this round is. Right after a round, how good that was",
+        Knob::Mark => "How good the take is that plays in this slot",
+        Knob::Comp => "Show the takes of this slot below the grid, to make a comp of them",
         Knob::Overdub if live.overdubbing() => "Notes you play join the clip",
         Knob::Overdub => "Add notes to a playing note clip",
+        Knob::Edits => "When edits of a clip that plays from a slot are heard",
+        Knob::Again => "Start the clip that plays here again. A right click does not wait",
         Knob::Print => "Write the performance into the arrangement when it stops",
     }
 }

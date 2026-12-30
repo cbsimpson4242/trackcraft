@@ -464,6 +464,14 @@ impl Notes {
             }
         }
     }
+    /// Take the notes that came last at once, and not with the next block.
+    pub fn settle(&mut self, at: u64) {
+        if let Some(live) = &mut self.live {
+            if let Some(next) = live.next.take() {
+                live.replace(*next, at + EPOCH);
+            }
+        }
+    }
     /// Play an arrangement clip from its source frame `offset` on. `shift` is
     /// how far the performance is ahead of the timeline.
     pub fn clip(&mut self, c: &Clip, start: u64, stop: u64, offset: u64, shift: u64) -> Result<()> {

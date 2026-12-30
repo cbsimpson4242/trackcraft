@@ -299,6 +299,7 @@ impl Studio {
                 let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
                 let mut c = Card::new(Role::ListItem, name, rooms);
                 c.chosen = self.live.head && self.live.folder == Some(id) && self.live.slot == j;
+                c.about = self.live.read_first(all.clone(), j).unwrap_or_default();
                 c.about = say::name(&workspace::said(v, Grid(part)));
                 c
             }

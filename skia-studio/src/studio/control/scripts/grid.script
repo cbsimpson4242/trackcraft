@@ -12,6 +12,7 @@ setting from_project = on "Key of the project"
 setting own_root = 0 from 0 to 11 "Root without it"
 setting own_scale = "Minor" "Scale without it"
 setting lean = on "Pressure plays"
+setting count_down = off "White on the last beat of a wait"
 
 # Pads are counted from the top left, as they are read.
 function column(n)
@@ -109,9 +110,20 @@ function clip_light(state, color)
   end
   return state
 end
+# A pad that waits turns white for the last beat before its clip begins or ends.
+function pad_light(x, y)
+  let state = grid.cell[x][y].state
+  if count_down and (state == "queued" or state == "stopping")
+    let left = grid.cell[x][y].wait
+    if left != none and left <= 1
+      return "white"
+    end
+  end
+  return clip_light(state, grid.cell[x][y].color)
+end
 mode clips
   bind square[i] to grid.cell[column(i)][row(i)].press
-  show square[i] = clip_light(grid.cell[column(i)][row(i)].state, grid.cell[column(i)][row(i)].color)
+  show square[i] = pad_light(column(i), row(i))
   on up_key pressed(v)
     grid.move(0, -1)
   end

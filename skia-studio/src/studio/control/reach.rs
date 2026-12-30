@@ -22,6 +22,8 @@ use std::{fmt::Write as _, rc::Rc};
 mod more;
 #[path = "reach/remotes.rs"]
 mod remotes;
+#[path = "reach/turns.rs"]
+mod turns;
 
 /// Tracks of a bank, and of the window on the launcher, at first.
 const BANK: usize = 8;
@@ -606,6 +608,9 @@ impl<'a> Reach<'a> {
             (Spot::Knob | Spot::Remote(_), _) => session::control::SLOTS,
             (Spot::Bus(_), _) => s.routing.buses.len(),
             (Spot::ColumnStop | Spot::ColumnBusy, _) => self.c.extent.0,
+            (Spot::ColumnClip | Spot::ColumnTurn(_), _) => self.c.extent.0,
+            (Spot::CellTurn(_), 0) => self.c.extent.0,
+            (Spot::CellTurn(_), _) => self.c.extent.1,
             (Spot::SceneLaunch | Spot::SceneName | Spot::SceneState, _) => self.c.extent.1,
             (Spot::CellState | Spot::CellName | Spot::CellColor, 0) => self.c.extent.0,
             (Spot::CellPress | Spot::CellDo(_), 0) => self.c.extent.0,
@@ -1140,6 +1145,12 @@ impl World for Reach<'_> {
                     }),
                 }
             }
+            Spot::CellTurn(what) => {
+                let (i, j) = self.cell(at)?;
+                self.cell_turn(i, j, what)
+            }
+            Spot::ColumnTurn(what) => self.column_turn(self.c.grid.0 + Self::nth(at, 0)?, what),
+            Spot::ColumnClip => self.column_clip(self.c.grid.0 + Self::nth(at, 0)?),
             Spot::Scenes => s.scene_count().into(),
             Spot::SceneName => {
                 let j = self.c.grid.1 + Self::nth(at, 0)?;

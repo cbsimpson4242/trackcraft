@@ -1680,6 +1680,9 @@ fn recording(r: &mut Rows) {
     r.add("takes.fine-right", &["Ctrl+Shift+Right"], "Boundary 1 ms right", "Move the start of this region by a millisecond", Call(|a| a.lanes_shift(1, true))).repeats();
     r.add("takes.fade-longer", &["]"], "Longer crossfades", "Fade longer from one take to the next", Call(|a| a.lanes_fade(1)));
     r.add("takes.fade-shorter", &["["], "Shorter crossfades", "Fade shorter from one take to the next", Call(|a| a.lanes_fade(-1)));
+    r.add("takes.mark", &["K"], "Mark take", "Say how good the chosen take is, with up to three marks. After the third there is none", Call(|a| a.lanes_mark(1)));
+    r.add("takes.unmark", &["Shift+K"], "Lower mark of take", "Take one mark away from the chosen take", Call(|a| a.lanes_mark(-1)));
+    r.add("takes.best", &[], "Use best take", "Let the take with the most marks play all through the clip, the later one among equals", Call(Studio::lanes_best));
     r.add("takes.remove", &["Delete", "Backspace"], "Remove take", "Take the chosen take away. Its regions go to the one above", Call(Studio::lanes_remove));
     r.add("takes.flatten", &["W"], "Flatten comp", "Keep what the comp plays and let go of its takes. Notes let go of them the second time", Call(Studio::lanes_flatten));
     r.add("takes.leave", &["Esc"], "Leave take lanes", "Drop a drag, or give the keys back to the arrangement", Call(Studio::lanes_leave));
@@ -1717,6 +1720,11 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.arm", &["A"], "Arm track for slots", "Let empty slots of this track record", G(Clips::Arm)).loose(SHIFT);
     r.add("launcher.record", &["T"], "Record into slots", "Record into this scene, or the next free slot, on every armed track. Again to finish", G(Clips::Record(false)));
     r.add("launcher.record-take", &["Shift+T"], "Record another take", "Record over the clips of this scene on every armed track. The old takes stay", G(Clips::Record(true)));
+    r.add("launcher.mark", &["J"], "Mark round or take", "Say how good the round is that is being recorded, or the take that plays in this slot. After three marks there is none", Run::Call(|a| a.take_mark(1)))
+        .when(|a| a.mark_refusal());
+    r.add("launcher.best", &[], "Use best take in slot", "Let the take with the most marks play in this slot", Run::Call(Studio::take_best))
+        .when(|a| a.slot_lanes_refusal());
+    r.add("launcher.takes", &["V"], "Takes of this slot", "Show the takes of this slot in lanes below the grid and give them the keys, or hide them", Run::Call(Studio::slot_lanes_toggle));
     r.add("launcher.overdub", &["O"], "Overdub notes", "Add the notes you play to the note clip that is playing, or stop adding", G(Clips::Overdub)).loose(SHIFT);
 
     r.section("Clip launcher: edit", here, 0);
@@ -1760,7 +1768,7 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 21] = [
+const KNOBS: [Setting; 24] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
@@ -1781,6 +1789,9 @@ const KNOBS: [Setting; 21] = [
     ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),
     ("launcher.set.record-for", Some("launcher.set.record-for.lower"), Knob::TakeBars, "Slot recording length", "Length of a recording. An open end stops on the next launch"),
+    ("launcher.set.rounds", Some("launcher.set.rounds.lower"), Knob::Rounds, "Rounds of a slot recording", "How often a recording goes round. Every round is kept as a take"),
+    ("launcher.set.then-play", None, Knob::Keeps, "Take that plays after recording", "The last round plays on, or the one with the most marks"),
+    ("launcher.set.edits", None, Knob::Edits, "Edits of playing slots", "Hear edits of a clip that plays from a slot at once, or from its next round on"),
     ("launcher.set.print", None, Knob::Print, "Print performance on stop", "Write the performance into the arrangement when it stops"),
 ];
 /// Keys of the automation page. What each does is in `envelope.rs`, and so
@@ -2622,6 +2633,9 @@ impl Studio {
             true if self.carried_focused() => (Some(Context::Carried), None),
             shown => (None, shown.then_some(Context::Carried)),
         };
+        // And so do the takes of a slot, before the grid that they lie under.
+        let takes = own == Some(Context::Launcher) && self.slot_lanes_ready();
+        let mine = mine.chain(takes.then_some(Context::Takes));
         let mine = mine.chain(shape).chain(first).chain(before);
         let mine = mine.chain(own).chain(after).chain(then);
         mine.chain(sheet)
@@ -3378,6 +3392,9 @@ fn knob_action(knob: Knob) -> Option<usize> {
         Knob::PinClip => Some(Clips::Pin),
         Knob::Take => Some(Clips::Enter(false)),
         Knob::Overdub => Some(Clips::Overdub),
+        Knob::Again => return registry().find("launcher.again"),
+        Knob::Mark => return registry().find("launcher.mark"),
+        Knob::Comp => return registry().find("launcher.takes"),
         _ => None,
     };
     registry().list.iter().position(|c| match c.run {

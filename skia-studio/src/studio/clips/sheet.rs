@@ -207,6 +207,12 @@ impl Studio {
         t.content(place).ok()
     }
 
+    /// The source frame of a clip at the note cursor.
+    pub(in crate::studio) fn roll_cursor_in(&self, t: &Track, c: &Clip) -> u64 {
+        let groove = self.now.session.play.groove_of(t, c);
+        let time = Clock::new(t, u32::MAX).with(groove, c);
+        time.frame(f64::from(self.midi.roll.cursor.0))
+    }
     /// Bring the roll up to date with the selected track, clip and playhead.
     pub(in crate::studio) fn roll_sync(&mut self) {
         self.sheet_ready();

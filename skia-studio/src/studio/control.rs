@@ -34,6 +34,8 @@ pub mod pages;
 #[cfg(test)]
 #[path = "control/place_tests.rs"]
 mod place_tests;
+#[cfg(test)]
+pub(super) use place_tests::read_at;
 #[path = "control/places.rs"]
 pub mod places;
 #[path = "control/ports.rs"]

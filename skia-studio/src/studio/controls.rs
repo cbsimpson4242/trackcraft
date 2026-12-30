@@ -562,6 +562,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing", "Sync", "=", "@go.sync"),
             ("Editing", "Double-click clip", "goes back one", "What a double-click on a clip of the arrangement does"),
             ("Editing", "Double-click track", "goes back one", "What a double-click on the name of a track does"),
+            ("Editing", "Playing slots", "goes back one", "Whether edits of a clip that plays from a slot are heard at once or from its next round on"),
             ("Editing", "Note grid", "goes back one", "Grid of the piano roll"),
             ("Editing", "Note length", "goes back one", "Length of a note that is added with a click"),
             ("Editing", "Note velocity", "", "Velocity of new notes"),

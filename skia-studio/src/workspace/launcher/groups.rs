@@ -159,6 +159,17 @@ pub(super) fn scene(
             mark(d, now, x + 11., cy, ink);
         }
         let n = filled.len();
+        // The tracks of one key begin together, unless clips have a grid of
+        // their own. Then it tells of the first one.
+        let first = filled.iter().filter(|i| live.state(**i, j) == now);
+        let first = first.min_by(|a, b| {
+            let until = |i: &usize| live.until(*i, j).unwrap_or(f64::MAX);
+            until(a).total_cmp(&until(b))
+        });
+        let turn = match now {
+            Now::Queued | Now::Stopping => first.and_then(|i| live.told(*i, j)),
+            _ => None,
+        };
         let word = match now {
             Now::Queued => "Queued".to_string(),
             Now::Stopping => "Stopping".into(),
@@ -170,7 +181,11 @@ pub(super) fn scene(
         } else {
             word[..4].into()
         };
-        say(d, &[word, short], x + 21., cy, w - 26., ink);
+        let texts = match turn {
+            Some([long, _]) => [format!("{word} {long}"), long],
+            None => [word, short],
+        };
+        say(d, &texts, x + 21., cy, w - 26., ink);
         if tall && !filled.is_empty() {
             // One mark for every clip, in the colour that it has below.
             let room = w - 12.;

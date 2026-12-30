@@ -3,6 +3,7 @@
 //! own track, so its audio or notes live in that track's media like any other
 //! clip. Everything here is plain data and arithmetic: the engine, the editor
 //! and the printed arrangement share it, so they agree on every frame.
+use super::takes::rounds::{Plays, Rounds};
 use super::{
     notefx::{Part, Plan, Song, Turn},
     *,
@@ -11,6 +12,9 @@ use crate::audio::{automation, Launch};
 use std::{
     borrow::Cow,
 };
+
+#[allow(dead_code)] // Classic shows no rounds.
+pub mod rounds;
 
 /// Scenes a project shows until some are added or removed.
 pub const SCENES: usize = 16;
@@ -292,6 +296,11 @@ pub struct Launcher {
     pub quantum: Option<Quantum>,
     /// Bars a slot records. Zero records until the next launch.
     pub take_bars: u8,
+    /// How often it goes round, and which round plays on.
+    #[serde(skip_serializing_if = "Rounds::is_one")]
+    pub rounds: Rounds,
+    #[serde(skip_serializing_if = "Plays::is_last")]
+    pub plays: Plays,
     /// What every random choice follows from, so that it comes out the same
     /// each time.
     #[serde(skip_serializing_if = "follow::unseeded")]
@@ -304,6 +313,7 @@ impl Launcher {
     pub(super) fn valid(&self) -> bool {
         self.scenes.len() <= MAX_SCENES
             && self.take_bars <= 64
+            && self.rounds.valid()
             && self.scenes.iter().all(|s| {
                 s.name.chars().count() <= MAX_NAME
                     && s.color <= MAX_COLOR
