@@ -202,8 +202,8 @@ impl Calibration {
             Stage::Listen { player, _plug } => {
                 ensure!(!player.failed.load(Relaxed), "The output was lost");
                 let place = || {
-                    let ear = self.line.zero()? as i64 + self.drain.began()? as i64;
-                    Some(player.born()? as i64 - self.rig.health().gap()? - ear)
+                    let ear = self.line.zero()? + self.drain.began()? as i64;
+                    Some(player.born()? - self.rig.health().gap()? - ear)
                 };
                 let end = (STEP * self.row.len() as f64 * rate) as i64;
                 match place() {
