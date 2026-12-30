@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::super::{shell_tests::*, *};
-use super::{Key, Lane, Level, Part, Slot, Spot};
+use super::{add_send, Key, Lane, Level, Part, Slot, Spot, MAX_SENDS};
 use crate::audio::{
     automation::Param,
     routing::Output,
@@ -324,5 +324,124 @@ fn hundreds_of_strips_scroll() -> Result<()> {
     find(&a, Volume(3));
     a.mixer_do(Key::Strip(1))?;
     assert_eq!(a.now.track, 4);
+    Ok(())
+}
+
+/// A strip with more than there is room for says so, and all of it is reached
+/// by pointer and keyboard.
+#[test]
+fn a_strip_with_many_sends_shows_them_in_pages() -> Result<()> {
+    let mut a = mixing()?;
+    for n in 0..70 {
+        a.now.session.routing.add(&format!("Return {n}"))?;
+    }
+    keys(&mut a, "Ctrl+Home")?;
+    see(&mut a);
+    for _ in 0..MAX_SENDS {
+        click(&mut a, Strip(Part::AddSend(0)))?;
+        see(&mut a);
+    }
+    let sends = |a: &Studio| a.now.session.tracks[0].lane.routing.sends.len();
+    assert_eq!(sends(&a), MAX_SENDS);
+    let before = steps(&a);
+    let e = click(&mut a, Strip(Part::AddSend(0))).unwrap_err();
+    assert_eq!(e.to_string(), "Up to 64 sends");
+    assert_eq!(key(&mut a, "N").unwrap_err().to_string(), "Up to 64 sends");
+    assert_eq!((sends(&a), steps(&a)), (MAX_SENDS, before));
+    let shown = |a: &Studio| -> Vec<u16> {
+        let all = a.hits.iter().filter_map(|h| match h.action {
+            Strip(Part::Send(0, k)) => Some(k),
+            _ => None,
+        });
+        all.collect()
+    };
+    let more = |a: &Studio| {
+        a.hits.iter().find_map(|h| match h.action {
+            Strip(p @ Part::More(0, true, _)) => Some(Strip(p)),
+            _ => None,
+        })
+    };
+    // The row at the end turns the pages, from the last one to the first.
+    let mut seen = std::collections::BTreeSet::new();
+    let first = shown(&a);
+    for turn in 0..=MAX_SENDS {
+        let now = shown(&a);
+        assert!(!now.is_empty() && now.len() < MAX_SENDS, "{now:?}");
+        assert!(turn == 0 || now != first || seen.len() == MAX_SENDS);
+        seen.extend(now);
+        if seen.len() == MAX_SENDS {
+            break;
+        }
+        let row = more(&a).expect("a row for the rest");
+        click(&mut a, row)?;
+        see(&mut a);
+    }
+    assert_eq!(seen.len(), MAX_SENDS);
+    assert_eq!(steps(&a), before, "Turning a page changes nothing");
+    // The key that goes through the controls passes every send as well.
+    a.mixer.spot = Spot::Volume;
+    let mut passed = std::collections::BTreeSet::new();
+    for _ in 0..MAX_SENDS + 20 {
+        keys(&mut a, "Tab")?;
+        see(&mut a);
+        if let Spot::Send(k) = a.mixer.spot {
+            assert!(shown(&a).contains(&(k as u16)), "send {k} is not in sight");
+            passed.insert(k);
+        }
+    }
+    assert_eq!(passed.len(), MAX_SENDS);
+    // What is far down the list is turned like any other.
+    a.mixer.spot = Spot::Send(MAX_SENDS - 1);
+    keys(&mut a, "Up")?;
+    let send = |a: &Studio| a.now.session.tracks[0].lane.routing.sends[MAX_SENDS - 1];
+    assert!(send(&a).level > 0.5);
+    let last = Param::Send(send(&a).bus);
+    assert_eq!(a.mixer_focused().map(|p| p.1), Some(last));
+    Ok(())
+}
+/// Rows that share little room say how much is out of sight, without lying on
+/// each other.
+#[test]
+fn long_lists_fit_strips_of_every_height() -> Result<()> {
+    let mut a = mixing()?;
+    for n in 0..12 {
+        a.now.session.routing.add(&format!("Return {n}"))?;
+    }
+    for _ in 0..12 {
+        add_send(&mut a.now.session, Lane::Track(0))?;
+    }
+    for height in (420..1000).step_by(20) {
+        for spot in [Spot::Volume, Spot::Send(0), Spot::Send(11), Spot::Insert(0)] {
+            a.mixer.at = 0;
+            a.mixer.spot = spot;
+            look(&mut a, (1160, height));
+            look(&mut a, (1160, height));
+            let rows: Vec<Hit> = a
+                .hits
+                .iter()
+                .filter(|h| {
+                    matches!(
+                        h.action,
+                        Strip(
+                            Part::Send(0, _)
+                                | Part::Insert(0, _)
+                                | Part::More(0, ..)
+                                | Part::AddSend(0)
+                        )
+                    )
+                })
+                .copied()
+                .collect();
+            for (i, x) in rows.iter().enumerate() {
+                for y in &rows[i + 1..] {
+                    let apart = x.x + x.w <= y.x + 0.01
+                        || y.x + y.w <= x.x + 0.01
+                        || x.y + x.h <= y.y + 0.01
+                        || y.y + y.h <= x.y + 0.01;
+                    assert!(apart, "{x:?} and {y:?} at {height}");
+                }
+            }
+        }
+    }
     Ok(())
 }

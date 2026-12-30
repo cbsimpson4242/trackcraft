@@ -73,7 +73,7 @@ impl Deed {
             return Some(Self::Command(id.into()));
         }
         if let Some(n) = name.strip_prefix("track.send.") {
-            let n: u8 = n.parse().ok().filter(|n| (1..=8).contains(n))?;
+            let n: u8 = n.parse().ok().filter(|n| (1..=crate::audio::routing::MAX_SENDS as u8).contains(n))?;
             return Some(Self::Track(Strip::Send(n - 1), i));
         }
         let one = 1;

@@ -49,7 +49,7 @@ use align::Waits;
 pub use edit::{Place, Watched};
 
 pub const MAX_BUSES: usize = 32;
-pub const MAX_SENDS: usize = 16;
+pub const MAX_SENDS: usize = 64;
 pub const MAX_GAIN: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

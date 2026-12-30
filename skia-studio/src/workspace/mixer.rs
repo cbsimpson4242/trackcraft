@@ -29,6 +29,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Send(..) => {
             "Drag for the level, right-click takes it before or after the fader. Alt+click automates"
         }
+        Part::More(..) => "Out of sight here. Click shows the next ones",
         Part::AddSend(_) => "Send this strip to another bus",
         Part::Insert(..) => "Click opens it, drag moves it, right-click switches it",
         Part::Power(..) => "Turn this insert on or off. Shift+click deactivates it",
@@ -66,6 +67,27 @@ fn cost(d: &mut Draw<'_>, x: f32, y: f32, w: f32, load: f32) {
     d.rect(x, y, load.min(1.).sqrt() * w, 2., 0., c);
 }
 
+/// What a list of `all` rows shows on pages of `size`: the first row, how many,
+/// and how many are out of sight. Its pages turn with the focus.
+fn page(all: usize, size: usize, focus: Option<usize>) -> (usize, usize, usize) {
+    if all <= size {
+        return (0, all, 0);
+    }
+    if size == 0 {
+        // There is only room to say so. A click still goes through them.
+        return (focus.map_or(0, |k| (k + 1) % all), 0, all);
+    }
+    let first = focus.unwrap_or(0).min(all - 1) / size * size;
+    let count = size.min(all - first);
+    (first, count, all - count)
+}
+/// The row at the end of a list that is too long. A click turns to its next
+/// page, and from the last one to the first.
+fn more(d: &mut Draw<'_>, v: &View<'_>, a: Action, (x, y, w): (f32, f32, f32), hidden: usize) {
+    let ink = mix(DIM, TEXT, heat(v, a) * 2.);
+    d.text(x + 4., y + 7.5, 10., &format!("{hidden} more"), ink);
+    d.hit(a, x, y - 1., w, LINE);
+}
 /// How the height of the strips is shared out.
 struct Plan {
     y: f32,
@@ -321,22 +343,27 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         return;
     }
     // Inserts and sends.
-    for k in 0..p.inserts {
-        let ly = at + k as f32 * LINE;
-        // One line more than fits says how many are hidden.
-        let hidden = s.inserts.len().saturating_sub(p.inserts);
-        if hidden > 0 && k + 1 == p.inserts {
-            let text = format!("{} more", hidden + 1);
-            d.text(ix + 4., ly + 7.5, 10., &text, DIM);
-            break;
-        }
-        let Some(i) = s.inserts.get(k) else {
-            if k == 0 {
-                d.text(ix + 4., ly + 7.5, 10., "No inserts", DIM);
-            }
-            continue;
-        };
-        let a = part(Part::Insert(id, k as u8));
+    let chosen = |f: fn(Spot) -> Option<usize>| Some(m.spot).filter(|_| main).and_then(f);
+    let there = chosen(|s| match s {
+        Spot::Insert(k) => Some(k),
+        _ => None,
+    });
+    // A list that is too long keeps its last row to say so.
+    let long = s.inserts.len() > p.inserts;
+    let size = p.inserts.saturating_sub(long as usize);
+    let (first, count, hidden) = page(s.inserts.len(), size, there);
+    if hidden > 0 && p.inserts > 0 {
+        let next = (first + count) % s.inserts.len();
+        let a = part(Part::More(id, false, next as u16));
+        let ly = at + (p.inserts - 1) as f32 * LINE;
+        more(d, v, a, (ix, ly, iw), hidden);
+    } else if count == 0 && p.inserts > 0 {
+        d.text(ix + 4., at + 7.5, 10., "No inserts", DIM);
+    }
+    let shown = s.inserts.iter().enumerate().skip(first).take(count);
+    for (k, i) in shown.filter(|_| p.inserts > 0) {
+        let ly = at + (k - first) as f32 * LINE;
+        let a = part(Part::Insert(id, k as u16));
         // Names inside of others step to the right, as far as there is room.
         let step = (i.depth as f32 * 6.).min(iw * 0.3);
         let ink = if i.on && !i.off { TEXT } else { DIM };
@@ -362,7 +389,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             let my = if low { ly + LINE - 2. } else { ly - 1. };
             d.rect(ix, my, iw, 2., 0., HOT);
         }
-        let power = part(Part::Power(id, k as u8));
+        let power = part(Part::Power(id, k as u16));
         let hot = heat(v, power);
         d.circle(ix + 6., ly + 7.5, 4.5, INK);
         d.circle(
@@ -382,37 +409,51 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         d.rect(ix, at, iw, 1., 0., RULE);
         at += 3.;
     }
-    for k in 0..p.sends {
-        let ly = at + k as f32 * LINE;
-        match s.sends.get(k) {
-            Some((_, name, level, pre)) => {
-                let a = part(Part::Send(id, k as u8));
-                let label = match pre {
-                    true => format!("{name} (pre)"),
-                    false => name.clone(),
-                };
-                // The bar is as long as the parameter goes, up to +6 dB.
-                let level = Some(level / 2.);
-                line(
-                    d,
-                    v,
-                    a,
-                    (ix, ly, iw),
-                    &label,
-                    level,
-                    focus(Spot::Send(k)),
-                    TEXT,
-                );
-            }
-            None if k == s.sends.len() => {
-                let a = part(Part::AddSend(id));
-                let hot = heat(v, a);
-                let ink = mix(DIM, TEXT, hot * 2.);
-                d.text(ix + 4., ly + 7.5, 10., "+ Send", ink);
-                d.hit(a, ix, ly - 1., iw, LINE);
-            }
-            None => {}
+    let there = chosen(|s| match s {
+        Spot::Send(k) => Some(k),
+        _ => None,
+    });
+    // The row that adds one comes last. Beside too many it is a small button.
+    let all = s.sends.len();
+    let long = all + 1 > p.sends;
+    let (first, count, hidden) = page(all, p.sends.saturating_sub(1), there);
+    if p.sends > 0 {
+        let row = if long { p.sends - 1 } else { all };
+        let ly = at + row as f32 * LINE;
+        let a = part(Part::AddSend(id));
+        let (text, wide) = if long { ("+", 18.) } else { ("+ Send", iw) };
+        let ink = mix(DIM, TEXT, heat(v, a) * 2.);
+        if long {
+            let next = (first + count) % all;
+            let a = part(Part::More(id, true, next as u16));
+            more(d, v, a, (ix, ly, iw - wide), hidden);
         }
+        let left = ix + iw - wide;
+        d.text(left + 4., ly + 7.5, 10., text, ink);
+        d.hit(a, left, ly - 1., wide, LINE);
+    }
+    for (k, (_, name, level, pre)) in s.sends.iter().enumerate().skip(first).take(count) {
+        if p.sends == 0 {
+            break;
+        }
+        let ly = at + (k - first) as f32 * LINE;
+        let a = part(Part::Send(id, k as u16));
+        let label = match pre {
+            true => format!("{name} (pre)"),
+            false => name.clone(),
+        };
+        // The bar is as long as the parameter goes, up to +6 dB.
+        let level = Some(level / 2.);
+        line(
+            d,
+            v,
+            a,
+            (ix, ly, iw),
+            &label,
+            level,
+            focus(Spot::Send(k)),
+            TEXT,
+        );
     }
     at += p.sends as f32 * LINE;
     if p.routes {

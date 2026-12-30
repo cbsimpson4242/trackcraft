@@ -8,6 +8,7 @@ A strip for every track, folder and bus, and the master at the right. Each has a
 Drag a fader up and down, and right-click it for 0 dB. The number above the meter is the highest peak so far. It turns red once the level went over 0 dB; a click clears it. Inserts are listed from top to bottom in the order in which the sound passes them. Click one to open it, drag it to another place, right-click it to switch it off.
 On the keyboard, <mixer.left> and <mixer.right> choose a strip, <mixer.next-part> goes through its controls, and Up and Down change them.
 Leave some room below 0 dB on the master. A track that is too loud is better turned down before its devices, because a fader comes after them.
+- When a strip has more inserts or sends than there is room for, its last line counts those that are out of sight. Click it to see the next ones, or go through all of them with <mixer.next-part>.
 - The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
 ! go.mixer
 ! mixer.*

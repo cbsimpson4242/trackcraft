@@ -614,6 +614,7 @@ impl Studio {
                 let n = match part {
                     P::Select(n) | P::Volume(n) | P::Pan(n) | P::Mute(n) | P::Solo(n) => n,
                     P::Insert(n, _) | P::Power(n, _) | P::Send(n, _) | P::AddSend(n) => n,
+                    P::More(n, ..) => n,
                     _ => return None,
                 };
                 Some((Target::Channel(owner(n)?.into()), hit))

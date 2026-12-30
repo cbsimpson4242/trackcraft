@@ -679,7 +679,7 @@ impl Studio {
                         let most = self.now.session.tracks.iter();
                         let most = most.map(|t| t.lane.routing.sends.len()).max();
                         let m = self.mackie(u);
-                        m.send = (m.send + 1) % most.unwrap_or(1).clamp(1, 8) as u8;
+                        m.send = (m.send + 1) % most.unwrap_or(1).clamp(1, audio::routing::MAX_SENDS) as u8;
                     }
                     Mode::Device if again => return self.remote_device(1),
                     _ => {}
@@ -813,7 +813,9 @@ impl Studio {
         }
         face.assignment = match m.mode {
             Mode::Pan => "PN".into(),
-            Mode::Send => format!("S{}", m.send + 1),
+            // Two characters is all it has.
+            Mode::Send if m.send < 9 => format!("S{}", m.send + 1),
+            Mode::Send => format!("{:>2}", m.send + 1),
             Mode::Device => {
                 let page = self.remote_page().map_or(0, |p| p.1 + 1);
                 format!("{:>2}", page % 100)
