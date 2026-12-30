@@ -125,6 +125,9 @@ pub struct Start {
     /// found, unless the user chose something meanwhile.
     first: bool,
     seek: Option<PathBuf>,
+    /// The user went to what is chosen. Else the search has the focus of a
+    /// screen reader, whatever comes and goes below it.
+    pub(super) own: bool,
 }
 impl Start {
     /// It goes on with another project.
@@ -178,6 +181,7 @@ impl Studio {
         self.front.text.clear();
         self.front.top = 0;
         (self.front.first, self.front.seek) = (true, None);
+        self.front.own = false;
         self.start_look();
         self.stock_look();
         self.start_fill();
@@ -381,6 +385,7 @@ impl Studio {
     /// The best result is chosen while the search is typed.
     fn start_searched(&mut self) {
         self.start_chosen();
+        self.front.own = false;
         self.front.at = Some(At::Row(0));
         self.front.top = 0;
         self.start_fill();
@@ -397,6 +402,7 @@ impl Studio {
     /// The user chose something, so nothing is chosen for them any more.
     fn start_chosen(&mut self) {
         (self.front.first, self.front.seek) = (false, None);
+        self.front.own = true;
     }
     pub(super) fn start_press(&mut self, part: Part) -> Result<()> {
         let row = |a: &Self, n: u16| At::Row(a.front.top + n as usize);

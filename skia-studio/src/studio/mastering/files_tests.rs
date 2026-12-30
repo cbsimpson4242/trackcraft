@@ -164,15 +164,15 @@ fn a_clash_stops_the_export_and_a_take_goes_on() -> Result<()> {
 fn parts_of_the_song_become_files() -> Result<()> {
     let (_dir, mut a) = room()?;
     let end = a.now.session.end();
-    let value = |a: &Studio| a.mastering_tools()[21].value.clone();
+    let value = |a: &Studio| a.mastering_tools()[23].value.clone();
     assert_eq!(value(&a), "Page range");
-    a.mastering_tool(21, -1)?;
+    a.mastering_tool(23, -1)?;
     // Without markers it says so, and stays chosen.
     assert_eq!(a.mastering.settings.which, Which::Named);
     assert!(a.status.contains("Put markers"), "{}", a.status);
     assert!(a.action(Export).is_err());
     markers(&mut a)?;
-    a.mastering_tool(21, -1)?;
+    a.mastering_tool(23, -1)?;
     assert!(a.status.contains("4 files"), "{}", a.status);
     // Together they are the song, in this order and without a gap.
     a.action(Export)?;
@@ -204,7 +204,7 @@ fn parts_of_the_song_become_files() -> Result<()> {
     finish(&mut a)?;
     assert!(frames(&a, "All.wav")? == all);
     // Those with a name only. Two verses need more than their name.
-    a.mastering_tool(21, -1)?;
+    a.mastering_tool(23, -1)?;
     a.shelf.settings.export.files = "{marker}".into();
     let why = a.action(Export).unwrap_err().to_string();
     assert!(
@@ -267,8 +267,8 @@ fn tags_belong_to_the_project_and_go_into_the_file() -> Result<()> {
     let plain = fs::read(a.place("Skia")?.join("01.flac"))?;
     let has = |data: &[u8], text: &str| data.windows(text.len()).any(|w| w == text.as_bytes());
     assert!(!has(&plain, "TITLE=") && !has(&plain, "ARTIST="));
-    assert_eq!(a.mastering_tools()[23].value, "Nothing filled in");
-    a.mastering_tool(23, 1)?;
+    assert_eq!(a.mastering_tools()[25].value, "Nothing filled in");
+    a.mastering_tool(25, 1)?;
     let purpose = &a.desk.dialog.as_ref().unwrap().purpose;
     assert_eq!(*purpose, Purpose::Tags);
     assert!(shown(&a)[0].0.contains("Fill in one"));
@@ -284,7 +284,7 @@ fn tags_belong_to_the_project_and_go_into_the_file() -> Result<()> {
     assert_eq!((&*i.title, &*i.author), ("Night", "Somebody"));
     assert_eq!((&*i.album, &*i.year), ("Days", "2031"));
     assert_eq!(a.undo.len(), undo + 1, "one step");
-    assert_eq!(a.mastering_tools()[23].value, "4 filled in");
+    assert_eq!(a.mastering_tools()[25].value, "4 filled in");
     a.action(Export)?;
     finish(&mut a)?;
     let full = fs::read(a.place("Skia")?.join("02.flac"))?;
@@ -298,7 +298,7 @@ fn tags_belong_to_the_project_and_go_into_the_file() -> Result<()> {
     assert_eq!(shown(&a)[0].0, "Files get no tags");
     a.dialog_step(Step::Accept)?;
     assert_eq!(a.undo.len(), undo + 1, "the texts are the same");
-    assert_eq!(a.mastering_tools()[23].value, "Off");
+    assert_eq!(a.mastering_tools()[25].value, "Off");
     a.action(Export)?;
     finish(&mut a)?;
     assert!(fs::read(a.place("Skia")?.join("03.flac"))? == plain);

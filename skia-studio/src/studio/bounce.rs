@@ -1017,8 +1017,8 @@ impl Studio {
             10 => self.consolidate()?,
             11..=13 => self.mastering_tool(k - 7, d)?,
             14 => self.bounce_folder_ask(),
-            15 | 16 => self.master_tool(k - 15)?,
-            k => self.split_row(k - 17, d)?,
+            15..=17 => self.master_tool(k - 15)?,
+            k => self.split_row(k - 18, d)?,
         }
         Ok(())
     }

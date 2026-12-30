@@ -128,8 +128,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     if all > room {
         let shown = room / all;
         let from = (0..first).map(height).sum::<f32>() / all;
-        d.rect(w - 4., top, 3., room, 1., WELL);
-        d.rect(w - 4., top + from * room, 3., shown * room, 1., FAINT);
+        // Up to the edge: a gap between them would be another line.
+        d.rect(w - 3., top, 3., room, 1., WELL);
+        d.rect(w - 3., top + from * room, 3., shown * room, 1., FAINT);
     }
     // For a finger it leaves the way free to what lies above.
     let (wide, above) = (room::or(6., 34.), room::or(0., 40.));

@@ -187,10 +187,10 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         look(&mut a, size);
         let mut groups: Vec<&str> = a.panel.tools.iter().map(|t| t.group).collect();
         groups.dedup();
-        let want = ["Look", "Saving", "Library", "Audio", "Playing", "Projects"];
+        let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
         assert_eq!(
             groups,
-            [&want[..], &["Editing", "Screen reader", "Playing notes", "Help", "Displays"]].concat()
+            [&want[..], &["Screen reader", "Playing notes", "Help", "Displays"]].concat()
         );
         // Whole names, and values that are not cut.
         audit::begin();

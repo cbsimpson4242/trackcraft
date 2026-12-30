@@ -136,6 +136,8 @@ pub struct Stock {
     /// The keys go to this one as soon as it is there.
     seek: Option<PathBuf>,
     back: Option<Tab>,
+    /// The user went to what is chosen, as on the start page.
+    pub(super) own: bool,
 }
 impl Stock {
     pub fn moved_on(&mut self) {
@@ -205,6 +207,7 @@ impl Studio {
         self.stock.text.clear();
         self.stock.at = At::Card(0);
         self.stock.top = 0;
+        self.stock.own = false;
         // They begin where new projects do now.
         let own = self.shelf.settings.template.as_ref();
         let dir = self.place("Templates")?;
@@ -294,7 +297,7 @@ impl Studio {
     }
     fn stock_searched(&mut self) {
         let s = &mut self.stock;
-        (s.seek, s.top) = (None, 0);
+        (s.seek, s.top, s.own) = (None, 0, false);
         s.at = At::Card(0);
         self.stock_fill();
         let s = &mut self.stock;
@@ -337,14 +340,14 @@ impl Studio {
         let Some(at) = self.stock_at(part) else {
             return;
         };
-        self.stock.seek = None;
+        (self.stock.seek, self.stock.own) = (None, true);
         self.stock.at = at;
         self.stock.settle();
         self.stock_say();
     }
     /// The keys go there and nothing else happens.
     pub(super) fn stock_go(&mut self, at: At) {
-        self.stock.seek = None;
+        (self.stock.seek, self.stock.own) = (None, true);
         self.stock.at = at;
         self.stock.settle();
         self.stock_say();
@@ -406,6 +409,7 @@ impl Studio {
     }
     pub(super) fn stock_key(&mut self, k: Key) -> Result<()> {
         ensure!(self.stock_shown(), "Open the templates page first");
+        self.stock.own = true;
         let (across, rows, under) = self.stock.room.get();
         let across = across.max(1) as i32;
         let step = |at: At, d: i32, down: i32| match at {

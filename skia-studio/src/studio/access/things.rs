@@ -38,8 +38,10 @@ impl Search {
 }
 
 impl Studio {
-    /// Whether the rows of a list have the keys, or the field above it.
-    pub(super) fn on_rows(&self, which: &'static str, text: &str, at: usize) -> bool {
+    /// Whether the rows of a list have the keys, or the field above it. Only
+    /// what is the user's `own` choice leads from the field to the rows, not
+    /// what was chosen for them while a list was filled.
+    pub(super) fn on_rows(&self, which: &'static str, text: &str, at: usize, own: bool) -> bool {
         let mut all = self.access.search.borrow_mut();
         let i = all
             .iter()
@@ -55,14 +57,14 @@ impl Studio {
             });
         let kept = &mut all[i];
         match kept.text == text {
-            true => kept.rows |= kept.at != at,
+            true => kept.rows = own && (kept.rows || kept.at != at),
             false => (kept.text, kept.rows) = (text.into(), false),
         }
         (kept.at, kept.seen) = (at, true);
         kept.rows
     }
     pub(super) fn searched(&self, which: &'static str, text: &str, at: usize, count: usize) -> Focus {
-        match count > 0 && self.on_rows(which, text, at) {
+        match count > 0 && self.on_rows(which, text, at, true) {
             true => Focus::Key(format!("{which} {at}")),
             false => Focus::Key(format!("{which} search")),
         }

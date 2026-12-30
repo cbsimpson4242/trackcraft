@@ -60,14 +60,17 @@ pub(in crate::audio::sound) const SPECS: &[Spec] = &[
     pick("8 Sends", KINDS, 0),
     number("8 Number", 1.),
 ];
+/// The last controller of a channel. Those above it are for the modes of the
+/// receiver, not for its sound.
+pub const CONTROLLERS: u16 = 119;
+/// The last pair. The upper half of a pair has a number of its own.
+pub const PAIRS: u16 = 31;
 /// What a slot is set to, and the highest number that this can have.
 fn sort(p: &[f32], slot: usize) -> (usize, u16) {
     let kind = kit::choice(p[HEAD + slot * EACH]);
     let most = match kind {
-        // Those above are for the modes of the receiver, not for its sound.
-        1 => 119,
-        // The upper half of a pair has a number of its own.
-        2 => 31,
+        1 => CONTROLLERS,
+        2 => PAIRS,
         3 | 4 => 16_383,
         _ => 0,
     };

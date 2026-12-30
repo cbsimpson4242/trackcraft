@@ -254,6 +254,7 @@ impl Default for Operators {
 }
 impl Operators {
     pub const MAX_REPEATS: u8 = 32;
+    pub const MAX_CYCLES: u8 = 8;
     /// Most attacks that a rate makes. The last of them lasts to the end.
     pub const MAX_RATED: u16 = 256;
     pub fn is_default(&self) -> bool {
@@ -269,7 +270,7 @@ impl Operators {
             && (1..=Self::MAX_REPEATS).contains(&self.repeats)
             && self.curve.unsigned_abs() <= 100
             && self.ramp.unsigned_abs() <= 100
-            && (1..=8).contains(&self.cycles)
+            && (1..=Self::MAX_CYCLES).contains(&self.cycles)
             && (self.rate == 0 || RATES.iter().any(|r| r.0 == self.rate as u32))
     }
     /// Whether play number `cycle` is one of the chosen ones.

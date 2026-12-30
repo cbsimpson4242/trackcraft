@@ -47,6 +47,8 @@ fn the_start_page_and_what_it_lists_are_told() {
     let mut l = Look::default();
     l.at(&mut s.a, "the start page");
     l.end();
+    // Nobody went to the project that was chosen once the folders were read.
+    assert_eq!(s.focused().role, "entry");
     let row = s.row("Projects", "Harbour");
     assert!(row.name.contains("3 tracks"), "{}", row.name);
     assert!(row.about.contains("Slow, for strings"), "{}", row.about);
@@ -57,10 +59,10 @@ fn the_start_page_and_what_it_lists_are_told() {
     let row = s.row("Projects", "Anvil");
     assert_eq!(s.find("list", "Projects").children, 1);
     // A reader opens one as a click does.
-    let id = s.a.now.id;
     s.act(&row, "activate");
     s.settle();
-    assert!(s.a.title == "Anvil" && s.a.now.id != id);
+    assert_eq!(s.a.title, "Anvil", "{}", s.a.status);
+    assert_eq!(s.a.now.session.tracks.len(), 3);
     assert!(!s.a.start_shown());
 }
 

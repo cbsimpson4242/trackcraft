@@ -262,6 +262,8 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     if want == f32::NEG_INFINITY {
         return 0.;
     }
+    // The settings are not worked with for long, and get a row of it.
+    let least = if want == -SETTINGS { least - LENT } else { least };
     let most = (h - FOOT - TOP - least).max(DOCK_MIN);
     let want = if want > 0. {
         want
@@ -2094,7 +2096,9 @@ const MANY: usize = 6;
 const LOW: f32 = 23.;
 /// What the settings need above the usual height, so that short cards can
 /// share a column.
-pub const SETTINGS: f32 = 40.;
+pub const SETTINGS: f32 = 61.;
+/// What they may take from the least height of the arrangement for that.
+const LENT: f32 = 22.;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);

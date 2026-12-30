@@ -26,7 +26,7 @@ fn the_steps_of_a_note_effect_are_told_and_used() {
     l.at(&mut s.a, "the step rows");
     l.end();
     let t = s.focused();
-    assert!(t.name.starts_with("Row 1, step 1, Off"), "{t:?}");
+    assert!(t.name.starts_with("Row 1, step 1, 100%"), "{t:?}");
     let list = s.find("list", "Steps of row 1");
     assert_eq!(list.children, device(&s).row_steps(0) as i64);
     // The keys go through them, and what they come to is said.

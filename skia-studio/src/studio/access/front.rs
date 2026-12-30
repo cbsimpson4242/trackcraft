@@ -156,7 +156,7 @@ impl Studio {
             At::Copy(n) => flat(1, n),
             At::Row(n) => flat(2, n),
         };
-        Some(Focus::Key(match self.on_rows("start", &f.text, place) {
+        Some(Focus::Key(match self.on_rows("start", &f.text, place, f.own) {
             true => start_mark(at),
             false => "start search".into(),
         }))
@@ -253,7 +253,7 @@ impl Studio {
             At::Usual(n) => flat(1, n),
             At::Gone(n) => flat(2, n),
         };
-        Some(Focus::Key(match self.on_rows("template", &t.text, place) {
+        Some(Focus::Key(match self.on_rows("template", &t.text, place, t.own) {
             true => stock_mark(t.at),
             false => "template search".into(),
         }))
@@ -325,7 +325,11 @@ impl Studio {
             }
         }
         for (n, name) in [f.action, "Cancel"].into_iter().enumerate() {
-            let b = s.node(&format!("choice {n}"), Role::Button, name);
+            let mut b = s.node(&format!("choice {n}"), Role::Button, name);
+            b.about = match n {
+                0 => format!("Does what this form is for: {}", say::name(&f.title)),
+                _ => "Closes the form and changes nothing".into(),
+            };
             s.put(at, b, Way::Choice(n));
         }
         Focus::Key(match f.at.checked_sub(f.items.len()) {
@@ -345,7 +349,10 @@ impl Studio {
     /// Go to one of these. False if it is something else.
     pub(super) fn front_go(&mut self, way: &Way) -> Result<bool> {
         match *way {
-            Way::Search => self.front_keys(),
+            Way::Search => {
+                self.front_keys();
+                (self.front.own, self.stock.own) = (false, false);
+            }
             Way::Start(at) => {
                 self.front_keys();
                 self.start_go(at);

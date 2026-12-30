@@ -460,6 +460,11 @@ fn modulators_of_a_shared_bus_move_each_part_alike() -> Result<()> {
         if assign(&mut s, main, id, 0, &gain, 0.4).is_err() || s.check_whole().is_err() {
             continue;
         }
+        // A voltage from outside is there once, for all types together.
+        if kind == Mover::VoltIn {
+            assert!(parts(&s, float()).is_err());
+            continue;
+        }
         let told = uneven(&s);
         let (_, sum, _) = parts(&s, float())?;
         assert!(sum.adds_up() || !told.is_empty(), "{kind:?}: {:.1} dB", sum.apart);

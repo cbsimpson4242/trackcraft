@@ -569,6 +569,16 @@ impl Studio {
                 self.shelf.settings.reopen,
             ),
             tool(
+                "Saving",
+                "Start page",
+                if self.shelf.settings.no_start {
+                    "Off"
+                } else {
+                    "On start"
+                },
+                !self.shelf.settings.no_start,
+            ),
+            tool(
                 "Library",
                 "Library folder",
                 Self::folder_text(self.library_folder().as_ref()),
@@ -584,6 +594,15 @@ impl Studio {
                 "Library",
                 "Remove folder",
                 Self::folder_text(s.browser.folders.last()),
+                false,
+            ),
+            tool(
+                "Library",
+                "Project folders",
+                match self.start_folders().len() {
+                    0 => "None".to_string(),
+                    n => n.to_string(),
+                },
                 false,
             ),
             tool(
@@ -637,22 +656,6 @@ impl Studio {
                 self.sync_mark().map_or("Off", |m| m.name),
                 self.sync_mark().is_some(),
             ),
-            tool(
-                "Projects",
-                "Start page",
-                if self.shelf.settings.no_start {
-                    "Off"
-                } else {
-                    "On start"
-                },
-                !self.shelf.settings.no_start,
-            ),
-            tool(
-                "Projects",
-                "Project folders",
-                arrange::count(self.start_folders().len(), "folder"),
-                false,
-            ),
             tool("Editing", "Double-click clip", s.on_clip.name(), false),
             tool("Editing", "Double-click track", s.on_track.name(), false),
             tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
@@ -664,6 +667,7 @@ impl Studio {
                 arrange::count(s.bars as usize, "bar"),
                 false,
             ),
+            tool("Editing", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Screen reader",
                 "Support",
@@ -671,7 +675,6 @@ impl Studio {
                 s.reader != Reader::Off,
             ),
             tool("Screen reader", "Listening", self.access_line(), false),
-            tool("Editing", "Touch and pen", s.fingers.name(), false),
             tool("Playing notes", "Computer keys", key("keys.piano"), play.on),
             tool("Playing notes", "Octave", play.octave_name(), false),
             tool("Playing notes", "Velocity", play.velocity, false),
