@@ -10,6 +10,8 @@ use skia_safe::{surfaces, Bitmap};
 
 #[path = "windows_shared_tests.rs"]
 mod shared;
+#[path = "windows_sharp_tests.rs"]
+mod sharp;
 
 const PROFILES: [&str; 7] = [
     "",

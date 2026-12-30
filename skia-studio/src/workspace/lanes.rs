@@ -538,11 +538,11 @@ fn curve_in(
     };
     let line = e.trace(axis, d.sx);
     if s.folded {
-        d.path(&line, 1.2, ink);
+        let (line, wide) = d.level(line, 1.2);
+        d.path(&line, wide, ink);
         return;
     }
-    d.path(&line, 4., INK);
-    d.path(&line, 1.8, ink);
+    d.rimmed(line, 1.8, 1.1, ink);
     if !on_air && !points.is_empty() {
         // Where the setting really is.
         let here = e.at(v.studio.strand_now(owner, param));
@@ -603,8 +603,7 @@ fn own_curves(
         match &all.points {
             Some(points) => {
                 let line = Envelope { points, ..*e }.trace(&part, d.sx);
-                d.path(&line, 3.5, INK);
-                d.path(&line, 1.5, ink);
+                d.rimmed(line, 1.5, 1., ink);
             }
             None => {
                 let mid = d.py(e.at(0.5));

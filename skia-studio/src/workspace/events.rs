@@ -520,9 +520,10 @@ fn curve(
     xs.sort_by(f32::total_cmp);
     let line: Vec<(f32, f32)> = xs.into_iter().map(|x| (x, g.y(value(x)))).collect();
     if on {
-        d.path(&line, 3.5, INK);
+        return d.rimmed(line, 1.6, 0.95, ink);
     }
-    d.path(&line, if on { 1.6 } else { 1. }, ink);
+    let (line, wide) = d.level(line, 1.);
+    d.path(&line, wide, ink);
 }
 /// What the clip does not play is dimmed, and a loop has a bracket.
 fn outside(d: &mut Draw<'_>, g: &Stage, s: &Scene) {

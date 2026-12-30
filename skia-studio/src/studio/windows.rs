@@ -1472,7 +1472,8 @@ impl Studio {
                 };
                 d.clip(0., rect.y, w, rect.h);
                 canvas.save();
-                canvas.translate((0., up));
+                // Between whole pixels everything in it would be soft.
+                canvas.translate((0., d.py(up)));
                 workspace::window::pane(&mut d, &self.view(), w, vh);
                 canvas.restore();
                 d.restore();

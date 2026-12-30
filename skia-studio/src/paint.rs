@@ -3,7 +3,7 @@
 //! physical pixels. Curves and diagonals stay anti-aliased.
 use crate::{
     bridge::{Action, Hit},
-    theme::{lookup, BASE, HOT, TEXT, WELL},
+    theme::{lookup, BASE, HOT, INK, TEXT, WELL},
 };
 use skia_safe::{
     gradient_shader, paint::Cap, Canvas, Color, Font, FontHinting, FontMgr, FontStyle, Paint,
@@ -214,6 +214,13 @@ impl Draw<'_> {
             }
         }
         (pts, t / self.sx)
+    }
+    /// A line with a dark rim around it. Level stretches of both are crisp.
+    pub fn rimmed(&mut self, line: Vec<(f32, f32)>, w: f32, rim: f32, c: u32) {
+        let (line, wide) = self.level(line, w);
+        let rim = if self.sx == 1. { rim } else { self.unit().0 };
+        self.path(&line, wide + 2. * rim, INK);
+        self.path(&line, wide, c);
     }
     /// Horizontal and vertical strokes only. Whole pixel weight, crisp on both sides.
     pub fn elbow(&mut self, pts: &[(f32, f32)], w: f32, c: u32) {

@@ -16,13 +16,13 @@ use std::collections::BTreeSet;
 const RUN: f32 = 26.;
 
 /// A picture as its colours, row by row.
-struct Picture {
+pub(super) struct Picture {
     w: usize,
     h: usize,
     all: Vec<u32>,
 }
 impl Picture {
-    fn of(b: &Bitmap) -> Self {
+    pub(super) fn of(b: &Bitmap) -> Self {
         let (w, h) = (b.width() as usize, b.height() as usize);
         let map = b.peek_pixels().unwrap();
         let all: &[u32] = map.pixels().unwrap();
@@ -89,7 +89,7 @@ fn thinned([a, c, b]: [u32; 3]) -> bool {
 }
 /// Every line of a page that is covered in part. `known` are colours that the
 /// page has at 100%, where nothing can be.
-fn soft(p: &Picture, known: &BTreeSet<u32>, s: f32) -> Vec<String> {
+pub(super) fn soft(p: &Picture, known: &BTreeSet<u32>, s: f32) -> Vec<String> {
     let mut out = vec![];
     for (p, way) in [(p, "column"), (&p.turned(), "row")] {
         for (x, y, n, c) in p.lines(RUN * s) {
@@ -101,7 +101,7 @@ fn soft(p: &Picture, known: &BTreeSet<u32>, s: f32) -> Vec<String> {
     out
 }
 /// Colours of straight lines and of everything that was filled.
-fn colours(p: &Picture, fills: BTreeSet<u32>) -> BTreeSet<u32> {
+pub(super) fn colours(p: &Picture, fills: BTreeSet<u32>) -> BTreeSet<u32> {
     let turned = p.turned();
     let all = p.lines(RUN).into_iter().chain(turned.lines(RUN));
     let mut out: BTreeSet<u32> = all.map(|l| l.3[1]).collect();
@@ -152,7 +152,7 @@ fn a_line_that_is_covered_in_part_is_found() {
 
 /// Tracks with clips and no sound in them: where a sound keeps its level, the
 /// edge of its curve is straight and still belongs between two pixels.
-fn quiet() -> Result<Studio> {
+pub(super) fn quiet() -> Result<Studio> {
     let one = session::create("Track".into(), |w| {
         (0..96_000).try_for_each(|_| Ok(w.write_sample(0f32)?))
     })?;
@@ -172,8 +172,8 @@ fn quiet() -> Result<Studio> {
     Ok(Studio::from_session(s, "Quiet".into()))
 }
 /// A colour behind a list that lies over the page, however that is rounded.
-fn dimmed(c: u32) -> Vec<u32> {
-    let part = |k: u32| ((c >> (8 * k) & 255) as f32 * 105. / 255.) as u32;
+pub(super) fn dimmed(c: u32, veil: u8) -> Vec<u32> {
+    let part = |k: u32| ((c >> (8 * k) & 255) as f32 * (255. - veil as f32) / 255.) as u32;
     let up = |n: u32| (0..3).map(|k| (part(k) + (n >> k & 1)) << (8 * k)).sum();
     (0..8).map(up).collect()
 }
@@ -193,7 +193,7 @@ fn the_main_pages_have_sharp_edges_between_whole_scales() -> Result<()> {
             let mut known = colours(&first, audit::fills());
             if name == "palette" {
                 // What is behind it is seen through a veil.
-                let veiled = known.iter().flat_map(|c| dimmed(*c)).collect::<Vec<_>>();
+                let veiled = known.iter().flat_map(|c| dimmed(*c, 150)).collect::<Vec<_>>();
                 known.extend(veiled);
             }
             for s in [1.25, 1.5, 2.] {

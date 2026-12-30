@@ -94,8 +94,7 @@ pub(super) fn lane(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Sect
     };
     let line = e.trace(axis, d.sx);
     let bright = mix(COOL_BLUE, LIFT, hot * 0.25);
-    d.path(&line, 4., INK);
-    d.path(&line, 1.8, bright);
+    d.rimmed(line, 1.8, 1.1, bright);
     let mut clear = axis.x + 4.;
     let seen = e.seen(axis);
     let near = |a: usize, b: usize| axis.px((seen[b].at - seen[a].at) as f64) < 7.;

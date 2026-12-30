@@ -607,10 +607,7 @@ fn graph(
     };
     if own.w > 0. {
         let line = e.trace(&own, d.sx);
-        let (line, wide) = d.level(line, 2.);
-        let rim = if d.sx == 1. { 1.25 } else { d.unit().0 };
-        d.path(&line, wide + 2. * rim, INK);
-        d.path(&line, wide, ink);
+        d.rimmed(line, 2., 1.25, ink);
     }
     // Dense writes read as a plain line. Handles return on zooming in.
     let seen = e.seen(axis);
@@ -711,8 +708,7 @@ fn repeats(
     match &all.points {
         Some(points) => {
             let line = Envelope { points, ..*e }.trace(&rest, d.sx);
-            d.path(&line, 3.5, INK);
-            d.path(&line, 1.4, ink);
+            d.rimmed(line, 1.4, 1.05, ink);
         }
         // Rounds too short to tell apart: a band as high as the curve goes.
         None => {
