@@ -142,7 +142,7 @@ impl Port {
             return [0.; 2];
         };
         let level = f32::from_bits(self.level.load(Relaxed));
-        self.gain += (level - self.gain) * 0.004;
+        self.gain = super::modular::dsp::flush(self.gain + (level - self.gain) * 0.004);
         g.frame(at).map(|x| x * self.gain)
     }
 }
