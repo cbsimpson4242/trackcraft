@@ -270,6 +270,14 @@ fn the_strip_of_a_pad_sets_what_its_page_sets() -> Result<()> {
     show(&mut a)?;
     let shown = a.mixer.strips[usize::from(n)].gain;
     assert!((shown - LOUD).abs() < 1e-3);
+    // The end of its fader has a number.
+    crate::paint::audit::begin();
+    see(&mut a);
+    let said = crate::paint::audit::end();
+    let said = said.iter().filter(|t| t.0 == "+12").count();
+    let faders = a.hits.iter();
+    let faders = faders.filter(|h| matches!(h.action, Strip(Part::Volume(_))));
+    assert_eq!((said, said > 1), (faders.count(), true));
     drag(&mut a, from, (from.0, from.1 + 2. * h.h))?;
     assert_eq!((pad(&a, GAIN), a.mixer.level(lane).peak), (-60., 0.));
     keys(&mut a, "0")?;

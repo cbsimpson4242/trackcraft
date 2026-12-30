@@ -449,3 +449,29 @@ fn commands_of_the_mixer_may_come_from_the_network() {
         assert!(allowed(id), "{id}");
     }
 }
+
+/// What the pointer is on is told within the narrow lane of a strip.
+#[test]
+fn a_lane_below_a_strip_tells_where_the_pointer_is() -> Result<()> {
+    use crate::paint::audit;
+    let mut a = rowed()?;
+    set(&mut a, SECOND, &VOLUME, &RISE);
+    let n = cell_of(&a, SECOND, &VOLUME).unwrap();
+    let h = find(&a, graph(n));
+    for x in [0.1, 0.5, 0.9] {
+        for y in [0.1, 0.5, 0.9] {
+            a.motion(h.x + h.w * x, h.y + h.h * y);
+            see(&mut a);
+            let (_, _, value) = a.arrange.strands.over.context("nothing is told")?;
+            let told = a.strand_value(SECOND, &VOLUME, value);
+            audit::begin();
+            see(&mut a);
+            let mut said = audit::end().into_iter();
+            assert!(
+                said.any(|t| t.0.starts_with(&format!("{told}   "))),
+                "{x} {y}"
+            );
+        }
+    }
+    Ok(())
+}

@@ -70,7 +70,7 @@ Click a device to open it, and right-click it, or press <mixer.bypass>, to switc
 - What has nothing to draw has its name alone, and so does a device that holds others, which are listed below it.
 The pictures say what the page of the device says. They are kept up only for strips in view. [page.mixer-meters|Tall meters] need the same room, so that one of the two is on show.
 ## To another strip
-Drag a sound device to another strip, ahead of a device there or into the free space for the end. <mixer.carry-left> and <mixer.carry-right> take the one with the focus to the strip beside it. It is moved with its settings, its modulators, its automation curves and clips, and what controllers move. Routes of modulators that stay behind, and automation curves that clips carry, cannot follow; the line at the bottom counts them. The older inserts, note effects, plug-ins and patches stay on their track: copy those on the [page.devices|Devices tab].
+Drag a sound device to another strip, ahead of a device there or into the free space for the end. <mixer.carry-left> and <mixer.carry-right> take the one with the focus to the strip beside it. It is moved with its settings, its modulators, its automation curves and clips, and what controllers move. Modulators beside it that move it come along as copies. Routes of modulators outside of its layer, and automation curves that clips carry, cannot follow; the line at the bottom counts them. The older inserts, note effects, plug-ins and patches stay on their track: copy those on the [page.devices|Devices tab].
 ! mixer.pictures mixer.carry*
 
 # page.mixer-layers

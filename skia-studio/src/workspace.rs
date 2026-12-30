@@ -831,7 +831,7 @@ fn fader(
     d.hit(a, x - 40., y - 12., 58., h + 24.);
     let x = d.px(x);
     for (label, gain) in [
-        ("+12", 3.9811),
+        ("+12", 3.981),
         ("+6", 2.),
         ("+3", 1.4125),
         ("0", 1.),
@@ -847,7 +847,7 @@ fn fader(
         d.rect(x - 16., ty, 32., 1., 0., c);
         // A low fader has no room for every number of its scale.
         let near = |g: f32| (gain - g).abs() * h / max < 10.;
-        if room::on() && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
+        if (room::on() || max > 2.) && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
             continue;
         }
         d.right(

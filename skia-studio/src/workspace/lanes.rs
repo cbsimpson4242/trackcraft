@@ -882,13 +882,21 @@ pub(super) fn working(
         d.circle(x, py, 2.5, TEXT);
     }
     let text = v.studio.strand_value(owner, param, value);
-    let text = format!("{text}   {}", bars(v, at));
+    let mut text = format!("{text}   {}", bars(v, at));
+    // A lane below a strip may have no room for the place in time.
+    if s.place.cell && d.measure(&text, 10.) + 14. > axis.w {
+        text = v.studio.strand_value(owner, param, value);
+    }
     let w = d.measure(&text, 10.) + 12.;
     let x = match x + 12. + w > axis.x + axis.w {
         true => x - 12. - w,
         false => x + 12.,
     };
-    let ty = (py - 20.).clamp(y + 1., (y + s.h - 17.).max(y + 1.));
+    // Nor for any of it beside the pointer. Then it is above or below.
+    let tight = x < axis.x;
+    let x = x.max(axis.x + 1.);
+    let up = if tight && py - 20. < y + 1. { py + 8. } else { py - 20. };
+    let ty = up.clamp(y + 1., (y + s.h - 17.).max(y + 1.));
     d.bezel(x, ty, w, 15., 3., EDGE, PANEL);
     d.text(x + 6., ty + 7.5, 10., &text, TEXT);
 }

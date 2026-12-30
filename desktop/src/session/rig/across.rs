@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A sound device from a chain of one track or bus to a chain of another. What
 //! was set for it goes along: the curves of its settings with their lanes and
-//! automation clips, the modulators that live on it, its pages of remote
-//! controls, and controllers that are mapped to it.
+//! automation clips, the modulators that live on it, copies of those beside it
+//! that move it, its pages of remote controls, and controllers mapped to it.
 use super::{
     moves::{addresses, module, Names, GONE, LAYER},
     parcel::Parcel,
@@ -44,7 +44,7 @@ impl Session {
         })
     }
     /// Take a device there. Returns its address and how many routes and curves
-    /// could not follow: those of the modulators around it, and those that clips
+    /// could not follow: those of modulators further out, and those that clips
     /// carry. After an error the project is half done, so work on a copy.
     pub fn carry_across(
         &mut self,
@@ -151,17 +151,28 @@ impl Session {
                 (slot.of, slot.param) = (Some(b), param);
             }
         }
-        // What is left behind has nothing to move any more.
-        let stays = |p: &Param| turn(p).is_none().then(|| p.clone());
-        match from.0 {
-            Owner::Track(i) => lost += self.tracks[i].lane.readdress(&stays),
-            _ => {
-                let (_, movers) = self.rack_mut(from)?;
-                for m in &mut movers.list {
-                    let before = m.routes.len();
-                    m.routes.retain(|r| turn(&r.to).is_none());
-                    lost += before - m.routes.len();
-                }
+        // What is left behind has nothing to move any more. Those beside the
+        // device came along as copies, so nothing is lost with their routes.
+        let cut = |m: &mut Modulators, around: Way| {
+            let count = |m: &Modulators| m.list.iter().map(|m| m.routes.len()).sum::<usize>();
+            let before = count(m);
+            for m in &mut m.list {
+                let near = |p: &Param| p.clone().under(around);
+                m.routes.retain(|r| turn(&near(&r.to)).is_none());
+            }
+            before - count(m)
+        };
+        cut(self.rack_mut(from)?.1, from.1);
+        if let Owner::Track(i) = from.0 {
+            let lane = &mut self.tracks[i].lane;
+            let stays = |p: &Param| turn(p).is_none().then(|| p.clone());
+            lost += lane.readdress(&stays);
+            // Those of the layers around it say where it was from there.
+            let mut around = Way::default();
+            for &id in from.1.path() {
+                around = around.then(id);
+                let l = lane.within_mut(around.path()).context(LAYER)?;
+                lost += cut(&mut l.modulation, around);
             }
         }
         Ok((there, lost))

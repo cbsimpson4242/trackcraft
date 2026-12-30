@@ -16,6 +16,8 @@ use session::{
     Lane, Voice,
 };
 
+#[path = "tests/across.rs"]
+mod across;
 #[path = "tests/asleep.rs"]
 mod asleep;
 #[path = "tests/beside.rs"]
