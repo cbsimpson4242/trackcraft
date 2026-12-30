@@ -110,8 +110,8 @@ pub(super) const CUT: u8 = session::notefx::nest::CUT;
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
-/// Voices that a pass has room for from the start.
-const ROOM: usize = 64;
+/// Movements and controllers that a pass has room for from the start.
+const ROOM: usize = 1024;
 /// How many of them have modulators of their own ready before they are struck.
 const SOLOS: usize = 64;
 /// Stages whose modulators are kept ready.
@@ -190,9 +190,10 @@ impl Notes {
         sections: Arc<[session::Section]>,
     ) -> Result<Option<Self>> {
         if let Some(plan) = Plan::of(s, t, sections) {
+            let crowd = plan.crowd();
             return Ok(Some(Self {
                 live: Some(Box::new(Live::new(plan, t, hosted)?)),
-                ..Self::roomy()
+                ..Self::roomy(crowd)
             }));
         }
         let wanted = hosted
@@ -209,10 +210,11 @@ impl Notes {
         sections: Arc<[session::Section]>,
     ) -> Result<Self> {
         let plan = Plan::always(s, t, sections)?;
+        let crowd = plan.crowd();
         Ok(Self {
             live: Some(Box::new(Live::new(plan, t, true)?)),
             told: Some(Vec::with_capacity(CROWD)),
-            ..Self::roomy()
+            ..Self::roomy(crowd)
         })
     }
     /// Notes come from elsewhere, too, whatever clips there are.
@@ -297,27 +299,27 @@ impl Notes {
         }
     }
     /// With room for a busy block, which is hard to find while it plays.
-    fn roomy() -> Self {
-        fn room<T>() -> Vec<T> {
-            Vec::with_capacity(128)
+    fn roomy(most: usize) -> Self {
+        fn room<T>(most: usize) -> Vec<T> {
+            Vec::with_capacity(most)
         }
         Self {
-            held: room(),
-            events: room(),
-            tells: room(),
-            touches: room(),
-            lifts: room(),
-            controls: room(),
-            cuts: room(),
-            carried: room(),
-            channels: room(),
-            feels: room(),
-            struck: room(),
+            held: room(most),
+            events: room(most),
+            tells: room(most),
+            touches: room(most),
+            lifts: room(most),
+            controls: room(most),
+            cuts: room(most),
+            carried: room(most),
+            channels: room(most),
+            feels: room(most),
+            struck: room(most),
             ..Self::default()
         }
     }
     fn new(t: &session::Track) -> Self {
-        let mut out = Self::roomy();
+        let mut out = Self::roomy(ROOM);
         if let Ok(seq) = t.sequence() {
             let at = |tick| seq.frame(tick, t.lane.swing);
             for n in &seq.notes {
@@ -884,6 +886,7 @@ impl Live {
             true if !hosted => plan.line(),
             _ => Arc::from([]),
         };
+        let crowd = plan.crowd();
         Ok(Self {
             reach: plan.tail()
                 + ring
@@ -914,7 +917,7 @@ impl Live {
             spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
-            cues: Vec::with_capacity(4 * ROOM),
+            cues: Vec::with_capacity(crowd),
         })
     }
     /// How late note effects hear modulators, which are worked out after the
@@ -1034,8 +1037,8 @@ impl Live {
             },
             stage,
             player: self.player.clone(),
-            voices: Vec::with_capacity(64),
-            asides: Vec::with_capacity(64),
+            voices: Vec::with_capacity(VOICES),
+            asides: Vec::with_capacity(ROOM),
             shapes: vec![],
             origin: 0,
             end: u64::MAX / 2,
@@ -1315,7 +1318,7 @@ impl Live {
             since,
             over: false,
             host: Host::new(program.clone()).guided(guide),
-            events: Vec::with_capacity(256),
+            events: Vec::with_capacity(self.plan.crowd()),
             past: None,
         };
         self.stages.insert(place, stage);
@@ -1344,7 +1347,7 @@ impl Live {
             stage,
             player: self.player.clone(),
             // Room for a crowded passage, so that nothing grows as it plays.
-            voices: Vec::with_capacity(ROOM),
+            voices: Vec::with_capacity(VOICES),
             asides: Vec::with_capacity(ROOM),
             shapes: if e.shapes.iter().any(shaped) {
                 e.shapes

@@ -122,6 +122,39 @@ fn drums(lengths: &[usize]) -> Device {
     d
 }
 
+/// Eight rows that strike every held key sixteen times in each step, on the
+/// kinds of instruments there are. Nothing grows while that plays, wherever the
+/// rows are.
+#[test]
+fn a_crowd_of_steps_takes_nothing_from_the_heap() -> Result<()> {
+    let mut d = Device::new(Kind::Rows);
+    d.rows.clear();
+    for r in 0..ROWS {
+        d = d
+            .with(at(r, own::PLAYS), 1)
+            .with(at(r, own::MOVED), r as i16)
+            .with(at(r, own::STEPS), 1)
+            .with(at(r, own::RATE), SIXTEENTHS);
+        *d.cell_mut(r, 0) = Cell {
+            repeats: rows::MOST,
+            ..step(true)
+        };
+    }
+    let chord = || (0..12).map(|i| note(0, 40 + 5 * i, 4 * BAR)).collect();
+    let poly = factory(Sort::Polysynth).swap_remove(0);
+    let mut inside = Device::new(Kind::Layers);
+    inside.chains = vec![Chain(vec![d.clone()])];
+    for (name, sound, fx) in [
+        ("polysynth", poly.clone(), d.clone()),
+        ("drums", kit(&[dry(); ROWS], 20.), d),
+        ("in a container", poly, inside),
+    ] {
+        eprintln!("{name}");
+        quiet(&song(sound, chord(), 4, vec![fx])?, 0)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn rows_drift_apart_by_their_lengths_and_meet_again() -> Result<()> {
     let lengths = [3, 4, 5];

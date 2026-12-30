@@ -413,6 +413,21 @@ pub(super) fn room(chain: &Chain) -> usize {
         false => QUEUE,
     }
 }
+/// Whether there are rows in a chain or anywhere inside of it.
+fn within(chain: &Chain) -> bool {
+    let own = |d: &&Device| d.kind == Kind::Rows || d.chains.iter().any(within);
+    chain.all().iter().any(own)
+}
+impl Plan {
+    /// Events that whatever plays the notes needs room for in one block, as it
+    /// takes nothing from the heap while it plays.
+    pub fn crowd(&self) -> usize {
+        match within(&self.fx) {
+            true => QUEUE * 4,
+            false => QUEUE,
+        }
+    }
+}
 
 impl Rows {
     pub fn new(m: &Make) -> Self {
