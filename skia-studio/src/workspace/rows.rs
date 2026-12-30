@@ -620,8 +620,13 @@ fn head(
     let owner = auto::Owner::Track(i);
     let lanes = w >= 150. && (on || strands::marked(v, owner));
     let sign = v.mixer.strips.get(r).and_then(|s| s.stem.as_ref());
+    let room = w - if lanes { 123. } else { 103. };
+    // The inspector has the type of the selected track, so its name goes first.
+    let sign = sign.filter(|_| {
+        !(on && lanes) || d.measure_bold(&t.lane.name, 12.) <= room - stems::SIGN - 3.
+    });
     let more = if sign.is_some() { stems::SIGN + 3. } else { 0. };
-    let room = w - if lanes { 123. } else { 103. } - more;
+    let room = room - more;
     let off = t.lane.rest.track;
     let ink = if audible(v, t) && !off { TEXT } else { DIM };
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 12., room);

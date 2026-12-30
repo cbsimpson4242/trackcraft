@@ -91,10 +91,19 @@ fn a_split_is_one_step_and_undo_is_exact() -> Result<()> {
     a.split_go()?;
     assert!(a.splitting() && a.animating() && !a.busy());
     let s = &a.now.session;
-    assert!(a.split_of(&s.tracks[0], &s.tracks[0].lane.clips[0]).is_some());
-    assert!(a.split_of(&s.tracks[1], &s.tracks[1].lane.clips[0]).is_none());
+    assert!(a
+        .split_of(&s.tracks[0], &s.tracks[0].lane.clips[0])
+        .is_some());
+    assert!(a
+        .split_of(&s.tracks[1], &s.tracks[1].lane.clips[0])
+        .is_none());
     a.wait()?;
-    assert_eq!(a.names(), "Loop [Loop] Drums Bass Voice Rest Other", "{}", a.status);
+    assert_eq!(
+        a.names(),
+        "Loop [Loop] Drums Bass Voice Rest Other",
+        "{}",
+        a.status
+    );
     assert_eq!((a.undo.len(), a.now.track), (1, 1));
     assert!(a.status.contains("Split into stems"), "{}", a.status);
     let after = a.bytes()?;
@@ -111,7 +120,11 @@ fn splits_wait_in_line_while_the_project_goes_on() -> Result<()> {
         a.pick_clips(vec![(i, 0)]);
         a.split_go()?;
     }
-    assert!(a.status.contains("Two is split after 1 other"), "{}", a.status);
+    assert!(
+        a.status.contains("Two is split after 1 other"),
+        "{}",
+        a.status
+    );
     let s = &a.now.session;
     let of = |i: usize| a.split_of(&s.tracks[i], &s.tracks[i].lane.clips[0]);
     assert!(matches!((of(0), of(1)), (Some(Some(_)), Some(None))));
@@ -121,7 +134,10 @@ fn splits_wait_in_line_while_the_project_goes_on() -> Result<()> {
         Ok(())
     })?;
     a.wait()?;
-    assert_eq!(a.names(), "One [One] Drums Bass Voice Rest Two [Two] Drums Bass Voice Rest");
+    assert_eq!(
+        a.names(),
+        "One [One] Drums Bass Voice Rest Two [Two] Drums Bass Voice Rest"
+    );
     assert_eq!(a.now.session.tracks[6].lane.clips[0].start, 30_000);
     assert_eq!(a.undo.len(), 3);
     // Both sides are not quite the same here, so nothing is said about that.
@@ -172,14 +188,20 @@ fn a_file_saved_meanwhile_goes_on_when_it_is_opened() -> Result<()> {
     assert!(b.now.session.stems.waiting.is_empty() && b.splitting());
     b.shelf.root = Some(dir.clone());
     b.live.desk = Some(vec![]);
-    let mut b = Rig { a: b, dir: tempfile::tempdir()? };
+    let mut b = Rig {
+        a: b,
+        dir: tempfile::tempdir()?,
+    };
     b.wait()?;
     assert_eq!(b.names(), done);
     // The same samples as in the program that went on.
     assert!(crate::audio::tests::render(&b.now.session)? == sound);
     // Saved again, there is nothing left to do.
     b.saved(&dir.join("Done.tcs"))?;
-    assert!(Session::open(&dir.join("Done.tcs"))?.stems.waiting.is_empty());
+    assert!(Session::open(&dir.join("Done.tcs"))?
+        .stems
+        .waiting
+        .is_empty());
     Ok(())
 }
 #[test]
@@ -187,21 +209,31 @@ fn the_page_has_every_setting_and_keeps_it() -> Result<()> {
     let mut a = Rig::new(vec![loops("One", 0.3)?])?;
     a.open_bounce()?;
     a.a.tick()?;
-    let at = a.bounce_tools().iter().position(|t| t.label == "Split into stems").unwrap();
+    let at = a
+        .bounce_tools()
+        .iter()
+        .position(|t| t.label == "Split into stems")
+        .unwrap();
     let value = |a: &Studio, k: usize| a.bounce_tools()[at + k].value.to_string();
     assert_eq!(value(&a, 1), "Drums, bass, voice and the rest");
     a.bounce_tool(at + 1, 1)?;
     assert_eq!(a.splitter().ways, Ways::Five);
     a.bounce_tool(at + 1, 1)?;
     a.bounce_tool(at + 2, -1)?;
-    assert_eq!((a.splitter().ways, a.splitter().quality), (Ways::Two, Quality::Careful));
+    assert_eq!(
+        (a.splitter().ways, a.splitter().quality),
+        (Ways::Two, Quality::Careful)
+    );
     a.shelf.settings.stems.quality = Quality::Fast;
     // A program is asked for, and only one that can be run is taken.
     a.bounce_tool(at + 3, 1)?;
     assert!(a.entering());
     assert!(a.split_program_set("/nowhere/at/all").is_err());
     let path = a.dir.path().join("copies");
-    fs::write(&path, "#!/bin/sh\nin=$1; out=$2; shift 2; for n; do cp \"$in\" \"$out/$n.wav\"; done\n")?;
+    fs::write(
+        &path,
+        "#!/bin/sh\nin=$1; out=$2; shift 2; for n; do cp \"$in\" \"$out/$n.wav\"; done\n",
+    )?;
     assert!(a.split_program_set(&path.to_string_lossy()).is_err());
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;

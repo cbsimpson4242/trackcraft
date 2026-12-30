@@ -320,8 +320,7 @@ fn sources_arrive_in_their_own_stems() -> Result<()> {
     for ((quality, tables), held) in Quality::ALL.iter().zip(&found).zip(&HELD) {
         assert_eq!(tables.len(), held.len());
         for (t, held) in tables.iter().zip(held) {
-            for i in 0..4 {
-                let (own, off) = held[i];
+            for (i, &(own, off)) in held.iter().enumerate() {
                 let says = format!("{quality:?}, {}, stem {i}", t.name);
                 if t.there[i] {
                     assert!(t.shares[i][i] >= own, "{says}: {:.1} %", t.shares[i][i]);

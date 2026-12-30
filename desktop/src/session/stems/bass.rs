@@ -34,8 +34,9 @@ pub fn path(score: &Grid, step: f32, jump: f32) -> Vec<usize> {
         let mut next = vec![0f32; n];
         for (j, y) in next.iter_mut().enumerate() {
             let (mut value, mut at) = (best[top] - jump, top);
-            for i in j.saturating_sub(reach)..(j + reach + 1).min(n) {
-                let v = best[i] - step * i.abs_diff(j) as f32;
+            let near = best.iter().enumerate().take(j + reach + 1);
+            for (i, was) in near.skip(j.saturating_sub(reach)) {
+                let v = was - step * i.abs_diff(j) as f32;
                 if v > value {
                     (value, at) = (v, i);
                 }

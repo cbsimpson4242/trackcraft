@@ -84,11 +84,23 @@ impl Studio {
             return Ok(What::Range(tracks, range));
         }
         let clips = self.picked();
-        ensure!(!clips.is_empty(), "Select a clip of audio, or mark some time");
+        ensure!(
+            !clips.is_empty(),
+            "Select a clip of audio, or mark some time"
+        );
         Ok(What::Clips(clips))
     }
-    /// Why nothing can be taken apart now, as the palette tells it.
+    /// Why the selection cannot be taken apart now, as the palette tells it.
+    /// The command itself names the track.
     pub(super) fn stems_refusal(&self) -> Option<&'static str> {
+        self.stems_held().or_else(|| {
+            let none =
+                "Select clips of audio, or mark time on tracks with audio. Notes are bounced first";
+            self.split_order().is_err().then_some(none)
+        })
+    }
+    /// What has to end before anything is split.
+    fn stems_held(&self) -> Option<&'static str> {
         if self.live.running {
             return Some(commands::LIVE);
         }
@@ -101,23 +113,27 @@ impl Studio {
             .is_empty()
             .then_some(commands::NO_TRACKS)
     }
-    /// Take what is selected apart, with the settings of the page.
-    pub(super) fn split_go(&mut self) -> Result<()> {
-        if let Some(why) = self.stems_refusal() {
-            anyhow::bail!(why);
-        }
-        self.release()?;
-        self.finish_write();
-        let set = self.splitter().clone();
-        if let Some(p) = &set.program {
-            hook::check(p)?;
-        }
+    /// What is selected, as the settings of the page have it split.
+    fn split_order(&self) -> Result<Plan> {
+        let set = self.splitter();
         let order = Order {
             what: self.split_what()?,
             ways: set.ways,
             quality: set.quality,
         };
-        let plan = Arc::new(self.now.session.split_plan(&order)?);
+        self.now.session.split_plan(&order)
+    }
+    /// Take what is selected apart, with the settings of the page.
+    pub(super) fn split_go(&mut self) -> Result<()> {
+        if let Some(why) = self.stems_held() {
+            anyhow::bail!(why);
+        }
+        self.release()?;
+        self.finish_write();
+        if let Some(p) = &self.splitter().program {
+            hook::check(p)?;
+        }
+        let plan = Arc::new(self.split_order()?);
         let waits = self.splitting();
         let name = plan.name();
         self.splits.queue.push_back(plan);
@@ -285,7 +301,9 @@ impl Studio {
             tool(
                 g,
                 "Cancel split",
-                running.map_or("Idle".into(), |r| format!("{}%", r.progress.percent().min(100))),
+                running.map_or("Idle".into(), |r| {
+                    format!("{}%", r.progress.percent().min(100))
+                }),
                 self.splitting(),
             ),
         ]

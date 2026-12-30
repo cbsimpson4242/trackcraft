@@ -16,10 +16,10 @@ pub mod masks;
 #[cfg(test)]
 pub mod mixes;
 pub mod place;
-pub mod spectrum;
-pub mod split;
 #[cfg(test)]
 mod place_tests;
+pub mod spectrum;
+pub mod split;
 #[cfg(test)]
 mod tests;
 pub mod voice;

@@ -606,7 +606,7 @@ impl Session {
         (b.mute, b.solo) = (l.mute, l.solo);
         b.output = l.routing.output;
         b.sends = l.routing.sends.clone();
-        b.dynamics = l.routing.dynamics.clone();
+        b.dynamics = l.routing.dynamics;
         (b.safe, b.side) = (l.routing.safe, l.routing.side);
         b.effects = l.sound.clone();
         let own = l.curves.iter().filter(|c| follows(&c.param));
