@@ -2218,7 +2218,6 @@ pub(super) const QUICK: [&str; 43] = [
     "help.shortcuts",
     "help.explain",
     "help.focus",
-    "help.speak",
     "help.manual",
     "help.keys",
     "help.tour",
@@ -2233,6 +2232,7 @@ pub(super) const QUICK: [&str; 43] = [
     "transport.record",
     "transport.loop",
     "focus.next",
+    "help.speak",
     "file.new",
     "file.browse",
     "file.library",
@@ -3021,7 +3021,12 @@ impl Studio {
                 }
                 None => c.name.to_string(),
             };
-            tool(quick_card(c.category), &name, self.key_text(id), on)
+            let card = match *id {
+                // Beside the keys that move the focus. The card of the help is full.
+                "help.speak" => "Transport",
+                _ => quick_card(c.category),
+            };
+            tool(card, &name, self.key_text(id), on)
         };
         QUICK.iter().map(row).collect()
     }
