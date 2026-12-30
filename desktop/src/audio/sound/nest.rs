@@ -14,6 +14,7 @@ use super::{
     *,
 };
 use anyhow::{bail, Context};
+use free::Turns;
 
 /// What is done to all that goes round in an echo, one call long.
 pub(super) type Around<'a> = &'a mut dyn FnMut(&mut [f32]);
@@ -41,7 +42,11 @@ pub(super) const SELECT: &[Spec] = &[
     lin("Layer", 1., CHOICES as f32, 1., Steps(&COUNT)),
     log("Crossfade", 0.5, 2000., 10., Ms),
     pick("Tails", TAILS, 1),
+    pick("Free layers", crate::session::notefx::nest::FREE, 0).later(),
+    lin("Notes per layer", 1., 32., 1., Steps(&COUNT)).later(),
 ];
+/// Where these two stand.
+pub(super) const FREE: usize = 5;
 pub(super) const CORNERS: &[Spec] = &[
     MIX,
     lin("X", 0., 1., 0.5, Percent),
@@ -531,6 +536,8 @@ pub(super) struct Nest {
     heard: Fade,
     /// The parts of the block in a rack with plug-ins.
     snaps: Vec<Snap>,
+    /// Who has which note, for a selector that asks.
+    turns: Turns,
 }
 impl Nest {
     pub fn knows(kind: Kind) -> bool {
@@ -568,6 +575,7 @@ impl Nest {
             out: Fade::default(),
             heard: Fade::default(),
             snaps: Vec::with_capacity(crate::audio::BLOCK / TICK + 2),
+            turns: Turns::new(),
         }
     }
     fn snap(&self, p: (&[f32], &[f32]), at: usize) -> Snap {
@@ -667,8 +675,12 @@ fn arrange(nest: &Nest, p: &[f32], layers: &mut [Proc]) {
     let solo = layers.iter().any(|l| on(l.to[3]));
     let last = nest.places.last().copied().unwrap_or(0);
     let selects = nest.kind == Kind::Selector;
+    let given = nest.turns.layer.filter(|_| selects && choice(p[FREE]) > 0);
     for (place, l) in nest.places.iter().zip(layers) {
-        let picked = !selects || *place == (choice(p[2]).max(1) - 1).min(last);
+        let picked = match given {
+            Some(layer) => *place == layer,
+            None => !selects || *place == (choice(p[2]).max(1) - 1).min(last),
+        };
         let heard = !on(l.to[2]) && (!solo || on(l.to[3]));
         let Dsp::Nest(own) = &mut l.dsp else { continue };
         own.aim = Aim {
@@ -683,6 +695,23 @@ fn arrange(nest: &Nest, p: &[f32], layers: &mut [Proc]) {
     }
 }
 
+/// Give the notes that began to layers that are free, if that is asked for.
+fn attend(nest: &mut Nest, p: &[f32], layers: &mut [Proc], cue: &Cue, lag: usize) {
+    if nest.kind != Kind::Selector || choice(p[FREE]) == 0 {
+        return;
+    }
+    let solo = layers.iter().any(|l| on(l.to[3]));
+    let all = nest.places.iter().zip(&*layers);
+    let heard = all.filter(|(_, l)| !on(l.to[2]) && (!solo || on(l.to[3])));
+    let open = heard.fold(0, |open, (place, _)| open | 1u32 << (*place).min(31));
+    let before = nest.turns.layer;
+    let room = choice(p[FREE + 1]).max(1);
+    (nest.turns).look(cue.notes(), lag, choice(p[FREE]), room, open);
+    if nest.turns.layer != before {
+        arrange(nest, p, layers);
+    }
+}
+
 impl Proc {
     pub(super) fn arrange(&mut self) {
         if let (Dsp::Nest(n), Some(layers)) = (&self.dsp, self.inner.first_mut()) {
@@ -694,6 +723,9 @@ impl Proc {
     /// What `play` does for a container.
     pub(super) fn nested(&mut self, dry: &Buf, buf: &mut [f32], at: usize, cue: &Cue) {
         let Dsp::Nest(n) = &mut self.dsp else { return };
+        if let Some(layers) = self.inner.first_mut() {
+            attend(n, &self.to, layers, cue, self.lag);
+        }
         let s = n.snap((&self.from, &self.to), at);
         let len = buf.len();
         if n.bare {
@@ -781,6 +813,7 @@ impl hosted::Scene<'_> {
             if layered {
                 let layers = &mut inner[0];
                 layers.iter_mut().for_each(|l| self.tick_alone(l, &m));
+                attend(n, &p.to, layers, &self.cue(&m), p.lag);
                 arrange(n, &p.to, layers);
                 for l in layers {
                     let (from, to) = (&l.from, &l.to);

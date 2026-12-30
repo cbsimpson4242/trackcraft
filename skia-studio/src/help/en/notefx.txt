@@ -329,6 +329,8 @@ With In turn, every second note can get a strum or an echo; with Velocity, only 
 = Seed: Picks another order for Random.
 = First switch: The lowest of the keys that choose a layer. There is one for every layer, and they are not heard.
 = Controller: Number of the controller that chooses while Choose by is set to Controller. 128 is pressure, 129 pitch bend and 130 the program.
+= Free layers: With First free, a note goes to the first layer that is not busy. With Next free they take turns, and busy ones are left out. Either goes before Choose by, and notes in other layers are never stopped.
+= Notes per layer: Keys that a layer can hold at once until it is busy. When every layer is, the one with the fewest gets the next note.
 
 # notefx.Group
 see: notefx.Layers, device.Chain, container.Chain

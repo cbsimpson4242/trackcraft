@@ -3,7 +3,10 @@
 //! parameters of a device, so these stand behind all that an earlier build
 //! wrote. The next round needs a list of its own behind this one.
 use super::*;
-use crate::audio::modulation;
+use crate::{
+    audio::modulation,
+    session::notefx,
+};
 
 pub(super) fn fresh(p: &Param) -> bool {
     let from = match p.inmost() {
@@ -13,6 +16,22 @@ pub(super) fn fresh(p: &Param) -> bool {
                 modulation::Kind::Stack => modulation::spreads::LATER,
                 modulation::Kind::Key => 2,
                 modulation::Kind::Follower => modulation::shapes::RISE,
+                _ => return false,
+            },
+        ),
+        Param::Notes { kind, param, .. } => (
+            *param as usize,
+            match kind {
+                notefx::Kind::Selector => notefx::nest::select::FREE,
+                _ => return false,
+            },
+        ),
+        // Only a selector has so many.
+        Param::Rig(param) => (*param as usize, 1 + notefx::nest::select::FREE),
+        Param::Module { kind, param, .. } => (
+            *param as usize,
+            match kind {
+                sound::Kind::Selector => kind.first(),
                 _ => return false,
             },
         ),

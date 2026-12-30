@@ -472,3 +472,62 @@ fn nested_devices_do_not_care_for_the_block_size() {
         }
     }
 }
+
+/// Each note of the track goes through a layer that no other held note has.
+#[test]
+fn notes_choose_layers_of_effects_that_are_free() {
+    let x = noise(48_000);
+    // Layers as loud as 1, 1/2, 1/4 and 1/8, so the level tells who is heard.
+    let make = |set: &[(&str, f32)], muted: usize| {
+        let all = (0..4).map(|i| {
+            let set = [
+                ("Level", -6.0206 * i as f32),
+                ("Mute", f32::from(i == muted)),
+            ];
+            layer(i as u16 + 1, &set, vec![])
+        });
+        let mut all_set = vec![("Crossfade", 0.5), ("Layer", 4.)];
+        all_set.extend(set);
+        patch(vec![holds(Kind::Selector, &all_set, all.collect())])
+    };
+    // An event every 2,048 frames: keys go down, and come up at velocity zero.
+    let played = |p: &Patch, block: usize| {
+        let events = [(60, 90), (62, 90), (60, 0), (64, 90), (65, 90), (67, 90), (62, 0), (69, 90)];
+        let mut rack = Rack::new(p, 120).unwrap();
+        let mut y = x.clone();
+        for (i, b) in y.chunks_mut(block * 2).enumerate() {
+            let at = i * block;
+            if at >= 2048 && at % 2048 == 0 {
+                if let Some((key, velocity)) = events.get(at / 2048 - 1) {
+                    rack.play(&[(5, *key, *velocity)]);
+                }
+            }
+            rack.process(b, at as u64);
+        }
+        y
+    };
+    let layers = |p: &Patch| -> Vec<usize> {
+        let y = played(p, 256);
+        assert_eq!(y, played(p, 1024), "blocks");
+        (0..9)
+            .map(|i| {
+                let part = (i * 2048 + 1000) * 2..(i * 2048 + 1900) * 2;
+                let level = rms(&y[part.clone()]) / rms(&x[part]);
+                (-level.log2()).round() as usize
+            })
+            .collect()
+    };
+    let (first, next) = (("Free layers", 1.), ("Free layers", 2.));
+    // The setting Layer counts until the first note.
+    let none = 9;
+    assert_eq!(layers(&make(&[], none)), [3; 9]);
+    assert_eq!(layers(&make(&[first], none)), [3, 0, 1, 1, 0, 2, 3, 3, 1]);
+    assert_eq!(layers(&make(&[next], none)), [3, 0, 1, 1, 2, 3, 0, 0, 1]);
+    // Muted layers get none, and two notes fit into the others.
+    let two = ("Notes per layer", 2.);
+    assert_eq!(
+        layers(&make(&[first, two], 0)),
+        [3, 1, 1, 1, 1, 2, 2, 2, 1]
+    );
+    assert!(make(&[first], none).follows() && !make(&[], none).follows());
+}

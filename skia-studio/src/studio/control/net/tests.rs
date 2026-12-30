@@ -673,6 +673,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "go.network",
         "go.controllers",
         "launcher.comment",
+        "nest.value-layers",
         "preset.next",
         "preset.replace",
         "browse.use",

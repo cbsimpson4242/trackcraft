@@ -19,6 +19,10 @@ Take the examples that you need. Each works by itself, and undo takes every step
 - Go to a compressor in the list, press <tree.wrap> and choose [device.Layers|Effect layers].
 - Go to that layer, press <tree.add> and choose “Layer” for a second one. Leave it empty: an empty layer passes the sound as it is.
 - Set “Level” of both layers. You hear the compressed and the plain sound together, always in step.
+## Set all layers at once
+- Go to a control of a device in a layer, such as the cutoff of a filter, and set it.
+- Press <nest.value-layers>, or hold Alt and right-click the control. The device at the same place in every other layer takes the same value.
+This works in layers of instruments, of note effects and of sound devices, and in every container that has layers, such as a selector. The nearest container around the control counts. “To all” below the list of devices does the same for the control with the focus. A layer with no such device at this place stays as it is, and the line at the bottom says which one that is. Automation curves and modulators are not copied, only the setting. One undo takes all of it back.
 ## Take the sound of another track
 - Add an [device.Receiver|Audio receiver] to the track that is to get the sound, or to one of its chains.
 - Open its page and choose the other track under “Takes from”.
@@ -88,6 +92,8 @@ Use it for sounds that change from note to note, for soft and hard strokes with 
 = Seed: Another number gives another order of random layers. The same number always gives the same, so an export is what you heard.
 = First switch: The key that chooses the first layer. The keys above it choose the others, and none of them makes a sound.
 = Controller: The number of the controller that chooses. Its way is divided evenly among the layers. 128 stands for pressure, 129 for pitch bend, and 130 for program changes, which name the layer directly.
+= Free layers: Gives each note to a layer that has room for it, instead of what Choose by says. First free always looks from the first layer on, so later ones play only while those before are busy. Next free goes on behind the layer that had the last note, and leaves out those that are busy. Layers that are off, or whose limits do not fit the note, are never asked.
+= Notes per layer: How many keys may be held in a layer before it counts as busy. With 1, several mono sounds make a synth that plays chords. If all are busy, the note goes to the layer with the fewest. Held notes always play to their end with this.
 
 # container.Corners
 see: container.Layers, device.Corners, page.container

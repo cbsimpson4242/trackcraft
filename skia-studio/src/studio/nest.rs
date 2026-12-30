@@ -13,6 +13,8 @@ use crate::{
 mod bus;
 #[path = "nest/edits.rs"]
 pub mod edits;
+#[path = "nest/layers.rs"]
+mod layers;
 #[path = "nest/pads.rs"]
 mod pads;
 #[path = "nest/page.rs"]

@@ -266,6 +266,8 @@ pub(super) struct Keys {
     pub count: usize,
     /// The latest key, also after it was let go. Zero before the first.
     pub last: u8,
+    /// This began with a key that went down, and not with one that came up.
+    struck: bool,
 }
 const LOG: usize = 256;
 pub(super) struct NoteLog {
@@ -283,13 +285,14 @@ impl NoteLog {
             late: 0,
         }
     }
-    fn play(&mut self, events: &[(u16, u8, u8)]) {
+    pub fn play(&mut self, events: &[(u16, u8, u8)]) {
         let mut keys = self.log[self.count % LOG].1;
         for &(at, key, velocity) in events {
             if let Some(i) = keys.held[..keys.count].iter().position(|k| *k == key) {
                 keys.held.copy_within(i + 1..keys.count, i);
                 keys.count -= 1;
             }
+            keys.struck = velocity > 0;
             if velocity > 0 {
                 keys.count = (keys.count + 1).min(keys.held.len());
                 let kept = keys.count - 1;
@@ -308,6 +311,18 @@ impl NoteLog {
     }
     pub fn stand(&mut self, now: u64) {
         self.now = now;
+    }
+    /// The keys after the event behind the first `seen`, once it is heard at a
+    /// place with this lag, and whether a key went down.
+    pub fn next(&self, seen: &mut usize, lag: usize) -> Option<(Keys, bool)> {
+        *seen = (*seen).max(self.count.saturating_sub(LOG - 1));
+        let then = self.now.saturating_sub((lag + self.late) as u64);
+        let (when, keys) = self.log[(*seen + 1) % LOG];
+        if *seen >= self.count || when > then {
+            return None;
+        }
+        *seen += 1;
+        Some((keys, keys.struck))
     }
     fn at(&self, lag: usize) -> Keys {
         let then = self.now.saturating_sub((lag + self.late) as u64);
@@ -352,6 +367,9 @@ impl<'a> Cue<'a> {
         self.key.map_or([0.; 2], |k| {
             k.data[k.at.wrapping_add(self.from + i).wrapping_sub(self.lag) & (k.data.len() - 1)]
         })
+    }
+    pub fn notes(&self) -> &'a NoteLog {
+        self.notes
     }
     pub fn keys(&self) -> Keys {
         self.notes.at(self.lag)

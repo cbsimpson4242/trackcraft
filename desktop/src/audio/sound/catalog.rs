@@ -163,6 +163,7 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
         Kind::Resonator => kit::choice(p[2]) > 0,
         Kind::Vocoder => kit::choice(p[4]) > 0,
         Kind::Crusher => fx::crush::follows(p),
+        Kind::Selector => kit::choice(p[nest::FREE]) > 0,
         Kind::Ladder | Kind::FilterPair | Kind::Comb => filters::follows(kind, p),
         _ => false,
     }

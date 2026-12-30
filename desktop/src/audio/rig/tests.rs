@@ -24,6 +24,8 @@ mod beside;
 mod moves;
 #[path = "tests/stacks.rs"]
 mod stacks;
+#[path = "tests/twins.rs"]
+mod twins;
 
 const STEP: u32 = session::BAR / 16;
 
@@ -238,6 +240,63 @@ fn a_selector_gives_each_note_to_the_right_layer() -> Result<()> {
     assert_eq!(first, chosen(&s, 32)?);
     rig(&mut s).params[4] = 5.;
     assert_ne!(first, chosen(&s, 32)?);
+    Ok(())
+}
+/// A chain knows which notes the others hold, so all of them agree on who is
+/// free, on any number of threads and in an export.
+#[test]
+fn a_selector_of_instruments_gives_notes_to_free_ones() -> Result<()> {
+    let list = [(60, 90); 6];
+    let one = |all: &[usize]| all.iter().map(|i| vec![*i]).collect::<Vec<_>>();
+    let mut s = selector(&list, Mode::Turn, 3)?;
+    let first = s.tracks[0].lane.clone();
+    // Files of an earlier build have no such settings, and none is written.
+    let text = serde_json::to_string(&first.rig)?;
+    assert_eq!(rig(&mut s).params.len(), 9);
+    let old: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(old["params"].as_array().map(Vec::len), Some(7));
+    assert_eq!(serde_json::from_str::<Option<Box<Rig>>>(&text)?, first.rig);
+    rig(&mut s).params[7] = 1.;
+    let text = serde_json::to_string(&s.tracks[0].lane.rig)?;
+    let new: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(new["params"].as_array().map(Vec::len), Some(8));
+    let back: Option<Box<Rig>> = serde_json::from_str(&text)?;
+    assert_eq!(back, s.tracks[0].lane.rig);
+    // None of these overlap, so the first is free each time.
+    assert_eq!(chosen(&s, 6)?, one(&[0; 6]));
+    rig(&mut s).params[7] = 2.;
+    assert_eq!(chosen(&s, 6)?, one(&[0, 1, 2, 0, 1, 2]));
+    // Notes that hang over into the next two, which are never cut.
+    let q = s.tracks[0].lane.sequence.as_mut().context("no notes")?;
+    let gap = q.notes[1].tick - q.notes[0].tick;
+    for (i, n) in q.notes.iter_mut().enumerate() {
+        n.key = 60 + i as u8;
+        n.len = gap * 2 + gap / 2;
+    }
+    rig(&mut s).params[7] = 1.;
+    rig(&mut s).params[3] = 1.;
+    let held = mix(&s, 60_000)?;
+    let mut far = s.clone();
+    rig(&mut far).params[7] = 2.;
+    // With three layers and three notes at once both ways are the same here.
+    assert_eq!(held, mix(&far, 60_000)?);
+    // Two notes to a layer: the second one stays with the first, unless the
+    // layers take turns.
+    rig(&mut far).params[8] = 2.;
+    assert_eq!(held, mix(&far, 60_000)?);
+    let mut near = s.clone();
+    rig(&mut near).params[8] = 2.;
+    assert!(held != mix(&near, 60_000)?);
+    assert!(crate::audio::graph_tests::assert_same(&s, 5, 20_000, 1)?);
+    assert!(crate::audio::graph_tests::assert_same(&far, 5, 20_000, 1)?);
+    let mut g = Graph::new(&far, 0, false)?;
+    let mut buf = [[0.; 2]; BLOCK];
+    for round in 0..150 {
+        let count = allocations(|| {
+            g.block(&mut buf).unwrap();
+        });
+        assert!(count == 0 || round < 3, "{count} in block {round}");
+    }
     Ok(())
 }
 #[test]

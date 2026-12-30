@@ -31,6 +31,7 @@ pub mod echoes;
 pub mod eq;
 mod fft;
 pub mod filters;
+mod free;
 mod fx;
 mod hosted;
 pub mod impulse;

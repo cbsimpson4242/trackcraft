@@ -1060,3 +1060,110 @@ fn settings_in_containers_have_lanes_like_any_other() -> Result<()> {
     assert!(heard(&a.now.session, "last.wav")? == with);
     Ok(())
 }
+
+/// One value goes to every layer: by the button, by the pointer and by name.
+#[test]
+fn a_value_goes_to_all_layers_in_one_step() -> Result<()> {
+    let mut a = studio()?;
+    let layer = |id: u16, kinds: &[Sound]| {
+        let mut m = crate::audio::sound::Module::new(Sound::Layer);
+        m.id = id;
+        let all = kinds.iter().enumerate().map(|(i, k)| {
+            let mut m = crate::audio::sound::Module::new(*k);
+            m.id = id + 1 + i as u16;
+            m
+        });
+        m.chains[0] = all.collect();
+        m
+    };
+    let mut all = crate::audio::sound::Module::new(Sound::Layers);
+    all.id = 1;
+    all.chains[0] = vec![
+        layer(10, &[Sound::Lowpass]),
+        layer(20, &[Sound::Lowpass]),
+        layer(30, &[Sound::Drive]),
+        layer(40, &[Sound::Lowpass]),
+    ];
+    all.chains[0][2].name = "Rough".into();
+    let t = &mut a.now.session.tracks[0];
+    t.lane.sound = Patch {
+        enabled: true,
+        modules: vec![all],
+        ..Patch::default()
+    };
+    a.now.session.check_whole()?;
+    draw(&mut a, 1440., 900.)?;
+    let run = commands::index("nest.value-layers");
+    let why = |a: &Studio| a.blocked_in(run, &a.layers());
+    // The control of a layer comes first here, then that of the filter in it.
+    let row = a.tree().into_iter().find(|r| r.item == Item::Module(21));
+    let row = row.context("no filter")?;
+    a.nest_show(&row)?;
+    draw(&mut a, 1440., 900.)?;
+    let cutoff = |id| auto::Param::Module {
+        module: id,
+        kind: Sound::Lowpass,
+        param: 1,
+    };
+    let track = Owner::Track(0);
+    let knob = |a: &Studio| {
+        let hits = a.hits.iter().rev();
+        let mut mine = hits.filter(|h| a.parameter(h.action) == Some((track, cutoff(21))));
+        mine.next().copied().map(middle).context("no cutoff on screen")
+    };
+    auto::write(&mut a.now.session, track, &cutoff(21), 0.35)?;
+    let read = |a: &Studio, id| auto::read(&a.now.session, track, &cutoff(id));
+    let old = [11, 41].map(|id| read(&a, id));
+    let steps = a.undo.len();
+    let (x, y) = knob(&a)?;
+    a.modifiers(false, false, true);
+    a.secondary(x, y)?;
+    a.modifiers(false, false, false);
+    assert_eq!([11, 41].map(|id| read(&a, id)), [read(&a, 21); 2]);
+    assert_eq!(a.undo.len(), steps + 1);
+    for part in ["in 2 more layers", "“Rough” has no such device"] {
+        assert!(a.status.contains(part), "{}", a.status);
+    }
+    // Once more there is nothing to do.
+    let (x, y) = knob(&a)?;
+    a.modifiers(false, false, true);
+    a.secondary(x, y)?;
+    a.modifiers(false, false, false);
+    assert_eq!(a.undo.len(), steps + 1);
+    assert!(a.status.contains("already"), "{}", a.status);
+    a.action(Action::Undo)?;
+    assert_eq!([11, 41].map(|id| read(&a, id)), old);
+
+    // The command and the button take the control that has the focus.
+    while a.focused_parameter() != Some((track, cutoff(21))) {
+        let before = a.panel.focus;
+        a.perform(commands::index("focus.next"))?;
+        ensure!(a.panel.focus != before, "no control can be reached");
+    }
+    assert_eq!(why(&a), None);
+    a.perform(run)?;
+    assert_eq!([11, 41].map(|id| read(&a, id)), [read(&a, 21); 2]);
+    a.action(Action::Undo)?;
+    assert_eq!([11, 41].map(|id| read(&a, id)), old);
+    for (w, h) in [(1440., 900.), (1160., 740.)] {
+        draw(&mut a, w, h)?;
+        if a.tab != Tab::Devices {
+            a.action(Action::Tab(Tab::Devices))?;
+            draw(&mut a, w, h)?;
+        }
+        for b in panel::Button::ALL {
+            let h = hit(&a, Part::Do(b));
+            assert!(h.w > 20. && !b.about().is_empty());
+        }
+    }
+    // Outside of all layers it says so.
+    let t = &mut a.now.session.tracks[0];
+    t.lane.sound.modules = vec![crate::audio::sound::Module::new(Sound::Lowpass)];
+    t.lane.sound.modules[0].id = 21;
+    draw(&mut a, 1440., 900.)?;
+    let told = a.value_across(track, cutoff(21)).unwrap_err().to_string();
+    assert!(told.contains("not in a layer"), "{told}");
+    // Messages from outside cannot do it, as little as other edits of devices.
+    assert!(!crate::studio::control::net::host::allowed("nest.value-layers"));
+    Ok(())
+}
