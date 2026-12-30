@@ -1456,11 +1456,20 @@ impl Session {
                     own.then(|| same_setting(p, &was, &rack)).flatten()
                 };
                 if keep {
-                    addresses(l, &mut |p| {
-                        if let Some(n) = is_on(p, &there, what).then(|| new(p)).flatten() {
+                    let turn = |p: &Param| is_on(p, &there, what).then(|| new(p)).flatten();
+                    let turn = |p: &mut Param| {
+                        // What is laid over a setting goes where that goes.
+                        if let Some(n) = p.through(turn) {
                             *p = n;
                         }
-                    });
+                    };
+                    addresses(l, &mut |p| turn(p));
+                    let kept = |p: &mut Param| {
+                        turn(p);
+                        true
+                    };
+                    l.strands.rename_lanes(kept);
+                    l.rename_carried(kept);
                     for m in &mut mappings {
                         let own = match (&mut m.to, owner) {
                             (Goal::Track(t, p), Owner::Track(_)) if *t == id && id != 0 => Some(p),
@@ -1486,7 +1495,10 @@ impl Session {
                     for m in &mut l.modulation.list {
                         m.routes.retain(|r| !is_on(&r.to, &there, what));
                     }
-                    stills(l, &|p| is_on(p, &there, what));
+                    let gone = |p: &Param| is_on(p.base(), &there, what);
+                    stills(l, &gone);
+                    l.strands.rename_lanes(|p| !gone(p));
+                    l.rename_carried(|p| !gone(p));
                     mappings.retain(|m| match (&m.to, owner) {
                         (Goal::Track(t, p), Owner::Track(_)) if *t == id && id != 0 => {
                             !is_on(p, &there, what)

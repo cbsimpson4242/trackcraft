@@ -248,10 +248,12 @@ pub fn uneven(s: &Session) -> Vec<(String, String)> {
         let on = b.effects.modules.iter().filter(|_| b.effects.enabled);
         let moves = |p: &Param| {
             let mut routes = b.modulation.list.iter().flat_map(|m| &m.routes);
-            b.curves.iter().any(|c| c.param == *p && !c.points.is_empty())
-                || routes.any(|r| r.to == *p)
+            b.curves.iter().any(|c| c.param.base() == p && !c.points.is_empty())
+                || routes.any(|r| r.to.base() == p)
         };
         // One that follows the sound of the bus moves with each part instead.
+        // Curves of notes and events (`Follow::Carried`) never are on a bus: they
+        // move their own track, ahead of everything that types share.
         let ear = |k| matches!(k, Follow::Follower | Follow::Signal);
         let mut ears = b.modulation.list.iter();
         let ear = ears.find(|m| m.on && ear(m.kind) && m.key == 0);

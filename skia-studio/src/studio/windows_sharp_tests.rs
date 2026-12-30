@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 const BETWEEN: [f32; 3] = [1.25, 1.5, 1.75];
 /// Marks what lies over a page, and how dark that makes the page.
 const OVER: &str = " over ";
-const VEILS: [u8; 3] = [150, 90, 60];
+const VEILS: [u8; 4] = [150, 120, 90, 60];
 
 /// A window of so many points on a display with `dense` pixels for each.
 fn dense(a: &mut Studio, id: u32, size: (u32, u32), dense: f32) -> (Bitmap, Viewport) {
@@ -88,7 +88,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 25] = [
+const SHOWN: [(&str, Way); 32] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
@@ -109,6 +109,30 @@ const SHOWN: [(&str, Way); 25] = [
         a.arrange.focus = false;
         run(a, "audio.events")
     }),
+    ("stretch modes", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        run(a, "go.notes")?;
+        run(a, "stretch.page")?;
+        ensure!(a.stretch_shown(), "No stretch page: {}", a.status);
+        Ok(())
+    }),
+    ("event curves", carrying),
+    ("settings for curves", |a| {
+        carrying(a)?;
+        run(a, "curves.choose")
+    }),
+    ("automation clips", |a| {
+        use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+        let at = |t, v| Point::new(t, v, Shape::Linear);
+        let (own, p) = (Owner::Track(0), Param::Volume);
+        auto::store(&mut a.now.session, own, &p, vec![at(0, 0.2), at(192_000, 0.7)])?;
+        a.now.session.make_block(own, &p, (48_000, 96_000))?;
+        a.strand_show(own, p)
+    }),
+    ("keys", |a| run(a, "go.keys")),
+    ("touch and pen", |a| run(a, "go.touch")),
+    ("ring", |a| run(a, "touch.ring")),
     ("lanes", |a| {
         use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
         let at = |t, v| Point::new(t, v, Shape::Linear);
@@ -146,6 +170,25 @@ const SHOWN: [(&str, Way); 25] = [
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
 ];
+/// The second of two events moves the volume of its track.
+fn carrying(a: &mut Studio) -> Result<()> {
+    use crate::audio::automation::{Owner, Param};
+    a.now.track = 0;
+    a.now.clip = 0;
+    run(a, "go.notes")?;
+    a.arrange.focus = false;
+    run(a, "audio.events")?;
+    seen(a);
+    a.events.picks = vec![0];
+    a.carried_new(Owner::Track(0), Param::Volume)?;
+    seen(a);
+    if !a.carried_shown() {
+        run(a, "events.curves")?;
+    }
+    seen(a);
+    ensure!(a.carried_shown(), "No curves: {}", a.status);
+    Ok(())
+}
 /// With a project and a template to show, once they have been read.
 fn homely(a: &mut Studio, open: fn(&mut Studio, &Path) -> Result<()>) -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -189,7 +232,7 @@ fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> 
         for (name, open) in SHOWN {
             let mut a = made(profile, theme::Theme::Dark)?;
             a.window_pane(w, pane);
-            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic", "form"];
+            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring"];
             let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
             let what = format!("{name}{lies}{profile:?}");
             open(&mut a).with_context(|| what.clone())?;

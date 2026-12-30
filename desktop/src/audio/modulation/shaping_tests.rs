@@ -17,6 +17,7 @@ fn gives(kind: Kind, set: &[(&str, f32)], key: f32, velocity: f32, x: f32) -> [f
         bend: 0.,
     };
     let note = Struck {
+        carry: Default::default(),
         touch: [0.; 2],
         lift: None,
         stack: [0; 2],

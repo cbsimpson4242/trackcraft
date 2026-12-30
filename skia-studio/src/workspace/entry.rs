@@ -83,6 +83,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
             d.text(x + 16., y + 82., 11., &note, MID);
         }
         let by = y + ph - 36.;
+        if e.adds {
+            let label = "Add to each   Ctrl+Enter";
+            let wide = d.measure(label, 11.) + 24.;
+            press(d, v, 2, x + pw - 14. - 182. - wide, by, wide, label, false);
+        }
         press(d, v, 0, x + pw - 14. - 172., by, 82., "Enter", false);
         press(d, v, 1, x + pw - 14. - 82., by, 82., "Esc", false);
     }

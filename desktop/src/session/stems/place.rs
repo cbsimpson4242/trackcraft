@@ -528,13 +528,16 @@ fn folds(l: &Lane, clips: &[Clip]) -> bool {
     // A clip can move a device while it plays. A folder has no clips, so such a
     // device has to stay with them.
     let mut moved = clips.iter().flat_map(|c| &c.curves);
-    let moved = moved.any(|c| follows(&c.param));
-    let room = l.curves.iter().any(|c| c.param == Param::Room);
+    // Neither has it events that could carry a curve for one.
+    let events = clips.iter().flat_map(|c| c.carrying());
+    let mut along = events.flat_map(|e| e.carry().traces());
+    let moved = moved.any(|c| follows(&c.param)) || along.any(|t| follows(&t.to));
+    let room = l.curves.iter().any(|c| *c.param.base() == Param::Room);
     !older && !moved && !room && l.modulation.list.is_empty()
 }
 /// Whether a curve belongs to what the folder takes over.
 fn follows(p: &Param) -> bool {
-    p.strip() || matches!(p, Param::Module { .. } | Param::Hosted { .. })
+    p.strip() || matches!(p.base(), Param::Module { .. } | Param::Hosted { .. })
 }
 /// The lanes and switches of the source for those of its settings that go to
 /// the folder, or for the others.

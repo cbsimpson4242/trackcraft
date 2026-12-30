@@ -9,12 +9,17 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod depth;
+mod blocks;
+mod carried;
+mod together;
 mod devices;
 mod effects;
+mod joined;
 mod later;
 mod modulated;
 mod newer;
 mod offers;
+mod over;
 mod patches;
 mod players;
 mod slices;
@@ -1007,8 +1012,7 @@ fn a_hand_on_a_parameter_takes_over_and_lets_go() -> Result<()> {
     // An edited curve waits until the hand is gone.
     let data = Data {
         points: pts(&[(0, 0.9, LINE)]),
-        plain: false,
-        own: None,
+        ..Data::default()
     };
     g.line(TRACK, &param, |l| l.set(data.clone()));
     assert!((run(&mut g, 4)? - 0.1).abs() < 1e-6);

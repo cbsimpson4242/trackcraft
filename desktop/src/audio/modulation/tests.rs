@@ -49,6 +49,7 @@ impl Bench {
             key: key as f32,
             velocity: velocity as f32 / 127.,
             seed: key as u32 * 31,
+            carry: Default::default(),
         };
         self.s.strike(self.m.kind, &self.m.params, &note, 7);
     }

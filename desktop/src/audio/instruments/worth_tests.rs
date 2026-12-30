@@ -70,6 +70,7 @@ fn hits(p: &Patch, count: u64, seed: u32) -> Vec<usize> {
             velocity: 127,
             time: id * 4_800,
             curves: still(),
+            carry: Default::default(),
         };
         host.event(&Event {
             at: id * 4_800,

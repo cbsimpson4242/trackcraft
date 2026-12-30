@@ -216,11 +216,12 @@ pub(super) fn feed(kind: Kind, label: &str) -> Option<usize> {
 /// What voice control is made for, as far as the instrument of the track has it.
 fn helm(s: &Session, owner: Owner, way: Path) -> Vec<(u8, Param)> {
     let known = auto::list(s, owner);
-    let known: Vec<&Param> = known.iter().filter_map(|p| p.past(way)).collect();
+    let inner = |p: &Param| p.past(way).map(|p| p.into_owned());
+    let known: Vec<Param> = known.iter().filter_map(inner).collect();
     let of = |(output, ends): (u8, &[&str])| {
         let mine =
-            |p: &&&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
-        Some((output, (*known.iter().find(mine)?).clone()))
+            |p: &&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
+        Some((output, known.iter().find(mine)?.clone()))
     };
     let all: [(u8, &[&str]); 3] = [
         (0, &["voice.mode"]),
@@ -875,6 +876,7 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
                 key: 60.,
                 velocity: 1.,
                 seed: 1,
+                carry: Default::default(),
             };
             s.strike(m.kind, &p, &note, m.id as u32);
             s.tell(Tag::default());

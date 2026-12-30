@@ -184,7 +184,7 @@ pub fn carried(
     curves: &[automation::Curve],
 ) -> (modulation::Modulators, Vec<automation::Curve>) {
     let m = m.carried();
-    let own = curves.iter().filter(|c| m.has(&c.param));
+    let own = curves.iter().filter(|c| m.has(c.param.base()));
     let own = own.cloned().collect();
     (m, own)
 }
@@ -200,6 +200,7 @@ pub fn needed(
 pub fn printed_with(p: &automation::Param, notes: bool) -> bool {
     use automation::Param::{Edge, Node, NoteNode, Notes, Rig, Within};
     // The patch of a track with notes is its instrument.
+    let p = p.base();
     p.played()
         // Chains sound ahead of the devices of the track.
         || matches!(p, Within { .. } | Rig(_) | Edge { .. })

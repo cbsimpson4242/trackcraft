@@ -58,7 +58,7 @@ pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
 
 /// Let the address of a send follow its bus. False if there is none.
 fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
-    if let Param::Send(x) = param {
+    if let Param::Send(x) = param.base_mut() {
         match bus(*x) {
             Some(new) => *x = new,
             None => return false,
@@ -179,6 +179,7 @@ impl Session {
                     }
                     l.modulation.repoint(|_| None, |_| None);
                 });
+                t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -458,6 +459,7 @@ impl Session {
             let there = |x| track(x).unwrap_or(if home { x } else { 0 });
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
             l.strands.rename(|p| follow_bus(p, bus));
+            l.rename_carried(|p| follow_bus(p, bus));
             l.lanes_mut(&mut |l| {
                 l.modular.relisten(there);
                 if let Some(q) = &mut l.sequence {

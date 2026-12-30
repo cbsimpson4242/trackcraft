@@ -99,6 +99,8 @@ pub mod lists;
 mod looper;
 #[path = "studio/manners.rs"]
 mod manners;
+#[path = "studio/carried.rs"]
+pub mod carried;
 #[path = "studio/mastering.rs"]
 mod mastering;
 #[path = "studio/midi.rs"]
@@ -167,12 +169,18 @@ mod stemtypes;
 pub mod stemview;
 #[path = "studio/lanes.rs"]
 pub mod strands;
+#[path = "studio/stretch.rs"]
+pub mod stretch;
 #[path = "studio/sync.rs"]
 mod sync;
 #[path = "studio/takes.rs"]
 pub mod takes;
 #[path = "studio/timeline.rs"]
 mod timeline;
+#[path = "studio/tools.rs"]
+pub mod tools;
+#[path = "studio/touch.rs"]
+pub mod touch;
 #[path = "studio/tracks.rs"]
 mod tracks;
 #[path = "studio/plug_windows.rs"]
@@ -305,6 +313,8 @@ pub struct Studio {
     windows: windows::Windows,
     layout: layout::Layout,
     arrange: arrange::Arrange,
+    hands: tools::Hands,
+    touch: touch::Touch,
     inspector: inspector::Inspector,
     mixer: mixer::Mixer,
     /// Words for the next undo step, where comparing would say less.
@@ -341,12 +351,14 @@ pub struct Studio {
     printer: bounce::Printer,
     mastering: mastering::Editor,
     elastic: elastic::Editor,
+    shape: stretch::Page,
     exchange: interchange::Exchange,
     mix: mix::MixState,
     live: launch::Live,
     wave: clip::Wave,
     events: events::Events,
     access: access::Access,
+    carried: carried::Desk,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -439,6 +451,8 @@ impl Studio {
             windows: Default::default(),
             layout: Default::default(),
             arrange: Default::default(),
+            hands: Default::default(),
+            touch: Default::default(),
             inspector: Default::default(),
             mixer: Default::default(),
             saying: None,
@@ -470,12 +484,14 @@ impl Studio {
             printer: Default::default(),
             mastering: Default::default(),
             elastic: Default::default(),
+            shape: Default::default(),
             exchange: Default::default(),
             mix: Default::default(),
             live: Default::default(),
             wave: Default::default(),
             events: Default::default(),
             access: Default::default(),
+            carried: Default::default(),
             now: Revision {
                 session,
                 track: 0,
@@ -585,6 +601,7 @@ impl Studio {
             || self.browser.active()
             || self.start_active()
             || self.stock_active()
+            || self.touch.active()
             || self.midi_active()
             || self.roll_active()
             || self.wave_active()
@@ -604,6 +621,7 @@ impl Studio {
     pub fn tick(&mut self) -> Result<()> {
         session::expression::restock();
         self.panel_tick()?;
+        self.snap_tick();
         self.bounce_tick()?;
         self.split_tick()?;
         self.tree_tick();
@@ -658,6 +676,7 @@ impl Studio {
         self.wave_tick()?;
         self.events_tick()?;
         self.roll_tick();
+        self.carried_tick()?;
         self.piano_tick();
         self.windows_tick();
         self.help_tick();
@@ -810,10 +829,10 @@ impl Studio {
     }
     fn grid(&self, frames: f64) -> u64 {
         let x = frames.clamp(0., MAX_FRAMES as f64);
-        if !self.snap {
+        if !self.snap || self.tool_free() {
             return x.round() as u64;
         }
-        self.now.session.grid_line(x, 0.25).min(MAX_FRAMES)
+        self.snap_to(x)
     }
     fn ruler(&self) -> Option<Hit> {
         self.hits.iter().find(|h| h.action == Seek).copied()
@@ -827,6 +846,7 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        self.touch_loose(true);
         if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
@@ -844,6 +864,7 @@ impl Studio {
                 return self.browser_press(part, hit, x, y);
             }
             self.browser.keys = false;
+            self.shape.focus = false;
             if let Action::Start(part) = hit.action {
                 self.focus_panel();
                 return self.start_press(part);
@@ -852,7 +873,7 @@ impl Studio {
                 self.focus_panel();
                 return self.stock_press(part);
             }
-            if self.strand_finder_shut(hit.action) {
+            if self.strand_finder_shut(hit.action) || self.carried_finder_shut(hit.action) {
                 return Ok(());
             }
             if let Action::Curves(part) = hit.action {
@@ -860,6 +881,9 @@ impl Studio {
             }
             if let Action::Piano(part) = hit.action {
                 return self.piano_press(part, x, y);
+            }
+            if let Action::Touch(part) = hit.action {
+                return self.touch_press(part, x, y);
             }
             if hit.action == Action::Patch(patch::Part::Canvas) {
                 self.patch_point(x, y);
@@ -918,6 +942,13 @@ impl Studio {
                     ),
                 "Stop the performance before editing"
             );
+            if let Action::Carried(part) = hit.action {
+                return self.carried_press(part, x, y);
+            }
+            self.carried.focus = false;
+            if self.tool_press(hit, x, y)? {
+                return Ok(());
+            }
             if let Action::Event(part) = hit.action {
                 return self.events_press(part, hit, x, y);
             }
@@ -1055,12 +1086,14 @@ impl Studio {
             || self.curves_motion(x, y)
             || self.piano_motion(x, y)
             || self.sway_motion(x, y)
+            || self.carried_motion(x, y)
             || self.grid_motion(x, y)
             || self.device_motion(x, y)
             || self.more_motion(x, y)
             || self.nest_motion(x, y)
             || self.rows_motion(x, y)
             || self.tab_motion(x, y)
+            || self.tool_motion(x, y)
             || self.inspect_motion(x, y)
             || self.mixer_motion(x, y)
             || self.arrange_motion(x, y)
@@ -1168,6 +1201,8 @@ impl Studio {
     }
     pub fn release(&mut self) -> Result<()> {
         let done = self.release_all();
+        self.touch_loose(false);
+        self.lane_over();
         self.strand_say_left();
         done
     }
@@ -1180,12 +1215,16 @@ impl Studio {
         self.piano_release();
         self.tab_release();
         self.sway_release()?;
+        self.carried_release()?;
         self.grid_release()?;
         self.device_release()?;
         self.more_release()?;
         self.nest_release()?;
         self.rows_release()?;
         self.patch_release()?;
+        if self.tool_release()? {
+            return Ok(());
+        }
         if self.inspect_release()? || self.mixer_release()? || self.arrange_release()? {
             return Ok(());
         }
@@ -1289,6 +1328,7 @@ impl Studio {
     pub fn action(&mut self, a: Action) -> Result<()> {
         match a {
             Action::Command(i) => return self.perform(i as usize),
+            Action::Hand(part) => return self.tool_action(part),
             Overlay(spot) => return self.overlay_press(spot, 1),
             Tab(tab) if tab != Tab::Mixer && self.layout.mixing() => {
                 // The page needs the panel that the mixer has taken.
@@ -1321,6 +1361,7 @@ impl Studio {
                 || matches!(a, Roll(Part::Do(k)) if k.views())
                 || matches!(a, Wave(clip::Part::Do(k)) if k.views())
                 || matches!(a, Action::Event(events::Part::Do(k)) if k.views())
+                || matches!(a, Action::Carried(carried::Part::Do(k)) if k.views())
                 || a == Undo && self.live_can_restore(self.undo.last().as_ref())
                 || a == Redo && self.live_can_restore(self.redo.last().as_ref()),
             "Stop the performance before editing"
@@ -1372,6 +1413,7 @@ impl Studio {
             Roll(Part::Do(k)) => return self.roll_command(k),
             Wave(clip::Part::Do(k)) => return self.wave_command(k),
             Action::Event(events::Part::Do(k)) => return self.events_command(k),
+            Action::Carried(carried::Part::Do(k)) => return self.carried_command(k),
             Record => self.toggle_record()?,
             Stop | Play if self.recording() => self.toggle_record()?,
             Focus(step) => self.move_focus(step),
@@ -1425,6 +1467,7 @@ impl Studio {
                 self.stock.open = false;
                 self.prefs.page = false;
                 self.prefs.display.open = false;
+                self.touch.page = false;
                 self.phones.open = false;
                 self.sync.open = false;
                 self.tape.page = false;
@@ -1463,10 +1506,12 @@ impl Studio {
                 }
             }
             Fit => {
+                self.view_keep(tools::Editor::Arrange, false);
                 self.start = 0;
                 self.span = self.song();
             }
             ZoomIn | ZoomOut => {
+                self.view_keep(tools::Editor::Arrange, true);
                 let previous = self.span;
                 self.span = if a == ZoomIn {
                     (previous / 2).max(480).min(end)

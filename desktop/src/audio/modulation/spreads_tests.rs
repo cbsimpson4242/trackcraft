@@ -30,6 +30,7 @@ fn played(m: &Modulator, count: u8) -> Vec<f32> {
             bend: 0.,
         };
         let note = Struck {
+            carry: Default::default(),
             touch: [0.; 2],
             lift: None,
             stack: [at, count],

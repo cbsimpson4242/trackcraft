@@ -650,6 +650,8 @@ fn drawn() -> String {
         include_str!("../../workspace/modulation_more.rs"),
         include_str!("../variants.rs"),
         include_str!("../nest/panel.rs"),
+        include_str!("../../workspace/stretch.rs"),
+        include_str!("../touch/held.rs"),
         include_str!("../windows.rs"),
         include_str!("../displays.rs"),
         include_str!("../../../../desktop/src/session/library/query.rs"),

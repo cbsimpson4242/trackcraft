@@ -190,6 +190,8 @@ impl Studio {
             Way::Found(_) | Way::Value(..) => bail!(GONE),
             Way::Input(i) => self.browser.form.as_mut().context(GONE)?.at = *i,
             Way::Step(row, step) => self.rows_choose(*row, *step)?,
+            Way::Stretch(id) => self.stretch_go(id)?,
+            Way::Block(i) => self.blocks_go(*i)?,
             Way::Shape(i) => {
                 let b = self.desk.board.as_mut().context(GONE)?;
                 (b.at, b.listing) = (*i, false);
@@ -353,12 +355,14 @@ impl Studio {
                 self.access_go(spot)?;
                 self.rows_toggle()
             }
+            Way::Stretch(id) => self.stretch_step(id, 1),
             Way::Search | Way::Start(_) | Way::Stock(_) | Way::Inside(_) | Way::Item(_) => {
                 self.front_press(&spot.way)
             }
             Way::None
             | Way::Track(_)
             | Way::Clip(..)
+            | Way::Block(_)
             | Way::Note(_)
             | Way::Event(_)
             | Way::Text
@@ -430,6 +434,7 @@ impl Studio {
                 self.access_go(spot)?;
                 self.rows_nudge(d, false)
             }
+            Way::Stretch(id) => self.stretch_step(id, d),
             Way::Item(_) => self.front_step(&spot.way, d),
             _ => bail!("This has no value"),
         }

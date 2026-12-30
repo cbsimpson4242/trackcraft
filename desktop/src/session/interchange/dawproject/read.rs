@@ -1309,6 +1309,11 @@ impl<'a> Read<'a> {
                     _ if has(&["repitch", "re-pitch", "raw", "vari", "tape"]) => Mode::Raw,
                     _ if has(&["slice", "beats"]) => Mode::Slice,
                     _ if algorithm == "grain" => Mode::Grain,
+                    _ if algorithm == "mix" => Mode::Mix,
+                    _ if algorithm == "voice" => Mode::Voice,
+                    _ if algorithm == "light" => Mode::Light,
+                    _ if algorithm == "cycle" => Mode::Cycle,
+                    _ if algorithm == "hits" => Mode::Hits,
                     _ => Mode::Stretch,
                 };
                 let sound = Sound {

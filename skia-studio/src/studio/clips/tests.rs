@@ -437,7 +437,7 @@ fn the_roll_shows_one_clip_with_its_loop_and_steps_to_the_next() -> Result<()> {
     assert_eq!(keys(&a), [(0, 60), (PPQ, 62), (2 * PPQ, 64), (3 * PPQ, 65)]);
     // An edit of the loop is heard in each round.
     a.roll_command(roll::Key::Escape)?;
-    a.midi.roll.cursor = (2 * PPQ + STEP, 80);
+    a.midi.roll.cursor = (2 * PPQ + session::STEP, 80);
     a.roll_command(roll::Key::Insert)?;
     let high: Vec<_> = heard(&a, 0).into_iter().filter(|n| n.1 == 80).collect();
     assert_eq!(high, [(2.25, 80), (4.25, 80)]);

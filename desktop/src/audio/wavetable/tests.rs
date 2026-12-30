@@ -174,6 +174,7 @@ fn hold(p: &Patch, key: u8, frames: usize) -> Vec<f32> {
             velocity: 127,
             time: 0,
             curves: still(),
+            carry: Default::default(),
         },
         channel: 0,
         tag: 0,

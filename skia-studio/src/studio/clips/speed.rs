@@ -178,3 +178,43 @@ fn how_fast_songs_of_many_clips_are() -> Result<()> {
     }
     Ok(())
 }
+
+/// The roll with one clip, and with sixteen of as many tracks together. Run it
+/// like the one above.
+#[test]
+#[ignore = "measures the machine"]
+fn how_fast_sixteen_layers_are() -> Result<()> {
+    let fonts = fonts();
+    let mut a = Studio::from_session(song(BARS)?.phrased()?, "Large".into());
+    a.midi.roll.audition = false;
+    look(&mut a, (1920, 1080));
+    let mut took = vec![];
+    for layers in [1, 16] {
+        a.now.track = 0;
+        a.now.clip = 0;
+        a.pick_clips((0..layers).map(|i| (i, 0)).collect());
+        match layers {
+            1 => a.action(Action::Tab(Tab::Notes))?,
+            _ => a.layers_turn()?,
+        }
+        look(&mut a, (1920, 1080));
+        assert_eq!(a.midi.roll.notes().len(), layers * NOTES as usize);
+        let still = best(12, || frame(&mut a, &fonts))?;
+        // Each frame of these has to find the clips again.
+        let fresh = best(4, || {
+            a.now.id += 1;
+            frame(&mut a, &fonts)
+        })?;
+        a.roll_command(roll::Key::All)?;
+        let mut undo = f64::MAX;
+        let mut edit = f64::MAX;
+        for _ in 0..4 {
+            edit = edit.min(best(1, || a.roll_command(roll::Key::Velocity(1)))?);
+            undo = undo.min(best(1, || a.action(Action::Undo))?);
+        }
+        println!("{layers} on the roll: a frame {still:.2} ms, after a change {fresh:.2}, louder {edit:.2}, undo {undo:.2}");
+        took.push(still);
+    }
+    assert!(took[1] < 16., "{took:?}");
+    Ok(())
+}

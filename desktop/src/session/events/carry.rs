@@ -329,9 +329,17 @@ impl Clip {
             Ok::<(), ()>(())
         });
         debug_assert!(all.is_ok());
+        self.unrolled(events);
+    }
+    /// Give it these events in place of all the rounds that it plays.
+    pub(super) fn unrolled(&mut self, events: Vec<Clip>) {
+        let Some(r) = &mut self.reel else { return };
         r.set(List::new(events));
         let turn = r.repeat.take();
         r.link = 0;
+        if !r.acting() {
+            r.seed = 0;
+        }
         if let Some(t) = turn {
             let cycle = Cycle::Events(t);
             let mut curves = std::mem::take(&mut self.curves);
@@ -345,6 +353,15 @@ impl Clip {
     /// their points there already.
     pub(super) fn rewound(&mut self, t: Turn) {
         let curves = std::mem::take(&mut self.curves);
+        if let Some(turn) = &mut self.turn {
+            // Its first round is another one now, but still that pass.
+            let gone = t.round(self.offset).saturating_sub(t.round(turn.from));
+            turn.cycle += gone as u32;
+            if let Some(song) = &mut turn.song {
+                song.at += self.offset as i64 - turn.from as i64;
+            }
+            turn.from = self.offset;
+        }
         self.moved(t.fold_round(self.offset) as i64 - self.offset as i64);
         self.curves = curves;
     }

@@ -401,7 +401,7 @@ impl Track {
 pub(crate) fn led(curves: &[Curve], way: &dyn Fn(&Param) -> Option<Param>) -> Vec<Curve> {
     let own = |c: &Curve| {
         Some(Curve {
-            param: way(&c.param)?,
+            param: c.param.through(way)?,
             ..c.clone()
         })
     };
@@ -435,7 +435,8 @@ pub(crate) fn cell(outer: &Track, id: u16, way: &dyn Fn(&Param) -> Option<Param>
     lane.follow = outer.lane.follow;
     lane.curves = led(&outer.lane.curves, way);
     lane.strands = outer.lane.strands.clone();
-    lane.strands.rename(|p| way(p).map(|own| *p = own).is_some());
+    let turn = |p: &mut Param| p.through(way).map(|own| *p = own).is_some();
+    lane.strands.rename(turn);
     let clip = |c: &Clip| Clip {
         curves: led(&c.curves, way),
         ..c.clone()
@@ -443,6 +444,8 @@ pub(crate) fn cell(outer: &Track, id: u16, way: &dyn Fn(&Param) -> Option<Param>
     lane.clips = outer.lane.clips.iter().map(clip).collect();
     let slots = outer.lane.slots.as_ref();
     lane.slots = slots.map(|all| all.iter().map(|c| c.as_ref().map(clip)).collect());
+    // The curves of its events lead in here like any other.
+    lane.rename_carried(turn);
     automation::settle_notes(&mut lane);
     Ok(lane)
 }

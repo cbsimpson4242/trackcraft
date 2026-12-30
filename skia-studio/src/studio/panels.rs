@@ -4,7 +4,7 @@ use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
     "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
-    "Patch", "Mod",
+    "Patch", "Mod", "Keys",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
     Tool {
@@ -328,6 +328,7 @@ impl Studio {
     }
     pub fn refresh_tools(&mut self, height: f32) {
         self.desk.height = height;
+        self.touch_settle();
         let height = height - self.piano_room();
         let least = self.layout.least();
         self.panel.limit = crate::workspace::dock(height, f32::MAX, least);
@@ -403,6 +404,7 @@ impl Studio {
             0 if self.wires.open => self.wires_tools(),
             0 if self.prefs.display.open => self.display_page(),
             0 if self.prefs.page => self.settings_tools(),
+            0 if self.touch.page => self.touch_tools(),
             0 if self.phones.open => self.cue_tools(),
             0 if self.sync.open => self.sync_tools(),
             0 => vec![
@@ -631,7 +633,11 @@ impl Studio {
                 || matches!(page, 4 | 7)
                 || self.engine_control(page, i)
                 || page == 0
-                    && (self.prefs.page || self.phones.open || self.wires.open || self.sync.open)
+                    && (self.prefs.page
+                        || self.touch.page
+                        || self.phones.open
+                        || self.wires.open
+                        || self.sync.open)
                 || page == 0 && self.prefs.display.open
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
@@ -667,6 +673,7 @@ impl Studio {
             (0, k) if self.wires.open => self.wires_tool(k, d)?,
             (0, k) if self.prefs.display.open => self.display_tool(k, d)?,
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
+            (0, k) if self.touch.page => self.touch_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
             (0, k) if self.sync.open => self.sync_tool(k, d)?,
             (0, 27) => self.open_cue()?,

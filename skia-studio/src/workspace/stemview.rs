@@ -52,7 +52,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     let (id, part, m) = (n as u16, Action::Strip, v.mixer);
     let on = m.at == n;
     let keys = on && !v.arrange.focus && !v.inspector.focus;
-    let (y, w, h, c) = (p.y, WIDTH, p.h, accent(g));
+    let (y, w, h, c) = (p.y, strip_w(), p.h, accent(g));
     plate(d, x, y, w, h, on, keys, c);
     d.hit(part(Part::Select(id)), x, y, w, h);
     let fold = part(Part::Fold(id));
@@ -67,7 +67,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     // The members, as many as fit. All of it opens the type.
     let lines = p.inserts + p.sends + if p.routes { 2 } else { 0 };
     let tall =
-        lines as f32 * LINE + if p.sends > 0 { 3. } else { 0. } + if p.routes { 4. } else { 0. };
+        lines as f32 * line_h() + if p.sends > 0 { 3. } else { 0. } + if p.routes { 4. } else { 0. };
     let count = g.strips.len();
     if lines > 0 {
         let hidden = (count + 1).saturating_sub(lines);
@@ -75,7 +75,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
         let hot = heat(v, fold);
         d.text(ix + 4., at + 7.5, 10., &label, mix(DIM, TEXT, hot));
         for k in 1..lines {
-            let ly = at + k as f32 * LINE;
+            let ly = at + k as f32 * line_h();
             // The last line has all that are left, as far as they fit.
             if hidden > 0 && k + 1 == lines {
                 let left = g.strips[k - 1..].iter().filter_map(|i| m.strips.get(*i));
@@ -91,7 +91,7 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
             let name = fit(d, &own.name, 10., iw - 8.);
             d.text(ix + 4., ly + 7.5, 10., &name, ink);
         }
-        d.hit(fold, ix, at, iw, tall.max(LINE));
+        d.hit(fold, ix, at, iw, tall.max(line_h()));
     }
     at += tall;
     if s.lane == Lane::Stem(REST) {
@@ -101,12 +101,13 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
         return;
     }
     // Here is the pan of other strips. This one says that its fader is a trim.
-    d.text(ix + 4., at + 11., 10., "Trim", DIM);
+    let py = at + pan_h() / 2. - 1.;
+    d.text(ix + 4., py, 10., "Trim", DIM);
     let a = part(Part::Volume(id));
     let gain = v.studio.value_now(a).map_or(s.gain as f32, |x| x * 2.);
-    d.right(x + w - 8., at + 11., 10., &told(gain), TEXT);
-    at += 24.;
-    let keys_y = y + h - 26.;
+    d.right(x + w - 8., py, 10., &told(gain), TEXT);
+    at += pan_h();
+    let keys_y = y + h - key_h() - 7.;
     let (fy, fh) = (at + 29., (keys_y - at - 43.).max(24.));
     let level = m.level(s.lane);
     held(d, v, n, (x + w - 34., at, 28.), level);
@@ -126,10 +127,10 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     .enumerate()
     {
         let (a, kx) = (part(a), ix + k as f32 * (kw + 3.));
-        key(d, kx, keys_y, kw, 19., lit, accent, heat(v, a));
+        key(d, kx, keys_y, kw, key_h(), lit, accent, heat(v, a));
         let ink = if lit { ON_AMBER } else { MID };
-        d.center(kx + kw / 2., keys_y + 9.5, 11., label, ink);
-        d.hit(a, kx, keys_y - 1., kw, 21.);
+        d.center(kx + kw / 2., keys_y + key_h() / 2., 11., label, ink);
+        d.hit(a, kx, keys_y - 1., kw, key_h() + 2.);
     }
 }
 /// The button on the master strip that changes over between the views.

@@ -7,7 +7,11 @@ use crate::{
     audio::automation::{self as auto, Owner, Param},
     studio::{
         arrange::Part as Spot,
-        strands::{self, Do, How, Part, Seen, Tool, Zone, BAR as STRIP_H},
+        strands::{
+            self,
+            blocks::Deed,
+            Do, How, Part, Seen, Tool, Zone, BAR as STRIP_H,
+        },
         Studio,
     },
 };
@@ -42,6 +46,12 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Shut(_) => "Remove this lane. Its curve stays",
         Part::Power(_) => "Switch this curve off or on, or hand its setting back to it",
         Part::Device(_) => "Open what this setting belongs to",
+        Part::Kind(_) => {
+            "Open the lane of another kind of curve: the value itself, one that moves it up and down, or one that scales it"
+        }
+        Part::Blocks(_) => Deed::Mode.about(),
+        Part::Do(Do::Block(deed)) => deed.about(),
+        Part::Into(_) => "Let the control of this setting write into this curve",
         Part::Edge(_) => "Drag to change the height of this lane, right-click for the next usual one",
         Part::Graph(_) => "Edit this curve",
         Part::Pick(_) => "Open the lane of this setting",
@@ -63,9 +73,21 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
                 return String::new();
             };
             let (group, name) = v.studio.strand_name(s.place.owner, &s.place.param);
-            format!("{group} • {name}   •   {}", l.tool.about())
+            let about = match (v.studio.blocky(&s.place), l.pull) {
+                (true, _) => v.studio.blocks_about(),
+                (_, Some(p)) => p.1.about(),
+                _ => v.studio.strand_hand_tool().about(),
+            };
+            format!("{group} • {name}   •   {about}")
         }
-        Part::Name(n) | Part::Fold(n) | Part::Shut(n) | Part::Power(n) | Part::Device(n) => {
+        Part::Name(n)
+        | Part::Fold(n)
+        | Part::Shut(n)
+        | Part::Power(n)
+        | Part::Device(n)
+        | Part::Kind(n)
+        | Part::Into(n)
+        | Part::Blocks(n) => {
             let Some(s) = l.seen.get(usize::from(n)) else {
                 return String::new();
             };
@@ -91,6 +113,15 @@ fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
             .map(|k| rows::folder_hue(v, k))
             .filter(|c| *c != rows::NEUTRAL)
             .unwrap_or(COOL_BLUE),
+    }
+}
+/// The three kinds of curve have a colour each. That of a setting's own curve
+/// is the one of its track.
+fn kind_ink(kind: Option<auto::Layer>, own: u32) -> u32 {
+    match kind {
+        None => own,
+        Some(auto::Layer::Add) => CURVE_ADD,
+        Some(auto::Layer::Scale) => CURVE_SCALE,
     }
 }
 /// A small key with a word on it.
@@ -259,6 +290,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         d.text(at, y + 10.5, 10., &text, DIM);
         return;
     }
+    let room = end - at;
     // A key takes the room of its word, for as long as there is some.
     let mut put = |d: &mut Draw<'_>, p: Part, label: &str, lit: bool| {
         let w = (d.measure(label, 10.) + 14.).round();
@@ -267,13 +299,21 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         }
         at += w + 3.;
     };
+    let blocky = l.at.as_ref().is_some_and(|p| v.studio.blocky(p));
+    if blocky {
+        for deed in autoclips::buttons(d, room, l.blocks.page) {
+            put(d, Part::Do(Do::Block(deed)), deed.name(), deed == Deed::Mode);
+        }
+        return;
+    }
+    let hand = v.studio.strand_hand_tool();
     for t in Tool::ALL {
-        put(d, Part::Tool(t), t.name(), t == l.tool);
+        put(d, Part::Tool(t), t.name(), t == hand);
     }
     let follow = v.session.strands.follow;
     put(d, Part::Do(Do::Follow), "With clips", follow);
     let mut what: Vec<(Do, String)> = vec![];
-    match l.tool {
+    match hand {
         Tool::Point => {
             let place = l.at.as_ref().filter(|p| p.owner == owner);
             let way = place.map(|p| v.studio.strand_way_name(p));
@@ -289,6 +329,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             what.push((Do::Mirror, "Mirror".into()));
             what.push((Do::Thin, "Thin".into()));
             what.push((Do::Again, "Repeat".into()));
+            what.push((Do::Block(Deed::Make), Deed::Make.name().into()));
         }
         Tool::Pencil => what.push((Do::Close, format!("Within {:.1}%", l.close * 100.))),
         Tool::Shape => {
@@ -303,7 +344,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
                 format!("From {}", l.anchor.name().to_lowercase()),
             ));
         }
-        Tool::Line | Tool::Erase => {}
+        Tool::Line | Tool::Knife | Tool::Erase => {}
     }
     at += 8.;
     let mut put = |d: &mut Draw<'_>, p: Part, label: &str| {
@@ -392,18 +433,20 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     };
     let fold = action(Part::Fold(id));
     let ink = mix(MID, TEXT, heat(v, fold) * 2.);
-    triangle(d, x + 15., p, s.folded, ink);
-    d.hit(fold, x + 6., p - 9., 18., 18.);
+    // For fingers beside the edge of the panel at the left, which reaches here.
+    let shift = crate::touch::room::or(0., 12.);
+    triangle(d, x + 15. + shift, p, s.folded, ink);
+    d.hit(fold, x + 6. + shift, p - 9., 18., 18.);
     let now = fit(d, &now, 10., 62.);
     let used = d.measure(&now, 10.);
     let ink = if held { AMBER_INK } else { TEXT };
     d.right(x + HEAD - 8., p, 10., &now, ink);
-    let room = HEAD - 26. - 14. - used;
+    let room = HEAD - 26. - 14. - used - shift;
     let text = if on { fit_bold } else { fit }(d, &label, 11., room);
     let ink = if on_air { TEXT } else { DIM };
     match on {
-        true => d.bold(x + 25., p, 11., &text, ink),
-        false => d.text(x + 25., p, 11., &text, ink),
+        true => d.bold(x + 25. + shift, p, 11., &text, ink),
+        false => d.text(x + 25. + shift, p, 11., &text, ink),
     }
     if s.folded {
         return;
@@ -445,20 +488,43 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
         _ => HOT,
     };
     d.center(at, q, 10., word, ink);
+    if *param != Param::Tempo {
+        let kind = param.layer();
+        let at = small(d, Part::Kind(id), 16., false, LIT);
+        let ink = if kind.is_some() { TEXT } else { MID };
+        d.center(at, q, 11., kind.map_or("=", |k| k.sign()), ink);
+        let on = v.studio.blocky(&s.place);
+        let at = small(d, Part::Blocks(id), 16., on, LIT);
+        let ink = if on { HOT } else { MID };
+        // Two blocks in a row.
+        for x in [at - 5., at + 1.] {
+            d.rect(x, q - 2.5, 4., 5., 1., ink);
+        }
+        if v.studio.strand_several(owner, param) {
+            let on = v.studio.strand_written(owner, param);
+            let at = small(d, Part::Into(id), 14., false, LIT);
+            d.circle(at, q, 3.5, if on { RED } else { FAINT });
+            if !on {
+                d.circle(at, q, 2., KEY);
+            }
+        }
+    }
     let group = if sleeps {
         format!("Resting • {group}")
     } else {
         group
     };
-    let group = fit(d, &group, 10., right - x - 28.);
-    d.text(x + 25., q, 10., &group, DIM);
+    let group = fit(d, &group, 10., right - x - 28. - shift);
+    d.text(x + 25. + shift, q, 10., &group, DIM);
     // The lower edge sets the height.
     let edge = action(Part::Edge(id));
     let hot = heat(v, edge);
     if hot > 0. {
         d.rect(x, y + h - 2., HEAD, 3., 0., mix(FAINT, TEXT, hot));
     }
-    d.hit(edge, x, y + h - 3., HEAD, 5.);
+    // For fingers with all the room below the keys.
+    let above = crate::touch::room::or(3., (y + h - ky - kh - 2.).clamp(3., 10.));
+    d.hit(edge, x, y + h - above, HEAD, above + 2.);
 }
 /// The curve over the clips of a row.
 pub(super) fn cover(
@@ -518,11 +584,14 @@ fn curve_in(
     let (owner, param) = (s.place.owner, &s.place.param);
     let points = v.studio.strand_points(owner, param);
     let room = Studio::strand_room(param).min(s.h * 0.2);
+    let title = v.studio.strand_title(s);
+    let own = kind_ink(param.layer(), ink_of(v, owner));
+    autoclips::under(d, v, axis, (s, own), y);
     let e = Envelope {
         points: &points,
         rest: v.studio.strand_rest(owner, param),
-        y: y + room,
-        h: s.h - 2. * room,
+        y: y + title + room,
+        h: s.h - title - 2. * room,
         range: v.studio.strand_reach(param),
         map: (*param == Param::Tempo).then_some(sections),
     };
@@ -534,9 +603,31 @@ fn curve_in(
     let ink = match (on_air, points.is_empty()) {
         (false, _) => FAINT,
         (_, true) => DIM,
-        _ => mix(ink_of(v, owner), LIFT, 0.25 + hot * 0.25),
+        _ => mix(
+            own,
+            LIFT,
+            0.25 + hot * 0.25,
+        ),
     };
     let line = e.trace(axis, d.sx);
+    if let Some(layer) = param.layer() {
+        // Filled from where it changes nothing, which a value never is.
+        let zero = d.py(e.at(layer.neutral()));
+        let mut area = line.clone();
+        if let (Some(a), Some(b)) = (line.first(), line.last()) {
+            area.extend([(b.0, zero), (a.0, zero)]);
+            d.glaze(&area, ink, if on_air { 0.28 } else { 0.1 });
+        }
+        let (step, long) = match layer {
+            auto::Layer::Add => (9., 5.),
+            auto::Layer::Scale => (4., 2.),
+        };
+        let mut x = axis.x;
+        while x < axis.x + axis.w && !s.folded {
+            d.rect(x, zero, long, 1., 0., mix(WELL, ink, 0.75));
+            x += step;
+        }
+    }
     if s.folded {
         let (line, wide) = d.level(line, 1.2);
         d.path(&line, wide, ink);
@@ -557,11 +648,16 @@ fn curve_in(
         own_curves(d, v, axis, &e, (i, param), (y, s.h), ink);
     }
     let chosen = v.arrange.strands.times(owner, param);
-    handles(d, axis, &e, chosen, ink);
+    if !v.studio.blocky(&s.place) {
+        handles(d, axis, &e, chosen, ink);
+        frame(d, v, axis, &e, (n, s), y);
+    }
+    autoclips::over(d, v, axis, sections, &e, (n, s, own), y);
     working(d, v, axis, &e, (n, s), y);
 }
 /// Where a clip has a curve of its own for a setting, that one is heard and
-/// the one of the track rests. It is drawn with every repeat of its clip.
+/// the one of the track rests, unless it is a relative one. It is drawn with
+/// every repeat of its clip.
 fn own_curves(
     d: &mut Draw<'_>,
     v: &View<'_>,
@@ -595,7 +691,10 @@ fn own_curves(
         let Some(all) = auto::heard(&t.lane, c, param, (seen.0, seen.1.min(end)), most) else {
             continue;
         };
-        d.wash(part.x, y, part.w, h, WELL, 120);
+        // One that is laid over the track's goes on beside it.
+        if param.layer().is_none() {
+            d.wash(part.x, y, part.w, h, WELL, 120);
+        }
         for at in all.turns.iter().filter(|_| all.points.is_some()) {
             let x = d.px(axis.at(*at as f64));
             d.rect(x, y, ux, h, 0., mix(WELL, ink, 0.4));
@@ -636,6 +735,48 @@ fn handles(d: &mut Draw<'_>, axis: &Axis, e: &Envelope<'_>, chosen: &[u64], ink:
         }
     }
 }
+/// The frame around selected points, with its handles.
+fn frame(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    e: &Envelope<'_>,
+    (n, s): (usize, &Seen),
+    y: f32,
+) {
+    let (x, up) = (|at| axis.at(at as f64), |value| e.at(value));
+    let room = (y + v.studio.strand_title(s), y + s.h);
+    let Some(f) = v.studio.strand_framed(n, &x, &up, room) else {
+        return;
+    };
+    let (l, r) = (f.left.max(axis.x - 9.), f.right.min(axis.x + axis.w + 9.));
+    if r <= l || s.h < 24. {
+        return;
+    }
+    let (t, b) = (f.top, f.bottom);
+    let (ux, uy) = d.unit();
+    for y in [t, b - uy] {
+        d.rect(l, y, r - l, uy, 0., MID);
+    }
+    for x in [l, r - ux] {
+        d.rect(x, t, ux, b - t, 0., MID);
+    }
+    let on = v.studio.strand_pulls(n);
+    for (pull, x, y) in f.pulls() {
+        let (x, y) = (d.px(x), d.py(y));
+        let hot = on == Some(pull);
+        // Larger for fingers, as the place that takes them is.
+        let half = if hot { 4. } else { 3. } * crate::touch::room::or(1., 2.);
+        let ink = if hot { HOT } else { TEXT };
+        let (w, h) = match pull {
+            strands::Pull::Top | strands::Pull::Bottom => (half * 2.5, half),
+            strands::Pull::Side(_) => (half, half * 2.5),
+            strands::Pull::Corner(_) => (half, half),
+        };
+        d.rect(x - w - 1., y - h - 1., 2. * w + 2., 2. * h + 2., 0., INK);
+        d.rect(x - w, y - h, 2. * w, 2. * h, 0., ink);
+    }
+}
 /// Marked time, the pen, and the value under the pointer. The tempo lane shows
 /// the same.
 pub(super) fn working(
@@ -657,9 +798,12 @@ pub(super) fn working(
             for x in [a, b - ux] {
                 d.rect(x, y, ux, s.h, 0., TEXT);
             }
-            // The top scales, and its corners tilt.
-            d.rect(left, y, right - left, 2. * uy, 0., MID);
-            if s.h >= 24. {
+            // The top scales, and its corners tilt, where the lane is about points.
+            let points = !v.studio.blocky(&s.place);
+            if points {
+                d.rect(left, y, right - left, 2. * uy, 0., MID);
+            }
+            if points && s.h >= 24. {
                 for x in [a, b - 5.] {
                     d.rect(x, y, 5., 5., 0., TEXT);
                 }
@@ -688,11 +832,25 @@ pub(super) fn working(
     let Some((_, at, value)) = l.over.filter(|o| o.0 == n) else {
         return;
     };
-    if matches!(l.how(), Some(How::Band(..) | How::Mark(_))) {
+    let blocky = v.studio.blocky(&s.place);
+    let cuts = matches!(l.how(), None | Some(How::Cut(..)));
+    if blocky && !(v.studio.strand_hand_tool() == Tool::Knife && cuts) {
         return;
     }
+    if matches!(
+        l.how(),
+        Some(How::Band(..) | How::Mark(_) | How::MarkAll(_))
+    ) {
+        return;
+    }
+    let hand = v.studio.strand_hand_tool();
     let (x, py) = (axis.at(at as f64), e.at(value));
-    if l.how().is_none() && l.mark.is_none() && l.tool != Tool::Range {
+    if hand == Tool::Knife {
+        // It cuts here, and the line stays as it is.
+        let px = d.px(x);
+        d.rect(px - ux, y, 3. * ux, s.h - 1., 0., INK);
+        d.rect(px, y, ux, s.h - 1., 0., HOT);
+    } else if l.how().is_none() && l.mark.is_none() && hand != Tool::Range {
         d.circle(x, py, 2.5, TEXT);
     }
     let text = v.studio.strand_value(owner, param, value);

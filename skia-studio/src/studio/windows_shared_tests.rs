@@ -477,7 +477,7 @@ fn help_and_browser_are_inside_every_window() -> Result<()> {
                             && h.x + h.w <= size.0 as f32 + 0.5
                             && h.y + h.h <= size.1 as f32 + 0.5;
                         let what = format!("{id} {size:?} {k}: {h:?}");
-                        assert!(inside || (size.1 < 700 && !a.touch()), "{what}");
+                        assert!(inside || (size.1 < 700 && !a.touch_layout()), "{what}");
                     }
                 }
             }
@@ -803,10 +803,15 @@ fn a_lane_is_edited_in_one_window_and_drawn_in_both() -> Result<()> {
     // A click in the main window gives it the lane there, too.
     seen(&mut a);
     let n = a.window_hits(0).iter().find_map(|h| match h.action {
-        Action::Arrange(A::Strand(p @ strands::Part::Name(_))) => Some(p),
+        Action::Arrange(A::Strand(p @ strands::Part::Name(_))) => Some((p, h.h)),
         _ => None,
     });
-    tap(&mut a, 0, Action::Arrange(A::Strand(n.context("no lane")?)))?;
+    let (n, high) = n.context("no lane")?;
+    // On the line with the name. Below it are the buttons of the lane.
+    let (x, y) = spot(&mut a, 0, Action::Arrange(A::Strand(n)));
+    enter(&mut a, 0);
+    a.window_press(x, y - high / 2. + 9.)?;
+    a.window_release()?;
     enter(&mut a, 0);
     assert!(a.strands_ready());
     press(&mut a, 0, "Ctrl+A")?;
@@ -985,7 +990,7 @@ fn the_display_system_is_a_page_of_its_window() -> Result<()> {
 }
 
 /// A modulator that draws a curve, on this track.
-fn mover(a: &mut Studio, track: usize) -> Result<()> {
+pub(super) fn mover(a: &mut Studio, track: usize) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};
     let l = &mut a.now.session.tracks[track].lane;
     l.modulation.add(Modulator::new(Kind::Drawn, Home::Track))?;
@@ -993,7 +998,7 @@ fn mover(a: &mut Studio, track: usize) -> Result<()> {
     Ok(())
 }
 /// Open the curve window on the modulators page of a pane.
-fn curve(a: &mut Studio, w: usize, pane: usize, track: usize) -> Result<()> {
+pub(super) fn curve(a: &mut Studio, w: usize, pane: usize, track: usize) -> Result<()> {
     a.window_pane(w, pane);
     a.now.track = track;
     a.action(Action::Tab(Tab::Tools(modulation::PAGE)))?;

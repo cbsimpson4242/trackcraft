@@ -50,8 +50,8 @@ pub fn connector(param: &Param) -> bool {
         let spec = all.get(at as usize);
         spec.is_some_and(|s| s.unit == sound::Unit::Jack)
     };
-    match param {
-        Param::Within { param, .. } => connector(param),
+    // Also in a chain, and for a curve that is laid over it.
+    match param.inmost() {
         Param::Module { kind, param, .. } => jack(kind.specs(), *param),
         Param::Modulator { kind, param, .. } => jack(kind.specs(), *param),
         Param::Node { kind, param, .. } | Param::NoteNode { kind, param, .. } => {

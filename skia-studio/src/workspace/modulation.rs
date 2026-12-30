@@ -310,9 +310,17 @@ pub(super) fn dial_marks(d: &mut Draw<'_>, v: &View<'_>, a: Action, cx: f32, cy:
     if let Some(c) = m.open {
         d.arc(cx, cy, r + 6.5, start, sweep, 1., mix(WELL, c, 0.65));
     }
+    if let Some(to) = m.lands {
+        let r = r + 2.5;
+        let (a, b) = (start + sweep * m.value, start + sweep * to);
+        d.arc(cx, cy, r, a.min(b), (b - a).abs(), 1.5, LANDS);
+        let p = polar(cx, cy, r, b);
+        d.circle(p.0, p.1, 3.6, INK);
+        d.circle(p.0, p.1, 2.6, LANDS);
+    }
     for (i, w) in m.ways.iter().take(3).enumerate() {
         let r = r + 4. + i as f32 * 3.;
-        let (from, to) = reach(m.value, w);
+        let (from, to) = reach(m.from(), w);
         let wide = if w.chosen { 3. } else { 2. };
         d.arc(
             cx,
@@ -326,7 +334,7 @@ pub(super) fn dial_marks(d: &mut Draw<'_>, v: &View<'_>, a: Action, cx: f32, cy:
     }
     if v.playing && !m.ways.is_empty() {
         let live: f32 = m.ways.iter().map(|w| w.live).sum();
-        let at = start + sweep * (m.value + live).clamp(0., 1.);
+        let at = start + sweep * (m.from() + live).clamp(0., 1.);
         let p = polar(cx, cy, r, at);
         d.circle(p.0, p.1, 2.2, TEXT);
     }
@@ -353,7 +361,7 @@ pub(super) fn node_marks(
         );
     }
     if !round {
-        if !m.ways.is_empty() {
+        if !m.ways.is_empty() || m.lands.is_some() {
             bar_marks(d, &m, v.playing, x + 2., y + h - 2., w - 4.);
         }
         return;
@@ -362,9 +370,24 @@ pub(super) fn node_marks(
         let wide = if m.focus { 1.6 } else { 0.8 };
         d.arc(cx, cy, r * 1.42, 0., 360., wide, c);
     }
+    if let Some(to) = m.lands {
+        let r = r * 1.1;
+        let (a, b) = (135. + 270. * m.value, 135. + 270. * to);
+        d.arc(
+            cx,
+            cy,
+            r,
+            a.min(b),
+            (b - a).abs(),
+            (r * 0.12).max(1.),
+            LANDS,
+        );
+        let p = polar(cx, cy, r, b);
+        d.circle(p.0, p.1, (r * 0.2).max(1.6), LANDS);
+    }
     for (i, w) in m.ways.iter().take(2).enumerate() {
         let r = r * (1.18 + 0.2 * i as f32);
-        let (from, to) = reach(m.value, w);
+        let (from, to) = reach(m.from(), w);
         let wide = (r * 0.2).max(1.2);
         d.arc(
             cx,
@@ -381,19 +404,24 @@ pub(super) fn node_marks(
 pub(super) fn bar_marks(d: &mut Draw<'_>, m: &Mark, playing: bool, x: f32, y: f32, w: f32) {
     let place = |t: f32| x + w * t;
     for (i, way) in m.ways.iter().take(3).enumerate() {
-        let (a, b) = reach(m.value, way);
+        let (a, b) = reach(m.from(), way);
         let (a, b) = (place(a.min(b)), place(a.max(b)));
         let tall = if way.chosen { 3. } else { 2. };
         let y = y - i as f32 * 3.;
         d.rect(a, y, (b - a).max(1.), tall, 0., tone(way));
     }
-    if m.ways.is_empty() && m.open.is_none() {
+    if m.ways.is_empty() && m.open.is_none() && m.lands.is_none() {
         return;
+    }
+    if let Some(to) = m.lands {
+        let (a, b) = (place(m.value.min(to)), place(m.value.max(to)));
+        d.rect(a, y, b - a, 1., 0., LANDS);
+        d.rect(place(to) - 1., y - 3., 3., 7., 0., LANDS);
     }
     d.rect(place(m.value), y - 2., 1., 5., 0., TEXT);
     if playing && !m.ways.is_empty() {
         let live: f32 = m.ways.iter().map(|w| w.live).sum();
-        let at = place((m.value + live).clamp(0., 1.));
+        let at = place((m.from() + live).clamp(0., 1.));
         d.rect(at - 1., y - 1., 3., 4., 0., TEXT);
     }
 }
@@ -403,15 +431,20 @@ fn fader_marks(d: &mut Draw<'_>, m: &Mark, playing: bool, x: f32, y: f32, h: f32
     if let Some(c) = m.open {
         d.rect(x - 1., y, 1., h, 0., mix(WELL, c, 0.65));
     }
+    if let Some(to) = m.lands {
+        let (a, b) = (place(m.value.max(to)), place(m.value.min(to)));
+        d.rect(x - 1., a, 1., b - a, 0., LANDS);
+        d.rect(x - 3., place(to) - 1., 8., 3., 0., LANDS);
+    }
     for (i, way) in m.ways.iter().take(2).enumerate() {
-        let (a, b) = reach(m.value, way);
+        let (a, b) = reach(m.from(), way);
         let (a, b) = (place(a.max(b)), place(a.min(b)));
         let wide = if way.chosen { 3. } else { 2. };
         d.rect(x + i as f32 * 3., a, wide, (b - a).max(1.), 0., tone(way));
     }
     if playing && !m.ways.is_empty() {
         let live: f32 = m.ways.iter().map(|w| w.live).sum();
-        let at = place((m.value + live).clamp(0., 1.));
+        let at = place((m.from() + live).clamp(0., 1.));
         d.rect(x - 2., at - 1., 7., 2., 0., TEXT);
     }
 }

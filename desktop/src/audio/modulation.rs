@@ -23,6 +23,7 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod carried;
 mod cues;
 pub(super) mod follow;
 pub mod kernel;
@@ -127,6 +128,9 @@ pub enum Kind {
     Slice,
     /// A voltage from gear.
     VoltIn,
+    /// Curves of notes and events for one setting. No track has one in its
+    /// list, see `carried`, so it is not among `ALL`.
+    Carried,
 }
 
 /// The numbers as text, for settings that count something.
@@ -744,6 +748,7 @@ impl Modulator {
         let specs = self.kind.specs();
         let count = self.kind.outputs().len();
         self.id != 0
+            && self.kind != Kind::Carried
             && self.name.chars().count() <= MAX_NAME
             && self.port.chars().count() <= 200
             && self
@@ -767,6 +772,7 @@ impl Modulator {
                 r.id != 0
                     && self.routes[..i].iter().all(|x| x.id != r.id)
                     && (-1. ..=1.).contains(&r.amount)
+                    && r.to.layer().is_none()
                     && (r.output as usize) < count
                     && r.label.chars().count() <= 200
             })
@@ -1478,6 +1484,9 @@ pub(crate) fn stands(l: &Lane, home: Home) -> bool {
 /// its notes have to be played live.
 pub fn plays_live(l: &Lane) -> bool {
     let known = |p: &Param| automation::played_here(l, p);
+    if carried::moved(l).any(|p| p.played() && known(p)) {
+        return true;
+    }
     active(l).any(|m| {
         let mut routes = m.routes.iter().filter(|r| r.on);
         routes.any(|r| r.to.played() && known(&r.to))
@@ -1485,7 +1494,7 @@ pub fn plays_live(l: &Lane) -> bool {
 }
 /// Whether the engine has to tell modulators about the track's notes.
 pub(super) fn listens(l: &Lane) -> bool {
-    active(l).any(Modulator::hears_notes)
+    active(l).any(Modulator::hears_notes) || l.sequence.is_some() && l.carries().next().is_some()
 }
 fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
     let all = l.modulation.list.iter();
@@ -1494,7 +1503,8 @@ fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
 /// What the modulators of a lane move now.
 pub(super) fn reached(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = active(l).flat_map(|m| &m.routes);
-    routes.filter(|r| r.on).map(|r| &r.to)
+    let carried = carried::moved(l).map(|p| p as &Param);
+    routes.filter(|r| r.on).map(|r| &r.to).chain(carried)
 }
 /// Whether modulation moves a parameter now.
 pub fn moves(s: &Session, owner: Owner, param: &Param) -> bool {
@@ -1617,6 +1627,9 @@ pub fn assign_in(
 }
 /// Why modulators cannot move a parameter.
 pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
+    if to.layer().is_some() {
+        return Some("Modulators move the setting itself, on top of all of its curves");
+    }
     match to.inmost() {
         Param::Voice(_) => None,
         // Where a beat is has to be known before anything plays, and a modulator

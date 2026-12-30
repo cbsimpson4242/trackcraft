@@ -16,6 +16,8 @@ use std::f32::consts::TAU;
 
 #[path = "tests/before.rs"]
 mod before;
+#[path = "tests/laid.rs"]
+mod laid;
 #[path = "tests/nested.rs"]
 mod nested;
 #[path = "tests/pages.rs"]

@@ -73,6 +73,7 @@ fn spot(a: &Studio, n: usize, at: u64, v: f32) -> (f32, f32) {
     (x + w * t as f32, y + ROOM + (h - 2. * ROOM) * (1. - v))
 }
 /// What an edit does is one step, and undo and redo bring back every byte.
+#[track_caller]
 fn exact(a: &mut Studio, edit: impl FnOnce(&mut Studio) -> Result<()>) -> Result<()> {
     see(a);
     let (before, n) = (bytes(a), steps(a));
@@ -82,6 +83,7 @@ fn exact(a: &mut Studio, edit: impl FnOnce(&mut Studio) -> Result<()>) -> Result
     let after = bytes(a);
     let l = &a.arrange.strands;
     let (chosen, mark, marked) = (l.chosen.clone(), l.mark, l.marked.clone());
+    let picked = l.blocks.picked.clone();
     assert!(before != after, "nothing happened: {}", a.status);
     assert_eq!(steps(a), n + 1, "{}", a.status);
     a.action(Undo)?;
@@ -91,6 +93,7 @@ fn exact(a: &mut Studio, edit: impl FnOnce(&mut Studio) -> Result<()>) -> Result
     // Tests go on with what the edit had selected.
     let l = &mut a.arrange.strands;
     (l.chosen, l.mark, l.marked) = (chosen, mark, marked);
+    l.blocks.picked = picked;
     see(a);
     Ok(())
 }
@@ -988,3 +991,10 @@ fn a_hand_on_a_trim_writes_into_the_lane_of_the_trim_alone() -> Result<()> {
     }
     Ok(())
 }
+
+#[path = "../autoclips/tests.rs"]
+mod blocks;
+#[path = "frame_tests.rs"]
+mod frames;
+#[path = "kinds_tests.rs"]
+mod kinds;

@@ -18,6 +18,8 @@ use std::{collections::HashMap, fs, sync::OnceLock};
 
 #[path = "patch/gear.rs"]
 mod gear;
+#[path = "patch/fingers.rs"]
+mod fingers;
 #[path = "patch/marks.rs"]
 mod marks;
 pub use marks::{

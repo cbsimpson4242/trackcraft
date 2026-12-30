@@ -158,14 +158,12 @@ impl Room {
                         s.heard.extend(out.play(free as usize, at));
                         *given += free;
                     }
-                } else {
-                    if let Some(out) = s.app.live.desk.as_mut().unwrap().last_mut() {
-                        // A block of its own frames is a little shorter.
-                        let n = ((self.t * s.rate * 48_000.) as u64)
-                            .saturating_sub(((self.t - 0.01) * s.rate * 48_000.) as u64);
-                        s.heard.extend(out.play(n as usize, now));
-                        s.calls += 1;
-                    }
+                } else if let Some(out) = s.app.live.desk.as_mut().unwrap().last_mut() {
+                    // A block of its own frames is a little shorter.
+                    let n = ((self.t * s.rate * 48_000.) as u64)
+                        .saturating_sub(((self.t - 0.01) * s.rate * 48_000.) as u64);
+                    s.heard.extend(out.play(n as usize, now));
+                    s.calls += 1;
                 }
                 if self.t >= s.busy {
                     s.app.tick()?;

@@ -945,6 +945,83 @@ fn every_command_of_the_note_tools_is_allowed_or_refused_on_purpose() -> Result<
     Ok(())
 }
 
+/// All of the commands for tools, stretching, operators, event curves, relative
+/// curves, automation clips, fingers and pens, one by one: what a message may
+/// run, and what it may not.
+#[test]
+fn every_command_for_tools_curves_and_fingers_was_decided_on() {
+    let families = [
+        "Tools",
+        "Select",
+        "Layers",
+        "Views",
+        "Snapping",
+        "Touch and pen",
+        "Stretch modes",
+        "Stretch page",
+        "Arrangement: marked time",
+        "Arrangement: select alike",
+        "Arrangement: events in clips",
+        "Notes: select alike",
+        "Notes: layers",
+        "Notes and events: curves",
+        "Events: choose alike",
+        "Events: chance and repeats",
+        "Events: curves for settings",
+        "Event curves: ",
+        "Automation lanes: clips",
+        "Automation clips: ",
+    ];
+    // Others joined a kind that was there before.
+    let single = [
+        "automation.kind",
+        "automation.flatten",
+        "lanes.flatten",
+        "lanes.kind",
+        "lanes.kind-back",
+        "lanes.kind-offset",
+        "lanes.kind-own",
+        "lanes.kind-scale",
+        "lanes.relative",
+        "lanes.write-here",
+        "lanes.tool-knife",
+    ];
+    let new = |c: &&commands::Command| {
+        families.iter().any(|f| c.category.starts_with(f)) || single.contains(&&*c.id)
+    };
+    let all: Vec<_> = commands::registry().list.iter().filter(new).collect();
+    let mut no: Vec<&str> = all.iter().map(|c| &*c.id).filter(|id| !allowed(id)).collect();
+    // Stretching and the page for it work on files of audio, as the editor for
+    // audio clips does, and what a finger or a pen does is a setting of the
+    // program.
+    no.retain(|id| !id.starts_with("stretch.") && !id.starts_with("keys."));
+    no.sort_unstable();
+    let known = [
+        // A library on disk.
+        "blocks.load",
+        // They ask for a text.
+        "blocks.name",
+        "blocks.save",
+        // Everything about writing is refused by its name.
+        "clips.write-out",
+        // It takes the next thing that is touched here.
+        "curves.learn",
+        "events.write-out",
+        "events.write-stretch",
+        "go.keys",
+        "go.touch",
+        "lanes.write-here",
+        "range.repeat",
+        "touch.keys",
+        "touch.mode",
+        "touch.ring",
+    ];
+    assert_eq!(no, known);
+    assert!(!all.iter().any(|c| c.id.starts_with("stretch.") && allowed(&c.id)));
+    assert!(!all.iter().any(|c| c.id.starts_with("keys.") && allowed(&c.id)));
+    assert!(all.len() > 200, "{}", all.len());
+}
+
 #[test]
 fn a_script_talks_to_the_addresses_it_may() -> Result<()> {
     let far = UdpSocket::bind(("127.0.0.1", 0))?;

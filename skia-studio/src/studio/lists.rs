@@ -38,6 +38,8 @@ pub enum Scope {
     /// Pages of remote controls, and the settings that a knob can be on.
     Remotes,
     RemoteSettings,
+    /// Automation clips in the library.
+    Curves,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -65,6 +67,7 @@ impl Scope {
             Self::Remotes => "Remote pages by name or tag   •   Enter puts the knobs on one",
             Self::RemoteSettings => "Settings for this knob   •   Enter puts it on one",
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
+            Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
         }
     }
     pub fn none(self) -> &'static str {
@@ -184,6 +187,14 @@ impl Studio {
                 };
                 s.cues.iter().enumerate().map(line).collect()
             }
+            Scope::Curves => {
+                let line = |(i, (name, about))| entry(i, name, "Automation clip".into(), about);
+                self.blocks_files()
+                    .into_iter()
+                    .enumerate()
+                    .map(line)
+                    .collect()
+            }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
             Scope::Devices => self.nest_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
@@ -262,6 +273,7 @@ impl Studio {
                 let f = self.now.session.cues.get(n).context(gone)?.clone();
                 self.flag_go(&f)
             }
+            Scope::Curves => self.blocks_load(name),
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
             Scope::Devices => self.nest_run(n),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),

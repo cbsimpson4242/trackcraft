@@ -5,9 +5,12 @@
 //! Every pointer gesture here has a key that does the same. Edges and content
 //! follow the pointer by doing the real edit on a copy of the project, so what
 //! is seen while dragging is what is there afterwards.
-pub use super::midi::sheet::Title;
+pub use super::midi::sheet::{
+    layers::{Layer, Switch},
+    Title,
+};
 use super::*;
-use crate::session::{clips::Looping, stretch::Progress, takes::Place, PPQ, STEP};
+use crate::session::{clips::Looping, stretch::Progress, takes::Place, PPQ};
 use anyhow::{ensure, Context, Result};
 use arrange::{count, On};
 
@@ -126,15 +129,7 @@ impl Studio {
     }
     /// Frames from one grid step to the next at an edge.
     fn edge_step(&self, at: u64, d: i32) -> i64 {
-        let s = &self.now.session;
-        let near = if d < 0 { at.max(1) - 1 } else { at };
-        let step = s.stretch_of(near, 0.25);
-        let line = self.grid(at as f64);
-        let to = match (line.cmp(&at), d > 0) {
-            (std::cmp::Ordering::Greater, true) | (std::cmp::Ordering::Less, false) => line,
-            _ => self.grid((at as f64 + d as f64 * step).max(0.)),
-        };
-        to as i64 - at as i64
+        self.snap_beside(at, d) as i64 - at as i64
     }
 
     pub fn clip_do(&mut self, k: Key) -> Result<()> {
@@ -171,7 +166,7 @@ impl Studio {
                     self.pick_clips(vec![(i, j), (i, next)]);
                 }
                 self.arrange.on = On::Clips;
-                self.consolidate()
+                self.join_clips()
             }
             Key::Loop => {
                 let s = &self.now.session;
@@ -210,7 +205,8 @@ impl Studio {
             }
             Key::Slide(d) => {
                 let step = if self.snap {
-                    STEP as i64
+                    let at = self.now.session.tracks[clips[0].0].lane.clips[clips[0].1].start;
+                    (self.snap_beats(at) * PPQ as f64).round() as i64
                 } else {
                     PPQ as i64 / 96
                 };
@@ -477,12 +473,19 @@ impl Studio {
                 let map = pull.base.sections();
                 let beat = |x: f64| session::tempo::beat(&map, x.max(0.));
                 let ticks = (beat(from + dt) - beat(from)) * PPQ as f64;
-                let step = if self.snap { STEP as f64 } else { 1. };
+                let whole = self.snap_beats(c.start) * PPQ as f64;
+                let step = if self.snap && !self.tool_free() {
+                    whole.max(1.)
+                } else {
+                    1.
+                };
                 -((ticks / step).round() * step) as i64
             }
-            Way::Edge(true) => self.grid(c.start as f64 + dt) as i64 - c.start as i64,
+            Way::Edge(true) => self.snap_from(c.start, c.start as f64 + dt) as i64 - c.start as i64,
             _ => {
-                let to = self.grid(c.end() as f64 + dt).max(c.start + 1);
+                let to = self
+                    .snap_from(c.end(), c.end() as f64 + dt)
+                    .max(c.start + 1);
                 to as i64 - c.end() as i64
             }
         };

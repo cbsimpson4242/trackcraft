@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     audio::{
-        automation::{Curve, Point, Shape},
+        automation::{Curve, Layer, Point, Shape},
         cue_tests::{hear, listen},
         device_tests::allocations,
         graph_tests::assert_same,
@@ -155,6 +155,40 @@ fn a_trim_and_the_curve_of_a_member_multiply_at_every_frame() -> Result<()> {
     };
     assert!(volumes(&s) == volumes(&plain));
     assert_eq!(s.routing.master.trims, plain.routing.master.trims);
+    Ok(())
+}
+/// A curve that takes a trim towards zero does so for all members, with a curve
+/// of the trim itself below it and without one.
+#[test]
+fn a_curve_that_scales_a_trim_does_so_for_all_members() -> Result<()> {
+    let frames = 30_000;
+    let mut s = song(frames)?;
+    let scale = Param::Trim(Type::Drums).kind(Some(Layer::Scale));
+    let line = [(5_000, 1., Shape::Linear), (15_000, 0.5, Shape::Linear)];
+    let plain = left(&render(&s)?);
+    for own in [None, Some(0.25)] {
+        s.routing.master.curves = vec![curve(scale.clone(), &line)];
+        let mut flat = s.clone();
+        flat.routing.master.curves.clear();
+        if let Some(v) = own {
+            let own = curve(Param::Trim(Type::Drums), &[(0, v, Shape::Hold)]);
+            s.routing.master.curves.push(own.clone());
+            flat.routing.master.curves.push(own);
+        }
+        let (now, before) = (left(&render(&s)?), left(&render(&flat)?));
+        // What is no drum stays, and the drums go down with the curve.
+        let mut without = s.clone();
+        (without.tracks[0].lane.mute, without.tracks[1].lane.mute) = (true, true);
+        let others = left(&render(&without)?);
+        let gain = |n: usize| match n {
+            0..5_000 => 1.,
+            5_000..15_000 => 1. - 0.5 * (n - 5_000) as f32 / 10_000.,
+            _ => 0.5,
+        };
+        let want = |n: usize| others[n] + (before[n] - others[n]) * gain(n);
+        near(&now, want, 3e-5);
+        assert_eq!(before == plain, own.is_none());
+    }
     Ok(())
 }
 /// A member that is late by the window of a device has the trim that belongs to

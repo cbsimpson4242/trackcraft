@@ -9,7 +9,7 @@ use crate::{
     session::bank,
 };
 
-fn phrase(patch: &Patch, notes: &[(u32, u8, u32, u8)]) -> Result<Session> {
+pub(super) fn phrase(patch: &Patch, notes: &[(u32, u8, u32, u8)]) -> Result<Session> {
     let mut seq = Sequence::new(120, 1);
     seq.notes = notes
         .iter()
@@ -38,7 +38,7 @@ fn phrase(patch: &Patch, notes: &[(u32, u8, u32, u8)]) -> Result<Session> {
         ..Session::default()
     })
 }
-fn older(instrument: Instrument, notes: &[(u32, u8, u32, u8)]) -> Result<Session> {
+pub(super) fn older(instrument: Instrument, notes: &[(u32, u8, u32, u8)]) -> Result<Session> {
     let mut seq = Sequence::new(120, 1);
     seq.instrument = instrument;
     seq.notes = notes
@@ -62,7 +62,7 @@ fn older(instrument: Instrument, notes: &[(u32, u8, u32, u8)]) -> Result<Session
         ..Session::default()
     })
 }
-fn patch(kind: instruments::Kind) -> Patch {
+pub(super) fn patch(kind: instruments::Kind) -> Patch {
     let mut p = Patch::new(kind);
     if kind == instruments::Kind::Sampler {
         p.zones = instruments::zones::map(&[("a A2".into(), 30_000)]);
@@ -73,28 +73,28 @@ fn patch(kind: instruments::Kind) -> Patch {
     }
     p
 }
-fn on(s: &mut Session, m: Modulator, to: &[(Param, f32)]) -> Result<u16> {
+pub(super) fn on(s: &mut Session, m: Modulator, to: &[(Param, f32)]) -> Result<u16> {
     let id = modulation::all_mut(s, TRACK).unwrap().add(m)?;
     for (p, amount) in to {
         assign(s, TRACK, id, 0, p, *amount)?;
     }
     Ok(id)
 }
-fn make(kind: Kind, set: &[(&str, f32)]) -> Modulator {
+pub(super) fn make(kind: Kind, set: &[(&str, f32)]) -> Modulator {
     Modulator::new(kind, Home::Instrument).with(set)
 }
-fn setting(kind: instruments::Kind, id: &str) -> Param {
+pub(super) fn setting(kind: instruments::Kind, id: &str) -> Param {
     Param::Patch {
         kind,
         id: id.into(),
     }
 }
 /// A chord whose notes begin and end at different times.
-const CHORD: [(u32, u8, u32, u8); 3] = [(0, 48, 1400, 120), (240, 55, 700, 60), (480, 64, 900, 90)];
+pub(super) const CHORD: [(u32, u8, u32, u8); 3] = [(0, 48, 1400, 120), (240, 55, 700, 60), (480, 64, 900, 90)];
 
 /// The chord must be the sum of its notes played alone, which it only is if
 /// every note has movement of its own.
-fn separate(name: &str, make: impl Fn(&[(u32, u8, u32, u8)]) -> Result<Session>) -> Result<f32> {
+pub(super) fn separate(name: &str, make: impl Fn(&[(u32, u8, u32, u8)]) -> Result<Session>) -> Result<f32> {
     let whole = render(&make(&CHORD)?)?;
     let mut sum = vec![0f32; whole.len()];
     for n in CHORD {

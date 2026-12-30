@@ -33,7 +33,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{Map, Value};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 type Tree = Map<String, Value>;
 
@@ -429,8 +429,8 @@ impl Session {
                 .flat_map(|m| &m.routes)
                 .filter_map(|r| r.to.past(here));
             for p in led {
-                if !around.contains(p) {
-                    around.push(p.clone());
+                if !around.contains(&p) {
+                    around.push(p.into_owned());
                 }
             }
         }
@@ -448,7 +448,7 @@ impl Session {
         let id = outer.lane.routing.id;
         let all = std::mem::take(&mut self.mappings);
         let own = |g: &Goal| match g {
-            Goal::Track(t, p) if *t == id && id != 0 => p.past(way).cloned(),
+            Goal::Track(t, p) if *t == id && id != 0 => p.past(way).map(Cow::into_owned),
             _ => None,
         };
         // Mappings of other things keep their places and wait.
@@ -495,7 +495,7 @@ impl Session {
                     let Some(p) = r.to.past(here) else {
                         return true;
                     };
-                    let at = around.iter().position(|x| x == p);
+                    let at = around.iter().position(|x| *x == *p);
                     match at.and_then(|n| now[n].clone()) {
                         Some(p) => {
                             r.to = p.under(here);

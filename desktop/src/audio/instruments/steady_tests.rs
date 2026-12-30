@@ -23,6 +23,7 @@ fn notes() -> Vec<Event> {
             velocity,
             time: at,
             curves: still(),
+            carry: Default::default(),
         };
         event(at, id, act)
     };

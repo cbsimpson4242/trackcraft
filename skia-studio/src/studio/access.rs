@@ -17,6 +17,8 @@ mod act;
 pub mod bus;
 #[path = "access/front.rs"]
 mod front;
+#[path = "access/hands.rs"]
+mod hands;
 #[path = "access/model.rs"]
 mod model;
 #[path = "access/names.rs"]

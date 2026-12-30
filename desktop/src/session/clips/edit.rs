@@ -146,6 +146,7 @@ impl Session {
             "These notes do not fit into a clip"
         );
         self.settle_slots(track, p)?;
+        self.settle_carried(track, next.notes.iter().map(|n| n.expression.carry));
         let mut t = self.tracks.get(track).context("Choose a track")?.clone();
         t.adopt()?;
         let c = t.lane.at_place(p).context("Select a clip")?;
@@ -195,6 +196,7 @@ impl Session {
         if next.bars < bars {
             self.shorten(track, id, next.bars)?;
         }
+        self.check_carried(track)?;
         Ok(behind)
     }
     /// Move the ends of a clip so that it shows these ticks of its content, too,
@@ -828,7 +830,7 @@ impl Session {
                 cut_short(n, to);
                 if n.tick < from {
                     let gone = (from - n.tick) as f64 / n.len as f64;
-                    n.expression = n.expression.part(gone, 1.);
+                    n.expression = n.expression.part(gone, 1.).since(from - n.tick, s.bpm);
                     (n.tick, n.len) = (from, n.tick + n.len - from);
                 }
             }

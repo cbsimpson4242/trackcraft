@@ -93,6 +93,12 @@ impl Session {
             let owner = Owner::Track(i);
             for param in self.drawn(owner) {
                 let old = auto::points(self, owner, &param).unwrap_or_default();
+                if self.held(owner, &param).is_some() {
+                    for ((_, from, to), turn) in all.iter().filter(|a| a.0 .0 == i) {
+                        self.turn_blocks(owner, &param, (*from, *to), turn)?;
+                    }
+                    continue;
+                }
                 if old.iter().all(|p| p.value == old[0].value) {
                     continue;
                 }
@@ -553,7 +559,7 @@ impl Session {
 }
 /// A way whose frames go somewhere else, over the stretch it had. Beyond its
 /// ends it goes on with the values that are there.
-fn placed(points: &[Point], (from, to): (u64, u64), f: impl Fn(u64) -> i64) -> Vec<Point> {
+pub(in crate::session) fn placed(points: &[Point], (from, to): (u64, u64), f: impl Fn(u64) -> i64) -> Vec<Point> {
     // Some may go ahead of the first frame there is.
     const ROOM: u64 = 4 * MAX_FRAMES;
     let place = |p: &Point| Point {
@@ -561,7 +567,7 @@ fn placed(points: &[Point], (from, to): (u64, u64), f: impl Fn(u64) -> i64) -> V
         ..*p
     };
     let mut out: Vec<Point> = points.iter().map(place).collect();
-    auto::keep_last(&mut out);
+    auto::unmet(&mut out);
     if let Some(p) = out.last_mut() {
         p.shape = Shape::Linear;
     }

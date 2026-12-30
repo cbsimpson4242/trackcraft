@@ -138,6 +138,8 @@ impl Session {
                 .iter_mut()
                 .chain(slots)
                 .for_each(|c| c.curves.clear());
+            // Those that notes and events carry, too.
+            l.rename_carried(|_| false);
         }
         if !keep.automation {
             self.routing.buses.iter_mut().for_each(|b| b.curves.clear());
@@ -257,8 +259,9 @@ impl Tracks {
                 .curves
                 .iter()
                 .chain(t.lane.clips.iter().flat_map(|c| &c.curves));
-            fed.extend(curves.filter_map(|c| match c.param {
-                Param::Send(id) => Some(id),
+            let curves = curves.map(|c| &c.param).chain(t.lane.carried());
+            fed.extend(curves.filter_map(|p| match p.base() {
+                Param::Send(id) => Some(*id),
                 _ => None,
             }));
         }

@@ -355,8 +355,7 @@ impl Studio {
         let spoken = || say::name(&crate::workspace::said(v, a));
         Some(match a {
             Action::Command(i) => {
-                let c = commands::registry().list.get(i as usize)?;
-                Card::new(Role::Button, &*c.name, bar())
+                self.command_card(i as usize)?
             }
             Play => plain("Play").on(self.play.is_some()),
             Stop => plain("Stop"),
@@ -700,6 +699,9 @@ impl Studio {
                 | curves::Part::Row(_) => return None,
             },
             Action::Rows(part) => self.steps_card(part)?,
+            Action::Hand(part) => self.hand_card(part, &spoken())?,
+            Action::Touch(part) => self.touch_card(part)?,
+            Action::Carried(part) => self.carried_card(v, part)?,
             Action::Start(part) => self.start_card(part, self.titled(a))?,
             Action::Stock(part) => self.stock_card(part, self.titled(a))?,
             Action::Library(part) => match part {
@@ -1039,7 +1041,8 @@ impl Studio {
                 let own = self.now.session.scene(j).name;
                 let text = format!("Scene {}", j + 1);
                 let name = say::list([text.as_str(), &own]);
-                let here = self.live.head && self.live.slot == j;
+                let whole = self.live.head && self.live.folder.is_none();
+                let here = whole && self.live.slot == j;
                 Card::new(Role::ListItem, name, vec![self.page_room(), list]).chosen(here)
             }
             G::Label(i) => Card::new(Role::Button, "Select this track", head(i)),
@@ -1066,6 +1069,9 @@ impl Studio {
             }
             G::StopAll | G::BackAll | G::AddScene | G::More(_) | G::Turn(_) | G::Help => {
                 Card::new(Role::Button, said(), self.group("Launcher"))
+            }
+            G::Group(..) | G::GroupLabel(_) | G::GroupFold(_) | G::GroupStop(_) | G::GroupBack(_) => {
+                self.group_card(v, part)?
             }
             G::Area | G::Across | G::Down => return None,
         })
@@ -1182,7 +1188,8 @@ impl Studio {
                     C::Value => p.value.clone(),
                     C::Mode => envelope::MODES[p.mode].to_string(),
                     C::Learn => p.learn.clone(),
-                    C::Add | C::Remove | C::Scale | C::Graph => String::new(),
+                    C::Kind => p.kind.map_or(String::new(), |k| k.name().into()),
+                    C::Add | C::Remove | C::Scale | C::Flatten | C::Graph => String::new(),
                 };
                 let lowers = row.is_some_and(|r| r.turns());
                 let rooms = self.group("Automation curve");
@@ -1252,6 +1259,7 @@ impl Studio {
                 }
             },
             A::Strand(p) => self.strand_card(p, said())?,
+            A::Block(row, n) => self.block_card(row, n)?,
             A::Field | A::Time | A::Edge(_) | A::Flags | A::Height(_) | A::Fold(_) => return None,
         })
     }
@@ -1283,9 +1291,12 @@ impl Studio {
             P::Power(n) => own("Switch this automation curve", lane(n)?),
             P::Device(n) => own("Open what this belongs to", lane(n)?),
             P::Name(n) => own("Give this lane the keys", lane(n)?),
+            P::Kind(n) => own("Kind of curve", lane(n)?),
+            P::Into(n) => own("Let the control write into this curve", lane(n)?),
+            P::Blocks(n) => own("Automation clips", lane(n)?),
             P::Tool(t) => {
                 let rooms = vec![room("lane tools", Role::Panel, "Lane tools")];
-                own(t.name(), rooms).on(l.tool == t)
+                own(t.name(), rooms).on(self.strand_hand_tool() == t)
             }
             P::Do(_) | P::Turn(_) | P::Used | P::Last | P::Every => {
                 own(&said, vec![room("lane tools", Role::Panel, "Lane tools")])

@@ -188,3 +188,118 @@ fn loops_and_launched_clips_go_on_through_another_tempo() -> Result<()> {
     assert_eq!(room.app(b).status, why);
     Ok(())
 }
+
+/// Notes on the first beat in the arrangement, on the second and third in the
+/// slots of two tracks of a folder, and on the fourth in a slot beside it.
+fn folder() -> Result<(Session, u16)> {
+    let note = |beat: u32| Note {
+        tick: beat * PPQ,
+        key: 72,
+        len: PPQ / 8,
+        velocity: 120,
+        expression: Default::default(),
+        ops: Default::default(),
+    };
+    let mut s = Session {
+        master: 1.,
+        bpm: 120.into(),
+        ..Session::default()
+    };
+    for (i, name) in ["Loop", "Low", "High", "Beside"].into_iter().enumerate() {
+        let mut seq = Sequence::new(120, 1);
+        seq.notes = vec![note(i as u32)];
+        let mut t = sequence_track(name.into(), seq, Voice::Square, 0, &[])?;
+        t.lane.volume = 1.;
+        s.tracks.push(t);
+        s.use_phrases(i)?;
+        s.loop_clips(&[(i, 0)], Looping::Ticks(0, BAR))?;
+        if i > 0 {
+            s.slot_clip((i, 0), i, 0)?;
+            s.edit_slot(i, 0, |c| c.set_cue(|c| c.looped = true))?;
+            s.tracks[i].lane.clips = vec![Clip::blank()];
+        }
+    }
+    s.resize_clips(&[(0, 0)], false, 23 * FULL as i64)?;
+    s.set_launch_quantum(Quantum::Bar);
+    let at = |folder, index| crate::session::folders::Place { folder, index };
+    let id = s.add_folder("Pair", at(0, 1))?;
+    s.move_tracks(&[1, 2], at(id, 1))?;
+    assert_eq!(s.folder_tracks(id), 1..3);
+    s.check_whole()?;
+    Ok((s, id))
+}
+
+#[test]
+fn a_scene_of_a_folder_begins_on_the_bar_line_of_the_session() -> Result<()> {
+    // Once from a stop, where the output itself waits for the line, and once
+    // while the song plays.
+    for stopped in [true, false] {
+        let mut room = Room::new();
+        let (s, id) = folder()?;
+        let (a, b) = (room.seat(song(120., 120)?, 25.), room.seat(s, -30.));
+        for k in [a, b] {
+            room.join(k);
+            room.run(2.)?;
+        }
+        room.app(a).start_playing()?;
+        room.run(3.37)?;
+        if !stopped {
+            room.app(b).start_playing()?;
+            room.run(4.63)?;
+        }
+        room.app(b).action(Action::Grid(launch::Part::Group(id, 0)))?;
+        room.run(0.05)?;
+        assert_eq!(room.app(b).live.desk.as_ref().unwrap().len(), 1);
+        room.run(11.)?;
+        assert!(room.off(b).abs() < 1.5, "{} ms", room.off(b));
+        let found = beats(&room, b, 8.);
+        // The track beside the folder has a clip in this scene and is silent.
+        on(&found, &[0., 1., 2.], 4., 120.);
+        let owns: Vec<bool> = (0..4).map(|i| room.app(b).live.owns(i)).collect();
+        assert_eq!(owns, [false, true, true, false]);
+        // The next playback takes over with nothing of it left behind: another
+        // copy may change the tempo after the performance has ended.
+        room.app(b).action(Action::Play)?;
+        room.run(1.)?;
+        assert!(room.app(b).play.is_none());
+        room.app(a).tempo_typed(0, "96")?;
+        room.run(2.)?;
+        room.app(b).cursor = 0;
+        room.app(b).start_playing()?;
+        room.run(9.)?;
+        assert_eq!(room.app(b).now.session.bpm, 96);
+        on(&beats(&room, b, 6.), &[0.], 4., 96.);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_bars_that_edits_snap_to_are_bars_of_the_session() -> Result<()> {
+    let mut room = Room::new();
+    let (a, b) = (room.seat(song(120., 120)?, 0.), room.seat(notes()?, 20.));
+    for k in [a, b] {
+        room.join(k);
+        room.run(2.)?;
+    }
+    room.app(a).start_playing()?;
+    room.run(2.71)?;
+    room.app(b).cursor = 3 * BEAT;
+    room.app(b).start_playing()?;
+    room.run(5.)?;
+    let apart = {
+        let link = room.seats[b].app.sync.meet.link.as_ref().unwrap();
+        let view = link.view(room.now());
+        room.beat(b) - view.beat(link.clock(room.now()))
+    };
+    let app = room.app(b);
+    app.hands.snap.value = 1;
+    app.snap = true;
+    for from in [FULL + 30_000, 5 * FULL + 60_000] {
+        let line = app.grid(from as f64);
+        let own = line as f64 / BEAT as f64;
+        let view = app.sync.meet.link.as_ref().unwrap().view(app.moment());
+        let phase = view.timeline.phase(own - apart);
+        assert!(phase.min(4. - phase) < 0.01, "{line} is {phase} beats off");
+    }
+    Ok(())
+}

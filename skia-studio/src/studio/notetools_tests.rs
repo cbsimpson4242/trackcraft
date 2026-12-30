@@ -383,7 +383,7 @@ fn tools_are_used_with_the_pointer_over_what_is_drawn() -> Result<()> {
     // Ctrl selects with any tool in hand, and adds to what is selected: the
     // piece that the knife left.
     hold(&mut a, "Ctrl");
-    let (p, q) = (place(&a, 200., 70), place(&a, 800., 62));
+    let (p, q) = (place(&a, 200., 68), place(&a, 800., 62));
     drag(&mut a, p, q)?;
     hold(&mut a, "");
     assert_eq!(a.midi.roll.count(), 3);

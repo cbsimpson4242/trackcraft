@@ -54,7 +54,7 @@ impl Studio {
         let i = commands::registry().find(id).context(id.to_owned())?;
         self.perform(i)
     }
-    fn select(&mut self, tracks: Vec<usize>) {
+    fn choose_tracks(&mut self, tracks: Vec<usize>) {
         self.now.track = tracks[0];
         self.pick_tracks(tracks);
     }
@@ -71,9 +71,9 @@ fn commands_mark_what_is_selected_and_undo_is_exact() -> Result<()> {
     a.run("stem.drums")?;
     // Rows are the folder, its tracks, the keys, and the bus.
     assert_eq!(a.signs(), "Dr dr dr dr - -");
-    a.select(vec![2]);
+    a.choose_tracks(vec![2]);
     a.run("stem.bass")?;
-    a.select(vec![3]);
+    a.choose_tracks(vec![3]);
     a.run("stem.name")?;
     assert!(a.entering());
     a.desk.entry = None;
@@ -99,14 +99,14 @@ fn everything_of_a_type_is_switched_together() -> Result<()> {
     let mut a = band()?;
     a.pick_folder(a.now.session.folders[0].id);
     a.run("stem.drums")?;
-    a.select(vec![2]);
+    a.choose_tracks(vec![2]);
     a.run("stem.bass")?;
-    a.select(vec![3]);
+    a.choose_tracks(vec![3]);
     let why = a.stem_all_refusal();
     assert_eq!(why, Some("What is selected has no stem type yet"));
     assert!(a.stem_all(All::Mute).is_err());
 
-    a.select(vec![1]);
+    a.choose_tracks(vec![1]);
     a.run("stem.select")?;
     assert_eq!(a.arrange.tracks, [0, 1]);
     let lanes = |a: &Studio, f: fn(&session::Lane) -> bool| -> Vec<bool> {
@@ -128,7 +128,7 @@ fn everything_of_a_type_is_switched_together() -> Result<()> {
     a.run("stem.disarm")?;
     assert_eq!(a.live.armed, [false, false, true, true]);
     a.now.session.tracks[1].lane.look.color = 3;
-    a.select(vec![1]);
+    a.choose_tracks(vec![1]);
     a.run("stem.color")?;
     let colors: Vec<u8> = a
         .now
@@ -160,7 +160,7 @@ fn a_return_of_the_type_goes_with_it() -> Result<()> {
 #[test]
 fn the_inspector_steps_and_types_marks() -> Result<()> {
     let mut a = band()?;
-    a.select(vec![0, 3]);
+    a.choose_tracks(vec![0, 3]);
     a.inspect_refresh();
     let at = |a: &Studio| {
         a.inspector
@@ -184,7 +184,7 @@ fn the_inspector_steps_and_types_marks() -> Result<()> {
         Some(Type::Named("pads".into()))
     );
     // A name that is in use is one of the choices, in front of none.
-    a.select(vec![2]);
+    a.choose_tracks(vec![2]);
     a.inspect_refresh();
     a.inspect_step(inspector::Field::Stem, -1)?;
     assert_eq!(value(&mut a).0, "pads");
@@ -194,7 +194,7 @@ fn the_inspector_steps_and_types_marks() -> Result<()> {
     a.pick_folder(id);
     a.inspect_refresh();
     a.inspect_typed(inspector::Field::Stem, "BASS")?;
-    a.select(vec![2]);
+    a.choose_tracks(vec![2]);
     assert_eq!(value(&mut a).0, "As outside: Bass");
     assert!(a
         .inspect_typed(inspector::Field::Stem, &"x".repeat(30))

@@ -23,6 +23,7 @@ fn on(at: u64, id: u64, key: u8, velocity: u8) -> Event {
         velocity,
         time: at,
         curves: still(),
+        carry: Default::default(),
     };
     event(at, id, act)
 }
@@ -288,6 +289,7 @@ fn exactly(f: f64) -> Event {
         velocity: 127,
         time: 0,
         curves,
+        carry: Default::default(),
     };
     event(0, 1, act)
 }
@@ -1067,6 +1069,7 @@ fn notes_follow_their_expression() {
             velocity: 100,
             time: 0,
             curves,
+            carry: Default::default(),
         };
         play(p, &[event(0, 1, act)], 60_000)
     };

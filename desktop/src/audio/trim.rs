@@ -202,7 +202,7 @@ pub fn types(s: &Session) -> Vec<Type> {
     let m = &s.routing.master;
     let mut all = s.types().used();
     all.extend(m.trims.types().cloned());
-    all.extend(m.curves.iter().filter_map(|c| match &c.param {
+    all.extend(m.curves.iter().filter_map(|c| match c.param.base() {
         Param::Trim(t) => Some(t.clone()),
         _ => None,
     }));
@@ -215,7 +215,7 @@ pub fn types(s: &Session) -> Vec<Type> {
 pub fn rest(s: &mut Session, of: &Type) {
     let m = &mut s.routing.master;
     *m.trims.gain_mut(of) = 1.;
-    let own = |p: &Param| matches!(p, Param::Trim(t) if t == of);
+    let own = |p: &Param| matches!(p.base(), Param::Trim(t) if t == of);
     m.curves.retain(|c: &Curve| !own(&c.param));
     for m in &mut m.modulation.list {
         m.routes.retain(|r| !own(&r.to));
@@ -225,7 +225,7 @@ pub fn rest(s: &mut Session, of: &Type) {
 /// Whether a trim does anything at all.
 pub fn moves(s: &Session, of: &Type) -> bool {
     let m = &s.routing.master;
-    let own = |p: &Param| matches!(p, Param::Trim(t) if t == of);
+    let own = |p: &Param| matches!(p.base(), Param::Trim(t) if t == of);
     m.trims.gain(of) != 1.
         || m.curves.iter().any(|c| own(&c.param))
         || m.modulation

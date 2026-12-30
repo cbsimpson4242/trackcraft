@@ -64,16 +64,26 @@ fn write_from(what: &impl Serialize, out: &mut impl Write, short: u64) -> Result
 pub(super) fn read<T: serde::de::DeserializeOwned>(input: &mut impl Read, left: u64) -> Result<T> {
     read_from(input, left, SHORT)
 }
-fn read_from<T: serde::de::DeserializeOwned>(
-    input: &mut impl Read,
-    left: u64,
-    short: u64,
-) -> Result<T> {
+/// The text by itself, for a form that has to be looked at more closely.
+pub(super) fn text(input: &mut impl Read, left: u64) -> Result<Vec<u8>> {
+    let mut text = vec![0; length(input, left)? as usize];
+    input.read_exact(&mut text)?;
+    Ok(text)
+}
+fn length(input: &mut impl Read, left: u64) -> Result<u64> {
     let mut size = [0; 8];
     input.read_exact(&mut size)?;
     let size = u64::from_le_bytes(size);
     ensure!(size <= MAX_HEADER, "Manifest too large");
     ensure!(size <= left.saturating_sub(8), "The project file is cut short");
+    Ok(size)
+}
+fn read_from<T: serde::de::DeserializeOwned>(
+    input: &mut impl Read,
+    left: u64,
+    short: u64,
+) -> Result<T> {
+    let size = length(input, left)?;
     if size <= short {
         let mut text = vec![0; size as usize];
         input.read_exact(&mut text)?;

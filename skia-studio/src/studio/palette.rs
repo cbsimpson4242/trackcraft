@@ -428,6 +428,13 @@ impl Studio {
             self.hover = None;
             return self.list_run(scope, n, &name);
         }
+        if let Pick::Command(i) = pick {
+            if self.ring_picked(i) {
+                self.desk.palette = None;
+                self.hover = None;
+                return Ok(());
+            }
+        }
         // The song may have moved on since the list was made.
         let now = self.palette_entries("all");
         let now = now.into_iter().find(|e| e.pick == pick);

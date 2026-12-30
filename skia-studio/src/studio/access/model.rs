@@ -55,6 +55,10 @@ pub(super) enum Way {
     /// The point that the keys move in the window for drawn curves, and a
     /// picture beside it.
     Shape(usize),
+    /// An automation clip of the lane that has the keys.
+    Block(usize),
+    /// A row of the stretch page, by its command.
+    Stretch(&'static str),
     /// The search of the start page or the templates, and what they list.
     Search,
     Start(start::At),
@@ -470,6 +474,8 @@ impl Studio {
             }
             Action::Event(events::Part::Clip(k, _)) => format!("event {k}"),
             Overlay(spot) => self.tell_place(spot)?,
+            Action::Command(i) => self.stretch_made(i as usize)?,
+            Action::Touch(touch::Part::Ring(n)) => format!("ring {n}"),
             Action::Rows(rows::Part::Cell(r, s)) => format!("step {r} {s}"),
             Action::Start(part) => self.start_made(part)?,
             Action::Stock(part) => self.stock_made(part)?,

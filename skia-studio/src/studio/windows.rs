@@ -98,7 +98,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 21],
+    open: [bool; 23],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -138,6 +138,10 @@ const START: usize = 19;
 const TEMPLATES: usize = 20;
 /// Not one either, as the page of a note effect says it.
 const STEPS: usize = usize::MAX - 1;
+/// The page with every way to stretch, beside the audio or the events of a clip.
+const STRETCH: usize = 21;
+/// Settings of fingers and pens.
+const FINGERS: usize = 22;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -164,6 +168,9 @@ pub(super) enum Inset {
     Templates,
     /// The steps of a note effect.
     Steps,
+    /// The stretch modes, beside the audio of a clip or beside its events.
+    Stretch,
+    Stretches,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
     /// The window for drawn curves, and its list of pictures while that has the
@@ -185,7 +192,7 @@ impl Inset {
             | Self::Start
             | Self::Templates => Some(Tab::Tools(0)),
             Self::Plugins => Some(Tab::Tools(6)),
-            Self::Events => Some(Tab::Notes),
+            Self::Events | Self::Stretch | Self::Stretches => Some(Tab::Notes),
             Self::Stems => Some(Tab::Mixer),
             Self::Bounce => Some(Tab::Tools(2)),
             Self::Control(_) | Self::Steps => Some(Tab::Tools(3)),
@@ -214,6 +221,8 @@ impl Inset {
             Self::Start => Some("Start"),
             Self::Templates => Some("Templates"),
             Self::Steps => Some("Steps"),
+            Self::Stretch => Some("Stretch modes"),
+            Self::Stretches => Some("Stretch modes of events"),
             Self::Control(kind) => Some(kind.title()),
             Self::Curve => Some("Curve window"),
             Self::Pictures => Some("Pictures of curves"),
@@ -234,6 +243,8 @@ impl Inset {
             Self::Start,
             Self::Templates,
             Self::Steps,
+            Self::Stretch,
+            Self::Stretches,
         ];
         let audio = Face::ALL.map(Self::Audio);
         audio.into_iter().chain(own).chain(control)
@@ -253,11 +264,13 @@ impl Inset {
             Tab::Tools(0) if open(TEMPLATES) => Self::Templates,
             Tab::Tools(0) if open(AUDIO) => Self::Audio(face),
             Tab::Tools(0) if open(DISPLAY) => Self::Display,
-            Tab::Tools(0) if open(SETTINGS) => Self::None,
+            Tab::Tools(0) if open(SETTINGS) || open(FINGERS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
             Tab::Tools(0) if open(SYNC) && open(SYNC_MIDI) => Self::Clock,
             Tab::Tools(0) if open(SYNC) => Self::Sync,
             Tab::Tools(6) if open(PLUGINS) => Self::Plugins,
+            Tab::Notes if open(STRETCH) && open(EVENTS) => Self::Stretches,
+            Tab::Notes if open(STRETCH) => Self::Stretch,
             Tab::Notes if open(EVENTS) => Self::Events,
             Tab::Mixer if open(STEMS) => Self::Stems,
             Tab::Tools(2) if open(BOUNCE) => Self::Bounce,
@@ -291,6 +304,8 @@ impl Inset {
             Self::Events => &[EVENTS],
             Self::Start => &[START],
             Self::Templates => &[TEMPLATES],
+            Self::Stretch => &[STRETCH],
+            Self::Stretches => &[STRETCH, EVENTS],
         }
     }
 }
@@ -312,7 +327,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 21],
+            open: [false; 23],
             bounced: None,
             back: None,
             note: None,
@@ -466,6 +481,7 @@ struct Shell {
     /// The window for drawn curves.
     board: Option<curves::Board>,
     sketch: displays::Sketch,
+    tools: displays::InHand,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
     scale: f32,
@@ -476,14 +492,14 @@ struct Shell {
     form: Option<browser::Form>,
 }
 pub(super) struct Window {
-    id: u32,
+    pub id: u32,
     panes: Vec<Pane>,
     /// The pane with the keys.
     pane: usize,
     shell: Shell,
     /// What was drawn around and above the panes.
     over: Vec<Hit>,
-    size: (f32, f32),
+    pub size: (f32, f32),
     pub place: Option<Place>,
     /// Where the window should go next.
     go: Option<Place>,
@@ -574,7 +590,7 @@ impl Window {
 
 /// A part of a window that the pointer holds or is over.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Area {
+pub(super) enum Area {
     /// Around the panes, and lists above them.
     Shell,
     Pane(usize),
@@ -597,11 +613,11 @@ struct Guest {
     to: (u32, usize),
 }
 pub struct Windows {
-    list: Vec<Window>,
+    pub(super) list: Vec<Window>,
     /// Window and pane whose view `Studio` has now. None in between.
     seat: Option<(usize, usize)>,
     /// The window with the keys.
-    focus: usize,
+    pub(super) focus: usize,
     next: u32,
     pub(super) mode: Mode,
     /// The arrangement of windows on show, see `displays.rs`.
@@ -623,6 +639,10 @@ pub struct Windows {
     raise: Option<u32>,
     /// Right-click, Shift and Ctrl for the next touch.
     latch: [bool; 3],
+    /// The place of a press is what is meant already.
+    pub(super) exact: bool,
+    /// What is around the panes is asked now, and not one of them.
+    shell: bool,
     meant: Option<Meant>,
     guest: Option<Guest>,
     /// Closed or lost while it had something to say.
@@ -647,6 +667,8 @@ impl Default for Windows {
             asked: None,
             raise: None,
             latch: [false; 3],
+            exact: false,
+            shell: false,
             meant: None,
             guest: None,
             note: None,
@@ -662,7 +684,7 @@ impl Windows {
         let w = &self.list[0];
         w.panes.len() == 1 && w.panes[0].show == Show::Both
     }
-    fn here(&self) -> (usize, usize) {
+    pub(super) fn here(&self) -> (usize, usize) {
         self.seat.unwrap_or((self.focus, 0))
     }
     fn pane(&self) -> &Pane {
@@ -724,7 +746,7 @@ impl Windows {
     pub(super) fn asks(&mut self, kind: layout::Kind) {
         self.asked = Some(kind);
     }
-    fn at(&self, id: u32) -> Option<usize> {
+    pub(super) fn at(&self, id: u32) -> Option<usize> {
         self.list.iter().position(|w| w.id == id)
     }
     fn fresh(&mut self) -> u32 {
@@ -763,6 +785,8 @@ impl Studio {
             &mut self.prefs.display.open,
             &mut self.front.open,
             &mut self.stock.open,
+            &mut self.shape.open,
+            &mut self.touch.page,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -825,6 +849,7 @@ impl Studio {
         swap(&mut self.desk.comment, &mut o.comment);
         swap(&mut self.desk.board, &mut o.board);
         swap(&mut self.desk.sketch, &mut o.sketch);
+        self.trade_tools(&mut o.tools);
         swap(self.desk.holds(), &mut o.held);
         swap(&mut self.playing.panel, &mut o.piano);
         swap(&mut self.prefs.shown, &mut o.scale);
@@ -984,6 +1009,8 @@ impl Studio {
             START => self.front.open,
             TEMPLATES => self.stock.open,
             STEPS => self.midi.fx.page == Some(midi::notefx::Page::Pattern),
+            STRETCH => self.shape.open,
+            FINGERS => self.touch.page,
             _ => false,
         })
     }
@@ -1047,7 +1074,8 @@ impl Studio {
                 self.sync.midi = inset == Inset::Clock;
                 self.prefs.display.open = inset == Inset::Display;
                 *self.hosted.opened() = inset == Inset::Plugins;
-                self.events.open = inset == Inset::Events;
+                self.events.open = matches!(inset, Inset::Events | Inset::Stretches);
+                self.shape.open = matches!(inset, Inset::Stretch | Inset::Stretches);
                 self.layout.stems |= inset == Inset::Stems;
                 self.front.open = inset == Inset::Start;
                 self.stock.open = inset == Inset::Templates;
@@ -1450,6 +1478,9 @@ impl Studio {
                 out.push(match tab {
                     Tab::Devices => "Devices",
                     Tab::Mixer => inset.name().unwrap_or("Mixer"),
+                    Tab::Notes if matches!(inset, Inset::Stretch | Inset::Stretches) => {
+                        inset.name().unwrap_or("Notes")
+                    }
                     Tab::Notes => "Notes",
                     Tab::Tools(0) if files => "Files",
                     Tab::Tools(0) if open[1] => "Library",
@@ -1496,14 +1527,13 @@ impl Studio {
             return;
         };
         self.windows.list[at].size = (w, h);
-        let active = self.windows.list[at].pane;
         // Questions are in the window with the keys.
         let keys = at == self.windows.focus;
         let ask = self.desk.ask.take_if(|_| !keys);
         let dialog = self.desk.dialog.take_if(|_| !keys);
         let tour = self.desk.help.tour.take_if(|_| !keys);
         // The note about a control is where that is.
-        let (noted, pane) = self.pointed();
+        let noted = self.pointed().0;
         let shown = &mut self.desk.help.hint.shown;
         let note = shown.take_if(|_| noted != at);
         let stacked = self.windows.list[at].stacked();
@@ -1522,76 +1552,8 @@ impl Studio {
             workspace::draw(&mut d, &self.view(), w, h);
             self.hits = hits;
         } else {
-            self.sit(at, active);
-            let touch = self.windows.mode == Mode::Tablet;
-            let piano = if self.playing.panel { PIANO } else { 0. };
-            let (top, end) = match touch {
-                true => (DECK, h - 2. * DECK - piano),
-                false => (TOP, h - FOOT - piano),
-            };
-            self.rise();
-            self.windows.list[at].arrange(top, end);
-            self.sit(at, active);
-            let mut over = take(&mut self.windows.list[at].over);
-            over.clear();
-            {
-                let mut d = Draw {
-                    canvas,
-                    fonts,
-                    hits: &mut over,
-                    sx,
-                    sy,
-                };
-                workspace::window::ground(&mut d, &self.view(), w, h);
-            }
-            for p in 0..self.windows.list[at].panes.len() {
-                let rect = self.windows.list[at].panes[p].rect;
-                if rect.folded {
-                    continue;
-                }
-                self.sit(at, p);
-                let (up, vh) = self.shifted(rect);
-                self.refresh_tools(vh);
-                let mut hits = take(&mut self.hits);
-                hits.clear();
-                let mut d = Draw {
-                    canvas,
-                    fonts,
-                    hits: &mut hits,
-                    sx,
-                    sy,
-                };
-                d.clip(0., rect.y, w, rect.h);
-                canvas.save();
-                // Between whole pixels everything in it would be soft.
-                canvas.translate((0., d.py(up)));
-                workspace::window::pane(&mut d, &self.view(), w, vh);
-                canvas.restore();
-                d.restore();
-                self.hits = hits;
-            }
-            // What is pointed at comes last, so that it is found first.
-            let last = if noted == at { pane } else { active };
-            let mut seen = vec![];
-            for p in (0..self.windows.list[at].panes.len()).filter(|p| *p != last) {
-                seen.extend(self.pane_hits(at, p));
-            }
-            seen.extend(self.pane_hits(at, last));
-            self.sit(at, active);
-            let list: Vec<(Rect, String)> = {
-                let win = &self.windows.list[at];
-                let rects = win.panes.iter().map(|p| p.rect);
-                rects.zip(self.pane_names(at)).collect()
-            };
-            let mut d = Draw {
-                canvas,
-                fonts,
-                hits: &mut over,
-                sx,
-                sy,
-            };
-            workspace::window::frame(&mut d, &self.view(), &list, &seen, (w, h), end);
-            self.windows.list[at].over = over;
+            self.paint_stack(at, canvas, fonts, (sx, sy), (w, h), noted == at);
+            self.paint_glass(at, canvas, fonts, (sx, sy), (w, h), noted == at);
         }
         if ask.is_some() {
             self.desk.ask = ask;
@@ -1606,6 +1568,125 @@ impl Studio {
             self.desk.help.hint.shown = note;
         }
         self.settle_down();
+    }
+    /// The same window once more, larger, in the glass that a finger opened.
+    fn paint_glass(
+        &mut self,
+        at: usize,
+        canvas: &skia_safe::Canvas,
+        fonts: &Fonts,
+        (sx, sy): (f32, f32),
+        size: (f32, f32),
+        noted: bool,
+    ) {
+        let Some(g) = self.touch_glass().copied().filter(|_| self.touch_here()) else {
+            return;
+        };
+        // What can be pointed at is where it was.
+        self.rise();
+        let win = &self.windows.list[at];
+        let over = win.over.clone();
+        let hits: Vec<_> = win.panes.iter().map(|p| p.own.hits.clone()).collect();
+        let mut none = vec![];
+        let mut d = Draw {
+            canvas,
+            fonts,
+            hits: &mut none,
+            sx,
+            sy,
+        };
+        workspace::lens(&mut d, &g, |d| {
+            self.paint_stack(at, d.canvas, d.fonts, (d.sx, d.sy), size, noted);
+        });
+        self.rise();
+        let win = &mut self.windows.list[at];
+        win.over = over;
+        for (p, hits) in win.panes.iter_mut().zip(hits) {
+            p.own.hits = hits;
+        }
+    }
+    /// A window with several panes, or that of the touch layout.
+    fn paint_stack(
+        &mut self,
+        at: usize,
+        canvas: &skia_safe::Canvas,
+        fonts: &Fonts,
+        (sx, sy): (f32, f32),
+        (w, h): (f32, f32),
+        noted: bool,
+    ) {
+        let active = self.windows.list[at].pane;
+        let pane = self.pointed().1;
+        self.sit(at, active);
+        let touch = self.windows.mode == Mode::Tablet;
+        let piano = if self.playing.panel { PIANO } else { 0. };
+        let (top, end) = match touch {
+            true => (DECK, h - 2. * DECK - piano),
+            false => (TOP, h - FOOT - piano - self.touch_strip()),
+        };
+        self.rise();
+        self.windows.list[at].arrange(top, end);
+        self.sit(at, active);
+        let mut over = take(&mut self.windows.list[at].over);
+        over.clear();
+        {
+            let mut d = Draw {
+                canvas,
+                fonts,
+                hits: &mut over,
+                sx,
+                sy,
+            };
+            workspace::window::ground(&mut d, &self.view(), w, h);
+        }
+        for p in 0..self.windows.list[at].panes.len() {
+            let rect = self.windows.list[at].panes[p].rect;
+            if rect.folded {
+                continue;
+            }
+            self.sit(at, p);
+            let (up, vh) = self.shifted(rect);
+            self.refresh_tools(vh);
+            let mut hits = take(&mut self.hits);
+            hits.clear();
+            let mut d = Draw {
+                canvas,
+                fonts,
+                hits: &mut hits,
+                sx,
+                sy,
+            };
+            d.clip(0., rect.y, w, rect.h);
+            canvas.save();
+            // Between whole pixels everything in it would be soft.
+            canvas.translate((0., d.py(up)));
+            workspace::window::pane(&mut d, &self.view(), w, vh);
+            canvas.restore();
+            d.restore();
+            self.hits = hits;
+        }
+        // What is pointed at comes last, so that it is found first.
+        let last = if noted { pane } else { active };
+        let mut seen = vec![];
+        for p in (0..self.windows.list[at].panes.len()).filter(|p| *p != last) {
+            seen.extend(self.pane_hits(at, p));
+        }
+        seen.extend(self.pane_hits(at, last));
+        self.sit(at, active);
+        let list: Vec<(Rect, String)> = {
+            let win = &self.windows.list[at];
+            let rects = win.panes.iter().map(|p| p.rect);
+            rects.zip(self.pane_names(at)).collect()
+        };
+        let mut d = Draw {
+            canvas,
+            fonts,
+            hits: &mut over,
+            sx,
+            sy,
+        };
+        workspace::window::frame(&mut d, &self.view(), &list, &seen, (w, h), end);
+        self.windows.list[at].over = over;
     }
     /// What can be pointed at in a pane, in the coordinates of its window.
     fn pane_hits(&mut self, w: usize, p: usize) -> Vec<Hit> {
@@ -1655,16 +1736,92 @@ impl Studio {
     /// that it believes to be in. The rows it would draw around itself fall
     /// outside of what is shown.
     fn shifted(&self, r: Rect) -> (f32, f32) {
+        // Its divider and its row of tabs, which are higher for fingers.
+        let (grip, bar) = match self.touch_mode() {
+            true => (14., 37.),
+            false => (GAP, 31.),
+        };
         let above = match self.windows.pane().show {
-            // Its divider, and in the touch layout its row of tabs.
-            Show::Lower if self.windows.mode == Mode::Tablet => TOP + GAP + 31.,
-            Show::Lower => TOP + GAP,
+            // The touch layout has keys for its pages in place of the tabs.
+            Show::Lower if self.windows.mode == Mode::Tablet => TOP + grip + bar,
+            Show::Lower => TOP + grip,
             _ => TOP,
         };
         (r.y - above, r.h + above + FOOT)
     }
-    pub fn touch(&self) -> bool {
+    pub fn touch_layout(&self) -> bool {
         self.windows.mode == Mode::Tablet
+    }
+    // For fingers, see `touch/panes.rs`.
+
+    pub(super) fn window_area(&self, w: usize, x: f32, y: f32) -> Area {
+        self.area(w, x, y)
+    }
+    pub(super) fn window_simple(&self, w: usize) -> bool {
+        self.simple(w)
+    }
+    pub(super) fn window_within<R>(
+        &mut self,
+        w: usize,
+        area: Area,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        // Panes may have gone since.
+        let area = match area {
+            Area::Pane(p) if p >= self.windows.list[w].panes.len() => Area::Shell,
+            area => area,
+        };
+        self.within(w, area, (0., 0.), |a, _, _| f(a))
+    }
+    /// The window that is asked now.
+    pub(super) fn window_id(&self) -> u32 {
+        self.windows.list[self.windows.here().0].id
+    }
+    /// How far down in its window the pane lies that is asked now.
+    pub(super) fn pane_up(&self) -> f32 {
+        let w = self.windows.here().0;
+        match self.windows.shell || self.simple(w) {
+            true => 0.,
+            false => self.shifted(self.windows.pane().rect).0,
+        }
+    }
+    /// Whether a place in the pane can be seen.
+    pub(super) fn pane_shows(&self, y: f32) -> bool {
+        let w = self.windows.here().0;
+        let r = self.windows.pane().rect;
+        let y = y + self.pane_up();
+        self.windows.shell || self.simple(w) || (r.y..r.y + r.h).contains(&y)
+    }
+    /// Whether a place in the window lies in the pane that is asked now.
+    pub(super) fn pane_holds(&self, (x, y): (f32, f32)) -> bool {
+        let (w, p) = self.windows.here();
+        self.simple(w) || self.area(w, x, y) == Area::Pane(p)
+    }
+    /// It gets the keys.
+    pub(super) fn pane_leads(&mut self) {
+        let (w, p) = self.windows.here();
+        self.windows.list[w].pane = p;
+    }
+    /// The pane that the pointer went down in, while it is held.
+    pub(super) fn pane_grabbed(&self) -> bool {
+        let (w, p) = self.windows.here();
+        let at = self.windows.grab.map(|g| (g.0, g.1));
+        self.simple(w) && at.is_none_or(|g| g.0 == w) || at.is_none_or(|g| g == (w, Area::Pane(p)))
+    }
+    /// Where the pointer is, as this pane counts it. Its middle while the
+    /// pointer is elsewhere.
+    pub(super) fn pane_pointer(&self) -> (f32, f32) {
+        let (w, p) = self.windows.here();
+        let own = self.windows.under.is_none_or(|u| u == (w, p));
+        if self.windows.plain() || own {
+            return self.hands_at();
+        }
+        let win = &self.windows.list[w];
+        let (y, h) = match self.simple(w) {
+            true => (0., win.size.1),
+            false => (win.panes[p].rect.y, win.panes[p].rect.h),
+        };
+        (win.size.0 / 2., y + h / 2. - self.pane_up())
     }
     pub fn latched(&self) -> [bool; 3] {
         self.windows.latch
@@ -1727,6 +1884,19 @@ impl Studio {
     }
     /// Do something in one part of a window, with coordinates as it knows them.
     fn within<R>(
+        &mut self,
+        w: usize,
+        area: Area,
+        (x, y): (f32, f32),
+        f: impl FnOnce(&mut Self, f32, f32) -> R,
+    ) -> R {
+        let shell = !self.simple(w) && area == Area::Shell;
+        let was = replace(&mut self.windows.shell, shell);
+        let done = self.within_area(w, area, (x, y), f);
+        self.windows.shell = was;
+        done
+    }
+    fn within_area<R>(
         &mut self,
         w: usize,
         area: Area,
@@ -1807,7 +1977,7 @@ impl Studio {
         if let Area::Pane(p) = area {
             self.windows.list[w].pane = p;
         }
-        let touch = self.touch();
+        let touch = self.touch_layout() && !self.windows.exact;
         let [other, shift, ctrl] = self.windows.latch;
         let mut by = (0., 0.);
         let done = self.within(w, area, (x, y), |a, x, y| {
@@ -2121,6 +2291,9 @@ impl Studio {
                 };
                 let [other, shift, ctrl] = take(&mut self.windows.latch);
                 self.windows.latch[0] = other;
+                use touch::held::Mod;
+                let on = |m| self.touch_held(m).0;
+                let (shift, ctrl) = (shift || on(Mod::Shift), ctrl || on(Mod::Ctrl));
                 self.key(chord.with(shift, ctrl), false)
             }
             Part::Latch(k) => {
@@ -2741,6 +2914,7 @@ impl Studio {
             sketch: Some(&w.shell.sketch)
                 .filter(|s| **s != displays::Sketch::default())
                 .cloned(),
+            tools: Some(w.shell.tools).filter(|t| *t != displays::InHand::default()),
             panels: w.panes.iter().map(Pane::plan).collect(),
         });
         let out = all.collect();
@@ -2776,6 +2950,7 @@ impl Studio {
         let form = main.shell.form.take();
         let mut board = main.shell.board.take();
         let sketch = main.shell.sketch.clone();
+        let tools = main.shell.tools;
         let mut reads = main.shell.help.take().filter(|_| new);
         let scale = main.shell.scale;
         let others = self.windows.list.iter_mut();
@@ -2800,6 +2975,7 @@ impl Studio {
             w.shell.piano = g.piano;
             w.shell.scale = scale;
             w.shell.sketch = g.sketch.clone().unwrap_or_else(|| sketch.clone());
+            w.shell.tools = g.tools.unwrap_or(tools);
             w.shell.help = g.help.as_ref().map(help::Panel::again).or(reads.take());
             if let Some((_, size, place)) = &was {
                 (w.size, w.place) = (*size, *place);

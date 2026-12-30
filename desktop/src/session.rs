@@ -13,12 +13,15 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 
 pub mod analysis;
+#[allow(dead_code)] // Classic plays what they come to, but shows none.
+pub mod autoclips;
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
 #[allow(dead_code)] // Classic has no page with all projects.
 pub mod catalog;
+pub mod carried;
 pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
@@ -43,6 +46,8 @@ pub mod interchange;
 #[allow(dead_code)] // Classic joins no clips.
 pub mod join;
 #[allow(dead_code)] // Classic shows no keys.
+#[cfg(test)]
+mod form_tests;
 pub mod key;
 #[cfg(test)]
 mod key_tests;
@@ -50,6 +55,8 @@ mod key_tests;
 pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
+#[allow(dead_code)] // Classic plays all kinds of curves, but offers one.
+pub mod layers;
 pub mod level;
 pub mod library;
 mod media;
@@ -66,6 +73,8 @@ pub mod pitches;
 pub mod preset;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
+#[allow(dead_code)] // Classic has no pointer tools.
+pub mod ranges;
 #[allow(dead_code)] // Classic keeps this but does not offer it.
 pub mod rest;
 pub mod rig;
@@ -127,6 +136,21 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
+/// Four builds that never met wrote this mark, each for something else: ways to
+/// stretch and a mode for new clips; operators on events and curves that notes
+/// and events carry; curves that are laid over others and clips of automation;
+/// and curves in lanes that this version does not know. It is never written any
+/// more, and only read where every word of it is known.
+const PARTED: &[u8; 8] = b"TCSTUD04";
+/// A project that stretches audio in a way added after the third form, or has a
+/// mode of its own for new clips, whose events have operators, whose notes or
+/// events carry curves, or that has curves laid over others or clips of
+/// automation. It may have all of the above as well. An earlier version would
+/// leave these out without a word, so it has to be told.
+const ACTING: &[u8; 8] = b"TCSTUD05";
+/// Every form that this version reads.
+const FORMS: [&[u8; 8]; 5] = [MAGIC, PHRASED, EVENTED, PARTED, ACTING];
+const NEWER: &str = "This project was saved by a newer version of TrackCraft";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
 
 pub fn spec() -> WavSpec {
@@ -379,6 +403,8 @@ pub struct Session {
     pub strands: Box<lanes::Shared>,
     /// Types of its channels, and what is still being taken apart.
     pub stems: Box<stems::Shared>,
+    /// How clips are stretched that have not been before, unless as usual.
+    pub stretching: Option<stretch::Mode>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -431,6 +457,8 @@ struct Manifest {
     strands: Box<lanes::Shared>,
     #[serde(default, skip_serializing_if = "stems::Shared::is_default")]
     stems: Box<stems::Shared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stretching: Option<stretch::Mode>,
 }
 
 impl Lane {
@@ -675,6 +703,7 @@ impl Default for Session {
             tonal: Default::default(),
             strands: Default::default(),
             stems: Default::default(),
+            stretching: None,
         }
     }
 }
@@ -777,6 +806,7 @@ impl Session {
             tonal,
             strands,
             stems,
+            stretching,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -808,6 +838,7 @@ impl Session {
             tonal: tonal.clone(),
             strands,
             stems: stems.clone(),
+            stretching: *stretching,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -830,6 +861,8 @@ impl Session {
             "A project holds up to {MAX_TRACKS} tracks"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
+            _ if self.stretches_anew() || self.has_acts() => ACTING,
+            _ if self.has_carried() || self.layered() => ACTING,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,
@@ -860,14 +893,17 @@ impl Session {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
         ensure!(
-            !buf.starts_with(b"TCSTUD") || [MAGIC, PHRASED, EVENTED].contains(&&buf),
-            "This project was saved by a newer version of TrackCraft"
+            !buf.starts_with(b"TCSTUD") || FORMS.contains(&&buf),
+            "{NEWER}"
         );
         ensure!(
-            [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            FORMS.contains(&&buf),
             "Not a TrackCraft desktop session"
         );
-        let m: Manifest = head::read(input, left)?;
+        let m: Manifest = match &buf == PARTED {
+            true => read_parted(&head::text(input, left)?)?,
+            false => head::read(input, left)?,
+        };
         ensure!(
             (1..=32).contains(&m.meter)
                 && m.bpm.valid()
@@ -919,6 +955,7 @@ impl Session {
             tonal: m.tonal,
             strands,
             stems: m.stems,
+            stretching: m.stretching,
         };
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -1037,6 +1074,28 @@ impl Session {
         session.settle_plugins();
         Ok(session)
     }
+}
+
+/// The edit list of a file whose mark does not say which words it uses. Taken
+/// only if none of them would be lost: what this version would write for it has
+/// to say everything that is there.
+fn read_parted(header: &[u8]) -> Result<Manifest> {
+    use serde_json::Value;
+    fn kept(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            (Value::Object(a), Value::Object(b)) => {
+                a.iter().all(|(k, x)| b.get(k).is_some_and(|y| kept(x, y)))
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| kept(x, y))
+            }
+            _ => std::mem::discriminant(old) == std::mem::discriminant(new),
+        }
+    }
+    let old: Value = serde_json::from_slice(header)?;
+    let m: Manifest = serde_json::from_slice(header).ok().context(NEWER)?;
+    ensure!(kept(&old, &serde_json::to_value(&m)?), "{NEWER}");
+    Ok(m)
 }
 
 /// Swap a small note of the program for a new version, without waiting for the

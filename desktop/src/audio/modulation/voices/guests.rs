@@ -12,13 +12,14 @@ use crate::{
         automation::{plugin_scale, Scale, TICK},
         instruments::{Lane, MAX_STACK, MAX_VOICES},
         modulation::{
+            carried::Coming,
             kernel::Struck,
             run::{Plan, Voiced},
         },
         notes::Touch,
         plugins::{Midi, Nudge, Opened, Param, MAX_NOTES},
     },
-    session::{notefx::hash, RATE},
+    session::{carried::Carry, notefx::hash, RATE},
 };
 use std::sync::Arc;
 
@@ -81,6 +82,8 @@ struct On {
     midi: Option<u8>,
     /// How fast it will come up, if that is known.
     lift: Option<f32>,
+    /// Curves for parameters, if it has any.
+    carry: Carry,
     /// Events that are still to come in this block.
     left: usize,
 }
@@ -103,6 +106,8 @@ pub struct Fed<'a> {
     pub midi: &'a [Midi],
     /// How fast the keys of its attacks will come up, by place and key.
     pub lifts: &'a [(u16, u8, u8)],
+    /// The curves that its attacks bring along.
+    pub brings: &'a [Coming],
     /// Performance frame of the first frame.
     pub now: i64,
     pub frames: usize,
@@ -223,6 +228,7 @@ impl Guests {
             velocity,
             midi,
             lift,
+            carry,
             left,
         } = on;
         let numbered = midi.is_none();
@@ -250,6 +256,7 @@ impl Guests {
             let note = Struck {
                 touch: [0.; 2],
                 lift,
+                carry,
                 stack: [copy, copies],
                 slice: [0.; 3],
                 key: key as f32,
@@ -314,6 +321,7 @@ impl Guests {
                             velocity,
                             midi: Some(channel),
                             lift: None,
+                            carry: Carry::default(),
                             left: 0,
                         };
                         self.strike(on, fed.now);
@@ -331,12 +339,14 @@ impl Guests {
                 e += 1;
                 if velocity > 0 {
                     let lift = fed.lifts.iter().find(|l| (l.0, l.1) == (at, key));
+                    let brought = fed.brings.iter().rev().find(|c| (c.at, c.key) == (at, key));
                     let on = On {
                         at,
                         key,
                         velocity,
                         midi: None,
                         lift: lift.map(|l| l.2 as f32 / 127.),
+                        carry: brought.map_or(Carry::default(), Coming::whole),
                         left: fed.events.len() - e,
                     };
                     self.strike(on, fed.now);

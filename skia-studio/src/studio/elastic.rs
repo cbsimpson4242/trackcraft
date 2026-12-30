@@ -38,7 +38,7 @@ impl Studio {
         if c.reel.is_some() {
             return self.events_map();
         }
-        let own = Warp::of(c)?;
+        let own = self.now.session.warp_of(c)?;
         let w = self.wave.drafted(c).cloned().unwrap_or(own);
         Ok((c.start, w, c.elastic.is_some()))
     }
@@ -76,11 +76,17 @@ impl Studio {
         let source = beats * 60. * RATE as f64 / w.source_len() as f64;
         let cents = w.cents();
         let style = w.style();
+        let cutting = style.cutting.after;
         let (option, value, on) = match style.mode {
             Mode::Slice => (
                 "Fill gaps",
                 style.tail.name(),
                 style.tail != Default::default(),
+            ),
+            Mode::Hits => (
+                "Fill gaps",
+                cutting.name(),
+                cutting != Default::default(),
             ),
             _ => (
                 "Formants",
@@ -238,13 +244,11 @@ impl Studio {
             }
             15 => Edit::Fit(self.elastic_beats(start, &w)),
             16 => Edit::Mode(style.mode.step(d)),
-            17 if style.mode == Mode::Slice => Edit::Tail(style.tail.step(d)),
             17 => {
-                ensure!(
-                    style.mode == Mode::Stretch,
-                    "Formants need Stretch mode, gap filling needs Slice"
-                );
-                Edit::Formants(!style.formants)
+                use stretch::Setting::{After, Formants, Gaps};
+                let what = stretch::Setting::main(style.mode);
+                let what = what.filter(|s| [After, Formants, Gaps].contains(s));
+                what.context(stretch::NO_OPTION)?.turned(&w, d)
             }
             18 => Edit::Fade((style.fade as i32 + d * 5).clamp(0, 2000) as u16),
             19 => Edit::Sense((style.sense as i32 + d * 5).clamp(0, 100) as u8),

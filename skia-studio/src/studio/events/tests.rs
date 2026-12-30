@@ -3,8 +3,11 @@
 //! the editor and in the arrangement, and drawn in every theme and scale.
 use super::super::shell_tests::*;
 use super::{Part, *};
-use crate::session::{clips::Looping, level::Fade, Session};
+use crate::session::{clips::Looping, level::Fade, stretch::Mode, Session};
 use std::time::Duration;
+
+#[path = "acts_tests.rs"]
+mod acts_tests;
 
 const BEAT: u64 = 24_000;
 
@@ -201,6 +204,30 @@ const EDITS: &[(&str, &[usize], u64, Setup)] = &[
     ("X", &[2], 0, plain),
     ("K", &[2], 0, plain),
     ("Y", &[2], 0, plain),
+    ("Alt+L", &[2, 3], 0, |a| tap(a, "Alt+Shift+L")),
+    ("Alt+Shift+L", &[2, 3], 0, plain),
+    ("Ctrl+Alt+E", &[2, 3], 0, plain),
+    ("Ctrl+Alt+Shift+E", &[2], 0, plain),
+    ("Ctrl+Alt+B", &[2, 3], 0, plain),
+    ("Ctrl+Alt+Shift+B", &[2], 0, |a| tap(a, "Ctrl+Alt+B")),
+    ("Alt+Shift+Z", &[2], 0, |a| tap(a, "Ctrl+Alt+B")),
+    ("Alt+R", &[2, 3], 0, plain),
+    ("Alt+Shift+R", &[2], 0, |a| tap(a, "Alt+R")),
+    ("Alt+G", &[2, 3], 0, plain),
+    ("Alt+Shift+G", &[2], 0, |a| tap(a, "Alt+G")),
+    ("Alt+S", &[2], 0, plain),
+    ("Alt+Shift+S", &[2], 0, plain),
+    ("Ctrl+Alt+S", &[2], 0, plain),
+    ("Ctrl+Alt+Shift+S", &[2], 0, plain),
+    ("Ctrl+Shift+O", &[2], 0, |a| tap(a, "Alt+R")),
+    ("Ctrl+Shift+N", &[2], 0, |a| tap(a, "Alt+Shift+L")),
+    ("Ctrl+Alt+O", &[2], 0, |a| tap(a, "Alt+R")),
+    ("Ctrl+Alt+Shift+O", &[2], 0, |a| {
+        tap(a, "Alt+R")?;
+        a.arrange.range = Some((BEAT, 3 * BEAT));
+        Ok(())
+    }),
+    ("Ctrl+Shift+Y", &[2], 0, plain),
 ];
 fn plain(_: &mut Studio) -> Result<()> {
     Ok(())
@@ -291,7 +318,7 @@ fn keys_that_only_look_change_nothing() -> Result<()> {
     let before = bytes(&a.now.session)?;
     let all = "Tab Tab Shift+Tab Shift+Right Shift+Left Ctrl+A Esc Left Right Ctrl+End Ctrl+Home \
                Ctrl+A N N Shift+N J [ ] ; ' Shift+A Alt+A Alt+] Alt+[ E E E E E E Shift+E E Page_Up \
-               Page_Down + - F H H Ctrl+C";
+               Page_Down + - F H H Ctrl+C / / Alt+Z Ctrl+Shift+I";
     for k in all.split_whitespace() {
         tap(&mut a, &k.replace('_', " ")).with_context(|| k.to_string())?;
     }
@@ -819,6 +846,12 @@ fn gallery(a: &mut Studio, visit: &mut dyn FnMut(&mut Studio, &str)) -> Result<(
     }
     a.events.lane = Lane::Events;
     a.events.point = None;
+    acts_tests::dress(a)?;
+    a.events.panel = Side::Operators;
+    a.events.picks = vec![1, 2, 5];
+    settle(a)?;
+    visit(a, "operators");
+    a.events.panel = Side::Event;
     a.events.picks = vec![2, 4];
     for k in 0..2 {
         a.wave.zoom(0.1, 5. * BEAT as f64, a.events_scene()?.limits());

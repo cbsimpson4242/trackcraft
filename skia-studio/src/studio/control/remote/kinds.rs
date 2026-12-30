@@ -215,7 +215,7 @@ impl Studio {
         for page in &mut pages {
             page.module = 0;
             for slot in &mut page.slots {
-                let there = slot.as_ref().and_then(|s| bare(s.param.past(way)?));
+                let there = slot.as_ref().and_then(|s| bare(&*s.param.past(way)?));
                 lost += usize::from(slot.is_some() && there.is_none());
                 *slot = slot.take().zip(there).map(|(s, param)| Slot {
                     param,

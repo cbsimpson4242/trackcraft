@@ -20,6 +20,8 @@ mod moves_tests;
 pub mod place;
 #[cfg(test)]
 mod place_tests;
+#[cfg(test)]
+mod along_tests;
 pub mod spectrum;
 pub mod split;
 #[cfg(test)]

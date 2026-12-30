@@ -421,6 +421,11 @@ fn what_is_inside_of_a_shared_device_is_told_as_well() -> Result<()> {
     };
     let point = vec![automation::Point::new(0, 0.3, automation::Shape::Hold)];
     let bus = Owner::Bus(s.routing.main);
+    // A curve that only adds to it moves it as well.
+    let mut added = s.clone();
+    let add = own.kind(Some(automation::Layer::Add));
+    automation::store(&mut added, bus, &add, point.clone())?;
+    assert_eq!(uneven(&added).len(), 1);
     automation::store(&mut s, bus, &own, point)?;
     assert_eq!(uneven(&s).len(), 1);
     // The follower inside of a sound hears the part that is there.

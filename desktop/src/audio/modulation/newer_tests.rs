@@ -223,6 +223,7 @@ fn a_chord_and_its_stacks_are_spread_apart() {
             key: 60.,
             velocity: 0.5,
             seed: 9,
+            carry: Default::default(),
         };
         s.strike(m.kind, &m.params, &note, 7);
         s.tell(Tag {
@@ -360,6 +361,7 @@ fn a_phase_is_the_same_at_both_its_ends() {
                     // Only two of its spreads are waves, for stacked voices.
                     spreads::choose(&mut m.params, 7);
                     let note = Struck {
+                        carry: Default::default(),
                         touch: [0.; 2],
                         lift: None,
                         stack: [1, 5],

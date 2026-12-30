@@ -16,7 +16,7 @@ use super::{
     tempo::{at, beat, frame, place, snapped, Meter, Point, QUARTER},
     *,
 };
-use crate::audio::automation::Curve;
+use crate::audio::automation::{self as auto, Curve};
 
 pub const FIRST_TEMPO: &str = "The tempo at the start stays. Change it instead";
 pub const LAST_TEMPO: &str = "There is no later tempo to go to";
@@ -254,10 +254,10 @@ impl Clip {
         (c.fade_in, c.fade_out, c.brace) =
             (pair(self.fade_in), pair(self.fade_out), pair(self.brace));
         c.level.envelope.iter_mut().for_each(|p| p.0 = f(p.0));
-        c.level.envelope.dedup_by_key(|p| p.0);
+        auto::unmet_line(&mut c.level.envelope);
         for line in &mut c.curves {
             line.points.iter_mut().for_each(|p| p.at = f(p.at));
-            line.points.dedup_by_key(|p| p.at);
+            auto::unmet(&mut line.points);
         }
         for e in &mut c.blend {
             let before = e.at.min(0);
@@ -410,7 +410,7 @@ impl takes::Takes {
             t.len = end.min(self.len).saturating_sub(t.start).max(1);
             for line in &mut t.lines {
                 line.points.iter_mut().for_each(|p| p.at = f(p.at));
-                line.points.dedup_by_key(|p| p.at);
+                auto::unmet(&mut line.points);
             }
         }
         for r in &mut self.comp {
@@ -617,13 +617,13 @@ impl Session {
     pub(super) fn carry(&mut self, to: &dyn Fn(u64) -> u64, scope: range::Scope<'_>) -> Result<()> {
         let line = |points: &mut Vec<(u64, f32)>| {
             points.iter_mut().for_each(|p| p.0 = to(p.0));
-            points.dedup_by_key(|p| p.0);
+            auto::unmet_line(points);
             points.retain(|p| p.0 <= MAX_FRAMES);
         };
         let curves = |list: &mut Vec<Curve>| {
             for c in list {
                 c.points.iter_mut().for_each(|p| p.at = to(p.at));
-                c.points.dedup_by_key(|p| p.at);
+                auto::unmet(&mut c.points);
                 c.points.retain(|p| p.at <= MAX_FRAMES);
             }
         };
@@ -646,9 +646,15 @@ impl Session {
             line(&mut lane.automation);
             line(&mut lane.pan_curve);
             curves(&mut lane.curves);
+            lane.strands.clips.iter_mut().for_each(|c| c.carry(to));
         }
-        if scope.is_some() {
-            return Ok(());
+        let mut blocks: Vec<_> = (0..self.tracks.len()).map(auto::Owner::Track).collect();
+        if let Some(s) = scope {
+            blocks.retain(|o| matches!(o, auto::Owner::Track(i) if s.contains(i)));
+            return self.bake_all(&blocks);
+        }
+        for (_, shelf) in &mut self.strands.buses {
+            shelf.clips.iter_mut().for_each(|c| c.carry(to));
         }
         self.routing
             .buses
@@ -673,7 +679,7 @@ impl Session {
             .cycle
             .map(|(a, b)| (to(a), to(b)))
             .filter(|c| c.0 < c.1);
-        Ok(())
+        self.bake_all(&self.owners())
     }
 
     // ----------------------------------------------------------- tempo edits

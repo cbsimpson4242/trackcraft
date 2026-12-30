@@ -31,6 +31,7 @@
 use super::{
     automation::{Dial, Line, Visit},
     modulation::{
+        carried::Coming,
         run::Voiced,
         voices::guests::{Fed, Guests},
     },
@@ -895,6 +896,8 @@ pub struct Feed<'a> {
     /// an instrument.
     pub now: i64,
     pub lifts: &'a [(u16, u8, u8)],
+    /// Curves that those keys bring along for its parameters.
+    pub brings: &'a [Coming],
 }
 
 /// A plugin at one place of one mix. It has a process of its own, or takes
@@ -1251,6 +1254,7 @@ impl Host {
                 touches,
                 midi: feed.midi,
                 lifts: feed.lifts,
+                brings: feed.brings,
                 now: feed.now,
                 frames,
             });

@@ -227,7 +227,7 @@ pub fn params(s: &Session, track: usize, place: Place) -> Vec<Param> {
         _ => false,
     };
     let mut all = auto::list(s, Owner::Track(track));
-    all.retain(|p| p.past(way).is_some_and(mine));
+    all.retain(|p| p.past(way).as_deref().is_some_and(mine));
     if own == Place::Modulators {
         // With the knobs of the project that they read.
         let lane = tracks.and_then(|t| t.lane.within(way.path()));

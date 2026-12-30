@@ -45,7 +45,7 @@ fn change(
     }
     let way = place.split().0;
     for slot in mine.iter_mut().flat_map(|p| p.slots.iter_mut().flatten()) {
-        if let Some(own) = slot.param.past(way).cloned() {
+        if let Some(own) = slot.param.past(way).map(std::borrow::Cow::into_owned) {
             slot.param = own;
         }
     }

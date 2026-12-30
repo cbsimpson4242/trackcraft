@@ -5,6 +5,9 @@
 use super::*;
 use crate::bridge::Spot;
 
+/// The key that adds a typed amount to every value.
+pub const ADD: &str = "+\n";
+
 /// What a text is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -77,6 +80,8 @@ pub enum What {
     Strand(strands::Ask),
     /// Time code of the first bar.
     CodeStart,
+    /// How often the marked time comes again.
+    Rounds,
 }
 pub struct Entry {
     pub what: What,
@@ -85,6 +90,8 @@ pub struct Entry {
     pub note: String,
     /// Suggested text. Typing replaces it and backspace edits it.
     pub fresh: bool,
+    /// It may also be an amount to add to several values.
+    pub adds: bool,
     limit: usize,
     /// Text to go back to on cancel, where typing works at once.
     before: String,
@@ -135,7 +142,9 @@ impl Studio {
             What::Allowed(_) => 400,
             _ => 80,
         };
+        let adds = matches!(what, What::Field(f) if f.adds());
         self.desk.entry = Some(Entry {
+            adds,
             before: text.clone(),
             fresh: !text.is_empty(),
             title: title.into(),
@@ -186,10 +195,16 @@ impl Studio {
                 self.status = "Cancelled".into();
                 Ok(())
             }
-            _ => {
+            key => {
+                let add = key == ADD && e.adds;
+                // What is suggested is a value, not an amount.
+                ensure!(!add || !e.fresh, "Type an amount first");
                 // A refused text stays for another try.
                 let e = self.desk.entry.take().unwrap();
-                let done = self.entry_done(&e.what, e.text.trim());
+                let done = match e.what {
+                    What::Field(f) if add => self.inspect_added(f, e.text.trim()),
+                    _ => self.entry_done(&e.what, e.text.trim()),
+                };
                 if done.is_err() && self.desk.entry.is_none() {
                     self.desk.entry = Some(e);
                 }
@@ -245,6 +260,7 @@ impl Studio {
             What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
             What::Strand(ask) => self.strand_typed(*ask, text),
             What::RemoteTags => self.remote_tag(text),
+            What::Rounds => self.marked_repeat(text),
         }
     }
 
@@ -286,6 +302,7 @@ impl Studio {
         }
         match spot {
             Spot::Choice(0) if d > 0 => self.entry_key("\n"),
+            Spot::Choice(2) if d > 0 => self.entry_key(ADD),
             Spot::Choice(_) | Spot::Backdrop if d > 0 => self.entry_key("\u{1b}"),
             _ => Ok(()),
         }

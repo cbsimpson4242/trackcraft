@@ -622,6 +622,9 @@ impl Studio {
             }
             focus = Some(Focus::Key(format!("choice {}", a.at)));
         }
+        if self.ring().is_some() {
+            focus = self.tell_ring(s);
+        }
         if let Some(t) = &d.help.tour {
             let r = room("tour", Role::Panel, "Tour");
             let at = s.room(s.frame, &r);
@@ -946,7 +949,7 @@ impl Studio {
     pub(super) fn tell_focus(&self, s: &mut Sheet) -> Option<Focus> {
         let first = self.layers_below().first().copied();
         match first {
-            Some(Layer::Strands) => {
+            Some(Layer::Strands | Layer::Blocks) => {
                 if self.arrange.strands.finder.is_some() {
                     let all = self.strand_list();
                     let items = self.strand_items(&all);
@@ -954,9 +957,12 @@ impl Studio {
                     self.tell_settings(s, "lane choice", &f.filter, &items, f.at);
                     return Some(self.searched("setting", &f.filter, f.at, items.len()));
                 }
-                return self.tell_lane(s);
+                let block = self.tell_blocks(s);
+                return block.or_else(|| self.tell_lane(s));
             }
             Some(Layer::Events) => return self.tell_events(s),
+            Some(Layer::Stretch) => return Some(self.tell_stretch(s)),
+            Some(Layer::Carried) => return self.tell_carried(s),
             Some(Layer::Takes) => {
                 let (i, j) = (self.now.track, self.now.clip);
                 return Some(Focus::Key(format!(
@@ -967,6 +973,16 @@ impl Studio {
             _ => {}
         }
         let away = self.arrange.focus || self.inspector.focus;
+        // Beside or below what they belong to, which has the keys.
+        if self.stretch_shown() {
+            self.tell_stretch(s);
+        }
+        if self.carried_shown() {
+            let own = self.tell_carried(s);
+            if self.carried_choosing() {
+                return own;
+            }
+        }
         if self.start_shown() {
             let own = self.tell_start(s);
             if !away {

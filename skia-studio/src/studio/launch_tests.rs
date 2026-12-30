@@ -1763,3 +1763,6 @@ fn settings_of_a_slot_are_as_long_as_what_it_plays() -> Result<()> {
     assert_eq!(app.now.session.tracks[2].lane.clips, clips);
     Ok(())
 }
+
+#[path = "launch/group_tests.rs"]
+mod groups;

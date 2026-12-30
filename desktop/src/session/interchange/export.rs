@@ -25,7 +25,7 @@ fn file_name(i: usize, name: &str) -> String {
 /// with its own level, fades and curves, and its instrument.
 fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     let t = s.tracks.get(track).context("Select a clip")?;
-    let mut c = t.lane.clips.get(clip).context("Select a clip")?.clone();
+    let mut c = s.turned(&t.lane.clips).get(clip).context("Select a clip")?.clone();
     c.silent = false;
     let mut one = Session {
         bpm: s.bpm,
@@ -51,7 +51,7 @@ fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     l.automation.clear();
     l.pan_curve.clear();
     l.curves.retain(|c| c.param.played());
-    let keep = |p: &Param| p.played() || matches!(p, Param::Gain | Param::Pan);
+    let keep = |p: &Param| p.played() || matches!(p.base(), Param::Gain | Param::Pan);
     l.clips[0].curves.retain(|c| keep(&c.param));
     // What a sound strikes is an effect of the track.
     l.rig = l.rig.take().filter(|r| r.kind != rig::Kind::Replacer);

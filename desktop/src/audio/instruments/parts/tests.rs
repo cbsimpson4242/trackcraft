@@ -44,6 +44,7 @@ fn instrument(p: &Patch, notes: &Notes, frames: usize) -> Audio {
                 velocity,
                 time: at,
                 curves,
+                carry: Default::default(),
             },
         };
         events.push(Event {
@@ -336,6 +337,7 @@ fn another_type_keeps_what_both_have() {
         velocity: 100,
         time: 0,
         curves: still(),
+        carry: Default::default(),
     };
     host.event(&Event {
         at: 0,
@@ -543,4 +545,120 @@ fn what_moved_the_instrument_moves_the_patch() {
     assert!(off < -40., "{off}");
     let (a, b) = (rms(&before), rms(&after));
     assert!((a / b - 1.).abs() < 0.02, "{a} {b}");
+}
+/// What the other tests have as one curve lies here in several: an automation
+/// clip, a curve that adds, and an automation clip for the amount of a route.
+#[test]
+fn what_lies_over_the_instrument_goes_along_into_the_patch() {
+    use crate::audio::{
+        automation::{self as auto, Layer, Owner, Param, Point, Shape},
+        modulation::{Home, Kind as Mover, Modulator},
+    };
+    let mut s = project(&plain(&[("amp_env.sustain", 100.), ("voice.count", 16.)]));
+    let at = |id: &str| Param::Patch {
+        kind: Kind::Parts,
+        id: id.into(),
+    };
+    let owner = Owner::Track(1);
+    let slope = |a: f32, b: f32| {
+        vec![
+            Point::new(0, a, Shape::Linear),
+            Point::new(60_000, b, Shape::Linear),
+        ]
+    };
+    let cutoff = at("filter.cutoff");
+    let more = cutoff.kind(Some(Layer::Add));
+    auto::store(&mut s, owner, &cutoff, slope(0.4, 0.8)).unwrap();
+    s.make_block(owner, &cutoff, (0, 48_000)).unwrap();
+    auto::store(&mut s, owner, &more, slope(0.45, 0.6)).unwrap();
+    let all = &mut s.tracks[1].lane.modulation;
+    let id = all
+        .add(Modulator::new(Mover::Lfo, Home::Instrument))
+        .unwrap();
+    let route = all
+        .connect(id, 0, at("filter.resonance"), 0.4, String::new())
+        .unwrap();
+    let amount = Param::Route {
+        modulator: id,
+        route,
+    };
+    auto::store(&mut s, owner, &amount, slope(0.5, 0.8)).unwrap();
+    s.make_block(owner, &amount, (0, 48_000)).unwrap();
+    s.check_whole().unwrap();
+    let before = mix(&s);
+    let told = super::unfold(&mut s, 1, Way::default()).unwrap();
+    assert_eq!(told, super::Unfolded::default());
+    s.check_whole().unwrap();
+    let curves = &s.tracks[1].lane.curves;
+    let node = |l: Option<Layer>| {
+        let mut all = curves.iter().map(|c| &c.param).filter(|p| p.layer() == l);
+        all.find(|p| matches!(p.base(), Param::Node { .. })).cloned()
+    };
+    let new = node(None).expect("the curve went along");
+    assert_eq!(node(Some(Layer::Add)), Some(new.kind(Some(Layer::Add))));
+    assert_eq!(s.blocks(owner, &new).len(), 1);
+    assert_eq!(s.blocks(owner, &cutoff).len(), 0);
+    assert_eq!(s.blocks(owner, &amount).len(), 1);
+    // The curve is still what its automation clip says.
+    let again = s.clone();
+    s.bake_all(&[owner]).unwrap();
+    for p in [&new, &amount] {
+        let of = |s| auto::points(s, owner, p).unwrap();
+        let far = of(&s).iter().zip(&of(&again)).map(|(a, b)| (a.value - b.value).abs()).fold(0f32, f32::max);
+        assert!(far < 1e-5, "{p:?}: {far}");
+    }
+    let after = mix(&s);
+    let off = apart(&before, &after);
+    println!("moved in layers, it differs by {off:.1} dB");
+    assert!(off < -30., "{off}");
+}
+/// Event curves go along as well. An instrument moves its one note, down to the
+/// end of its tail, and a patch all of its notes while the key is down. So both
+/// are the same for a single key that is held, and the program says that they
+/// are not in general.
+#[test]
+fn event_curves_go_along_and_then_move_all_notes_alike() {
+    use crate::{
+        audio::automation::{Param, Point, Shape},
+        session::carried::{Change, Trace},
+    };
+    let mut s = project(&plain(&[("amp_env.sustain", 100.), ("voice.count", 16.)]));
+    let at = |id: &str| Param::Patch {
+        kind: Kind::Parts,
+        id: id.into(),
+    };
+    let put = |to: Param, from| {
+        let point = |at, v| Point::new(at, v, Shape::Linear);
+        Change::Put(Trace {
+            amount: 0.2,
+            points: vec![point(0, from), point(80, 1.)],
+            ..Trace::new(to, String::new())
+        })
+    };
+    const HELD: u32 = 480;
+    let q = s.tracks[1].lane.sequence.as_mut().unwrap();
+    q.notes.truncate(1);
+    q.notes[0].len = HELD;
+    s.tidy_phrases().unwrap();
+    let bare = mix(&s);
+    let q = s.tracks[1].lane.sequence.as_mut().unwrap();
+    let one = put(at("filter.cutoff"), 0.1).on(Default::default()).unwrap();
+    // It stands still, and a patch has no such setting.
+    let still = put(at("voice.glide"), 1.).on(one).unwrap();
+    q.notes[0].expression.carry = still;
+    s.tidy_phrases().unwrap();
+    s.check_whole().unwrap();
+    let before = mix(&s);
+    let told = super::unfold(&mut s, 1, Way::default()).unwrap();
+    assert_eq!((told.left, told.together), (1, 1), "{told:?}");
+    s.check_whole().unwrap();
+    let notes = s.tracks[1].sequence().unwrap().notes;
+    let to = notes[0].expression.carry.traces().iter().map(|t| &t.to);
+    assert_eq!(to.filter(|p| matches!(p, Param::Node { .. })).count(), 1);
+    let after = mix(&s);
+    let held = |a: &Audio| a[..HELD as usize * 50].to_vec();
+    let (bare, before, after) = (held(&bare), held(&before), held(&after));
+    let (moved, off) = (apart(&bare, &before), apart(&before, &after));
+    println!("moved by an event curve ({moved:.1} dB), it differs by {off:.1} dB");
+    assert!(moved > -10. && off < -30., "{moved} {off}");
 }

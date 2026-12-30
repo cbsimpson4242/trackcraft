@@ -32,6 +32,8 @@ pub enum Sheet {
     /// How the program looks, saves and behaves.
     Settings,
     Display,
+    /// Fingers and pens.
+    Touch,
     /// The crossfader and the cue.
     Cue,
     /// Shared sessions, and clocks from outside.
@@ -86,6 +88,7 @@ impl Sheet {
             | Self::Project
             | Self::Settings
             | Self::Display
+            | Self::Touch
             | Self::Cue
             | Self::Sync
             | Self::SyncMidi
@@ -105,7 +108,7 @@ impl Sheet {
             Self::Patch => 11,
             Self::Modulators => modulation::PAGE,
             // Not a tool page.
-            Self::Audio => 13,
+            Self::Audio => 99,
         }
     }
     pub fn name(self) -> &'static str {
@@ -118,6 +121,7 @@ impl Sheet {
             Self::Project => "Project page",
             Self::Settings => "Settings page",
             Self::Display => "Display system page",
+            Self::Touch => "Touch page",
             Self::Cue => "Cue page",
             Self::Sync => "Sync page",
             Self::SyncMidi => "Sync page, MIDI",
@@ -162,6 +166,7 @@ impl Sheet {
             Self::Project => "project-page",
             Self::Settings => "settings",
             Self::Display => "display-page",
+            Self::Touch => "touch-page",
             Self::Cue => "cue-page",
             Self::Sync => "sync-page",
             Self::SyncMidi => "sync-midi-page",
@@ -561,6 +566,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Editing", "Note length", "goes back one", "Length of a note that is added with a click"),
             ("Editing", "Note velocity", "", "Velocity of new notes"),
             ("Editing", "New sequence", "", "Bars of a new sequence"),
+            ("Editing", "Touch and pen", "=", "@go.touch"),
             ("Playing notes", "Computer keys", "=", "@keys.piano"),
             ("Playing notes", "Octave", "", "Octave of the computer keys"),
             ("Playing notes", "Velocity", "", "Velocity of the computer keys"),
@@ -598,6 +604,30 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Each window", "*", "=", "Interface scale of this window, as far as there is room, and the display it is on"),
             ("Works here", "*", "=", "What this display system can do. Click to read more"),
             ("Limited here", "*", "=", "What this display system cannot do, or not fully. Click to read why"),
+        ],
+    ),
+    (
+        Sheet::Touch,
+        &[
+            ("Fingers", "Touch mode", "goes back one", "Larger rows and buttons: never, always, or after a finger was used"),
+            ("Fingers", "Enlarge", "=", "A tap between two small controls enlarges that place, and the next tap picks one"),
+            ("Fingers", "Knobs", "goes back one", "Turn a knob with a finger up and down, or around it"),
+            ("Fingers", "Dots in an inch", "goes back one", "How fine the screen is. Automatic takes what the screen tells"),
+            ("Fingers", "Back to settings", "=", "@go.settings"),
+            ("Fingers", "Modifier keys", "=", "@touch.keys"),
+            ("Ring", "Ring for", "goes back one", "Choose what the ring of actions is for: a clip, a note, a track and so on"),
+            ("Ring", "Place", "goes back one", "Choose a place in that ring. Its second half comes after the first"),
+            ("Ring", "Action", "takes the usual one", "Pick the command that this place of the ring runs"),
+            ("Ring", "Usual ring", "=", "Give this ring the actions that it came with"),
+            ("Keys page", "Layout", "goes back one", "Piano keys, pads in the key of the project, pads in fourths, or drum pads"),
+            ("Keys page", "Slides", "=", "@keys.slides"),
+            ("Keys page", "Velocity", "goes back one", "By the place on a key, by pressure where the screen has it, or that of the letters"),
+            ("Keys page", "Open", "=", "@go.keys"),
+            ("Pen", "Note velocity", "goes back one", "Drawn notes get it from how hard or how flat a pen is held, or from neither"),
+            ("Pen", "Curve level", "goes back one", "What sets the level of a curve that a pen draws. Off takes the place of its tip"),
+            ("Pen", "Pressure", "goes back one", "How hard a pen has to be pressed for the most"),
+            ("Pen", "Side button", "goes back one", "Its side button opens the ring of actions, or takes hold of the view"),
+            ("Pen", "Tilt on keys", "=", "Leaning a pen on the Keys page changes the timbre of its note"),
         ],
     ),
     (
@@ -1600,6 +1630,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Curves", "Curve list", "goes back one", "@automation.next"),
             ("Curves", "Add curve", "=", "@automation.choose"),
             ("Curves", "Remove", "=", "@automation.clear"),
+            ("Curves", "Kind", "goes back one", "@automation.kind"),
+            ("Curves", "Flatten", "makes this curve relative", "@automation.flatten"),
             ("Points", "Shape", "goes back one", "@automation.shape"),
             ("Points", "Bend", "bends the other way", "@automation.bend-up"),
             ("Points", "Value", "", "@automation.up"),
@@ -1982,6 +2014,8 @@ pub fn row_of(a: Action) -> Option<Control> {
                 Curves::Scale => "Spread",
                 Curves::Mode => "Mode",
                 Curves::Learn => "MIDI",
+                Curves::Kind => "Kind",
+                Curves::Flatten => "Flatten",
                 Curves::Graph => "Graph",
             },
         ),

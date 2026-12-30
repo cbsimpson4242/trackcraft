@@ -15,6 +15,8 @@ use crate::audio::instruments::Kind as Instrument;
 
 #[path = "front_tests.rs"]
 mod front;
+#[path = "hands_tests.rs"]
+mod hands;
 #[path = "steps_tests.rs"]
 mod steps;
 

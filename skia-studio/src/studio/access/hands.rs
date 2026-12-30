@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The tools of the editors, the layers of the piano roll, the curves that
+//! notes and events carry, automation clips, the stretch page, and what is there
+//! for fingers.
+use super::{
+    model::{Focus, Row, Sheet, Way},
+    names::{room, Card, Room},
+    tree::{Act, Role, State},
+    *,
+};
+use crate::{
+    studio::{carried as curve, clips::Switch, stretch::Row as Line, tools::Editor, touch::ring},
+    workspace,
+};
+
+/// What a command that is a switch turns on. The others only do something.
+fn switched(a: &Studio, i: usize) -> Option<bool> {
+    let snap = a.snap_settings();
+    Some(match commands::registry().list.get(i)?.id.as_ref() {
+        "snap.relative" => snap.relative,
+        "snap.edges" => snap.edges,
+        "snap.marks" => snap.marks,
+        "view.follow" => a.keeping_up(),
+        "keys.slides" => a.prefs.set.slides,
+        _ => return None,
+    })
+}
+
+impl Studio {
+    /// A button that runs a command of the list.
+    pub(super) fn command_card(&self, i: usize) -> Option<Card> {
+        let c = commands::registry().list.get(i)?;
+        let card = Card::new(Role::Button, &*c.name, vec![room("bar", Role::Panel, "Transport")]);
+        Some(match switched(self, i) {
+            Some(on) => card.on(on),
+            None if c.id == "snap.division" => card.value(&self.snap_name()),
+            None => card,
+        })
+    }
+
+    // -------------------------------------------------------------- tools
+
+    pub(super) fn hand_card(&self, part: tools::Part, said: &str) -> Option<Card> {
+        use tools::Part as T;
+        let bar = |name: &str| vec![room(format!("tools {name}"), Role::Panel, name)];
+        Some(match part {
+            T::Pick(editor, tool) => {
+                let of = match editor {
+                    Editor::Arrange | Editor::Lane => "Tools of the arrangement",
+                    Editor::Notes => "Tools of the piano roll",
+                    Editor::Audio => "Tools of the audio editor",
+                    Editor::Curve => "Tools of the automation curve",
+                };
+                let mut c = Card::new(Role::Toggle, format!("{} tool", tool.name()), bar(of))
+                    .on(self.tool_of(editor) == Some(tool));
+                c.about = said.into();
+                c
+            }
+            T::Layer(i, s) => {
+                let i = usize::from(i);
+                let l = self.layer_list().get(i)?;
+                let name = self.layer_name(i);
+                let list = vec![self.page_room(), room("layers", Role::List, "Layers")];
+                match s {
+                    Switch::Active => {
+                        let state = [(l.hidden, "hidden"), (l.locked, "locked"), (l.sound, "sound")];
+                        let state = state.map(|(on, word)| if on { word } else { "" });
+                        let name = say::list([&*name, state[0], state[1], state[2]]);
+                        let mut c = Card::new(Role::ListItem, name, list);
+                        c.chosen = self.layer_active() == Some(i);
+                        c
+                    }
+                    Switch::Eye => Card::new(Role::Toggle, format!("Show {name}"), list).on(!l.hidden),
+                    Switch::Lock => Card::new(Role::Toggle, format!("Lock {name}"), list).on(l.locked),
+                }
+            }
+            T::Back => Card::new(Role::Button, "View before the last zoom", bar("Overview")),
+            // The view is moved by keys and commands.
+            T::Strip => return None,
+        })
+    }
+
+    // ------------------------------------------------------------ fingers
+
+    pub(super) fn touch_card(&self, part: touch::Part) -> Option<Card> {
+        use touch::Part as T;
+        let strip = || vec![room("held keys", Role::Panel, "Keys to hold")];
+        Some(match part {
+            T::Shape(s) => {
+                let on = self.prefs.set.board == s;
+                Card::new(Role::Toggle, s.name(), vec![self.page_room()]).on(on)
+            }
+            T::Mod(m) => {
+                let name = format!("Hold {}", m.name());
+                Card::new(Role::Toggle, name, strip()).on(self.touch_held(m).0)
+            }
+            T::Escape => Card::new(Role::Button, "Escape", strip()),
+            // Told as a whole. Whoever cannot see the keys plays others.
+            T::Ring(_) | T::Around | T::Board => return None,
+        })
+    }
+    /// The ring of actions, which has the keys while it is open.
+    pub(super) fn tell_ring(&self, s: &mut Sheet) -> Option<Focus> {
+        let r = self.ring()?;
+        let half = if r.more { "second half" } else { "first half" };
+        let name = format!("Actions for {}, {half}", r.under.name().to_lowercase());
+        let at = s.room(s.frame, &room("ring", Role::Dialog, name));
+        s.tree.nodes[at].state |= State::MODAL;
+        let way = |n: usize| Way::Hit(Action::Touch(touch::Part::Ring(n as u8)));
+        let items = self.ring_items();
+        let list = room("ring actions", Role::List, "Actions");
+        s.list(at, &list, items.len(), r.pick, |n| {
+            let name = say::list([items[n].name, items[n].why.unwrap_or_default()]);
+            let mut row = Row::new(format!("ring {n}"), name, way(n));
+            row.off = items[n].why.is_some();
+            row
+        });
+        let turn = if r.more { "Back to the first half" } else { "More actions" };
+        let b = s.node(&format!("ring {}", ring::AROUND), Role::Button, turn);
+        s.put(at, b, way(ring::AROUND));
+        Some(Focus::Key(match r.pick {
+            Some(n) => format!("ring {n}"),
+            None => "ring".into(),
+        }))
+    }
+
+    // ------------------------------------------------------- event curves
+
+    fn carried_rooms(&self) -> Vec<Room> {
+        let own = room("event curves", Role::Panel, "Event curves");
+        vec![self.page_room(), own]
+    }
+    pub(super) fn carried_card(&self, v: &View<'_>, part: curve::Part) -> Option<Card> {
+        use curve::{Key as K, Part as P};
+        let shown = self.carried();
+        if let P::Trace(n) = part {
+            let to = shown.list.get(usize::from(n))?;
+            let mut own = shown.all.iter().filter_map(|h| h.carry.trace(to));
+            let name = self.carried_name(to, own.next().map_or("", |t| &t.label)).0;
+            let mut rooms = self.carried_rooms();
+            rooms.push(room("event curve list", Role::List, "Settings with a curve"));
+            let mut c = Card::new(Role::ListItem, say::line(&name), rooms);
+            c.chosen = shown.trace.is_some_and(|t| t.to == *to);
+            return Some(c);
+        }
+        let all = workspace::carried::cells(v, &shown);
+        let Some((_, label, value, on)) = all.into_iter().find(|c| c.0 == part) else {
+            return match part {
+                P::Do(K::Open) => {
+                    let name = "Curves of notes and events";
+                    let rooms = vec![self.page_room()];
+                    Some(Card::new(Role::Toggle, name, rooms).on(self.carried_shown()))
+                }
+                // The list of settings is told as a whole.
+                _ => None,
+            };
+        };
+        let own = Card::new(Role::Button, label, self.carried_rooms());
+        let none = value == "-";
+        let turned = |role| {
+            let mut c = own.clone().value(if none { "none" } else { &value });
+            (c.role, c.steps) = (role, true);
+            c
+        };
+        Some(match part {
+            P::Knob(_) => turned(Role::Slider),
+            P::Do(K::Clock | K::Loop | K::Steady | K::Figure(_) | K::Shape(_)) => turned(Role::Spin),
+            P::Do(K::Choose | K::Learn | K::Help) => own.on(on),
+            _ => own.value(&value),
+        })
+    }
+    /// The curve of the chosen notes or events with its points, or the list of
+    /// settings that it could be for.
+    pub(super) fn tell_carried(&self, s: &mut Sheet) -> Option<Focus> {
+        let desk = self.carried_desk();
+        if let Some(f) = desk.finder.as_ref().filter(|_| self.carried_choosing()) {
+            let items = self.carried_found();
+            let page = s.rooms(&self.carried_rooms());
+            s.entry(page, "setting search", "Find a setting", &f.filter);
+            let list = room("event curve choice", Role::List, "Settings");
+            s.list(page, &list, items.len(), Some(f.at), |i| {
+                let r = &items[i];
+                let used = if r.used { "has an event curve" } else { "" };
+                let name = say::list([r.name.as_str(), &r.group, &say::value(&r.value), used]);
+                let way = Way::Hit(Action::Carried(curve::Part::Pick(i as u16)));
+                Row::new(format!("setting {i}"), name, way)
+            });
+            return Some(self.searched("setting", &f.filter, f.at, items.len()));
+        }
+        let shown = self.carried();
+        let page = s.rooms(&self.carried_rooms());
+        let text = match &shown.trace {
+            None if shown.all.is_empty() => "Select notes or events for their curves".to_string(),
+            None => "No event curve yet".into(),
+            Some(t) => {
+                let name = self.carried_name(&t.to, &t.label).0;
+                let of = say::count(shown.same.len(), if self.events_shown() { "event" } else { "note" });
+                let points: Vec<_> = t.points.iter().enumerate().collect();
+                let mut chosen = points.iter().filter(|p| desk.chosen.contains(&p.1.at));
+                let point = match (chosen.next(), desk.chosen.len()) {
+                    (Some((i, p)), 1) => {
+                        let to = curve::amount_name((p.value * 2. - 1.) * t.amount);
+                        let at = curve::time_name(t, p.at);
+                        let of = points.len();
+                        let (at, to) = (say::value(&at), say::value(&to));
+                        format!("point {} of {of}, {at}, {to}", i + 1)
+                    }
+                    (Some(_), n) => format!("{} chosen", say::count(n, "point")),
+                    _ => say::count(points.len(), "point"),
+                };
+                say::list([&*format!("Event curve for {}", say::line(&name)), &of, &point])
+            }
+        };
+        let mut n = s.node("event curve", Role::Panel, text);
+        n.about = self.about(&help::Place::topic("page.event-curves"));
+        s.put(page, n, Way::None);
+        Some(Focus::Key("event curve".into()))
+    }
+
+    // ------------------------------------------------------- stretch page
+
+    /// The row of the stretch page that a command stands for, while it is open.
+    pub(super) fn stretch_made(&self, i: usize) -> Option<String> {
+        if !self.stretch_shown() {
+            return None;
+        }
+        let id = commands::registry().list.get(i)?.id.as_ref();
+        let id = id.strip_suffix(".lower").unwrap_or(id);
+        let rows = self.stretch_rows();
+        let row = rows.iter().find(|r| r.id() == id)?;
+        Some(format!("stretch {}", row.id()))
+    }
+    /// Its modes and settings. The marked one has the keys if the page does.
+    pub(super) fn tell_stretch(&self, s: &mut Sheet) -> Focus {
+        let rows = self.stretch_rows();
+        let map = self.stretch_map();
+        let now = map.as_ref().map(|w| w.style().mode);
+        let name = format!("Stretch, {}", self.stretch_scope().to_lowercase());
+        let page = s.rooms(&[self.page_room()]);
+        let at = self.stretch_row();
+        let all = room("stretch", Role::List, name);
+        let list = s.list(page, &all, rows.len(), Some(at), |i| {
+            let r = rows[i];
+            let name = match r {
+                Line::Mode(m) if now == Some(m) => format!("{}, in use", m.name()),
+                Line::Mode(m) => m.name().into(),
+                Line::Setting(x) => {
+                    let value = map.as_ref().map_or(String::new(), |w| say::value(&x.value(w)));
+                    say::list([x.name(), &value])
+                }
+                Line::Usual => format!("New clips, {}", self.now.session.usual_mode().name()),
+            };
+            let mut row = Row::new(format!("stretch {}", r.id()), name, Way::Stretch(r.id()));
+            row.about = r.about().into();
+            row
+        });
+        for (n, i) in s.tree.nodes[list].children.clone().into_iter().enumerate() {
+            if !matches!(rows[n], Line::Mode(_)) {
+                s.tree.nodes[i].acts = vec![Act::Press, Act::Up, Act::Down];
+            }
+        }
+        Focus::Key(format!("stretch {}", rows[at].id()))
+    }
+    /// Use a row of it, or turn it one step.
+    pub(super) fn stretch_step(&mut self, id: &str, d: i32) -> Result<()> {
+        let id = match d < 0 {
+            true => format!("{id}.lower"),
+            false => id.to_string(),
+        };
+        self.perform(commands::index(&id))
+    }
+
+    // ------------------------------------------------------------ folders
+
+    /// The row of a folder in the launcher.
+    pub(super) fn group_card(&self, v: &View<'_>, part: launch::Part) -> Option<Card> {
+        use launch::Part as G;
+        let s = &self.now.session;
+        let head = |id: u16| {
+            let f = s.folder(id)?;
+            let own = room(format!("folder column {id}"), Role::Panel, format!("{}, folder", f.name));
+            Some((f, vec![self.page_room(), own]))
+        };
+        Some(match part {
+            G::Group(id, j) => {
+                let (f, mut rooms) = head(id)?;
+                let list = room(format!("folder slots {id}"), Role::List, format!("Slots of {}", f.name));
+                rooms.push(list);
+                let all = s.folder_tracks(id);
+                let clips = s.tracks[all.clone()].iter().filter(|t| t.lane.slot(j).is_some());
+                let state = match self.live.state_of(all.clone(), j) {
+                    launch::Now::Idle => String::new(),
+                    now => format!("{now:?}").to_lowercase(),
+                };
+                let held = match clips.count() {
+                    0 => "empty".into(),
+                    n => say::count(n, "clip"),
+                };
+                let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
+                let mut c = Card::new(Role::ListItem, name, rooms);
+                c.chosen = self.live.head && self.live.folder == Some(id) && self.live.slot == j;
+                c.about = say::name(&workspace::said(v, Grid(part)));
+                c
+            }
+            G::GroupLabel(id) => Card::new(Role::Button, "Select its scenes", head(id)?.1),
+            G::GroupFold(id) => {
+                let (f, rooms) = head(id)?;
+                let mut c = Card::new(Role::Button, "Fold this folder", rooms);
+                c.folded = Some(f.folded);
+                c
+            }
+            G::GroupStop(id) => Card::new(Role::Button, "Stop its clips", head(id)?.1),
+            G::GroupBack(id) => Card::new(Role::Button, "Back to the arrangement", head(id)?.1),
+            _ => return None,
+        })
+    }
+    /// The clips in a folder that touch each other, as they are chosen together.
+    pub(super) fn block_card(&self, row: usize, n: usize) -> Option<Card> {
+        let s = &self.now.session;
+        let session::folders::Row::Folder(k) = self.arrange.rows.get(row)?.row else {
+            return None;
+        };
+        let f = s.folders.get(k)?;
+        let span @ (a, b) = *s.folder_blocks(f.id).get(n)?;
+        let clips = say::count(s.folder_clips(f.id, span).len(), "clip");
+        let name = format!("{clips}, {} to {}", say::frame(s, a), say::frame(s, b));
+        let list = room(format!("blocks {}", f.id), Role::List, format!("Clips in {}", f.name));
+        let mut c = Card::new(Role::ListItem, name, vec![list]);
+        c.chosen = self.block_picked(f.id, span);
+        Some(c)
+    }
+
+    // -------------------------------------------------- automation clips
+
+    /// The automation clips of the lane that has the keys. The one that is
+    /// chosen alone has them.
+    pub(super) fn tell_blocks(&self, s: &mut Sheet) -> Option<Focus> {
+        let l = &self.arrange.strands;
+        let p = l.at.as_ref()?;
+        let own = &self.now.session;
+        let blocks = &own.held(p.owner, &p.param)?.blocks;
+        let has = |i: usize| l.blocks.has(p.owner, &p.param, blocks[i].at);
+        let mut chosen = (0..blocks.len()).filter(|i| has(*i));
+        let one = chosen.next().filter(|_| chosen.next().is_none());
+        let name = say::line(&self.strand_name(p.owner, &p.param).1);
+        let list = room("automation clips", Role::List, format!("Automation clips of {name}"));
+        s.list(s.frame, &list, blocks.len(), one, |i| {
+            let b = &blocks[i];
+            let name = match b.name.as_str() {
+                "" => format!("Automation clip {}", i + 1),
+                name => format!("Automation clip {name}"),
+            };
+            let place = format!("{} to {}", say::frame(own, b.at), say::frame(own, b.end()));
+            let word = |on: bool, word: &'static str| if on { word } else { "" };
+            let name = say::list([
+                &*name,
+                &place,
+                word(b.muted, "muted"),
+                word(b.cycle.is_some(), "looped"),
+            ]);
+            let mut r = Row::new(format!("block {i}"), name, Way::Block(i));
+            r.chosen = has(i);
+            r
+        });
+        one.map(|i| Focus::Key(format!("block {i}")))
+    }
+}

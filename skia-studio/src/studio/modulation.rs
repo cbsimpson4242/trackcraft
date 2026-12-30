@@ -135,11 +135,19 @@ pub fn action_of(part: Part) -> Option<&'static str> {
 pub struct Mark {
     /// Where the knob or its curve is, 0 to 1.
     pub value: f32,
+    /// Where it comes out by the curves that are laid over it.
+    pub lands: Option<f32>,
     pub ways: Vec<Way>,
     /// The colour of the modulator that can be assigned to it now.
     pub open: Option<u32>,
     /// The keys work on this one.
     pub focus: bool,
+}
+impl Mark {
+    /// Where modulators find it.
+    pub fn from(&self) -> f32 {
+        self.lands.unwrap_or(self.value)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Way {
@@ -459,7 +467,7 @@ impl Studio {
     /// What the chain on show calls a setting, if it is in there.
     fn sway_inner(&self, owner: Owner, param: &Param) -> Option<Param> {
         let mine = self.sway_owner() == Some(owner);
-        param.past(self.sway_way()).filter(|_| mine).cloned()
+        param.past(self.sway_way()).filter(|_| mine).map(|p| p.into_owned())
     }
     fn sway_all(&self) -> Option<&Modulators> {
         model::all_in(&self.now.session, self.sway_owner()?, self.sway_way())
@@ -663,10 +671,10 @@ impl Studio {
     }
     /// What a control shows of its modulation, if there is anything.
     pub fn sway_mark(&self, a: Action) -> Option<Mark> {
+        let (owner, param) = self.sway_control(a)?;
         if !self.sway_strip() {
-            return None;
+            return self.laid_mark(owner, &param);
         }
-        let (owner, param) = self.sway_address(a)?;
         let focus = match a {
             Tool(i) if !self.panel.tools.is_empty() => self.panel.focus == Some(i),
             _ => self.sway.spot.is_some() && self.sway.spot == self.sway_inner(owner, &param),
@@ -675,12 +683,22 @@ impl Studio {
     }
     /// The same for a setting of a node on the patch canvas.
     pub fn sway_node(&self, node: u16, param: usize) -> Option<Mark> {
-        if !self.sway_strip() {
-            return None;
-        }
         let (owner, param) = self.patch_address(node, param as u8)?;
+        if !self.sway_strip() {
+            return self.laid_mark(owner, &param);
+        }
         let focus = self.sway.spot.is_some() && self.sway.spot == self.sway_inner(owner, &param);
         self.sway_mark_of(owner, &param, focus)
+    }
+    /// Without modulators on show, only what other curves come to is marked.
+    fn laid_mark(&self, owner: Owner, param: &Param) -> Option<Mark> {
+        let value = self.curve_now(owner, param);
+        let value = value.or_else(|| auto::read(&self.now.session, owner, param))?;
+        Some(Mark {
+            value,
+            lands: Some(self.strand_lands(owner, param, value)?),
+            ..Mark::default()
+        })
     }
     fn sway_mark_of(&self, owner: Owner, param: &Param, focus: bool) -> Option<Mark> {
         let s = &self.now.session;
@@ -717,17 +735,35 @@ impl Studio {
                 _ => None,
             };
         }
+        // Curves of notes and events, which the engine has behind the others.
+        if let Owner::Track(i) = owner {
+            let moved = self.carried_moved(i);
+            if let Some(k) = moved.iter().position(|m| m.0 == *param) {
+                let mine = own && self.sway_way() == Path::default();
+                let first = model::all(s, owner).map_or(0, |all| all.list.len());
+                let live = self.sway.live.get(first + k).filter(|_| mine);
+                ways.push(Way {
+                    hue: crate::theme::CARRIED,
+                    amount: moved[k].1,
+                    both: true,
+                    on: true,
+                    live: live.map_or(0., |v| v[0]),
+                    chosen: false,
+                });
+            }
+        }
         let mine = inner.is_some();
         let open = inner.filter(|p| self.sway.assign && self.sway_refused(owner, p).is_none());
         let open = open.and_then(|_| chosen.map(hue));
         if ways.is_empty() && open.is_none() {
-            return None;
+            return self.laid_mark(owner, param);
         }
         let value = self
             .curve_now(owner, param)
-            .or_else(|| auto::read(s, owner, param));
+            .or_else(|| auto::read(s, owner, param))?;
         Some(Mark {
-            value: value?,
+            value,
+            lands: self.strand_lands(owner, param, value),
             ways,
             open,
             // The same knob of another strip is another knob.
@@ -798,6 +834,10 @@ impl Studio {
             self.sway.assign = false;
         }
         let count = self.sway_all().map_or(0, |all| all.list.len());
+        let count = match owner {
+            Some(Owner::Track(i)) => count + self.carried_moved(i).len(),
+            _ => count,
+        };
         let Some((play, owner)) = self.play.as_ref().zip(owner) else {
             self.sway.live.clear();
             self.sway.trail.clear();
@@ -1245,7 +1285,7 @@ impl Studio {
         let way = self.sway_way();
         out.extend(voice.into_iter().map(|p| p.under(way)));
         out.retain(|p| auto::info(s, owner, p).is_some());
-        let mut out: Vec<Param> = out.iter().filter_map(|p| p.past(way).cloned()).collect();
+        let mut out: Vec<Param> = out.iter().filter_map(|p| Some(p.past(way)?.into_owned())).collect();
         out.retain(|p| self.sway_refused(owner, p).is_none());
         // Those of the modulator's own device come first.
         if let Some(home) = self.sway_chosen().map(|m| m.home) {

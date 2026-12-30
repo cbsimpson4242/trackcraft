@@ -47,16 +47,16 @@ fn session(bpm: u32, song: u64, audio: u64, slots: Vec<Option<Clip>>) -> Result<
         ..Session::default()
     })
 }
-struct Rig {
-    graph: Graph,
+pub(super) struct Rig {
+    pub graph: Graph,
     tx: mpsc::Sender<Launch>,
     rx: mpsc::Receiver<Launch>,
     /// Left channel, from the first frame rendered.
-    heard: Vec<f32>,
+    pub heard: Vec<f32>,
     start: u64,
 }
 impl Rig {
-    fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
+    pub fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let mut graph = Graph::new(s, start, cycle)?;
         graph.seed(7);
@@ -68,11 +68,11 @@ impl Rig {
             start,
         })
     }
-    fn send(&mut self, c: Command) {
+    pub fn send(&mut self, c: Command) {
         self.graph.command(c, &self.tx);
     }
     /// Render past performance frame `to`. False once the transport ended.
-    fn run(&mut self, to: u64) -> Result<bool> {
+    pub fn run(&mut self, to: u64) -> Result<bool> {
         let mut out = [[0.; 2]; BLOCK];
         while self.start + (self.heard.len() as u64) < to {
             let n = self.graph.block(&mut out)?;
@@ -89,7 +89,7 @@ impl Rig {
         self.heard[(frame - self.start) as usize]
     }
     /// What remains after replaced and cancelled announcements.
-    fn events(&self) -> Vec<Launch> {
+    pub fn events(&self) -> Vec<Launch> {
         let mut all = performance::Waiting::default();
         self.rx.try_iter().for_each(|e| all.push(e));
         all.take(u64::MAX).collect()

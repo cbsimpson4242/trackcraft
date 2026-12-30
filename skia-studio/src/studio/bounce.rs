@@ -264,12 +264,17 @@ impl Studio {
                     c.is_some_and(Clip::heard)
                 };
                 let here = match self.live.head {
-                    true => 0..s.tracks.len(),
+                    true => self.grid_tracks(),
                     false => self.now.track..self.now.track + 1,
                 };
                 let slots: Vec<_> = here.filter(filled).map(|i| (i, j)).collect();
                 ensure!(!slots.is_empty(), "Select a filled slot");
+                let folder = self.live.folder.and_then(|id| s.folder(id));
                 let text = match self.live.head {
+                    true if folder.is_some() => {
+                        let name = folder.map_or("", |f| f.name.as_str());
+                        format!("{name}, scene {}", j + 1)
+                    }
                     true => format!("Scene {}", j + 1),
                     false => format!("Slot {}", j + 1),
                 };
@@ -306,6 +311,11 @@ impl Studio {
 
     /// Why nothing can be bounced now, as the palette tells it.
     pub(super) fn bounce_refusal(&self) -> Option<&'static str> {
+        let lanes = || self.lanes_only().then_some(tools::NO_CLIPS);
+        self.print_refusal().or_else(lanes)
+    }
+    /// The same for clips that are selected, whatever is marked.
+    fn print_refusal(&self) -> Option<&'static str> {
         if self.live.running {
             return Some(commands::LIVE);
         }
@@ -321,7 +331,7 @@ impl Studio {
         self.busy().then_some(commands::BUSY)
     }
     fn bounce_ready(&mut self) -> Result<()> {
-        if let Some(why) = self.bounce_refusal() {
+        if let Some(why) = self.print_refusal() {
             anyhow::bail!(why);
         }
         self.release()?;
@@ -331,6 +341,10 @@ impl Studio {
     }
     /// Bounce what is selected with the settings of the page.
     pub(super) fn bounce_go(&mut self, way: Way) -> Result<()> {
+        ensure!(!self.lanes_only(), tools::NO_CLIPS);
+        if self.stretch_first(move |a| a.bounce_go(way))? {
+            return Ok(());
+        }
         self.bounce_ready()?;
         let (what, name) = self.bounce_what()?;
         let set = self.bouncer();
@@ -345,6 +359,9 @@ impl Studio {
     }
     /// The slot with the focus, whatever the page says about the source.
     pub(super) fn bounce_slot(&mut self, way: Way) -> Result<()> {
+        if self.stretch_first(move |a| a.bounce_slot(way))? {
+            return Ok(());
+        }
         self.bounce_ready()?;
         let (i, j) = (self.now.track, self.live.slot);
         let set = self.bouncer();
@@ -360,6 +377,9 @@ impl Studio {
     /// The whole selected track with all it goes through, whatever the page
     /// says, as this key has always done.
     pub fn bounce_track(&mut self) -> Result<()> {
+        if self.stretch_first(Self::bounce_track)? {
+            return Ok(());
+        }
         self.bounce_ready()?;
         let (order, name) = self.bounce_whole();
         self.bounce_start(order, Way::Tracks, Source::Mute, name, Then::Done)
@@ -553,6 +573,12 @@ impl Studio {
     /// Join the selected clips, or what plays in the marked time, into one clip
     /// on every track. A single clip goes the way of its editor.
     pub(super) fn consolidate(&mut self) -> Result<()> {
+        ensure!(!self.lanes_only(), tools::NO_CLIPS);
+        self.join_clips()
+    }
+    /// The same for clips that are named as such, also while time is marked in
+    /// lanes.
+    pub(super) fn join_clips(&mut self) -> Result<()> {
         let time = self.arrange.on == On::Time;
         let range = self.arrange.range.filter(|_| time);
         let clips = self.picked();

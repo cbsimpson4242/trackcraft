@@ -17,6 +17,7 @@ use crate::{
         piano::Part as Keys,
     },
     theme::*,
+    touch::room,
 };
 use std::borrow::Cow;
 
@@ -24,6 +25,10 @@ use std::borrow::Cow;
 pub mod audio;
 #[path = "workspace/browser.rs"]
 pub mod browser;
+#[path = "workspace/autoclips.rs"]
+mod autoclips;
+#[path = "workspace/blocks.rs"]
+mod blocks;
 #[path = "workspace/clips.rs"]
 mod clips;
 #[path = "workspace/comment.rs"]
@@ -40,20 +45,30 @@ mod device;
 mod dialog;
 #[path = "workspace/entry.rs"]
 mod entry;
+#[path = "workspace/carried.rs"]
+pub mod carried;
 #[path = "workspace/events.rs"]
 mod events;
 #[path = "workspace/exchange.rs"]
 mod exchange;
 #[path = "workspace/help.rs"]
 pub mod help;
+#[path = "workspace/tools.rs"]
+mod hands;
+#[path = "workspace/fingers.rs"]
+mod fingers;
 #[path = "workspace/hosted.rs"]
 mod hosted;
+#[path = "workspace/keys_page.rs"]
+mod keys_page;
 #[path = "workspace/inspector.rs"]
 mod inspector;
 #[path = "workspace/instrument.rs"]
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/layers.rs"]
+mod layers;
 #[path = "workspace/mixer.rs"]
 mod mixer;
 #[path = "workspace/modulation.rs"]
@@ -66,12 +81,16 @@ mod notefx;
 mod notice;
 #[path = "workspace/notetools.rs"]
 mod notetools;
+#[path = "workspace/overview.rs"]
+mod overview;
 #[path = "workspace/palette.rs"]
 pub mod palette;
 #[path = "workspace/patch.rs"]
 mod patch;
 #[path = "workspace/piano.rs"]
 mod piano;
+#[path = "workspace/radial.rs"]
+mod radial;
 #[path = "workspace/roll.rs"]
 mod roll;
 #[path = "workspace/rows.rs"]
@@ -86,6 +105,8 @@ mod strands;
 mod start;
 #[path = "workspace/templates.rs"]
 pub mod templates;
+#[path = "workspace/stretch.rs"]
+mod stretch;
 #[path = "workspace/sync_mark.rs"]
 mod sync_mark;
 #[path = "workspace/tabs.rs"]
@@ -110,16 +131,26 @@ const HEADER: f32 = 52.;
 pub const TOP: f32 = PROJECTS + HEADER;
 const TOOLS: f32 = 36.;
 /// Strips of the ruler: markers, bars, then time.
-const FLAGS: f32 = 15.;
+fn flag_h() -> f32 {
+    room::or(15., 36.)
+}
 const BARS: f32 = 20.;
-const RULER: f32 = FLAGS + BARS + 14.;
+fn ruler_h() -> f32 {
+    flag_h() + BARS + 14.
+}
 pub const HEAD: f32 = 176.;
 pub const FOOT: f32 = 24.;
-const SCROLL: f32 = 16.;
+fn scroll_h() -> f32 {
+    room::or(16., 30.)
+}
 /// Divider between the arrangement and the dock.
-const GRIP: f32 = 6.;
+fn grip_h() -> f32 {
+    room::or(6., 14.)
+}
 /// Height of the panel with piano keys, above the status line.
 pub const PIANO: f32 = 92.;
+pub use fingers::lens;
+pub use radial::STRIP_KEYS;
 /// Shortest dock that still holds every panel.
 const DOCK_MIN: f32 = 216.;
 /// Shortest arrangement that keeps six usable rows.
@@ -131,6 +162,7 @@ const HELP: usize = 7;
 const LAUNCHER: usize = 9;
 const CURVE: usize = 10;
 const PATCH: usize = 11;
+const KEYS: usize = crate::studio::touch::board::KEYS;
 const START: &str = "Ctrl+I imports audio, R records, F4 opens MIDI, 3 shows notes.";
 const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -140,11 +172,19 @@ const NAMES: [&str; 12] = [
 /// the status line, the inspector at its left, and whatever covers it all is
 /// drawn last, so that its hits come first.
 pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
+    window(d, v, w, h);
+    fingers::carried(d, v, w);
+    radial::ring(d, v, w, h);
+    fingers::glass(d, v, |d| window(d, v, w, h));
+}
+fn window(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     wear(v.look);
+    room::set(v.studio.touch_mode());
     d.rect(0., 0., w, h, 0., INK);
     // The piano keys take their room from everything but the status line.
     let whole = h;
-    let h = h - if v.piano.panel { PIANO } else { 0. };
+    let strip = v.studio.touch_strip();
+    let h = h - strip - if v.piano.panel { PIANO } else { 0. };
     panels(d, v, w, h);
     tabs::draw(d, v, w);
     below(d, PROJECTS, |d| header(d, v, w));
@@ -152,17 +192,23 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         piano::draw(d, v, 0., h - FOOT, w, PIANO);
     }
     let h = whole;
+    hands::mark(d, v, w, h);
     footer(d, v, w, h - FOOT);
-    curves::draw(d, v, w, h);
-    browser::over(d, v, w, h);
+    curves::draw(d, v, w, h - strip);
+    browser::over(d, v, w, h - v.studio.touch_floor());
     browser::carried(d, v);
     // The help explains what lies below it, also the window of the browser.
     help::draw(d, v, w, h);
+    // A key for the other hand stays within reach over all of these.
+    if strip > 0. {
+        radial::strip(d, v, w, h - FOOT - strip);
+    }
     entry::draw(d, v, w, h);
     dialog::draw(d, v, w, h);
     comment::draw(d, v, w, h);
     palette::draw(d, v, w, h);
-    notice::draw(d, v, w, h - FOOT - if v.piano.panel { PIANO } else { 0. });
+    let piano = if v.piano.panel { PIANO } else { 0. };
+    notice::draw(d, v, w, h - FOOT - strip - piano);
 }
 /// What lies between the header and the status line.
 fn panels(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
@@ -184,11 +230,13 @@ fn panels(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         // The patch canvas may take the whole window.
         if split > TOP {
             rows::arrangement(d, v, left + 1., TOP, w - left - 1. - side, split - TOP);
-            inspector::draw(d, v, TOP, split - TOP);
+            // The divider reaches further up for a finger.
+            inspector::draw(d, v, TOP, split - TOP - room::or(0., 20.));
         }
         // A window may have its pages elsewhere.
         if split < h - FOOT {
-            lower(d, v, w, split + GRIP, h - FOOT - split - GRIP);
+            let grip = grip_h();
+            lower(d, v, w, split + grip, h - FOOT - split - grip);
             divider(d, v, w, split);
         }
     }
@@ -224,15 +272,21 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
 }
 /// Height that is left for the rows of the arrangement.
 pub fn lanes(h: f32, dock: f32) -> f32 {
-    (h - FOOT - dock - TOP - TOOLS - RULER - SCROLL).max(22.)
+    (h - FOOT - dock - TOP - TOOLS - ruler_h() - scroll_h()).max(22.)
 }
 fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     let hot = heat(v, Action::Resize);
-    d.rect(0., y, w, GRIP, 0., INK);
-    d.rect(0., y + 1., w, GRIP - 2., 0., mix(RAISED, FAINT, hot));
-    d.rect(w / 2. - 18., y + 2., 36., 2., 0., mix(FAINT, TEXT, hot));
+    let grip = grip_h();
+    d.rect(0., y, w, grip, 0., INK);
+    d.rect(0., y + 1., w, grip - 2., 0., mix(RAISED, FAINT, hot));
+    let mid = y + (grip - 2.) / 2.;
+    d.rect(w / 2. - 18., mid, 36., 2., 0., mix(FAINT, TEXT, hot));
+    if room::on() {
+        d.hit(Action::Resize, 0., y + grip - room::LEAST, w, room::LEAST);
+        return;
+    }
     // Reaches past the visible bar, up to the tab hit area.
-    d.hit(Action::Resize, 0., y - 2., w, GRIP + 4.);
+    d.hit(Action::Resize, 0., y - 2., w, grip + 4.);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -786,6 +840,11 @@ fn fader(
         let ty = d.py(y + h * (1. - gain / max));
         let c = if gain == 1. { MID } else { FADER_TICK };
         d.rect(x - 16., ty, 32., 1., 0., c);
+        // A low fader has no room for every number of its scale.
+        let near = |g: f32| (gain - g).abs() * h / max < 10.;
+        if room::on() && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
+            continue;
+        }
         d.right(
             x - 20.,
             ty + 0.5,
@@ -1122,38 +1181,46 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     // The engine splits inside a clip only.
     let inside =
         several > 1 || timed || clip.is_some_and(|c| c.start < v.cursor && v.cursor < c.end());
-    let mut at = x + 8.;
-    let mut rx = x + w - 38. - 28. * 5. - 20.;
-    for (a, label, bw, lit, on) in [
-        (Action::Snap, "Snap", 64., v.snap, true),
-        (Action::Split, "Split", 62., false, inside),
-        (Action::Duplicate, "Duplicate", 92., false, has),
-        (Action::Delete, "Delete", 72., false, has),
-    ] {
+    let mut at = hands::arrange(d, v, x + 8., cy, h);
+    let wide = room::or(28., 34.);
+    let mut rx = x + w - 38. - wide * 5. - 20.;
+    // Marked time has edits of its own in this place.
+    let range = v.arrange.range.filter(|_| timed);
+    if range.is_some() {
+        at = hands::range(d, v, at, cy, h, rx - 20.);
+    }
+    // Names have to give way to the tools in a narrow window.
+    let named = w > room::or(1180., 1340.);
+    let own = [
+        (Action::Split, "Split", 62., inside),
+        (Action::Duplicate, "Duplicate", 92., has),
+        (Action::Delete, "Delete", 72., has),
+    ];
+    for (a, label, bw, on) in own.into_iter().filter(|_| range.is_none()) {
+        let (label, bw) = if named { (label, bw) } else { ("", wide) };
         // Beside the browser on a small screen the last ones have no room.
         // They have their keys.
         if at + bw > rx - 6. {
             break;
         }
-        button(d, v, a, at, cy, bw, h, label, lit, on);
-        at += bw + if a == Action::Snap { 12. } else { 4. };
+        button(d, v, a, at, cy, bw, h, label, false, on);
+        at += bw + 4.;
     }
     window::button(d, v, x + w - 34., y + 5.);
     at += rows::key_button(d, v, at + 8., cy, h, rx - at - 24.);
-    if let Some(c) = clip {
-        let info = match v.arrange.range.filter(|_| timed) {
-            Some((a, b)) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
-            None if several > 1 => format!("{several} clips selected"),
-            None => format!(
-                "Clip {}  {} to {}",
-                v.clip + 1,
-                bars(v, c.start),
-                bars(v, c.end())
-            ),
-        };
-        if d.measure(&info, 11.) < rx - at - 24. {
-            d.text(at + 12., y + 17.5, 11., &info, MID);
-        }
+    let info = match (range, clip) {
+        (Some((a, b)), _) => format!("Marked  {} to {}", bars(v, a), bars(v, b)),
+        (None, Some(_)) if several > 1 => format!("{several} clips selected"),
+        (None, Some(c)) => format!(
+            "Clip {}  {} to {}",
+            v.clip + 1,
+            bars(v, c.start),
+            bars(v, c.end())
+        ),
+        _ => String::new(),
+    };
+    if d.measure(&info, 11.) < rx - at - 24. {
+        d.text(at + 12., y + 17.5, 11., &info, MID);
     }
     for a in [
         Action::Previous,
@@ -1162,8 +1229,8 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         Action::ZoomIn,
         Action::Fit,
     ] {
-        button(d, v, a, rx, cy, 28., h, "", false, true);
-        rx += if a == Action::Next { 40. } else { 30. };
+        button(d, v, a, rx, cy, wide, h, "", false, true);
+        rx += wide + if a == Action::Next { 12. } else { 2. };
     }
 }
 
@@ -1297,7 +1364,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
     rows::corner(d, v, x, y);
     rows::flags(d, v, axis, y);
     // Bars and time lie below the strip of markers.
-    let y = y + FLAGS;
+    let y = y + flag_h();
     let hot = heat(v, Action::Seek);
     d.shade(
         axis.x,
@@ -1307,7 +1374,7 @@ fn ruler(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, sections: &[Section], x: f
         mix(RULER_TOP, RIM_LOW, hot),
         RULER_LOW,
     );
-    let tall = RULER - FLAGS;
+    let tall = ruler_h() - flag_h();
     d.rect(axis.x, y + 20., axis.w, tall - 20., 0., BASE);
     d.rect(axis.x, y + tall - 1., axis.w, 1., 0., INK);
     rows::marked(d, v, axis, y + BARS, tall - BARS);
@@ -1562,6 +1629,7 @@ fn clip(
     };
     clips::covered(d, axis, (c, end), &inner);
     clips::turns(d, axis, t, c, &inner);
+    stretch::waiting(d, v, (i, c), &inner);
     let at = |f: u64| axis.at(c.start as f64 + f as f64 - c.offset as f64);
     if on && !midi {
         audio::ticks(d, v, c, (vl, vr), (wy, wh), &at);
@@ -1602,7 +1670,21 @@ fn clip(
             true => clips::link(d, vl + 8., mid, size, ink_on(cap), cap),
             false => 0.,
         };
-        let name = fit(d, &name, size, max - sign);
+        // Its own curves, by what they do to those of the track.
+        let kinds = c.curve_signs();
+        if !kinds.is_empty() && max > 60. {
+            d.text(vl + 8. + sign, mid, size, &kinds, ink_on(cap));
+        }
+        let sign = match !kinds.is_empty() && max > 60. {
+            true => sign + d.measure(&kinds, size) + 5.,
+            false => sign,
+        };
+        // A name makes room for the sign of a stretch mode.
+        let (tag, keep) = match midi {
+            true => (tag, 0.),
+            false => stretch::tag(d, c, max - sign - d.measure(&name, size), max),
+        };
+        let name = fit(d, &name, size, max - sign - keep);
         d.text(vl + 8. + sign, mid, size, &name, ink_on(cap));
         let mut used = d.measure(&name, size) + sign + 12.;
         if !tag.is_empty() && used + d.measure(tag, 10.) + 4. < max {
@@ -1745,9 +1827,9 @@ fn lamp(d: &mut Draw<'_>, x: f32, y: f32, on: bool) {
 
 fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     d.rect(0., y, w, h, 0., BASE);
-    d.shade(0., y, w, 30., BAR_HIGH, BAR_LOW);
+    d.shade(0., y, w, room::or(30., 36.), BAR_HIGH, BAR_LOW);
     d.rect(0., y, w, 1., 0., BAR_EDGE);
-    d.rect(0., y + 30., w, 1., 0., INK);
+    d.rect(0., y + room::or(30., 36.), w, 1., 0., INK);
     let end = tabs(d, v, w, y);
     if let Some((i, t)) = current(v).filter(|_| v.tab != Tab::Mixer && w - end > 116.) {
         let mut label = t.lane.name.clone();
@@ -1760,13 +1842,17 @@ fn lower(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         d.rect(x - 14., y + 12., 8., 8., 2., hue(v, i));
     }
     window::button(d, v, w - 34., y + 4.);
-    let (y, h) = (y + 31., h - 31.);
+    let bar = room::or(31., 37.);
+    let (y, h) = (y + bar, h - bar);
     let row = v.studio.sway_strip();
     let h = if row { h - STRIP } else { h };
     let first = d.hits.len();
+    let bar = hands::strip(d, v, w, y, h);
+    let (y, h) = (y + bar, h - bar);
     match v.tab {
         Tab::Devices => devices(d, v, w, y, h),
         Tab::Mixer => mixer::draw(d, v, 0., y, w, h),
+        Tab::Notes if carried::help(d, v, w, y, h) => {}
         Tab::Notes if v.studio.events_shown() => events::draw(d, v, w, y, h),
         Tab::Notes if audio::shown(v) => audio::draw(d, v, w, y, h),
         Tab::Notes => roll::draw(d, v, w, y, h),
@@ -1824,8 +1910,9 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
         }
         let (tab, tw) = (*tab, (natural + pad) * scale);
         let (on, hot) = (v.tab == tab, heat(v, Action::Tab(tab)));
+        let (high, mid) = (room::or(28., 34.), y + room::or(17., 20.));
         if on {
-            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., tw, 28.), d.unit());
+            let ((x, y, w, h), (ux, uy)) = (d.snap(x, y + 4., tw, high), d.unit());
             d.rect(x, y, w, h, 4., EDGE);
             d.rect(x + ux, y + uy, w - 2. * ux, h - uy, 3., BASE);
             d.rect(x + ux, y, w - 2. * ux, 2., 1., RED);
@@ -1836,9 +1923,9 @@ fn tabs(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) -> f32 {
         let label = fit(d, label, 11., tw - kw - 7.);
         let at = x + (tw - kw - d.measure(&label, 11.)) / 2.;
         let lit = on || hot > 0.;
-        d.text(at, y + 17., 9., key, if lit { MID } else { DIM });
-        d.text(at + kw, y + 17., 11., &label, if lit { TEXT } else { MID });
-        d.hit(Action::Tab(tab), x, y + 2., tw, 28.);
+        d.text(at, mid, 9., key, if lit { MID } else { DIM });
+        d.text(at + kw, mid, 11., &label, if lit { TEXT } else { MID });
+        d.hit(Action::Tab(tab), x, y + 2., tw, high);
         x += tw + 3.;
     }
     x
@@ -1856,6 +1943,7 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         LAUNCHER => return launcher::draw(d, v, w, y, h),
         MODULATORS if !v.tools.is_empty() => return modulation::draw(d, v, w, y, h),
         CURVE => return curve::draw(d, v, w, y, h),
+        KEYS => return keys_page::draw(d, v, w, y, h),
         MIDI if !v.tools.is_empty() => {
             if let Some(p) = v.studio.control_panel() {
                 return controllers::draw(d, v, &p, w, y, h);
@@ -2434,8 +2522,10 @@ fn hint(a: Action) -> &'static str {
         Action::Stock(part) => templates::describe(part),
         Action::Window(part) => crate::studio::windows::describe(part),
         Action::Piano(part) => piano::describe(part),
+        Action::Touch(part) => fingers::describe(part),
         Action::Tempo(part) => tempo_lane::describe(part),
         Action::Inspect(part) => inspector::describe(part),
+        Action::Hand(part) => hands::describe(part),
         _ => "Use this control",
     }
 }
@@ -2463,6 +2553,7 @@ fn spoken(v: &View<'_>, a: Action) -> String {
         Action::Sway(part) => modulation::describe(v, part),
         Action::Wave(part) => audio::describe(v, part),
         Action::Event(part) => events::describe(v, part),
+        Action::Carried(part) => carried::describe(v, part),
         Action::Strip(part) => mixer::spoken(v, part),
         Action::Arrange(arrange::Part::Strand(part)) => strands::spoken(v, part),
         Action::Overlay(_) => String::new(),
@@ -2541,7 +2632,8 @@ fn footer(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
             // These are registered actions, which say it better.
             Action::Command(_) | Action::Tab(_) => String::new(),
             Action::Tool(_) if v.tab == Tab::Tools(HELP) => String::new(),
-            a => spoken(v, a),
+            Action::Hand(p) if p != crate::studio::tools::Part::Strip => String::new(),
+            a => hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into),
         };
         if let Some(help) = commands::explain(v, a) {
             let tool = matches!(a, Action::Tool(_));

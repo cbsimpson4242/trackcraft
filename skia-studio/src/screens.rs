@@ -419,7 +419,7 @@ impl Screens {
     /// Say which window has the keys, as those of plug-ins go in front of it.
     fn tell(&self, app: &mut Studio) {
         let focus = app.window_focus();
-        app.main_window(x11_window(&self.glass(focus).window));
+        app.main_window(x11_window(&self.of(focus).window));
     }
     /// Sizes, places and scales as they are now. True if one has changed.
     pub fn measure(&mut self, app: &mut Studio) -> bool {
@@ -479,7 +479,8 @@ impl Screens {
     /// The window an event is about, with its scale and size. One that is
     /// clicked, typed into or dropped on gets the keys.
     pub fn aim(&mut self, app: &mut Studio, e: &Event) -> (u32, Spot, f32, f32) {
-        let at = e.get_window_id().and_then(|id| self.at(id));
+        let own = e.get_window_id().or_else(|| crate::touch::feed::window(e));
+        let at = own.and_then(|id| self.at(id));
         let focus = app.window_focus();
         let g = match at {
             Some(k) => &self.list[k],
@@ -493,6 +494,7 @@ impl Screens {
             Event::KeyDown { .. }
                 | Event::TextInput { .. }
                 | Event::MouseButtonDown { .. }
+                | Event::FingerDown { .. }
                 | Event::DropFile { .. }
                 | Event::Window {
                     win_event: WindowEvent::FocusGained,
@@ -509,7 +511,16 @@ impl Screens {
         }
         (g.id, g.spot, g.view.width, g.view.height)
     }
-    fn glass(&self, id: u32) -> &Glass {
+    /// Tell how large the window is that fingers are on, and a millimetre of it.
+    /// Returns its size in units of the interface.
+    pub fn glass(&self, app: &mut Studio, id: u32) -> (f32, f32) {
+        let g = self.of(id);
+        app.touch_window(g.view.width, g.view.height);
+        let dots = app.touch_dots();
+        app.touch_density(crate::touch::feed::density(&g.window, dots, g.view.sx));
+        (g.view.width, g.view.height)
+    }
+    fn of(&self, id: u32) -> &Glass {
         let g = self.list.iter().find(|g| g.id == id);
         g.unwrap_or(&self.list[0])
     }
@@ -518,7 +529,7 @@ impl Screens {
     }
     /// Where the pointer is in the page, also during a drag from outside.
     pub fn pointer(&self, id: u32) -> (f32, f32) {
-        let g = self.glass(id);
+        let g = self.of(id);
         let (mut x, mut y) = (0, 0);
         // SAFETY: writes two integers. Video is running while a window exists.
         unsafe {
@@ -595,7 +606,7 @@ impl Screens {
     }
     /// Hide the pointer and hold it. False where that is not possible.
     pub fn lock(&self, id: u32, mouse: &MouseUtil) -> bool {
-        let focus = self.glass(id).window.has_input_focus();
+        let focus = self.of(id).window.has_input_focus();
         if focus {
             mouse.set_relative_mouse_mode(true);
         }
@@ -605,7 +616,7 @@ impl Screens {
     pub fn unlock(&self, id: u32, mouse: &MouseUtil, at: (f32, f32)) {
         mouse.set_relative_mouse_mode(false);
         if !self.wayland {
-            let window = &self.glass(id).window;
+            let window = &self.of(id).window;
             mouse.warp_mouse_in_window(window, at.0 as i32, at.1 as i32);
         }
     }

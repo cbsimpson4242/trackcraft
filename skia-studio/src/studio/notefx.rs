@@ -246,7 +246,7 @@ impl Change {
                 let mask = o.mask ^ 1 << i;
                 ensure!(
                     mask & loops(o.cycles) != 0,
-                    "Keep one loop, or mute the note"
+                    "Keep one loop, or mute it"
                 );
                 o.mask = mask;
             }
@@ -255,7 +255,13 @@ impl Change {
             }
             Self::Timing(d) => o.curve = signed(o.curve, d as i32),
             Self::Loudness(d) => o.ramp = signed(o.ramp, d as i32),
-            Self::Clear => *o = Operators::default(),
+            Self::Clear => {
+                let layer = o.layer;
+                *o = Operators {
+                    layer,
+                    ..Operators::default()
+                }
+            }
         }
         Ok(())
     }
