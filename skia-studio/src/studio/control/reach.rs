@@ -18,6 +18,8 @@ use crate::session::{control::Page, interchange, tempo};
 use audio::{instruments::Kind as Plays, routing::Side};
 use std::{fmt::Write as _, rc::Rc};
 
+#[path = "reach/layers.rs"]
+mod layers;
 #[path = "reach/more.rs"]
 mod more;
 #[path = "reach/remotes.rs"]
@@ -478,6 +480,18 @@ impl<'a> Reach<'a> {
                 };
                 Some(Knob::Param(Owner::Bus(b.id), param))
             }
+            Spot::Layer(strip) => {
+                let Some(lane) = self.layer(at)? else {
+                    return Ok(None);
+                };
+                let param = match strip {
+                    Strip::Level => Param::Volume,
+                    Strip::Pan => Param::Balance,
+                    _ => return Ok(None),
+                };
+                let whose = lane.track().map(Owner::Track);
+                whose.zip(lane.setting(param)).map(|(o, p)| Knob::Param(o, p))
+            }
             Spot::Trim(k) => {
                 let of = session::stemtypes::Type::ALL.get(usize::from(k));
                 of.map(|of| Knob::Param(Owner::PROJECT, Param::Trim(of.clone())))
@@ -605,6 +619,7 @@ impl<'a> Reach<'a> {
             }
             (Spot::Knob | Spot::Remote(_), _) => session::control::SLOTS,
             (Spot::Bus(_), _) => s.routing.buses.len(),
+            (Spot::Layer(_), _) => self.layers().len(),
             (Spot::ColumnStop | Spot::ColumnBusy, _) => self.c.extent.0,
             (Spot::SceneLaunch | Spot::SceneName | Spot::SceneState, _) => self.c.extent.1,
             (Spot::CellState | Spot::CellName | Spot::CellColor, 0) => self.c.extent.0,
@@ -785,7 +800,7 @@ impl<'a> Reach<'a> {
         let (mute, solo) = (l.mute, l.solo);
         match f {
             Field::Mute => self.flip(mute, v.yes(), |a| a.action(Mute(i))),
-            Field::Solo => self.flip(solo, v.yes(), |a| a.action(Solo(i))),
+            Field::Solo => self.flip(solo, v.yes(), |a| a.solo_set(Some(i), None, !solo)),
             Field::Arm => {
                 let now = self.a.live.armed(i);
                 self.flip(now, v.yes(), |a| a.arm(i));
@@ -1401,15 +1416,11 @@ impl World for Reach<'_> {
                     _ => (b.solo, v.yes()),
                 };
                 self.flip(now, want, |a| {
-                    let label = match strip {
-                        Strip::Mute => "Mute bus",
-                        _ => "Solo bus",
-                    };
-                    a.bus_change(id, label, |b| {
-                        match strip {
-                            Strip::Mute => b.mute = want,
-                            _ => b.solo = want,
-                        }
+                    if strip != Strip::Mute {
+                        return a.solo_set(None, Some(id), want);
+                    }
+                    a.bus_change(id, "Mute bus", |b| {
+                        b.mute = want;
                         Ok(())
                     })
                 });

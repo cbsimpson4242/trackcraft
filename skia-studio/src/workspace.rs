@@ -831,6 +831,7 @@ fn fader(
     d.hit(a, x - 40., y - 12., 58., h + 24.);
     let x = d.px(x);
     for (label, gain) in [
+        ("+12", 3.9811),
         ("+6", 2.),
         ("+3", 1.4125),
         ("0", 1.),
@@ -2497,7 +2498,7 @@ fn hint(a: Action) -> &'static str {
         }
         Action::Mute(_) => "Mute this track",
         Action::Solo(_) => {
-            "Solo this track, Shift+click it alone, right-click keeps it from being silenced"
+            "Solo this track, Shift+click it alone, Ctrl+click beside others, right-click keeps it from being silenced"
         }
         Action::Volume(_) => {
             "Drag up or down to set track volume. In the mixer, right-click sets 0 dB"

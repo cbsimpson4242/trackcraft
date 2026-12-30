@@ -179,7 +179,7 @@ impl Studio {
         match self.tab {
             Tab::Mixer => match self.mixer.strips.get(self.mixer.at)?.lane {
                 mixer::Lane::Folder(_, id) | mixer::Lane::Bus(id) => Some(id).filter(|id| *id != 0),
-                mixer::Lane::Track(_) | mixer::Lane::Stem(_) => None,
+                _ => None,
             },
             Tab::Tools(5) if self.routes => {
                 let at = self.routing.bus(&s.routing)?;

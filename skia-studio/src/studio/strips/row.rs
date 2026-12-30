@@ -97,6 +97,13 @@ impl Studio {
             return self.stem_fader(k).filter(|_| *param == Param::Volume);
         }
         let owner = self.strip_owner(n)?;
+        // Layers and pads have the usual ones at places of their own.
+        let own = self.mixer.strips.get(n).map(|s| s.lane).filter(|l| l.inner());
+        let own = match own {
+            Some(lane) => Some(lane.setting(param.clone())?),
+            None => None,
+        };
+        let param = own.as_ref().unwrap_or(param);
         let s = &self.now.session;
         let there = auto::info(s, owner, param).is_some() && auto::fixed(s, owner, param).is_none();
         there.then(|| (owner, param.clone()))
@@ -113,7 +120,11 @@ impl Studio {
         if let (Param::Trim(_), true) = (&p.param, self.mixer.stems.on) {
             return (0..self.mixer.strips.len()).find(is);
         }
-        self.strip_owned(p.owner).filter(is)
+        let own = self.strip_owned(p.owner)?;
+        // Those of its layers and pads come right behind it.
+        let all = &self.mixer.strips;
+        let inner = (own + 1..all.len()).take_while(|n| all[*n].lane.inner());
+        std::iter::once(own).chain(inner).find(is)
     }
     /// A lane got the keys, and its strip goes along.
     pub(in crate::studio) fn strip_follow(&mut self, p: &Place) {
@@ -317,7 +328,7 @@ impl Studio {
             true => {
                 let fed = |id: &u16| {
                     let to = |l: &[audio::routing::Send]| l.iter().any(|x| x.bus == *id);
-                    s.tracks.iter().any(|t| to(&t.lane.routing.sends))
+                    s.tracks.iter().any(|t| t.lane.lanes().iter().any(|l| to(&l.routing.sends)))
                         || s.routing.buses.iter().any(|b| to(&b.sends))
                 };
                 s.routing.buses.iter().map(|b| b.id).filter(fed).collect()

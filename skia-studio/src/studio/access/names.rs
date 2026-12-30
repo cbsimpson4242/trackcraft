@@ -169,6 +169,8 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Output(_) => "Where it plays to: the master, a bus or an output of the audio device",
             M::Group(_) => "Tracks with the same number share a fader",
             M::Send(..) => "How much of it goes there",
+            M::Knob(..) => "A setting of the page of remote controls that this strip shows",
+            M::Page(..) => "Which remote controls the strip shows",
             M::AddSend(_) => "Sends some of it to another bus",
             M::Insert(..) => "Opens this device",
             M::Power(..) => "Turns this device on or off",
@@ -176,7 +178,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Loud => "Begins to measure the loudness of the mix again",
             M::Clip(_) => "The marks say that the level went over 0 decibels",
             M::Select(_) => "Chooses it, for the pages and the inspector",
-            M::Fold(_) => "Hides or shows the tracks in it",
+            M::Fold(_) => "Hides or shows the strips in it",
             M::Device(_) => "Takes the next one",
             M::Stems => "Shows one strip for each stem type, or for each track again",
             M::Auto(..) | M::View(_) => return None,
@@ -332,6 +334,10 @@ impl Studio {
                 mixer::Lane::Folder(..) => format!("{}, folder", s.name),
                 mixer::Lane::Bus(_) => format!("{}, bus", s.name),
                 mixer::Lane::Stem(_) => format!("{}, stem type", s.name),
+                mixer::Lane::Layer(i, _) => {
+                    format!("{}, layer of {}", s.name, self.track_name(i))
+                }
+                mixer::Lane::Pad(i, ..) => format!("{}, pad of {}", s.name, self.track_name(i)),
             },
             None => "Master".into(),
         };
@@ -963,6 +969,31 @@ impl Studio {
                     Card::new(Role::Slider, format!("Send to {name}{early}"), r),
                 )
             }
+            M::Knob(n, k) => {
+                let (s, r) = own(n)?;
+                let knob = self.strip_knob(s.lane, k.into())?;
+                self.strip_gauge(a, Card::new(Role::Slider, knob.name, r))
+            }
+            M::Page(n, leaf) => {
+                use strips::knobs::Leaf as L;
+                let (s, r) = own(n)?;
+                let h = self.knobs_head(s.lane)?;
+                match leaf {
+                    L::Back => Card::new(Role::Button, "Previous page of remote controls", r),
+                    L::On => Card::new(Role::Button, "Next page of remote controls", r),
+                    L::Name => {
+                        let name = format!("Remote controls: {}, {}", h.of, h.name);
+                        let mut c = Card::new(Role::Spin, name, r);
+                        c.value = format!("{} of {}", h.at + 1, h.count);
+                        c.steps = true;
+                        c
+                    }
+                    L::Rest(k) => {
+                        let name = format!("Show the remote controls from {} on", k + 1);
+                        Card::new(Role::Button, name, r)
+                    }
+                }
+            }
             M::AddSend(n) => Card::new(Role::Button, "Add a send", own(n)?.1),
             M::Insert(n, k) => {
                 let (s, r) = own(n)?;
@@ -974,7 +1005,17 @@ impl Studio {
                 };
                 let place = say::count(s.inserts.len(), "insert");
                 let name = format!("{}{state}, {} of {place}", i.name, k + 1);
-                Card::new(Role::Button, name, r)
+                let mut c = Card::new(Role::Button, name, r);
+                // What its picture is about, if that is a number.
+                let which = i.pic.and_then(|p| self.strip_device(n.into(), p));
+                let seen = which.and_then(|w| self.mixer.pool.find(w));
+                let told = |s: &&device::pool::Seen| {
+                    i.on && device::pool::reports(s.shown.module.kind).is_some()
+                };
+                if let Some(s) = seen.filter(told) {
+                    c.value = format!("{:.1} decibels turned down", s.cut());
+                }
+                c
             }
             M::Power(n, k) => {
                 let (s, r) = own(n)?;
@@ -993,7 +1034,8 @@ impl Studio {
                 let (s, r) = own(n)?;
                 let what = match s.lane {
                     mixer::Lane::Stem(_) => "Strips of this stem type",
-                    _ => "Fold this folder",
+                    mixer::Lane::Folder(..) => "Fold this folder",
+                    _ => "Layers or pads of this instrument",
                 };
                 let mut c = Card::new(Role::Button, what, r);
                 c.folded = s.folded;

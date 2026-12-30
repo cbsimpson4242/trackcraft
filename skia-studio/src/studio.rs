@@ -99,6 +99,8 @@ pub mod lists;
 mod looper;
 #[path = "studio/manners.rs"]
 mod manners;
+#[path = "studio/solos.rs"]
+mod solos;
 #[path = "studio/carried.rs"]
 pub mod carried;
 #[path = "studio/mastering.rs"]
@@ -853,6 +855,9 @@ impl Studio {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
+            if self.midi.roll.mods.ctrl && self.solo_ends() && self.solo_button(hit.action) {
+                return self.solo_adding(|a| a.press(x, y));
+            }
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
             }
@@ -1562,6 +1567,7 @@ impl Studio {
             Split if self.grouped() => self.arrange_split()?,
             Duplicate if self.grouped() => self.arrange_duplicate()?,
             Delete if self.grouped() || self.last_clip() => self.arrange_delete("Delete")?,
+            Solo(k) if self.solo_ends() => self.solo_only(Some(k), None)?,
             Solo(k) if self.phones.solo => self.cue_these(&(vec![k], vec![]))?,
             _ => {
                 let base = self.now.clone();

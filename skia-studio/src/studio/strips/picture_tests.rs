@@ -19,7 +19,7 @@ fn module(kind: Kind, id: u16) -> Module {
 }
 /// Three tracks and a bus. The first track has a filter and a compressor, the
 /// second a limiter.
-fn mixing() -> Result<Studio> {
+pub fn mixing() -> Result<Studio> {
     let mut a = wide(3)?;
     for t in &mut a.now.session.tracks {
         t.lane.chain.clear();

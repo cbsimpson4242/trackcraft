@@ -14,12 +14,18 @@ use crate::audio::{
 };
 use crate::session::rig::Way;
 
+#[path = "strips/knobs.rs"]
+pub mod knobs;
 #[path = "strips/law.rs"]
 mod law;
 #[path = "strips/pictures.rs"]
 pub mod pictures;
 #[path = "strips/row.rs"]
 pub mod row;
+#[path = "strips/unfold.rs"]
+pub mod unfold;
+#[path = "strips/printed.rs"]
+pub mod printed;
 
 /// What a window shows in its mixer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -34,9 +40,12 @@ pub struct Look {
     /// Devices are shown with a picture of what they do.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pictures: bool,
+    /// Eight remote controls are on each strip.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knobs: bool,
 }
 /// What the list of strips depends on, apart from the project.
-pub type Built = bool;
+pub type Built = (bool, Vec<unfold::Open>);
 fn zero(n: &u16) -> bool {
     *n == 0
 }
@@ -58,6 +67,11 @@ pub struct Own {
     /// are in view.
     pub ears: Vec<At>,
     pub looks: Vec<Which>,
+    /// Chains whose layers or pads have strips, and those strips in view.
+    pub open: Vec<unfold::Open>,
+    pub inner: Vec<Lane>,
+    /// Strips in view, where their remote controls are shown.
+    pub knobs: Option<Vec<Lane>>,
 }
 
 /// Parts of a strip that are here.
@@ -81,6 +95,8 @@ pub enum View {
     Tall,
     /// Devices with small pictures.
     Pictures,
+    /// Eight remote controls.
+    Knobs,
     /// Their setting, and the upper edge that sets their height.
     Row(row::Of),
     Edge,
@@ -128,7 +144,7 @@ impl Studio {
             return (n == self.mixer.strips.len()).then_some(Owner::PROJECT);
         };
         match s.lane {
-            Lane::Track(i) => Some(Owner::Track(i)),
+            Lane::Track(i) | Lane::Layer(i, _) | Lane::Pad(i, ..) => Some(Owner::Track(i)),
             Lane::Folder(_, 0) => None,
             Lane::Folder(_, id) | Lane::Bus(id) => Some(Owner::Bus(id)),
             Lane::Stem(_) => Some(Owner::PROJECT),
@@ -248,6 +264,7 @@ impl Studio {
         vec![
             (View::Tall, "Tall meters", look.tall),
             (View::Pictures, "Pictures of devices", look.pictures),
+            (View::Knobs, "Remote controls", look.knobs),
             (
                 View::Lanes,
                 "Automation lanes below the strips",
@@ -256,7 +273,7 @@ impl Studio {
         ]
     }
     pub(super) fn strips_built(&self) -> Built {
-        self.layout.strips.pictures
+        (self.layout.strips.pictures, self.mixer.own.open.clone())
     }
     pub fn law(&self) -> settings::Law {
         self.prefs.set.law
@@ -264,6 +281,7 @@ impl Studio {
     pub fn strips_tall(&mut self) -> Result<()> {
         let on = !self.layout.strips.tall;
         self.layout.strips.tall = on;
+        self.layout.strips.knobs &= !on;
         if on && std::mem::take(&mut self.layout.strips.pictures) {
             self.mixer_refresh();
         }
@@ -279,49 +297,89 @@ impl Studio {
     fn strips_watch(&mut self) {
         self.mixer.own.ears.clear();
         self.mixer.own.looks.clear();
+        self.mixer.own.inner.clear();
+        self.mixer.own.knobs = None;
         if self.mixer_shown() && self.layout.strips.pictures {
             self.mixer.own.looks = self.strips_seen();
         }
-        if !self.mixer_shown() || !self.layout.strips.tall {
+        if !self.mixer_shown() {
             return;
         }
-        let (mut ears, mut looks) = (vec![], vec![]);
+        if self.layout.strips.knobs {
+            let seen = self.hits.iter().filter_map(|h| match h.action {
+                Action::Strip(mixer::Part::Select(n)) => self.mixer.strips.get(usize::from(n)),
+                _ => None,
+            });
+            self.mixer.own.knobs = Some(seen.map(|s| s.lane).collect());
+        }
+        let tall = self.layout.strips.tall;
+        if !tall && self.mixer.own.open.is_empty() {
+            return;
+        }
+        let (mut ears, mut looks, mut inner) = (vec![], vec![], vec![]);
         let (m, s) = (&self.mixer, &self.now.session);
         let seen = self.hits.iter().filter_map(|h| match h.action {
             Action::Strip(mixer::Part::Select(n)) => m.strips.get(usize::from(n)),
             _ => None,
         });
         for x in seen {
+            inner.extend(Some(x.lane).filter(|l| l.inner()));
+            if !tall {
+                continue;
+            }
             let (at, place, patch) = match x.lane {
                 Lane::Track(i) => (At::Track(i), Whose::Track(i), &s.tracks[i].lane.sound),
                 Lane::Folder(_, id) | Lane::Bus(id) => match s.routing.index(id) {
                     Some(i) => (At::Bus(i), Whose::Bus(i), &s.routing.buses[i].effects),
                     None => continue,
                 },
-                Lane::Stem(_) => continue,
+                Lane::Layer(i, way) => {
+                    let t = s.tracks.get(i);
+                    let l = t.and_then(|t| t.lane.within(way.path()));
+                    looks.extend(l.and_then(|l| {
+                        let mut all = (0..l.sound.len()).filter_map(|k| l.sound.module(k));
+                        let m = all.find(|m| pool::reports(m.kind).is_some())?;
+                        Some((Whose::Track(i), way, m.id))
+                    }));
+                    continue;
+                }
+                Lane::Stem(_) | Lane::Pad(..) => continue,
             };
             ears.push(at);
             let first = (0..patch.len()).filter_map(|k| patch.module(k));
             let first = first.into_iter().find(|m| pool::reports(m.kind).is_some());
             looks.extend(first.map(|m| (place, Way::default(), m.id)));
         }
-        (self.mixer.own.ears, self.mixer.own.looks) = (ears, looks);
+        if tall {
+            (self.mixer.own.ears, self.mixer.own.looks) = (ears, looks);
+        }
+        self.mixer.own.inner = inner;
     }
     /// What all windows look at together is measured, and the rest is not.
     /// Then the levels of the strips get what was found.
-    pub(super) fn strips_tick(&mut self) {
+    pub(super) fn strips_tick(&mut self, fall: f32) {
         self.strips_watch();
-        let own = |o: &Own| (o.ears.clone(), o.looks.clone());
+        let own = |o: &Own| (o.ears.clone(), o.looks.clone(), o.inner.clone());
         let mine = self.mixer_shown().then(|| own(&self.mixer.own));
         let others = self.windows.others().filter(|o| o.mixes());
-        let (mut ears, mut looks) = (vec![], vec![]);
-        for (a, b) in mine.into_iter().chain(others.map(|o| own(o.beside()))) {
+        let (mut ears, mut looks, mut inner) = (vec![], vec![], vec![]);
+        for (a, b, c) in mine.into_iter().chain(others.map(|o| own(o.beside()))) {
             ears.extend(a);
             looks.extend(b);
+            inner.extend(c);
         }
+        let mine = self.mixer.own.knobs.clone();
+        let beside = self.windows.others().filter(|o| o.mixes());
+        let knobs = beside.filter_map(|o| o.beside().knobs.clone()).chain(mine);
+        let knobs = knobs.reduce(|a, b| [a, b].concat());
+        self.knobs_tick(knobs.as_deref());
+        self.inner_tick(&inner, fall);
         self.pool_tick(&looks);
         if let Some(p) = &self.play {
             p.levels().ears.want(&ears);
+            if !ears.is_empty() {
+                p.levels().ears.listen();
+            }
         }
         let told = |at: At| self.play.as_ref().and_then(|p| p.levels().ears.told(at));
         for at in ears {
@@ -344,6 +402,11 @@ impl Studio {
                 .filter(|s| pool::reports(s.shown.module.kind).is_some());
             let cut = cut.map(|s| s.cut());
             let level = match which.0 {
+                Whose::Track(i) if inner.contains(&Lane::Layer(i, which.1)) => {
+                    let mut own = self.mixer.inner.iter_mut();
+                    let own = own.find(|l| l.0 == Lane::Layer(i, which.1));
+                    own.map(|l| &mut l.1)
+                }
                 Whose::Track(i) => self.mixer.tracks.get_mut(i),
                 Whose::Bus(i) => self.mixer.buses.get_mut(i).map(|b| &mut b.1),
             };
@@ -360,6 +423,7 @@ impl Studio {
             View::Lanes => self.row_toggle(),
             View::Tall => self.strips_tall(),
             View::Pictures => self.strips_pictures(),
+            View::Knobs => self.strips_knobs(),
             View::Row(of) => self.row_about(of, d),
             View::Edge => Ok(()),
         }
@@ -372,6 +436,9 @@ mod meter_tests;
 #[cfg(test)]
 #[path = "strips/picture_tests.rs"]
 mod picture_tests;
+#[cfg(test)]
+#[path = "strips/reach_tests.rs"]
+pub mod reach_tests;
 #[cfg(test)]
 #[path = "strips/tests.rs"]
 mod tests;

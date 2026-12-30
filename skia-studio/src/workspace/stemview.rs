@@ -65,8 +65,8 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     cost(d, ix, y + 24., iw, m.level(s.lane).load);
     let mut at = y + 27.;
     // The members, as many as fit. All of it opens the type.
-    let lines = p.inserts + p.sends + if p.routes { 2 } else { 0 } + usize::from(p.autos);
-    let more = [(p.sends > 0, 3.), (p.routes, 4.), (p.autos, 1.)];
+    let lines = p.inserts + p.sends + p.knobs + if p.routes { 2 } else { 0 } + usize::from(p.autos);
+    let more = [(p.sends > 0, 3.), (p.knobs > 0, 3.), (p.routes, 4.), (p.autos, 1.)];
     let more: f32 = more.iter().filter(|m| m.0).map(|m| m.1).sum();
     let tall = lines as f32 * line_h() + more;
     let count = g.strips.len();

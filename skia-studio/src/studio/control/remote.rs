@@ -497,7 +497,7 @@ impl Studio {
         self.shown(owner, slot.param, slot.name)
     }
     /// A parameter with its value, under this name or its own.
-    pub(super) fn shown(&self, owner: Owner, param: Param, name: String) -> Option<Shown> {
+    pub(in crate::studio) fn shown(&self, owner: Owner, param: Param, name: String) -> Option<Shown> {
         let info = auto::info(&self.now.session, owner, &param)?;
         let value = self.param_now(owner, &param)?;
         Some(Shown {

@@ -24,7 +24,7 @@ const PAN: Param = Param::Balance;
 const RISE: [(u64, f32); 3] = [(0, 0.2), (BAR_LEN, 0.6), (2 * BAR_LEN, 0.4)];
 
 /// Three tracks, one bar of clips each, with the mixer in the whole window.
-fn mixing() -> Result<Studio> {
+pub fn mixing() -> Result<Studio> {
     let mut a = wide(3)?;
     a.rebuild()?;
     (a.start, a.span) = (0, 4 * BAR_LEN);
@@ -35,7 +35,7 @@ fn mixing() -> Result<Studio> {
     Ok(a)
 }
 /// The same with lanes below the strips, those of the faders.
-fn rowed() -> Result<Studio> {
+pub fn rowed() -> Result<Studio> {
     let mut a = mixing()?;
     key(&mut a, "V")?;
     see(&mut a);
@@ -436,11 +436,13 @@ fn commands_of_the_mixer_may_come_from_the_network() {
             "mixer.show",
             "mixer.pictures",
             "mixer.carry-",
+            "mixer.knobs",
+            "mixer.solo-",
         ];
         all.iter().any(|s| id.starts_with(s))
     };
     let ours: Vec<&str> = all.iter().map(|c| &*c.id).filter(|id| ours(id)).collect();
-    assert!(ours.len() >= 17, "{ours:?}");
+    assert!(ours.len() >= 23, "{ours:?}");
     for id in ours {
         // They look at curves and switch them, as those of the arrangement do,
         // and choose what is on show or on which strip a device is.

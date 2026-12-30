@@ -117,9 +117,10 @@ see: page.folders, page.mixer, page.devices, page.recording
 Each track has its name, mute, solo, volume and pan at the left of its row. A click on the name selects the track, and the lower panel then shows its notes, devices and settings.
 Ctrl+click or Shift+click selects several tracks. Drag a name to move the track. Drag the lower edge of a row to change its height, and right-click that edge to go back to the usual one. The faders work like those in the mixer.
 Solo silences every other track. Shift+click plays this one alone, and a right click makes it safe, so that no solo silences it. That is useful for a bus with reverb.
+- A new solo joins those that are there. With “Solos” on “One at a time” on the [page.settings|settings page], it ends them, and a second click lets everything be heard again. Ctrl+click then adds a strip to the solos or takes it out, and <track.solo-add> does the same. It counts for tracks, folders, buses, stem types, layers and pads, here, in the mixer and at controllers.
 ! track.rename track.next track.previous track.find track.filter
 ! track.duplicate track.delete track.copy track.paste track.up track.down
-! track.color-* track.taller track.shorter track.mute track.solo track.solo-only track.solo-safe track.clear-solos track.clear-mutes
+! track.color-* track.taller track.shorter track.mute track.solo track.solo-only track.solo-add track.solo-safe track.clear-solos track.clear-mutes
 ! track.copy-devices track.paste-devices
 ! track.bounce
 

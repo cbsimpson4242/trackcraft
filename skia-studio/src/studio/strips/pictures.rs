@@ -51,7 +51,7 @@ impl Studio {
     /// Whose devices a strip has.
     fn strip_rack(&self, lane: Lane) -> Option<(Owner, Whose)> {
         Some(match lane {
-            Lane::Track(i) => (Owner::Track(i), Whose::Track(i)),
+            Lane::Track(i) | Lane::Layer(i, _) => (Owner::Track(i), Whose::Track(i)),
             Lane::Folder(_, id) | Lane::Bus(id) if id != 0 => (
                 Owner::Bus(id),
                 Whose::Bus(self.now.session.routing.index(id)?),
@@ -62,9 +62,11 @@ impl Studio {
     fn strip_patch(&self, lane: Lane, way: Way) -> Option<&crate::audio::sound::Patch> {
         let s = &self.now.session;
         match lane {
-            Lane::Track(i) => Some(&s.tracks.get(i)?.lane.within(way.path())?.sound),
+            Lane::Track(i) | Lane::Layer(i, _) => {
+                Some(&s.tracks.get(i)?.lane.within(way.path())?.sound)
+            }
             Lane::Folder(_, id) | Lane::Bus(id) => Some(&s.routing.bus(id)?.effects),
-            Lane::Stem(_) => None,
+            Lane::Stem(_) | Lane::Pad(..) => None,
         }
     }
     /// The chain and the address of an insert that is a sound device.
@@ -111,7 +113,7 @@ impl Studio {
             for k in &mut x.inserts {
                 k.pic = match k.slot {
                     Slot::Nested(way, Item::Instrument) => {
-                        let Lane::Track(i) = lane else { continue };
+                        let Some(i) = lane.track() else { continue };
                         let l = self.now.session.tracks[i].lane.within(way.path());
                         l.filter(|l| sings(l)).map(|_| Pic::Notes(way))
                     }
@@ -136,7 +138,9 @@ impl Studio {
     /// The settings of the notes on one, as (patch, attack, release) in seconds.
     pub fn strip_channel(&self, n: usize, way: Way) -> Option<&Channel> {
         match self.mixer.strips.get(n)?.lane {
-            Lane::Track(i) => self.now.session.tracks.get(i)?.lane.within(way.path()),
+            Lane::Track(i) | Lane::Layer(i, _) => {
+                self.now.session.tracks.get(i)?.lane.within(way.path())
+            }
             _ => None,
         }
     }
@@ -234,7 +238,7 @@ impl Studio {
     }
     /// The place right ahead of an insert, or behind all.
     fn insert_spot(&self, lane: Lane, slot: Option<Slot>) -> (Way, Place) {
-        let first = Way::default();
+        let first = lane.way();
         let last = self.strip_patch(lane, first).map_or(0, |p| p.modules.len());
         let outer = |at| (first, Place { home: None, at });
         match slot {
@@ -309,7 +313,7 @@ impl Studio {
             Slot::Plugin => Some((Way::default(), Item::Plugin)),
             Slot::Patch => Some((Way::default(), Item::Patch)),
         };
-        let rows = self.tree_of(track);
+        let rows = self.tree_whole(track);
         let row = |slot: Slot| {
             let mine = of(slot)?;
             rows.iter().find(|r| (r.way, r.item) == mine).cloned()

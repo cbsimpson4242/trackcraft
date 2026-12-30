@@ -16,7 +16,7 @@ fn strip_w(v: &View<'_>) -> f32 {
 }
 const GAP: f32 = 4.;
 const MASTER: f32 = 168.;
-fn line_h() -> f32 {
+pub(super) fn line_h() -> f32 {
     room::or(17., 34.)
 }
 /// Height of the keys at the foot of a strip.
@@ -30,7 +30,7 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Volume(_) | Part::Master => "Drag up or down, right-click sets 0 dB",
         Part::Pan(_) => "Drag left or right, right-click centres it",
         Part::Mute(_) => "Silence this strip. Shift+click deactivates it",
-        Part::Solo(_) => "Hear only this strip and other solos",
+        Part::Solo(_) => "Hear only this strip and other solos. Shift+click for it alone, Ctrl+click always joins the others",
         Part::Cue(_) => "Hear this strip on the cue. Right-click clears every cue",
         Part::Side(_) => "Side of the crossfader. Right-click goes back one",
         Part::Desk(0) => "Crossfader. Drag, right-click centres it. Alt+click automates",
@@ -47,14 +47,14 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::AddSend(_) => "Send this strip to another bus",
         Part::Insert(..) => "Click opens it, drag moves it, right-click switches it",
         Part::Power(..) => "Turn this insert on or off. Shift+click deactivates it",
-        Part::Fold(_) => "Fold or unfold this folder",
+        Part::Fold(_) => "Fold or unfold this folder, or the layers or pads of this instrument",
         Part::Clip(_) => "Highest peak. Red once it went over 0 dB. Click clears the marks",
         Part::Loud => "Loudness of the mix since playback began. Click begins again",
         Part::Device(false) => "Audio output device. Click takes the next one",
         Part::Device(true) => "Audio input device of every track. Click takes the next one",
         Part::Bar => "Scroll through the strips",
         Part::Stems => "One strip for each stem type, or one for each track again",
-        Part::Auto(..) | Part::View(_) => more_of::describe(part).unwrap_or(""),
+        Part::Auto(..) | Part::View(_) | Part::Knob(..) | Part::Page(..) => more_of::describe(part).unwrap_or(""),
     }
 }
 
@@ -134,6 +134,8 @@ struct Plan {
     autos: bool,
     /// Lines of a picture below the name of a device.
     picture: usize,
+    /// Lines of the remote controls.
+    knobs: usize,
 }
 impl Plan {
     fn new(v: &View<'_>, y: f32, h: f32, strips: &[&Strip]) -> Self {
@@ -150,6 +152,7 @@ impl Plan {
                 routes,
                 autos,
                 picture: 0,
+                knobs: 0,
             };
         }
         // Name, pan, peak and keys, which every strip has.
@@ -165,8 +168,16 @@ impl Plan {
         }
         // A taller window gives a part of its height to the faders.
         let pictures = v.studio.strips_look().pictures;
-        let share = if pictures { 0.8 } else { 0.62 };
+        let knobs = v.studio.strips_look().knobs;
+        let share = if pictures || knobs { 0.8 } else { 0.62 };
         let lines = ((room * share) / line_h()).floor().max(0.) as usize;
+        // The remote controls leave a few lines to inserts and sends.
+        let knobs = match knobs {
+            true if lines >= more_of::knobs::LINES + 4 => more_of::knobs::LINES,
+            true if lines >= more_of::knobs::LEAST => lines.min(more_of::knobs::LINES),
+            _ => 0,
+        };
+        let lines = lines - knobs;
         let picture = match pictures && lines > 5 {
             true => more_of::pictures::lines(line_h()),
             false => 0,
@@ -193,6 +204,7 @@ impl Plan {
             routes,
             autos,
             picture,
+            knobs,
         }
     }
 }
@@ -376,6 +388,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     let c = match s.lane {
         Lane::Track(i) => hue(v, i),
         Lane::Folder(k, _) => rows::folder_hue(v, k),
+        Lane::Layer(i, _) | Lane::Pad(i, ..) => hue(v, i),
         Lane::Bus(_) | Lane::Stem(_) => SLATE,
     };
     let (y, w, h) = (p.y, p.w, p.h);
@@ -596,22 +609,29 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         }
     }
     at += p.sends as f32 * line_h();
+    if p.knobs > 0 {
+        d.rect(ix, at, iw, 1., 0., RULE);
+        at += 3.;
+        let focus = (main.then_some(m.spot), keys);
+        if !s.lane.inner() {
+            more_of::knobs::draw(d, v, (n, s), (ix, at, iw), p.knobs, focus);
+        }
+        at += p.knobs as f32 * line_h();
+    }
     if p.routes {
         d.rect(ix, at, iw, 1., 0., RULE);
         at += 3.;
+        if s.lane.inner() {
+            // They go where their track goes.
+            let text = fit(d, "Into its track", 10., iw - 8.);
+            d.text(ix + 4., at + (line_h() - 2.) / 2., 10., &text, DIM);
+        }
         let out = format!("> {}", s.output);
         let a = part(Part::Output(id));
         let rest = iw - 21.;
-        line(
-            d,
-            v,
-            a,
-            (ix, at, rest),
-            &out,
-            None,
-            focus(Spot::Output),
-            MID,
-        );
+        if !s.lane.inner() {
+            line(d, v, a, (ix, at, rest), &out, None, focus(Spot::Output), MID);
+        }
         // Side of the crossfader.
         let a = part(Part::Side(id));
         let (kx, hot) = (ix + iw - 18., heat(v, a));
@@ -619,9 +639,11 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
             Some(side) => (side.name(), HOT, HOT),
             None => ("–", mix(DIM, TEXT, hot * 2.), mix(RULE, FAINT, hot)),
         };
-        d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);
-        d.center(kx + 9., at + (line_h() - 2.) / 2., 10., label, ink);
-        d.hit(a, kx, at - 1., 18., line_h());
+        if !s.lane.inner() {
+            d.bezel(kx, at, 18., line_h() - 2., 2., rim, WELL);
+            d.center(kx + 9., at + (line_h() - 2.) / 2., 10., label, ink);
+            d.hit(a, kx, at - 1., 18., line_h());
+        }
         at += line_h();
         if track.is_some() {
             let label = if s.group.is_empty() {
@@ -650,7 +672,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         None => {
             // A bus follows its curves as a track does.
             let now = |k: usize, a| signs[k].and_then(|_| v.studio.value_now(a));
-            let gain = now(0, gain_a).map_or(s.gain, |x| x as f64 * 2.);
+            let gain = now(0, gain_a).map_or(s.gain, |x| s.lane.gain(x));
             [gain, now(1, pan_a).map_or(s.pan, |x| x as f64 * 2. - 1.)]
         }
     };
@@ -685,13 +707,16 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     if focus(Spot::Volume) {
         d.bezel(x + 27., fy - 12., 34., fh + 26., 4., TEXT, PANEL);
     }
-    fader(d, v, act, x + 44., fy, fh, gain[0] as f32, 2., c);
+    let most = s.lane.most();
+    fader(d, v, act, x + 44., fy, fh, gain[0] as f32, most as f32, c);
     if let Some((sign, wants)) = signs[0] {
+        let wants = (s.lane.gain(wants) / most) as f32;
         more_of::fader_mark(d, x + 61., fy, fh, wants);
         more_of::lamp(d, x + 55., at + 8., sign);
     }
     // Mute, solo, cue and arm.
-    let kw = (iw - 9.) / 4.;
+    let inner = s.lane.inner();
+    let kw = if inner { (iw - 3.) / 2. } else { (iw - 9.) / 4. };
     let armed = track.is_some_and(|i| v.live.armed(i));
     let (mute, solo) = match track {
         Some(i) => (Action::Mute(i), Action::Solo(i)),
@@ -699,14 +724,14 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     };
     for (k, (a, label, lit, accent)) in [
         (mute, "M", s.mute, RED),
-        (solo, "S", v.studio.solo_lit(s.solo, s.cue), AMBER),
+        (solo, "S", if inner { s.solo } else { v.studio.solo_lit(s.solo, s.cue) }, AMBER),
         (part(Part::Cue(id)), "C", s.cue, AMBER),
         (part(Part::Arm(id)), "A", armed, RED),
     ]
     .into_iter()
     .enumerate()
     {
-        if k == 3 && track.is_none() {
+        if k == 3 && track.is_none() || k > 1 && inner {
             continue;
         }
         let kx = ix + k as f32 * (kw + 3.);

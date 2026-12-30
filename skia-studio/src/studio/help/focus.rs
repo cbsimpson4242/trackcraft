@@ -186,6 +186,8 @@ impl Studio {
                     S::Group => M::Group(at),
                     S::Send(i) => M::Send(at, i as u16),
                     S::Insert(i) => M::Insert(at, i as u16),
+                    S::Knob(k) => M::Knob(at, k as u8),
+                    S::Page => M::Page(at, super::super::strips::knobs::Leaf::Name),
                     S::Desk(k) => M::Desk(k as u8),
                     S::Law => M::Law,
                 },

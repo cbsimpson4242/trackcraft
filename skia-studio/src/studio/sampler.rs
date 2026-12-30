@@ -1469,6 +1469,10 @@ impl Studio {
                         return Ok(());
                     }
                     Fader::Mute => return self.inst_param(200, at(MUTE), 1, false),
+                    Fader::Solo if self.solo_ends() => {
+                        let lane = mixer::Lane::Pad(self.now.track, self.way(), pad as u8);
+                        return self.solo_inside(lane, true);
+                    }
                     Fader::Solo => return self.inst_param(201, at(SOLO), 1, false),
                     _ => {}
                 }

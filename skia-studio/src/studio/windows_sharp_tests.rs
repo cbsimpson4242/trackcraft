@@ -103,7 +103,7 @@ fn mixing(a: &mut Studio) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 36] = [
+const SHOWN: [(&str, Way); 38] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
@@ -171,6 +171,22 @@ const SHOWN: [(&str, Way); 36] = [
     ("pictures of devices", |a| {
         mixing(a)?;
         run(a, "mixer.pictures")
+    }),
+    ("layers unfolded", |a| {
+        mixing(a)?;
+        let of = |t: &crate::session::Track| t.lane.sequence.is_some();
+        let i = a.now.session.tracks.iter().position(of).unwrap();
+        let (top, kind) = (Default::default(), crate::session::rig::Kind::Layers);
+        a.now.session.tracks[i].add_rig(top, kind, 0)?;
+        a.mixer_refresh();
+        let own = |s: &mixer::Strip| s.lane == mixer::Lane::Track(i);
+        let n = a.mixer.strips.iter().position(own).unwrap();
+        a.mixer_select(n)?;
+        run(a, "mixer.fold")
+    }),
+    ("remote controls on strips", |a| {
+        mixing(a)?;
+        run(a, "mixer.knobs")
     }),
     ("mixer list", |a| {
         mixing(a)?;

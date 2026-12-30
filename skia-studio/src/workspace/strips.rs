@@ -15,6 +15,8 @@ use crate::{
     },
 };
 
+#[path = "strips/knobs.rs"]
+pub(super) mod knobs;
 #[path = "strips/pictures.rs"]
 pub(super) mod pictures;
 #[path = "strips/tall.rs"]
@@ -44,6 +46,9 @@ pub(super) fn describe(p: Part) -> Option<&'static str> {
         Part::View(Whole::Pictures) => {
             "Small pictures of what the devices of each strip do, in place of their names alone"
         }
+        Part::View(Whole::Knobs) => "Eight remote controls on each strip, with an arrow for each way to turn their page",
+        Part::Knob(..) => "Drag for the value, right-click goes back to the usual one. Alt+click automates",
+        Part::Page(_, leaf) => knobs::describe(leaf),
         Part::View(Whole::Row(of)) => of.about(),
         Part::View(Whole::Edge) => "Drag up or down for the height of the lanes",
         _ => return None,

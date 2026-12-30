@@ -79,6 +79,13 @@ choices! {
     }
 }
 choices! {
+    /// What becomes of other solos with a new one.
+    Solos {
+        #[default] Add "Join others",
+        Alone "One at a time",
+    }
+}
+choices! {
     /// Height of the rows of the arrangement.
     Rows {
         Small "Small",
@@ -209,6 +216,7 @@ pub struct Settings {
     pub follow: Follow,
     pub on_clip: OnClip,
     pub on_track: OnTrack,
+    pub solos: Solos,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -282,6 +290,7 @@ impl Default for Settings {
             follow: Default::default(),
             on_clip: Default::default(),
             on_track: Default::default(),
+            solos: Default::default(),
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -563,7 +572,6 @@ impl Studio {
             ),
             tool("Look", "Interface scale", self.scale_text(), s.scale != 0),
             tool("Look", "Track height", s.rows.name(), false),
-            tool("Look", "Meter law", s.law.name(), false),
             tool("Look", "Back to session", key("go.session"), false),
             tool(
                 "Saving",
@@ -665,6 +673,7 @@ impl Studio {
                 s.follow.name(),
                 s.follow != Follow::Off,
             ),
+            tool("Playing", "Solos", s.solos.name(), s.solos != Solos::Add),
             tool("Playing", "Snap at first", on(s.snap), s.snap),
             tool("Playing", "Loop at first", on(s.looping), s.looping),
             tool(
@@ -719,6 +728,7 @@ impl Studio {
         ]
         .into_iter()
         .chain(self.display_tools())
+        .chain([tool("Displays", "Meter law", s.law.name(), false)])
         .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -764,6 +774,7 @@ impl Studio {
             (_, "Stop") => self.prefer(|s| s.stop.step(d)),
             (_, "Follow playhead") => self.prefer(|s| s.follow.step(d)),
             (_, "Meter law") => self.prefer(|s| s.law.step(d)),
+            (_, "Solos") => self.prefer(|s| s.solos.step(d)),
             (_, "Snap at first") => self.prefer(|s| s.snap = !s.snap),
             (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),

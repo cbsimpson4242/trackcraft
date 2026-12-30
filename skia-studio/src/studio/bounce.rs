@@ -229,7 +229,7 @@ impl Studio {
         }
         match self.mixer.strips.get(self.mixer.at)?.lane {
             mixer::Lane::Bus(id) => Some(Spot::Bus(id)),
-            mixer::Lane::Folder(..) | mixer::Lane::Track(_) | mixer::Lane::Stem(_) => None,
+            _ => None,
         }
     }
     fn bounce_spots(&self) -> Vec<Spot> {

@@ -553,6 +553,7 @@ impl Studio {
             self.ask_channels(false);
             ports = self.output_ports(now);
         }
+        let ends = self.solo_ends();
         let s = &self.now.session;
         let e = &mut self.routing;
         e.page %= PAGES.len();
@@ -620,6 +621,7 @@ impl Studio {
                     }
                     13 => l.volume = nudge(l.volume as f32, d, 0., 2.) as f64,
                     14 => l.mute = !l.mute,
+                    _ if ends => drop(solos::only(s, &[i], None)),
                     _ => l.solo = !l.solo,
                 }
                 Ok(())
@@ -630,6 +632,11 @@ impl Studio {
                 let target = e.target % buses;
                 let mut selected = at;
                 self.change(|s, _, _| {
+                    if k == 13 && ends {
+                        let id = s.routing.buses[at].id;
+                        solos::only(s, &[], Some(id));
+                        return Ok(());
+                    }
                     let b = &mut s.routing.buses[at];
                     match k {
                         4 => choose_output(s, Owner::Bus(at), &ports, d)?,

@@ -2,12 +2,14 @@
 //! Commands of what the mixer shows beside its faders. What each does is in
 //! `studio/strips.rs` and the files beside it.
 use super::*;
-use crate::studio::strips::{row::Of, Piece, View};
+use crate::studio::mixer::Key;
+use crate::studio::strips::{knobs::Leaf, row::Of, Piece, View};
 
 type Way = fn(&Studio) -> Option<&'static str>;
 const AUTO: Way = |a| a.strip_auto_refusal();
 const HELD: Way = |a| a.strip_back_refusal();
 const DEVICE: Way = |a| a.insert_refusal();
+const KNOBS: Way = |a| a.knobs_refusal();
 const ROW: Way = |a| a.row_refusal();
 
 #[rustfmt::skip]
@@ -28,6 +30,10 @@ pub(super) fn register(r: &mut Rows) {
     r.add("mixer.lanes-lower", &["Shift+,"], "Lower lanes in the mixer", "Give the lanes below the strips less height", Call(|a| a.row_taller(-1))).when(ROW).repeats();
     r.add("mixer.tall", &["L"], "Tall meters in the mixer", "Give most of each strip to its meter, with loudness, true peak and gain reduction, or go back", Call(Studio::strips_tall));
     r.add("mixer.pictures", &["I"], "Pictures of devices on strips", "Show what each device of a strip does in a small picture, or its name alone", Call(Studio::strips_pictures));
+    r.add("mixer.solo-add", &["Shift+P"], "Add strip to the solos", "Solo this strip beside others, or end its solo, whatever the settings say about other solos", Call(Studio::solo_add_strip)).when(|a| a.mixer_refusal(Key::Solo));
+    r.add("mixer.knobs", &["Y"], "Remote controls on strips", "Show the eight remote controls of each strip on it, or hide them", Call(Studio::strips_knobs));
+    r.add("mixer.knobs-next", &["Page Down"], "Next remote page of this strip", "Turn the remote controls on this strip to the next page", Call(|a| a.knobs_turn(1))).when(KNOBS).repeats();
+    r.add("mixer.knobs-previous", &["Page Up"], "Previous remote page of this strip", "Turn the remote controls on this strip to the page before", Call(|a| a.knobs_turn(-1))).when(KNOBS).repeats();
     r.add("mixer.carry-left", &["Alt+Left"], "Move insert to previous strip", "Take the sound device with the focus to the strip at the left, behind its devices", Call(|a| a.insert_aside(-1))).when(DEVICE);
     r.add("mixer.carry-right", &["Alt+Right"], "Move insert to next strip", "Take the sound device with the focus to the strip at the right, behind its devices", Call(|a| a.insert_aside(1))).when(DEVICE);
     r.add("mixer.show", &["Shift+V"], "What the mixer shows", "Open or close the list of what this mixer shows", Call(Studio::strips_menu));
@@ -41,6 +47,9 @@ pub(super) fn of(part: mixer::Part) -> Option<&'static str> {
         M::Auto(_, Piece::Back) => "mixer.auto-back",
         M::View(View::Tall) => "mixer.tall",
         M::View(View::Pictures) => "mixer.pictures",
+        M::View(View::Knobs) => "mixer.knobs",
+        M::Page(_, Leaf::On) => "mixer.knobs-next",
+        M::Page(_, Leaf::Back) => "mixer.knobs-previous",
         M::View(View::Lanes) => "mixer.lanes",
         M::View(View::Menu) => "mixer.show",
         M::View(View::Row(Of::Find)) => "mixer.lane-find",
