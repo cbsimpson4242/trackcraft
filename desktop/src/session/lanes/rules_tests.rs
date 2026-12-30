@@ -354,8 +354,10 @@ fn rules_are_saved_only_where_there_are_some() -> Result<()> {
         assert_eq!(file(&s)?, plain);
     }
     // One setting has one rule.
-    let mut bad = Shelf::default();
-    bad.rules = vec![(Param::Pan, Rule::Stays), (Param::Pan, Rule::Locked)];
+    let bad = Shelf {
+        rules: vec![(Param::Pan, Rule::Stays), (Param::Pan, Rule::Locked)],
+        ..Shelf::default()
+    };
     assert!(!bad.valid());
     Ok(())
 }

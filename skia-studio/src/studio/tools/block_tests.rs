@@ -352,7 +352,8 @@ fn lanes_of_the_folder_hold_automation_clips_that_go_along() -> Result<()> {
     assert!(a.status.contains("with 1 lane of the folder"), "{}", a.status);
     // By pointer and by keys, each as one step with the clips.
     type Edit = fn(&mut Studio) -> Result<()>;
-    let edits: [(&str, Edit, &[(u64, u64)]); 6] = [
+    type Row<'a> = (&'a str, Edit, &'a [(u64, u64)]);
+    let edits: [Row; 6] = [
         ("move", |a| pull(a, 0, 4 * BAR, ""), &[(4 * BAR, 5 * BAR)]),
         ("copy", |a| pull(a, 0, 4 * BAR, "Ctrl"), &[(0, BAR), (4 * BAR, 5 * BAR)]),
         ("cut", |a| {

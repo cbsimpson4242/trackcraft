@@ -13,6 +13,8 @@ const STEPS: [Option<Rule>; 4] = [
     Some(Rule::Locked),
 ];
 const NO_RULE: &str = "The tempo always goes with time";
+/// Some curves, by whom they belong to and what they move.
+type Curves = Vec<(Owner, Param)>;
 
 impl Studio {
     /// The rule for a lane that is about to be opened, if it is a new one.
@@ -88,8 +90,8 @@ impl Studio {
     /// are locked, and else the names of those that are.
     pub(in crate::studio) fn strand_unlocked(
         &self,
-        all: Vec<(Owner, Param)>,
-    ) -> Result<(Vec<(Owner, Param)>, Vec<String>)> {
+        all: Curves,
+    ) -> Result<(Curves, Vec<String>)> {
         let locked = |c: &(Owner, Param)| self.now.session.locked(c.0, &c.1);
         let (locked, free): (Vec<_>, Vec<_>) = all.into_iter().partition(locked);
         let names: Vec<String> = locked.iter().map(|c| self.strand_name(c.0, &c.1).1).collect();
