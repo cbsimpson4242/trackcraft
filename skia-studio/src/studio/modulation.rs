@@ -1304,6 +1304,7 @@ impl Studio {
                     }
                 }
                 (Some(_), "Module") if m.kind == Kind::Offered => self.sway_offered(m),
+                (Some(i), "Input") if m.kind == Kind::VoltIn => self.gauge_text(m.param(i)),
                 (Some(i), _) => specs[i].show(m.param(i)),
                 (_, "Position") => {
                     let knob = Param::Global(m.param(0) as u8);
@@ -1445,6 +1446,7 @@ impl Studio {
             // Steps are taken from what is shown, which a curve may have moved.
             let v = match kind {
                 Kind::Offered if param == 0 => self.sway_offer(m, d),
+                Kind::VoltIn if param == 0 => self.gauge_step(m.param(0), d),
                 _ => spec.step(m.param(param), d, fine),
             };
             let v = if spec.steps() > 0 { v.round() } else { v };
@@ -1455,7 +1457,9 @@ impl Studio {
             let all = model::all_mut_in(&mut self.now.session, owner, way).context(NONE)?;
             all.get_mut(id).context(NONE)?.params[param] = v;
             self.commit(base);
-            return self.rebuild();
+            self.rebuild()?;
+            self.wires_noted();
+            return Ok(());
         }
         match label.as_str() {
             "Add point or remove" => match self.sway_point_refusal(d > 0) {

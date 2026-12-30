@@ -35,6 +35,8 @@ struct Written<'a> {
     tap: &'a Option<crate::audio::plugins::Tap>,
     #[serde(skip_serializing_if = "str::is_empty")]
     name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tuning: &'a Option<volts::tuning::Tuning>,
 }
 impl Serialize for Module {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
@@ -66,6 +68,7 @@ impl Serialize for Module {
             port: &self.port,
             tap: &self.tap,
             name: &self.name,
+            tuning: &self.tuning,
         }
         .serialize(s)
     }
@@ -95,6 +98,8 @@ pub(super) struct Stored {
     tap: Option<crate::audio::plugins::Tap>,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    tuning: Option<volts::tuning::Tuning>,
 }
 impl From<Stored> for Module {
     fn from(s: Stored) -> Self {
@@ -122,6 +127,7 @@ impl From<Stored> for Module {
             port: s.port,
             tap: s.tap,
             name: s.name,
+            tuning: s.tuning,
         }
     }
 }

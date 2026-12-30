@@ -83,6 +83,9 @@ pub struct Port {
     pub jack: Jack,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The user says that it passes voltages that stand still.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dc: bool,
 }
 /// One side of a device. Channels that nobody has touched are pairs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +122,7 @@ impl Side {
                         false => Jack::Mono(at as u8),
                     },
                     name: String::new(),
+                    dc: false,
                 },
             };
             at = port.jack.last() + 1;
@@ -168,10 +172,29 @@ impl Side {
     }
     pub fn rename(&mut self, jack: Jack, name: &str) {
         if jack.valid() {
+            let dc = self.dc(jack);
             self.put(Port {
                 jack,
                 name: clean(name),
+                dc,
             });
+        }
+    }
+    /// Whether all of its channels are DC-coupled, as the user says.
+    pub fn dc(&self, jack: Jack) -> bool {
+        let marked = |c| self.0.iter().any(|p| p.dc && p.jack.covers(c));
+        (jack.first()..=jack.last()).all(marked)
+    }
+    /// Note whether a port is DC-coupled.
+    pub fn mark(&mut self, jack: Jack, dc: bool) {
+        match self.0.iter_mut().find(|p| p.jack == jack) {
+            Some(p) => p.dc = dc,
+            None if dc && jack.valid() => self.put(Port {
+                jack,
+                name: String::new(),
+                dc,
+            }),
+            None => {}
         }
     }
     /// Make two single ports out of a pair.
@@ -179,6 +202,7 @@ impl Side {
         let Jack::Pair(n) = jack else { return };
         let name = self.0.iter().find(|p| p.jack == jack);
         let name = name.map(|p| p.name.clone()).unwrap_or_default();
+        let dc = self.dc(jack);
         for (c, side) in [(n, "L"), (n + 1, "R")] {
             let name = match name.is_empty() {
                 true => String::new(),
@@ -187,6 +211,7 @@ impl Side {
             self.put(Port {
                 jack: Jack::Mono(c),
                 name,
+                dc,
             });
         }
     }
@@ -196,7 +221,7 @@ impl Side {
         if jack.width() == 2 || !pair.there(channels) || !pair.valid() {
             return false;
         }
-        let was = self.0.clone();
+        let (was, dc) = (self.0.clone(), self.dc(pair));
         let find = |c: usize| was.iter().find(|p| p.jack == Jack::Mono(c as u8));
         let name = find(jack.first()).map(|p| p.name.clone());
         let name = name.unwrap_or_default();
@@ -213,7 +238,11 @@ impl Side {
         if let Some(p) = cut.cloned() {
             self.split(p.jack);
         }
-        self.put(Port { jack: pair, name });
+        self.put(Port {
+            jack: pair,
+            name,
+            dc,
+        });
         true
     }
     pub fn is_empty(&self) -> bool {
@@ -265,6 +294,27 @@ mod tests {
         // On a smaller device a pair may be cut in half.
         assert_eq!(jacks(&side, 2), [Mono(0), Mono(1)]);
         assert_eq!(side.all(64).last().map(|p| p.jack), Some(Pair(62)));
+    }
+
+    #[test]
+    fn a_port_that_passes_voltages_stays_marked() {
+        use Jack::{Mono, Pair};
+        let mut side = Side::default();
+        side.mark(Pair(2), true);
+        assert!(side.dc(Pair(2)) && side.dc(Mono(3)) && !side.dc(Pair(3)));
+        side.rename(Pair(2), "Gear");
+        side.split(Pair(2));
+        assert!(side.dc(Mono(2)) && side.dc(Mono(3)));
+        assert_eq!(side.name(Mono(2)), "Gear L");
+        side.mark(Mono(3), false);
+        assert!(side.join(Mono(2), 8));
+        assert!(!side.dc(Pair(2)) && !side.dc(Mono(2)));
+        // It is kept, and one without a mark is written as it always was.
+        assert!(!serde_json::to_string(&side).unwrap().contains("dc"));
+        side.mark(Pair(2), true);
+        let text = serde_json::to_string(&side).unwrap();
+        let back: Side = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.sane(), side);
     }
 
     #[test]

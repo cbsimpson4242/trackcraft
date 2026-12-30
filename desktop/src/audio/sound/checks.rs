@@ -360,6 +360,7 @@ fn measured_latency_equals_the_stated_one() {
         // of `io` measure them on one.
         Kind::HardwareFx,
         Kind::HardwareSynth,
+        Kind::VoltSynth,
         Kind::Blur,
     ];
     for kind in added().filter(|k| !effects.contains(k)) {

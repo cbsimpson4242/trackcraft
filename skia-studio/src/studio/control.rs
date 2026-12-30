@@ -33,6 +33,11 @@ mod place_tests;
 pub mod places;
 #[path = "control/ports.rs"]
 pub mod ports;
+#[cfg(test)]
+#[path = "control/post_tests.rs"]
+mod post_tests;
+#[path = "control/posts.rs"]
+pub mod posts;
 #[path = "control/profile.rs"]
 pub mod profile;
 #[path = "control/reach.rs"]
@@ -134,6 +139,7 @@ pub struct Control {
     /// What the threads for clock and instruments were told last.
     pub(super) clocked: Vec<String>,
     routed: Vec<((usize, Seat), session::control::Output, u64, u32)>,
+    posted: Vec<(audio::midiout::letters::Sender, u64, u32)>,
     /// Counts openings of each port.
     opened: HashMap<String, u64>,
     /// A port for notes that vanished since this was last looked at.
@@ -167,6 +173,7 @@ impl Default for Control {
             click: false,
             clocked: vec![],
             routed: vec![],
+            posted: vec![],
             opened: HashMap::new(),
             lost: None,
             listen: None,
@@ -210,6 +217,12 @@ fn instruments(
     let spots = audio::io::bay::on_track(track, &t.lane).into_iter();
     let devices = spots.filter_map(|s| Some(((s.way, s.module as u32 + 1), s.notes?)));
     own.into_iter().chain(devices)
+}
+impl Control {
+    /// How often a port was opened so far.
+    pub(super) fn opening(&self, port: &str) -> u64 {
+        self.opened.get(port).copied().unwrap_or(0)
+    }
 }
 impl Studio {
     // ------------------------------------------------------------ settings
@@ -359,7 +372,8 @@ impl Studio {
             |id: &String| !ports.setups.contains_key(id) && ports.known.iter().any(|p| p.id == *id);
         let named = self.now.session.tracks.iter();
         let named = named.enumerate().flat_map(|(i, t)| instruments(i, t));
-        let named: Vec<_> = named.map(|(_, o)| o.port).collect();
+        let own = self.senders().into_iter().filter_map(|s| s.port);
+        let named: Vec<_> = named.map(|(_, o)| o.port).chain(own).collect();
         if let Some(id) = named.into_iter().find(fresh) {
             self.instrument_port(&id);
         }
@@ -385,12 +399,13 @@ impl Studio {
                 latency,
             });
         }
-        if want == control.routed {
+        let (posted, posts) = self.posts();
+        if want == control.routed && posted == control.posted {
             return;
         }
         let fresh = !self.control.external.running();
-        self.control.routed = want;
-        self.control.external.routes(routes);
+        (self.control.routed, self.control.posted) = (want, posted);
+        self.control.external.routes(routes, posts);
         if let Some(p) = self.play.as_ref().filter(|_| fresh) {
             self.control.external.play(p.clock());
         }

@@ -324,7 +324,9 @@ impl Scene<'_> {
             key.stand(self.key.wrapping_add(m.from));
         }
         self.rack.notes.stand(self.notes + m.from as u64);
-        Cue::new(self.rack.key.as_deref(), &self.rack.notes)
+        self.rack.past.pos = m.pos;
+        let late = self.rack.late + self.rack.held.frames();
+        Cue::new(self.rack.key.as_deref(), &self.rack.notes).along(&self.rack.past, late)
     }
     /// One device after another over the whole block.
     pub fn chain(&mut self, list: &mut [Proc], buf: &mut [f32], depth: usize) -> Result<()> {

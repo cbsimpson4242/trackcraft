@@ -5,6 +5,7 @@
 //! the file format. New modules go to the end of their family, and new ports
 //! and settings to the end of their list.
 use super::spec::{choice, lin, log, Spec, Unit::*};
+use crate::audio::io::{ports::MOST, Jack};
 
 /// What a port carries. Only for colours and hints, as any output reaches any
 /// input.
@@ -199,6 +200,14 @@ pub const RELATIONS: &[&str] = &["Above", "At least", "Below", "At most", "Equal
 const NOTE_PITCH: Port = pitch("Pitch").or(Normal::Pitch);
 const NOTE_GATE: Port = gate("Gate").or(Normal::Gate);
 const NOTE_TRIGGER: Port = gate("Trigger").or(Normal::Gate);
+const SCALE: Spec = choice("Scale", &["Octaves", "Hertz"]);
+/// Volts at full range.
+const FULL: Spec = lin("Full scale", 1., 20., 10., Number);
+const BASE: Spec = lin("Base key", 0., 127., 36., Key);
+const TUNED: Spec = lin("Tune", -100., 100., 0., Cents);
+const VOLTS_TO: Spec = lin("Output", 0., MOST as f32, 0., Port);
+const VOLTS_FROM: Spec = lin("Input", 0., MOST as f32, 0., Port);
+const VOLTS_SMOOTH: Spec = log("Smooth", 0.05, 5000., 0.05, Ms);
 const LEVEL_IN: Port = ctl("Level").or(Normal::Fixed(1.));
 const AUDIO: Port = audio("Audio");
 
@@ -1828,6 +1837,36 @@ kinds! {
             lin("Gain", -24., 24., 6., Db),
             choice("Type", super::run::sixteen::TYPES)
         ];
+
+    // ------------------------------------------- gear outside, see `gear`
+    GearIn "Hardware in" Io "Sound from an input of the audio device"
+        [] [AUDIO] [lin("Input", 0., Jack::CODES, 0., Port), lin("Gain", -60., 24., 0., Db)];
+    GearOut "Hardware out" Io "Plays to outputs of the audio device, beside the mix"
+        [AUDIO, LEVEL_IN] []
+        [lin("Output", 0., Jack::CODES, 0., Port), lin("Gain", -60., 24., 0., Db)];
+    VoltsIn "Voltage in" Io "A voltage at an input of the audio device, 1 at full range"
+        [] [ctl("Out")]
+        [
+            VOLTS_FROM,
+            lin("Gain", -16., 16., 1., Number),
+            lin("Offset", -1., 1., 0., Percent),
+            VOLTS_SMOOTH
+        ];
+    VoltsOut "Voltage out" Io "A value as a voltage at an output that nobody hears"
+        [ctl("In").or(Normal::Param(1))] []
+        [
+            VOLTS_TO,
+            lin("Value", -1., 1., 0., Percent),
+            lin("Range", 0., 1., 0.5, Percent),
+            lin("Offset", -1., 1., 0., Percent),
+            VOLTS_SMOOTH
+        ];
+    PitchVoltsIn "Pitch CV in" Io "A voltage from a keyboard or a sequencer as a pitch"
+        [] [pitch("Pitch")]
+        [VOLTS_FROM, SCALE, FULL, BASE, TUNED, VOLTS_SMOOTH];
+    PitchVoltsOut "Pitch CV out" Io "A pitch as the voltage that an oscillator outside needs"
+        [pitch("Pitch")] []
+        [VOLTS_TO, SCALE, FULL, BASE, TUNED, lin("Stretch", 0.9, 1.1, 1., Number)];
 }
 
 impl Kind {
@@ -1927,7 +1966,7 @@ impl Kind {
                 | Kind::ToggleIn
                 | Kind::ToggleOut
                 | Kind::SharedPhase
-        )
+        ) || self.gear()
     }
     /// Reads the played note without any input that could replace it.
     pub(super) fn voice(self) -> bool {
@@ -1983,6 +2022,8 @@ impl Kind {
                 | Kind::Phaser
                 | Kind::FreqShift
                 | Kind::SideGains
+                | Kind::GearIn
+                | Kind::GearOut
                 // Where the signal comes from decides, see `Engine::new`.
                 | Kind::Return
         )
@@ -2042,7 +2083,8 @@ impl Kind {
     /// a loop or a sidechain listens to, and how many sides there are. It only
     /// takes effect when the patch is prepared.
     pub fn settled(self, param: usize) -> bool {
-        self.keys() == Some(param)
+        self.gear() && param == super::gear::PORT
+            || self.keys() == Some(param)
             || self.choir() == Some(param)
             || matches!(
                 (self, param),

@@ -42,6 +42,8 @@ pub enum What {
     Bounces,
     /// Name of an input or an output of the audio device.
     Port(bool, audio::io::Jack),
+    /// Name of the calibration of a device, by the place of its chain.
+    Tuning((audio::automation::Owner, session::rig::Way), u16),
     /// The user's own folder for presets, and another one for the browser.
     LibraryFolder,
     MoreFolder,
@@ -207,6 +209,7 @@ impl Studio {
             What::CodeStart => self.code_start_typed(text),
             What::Bounces => self.bounce_folder_set(text),
             What::Port(input, jack) => self.port_named(*input, *jack, text),
+            What::Tuning(place, id) => self.tuning_named(*place, *id, text),
             What::LibraryFolder => self.library_choose(text),
             What::MoreFolder => self.folder_add(text),
             What::Creator => self.creator_set(text),

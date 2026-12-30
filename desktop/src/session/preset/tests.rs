@@ -144,7 +144,7 @@ fn every_sound_device_comes_back_with_every_setting() {
             let x = s.min + (s.max - s.min) * chance(n * 100 + k);
             *v = if s.steps() > 0 { x.round() } else { x };
             // Channels of this machine stay here. Ports have a test of their own.
-            if audio::io::bay::hardware(kind) && ["Send to", "Return"].contains(&s.name) {
+            if s.unit == audio::sound::Unit::Jack {
                 *v = Jack::code(None);
             }
         }
@@ -468,7 +468,8 @@ fn patches_come_back_with_every_sort_of_module() {
                     .find(|x| s.accepts(*x))
                     .unwrap_or(s.default);
             }
-            if kind == modular::Kind::Sidechain {
+            // Neither other tracks nor connectors are in a preset.
+            if kind == modular::Kind::Sidechain || kind.gear() {
                 node.params[0] = 0.;
             }
             p.add(node).unwrap();
@@ -500,6 +501,10 @@ fn routed(kind: modulation::Kind, n: usize) -> Session {
     for (k, (v, s)) in m.params.iter_mut().zip(kind.specs()).enumerate() {
         let x = s.min + (s.max - s.min) * chance(n * 77 + k);
         *v = if s.steps() > 0 { x.round() } else { x };
+        if s.unit == audio::sound::Unit::Jack {
+            // Which input it is stays on this computer.
+            *v = 0.;
+        }
     }
     let m = l.modulation.add(m).unwrap();
     let to = Param::Module {
@@ -1524,11 +1529,66 @@ fn ports_are_found_by_the_names_that_the_user_gave_them() {
     assert_eq!(l.record.input, takes::Input::default());
     let all = hardware(&l.sound);
     assert_eq!(jack(all[1], "Return"), None);
+    // The channels of a voltage clock are kept the same way.
+    let mut outputs = Side::default();
+    outputs.rename(Jack::Pair(6), "Gear");
+    outputs.rename(Jack::Mono(9), "Gate");
+    let mut clock = Module::new(Dev::VoltClock);
+    for (name, n) in [("Clock to", 7), ("Run to", 11), ("Reset to", 9)] {
+        let at = place(&clock, name);
+        clock.params[at] = Jack::code(Some(Jack::Mono(n)));
+    }
+    let mut t = with(tone(0.2));
+    t.tracks[0].lane.sound.modules = vec![clock];
+    t.tracks[0].lane.sound.enabled = true;
+    let mut c = Content::Track(Box::new(TrackSound::of(&t, 0).unwrap()));
+    c.name_ports(&Side::default(), &outputs);
+    let clock = |c: &Content| c.rack().unwrap().sound.modules[0].clone();
+    assert!(clock(&c).params[8..11].iter().all(|x| *x == 0.));
+    let mut c = through(&c);
+    c.find_ports(&Side::default(), &outputs);
+    assert_eq!(jack(&clock(&c), "Clock to"), Some(Jack::Mono(7)));
+    assert_eq!(jack(&clock(&c), "Run to"), None);
+    assert_eq!(jack(&clock(&c), "Reset to"), Some(Jack::Mono(9)));
     // Ports without a name leave no trace, not even a number.
     let mut c = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
     c.name_ports(&Side::default(), &Side::default());
     unplugged(&c);
     assert!(c.rack().unwrap().ports.is_empty());
+}
+/// A table of volts belongs to the gear that it was measured on. A preset has
+/// its name alone, and no input for a voltage that comes in.
+#[test]
+fn a_calibration_is_found_again_by_its_name() {
+    use audio::{modulation, sound::volts::tuning::Tuning};
+    let table = Tuning {
+        name: "Low one".into(),
+        points: vec![[0., 0.123_456], [5., 5.25]],
+    };
+    let mut s = with(tone(0.2));
+    let mut m = Module::new(Dev::VoltSynth);
+    m.tuning = Some(table.clone());
+    let l = &mut s.tracks[0].lane;
+    (l.sound.modules, l.sound.enabled) = (vec![m], true);
+    let input = [("Input", Jack::code(Some(Jack::Mono(3))))];
+    let home = modulation::Home::Track;
+    let gauge = modulation::Modulator::new(modulation::Kind::VoltIn, home).with(&input);
+    let id = l.modulation.add(gauge).unwrap();
+    let mut c = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
+    c.name_ports(&Side::default(), &Side::default());
+    let mut c = through(&c);
+    let tuning = |c: &Content| c.rack().unwrap().sound.modules[0].tuning.clone().unwrap();
+    assert_eq!((&*tuning(&c).name, tuning(&c).points.len()), ("Low one", 0));
+    let gauge = c.rack().unwrap().modulation.get(id).unwrap().clone();
+    assert_eq!(gauge.param(modulation::volts::INPUT), 0.);
+    let other = Tuning {
+        name: "Another".into(),
+        ..table.clone()
+    };
+    c.find_tunings(std::slice::from_ref(&other));
+    assert!(tuning(&c).points.is_empty());
+    c.find_tunings(&[other, table.clone()]);
+    assert_eq!(tuning(&c), table);
 }
 #[test]
 fn a_project_with_a_preset_in_it_needs_no_other_file() {
@@ -1833,4 +1893,56 @@ fn a_track_preset_of_the_first_build_with_presets_loads_unchanged() {
     assert_eq!(hardware(&l.sound).len(), 2);
     same_settings(&old, &now, "old file");
     same_sound(&old, &now, "old file");
+}
+/// The modules of a patch follow the rule of the devices.
+#[test]
+fn a_patch_keeps_the_names_of_its_ports_and_no_channels() {
+    use audio::{
+        modular::{Kind as Unit, Node, Patch},
+        sound::volts::tuning::Tuning,
+    };
+    let (mut inputs, mut outputs) = (Side::default(), Side::default());
+    inputs.rename(Jack::Mono(2), "From the case");
+    outputs.rename(Jack::Mono(5), "To the case");
+    let table = Tuning {
+        name: "Low one".into(),
+        points: vec![[0., 0.1], [5., 5.25]],
+    };
+    let mut p = Patch {
+        enabled: true,
+        ..Default::default()
+    };
+    let at = [
+        (Unit::VoltsIn, Jack::Mono(2)),
+        (Unit::PitchVoltsOut, Jack::Mono(5)),
+        (Unit::VoltsOut, Jack::Mono(7)),
+    ];
+    for (kind, jack) in at {
+        let mut n = Node::new(kind);
+        n.params[0] = Jack::code(Some(jack));
+        p.add(n).unwrap();
+    }
+    p.nodes[1].tuning = Some(table.clone());
+    let mut s = with(tone(0.2));
+    s.tracks[0].lane.modular = p.clone();
+    let mut c = Content::Track(Box::new(TrackSound::of(&s, 0).unwrap()));
+    c.name_ports(&inputs, &outputs);
+    let kept = through(&c);
+    let patch = |c: &Content| c.rack().unwrap().modular.clone();
+    let codes = |c: &Content| -> Vec<f32> { patch(c).nodes.iter().map(|n| n.params[0]).collect() };
+    assert_eq!(codes(&kept), [0.; 3]);
+    let kept_table = patch(&kept).nodes[1].tuning.clone().unwrap();
+    assert_eq!((&*kept_table.name, kept_table.points.len()), ("Low one", 0));
+    // Where those names are, so are the ports. The one without a name is open.
+    let (mut here, mut there) = (Side::default(), Side::default());
+    here.rename(Jack::Mono(0), "From the case");
+    there.rename(Jack::Mono(3), "To the case");
+    let mut found = kept.clone();
+    found.find_ports(&here, &there);
+    found.find_tunings(std::slice::from_ref(&table));
+    assert_eq!(codes(&found), [1., 4., 0.]);
+    assert_eq!(patch(&found).nodes[1].tuning, Some(table));
+    let mut lost = kept;
+    lost.find_ports(&Side::default(), &Side::default());
+    assert_eq!(codes(&lost), [0.; 3]);
 }

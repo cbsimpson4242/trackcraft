@@ -537,6 +537,7 @@ fn device(r: &mut Rows) {
         ("go.audio-monitors", "Audio page: monitors", "Two pairs of speakers, headphones and the outputs for previews", Face::Monitors),
         ("go.audio-connectors", "Audio page: connectors", "Name the inputs and outputs of the device and put them together", Face::Connectors),
         ("go.audio-hardware", "Audio page: hardware", "Measure a round trip, and play a song with hardware once in real time", Face::Hardware),
+        ("go.audio-used", "Audio page: in use", "Which speakers, tracks, devices and modules use a connector, where two clash, and the offsets of clocks", Face::Used),
         ("go.audio-missing", "Audio page: missing routes", "What the project asks for and this device does not have", Face::Missing),
     ] {
         r.add(id, &[], name, about, Call(match face {
@@ -544,6 +545,7 @@ fn device(r: &mut Rows) {
             Face::Monitors => |a| a.open_face(Face::Monitors),
             Face::Connectors => |a| a.open_face(Face::Connectors),
             Face::Hardware => |a| a.open_face(Face::Hardware),
+            Face::Used => |a| a.open_face(Face::Used),
             Face::Missing => |a| a.open_face(Face::Missing),
         }))
             .when(|a| a.capturing().then_some(TAKING));

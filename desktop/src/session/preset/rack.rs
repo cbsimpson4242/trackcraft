@@ -7,7 +7,7 @@
 //! have them as chains of nodes in `inside`. Splits do so today.
 use super::{
     named,
-    ports::Ports,
+    ports::{self, Ports},
     rig::{self, Rigged},
     wire, Media,
 };
@@ -483,10 +483,15 @@ impl Rack {
         self.notes.relisten(|_| 0);
         hosted::taps_mut(&mut self.sound, &mut |t| *t = None);
         rig::wired(self, &mut |_, m| rig::unplug(m));
+        rig::patched(self, &mut |_, p| ports::loosen(p));
         let still = |all: &mut Modulators| {
             for m in &mut all.list {
                 m.port.clear();
                 m.key = 0;
+                if m.kind == crate::audio::modulation::Kind::VoltIn {
+                    // Which input it is says nothing on another computer.
+                    m.params[crate::audio::modulation::volts::INPUT] = 0.;
+                }
             }
         };
         still(&mut self.modulation);

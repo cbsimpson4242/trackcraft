@@ -45,8 +45,8 @@ A single long chain of devices cannot be shared between cores, so one heavy trac
 
 # page.audio
 title: Audio page
-see: page.audio-device, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-missing, guide.audio-hardware, page.settings
-Everything about the audio device and its connectors, in five parts. “Page” goes through them: the device, the monitors, the connectors, hardware outside of the computer, and the routes that are missing.
+see: page.audio-device, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, guide.audio-hardware, page.settings
+Everything about the audio device and its connectors, in six parts. “Page” goes through them: the device, the monitors, the connectors, hardware outside of the computer, what is in use, and the routes that are missing.
 The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
 If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
 ! go.audio
@@ -79,6 +79,7 @@ The inputs and outputs of the device as you want to see them everywhere in the p
 Choose a port in the list, then give it a name such as Singer or Synth. A right click on the port, or <focus.lower>, asks for the name at once, and an empty text takes the name away. Names are up to 24 letters long.
 Two channels that follow each other make a stereo port, until “Width” splits them into two single ones. The same control puts them together again. Tracks that use a port keep its channel, so renaming it breaks nothing.
 While the inputs are on show, their rows show the level that arrives. This is the easiest way to find out which socket a cable is in.
+“DC-coupled” is a note of yours: the port passes a voltage that stands still, as a [device.VoltSynth|control voltage] needs. Look it up in the manual of the audio device, because the program cannot find out. The note is kept for the device. It changes no sound, but it is shown wherever an output or an input for a voltage is chosen.
 ! go.audio-connectors
 
 # page.audio-hardware
@@ -90,6 +91,16 @@ Connect the two ports with a cable, choose them under “Plays on” and “Come
 ## Songs with hardware
 An effect or an instrument outside of the computer cannot play faster than it does. That is why the song is played once from start to end, and what comes back is kept until the project changes. <file.export-live> then exports the master, and the other two write stems or turn the selected track into audio. A [page.bounce|bounce] asks for the pass by itself if it needs one. Do not change the project during the pass; <transport.play> ends it early.
 ! go.audio-hardware audio.measure file.export-live file.stems-live track.bounce-live
+
+# page.audio-used
+title: Connectors in use
+see: page.audio, page.audio-connectors, device.VoltClock, device.VoltSynth, device.MidiClock
+Everything in the project that plays to an output of the device or listens to an input: speakers, tracks, buses, devices for hardware, voltages, and the modules of patches. What is switched off uses nothing and is not listed.
+Sounds may share an output, and any number may listen to one input. A voltage needs its output for itself, because it could harm speakers and would be wrong with a sound on top of it. Where one is chosen, an output that is taken is passed over, with the reason below. A project may still bring such a clash along, for example after a device was duplicated. Then what is heard keeps the output, and of two voltages the first one does. The other is silent, stands at the top here, and says who is in its way.
+Click a row to go to what it is about. A right click, or <focus.lower>, takes the connector away from it: a track goes back to the master, and a device has none. Undo brings it back.
+## Offsets of clocks
+Every device that sends a clock is listed with its port and its offset, in steps of a millisecond. More than zero is later. Less than zero is earlier, and for that the sound is held back a little. So gear that reacts slowly gets a clock of its own that is ahead.
+! go.audio-used
 
 # page.audio-missing
 title: Missing routes

@@ -5,8 +5,8 @@
 //! they have. `Rows` says where those are, so that pages and keys treat them
 //! all alike.
 use super::{
-    bend, count, share, time, Input, Kind, Modulator, BOTH, CLOCK, LEAST, LENGTH, LENGTHS, NUMBERS,
-    ONE, RATE, SHAPES, SIXTEENTH, STAGES, STAGE_EACH, STAGE_HEAD, START, STEPS, STEP_HEAD,
+    bend, count, share, time, volts, Input, Kind, Modulator, BOTH, CLOCK, LEAST, LENGTH, LENGTHS,
+    NUMBERS, ONE, RATE, SHAPES, SIXTEENTH, STAGES, STAGE_EACH, STAGE_HEAD, START, STEPS, STEP_HEAD,
 };
 use crate::audio::sound::{lin, log, pick, Spec, Unit};
 
@@ -529,7 +529,13 @@ impl Kind {
     pub fn whole(self) -> bool {
         matches!(
             self,
-            Kind::Follower | Kind::Cue | Kind::Signal | Kind::Global | Kind::Song | Kind::Offered
+            Kind::Follower
+                | Kind::Cue
+                | Kind::Signal
+                | Kind::Global
+                | Kind::Song
+                | Kind::Offered
+                | Kind::VoltIn
         )
     }
     /// Another track can be chosen for it to listen to.
@@ -652,6 +658,11 @@ impl Kind {
                 "A value of its own for each stacked voice",
                 STACKED,
             ),
+            Kind::VoltIn => (
+                "Voltage in",
+                "What gear sends to an input of the audio device",
+                volts::SPECS,
+            ),
             _ => return None,
         })
     }
@@ -746,6 +757,7 @@ impl Modulator {
             Kind::Swung => two(8),
             Kind::Ramp => two(9),
             Kind::Count => two(4),
+            Kind::VoltIn => two(1),
             Kind::Reshape | Kind::Song => two(3),
             Kind::Signal => two(4),
             Kind::Vibrato | Kind::Blend | Kind::Sets | Kind::Pitches => true,

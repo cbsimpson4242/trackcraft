@@ -129,6 +129,8 @@ pub mod roll;
 mod routing;
 #[path = "studio/saving.rs"]
 mod saving;
+#[path = "studio/senders.rs"]
+mod senders;
 #[path = "studio/settings.rs"]
 pub mod settings;
 #[cfg(test)]
@@ -148,6 +150,8 @@ mod timeline;
 mod tracks;
 #[path = "studio/plug_windows.rs"]
 pub mod plug_windows;
+#[path = "studio/volts.rs"]
+mod volts;
 #[path = "studio/windows.rs"]
 pub mod windows;
 #[path = "studio/wires.rs"]

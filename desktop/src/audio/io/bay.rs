@@ -43,23 +43,41 @@ pub const BLOCKS: usize = 1536;
 pub const LOW: usize = 1024;
 const RING: usize = (HEAD + LATEST + 4 * BLOCK).next_power_of_two();
 
+/// What has a connector of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Seat {
+    /// A device in a chain.
+    #[default]
+    Device,
+    /// A modulator that reads a voltage.
+    Modulator,
+    /// A module of a patch.
+    Node,
+}
 /// A hardware device somewhere in a project.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     pub owner: Owner,
     /// The way to its chain, in the instrument containers of a track.
     pub way: Way,
+    /// What it is, and its lasting address there.
+    pub seat: Seat,
     pub module: u16,
     /// Where it sends its input, if it does.
     pub to: Option<Jack>,
     pub from: Option<Jack>,
     /// Frames of the timeline from a send to its return.
     pub late: usize,
+    /// Frames that it is late with what comes back.
+    lead: usize,
     /// Where the notes of its track go.
     pub notes: Option<Output>,
 }
 pub fn hardware(kind: Kind) -> bool {
-    matches!(kind, Kind::HardwareFx | Kind::HardwareSynth)
+    matches!(
+        kind,
+        Kind::HardwareFx | Kind::HardwareSynth | Kind::VoltSynth
+    )
 }
 /// Position of a setting that both kinds have.
 fn setting(m: &Module, name: &str) -> f32 {
@@ -73,71 +91,162 @@ impl Spot {
             channel: (setting(m, "Channel").round() as u8).clamp(1, 16) - 1,
             ..Output::default()
         });
+        let late = setting(m, "Delay").round().max(0.) as usize;
         Self {
             owner,
             way,
+            seat: Seat::Device,
             module: m.id,
             to: Jack::of_code(setting(m, "Send to")),
             from: Jack::of_code(setting(m, "Return")),
-            late: setting(m, "Delay").round().max(0.) as usize,
+            late,
+            lead: latency(late),
             notes,
         }
+    }
+}
+/// Those among some modulators that read a voltage.
+fn gauges(all: &mut Vec<Spot>, owner: Owner, way: Way, list: &modulation::Modulators) {
+    let mine = list.list.iter().filter(|m| m.on);
+    for m in mine.filter(|m| m.kind == modulation::Kind::VoltIn) {
+        all.push(Spot {
+            owner,
+            way,
+            seat: Seat::Modulator,
+            module: m.id,
+            to: None,
+            from: Jack::of_code(m.param(modulation::volts::INPUT)),
+            late: 0,
+            lead: latency(0),
+            notes: None,
+        });
     }
 }
 /// Switch the hardware of a track off, for a copy that plays by itself.
 pub fn silence(lane: &mut session::Lane) {
     fn walk(list: &mut [Module]) {
         for m in list {
-            m.on &= !hardware(m.kind);
+            m.on &= !hardware(m.kind) && !volts::sends(m.kind);
             m.chains.iter_mut().for_each(|c| walk(c));
         }
     }
-    lane.lanes_mut(&mut |l| walk(&mut l.sound.modules));
+    lane.lanes_mut(&mut |l| {
+        walk(&mut l.sound.modules);
+        for m in &mut l.modulation.list {
+            m.on &= m.kind != modulation::Kind::VoltIn;
+        }
+        for n in &mut l.modular.nodes {
+            n.on &= !n.kind.gear();
+        }
+    });
 }
-/// Hardware devices of a patch that are on and not deactivated, wherever they
+/// Goes to every device of a patch that is on and not deactivated, wherever they
 /// are nested. Only these take up connectors.
-pub fn within(owner: Owner, way: Way, patch: &sound::Patch) -> Vec<Spot> {
-    fn walk(owner: Owner, way: Way, list: &[Module], all: &mut Vec<Spot>) {
+type Each<'a> = &'a mut dyn FnMut(Owner, Way, &Module);
+fn patched(owner: Owner, way: Way, patch: &sound::Patch, f: Each) {
+    fn walk(owner: Owner, way: Way, list: &[Module], f: Each) {
         for m in list.iter().filter(|m| m.on && !m.off) {
-            if hardware(m.kind) {
-                all.push(Spot::of(owner, way, m));
-            }
-            m.chains.iter().for_each(|c| walk(owner, way, c, all));
+            f(owner, way, m);
+            m.chains.iter().for_each(|c| walk(owner, way, c, f));
         }
     }
-    let mut all = vec![];
     if patch.enabled {
-        walk(owner, way, &patch.modules, &mut all);
+        walk(owner, way, &patch.modules, f);
     }
-    all
 }
-/// Those of a track, also in the chains of its instrument containers.
-pub fn on_track(track: usize, lane: &session::Lane) -> Vec<Spot> {
-    fn walk(track: usize, way: Way, lane: &session::Lane, all: &mut Vec<Spot>) {
-        all.extend(within(Owner::Track(track), way, &lane.sound));
+/// Goes to every module of a patch that has a connector.
+pub fn nodes(s: &Session, f: &mut dyn FnMut(Owner, Way, &modular::Node, Jack)) {
+    let tracks = s.tracks.iter().enumerate();
+    for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
+        chains(&t.lane, &mut |way, l| {
+            let all = l.modular.connected().filter(|_| !l.rest.patch);
+            all.for_each(|(n, jack)| f(Owner::Track(i), way, n, jack));
+        });
+    }
+}
+/// To those of a track, also in the chains of its instrument containers.
+fn tracked(track: usize, lane: &session::Lane, f: Each) {
+    chains(lane, &mut |way, lane| {
+        patched(Owner::Track(track), way, &lane.sound, f)
+    });
+}
+/// Goes to a track and to every chain of its containers that plays.
+fn chains(lane: &session::Lane, f: &mut dyn FnMut(Way, &session::Lane)) {
+    fn walk(way: Way, lane: &session::Lane, f: &mut dyn FnMut(Way, &session::Lane)) {
+        f(way, lane);
         // An instrument outside plays instead of the container.
         let rig = lane.rig.as_ref().filter(|_| lane.midi.output.is_none());
         let cells = rig.into_iter().filter(|r| r.plays()).flat_map(|r| &r.cells);
         for c in cells.filter(|c| c.plays()) {
-            walk(track, way.then(c.id), &c.lane, all);
+            walk(way.then(c.id), &c.lane, f);
         }
     }
+    walk(Way::default(), lane, f);
+}
+/// To those of a whole project.
+pub fn each(s: &Session, f: Each) {
+    let tracks = s.tracks.iter().enumerate();
+    for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
+        tracked(i, &t.lane, f);
+    }
+    for b in s.routing.buses.iter().filter(|b| !b.off) {
+        patched(Owner::Bus(b.id), Way::default(), &b.effects, f);
+    }
+}
+fn spot(all: &mut Vec<Spot>) -> impl FnMut(Owner, Way, &Module) + '_ {
+    |owner, way, m| {
+        if hardware(m.kind) {
+            all.push(Spot::of(owner, way, m));
+        }
+    }
+}
+/// Hardware devices of a patch.
+pub fn within(owner: Owner, way: Way, patch: &sound::Patch) -> Vec<Spot> {
     let mut all = vec![];
-    walk(track, Way::default(), lane, &mut all);
+    patched(owner, way, patch, &mut spot(&mut all));
     all
 }
-/// Those of a whole project.
+/// Those of a track.
+pub fn on_track(track: usize, lane: &session::Lane) -> Vec<Spot> {
+    let mut all = vec![];
+    tracked(track, lane, &mut spot(&mut all));
+    all
+}
+/// Those of a whole project, and behind them everything else that hears gear.
 pub fn spots(s: &Session) -> Vec<Spot> {
+    let mut all = vec![];
+    each(s, &mut spot(&mut all));
     let tracks = s.tracks.iter().enumerate();
-    let tracks = tracks.filter(|(_, t)| !t.lane.rest.track);
-    let tracks = tracks.flat_map(|(i, t)| on_track(i, &t.lane));
+    for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
+        chains(&t.lane, &mut |way, l| {
+            gauges(&mut all, Owner::Track(i), way, &l.modulation)
+        });
+    }
+    nodes(s, &mut |owner, way, n, jack| {
+        all.extend(n.kind.hears_gear().then(|| Spot {
+            owner,
+            way,
+            seat: Seat::Node,
+            module: n.id,
+            to: None,
+            from: Some(jack),
+            late: 0,
+            lead: latency(0),
+            notes: None,
+        }));
+    });
     let buses = s.routing.buses.iter().filter(|b| !b.off);
-    let buses = buses.flat_map(|b| within(Owner::Bus(b.id), Way::default(), &b.effects));
-    tracks.chain(buses).collect()
+    for b in buses {
+        gauges(&mut all, Owner::Bus(b.id), Way::default(), &b.modulation);
+    }
+    let master = &s.routing.master.modulation;
+    gauges(&mut all, Owner::PROJECT, Way::default(), master);
+    all
 }
 /// What the user calls a track or a bus.
 pub fn name(s: &Session, owner: Owner) -> Option<String> {
     match owner.host() {
+        Owner::PROJECT => Some("The master".into()),
         Owner::Track(i) => s.tracks.get(i).map(|t| t.lane.name.clone()),
         Owner::Bus(id) => s.routing.bus(id).map(|b| b.name.clone()),
         _ => None,
@@ -164,6 +273,12 @@ pub struct Loop {
     /// Frames that its track or bus is late in this mix, but for its devices.
     base: AtomicU64,
     now: Arc<AtomicU64>,
+    /// The block in which a track that only listens went back for a run-up, and
+    /// how far.
+    back_in: AtomicU64,
+    back_by: AtomicU64,
+    /// It has listened up to here.
+    mark: AtomicU64,
     sent: Box<[AtomicU64]>,
     back: Box<[AtomicU64]>,
 }
@@ -183,7 +298,24 @@ impl Loop {
     }
     /// Frames sent before the block that is worked on.
     pub fn now(&self) -> u64 {
-        self.now.load(Relaxed)
+        let now = self.now.load(Relaxed);
+        match self.back_in.load(Relaxed) == now {
+            true => now.wrapping_sub(self.back_by.load(Relaxed)),
+            false => now,
+        }
+    }
+    /// The track is about to make so many frames ahead of its next ones, which
+    /// may be in the middle of a block. What they hear came in before.
+    pub fn run_up(&self, frames: u64) {
+        let now = self.now.load(Relaxed);
+        let part = self.mark.load(Relaxed).wrapping_sub(now);
+        let part = if part < BLOCK as u64 { part } else { 0 };
+        self.back_by.store(frames.wrapping_sub(part), Relaxed);
+        self.back_in.store(now, Relaxed);
+    }
+    /// What only listens has done so up to frame `at`.
+    pub fn heard(&self, at: u64) {
+        self.mark.store(at, Relaxed);
     }
     pub fn send(&self, at: u64, x: Frame) {
         self.sent[at as usize % self.sent.len()].store(pack(x), Relaxed);
@@ -206,6 +338,7 @@ pub fn latency(late: usize) -> usize {
 /// All hardware of one playback.
 pub struct Bay {
     loops: Vec<Arc<Loop>>,
+    pub volts: volts::Volts,
     now: Arc<AtomicU64>,
     origin: Arc<AtomicU64>,
 }
@@ -215,10 +348,13 @@ impl Bay {
         let make = |spot: Spot| {
             let ring = |n: usize| (0..n).map(|_| AtomicU64::new(0)).collect();
             Arc::new(Loop {
-                lead: latency(spot.late) as u64,
+                lead: spot.lead as u64,
                 origin: origin.clone(),
                 base: AtomicU64::new(0),
                 now: now.clone(),
+                back_in: AtomicU64::new(u64::MAX),
+                back_by: AtomicU64::new(0),
+                mark: AtomicU64::new(0),
                 sent: ring(BLOCK * 2),
                 back: ring(RING),
                 spot,
@@ -226,6 +362,7 @@ impl Bay {
         };
         Arc::new(Self {
             loops: spots(s).into_iter().map(make).collect(),
+            volts: volts::Volts::new(s, &now),
             now,
             origin,
         })
@@ -236,9 +373,20 @@ impl Bay {
         self.origin.store(origin, Relaxed);
     }
     pub fn find(&self, owner: Owner, way: Way, module: u16) -> Option<Arc<Loop>> {
+        self.find_at(owner, way, Seat::Device, module)
+    }
+    pub fn find_at(&self, owner: Owner, way: Way, seat: Seat, id: u16) -> Option<Arc<Loop>> {
         let mut all = self.loops.iter();
-        all.find(|l| (l.spot.owner, l.spot.way, l.spot.module) == (owner, way, module))
-            .cloned()
+        all.find(|l| {
+            let s = &l.spot;
+            (s.owner, s.way, s.seat, s.module) == (owner, way, seat, id)
+        })
+        .cloned()
+    }
+    /// What only listens on a track, with its containers.
+    pub fn ears(&self, owner: Owner) -> Vec<Arc<Loop>> {
+        let own = |l: &&Arc<Loop>| l.spot.owner == owner && l.spot.seat != Seat::Device;
+        self.loops.iter().filter(own).cloned().collect()
     }
     /// Whether anything outside is sent notes.
     pub fn plays(&self) -> bool {
@@ -248,7 +396,11 @@ impl Bay {
     pub fn fits(&self, s: &Session) -> bool {
         let same = |(a, b): (&Arc<Loop>, &Spot)| a.spot == *b;
         let all = spots(s);
-        all.len() == self.loops.len() && self.loops.iter().zip(&all).all(same)
+        all.len() == self.loops.len() && self.loops.iter().zip(&all).all(same) && self.volts.fits(s)
+    }
+    /// Whether anything passes through hardware, besides voltages.
+    pub fn sounds(&self) -> bool {
+        !self.loops.is_empty()
     }
     /// The strands that its sends go out on.
     pub fn feeds(&self) -> Vec<Feed> {
@@ -256,6 +408,11 @@ impl Bay {
         for jack in self.loops.iter().filter_map(|l| l.spot.to) {
             if !all.contains(&Feed::Send(jack)) {
                 all.push(Feed::Send(jack));
+            }
+        }
+        for feed in self.volts.feeds() {
+            if !all.contains(&feed) {
+                all.push(feed);
             }
         }
         all
@@ -398,6 +555,7 @@ impl Crane {
     /// Add what was sent to a connector in the last block of `frames`.
     pub fn sent(&self, jack: Jack, frames: usize, out: &mut [Frame]) {
         let from = self.bay.now.load(Relaxed) - frames as u64;
+        self.bay.volts.sounds(jack, from, &mut out[..frames]);
         for l in self.bay.loops.iter().filter(|l| l.spot.to == Some(jack)) {
             for (i, y) in out[..frames].iter_mut().enumerate() {
                 let at = (from + i as u64) as usize % l.sent.len();
@@ -406,6 +564,11 @@ impl Crane {
                 y[1] += x[1];
             }
         }
+    }
+    /// Add the voltages for a connector that belong to the last block.
+    pub fn volts(&self, jack: Jack, frames: usize, out: &mut [Frame]) {
+        let from = self.bay.now.load(Relaxed) - frames as u64;
+        self.bay.volts.take(jack, from, &mut out[..frames]);
     }
     /// Blocks with a return that was not there in time, or not whole.
     pub fn trouble(&self) -> Arc<AtomicU64> {

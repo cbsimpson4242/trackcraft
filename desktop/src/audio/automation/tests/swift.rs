@@ -101,7 +101,10 @@ fn compare(s: &Session, name: &str) -> Result<()> {
     Ok(())
 }
 fn kinds() -> Vec<Kind> {
-    let all = Kind::ALL.into_iter();
+    // Nobody hears a voltage. `io::tests` looks at it where it comes out.
+    let all = Kind::ALL
+        .into_iter()
+        .filter(|k| !crate::audio::io::volts::sends(*k));
     all.filter(|k| rush::sounds(*k).next().is_some()).collect()
 }
 

@@ -5,7 +5,7 @@
 use super::{
     bands, blur, catalog, clipper, colour, contour, dynamics, echoes, eq, filters,
     kit::{choice, on},
-    mids, offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, *,
+    mids, offset, passive, place, rotary, spectral, tones, tools, tracker, vocoder, volts, *,
 };
 
 /// Lowest and highest frequency of every response.
@@ -59,6 +59,8 @@ pub enum Picture {
     Pad { x: f32, y: f32 },
     /// The parts of a split and how many modules each holds.
     Parts(Vec<(String, usize)>),
+    /// Knobs side by side, and nothing for those that do nothing.
+    Bars(Vec<Option<f32>>),
     /// Drawn from the live signal alone.
     Live,
 }
@@ -546,6 +548,35 @@ pub fn picture(m: &Module, bpm: f64, points: usize) -> Picture {
             Picture::Parts(m.chain_names().into_iter().zip(sizes).collect())
         }
         Kind::HardwareFx | Kind::HardwareSynth => Picture::Live,
+        Kind::MidiControl => Picture::Bars(midi_out::control::drawn(p)),
+        Kind::MidiProgram => Picture::Bars(midi_out::program::drawn(p)),
+        Kind::MidiSong => Picture::Bars(midi_out::program::songs(p)),
+        Kind::MidiClock => {
+            let (curve, seconds) = midi_out::clock::drawn(p, bpm, n);
+            Picture::Wave {
+                curves: vec![curve],
+                seconds,
+            }
+        }
+        Kind::VoltClock => {
+            let (curve, seconds) = volts::clock::drawn(p, bpm, n);
+            Picture::Wave {
+                curves: vec![curve],
+                seconds,
+            }
+        }
+        // The pitch from the lowest key to the highest, and the knob from one
+        // end to the other, each with its voltage.
+        Kind::VoltSynth => Picture::Shape {
+            curve: volts::synth::drawn(m, n),
+            other: None,
+            top: 1.,
+        },
+        Kind::VoltOut => Picture::Shape {
+            curve: volts::out::drawn(p, n),
+            other: None,
+            top: 1.,
+        },
         Kind::Blur => {
             let (curve, seconds) = blur::trail(p, n);
             Picture::Decay {
@@ -951,6 +982,10 @@ pub fn idle(m: &Module, n: usize) -> bool {
         Kind::BandSplit => n == 2 && choice(p[3]) == 1,
         Kind::TwoWay => n == 1 && choice(p[2]) == 1,
         Kind::Offset => n == 1 && on(p[2]),
+        Kind::VoltClock => volts::clock::idle(p, n),
+        Kind::VoltSynth => volts::synth::idle(p, n),
+        Kind::MidiControl => midi_out::control::idle(p, n),
+        Kind::MidiProgram => midi_out::program::idle(p, n),
         Kind::Passive => n == 6 && p[5] == 0.,
         Kind::Nudge => (1..4).contains(&n) && n != choice(p[0]) + 1,
         Kind::Comb => n == 2 && choice(p[1]) != 0 || n == 3 && choice(p[1]) == 0,
@@ -1048,6 +1083,10 @@ pub fn telling(m: &Module, count: usize) -> Vec<usize> {
         Kind::Clipper => vec![4, 5, 6],
         Kind::Passive => vec![2, 3, 5],
         Kind::Mids => vec![2, 4, 6],
+        Kind::VoltClock => vec![if choice(m.params[0]) == 0 { 1 } else { 2 }, 3, 8],
+        Kind::VoltSynth => vec![3, 4, 17],
+        Kind::VoltOut => vec![0, 1, 4],
+        Kind::MidiControl => midi_out::control::telling(&m.params),
         Kind::FilterPair => vec![
             filters::HEAD,
             filters::HEAD + 1,
@@ -1073,6 +1112,10 @@ pub fn sets(m: &Module) -> Option<(&'static str, usize, usize, usize)> {
             ("Band", dynamics::FIRST, dynamics::STEP, count)
         }
         Kind::FourTap => ("Tap", 3, 4, 4),
+        Kind::MidiControl => {
+            let (head, each) = (midi_out::control::HEAD, midi_out::control::EACH);
+            ("Knob", head, each, midi_out::control::SLOTS)
+        }
         Kind::Resonator => ("Voice", 8, 2, echoes::VOICES),
         Kind::FilterPair => ("Filter", filters::HEAD, filters::EACH, 2),
         Kind::Contour => {

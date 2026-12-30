@@ -275,6 +275,7 @@ fn every_device_has_a_picture_and_sound_handles() {
                     wanted,
                     room,
                 } => vec![moved, wanted, room],
+                Picture::Bars(all) => all.into_iter().flatten().collect(),
                 Picture::Live => vec![],
             };
             assert!(all.iter().all(|v| v.is_finite()), "{kind:?} {m:?}");
