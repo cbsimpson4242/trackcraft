@@ -103,6 +103,8 @@ mod manners;
 pub mod carried;
 #[path = "studio/mastering.rs"]
 mod mastering;
+#[path = "studio/metronome.rs"]
+mod metronome;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/mix.rs"]

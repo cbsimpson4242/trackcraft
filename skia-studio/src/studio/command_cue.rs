@@ -53,6 +53,18 @@ pub(super) fn cue(r: &mut Rows) {
     r.add("track.side-back", &["Alt+Shift+X"], "Previous crossfader side of track", "The same choices the other way", Call(|a| a.side_here(-1))).when(strips);
 }
 #[rustfmt::skip]
+pub(super) fn metronome(r: &mut Rows) {
+    r.section("Metronome", Context::Global, 0);
+    r.add("click.sound", &[], "Next metronome sound", "Choose what the beats sound like: beep, wood, stick, ping or thump", Call(|a| a.click_sound(1)));
+    r.add("click.first", &[], "Next sound of the first beat", "Give the first beat of a bar another sound, or the same one on a higher pitch", Call(|a| a.click_first(1)));
+    r.add("click.louder", &[], "Metronome louder", "Raise the metronome by a decibel", Call(|a| a.click_louder(1))).repeats();
+    r.add("click.softer", &[], "Metronome softer", "Lower the metronome by a decibel", Call(|a| a.click_louder(-1))).repeats();
+    r.add("click.accents", &[], "Accents of the metronome", "Type which beats of a bar stand out, for the meter at the cursor", Call(|a| a.click_ask()));
+    r.add("click.usual", &[], "Usual accents of the metronome", "Only the first beat stands out again, for the meter at the cursor", Call(|a| a.click_usual()));
+    r.add("file.export-click", &[], "Export click track", "Write the beats of the metronome to a file of its own, with the range and format of the export page", Call(Studio::click_export))
+        .when(|a| a.click_export_refusal());
+}
+#[rustfmt::skip]
 pub(super) fn rest(r: &mut Rows) {
     r.section("Deactivate", Context::Global, 0);
     r.add("rest.track", &["Alt+Shift+D"], "Deactivate track", "Take the selected tracks or bus out of the project's work, or bring them back as they were", Call(Studio::strips_turn_here))

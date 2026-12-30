@@ -421,6 +421,7 @@ fn build(r: &mut Rows) {
     tracks(r);
     newtracks::tracks(r);
     ahead::cue(r);
+    ahead::metronome(r);
     ahead::rest(r);
     ahead::comments(r);
     glass::touch(r);

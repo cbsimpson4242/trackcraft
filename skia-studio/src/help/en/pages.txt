@@ -338,6 +338,11 @@ The cue never gets into an export, a stem, a bounce or a recording of the master
 ## The crossfader
 Give each track or bus side A, side B or neither with <track.side>. “Position” then fades from one side to the other. What is on neither side is always heard. “Curve” chooses constant power, linear, or a sharp cut that keeps both sides at full level over most of the way.
 Unlike the cue, the crossfader is part of the mix. It gets into exports, and it can have a curve on the [page.automation|automation page].
+## How the metronome sounds
+<transport.click> turns the metronome on. “Sound” chooses between five sounds that the program makes itself, and “Volume” sets how loud it is. The first beat of a bar has the same sound on a higher pitch, until “First beat” gives it another one.
+“Accents” says which beats of a bar stand out, for each number of beats on its own. It begins with the meter at the cursor. Choose a “Beat” and then “Its accent”, or click “Whole bar” and type a sign for every beat: 1 for the first sound, + for a strong beat, a point for a plain one and - for silence. In a bar of six, 1.+.+. makes three pairs. A right click brings the usual accents back. The count-in before a recording has the accents as well, but leaves no beat out.
+All of this belongs to the program and not to a project. The metronome is in no export. <file.export-click> writes the beats to a file of their own, exactly as they are heard, for somebody who plays along elsewhere.
+! click.* file.export-click
 ! go.cue cue.*
 ! fade.*
 ! track.side track.side-back
