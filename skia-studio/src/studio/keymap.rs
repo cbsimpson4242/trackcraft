@@ -2,7 +2,8 @@
 //! Key chords and the user's own shortcuts. The registry in `commands.rs` holds
 //! the defaults. This file resolves presses, changes bindings, keeps them in a
 //! small file and writes the key list. Only differences from the defaults are
-//! stored, so new defaults reach people who changed something else.
+//! stored, so new defaults reach people who changed something else. Sets of keys
+//! with a name are in `keymap/sets.rs`.
 use super::commands::{registry, Command, Context, Registry};
 use crate::session;
 use anyhow::{ensure, Context as _, Result};
@@ -18,6 +19,9 @@ pub const SHIFT: u8 = 1;
 pub const CTRL: u8 = 2;
 pub const ALT: u8 = 4;
 pub const ANY: u8 = SHIFT | CTRL | ALT;
+#[path = "keymap/sets.rs"]
+pub mod sets;
+
 const VERSION: u64 = 1;
 const LARGEST: u64 = 1 << 20;
 /// Most keys one action may have.
@@ -249,6 +253,15 @@ pub struct Keymap {
     unsaved: bool,
     /// Keys in force for every action, free of clashes.
     live: Vec<Vec<Chord>>,
+    /// The set in use, which follows every change, and all of them by name.
+    set: Option<String>,
+    shelf: sets::Shelf,
+}
+/// Keys as a file holds them, once they are understood.
+struct Read {
+    own: BTreeMap<String, Vec<Chord>>,
+    stale: Map<String, Value>,
+    bad: usize,
 }
 impl Default for Keymap {
     fn default() -> Self {
@@ -259,6 +272,8 @@ impl Default for Keymap {
             keep: false,
             unsaved: false,
             live: vec![],
+            set: None,
+            shelf: sets::Shelf::default(),
         };
         map.settle();
         map
@@ -289,7 +304,7 @@ impl Keymap {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.own.clear();
                 self.stale.clear();
-                self.keep = false;
+                (self.keep, self.set) = (false, None);
                 return None;
             }
             Ok(m) if m.is_file() && m.len() <= LARGEST => std::fs::read(path).ok(),
@@ -303,7 +318,18 @@ impl Keymap {
                 path.display()
             ));
         };
-        let newer = value.as_ref().and_then(|v| v.get("version")?.as_u64()) != Some(VERSION);
+        let of = |name: &str| value.as_ref().and_then(|v| v.get(name));
+        let newer = of("version").and_then(Value::as_u64) != Some(VERSION);
+        let set = of("set").and_then(Value::as_str);
+        self.set = set.filter(|n| sets::name(n).is_ok()).map(String::from);
+        let read = Self::understand(keys);
+        (self.own, self.stale) = (read.own, read.stale);
+        self.keep = newer || read.bad > 0;
+        let bad = read.bad;
+        (bad > 0).then(|| format!("Skipped {bad} shortcuts that could not be read"))
+    }
+    /// Take from a file whatever this version can use.
+    fn understand(keys: &Map<String, Value>) -> Read {
         let (mut own, mut stale, mut bad) = (BTreeMap::new(), Map::new(), 0);
         for (id, list) in keys {
             let Some(i) = registry().find(id) else {
@@ -328,9 +354,7 @@ impl Keymap {
                 own.insert(id.clone(), chords);
             }
         }
-        (self.own, self.stale) = (own, stale);
-        self.keep = newer || bad > 0;
-        (bad > 0).then(|| format!("Skipped {bad} shortcuts that could not be read"))
+        Read { own, stale, bad }
     }
     /// Work out the keys in force. The user's keys come before defaults, so a
     /// default added by a later version never takes a key away.
@@ -400,15 +424,37 @@ impl Keymap {
             })
         })
     }
-    /// Another action with this key in the same place.
+    /// Other actions with this key in the same place, or in one that works
+    /// together with it.
+    fn rivals(&self, i: usize, chord: Chord) -> impl Iterator<Item = usize> + '_ {
+        let list = &registry().list;
+        let here = list[i].context;
+        let near = move |k: usize| list[k].context == here || joined(here, list[k].context);
+        let all = self.live.iter().enumerate();
+        let found = all.filter(move |(k, keys)| *k != i && keys.contains(&chord) && near(*k));
+        found.map(|x| x.0)
+    }
     fn rival(&self, i: usize, chord: Chord) -> Option<usize> {
-        holder(&self.live, registry(), registry().list[i].context, chord).filter(|n| *n != i)
+        self.rivals(i, chord).next()
+    }
+    /// The key that `other` gets if `i` takes one of its keys.
+    fn spare(&self, i: usize, other: usize) -> Option<Chord> {
+        let c = &registry().list[other];
+        let fits = |k: &Chord| {
+            let free = self.rivals(other, *k).all(|r| r == i);
+            free && refuse(c, *k).or_else(|| muffled(c, *k)).is_none()
+        };
+        self.live[i].iter().copied().find(fits)
+    }
+    /// Whether two actions can give each other their keys.
+    pub fn swaps(&self, i: usize, other: usize) -> bool {
+        self.spare(i, other).is_some()
     }
     /// Give action `i` a key, in place of its others or beside them.
     pub fn bind(&mut self, i: usize, chord: Chord, add: bool, clash: Clash) -> Result<Bound> {
         self.refresh();
         let c = &registry().list[i];
-        if let Some(why) = refuse(c, chord) {
+        if let Some(why) = refuse(c, chord).or_else(|| muffled(c, chord)) {
             anyhow::bail!("{why}");
         }
         let old = self.live[i].clone();
@@ -416,30 +462,31 @@ impl Keymap {
             !add || old.contains(&chord) || old.len() < MOST,
             "An action has at most {MOST} keys"
         );
-        if let Some(other) = self.rival(i, chord) {
+        // The row of modulators can meet the same key on several pages.
+        while let Some(other) = self.rival(i, chord) {
             if clash == Clash::Ask {
                 return Ok(Bound::Taken(other));
             }
             let mut theirs = self.live[other].clone();
             let at = theirs.iter().position(|k| *k == chord);
             // Adding a key gives none up, so there is nothing to hand over.
-            let spare = old
-                .iter()
-                .copied()
-                .find(|k| refuse(&registry().list[other], *k).is_none())
-                .filter(|_| clash == Clash::Swap && !add);
-            match (at, spare) {
+            let spare = self.spare(i, other).filter(|_| clash == Clash::Swap && !add);
+            match (at, spare.filter(|k| !theirs.contains(k))) {
                 (Some(at), Some(k)) => theirs[at] = k,
                 (Some(at), None) => drop(theirs.remove(at)),
                 _ => {}
             }
-            self.set(other, theirs);
+            if spare.is_some() {
+                // It leaves here first, or the other could not have it.
+                self.put(i, vec![]);
+            }
+            self.put(other, theirs);
         }
         let mut keys = if add { old } else { vec![] };
         if !keys.contains(&chord) {
             keys.push(chord);
         }
-        self.set(i, keys);
+        self.put(i, keys);
         self.save()?;
         Ok(Bound::Done)
     }
@@ -448,7 +495,7 @@ impl Keymap {
         if let Some(why) = locked(&registry().list[i]) {
             anyhow::bail!("{why}");
         }
-        self.set(i, vec![]);
+        self.put(i, vec![]);
         self.save()
     }
     /// Back to the defaults. A default key that now runs another action needs
@@ -457,28 +504,33 @@ impl Keymap {
         self.refresh();
         let c = &registry().list[i];
         for chord in &c.defaults {
-            let Some(other) = self.rival(i, *chord) else {
-                continue;
-            };
-            if clash == Clash::Ask {
-                return Ok(Bound::Taken(other));
+            while let Some(other) = self.rival(i, *chord) {
+                if clash == Clash::Ask {
+                    return Ok(Bound::Taken(other));
+                }
+                let mut theirs = self.live[other].clone();
+                theirs.retain(|k| k != chord);
+                self.put(other, theirs);
             }
-            let mut theirs = self.live[other].clone();
-            theirs.retain(|k| k != chord);
-            self.set(other, theirs);
         }
         self.own.remove(c.id.as_ref());
         self.settle();
         self.save()?;
         Ok(Bound::Done)
     }
+    /// The keys that the program came with. A set with a name stays as it is,
+    /// and is no longer in use.
     pub fn reset_all(&mut self) -> Result<()> {
         self.refresh();
         self.own.clear();
+        if self.set.take().is_some() {
+            // They are in the set, and still are.
+            self.stale.clear();
+        }
         self.settle();
         self.save()
     }
-    fn set(&mut self, i: usize, keys: Vec<Chord>) {
+    fn put(&mut self, i: usize, keys: Vec<Chord>) {
         self.own.insert(registry().list[i].id.to_string(), keys);
         self.settle();
     }
@@ -487,22 +539,28 @@ impl Keymap {
         if self.unsaved || !self.path.as_ref().is_some_and(|p| p.exists()) {
             return;
         }
-        let was = (self.own.clone(), self.stale.clone());
+        let was = (self.own.clone(), self.stale.clone(), self.set.clone());
         if self.read().is_some() {
             // Unreadable now, but this window still knows good keys.
-            (self.own, self.stale) = (was.0, was.1);
+            (self.own, self.stale, self.set) = was;
         }
         self.settle();
     }
-    fn save(&mut self) -> Result<()> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
+    /// The keys as a file holds them.
+    fn written(&self) -> Map<String, Value> {
         let mut keys = self.stale.clone();
         for (id, chords) in &self.own {
             let list: Vec<_> = chords.iter().map(Chord::to_string).collect();
             keys.insert(id.clone(), json!(list));
         }
+        keys
+    }
+    fn save(&mut self) -> Result<()> {
+        let kept = self.keep_set();
+        let keys = self.written();
+        let Some(path) = &self.path else {
+            return kept;
+        };
         let mut write = || -> Result<()> {
             let dir = path.parent().context("Missing settings folder")?;
             std::fs::create_dir_all(dir)?;
@@ -510,7 +568,10 @@ impl Keymap {
                 std::fs::copy(path, path.with_extension("json.bak"))?;
                 self.keep = false;
             }
-            let data = json!({ "version": VERSION, "keys": keys });
+            let mut data = json!({ "version": VERSION, "keys": keys });
+            if let Some(name) = &self.set {
+                data["set"] = json!(name);
+            }
             session::atomic_file(path, true, |f| Ok(serde_json::to_writer_pretty(f, &data)?))
         };
         let result = write();
@@ -518,7 +579,8 @@ impl Keymap {
         result.with_context(|| {
             let path = path.display();
             format!("Shortcut changed until you close TrackCraft, but not saved in {path}")
-        })
+        })?;
+        kept
     }
     /// The whole key map as a Markdown document.
     pub fn markdown(&self) -> String {
@@ -593,4 +655,45 @@ pub fn refuse(c: &Command, chord: Chord) -> Option<&'static str> {
         }
     }
     None
+}
+/// Pages with the row of modulators below them. Its keys work on all of them,
+/// so none of them may have one of the same.
+pub fn over_modulators(c: Context) -> bool {
+    use super::controls::Sheet as S;
+    use Context as C;
+    match c {
+        C::Mixer | C::Device | C::Devices | C::Tree | C::Canvas => true,
+        C::ZoneMap | C::Sample | C::Drawn | C::Rows => true,
+        C::Sheet(s) => matches!(
+            s,
+            S::NoteFx
+                | S::Instrument
+                | S::Container
+                | S::Detail
+                | S::Midi
+                | S::Remotes
+                | S::TrackMidi
+                | S::Controllers
+                | S::Network
+                | S::Mix
+                | S::Buses
+                | S::Sound
+                | S::Hosted
+                | S::Patch
+                | S::Modulators
+        ),
+        _ => false,
+    }
+}
+/// Two places whose keys work at the same time and must not meet.
+fn joined(a: Context, b: Context) -> bool {
+    let one = |a, b| a == Context::Modulators && over_modulators(b);
+    one(a, b) || one(b, a)
+}
+/// The computer keys that play notes have the letters while they are on, so
+/// whatever is about them would not hear one.
+fn muffled(c: &Command, chord: Chord) -> Option<&'static str> {
+    let plays = matches!(chord.letter(), Some('a'..='z' | ';' | '\''));
+    let hidden = c.id.starts_with("keys.") && plays && chord.mods & (CTRL | ALT) == 0;
+    hidden.then_some("This letter plays a note while the piano is on. Use Ctrl, Alt or a function key")
 }

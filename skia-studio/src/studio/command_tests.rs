@@ -2438,7 +2438,7 @@ fn shortcuts_page_browses_finds_by_key_and_takes_the_pointer() -> Result<()> {
     a.key(chord("Shift+Tab"), false)?;
     assert_eq!(page(&a).focus, BUTTONS.len());
     a.overlay_wheel(-2.);
-    a.overlay_press(Spot::Button(7), 1)?;
+    a.overlay_press(Spot::Button(BUTTONS.len() as u8 - 1), 1)?;
     assert!(!a.overlay());
     Ok(())
 }

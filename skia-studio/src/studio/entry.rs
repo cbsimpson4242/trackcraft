@@ -66,6 +66,8 @@ pub enum What {
     Creator,
     /// Name of a device, by the way to its chain.
     Device(session::rig::Way, nest::tree::Item),
+    /// Name of a set of shortcuts, or its file.
+    KeySet(keysets::Text),
     /// Name of an arrangement of windows. True for another in place of the old.
     Displays(bool),
     /// Network addresses that a controller script may use.
@@ -119,6 +121,8 @@ pub enum Matter {
     EmptyTrash,
     /// New tracks of a kind have no default any more.
     Plain(usize),
+    /// Delete a set of shortcuts.
+    KeySet(String),
 }
 pub struct Ask {
     pub matter: Matter,
@@ -139,6 +143,8 @@ impl Studio {
             | What::LibraryFolder
             | What::MoreFolder
             | What::ProjectFolder => 1024,
+            What::KeySet(keysets::Text::Write | keysets::Text::Read) => 1024,
+            What::KeySet(_) => keymap::sets::LONGEST,
             What::Allowed(_) => 400,
             _ => 80,
         };
@@ -256,6 +262,7 @@ impl Studio {
             What::ProjectFolder => self.start_add_folder(text),
             What::Creator => self.creator_set(text),
             What::Device(way, item) => self.nest_name(*way, *item, text),
+            What::KeySet(what) => self.keysets_typed(*what, text),
             What::Displays(again) => self.profile_named(*again, text),
             What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
             What::Strand(ask) => self.strand_typed(*ask, text),
@@ -319,6 +326,7 @@ impl Studio {
             Matter::Discard(path) => self.discard_answer(&path, n),
             Matter::EmptyTrash => self.trash_answer(n),
             Matter::Plain(k) => self.plain_answer(k, n),
+            Matter::KeySet(name) => self.keysets_answer(&name, n),
             other => self.save_answer(&other, n),
         }
     }

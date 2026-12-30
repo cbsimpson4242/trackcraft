@@ -78,6 +78,8 @@ pub mod inspector;
 mod interchange;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
+#[path = "studio/keysets.rs"]
+pub mod keysets;
 #[cfg(test)]
 #[path = "studio/gear_lanes_tests.rs"]
 mod gear_lanes_tests;

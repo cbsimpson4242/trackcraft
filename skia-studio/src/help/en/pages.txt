@@ -417,6 +417,14 @@ Every action with its keys, by category, and the place to change them. An action
 Choose an action and press <list.accept>, then the new key. If the key is taken, the page says by what and lets you swap, take or leave it. <list.find-key> looks up what a key does. Keys that are changed work at once and are kept with the program’s settings.
 <list.left> and <list.right> go through the categories, and the wheel scrolls them.
 Typing in text fields and moving through lists have fixed keys, so that you can always get out of them.
+## Sets of shortcuts
+<keyset.list>, also the button “Shortcut sets”, lists the keys of the program and every set that you saved. Enter uses one at once, in every window. The set in use stands at the top of the page, with the number of actions whose keys are not those of the program.
+<keyset.save> gives the keys in use a name. From then on the set follows every change that you make. <keyset.copy> makes a second set of them and goes on with that, so the first stays as it is. <keyset.rename> and <keyset.delete> are about the set in use. There is room for up to 64 sets, with names of up to 40 letters.
+<keyset.program> goes back to the keys that the program came with. A set stays in the list. Changed keys without a name are kept as a set called “Own keys” before others take their place. “Reset all” on this page also goes back, but keeps only what has a name.
+## A set as a file
+<keyset.write> writes the keys in use as plain text and never replaces a file. It names the version of the program and has one line for each key, such as transport.play = F13. An action with nothing behind the = has no key, and one that is not there has the keys of the program.
+<keyset.read> checks a file before it takes anything from it. It is refused if one key is there for two actions of the same place, if a page takes a key from the row of modulators below it, if a key of the computer piano would need a letter that plays a note, or if a fixed key is changed. The message names the line, and your keys stay as they are. Actions that this version does not know are left out and counted.
+! keyset.*
 ! help.shortcuts
 ! list.left list.right list.focus-next list.focus-previous list.clear-key list.reset-key list.find-key
 

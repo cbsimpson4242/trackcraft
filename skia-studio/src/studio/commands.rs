@@ -435,6 +435,7 @@ fn build(r: &mut Rows) {
     remotes(r);
     scripts(r);
     keys(r);
+    keysets::register(r);
     hosted(r);
     focus(r);
     help(r);

@@ -248,10 +248,10 @@ fn editor(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, w: f32, h: f32) {
     let (x, y) = (d.px((w - pw) / 2.), d.py((h - ph) / 2.));
     panel(d, x, y, pw, ph);
     d.bold(x + 16., y + 21., 14., "Shortcuts", TEXT);
-    let changed = match map.changes() {
-        0 => "All defaults".into(),
-        1 => "1 changed".into(),
-        n => format!("{n} changed"),
+    let changed = match (map.set(), map.changes()) {
+        (None, 0) => "All defaults".into(),
+        (None, n) => format!("{n} changed"),
+        (Some(name), n) => format!("{name}   •   {n} changed"),
     };
     d.right(x + pw - 16., y + 21., 11., &changed, MID);
 
@@ -413,6 +413,9 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
         Mode::ResetAll { at } => (
             "Reset every shortcut?".into(),
             match map.changes() {
+                _ if map.set().is_some() => {
+                    format!("The set {} stays, and can be chosen again", map.set_name())
+                }
                 1 => "The changed action goes back to its default keys".into(),
                 n => format!("{n} changed actions go back to their default keys"),
             },

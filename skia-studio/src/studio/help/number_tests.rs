@@ -69,6 +69,8 @@ fn said() -> Vec<(&'static str, &'static str, usize)> {
         ("page.audio-connectors", "up to # letters", io::ports::NAME),
         ("panel.comment", "up to # letters", Info::LONGEST),
         ("panel.shortcuts", "up to # keys", keymap::MOST),
+        ("panel.shortcuts", "up to # sets", keymap::sets::MOST_SETS),
+        ("panel.shortcuts", "up to # letters", keymap::sets::LONGEST),
         ("page.mix", "The numbers go up to #", MAX_GROUPS),
         ("page.buses", "up to # buses", MAX_BUSES),
         ("page.buses", "up to # sends", MAX_SENDS),

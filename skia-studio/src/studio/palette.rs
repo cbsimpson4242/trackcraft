@@ -647,7 +647,7 @@ pub enum Mode {
         at: usize,
     },
 }
-pub const BUTTONS: [&str; 8] = [
+pub const BUTTONS: [&str; 9] = [
     "Change key",
     "Add key",
     "Remove keys",
@@ -655,6 +655,7 @@ pub const BUTTONS: [&str; 8] = [
     "Find by key",
     "Reset all",
     "Write key list",
+    "Shortcut sets",
     "Close",
 ];
 const SWAP: &str = "Swap keys";
@@ -692,8 +693,9 @@ impl Editor {
                 command,
                 add: false,
                 chord: Some(_),
+                other,
                 ..
-            } if !map.keys(command).is_empty() => vec![SWAP, TAKE, CANCEL],
+            } if map.swaps(command, other) => vec![SWAP, TAKE, CANCEL],
             Mode::Ask { .. } => vec![TAKE, CANCEL],
             Mode::ResetAll { .. } => vec!["Reset all", CANCEL],
             _ => vec![],
@@ -979,6 +981,11 @@ impl Studio {
                 if let Some(e) = &mut self.desk.editor {
                     e.note = note;
                 }
+            }
+            // The page stays below, with whatever was chosen.
+            7 => {
+                self.desk.map.sets_again();
+                self.palette_open(Scope::KeySets);
             }
             _ => self.desk.editor = None,
         }

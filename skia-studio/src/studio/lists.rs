@@ -40,6 +40,8 @@ pub enum Scope {
     RemoteSettings,
     /// Automation clips in the library.
     Curves,
+    /// Sets of shortcuts, and what can be done with them.
+    KeySets,
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -68,6 +70,7 @@ impl Scope {
             Self::RemoteSettings => "Settings for this knob   •   Enter puts it on one",
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
+            Self::KeySets => "Sets of shortcuts   •   Enter uses one",
         }
     }
     pub fn none(self) -> &'static str {
@@ -197,6 +200,7 @@ impl Studio {
             }
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
             Scope::Devices => self.nest_entries(why),
+            Scope::KeySets => self.keysets_entries(),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_entries(scope, why)
@@ -221,6 +225,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
             Scope::Devices => self.nest_start(),
             Scope::Displays => self.window_entry_start(),
+            Scope::KeySets => self.keysets_start(),
             Scope::Remotes | Scope::RemoteSettings => self.remote_entry_start(scope),
             _ => 0,
         }
@@ -276,6 +281,7 @@ impl Studio {
             Scope::Curves => self.blocks_load(name),
             Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
             Scope::Devices => self.nest_run(n),
+            Scope::KeySets => self.keysets_run(n, name),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
                 self.plugs_run(scope, n, name)
