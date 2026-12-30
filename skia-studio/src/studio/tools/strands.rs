@@ -160,7 +160,8 @@ impl Studio {
         let (a, b) = l.mark.context(NO_TIME)?;
         // Automation clips go along as clips, whatever their lane shows.
         let known = |c: &(Owner, Param)| self.now.session.held(c.0, &c.1).is_some();
-        let (clips, curves): (Vec<_>, Vec<_>) = l.marked.iter().cloned().partition(known);
+        let (marked, locked) = self.strand_unlocked(l.marked.clone())?;
+        let (clips, curves): (Vec<_>, Vec<_>) = marked.into_iter().partition(known);
         let edits: Vec<(Owner, Param, Vec<Point>)> = curves
             .into_iter()
             .map(|(o, p)| {
@@ -186,6 +187,7 @@ impl Studio {
             _ => {}
         }
         self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.arrange.strands.kept = locked;
         Ok(())
     }
     /// Curves that are marked together with tracks.

@@ -519,6 +519,7 @@ fn time_that_is_moved_moves_blocks() -> Result<()> {
 #[test]
 fn blocks_go_along_with_a_clip_that_is_moved_or_copied() -> Result<()> {
     let mut s = drawn()?;
+    s.strands.follow = true;
     s.tracks[0].lane.clips = vec![Clip {
         start: BEAT,
         len: 2 * BEAT,

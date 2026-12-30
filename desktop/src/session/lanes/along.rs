@@ -91,7 +91,10 @@ impl Session {
         tracks.dedup();
         for i in tracks {
             let owner = Owner::Track(i);
-            for param in self.drawn(owner) {
+            for ((_, from, to), _) in all.iter().filter(|a| a.0 .0 == i) {
+                self.kept_over(i, (*from, to - 1));
+            }
+            for param in self.go_along(owner) {
                 let old = auto::points(self, owner, &param).unwrap_or_default();
                 if self.held(owner, &param).is_some() {
                     for ((_, from, to), turn) in all.iter().filter(|a| a.0 .0 == i) {
@@ -152,7 +155,7 @@ impl Session {
         copy: bool,
         edit: impl FnOnce(&mut Self) -> Result<Vec<(usize, usize)>>,
     ) -> Result<Vec<(usize, usize)>> {
-        let first = self.clip_span(clips).filter(|_| self.strands.follow);
+        let first = self.clip_span(clips).filter(|_| self.any_along());
         let Some((first, _)) = first else {
             return edit(self);
         };
@@ -207,7 +210,7 @@ impl Session {
         until: u64,
         linked: bool,
     ) -> Result<Vec<(usize, usize)>> {
-        if !self.strands.follow {
+        if !self.any_along() {
             return self.repeat_clips(clips, until, linked);
         }
         let (from, to) = self.clip_span(clips).context("Select a clip first")?;
@@ -244,7 +247,7 @@ impl Session {
     }
     /// The curves of rounds that clips did not have `before`.
     pub fn new_rounds(&mut self, before: &[((usize, usize), Option<Span>)]) -> Result<()> {
-        if !self.strands.follow {
+        if !self.any_along() {
             return Ok(());
         }
         let mut all = vec![];
@@ -304,7 +307,7 @@ impl Session {
     pub fn delete_clips_along(&mut self, clips: Picks) -> Result<usize> {
         let went: Vec<Span> = clips.iter().filter_map(|&c| self.heard_time(c)).collect();
         let n = self.delete_clips(clips)?;
-        if self.strands.follow {
+        if self.any_along() {
             self.gone(went)?;
         }
         Ok(n)
@@ -312,7 +315,7 @@ impl Session {
     /// As `clear_range`.
     pub fn clear_range_along(&mut self, (a, b): (u64, u64), scope: range::Scope) -> Result<bool> {
         let mut went = vec![];
-        if self.strands.follow {
+        if self.any_along() {
             for i in (0..self.tracks.len()).filter(|i| scope.is_none_or(|s| s.contains(i))) {
                 let all = 0..self.tracks[i].lane.clips.len();
                 went.extend(all.filter_map(|j| {
@@ -329,7 +332,7 @@ impl Session {
     /// As `crop_clips`.
     pub fn crop_clips_along(&mut self, clips: Picks, to: Option<(u64, u64)>) -> Result<()> {
         let mut went = vec![];
-        if let (Some((a, b)), true) = (to, self.strands.follow) {
+        if let (Some((a, b)), true) = (to, self.any_along()) {
             for (i, from, end) in clips.iter().filter_map(|&c| self.heard_time(c)) {
                 went.push((i, from, end.min(a)));
                 went.push((i, from.max(b), end));
@@ -352,7 +355,7 @@ impl Session {
         tracks.sort_unstable();
         tracks.dedup();
         let out = self.split_clips(clips, at)?;
-        if self.strands.follow {
+        if self.any_along() {
             for i in tracks {
                 self.cut_curves(i, at)?;
             }
@@ -375,7 +378,7 @@ impl Session {
     }
     /// As `reverse_clips`.
     pub fn reverse_clips_along(&mut self, clips: Picks) -> Result<()> {
-        if self.strands.follow {
+        if self.any_along() {
             // Links of an older project are only known after this.
             for &(i, _) in clips {
                 self.use_phrases(i)?;
@@ -388,7 +391,7 @@ impl Session {
     /// Turn the curves above clips around that were turned around: a clip that
     /// repeats goes backwards in every round.
     pub fn turned_around(&mut self, clips: Picks) -> Result<()> {
-        if !self.strands.follow {
+        if !self.any_along() {
             return Ok(());
         }
         let mut all = vec![];
@@ -434,7 +437,7 @@ impl Session {
         };
         let len = |c: Option<Clip>| c.map_or(1, |c| c.len.max(1));
         let (a, b) = (len(before), len(clip(self)));
-        if !self.strands.follow || a == b {
+        if !self.any_along() || a == b {
             return Ok(());
         }
         let start = old.1;
@@ -447,7 +450,7 @@ impl Session {
     }
     /// As `scale_clips`.
     pub fn scale_clips_along(&mut self, clips: Picks, num: u32, den: u32) -> Result<()> {
-        if !self.strands.follow {
+        if !self.any_along() {
             return self.scale_clips(clips, num, den);
         }
         for &(i, _) in clips {
@@ -473,7 +476,7 @@ impl Session {
     }
     /// As `slip_clips`.
     pub fn slip_clips_along(&mut self, clips: Picks, by: i64) -> Result<()> {
-        if !self.strands.follow {
+        if !self.any_along() {
             return self.slip_clips(clips, by);
         }
         let offsets = |s: &Self| -> Vec<Option<u64>> {
@@ -518,12 +521,12 @@ impl Session {
     /// stay behind.
     pub(in crate::session) fn clad(&mut self, track: usize, c: &Clip, to: usize) -> Clip {
         let mut out = c.clone();
-        if !self.strands.follow || c.is_blank() {
+        if c.is_blank() {
             return out;
         }
         let owner = Owner::Track(track);
         let mut left = vec![];
-        for param in self.drawn(owner) {
+        for param in self.go_along(owner) {
             let old = auto::points(self, owner, &param).unwrap_or_default();
             let own = |x: &Curve| x.param == param && !x.points.is_empty();
             let still = old.iter().all(|p| p.value == old[0].value);

@@ -623,8 +623,12 @@ impl Session {
         }
         Ok(changed)
     }
-    /// Take a stretch of time out. What follows moves up, with its curves.
-    pub fn delete_range(&mut self, (a, b): (u64, u64), scope: Scope<'_>) -> Result<()> {
+    /// Take a stretch of time out. What follows moves up, with its curves, but
+    /// for those that are locked.
+    pub fn delete_range(&mut self, range: (u64, u64), scope: Scope<'_>) -> Result<()> {
+        self.around_locks(|s| s.take_out(range, scope))
+    }
+    fn take_out(&mut self, (a, b): (u64, u64), scope: Scope<'_>) -> Result<()> {
         ensure!(a < b, "Select a range of time first");
         let curve = self.curve_without((a, b), scope)?;
         self.clear_range((a, b), scope)?;
@@ -679,8 +683,12 @@ impl Session {
         }
         Ok(())
     }
-    /// Put empty time in. Everything from `at` on moves back, with its curves.
+    /// Put empty time in. Everything from `at` on moves back, with its curves,
+    /// but for those that are locked.
     pub fn insert_range(&mut self, at: u64, len: u64, scope: Scope<'_>) -> Result<()> {
+        self.around_locks(|s| s.put_in(at, len, scope))
+    }
+    fn put_in(&mut self, at: u64, len: u64, scope: Scope<'_>) -> Result<()> {
         ensure!(len > 0, "Select a range of time first");
         let curve = self.curve_with(at, len, scope)?;
         let tracks = self.scoped(scope);
@@ -889,6 +897,9 @@ impl Session {
     /// Put a piece on tracks: the first lane on `to[0]` and so on. It takes the
     /// place of what is there, unless its time was put in before.
     pub fn paste_range(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
+        self.around_locks(|s| s.lay_piece(piece, at, to))
+    }
+    fn lay_piece(&mut self, piece: &Piece, at: u64, to: &[usize]) -> Result<()> {
         if piece.time.is_some() || !self.tempo.is_default() {
             return self.paste_beats(piece, at, to);
         }

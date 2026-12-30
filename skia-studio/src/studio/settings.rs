@@ -97,6 +97,26 @@ choices! {
     }
 }
 choices! {
+    /// What lanes that are new do when clips or time are moved.
+    NewLanes {
+        #[default] Project "As the project",
+        Follows "Follow clips",
+        Stays "Stay",
+        Locked "Locked",
+    }
+}
+impl NewLanes {
+    pub fn rule(self) -> Option<session::lanes::rules::Rule> {
+        use session::lanes::rules::Rule;
+        match self {
+            Self::Project => None,
+            Self::Follows => Some(Rule::Follows),
+            Self::Stays => Some(Rule::Stays),
+            Self::Locked => Some(Rule::Locked),
+        }
+    }
+}
+choices! {
     /// Whether the program can be read aloud and used by other programs.
     Reader {
         #[default] Auto "Automatic",
@@ -196,6 +216,7 @@ pub struct Settings {
     pub follow: Follow,
     pub on_clip: OnClip,
     pub on_track: OnTrack,
+    pub new_lanes: NewLanes,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -267,6 +288,7 @@ impl Default for Settings {
             follow: Default::default(),
             on_clip: Default::default(),
             on_track: Default::default(),
+            new_lanes: Default::default(),
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -652,6 +674,12 @@ impl Studio {
             tool("Playing", "Loop at first", on(s.looping), s.looping),
             tool(
                 "Playing",
+                "New lanes",
+                s.new_lanes.name(),
+                s.new_lanes != NewLanes::Project,
+            ),
+            tool(
+                "Playing",
                 "Sync",
                 self.sync_mark().map_or("Off", |m| m.name),
                 self.sync_mark().is_some(),
@@ -750,6 +778,7 @@ impl Studio {
             (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),
             (_, "Double-click track") => self.prefer(|s| s.on_track.step(d)),
+            (_, "New lanes") => self.prefer(|s| s.new_lanes.step(d)),
             (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
             (_, "Note length") => {
                 self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))

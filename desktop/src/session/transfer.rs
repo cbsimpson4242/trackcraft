@@ -106,7 +106,7 @@ impl Session {
                 continue;
             };
             let mut c = c.clone();
-            if self.strands.follow {
+            if self.any_along() {
                 // As long as it is heard, of which there is always some.
                 let end = self.heard_end(i, j).max(c.start + 1);
                 along.push(self.bundle(i, (c.start, end)));
@@ -193,7 +193,7 @@ impl Session {
                 out.push((to, lane.clips.len() - 1));
             }
         }
-        if self.strands.follow {
+        if self.strands.follow || clips.along.iter().any(|b| b.insists()) {
             self.unpack_clips(&out, &clips.along)?;
         }
         Ok(out)

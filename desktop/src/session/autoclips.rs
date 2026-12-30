@@ -237,7 +237,7 @@ impl Session {
         }
         Ok(out)
     }
-    fn put_held(&mut self, owner: Owner, held: Held) {
+    pub(super) fn put_held(&mut self, owner: Owner, held: Held) {
         self.with_shelf(owner, |f| {
             f.clips.retain(|h| h.param != held.param);
             if !held.blocks.is_empty() {

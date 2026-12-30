@@ -62,7 +62,8 @@ pub fn timed(points: &[Point], (a, b): (u64, u64), what: Time) -> Vec<Point> {
 
 impl Session {
     /// The same for curves of tracks, buses and the project, all but the one
-    /// of the tempo. Says whether any of them is another one now.
+    /// of the tempo and those that are locked. Says whether any of them is
+    /// another one now.
     pub fn time_curves(
         &mut self,
         range: (u64, u64),
@@ -71,6 +72,10 @@ impl Session {
     ) -> Result<bool> {
         let mut changed = false;
         for (owner, param) in curves.iter().filter(|c| c.1 != Param::Tempo) {
+            if self.locked(*owner, param) {
+                self.kept_locked(*owner, param);
+                continue;
+            }
             if self.held(*owner, param).is_some() {
                 // Automation clips are moved, copied and turned around as such.
                 changed |= self.time_blocks(*owner, param, range, what)?;

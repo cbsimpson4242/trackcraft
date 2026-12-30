@@ -8,6 +8,7 @@
 use super::*;
 use crate::{
     audio::automation::{Layer, Owner},
+    session::lanes::rules::Rule,
     studio::strands::{Ask, Do, Key, Place, Tool},
 };
 
@@ -195,6 +196,17 @@ pub(super) fn register(r: &mut Rows) {
         .when(|a| some_lane(a).or_else(|| { let p = a.arrange.strands.at.as_ref()?; a.strand_flatten_refusal(p.owner, &p.param, false) }));
     r.add("lanes.relative", &["Shift+F"], "Make this curve relative", "Split it into a flat curve and an offset with the way it goes. It sounds the same", Call(|a| a.strand_flatten_here(true)))
         .when(|a| some_lane(a).or_else(|| { let p = a.arrange.strands.at.as_ref()?; a.strand_flatten_refusal(p.owner, &p.param, true) }));
+    macro_rules! rule {
+        ($id:literal, $name:literal, $about:literal, $rule:expr) => {
+            r.add($id, &[], $name, $about, Call(|a| a.strand_rule_here($rule))).when(|a| some_lane(a).or_else(|| a.strand_rule_refusal()))
+        };
+    }
+    r.add("lanes.rule", &["L"], "Next rule for clips and time", "What this lane does when clips or time are moved: as the project has it, follow, stay or locked", Call(|a| a.strand_rule_next(1))).when(|a| some_lane(a).or_else(|| a.strand_rule_refusal()));
+    r.add("lanes.rule-back", &["Shift+L"], "Previous rule for clips and time", "The rule before", Call(|a| a.strand_rule_next(-1))).when(|a| some_lane(a).or_else(|| a.strand_rule_refusal()));
+    rule!("lanes.rule-project", "Lane as the project has it", "This lane does what “Move automation with clips” says", None);
+    rule!("lanes.rule-follow", "Lane follows clips", "The curve of this lane is moved, copied, deleted, stretched and split with the clips above it", Some(Rule::Follows));
+    rule!("lanes.rule-stay", "Lane stays", "The curve of this lane stays when clips are moved, and goes along only with time that is put in or taken out", Some(Rule::Stays));
+    rule!("lanes.rule-lock", "Lock the lane", "No edit of clips or of time changes the curve of this lane. Drawing in it still does", Some(Rule::Locked));
     key!("lanes.taller", ["Z"], "Next lane height", "Small, usual or high", Key::Size(1));
     key!("lanes.lower-lane", ["Shift+Z"], "Previous lane height", "The height before", Key::Size(-1));
     key!("lanes.fold", ["V"], "Fold the lane", "Leave only the name of this lane and a thin line, or unfold it", Key::Fold);

@@ -263,6 +263,13 @@ pub fn around(points: &[Point], (from, to): (u64, u64)) -> &[Point] {
     let last = points.partition_point(|p| p.at < to);
     &points[first.saturating_sub(1)..(last + 1).min(points.len())]
 }
+/// Whether a curve moves between two frames, both included.
+pub(crate) fn stirs(points: &[Point], (from, to): (u64, u64)) -> bool {
+    let first = points.partition_point(|p| p.at <= from).saturating_sub(1);
+    let last = points.partition_point(|p| p.at <= to);
+    let near = &points[first..(last + 1).min(points.len())];
+    near.iter().any(|p| p.value != near[0].value)
+}
 /// Add a point on the curve without changing it. Returns its position.
 pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
     let i = match points.binary_search_by_key(&at, |p| p.at) {

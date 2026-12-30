@@ -293,8 +293,14 @@ impl Studio {
             });
         }
         let missing = auto::points(&self.now.session, owner, &param).is_none();
-        if missing && auto::store(&mut self.now.session, owner, &param, vec![]).is_err() {
-            return;
+        if missing {
+            let rule = self.lane_new_rule(owner, &param);
+            if auto::store(&mut self.now.session, owner, &param, vec![]).is_err() {
+                return;
+            }
+            if rule.is_some() {
+                self.now.session.with_shelf(owner, |f| f.set_rule(&param, rule));
+            }
         }
         let original = auto::points(&self.now.session, owner, &param).unwrap_or_default();
         let before = blocks_in(&self.now.session, owner, &param);

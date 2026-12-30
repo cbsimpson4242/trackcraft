@@ -367,6 +367,10 @@ impl Studio {
                 let place = self.strand_place(n)?;
                 self.strand_kind_step(&place, 1)
             }
+            Part::Rule(n) => {
+                let place = self.strand_place(n)?;
+                self.strand_rule_step(&place, 1)
+            }
             Part::Into(n) => {
                 let p = self.strand_place(n)?;
                 self.strand_write_into(p.owner, &p.param)
@@ -1256,6 +1260,10 @@ impl Studio {
             Part::Kind(n) => {
                 let place = self.strand_place(n)?;
                 self.strand_kind_step(&place, -1)
+            }
+            Part::Rule(n) => {
+                let place = self.strand_place(n)?;
+                self.strand_rule_step(&place, -1)
             }
             Part::Name(n) | Part::Edge(n) => {
                 let place = self.strand_place(n)?;

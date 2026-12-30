@@ -1304,6 +1304,7 @@ impl Studio {
             Do::Again if d < 0 => return self.strand_ask(Ask::Times),
             Do::Again => return self.strand_key(Key::Duplicate),
             Do::Follow => return self.strand_carry(),
+            Do::Rule => return self.strand_rule_next(d),
             Do::Block(deed) => {
                 let deed = if d < 0 { deed.back() } else { deed };
                 return self.strand_key(Key::Block(deed));

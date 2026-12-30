@@ -559,6 +559,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing", "Follow playhead", "goes back one", "Turn the page when the playhead leaves the view, keep it in the middle, or stay"),
             ("Playing", "Snap at first", "=", "Whether projects start with snap to grid"),
             ("Playing", "Loop at first", "=", "Whether projects start with loop turned on"),
+            ("Playing", "New lanes", "goes back one", "What the automation curve of a new lane does when clips or time are moved"),
             ("Playing", "Sync", "=", "@go.sync"),
             ("Editing", "Double-click clip", "goes back one", "What a double-click on a clip of the arrangement does"),
             ("Editing", "Double-click track", "goes back one", "What a double-click on the name of a track does"),

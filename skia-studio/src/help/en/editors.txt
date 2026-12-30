@@ -66,7 +66,7 @@ While a lane has the keys, the arrows go from point to point and change values, 
 <lanes.cover> draws one curve over the clips instead of below them. Below the title of a clip the pointer then takes hold of the curve; the title still moves the clip.
 A clip can have curves of its own besides those of its track. They move and repeat with the clip, and are edited on the [page.automation|automation page] or under the clip.
 ## When clips move
-<lanes.carry> decides whether curves of the track go along when clips are moved, copied, split or deleted. Without it they stay where they are in the song. A clip that goes to the launcher takes its stretch of the curves along as curves of its own, because a slot has no place in the song.
+<lanes.carry> decides whether curves of the track go along when clips are moved, copied, split or deleted. Without it they stay where they are in the song. Each lane can have a [page.lane-rules|rule of its own] instead. A clip that goes to the launcher takes its stretch of the curves along as curves of its own, because a slot has no place in the song.
 Devices keep their curves when you move them to another place in their track, into a container or out of it. A copy of a device, and a preset, begin without curves.
 ## Moved by hand
 If you move a setting that has a curve, it stays where you put it, and its lane says so. <lanes.back> hands this one back to its curve, <lanes.back-track> those of the track, and <lanes.back-all> all of them.
@@ -84,6 +84,21 @@ A lane of a [page.rest|deactivated] device or track is drawn as resting. Its cur
 ! lanes.tool lanes.tool-* lanes.use lanes.wave lanes.wave-back lanes.period-* lanes.depth-* lanes.seed lanes.seed-back lanes.looser lanes.closer
 ## The lane itself
 ! lanes.up lanes.lower-lane lanes.leave lanes.help lanes.device lanes.taller lanes.down lanes.fold lanes.move-* lanes.remove
+
+# page.lane-rules
+title: Lanes when clips move
+see: page.lanes, page.automation-clips, page.clips, page.tools
+What the automation curve of a lane does when clips or time are moved. The button with an arrow, a pin or a lock at the head of a lane shows it, and changes it; so does <lanes.rule>. The button is bright if the lane has a rule of its own. Without one the lane does what <lanes.carry> says for the whole project.
+- <lanes.rule-follow>: the curve belongs to the clips above it. It is moved, copied, deleted, cropped, turned around, stretched and split with them.
+- <lanes.rule-stay>: the curve belongs to the song. It stays when clips are moved, and goes along only when time is put in, deleted, repeated or pasted.
+- <lanes.rule-lock>: no edit of clips and none of time changes the curve. When such an edit would have, the line at the bottom names the lane as locked.
+- <lanes.rule-project>: the lane has no rule of its own any more.
+Drawing, recording and erasing in the lane itself works with every rule. A change of tempo leaves every curve on its beats, and the tempo itself always goes with time.
+## Clips that go to another track
+A curve lands in the lane of the same setting there. If that lane has a rule of its own, it takes the curve only if it follows clips. If it has none, it takes the curve if the project wants that, or if the lane that the curve comes from follows clips by its own rule. What does not land stays where it was, and the line at the bottom says so.
+## New lanes
+“New lanes” under Playing in the settings chooses the rule that a lane begins with when you open it for a setting without a curve.
+! lanes.rule lanes.rule-*
 
 # page.events
 title: Events in an audio clip

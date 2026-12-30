@@ -41,8 +41,11 @@ impl Studio {
         let on = |i| lanes.is_none_or(|l| l.contains(&i));
         let clips = !self.clips_within(range, on).is_empty();
         let s = &self.now.session;
-        let turns = |i: usize| !s.drawn(Owner::Track(i)).is_empty();
-        let along = s.strands.follow && (0..s.tracks.len()).any(|i| on(i) && turns(i));
+        let turns = |i: usize| {
+            let owner = Owner::Track(i);
+            s.goes_along(owner) && s.drawn(owner).iter().any(|p| s.follows(owner, p))
+        };
+        let along = (0..s.tracks.len()).any(|i| on(i) && turns(i));
         let some = clips || along || !self.curves_beside().is_empty();
         (!some).then_some("Nothing in the marked time")
     }

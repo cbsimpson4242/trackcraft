@@ -253,6 +253,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.event-operators", "go.notes"),
     ("page.event-curves", "go.notes"),
     ("page.relative", "view.arrange lanes.open"),
+    ("page.lane-rules", "view.arrange lanes.open"),
     ("page.automation-clips", "view.arrange lanes.open"),
     ("page.touch", "go.touch"),
     ("page.keys", "go.keys"),

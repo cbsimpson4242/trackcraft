@@ -20,11 +20,12 @@ impl Studio {
             anyhow::bail!(why);
         }
         let cover = place.cover;
+        let rule = self.lane_new_rule(owner, &param);
         self.strand_shelf("Another kind of curve", owner, |f| match cover {
             true => f.cover = Some(param.clone()),
             false => {
                 let known = f.at(&param).is_some();
-                f.open(&param);
+                f.open_with(&param, rule);
                 if let (false, Some(i)) = (known, f.at(&place.param)) {
                     f.shift(&param, i + 1);
                 }

@@ -288,7 +288,7 @@ fn over(
                     _ => a.lanes.is_none(),
                 };
                 let marked = a.curves.iter().any(|c| c.0 == owner && c.1 == *param);
-                if marked || track && v.session.strands.follow {
+                if marked || track && v.session.follows(owner, param) {
                     d.wash(l, ry + s.top, r - l, s.h - 1., LIFT, 26);
                 }
             }
