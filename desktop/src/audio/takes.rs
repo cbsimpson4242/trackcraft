@@ -825,6 +825,9 @@ pub struct Roll {
     /// When the first frame has to be heard. Without it that is as soon as the
     /// device is ready.
     pub begin: Option<super::Begin>,
+    /// The first and the last track that clips open on, if those are neither
+    /// one nor all.
+    pub among: Option<(usize, usize)>,
 }
 
 #[cfg(test)]

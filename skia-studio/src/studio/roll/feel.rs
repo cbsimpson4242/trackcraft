@@ -160,6 +160,9 @@ impl Roll {
             return d.points.clone();
         }
         let lane = self.feel.lane.unwrap_or(Lane::Pitch);
+        if let Some(points) = self.cast_curve(note, lane) {
+            return points;
+        }
         let n = self.notes.get(note);
         n.map_or(vec![], |n| n.expression.points(lane))
     }

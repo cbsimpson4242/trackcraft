@@ -57,8 +57,15 @@ impl Studio {
         };
         let s = &self.now.session;
         let drawn = if f.used { s.drawn(f.owner) } else { vec![] };
+        // Curves laid over a setting are listed below it once they are there.
+        let kinds = |p: Param| {
+            let over = auto::Layer::ALL.map(|l| p.kind(Some(l)));
+            let over = over.into_iter().filter(|p| f.used && drawn.contains(p));
+            std::iter::once(p).chain(over.collect::<Vec<_>>())
+        };
         auto::list(s, f.owner)
             .into_iter()
+            .flat_map(kinds)
             .filter(|p| !f.used || drawn.contains(p))
             .filter_map(|p| Some((auto::info(s, f.owner, &p)?, p)))
             .filter(|(i, _)| envelope::matches(&f.filter, &format!("{} {}", i.group, i.name)))

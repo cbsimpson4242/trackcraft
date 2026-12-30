@@ -31,6 +31,9 @@ pub enum Sheet {
     Project,
     /// How the program looks, saves and behaves.
     Settings,
+    Display,
+    /// Fingers and pens.
+    Touch,
     /// The crossfader and the cue.
     Cue,
     /// Shared sessions, and clocks from outside.
@@ -84,6 +87,8 @@ impl Sheet {
             | Self::Master
             | Self::Project
             | Self::Settings
+            | Self::Display
+            | Self::Touch
             | Self::Cue
             | Self::Sync
             | Self::SyncMidi
@@ -103,7 +108,7 @@ impl Sheet {
             Self::Patch => 11,
             Self::Modulators => modulation::PAGE,
             // Not a tool page.
-            Self::Audio => 13,
+            Self::Audio => 99,
         }
     }
     pub fn name(self) -> &'static str {
@@ -115,6 +120,8 @@ impl Sheet {
             Self::Master => "Export page",
             Self::Project => "Project page",
             Self::Settings => "Settings page",
+            Self::Display => "Display system page",
+            Self::Touch => "Touch page",
             Self::Cue => "Cue page",
             Self::Sync => "Sync page",
             Self::SyncMidi => "Sync page, MIDI",
@@ -158,6 +165,8 @@ impl Sheet {
             Self::Master => "export",
             Self::Project => "project-page",
             Self::Settings => "settings",
+            Self::Display => "display-page",
+            Self::Touch => "touch-page",
             Self::Cue => "cue-page",
             Self::Sync => "sync-page",
             Self::SyncMidi => "sync-midi-page",
@@ -224,6 +233,15 @@ impl Control {
     /// The right button is an action of its own.
     pub fn lowers(&self) -> bool {
         self.right != "="
+    }
+    /// It turns the same value the other way, and does not do something else.
+    pub fn turns(&self) -> bool {
+        const BACK: [&str; 7] = ["goes ", "moves ", "makes ", "halves ", "bends ", "slips ", "gathers "];
+        self.right.is_empty() || BACK.iter().any(|b| self.right.starts_with(b))
+    }
+    /// What the right button does, if that is something else.
+    pub fn aside(&self) -> Option<&'static str> {
+        (self.lowers() && !self.turns()).then_some(self.right)
     }
     /// Named controls can have keys. "*" rows only describe.
     pub fn named(&self) -> bool {
@@ -360,12 +378,15 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Port", "For port", "goes back one", "The port that the choices below are for"),
             ("Port", "Direction", "=", "Whether they are for sending to the port or for following it"),
             ("Port", "In use", "=", "Send to the port, or follow it"),
+            ("Port", "Given by", "=", "Who gives the chosen port its clock and starts it: this page, or a device of the song"),
             ("Port", "Clock", "=", "24 ticks a beat"),
             ("Port", "Transport", "=", "Start, stop, continue and song position"),
             ("Port", "Time code", "=", "MIDI time code: quarter frames while it runs, and whole ones after a jump"),
             ("Port", "Clock offset", "", "Milliseconds after the beat at the speakers. Below zero is before it"),
             ("Port", "While stopped", "=", "Whether the clock goes on while the transport is stopped"),
             ("Shared session", "Back to Sync", "=", "@go.sync"),
+            ("Shared session", "More clocks", "goes back one", "Show the next devices that send a clock"),
+            ("Clocks of devices", "*", "=", "A device of the song that sends a clock, where to, and why not if it is silent. Click to go there"),
         ],
     ),
     (
@@ -384,11 +405,18 @@ const TABLE: &[(Sheet, &[Row])] = &[
     (
         Sheet::Wires,
         &[
-            ("Audio", "Page", "goes back one", "Device, monitors, connectors, hardware, or what is missing"),
+            ("Audio", "Page", "goes back one", "Device, monitors, connectors, hardware, what is in use, or what is missing"),
             ("Audio", "Back to settings", "=", "@go.settings"),
             ("Audio", "State", "=", "Whether the device is open. Click to open it or to try again"),
             ("Audio", "Missing", "=", "Connectors that the project asks for and this device does not have"),
             ("Audio", "More of the list", "goes back one", "Show the next connectors that are missing"),
+            ("Audio", "Clashes", "=", "Voltages that are silent because something else has their output. Click to hear about the first"),
+            ("Audio", "More in use", "goes back one", "Show what else uses the device"),
+            ("Outputs in use", "*", "takes the connector away from it", "What plays to an output. Click to go there"),
+            ("Inputs in use", "*", "takes the connector away from it", "What listens to an input. Click to go there"),
+            ("Clock offsets", "*", "", "How much later the device sends its clock, or earlier"),
+            ("Plug-ins", "*", "takes its side input away", "What a plug-in hears besides its chain, or the track of a further output. Click to go there"),
+            ("Ports of the clock", "*", "=", "A MIDI port that is sent the clock of the program, or that the program follows. Click to go to the Sync page"),
             ("Audio", "Missing outputs", "=", "Hear tracks whose output is missing with the master, or not at all"),
             ("Device", "Sound system", "goes back one", "Straight to the sound card, or through a sound server with the JACK interface"),
             ("Device", "Output device", "goes back one", "Choose the device that plays"),
@@ -426,6 +454,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Connector", "Side", "=", "Inputs or outputs of the device"),
             ("Connector", "Name", "=", "Give the chosen port a name, kept for this device"),
             ("Connector", "Width", "=", "Split a stereo port in two, or put a mono port together with the next one"),
+            ("Connector", "DC-coupled", "=", "Note that the chosen port passes voltages that stand still. The program cannot find out"),
             ("Connector", "More of the list", "goes back one", "Show the next ports"),
             ("Inputs", "*", "asks for a name", "Click to choose this port. Name and Width change it"),
             ("More inputs", "*", "asks for a name", "Click to choose this port. Name and Width change it"),
@@ -473,6 +502,11 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Range", "Whole song", "=", "Export from start to end"),
             ("Range", "Effect tail", "", "Seconds kept after the end for echoes and reverb"),
             ("Results", "*", "=", "Measured by the last export or analysis"),
+            ("By stem type", "One file per type", "=", "@file.export-types"),
+            ("By stem type", "Adds up to the mix", "=", "Whether all of these files together are the mix. Click for the reason if they are not"),
+            ("Files", "Parts", "goes back one", "What of the song is exported, or a file for each part between markers"),
+            ("Files", "File names", "=", "@file.export-names"),
+            ("Files", "Tags", "=", "@file.export-tags"),
         ],
     ),
     (
@@ -508,9 +542,11 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Saving", "Autosave", "goes back one", "How often unsaved work gets a recovery copy. The project's file is not touched"),
             ("Saving", "Snapshots", "=", "@project.versions"),
             ("Saving", "Open last projects", "=", "@project.reopen-all"),
+            ("Saving", "Start page", "=", "Whether the program begins with the start page or with a new project"),
             ("Library", "Library folder", "goes back to the usual place", "Where your presets are kept"),
             ("Library", "Other folders", "=", "Add a folder with samples or presets to the browser"),
             ("Library", "Remove folder", "=", "Take the folder that was added last out of the browser. Its files stay"),
+            ("Library", "Project folders", "takes the last one away", "Add a folder with projects to the start page. Files are never touched"),
             ("Library", "Creator", "=", "The name that new presets carry as their creator"),
             ("Library", "Preview level", "", "Level of what is heard in the browser. The song and exports are not changed"),
             ("Library", "Hear at once", "=", "Whether results are heard as they are chosen"),
@@ -530,6 +566,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Editing", "Note length", "goes back one", "Length of a note that is added with a click"),
             ("Editing", "Note velocity", "", "Velocity of new notes"),
             ("Editing", "New sequence", "", "Bars of a new sequence"),
+            ("Editing", "Touch and pen", "=", "@go.touch"),
             ("Playing notes", "Computer keys", "=", "@keys.piano"),
             ("Playing notes", "Octave", "", "Octave of the computer keys"),
             ("Playing notes", "Velocity", "", "Velocity of the computer keys"),
@@ -539,13 +576,58 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Controllers", "=", "@go.controllers"),
             ("Playing notes", "Network control", "=", "@go.network"),
             ("Displays", "Profile", "goes back one", "Which windows there are and what each shows"),
-            ("Displays", "Fewer displays", "=", "What becomes of windows that have no display of their own"),
+            ("Displays", "Display system", "=", "@go.display"),
             ("Help", "Hints", "goes back one", "How soon a note about the control under the pointer or focus appears"),
             ("Help", "Help panel", "goes back one", "Where the help panel opens: opposite the focus, or always on one side"),
             ("Help", "Language", "goes back one", "Language of the help. Others are folders of text files beside the settings"),
             ("Help", "Manual", "=", "@help.manual"),
             ("Help", "Shortcuts", "=", "@help.shortcuts"),
             ("Help", "Tour", "=", "@help.tour"),
+            ("Screen reader", "Support", "goes back one", "Whether one is told what is shown. Automatic waits for one, On is always ready"),
+            ("Screen reader", "Listening", "=", "Whether a screen reader or another program is told now. Opens the help about it"),
+        ],
+    ),
+    (
+        Sheet::Display,
+        &[
+            ("Display system", "Use", "goes back one", "Wayland or X11 from the next start on. Automatic follows the session"),
+            ("Display system", "In use", "=", "The system that the windows are on now. Click to read why"),
+            ("Display system", "Why", "=", "What decided. Click to read all of it"),
+            ("Display system", "SDL library", "=", "Version of the library that opens the windows"),
+            ("Display system", "Back to settings", "=", "@go.settings"),
+            ("Behaviour", "Interface scale", "goes back one", "Size of everything on top of the scale of the display. Automatic follows both"),
+            ("Behaviour", "Pointer on knobs", "goes back one", "Keep the pointer in place while a knob is turned. Automatic does so on Wayland"),
+            ("Behaviour", "Desktop shortcuts", "=", "Whether keys that the desktop uses go to TrackCraft while it has the focus"),
+            ("Behaviour", "Plug-in windows", "=", "On Wayland, keep them above the other windows or treat them like others"),
+            ("Behaviour", "Fewer displays", "=", "What becomes of windows that have no display of their own"),
+            ("Each display", "*", "=", "Size in pixels and scale of this display"),
+            ("Each window", "*", "=", "Interface scale of this window, as far as there is room, and the display it is on"),
+            ("Works here", "*", "=", "What this display system can do. Click to read more"),
+            ("Limited here", "*", "=", "What this display system cannot do, or not fully. Click to read why"),
+        ],
+    ),
+    (
+        Sheet::Touch,
+        &[
+            ("Fingers", "Touch mode", "goes back one", "Larger rows and buttons: never, always, or after a finger was used"),
+            ("Fingers", "Enlarge", "=", "A tap between two small controls enlarges that place, and the next tap picks one"),
+            ("Fingers", "Knobs", "goes back one", "Turn a knob with a finger up and down, or around it"),
+            ("Fingers", "Dots in an inch", "goes back one", "How fine the screen is. Automatic takes what the screen tells"),
+            ("Fingers", "Back to settings", "=", "@go.settings"),
+            ("Fingers", "Modifier keys", "=", "@touch.keys"),
+            ("Ring", "Ring for", "goes back one", "Choose what the ring of actions is for: a clip, a note, a track and so on"),
+            ("Ring", "Place", "goes back one", "Choose a place in that ring. Its second half comes after the first"),
+            ("Ring", "Action", "takes the usual one", "Pick the command that this place of the ring runs"),
+            ("Ring", "Usual ring", "=", "Give this ring the actions that it came with"),
+            ("Keys page", "Layout", "goes back one", "Piano keys, pads in the key of the project, pads in fourths, or drum pads"),
+            ("Keys page", "Slides", "=", "@keys.slides"),
+            ("Keys page", "Velocity", "goes back one", "By the place on a key, by pressure where the screen has it, or that of the letters"),
+            ("Keys page", "Open", "=", "@go.keys"),
+            ("Pen", "Note velocity", "goes back one", "Drawn notes get it from how hard or how flat a pen is held, or from neither"),
+            ("Pen", "Curve level", "goes back one", "What sets the level of a curve that a pen draws. Off takes the place of its tip"),
+            ("Pen", "Pressure", "goes back one", "How hard a pen has to be pressed for the most"),
+            ("Pen", "Side button", "goes back one", "Its side button opens the ring of actions, or takes hold of the view"),
+            ("Pen", "Tilt on keys", "=", "Leaning a pen on the Keys page changes the timbre of its note"),
         ],
     ),
     (
@@ -673,6 +755,12 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Files", "Folder", "=", "Type the folder for bounced files and recordings of the master"),
             ("Master", "Record master", "=", "@master.record"),
             ("Master", "Add recording", "=", "@master.add"),
+            ("Stems", "Split into stems", "=", "@stems.split"),
+            ("Stems", "Parts", "goes back one", "Drums and the rest, or drums, bass, voice and the rest, or the rest in two as well"),
+            ("Stems", "Split quality", "goes back one", "How finely the sound is looked at, and how often"),
+            ("Stems", "Split with", "=", "Type the path of a program of your own that splits audio, or use what is built in"),
+            ("Stems", "Cancel split", "=", "@stems.cancel"),
+            ("Master", "Files begin", "=", "@master.begin"),
         ],
     ),
     (
@@ -785,19 +873,30 @@ const TABLE: &[(Sheet, &[Row])] = &[
         Sheet::Remotes,
         &[
             ("Remote controls", "Show", "goes back one", "Ports, mappings, remote controls, or this track's connections"),
+            ("Remote controls", "Pages of", "goes back one", "Show the pages of the device, of its kind, of the track or of the project"),
             ("Remote controls", "Device", "goes back one", "Put the eight knobs on the next device of this track"),
-            ("Remote controls", "Knobs", "goes back one", "Show the next page of this device"),
+            ("Remote controls", "Track", "goes back one", "Show the pages of this track, of a folder or of a bus"),
+            ("Remote controls", "Knobs", "goes back one", "Show the next page"),
+            ("Remote controls", "Made by", "=", "Where these pages come from: this device, your settings for its kind, the plug-in, or made by themselves"),
             ("Remote controls", "Learn knob", "=", "Move a control to bind it to this knob, whatever the device"),
             ("Knobs 1-4", "*", "", "The parameter on this knob"),
             ("Knobs 5-8", "*", "", "The parameter on this knob"),
             ("Edit knob", "Knob", "goes back one", "Choose the knob to edit"),
-            ("Edit knob", "Parameter", "goes back one", "Put the next parameter of the device on this knob"),
+            ("Edit knob", "Parameter", "goes back one", "Put the next parameter on this knob"),
+            ("Edit knob", "Find", "=", "@remote.pick"),
+            ("Edit knob", "Touch", "=", "@remote.touch"),
             ("Edit knob", "Name", "=", "Give this knob a name of its own"),
+            ("Edit knob", "Place", "goes the other way", "Change places with the next knob"),
             ("Edit knob", "Clear knob", "=", "Leave this knob without a parameter"),
+            ("Pages", "All pages", "=", "@remote.list"),
+            ("Pages", "Only tag", "goes back one", "Let the list of pages show only those with this tag"),
             ("Pages", "Add page", "=", "Add an empty page after this one"),
-            ("Pages", "Remove page", "=", "Remove this page"),
+            ("Pages", "Copy page", "=", "Add the same page once more after this one"),
             ("Pages", "Page name", "=", "Rename this page"),
-            ("Pages", "Reset pages", "=", "Go back to the pages that are made for the device"),
+            ("Pages", "Tags", "=", "Give this page words that it is found by, such as mix or perform"),
+            ("Pages", "Order", "goes the other way", "Move this page further back among the others"),
+            ("Pages", "Remove page", "=", "Remove this page"),
+            ("Pages", "Reset pages", "=", "Remove all pages on show, or go back to those that are made by themselves"),
         ],
     ),
     (
@@ -903,6 +1002,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Chain", "Settings", "goes back one", "Show the next settings of this effect"),
             ("Chain", "Reset device", "=", "Put this effect back to its defaults"),
             ("Settings", "*", "", "Setting of the selected note effect"),
+            ("More settings", "Timing shape", "goes back one", "Set timing, velocity and how early notes may be together, to begin from"),
             ("More settings", "*", "", "Setting of the selected note effect"),
             ("Note effects", "Show", "goes back one", "Edit velocity, gate, pitch or chance of the steps"),
             ("Note effects", "Steps", "", "Number of steps in the pattern"),
@@ -924,6 +1024,36 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Steps 53-56", "*", "", "Value of this step of the pattern"),
             ("Steps 57-60", "*", "", "Value of this step of the pattern"),
             ("Steps 61-64", "*", "", "Value of this step of the pattern"),
+            ("Note effects", "Row", "goes back one", "Go to the next row of a generator"),
+            ("Note effects", "Value", "goes back one", "Show another value of the steps, which drags and keys then change"),
+            ("Note effects", "Pattern", "goes back one", "Take one of the strum patterns to begin from"),
+            ("Note effects", "Use pattern", "=", "Strum in a pattern for as long as a chord is held, or once"),
+            ("Pattern", "Strokes", "", "Strokes in the pattern before it begins again"),
+            ("Pattern", "Stroke rate", "", "Time from one stroke to the next"),
+            ("Pattern", "Swing", "", "How late every second stroke comes"),
+            ("Pattern", "Start", "goes back one", "Count the strokes from the song or from the first key"),
+            ("Strings", "Time per note", "", "Time from one string to the next, at a speed of 100%"),
+            ("Strings", "Without pattern", "goes back one", "Which string of a chord comes first while no pattern is used"),
+            ("Note effects", "Mute row", "=", "Keep this row from playing"),
+            ("This row", "Plays", "goes back one", "Play a key of its own, or keys that are held"),
+            ("This row", "Key", "", "Key that this row plays"),
+            ("This row", "Moved by", "", "Semitones from the held key to the one that is heard"),
+            ("This row", "Steps", "", "Steps in this row before it begins again"),
+            ("This row", "Rate", "", "Time from one step of this row to the next"),
+            ("This row", "Direction", "goes back one", "Forward, backward, there and back, or by chance"),
+            ("This row", "Swing", "", "How late every second step of this row comes"),
+            ("This row", "Row seed", "", "Make other random choices in this row"),
+            ("Note effects", "Row channel", "", "MIDI channel of the notes of this row"),
+            ("All rows", "Start", "goes back one", "Count the steps from the song, from the first key or from every key"),
+            ("All rows", "Rows play", "goes back one", "Play while keys are held, or all through the clip"),
+            ("All rows", "Hold", "=", "Go on after the keys are up"),
+            ("All rows", "Into the key", "=", "Move every note to the nearest one of the project's key"),
+            ("Note effects", "Randomize row", "empties it", "Give this row other steps by chance"),
+            ("Note effects", "Shift row", "moves it earlier", "Move all steps of this row one place later"),
+            ("Clip", "Bars to write", "", "How many bars become a clip"),
+            ("Clip", "Write to a clip", "=", "Make a clip of what the rows play, from the bar at the playhead on"),
+            ("All rows", "Bars to write", "", "How many bars become a clip"),
+            ("All rows", "Write to a clip", "=", "Make a clip of what the rows play, from the bar at the playhead on"),
             ("Note effects", "Selected", "goes back one", "Select the next note"),
             ("Note effects", "Mute", "=", "Keep the selected notes from playing"),
             ("Note effects", "Clear all", "=", "Make the selected notes plain again"),
@@ -1098,6 +1228,14 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Cut", "Slice length", "goes back one", "Length of slices that are cut at beats"),
             ("Cut", "Parts", "goes back one", "Number of equal parts"),
             ("Cut", "Find slices", "=", "Cut the chosen zone this way. Its cuts show in the picture"),
+            ("Slice values", "Slice", "goes back one", "Choose the slice whose values are set here"),
+            ("Slice values", "Value 1", "", "First value that this slice hands to the modulator for slices"),
+            ("Slice values", "Value 2", "", "Second value that this slice hands to the modulator for slices"),
+            ("Slice values", "Value 3", "", "Third value that this slice hands to the modulator for slices"),
+            ("Slice values", "On wave", "goes back one", "Which value changes when a slice is dragged up or down"),
+            ("Variants", "Files together", "goes back one", "What files that are dropped at once become: one sound each, or variants of one"),
+            ("Variants", "Add variant", "removes the last one of a pad", "Choose one more sample for this pad or this place on the keys"),
+            ("Variants", "Chosen", "goes back one", "Play the variants one after the other, or at random"),
             ("Cut", "Clear slices", "=", "Take every cut of this zone away"),
             ("To keys", "First key", "", "Key of the first slice. The others follow"),
             ("To keys", "Each key", "goes back one", "Play a slice to its end, while held, on through the rest, or as a loop"),
@@ -1112,6 +1250,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Pad strip", "Mute", "=", "Silence this pad"),
             ("Pad strip", "Solo", "=", "Hear only this pad and other solos"),
             ("Instrument", "Chain", "takes it away", "Have a chain with any instrument play this pad, or show it"),
+            ("Instrument", "Effects", "=", "Put a device behind the sound of this pad alone"),
             ("Character", "*", "", "Shapes this drum voice. Each sound has knobs of its own"),
         ],
     ),
@@ -1326,12 +1465,16 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Chain", "Add inside", "=", "Add a device to the chosen part of this split"),
             ("Chain", "Takes from", "goes back one", "Choose the track or bus whose sound this receiver brings here"),
             ("Chain", "Taken", "goes back one", "After its fader, before it, or before all of its devices"),
+            ("Chain", "Tuned by", "goes back one", "Choose the calibration that this instrument is tuned with"),
+            ("Chain", "Calibrate", "=", "Play a row of tones on the gear, listen, and correct what is out of tune"),
             ("Slots", "Slot", "goes back one", "Choose a slot to save or load one device"),
             ("Slots", "Save device", "=", "Store this device in an empty slot"),
             ("Slots", "Load device", "=", "Replace this device with the stored one"),
             ("Slots", "Impulse file", "takes the file away", "Choose the recording of a space for the convolver"),
             ("Slots", "Reference", "goes back one", "Show the spectrum of another track or bus behind the curve"),
             ("Slots", "Notes to port", "goes back one", "MIDI port that a hardware instrument gets the notes of the track from"),
+            ("Slots", "To port", "goes back one", "MIDI port that this device sends its messages to"),
+            ("Slots", "Name tuning", "=", "Give this calibration another name"),
             ("Slots", "Split routing", "goes back one", "Parallel, mid/side, stereo or frequency bands"),
             ("Graph", "Point", "puts it back", "@device.up"),
             ("Graph", "Open device", "=", "@go.device"),
@@ -1487,6 +1630,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Curves", "Curve list", "goes back one", "@automation.next"),
             ("Curves", "Add curve", "=", "@automation.choose"),
             ("Curves", "Remove", "=", "@automation.clear"),
+            ("Curves", "Kind", "goes back one", "@automation.kind"),
+            ("Curves", "Flatten", "makes this curve relative", "@automation.flatten"),
             ("Points", "Shape", "goes back one", "@automation.shape"),
             ("Points", "Bend", "bends the other way", "@automation.bend-up"),
             ("Points", "Value", "", "@automation.up"),
@@ -1743,7 +1888,7 @@ fn settings(kind: Kind) -> impl Iterator<Item = (&'static str, &'static str, boo
         let param = layout.param(i);
         // Knobs of a drum are called after what they do for it, and its second
         // choice of a sound goes on where the first one ends.
-        if prefix == "knob" || id == "hit.later" {
+        if prefix == "knob" || id == "hit.later" || id == "hit.latest" {
             return None;
         }
         match &group.title {
@@ -1785,8 +1930,9 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         ("Instrument", "Selected" | "Fill gaps" | "Map by pitch" | "Snap")
         | ("Instrument", "Find pitch" | "Normalize")
         | ("Marker" | "Playing" | "Blend" | "Choke" | "Own envelope" | "Cut", _)
-        | ("To keys" | "Together" | "Sampler file", _) => kind == Kind::Sampler,
-        ("Instrument", "Chain") | ("Pad strip", _) => kind == Kind::Drums,
+        | ("To keys" | "Together" | "Sampler file" | "Slice values", _) => kind == Kind::Sampler,
+        ("Variants", _) => matches!(kind, Kind::Drums | Kind::Sampler),
+        ("Instrument", "Chain" | "Effects") | ("Pad strip", _) => kind == Kind::Drums,
         ("Even more sounds", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Character", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Instrument" | "Factory sounds" | "More sounds" | "Your sounds", _) => true,
@@ -1868,6 +2014,8 @@ pub fn row_of(a: Action) -> Option<Control> {
                 Curves::Scale => "Spread",
                 Curves::Mode => "Mode",
                 Curves::Learn => "MIDI",
+                Curves::Kind => "Kind",
+                Curves::Flatten => "Flatten",
                 Curves::Graph => "Graph",
             },
         ),

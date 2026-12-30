@@ -119,6 +119,9 @@ pub struct Zone {
     /// Number of the group whose settings it shares, or zero.
     #[serde(default, skip_serializing_if = "usual")]
     pub group: u8,
+    /// Free values of its slices, for modulators.
+    #[serde(default, skip_serializing_if = "usual")]
+    pub values: super::worth::Worth,
 }
 fn unused(id: &u16) -> bool {
     *id == 0
@@ -212,6 +215,7 @@ impl Zone {
             tuned: false,
             tones: vec![],
             group: 0,
+            values: vec![],
         }
     }
     pub fn valid(&self) -> bool {
@@ -244,6 +248,7 @@ impl Zone {
             && self.tones.windows(2).all(|w| w[0].0 < w[1].0)
             && self.tones.iter().all(|t| t.1 <= HIGHEST)
             && self.group as usize <= groups::COUNT
+            && self.worth_valid()
     }
     /// Longest crossfade of a loop.
     pub fn room(start: u64, a: u64, b: u64) -> u64 {
@@ -618,8 +623,10 @@ pub struct Set {
     bend: Adsr,
     layers: usize,
     /// Where the knob for slices is, and what sets their chances apart.
-    place: f32,
+    pub(super) place: f32,
     draw: u32,
+    /// The free values of slices, by zone and in the order they are heard.
+    pub(super) worths: Arc<[Vec<super::worth::Values>]>,
     /// How a tape is read.
     character: usize,
     groups: Groups,
@@ -642,6 +649,7 @@ impl Set {
         Self {
             zones: zones.to_vec(),
             parts: all.map(|(z, cuts)| pieces::parts(z, cuts)).collect(),
+            worths: super::worth::heard(zones),
             cuts,
             ..Self::default()
         }
@@ -775,7 +783,7 @@ impl Set {
         };
         Some(Piece::new(z, part))
     }
-    fn slices(&self, zone: usize) -> &[Part] {
+    pub(super) fn slices(&self, zone: usize) -> &[Part] {
         self.parts.get(zone).map_or(&[], |p| p)
     }
     /// Where fragments begin.

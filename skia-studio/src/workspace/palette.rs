@@ -62,7 +62,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     } else if let Some(e) = &v.desk.editor {
         cover(d, w, h);
         editor(d, v, e, w, h);
-    } else if v.desk.explain {
+    } else if v.desk.explain || v.studio.touch_asks() {
         card(d, v, w, h);
     }
 }
@@ -122,7 +122,7 @@ pub(super) fn field(
     }
     if on {
         let end = d.px(left + d.measure(&shown, 13.) + 1.);
-        d.rect(end, cy - 8., 1., 16., 0., HOT);
+        d.caret(end, cy - 8., 16.);
     }
 }
 pub(super) fn thumb(
@@ -451,10 +451,13 @@ fn question(d: &mut Draw<'_>, v: &View<'_>, e: &Editor, (x, y, pw, ph): (f32, f3
 
 /// Lines no wider than `room`, broken between words.
 pub(super) fn wrap(d: &Draw<'_>, text: &str, size: f32, room: f32) -> Vec<String> {
+    broken(text, room, |t| d.measure(t, size))
+}
+fn broken(text: &str, room: f32, wide: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for word in text.split_whitespace() {
         match lines.last_mut() {
-            Some(l) if d.measure(&format!("{l} {word}"), size) <= room => {
+            Some(l) if wide(&format!("{l} {word}")) <= room => {
                 l.push(' ');
                 l.push_str(word);
             }
@@ -488,13 +491,13 @@ fn card(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         if let Some(t) = v.tools.get(i).filter(|t| !t.value.is_empty()) {
             lines.push(format!("Shows {}", fit(d, &t.value, 11., room - 50.)));
         }
-        lines.push("Click or Enter uses it".into());
+        lines.push(if v.studio.touch_asks() { "A tap uses it" } else { "Click or Enter uses it" }.into());
     }
     lines.extend(help.extra.iter().flat_map(|t| wrap(d, t, 11., room)));
     if !help.keys.is_empty() {
         lines.push(format!("Keys: {}", help.keys));
     }
-    let titles = wrap(d, &help.title, 12., room - 10.);
+    let titles = broken(&help.title, room - 10., |t| d.measure_bold(t, 12.));
     let (cw, ch) = (room + 24., 16. + (titles.len() + lines.len()) as f32 * 16.);
     let x = (hit.x + hit.w / 2. - cw / 2.).min(w - cw - 8.).max(8.);
     // Over the arrangement rather than over the controls next to this one.

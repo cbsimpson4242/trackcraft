@@ -13,6 +13,8 @@ use crate::{
 mod bus;
 #[path = "nest/edits.rs"]
 pub mod edits;
+#[path = "nest/layers.rs"]
+mod layers;
 #[path = "nest/pads.rs"]
 mod pads;
 #[path = "nest/page.rs"]
@@ -82,6 +84,10 @@ pub struct Sight {
     held: Option<panel::Held>,
 }
 impl Nest {
+    /// A knob in the row of devices is held.
+    pub(super) fn turns(&self) -> bool {
+        self.turn.is_some()
+    }
     pub(super) fn trade(&mut self, s: &mut Sight) {
         use std::mem::swap;
         swap(&mut self.focus, &mut s.focus);

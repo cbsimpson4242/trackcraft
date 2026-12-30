@@ -13,6 +13,7 @@ use super::{
         stations::{Feed, Way},
         *,
     },
+    gear,
     osc::{self, Arg, Message},
     server::{Packet, Server},
 };
@@ -117,6 +118,8 @@ struct Later {
 pub struct Net {
     pub set: Setup,
     server: Option<Server>,
+    /// The project before a message, and what it reached: see `gear`.
+    pub guard: Option<(u64, gear::Reached)>,
     /// Why it does not listen, and when that was last tried.
     trouble: Option<(String, Instant)>,
     pub clients: Vec<Client>,
@@ -157,6 +160,7 @@ const KINDS: &[&str] = &[
     "Markers",
     "Key of the project",
     "Track",
+    "Stem types",
     "View",
     "Layout",
     "Go to",
@@ -164,6 +168,9 @@ const KINDS: &[&str] = &[
     "Playing notes",
     "Tool pages",
     "Inspector",
+    "Histograms",
+    "Step rows",
+    "Step rows of the track",
     "Mixer",
     "Recording",
     "Take lanes",
@@ -172,6 +179,12 @@ const KINDS: &[&str] = &[
     "Curve window",
     "Device graph",
     "Devices tab",
+    "Tools",
+    "Select",
+    "Layers",
+    "Views",
+    "Snapping",
+    "Notes and events: curves",
 ];
 const FAMILIES: &[&str] = &[
     "Arrangement: ",
@@ -180,6 +193,8 @@ const FAMILIES: &[&str] = &[
     "Automation: ",
     "Automation lanes",
     "Events: ",
+    "Event curves: ",
+    "Automation clips: ",
 ];
 /// Whether a message may run a command. Those that read or write files, start
 /// plug-ins, or change the settings of the program are for whoever sits here,
@@ -192,20 +207,29 @@ pub fn allowed(id: &str) -> bool {
     let kind = KINDS.contains(&c.category) || FAMILIES.iter().any(|f| c.category.starts_with(f));
     let files = [
         "bounce", "freeze", "export", "import", "file", "folder", "sample", "save", "load",
-        "recover", "write-", "network", "plugin", "learn", "comment",
+        "recover", "write-", "network", "plugin", "learn", "comment", "stems.",
     ];
     // These use whatever has the focus, which may be a button for a file or the
-    // window of a plug-in. The last ones are settings of the program.
+    // window of a plug-in. The last ones are settings of the program, and a page
+    // that looks through the user's folders.
     let blind = [
         "focus.",
         "inspector.open",
         "inspector.type",
+        "spread.type",
         "lanes.device",
         "lanes.type",
         "events.name",
+        "blocks.name",
+        "range.repeat",
         "mixer.open",
         "view.theme",
         "view.scale",
+        "go.display",
+        "go.start",
+        "go.templates",
+        "track.new",
+        "track.save-default",
     ];
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.
@@ -432,6 +456,68 @@ fn said(address: &str, v: &Value) -> Message {
 fn trouble(text: impl Into<String>) -> Message {
     Message::new("/error", vec![Arg::Text(text.into())])
 }
+/// What a message may do to the connections of the project, and so has to be
+/// looked at. Knobs and notes cannot.
+fn connects(w: &Reach<'_>, place: &Place, at: &[Index]) -> Option<gear::Step> {
+    let id = match at.first() {
+        Some(Index::Text(id)) => id,
+        _ => "",
+    };
+    Some(match (place.kind, place.spot) {
+        (
+            _,
+            Spot::NotesPlay
+            | Spot::NotesStop
+            | Spot::NotesBend
+            | Spot::NotesPressure
+            | Spot::NotesControl
+            | Spot::NotesOff,
+        ) => return None,
+        // That is as it was before somebody tried something.
+        (_, Spot::Browser(places::Browse::Cancel)) => return None,
+        (_, Spot::Browser(_)) => gear::Step::Other,
+        (_, Spot::Undo) => gear::Step::Undo,
+        (_, Spot::Redo) => gear::Step::Redo,
+        (_, Spot::Command) if id == "edit.undo" => gear::Step::Undo,
+        (_, Spot::Command) if id == "edit.redo" => gear::Step::Redo,
+        (Kind::Action(_) | Kind::Switch, _) => gear::Step::Other,
+        // A knob that was given a command does the same as that.
+        (_, Spot::User(places::User::Knob)) => match at.first() {
+            Some(Index::Num(n)) => {
+                let all = w.a.user_commands((*n as usize).wrapping_sub(1));
+                match all.first()?.as_str() {
+                    "edit.undo" => gear::Step::Undo,
+                    "edit.redo" => gear::Step::Redo,
+                    _ => gear::Step::Other,
+                }
+            }
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+/// Do one thing of a message, unless it lets something reach the gear outside.
+fn within(
+    w: &mut Reach<'_>,
+    place: &Place,
+    at: &[Index],
+    act: impl FnOnce(&mut Reach<'_>) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    // Files of the user are not read for it, whichever way it takes.
+    let act = |w: &mut Reach<'_>| {
+        w.a.shelf.guest = true;
+        let done = act(w);
+        w.a.shelf.guest = false;
+        done
+    };
+    let Some(step) = connects(w, place, at) else {
+        return act(w);
+    };
+    w.a.net_guard();
+    let done = act(w);
+    w.a.net_unguard(step)?;
+    done
+}
 /// Carry out one message of a client. Returns what it is told.
 fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
     let first = match m.args.first() {
@@ -465,7 +551,11 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
                         Err(format!("{id} cannot be run from the network"))
                     }
                     (Spot::Command, _) if many => Err("Commands are run one by one".into()),
-                    _ => w.act(x.place, &x.at, &values),
+                    // What comes after one that is gone is counted anew.
+                    (Spot::Song(_) | Spot::Mover(_), Some(_)) if many => {
+                        Err(format!("{} is done one by one", x.address))
+                    }
+                    _ => within(w, x.place, &x.at, |w| w.act(x.place, &x.at, &values)),
                 }
             }
             _ if values.is_empty() && !readable(x.place) => {
@@ -486,7 +576,9 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
             {
                 Err(format!("{} can only be read", x.address))
             }
-            _ => w.write(x.place, &x.at, x.aspect, &values[0]),
+            _ => within(w, x.place, &x.at, |w| {
+                w.write(x.place, &x.at, x.aspect, &values[0])
+            }),
         };
         if let Err(e) = done {
             out.push(trouble(e));
@@ -759,7 +851,17 @@ impl Studio {
             ];
             out.push(Message::new("/list", args.map(Arg::Text).to_vec()));
         }
-        let count = Arg::Int(out.len() as i32);
+        if all.len() > out.len() {
+            out.pop();
+        }
+        let count = out.len();
+        if all.len() > count {
+            out.push(trouble(format!(
+                "{whose} has {} settings, and a list holds {count}",
+                all.len()
+            )));
+        }
+        let count = Arg::Int(count as i32);
         out.push(Message::new("/list", vec![count]));
         out
     }

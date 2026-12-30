@@ -4,7 +4,7 @@ use crate::bridge::Tool;
 use std::{fs, time::Duration};
 pub(super) const PAGES: &[&str] = &[
     "Session", "Takes", "Clip", "MIDI", "Launch", "Mix", "Sound", "Help", "Time", "Grid", "Auto",
-    "Patch", "Mod",
+    "Patch", "Mod", "Keys",
 ];
 pub(super) fn tool(group: &'static str, label: &str, value: impl ToString, active: bool) -> Tool {
     Tool {
@@ -36,6 +36,8 @@ pub(super) struct Browser {
     dir: PathBuf,
     entries: Vec<PathBuf>,
     offset: usize,
+    /// A project that was moved. The file that is chosen takes its place.
+    finding: Option<PathBuf>,
 }
 #[derive(Default)]
 pub(super) struct Panel {
@@ -95,6 +97,11 @@ impl Studio {
         if let Some(name) = self.shelf.settings.template.clone() {
             return self.template_open(&name);
         }
+        self.new_blank()
+    }
+    /// An empty project, whatever others begin with.
+    pub(super) fn new_blank(&mut self) -> Result<()> {
+        ensure!(!self.busy(), "Wait for output first");
         self.tab_open(Self::from_session(Session::default(), "Untitled".into()))?;
         self.tab = Tab::Tools(0);
         self.status = "Empty session  •  R record  •  Ctrl+I browse  •  Drop audio".into();
@@ -121,9 +128,18 @@ impl Studio {
             dir,
             entries,
             offset: 0,
+            finding: None,
         });
         self.tab = Tab::Tools(0);
         self.panel.focus = None;
+        Ok(())
+    }
+    /// What is chosen in the list of files is where this project is now.
+    pub(super) fn files_find(&mut self, dir: PathBuf, was: Option<PathBuf>) -> Result<()> {
+        self.browse(dir)?;
+        if let Some(b) = &mut self.panel.browser {
+            b.finding = was;
+        }
         Ok(())
     }
     fn file_button(&mut self, i: usize) -> Result<()> {
@@ -131,7 +147,8 @@ impl Studio {
         match i {
             0 => {
                 let dir = b.dir.parent().unwrap_or(&b.dir).to_owned();
-                self.browse(dir)?;
+                let was = b.finding.take();
+                self.files_find(dir, was)?;
             }
             1 => b.offset = b.offset.saturating_sub(12),
             2 => {
@@ -150,7 +167,10 @@ impl Studio {
                     .context("File list changed")?
                     .clone();
                 if path.is_dir() {
-                    self.browse(path)?;
+                    let was = b.finding.take();
+                    self.files_find(path, was)?;
+                } else if let Some(was) = b.finding.clone() {
+                    self.start_moved(&was, &path)?;
                 } else {
                     if interchange::project(&path) {
                         // Another project is on show afterwards.
@@ -223,7 +243,7 @@ impl Studio {
             Some(p) => p,
             None => self.next_version()?,
         };
-        let snapshot = self.truth().clone();
+        let snapshot = self.with_splits(self.truth().clone());
         self.panel.last_copy = Some(self.now.id);
         self.panel.writing = Some((self.now.id, path.clone()));
         self.panel.recovery = Some(std::thread::spawn(move || snapshot.save(&path, true)));
@@ -233,6 +253,9 @@ impl Studio {
         if !matches!(self.tab, Tab::Tools(_)) {
             self.tab = Tab::Tools(0);
             self.panel.focus = Some(0);
+            return;
+        }
+        if self.rows_tab(step) {
             return;
         }
         let len = self.panel.tools.len().max(1) as i32;
@@ -258,6 +281,14 @@ impl Studio {
                 Curve => return self.curve_press(hit, x, y, true),
                 Overlay(spot) => return self.overlay_press(spot, d),
                 Action::Library(part) => return self.browser_secondary(part),
+                Action::Stock(part) => {
+                    self.stock_secondary(part);
+                    return Ok(());
+                }
+                Action::Start(part) => {
+                    self.start_secondary(part);
+                    return Ok(());
+                }
                 Auto(part) => return self.curve_part(part, -1),
                 Wave(part) => return self.wave_secondary(part, x, y),
                 Action::Event(part) => return self.events_secondary(part, x, y),
@@ -278,6 +309,9 @@ impl Studio {
                     self.inspector.at = k;
                     return self.inspect_adjust(d, false);
                 }
+                Action::Inspect(inspector::Part::Dial(k, dial)) => {
+                    return self.spread_click(k, dial, d);
+                }
                 Action::Project(projects::Part::Tab(k)) => return self.tab_close(k),
                 FadeIn(i, j) => return self.fade_shape(i, j, true),
                 FadeOut(i, j) => return self.fade_shape(i, j, false),
@@ -294,6 +328,7 @@ impl Studio {
     }
     pub fn refresh_tools(&mut self, height: f32) {
         self.desk.height = height;
+        self.touch_settle();
         let height = height - self.piano_room();
         let least = self.layout.least();
         self.panel.limit = crate::workspace::dock(height, f32::MAX, least);
@@ -304,6 +339,7 @@ impl Studio {
         self.arrange_refresh();
         self.mixer_refresh();
         self.inspect_refresh();
+        self.rows_refresh();
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }
@@ -361,10 +397,14 @@ impl Studio {
         match page {
             0 if self.exchange.active => self.exchange_tools(),
             0 if self.mastering.active => self.mastering_tools(),
+            // It is drawn whole, and has no controls of this sort.
+            0 if self.front.open || self.stock.open => vec![],
             0 if self.shelf.page => self.project_tools(),
             0 if self.engine.open => self.engine_tools(),
             0 if self.wires.open => self.wires_tools(),
+            0 if self.prefs.display.open => self.display_page(),
             0 if self.prefs.page => self.settings_tools(),
+            0 if self.touch.page => self.touch_tools(),
             0 if self.phones.open => self.cue_tools(),
             0 if self.sync.open => self.sync_tools(),
             0 => vec![
@@ -593,7 +633,12 @@ impl Studio {
                 || matches!(page, 4 | 7)
                 || self.engine_control(page, i)
                 || page == 0
-                    && (self.prefs.page || self.phones.open || self.wires.open || self.sync.open)
+                    && (self.prefs.page
+                        || self.touch.page
+                        || self.phones.open
+                        || self.wires.open
+                        || self.sync.open)
+                || page == 0 && self.prefs.display.open
                 || self.armed() && self.parameter(Tool(i)).is_some(),
             "Stop the performance before editing"
         );
@@ -626,7 +671,9 @@ impl Studio {
             (0, k) if self.shelf.page => self.project_tool(k, d)?,
             (0, k) if self.engine.open => self.engine_tool(k, d)?,
             (0, k) if self.wires.open => self.wires_tool(k, d)?,
+            (0, k) if self.prefs.display.open => self.display_tool(k, d)?,
             (0, k) if self.prefs.page => self.settings_tool(k, d)?,
+            (0, k) if self.touch.page => self.touch_tool(k, d)?,
             (0, k) if self.phones.open => self.cue_tool(k, d)?,
             (0, k) if self.sync.open => self.sync_tool(k, d)?,
             (0, 27) => self.open_cue()?,

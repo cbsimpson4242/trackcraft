@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Eight-band equalizer. The curve on screen comes from the same cells that
+//! Equalizer of sixteen bands. The curve on screen comes from the same cells that
 //! process the sound.
 use super::{
     kit::{choice, on, steep, Cell},
     *,
 };
 
+/// Bands from the start, and all of them.
 pub const BANDS: usize = 8;
+pub const ALL: usize = 16;
 /// Parameters before the first band, and in each.
 pub const HEAD: usize = 4;
 pub const EACH: usize = 6;
@@ -24,13 +26,38 @@ pub const TYPES: &[&str] = &[
 const SHAPES: &[&str] = &["By type", "Tilt", "All-pass"];
 pub const TILT: usize = 8;
 pub const TURN: usize = 9;
-/// Where those begin, one for each band.
+/// Where those begin, one for each of the first bands.
 pub const SHAPE: usize = HEAD + BANDS * EACH;
-const COUNT: usize = SHAPE + BANDS;
+/// Where the other bands begin, each with its shape as the last of its fields.
+const MORE: usize = SHAPE + BANDS;
+/// Settings of a band, together with its shape.
+pub const FIELDS: usize = EACH + 1;
+const COUNT: usize = MORE + (ALL - BANDS) * FIELDS;
+/// Where a setting of a band stands: type, frequency, gain, Q, slope, channel
+/// and shape.
+pub const fn place(band: usize, field: usize) -> usize {
+    if band >= BANDS {
+        MORE + (band - BANDS) * FIELDS + field
+    } else if field < EACH {
+        HEAD + band * EACH + field
+    } else {
+        SHAPE + band
+    }
+}
+/// The band that a setting belongs to, and which of its settings that is.
+pub fn band_of(n: usize) -> Option<(usize, usize)> {
+    Some(match n {
+        _ if n < HEAD => return None,
+        _ if n < SHAPE => ((n - HEAD) / EACH, (n - HEAD) % EACH),
+        _ if n < MORE => (n - SHAPE, EACH),
+        _ => (BANDS + (n - MORE) / FIELDS, (n - MORE) % FIELDS),
+    })
+    .filter(|(band, _)| *band < ALL)
+}
 /// What a band is: a type or one of the later shapes. Zero is off.
 pub fn kind(p: &[f32], band: usize) -> usize {
-    match choice(p[SHAPE + band]) {
-        0 => choice(p[HEAD + band * EACH]),
+    match choice(p[place(band, EACH)]) {
+        0 => choice(p[place(band, 0)]),
         n => TILT - 1 + n,
     }
 }
@@ -133,6 +160,62 @@ const fn specs() -> [Spec; COUNT] {
         pick("6 Shape", SHAPES, 0).later(),
         pick("7 Shape", SHAPES, 0).later(),
         pick("8 Shape", SHAPES, 0).later(),
+        pick("9 Type", TYPES, 0).later(),
+        log("9 Freq", 20., 20000., 45., Hz).later(),
+        lin("9 Gain", -24., 24., 0., Db).later(),
+        log("9 Q", 0.1, 30., 0.71, Number).later(),
+        pick("9 Slope", SLOPES, 1).later(),
+        pick("9 Channel", SIDES, 0).later(),
+        pick("9 Shape", SHAPES, 0).later(),
+        pick("10 Type", TYPES, 0).later(),
+        log("10 Freq", 20., 20000., 70., Hz).later(),
+        lin("10 Gain", -24., 24., 0., Db).later(),
+        log("10 Q", 0.1, 30., 0.71, Number).later(),
+        pick("10 Slope", SLOPES, 1).later(),
+        pick("10 Channel", SIDES, 0).later(),
+        pick("10 Shape", SHAPES, 0).later(),
+        pick("11 Type", TYPES, 0).later(),
+        log("11 Freq", 20., 20000., 180., Hz).later(),
+        lin("11 Gain", -24., 24., 0., Db).later(),
+        log("11 Q", 0.1, 30., 0.71, Number).later(),
+        pick("11 Slope", SLOPES, 1).later(),
+        pick("11 Channel", SIDES, 0).later(),
+        pick("11 Shape", SHAPES, 0).later(),
+        pick("12 Type", TYPES, 0).later(),
+        log("12 Freq", 20., 20000., 500., Hz).later(),
+        lin("12 Gain", -24., 24., 0., Db).later(),
+        log("12 Q", 0.1, 30., 0.71, Number).later(),
+        pick("12 Slope", SLOPES, 1).later(),
+        pick("12 Channel", SIDES, 0).later(),
+        pick("12 Shape", SHAPES, 0).later(),
+        pick("13 Type", TYPES, 0).later(),
+        log("13 Freq", 20., 20000., 1700., Hz).later(),
+        lin("13 Gain", -24., 24., 0., Db).later(),
+        log("13 Q", 0.1, 30., 0.71, Number).later(),
+        pick("13 Slope", SLOPES, 1).later(),
+        pick("13 Channel", SIDES, 0).later(),
+        pick("13 Shape", SHAPES, 0).later(),
+        pick("14 Type", TYPES, 0).later(),
+        log("14 Freq", 20., 20000., 5000., Hz).later(),
+        lin("14 Gain", -24., 24., 0., Db).later(),
+        log("14 Q", 0.1, 30., 0.71, Number).later(),
+        pick("14 Slope", SLOPES, 1).later(),
+        pick("14 Channel", SIDES, 0).later(),
+        pick("14 Shape", SHAPES, 0).later(),
+        pick("15 Type", TYPES, 0).later(),
+        log("15 Freq", 20., 20000., 10000., Hz).later(),
+        lin("15 Gain", -24., 24., 0., Db).later(),
+        log("15 Q", 0.1, 30., 0.71, Number).later(),
+        pick("15 Slope", SLOPES, 1).later(),
+        pick("15 Channel", SIDES, 0).later(),
+        pick("15 Shape", SHAPES, 0).later(),
+        pick("16 Type", TYPES, 0).later(),
+        log("16 Freq", 20., 20000., 15000., Hz).later(),
+        lin("16 Gain", -24., 24., 0., Db).later(),
+        log("16 Q", 0.1, 30., 0.71, Number).later(),
+        pick("16 Slope", SLOPES, 1).later(),
+        pick("16 Channel", SIDES, 0).later(),
+        pick("16 Shape", SHAPES, 0).later(),
     ]
 }
 pub(super) static SPECS: [Spec; COUNT] = specs();
@@ -150,7 +233,7 @@ struct Band {
 }
 impl Band {
     fn tune(&mut self, all: &[f32], band: usize, scale: f32) {
-        let p = &all[HEAD + band * EACH..][..EACH];
+        let p = &all[place(band, 0)..][..EACH];
         let kind = kind(all, band);
         let want = [kind as f32, p[1], p[2] * scale, p[3], p[4].round()];
         self.side = choice(p[5]);
@@ -233,7 +316,7 @@ impl Band {
 
 /// The equalizer's curve, from the coefficients in use.
 pub struct Curve {
-    bands: [Band; BANDS],
+    bands: [Band; ALL],
     gain: f64,
 }
 /// Which signal a curve is for: what stereo, left and mid bands do together,
@@ -246,7 +329,7 @@ pub enum View {
 impl Curve {
     pub fn new(params: &[f32]) -> Self {
         let mut c = Self {
-            bands: [Band::default(); BANDS],
+            bands: [Band::default(); ALL],
             gain: 0.,
         };
         c.tune(params);
@@ -292,7 +375,7 @@ impl Curve {
 }
 /// Gain that gives pink noise the loudness it had. Pink noise carries the
 /// same power in every octave.
-fn makeup(bands: &[Band; BANDS]) -> f64 {
+fn makeup(bands: &[Band; ALL]) -> f64 {
     const POINTS: usize = 32;
     let mut sum = 0.;
     for i in 0..POINTS {
@@ -307,7 +390,7 @@ fn makeup(bands: &[Band; BANDS]) -> f64 {
 }
 
 pub(super) struct Eq {
-    bands: Box<[Band; BANDS]>,
+    bands: Box<[Band; ALL]>,
     /// Automatic gain in decibels, and where it is now.
     aim: f32,
     auto: f32,
@@ -317,7 +400,7 @@ pub(super) struct Eq {
 impl Eq {
     pub fn new() -> Self {
         Self {
-            bands: Box::new([Band::default(); BANDS]),
+            bands: Box::new([Band::default(); ALL]),
             aim: 0.,
             auto: 0.,
             last: [f32::NAN; COUNT],

@@ -13,6 +13,9 @@ pub enum Ask {
     Point,
     /// How often a stretch is repeated.
     Times,
+    /// Name of automation clips, and of one in the library.
+    Name,
+    Save,
 }
 
 /// The first number in a text, with what follows it.
@@ -202,11 +205,18 @@ impl Studio {
                 let note = "How many times it comes again after itself";
                 self.enter(What::Strand(ask), "Repeat automation", "4".into(), note);
             }
+            Ask::Name => return self.strand_key(Key::Block(blocks::Deed::Name)),
+            Ask::Save => return self.strand_key(Key::Block(blocks::Deed::Save)),
         }
         Ok(())
     }
     /// What was typed for it.
     pub(in crate::studio) fn strand_typed(&mut self, ask: Ask, text: &str) -> Result<()> {
+        match ask {
+            Ask::Name => return self.blocks_named(text),
+            Ask::Save => return self.blocks_save(text),
+            _ => {}
+        }
         if ask == Ask::Times {
             let n = text.trim().parse().ok();
             return self.strand_again(n.context("Type a whole number")?);

@@ -45,6 +45,8 @@ fn autosave(a: &mut Studio) -> Result<()> {
 fn the_first_save_asks_for_a_name_and_the_next_ones_go_over_that_file() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = home(dir.path(), true)?;
+    // The start page comes first. This is about the project behind it.
+    keys(&mut a, "Esc")?;
     assert_eq!(a.window_title(), "After Hours • TrackCraft");
     a.action(Mute(0))?;
     assert_eq!(a.window_title(), "* After Hours • TrackCraft");
@@ -466,6 +468,63 @@ fn a_project_with_everything_survives_saving_and_a_crash() -> Result<()> {
         let part = |s: &Session| crate::audio::tests::excerpt(s, 0, 12_000);
         assert!(part(&last)? == part(&c)?, "song {n} sounds different");
     }
+    Ok(())
+}
+
+/// A signal to end comes when nobody may be there to answer a question.
+#[test]
+fn ending_by_a_signal_asks_nothing_and_loses_nothing() -> Result<()> {
+    let faster = |a: &mut Studio, bpm: u32| {
+        a.change(|s, _, _| {
+            s.bpm = bpm.into();
+            Ok(())
+        })
+    };
+    // With and without copies by the clock.
+    for minutes in [1, 0] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let file = root.join("Song.tcs");
+        let mut a = home(root, true)?;
+        a.prefer(|s| s.autosave = minutes);
+        a.now.session.save(&file, false)?;
+        faster(&mut a, 91)?;
+        a.open_project(&file)?;
+        faster(&mut a, 92)?;
+        assert_eq!(a.tabs().iter().filter(|t| t.dirty).count(), 2);
+        // A question that is open does not hold it up either.
+        assert!(!a.quit()?);
+        assert!(!asked(&a).is_empty());
+        assert!(a.stop()?);
+        crash(root)?;
+        drop(a);
+        let mut b = home(root, true)?;
+        let ask = b.desk.ask.as_ref().context("nothing was offered")?;
+        assert_eq!(ask.choices[0], "Recover");
+        b.recover_answer(0)?;
+        settle(&mut b)?;
+        let mut found = vec![];
+        for k in 0..b.tabs().len() {
+            b.tab_show(k)?;
+            settle(&mut b)?;
+            if b.dirty() {
+                found.push((b.title.clone(), b.now.session.bpm_at(0)));
+            }
+        }
+        found.sort_by(|x, y| x.1.partial_cmp(&y.1).unwrap());
+
+        assert!(found.len() == 2 && found[0].1 == 91 && found[1].1 == 92, "{found:?}");
+        assert_eq!(b.file.as_ref().map(|p| short(p)).is_some(), b.title == "Song");
+    }
+    // With nothing unsaved it is an end like any other.
+    let dir = tempfile::tempdir()?;
+    let mut a = home(dir.path(), true)?;
+    a.save_to(dir.path().join("Song.tcs"), super::Expect::Anything, true)?;
+    settle(&mut a)?;
+    assert!(!a.dirty() && a.stop()?);
+    assert!(names(&dir.path().join("config/running")).is_empty());
+    drop(a);
+    assert!(home(dir.path(), true)?.desk.ask.is_none());
     Ok(())
 }
 

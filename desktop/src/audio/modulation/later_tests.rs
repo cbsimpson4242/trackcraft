@@ -74,9 +74,11 @@ impl Bench {
             touch: [0.; 2],
             lift: None,
             stack: [0; 2],
+            slice: [0.; 3],
             key: key as f32,
             velocity: velocity as f32 / 127.,
             seed: key as u32 * 31,
+            carry: Default::default(),
         };
         self.s.strike(self.m.kind, &self.m.params, &note, 7);
     }
@@ -939,9 +941,11 @@ fn voices_of_a_stack_have_places_of_their_own() {
             touch: [0.; 2],
             lift: None,
             stack,
+            slice: [0.; 3],
             key: 60.,
             velocity: 0.5,
             seed,
+            carry: Default::default(),
         };
         b.s.strike(b.m.kind, &b.m.params, &note, 7);
         let first = b.go(0);

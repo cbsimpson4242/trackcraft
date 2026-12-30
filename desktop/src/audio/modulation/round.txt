@@ -2,6 +2,7 @@ modulator LFO: Phase
 modulator Drawn LFO: Phase
 modulator Shape scan: Phase
 modulator Swing LFO: Phase
+modulator Stack position: Phase
 module LFO: Phase
 module Wavetable: From
 module Beat phase: Offset

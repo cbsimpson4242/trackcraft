@@ -17,7 +17,7 @@ use session::{
 
 pub(crate) mod joint;
 mod later;
-mod readers;
+pub(super) mod readers;
 
 /// Without optimization there is only time for a few of them.
 const SLOW: bool = cfg!(debug_assertions);
@@ -294,7 +294,7 @@ fn by_hand(t: &Track) -> Vec<Heard> {
     out.sort_unstable();
     out
 }
-fn told(t: &Track) -> Vec<Heard> {
+pub(super) fn told(t: &Track) -> Vec<Heard> {
     let all = t.notes_between((0, session::MAX_FRAMES));
     let mut all: Vec<Heard> = all
         .iter()
@@ -359,7 +359,7 @@ fn any_song_of_clips_plays_what_its_clips_say() -> Result<()> {
 }
 
 /// As the tempo tests have it, with a change of meter.
-fn winding(s: &mut Session) -> Result<()> {
+pub(super) fn winding(s: &mut Session) -> Result<()> {
     let point = |beat: f64, bpm: f64, ramp| Point {
         at: parts(beat),
         bpm: bpm.into(),
@@ -496,8 +496,10 @@ fn projects_of_every_stage_sound_the_same_in_the_new_form() -> Result<()> {
         let new = std::fs::read(path("new"))?;
         // Clips of audio with several events have a form of their own.
         let events = s.tracks.iter().flat_map(|t| t.lane.all_clips()).any(|c| c.reel.is_some());
-        assert_eq!(events, matches!(name, "events" | "rounds" | "joint"));
+        let several = matches!(name, "events" | "rounds" | "joint" | "acts" | "layers" | "tools");
+        assert_eq!(events, several);
         let mark = match (events, any) {
+            _ if matches!(name, "acts" | "layers" | "tools") => b"TCSTUD05",
             (true, _) => b"TCSTUD03",
             (_, true) => b"TCSTUD02",
             _ => b"TCSTUD01",

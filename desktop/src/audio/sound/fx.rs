@@ -590,7 +590,11 @@ impl Fx {
                             *z = flush(y - c * out);
                             y = out;
                             if n + 1 == stages {
-                                last[ch] = y;
+                                // What goes round and loses much each time is
+                                // soon gone. The rest would get stuck just
+                                // above nothing, so it ends here.
+                                let stays = y.abs() > last[ch].abs() * 0.9;
+                                last[ch] = if stays && y.abs() < 1e-30 { 0. } else { y };
                             }
                         }
                         f[ch] = last[ch] * level;

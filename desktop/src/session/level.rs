@@ -123,7 +123,11 @@ impl Clip {
     }
     /// The same for a silenced clip as if it could be heard, for drawing.
     pub fn shade(&self, frame: u64) -> f32 {
-        let level = self.slope(frame);
+        self.shade_as(&events::Look::of(self), frame)
+    }
+    /// The same with other fades and another gain than its own.
+    pub(super) fn shade_as(&self, look: &events::Look, frame: u64) -> f32 {
+        let level = self.slope_as(look, frame);
         let level = self.blend.iter().fold(level, |g, e| g * e.gain(frame));
         match &self.over {
             Some(o) => level * o.host.shade(o.content(frame)),
@@ -132,19 +136,22 @@ impl Clip {
     }
     /// Fades, gain and envelope without printed hand-overs.
     pub fn slope(&self, frame: u64) -> f32 {
+        self.slope_as(&events::Look::of(self), frame)
+    }
+    fn slope_as(&self, look: &events::Look, frame: u64) -> f32 {
         let frame = frame + self.along;
         let ramp = |(a, b): (u64, u64)| {
             (frame.saturating_sub(a) as f32 / (b - a).saturating_sub(1).max(1) as f32).min(1.)
         };
         let (up, down) = self.level.shape;
-        let fade = self.fade_in.map_or(1., |f| up.at(ramp(f)))
-            * down.at(1. - self.fade_out.map_or(0., ramp));
+        let fade = look.fade_in.map_or(1., |f| up.at(ramp(f)))
+            * down.at(1. - look.fade_out.map_or(0., ramp));
         let envelope = if self.level.envelope.is_empty() {
             1.
         } else {
             self.level.envelope_at(frame)
         };
-        let level = fade * self.level.gain * envelope;
+        let level = fade * look.gain * envelope;
         match self.tag {
             // An event may have a curve of its own.
             Some(_) => level * self.lifted(frame),
@@ -175,7 +182,8 @@ impl Clip {
             return self.lay_events(reel, media, at, out, scratch, shape);
         }
         if self.tag.is_some() || self.over.is_some() {
-            return self.pour(None, media, at, out, scratch, shape);
+            let look = events::Look::of(self);
+            return self.pour(None, look, media, at, out, scratch, shape);
         }
         let input = &mut scratch[..out.len()];
         media.read(at, input)?;

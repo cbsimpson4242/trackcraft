@@ -227,11 +227,10 @@ jobs:
           retention-days: 3
 
   distribution:
-    name: Distribution archives (known to fail, does not block)
+    name: Distribution archives
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -245,7 +244,7 @@ jobs:
 
   gate:
     name: Merge gate
-    needs: [identity, tools, clippy, skia, classic-build, classic, classic-total, package]
+    needs: [identity, tools, clippy, skia, classic-build, classic, classic-total, package, distribution]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

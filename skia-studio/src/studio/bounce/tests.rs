@@ -242,7 +242,7 @@ fn files_are_written_in_every_format_and_the_project_is_left_alone() -> Result<(
         // WAV, AIFF, AIFF-C, all of which hold the same.
         a.refresh_tools(740.);
         let k = row(&a, "Format");
-        a.bounce_tool(k, if n == 1 { -2 } else { 1 })?;
+        a.bounce_tool(k, if n == 1 { -4 } else { 1 })?;
     }
     assert_eq!((a.now.id, a.undo.len()), (id, 0));
     // A folder of one's own.
@@ -422,7 +422,7 @@ fn the_page_keeps_its_settings_and_explains_itself() -> Result<()> {
         a.refresh_tools(740.);
         a.panel.tools[k].value.clone()
     };
-    assert_eq!(a.panel.tools.len(), 17);
+    assert_eq!(a.panel.tools.len(), 23);
     assert_eq!(value(&mut a, 5), "Before fader");
     a.bounce_tool(5, 1)?;
     assert_eq!(value(&mut a, 5), "After fader");

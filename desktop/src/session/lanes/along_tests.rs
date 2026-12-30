@@ -763,3 +763,6 @@ fn curves_above_audio_keep_their_frames_where_the_tempo_is_another() -> Result<(
     same(&now, &was, some(from, end).map(|f| (f + to - from, f)), "audio");
     Ok(())
 }
+
+#[path = "range_tests.rs"]
+mod ranges;

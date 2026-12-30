@@ -461,7 +461,7 @@ pub fn cuts(media: &Media, z: &Zone, how: Cuts) -> Result<Vec<u64>> {
     let even = |step: f64| -> Vec<u64> {
         let all = (1..).map(|i| z.start + (i as f64 * step).round() as u64);
         all.take_while(|at| *at + 64 < z.end)
-            .take(MAX_MARKS)
+            .take(MAX_MARKS + 1)
             .collect()
     };
     let mut out = match how {
@@ -485,7 +485,11 @@ pub fn cuts(media: &Media, z: &Zone, how: Cuts) -> Result<Vec<u64>> {
         }
     };
     out.dedup();
-    out.truncate(MAX_MARKS);
+    ensure!(
+        out.len() <= MAX_MARKS,
+        "This gives more than {} slices. Choose longer ones or a lower sensitivity",
+        MAX_MARKS + 1
+    );
     ensure!(!out.is_empty(), "There is nothing to cut here");
     Ok(out)
 }
@@ -565,11 +569,15 @@ pub fn apart(z: &Zone, marks: &[u64], first: u8, trigger: Trigger) -> Result<Vec
                 marks: vec![],
                 pick: Default::default(),
                 tuned: false,
+                // A slice by itself is the first and only one.
+                values: vec![],
                 tones: tone.map(|c| (w[0], c)).into_iter().collect(),
                 cents: (z.cents + off).clamp(-1200, 1200),
                 beats: z.beats * (w[1] - w[0]) as f32 / whole,
                 ..z.clone()
             };
+            let worth = z.worth(i);
+            (0..worth.len()).for_each(|k| s.set_worth(0, k, worth[k]));
             trigger.set(&mut s, w[1], z.end);
             s
         })

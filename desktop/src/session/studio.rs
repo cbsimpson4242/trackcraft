@@ -95,6 +95,7 @@ impl Lane {
     }
     pub(super) fn valid_studio_settings(&self) -> bool {
         self.follow <= 2
+            && usize::from(self.group) < MAX_GROUPS
             && self
                 .slots
                 .as_ref()

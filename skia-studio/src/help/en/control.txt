@@ -13,6 +13,10 @@ Errors are on the right, with the line of the script. A script that you change i
 Below the errors are the messages that come in and go out, and what the script has written to the log. “Lines” chooses some of them, “Hold” keeps them still, and “Scroll” goes back.
 ## Settings of a script
 A script can have settings of its own, such as the number of its first knob. They are under “Settings of the script”, take effect at once, and are kept with the settings of the program.
+## Pads that write notes, knobs of nobody’s, and messages
+With the grid of 64 pads, press the button for notes twice: each pad is then a step of the clip that the note editor is on. A press puts a note there or takes it away, and the arrow buttons go to other steps and octaves. Every note is a step to undo.
+A script can have user knobs, which belong to no device until you learn them for something: see [page.mappings|Mappings page]. The script for eight knobs turns them if you choose that in its settings.
+A script can also show a short message above the foot of the window. It goes away by itself after some seconds, and neither the keys nor the pointer notice it. Several at once come one second apart at the soonest, and only the last one is kept.
 ## Together with learned controls
 A control that you have learned goes first, also on a port with a script. What the script has no use for plays notes if “Notes” is on for the port, or if the script says so. A port with a script has no other profile while it runs.
 ! go.controllers controllers.reload

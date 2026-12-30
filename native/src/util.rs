@@ -303,6 +303,34 @@ impl Drop for PendingFile {
     }
 }
 
+// ------------------------------------------------------------------ time
+
+/// A calendar time, as the C library fills it in.
+#[repr(C)]
+struct Calendar {
+    parts: [i32; 9],
+    offset: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
+}
+extern "C" {
+    fn localtime_r(time: *const i64, out: *mut Calendar) -> *mut Calendar;
+}
+/// How far clocks here are ahead of UTC at a time, both in seconds. Zero where
+/// nobody knows.
+pub fn ahead_of_utc(time: i64) -> i64 {
+    let mut out = Calendar {
+        parts: [0; 9],
+        offset: 0,
+        zone: std::ptr::null(),
+    };
+    // The structure is as long as that of the library, which only writes to it.
+    let done = unsafe { localtime_r(&time, &mut out) };
+    match done.is_null() {
+        true => 0,
+        false => out.offset as i64,
+    }
+}
+
 // ---------------------------------------------------------------- signals
 
 static STOP: AtomicBool = AtomicBool::new(false);

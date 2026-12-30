@@ -225,7 +225,7 @@ fn the_audio_page_and_containers_stay_on_a_screen_of_their_own() -> Result<()> {
     seen(&mut a);
     assert_eq!(titles(&a), ["Arrangement, Notes", "Mixer, Audio"]);
     assert!(!a.wires.open);
-    assert!(a.windows.others().any(|o| o.listens()));
+    assert!(a.windows.others().any(|o| o.listens().is_some()));
 
     // The page of a container in one window, the list of devices in the other.
     let mut a = with_windows(2)?;
@@ -477,7 +477,7 @@ fn help_and_browser_are_inside_every_window() -> Result<()> {
                             && h.x + h.w <= size.0 as f32 + 0.5
                             && h.y + h.h <= size.1 as f32 + 0.5;
                         let what = format!("{id} {size:?} {k}: {h:?}");
-                        assert!(inside || (size.1 < 700 && !a.touch()), "{what}");
+                        assert!(inside || (size.1 < 700 && !a.touch_layout()), "{what}");
                     }
                 }
             }
@@ -803,10 +803,15 @@ fn a_lane_is_edited_in_one_window_and_drawn_in_both() -> Result<()> {
     // A click in the main window gives it the lane there, too.
     seen(&mut a);
     let n = a.window_hits(0).iter().find_map(|h| match h.action {
-        Action::Arrange(A::Strand(p @ strands::Part::Name(_))) => Some(p),
+        Action::Arrange(A::Strand(p @ strands::Part::Name(_))) => Some((p, h.h)),
         _ => None,
     });
-    tap(&mut a, 0, Action::Arrange(A::Strand(n.context("no lane")?)))?;
+    let (n, high) = n.context("no lane")?;
+    // On the line with the name. Below it are the buttons of the lane.
+    let (x, y) = spot(&mut a, 0, Action::Arrange(A::Strand(n)));
+    enter(&mut a, 0);
+    a.window_press(x, y - high / 2. + 9.)?;
+    a.window_release()?;
     enter(&mut a, 0);
     assert!(a.strands_ready());
     press(&mut a, 0, "Ctrl+A")?;
@@ -899,8 +904,93 @@ fn sync_plugins_and_events_are_pages_of_their_window() -> Result<()> {
     Ok(())
 }
 
+/// So is the display system, in every profile, and changing where the windows
+/// are does not take it away.
+#[test]
+fn the_display_system_is_a_page_of_its_window() -> Result<()> {
+    let mut a = with_windows(3)?;
+    a.window_pane(1, 1);
+    run(&mut a, "go.display")?;
+    seen(&mut a);
+    let named = titles(&a);
+    assert!(named[1].ends_with("Display system"), "{named:?}");
+    enter(&mut a, 0);
+    run(&mut a, "go.settings")?;
+    seen(&mut a);
+    let now = titles(&a);
+    assert!(now[0].ends_with("Settings") && !a.prefs.display.open, "{now:?}");
+    assert_eq!(now[1], named[1]);
+    enter(&mut a, 1);
+    assert!(a.prefs.display.open);
+    assert_eq!(a.sheet(), Some(controls::Sheet::Display));
+    // Another page there puts it away, there alone.
+    run(&mut a, "go.sync")?;
+    seen(&mut a);
+    assert!(titles(&a)[1].ends_with("Sync") && !a.prefs.display.open);
+
+    // A profile remembers it, also over the end of the program.
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    // As it does with the page about sync. A single window begins with its
+    // devices, whatever was there.
+    let mut back = 0;
+    for profile in PROFILES {
+        let again = |id: &str| -> Result<(Studio, Vec<String>, Vec<String>)> {
+            let _ = std::fs::remove_file(&file);
+            let mut a = start()?;
+            a.windows_use(profile)?;
+            side_by_side(&mut a);
+            seen(&mut a);
+            let w = a.window_ids().len() - 1;
+            enter(&mut a, w);
+            run(&mut a, id)?;
+            seen(&mut a);
+            let kept = titles(&a);
+            a.windows_keep();
+            let b = start()?;
+            let now = titles(&b);
+            Ok((b, kept, now))
+        };
+        let (_, was, now) = again("go.sync")?;
+        let other = was == now;
+        let (mut a, kept, now) = again("go.display")?;
+        assert!(kept.iter().any(|t| t.contains("Display system")), "{profile}: {kept:?}");
+        assert_eq!(now == kept, other, "{profile}: {now:?}");
+        back += usize::from(other);
+        if !other {
+            run(&mut a, "go.display")?;
+            seen(&mut a);
+        }
+        // The choice about fewer displays builds the windows again. Whoever
+        // makes it there sees the page and what it says now.
+        let at = |a: &Studio| {
+            let n = a.window_ids().len();
+            (0..n).find(|w| titles(a)[*w].contains("Display system"))
+        };
+        let w = at(&a).context("no page")?;
+        enter(&mut a, w);
+        a.refresh_tools(900.);
+        let row = |a: &Studio| a.panel.tools.iter().position(|t| t.label == "Fewer displays");
+        let k = row(&a).with_context(|| format!("{profile}: not on show"))?;
+        a.adjust(k, 1)?;
+        a.windows_settle();
+        seen(&mut a);
+        assert!(at(&a).is_some(), "{profile}: {:?}", titles(&a));
+    }
+    assert!(back >= 4, "{back} profiles remember it");
+    Ok(())
+}
+
 /// A modulator that draws a curve, on this track.
-fn mover(a: &mut Studio, track: usize) -> Result<()> {
+pub(super) fn mover(a: &mut Studio, track: usize) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};
     let l = &mut a.now.session.tracks[track].lane;
     l.modulation.add(Modulator::new(Kind::Drawn, Home::Track))?;
@@ -908,7 +998,7 @@ fn mover(a: &mut Studio, track: usize) -> Result<()> {
     Ok(())
 }
 /// Open the curve window on the modulators page of a pane.
-fn curve(a: &mut Studio, w: usize, pane: usize, track: usize) -> Result<()> {
+pub(super) fn curve(a: &mut Studio, w: usize, pane: usize, track: usize) -> Result<()> {
     a.window_pane(w, pane);
     a.now.track = track;
     a.action(Action::Tab(Tab::Tools(modulation::PAGE)))?;
@@ -1079,5 +1169,73 @@ fn a_profile_remembers_how_curves_are_drawn() -> Result<()> {
     assert!(!curves(&mut b).contains(&true));
     curve(&mut b, 1, 1, 0)?;
     assert_eq!(of(&b), kept);
+    Ok(())
+}
+
+/// One window shows what is in use, another one the device, and both stay that
+/// way: beside each other, in every profile, and in the next run.
+#[test]
+fn every_window_remembers_its_part_of_the_audio_page() -> Result<()> {
+    use wires::Face;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        begin(&mut a, dir.path());
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    let mut a = start()?;
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    a.window_pane(1, 1);
+    run(&mut a, "go.audio-used")?;
+    seen(&mut a);
+    assert!(titles(&a)[1].ends_with("Audio in use"), "{:?}", titles(&a));
+    // The other pane shows another part, which does not turn the first one.
+    a.window_pane(1, 0);
+    run(&mut a, "go.audio-device")?;
+    seen(&mut a);
+    assert_eq!(a.wires_face(), Face::Device);
+    let parts: Vec<_> = a.windows.others().filter_map(|o| o.listens()).collect();
+    assert_eq!(parts, [(Face::Used, 0)]);
+    a.window_pane(1, 1);
+    assert_eq!(a.wires_face(), Face::Used);
+    a.refresh_tools(740.);
+    assert!(a.panel.tools.iter().any(|t| t.group == "Outputs in use"));
+    a.windows_keep();
+    drop(a);
+    let mut b = start()?;
+    b.window_pane(1, 1);
+    seen(&mut b);
+    assert_eq!(b.wires_face(), Face::Used);
+    assert!(titles(&b)[1].ends_with("Audio in use"), "{:?}", titles(&b));
+
+    // It is drawn in every layout there is.
+    for profile in PROFILES {
+        let mut a = wide(4)?;
+        a.windows_start(TWO.to_vec());
+        a.windows_use(profile)?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        run(&mut a, "go.audio-used")?;
+        seen(&mut a);
+        seen(&mut a);
+        let told = titles(&a).join(", ");
+        assert!(told.contains("Audio in use"), "{profile}: {told}");
+        let rows = having(&mut a, |x| matches!(x, Tool(_)));
+        assert!(rows.contains(&true), "{profile}");
+    }
+    // Every part has a name that is found again, and the first one that of old.
+    for face in Face::ALL {
+        let page = (Tab::Tools(0), Inset::Audio(face));
+        let name = displays::page_name(page.0, page.1);
+        assert_eq!(displays::page_of(&name), Some(page), "{name}");
+    }
+    assert_eq!(displays::page_of("audio"), Some((Tab::Tools(0), Inset::Audio(Face::Device))));
     Ok(())
 }

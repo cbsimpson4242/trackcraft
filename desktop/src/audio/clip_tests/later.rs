@@ -15,6 +15,9 @@ use crate::audio::{
 };
 use session::{key::Key, rig::Kind as Rig};
 
+#[path = "meeting.rs"]
+mod meeting;
+
 const TRACK: Owner = Owner::Track(0);
 /// Frames after a change in which a level may still be on its way.
 const SOFT: u64 = 200;

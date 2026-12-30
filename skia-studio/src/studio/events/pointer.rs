@@ -4,6 +4,9 @@
 use super::*;
 use crate::studio::roll::Area;
 
+#[path = "../tools/events.rs"]
+pub(in crate::studio) mod strokes;
+
 /// Pointer reach around edges, points and handles.
 const REACH: f32 = 5.;
 /// The upper edge of an event, which sets its gain.
@@ -120,7 +123,7 @@ pub enum Zone {
     Point(usize, usize),
 }
 impl Zone {
-    fn event(self) -> Option<usize> {
+    pub(super) fn event(self) -> Option<usize> {
         match self {
             Self::Empty => None,
             Self::Body(k)
@@ -163,6 +166,13 @@ pub(in crate::studio) struct Grab {
     event: usize,
 }
 
+impl super::Events {
+    /// A value or the level of an event is held.
+    pub(in crate::studio) fn turns(&self) -> bool {
+        let g = self.grab.as_ref();
+        g.is_some_and(|g| matches!(g.hold, Hold::Knob(_) | Hold::Gain))
+    }
+}
 impl Studio {
     /// The part of the window that shows the events of the editor.
     pub fn events_stage(&self) -> Option<Stage> {
@@ -583,7 +593,7 @@ impl Studio {
         let one = || e.clone().context("Choose an event first");
         let picks = g.picks.clone();
         // Where something that was at `from` goes, on the grid if that is on.
-        let to = |a: &Self, from: u64| a.events_snap(&s, from as f64 + by) - from as i64;
+        let to = |a: &Self, from: u64| a.events_from(&s, from, from as f64 + by) - from as i64;
         match g.hold {
             Hold::Scrub => {
                 self.events_seek(&s, g.stage.at(x));
@@ -704,7 +714,7 @@ impl Studio {
         (v / step).round() * step
     }
     /// The pointer let go of what it held.
-    pub(super) fn events_let_go(&mut self) -> bool {
+    pub(in crate::studio) fn events_let_go(&mut self) -> bool {
         let e = &mut self.events;
         (e.ghost, e.band) = (None, None);
         let Some(g) = e.grab.take() else { return false };
@@ -771,6 +781,7 @@ impl Studio {
     pub(in crate::studio) fn events_wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> bool {
         let part = match self.hit(x, y).map(|h| h.action) {
             Some(Action::Event(p)) if !matches!(p, Part::Do(_) | Part::Knob(_) | Part::Clip(..)) => p,
+            Some(Action::Carried(carried::Part::Area)) if self.events_shown() => Part::Area,
             _ => return false,
         };
         let Ok(s) = self.events_scene() else {
@@ -785,7 +796,11 @@ impl Studio {
         }
         true
     }
+    pub(in crate::studio) fn events_limits(&self) -> Option<(f64, f64)> {
+        self.events_scene().ok().map(|s| s.limits())
+    }
     pub(in crate::studio) fn events_zoom(&mut self, factor: f64, x: f32) {
+        self.view_keep(tools::Editor::Audio, true);
         if let (Ok(s), Some(stage)) = (self.events_scene(), self.events_stage()) {
             let at = stage.at(x) - s.c.offset as f64;
             self.wave.zoom(factor, at, s.limits());

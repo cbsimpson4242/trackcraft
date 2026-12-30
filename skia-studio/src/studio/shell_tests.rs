@@ -13,7 +13,9 @@ pub fn look(a: &mut Studio, (w, h): (u32, u32)) -> Bitmap {
     let mut surface = surfaces::raster_n32_premul((w as i32, h as i32)).unwrap();
     a.tick().unwrap();
     a.refresh_tools(h as f32);
-    let mut hits = vec![];
+    // As in the window: nobody can ask where things are while they are drawn.
+    let mut hits = std::mem::take(&mut a.hits);
+    hits.clear();
     workspace::draw(
         &mut paint::Draw {
             canvas: surface.canvas(),
@@ -97,7 +99,8 @@ pub fn near(a: &[f32], b: &[f32], most: f32) {
 pub fn at(a: &Studio, frame: u64, row: usize) -> (f32, f32) {
     let h = find(a, Action::Arrange(arrange::Part::Field));
     let x = h.x + (frame as f64 - a.start as f64) as f32 / a.span as f32 * h.w;
-    let y = h.y + a.arrange.above(row) - a.arrange.above(a.first) + a.arrange.heights[row] / 2.;
+    let high = a.arrange.own.get(row).unwrap_or(&a.arrange.heights[row]);
+    let y = h.y + a.arrange.above(row) - a.arrange.above(a.first) + high / 2.;
     (x, y)
 }
 /// A project with this many short, silent tracks.
@@ -124,4 +127,55 @@ pub fn wide(n: usize) -> Result<Studio> {
         s.tracks.push(t);
     }
     Ok(Studio::from_session(s, "Wide".into()))
+}
+/// Draw a page in every theme, at common sizes and scales. All text has to be
+/// readable, and nothing to click lies outside of the window.
+pub fn everywhere(a: &mut Studio, check: impl Fn(&[Hit], (f32, f32))) -> Result<()> {
+    use crate::theme::{self, Theme};
+    let fonts = fonts();
+    for (theme, contrast) in Theme::ALL.iter().flat_map(|t| [(*t, 0), (*t, 3)]) {
+        a.dress(theme, contrast);
+        for (w, tall, scale) in [
+            (1160f32, 740f32, 1f32),
+            (1440., 900., 1.),
+            (1160., 740., 1.25),
+            (1160., 740., 2.),
+        ] {
+            a.tick()?;
+            a.refresh_tools(tall);
+            let size = ((w * scale) as i32, (tall * scale) as i32);
+            let mut surface = skia_safe::surfaces::raster_n32_premul(size).unwrap();
+            surface.canvas().scale((scale, scale));
+            let mut hits = vec![];
+            paint::audit::begin();
+            workspace::draw(
+                &mut paint::Draw {
+                    canvas: surface.canvas(),
+                    fonts: &fonts,
+                    hits: &mut hits,
+                    sx: scale,
+                    sy: scale,
+                },
+                &a.view(),
+                w,
+                tall,
+            );
+            for (text, color, r) in paint::audit::end() {
+                let need = if theme == Theme::HighContrast { 7. } else { 4.5 };
+                assert!(
+                    color == theme::FAINT || r >= need,
+                    "{r:.2} {theme:?} {contrast} {scale}: {text}"
+                );
+            }
+            for h in &hits {
+                assert!(
+                    h.x >= -1. && h.y >= -1. && h.x + h.w <= w + 1. && h.y + h.h <= tall + 1.,
+                    "{:?} is outside at {w}x{tall}",
+                    h.action
+                );
+            }
+            check(&hits, (w, tall));
+        }
+    }
+    Ok(())
 }

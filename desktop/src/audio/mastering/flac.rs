@@ -681,9 +681,16 @@ pub(crate) struct Writer<W: Write + Seek> {
     total: u64,
     sizes: (usize, usize),
     md5: Md5,
+    /// No other block of metadata follows the first one.
+    last: bool,
 }
 impl<W: Write + Seek> Writer<W> {
+    #[cfg(test)]
     pub fn new(out: W, rate: u32, bits: u16) -> Result<Self> {
+        Self::tagged(out, rate, bits, vec![])
+    }
+    /// With a block of comments, if there are any.
+    pub fn tagged(out: W, rate: u32, bits: u16, more: Vec<u8>) -> Result<Self> {
         ensure!(matches!(bits, 16 | 24), "FLAC holds 16 or 24 bits");
         ensure!(rate > 0 && rate < 1 << 20, "Unsupported FLAC rate");
         let mut w = Self {
@@ -695,15 +702,22 @@ impl<W: Write + Seek> Writer<W> {
             total: 0,
             sizes: (usize::MAX, 0),
             md5: Md5::new(),
+            last: more.is_empty(),
         };
         w.header([0; 16])?;
+        if !w.last {
+            ensure!(more.len() < 1 << 24, "These tags are too long");
+            // The last block, with comments in it.
+            w.out.write_all(&(0x8400_0000 | more.len() as u32).to_be_bytes())?;
+            w.out.write_all(&more)?;
+        }
         Ok(w)
     }
     fn header(&mut self, md5: [u8; 16]) -> Result<()> {
         let mut h = Bits::default();
         h.bytes.extend(b"fLaC");
-        // The only metadata block: 34 bytes of stream information.
-        h.put(0x8000_0022, 32);
+        // 34 bytes of stream information. It says whether it is the only block.
+        h.put(if self.last { 0x8000_0022 } else { 0x22 }, 32);
         h.put(BLOCK as u64, 16);
         h.put(BLOCK as u64, 16);
         let known = self.sizes.1 > 0;

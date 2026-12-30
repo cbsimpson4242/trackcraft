@@ -39,6 +39,7 @@ Exec=trackcraft-skia %f
 Icon=trackcraft
 Categories=AudioVideo;Audio;Sequencer;
 Terminal=false
+StartupWMClass=trackcraft-skia
 ENTRY
 mksquashfs "$app" "$stage/root.sqfs" -processors 2 -all-root -noappend -no-progress -comp gzip
 cat "$runtime" "$stage/root.sqfs" > "$stage/app"

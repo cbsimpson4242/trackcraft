@@ -349,6 +349,12 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Mix", 0.5),
                 ],
             ),
+            ("Under the ground", &[("Space", 5.), ("Mix", 0.25)]),
+            (
+                "Out among trees",
+                &[("Space", 6.), ("Low cut", 150.), ("Mix", 0.4)],
+            ),
+            ("Shut at once", &[("Space", 8.), ("Mix", 0.45)]),
         ],
         Kind::DelayPlus => &[
             (
@@ -398,6 +404,25 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Low cut", 200.),
                     ("High cut", 3500.),
                     ("Mix", 0.3),
+                ],
+            ),
+            (
+                "Rising light",
+                &[
+                    ("Length", 1.),
+                    ("Blur", 5.),
+                    ("Feedback", 0.75),
+                    ("Low cut", 200.),
+                    ("Mix", 0.4),
+                ],
+            ),
+            (
+                "Wound wire",
+                &[
+                    ("Length", 0.5),
+                    ("Blur", 3.),
+                    ("Feedback", 0.6),
+                    ("High cut", 5000.),
                 ],
             ),
         ],
@@ -720,6 +745,19 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                     ("Cross 3", 8000.),
                 ],
             ),
+            (
+                "Eight chains",
+                &[
+                    ("Chains", 4.),
+                    ("Cross 1", 100.),
+                    ("Cross 2", 220.),
+                    ("Cross 3", 480.),
+                    ("Cross 4", 1000.),
+                    ("Cross 5", 2200.),
+                    ("Cross 6", 4700.),
+                    ("Cross 7", 10000.),
+                ],
+            ),
         ],
         Kind::HarmonicSplit => &[
             ("Voice", &[("Lowest", 80.), ("Highest", 600.)]),
@@ -734,6 +772,15 @@ pub fn list(kind: Kind) -> &'static [Preset] {
             ("Drums", &[("Window", 0.), ("Sharpness", 0.7)]),
             ("Plucks", &[("Balance", 0.2)]),
             ("Only the clicks", &[("Balance", -0.5), ("Sharpness", 1.)]),
+            (
+                "Whole drum hits",
+                &[
+                    ("Look-ahead", 10.),
+                    ("Hold", 60.),
+                    ("Low sense", 0.4),
+                    ("Window", 0.),
+                ],
+            ),
         ],
         Kind::LoudSplit => &[
             ("Lift the detail", &[("Threshold", -50.), ("Softness", 12.)]),
@@ -1300,9 +1347,69 @@ pub fn list(kind: Kind) -> &'static [Preset] {
                 ],
             ),
         ],
+        Kind::VoltClock => &[
+            ("Eighths", &[("Pulses", 2.)]),
+            ("24 pulses", &[("Pulses", 24.), ("Length", 2.)]),
+            ("Swung", &[("Pulses", 4.), ("Swing", 0.62)]),
+            ("One per bar", &[("Rate by", 1.), ("Note", 0.)]),
+        ],
+        Kind::VoltSynth => &[
+            (
+                "Hertz per volt",
+                &[("Scale", 1.), ("Base key", 24.), ("Gate volts", 5.)],
+            ),
+            ("Low notes, sliding", &[("Glide", 80.), ("Priority", 1.)]),
+            ("High notes", &[("Priority", 2.)]),
+        ],
+        Kind::VoltOut => &[
+            ("Both ways", &[("Goes", 1.), ("Value", 0.5)]),
+            ("Slow", &[("Smooth", 400.)]),
+            ("Downwards", &[("Value", 1.), ("Offset", -0.5)]),
+        ],
+        Kind::MidiControl => &[
+            ("Filter and envelope", &FILTER_KNOBS),
+            (
+                "Wheel, bend, press",
+                &[
+                    ("1 Number", 1.),
+                    ("2 Sends", 5.),
+                    ("Knob 2", 0.5),
+                    ("3 Sends", 6.),
+                ],
+            ),
+            (
+                "Fine sweeps",
+                &[("1 Sends", 2.), ("1 Number", 1.), ("At most", 300.)],
+            ),
+        ],
+        Kind::MidiProgram => &[
+            ("With a bank", &[("Bank", 2.)]),
+            ("Only when it changes", &[("On load", 0.), ("On start", 0.)]),
+            ("Only on start", &[("On load", 0.), ("On change", 0.)]),
+        ],
+        Kind::MidiSong => &[
+            ("Songs of scenes", &[("Follow", 1.)]),
+            ("With start and stop", &[("Transport", 1.)]),
+            ("Scenes, start, stop", &[("Follow", 1.), ("Transport", 1.)]),
+        ],
+        Kind::MidiClock => &[
+            ("Half speed", &[("Ticks", 1.)]),
+            ("Double speed", &[("Ticks", 3.)]),
+            ("Ticks alone", &[("Transport", 0.)]),
+        ],
         _ => &[],
     }
 }
+/// The usual controllers of a filter with its envelope, a reverb and a chorus.
+const FILTER_KNOBS: [(&str, f32); 7] = [
+    ("Knob 1", 0.5),
+    ("2 Sends", 1.),
+    ("3 Sends", 1.),
+    ("4 Sends", 1.),
+    ("Knob 4", 0.5),
+    ("5 Sends", 1.),
+    ("6 Sends", 1.),
+];
 /// Give a module one of its factory settings. Its address, chains, power and
 /// loaded impulse stay. The number wraps around.
 pub fn apply(m: &mut Module, i: usize) -> Option<&'static str> {
@@ -1310,7 +1417,7 @@ pub fn apply(m: &mut Module, i: usize) -> Option<&'static str> {
     let (name, set) = all.get(i.checked_rem(all.len())?)?;
     let specs = m.kind.specs();
     // What is plugged in where does not belong to the sound.
-    let wired = crate::audio::io::bay::hardware(m.kind);
+    let wired = crate::audio::io::bay::hardware(m.kind) || crate::audio::io::volts::sends(m.kind);
     let own = |s: &Spec| wired && s.fixed;
     for (v, s) in m.params.iter_mut().zip(specs).filter(|x| !own(x.1)) {
         *v = s.default;

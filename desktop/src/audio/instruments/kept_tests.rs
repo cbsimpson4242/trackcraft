@@ -108,6 +108,7 @@ fn played(p: &Patch) -> Vec<f32> {
             velocity,
             time: at,
             curves: still(),
+            carry: Default::default(),
         },
         channel: 0,
         tag: 0,
@@ -164,9 +165,11 @@ fn moved(kind: modulation::Kind, p: &[f32]) -> Vec<f32> {
                 key: 64.,
                 velocity: 0.7,
                 seed: 99,
+                carry: Default::default(),
                 touch: [0.3, -0.2],
                 lift: Some(0.4),
                 stack: [0, 1],
+                slice: [0.; 3],
             };
             s.strike(kind, p, &note, 5);
         }

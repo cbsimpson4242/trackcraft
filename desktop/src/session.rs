@@ -14,10 +14,15 @@ use std::{
 use tempfile::{NamedTempFile, TempPath};
 
 pub mod analysis;
+#[allow(dead_code)] // Classic plays what they come to, but shows none.
+pub mod autoclips;
 #[allow(dead_code)]
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+#[allow(dead_code)] // Classic has no page with all projects.
+pub mod catalog;
+pub mod carried;
 pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
@@ -35,12 +40,15 @@ pub mod folders;
 pub mod follow;
 #[allow(dead_code)] // Classic plays them but has no page for them.
 pub mod globals;
+mod head;
 #[allow(dead_code)] // Classic plays plug-ins but has no pages for them.
 pub mod hosted;
 pub mod interchange;
 #[allow(dead_code)] // Classic joins no clips.
 pub mod join;
 #[allow(dead_code)] // Classic shows no keys.
+#[cfg(test)]
+mod form_tests;
 pub mod key;
 #[cfg(test)]
 mod key_tests;
@@ -48,6 +56,8 @@ mod key_tests;
 pub mod lanes;
 #[allow(dead_code)] // Classic offers only part of it.
 pub mod launcher;
+#[allow(dead_code)] // Classic plays all kinds of curves, but offers one.
+pub mod layers;
 pub mod level;
 pub mod library;
 mod media;
@@ -58,18 +68,26 @@ pub mod mpe;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
+#[allow(dead_code)] // Classic has no templates.
+pub mod piece;
 pub mod pitches;
 pub mod preset;
 #[allow(dead_code)] // Classic edits one clip at a time.
 pub mod range;
 #[cfg(test)]
 pub(crate) mod read_tests;
+#[allow(dead_code)] // Classic has no pointer tools.
+pub mod ranges;
 #[allow(dead_code)] // Classic keeps this but does not offer it.
 pub mod rest;
 pub mod rig;
 pub mod saving;
 #[allow(dead_code)]
 pub(crate) mod sequence;
+pub mod stems;
+pub mod stemtypes;
+#[allow(dead_code)] // Classic has no histograms.
+pub mod spread;
 pub mod stretch;
 pub mod takes;
 #[allow(dead_code)] // Classic plays tempo curves but does not draw them.
@@ -81,6 +99,7 @@ mod timing;
 pub mod transfer;
 #[cfg(test)]
 mod warp_tests;
+pub(crate) mod wave;
 #[cfg(test)]
 pub use edits::pattern;
 pub use media::{Frames, Reader};
@@ -102,14 +121,17 @@ pub use studio::{synth, Device, Voice};
 
 pub const RATE: u32 = 48000;
 pub const PEAK: usize = 1024;
-pub const MAX_TRACKS: usize = 256;
-/// Numbered mix groups. Every value of a lane's `group` byte names one.
-pub const MAX_GROUPS: usize = u8::MAX as usize + 1;
-/// Longest arrangement.
-pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 12;
-/// Longest audio one track can hold. A WAV file counts its bytes in 32 bits,
-/// which stereo float at 48 kHz fills after three hours and six minutes.
-pub const MAX_MEDIA: u64 = RATE as u64 * 3600 * 3;
+pub const MAX_TRACKS: usize = 4096;
+/// Numbered mix groups, one for each track that there can be. Builds that knew
+/// 256 of them read the number of a group as one byte and refuse a higher one,
+/// just as they refuse levels for more groups than that.
+pub const MAX_GROUPS: usize = 4096;
+/// Longest arrangement: a whole day.
+pub const MAX_FRAMES: u64 = RATE as u64 * 3600 * 24;
+/// Longest audio one track can hold, which is as long as an arrangement. Past
+/// three hours and six minutes the files have another form, see `wave`. Builds
+/// that knew three hours refuse a longer one by its size in the header.
+pub const MAX_MEDIA: u64 = MAX_FRAMES;
 const MAGIC: &[u8; 8] = b"TCSTUD01";
 /// A project whose clips have notes of their own. Earlier versions cannot read
 /// that, and say so when they see this. Later forms count on.
@@ -117,8 +139,22 @@ const PHRASED: &[u8; 8] = b"TCSTUD02";
 /// A project with clips of audio that hold several events. It may have phrases
 /// as well.
 const EVENTED: &[u8; 8] = b"TCSTUD03";
+/// Four builds that never met wrote this mark, each for something else: ways to
+/// stretch and a mode for new clips; operators on events and curves that notes
+/// and events carry; curves that are laid over others and clips of automation;
+/// and curves in lanes that this version does not know. It is never written any
+/// more, and only read where every word of it is known.
+const PARTED: &[u8; 8] = b"TCSTUD04";
+/// A project that stretches audio in a way added after the third form, or has a
+/// mode of its own for new clips, whose events have operators, whose notes or
+/// events carry curves, or that has curves laid over others or clips of
+/// automation. It may have all of the above as well. An earlier version would
+/// leave these out without a word, so it has to be told.
+const ACTING: &[u8; 8] = b"TCSTUD05";
+/// Every form that this version reads.
+const FORMS: [&[u8; 8]; 5] = [MAGIC, PHRASED, EVENTED, PARTED, ACTING];
+const NEWER: &str = "This project was saved by a newer version of TrackCraft";
 // Scales with the track limit. Projects from 64-track builds stay below 8 MiB.
-const MAX_HEADER: u64 = 32 << 20;
 
 pub fn spec() -> WavSpec {
     WavSpec {
@@ -229,7 +265,7 @@ pub struct Lane {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feed: Option<hosted::Feed>,
     #[serde(default)]
-    pub group: u8,
+    pub group: u16,
     #[serde(default)]
     pub pan_curve: Vec<(u64, f32)>,
     #[serde(default)]
@@ -310,6 +346,9 @@ pub struct Lane {
     /// Its automation lanes, and which curves are off.
     #[serde(default, skip_serializing_if = "lanes::Shelf::is_default")]
     pub strands: lanes::Shelf,
+    /// What part of the music it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stem: Option<stemtypes::Type>,
 }
 
 pub struct Media {
@@ -365,6 +404,10 @@ pub struct Session {
     pub tonal: Box<key::Tonal>,
     /// Automation lanes of the buses and of the project.
     pub strands: Box<lanes::Shared>,
+    /// Types of its channels, and what is still being taken apart.
+    pub stems: Box<stems::Shared>,
+    /// How clips are stretched that have not been before, unless as usual.
+    pub stretching: Option<stretch::Mode>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -415,6 +458,10 @@ struct Manifest {
     tonal: Box<key::Tonal>,
     #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
     strands: Box<lanes::Shared>,
+    #[serde(default, skip_serializing_if = "stems::Shared::is_default")]
+    stems: Box<stems::Shared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stretching: Option<stretch::Mode>,
 }
 
 impl Lane {
@@ -466,6 +513,7 @@ impl Lane {
             comment: String::new(),
             strands: Default::default(),
             rig: None,
+            stem: None,
         }
     }
 }
@@ -532,28 +580,28 @@ impl Track {
 }
 
 fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
-    let mut reader = WavReader::open(path)?;
-    let frames = u64::from(reader.duration());
+    let found = wave::open(path)?;
+    let frames = found.frames;
     ensure!(
-        reader.spec() == spec() && (1..=MAX_MEDIA).contains(&frames),
+        (1..=MAX_MEDIA).contains(&frames),
         "Invalid or empty 48 kHz stereo media"
     );
-    let mut peaks = Vec::new();
-    let mut peak = 0f32;
-    let mut count = 0;
-    for sample in reader.samples::<f32>() {
-        let x = sample?;
-        ensure!(x.is_finite(), "Non-finite sample in audio");
-        peak = peak.max(x.abs());
-        count += 1;
-        if count % (PEAK * 2) == 0 {
-            peaks.push(peak);
-            peak = 0.;
+    // Before there is any room for so much of it.
+    ensure!(found.whole()?, "Incomplete stereo audio");
+    let mut reader = media::Reader::plain(found);
+    let mut peaks = Vec::with_capacity(frames.div_ceil(PEAK as u64) as usize);
+    let mut block = vec![0f32; PEAK * 2 * 16];
+    for at in (0..frames).step_by(block.len() / 2) {
+        let n = (frames - at).min(block.len() as u64 / 2) as usize;
+        let block = &mut block[..n * 2];
+        reader.read(at, block)?;
+        for window in block.chunks(PEAK * 2) {
+            ensure!(
+                window.iter().all(|x| x.is_finite()),
+                "Non-finite sample in audio"
+            );
+            peaks.push(window.iter().fold(0f32, |p, x| p.max(x.abs())));
         }
-    }
-    ensure!(count as u64 == frames * 2, "Incomplete stereo audio");
-    if count % (PEAK * 2) != 0 {
-        peaks.push(peak);
     }
     Ok(Media {
         path: path.into(),
@@ -568,10 +616,10 @@ fn inspect(path: &Path, scratch: Option<TempPath>) -> Result<Media> {
 
 pub(crate) fn create(
     name: String,
-    fill: impl FnOnce(&mut WavWriter<BufWriter<&File>>) -> Result<()>,
+    fill: impl FnOnce(&mut wave::Writer) -> Result<()>,
 ) -> Result<Track> {
     let temp = NamedTempFile::new()?;
-    let mut wav = WavWriter::new(BufWriter::new(temp.as_file()), spec())?;
+    let mut wav = wave::Writer::new(temp.reopen()?, 0)?;
     fill(&mut wav)?;
     wav.finalize()?;
     let path = temp.path().to_owned();
@@ -657,12 +705,14 @@ impl Default for Session {
             globals: Default::default(),
             tonal: Default::default(),
             strands: Default::default(),
+            stems: Default::default(),
+            stretching: None,
         }
     }
 }
 
 impl Session {
-    pub fn group_gain(&self, id: u8) -> f32 {
+    pub fn group_gain(&self, id: u16) -> f32 {
         if id == 0 {
             self.bus_gain
         } else {
@@ -758,6 +808,8 @@ impl Session {
             globals,
             tonal,
             strands,
+            stems,
+            stretching,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -788,6 +840,8 @@ impl Session {
             globals: globals.clone(),
             tonal: tonal.clone(),
             strands,
+            stems: stems.clone(),
+            stretching: *stretching,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -805,18 +859,18 @@ impl Session {
     /// The bytes of the project file.
     fn write_to<W: Write>(&self, out: &mut W) -> Result<()> {
         let (manifest, banked, states) = self.manifest();
-        let header = serde_json::to_vec(&manifest)?;
         ensure!(
-            header.len() as u64 <= MAX_HEADER && self.tracks.len() <= MAX_TRACKS,
-            "Edit list too large"
+            self.tracks.len() <= MAX_TRACKS,
+            "A project holds up to {MAX_TRACKS} tracks"
         );
         out.write_all(match (self.has_events(), self.has_phrases()) {
+            _ if self.stretches_anew() || self.has_acts() => ACTING,
+            _ if self.has_carried() || self.layered() => ACTING,
             (true, _) => EVENTED,
             (_, true) => PHRASED,
             _ => MAGIC,
         })?;
-        out.write_all(&(header.len() as u64).to_le_bytes())?;
-        out.write_all(&header)?;
+        head::write(&manifest, out)?;
         for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
             ensure!(t.media.store(out)? == *bytes, "Media changed during save");
         }
@@ -830,25 +884,29 @@ impl Session {
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(path.is_file(), "Select a regular .tcs project file");
         let mut input = BufReader::new(File::open(path)?);
+        let m = Self::head(&mut input)?;
+        Self::tracks_of(m, input)
+    }
+    /// What stands before the audio of a project file, with its own checks.
+    fn head(input: &mut BufReader<File>) -> Result<Manifest> {
+        let left = input.get_ref().metadata()?.len().saturating_sub(8);
         let mut buf = [0; 8];
         input.read_exact(&mut buf)?;
         if &buf == b"TRKCRF01" {
             bail!("Browser project: export WAV stems in the preview and import those here. Original left intact.");
         }
         ensure!(
-            !buf.starts_with(b"TCSTUD") || [MAGIC, PHRASED, EVENTED].contains(&&buf),
-            "This project was saved by a newer version of TrackCraft"
+            !buf.starts_with(b"TCSTUD") || FORMS.contains(&&buf),
+            "{NEWER}"
         );
         ensure!(
-            [MAGIC, PHRASED, EVENTED].contains(&&buf),
+            FORMS.contains(&&buf),
             "Not a TrackCraft desktop session"
         );
-        input.read_exact(&mut buf)?;
-        let size = u64::from_le_bytes(buf);
-        ensure!(size <= MAX_HEADER, "Manifest too large");
-        let mut header = vec![0; size as usize];
-        input.read_exact(&mut header)?;
-        let m: Manifest = serde_json::from_slice(&header)?;
+        let m: Manifest = match &buf == PARTED {
+            true => read_parted(&head::text(input, left)?)?,
+            false => head::read(input, left)?,
+        };
         ensure!(
             (1..=32).contains(&m.meter)
                 && m.bpm.valid()
@@ -862,6 +920,7 @@ impl Session {
                 && timing::valid(&m.markers)
                 && m.tonal.valid()
                 && m.strands.valid()
+                && m.stems.valid()
                 && m.tempo.valid(m.bpm)
                 && (m.markers.is_empty() || m.tempo.is_default())
                 && matches!(m.quantum, 0 | 1 | 2 | 4)
@@ -870,6 +929,11 @@ impl Session {
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
         );
+        Ok(m)
+    }
+    /// The tracks with their audio, which follows.
+    fn tracks_of(m: Manifest, mut input: BufReader<File>) -> Result<Self> {
+        let mut buf = [0; 8];
         let mut strands = m.strands;
         strands.rounds = false;
         let mut session = Self {
@@ -893,6 +957,8 @@ impl Session {
             globals: m.globals,
             tonal: m.tonal,
             strands,
+            stems: m.stems,
+            stretching: m.stretching,
         };
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
@@ -1011,6 +1077,28 @@ impl Session {
         session.settle_plugins();
         Ok(session)
     }
+}
+
+/// The edit list of a file whose mark does not say which words it uses. Taken
+/// only if none of them would be lost: what this version would write for it has
+/// to say everything that is there.
+fn read_parted(header: &[u8]) -> Result<Manifest> {
+    use serde_json::Value;
+    fn kept(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            (Value::Object(a), Value::Object(b)) => {
+                a.iter().all(|(k, x)| b.get(k).is_some_and(|y| kept(x, y)))
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| kept(x, y))
+            }
+            _ => std::mem::discriminant(old) == std::mem::discriminant(new),
+        }
+    }
+    let old: Value = serde_json::from_slice(header)?;
+    let m: Manifest = serde_json::from_slice(header).ok().context(NEWER)?;
+    ensure!(kept(&old, &serde_json::to_value(&m)?), "{NEWER}");
+    Ok(m)
 }
 
 /// Swap a small note of the program for a new version, without waiting for the

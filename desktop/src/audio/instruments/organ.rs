@@ -252,6 +252,9 @@ impl Voice for Sound {
         let gain = [level * (1. - wide), level * (1. + wide)];
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
         self.frame = 0;
+        // Both are over long before a held key is let go.
+        self.ping.rest();
+        self.click.rest();
     }
     fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let n = out.len();

@@ -110,6 +110,10 @@ Follows how loud something is: the device it belongs to, or another track. Let t
 = High cut: Sound above this is not measured. At its highest it takes nothing away. Together they let it follow only the bass drum of a loop, or only its cymbals.
 = Averaging: Peak follows the highest points of the wave. Mean takes the average of its size and Root mean square that of its power, which is closer to how loud it seems. The louder of the two sides counts.
 = Averaged over: How much time the average looks back on.
+= Rise shape: How it goes up. Rounded is quick at first and slows down near its goal, which Attack nearly reaches three times over. Straight goes at one speed and takes Attack for the whole range. Late begins slowly and gets quicker.
+= Fall shape: How it comes back down, in the same three shapes with the time of Release. Late stays up for a while and then drops, which keeps a pump open between fast hits.
+## Its meter
+Beside the trail stand two bars. “In” is the peak of what it listens to, after the filters and the gain, and “Out” is what it gives. If “In” turns red there is more than it can follow: lower the gain. If it hardly moves, raise it.
 
 # modulator.Macro
 see: modulator.Global, modulator.Button, page.modulation
@@ -143,8 +147,16 @@ Assign it to a filter cutoff as well as to the level, since hard notes are not o
 # modulator.Key
 see: modulator.Pitches, modulator.Reshape
 Gives each note a value from its place on the keyboard. High notes can then be brighter or shorter than low ones.
-= Centre: The key that gives nothing.
+With “Value from” set to a drawn curve, the picture shows the whole keyboard from the lowest key to the highest, with a line at every C. Click for a point and drag it: points stand on keys. A line that is set to hold makes a split, and “Edit curve” opens the [panel.curves|curve window] for more.
+“Begin with” lays out points that you can go on from. Straight line rises over all keys, Split is low below the key and high from it on, and Octave steps goes up once with every octave from the second C on a large keyboard. It replaces the points you have.
+= Centre: The key that gives nothing. Split under Begin with jumps at this key.
 = Span: Distance from the center at which the value is full.
+= Value from: Centre and span is a straight line around one key. Drawn curve goes by points that you set for any part of the keyboard.
+= Points: How many points of the curve are in use.
+= # Place: The key that the point stands on.
+= # Level: What this key gives: the middle is nothing, the bottom is the lowest value.
+= # Bend: How the line to the next point is bent.
+! modulator.keys-line modulator.keys-split modulator.keys-octaves
 
 # modulator.Pressure
 see: modulator.Timbre, modulator.Velocity, modulator.Vibrato
@@ -489,8 +501,81 @@ Brings a value out of the track's modular patch. Put a Value out module into the
 # modulator.Stack
 see: modulator.Voice, page.instruments
 Gives each voice of a stacked note a value of its own. Set how many voices a note starts on the page of the instrument, then route this to pitch, pan, cutoff, an envelope or any other setting that moves for each voice.
-With one voice the even spread is zero, so nothing moves. In a container it reaches the instruments of the chains as well, each by its own stack. The modulator Voice number tells whole notes apart instead.
-= Spread: Even places the voices at equal steps from -1 to 1. Random gives each a place by chance. Drawn uses the amounts below.
+With one voice the even spread is zero, so nothing moves. On a drawn spread the picture of this page can be drawn in with the pointer, and for all others it shows the value of every voice. In a container it reaches the instruments of the chains as well, each by its own stack. The modulator Voice number tells whole notes apart instead.
+## The spreads
+Each picture shows eight stacked voices from the first at the left to the last at the right. Up is positive, and the line in the middle is zero.
+* spread.0: Equal steps from -1 for the first voice to 1 for the last. Turn the amount of the route around to go the other way.
+* spread.1: Each voice gets a place by chance, set by Random and Seed.
+* spread.2: An amount of its own for each voice, set one by one or drawn into the picture.
+* spread.3: Zero for the voices in the middle of the stack and more towards both ends, always upwards.
+* spread.4: The first voice stays where it is. Those after it go up and down in turns, further out with every pair.
+* spread.5: Like Even, but bent by Exponent: above 1 most voices stay close to the middle, below 1 they crowd at the ends.
+* spread.6: Each voice lies as far from the one before it as Each voice says, however many there are. It stops at the end of the range.
+* spread.7: A sine wave over the stack, with as many turns as Rounds says, beginning at Phase.
+* spread.8: The same as a triangle wave, in straight lines up and down.
+* spread.9: Only the first voice moves, by the whole amount.
+* spread.10: Only the last voice moves, by the whole amount.
+* spread.11: The voices lie at equal distances along a drawn curve of points. Open it in the curve window to load and save curve files.
+= Spread: How a value is laid over the stacked voices. The pictures above show all twelve.
+= More spreads: Holds the choice while the spread is one of the last nine, and goes before the setting Spread. Automation of either of them reads its own choices only.
+= Exponent: How strongly the spread Powers bends. At 1 it is the same as Even.
+= Each voice: How far each voice lies from the one before it with the spread Fixed steps. Below zero they go down.
+= Rounds: How many times the spreads Sine and Triangle go through their wave from the first voice to where one after the last would be.
+= Phase: Where in the wave the first voice begins with the spreads Sine and Triangle.
 = Random: Whether chance chooses the same places for every note, or new ones each time. Playing the song again gives the same notes the same places.
 = Seed: Chooses other places at random. The same number always gives the same ones.
 = Voice #: Amount of this voice of the stack while the spread is drawn.
+= Points: Number of points of the drawn curve that the voices lie along.
+= More points: Further points of that curve, beyond the first 32 and up to 64 in all.
+= # Place: Where in the stack this point lies, from the first voice to the last.
+= # Level: What a voice at this point gets. Half is zero.
+= # Bend: Shape of the way from this point to the next one.
+
+# modulator.Fader
+see: modulator.Macro, modulator.Blend, modulator.Select
+One knob between two things. As it goes to the right, the first output falls and the second one rises, so one route each is enough to fade from one sound to another, or to let a dry signal make way for a wet one.
+Drag in the picture from left to right. It shows what each output gives at every position.
+= Position: Where the knob stands. In the middle both sides are on by the same amount, and with the law Switch the second one is.
+= Law: Linear turns both in straight lines, which suits two sounds that are alike. Equal power keeps the loudness of two different sounds even. Switch changes from one to the other at the middle, without anything between.
+= Range
+> First: Full at the left end and nothing at the right.
+> Second: Full at the right end and nothing at the left.
+> Centre: Full in the middle and nothing at both ends. With Switch it is on over the middle third.
+
+# modulator.Slice
+see: page.sampler, instrument.Sampler, modulator.Voice
+Three numbers that you give each slice of a sampler zone. A note reads those of the slice it plays when it begins, so one slice can be darker, another further to the left, and a third be sent into an echo.
+Set the numbers on the page “Slices” of the sampler, in the list or by dragging a slice on the waveform. A zone that plays as a whole gives those of its first slice. Other instruments give zero.
+= Range
+> Value 1: The first number of the slice.
+> Value 2: The second number of the slice.
+> Value 3: The third number of the slice.
+
+# modulator.Formula
+see: modulator.Reshape, modulator.Maths
+Works a value out by a formula: a constant, plus the input, its square, its cube, and its fourth and fifth power, each times a number that you set. Use it where a shape should be exact and easy to repeat. Reshape does the same with a curve you draw.
+The picture shows the lowest input at the left and the highest at the right. What goes beyond the range is cut off. For a soft start set the cube to 1 and the rest to 0; for five even folds try 0, 5, 0, -20, 0, 16.
+“All numbers” takes all six in one line with spaces between them, the constant first. Powers that you leave out get a zero.
+= Take in: What goes into the formula.
+= Reads: Whether the input goes from -1 to 1, or only from nothing upwards.
+= Range: Bipolar lets it go below zero, down to -1. Unipolar cuts everything below zero off.
+= Constant: This is added, whatever the input is.
+= Linear: Times the input itself. Alone at 1 it changes nothing.
+= Square: Times the input multiplied by itself, which is the same for both directions.
+= Cube: Times the third power. It keeps the direction and leaves small values almost alone.
+= Fourth power: Like the square, but flatter in the middle and steeper at the ends.
+= Fifth power: Like the cube, but flatter in the middle and steeper at the ends.
+< Input: The modulator that goes into the formula.
+! modulator.numbers
+
+# modulator.VoltIn
+see: device.VoltOut, device.VoltSynth, page.audio
+Moves settings with a voltage from outside, for example from a sequencer, a slow oscillator or a joystick of analogue gear. It reads one input of the audio device. The input has to be DC-coupled: others only let sound through, and a voltage that stands still fades to nothing in them.
+What comes in belongs to what is heard at that moment, while the mix is made ahead. It therefore moves things about a sixth of a second later. It only reads while the song plays, and a project with one of these needs a pass in real time before it can be exported.
+To change how it answers, send it through the modulator [modulator.Reshape|Reshape], which has a drawn curve. On a route that “Comes round” it leads a phase on past its end.
+= Input: Input channel that it reads. A preset does not keep it.
+= Reads: Voltage follows it up and down. Level follows how loud a sound is, and never goes below zero.
+= Gain: Makes the movement larger or smaller. A negative gain turns it round.
+= Offset: Moves the point that stands for no voltage.
+= Smooth: Time to follow what goes up, and in Voltage what goes down as well. More of it calms a noisy input.
+= Fall: Time to come down again while it reads the level.

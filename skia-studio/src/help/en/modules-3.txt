@@ -822,3 +822,65 @@ Patch the two outputs to a cutoff and a resonance, or to the levels of two sound
 = Smooth
 > X: Moves with the point, from left to right.
 > Y: Moves with the point, from bottom to top.
+
+# module.GearIn
+see: module.GearOut, module.VoltsIn, module.Input, page.audio
+Brings the sound at an input of the audio device into the patch: a synthesizer outside, a microphone, or the return of an effect.
+It belongs to what is heard at that moment, while the mix is made ahead, so it comes about a sixth of a second later than the song. For gear that has to be in time, use the device Hardware instrument or Hardware effect, which make up for the way. It only hears something while the song plays, and an export needs a pass in real time first.
+= Input: Where the sound comes in. Click it, or press Enter on it, for a list of the inputs. A preset keeps it only as the name that you gave the input.
+= Gain: Level of what comes in.
+> Audio: The sound at the input, the same for every voice.
+
+# module.GearOut
+see: module.GearIn, module.VoltsOut, module.Output, page.audio
+Plays a sound of the patch to outputs of the audio device, beside the mix and in time with it. Use it to feed an effect outside, or to record a layer by itself.
+What goes there is not in the mix. If nothing of the patch reaches its audio output, the track sounds as it did without the patch. An export leaves it out.
+= Output: Where the sound goes. The list shows which outputs are in use: a sound never goes where a voltage is. A preset keeps it only as the name that you gave the output.
+= Gain: Level on the way out.
+< Audio: The sound that is sent. All voices add up.
+< Level: Multiplies the sound, for an envelope or a tremolo. Without a cable it is 1.
+
+# module.VoltsIn
+see: module.VoltsOut, module.PitchVoltsIn, modulator.VoltIn, page.audio
+Reads a voltage that comes in at an input of the audio device, from a sequencer, an envelope or a slow oscillator of analogue gear.
+The input has to be DC-coupled. Others only let sound through, and a voltage that stands still fades to nothing in them. What it reads comes about a sixth of a second later than the song. Patch it to a gate input and it counts as open above one half. There is one voltage for all voices.
+= Input: Single input channel with the voltage. A preset keeps it only as the name that you gave the input.
+= Gain: What the most that the input can take becomes. A negative gain turns the movement round.
+= Offset: Added behind the gain.
+= Smooth: Takes noise and steps out of the voltage. At the lowest setting it does nothing.
+> Out: The voltage as a number, 1 at the most that the input can take.
+
+# module.VoltsOut
+see: module.VoltsIn, module.PitchVoltsOut, device.VoltOut, page.audio
+Sends a movement of the patch to analogue gear, as a constant voltage at an output of the audio device: an envelope, a gate, an LFO or a sequence.
+The output has to be DC-coupled, and must never lead to a loudspeaker or to headphones. The program sends no voltage to an output on which anything is heard; the module is silent then, and the [page.audio|audio page] says why. The voltage leaves in time with the mix, and only while the song plays.
+= Output: Single output channel for the voltage. A preset keeps it only as the name that you gave the output.
+= Value: What is sent while nothing is patched to it.
+= Range: The voltage that the number 1 becomes, as a share of the most that the output can give.
+= Offset: Added to the voltage, wherever the signal stands.
+= Smooth: Rounds off steps. At the lowest setting a gate is as steep as it can be.
+< In: The movement that is sent. Voices of a chord add up; a Flatten module picks one of them.
+
+# module.PitchVoltsIn
+see: module.PitchVoltsOut, module.VoltsIn, module.Scale
+Turns the pitch voltage of a keyboard or a sequencer outside into a pitch, which any oscillator in the patch can play. Patch it through a Scale module to have it exactly on the notes.
+The input has to be DC-coupled. The pitch comes about a sixth of a second later than the song. Bring the gate in with a Voltage in module.
+= Input: Single input channel with the pitch. A preset keeps it only as the name that you gave the input.
+= Scale: Octaves means one volt more for each octave. Hertz means twice the voltage for each octave.
+= Full scale: Volts at the most that the input can take. If octaves come out too wide or too narrow, this number is not right yet.
+= Base key: The key at zero volts, or at one volt with Hertz.
+= Tune: Moves the pitch up or down, in hundredths of a semitone.
+= Smooth: Glides over small steps and noise. At the lowest setting it does nothing.
+> Pitch: The pitch, for the pitch input of an oscillator or a filter. It is the same for every voice.
+
+# module.PitchVoltsOut
+see: module.PitchVoltsIn, module.VoltsOut, device.VoltSynth
+Plays an oscillator outside with the pitches of the patch. It sends the voltage that belongs to the pitch of the newest voice, and holds it once all notes are over, so that the last one can fade. Send the gate with a Voltage out module.
+To be in tune, use a calibration: make it once with the device Voltage instrument, give it a name there, and choose it here with the key for recordings. A preset takes the name along, and finds the calibration again on a computer that has one of that name. The output has to be DC-coupled, and nothing may be heard on it.
+= Output: Single output channel for the pitch. A preset keeps it only as the name that you gave the output.
+= Scale: Octaves sends one volt more for each octave. Hertz sends twice the voltage for each octave.
+= Full scale: Volts of the output at the most that it can give. A calibration only holds for the same number here and in the device that made it.
+= Base key: The key at zero volts, or at one volt with Hertz.
+= Tune: Moves all notes up or down, in hundredths of a semitone.
+= Stretch: Makes all intervals wider or narrower, for an oscillator without a calibration.
+< Pitch: The pitch to play. Patch the pitch of a Note module here. Without a cable it stays at the middle C, as there is one pitch for all voices.

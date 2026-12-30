@@ -4,7 +4,7 @@
 //! Everything outside of the stretch stays as it is.
 use super::draw::{inside, lay};
 use super::*;
-use crate::audio::automation::{cut, turned, Point, Shape};
+use crate::audio::automation::{cut, turned, unmet, Point, Shape};
 
 pub type Span = (u64, u64);
 
@@ -168,10 +168,8 @@ pub fn pull(points: &[Point], (from, to): Span, new_to: u64) -> Vec<Point> {
     for p in &mut inner {
         p.at = from + ((p.at - from) as f64 * by).round() as u64;
     }
-    // Of points that meet the later one is heard.
-    inner.reverse();
-    inner.dedup_by_key(|p| p.at);
-    inner.reverse();
+    unmet(&mut inner);
+    inner.retain(|p| p.at >= from);
     if new_to < to {
         if let Some(p) = inner.last_mut() {
             p.shape = Shape::Hold;
@@ -194,9 +192,8 @@ pub fn push(points: &[Point], (from, to): Span, new_from: u64) -> Vec<Point> {
     for p in &mut inner {
         p.at = to - ((to - p.at) as f64 * by).round() as u64;
     }
-    inner.reverse();
-    inner.dedup_by_key(|p| p.at);
-    inner.reverse();
+    unmet(&mut inner);
+    inner.retain(|p| p.at >= new_from);
     if new_from > from {
         if let Some(v) = inner.first().map(|p| p.value) {
             inner.insert(0, Point::new(from, v, Shape::Linear));

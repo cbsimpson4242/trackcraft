@@ -15,6 +15,9 @@ pub const PANEL: f32 = 304.;
 /// Height of a result, which has two lines.
 const ROW: f32 = 34.;
 const VALUE: f32 = 18.;
+#[path = "inside.rs"]
+pub mod inside;
+
 const VALUES: usize = 6;
 /// What lies above the results, in the panel and in the window.
 const HEAD_PANEL: f32 = 122.;
@@ -77,6 +80,10 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         right -= kw;
         small(d, v, k, right, y + 6., kw, label, lit);
         right -= 4.;
+    }
+    if let Some(i) = &b.inside {
+        inside::panel(d, v, i, (x, y, PANEL, h), keys);
+        return d.restore();
     }
     let search = |d: &mut Draw<'_>| {
         let on = keys && b.focus == RESULTS;
@@ -168,6 +175,9 @@ pub(super) fn over(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
 pub(super) fn carried(d: &mut Draw<'_>, v: &View<'_>) {
     let b = &v.studio.browser;
     let here = v.studio.carried_here();
+    if let Some(i) = b.inside.as_ref().filter(|_| here) {
+        inside::carried(d, i);
+    }
     if let Some(c) = b.carry.as_ref().filter(|c| c.begun && here) {
         if let Some((_, h)) = c.goal {
             d.rect(h.x, h.y, h.w, 2., 0., RED);
@@ -195,7 +205,7 @@ fn window(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32) {
     d.hit(Action::Library(Part::Panel), x, y, w, h);
 }
 #[allow(clippy::too_many_arguments)]
-fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
+pub(super) fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &str, on: bool) {
     d.bezel(x, y, w, h, 4., if on { MID } else { EDGE }, WELL);
     let cy = y + h / 2.;
     let left = x + 10.;
@@ -214,7 +224,7 @@ fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &s
     }
     if on {
         let end = d.px(left + d.measure(shown, 12.) + 1.);
-        d.rect(end, cy - 8., 1., 16., 0., HOT);
+        d.caret(end, cy - 8., 16.);
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -263,11 +273,7 @@ fn arrow(d: &mut Draw<'_>, v: &View<'_>, k: Key, x: f32, y: f32, on: bool) {
 /// How many there are, and how they are sorted.
 fn summary(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
     let b = &v.studio.browser;
-    let all = b.found.as_ref().map_or(0, |f| f.from.items.len());
-    let mut text = match b.count() {
-        n if n == all => count(n, "result"),
-        n => format!("{n} of {all}"),
-    };
+    let mut text = b.total();
     if b.busy() {
         let files = b.found.as_ref().map_or(0, |f| f.from.files);
         text = format!("{text}, reading {}", count(files, "file"));
@@ -499,6 +505,16 @@ fn results(d: &mut Draw<'_>, v: &View<'_>, (x, y, w): (f32, f32, f32), shown: us
             room -= wide + 8.;
         }
         let ink = if i.trouble.is_some() { DIM } else { TEXT };
+        if i.what == What::Project && i.trouble.is_none() {
+            // A project opens like a folder.
+            let l = Action::Library(Part::Look(n as u16));
+            let kw = d.measure("Inside", 10.) + 14.;
+            let bx = d.px(end - 28. - stars - kw);
+            key(d, bx, ry + 2., kw, 19., false, LIT, heat(v, l));
+            d.center(bx + kw / 2., ry + 12., 10., "Inside", TEXT);
+            d.hit(l, bx, ry, kw, 22.);
+            stars += kw + 6.;
+        }
         let name = fit(d, &i.about.name, 12., room - 52. - stars);
         d.text(x + 23., ry + 11., 12., &name, ink);
         // Words as well as a colour say that it cannot be used.
@@ -616,9 +632,13 @@ fn about(
     let play = if hearing { "Stop" } else { "Hear" };
     let mut bx = x;
     let goal = v.studio.browser.goal.is_some();
+    let project = i.what == What::Project;
     for (k, label) in [
-        (Key::Hear, play),
-        (Key::Use(false), if goal { "Replace" } else { "Use" }),
+        match project {
+            true => (Key::Inside, "Look inside"),
+            false => (Key::Hear, play),
+        },
+        (Key::Use(false), if project { "Open" } else if goal { "Replace" } else { "Use" }),
         (Key::Describe, "Describe"),
         (Key::Collect, "Collect"),
     ] {
@@ -667,6 +687,9 @@ fn popup(d: &mut Draw<'_>, v: &View<'_>, (from, w): (f32, f32), h: f32) {
     }
     let title = fit_bold(d, &title, 14., right - left - 10.);
     d.bold(left, y + 21., 14., &title, TEXT);
+    if let Some(i) = &b.inside {
+        return inside::popup(d, v, i, (x, y, pw, ph, h), keyed);
+    }
     let empty = "Search names, tags, creators and comments";
     let on = b.focus == RESULTS && keyed;
     field(d, left, y + 42., width, 32., &b.filter.text, empty, on);
@@ -792,6 +815,7 @@ pub(super) fn describe(p: Part) -> String {
         Part::Value(..) => "Show only results like this, or let go of it",
         Part::Row(_) => "Click hears it, a double-click uses it, dragging puts it where you like",
         Part::Star(_) => "Add to favorites, or take it out",
+        Part::Look(_) => "See what is in this project, and bring some of it into this one",
         Part::Bar => "Scroll the results",
         Part::Input(_) => "Type here. Left and Right go through what is on offer",
         Part::Turn(..) => "Go through what is on offer",
@@ -807,6 +831,8 @@ pub(super) fn describe(p: Part) -> String {
             Key::Level(_) => "Level of what is heard here. The song is not changed",
             Key::Keep => "Curves, mappings and modulation go on with the new device",
             Key::Swap => "Go from the panel to the window and back",
+            Key::Inside => "See what is in this project, and bring some of it into this one",
+            Key::Mark => "Mark this, to use several at once",
             Key::Collect => "Put the marked results into a collection, or take them out",
             _ => "Use this control",
         },

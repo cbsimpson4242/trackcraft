@@ -173,6 +173,12 @@ impl Rack {
     }
     /// Move a parameter while running. It glides there without clicks.
     pub(in crate::audio) fn set(&mut self, module: u16, param: usize, value: f32) {
+        if let Some(made) = &mut self.made {
+            let m = made.index_of(module).and_then(|i| made.module_mut(i));
+            if let Some(v) = m.and_then(|m| m.params.get_mut(param)) {
+                *v = value;
+            }
+        }
         for p in &mut self.modules {
             p.each(&mut |p| {
                 let specs = p.kind.specs();
@@ -266,6 +272,8 @@ pub(super) struct Keys {
     pub count: usize,
     /// The latest key, also after it was let go. Zero before the first.
     pub last: u8,
+    /// This began with a key that went down, and not with one that came up.
+    struck: bool,
 }
 const LOG: usize = 256;
 pub(super) struct NoteLog {
@@ -273,23 +281,30 @@ pub(super) struct NoteLog {
     count: usize,
     now: u64,
     late: usize,
+    /// Its rack goes on in another version of the project.
+    pub again: bool,
+    /// All there is to know, for a sound with a device that asks for it.
+    pub full: Option<Box<volts::score::Score>>,
 }
 impl NoteLog {
-    pub fn new() -> Self {
+    pub fn new(full: Option<Box<volts::score::Score>>) -> Self {
         Self {
             log: vec![(0, Keys::default()); LOG].into(),
             count: 0,
             now: 0,
             late: 0,
+            again: false,
+            full,
         }
     }
-    fn play(&mut self, events: &[(u16, u8, u8)]) {
+    pub fn play(&mut self, events: &[(u16, u8, u8)]) {
         let mut keys = self.log[self.count % LOG].1;
         for &(at, key, velocity) in events {
             if let Some(i) = keys.held[..keys.count].iter().position(|k| *k == key) {
                 keys.held.copy_within(i + 1..keys.count, i);
                 keys.count -= 1;
             }
+            keys.struck = velocity > 0;
             if velocity > 0 {
                 keys.count = (keys.count + 1).min(keys.held.len());
                 let kept = keys.count - 1;
@@ -300,6 +315,14 @@ impl NoteLog {
             self.log[self.count % LOG] = (self.now + at as u64, keys);
         }
     }
+    /// Whoever tells the notes from now on tells those again that are held.
+    pub fn go_on(&mut self) {
+        let mut keys = self.log[self.count % LOG].1;
+        keys.count = 0;
+        self.count += 1;
+        self.log[self.count % LOG] = (self.now, keys);
+        self.again = true;
+    }
     pub fn advance(&mut self, frames: usize) {
         self.now += frames as u64;
     }
@@ -308,6 +331,18 @@ impl NoteLog {
     }
     pub fn stand(&mut self, now: u64) {
         self.now = now;
+    }
+    /// The keys after the event behind the first `seen`, once it is heard at a
+    /// place with this lag, and whether a key went down.
+    pub fn next(&self, seen: &mut usize, lag: usize) -> Option<(Keys, bool)> {
+        *seen = (*seen).max(self.count.saturating_sub(LOG - 1));
+        let then = self.now.saturating_sub((lag + self.late) as u64);
+        let (when, keys) = self.log[(*seen + 1) % LOG];
+        if *seen >= self.count || when > then {
+            return None;
+        }
+        *seen += 1;
+        Some((keys, keys.struck))
     }
     fn at(&self, lag: usize) -> Keys {
         let then = self.now.saturating_sub((lag + self.late) as u64);
@@ -327,6 +362,18 @@ pub(super) struct Cue<'a> {
     lag: usize,
     /// Frames of the call that were taken before.
     from: usize,
+    /// The song as it came in, and how late the signal was by then.
+    past: Option<(&'a Past, usize)>,
+}
+/// Where in the song a frame is, with the tempo there in full.
+#[derive(Clone, Copy)]
+pub(super) struct Song<'a> {
+    pub frame: i64,
+    pub section: &'a Section,
+    /// Frames for which it goes on from there without a jump.
+    pub room: u64,
+    /// It came in, and is not from before the rack began.
+    pub begun: bool,
 }
 impl<'a> Cue<'a> {
     pub fn new(key: Option<&'a KeyRing>, notes: &'a NoteLog) -> Self {
@@ -335,7 +382,41 @@ impl<'a> Cue<'a> {
             notes,
             lag: 0,
             from: 0,
+            past: None,
         }
+    }
+    pub fn along(self, past: &'a Past, late: usize) -> Self {
+        Self {
+            past: Some((past, late)),
+            ..self
+        }
+    }
+    /// The place in the song of frame `i` of this call.
+    pub fn song(&self, i: usize) -> Song<'a> {
+        const NONE: Section = Section::START;
+        match self.past {
+            Some((past, late)) => {
+                let pos = past.pos + (self.from + i) as u64;
+                past.song(pos, late + self.lag)
+            }
+            None => Song {
+                frame: 0,
+                section: &NONE,
+                room: u64::MAX,
+                begun: false,
+            },
+        }
+    }
+    /// The performance frame of frame `i` of this call.
+    pub fn due(&self, i: usize) -> i64 {
+        self.past.map_or(0, |(past, late)| {
+            let pos = past.pos as i64 + (self.from + i) as i64;
+            pos + past.shift - (late + self.lag) as i64
+        })
+    }
+    /// The scene that was launched last, and the performance frame of that.
+    pub fn scene(&self) -> Option<(i64, u16)> {
+        self.past.and_then(|p| p.0.scene)
     }
     pub fn behind(self, lag: usize) -> Self {
         Self { lag, ..self }
@@ -353,7 +434,18 @@ impl<'a> Cue<'a> {
             k.data[k.at.wrapping_add(self.from + i).wrapping_sub(self.lag) & (k.data.len() - 1)]
         })
     }
+    pub fn notes(&self) -> &'a NoteLog {
+        self.notes
+    }
     pub fn keys(&self) -> Keys {
         self.notes.at(self.lag)
+    }
+    /// The frame of the notes that belongs to the first one of this call.
+    pub fn moment(&self) -> i64 {
+        self.notes.now as i64 + self.from as i64 - (self.lag + self.notes.late) as i64
+    }
+    /// The next thing in the notes before frame `end` that was not seen yet.
+    pub fn heard(&self, seen: &mut u64, end: i64) -> Option<(i64, volts::score::Say)> {
+        self.notes.full.as_ref()?.next(seen, end)
     }
 }

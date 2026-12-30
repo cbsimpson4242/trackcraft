@@ -17,14 +17,20 @@ impl Clip {
         };
         (self.fade_in, self.fade_out) = (pair(self.fade_in), pair(self.fade_out));
         self.brace = pair(self.brace);
+        if let Some(t) = &mut self.turn {
+            let from = t.from;
+            (t.from, t.to) = (place(t.from), place(t.to));
+            t.to = t.to.max(t.from + 1);
+            t.hush = t.hush.map(|h| place(from + h).saturating_sub(t.from));
+        }
         self.level
             .envelope
             .iter_mut()
             .for_each(|p| p.0 = place(p.0));
-        self.level.envelope.dedup_by_key(|p| p.0);
+        automation::unmet_line(&mut self.level.envelope);
         for c in &mut self.curves {
             c.points.iter_mut().for_each(|p| p.at = place(p.at));
-            c.points.dedup_by_key(|p| p.at);
+            automation::unmet(&mut c.points);
         }
         if self.launch.is_some() {
             let zero = self.offset;
@@ -47,6 +53,10 @@ impl Clip {
         let turn = self.reel.as_ref().and_then(|r| r.repeat);
         if let Some(t) = turn {
             self.rewound(t);
+        }
+        if let Some(t) = &mut self.turn {
+            // Passes go on in their order, from the one that it begins in.
+            (t.from, t.to) = (t.from.max(self.offset), self.offset + self.len);
         }
         let sum = 2 * self.offset + self.len;
         let turn = turn.filter(|t| self.offset + self.len > t.end());
@@ -231,7 +241,8 @@ impl Session {
             | Edit::Formants(_)
             | Edit::Tail(_)
             | Edit::Fade(_)
-            | Edit::Sense(_) => {
+            | Edit::Sense(_)
+            | Edit::Knob(_) => {
                 self.warp_on(t, &mut events, &all, zero, progress, |_| {
                     Ok(vec![edit.clone()])
                 })?;

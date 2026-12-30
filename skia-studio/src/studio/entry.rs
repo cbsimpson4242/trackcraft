@@ -5,6 +5,9 @@
 use super::*;
 use crate::bridge::Spot;
 
+/// The key that adds a typed amount to every value.
+pub const ADD: &str = "+\n";
+
 /// What a text is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -20,10 +23,14 @@ pub enum What {
     Filter,
     /// Value of a field of the inspector.
     Field(inspector::Field),
+    /// One control of a histogram there, or all three.
+    Spread(
+        inspector::spread::Of,
+        inspector::spread::Value,
+        Option<inspector::spread::Dial>,
+    ),
     /// Title or author of the project.
     Info(usize),
-    /// Name of a template made from this project.
-    Template,
     /// File of the project.
     SaveAs,
     /// File that a self-contained copy goes to.
@@ -34,17 +41,27 @@ pub enum What {
     Bus(u16),
     /// Name of a knob of the project.
     Knob(usize),
+    /// Numbers of a polynomial, by the modulator.
+    Numbers(u16),
     /// Tempo in force at a frame.
     Tempo(u64),
     /// Meter in force at a frame, or a new one from its bar on.
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
     Bounces,
+    /// The program that splits audio.
+    Splitter,
+    /// Stem type of what is selected.
+    StemType,
     /// Name of an input or an output of the audio device.
     Port(bool, audio::io::Jack),
+    /// Name of the calibration of a device, by the place of its chain.
+    Tuning((audio::automation::Owner, session::rig::Way), u16),
     /// The user's own folder for presets, and another one for the browser.
     LibraryFolder,
     MoreFolder,
+    /// A folder that projects are looked for in.
+    ProjectFolder,
     /// Who is named in new presets.
     Creator,
     /// Name of a device, by the way to its chain.
@@ -57,10 +74,14 @@ pub enum What {
     Station(u64, usize),
     /// Port that network control listens at.
     Listen,
+    /// Words that a page of remote controls is found by.
+    RemoteTags,
     /// Value and time of points in an automation lane, or how often one repeats.
     Strand(strands::Ask),
     /// Time code of the first bar.
     CodeStart,
+    /// How often the marked time comes again.
+    Rounds,
 }
 pub struct Entry {
     pub what: What,
@@ -69,6 +90,8 @@ pub struct Entry {
     pub note: String,
     /// Suggested text. Typing replaces it and backspace edits it.
     pub fresh: bool,
+    /// It may also be an amount to add to several values.
+    pub adds: bool,
     limit: usize,
     /// Text to go back to on cancel, where typing works at once.
     before: String,
@@ -89,6 +112,13 @@ pub enum Matter {
     Recover,
     /// Bounce a track for an edit that needs its sound.
     Bounce,
+    /// A project of the same name may be the one that is missing.
+    Moved(PathBuf, PathBuf),
+    /// Move a template to the trash, and delete what is in there.
+    Discard(PathBuf),
+    EmptyTrash,
+    /// New tracks of a kind have no default any more.
+    Plain(usize),
 }
 pub struct Ask {
     pub matter: Matter,
@@ -104,13 +134,17 @@ impl Studio {
             What::Collect
             | What::SaveAs
             | What::Bounces
+            | What::Splitter
             | What::Manual
             | What::LibraryFolder
-            | What::MoreFolder => 1024,
+            | What::MoreFolder
+            | What::ProjectFolder => 1024,
             What::Allowed(_) => 400,
             _ => 80,
         };
+        let adds = matches!(what, What::Field(f) if f.adds());
         self.desk.entry = Some(Entry {
+            adds,
             before: text.clone(),
             fresh: !text.is_empty(),
             title: title.into(),
@@ -161,10 +195,16 @@ impl Studio {
                 self.status = "Cancelled".into();
                 Ok(())
             }
-            _ => {
+            key => {
+                let add = key == ADD && e.adds;
+                // What is suggested is a value, not an amount.
+                ensure!(!add || !e.fresh, "Type an amount first");
                 // A refused text stays for another try.
                 let e = self.desk.entry.take().unwrap();
-                let done = self.entry_done(&e.what, e.text.trim());
+                let done = match e.what {
+                    What::Field(f) if add => self.inspect_added(f, e.text.trim()),
+                    _ => self.entry_done(&e.what, e.text.trim()),
+                };
                 if done.is_err() && self.desk.entry.is_none() {
                     self.desk.entry = Some(e);
                 }
@@ -195,25 +235,32 @@ impl Studio {
                 Ok(())
             }
             What::Field(f) => self.inspect_typed(*f, text),
+            What::Spread(of, v, dial) => self.spread_typed((*of, *v), *dial, text),
             What::Info(n) => self.info_set(*n, text),
-            What::Template => self.template_save(text),
             What::Collect => self.collect(text),
             What::Manual => self.help_write(text),
             What::SaveAs => self.save_named(text),
             What::Bus(id) => self.bus_name(*id, text),
             What::Knob(k) => self.sway_knob_name(*k, text),
+            What::Numbers(id) => self.sway_numbers(*id, text),
             What::Tempo(at) => self.tempo_typed(*at, text),
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
             What::CodeStart => self.code_start_typed(text),
             What::Bounces => self.bounce_folder_set(text),
+            What::Splitter => self.split_program_set(text),
+            What::StemType => self.stem_typed(text),
             What::Port(input, jack) => self.port_named(*input, *jack, text),
+            What::Tuning(place, id) => self.tuning_named(*place, *id, text),
             What::LibraryFolder => self.library_choose(text),
             What::MoreFolder => self.folder_add(text),
+            What::ProjectFolder => self.start_add_folder(text),
             What::Creator => self.creator_set(text),
             What::Device(way, item) => self.nest_name(*way, *item, text),
             What::Displays(again) => self.profile_named(*again, text),
             What::Allowed(_) | What::Station(..) | What::Listen => self.station_typed(what, text),
             What::Strand(ask) => self.strand_typed(*ask, text),
+            What::RemoteTags => self.remote_tag(text),
+            What::Rounds => self.marked_repeat(text),
         }
     }
 
@@ -255,6 +302,7 @@ impl Studio {
         }
         match spot {
             Spot::Choice(0) if d > 0 => self.entry_key("\n"),
+            Spot::Choice(2) if d > 0 => self.entry_key(ADD),
             Spot::Choice(_) | Spot::Backdrop if d > 0 => self.entry_key("\u{1b}"),
             _ => Ok(()),
         }
@@ -267,6 +315,10 @@ impl Studio {
             Matter::Close(tab) => self.close_answer(tab, n),
             Matter::Recover => self.recover_answer(n),
             Matter::Bounce => self.bounce_answer(n),
+            Matter::Moved(was, to) => self.moved_answer(was, to, n),
+            Matter::Discard(path) => self.discard_answer(&path, n),
+            Matter::EmptyTrash => self.trash_answer(n),
+            Matter::Plain(k) => self.plain_answer(k, n),
             other => self.save_answer(&other, n),
         }
     }

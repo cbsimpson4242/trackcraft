@@ -15,6 +15,7 @@ use super::{
         Modulators,
     },
     routing::Stretch,
+    trim::{Bank, Trims},
     Frame, BLOCK,
 };
 use crate::audio::exact::Exact;
@@ -107,6 +108,9 @@ pub struct Master {
     /// Pages of remote controls, once somebody has changed them.
     #[serde(skip_serializing_if = "Book::is_empty")]
     pub remotes: Book,
+    /// The faders of the stem types.
+    #[serde(skip_serializing_if = "Trims::is_empty")]
+    pub trims: Trims,
 }
 impl Default for Master {
     fn default() -> Self {
@@ -118,6 +122,7 @@ impl Default for Master {
             curves: vec![],
             modulation: Modulators::default(),
             remotes: Book::default(),
+            trims: Trims::default(),
         }
     }
 }
@@ -134,12 +139,14 @@ impl Master {
             && automation::valid(&self.curves)
             && self.modulation.valid()
             && self.remotes.valid()
+            && self.trims.valid()
     }
     pub fn value(&self, param: &Param) -> Option<f32> {
         match param {
             Param::Crossfade => Some(self.fade),
             Param::CueLevel => Some(self.cue),
             Param::CueMix => Some(self.blend),
+            Param::Trim(of) => Some(self.trims.gain(of)),
             _ => None,
         }
     }
@@ -148,6 +155,7 @@ impl Master {
             Param::Crossfade => Some(&mut self.fade),
             Param::CueLevel => Some(&mut self.cue),
             Param::CueMix => Some(&mut self.blend),
+            Param::Trim(of) => Some(self.trims.gain_mut(of)),
             _ => None,
         }
     }
@@ -186,6 +194,8 @@ pub(super) struct Desk {
     /// Frames worked out, and those of them in the last block.
     made: usize,
     frames: usize,
+    /// The faders of the stem types.
+    pub trims: Bank,
 }
 impl Desk {
     /// `lead` is how late the latest of the readers is.
@@ -206,8 +216,10 @@ impl Desk {
             cue: m.cue,
             blend: m.blend,
         };
+        let own = [find(0), find(1), find(2)];
         let mut desk = Self {
-            lines: [find(0), find(1), find(2)],
+            trims: Bank::new(s, lead, &mut lines),
+            lines: own,
             law,
             was: (law, 0),
             engine,
@@ -218,11 +230,13 @@ impl Desk {
         if let Some(m) = &mut desk.engine {
             m.reach(0);
             desk.lines.iter_mut().for_each(|l| m.tie(l));
+            desk.trims.tie(m);
         }
         desk
     }
     pub fn visit(&mut self, f: Visit) {
         self.lines.iter_mut().for_each(&mut *f);
+        self.trims.visit(&mut *f);
         if let Some(m) = &mut self.engine {
             m.visit(f);
         }
@@ -232,6 +246,7 @@ impl Desk {
         if let (Some(new), Some(old)) = (&mut self.engine, &mut old.engine) {
             new.adopt(old);
         }
+        self.trims.adopt(&mut old.trims);
         let mut lines = vec![];
         old.visit(&mut |l| lines.push(std::mem::replace(l, l.blank())));
         self.visit(&mut |l| follow(l, &mut lines));
@@ -264,6 +279,7 @@ impl Desk {
         if let Some(m) = &mut self.engine {
             m.run_bus(spans);
         }
+        self.trims.run(spans, frames);
         self.frames = frames;
         let mask = self.past.len() - 1;
         let still = self.lines.iter().all(Line::still) && self.was.1 == 0;

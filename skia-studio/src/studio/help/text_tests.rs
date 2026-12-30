@@ -303,7 +303,7 @@ fn no_topic_is_short_or_says_what_another_says() {
     for t in blocks().filter(|t| t.id != "words") {
         let shared = t.id.starts_with("shared.");
         let text = |l: &Line| match l {
-            Line::Text(x) | Line::Item(x) => Some(x.clone()),
+            Line::Text(x) | Line::Item(x) | Line::Picture(_, x) => Some(x.clone()),
             _ => None,
         };
         let body: Vec<String> = t.lines.iter().filter_map(text).collect();
@@ -425,6 +425,8 @@ fn every_range_and_unit_on_show_is_the_one_in_the_table() {
                     let one = (0..64).map(|n| Some(Jack::Mono(n)));
                     let two = (0..63).map(|n| Some(Jack::Pair(n)));
                     let all = std::iter::once(None).chain(one).chain(two);
+                    // A voltage goes to one channel only.
+                    let all = all.take(s.max as usize + 1);
                     all.map(|j| j.map_or("None".into(), Jack::label)).collect()
                 }
                 _ => vec![],
@@ -638,7 +640,18 @@ fn drawn() -> String {
         include_str!("../wires.rs"),
         include_str!("../browser/keep.rs"),
         include_str!("../../workspace/browser.rs"),
+        include_str!("../../workspace/inside.rs"),
+        include_str!("../browser/inside.rs"),
+        include_str!("../../workspace/start.rs"),
+        include_str!("../../workspace/templates.rs"),
+        include_str!("../templates.rs"),
+        include_str!("../../../../desktop/src/audio/mastering/ranges.rs"),
         include_str!("../../workspace/curves.rs"),
+        include_str!("../../workspace/modulation_more.rs"),
+        include_str!("../variants.rs"),
+        include_str!("../nest/panel.rs"),
+        include_str!("../../workspace/stretch.rs"),
+        include_str!("../touch/held.rs"),
         include_str!("../windows.rs"),
         include_str!("../displays.rs"),
         include_str!("../../../../desktop/src/session/library/query.rs"),
@@ -704,4 +717,32 @@ fn what_the_help_has() {
     println!("{words} words, {facts} settings and ports, {commands} commands");
     println!("{controls} controls, {aliased} of them with an action");
     assert!(words > 30_000);
+}
+
+/// A line with a picture names one that there is, and none is left out.
+#[test]
+fn every_small_picture_is_shown_once() {
+    let mut told: Vec<String> = vec![];
+    for t in blocks() {
+        for l in &t.lines {
+            if let Line::Picture(name, text) = l {
+                assert!(
+                    text.chars().count() >= 15,
+                    "{} says little of {name}",
+                    t.id
+                );
+                told.push(name.clone());
+            }
+        }
+    }
+    let all = pictures::all();
+    assert_eq!(told, all);
+    let shown: Vec<_> = all.iter().filter_map(|n| pictures::find(n)).collect();
+    assert_eq!(shown.len(), all.len());
+    for (i, (name, values)) in shown.iter().enumerate() {
+        assert!(values.iter().all(|v| (-1. ..=1.).contains(v)), "{name}");
+        assert!(shown[..i].iter().all(|s| s.1 != *values), "{name}");
+        let made = pictures::drawing(values);
+        assert_eq!(made.matches("<rect").count(), values.len());
+    }
 }

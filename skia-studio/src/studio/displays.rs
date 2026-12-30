@@ -85,6 +85,17 @@ impl Default for Sketch {
         }
     }
 }
+/// The tools in hand in a window: one for each editor. The lanes share that of
+/// the arrangement, and the piano roll has two switches for its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct InHand {
+    pub arrange: super::tools::Tool,
+    pub audio: super::tools::Tool,
+    pub curve: super::tools::Tool,
+    pub notes: super::roll::tools::Tool,
+    pub select: bool,
+}
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Glass {
     #[serde(default)]
@@ -97,6 +108,8 @@ pub struct Glass {
     pub help: Option<Reading>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Sketch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<InHand>,
     pub panels: Vec<Panel>,
 }
 /// What is kept with the settings.
@@ -107,10 +120,35 @@ pub struct Store {
     /// the user gave begin with "=".
     at: String,
     /// With fewer displays than windows, their panels go to the main window.
-    fold: bool,
+    pub(super) fold: bool,
     kept: BTreeMap<String, Vec<Glass>>,
+    /// Percent of a point in which the sizes are kept, if not one hundred.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit: Option<u16>,
 }
 impl Store {
+    /// Windows are measured in other units than when they were kept: on
+    /// another display system, or as the desktop has changed its density.
+    pub(super) fn convert(&mut self, unit: f32) {
+        let next = (unit * 100.).round().clamp(50., 800.) as u16;
+        let old = self.unit.unwrap_or(100).max(1);
+        if old == next {
+            return;
+        }
+        let by = |n: &mut u32| {
+            *n = (u64::from(*n) * u64::from(next) / u64::from(old)).clamp(100, 32_768) as u32;
+        };
+        for p in self
+            .kept
+            .values_mut()
+            .flatten()
+            .filter_map(|g| g.place.as_mut())
+        {
+            by(&mut p.w);
+            by(&mut p.h);
+        }
+        self.unit = (next != 100).then_some(next);
+    }
     pub fn valid(&self) -> bool {
         let small = |n: i32| (-65_536..=65_536).contains(&n);
         let size = |n: u32| (100..=32_768).contains(&n);
@@ -212,6 +250,7 @@ fn built_in(id: &str) -> Option<Vec<Glass>> {
         piano: false,
         help: None,
         sketch: None,
+        tools: None,
         panels,
     };
     Some(all.into_iter().map(glass).collect())
@@ -322,8 +361,13 @@ impl Studio {
     pub fn windows_start(&mut self, screens: Vec<Screen>) {
         self.windows.screens = screens;
         let id = self.prefs.set.windows.at.clone();
+        // The windows bring their pages along, and the program starts with this.
+        let start = self.start_shown();
         if built_in(&id).is_some() || self.prefs.set.windows.kept.contains_key(&id) {
             self.windows_show(&id);
+            if start && !self.start_shown() {
+                self.start_first();
+            }
         }
     }
     /// Displays came or went. Nothing may stay out of sight.
@@ -457,9 +501,11 @@ impl Studio {
             };
         }
         let s = all.first().copied().unwrap_or(plain);
+        let unit = self.display_unit();
+        let by = |n: u32| (n as f32 * unit) as u32;
         let (w, h) = (
-            (s.w * 9 / 10).clamp(860, 1440),
-            (s.h * 9 / 10).clamp(560, 900),
+            (s.w * 9 / 10).clamp(by(860), by(1440)),
+            (s.h * 9 / 10).clamp(by(560), by(900)),
         );
         let place = Place {
             x: s.x + (s.w as i32 - w as i32) / 2 + 48 * n as i32,
@@ -618,7 +664,6 @@ impl Studio {
         self.windows_use(&id)
     }
     pub(super) fn display_tools(&self) -> [crate::bridge::Tool; 2] {
-        let fold = self.prefs.set.windows.fold;
         [
             tool(
                 "Displays",
@@ -627,12 +672,7 @@ impl Studio {
                 self.profile_name().replacen(" display", "", 1),
                 !self.windows.name.is_empty(),
             ),
-            tool(
-                "Displays",
-                "Fewer displays",
-                if fold { "Fold in" } else { "Keep" },
-                fold,
-            ),
+            tool("Displays", "Display system", self.display_text(), false),
         ]
     }
     pub(super) fn display_fold(&mut self) {

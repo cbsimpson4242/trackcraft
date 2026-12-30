@@ -25,13 +25,13 @@ pub struct Clips {
 #[derive(Clone)]
 pub struct Tracks {
     pub tracks: Vec<Track>,
-    folders: Vec<Folder>,
+    pub(super) folders: Vec<Folder>,
     /// Buses of the folders, which come along.
-    own: Vec<Bus>,
+    pub(super) own: Vec<Bus>,
     /// Lanes with automation of those buses.
-    shelves: Vec<super::lanes::Shelf>,
+    pub(super) shelves: Vec<super::lanes::Shelf>,
     /// The other buses of the project, to find the same ones elsewhere.
-    others: Vec<(u16, String)>,
+    pub(super) others: Vec<(u16, String)>,
 }
 
 /// Two sources hold the same audio in a range. Files that only look alike by
@@ -58,7 +58,7 @@ pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
 
 /// Let the address of a send follow its bus. False if there is none.
 fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
-    if let Param::Send(x) = param {
+    if let Param::Send(x) = param.base_mut() {
         match bus(*x) {
             Some(new) => *x = new,
             None => return false,
@@ -179,6 +179,7 @@ impl Session {
                     }
                     l.modulation.repoint(|_| None, |_| None);
                 });
+                t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -365,6 +366,8 @@ impl Session {
         }
         // Tracks that others listen to need an identity nobody has.
         let mut ids: Vec<(u16, u16)> = vec![];
+        // Whatever was taken for one of them is taken for the next one.
+        let mut from = 1;
         for t in &what.tracks {
             let old = t.lane.routing.id;
             if old != 0 {
@@ -380,7 +383,8 @@ impl Session {
                         || ids.iter().any(|x| x.1 == id)
                         || self.is_heard(id)
                 };
-                let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                let new = (from..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                from = new.max(from);
                 ids.push((old, new));
             }
         }
@@ -397,7 +401,13 @@ impl Session {
             }
             .sound(&mut self.routing.buses[i].effects);
         }
+        for (_, new) in &folders {
+            let book = &mut self.folder_mut(*new).unwrap().remotes;
+            book.repoint(&track, &bus);
+        }
         let mut fresh = vec![];
+        let names = self.tracks.iter().map(|t| t.lane.name.as_str());
+        let names: std::collections::HashSet<&str> = names.collect();
         for t in &what.tracks {
             let mut t = t.clone();
             let l = &mut t.lane;
@@ -405,7 +415,7 @@ impl Session {
             l.folder = folder(l.folder);
             let inside = folders.iter().any(|f| f.0 == old_folder);
             if home {
-                l.name = copy_name(&l.name, |n| self.tracks.iter().any(|t| t.lane.name == n));
+                l.name = copy_name(&l.name, |n| names.contains(n));
             }
             let r = &mut l.routing;
             r.id = track(r.id).unwrap_or(0);
@@ -449,6 +459,7 @@ impl Session {
             let there = |x| track(x).unwrap_or(if home { x } else { 0 });
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
             l.strands.rename(|p| follow_bus(p, bus));
+            l.rename_carried(|p| follow_bus(p, bus));
             l.lanes_mut(&mut |l| {
                 l.modular.relisten(there);
                 if let Some(q) = &mut l.sequence {

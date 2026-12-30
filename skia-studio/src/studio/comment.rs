@@ -355,7 +355,7 @@ impl Writing {
             self.changed();
         }
     }
-    fn go(&mut self, go: Go, select: bool) {
+    pub(super) fn go(&mut self, go: Go, select: bool) {
         self.typing = false;
         let (a, b) = self.selection();
         self.at = match go {
@@ -516,7 +516,7 @@ impl Studio {
             match self.mixer.strips.get(self.mixer.at).map(|x| x.lane) {
                 Some(Lane::Track(_)) => strip(),
                 Some(Lane::Folder(_, id) | Lane::Bus(id)) => Some(About::Bus(id)),
-                None => None,
+                Some(Lane::Stem(_)) | None => None,
             }
         } else if self.grid_ready() {
             let (i, j) = (self.now.track, self.live.slot);

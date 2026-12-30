@@ -47,14 +47,19 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             "Monitors",
             "Controllers",
             "Network control",
+            "Display system",
             "Manual",
             "Tour",
+            // This only tells something.
+            "Listening",
             // These ask for text or need some first. See the browser's tests.
+            "Project folders",
             "Library folder",
             "Other folders",
             "Remove folder",
             "Creator",
             "Sync",
+            "Touch and pen",
         ];
         if elsewhere.contains(&label.as_str()) {
             continue;
@@ -185,7 +190,7 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
         assert_eq!(
             groups,
-            [&want[..], &["Playing notes", "Help", "Displays"]].concat()
+            [&want[..], &["Screen reader", "Playing notes", "Help", "Displays"]].concat()
         );
         // Whole names, and values that are not cut.
         audit::begin();

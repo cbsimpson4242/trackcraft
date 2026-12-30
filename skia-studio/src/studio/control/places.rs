@@ -6,6 +6,10 @@
 use super::walk::Step;
 use std::sync::OnceLock;
 
+#[path = "places/more.rs"]
+mod more;
+pub use more::{Mover, Remote, Song, Steps, User};
+
 /// What is kept at a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -118,11 +122,18 @@ pub enum Spot {
     PageName,
     PageMove,
     Knob,
+    Remote(Remote),
+    Steps(Steps),
+    Song(Song),
+    Mover(Mover),
+    User(User),
     Browser(Browse),
     Window(Glass),
     Buses,
     Bus(Strip),
     Master(Strip),
+    /// The trim of one of the usual stem types.
+    Trim(u8),
     GridTrack,
     GridScene,
     GridWidth,
@@ -417,6 +428,13 @@ const ROWS: &[Row] = {
         ("bus.#.side", Number(0., 2., true), true, S::Bus(Strip::Side), "Its side of the crossfader: 0 is neither, 1 is A and 2 is B."),
         ("bus.#.active", Switch, true, S::Bus(Strip::Active), "Off deactivates it: it takes no processing and keeps its settings."),
         ("bus.#.meter", Number(0., 4., false), false, S::Bus(Strip::Meter), "Its peak. 1 is full scale."),
+        ("stem.drums", Setting, true, S::Trim(0), "The trim of all drums, as in the stems view of the mixer. Half is 0 dB."),
+        ("stem.bass", Setting, true, S::Trim(1), "The trim of the bass."),
+        ("stem.voice", Setting, true, S::Trim(2), "The trim of all voices."),
+        ("stem.melody", Setting, true, S::Trim(3), "The trim of the melody."),
+        ("stem.harmony", Setting, true, S::Trim(4), "The trim of the harmony."),
+        ("stem.effects", Setting, true, S::Trim(5), "The trim of all effects."),
+        ("stem.other", Setting, true, S::Trim(6), "The trim of what is marked as other."),
         ("master.level", Setting, true, S::Master(Strip::Level), "The volume of the mix. Two thirds are 0 dB."),
         ("master.crossfader", Setting, true, S::Master(Strip::Fade), "The crossfader. 0 is side A and 1 is side B."),
         ("master.cue_level", Setting, true, S::Master(Strip::CueLevel), "How loud the cue is."),
@@ -434,8 +452,8 @@ const ROWS: &[Row] = {
         ("notes.pressure", Action("value, key"), false, S::NotesPressure, "Pressure of the channel, or of one key."),
         ("notes.control", Action("number, value"), false, S::NotesControl, "Any other controller, from 0 to 119."),
         ("notes.off", Action(""), false, S::NotesOff, "Lets every key go, everywhere."),
-        ("key.root", Number(0., 11., true), false, S::Root, "The root of the key of the project at the playhead, from 0 for C. None without a key."),
-        ("key.scale", Text, false, S::Scale, "The name of its scale."),
+        ("key.root", Number(0., 11., true), true, S::Root, "The root of the key of the project at the playhead, from 0 for C. None without a key. A new one holds from where that key began, and without a key it begins C major or whatever root is asked for."),
+        ("key.scale", Text, true, S::Scale, "The name of its scale, such as Major or Dorian. No text takes the key away."),
         ("command.@", Action(""), false, S::Command, "Runs a command by its id. See the ids of commands."),
         ("command_name.@", Text, false, S::CommandName, "What the command is called."),
         ("command_ready.@", Switch, false, S::CommandReady, "Whether it can run now."),
@@ -602,7 +620,7 @@ pub fn all() -> &'static [Place] {
             about,
         };
         let mut out = vec![];
-        for (path, kind, write, spot, about) in ROWS {
+        for (path, kind, write, spot, about) in ROWS.iter().chain(more::ROWS) {
             out.push(place(path, *kind, *write, *spot, about));
         }
         for (root, of) in [
@@ -623,6 +641,11 @@ pub fn all() -> &'static [Place] {
 /// Whether a word begins the path of a place.
 pub fn root(name: &str) -> bool {
     all().iter().any(|p| p.parts[0] == name)
+}
+/// Words that begin places since scripts were written without them. A script
+/// that calls something of its own like this goes on to mean that.
+pub fn later(name: &str) -> bool {
+    more::ROOTS.contains(&name)
 }
 /// The place of a path, with `None` where a number or text stands.
 pub fn find(path: &[Option<&str>]) -> Option<&'static Place> {

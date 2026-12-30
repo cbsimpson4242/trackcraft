@@ -16,6 +16,7 @@ use crate::{
     audio::{
         automation::{self, Curve, Owner, Param, Point},
         io::Jack,
+        modular,
         modulation::Home,
         plugins::Plugin,
         sound::{self, Module},
@@ -32,7 +33,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{Map, Value};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 type Tree = Map<String, Value>;
 
@@ -331,11 +332,33 @@ pub(super) fn wired(rack: &mut Rack, f: &mut dyn FnMut(&[u16], &mut Module)) {
         lanes(&mut c.lane, &mut vec![c.id], f);
     }
 }
+/// Every patch of a rack that sounds, by the same paths.
+pub(super) fn patched(rack: &mut Rack, f: &mut dyn FnMut(&[u16], &mut modular::Patch)) {
+    fn lanes(l: &mut Lane, path: &mut Vec<u16>, f: &mut dyn FnMut(&[u16], &mut modular::Patch)) {
+        f(path, &mut l.modular);
+        for c in l.rig.iter_mut().flat_map(|r| &mut r.cells) {
+            path.push(c.id);
+            lanes(&mut c.lane, path, f);
+            path.pop();
+        }
+    }
+    f(&[], &mut rack.modular);
+    for c in rack.rig.iter_mut().flat_map(|r| &mut r.0.cells) {
+        lanes(&mut c.lane, &mut vec![c.id], f);
+    }
+}
 /// No device knows where it is connected.
-pub(super) fn unplug(m: &mut Module) {
+pub(in crate::session) fn unplug(m: &mut Module) {
     m.port = None;
+    // The gear that a table was measured on is not in the preset, but its name
+    // finds the table again where the user has one of that name.
+    if let Some(t) = &mut m.tuning {
+        t.points.clear();
+    }
+    m.tuning = m.tuning.take().filter(|t| !t.name.is_empty());
     let (send, back) = ports::places(m.kind);
-    for at in [send, back].into_iter().flatten() {
+    let volts = ports::outlets(m.kind);
+    for at in [send, back].into_iter().flatten().chain(volts) {
         m.params[at] = Jack::code(None);
     }
 }
@@ -372,8 +395,13 @@ impl Session {
     pub fn put_rack(&mut self, site: impl Into<Site>, rack: &Rack, to: Put) -> Result<Done> {
         let Site { owner, way } = site.into();
         let owner = owner.host();
+        let lent = matches!(owner, Owner::Track(i) if self.lend_slots(i));
         let (Owner::Track(i), false) = (owner, way.path().is_empty()) else {
-            return self.put_on(owner, rack, to);
+            let done = self.put_on(owner, rack, to);
+            if let (Owner::Track(i), true) = (owner, lent) {
+                self.return_slots(i);
+            }
+            return done;
         };
         let outer = self.tracks.get(i).context("Choose a track")?.clone();
         let mut inner = outer.inside(way)?;
@@ -401,8 +429,8 @@ impl Session {
                 .flat_map(|m| &m.routes)
                 .filter_map(|r| r.to.past(here));
             for p in led {
-                if !around.contains(p) {
-                    around.push(p.clone());
+                if !around.contains(&p) {
+                    around.push(p.into_owned());
                 }
             }
         }
@@ -420,7 +448,7 @@ impl Session {
         let id = outer.lane.routing.id;
         let all = std::mem::take(&mut self.mappings);
         let own = |g: &Goal| match g {
-            Goal::Track(t, p) if *t == id && id != 0 => p.past(way).cloned(),
+            Goal::Track(t, p) if *t == id && id != 0 => p.past(way).map(Cow::into_owned),
             _ => None,
         };
         // Mappings of other things keep their places and wait.
@@ -467,7 +495,7 @@ impl Session {
                     let Some(p) = r.to.past(here) else {
                         return true;
                     };
-                    let at = around.iter().position(|x| x == p);
+                    let at = around.iter().position(|x| *x == *p);
                     match at.and_then(|n| now[n].clone()) {
                         Some(p) => {
                             r.to = p.under(here);
@@ -482,6 +510,9 @@ impl Session {
         let fits = t.lane.rig.as_ref().is_none_or(|r| r.valid());
         ensure!(fits, "This does not fit into a chain of a container");
         self.tracks[i] = t;
+        if lent {
+            self.return_slots(i);
+        }
         self.settle_plugins();
         self.share_waves();
         Ok(done)

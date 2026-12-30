@@ -168,6 +168,11 @@ impl Studio {
                 Lane::Track(_) => (self.chosen().0, vec![]),
                 Lane::Folder(k, id) => folder(k, id),
                 Lane::Bus(id) => (vec![], vec![id]),
+                Lane::Stem(k) => {
+                    let group = self.mixer.stems.group(k);
+                    let m = group.context("This stem type is gone")?.members.clone();
+                    (m.tracks, m.buses)
+                }
             }
         } else {
             match self.focus_row() {
@@ -317,12 +322,14 @@ impl Studio {
         match param {
             Param::Crossfade => place(m.fade),
             Param::CueLevel => level(m.cue),
+            Param::Trim(of) => stemview::told(m.trims.gain(of)),
             _ => format!("{:.0}% cue", m.blend * 100.),
         }
     }
     /// What the three controls of the master say.
     pub(super) fn desk_says(&self, param: &Param) -> String {
         let name = match param {
+            Param::Trim(of) => &format!("{} trim", of.name()),
             Param::Crossfade => "Crossfader",
             Param::CueLevel => "Cue level",
             _ => "Cue mix",
@@ -352,8 +359,9 @@ impl Studio {
         let by = if fine { 0.1 } else { 1. } * d as f32;
         let m = &self.now.session.routing.master;
         let next = match param {
-            Param::CueLevel => {
-                let db = 20. * m.cue.max(1e-4).xlog10() + by;
+            Param::CueLevel | Param::Trim(_) => {
+                let now = m.value(param).context("This control is gone")?;
+                let db = 20. * now.max(1e-4).xlog10() + by;
                 let gain = if db < -72. { 0. } else { 10f32.xpowf(db / 20.) };
                 gain.min(2.) / 2.
             }
@@ -370,6 +378,7 @@ impl Studio {
         let rest = match param {
             // It is stored as half of its gain.
             Param::CueLevel => Master::default().cue / 2.,
+            Param::Trim(_) => 1. / audio::trim::MOST,
             p => Master::default().value(p).unwrap_or(0.),
         };
         self.desk_set(param, rest)

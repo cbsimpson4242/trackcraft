@@ -21,13 +21,13 @@ use crate::{
 };
 
 /// A program, and somebody who moves it: a script, or a client far away.
-struct Hand {
-    a: Studio,
-    c: Cursor,
-    far: bool,
+pub(super) struct Hand {
+    pub(super) a: Studio,
+    pub(super) c: Cursor,
+    pub(super) far: bool,
 }
 impl Hand {
-    fn new(a: Studio) -> Self {
+    pub(super) fn new(a: Studio) -> Self {
         Self {
             a,
             c: Cursor::default(),
@@ -35,13 +35,13 @@ impl Hand {
         }
     }
     /// The song as a file would hold it.
-    fn stored(&self) -> Vec<u8> {
+    pub(super) fn stored(&self) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.tcs");
         self.a.now.session.save(&file, false).unwrap();
         std::fs::read(file).unwrap()
     }
-    fn on<T>(
+    pub(super) fn on<T>(
         &mut self,
         path: &str,
         f: impl FnOnce(&mut Reach<'_>, &'static Row, &[Index]) -> T,
@@ -61,32 +61,32 @@ impl Hand {
         reach.far = self.far;
         f(&mut reach, place, &at)
     }
-    fn get(&mut self, path: &str) -> Value {
+    pub(super) fn get(&mut self, path: &str) -> Value {
         self.on(path, |r, p, at| r.read(p, at, Default::default()))
             .unwrap_or_else(|e| panic!("{path}: {e}"))
     }
-    fn num(&mut self, path: &str) -> f64 {
+    pub(super) fn num(&mut self, path: &str) -> f64 {
         match self.get(path) {
             Value::Num(n) => n,
             v => panic!("{path} is {}", v.show()),
         }
     }
-    fn yes(&mut self, path: &str) -> bool {
+    pub(super) fn yes(&mut self, path: &str) -> bool {
         self.get(path).yes()
     }
-    fn text(&mut self, path: &str) -> String {
+    pub(super) fn text(&mut self, path: &str) -> String {
         self.get(path).show()
     }
-    fn put(&mut self, path: &str, v: impl Into<Value>) {
+    pub(super) fn put(&mut self, path: &str, v: impl Into<Value>) {
         let v = v.into();
         self.on(path, |r, p, at| r.write(p, at, Default::default(), &v))
             .unwrap_or_else(|e| panic!("{path}: {e}"));
     }
-    fn act(&mut self, path: &str, args: &[Value]) {
+    pub(super) fn act(&mut self, path: &str, args: &[Value]) {
         self.on(path, |r, p, at| r.act(p, at, args))
             .unwrap_or_else(|e| panic!("{path}: {e}"));
     }
-    fn command(&mut self, id: &str) {
+    pub(super) fn command(&mut self, id: &str) {
         let place = places::find(&[Some("command"), None]).expect("commands");
         let mut notes = vec![];
         let mut reach = Reach::new(&mut self.a, &mut self.c, Instant::now(), &mut notes);

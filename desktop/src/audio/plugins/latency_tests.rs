@@ -269,3 +269,130 @@ fn a_change_between_two_late_blocks_does_not_click() {
     assert!(before.windows(2).all(|w| (w[0] - w[1]).abs() < 0.003));
     assert_eq!(before.last(), Some(&0.5));
 }
+
+/// Drum hits in a clip that goes around every bar, which come up to `early`
+/// milliseconds before their beat, and a tone beside them.
+fn early(early: i16) -> Result<Session> {
+    use crate::audio::instruments::{pad_place, percussion, Kind, Patch};
+    use session::{clips::Looping, notefx, sequence::instrument_track, Note, Sequence, BAR};
+    let (mut s, _) = tones()?;
+    s.tracks.truncate(1);
+    s.tracks[0].lane.volume = 0.1;
+    let mut kit = Patch::new(Kind::Drums);
+    let dry = percussion::NAMES.iter().position(|n| *n == "Rimshot");
+    kit.dress(0, dry.context("no such drum")?);
+    kit.put(pad_place(0, 2), 15.);
+    let mut q = Sequence::new(120, 12);
+    q.play_with(kit);
+    let t = instrument_track("Hits".into(), q, 0, vec![])?;
+    s.tracks.insert(0, t);
+    s.tracks[0].lane.clips.clear();
+    let note = |beat: u32| Note {
+        tick: beat * 480,
+        key: 36,
+        len: 200,
+        velocity: 100,
+        expression: Default::default(),
+        ops: Default::default(),
+    };
+    s.lay_notes(0, 0, 12 * 96_000, (0..4).map(note).collect())?;
+    s.loop_clips(&[(0, 0)], Looping::Ticks(0, BAR))?;
+    let human = notefx::Device::new(notefx::Kind::Humanize);
+    let human = human.with(0, 0).with(1, 0).with(4, early);
+    s.tracks[0].lane.sequence.as_mut().unwrap().fx.0.push(human);
+    s.conform()?;
+    s.check_whole()?;
+    Ok(s)
+}
+/// Where hits begin that come after silence.
+fn hits(pcm: &[f32]) -> Vec<usize> {
+    let (mut still, mut out) = (1000, vec![]);
+    for (i, x) in pcm.iter().enumerate() {
+        still += 1;
+        if x.abs() > 1e-6 {
+            if still > 300 {
+                out.push(i);
+            }
+            still = 0;
+        }
+    }
+    out
+}
+
+/// Notes that come early are made ahead by one wait, and what a plug-in needs
+/// is another one. Neither is heard, not even where one of them changes while a
+/// clip goes around.
+#[test]
+fn early_notes_and_late_plugins_wait_for_each_other() -> Result<()> {
+    use crate::audio::automation::{self as auto, Param, Point, Shape};
+    let _dir = setup();
+    const EARLY: usize = 60 * 48;
+    let mut s = early(60)?;
+    let mut alone = s.clone();
+    alone.tracks[1].lane.mute = true;
+    let found = hits(&left(&render(&alone)?));
+    assert_eq!(found.len(), 48);
+    let before = |(i, at): (usize, &usize)| (i * 24_000).checked_sub(*at);
+    let before: Vec<_> = found.iter().enumerate().map(before).collect();
+    println!("frames ahead of the beat: {before:?}");
+    // None is late, but for the frames that the sound itself begins with, and
+    // none is earlier than was said. Each time around begins with its own first
+    // beat, and nothing is heard ahead of that.
+    for (i, at) in found.iter().enumerate() {
+        let room = if i % 4 == 0 { 0 } else { EARLY };
+        assert!((i * 24_000 - room..i * 24_000 + 4).contains(at), "{i}: {at}");
+    }
+    assert!(before.iter().flatten().max() > Some(&(EARLY / 2)));
+
+    // A plug-in behind them, one beside them, and both change what they need.
+    let plain = left(&render(&s)?);
+    let own = put(&mut s, track(0), &studio("late"))?;
+    let other = put(&mut s, track(1), &studio("late"))?;
+    close(&plain, &left(&render(&s)?), 1e-5);
+    let turns = [(own, 3000), (other, 4000), (own, 50), (other, 0)];
+    let (all, done) = turned(&mut s, &turns)?;
+    assert_eq!(done.len(), turns.len());
+    for at in done {
+        close(&plain[at..at + 5120], &all[at..at + 5120], 1e-5);
+    }
+
+    // The other way around: the plug-ins stay, and notes come earlier, later
+    // and not early at all.
+    let (play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+    let mut all = hear(&mut out, 20);
+    for ms in [120, 0, 35] {
+        let q = s.tracks[0].lane.sequence.as_mut().unwrap();
+        q.fx.0[0].put(4, ms);
+        s.conform()?;
+        assert!(play.replace_graph(&s, false)?, "{ms}");
+        out.settle();
+        all.extend(hear(&mut out, 40));
+        let at = all.len();
+        all.extend(hear(&mut out, 50));
+        let want = left(&render(&s)?);
+        close(&want[at..all.len()], &all[at..], 1e-5);
+    }
+    drop(play);
+
+    // And while it moves by itself, the wait is the longest one it may need.
+    let mut s = early(0)?;
+    auto::settle_notes(&mut s.tracks[0].lane);
+    let mut list = auto::list(&s, track(0)).into_iter();
+    let to = list.find(|p| matches!(p, Param::Notes { param: 4, .. }));
+    let to = to.context("no lane")?;
+    let line = vec![Point::new(0, 0., Shape::Linear), Point::new(6 * 96_000, 1., Shape::Hold)];
+    auto::store(&mut s, track(0), &to, line)?;
+    let plain = left(&render(&s)?);
+    let own = put(&mut s, track(0), &studio("late"))?;
+    close(&plain, &left(&render(&s)?), 1e-5);
+    let (all, done) = turned(&mut s, &[(own, 2500), (own, 10)])?;
+    for at in done {
+        close(&plain[at..at + 5120], &all[at..at + 5120], 1e-5);
+    }
+    s.tracks[1].lane.mute = true;
+    let found = hits(&left(&render(&s)?));
+    let ahead = |i: usize, at: usize| (i * 24_000) as f64 - at as f64;
+    let most = found.iter().enumerate().map(|(i, at)| ahead(i, *at)).fold(0., f64::max);
+    assert!((4_800. ..=9_600.).contains(&most), "{most}");
+    Ok(())
+}

@@ -3,6 +3,7 @@
 //! clip, or the shape of a curve.
 use super::{
     rack::{similar, Freight},
+    whole::Whole,
     wire, *,
 };
 use crate::audio::{
@@ -67,6 +68,8 @@ pub struct Drawn {
 pub enum Content {
     Rack(Kind, Box<Rack>),
     Track(Box<TrackSound>),
+    /// Tracks with what is on their timeline.
+    Whole(Box<Whole>),
     Clip(Box<ClipSound>),
     Pattern(Pattern),
     Curve(Drawn),
@@ -107,7 +110,7 @@ pub fn kind_of(rack: &Rack, what: Which) -> Kind {
     }
 }
 
-fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
+pub(in crate::session) fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
     let mut out: Vec<(u64, u64)> = vec![];
     for &(a, b) in ranges.iter().filter(|r| r.0 < r.1) {
@@ -121,7 +124,7 @@ fn joined(ranges: &mut [(u64, u64)]) -> Vec<(u64, u64)> {
 /// Every stretch of the media that a plain stretch of audio needs: what it
 /// plays, what its fades name, and what it was stretched from, so that it can be
 /// stretched again.
-fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
+pub(in crate::session) fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
     used.push((c.offset, c.offset + c.len));
     used.extend([c.fade_in, c.fade_out].into_iter().flatten());
     if let Some(w) = &c.elastic {
@@ -130,7 +133,7 @@ fn wanted(c: &Clip, used: &mut Vec<(u64, u64)>) {
     }
 }
 /// The same stretch after its audio went elsewhere.
-fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept: &dyn Fn(u64) -> bool) -> Clip {
+pub(in crate::session) fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept: &dyn Fn(u64) -> bool) -> Clip {
     let mut c = old.clone();
     let pair = |f: Option<(u64, u64)>| f.map(|(a, b)| (place(a), place(b)));
     c.offset = place(old.offset);
@@ -148,7 +151,7 @@ fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept: &dyn Fn(u64) -> bool)
     c
 }
 /// Change every plain stretch of audio in a clip.
-fn each_piece(c: &mut Clip, f: impl Fn(&Clip) -> Clip) {
+pub(super) fn each_piece(c: &mut Clip, f: impl Fn(&Clip) -> Clip) {
     match &mut c.reel {
         Some(r) => r.set(events::List::new(r.list().iter().map(f).collect())),
         None => *c = f(c),
@@ -286,7 +289,8 @@ impl TrackSound {
             automation: vec![],
             pan_curve: vec![],
             curves: vec![],
-            strands: Default::default(),
+            // Its pages of remote controls are part of how it is played.
+            strands: t.lane.paged(),
             effect_print: None,
             has_appended_audio: false,
             // So does its place among other tracks.
@@ -456,13 +460,14 @@ impl Content {
     pub(super) fn format(&self) -> u32 {
         match self {
             Self::Clip(c) if c.deeper() => 2,
+            Self::Whole(_) => 3,
             _ => 1,
         }
     }
     pub fn kind(&self) -> Kind {
         match self {
             Self::Rack(kind, _) => *kind,
-            Self::Track(_) => Kind::Track,
+            Self::Track(_) | Self::Whole(_) => Kind::Track,
             Self::Clip(_) => Kind::Clip,
             Self::Pattern(_) => Kind::Pattern,
             Self::Curve(_) => Kind::Curve,
@@ -489,8 +494,25 @@ impl Content {
         if let Some(r) = self.rack_mut() {
             r.uproot();
         }
-        if let Self::Track(t) = self {
-            t.uproot();
+        match self {
+            Self::Track(t) => t.uproot(),
+            Self::Whole(w) => w.uproot(),
+            _ => {}
+        }
+    }
+    /// Plug-ins that have to be found on this computer.
+    pub fn plugged(&self) -> bool {
+        match self {
+            Self::Whole(w) => w.piece.has_plugins(),
+            _ => self.rack().is_some_and(|r| !r.plugins().is_empty()),
+        }
+    }
+    /// See [`Rack::locate`].
+    pub fn locate(&mut self, trusted: &[PathBuf], there: &[PathBuf]) {
+        if let Self::Whole(w) = self {
+            w.locate(trusted, there);
+        } else if let Some(r) = self.rack_mut() {
+            r.locate(trusted, there);
         }
     }
     pub(super) fn facts(&self, samples: usize) -> Facts {
@@ -511,6 +533,7 @@ impl Content {
                 out.notes = p.notes.len() as u32;
             }
             Self::Curve(d) => out.beats = d.beats,
+            Self::Whole(w) => out = w.facts(),
             Self::Shape(d) => out.picture = picture(d),
             _ => {}
         }
@@ -549,6 +572,7 @@ impl Content {
                 out
             }
             Self::Pattern(p) => tree(p)?,
+            Self::Whole(w) => w.tree(),
             Self::Curve(d) => tree(d)?,
             Self::Shape(d) => tree(d)?,
         })
@@ -578,6 +602,7 @@ impl Content {
                         && lane.midi.valid()
                         && lane.record.valid()
                         && lane.look.valid()
+                        && lane.strands.valid()
                         && lane.clips.is_empty()
                         && lane.sequence.is_none(),
                     "Settings of this track are out of range"
@@ -757,6 +782,8 @@ impl Session {
         let all = transfer::Tracks::alone(new, t.buses.clone());
         let (at, lost) = self.drop_tracks(&all, to, false)?;
         let mut done = Done::default();
+        // Its pages wait until the devices have their new names.
+        let pages = std::mem::take(&mut self.tracks[at].lane.strands.remotes);
         if !t.rack.is_empty() {
             let put = Put::Instead {
                 old: Which::All,
@@ -764,6 +791,15 @@ impl Session {
             };
             done = self.put_rack(Owner::Track(at), &t.rack, put)?;
         }
+        let shelf = &mut self.tracks[at].lane.strands;
+        shelf.remotes = pages;
+        shelf.rename_slots(|p| {
+            let new = match p.strip() || p.envelope() {
+                true => Some(p.clone()),
+                false => done.param(p),
+            };
+            new.map(|new| *p = new).is_some()
+        });
         done.lost
             .extend(lost.iter().map(|b| format!("the send to {b}")));
         Ok((at, done))

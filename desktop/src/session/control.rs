@@ -5,6 +5,11 @@
 use crate::audio::automation::Param;
 use serde::{Deserialize, Serialize};
 
+pub mod strips;
+pub mod tags;
+#[allow(unused_imports)] // Classic has no pages for tracks.
+pub use strips::{Strip, Whose};
+
 /// Most mappings in one place.
 pub const MAX_MAPPINGS: usize = 1024;
 /// Controls on one page of remote controls, and most pages of one device. The
@@ -237,6 +242,19 @@ pub struct Slot {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub param: Param,
+    /// Whose setting it is, where the page reaches further than what it belongs
+    /// to. Only pages of folders and of the project do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<Whose>,
+}
+impl Slot {
+    pub fn new(param: Param) -> Self {
+        Self {
+            name: String::new(),
+            param,
+            of: None,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -246,6 +264,9 @@ pub struct Page {
     pub module: u16,
     pub name: String,
     pub slots: [Option<Slot>; SLOTS],
+    /// Words that it is found by, in small letters.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 /// Pages that a device brings along, wherever it goes. Empty while it has the
 /// ones that are made for it.
@@ -261,6 +282,7 @@ impl Book {
             && self.0.iter().all(|p| {
                 let slots = p.slots.iter().flatten();
                 p.name.chars().count() <= 80
+                    && tags::valid(&p.tags)
                     && slots.into_iter().all(|s| s.name.chars().count() <= 80)
             })
     }

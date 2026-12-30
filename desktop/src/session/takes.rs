@@ -294,14 +294,15 @@ impl Takes {
         );
         Ok(())
     }
-    /// Cut the regions at some frames without changing what sounds.
+    /// Cut the regions at some frames without changing what sounds. Whoever asks
+    /// for it sees to it that there are not too many of them.
     pub fn cut(&mut self, at: impl IntoIterator<Item = u64>) -> usize {
         let before = self.comp.len();
         for at in at {
             let k = self.region_at(at);
             let (from, take) = (self.comp[k].from, self.comp[k].take);
             let end = self.comp.get(k + 1).map_or(self.len, |r| r.from);
-            if at >= from + LEAST && at + LEAST <= end && self.comp.len() < MAX_REGIONS {
+            if at >= from + LEAST && at + LEAST <= end {
                 self.comp.insert(k + 1, Region { from: at, take });
             }
         }
@@ -498,6 +499,10 @@ impl Clip {
             c.points.drain(..ahead.saturating_sub(1));
         }
         self.blend.iter_mut().for_each(|e| e.at += by);
+        if let Some(t) = self.turn.as_mut().filter(|_| self.reel.is_some()) {
+            // The passes of its events are told by content frames too.
+            (t.from, t.to) = (to(t.from), to(t.to));
+        }
     }
     /// Whether this clip or its takes need some media frames.
     fn needs(&self, range: (u64, u64)) -> bool {
@@ -568,10 +573,13 @@ impl Lane {
     }
 }
 
+/// Audio of its own cannot be up to chance.
+const UNWRITTEN: &str = "Write out what the operators of its events do first";
 impl Track {
     /// Give a clip a stack of takes, with what it plays now as the first one.
     fn stack(&mut self, c: &mut Clip) -> Result<()> {
         if c.comp().is_ok_and(|t| !t.flat) {
+            ensure!(!c.acting() || !c.loops(), UNWRITTEN);
             c.unroll();
             return Ok(());
         }
@@ -675,8 +683,8 @@ impl Track {
         // Controllers can only be sent by an instrument that has them.
         let out = self.lane.midi.output.as_ref();
         let known = |n: u8| out.is_some_and(|o| o.controls.iter().any(|c| c.0 == n));
-        c.curves.retain(|x| match x.param {
-            automation::Param::Control(n) => known(n),
+        c.curves.retain(|x| match x.param.base() {
+            automation::Param::Control(n) => known(*n),
             _ => true,
         });
         let t = c.takes.clone();
@@ -909,7 +917,7 @@ impl Track {
         ensure!(!self.takes_notes(), "This track records notes");
         ensure!(
             self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let at = self.media.frames;
         let mut out = Build::new(&self.media, at);
@@ -930,7 +938,7 @@ impl Track {
         ensure!(!self.takes_notes(), "This track records notes");
         ensure!(
             len > 0 && self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let lead = (-skip).clamp(0, len as i64) as u64;
         let first = skip.max(0) as u64;

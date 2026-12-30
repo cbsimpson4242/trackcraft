@@ -17,15 +17,18 @@ mod five;
 mod forms;
 pub(in crate::audio) mod kept;
 mod nest;
+mod parted;
 mod picture;
 mod pitch;
 mod place;
 mod quiet;
 mod space;
+mod spaces;
 mod spectral;
 mod stored;
 mod swirl;
 mod tools;
+mod veil;
 
 /// Every device added since the first rack.
 pub(super) fn added() -> impl Iterator<Item = Kind> {
@@ -388,6 +391,7 @@ fn measured_latency_equals_the_stated_one() {
         // of `io` measure them on one.
         Kind::HardwareFx,
         Kind::HardwareSynth,
+        Kind::VoltSynth,
         Kind::Blur,
     ];
     for kind in added().filter(|k| !effects.contains(k)) {

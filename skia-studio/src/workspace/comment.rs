@@ -75,8 +75,7 @@ fn field(d: &mut Draw<'_>, t: &Writing, x: f32, y: f32, w: f32, shown: usize) {
         d.text(tx, ly + LINE / 2., SIZE, text, TEXT);
         if n == here {
             let cx = d.px(tx + at(t.at));
-            let ux = d.unit().0.max(1.);
-            d.rect(cx, ly + 1., ux, LINE - 2., 0., HOT);
+            d.caret(cx, ly + 1., LINE - 2.);
         }
     }
     if lines.len() > shown {
@@ -97,6 +96,7 @@ fn about(v: &View<'_>, a: Action) -> Option<String> {
     let strip = |n: u16| match v.mixer.strips.get(n as usize)?.lane {
         desk::Lane::Track(i) => track(i),
         desk::Lane::Folder(_, id) | desk::Lane::Bus(id) => Some(&s.routing.bus(id)?.comment),
+        desk::Lane::Stem(_) => None,
     };
     let found = match a {
         Action::Select(i) => track(i),

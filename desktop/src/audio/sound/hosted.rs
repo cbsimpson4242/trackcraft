@@ -38,6 +38,8 @@ fn shares(level: f32, mix: f32) -> [f32; 2] {
 const MOST: usize = crate::audio::BLOCK;
 /// Notes on their way to plug-ins that are behind a latency.
 const NOTES: usize = 4096;
+/// Most chains that a device has side by side.
+const ROOMS: usize = spectral::MOST;
 
 impl Module {
     /// A device made from a plug-in.
@@ -187,7 +189,7 @@ impl Desk {
             notes: Vec::with_capacity(NOTES),
             midi: Vec::with_capacity(NOTES),
             side: vec![0.; MOST * 2].into(),
-            room: (0..MAX_DEPTH * (MAX_CHAINS + 1))
+            room: (0..MAX_DEPTH * (ROOMS + 1))
                 .map(|_| vec![0.; MOST * 2].into())
                 .collect(),
         };
@@ -274,6 +276,10 @@ impl Proc {
         }
         if let Some(tap) = &self.tap {
             tap.write(dry, buf);
+            if let Dsp::Split(d, _) = &self.dsp {
+                let hits = d.spectral.as_ref().and_then(|s| s.hits.as_ref());
+                hits.into_iter().for_each(|h| h.show(tap));
+            }
         }
     }
 }
@@ -300,10 +306,10 @@ impl Scene<'_> {
     }
     /// Room for one chain of a container at this depth.
     pub fn borrow(&mut self, depth: usize) -> Box<[f32]> {
-        std::mem::take(&mut self.desk.room[depth * (MAX_CHAINS + 1) + MAX_CHAINS])
+        std::mem::take(&mut self.desk.room[depth * (ROOMS + 1) + ROOMS])
     }
     pub fn give_back(&mut self, depth: usize, room: Box<[f32]>) {
-        self.desk.room[depth * (MAX_CHAINS + 1) + MAX_CHAINS] = room;
+        self.desk.room[depth * (ROOMS + 1) + ROOMS] = room;
     }
     pub fn tick(&mut self, p: &mut Proc, m: &Moment) {
         if !m.fresh {
@@ -324,7 +330,9 @@ impl Scene<'_> {
             key.stand(self.key.wrapping_add(m.from));
         }
         self.rack.notes.stand(self.notes + m.from as u64);
-        Cue::new(self.rack.key.as_deref(), &self.rack.notes)
+        self.rack.past.pos = m.pos;
+        let late = self.rack.late + self.rack.held.frames();
+        Cue::new(self.rack.key.as_deref(), &self.rack.notes).along(&self.rack.past, late)
     }
     /// One device after another over the whole block.
     pub fn chain(&mut self, list: &mut [Proc], buf: &mut [f32], depth: usize) -> Result<()> {
@@ -371,11 +379,11 @@ impl Scene<'_> {
         dry: &mut [f32],
         depth: usize,
     ) -> Result<()> {
-        let first = depth * (MAX_CHAINS + 1);
+        let first = depth * (ROOMS + 1);
         // The devices inside get their ticks when it is their turn.
         let mut chains = std::mem::take(&mut p.inner);
         let count = chains.len();
-        let mut feeds: [Box<[f32]>; MAX_CHAINS] =
+        let mut feeds: [Box<[f32]>; ROOMS] =
             std::array::from_fn(|n| std::mem::take(&mut self.desk.room[first + n]));
         let mut ramps = [([0f32; 2], 0usize); MOST / TICK + 2];
         for i in 0..self.desk.moments.len() {
@@ -387,7 +395,7 @@ impl Scene<'_> {
             let Dsp::Split(divider, routing) = &mut p.dsp else {
                 continue;
             };
-            let mut parts = [[0.; TICK * 2]; spectral::PARTS];
+            let mut parts = [[0.; TICK * 2]; spectral::MOST];
             if let Some(s) = &mut divider.spectral {
                 s.run(&p.to, &buf[part.clone()], &mut parts);
                 for (feed, y) in feeds.iter_mut().zip(&parts).take(count) {
@@ -584,7 +592,13 @@ impl Rack {
         let same = (self.held.frames(), self.latency) == (old.held.frames(), old.latency)
             && self.key.is_some() == old.key.is_some()
             && self.ears().eq(old.ears());
+        // One like it goes on as it is, with all that is under way in it.
+        if same && self.made.is_some() && self.made == old.made && self.resume(old) {
+            self.notes.go_on();
+            return true;
+        }
         if same {
+            self.follow_pads(old);
             self.held.adopt(&mut old.held, 0);
             std::mem::swap(&mut self.key, &mut old.key);
             if let (Some(new), Some(old)) = (&mut self.hosted, &mut old.hosted) {
@@ -592,6 +606,31 @@ impl Rack {
             }
         }
         same
+    }
+    /// Go on with what still waits behind the plug-ins of another rack.
+    pub(in crate::audio) fn follow_pads(&mut self, old: &mut Self) {
+        self.pads(old, &mut |new, old| new.adopt(old, 0));
+    }
+    /// End softly wherever that is another time in `new`. True if it is.
+    pub(in crate::audio) fn finish_pads(&mut self, new: &mut Self) -> bool {
+        let mut any = false;
+        new.pads(self, &mut |new, old| {
+            if new.leaps(old, 0) {
+                old.finish();
+                any = true;
+            }
+        });
+        any
+    }
+    fn pads(&mut self, old: &mut Self, f: &mut dyn FnMut(&mut Wait, &mut Wait)) {
+        let (Some(new), Some(old)) = (&mut self.hosted, &mut old.hosted) else {
+            return;
+        };
+        for s in &mut new.slots {
+            if let Some(o) = old.slots.iter_mut().find(|o| o.id == s.id) {
+                f(&mut s.pad, &mut o.pad);
+            }
+        }
     }
     pub(super) fn rewind_ears(&mut self, frames: usize) {
         for (_, ring) in self.hosted.iter_mut().flat_map(|d| &mut d.ears) {

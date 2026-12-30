@@ -4,7 +4,7 @@
 //! the keys they have now, and links. The panel, the manual and the written
 //! files all show what is made here.
 use super::{
-    pages,
+    pages, pictures,
     text::{self, spans, Book, Line, Span, Topic},
     things::{Fact, Range, Thing},
     Place,
@@ -29,6 +29,8 @@ const FILES: &[(&str, &str)] = &[
     ("windows", include_str!("../../help/en/windows.txt")),
     ("browser", include_str!("../../help/en/browser.txt")),
     ("editors", include_str!("../../help/en/editors.txt")),
+    ("tools", include_str!("../../help/en/tools.txt")),
+    ("fingers", include_str!("../../help/en/fingers.txt")),
     ("sound", include_str!("../../help/en/sound.txt")),
     ("control", include_str!("../../help/en/control.txt")),
     ("sync", include_str!("../../help/en/sync.txt")),
@@ -119,6 +121,12 @@ pub fn thing(id: &str) -> Option<Thing> {
 pub enum Piece {
     Text(Vec<Span>),
     Item(Vec<Span>),
+    /// A small picture with its title, and what is said about it.
+    Picture {
+        title: &'static str,
+        values: Vec<f32>,
+        about: Vec<Span>,
+    },
     Heading(String),
     Setting {
         name: String,
@@ -251,6 +259,20 @@ impl Texts {
             match line {
                 Line::Text(t) => pieces.push((None, Piece::Text(spans(t)))),
                 Line::Item(t) => pieces.push((None, Piece::Item(spans(t)))),
+                Line::Picture(name, t) => {
+                    let about = spans(t);
+                    pieces.push((
+                        None,
+                        match pictures::find(name) {
+                            Some((title, values)) => Piece::Picture {
+                                title,
+                                values,
+                                about,
+                            },
+                            None => Piece::Item(about),
+                        },
+                    ))
+                }
                 Line::Heading(t) => pieces.push((None, Piece::Heading(t.clone()))),
                 Line::Commands { ids, text } => {
                     for one in ids {
@@ -353,7 +375,10 @@ impl Piece {
     /// Where its links lead, in the order of the text.
     pub fn links(&self) -> Vec<String> {
         match self {
-            Self::Text(all) | Self::Item(all) | Self::Setting { about: all, .. } => {
+            Self::Text(all)
+            | Self::Item(all)
+            | Self::Picture { about: all, .. }
+            | Self::Setting { about: all, .. } => {
                 let link = |s: &Span| match s {
                     Span::Link(id, _) => Some(id.clone()),
                     _ => None,

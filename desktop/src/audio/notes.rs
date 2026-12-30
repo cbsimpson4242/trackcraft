@@ -12,11 +12,13 @@
 //! collection turn their knobs, on every stage alike.
 use super::{
     deck::Ramp,
+    modulation::carried::Coming,
     instruments::{Act, Host, Program, Shape, LAST},
     order::settle,
     *,
 };
 use session::{
+    carried::Carry,
     expression::Lane,
     launcher::{Lap, Round, BLEND},
     notefx::{Act as Said, Aside, Cue, Look, Part, Pass, Plan, Song, Span, Told},
@@ -56,7 +58,16 @@ struct Feel {
 }
 impl Feel {
     /// Add what happens until frame `to` of the block that begins at `base`.
-    fn tell(&mut self, whole: bool, base: u64, to: u64, out: &mut Vec<Touch>) {
+    /// Without `whole`, lanes that have no curve only go to `ends`, if that is
+    /// there.
+    fn tell(
+        &mut self,
+        whole: bool,
+        base: u64,
+        to: u64,
+        out: &mut Vec<Touch>,
+        mut ends: Option<&mut Vec<Touch>>,
+    ) {
         let from = self.since.max(base);
         if to <= from {
             return;
@@ -68,10 +79,12 @@ impl Feel {
             _ => from,
         };
         let x = &self.expression;
-        let lanes = Lane::ALL
-            .into_iter()
-            .filter(|&l| whole || x.curves.line(l).is_some());
-        for lane in lanes {
+        for lane in Lane::ALL {
+            let out = match &mut ends {
+                _ if whole || x.curves.line(lane).is_some() => &mut *out,
+                Some(ends) => &mut **ends,
+                None => continue,
+            };
             let mut at = first;
             while at < to && out.len() < CROWD * 4 {
                 let t = at.saturating_sub(self.start) as f64 / self.glide.max(1) as f64;
@@ -99,9 +112,21 @@ impl Feel {
         }
     }
 }
+/// Tell what a note carries that is struck in this block, and that began `gone`
+/// frames ago.
+fn bring(all: &mut Vec<Coming>, (at, key): (u16, u8), x: &Expression, gone: u64) {
+    if !x.carry.is_empty() && all.len() < all.capacity() {
+        let (carry, beats) = (x.carry, 0.);
+        all.push(Coming { at, key, carry, gone, beats });
+    }
+}
 /// Whether a note says more than how fast its key comes up.
 fn sounds(x: &Expression) -> bool {
-    let rest = Expression { lift: None, ..*x };
+    let rest = Expression {
+        lift: None,
+        carry: Carry::default(),
+        ..*x
+    };
     rest != Expression::default()
 }
 /// The controller by which the gate of a pad says that another one chokes it.
@@ -110,8 +135,9 @@ pub(super) const CUT: u8 = session::notefx::nest::CUT;
 const CROWD: usize = 2048;
 /// Voices one pass of a built-in instrument may sound at once.
 const VOICES: usize = 512;
-/// Voices that a pass has room for from the start.
-const ROOM: usize = 64;
+/// Movements and controllers that a pass has room for from the start, those that
+/// patches send beside notes among them.
+const ROOM: usize = 1024;
 /// How many of them have modulators of their own ready before they are struck.
 const SOLOS: usize = 64;
 /// Stages whose modulators are kept ready.
@@ -148,6 +174,8 @@ pub(super) struct Notes {
     /// Keys struck in this block whose notes say how fast they come up, with
     /// that and the place of the attack.
     pub lifts: Vec<(u16, u8, u8)>,
+    /// Notes of this block that carry curves for settings of the track.
+    pub brings: Vec<Coming>,
     /// Controllers that note effects send in this block: offset, number and
     /// value.
     pub controls: Vec<(u16, u8, u8)>,
@@ -165,10 +193,15 @@ pub(super) struct Notes {
     /// Also send the older end points and settings. Plug-ins and patches
     /// have never had them, and older projects sound as they did.
     pub whole: bool,
+    /// The same for a device that asks for them, without anyone else getting
+    /// them.
+    pub ends: Option<Vec<Touch>>,
     base: u64,
     chase: Option<u64>,
     /// Keys to let go with the next block, after the way of playing changed.
     loose: Option<Vec<u8>>,
+    /// This block does not follow the last one, and nothing is held any more.
+    pub fresh: bool,
     /// How far the performance is ahead of the timeline, on which automation
     /// lies.
     pub shift: u64,
@@ -190,13 +223,15 @@ impl Notes {
         sections: Arc<[session::Section]>,
     ) -> Result<Option<Self>> {
         if let Some(plan) = Plan::of(s, t, sections) {
+            let crowd = plan.crowd();
             return Ok(Some(Self {
                 live: Some(Box::new(Live::new(plan, t, hosted)?)),
-                ..Self::roomy()
+                ..Self::roomy(crowd)
             }));
         }
         let wanted = hosted
             || t.lane.modular.active()
+            || t.lane.modular.reaches()
             || t.lane.sound.follows()
             || modulation::listens(&t.lane)
             || modulation::overheard(s, t.lane.routing.id);
@@ -209,10 +244,11 @@ impl Notes {
         sections: Arc<[session::Section]>,
     ) -> Result<Self> {
         let plan = Plan::always(s, t, sections)?;
+        let crowd = plan.crowd();
         Ok(Self {
             live: Some(Box::new(Live::new(plan, t, true)?)),
             told: Some(Vec::with_capacity(CROWD)),
-            ..Self::roomy()
+            ..Self::roomy(crowd)
         })
     }
     /// Notes come from elsewhere, too, whatever clips there are.
@@ -297,27 +333,33 @@ impl Notes {
         }
     }
     /// With room for a busy block, which is hard to find while it plays.
-    fn roomy() -> Self {
-        fn room<T>() -> Vec<T> {
-            Vec::with_capacity(128)
+    fn roomy(most: usize) -> Self {
+        fn room<T>(most: usize) -> Vec<T> {
+            Vec::with_capacity(most)
+        }
+        // What may come up to the most that a block carries, where a release
+        // still follows for every key.
+        fn crowd<T>(most: usize) -> Vec<T> {
+            Vec::with_capacity(most.max(CROWD + 129))
         }
         Self {
-            held: room(),
-            events: room(),
-            tells: room(),
-            touches: room(),
-            lifts: room(),
-            controls: room(),
-            cuts: room(),
-            carried: room(),
-            channels: room(),
-            feels: room(),
-            struck: room(),
+            held: room(most),
+            events: crowd(most),
+            tells: room(most),
+            touches: room(most),
+            lifts: room(most),
+            brings: room(most),
+            controls: crowd(most),
+            cuts: room(most),
+            carried: crowd(most),
+            channels: crowd(most),
+            feels: room(most),
+            struck: room(most),
             ..Self::default()
         }
     }
     fn new(t: &session::Track) -> Self {
-        let mut out = Self::roomy();
+        let mut out = Self::roomy(ROOM);
         if let Ok(seq) = t.sequence() {
             let at = |tick| seq.frame(tick, t.lane.swing);
             for n in &seq.notes {
@@ -335,7 +377,9 @@ impl Notes {
         self.events.clear();
         self.tells.clear();
         self.touches.clear();
+        self.ends.iter_mut().for_each(Vec::clear);
         self.lifts.clear();
+        self.brings.clear();
         self.controls.clear();
         self.cuts.clear();
         self.carried.clear();
@@ -344,7 +388,7 @@ impl Notes {
         if jump {
             self.feels.clear();
         }
-        self.base = start;
+        (self.base, self.fresh) = (start, jump);
         self.chase = jump.then_some(start);
         let loose = self.loose.take();
         if jump {
@@ -412,6 +456,7 @@ impl Notes {
                     notes: next.notes,
                     moves: next.moves,
                     whole: next.whole,
+                    ends: next.ends,
                     loose: Some(keys),
                     shift: self.shift,
                     ..Self::default()
@@ -478,6 +523,7 @@ impl Notes {
                 // It may have begun before this, and even before the first
                 // frame of all.
                 let gone = offset.saturating_sub(on);
+                bring(&mut self.brings, (at, key), &expression, gone);
                 let part = gone as f64 / (off - on) as f64;
                 let feel = Feel {
                     key,
@@ -500,6 +546,7 @@ impl Notes {
                 &mut self.carried,
                 &mut self.tells,
                 &mut self.channels,
+                &mut self.brings,
             );
             live.finish(self.base, end, &mut self.events, news, self.told.as_mut());
             live.aside(self.base, end, &mut self.controls, &mut self.touches);
@@ -533,7 +580,7 @@ impl Notes {
             // The key is let go, or struck again.
             if let Some(i) = self.feels.iter().position(|f| f.key == key) {
                 let mut old = self.feels.remove(i);
-                old.tell(whole, base, now, &mut self.touches);
+                old.tell(whole, base, now, &mut self.touches, self.ends.as_mut());
             }
             if velocity > 0 {
                 let mine = |s: &(u16, Feel)| (s.0, s.1.key) == (at, key);
@@ -547,7 +594,10 @@ impl Notes {
             }
         }
         for f in &mut self.feels {
-            f.tell(whole, base, end, &mut self.touches);
+            f.tell(whole, base, end, &mut self.touches, self.ends.as_mut());
+        }
+        if let Some(ends) = &mut self.ends {
+            settle(ends, &|t| t.at);
         }
         self.struck.clear();
         settle(&mut self.touches, &|t| t.at);
@@ -580,7 +630,9 @@ impl Voice {
             touch: [0.; 2],
             lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
             // The older instruments have no stacks.
+            slice: [0.; 3],
             stack: [0; 2],
+            carry: self.strike.feel().0.carry,
         }
     }
 }
@@ -829,6 +881,7 @@ type News<'a> = (
     &'a mut Vec<(u16, u8)>,
     &'a mut Vec<(u8, modular::Touch)>,
     &'a mut Vec<(u8, u8)>,
+    &'a mut Vec<Coming>,
 );
 /// Frame, attack or release, key, velocity, pass and note.
 type Cues = Vec<(u64, bool, u8, u8, u32, u64)>;
@@ -884,6 +937,7 @@ impl Live {
             true if !hosted => plan.line(),
             _ => Arc::from([]),
         };
+        let crowd = plan.crowd();
         Ok(Self {
             reach: plan.tail()
                 + ring
@@ -914,7 +968,7 @@ impl Live {
             spares: Vec::with_capacity(4 * SOLOS),
             guides: vec![],
             owners: [None; 128],
-            cues: Vec::with_capacity(4 * ROOM),
+            cues: Vec::with_capacity(crowd.max(2 * VOICES)),
         })
     }
     /// How late note effects hear modulators, which are worked out after the
@@ -1034,8 +1088,8 @@ impl Live {
             },
             stage,
             player: self.player.clone(),
-            voices: Vec::with_capacity(64),
-            asides: Vec::with_capacity(64),
+            voices: Vec::with_capacity(VOICES),
+            asides: Vec::with_capacity(ROOM),
             shapes: vec![],
             origin: 0,
             end: u64::MAX / 2,
@@ -1315,7 +1369,7 @@ impl Live {
             since,
             over: false,
             host: Host::new(program.clone()).guided(guide),
-            events: Vec::with_capacity(256),
+            events: Vec::with_capacity(self.plan.crowd()),
             past: None,
         };
         self.stages.insert(place, stage);
@@ -1344,7 +1398,7 @@ impl Live {
             stage,
             player: self.player.clone(),
             // Room for a crowded passage, so that nothing grows as it plays.
-            voices: Vec::with_capacity(ROOM),
+            voices: Vec::with_capacity(VOICES),
             asides: Vec::with_capacity(ROOM),
             shapes: if e.shapes.iter().any(shaped) {
                 e.shapes
@@ -1413,7 +1467,7 @@ impl Live {
         news: News,
         mut tell: Option<&mut Vec<Told>>,
     ) {
-        let (struck, carried, tells, channels) = news;
+        let (struck, carried, tells, channels, brings) = news;
         let (base, end) = (base + EPOCH, end + EPOCH);
         let jumped = std::mem::take(&mut self.jumped);
         if let Some(shift) = self.arranged.filter(|_| jumped) {
@@ -1485,6 +1539,8 @@ impl Live {
                         carried.push((at, key));
                     }
                     if expression != Expression::default() {
+                        let gone = frame.max(base).saturating_sub(start);
+                        bring(brings, (at, key), &expression, gone);
                         if sounds(&expression) {
                             tells.push((key, modular::Touch::of(expression, glide)));
                         }
@@ -1814,6 +1870,8 @@ fn level(c: &Clip, frame: u64) -> f32 {
     }
 }
 
+#[cfg(test)]
+mod crowd_tests;
 #[cfg(test)]
 mod curve_tests;
 #[cfg(test)]

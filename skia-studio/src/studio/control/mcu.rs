@@ -174,6 +174,8 @@ pub struct Face {
     pub time: String,
     pub beats: bool,
     pub any_solo: bool,
+    /// A text across the lower line, in place of what the strips have there.
+    pub banner: Option<String>,
 }
 
 /// Fader positions with unity where the scale beside a fader has it, and twice
@@ -319,6 +321,12 @@ impl Surface {
                 for (to, c) in text[at..at + CELL - 1].iter_mut().zip(words.chars()) {
                     *to = plain(c);
                 }
+            }
+        }
+        if let Some(words) = &face.banner {
+            text[LINE..].fill(b' ');
+            for (to, c) in text[LINE..].iter_mut().zip(words.chars()) {
+                *to = plain(c);
             }
         }
         // Whole cells, and neighbours together.

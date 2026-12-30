@@ -18,7 +18,10 @@ use std::f32::consts::{PI, TAU};
 
 #[path = "echoes/heads.rs"]
 mod heads;
-use heads::{Back, Guard, Heads, Way};
+#[path = "echoes/veil.rs"]
+mod veil;
+use heads::{smooth, Back, Guard, Heads, Way};
+use veil::{Veil, BLURS};
 
 /// Longest delay: eight bars of four beats at 20 BPM.
 const SECONDS: usize = 96;
@@ -50,6 +53,8 @@ macro_rules! delay {
             // On top of the feedback, held by a limiter in the loop.
             lin("Loop boost", 0., 6., 0., Db).later(),
             $($later.later(),)*
+            // Comes last in all of them.
+            pick("Blur", BLURS, 0).later(),
         ]
     };
 }
@@ -59,6 +64,14 @@ const FREEZE: usize = 1;
 const REVERSE: usize = 2;
 const CHARACTER: usize = 3;
 const BOOST: usize = 4;
+/// More ways to dissolve the repeats than the character has. If it is not zero,
+/// it takes the place of that.
+pub(super) fn blur(kind: Kind) -> usize {
+    kind.specs().len() - 1
+}
+pub(super) fn character(kind: Kind) -> usize {
+    kind.first() + CHARACTER
+}
 /// Those of the four taps: a filter and its cutoff for each, and what the first
 /// three send back.
 const CROSS: usize = 5;
@@ -436,6 +449,8 @@ impl Device for Echoes {
         self.step = c[4] as f64 / RATE as f64;
         if t.jumped {
             self.phase = (t.frame as f64 * self.step).rem_euclid(1.);
+            self.back.veil.seek(t.frame);
+            self.side.veil.seek(t.frame);
         }
         if self.fresh {
             // As it is set, not on the way there.
@@ -471,8 +486,9 @@ impl Echoes {
             diffusion: 0.,
             drive: 0.,
             cloud: choice(p.to[self.later + CHARACTER]),
+            veil: choice(p.to[blur(self.kind)]),
         };
-        let smooth = pole(3.);
+        let slowly = pole(3.);
         let (up, down) = (pole(3.), pole(250.));
         let cut = choice(p.to[self.later + CHANGE]) == 1;
         let toward = |now: &mut f32, v: f32, ms: f32| {
@@ -491,7 +507,7 @@ impl Echoes {
             let depth = p.get(n + 3, i);
             for (ch, sway) in self.sway.iter_mut().enumerate() {
                 let wave = sine(self.phase as f32 + ch as f32 * 0.25);
-                *sway += (wave * depth * depth * 0.006 * RATE - *sway) * smooth;
+                *sway += (wave * depth * depth * 0.006 * RATE - *sway) * slowly;
                 *sway = flush(*sway);
             }
             self.phase = (self.phase + self.step).fract();
@@ -738,7 +754,7 @@ impl Device for Bank {
             let mut out = [0f32; 2];
             for (n, v) in self.voices.iter_mut().enumerate() {
                 for (now, aim) in v.now.iter_mut().zip(v.aim) {
-                    *now += (aim - *now) * glide;
+                    *now = flush(*now + (aim - *now) * glide);
                 }
                 let level = p.get(9 + n * 2, i);
                 if level <= -59.9 && p.from[9 + n * 2] <= -59.9 {

@@ -171,7 +171,7 @@ impl Studio {
         s.tracks.iter().any(|t| t.lane.mute) || s.routing.buses.iter().any(|b| b.mute)
     }
     /// Change mutes and solos of several strips in one step.
-    fn levels(&mut self, label: &str, change: impl FnOnce(&mut Session)) -> Result<()> {
+    pub(super) fn levels(&mut self, label: &str, change: impl FnOnce(&mut Session)) -> Result<()> {
         let base = self.now.clone();
         change(&mut self.now.session);
         let state = |s: &Session| -> Vec<(bool, bool)> {
@@ -276,17 +276,16 @@ impl Studio {
             self.status = "Selected notes".into();
             return Ok(());
         }
-        if below && self.wave_ready() && self.wave_show_region() {
+        if below && self.wave_ready() && self.wave_region_marked() {
+            self.view_keep(tools::Editor::Audio, false);
+            self.wave_show_region();
             self.status = "Marked region".into();
             return Ok(());
         }
         let (a, b) = self
             .selected_time()
             .context("Select clips or mark time first")?;
-        let room = ((b - a) / 40).max(1);
-        let song = self.song();
-        self.span = (b - a + 2 * room).max(480).min(song);
-        self.start = a.saturating_sub(room).min(song - self.span);
+        self.show_time(a, b);
         self.status = "Zoomed to the selection".into();
         Ok(())
     }
@@ -341,6 +340,7 @@ impl Studio {
         let Some(h) = over.copied() else {
             return false;
         };
+        self.view_keep(tools::Editor::Arrange, true);
         let share = ((x - h.x) / h.w).clamp(0., 1.) as f64;
         let at = self.start as f64 + share * self.span as f64;
         let song = self.song();
@@ -377,6 +377,9 @@ impl Studio {
     /// Bring the playhead into view while it moves.
     pub(super) fn follow_playhead(&mut self) {
         use settings::Follow;
+        if self.view_away() {
+            return;
+        }
         let last = self.now.session.end().saturating_sub(self.span);
         match self.prefs.set.follow {
             Follow::Off => {}

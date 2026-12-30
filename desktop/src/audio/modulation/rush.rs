@@ -89,6 +89,7 @@ pub fn sounds(kind: sound::Kind) -> impl Iterator<Item = usize> {
         Contour => &["Output"],
         Blur => &["Feedback", "Output"],
         Offset => &["Left", "Right"],
+        VoltOut => &["Value", "Offset"],
         Clipper => &[
             "Input",
             "Low ceiling",

@@ -33,9 +33,18 @@ pub(super) const REFLECT: &[Spec] = &[
     choice("Played note", &["On", "Off"]),
     choice("After release", &["Stop", "Ring out"]),
     choice("Pitch counts", COUNTS),
+    choice("Collisions", OFF_ON),
+    percent("Ball size", (1, 50), 10),
+    percent("Scatter", (0, 100), 25),
+    spec("Seed", (0, 999), 0, 1, Show::Number),
 ];
 /// The pitch spread counts notes of the project's key.
 pub(super) const KEY: usize = 14;
+/// Balls of different notes meet, how large they are, and how they are thrown.
+pub const MEETS: usize = 15;
+pub(super) const SIZE: usize = 16;
+pub(super) const SCATTER: usize = 17;
+pub(super) const SEED: usize = 18;
 
 /// One strike after the played note.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +63,7 @@ pub struct Hit {
 }
 /// What takes longer than sixteen bars is over for any ear, and a ball that
 /// loses most of its speed at every wall would never stop.
-const LONGEST: f64 = (16 * BAR as Time * SUB) as f64;
+pub(super) const LONGEST: f64 = (16 * BAR as Time * SUB) as f64;
 /// All strikes of a device, the played note first.
 pub fn hits(d: &Device, bpm: impl Into<Bpm>) -> Vec<Hit> {
     list(d, unit(bpm.into()))
@@ -157,6 +166,10 @@ pub(super) fn tail(d: &Device, unit: f64) -> Time {
     if !ring {
         return 0;
     }
+    if d.kind == Kind::Reflect && d.get(MEETS) != 0 {
+        // Nobody can tell when one meets another.
+        return bound(d, unit);
+    }
     let all = list(d, unit);
     all.last().map_or(0, |h| (h.at + h.gap) as Time + 1)
 }
@@ -218,6 +231,8 @@ pub(super) struct Hits {
     place: u64,
     balls: Vec<Ball>,
     later: Later,
+    /// Where balls of other notes are in the way.
+    room: Option<Box<meet::Room>>,
 }
 /// The unit of the shortest gap. Where the tempo changes, a list has every gap
 /// that could be long enough.
@@ -260,6 +275,7 @@ impl Hits {
             place: m.place,
             balls: Vec::with_capacity(HELD),
             later: Later::new(),
+            room: (!bounce).then(|| Box::new(meet::Room::new(m))),
         }
     }
     fn strike(&mut self, i: usize, t: Time, now: &Now, out: &mut Vec<Event>) {
@@ -312,6 +328,9 @@ impl Extra for Hits {
         match e.act {
             Act::Close => out.push(e),
             Act::On => {
+                if let Some(room) = self.room.as_mut().filter(|r| r.on) {
+                    return room.throw(e, now, out);
+                }
                 if self.balls.len() == HELD {
                     return;
                 }
@@ -328,6 +347,9 @@ impl Extra for Hits {
                 self.strike(self.balls.len() - 1, e.at, now, out);
             }
             Act::Off => {
+                if self.room.as_mut().is_some_and(|r| r.lift(e, out)) {
+                    return;
+                }
                 let Some(i) = self.balls.iter().position(|b| b.note.id == e.id) else {
                     return;
                 };
@@ -350,6 +372,9 @@ impl Extra for Hits {
         if e.act == Act::Control {
             return out.push(e);
         }
+        if let Some(id) = self.room.as_ref().and_then(|r| r.sounds(&e)) {
+            return out.push(Event { id, ..e });
+        }
         // The strike that sounds now moves in place of the note.
         let ball = self.balls.iter().find(|b| b.note.id == e.id);
         if let Some((id, _)) = ball.and_then(|b| b.sounds).filter(|s| s.1 > e.at) {
@@ -359,9 +384,13 @@ impl Extra for Hits {
     fn due(&self) -> Option<Time> {
         let next = self.balls.iter().map(|b| b.next).min();
         let next = next.filter(|t| *t < Time::MAX);
-        [next, self.later.due()].into_iter().flatten().min()
+        let room = self.room.as_ref().and_then(|r| r.due());
+        [next, self.later.due(), room].into_iter().flatten().min()
     }
     fn play(&mut self, t: Time, now: &Now, out: &mut Vec<Event>) {
+        if let Some(room) = &mut self.room {
+            room.play(t, now, out);
+        }
         self.later.play(t, out);
         let mut i = 0;
         while i < self.balls.len() {
@@ -378,11 +407,15 @@ impl Extra for Hits {
         }
     }
     fn idle(&self) -> bool {
-        self.balls.is_empty() && self.later.empty()
+        let room = self.room.as_ref().is_none_or(|r| r.idle());
+        self.balls.is_empty() && self.later.empty() && room
     }
     fn reset(&mut self) {
         self.balls.clear();
         self.later.clear();
+        if let Some(room) = &mut self.room {
+            room.reset();
+        }
     }
     fn turn(&mut self, m: &Make) {
         let bounce = m.d.kind == Kind::Bounce;
@@ -393,6 +426,9 @@ impl Extra for Hits {
         self.first = bounce || !m.on(12);
         self.shortest = shortest(m);
         self.keyed = !bounce && m.on(KEY);
+        if let Some(room) = &mut self.room {
+            room.turn(m);
+        }
         let used = |n: usize| self.balls.iter().any(|b| b.list == n);
         if let Some(free) = (0..self.lists.len()).find(|n| !used(*n)) {
             fill(&mut self.lists[free], m.d, m.clock.unit, least(m));

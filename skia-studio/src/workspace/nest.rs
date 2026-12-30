@@ -92,7 +92,7 @@ pub(super) fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     // Keys at the bottom, as wide as their words.
     let by = y + h - FOOT;
     let gap = 4.;
-    let bw = (w - 16. - gap * 3.) / 4.;
+    let bw = (w - 16. - gap * 4.) / 5.;
     for (n, b) in Button::ALL.into_iter().enumerate() {
         let a = act(Part::Do(b));
         let x = 8. + n as f32 * (bw + gap);

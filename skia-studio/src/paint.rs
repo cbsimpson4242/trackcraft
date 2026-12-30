@@ -3,12 +3,13 @@
 //! physical pixels. Curves and diagonals stay anti-aliased.
 use crate::{
     bridge::{Action, Hit},
-    theme::{lookup, BASE},
+    theme::{lookup, BASE, HOT, INK, TEXT, WELL},
 };
 use skia_safe::{
     gradient_shader, paint::Cap, Canvas, Color, Font, FontHinting, FontMgr, FontStyle, Paint,
     PathBuilder, Rect, TileMode, Typeface,
 };
+use std::cell::Cell;
 
 pub struct Fonts(Typeface, Typeface);
 impl Fonts {
@@ -53,6 +54,8 @@ fn span(v: f32, len: f32, s: f32, rule: bool) -> (f32, f32) {
 }
 fn argb(c: u32) -> Color {
     let c = lookup(c);
+    #[cfg(test)]
+    audit::filled(c);
     Color::from_argb(255, (c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 fn fill(c: u32) -> Paint {
@@ -164,6 +167,10 @@ impl Draw<'_> {
         self.canvas.draw_circle((x, y), r, &fill(c));
     }
     pub fn line(&mut self, x: f32, y: f32, x2: f32, y2: f32, w: f32, c: u32) {
+        if (x == x2 || y == y2) && self.sx != 1. {
+            // Between whole pixels a straight line would be a blurred one.
+            return self.elbow(&[(x, y), (x2, y2)], w, c);
+        }
         self.canvas.draw_line((x, y), (x2, y2), &stroke(c, w));
     }
     pub fn arc(&mut self, x: f32, y: f32, r: f32, from: f32, sweep: f32, w: f32, c: u32) {
@@ -190,6 +197,30 @@ impl Draw<'_> {
     }
     pub fn path(&mut self, pts: &[(f32, f32)], w: f32, c: u32) {
         self.shape(pts, stroke(c, w), false)
+    }
+    /// A curve and its weight, so that where it is level it is as crisp as a
+    /// rule between whole scales. It moves by half a pixel at most.
+    pub fn level(&self, mut pts: Vec<(f32, f32)>, w: f32) -> (Vec<(f32, f32)>, f32) {
+        if self.sx == 1. {
+            return (pts, w);
+        }
+        let t = weight(w, self.sx);
+        let half = (t % 2.) / 2.;
+        let was: Vec<f32> = pts.iter().map(|p| p.1).collect();
+        for (i, two) in was.windows(2).enumerate() {
+            if (two[0] - two[1]).abs() < SLOP {
+                let y = ((two[0] * self.sy - half + SLOP).round() + half) / self.sy;
+                (pts[i].1, pts[i + 1].1) = (y, y);
+            }
+        }
+        (pts, t / self.sx)
+    }
+    /// A line with a dark rim around it. Level stretches of both are crisp.
+    pub fn rimmed(&mut self, line: Vec<(f32, f32)>, w: f32, rim: f32, c: u32) {
+        let (line, wide) = self.level(line, w);
+        let rim = if self.sx == 1. { rim } else { self.unit().0 };
+        self.path(&line, wide + 2. * rim, INK);
+        self.path(&line, wide, c);
     }
     /// Horizontal and vertical strokes only. Whole pixel weight, crisp on both sides.
     pub fn elbow(&mut self, pts: &[(f32, f32)], w: f32, c: u32) {
@@ -276,6 +307,49 @@ impl Draw<'_> {
     pub fn bold(&mut self, x: f32, y: f32, size: f32, t: &str, c: u32) {
         self.label(x, y, size, t, c, 0., true)
     }
+    /// The line where typed text goes. An input method opens beside it.
+    pub fn caret(&mut self, x: f32, y: f32, h: f32) {
+        self.rect(x, y, 1., h, 0., HOT);
+        let rect = Rect::from_xywh(self.px(x), y, 1., h);
+        let matrix = self.canvas.local_to_device_as_3x3();
+        CARET.set(Some(matrix.map_rect(rect).0));
+    }
+}
+thread_local!(static CARET: Cell<Option<Rect>> = const { Cell::new(None) });
+/// Before a window is drawn.
+pub fn forget_caret() {
+    CARET.set(None);
+}
+/// Draws what an input method has put together so far at the caret, over the
+/// page of width `w`. Returns where the caret is, in pixels, if there is one.
+pub fn draft(
+    canvas: &Canvas,
+    fonts: &Fonts,
+    (sx, sy): (f32, f32),
+    w: f32,
+    text: &str,
+) -> Option<Rect> {
+    let caret = CARET.get()?;
+    if text.is_empty() {
+        return Some(caret);
+    }
+    let back = canvas.local_to_device_as_3x3().invert()?;
+    let (at, _) = back.map_rect(caret);
+    let mut d = Draw {
+        canvas,
+        fonts,
+        hits: &mut vec![],
+        sx,
+        sy,
+    };
+    let (wide, h) = (d.measure(text, 13.) + 10., at.height() + 6.);
+    let x = d.px(at.left.min(w - wide - 4.).max(4.));
+    let y = d.py(at.top - 3.);
+    d.bezel(x, y, wide, h, 3., HOT, WELL);
+    d.text(x + 5., y + h / 2., 13., text, TEXT);
+    let (_, line) = d.unit();
+    d.rect(x + 4., y + h - 4., wide - 8., line, 0., HOT);
+    Some(caret)
 }
 
 /// Lets a test see how readable every text is where it was really drawn.
@@ -283,11 +357,22 @@ impl Draw<'_> {
 pub mod audit {
     use crate::theme::ratio;
     use skia_safe::{AlphaType, Canvas, ColorType, Font, ImageInfo};
-    use std::cell::RefCell;
+    use std::{cell::RefCell, collections::BTreeSet};
 
     /// A text, its colour by name, and its contrast with what was below it.
     pub type Seen = (String, u32, f32);
     thread_local!(static SEEN: RefCell<Option<Vec<Seen>>> = const { RefCell::new(None) });
+    thread_local!(static FILLS: RefCell<Option<BTreeSet<u32>>> = const { RefCell::new(None) });
+    /// Remember every colour from now on.
+    pub fn watch_fills() {
+        FILLS.with(|s| *s.borrow_mut() = Some(BTreeSet::new()));
+    }
+    pub fn fills() -> BTreeSet<u32> {
+        FILLS.with(|s| s.borrow_mut().take()).unwrap_or_default()
+    }
+    pub fn filled(c: u32) {
+        FILLS.with(|s| s.borrow_mut().as_mut().map(|s| s.insert(c & 0xFF_FFFF)));
+    }
     pub fn begin() {
         SEEN.with(|s| *s.borrow_mut() = Some(vec![]));
     }

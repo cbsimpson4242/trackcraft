@@ -89,7 +89,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, w: f32, y: f32
             Page::Pads => pads(d, v, s, x, y, side, h, accent),
             Page::Map => sampler::map(d, v, s, (x, y, side, h), accent),
             Page::Wave => sampler::wave(d, v, s, (x, y, side, h), accent, true),
-            Page::Slices => sampler::wave(d, v, s, (x, y, side, h), accent, false),
+            Page::Slices => slices::page(d, v, s, (x, y, side, h), accent),
             Page::Mixer => sampler::mixer(d, v, s, (x, y, side, h), accent),
             Page::Waves => waves::stack(d, s, (x, y, side, h), accent),
             _ => zones(d, v, s, x, y, side, h, accent),

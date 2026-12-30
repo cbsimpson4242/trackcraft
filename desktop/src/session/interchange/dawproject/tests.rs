@@ -21,6 +21,7 @@ mod curves;
 #[path = "tests/nest.rs"]
 mod nest;
 mod events;
+mod layers;
 mod strands;
 
 fn note(tick: u32, key: u8, len: u32, velocity: u8) -> Note {
@@ -322,7 +323,7 @@ pub fn richest() -> Result<Session> {
         };
         p.slots[3] = Some(Slot {
             name: "Knob".into(),
-            param,
+            ..Slot::new(param)
         });
         Book(vec![p])
     };
@@ -964,12 +965,15 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         let path = dir.path().join(name).with_extension("tcs");
         std::fs::write(&path, file)?;
         let s = Session::open(&path)?;
+        // Curves over others are exchanged as what they come to, see `layers`.
+        let s = s.flattened().unwrap_or(s);
         let back = round(&s, dir.path(), |_| {}).context(name)?.session;
         same(&s, &back);
         let sound = part(&s)?;
         // The stand-in for the rendered notes of these is not what they sound
         // like, and a DAWproject file has the notes alone.
-        let printed = ["exchange", "takes", "line-main", "guests", "parameters"].contains(&name);
+        let printed = ["exchange", "takes", "line-main", "guests", "parameters", "acts", "layers"];
+        let printed = printed.contains(&name);
         if name == "parts" {
             // That is so for the track whose plug-in is off, and for no other.
             let without = |s: &Session| {
@@ -981,6 +985,14 @@ fn projects_of_every_stage_return_exactly() -> Result<()> {
         } else {
             assert!(printed || part(&back)? == sound, "{name}");
         }
+        // Everything else in them is heard as it was.
+        let rest = |s: &Session| {
+            let mut s = s.clone();
+            let notes = s.tracks.iter_mut().filter(|t| t.sequence().is_ok());
+            notes.for_each(|t| t.lane.mute = true);
+            part(&s)
+        };
+        assert!(rest(&back)? == rest(&s)?, "{name} without its notes");
         let folder = dir.path().join(name);
         super::super::write_folder(&s, "x", &folder, &Progress::default())?;
         let back = super::super::open(&folder, &Progress::default())?.session;
@@ -1553,11 +1565,24 @@ fn folders_groups_and_moving_notes_of_other_programs() -> Result<()> {
         let got = super::super::open(&path, &Progress::default())?;
         let s = &got.session;
         assert_eq!(s.folders.len(), n.min(folders::MAX_FOLDERS));
-        assert_eq!(s.routing.buses.len(), routing::MAX_BUSES);
+        assert_eq!(s.routing.buses.len(), n);
         let last = s.routing.buses.last().unwrap();
         assert_eq!(s.tracks[0].lane.routing.output, Output::Bus(last.id));
-        assert!(got.report.count(super::super::Fate::Approximated) > 0);
+        // Every one of 40 has a bus of its own. Of 200 some are no folders.
+        let lost = got.report.count(super::super::Fate::Dropped) > 0;
+        assert_eq!(lost, n > folders::MAX_FOLDERS);
     }
+    Ok(())
+}
+/// More tracks and buses than such a file could bring at first.
+#[test]
+fn a_very_large_project_returns_whole() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = crate::audio::size_tests::vast(1_200, 300, 20)?;
+    let got = round(&s, dir.path(), |_| ())?;
+    let lost = got.report.count(super::super::Fate::Dropped);
+    assert_eq!(lost, 0, "{}", got.report);
+    same(&got.session, &s);
     Ok(())
 }
 /// Tracks that another program moved keep the order it gave them, wherever that
@@ -1871,6 +1896,37 @@ fn remarked() -> Result<Session> {
     s.info.comments = SAID.into();
     super::super::song::check(&s)?;
     Ok(s)
+}
+/// Clips of one track in the older form play the same notes, however much of
+/// the silence behind them each one shows.
+#[test]
+fn clips_that_show_more_and_more_of_one_tape_share_its_notes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut seq = Sequence::new(120, 4);
+    for (tick, chance) in [(0, 70), (300, 100), (1_000, 40)] {
+        let mut n = note(tick, 60, 200, 90);
+        n.ops.chance = chance;
+        seq.notes.push(n);
+    }
+    let bar = Sequence::new(120, 1).frames();
+    let mut t = sequence_track("Bars".into(), seq, Voice::Saw, 0, &[])?;
+    let one = t.lane.clips[0].clone();
+    let shows = |start, bars| Clip {
+        start: start * bar,
+        len: bars * bar,
+        ..one.clone()
+    };
+    for order in [[1, 2, 4], [4, 1, 2]] {
+        let starts = [0, order[0], order[0] + order[1]];
+        t.lane.clips = starts.into_iter().zip(order).map(|(at, n)| shows(at, n)).collect();
+        let s = Session {
+            tracks: vec![t.clone()],
+            ..Session::default()
+        };
+        let back = round(&s, dir.path(), |_| {})?.session;
+        same(&s, &back);
+    }
+    Ok(())
 }
 /// The same for note effects and pads, on a tempo with decimals, a ramp and
 /// another meter.

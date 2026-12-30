@@ -92,7 +92,9 @@ pub fn parts(z: &Zone, cuts: &[i64]) -> Vec<Part> {
     };
     cuts.iter().copied().zip(ends).map(part).collect()
 }
-/// A zone as a voice plays it.
+/// A zone as a voice plays it. It is made while the sound plays, where nothing
+/// may be put on the heap.
+#[allow(clippy::large_enum_variant)]
 pub enum Piece<'a> {
     Whole(&'a Zone),
     Part(Zone),
@@ -111,11 +113,12 @@ impl<'a> Piece<'a> {
         let Some(p) = part else {
             return Self::Whole(z);
         };
-        // Neither of the empty lists takes memory of its own.
+        // None of the empty lists takes memory of its own.
         Self::Part(Zone {
             name: String::new(),
             marks: vec![],
             tones: vec![],
+            values: vec![],
             start: p.start,
             end: p.end,
             repeat: p.repeat,

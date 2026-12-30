@@ -7,11 +7,12 @@
 #![allow(dead_code)] // Classic offers only part of this.
 use super::*;
 use std::{
-    io::Seek,
     os::unix::fs::FileExt,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
+/// What is said when a track has no room for more audio.
+pub(super) const LONG: &str = "A track holds up to 24 hours of audio";
 /// Frames fetched at a time while reading forward.
 const AHEAD: usize = 1024;
 /// Scratch space that may go unused before a fresh file is started, in frames.
@@ -89,15 +90,7 @@ pub(super) struct Layout {
 
 /// The bytes before the samples of a WAV file with this many frames.
 pub(super) fn header(frames: u64) -> Result<Vec<u8>> {
-    let mut empty = io::Cursor::new(vec![]);
-    WavWriter::new(&mut empty, spec())?.finalize()?;
-    let mut head = empty.into_inner();
-    let data = u32::try_from(frames * 8).context("Audio is too long for a WAV file")?;
-    let n = head.len();
-    let riff = u32::try_from(n as u64 - 8 + frames * 8).context("Audio is too long")?;
-    head[4..8].copy_from_slice(&riff.to_le_bytes());
-    head[n - 4..].copy_from_slice(&data.to_le_bytes());
-    Ok(head)
+    wave::head(frames)
 }
 
 impl Media {
@@ -116,21 +109,13 @@ impl Media {
     }
     /// Checks that the file still holds what was loaded.
     pub fn reader(&self) -> Result<Reader> {
-        let wav = WavReader::open(&self.path)?;
+        let found = wave::open(&self.path)?;
         let whole = self.layout.base.as_ref().map_or(self.frames, |b| b.frames);
-        ensure!(
-            wav.spec() == spec() && u64::from(wav.duration()) == whole,
-            "Source audio changed on disk"
-        );
-        let mut file = wav.into_inner();
-        let data = file.stream_position()?;
+        ensure!(found.frames == whole, "Source audio changed on disk");
         Ok(Reader {
-            file: file.into_inner(),
-            data,
             frames: self.frames,
             pieces: self.layout.pieces.clone(),
-            at: 0,
-            ahead: Vec::with_capacity(AHEAD * 2),
+            ..Reader::plain(found)
         })
     }
     /// Interleaved stereo frames.
@@ -162,23 +147,17 @@ impl Media {
         out.flush()?;
         Ok(head.len() as u64 + self.frames * 8)
     }
-    /// Write the beginning of a WAV file with the first `keep` frames. Whoever
-    /// goes on has to put the final sizes into its header, whose length this
-    /// returns.
-    pub(super) fn copy(&self, keep: u64, out: &mut impl Write) -> Result<u64> {
-        let head = header(0)?;
-        out.write_all(&head)?;
+    /// Write the first `keep` frames to a file that goes on behind them.
+    pub(super) fn copy(&self, keep: u64, out: &mut wave::Writer) -> Result<()> {
         let mut reader = self.reader()?;
         let mut block = vec![0f32; 1 << 15];
         for at in (0..keep).step_by(block.len() / 2) {
             let n = (keep - at).min(block.len() as u64 / 2);
             let block = &mut block[..n as usize * 2];
             reader.read(at, block)?;
-            for x in block {
-                out.write_all(&x.to_le_bytes())?;
-            }
+            block.iter().try_for_each(|x| out.write_sample(*x))?;
         }
-        Ok(head.len() as u64)
+        Ok(())
     }
     /// The same audio as one WAV file, for programs that need a file.
     pub(super) fn flat(self: &Arc<Self>) -> Result<Arc<Self>> {
@@ -241,6 +220,17 @@ pub struct Reader {
     ahead: Vec<f32>,
 }
 impl Reader {
+    /// A file as it is.
+    pub(super) fn plain(found: wave::Opened) -> Self {
+        Self {
+            file: found.file,
+            data: found.data,
+            frames: found.frames,
+            pieces: vec![],
+            at: 0,
+            ahead: Vec::with_capacity(AHEAD * 2),
+        }
+    }
     /// The file that holds a frame, its byte, and how many frames follow it.
     fn place(&self, at: u64) -> (&File, u64, u64) {
         let i = self.pieces.partition_point(|p| p.at <= at);
@@ -423,7 +413,7 @@ impl Build {
     pub fn finish(self) -> Result<Media> {
         ensure!(
             (1..=MAX_MEDIA).contains(&self.frames),
-            "Track audio exceeds three hours"
+            LONG
         );
         let base = match &self.old.layout.base {
             Some(base) => base.clone(),

@@ -11,8 +11,16 @@
 //! Nothing here allocates or locks while mixing. Helpers with nothing to do
 //! look around for a moment and then park. Waking them is the only call into
 //! the system.
+//!
+//! The caller looks around for as long as others still compute. A unit can also
+//! have to wait for a plugin in another process, though, and that needs a core.
+//! Threads with real-time priority never leave theirs to anything ordinary, and
+//! the system may leave the plugin queued behind one of them while other cores
+//! are idle. So nobody looks around while a thread is [`Away`]: the caller and
+//! the helpers park at once, and whoever finishes the last unit or finds more to
+//! do wakes the caller.
 use std::{
-    cell::UnsafeCell,
+    cell::{Cell, UnsafeCell},
     hint::spin_loop,
     marker::PhantomData,
     ops::Range,
@@ -26,8 +34,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Units one block can have.
-pub const MOST: usize = 1024;
+/// Units one block can have: two for each track, one for each bus, and the
+/// numbered groups.
+pub const MOST: usize = 2 * crate::session::MAX_TRACKS + super::routing::MAX_BUSES + 1;
+const _: () = assert!(MOST <= u16::MAX as usize);
 /// How long a helper looks for more before it parks. An export has the next
 /// block ready sooner than a thread can be woken.
 const LIVE: Duration = Duration::from_micros(50);
@@ -199,11 +209,14 @@ impl Tasks {
                 n
             })
             .collect();
+        let mut waiting = vec![vec![]; count];
+        for (j, needs) in clean.iter().enumerate() {
+            needs.iter().for_each(|&i| waiting[i].push(j as u16));
+        }
         let (mut after, mut ends) = (vec![], vec![]);
-        for i in 0..count {
+        for waits in waiting {
             let from = after.len() as u32;
-            let waits = (0..count).filter(|&j| clean[j].contains(&i));
-            after.extend(waits.map(|j| j as u16));
+            after.extend(waits);
             ends.push(from..after.len() as u32);
         }
         let tasks = Self {
@@ -259,6 +272,8 @@ struct Job {
     tasks: *const Tasks,
     work: *const (dyn Fn(usize) + Sync),
     rounding: u64,
+    /// The thread that waits for the end of the block.
+    caller: Option<Thread>,
 }
 struct Helper {
     asleep: AtomicBool,
@@ -275,6 +290,10 @@ struct Shared {
     /// Written while `left` is zero, and only read by whoever holds a unit.
     job: UnsafeCell<Job>,
     helpers: Box<[Helper]>,
+    /// The number of the block that the caller has parked in, or zero.
+    dozing: AtomicU32,
+    /// Threads that wait for another process in the middle of a unit.
+    away: AtomicUsize,
     patience: Duration,
     quit: AtomicBool,
     broken: AtomicBool,
@@ -282,6 +301,33 @@ struct Shared {
 // SAFETY: see `job`. Everything else is atomic.
 unsafe impl Sync for Shared {}
 unsafe impl Send for Shared {}
+
+thread_local! {
+    /// Whose unit this thread is working on.
+    static CREW: Cell<*const Shared> = const { Cell::new(std::ptr::null()) };
+}
+/// While this lives, the thread that made it waits for another process, and has
+/// no use for a core itself. Outside of a unit that means nothing.
+pub struct Away(*const Shared);
+impl Away {
+    pub fn begin() -> Self {
+        let crew = CREW.get();
+        // SAFETY: the pool outlives the unit that this thread is working on, and
+        // this value, which cannot leave the thread, does not outlast that.
+        if let Some(crew) = unsafe { crew.as_ref() } {
+            crew.away.fetch_add(1, AcqRel);
+        }
+        Self(crew)
+    }
+}
+impl Drop for Away {
+    fn drop(&mut self) {
+        // SAFETY: as above.
+        if let Some(crew) = unsafe { self.0.as_ref() } {
+            crew.away.fetch_sub(1, AcqRel);
+        }
+    }
+}
 
 impl Shared {
     /// Take the next unit that is ready.
@@ -329,10 +375,45 @@ impl Shared {
             }
         }
     }
+    fn block(&self) -> u32 {
+        (self.head.load(Relaxed) >> 32) as u32
+    }
+    /// Wake the caller if it has parked in this block. It may be long past that,
+    /// and then somebody else sees to it.
+    fn call(&self, block: u32, caller: &Option<Thread>) -> bool {
+        // As in `wake`.
+        fence(SeqCst);
+        let parked = self.dozing.load(Relaxed) == block
+            && self
+                .dozing
+                .compare_exchange(block, 0, AcqRel, Relaxed)
+                .is_ok();
+        if let Some(t) = caller.as_ref().filter(|_| parked) {
+            t.unpark();
+        }
+        parked
+    }
+    /// The caller has nothing to do. It parks if somebody is away, until all is
+    /// done or there is something for it again.
+    fn doze(&self) {
+        if self.away.load(Acquire) == 0 {
+            return;
+        }
+        self.dozing.store(self.block(), Relaxed);
+        fence(SeqCst);
+        if self.left.load(Acquire) > 0 && !self.ready() {
+            thread::park();
+        }
+        self.dozing.store(0, Relaxed);
+    }
     /// Do a unit and whatever becomes ready through it.
     fn work(&self, unit: usize) {
         // SAFETY: this unit is not finished, so the job is there.
         let job = unsafe { &*self.job.get() };
+        // Only counts one more user of the handle. It is needed at the end, when
+        // the job is not there any more.
+        let (block, caller) = (self.block(), job.caller.clone());
+        let before = CREW.replace(self);
         round_as(job.rounding);
         let mut next = Some(unit);
         while let Some(unit) = next.take() {
@@ -356,11 +437,15 @@ impl Shared {
                 }
             }
             if more > 0 {
+                more -= usize::from(self.call(block, &caller));
                 self.wake(more);
             }
             // Nothing of the job may be touched after the last of these.
-            self.left.fetch_sub(1, AcqRel);
+            if self.left.fetch_sub(1, AcqRel) == 1 {
+                self.call(block, &caller);
+            }
         }
+        CREW.set(before);
     }
     fn help(&self, me: usize) {
         let h = &self.helpers[me];
@@ -376,7 +461,8 @@ impl Shared {
                 idle = None;
                 continue;
             }
-            if idle.get_or_insert_with(Instant::now).elapsed() < self.patience {
+            let wanted = self.away.load(Acquire) == 0;
+            if wanted && idle.get_or_insert_with(Instant::now).elapsed() < self.patience {
                 (0..32).for_each(|_| spin_loop());
                 continue;
             }
@@ -421,6 +507,7 @@ impl Pool {
                 tasks: std::ptr::null(),
                 work: &nothing,
                 rounding: 0,
+                caller: None,
             }),
             helpers: (0..count)
                 .map(|_| Helper {
@@ -428,6 +515,8 @@ impl Pool {
                     thread: OnceLock::new(),
                 })
                 .collect(),
+            dozing: AtomicU32::new(0),
+            away: AtomicUsize::new(0),
             patience: if live { LIVE } else { OFFLINE },
             quit: AtomicBool::new(false),
             broken: AtomicBool::new(false),
@@ -484,6 +573,7 @@ impl Pool {
                     *const (dyn Fn(usize) + Sync + 'static),
                 >(work),
                 rounding: rounding(),
+                caller: Some(thread::current()),
             };
         }
         s.left.store(tasks.len(), Relaxed);
@@ -503,6 +593,7 @@ impl Pool {
                 idle = None;
             } else {
                 spin_loop();
+                s.doze();
                 // Nobody is late for an export, so let others have the core.
                 if !self.live && idle.get_or_insert_with(Instant::now).elapsed() > OFFLINE {
                     thread::yield_now();

@@ -20,6 +20,7 @@ use audio::{
         Depth, Keep, Lane, Line, Reel, Roll, Tap, Watch,
     },
 };
+use session::catalog::usual::Kind;
 use session::{
     launcher::Lap,
     takes::{Input, Monitor, Pass as Shot, Take},
@@ -40,6 +41,8 @@ const LEAST: u64 = RATE as u64 / 20;
 const EARLY: u32 = PPQ / 8;
 /// Played notes that are remembered, and for how long.
 const HEARD: usize = 32_768;
+/// Messages, and moves of controls, that one recording keeps.
+const KEPT: usize = 1 << 20;
 const LONG: Duration = Duration::from_secs(600);
 /// A rest this long ends a phrase.
 const REST: Duration = Duration::from_secs(3);
@@ -124,6 +127,8 @@ pub(super) struct Pass {
     /// What plug-ins have sent, if a track records that.
     sent: Vec<audio::Sent>,
     moves: Vec<Move>,
+    /// It was said that there is room for no more of them.
+    full: bool,
     /// Playback was there before the recording and goes on after it.
     joined: bool,
     /// End of the song that playback goes by.
@@ -586,6 +591,7 @@ impl Studio {
             events: vec![],
             sent: vec![],
             moves: vec![],
+            full: false,
             joined,
             song,
             journal,
@@ -862,8 +868,11 @@ impl Studio {
     pub(super) fn tape_midi(&mut self, at: Instant, message: LiveMidi, slot: usize) {
         let pull = self.midi.roll.tools.correct;
         if let Some(pass) = &mut self.tape.pass {
-            if pass.events.len() < HEARD * 8 && pass.end.is_none() {
-                pass.events.push((at, message, slot, pull));
+            if pass.end.is_none() {
+                match pass.events.len() < KEPT {
+                    true => pass.events.push((at, message, slot, pull)),
+                    false => self.tape_full(),
+                }
             }
             return;
         }
@@ -897,7 +906,11 @@ impl Studio {
             return false;
         };
         let mine = |t: &Target| t.track == Some(i) && t.input.is_none();
-        if !pass.targets.iter().any(mine) || pass.moves.len() >= HEARD {
+        if !pass.targets.iter().any(mine) {
+            return false;
+        }
+        if pass.moves.len() >= KEPT {
+            self.tape_full();
             return false;
         }
         pass.moves.push(Move {
@@ -910,6 +923,15 @@ impl Studio {
             p.touch(owner, param, Some(value));
         }
         true
+    }
+    /// Said once, as what is played is heard all the same.
+    fn tape_full(&mut self) {
+        let pass = self.tape.pass.as_mut();
+        if pass.is_some_and(|p| !std::mem::replace(&mut p.full, true)) {
+            self.status = format!(
+                "This recording has {KEPT} notes or moves of controls and keeps no more • R or Space to finish"
+            );
+        }
     }
     /// The notes of a track, as passes over the timeline.
     fn note_shots(&self, i: usize, end: u64) -> Result<Vec<Shot>> {
@@ -1097,6 +1119,7 @@ impl Studio {
         let s = &mut next.session;
         let (mut takes, mut clips, mut names) = (0, vec![], vec![]);
         let mut raw = vec![];
+        let like = self.usual_piece(Kind::Audio).ok().flatten();
         for (k, target) in pass.targets.iter().enumerate() {
             if target.input.is_none() {
                 let Some(i) = target.track else { continue };
@@ -1151,11 +1174,15 @@ impl Studio {
                 None => {
                     // A new track, or one more where no more audio fits.
                     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
-                    let mut t = session::import_rest()?;
-                    t.lane.name = target.name.clone();
-                    t.lane.record.input = target.input.unwrap_or_default();
-                    s.tracks.push(t);
-                    s.tracks.len() - 1
+                    match &like {
+                        Some(like) => _ = Self::usual_into(s, Kind::Audio, like)?,
+                        None => s.tracks.push(session::import_rest()?),
+                    }
+                    let i = s.tracks.len() - 1;
+                    let l = &mut s.tracks[i].lane;
+                    l.name = target.name.clone();
+                    l.record.input = target.input.unwrap_or_default();
+                    i
                 }
             };
             let hit = lay(s, i)?;
@@ -1318,16 +1345,28 @@ impl Studio {
         };
         ensure!(start + long <= MAX_FRAMES, "At timeline limit");
         let mut hit = (0, 0);
+        let like = self.usual_piece(Kind::Instrument).ok().flatten();
         self.arrange_change("Capture what was played", |s| {
             let i = match track {
                 Some(i) => i,
                 None => {
                     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
                     let seq = session::Sequence::new(bpm, 1);
-                    let mut t =
-                        session::sequence_track("MIDI take".into(), seq, Voice::Saw, 0, &[])?;
-                    t.lane.clips = vec![Clip::blank()];
-                    s.tracks.push(t);
+                    match &like {
+                        Some(like) => {
+                            let i = Self::usual_into(s, Kind::Instrument, like)?;
+                            s.tracks[i] = s.tracks[i].playing(seq)?;
+                            s.tracks[i].lane.name = "MIDI take".into();
+                        }
+                        None => s.tracks.push(session::sequence_track(
+                            "MIDI take".into(),
+                            seq,
+                            Voice::Saw,
+                            0,
+                            &[],
+                        )?),
+                    }
+                    s.tracks.last_mut().unwrap().lane.clips = vec![Clip::blank()];
                     s.tracks.len() - 1
                 }
             };

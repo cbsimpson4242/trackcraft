@@ -3,7 +3,7 @@
 use super::{super::*, smf, song::clean, Fate, Report};
 use crate::audio::{
     automation::Param,
-    mastering::{self, render_stems, Options, Progress, Spec},
+    mastering::{self, parts::Labels, render_stems_as, Options, Progress, Spec},
     routing::Output,
 };
 use std::fs;
@@ -25,7 +25,7 @@ fn file_name(i: usize, name: &str) -> String {
 /// with its own level, fades and curves, and its instrument.
 fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     let t = s.tracks.get(track).context("Select a clip")?;
-    let mut c = t.lane.clips.get(clip).context("Select a clip")?.clone();
+    let mut c = s.turned(&t.lane.clips).get(clip).context("Select a clip")?.clone();
     c.silent = false;
     let mut one = Session {
         bpm: s.bpm,
@@ -51,7 +51,7 @@ fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     l.automation.clear();
     l.pan_curve.clear();
     l.curves.retain(|c| c.param.played());
-    let keep = |p: &Param| p.played() || matches!(p, Param::Gain | Param::Pan);
+    let keep = |p: &Param| p.played() || matches!(p.base(), Param::Gain | Param::Pan);
     l.clips[0].curves.retain(|c| keep(&c.param));
     // What a sound strikes is an effect of the track.
     l.rig = l.rig.take().filter(|r| r.kind != rig::Kind::Replacer);
@@ -192,12 +192,12 @@ pub fn write_parts(
     s: &Session,
     title: &str,
     dir: &Path,
-    options: Options,
+    (options, labels): (Options, &Labels),
     effects: bool,
     progress: &Progress,
 ) -> Result<Report> {
     let mut report = Report::default();
-    let stems = render_stems(s, dir, options, progress)?;
+    let stems = render_stems_as(s, dir, options, labels, progress)?;
     report.kept(format!("{} stems as they sound in the mix", stems.files));
     let name = format!("{}.mid", file_name(0, title));
     if s.tracks.iter().any(|t| t.sequence().is_ok()) {
@@ -280,6 +280,7 @@ mod tests {
             spec: spec(),
             ..Options::default()
         };
+        let options = (options, &Labels::default());
         write_parts(&s, "Song", &out, options, true, &Progress::default())?;
         let mut names: Vec<_> = fs::read_dir(&out)?
             .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))

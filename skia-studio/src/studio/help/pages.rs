@@ -20,6 +20,7 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Master => "page.export",
         Sheet::Project => "page.project",
         Sheet::Settings => "page.settings",
+        Sheet::Display => "page.display-system",
         Sheet::Exchange => "page.exchange",
         Sheet::Library => "page.library",
         Sheet::Takes => "page.takes",
@@ -50,6 +51,7 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
         Sheet::Container => "page.container",
         Sheet::Sync => "page.sync",
         Sheet::SyncMidi => "page.sync-midi",
+        Sheet::Touch => "page.touch",
     }
 }
 /// The topic of a part of the audio page.
@@ -59,6 +61,7 @@ pub(in crate::studio) fn of_face(face: Face) -> &'static str {
         Face::Monitors => "page.audio-monitors",
         Face::Connectors => "page.audio-connectors",
         Face::Hardware => "page.audio-hardware",
+        Face::Used => "page.audio-used",
         Face::Missing => "page.audio-missing",
     }
 }
@@ -69,6 +72,12 @@ fn face_of(group: &str, label: &str) -> Option<Face> {
         ("Audio", "State") | ("Device" | "Channels" | "Now" | "Server transport", _) => {
             Face::Device
         }
+        ("Audio", "Clashes" | "More in use")
+        | (
+            "Outputs in use" | "Inputs in use" | "Clock offsets" | "Plug-ins"
+            | "Ports of the clock",
+            _,
+        ) => Face::Used,
         ("Audio", _) | ("Not on this device" | "More of them" | "Even more", _) => Face::Missing,
         ("Main speakers" | "Second speakers" | "Headphones" | "For all", _) => Face::Monitors,
         ("Test signal" | "Round trip" | "Hardware devices" | "Real time", _) => Face::Hardware,
@@ -86,6 +95,9 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Curve => "page.automation",
         Context::Audio => "page.audio-clip",
         Context::Events => "page.events",
+        Context::Stretch => "page.stretch-modes",
+        Context::Carried => "page.event-curves",
+        Context::Blocks => "page.automation-clips",
         Context::Device => "page.device",
         Context::Devices => "page.devices",
         Context::Canvas => "page.modular",
@@ -93,7 +105,9 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Takes => "panel.take-lanes",
         Context::Strands => "page.lanes",
         Context::Inspector => "panel.inspector",
+        Context::Spread => "panel.histograms",
         Context::Mixer => "page.mixer",
+        Context::Rows => "page.step-rows",
         Context::Modulators => "panel.modulators",
         Context::Drawn => "page.modulation",
         Context::Assigning => "panel.assigning",
@@ -105,6 +119,8 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Board => "panel.curves",
         Context::Chooser => "panel.parameters",
         Context::Browser => "page.browser",
+        Context::Start => "page.start",
+        Context::Stock => "page.templates",
         Context::Modules => "panel.modules",
         Context::List => "panel.palette",
         Context::Tree => "page.device-list",
@@ -149,11 +165,14 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         (
             Sheet::Instrument,
             "Instrument" | "Keys" | "Range" | "Loop" | "Marker" | "Playing" | "Blend" | "Choke"
-            | "Own envelope" | "Cut" | "To keys" | "Together" | "Sampler file",
+            | "Own envelope" | "Cut" | "To keys" | "Together" | "Sampler file" | "Slice values"
+            | "Variants",
             _,
         ) => "page.sampler",
         (Sheet::Instrument, ..) => return None,
         (Sheet::Wires, group, label) => face_of(group, label).map_or("page.audio", of_face),
+        (Sheet::NoteFx, "This row" | "All rows" | "Clip" | "Pattern" | "Strings", _)
+        | (Sheet::NoteFx, "Note effects", "Row" | "Value" | "Mute row" | "Pattern" | "Use pattern" | "Randomize row" | "Shift row" | "Row channel") => "page.step-rows",
         (Sheet::NoteFx, "Play when" | "Repeats" | "In loops 1-4" | "In loops 5-8", _)
         | (Sheet::NoteFx, "Note effects", "Selected" | "Mute" | "Clear all") => "page.operators",
         (Sheet::NoteFx, "Shuffle" | "Accent" | "Random choices", _)
@@ -185,15 +204,21 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.audio-monitors", "go.audio-monitors"),
     ("page.audio-connectors", "go.audio-connectors"),
     ("page.audio-hardware", "go.audio-hardware"),
+    ("page.audio-used", "go.audio-used"),
     ("page.audio-missing", "go.audio-missing"),
     ("page.export", "file.export-options"),
     ("page.project", "project.page"),
+    ("page.start", "go.start"),
+    ("page.templates", "go.templates"),
+    ("page.new-tracks", "track.new"),
     ("page.settings", "go.settings"),
+    ("page.display-system", "go.display"),
     ("page.exchange", "file.exchange"),
     ("page.windows", "window.panels"),
     ("page.displays", "display.choose"),
     ("page.browser", "file.library"),
     ("panel.browser-window", "browser.popup"),
+    ("page.project-inside", "file.library"),
     ("page.presets", "preset.replace"),
     ("page.previews", "file.library"),
     ("page.collections", "file.library"),
@@ -208,6 +233,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.note-tools", "go.notes notes.tools"),
     ("page.midi", "go.midi"),
     ("page.notefx", "go.note-effects"),
+    ("page.step-rows", "rows.open"),
     ("page.instruments", "go.instrument"),
     ("page.sampler", "go.instrument"),
     ("page.pads", "go.instrument"),
@@ -221,6 +247,16 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.launcher", "go.launcher"),
     ("page.lanes", "view.arrange lanes.open"),
     ("page.events", "go.notes"),
+    ("page.tools", "view.arrange tool.pointer"),
+    ("page.layers", "go.notes layers.show"),
+    ("page.stretch-modes", "stretch.page"),
+    ("page.event-operators", "go.notes"),
+    ("page.event-curves", "go.notes"),
+    ("page.relative", "view.arrange lanes.open"),
+    ("page.automation-clips", "view.arrange lanes.open"),
+    ("page.touch", "go.touch"),
+    ("page.keys", "go.keys"),
+    ("panel.ring", "touch.ring"),
     ("page.sync", "go.sync"),
     ("page.sync-midi", "go.sync-midi"),
     ("page.launch", "go.launch"),
@@ -240,6 +276,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.automation", "go.automation"),
     ("panel.parameters", "go.automation automation.choose"),
     ("panel.inspector", "view.inspect"),
+    ("panel.histograms", "view.inspect"),
     ("panel.track-ports", "view.inspect"),
     ("panel.piano", "keys.panel"),
     ("panel.palette", "help.palette"),

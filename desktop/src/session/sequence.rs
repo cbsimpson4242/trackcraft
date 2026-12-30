@@ -7,6 +7,7 @@
 //! never reachable from outside the session file.
 use super::{
     bank::{self, Bank},
+    carried::Carry,
     expression::{self, Curves, Lane, LIFE},
     notefx::{Chain, Cue, Operators, Plan, Span},
     *,
@@ -58,6 +59,10 @@ pub struct Expression {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lift: Option<u8>,
+    /// Curves that move settings of the track while the note sounds. See
+    /// `session/carried.rs`. Omitted when unused.
+    #[serde(default, skip_serializing_if = "Carry::is_empty")]
+    pub carry: Carry,
 }
 fn nothing(x: &i8) -> bool {
     *x == 0
@@ -154,6 +159,11 @@ impl Expression {
     /// What is left of the curves on a part of the note.
     pub fn part(mut self, from: f64, to: f64) -> Self {
         self.curves = self.curves.cut(from, to);
+        self
+    }
+    /// The same for a note that begins `gone` ticks later than it did.
+    pub fn since(mut self, gone: u32, bpm: Bpm) -> Self {
+        self.carry = self.carry.after(gone, bpm);
         self
     }
     pub(super) fn valid(self) -> bool {
@@ -535,7 +545,10 @@ impl Sequence {
                 Note {
                     tick: start - from,
                     len: end - start,
-                    expression: n.expression.part(share(start), share(end)),
+                    expression: n
+                        .expression
+                        .part(share(start), share(end))
+                        .since(start - n.tick, self.bpm),
                     ..*n
                 }
             })
@@ -1249,14 +1262,8 @@ fn patch(
     if to <= from {
         return Ok(None);
     }
-    let mut reader = WavReader::open(&old.path)?;
-    ensure!(
-        reader.spec() == spec() && u64::from(reader.duration()) == old.frames,
-        "Sequence audio changed on disk"
-    );
-    // The samples start where the header ends.
-    reader.seek(0)?;
-    let data = reader.into_inner().stream_position()?;
+    let wave::Opened { data, frames, .. } = wave::open(&old.path)?;
+    ensure!(frames == old.frames, "Sequence audio changed on disk");
     let temp = NamedTempFile::new()?;
     std::fs::copy(&old.path, temp.path())?;
     let mut out = BufWriter::new(File::options().write(true).open(temp.path())?);
@@ -1352,6 +1359,16 @@ pub fn sequence_track(
 pub fn instrument_track(name: String, seq: Sequence, swing: u8, bank: Bank) -> Result<Track> {
     ensure!(seq.collected(), "Choose an instrument first");
     render(name, seq, Voice::Sine, swing, &[], bank)
+}
+
+/// A track for these notes with everything that its instrument needs.
+pub(super) fn blank_track(
+    seq: Sequence,
+    (voice, swing): (Voice, u8),
+    source: &[f32],
+    bank: Bank,
+) -> Result<Track> {
+    render(String::new(), seq, voice, swing, source, bank)
 }
 
 pub(crate) fn read_frames(path: &Path, from: u64, len: u64) -> Result<Vec<f32>> {

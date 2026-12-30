@@ -12,6 +12,9 @@ use crate::audio::{
 };
 use serde_json::{json, Value};
 
+#[path = "rack/fresh.rs"]
+mod fresh;
+
 pub const VENDOR: &str = "TrackCraft";
 const PREFIX: &str = "com.trackcraft.";
 
@@ -97,7 +100,7 @@ impl Unit {
         }
     }
     fn holds(self, l: Option<&Lane>, p: &Param) -> bool {
-        match (self, p) {
+        match (self, p.base()) {
             (Self::Instrument, p) => p.played(),
             (Self::NoteFx, Param::Notes { .. } | Param::NoteNode { .. })
             | (Self::Container, Param::Within { .. } | Param::Rig(_) | Param::Edge { .. })
@@ -152,12 +155,14 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
         _ => false,
     };
+    let (fresh, all): (Vec<_>, Vec<_>) = all.into_iter().partition(fresh::fresh);
     let (end, all): (Vec<_>, Vec<_>) = all.into_iter().partition(latest);
     let (last, all): (Vec<_>, Vec<_>) = all.into_iter().partition(newest);
     let (late, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(added);
     all.extend(late);
     all.extend(last);
     all.extend(end);
+    all.extend(fresh);
     all
 }
 
@@ -206,7 +211,7 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
         .iter()
         .chain(clips.flat_map(|c| &c.curves))
         .collect();
-    let has = |f: fn(&Param) -> bool| curves.iter().any(|c| f(&c.param));
+    let has = |f: fn(&Param) -> bool| curves.iter().any(|c| f(c.param.base()));
     if l.depth != 0. || l.pan_depth != 0. || has(|p| matches!(p, Param::Tremolo | Param::AutoPan)) {
         out.push((Unit::Motion, true));
     }
@@ -229,7 +234,7 @@ pub fn of_bus(b: &routing::Bus) -> Vec<(Unit, bool)> {
     if b.effects != sound::Patch::default() {
         out.push((Unit::Sound, b.effects.enabled));
     }
-    let moves = |c: &automation::Curve| matches!(c.param, Param::Sidechain(_));
+    let moves = |c: &automation::Curve| matches!(c.param.base(), Param::Sidechain(_));
     if b.dynamics != Default::default() || b.curves.iter().any(moves) {
         out.push((Unit::Sidechain, b.dynamics.key != routing::Key::None));
     }

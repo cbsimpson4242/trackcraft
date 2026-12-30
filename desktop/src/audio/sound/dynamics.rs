@@ -358,6 +358,7 @@ impl Several {
                 self.level[b][ch] = self.detect[b][ch].level(x as f32, window) + SHARE_DB;
             }
         }
+        self.cuts.iter_mut().for_each(Cell::rest);
         for level in &mut self.level {
             let loudest = level[0].max(level[1]);
             level.iter_mut().for_each(|l| *l += (loudest - *l) * link);
@@ -863,7 +864,7 @@ impl Device for Multi {
                     _ if solo => 0.,
                     _ => 1.,
                 };
-                self.open[b] += (heard - self.open[b]) * fade;
+                self.open[b] = flush(self.open[b] + (heard - self.open[b]) * fade);
                 for ch in 0..2 {
                     let level = own[ch] + (loudest - own[ch]) * q[7];
                     let target = if state(b) == 3 {

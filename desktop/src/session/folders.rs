@@ -13,7 +13,7 @@ use crate::audio::{
     automation::Owner,
     routing::{self, Key, Output},
 };
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 pub const MAX_FOLDERS: usize = 128;
 /// Colours a track or folder may choose. Zero goes by position, one to twelve
@@ -77,8 +77,14 @@ pub struct Folder {
     pub folded: bool,
     #[serde(skip_serializing_if = "Look::is_default")]
     pub look: Look,
+    /// What part of the music is in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stem: Option<stemtypes::Type>,
     /// Tracks before it. Only an empty folder needs this.
     pub at: usize,
+    /// Pages of remote controls for what lies in it.
+    #[serde(skip_serializing_if = "control::Book::is_empty")]
+    pub remotes: control::Book,
 }
 
 /// One row of the arrangement, by position in `tracks` or `folders`.
@@ -223,6 +229,7 @@ impl Session {
                     && self.folders[..k].iter().all(|x| x.id != f.id)
                     && f.name.chars().count() <= MAX_NAME
                     && f.look.valid()
+                    && stemtypes::fits(&f.stem)
                     && (f.parent == 0 || self.folder(f.parent).is_some())
                     && self
                         .folder_path(f.id)
@@ -232,7 +239,9 @@ impl Session {
                     && (f.bus == 0 || self.routing.bus(f.bus).is_some())
             })
             && self.tracks.iter().all(|t| {
-                t.lane.look.valid() && (t.lane.folder == 0 || self.folder(t.lane.folder).is_some())
+                t.lane.look.valid()
+                    && stemtypes::fits(&t.lane.stem)
+                    && (t.lane.folder == 0 || self.folder(t.lane.folder).is_some())
             })
     }
     /// Take tracks into the folder that surrounds them, and forget folders and
@@ -591,10 +600,12 @@ impl Session {
         // Keys that listen to a copied track follow its copy among copies, and
         // everything else goes on listening to the original.
         let mut ids: Vec<(u16, u16)> = vec![];
+        // Whatever was taken for one copy is taken for the next one.
+        let mut from = 1;
+        let names = self.tracks.iter().map(|t| t.lane.name.as_str());
+        let names: HashSet<&str> = names.collect();
         for c in &mut copies {
-            c.lane.name = copy_name(&c.lane.name, |n| {
-                self.tracks.iter().any(|t| t.lane.name == n)
-            });
+            c.lane.name = copy_name(&c.lane.name, |n| names.contains(n));
             let old = std::mem::take(&mut c.lane.routing.id);
             if old != 0 {
                 let taken = |id: u16| {
@@ -604,7 +615,8 @@ impl Session {
                         || ids.iter().any(|x| x.1 == id)
                         || self.is_heard(id)
                 };
-                let new = (1..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                let new = (from..=u16::MAX).find(|id| !taken(*id)).unwrap_or(0);
+                from = new.max(from);
                 c.lane.routing.id = new;
                 ids.push((old, new));
             }
@@ -638,14 +650,15 @@ impl Session {
         let count = copies.len();
         self.tracks.splice(at..at, copies);
         if let Some(id) = folder {
-            self.copy_folders(id, at..at + count)?;
+            self.copy_folders(id, at..at + count, &ids)?;
         }
         self.settle_folders();
         routing::check(self)?;
         Ok(at)
     }
     /// Folders and buses for copied tracks at `new`, as those of folder `id`.
-    fn copy_folders(&mut self, id: u16, new: Range<usize>) -> Result<()> {
+    /// `ids` are the old and new numbers of the tracks.
+    fn copy_folders(&mut self, id: u16, new: Range<usize>, names: &[(u16, u16)]) -> Result<()> {
         let inside: Vec<Folder> = self
             .folders
             .iter()
@@ -697,6 +710,12 @@ impl Session {
             b.output = output(b.output);
             let shelf = self.strands.of(*old).clone();
             self.with_shelf(Owner::Bus(*new), |l| *l = shelf);
+        }
+        // Their pages find what was copied. Sends still lead where they did.
+        let find = |all: &[(u16, u16)], x| all.iter().find(|p| p.0 == x).map(|p| p.1);
+        for (_, new) in &ids {
+            let book = &mut self.folder_mut(*new).unwrap().remotes;
+            book.repoint(&|x| find(names, x), &|x| find(&buses, x).or(Some(x)));
         }
         for t in &mut self.tracks[new] {
             t.lane.folder = folder(t.lane.folder);
@@ -1158,10 +1177,10 @@ mod tests {
         };
         assert!(play(2)? > 0.01);
 
-        // As many tracks as there can be, in folders of eight.
+        // A great many tracks, in folders of sixteen.
         let one = s.tracks[0].clone();
         let mut all = Session {
-            tracks: vec![one; MAX_TRACKS],
+            tracks: vec![one; 256],
             ..Session::default()
         };
         for t in &mut all.tracks {

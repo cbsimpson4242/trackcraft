@@ -6,6 +6,7 @@ use super::*;
 use crate::audio::{
     automation::Param,
     instruments::{Act as Do, Curve, Event as Note, Host, Lane, Program, Wave},
+    modular::dsp::flush,
     modulation::{
         run::{Engine, Tap},
         voices::Guide,
@@ -386,6 +387,7 @@ impl Player {
                     velocity,
                     time: self.now,
                     curves: crate::audio::instruments::still(),
+                    carry: Default::default(),
                 };
                 self.tell(channel, id, act);
             }
@@ -531,7 +533,7 @@ impl Player {
         }
         let now = self.level.get_or_insert(level);
         for (now, to) in now.iter_mut().zip(level) {
-            *now += (to - *now) * 0.002;
+            *now = flush(*now + (to - *now) * 0.002);
         }
         [x[0] * now[0], x[1] * now[1]]
     }

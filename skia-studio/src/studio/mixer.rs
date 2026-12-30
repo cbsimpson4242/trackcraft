@@ -14,7 +14,8 @@ use crate::audio::{
     levels::Loud,
     routing::{self, Bus, Master, Output, Send, Side, MAX_SENDS},
 };
-use session::{folders::Row, rig::Way as Path};
+use session::{folders::Row, rig::Way as Path, stemtypes::Type};
+use std::collections::{HashMap, HashSet};
 
 /// What a strip is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub enum Lane {
     /// By position, with the identifier of its bus or zero.
     Folder(usize, u16),
     Bus(u16),
+    /// Everything of a stem type, by its place in the stems view.
+    Stem(u16),
 }
 /// Parts of the mixer. Strips count from the first one, seen or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,11 +45,14 @@ pub enum Part {
     Output(u16),
     Group(u16),
     /// A send by its place, and the row that adds one.
-    Send(u16, u8),
+    Send(u16, u16),
     AddSend(u16),
     /// An insert: its name opens it, its lamp switches it.
-    Insert(u16, u8),
-    Power(u16, u8),
+    Insert(u16, u16),
+    Power(u16, u16),
+    /// The row that says how many are out of sight, of the sends or else of the
+    /// inserts, and the one that a click there goes to.
+    More(u16, bool, u16),
     Fold(u16),
     /// The clip mark of a strip. The master is one past the last.
     Clip(u16),
@@ -56,6 +62,8 @@ pub enum Part {
     Device(bool),
     Master,
     Bar,
+    /// Turns the stems view on and off.
+    Stems,
 }
 /// Kinds of insert, in the order the signal takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,16 +111,18 @@ pub struct Strip {
     /// Bus, name, level, and whether it is taken before the fader.
     pub sends: Vec<(u16, String, f32, bool)>,
     pub inserts: Vec<Insert>,
+    /// What part of the music it is, and whether that is its own mark.
+    pub stem: Option<(Type, bool)>,
 }
 impl Strip {
     /// It has a fader. A folder without a bus only holds its tracks together.
     pub fn sounds(&self) -> bool {
-        !matches!(self.lane, Lane::Folder(_, 0))
+        !matches!(self.lane, Lane::Folder(_, 0) | Lane::Stem(stemview::REST))
     }
     fn bus(&self) -> Option<u16> {
         match self.lane {
             Lane::Folder(_, id) | Lane::Bus(id) => Some(id).filter(|id| *id != 0),
-            Lane::Track(_) => None,
+            Lane::Track(_) | Lane::Stem(_) => None,
         }
     }
 }
@@ -130,7 +140,7 @@ pub struct Level {
     pub load: f32,
 }
 impl Level {
-    fn hear(&mut self, peak: f32, rms: f32, fall: f32, now: Instant) {
+    pub(super) fn hear(&mut self, peak: f32, rms: f32, fall: f32, now: Instant) {
         self.peak = (self.peak * fall).max(peak);
         self.rms = if rms > 0. { rms } else { self.rms * fall };
         if peak >= self.hold {
@@ -202,6 +212,7 @@ pub struct Mixer {
     pub master: Level,
     pub loud: Loud,
     grab: Option<Grab>,
+    pub stems: stemview::View,
 }
 struct Grab {
     part: Part,
@@ -211,7 +222,7 @@ struct Grab {
     base: Revision,
     changed: bool,
     /// An insert on its way to another place, and where that is.
-    over: Option<u8>,
+    over: Option<u16>,
     /// When the engine may get another graph.
     next: Option<Instant>,
 }
@@ -223,10 +234,16 @@ impl Mixer {
                 let b = self.buses.iter().find(|b| b.0 == id);
                 b.map_or(Level::default(), |b| b.1)
             }
+            Lane::Stem(k) => self.stems.level(k),
         }
     }
+    /// A pan or a send is held.
+    pub fn turns(&self) -> bool {
+        let g = self.grab.as_ref();
+        g.is_some_and(|g| matches!(g.part, Part::Pan(_) | Part::Send(..) | Part::Desk(_)))
+    }
     /// The insert that is dragged, and the place it would take.
-    pub fn carried(&self) -> Option<(u16, u8, u8)> {
+    pub fn carried(&self) -> Option<(u16, u16, u16)> {
         let g = self.grab.as_ref()?;
         match (g.part, g.over) {
             (Part::Insert(n, k), Some(to)) => Some((n, k, to)),
@@ -298,10 +315,13 @@ impl Studio {
     /// Put the list of strips together again.
     pub(super) fn mixer_refresh(&mut self) {
         let s = &self.now.session;
+        // Thousands of sends look for their buses here.
+        let names = s.routing.buses.iter().map(|b| (b.id, &b.name));
+        let names: HashMap<u16, &String> = names.collect();
         let sends = |list: &[Send]| -> Vec<(u16, String, f32, bool)> {
             let one = |x: &Send| {
-                let b = s.routing.bus(x.bus)?;
-                Some((x.bus, b.name.clone(), x.level, x.pre))
+                let name = *names.get(&x.bus)?;
+                Some((x.bus, name.clone(), x.level, x.pre))
             };
             list.iter().filter_map(one).collect()
         };
@@ -328,6 +348,7 @@ impl Studio {
                 nested(&mut inserts, &b.effects, rows);
                 inserts
             },
+            stem: None,
         };
         let mut strips: Vec<Strip> = vec![];
         for l in &self.arrange.rows {
@@ -387,12 +408,13 @@ impl Studio {
                         comment: l_.comment.clone(),
                         output: self.output_name(l_.routing.output),
                         group: match (l_.bus, l_.duck) {
-                            (true, _) => format!("Group {}", l_.group as u16 + 1),
-                            (_, true) => format!("Ducks {}", l_.group as u16 + 1),
+                            (true, _) => format!("Group {}", l_.group + 1),
+                            (_, true) => format!("Ducks {}", l_.group + 1),
                             _ => String::new(),
                         },
                         sends: sends(&l_.routing.sends),
                         inserts,
+                        stem: None,
                     });
                 }
                 Row::Folder(k) => {
@@ -405,11 +427,28 @@ impl Studio {
                 }
             }
         }
+        let folders: HashSet<u16> = s.folders.iter().map(|f| f.bus).collect();
         for b in &s.routing.buses {
-            if !s.folders.iter().any(|f| f.bus == b.id) {
+            if !folders.contains(&b.id) {
                 strips.push(bus(b, Lane::Bus(b.id), 0, None, &b.name));
             }
         }
+        if s.typed() {
+            let types = s.types();
+            for x in &mut strips {
+                let (now, own) = match x.lane {
+                    Lane::Track(i) => (&types.tracks[i], s.tracks[i].lane.stem.is_some()),
+                    Lane::Folder(k, _) => (&types.folders[k], s.folders[k].stem.is_some()),
+                    Lane::Bus(id) => match s.routing.index(id) {
+                        Some(k) => (&types.buses[k], s.routing.buses[k].stem.is_some()),
+                        None => continue,
+                    },
+                    Lane::Stem(_) => continue,
+                };
+                x.stem = now.clone().map(|t| (t, own));
+            }
+        }
+        self.stem_strips(&mut strips);
         let m = &mut self.mixer;
         m.strips = strips;
         // As many as were drawn last.
@@ -419,7 +458,8 @@ impl Studio {
             m.shown = n;
         }
         m.at = m.at.min(m.strips.len());
-        m.left = m.left.min(m.strips.len().saturating_sub(m.shown.max(1)));
+        m.left = m.left.min(m.count().saturating_sub(m.shown.max(1)));
+        self.stem_focus();
         // The selected track and the strip with the focus are one thing.
         let here = self.mixer_row();
         let m = &mut self.mixer;
@@ -427,7 +467,8 @@ impl Studio {
         let row = m.strips.get(m.at).map(|s| s.lane);
         let on_row = matches!(row, Some(Lane::Track(_) | Lane::Folder(..)));
         if (on_row || moved) && row != Some(here) {
-            if let Some(n) = m.strips.iter().position(|s| s.lane == here) {
+            let n = m.strips.iter().position(|s| s.lane == here);
+            if let Some(n) = n.filter(|n| m.place(*n).is_some()) {
                 m.at = n;
                 self.mixer_reveal();
             }
@@ -443,8 +484,8 @@ impl Studio {
     fn mixer_reveal(&mut self) {
         let m = &mut self.mixer;
         let shown = m.shown.max(1);
-        if m.at < m.strips.len() {
-            m.left = m.left.min(m.at).max((m.at + 1).saturating_sub(shown));
+        if let Some(at) = m.place(m.at).filter(|_| m.at < m.strips.len()) {
+            m.left = m.left.min(at).max((at + 1).saturating_sub(shown));
         }
     }
     /// The mixer is on show, in the panel or in the whole window.
@@ -467,10 +508,10 @@ impl Studio {
         }
         let old = std::mem::take(&mut self.mixer.buses);
         for (i, b) in s.routing.buses.iter().enumerate() {
-            let mut l = old
-                .iter()
-                .find(|x| x.0 == b.id)
-                .map_or(Level::default(), |x| x.1);
+            // Nearly always it is still in its place.
+            let there = old.get(i).filter(|x| x.0 == b.id);
+            let was = there.or_else(|| old.iter().find(|x| x.0 == b.id));
+            let mut l = was.map_or(Level::default(), |x| x.1);
             let peak = play.map_or(0., |p| {
                 let [a, b, _] = p.routing().bus(i);
                 a.max(b)
@@ -485,6 +526,7 @@ impl Studio {
         if let Some(p) = play {
             self.mixer.loud = p.levels().loud();
         }
+        self.stem_tick(fall, now);
     }
     /// Something in the mixer still moves by itself.
     pub(super) fn mixer_active(&self) -> bool {
@@ -532,19 +574,26 @@ impl Studio {
         let Some(strip) = self.mixer.strips.get(self.mixer.at) else {
             return Some(Owner::PROJECT);
         };
+        // The fader of a stem type belongs to the project.
         match strip.lane {
             Lane::Track(i) => Some(Owner::Track(i)),
             Lane::Folder(_, 0) => None,
             Lane::Folder(_, id) | Lane::Bus(id) => Some(Owner::Bus(id)),
+            Lane::Stem(_) => Some(Owner::PROJECT),
         }
     }
     /// The parameter that a part of the mixer sets.
     pub(super) fn mixer_param(&self, part: Part) -> Option<(Owner, Param)> {
         let owner = |n: u16| match self.mixer.strips.get(n as usize)?.lane {
             Lane::Track(i) => Some(Owner::Track(i)),
-            Lane::Folder(_, 0) => None,
+            Lane::Folder(_, 0) | Lane::Stem(_) => None,
             Lane::Folder(_, id) | Lane::Bus(id) => Some(Owner::Bus(id)),
         };
+        if let Part::Volume(n) = part {
+            if let Lane::Stem(k) = self.mixer.strips.get(n as usize)?.lane {
+                return self.stem_fader(k);
+            }
+        }
         Some(match part {
             Part::Volume(n) => (owner(n)?, Param::Volume),
             Part::Pan(n) => (owner(n)?, Param::Balance),
@@ -563,7 +612,7 @@ impl Studio {
         self.mixer_param(match self.mixer.spot {
             Spot::Volume => Part::Volume(n),
             Spot::Pan => Part::Pan(n),
-            Spot::Send(k) => Part::Send(n, k as u8),
+            Spot::Send(k) => Part::Send(n, k as u16),
             Spot::Desk(k) if self.mixer.at == self.mixer.strips.len() => Part::Desk(k as u8),
             _ => return None,
         })
@@ -609,6 +658,7 @@ impl Studio {
             | Part::AddSend(n)
             | Part::Insert(n, _)
             | Part::Power(n, _)
+            | Part::More(n, ..)
             | Part::Fold(n) => Some(n),
             _ => None,
         };
@@ -624,8 +674,10 @@ impl Studio {
             Part::Pan(_) => Some(Spot::Pan),
             Part::Output(_) => Some(Spot::Output),
             Part::Group(_) => Some(Spot::Group),
-            Part::Send(_, k) => Some(Spot::Send(k as usize)),
-            Part::Insert(_, k) | Part::Power(_, k) => Some(Spot::Insert(k as usize)),
+            Part::Send(_, k) | Part::More(_, true, k) => Some(Spot::Send(k as usize)),
+            Part::Insert(_, k) | Part::Power(_, k) | Part::More(_, _, k) => {
+                Some(Spot::Insert(k as usize))
+            }
             Part::Desk(k) => Some(Spot::Desk(k as usize)),
             Part::Law => Some(Spot::Law),
             _ => None,
@@ -635,6 +687,7 @@ impl Studio {
         match part {
             Part::Select(n) if twice => return self.mixer_name(n as usize),
             Part::Select(_) => {}
+            Part::More(..) => self.mixer_say(),
             Part::Volume(_) | Part::Pan(_) | Part::Send(..) | Part::Desk(_) if twice => {
                 return self.mixer_reset()
             }
@@ -681,6 +734,7 @@ impl Studio {
             Part::Loud => self.clear_marks(false, true),
             Part::Device(input) => return self.device_step(input, 1),
             Part::Master => self.mixer.at = self.mixer.strips.len(),
+            Part::Stems => return self.stems_view(),
         }
         Ok(())
     }
@@ -710,9 +764,9 @@ impl Studio {
             let bar = Action::Strip(Part::Bar);
             if let Some(h) = self.hits.iter().find(|h| h.action == bar) {
                 let m = &mut self.mixer;
-                let all = m.strips.len().max(1) as f32;
+                let all = m.count().max(1) as f32;
                 let mid = (x - h.x) / h.w.max(1.) * all - m.shown as f32 / 2.;
-                let last = m.strips.len().saturating_sub(m.shown.max(1));
+                let last = m.count().saturating_sub(m.shown.max(1));
                 m.left = (mid.round().max(0.) as usize).min(last);
             }
             return true;
@@ -755,6 +809,7 @@ impl Studio {
             self.update_mix();
             self.status = match part {
                 Part::Desk(_) => self.desk_says(&param),
+                _ if matches!(param, Param::Trim(_)) => self.desk_says(&param),
                 _ => std::mem::take(&mut self.status),
             };
             return true;
@@ -788,7 +843,8 @@ impl Studio {
             return Ok(true);
         }
         if g.changed {
-            let tracks = matches!(self.strip_lane(g.part), Some(Lane::Track(_)));
+            let lane = self.strip_lane(g.part);
+            let tracks = matches!(lane, Some(Lane::Track(_) | Lane::Stem(_)));
             let fader = matches!(g.part, Part::Volume(_) | Part::Pan(_));
             self.commit(g.base);
             if tracks && fader || matches!(g.part, Part::Desk(_)) {
@@ -852,7 +908,7 @@ impl Studio {
     }
     pub(super) fn mixer_wheel(&mut self, across: f32, up: f32) {
         let m = &mut self.mixer;
-        let last = m.strips.len().saturating_sub(m.shown.max(1)) as i64;
+        let last = m.count().saturating_sub(m.shown.max(1)) as i64;
         let by = across - up;
         m.left = (m.left as i64 + by.round() as i64).clamp(0, last) as usize;
     }
@@ -862,7 +918,7 @@ impl Studio {
     fn spots(&self) -> Vec<Spot> {
         let mut all = vec![Spot::Volume];
         if let Some(s) = self.mixer.strips.get(self.mixer.at) {
-            if s.sounds() {
+            if s.sounds() && !matches!(s.lane, Lane::Stem(_)) {
                 all.extend([Spot::Pan, Spot::Output]);
                 if matches!(s.lane, Lane::Track(_)) {
                     all.push(Spot::Group);
@@ -897,6 +953,10 @@ impl Studio {
             false => format!("{:.1} dB", 20. * g.log10() + 0.),
         };
         let what = match m.spot {
+            _ if matches!(s.lane, Lane::Stem(stemview::REST)) => String::new(),
+            Spot::Volume if matches!(s.lane, Lane::Stem(_)) => {
+                format!("Trim {}", stemview::told(s.gain as f32))
+            }
             Spot::Volume => format!("Volume {}", db(s.gain)),
             Spot::Pan => format!("Pan {:.0}", s.pan * 100.),
             Spot::Output => format!("Output {}", s.output),
@@ -948,17 +1008,22 @@ impl Studio {
             let level = level || self.desk_ahead(k) || matches!(k, Key::Rest | Key::RestStrip);
             ensure!(!self.live.running || level, commands::LIVE);
         }
+        if self.stem_strip_do(k)? {
+            return Ok(());
+        }
         match k {
             Key::Strip(d) => {
-                let last = self.mixer.strips.len() as i64;
-                let to = (n as i64 + d as i64).clamp(0, last) as usize;
+                let (m, last) = (&self.mixer, self.mixer.count() as i64);
+                let at = m.place(n).unwrap_or(0) as i64;
+                let to = m.strip_at((at + d as i64).clamp(0, last) as usize);
                 self.mixer_select(to)?;
                 if !self.spots().contains(&self.mixer.spot) {
                     self.mixer.spot = Spot::Volume;
                 }
             }
             Key::Edge(end) => {
-                let to = if end { self.mixer.strips.len() } else { 0 };
+                let to = if end { self.mixer.count() } else { 0 };
+                let to = self.mixer.strip_at(to);
                 self.mixer_select(to)?;
             }
             Key::Spot(d) => {
@@ -1222,6 +1287,7 @@ impl Studio {
                 };
                 self.open_bus_device(id, at)?;
             }
+            (Lane::Stem(_), _) => anyhow::bail!("A stem type has no inserts of its own"),
         }
         self.status = "Insert opened   •   2 returns to the mixer".into();
         Ok(())
@@ -1303,7 +1369,7 @@ impl Studio {
                 auto::write(&mut self.now.session, owner, &param, next)?;
                 self.commit(base);
                 match (lane, self.mixer.spot) {
-                    (Lane::Track(_), Spot::Volume | Spot::Pan) => self.update_mix(),
+                    (Lane::Track(_) | Lane::Stem(_), Spot::Volume | Spot::Pan) => self.update_mix(),
                     _ => self.rebuild()?,
                 }
                 Ok(())
@@ -1323,6 +1389,7 @@ impl Studio {
                         Ok(())
                     })
                 }
+                Lane::Stem(_) => anyhow::bail!("A stem type has no output of its own"),
             },
             Spot::Group => {
                 ensure!(matches!(lane, Lane::Track(_)), "Only tracks have groups");
@@ -1373,6 +1440,7 @@ impl Studio {
                 self.enter(entry::What::Bus(id), "Name of this bus", name, "");
                 Ok(())
             }
+            Lane::Stem(_) => self.mixer_do(Key::Fold),
             _ => self.rename_row(),
         }
     }
@@ -1400,6 +1468,9 @@ impl Studio {
         let level = level || self.desk_ahead(k) || matches!(k, Key::Rest | Key::RestStrip);
         if self.live.running && !views && !level {
             return Some(commands::LIVE);
+        }
+        if m.group(m.at).is_some() {
+            return self.stem_strip_refusal(k);
         }
         let insert = matches!(m.spot, Spot::Insert(_));
         let own = matches!(
@@ -1446,6 +1517,7 @@ fn sends_mut(s: &mut Session, lane: Lane) -> Result<&mut Vec<Send>> {
             let b = s.routing.buses.iter_mut().find(|b| b.id == id);
             Ok(&mut b.context("This folder has no bus")?.sends)
         }
+        Lane::Stem(_) => anyhow::bail!("A stem type has no sends of its own"),
     }
 }
 /// Feed the next bus that nothing keeps from being fed, or a new return.
@@ -1458,23 +1530,22 @@ fn add_send(s: &mut Session, lane: Lane) -> Result<()> {
     ids.sort_by_key(|id| folders.contains(id));
     let own = match lane {
         Lane::Folder(_, id) | Lane::Bus(id) => id,
-        Lane::Track(_) => 0,
+        Lane::Track(_) | Lane::Stem(_) => 0,
     };
     for bus in ids {
         if old.contains(&bus) || bus == own || folders.contains(&bus) {
             continue;
         }
-        let mut trial = s.clone();
         let send = Send {
             bus,
             level: 0.5,
             pre: false,
         };
-        sends_mut(&mut trial, lane)?.push(send);
-        if routing::check(&trial).is_ok() {
-            *s = trial;
+        sends_mut(s, lane)?.push(send);
+        if routing::check(s).is_ok() {
             return Ok(());
         }
+        sends_mut(s, lane)?.pop();
     }
     let n = s.routing.buses.len() + 1;
     let bus = s.routing.add(&format!("Return {n}"))?;
@@ -1510,9 +1581,13 @@ fn rack_of(s: &mut Session, lane: Lane) -> Result<Rack<'_>> {
             let b = s.routing.buses.iter_mut().find(|b| b.id == id);
             Ok((&mut b.context("This folder has no bus")?.effects, None))
         }
+        Lane::Stem(_) => anyhow::bail!("A stem type has no inserts of its own"),
     }
 }
 
 #[cfg(test)]
 #[path = "mixer_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "size_tests.rs"]
+mod size_tests;

@@ -13,9 +13,9 @@ use crate::{
     session::{
         edits::Cut,
         elastic::{Edit, Warp, MAX_CENTS, MAX_FORMANT},
-        events::{onsets_of, Cross, Mark, Onset, Op, SENSE},
+        events::{onsets_of, Cross, Knob, Mark, Onset, Op, SENSE},
         level::MAX_GAIN,
-        stretch::{Mode, Progress, GLIDE, THROAT},
+        stretch::{Progress, GLIDE, THROAT},
         takes::Place,
         Clip as Audio,
     },
@@ -26,8 +26,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "events/acts.rs"]
+mod acts;
+pub use acts::{on_slices, rate_name, Act, Side};
+#[path = "events/fingers.rs"]
+mod fingers;
 #[path = "events/pointer.rs"]
 mod pointer;
+pub(super) use pointer::strokes;
 pub use pointer::{fade_len, Stage, Zone, GRIP};
 #[cfg(test)]
 #[path = "events/tests.rs"]
@@ -99,6 +105,8 @@ pub enum Dial {
     Sense,
     Strength,
     Cross,
+    /// A value of their operators.
+    Act(Act),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -122,6 +130,12 @@ pub enum Key {
     Auto,
     Shape(i8),
     Copy,
+    /// What the panel beside the events shows.
+    Panel(i8),
+    /// The pass of the recurrence that `Turn` is about.
+    Pass(i8),
+    /// Operators that slices get.
+    OnSlices(i8),
     // Steps that go on while the key is held.
     /// By the grid, or finely.
     Move(i8, bool),
@@ -163,6 +177,14 @@ pub enum Key {
     Kit,
     Sampler,
     Bounce,
+    /// When events play, and one pass of their recurrence, or the chosen one.
+    When(i8),
+    Turn(Option<u8>),
+    Plain,
+    Reseed,
+    /// All that the clip plays, or the marked stretch of time.
+    WriteOut(bool),
+    Fills(i8),
 }
 impl Key {
     pub fn views(self) -> bool {
@@ -186,6 +208,9 @@ impl Key {
                 | Self::Auto
                 | Self::Shape(_)
                 | Self::Copy
+                | Self::Panel(_)
+                | Self::Pass(_)
+                | Self::OnSlices(_)
                 | Self::Dial(Dial::Strength | Dial::Cross, ..)
         )
     }
@@ -231,7 +256,7 @@ pub enum Part {
 }
 
 /// Edits one after the other, each of some events by number.
-type Steps = Vec<(Vec<usize>, Op)>;
+pub(super) type Steps = Vec<(Vec<usize>, Op)>;
 /// A point curve that is being drawn: the event, and where it goes.
 pub struct Draft {
     pub event: usize,
@@ -266,6 +291,10 @@ pub struct Events {
     /// A split makes a crossfade.
     pub auto: bool,
     pub help: bool,
+    pub panel: Side,
+    /// Marked pass of the recurrence, and what slices get.
+    pub pass: u8,
+    pub slices: u8,
     /// The curve or the edge that is on its way.
     pub draft: Option<Draft>,
     pub ghost: Option<(u64, u64)>,
@@ -434,6 +463,9 @@ impl Studio {
             && self.events.focus
             && self.events_clip().is_some_and(|c| c.reel.is_some())
     }
+    pub(super) fn events_help_off(&mut self) {
+        self.events.help = false;
+    }
     pub fn event_desk(&self) -> &Events {
         &self.events
     }
@@ -504,7 +536,7 @@ impl Studio {
     }
     /// The place that keys are about, as a content frame: the cursor of the
     /// editor, or the playhead for events in the arrangement.
-    fn events_cursor(&self, s: &Scene) -> u64 {
+    pub(super) fn events_cursor(&self, s: &Scene) -> u64 {
         let at = match self.events_focused() {
             true => self.cursor as i64 - s.zero(),
             false => s.c.offset as i64 + self.wave.cursor.round() as i64,
@@ -512,7 +544,7 @@ impl Studio {
         at.max(0) as u64
     }
     /// Content frames in the first round of a loop.
-    fn events_fold(s: &Scene, at: u64) -> u64 {
+    pub(super) fn events_fold(s: &Scene, at: u64) -> u64 {
         s.c.reel.as_ref().map_or(at, |r| r.fold(at))
     }
     /// The next or last grid line from a content frame.
@@ -536,13 +568,24 @@ impl Studio {
         (on - s.zero()).max(0) as u64
     }
     /// A content frame on the grid, unless that is off or Alt is held.
-    fn events_snap(&self, s: &Scene, at: f64) -> i64 {
+    pub(super) fn events_snap(&self, s: &Scene, at: f64) -> i64 {
         let song = s.zero() as f64 + at;
         if !self.snap || self.midi.roll.mods.alt || song < 0. {
             return at.round() as i64;
         }
-        let beats = self.wave.grid_beats();
-        self.now.session.grid_line(song, beats) as i64 - s.zero()
+        let line = self.now.session.step_line(song, self.wave_grid());
+        let area = self.wave_area();
+        let per = self.wave.span.max(256.) / area.w.max(1.) as f64;
+        self.held_in(song, line, per) as i64 - s.zero()
+    }
+    /// The same for something that is dragged there from another frame.
+    fn events_from(&self, s: &Scene, from: u64, at: f64) -> i64 {
+        let song = s.zero() + from as i64;
+        if !self.snap_settings().relative || !self.snap || self.midi.roll.mods.alt || song < 0 {
+            return self.events_snap(s, at);
+        }
+        let to = s.zero() as f64 + at;
+        self.now.session.step_from(song as u64, to, self.wave_grid()) as i64 - s.zero()
     }
     pub(super) fn events_tick(&mut self) -> Result<()> {
         if let Some(picks) = self.events.coming.lock().ok().and_then(|mut c| c.take()) {
@@ -685,8 +728,9 @@ impl Studio {
     }
     /// Edit as one undo step: at once if that needs no audio to be read or
     /// written, and otherwise away from the window.
-    fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
+    pub(super) fn events_run(&mut self, steps: Steps, doing: &'static str, done: String) -> Result<()> {
         let (track, place) = self.events_host().context("Select an audio clip first")?;
+        let warps = steps.iter().filter(|s| matches!(s.1, Op::Warp(_))).count();
         if !self.wave.working() && steps.iter().all(|s| light(&s.1)) {
             self.editable()?;
             self.finish_write();
@@ -719,6 +763,9 @@ impl Studio {
             return self.events_tick();
         }
         let coming = self.events.coming.clone();
+        // Stretching makes no events and ends none, so those that had nothing to
+        // change stay chosen as well.
+        let kept = (warps == steps.len() && warps > 1).then(|| self.events.picks.clone());
         self.wave_submit(clip::Task {
             work: Box::new(move |s, progress| {
                 let mut new = s.clone();
@@ -747,7 +794,7 @@ impl Studio {
                     now.lane.slots = new.lane.slots;
                     now.lane.has_appended_audio = new.lane.has_appended_audio;
                     if let Ok(mut c) = coming.lock() {
-                        *c = Some(chosen);
+                        *c = Some(kept.filter(|k| !k.is_empty()).unwrap_or(chosen));
                     }
                     Ok(())
                 }))
@@ -787,6 +834,7 @@ impl Studio {
         doing: &'static str,
         done: String,
     ) -> Result<()> {
+        ensure!(!self.carried_desk().learning(), stretch::AHEAD);
         let s = self.events_scene()?;
         let some = self.events_shown() || self.events_focused();
         let all = s.events().len();
@@ -818,7 +866,7 @@ impl Studio {
         let k = self.events.picks.first().copied().unwrap_or(0);
         let e = s.events().get(k).context("This clip has no events")?;
         let start = (s.zero() + e.start as i64).max(0) as u64;
-        Ok((start, Warp::of(e)?, e.elastic.is_some()))
+        Ok((start, self.now.session.warp_of(e)?, e.elastic.is_some()))
     }
 
     /// What turning a value by some steps means. Nothing to do yet if the audio
@@ -858,6 +906,7 @@ impl Studio {
                 self.events.picks = picks;
             }
             Dial::Pitch | Dial::Formant => {
+                ensure!(!self.carried_desk().learning(), stretch::AHEAD);
                 let by = cents(steps * 0.5);
                 let to = |e: &Audio| {
                     let w = Warp::of(e)?;
@@ -897,6 +946,13 @@ impl Studio {
                 let to = at.unwrap_or(0) as i32 + steps.round() as i32;
                 self.events.cross.len = CROSSES[to.clamp(0, CROSSES.len() as i32 - 1) as usize];
                 self.status = format!("Crossfades take {}", self.events_cross_text());
+            }
+            Dial::Act(a) => {
+                let all = groups(&picks, &old, |e| Ok(a.turned(e.acts(), steps)))?;
+                self.status = a.say(&a.turned(first()?.acts(), steps));
+                let all = all.into_iter().map(|(o, k)| (k, Op::Act(o)));
+                self.events_live(base, &all.collect())?;
+                self.events.picks = picks;
             }
         }
         Ok(())
@@ -971,11 +1027,18 @@ impl Studio {
             }
             Key::Option(_) => {
                 let e = own.picks.first().and_then(|k| events.get(*k));
-                let mode = e.and_then(|e| Warp::of(e).ok()).map(|w| w.style().mode);
-                (!matches!(mode, Some(Mode::Stretch | Mode::Slice)))
-                    .then_some("Formants need Stretch mode, gap filling needs Slice")
+                let w = e.and_then(|e| self.now.session.warp_of(e).ok());
+                let own = w.and_then(|w| stretch::Setting::main(w.style().mode));
+                own.is_none().then_some(stretch::NO_OPTION)
             }
-            Key::Move(..)
+            Key::Reseed | Key::WriteOut(false) if !s.c.acting() => {
+                Some("No event of this clip has operators")
+            }
+            Key::WriteOut(true) => self.events_stretch_refusal(),
+            Key::Plain if !self.events_acting(&s) => Some("These events have no operators"),
+            Key::When(_)
+            | Key::Turn(_)
+            | Key::Move(..)
             | Key::Trim(..)
             | Key::Slide(_)
             | Key::Fade(..)
@@ -1100,6 +1163,7 @@ impl Studio {
                     Dial::Sense | Dial::Strength => so_far as f32 / 2.,
                     Dial::Pan => so_far as f32 / 4.,
                     Dial::Cross => so_far as f32 / 10.,
+                    Dial::Act(a) => a.steps(so_far),
                 };
                 self.events_dial(dial, base, steps)?;
             }
@@ -1275,7 +1339,7 @@ impl Studio {
         );
     }
     /// Choose one event and show it.
-    fn events_choose(&mut self, picks: Vec<usize>, shown: usize) {
+    pub(super) fn events_choose(&mut self, picks: Vec<usize>, shown: usize) {
         self.events.picks = picks;
         self.events.point = None;
         self.events.mark = None;
@@ -1411,9 +1475,11 @@ impl Studio {
             }
             Key::Grid(d) => {
                 self.wave.grid_step(turn(d));
+                self.snap_follow((self.wave.grid_beats() * session::PPQ as f64).round() as u32);
                 self.status = format!("Grid {}", self.wave.grid_name());
             }
             Key::Zoom(d) => {
+                self.view_keep(tools::Editor::Audio, true);
                 let at = self.wave.cursor;
                 self.wave.zoom(1.5f64.powi(-turn(d)), at, s.limits());
             }
@@ -1422,7 +1488,10 @@ impl Studio {
                 self.wave.whole = false;
                 self.wave.clamp(s.limits());
             }
-            Key::Whole => self.wave.whole = true,
+            Key::Whole => {
+                self.view_keep(tools::Editor::Audio, false);
+                self.wave.whole = true;
+            }
             Key::Help => self.events.help = !self.events.help,
             Key::Locate => {
                 let to = (s.zero() + cursor as i64).max(0) as u64;
@@ -1475,7 +1544,10 @@ impl Studio {
                     clip::Slices::Markers => Cut::Markers,
                     clip::Slices::Grid => Cut::Grid(self.wave.grid_beats()),
                 };
-                let op = Op::Slice(cut, self.events_auto());
+                let op = match on_slices(self.events.slices).1 {
+                    o if o.is_default() => Op::Slice(cut, self.events_auto()),
+                    o => Op::Slices(cut, self.events_auto(), o),
+                };
                 return self.events_op(true, op, "Slicing", "Sliced inside the clip");
             }
             Key::Join => return self.events_op(false, Op::Join, "Joining", "Events joined"),
@@ -1560,21 +1632,19 @@ impl Studio {
                 return self.events_run(vec![(picks, op)], "Fading", done);
             }
             Key::Mode(d) => {
+                ensure!(!self.carried_desk().learning(), stretch::AHEAD);
                 let picks = self.events_picked(&s, false)?;
-                let w = Warp::of(&s.events()[picks[0]])?;
+                let w = self.now.session.warp_of(&s.events()[picks[0]])?;
                 let mode = w.style().mode.step(turn(d));
                 let op = Op::Warp(vec![Edit::Mode(mode)]);
                 let done = format!("Mode: {}", mode.name());
                 return self.events_run(vec![(picks, op)], "Stretching", done);
             }
             Key::Option(d) => {
-                let style = self.events_map()?.1.style();
-                let edit = match style.mode {
-                    Mode::Slice => Edit::Tail(style.tail.step(turn(d))),
-                    _ => Edit::Formants(!style.formants),
-                };
+                ensure!(!self.carried_desk().learning(), stretch::AHEAD);
+                let (edit, says) = stretch::option_edit(&self.events_map()?.1, turn(d))?;
                 let op = Op::Warp(vec![edit]);
-                return self.events_op(false, op, "Stretching", "Option changed");
+                return self.events_op(false, op, "Stretching", says);
             }
             Key::Color(d) => {
                 let picks = self.events_picked(&s, false)?;
@@ -1645,6 +1715,15 @@ impl Studio {
                 let label = if on { "Clip loop off" } else { "Loop what the clip shows" };
                 self.arrange_change(label, |s| s.loop_clips(&[(i, j)], what))?;
             }
+            Key::Panel(_)
+            | Key::Pass(_)
+            | Key::OnSlices(_)
+            | Key::When(_)
+            | Key::Turn(_)
+            | Key::Plain
+            | Key::Reseed
+            | Key::WriteOut(_)
+            | Key::Fills(_) => return self.events_act(k, &s),
             Key::Kit | Key::Sampler => return self.wave_kit_of(Cut::Events, k == Key::Sampler),
             Key::Bounce => return self.wave_consolidate(),
             // These are held, and never get here.
@@ -1786,6 +1865,7 @@ fn light(op: &Op) -> bool {
             | Op::Delete { .. }
             | Op::SetGain(_)
             | Op::Pan(_)
+            | Op::Each(Knob::Gain | Knob::Pan | Knob::FadeIn | Knob::FadeOut, _)
             | Op::Mute(_)
             | Op::Swap
             | Op::Shift(_)
@@ -1795,6 +1875,9 @@ fn light(op: &Op) -> bool {
             | Op::Curve(..)
             | Op::Name(_)
             | Op::Color(_)
+            | Op::Act(_)
+            | Op::Carry(_)
+            | Op::Reseed
     )
 }
 fn is_event(d: &Drag) -> bool {

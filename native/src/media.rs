@@ -184,11 +184,15 @@ impl FrameSource for Decoder {
 
 // ------------------------------------------------------------ encoders
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct EncodeOptions {
     pub bits: u32,
     pub mp3_bitrate: Option<u32>,
     pub quality: Option<String>,
+    /// In place of the usual codec of the container.
+    pub codec: Option<&'static str>,
+    /// More options for the file, such as tags, one argument each.
+    pub extra: Vec<String>,
 }
 
 pub fn container_for(path: &Path) -> Result<(&'static str, Vec<&'static str>)> {
@@ -215,7 +219,10 @@ pub struct Encoder {
 impl Encoder {
     pub fn start(dest_format_from: &Path, write_to: &Path, rate: u32, channels: usize, opt: &EncodeOptions, log: Option<PathBuf>) -> Result<Encoder> {
         let ffmpeg = tool("ffmpeg")?;
-        let (fmt, codec) = container_for(dest_format_from)?;
+        let (fmt, mut codec) = container_for(dest_format_from)?;
+        if let Some(name) = opt.codec {
+            codec = vec!["-c:a", name];
+        }
         let mut a: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "f32le"].iter().map(os).collect();
         a.extend([os("-ar"), os(rate.to_string()), os("-ac"), os(channels.to_string()), os("-i"), os("pipe:0")]);
         a.extend(codec.iter().map(os));
@@ -242,6 +249,7 @@ impl Encoder {
             "aiff" => a.extend([os("-c:a"), os(if opt.bits > 16 { "pcm_s24be" } else { "pcm_s16be" })]),
             _ => {}
         }
+        a.extend(opt.extra.iter().map(os));
         a.extend([os("-f"), os(fmt), os("-y"), ffmpeg_path(write_to)?]);
         let label = format!("ffmpeg {fmt} encoder");
         let mut proc = Proc::spawn(&ffmpeg, &a, Stdio::piped(), Stdio::null(), log, &label)?;

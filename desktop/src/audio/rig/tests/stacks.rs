@@ -164,10 +164,10 @@ fn notes_of_a_plugin_in_a_container_move_by_themselves() -> Result<()> {
                 let there = way.path();
                 let to = automation::list(s, T).into_iter().find(|p| {
                     let way = if there.is_empty() { owner } else { *way };
-                    matches!(p.past(way), Some(Param::Plugin { id: 1000, .. }))
+                    matches!(p.past(way).as_deref(), Some(Param::Plugin { id: 1000, .. }))
                 });
                 let to = to.context("no parameter")?;
-                let to = to.past(owner).context("not in this chain")?.clone();
+                let to = to.past(owner).context("not in this chain")?.into_owned();
                 assert!(modulation::per_note(s, T, &to.clone().under(owner)));
                 assign_in(s, T, owner, id, 0, &to, by)?;
             }
@@ -229,7 +229,7 @@ fn a_synth_in_a_container_becomes_a_patch_where_it_is() -> Result<()> {
         own.modular = Default::default();
         assert!(back.tracks[0].lane.rig == was.tracks[0].lane.rig);
         // What moved the synth moves the modules, from wherever it is.
-        let node = |p: &Param| matches!(p.past(deep), Some(Param::Node { .. }));
+        let node = |p: &Param| matches!(p.past(deep).as_deref(), Some(Param::Node { .. }));
         let l = &s.tracks[0].lane;
         assert!(node(&l.curves[0].param), "{:?}", l.curves[0].param);
         assert!(node(&l.modulation.list[0].routes[0].to));

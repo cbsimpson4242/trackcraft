@@ -23,15 +23,19 @@ use std::{
 #[path = "help/article.rs"]
 pub mod article;
 #[path = "help/book.rs"]
-mod book;
+pub mod book;
 #[path = "help/export.rs"]
 mod export;
 #[path = "help/focus.rs"]
 mod focus;
 #[path = "help/hints.rs"]
 mod hints;
+#[path = "help/line.rs"]
+mod line;
 #[path = "help/pages.rs"]
 pub mod pages;
+#[path = "help/pictures.rs"]
+pub mod pictures;
 #[path = "help/search.rs"]
 mod search;
 #[path = "help/show.rs"]
@@ -319,6 +323,16 @@ pub const WIDTHS: std::ops::RangeInclusive<u16> = 300..=640;
 /// Width of the panel at first.
 pub const WIDTH: u16 = 380;
 
+/// Changes with the language and with the keys, which are in the texts.
+fn stamp(g: &Guide, map: &keymap::Keymap) -> u64 {
+    let mut hash = DefaultHasher::new();
+    g.turn.hash(&mut hash);
+    for i in 0..commands::registry().list.len() {
+        map.keys(i).hash(&mut hash);
+    }
+    hash.finish()
+}
+
 impl Studio {
     // ------------------------------------------------------------ the panel
 
@@ -329,7 +343,8 @@ impl Studio {
             // The manual has the text on show already.
             return Ok(());
         }
-        ensure!(self.desk.ask.is_none(), "Answer the question first");
+        let asked = self.desk.ask.is_some() || self.desk.dialog.is_some();
+        ensure!(!asked, "Answer the question first");
         // The panel lies below these lists, so they have to go.
         (self.desk.palette, self.desk.editor) = (None, None);
         self.desk.board = None;
@@ -384,7 +399,6 @@ impl Studio {
         }
     }
     /// Open the panel on a topic, as links elsewhere do.
-    #[cfg(test)]
     pub(super) fn help_open(&mut self, place: Place) {
         let mut p = Panel {
             reader: Reader::at(place.clone()),
@@ -567,12 +581,7 @@ impl Studio {
         if g.panel.is_none() && g.manual.is_none() {
             return;
         }
-        let mut hash = DefaultHasher::new();
-        g.turn.hash(&mut hash);
-        for i in 0..commands::registry().list.len() {
-            map.keys(i).hash(&mut hash);
-        }
-        let stamp = hash.finish();
+        let stamp = stamp(g, map);
         let readers = [
             g.panel.as_mut().map(|p| &mut p.reader),
             g.manual.as_mut().map(|m| &mut m.reader),
@@ -584,6 +593,9 @@ impl Studio {
                 *r.laid.borrow_mut() = None;
             }
         }
+    }
+    pub(super) fn help_stamp(&self) -> u64 {
+        stamp(&self.desk.help, &self.desk.map)
     }
     pub(super) fn help_moves(&self) -> bool {
         self.hint_due() || self.tour_waits()
@@ -658,6 +670,9 @@ impl Studio {
     }
 }
 
+#[cfg(test)]
+#[path = "help/number_tests.rs"]
+mod number_tests;
 #[cfg(test)]
 #[path = "help/text_tests.rs"]
 mod text_tests;

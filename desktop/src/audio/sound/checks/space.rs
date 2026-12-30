@@ -16,7 +16,7 @@ fn answer(p: &Patch, seconds: f64) -> [Vec<f32>; 2] {
 }
 /// Decay time to -60 dB around a frequency: the slope of the energy still to
 /// come, between 5 and 35 dB down.
-fn decay(y: &[f32], hz: f64) -> f64 {
+pub(super) fn decay(y: &[f32], hz: f64) -> f64 {
     let mut cells = [Cell::default(); 2];
     cells.iter_mut().for_each(|c| c.band(hz, 2.));
     let band: Vec<f64> = y
@@ -188,7 +188,7 @@ fn frozen_reverb_keeps_its_sound() {
     );
 }
 
-fn halls(set: &[(&str, f32)]) -> Module {
+pub(super) fn halls(set: &[(&str, f32)]) -> Module {
     let mut m = named(Kind::Convolver, &[("Mix", 1.)]);
     let more = named(Kind::Convolver, set);
     for (i, s) in Kind::Convolver.specs().iter().enumerate() {

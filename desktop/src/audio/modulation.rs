@@ -23,23 +23,35 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod carried;
 mod cues;
 pub(super) mod follow;
 pub mod kernel;
+pub mod keyed;
 pub mod kinds;
 mod link;
 pub mod round;
 pub mod run;
 pub mod rush;
 mod sift;
+pub mod shapes;
+pub mod shaping;
+pub mod spreads;
 pub mod voices;
+pub mod volts;
 pub use cues::Mouth;
 pub use follow::Ear;
 pub use run::Scope;
 #[cfg(test)]
 mod later_tests;
 #[cfg(test)]
+mod keyed_tests;
+#[cfg(test)]
+mod shaping_tests;
+#[cfg(test)]
 mod newer_tests;
+#[cfg(test)]
+mod spreads_tests;
 #[cfg(test)]
 mod tests;
 
@@ -108,6 +120,17 @@ pub enum Kind {
     Offered,
     /// The place of a voice in the stack of its note.
     Stack,
+    /// Two values that make way for each other.
+    Fader,
+    /// Another modulator through a polynomial.
+    Formula,
+    /// The free values of the slice that a sampler plays.
+    Slice,
+    /// A voltage from gear.
+    VoltIn,
+    /// Curves of notes and events for one setting. No track has one in its
+    /// list, see `carried`, so it is not among `ALL`.
+    Carried,
 }
 
 /// The numbers as text, for settings that count something.
@@ -321,6 +344,8 @@ const FOLLOWER: &[Spec] = &[
     log("High cut", 200., 20_000., 20_000., Unit::Hz),
     pick("Averaging", &["Peak", "Mean", "Root mean square"], 0),
     time("Averaged over", 1_000., 10.),
+    pick("Rise shape", &shapes::SHAPES, 0).later(),
+    pick("Fall shape", &shapes::SHAPES, 0).later(),
 ];
 const MACRO: &[Spec] = &[share("Value", 0.), ONE];
 const BUTTON: &[Spec] = &[
@@ -330,10 +355,8 @@ const BUTTON: &[Spec] = &[
 ];
 const PAD: &[Spec] = &[share("Across", 0.5), share("Up", 0.5), BOTH];
 const VELOCITY: &[Spec] = &[bend("Curve", 0.)];
-const KEY: &[Spec] = &[
-    lin("Centre", 0., 127., 60., Unit::Key),
-    lin("Span", 1., 127., 24., Unit::Semitones),
-];
+const CENTRE: Spec = lin("Centre", 0., 127., 60., Unit::Key);
+const SPAN: Spec = lin("Span", 1., 127., 24., Unit::Semitones);
 const PRESSURE: &[Spec] = &[bend("Curve", 0.), time("Smooth", 1_000., 5.)];
 const TIMBRE: &[Spec] = &[time("Smooth", 1_000., 5.)];
 const LIFT: &[Spec] = &[share("Where unknown", 0.5)];
@@ -353,7 +376,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 48] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -398,6 +421,10 @@ impl Kind {
         Self::Voicing,
         Self::Offered,
         Self::Stack,
+        Self::Fader,
+        Self::Formula,
+        Self::Slice,
+        Self::VoltIn,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -436,7 +463,7 @@ impl Kind {
             Self::Button => "Switches many settings at once",
             Self::Pad => "Two values from one point",
             Self::Velocity => "How hard a key was struck",
-            Self::Key => "How far a key lies from a centre note",
+            Self::Key => "How far a key lies from a centre note, or a curve over the keys",
             Self::Pressure => "How hard a key is pressed while it is down, for each note",
             Self::Timbre => "How far a finger slides along its key, for each note",
             Self::Lift => "How fast a key came up",
@@ -459,7 +486,7 @@ impl Kind {
             Self::Button => BUTTON,
             Self::Pad => PAD,
             Self::Velocity => VELOCITY,
-            Self::Key => KEY,
+            Self::Key => kinds::KEYED,
             Self::Pressure => PRESSURE,
             Self::Timbre => TIMBRE,
             Self::Lift => LIFT,
@@ -475,7 +502,7 @@ impl Kind {
             Self::Macro | Self::Button | Self::Pad => Some(0),
             Self::Midi => Some(3),
             Self::Blend => Some(2),
-            Self::Select => Some(0),
+            Self::Select | Self::Fader => Some(0),
             _ => None,
         }
     }
@@ -721,6 +748,7 @@ impl Modulator {
         let specs = self.kind.specs();
         let count = self.kind.outputs().len();
         self.id != 0
+            && self.kind != Kind::Carried
             && self.name.chars().count() <= MAX_NAME
             && self.port.chars().count() <= 200
             && self
@@ -744,6 +772,7 @@ impl Modulator {
                 r.id != 0
                     && self.routes[..i].iter().all(|x| x.id != r.id)
                     && (-1. ..=1.).contains(&r.amount)
+                    && r.to.layer().is_none()
                     && (r.output as usize) < count
                     && r.label.chars().count() <= 200
             })
@@ -1222,7 +1251,7 @@ impl Modulators {
         other: &Self,
         home: impl Fn(Home) -> Home,
         target: impl Fn(&Param) -> Option<Param>,
-    ) -> Result<()> {
+    ) -> Result<Vec<(u16, u16)>> {
         let mut ids: Vec<(u16, u16)> = vec![];
         for m in &other.list {
             let mut m = m.clone();
@@ -1261,7 +1290,7 @@ impl Modulators {
             });
         }
         self.prune();
-        Ok(())
+        Ok(ids)
     }
 }
 
@@ -1332,6 +1361,29 @@ fn modulators(s: &Session) -> impl Iterator<Item = &Modulator> {
     let master = [&s.routing.master.modulation];
     let all = lanes.map(|l| &l.modulation).chain(buses).chain(master);
     all.flat_map(|m| &m.list)
+}
+/// Who has a modulator that follows how far the song is between its two ends,
+/// and so moves otherwise in a song that is longer.
+pub(crate) fn spans(s: &Session) -> Option<String> {
+    let used = |all: &Modulators| {
+        let on = || all.list.iter().filter(|m| m.on);
+        let taken = |id: u16| {
+            let mut inputs = on().flat_map(|m| m.inputs.iter().chain(&m.more).flatten());
+            inputs.any(|i| i.modulator == id && i.output == 0)
+        };
+        let moves = |m: &Modulator| m.routes.iter().any(|r| r.on && r.output == 0);
+        let mut songs = on().filter(|m| m.kind == Kind::Song);
+        songs.any(|m| moves(m) || taken(m.id))
+    };
+    let s = s.awake();
+    let lane = |l: &Lane| l.lanes().into_iter().any(|l| used(&l.modulation));
+    if let Some(t) = s.tracks.iter().find(|t| lane(&t.lane)) {
+        return Some(t.lane.name.clone());
+    }
+    if let Some(b) = s.routing.buses.iter().find(|b| used(&b.modulation)) {
+        return Some(b.name.clone());
+    }
+    used(&s.routing.master.modulation).then(|| "the project".into())
 }
 /// Whether a modulator anywhere follows the notes of this track.
 pub(crate) fn overheard(s: &Session, id: u16) -> bool {
@@ -1455,6 +1507,9 @@ pub(crate) fn stands(l: &Lane, home: Home) -> bool {
 /// its notes have to be played live.
 pub fn plays_live(l: &Lane) -> bool {
     let known = |p: &Param| automation::played_here(l, p);
+    if carried::moved(l).any(|p| p.played() && known(p)) {
+        return true;
+    }
     active(l).any(|m| {
         let mut routes = m.routes.iter().filter(|r| r.on);
         routes.any(|r| r.to.played() && known(&r.to))
@@ -1462,7 +1517,7 @@ pub fn plays_live(l: &Lane) -> bool {
 }
 /// Whether the engine has to tell modulators about the track's notes.
 pub(super) fn listens(l: &Lane) -> bool {
-    active(l).any(Modulator::hears_notes)
+    active(l).any(Modulator::hears_notes) || l.sequence.is_some() && l.carries().next().is_some()
 }
 fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
     let all = l.modulation.list.iter();
@@ -1471,7 +1526,8 @@ fn active(l: &Lane) -> impl Iterator<Item = &Modulator> {
 /// What the modulators of a lane move now.
 pub(super) fn reached(l: &Lane) -> impl Iterator<Item = &Param> {
     let routes = active(l).flat_map(|m| &m.routes);
-    routes.filter(|r| r.on).map(|r| &r.to)
+    let carried = carried::moved(l).map(|p| p as &Param);
+    routes.filter(|r| r.on).map(|r| &r.to).chain(carried)
 }
 /// Whether modulation moves a parameter now.
 pub fn moves(s: &Session, owner: Owner, param: &Param) -> bool {
@@ -1594,6 +1650,9 @@ pub fn assign_in(
 }
 /// Why modulators cannot move a parameter.
 pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
+    if to.layer().is_some() {
+        return Some("Modulators move the setting itself, on top of all of its curves");
+    }
     match to.inmost() {
         Param::Voice(_) => None,
         // Where a beat is has to be known before anything plays, and a modulator

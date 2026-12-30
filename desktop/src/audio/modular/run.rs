@@ -22,9 +22,11 @@ mod guides;
 mod newer;
 mod notes;
 mod player;
+pub mod rough;
 mod shapers;
 mod signals;
 pub mod sixteen;
+pub mod spoken;
 mod sums;
 mod voices;
 mod waves;
@@ -277,6 +279,9 @@ impl Space {
             | Kind::DrawnWave
             | Kind::WarmLadder
             | Kind::DrawnShape
+            | Kind::Fizz
+            | Kind::Grit
+            | Kind::Ripple
             | Kind::Character => {
                 let rates = || [dsp::Rates::new(), dsp::Rates::new()];
                 Self::Fast((0..slots).map(|_| rates()).collect())
@@ -1086,31 +1091,17 @@ impl Work<'_> {
         c.n[0] = at as i32;
     }
     fn vowel(&mut self, io: &Io, out: &mut [Buf]) {
-        let vowels = &voices::VOICES[self.p[3] as usize];
         let wiring = self.p[4] as u8;
         let (c, p) = (&mut self.cells[io.slot], &self.p);
+        let mouth = spoken::Mouth::new(p);
+        if std::mem::replace(&mut c.n[0], mouth.code) != mouth.code {
+            c.mark[0] = f32::NAN;
+        }
         for i in io.a..io.b {
-            let vowel = (p[0] + io.x[1][0][i]).clamp(0., 4.);
+            let vowel = mouth.place(p, io.x[1][0][i]);
             let shift = p[1] / 12. + io.x[2][0][i];
             if c.moved([vowel, shift, p[2] + 8. * p[3] + 64. * p[4]]) {
-                let n = (vowel as usize).min(3);
-                let t = vowel - n as f32;
-                for f in 0..4 {
-                    let [hz, db, wide] = [0, 1, 2].map(|k| {
-                        let (a, b) = (vowels[n][f][k], vowels[n + 1][f][k]);
-                        a + (b - a) * t
-                    });
-                    let g = warp((hz * exp2(shift)).clamp(20., 20000.) / io.rate);
-                    let k = wide / hz * exp2(2. - 4. * p[2]);
-                    c.k[f * 4..f * 4 + 3].copy_from_slice(&simper(g, k));
-                    c.k[f * 4 + 3] = match wiring {
-                        0 => k * amp(db),
-                        // Each lifts its own part of what the last one left.
-                        1 => k * (amp((18. + db * 0.5).max(0.)) - 1.),
-                        _ if f % 2 == 1 => -k * amp(db),
-                        _ => k * amp(db),
-                    };
-                }
+                mouth.tune(p, vowel, shift, io.rate, &mut c.k);
             }
             for ch in 0..io.chans {
                 let x = io.x[0][ch][i];
@@ -1213,7 +1204,7 @@ impl Work<'_> {
                     let to = self.p[STEP_HEAD + n] / 12.;
                     let c = &mut self.cells[io.slot];
                     c.level = if c.attack && self.p[2] > 6. {
-                        c.level + (to - c.level) * reach(self.p[2])
+                        flush(c.level + (to - c.level) * reach(self.p[2]))
                     } else {
                         to
                     };
@@ -2693,7 +2684,8 @@ impl Work<'_> {
                         let wet = a[ch] + (b[ch] - a[ch]) * part;
                         c.hold[ch] = flush(c.hold[ch] + (wet - c.hold[ch]) * damp);
                         // Bounded, as a patched loop may have any gain.
-                        e.data[e.at][ch] = (x + c.hold[ch] * p[3]).clamp(-4., 4.);
+                        let y = (x + c.hold[ch] * p[3]).clamp(-4., 4.);
+                        e.data[e.at][ch] = if y.abs() < 1e-30 { 0. } else { y };
                         out[ch][i] = x + (wet - x) * p[5];
                     }
                     e.at = (e.at + 1) % n;

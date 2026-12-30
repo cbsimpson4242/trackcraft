@@ -14,7 +14,7 @@ use crate::{
 };
 use launch::Now;
 
-pub(super) struct Rig {
+pub(in crate::studio) struct Rig {
     pub a: Studio,
     pub desk: Desk,
     /// The audio device, and frames it has played.
@@ -797,7 +797,7 @@ fn every_device_has_pages_and_they_travel_with_it() -> Result<()> {
         slots: std::array::from_fn(|i| {
             (i == 3).then(|| Slot {
                 name: "X".into(),
-                param: Param::Macro(1),
+                ..Slot::new(Param::Macro(1))
             })
         }),
         ..Default::default()

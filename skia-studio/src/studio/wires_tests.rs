@@ -14,7 +14,7 @@ fn noise(i: usize) -> f32 {
     let x = (i as u32).wrapping_mul(0x9E37_79B9);
     ((x ^ x >> 15).wrapping_mul(0x85EB_CA77) >> 8) as f32 / (1 << 24) as f32 - 0.5
 }
-fn track(name: &str, frames: usize, f: impl Fn(usize) -> f32) -> Track {
+pub(in crate::studio) fn track(name: &str, frames: usize, f: impl Fn(usize) -> f32) -> Track {
     let mut t = session::create(name.into(), |w| {
         for n in 0..frames {
             w.write_sample(f(n))?;
@@ -27,10 +27,10 @@ fn track(name: &str, frames: usize, f: impl Fn(usize) -> f32) -> Track {
     t
 }
 /// An editor on a device, with a folder of its own for takes.
-struct Desk {
-    app: Studio,
-    d: Double,
-    dir: tempfile::TempDir,
+pub(in crate::studio) struct Desk {
+    pub app: Studio,
+    pub d: Double,
+    pub dir: tempfile::TempDir,
 }
 impl std::ops::Deref for Desk {
     type Target = Studio;
@@ -43,7 +43,8 @@ impl std::ops::DerefMut for Desk {
         &mut self.app
     }
 }
-fn desk(d: Double, tracks: Vec<Track>) -> Result<Desk> {
+pub(in crate::studio) use super::Face;
+pub(in crate::studio) fn desk(d: Double, tracks: Vec<Track>) -> Result<Desk> {
     let s = Session {
         tracks,
         master: 1.,
@@ -60,7 +61,7 @@ fn desk(d: Double, tracks: Vec<Track>) -> Result<Desk> {
     Ok(Desk { app, d, dir })
 }
 impl Desk {
-    fn run(&mut self, frames: usize) -> Result<()> {
+    pub fn run(&mut self, frames: usize) -> Result<()> {
         for _ in 0..frames.div_ceil(1_024) {
             self.d.run(1_024);
             self.app.tick()?;
@@ -73,15 +74,15 @@ impl Desk {
         let found = all.position(|t| t.group == group && t.label == label);
         found.unwrap_or_else(|| panic!("no {group} {label}"))
     }
-    fn shows(&mut self, group: &str, label: &str) -> String {
+    pub fn shows(&mut self, group: &str, label: &str) -> String {
         let at = self.at(group, label);
         self.app.panel.tools[at].value.clone()
     }
-    fn press(&mut self, group: &str, label: &str, d: i32) -> Result<()> {
+    pub fn press(&mut self, group: &str, label: &str, d: i32) -> Result<()> {
         let at = self.at(group, label);
         self.app.adjust(at, d)
     }
-    fn face(&mut self, face: Face) -> Result<()> {
+    pub fn face(&mut self, face: Face) -> Result<()> {
         self.app.open_audio()?;
         self.app.wires.face = Face::Device;
         while self.app.wires.face != face {
@@ -90,7 +91,7 @@ impl Desk {
         Ok(())
     }
     /// What one output played since the device was opened.
-    fn tape(&self, c: usize) -> Vec<f32> {
+    pub fn tape(&self, c: usize) -> Vec<f32> {
         let b = self.d.bench();
         audio::io::double::channel(b.tape.as_ref().unwrap(), b.outs, c)
     }
@@ -106,6 +107,19 @@ pub(in crate::studio) fn every_face(a: &mut Studio, look: &mut impl FnMut(&Studi
         t.lane.routing.output = Output::Port(Jack::Mono(41 + i as u8));
     }
     a.wires_tick()?;
+    // A plug-in that listens to a track, and a port that is sent the clock.
+    let _dir = audio::plugins::tests::setup();
+    let s = &mut a.now.session;
+    let listener = audio::plugins::studio_tests::studio("listen");
+    session::hosted::insert(s, auto::Owner::Track(0), listener, None)?;
+    let key = audio::routing::track_key(s, 1)?;
+    let (seat, ..) = s.seats()[0];
+    s.plugin_mut(seat).context("no plug-in")?.key = Some(audio::plugins::Tap {
+        key,
+        pre: false,
+        first: false,
+    });
+    a.control.ports.setup_mut("drums").roles.clock_out = true;
     for face in Face::ALL {
         (a.wires.face, a.wires.leaf) = (face, 0);
         for input in [false, true] {
@@ -689,6 +703,16 @@ fn a_preset_of_hardware_takes_the_names_of_ports_along() -> Result<()> {
         "{told}"
     );
     assert_eq!(values(&a), [to(None), four, six]);
+    // Somebody on the network can load it as well, but that connects nothing.
+    a.app.port_named(false, Jack::Pair(6), "to the plate")?;
+    a.app.now.track = 1;
+    a.app.browser_panel()?;
+    search(&mut a.app, "Old plate")?;
+    a.app.browser_reach(true)?;
+    a.app.browser_commit()?;
+    settle(&mut a.app)?;
+    a.app.browser_close()?;
+    assert_eq!(values(&a), [to(None), to(None), four, six]);
     Ok(())
 }
 
@@ -920,8 +944,9 @@ fn a_pass_in_real_time_writes_aiff() -> Result<()> {
     while a.shows("Format", "Format") != "AIFF" {
         a.press("Format", "Format", 1)?;
     }
+    let dir = a.app.place("Skia")?;
     let there = || -> Result<Vec<PathBuf>> {
-        let all = std::fs::read_dir(folder("Skia")?)?;
+        let all = std::fs::read_dir(&dir)?;
         all.map(|f| Ok(f?.path())).collect::<Result<_>>()
     };
     for stems in [false, true] {

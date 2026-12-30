@@ -31,6 +31,7 @@
 use super::{
     automation::{Dial, Line, Visit},
     modulation::{
+        carried::Coming,
         run::Voiced,
         voices::guests::{Fed, Guests},
     },
@@ -67,6 +68,8 @@ mod editor;
 #[cfg(test)]
 mod guest_mix_tests;
 #[cfg(test)]
+mod gear_tests;
+#[cfg(test)]
 pub(crate) mod guest_tests;
 mod helper;
 mod house;
@@ -86,6 +89,7 @@ mod pass;
 mod pool;
 pub mod presets;
 mod process;
+pub mod rank;
 mod room;
 #[cfg(test)]
 mod separation_tests;
@@ -97,9 +101,12 @@ mod state;
 pub(crate) mod studio_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod twice;
 #[cfg(test)]
 mod voice_tests;
 mod vst3;
+#[cfg(test)]
+mod wait_tests;
 #[allow(dead_code)] // Classic has editors in processes of their own.
 pub mod window;
 mod wire;
@@ -123,7 +130,7 @@ const MAX_STATE: usize = 1 << 30;
 const MAX_MESSAGE: usize = MAX_STATE + (64 << 20);
 /// Curves on the parameters of one instance.
 const MAX_DIALS: usize = 4096;
-const MAX_CLASSES: usize = 64;
+const MAX_CLASSES: usize = 4096;
 /// Note events in one block.
 pub const MAX_NOTES: usize = 4096;
 /// Movements of notes in one block.
@@ -892,6 +899,8 @@ pub struct Feed<'a> {
     /// an instrument.
     pub now: i64,
     pub lifts: &'a [(u16, u8, u8)],
+    /// Curves that those keys bring along for its parameters.
+    pub brings: &'a [Coming],
 }
 
 /// A plugin at one place of one mix. It has a process of its own, or takes
@@ -1248,6 +1257,7 @@ impl Host {
                 touches,
                 midi: feed.midi,
                 lifts: feed.lifts,
+                brings: feed.brings,
                 now: feed.now,
                 frames,
             });
@@ -1613,6 +1623,14 @@ impl Link {
                 Err(_) => return Err(self.died()),
             }
         }
+    }
+    /// The same with what has arrived already. Even the shortest limit would let
+    /// the mix sleep until the next tick of the system's clock.
+    fn look(&mut self) -> Result<bool> {
+        self.socket.set_nonblocking(true)?;
+        let done = self.answer(None);
+        self.socket.set_nonblocking(false)?;
+        done
     }
     /// Takes the head off a complete reply.
     fn finish(&mut self) -> Result<()> {

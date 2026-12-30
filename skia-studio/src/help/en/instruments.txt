@@ -148,7 +148,7 @@ Two oscillators that each move through a table of waves. The position decides wh
 share: voices, stack
 see: guide.wavetables, instrument.Polysynth, instrument.Wavetable, page.instruments
 One oscillator, a sub tone and noise, one filter, an amp and an envelope for each. What makes it special is that the oscillator, the filter and the envelopes are parts you swap: pick another type and the settings both have in common stay as they were.
-Every part is a module of the patch canvas. When you want to wire things in another way, turn the sound into a patch; it sounds the same and every cable is yours to move.
+Every part is a module of the patch canvas. When you want to wire things in another way, turn the sound into a patch; it sounds the same and every cable is yours to move. Only what moved single notes, such as an [page.event-curves|event curve] on the cutoff, then moves all notes of the track alike.
 = [Oscillator] Type: The kind of oscillator. Wave blend mixes three waves, Warped sine bends a sine toward other shapes, Wavetable moves through a set of waves.
 = [Oscillator] Tune: Pitch of the oscillator in semitones.
 = [Oscillator] Fine: Fine tuning, up to a semitone either way.
@@ -336,6 +336,7 @@ Select a pad to see its settings. The six knobs change their names with the soun
 = [Pad #] Classic key: Which sound of the old kit the pad plays while its sound is Classic.
 = [Pad #] Drum voice: The drum voice. None goes back to the sound above.
 = [Pad #] Further voice: The drum voices that came later. While one is chosen it plays instead of the one above.
+= [Pad #] Latest voice: The drum voices of the third round. While one is chosen it plays instead of the two above.
 = [Pad #] Accent: How much louder and brighter the hardest strokes get.
 = [Pad #] Mute: Silences the pad.
 = [Pad #] Solo: Silences all pads that are not in solo.
@@ -346,6 +347,7 @@ see: instrument.Drums, drum.sweep-kick, page.instruments
 One drum voice on every key. Use it for a kick that plays a bass line, or give each drum a track with its own effects.
 = [Drum] Sound: The drum voice. It sets the names of the six knobs.
 = [Drum] Further sound: The drum voices that came later. The page steps through all of them with Sound; a curve has the two apart.
+= [Drum] Latest sound: The drum voices of the third round, such as the fold kick. Sound on the page steps through them as well.
 = [Drum] Tune: Pitch in semitones.
 = [Drum] Fine: Pitch in cents.
 = [Drum] Decay: How long it rings.

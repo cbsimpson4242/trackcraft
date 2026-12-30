@@ -12,7 +12,7 @@
 //! lands in the middle therefore agree on every note.
 use super::flow::Flow;
 use super::sequence::{Expression, Note, Sequence, BAR, PPQ, STEP};
-use super::{control::Book, key::in_scale, *};
+use super::{control::Book, key::in_scale, tempo::QUARTER, *};
 use std::{
     cmp::Reverse,
     collections::BinaryHeap,
@@ -21,10 +21,12 @@ use std::{
 
 mod again;
 mod chords;
+mod early;
 mod grid;
 mod hits;
 mod keep;
 mod many;
+mod meet;
 mod more;
 mod moves;
 mod moving;
@@ -33,9 +35,12 @@ mod orders;
 mod pass;
 mod patch;
 mod receive;
+pub mod rows;
 mod shade;
 mod shift;
+pub mod strokes;
 mod tuning;
+mod written;
 pub use chords::{source, Chords};
 pub use grid::steps;
 pub use more::Board;
@@ -51,12 +56,15 @@ pub use receive::LOOP;
 pub use receive::{Post, Told};
 pub use shade::Shade;
 pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
+#[allow(unused_imports)] // Classic has no pages for these.
+pub use {early::SHAPES, written::Probe};
 // Classic has no pages for these.
 #[allow(unused_imports)]
 pub use {
     again::{echoes, struck},
     chords::place as listens_at,
-    hits::{hits, Hit},
+    hits::{hits, Hit, MEETS},
+    meet::meeting,
     moves::bend_of,
     tuning::{pitch_from, preset, root_of, twelve},
 };
@@ -66,7 +74,10 @@ pub type Time = i64;
 pub const SUB: Time = 64;
 /// Engine time in one quarter note.
 pub const PPQ_TIME: Time = PPQ as Time * SUB;
-pub const MAX_DEVICES: usize = 32;
+/// Effects that a track may have: one of every kind and `SPARE` more, in whole
+/// sixteens. So it grows with the kinds and never falls behind them.
+pub const MAX_DEVICES: usize = (Kind::ALL.len() + SPARE).next_multiple_of(16);
+const SPARE: usize = 16;
 pub const STEPS: usize = 16;
 /// Steps of the longest pattern.
 pub const LONG: usize = 64;
@@ -213,6 +224,17 @@ pub struct Operators {
     /// Loops in one recurrence, and a bit for each one that plays.
     pub cycles: u8,
     pub mask: u8,
+    /// Ticks from one attack to the next, in place of a number of them. Zero
+    /// for that.
+    #[serde(skip_serializing_if = "steady")]
+    pub rate: u16,
+    /// The clip that the note belongs to while a roll shows several of them.
+    /// Zero, and never saved, anywhere else.
+    #[serde(skip)]
+    pub layer: u16,
+}
+fn steady(rate: &u16) -> bool {
+    *rate == 0
 }
 impl Default for Operators {
     fn default() -> Self {
@@ -225,20 +247,31 @@ impl Default for Operators {
             occurrence: Occurrence::Always,
             cycles: 1,
             mask: u8::MAX,
+            rate: 0,
+            layer: 0,
         }
     }
 }
 impl Operators {
     pub const MAX_REPEATS: u8 = 32;
+    pub const MAX_CYCLES: u8 = 8;
+    /// Most attacks that a rate makes. The last of them lasts to the end.
+    pub const MAX_RATED: u16 = 256;
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        let layer = self.layer;
+        *self
+            == Self {
+                layer,
+                ..Self::default()
+            }
     }
     pub(super) fn valid(&self) -> bool {
         self.chance <= 100
             && (1..=Self::MAX_REPEATS).contains(&self.repeats)
             && self.curve.unsigned_abs() <= 100
             && self.ramp.unsigned_abs() <= 100
-            && (1..=8).contains(&self.cycles)
+            && (1..=Self::MAX_CYCLES).contains(&self.cycles)
+            && (self.rate == 0 || RATES.iter().any(|r| r.0 == self.rate as u32))
     }
     /// Whether play number `cycle` is one of the chosen ones.
     pub fn recurs(&self, cycle: u32) -> bool {
@@ -246,8 +279,67 @@ impl Operators {
     }
     /// Where attack `i` of the repeats begins, as a share of the note.
     pub fn share(&self, i: u8) -> f64 {
-        let x = i as f64 / self.repeats.max(1) as f64;
+        self.bent(i as f64 / self.repeats.max(1) as f64)
+    }
+    fn bent(&self, x: f64) -> f64 {
         x.xpowf(2f64.xpowf(-(self.curve as f64) / 50.))
+    }
+    /// How many attacks something of so many ticks has.
+    pub fn attacks(&self, ticks: f64) -> u16 {
+        match self.rate {
+            0 => self.repeats.max(1) as u16,
+            // What rounding adds to a length is not another one.
+            rate => ((ticks / rate as f64 - 1e-3).ceil() as u16).clamp(1, Self::MAX_RATED),
+        }
+    }
+    /// Go through the attacks of something that lasts `ticks`, or `len` in the
+    /// unit it is asked for. `place` says where a share of it is. Every attack
+    /// comes with its start, its end and its level.
+    pub fn each_attack(
+        &self,
+        ticks: f64,
+        len: i64,
+        place: impl Fn(f64) -> i64,
+        mut f: impl FnMut(u16, (i64, i64), f32),
+    ) {
+        let count = self.attacks(ticks);
+        if count <= 1 {
+            return f(0, (0, len), 1.);
+        }
+        let share = |i: u16| match self.rate {
+            0 => self.share(i as u8),
+            _ if i == count => 1.,
+            rate => self.bent((i as f64 * rate as f64 / ticks).min(1.)),
+        };
+        let mut from = 0;
+        for i in 0..count {
+            let left = (count - 1 - i) as i64;
+            let to = place(share(i + 1)).clamp(from + 1, (len - left).max(from + 1));
+            let level = ramp(self.ramp as i16, i as f32 / (count - 1) as f32);
+            f(i, (from, to), level);
+            from = to;
+        }
+    }
+    /// Whether one that random choices know as `id` plays in a pass, which has
+    /// a seed and a number. `previous` and `fill` are only asked if it matters.
+    pub fn plays(
+        &self,
+        (seed, cycle): (u64, u32),
+        id: u64,
+        previous: impl FnOnce() -> bool,
+        fill: impl FnOnce() -> bool,
+    ) -> bool {
+        below(hash(hash(seed, 0xC4A2), id), 100) < self.chance as u64
+            && self.recurs(cycle)
+            && match self.occurrence {
+                Occurrence::Always => true,
+                Occurrence::First => cycle == 0,
+                Occurrence::NotFirst => cycle > 0,
+                Occurrence::Fill => fill(),
+                Occurrence::NotFill => !fill(),
+                Occurrence::Previous => previous(),
+                Occurrence::NotPrevious => !previous(),
+            }
     }
     /// Short text for each operator in use.
     pub fn summary(&self) -> String {
@@ -258,7 +350,9 @@ impl Operators {
         if self.chance < 100 {
             out.push(format!("{}%", self.chance));
         }
-        if self.repeats > 1 {
+        if let Some(rate) = RATES.iter().find(|r| self.rate > 0 && r.0 == self.rate as u32) {
+            out.push(format!("every {}", rate.1));
+        } else if self.repeats > 1 {
             out.push(format!("x{}", self.repeats));
         }
         if self.occurrence != Occurrence::Always {
@@ -397,7 +491,7 @@ impl Play {
         let straight = c.straight || t.lane.sequence.as_ref().is_some_and(|s| s.straight);
         Some(self.groove).filter(|g| g.audible() && !straight)
     }
-    fn fills(&self, sections: &[Section], frame: u64) -> bool {
+    pub(super) fn fills(&self, sections: &[Section], frame: u64) -> bool {
         if self.fill < 2 {
             return self.fill == 1;
         }
@@ -445,6 +539,8 @@ pub enum Kind {
     Group,
     /// One of them, which only stands in one of these.
     Layer,
+    /// Rows of steps that make notes by themselves.
+    Rows,
     /// Lets through what one instrument in a container is meant to play. Never
     /// part of a project.
     #[serde(skip)]
@@ -561,7 +657,7 @@ pub mod arp {
 
 impl Kind {
     /// All that a chain may begin with.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Arpeggiator,
         Self::Chord,
         Self::Echo,
@@ -591,6 +687,7 @@ impl Kind {
         Self::Layers,
         Self::Selector,
         Self::Group,
+        Self::Rows,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -624,6 +721,7 @@ impl Kind {
             Self::Selector => "Note select",
             Self::Group => "Note chain",
             Self::Layer => "Layer",
+            Self::Rows => "Step rows",
             Self::Gate => "Gate",
         }
     }
@@ -674,24 +772,8 @@ impl Kind {
                     ]
                 }
             }
-            Self::Humanize => {
-                const {
-                    &[
-                        spec("Timing", (0, 200), 10, 2, Show::Milliseconds),
-                        spec("Velocity", (0, 100), 10, 2, Show::Number),
-                        percent("Chance", (0, 100), 100),
-                        spec("Seed", (0, 999), 0, 1, Show::Number),
-                    ]
-                }
-            }
-            Self::Strum => {
-                const {
-                    &[
-                        spec("Time per note", (0, 200), 20, 5, Show::Milliseconds),
-                        choice("Direction", &["Up", "Down", "Alternate", "As played"]),
-                    ]
-                }
-            }
+            Self::Humanize => early::SPECS,
+            Self::Strum => strokes::SPECS,
             Self::Filter => {
                 const {
                     &[
@@ -704,6 +786,15 @@ impl Kind {
                 }
             }
             kind => more::specs(kind),
+        }
+    }
+    /// Settings that every device has written down. Those behind them came
+    /// later and are left out as long as they are at rest.
+    fn first(self) -> usize {
+        match self {
+            Self::Humanize => early::FIRST,
+            Self::Strum => strokes::FIRST,
+            _ => self.specs().len(),
         }
     }
     /// Steps in the longest pattern of a device that has one.
@@ -762,6 +853,12 @@ pub struct Device {
     pub values: Vec<i16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Steps of a generator, row by row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Vec<rows::Cell>>,
+    /// The pattern of a strum.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<strokes::Stroke>,
     /// The scale of a file, for a tuning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<ScaleFile>,
@@ -789,8 +886,16 @@ impl Device {
             id: 0,
             kind,
             on: true,
-            values: kind.specs().iter().map(|s| s.default).collect(),
+            values: {
+                let all = kind.specs()[..kind.first()].iter();
+                all.map(|s| s.default).collect()
+            },
             steps: vec![],
+            rows: match kind {
+                Kind::Rows => rows::fresh(),
+                _ => vec![],
+            },
+            strokes: vec![],
             scale: None,
             patch: (kind == Kind::Patch).then(Program::default),
             remotes: Book::default(),
@@ -804,8 +909,21 @@ impl Device {
         self.on && !self.off
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
+        while self.values.len() <= i {
+            self.values.push(self.get(self.values.len()));
+        }
         self.values[i] = value;
         self
+    }
+    /// Leave out settings that came later and are at rest.
+    pub fn trim(&mut self) {
+        let specs = self.kind.specs();
+        while let Some(k) = self.values.len().checked_sub(1) {
+            if k < self.kind.first() || self.values[k] != specs[k].default {
+                break;
+            }
+            self.values.pop();
+        }
     }
     pub fn get(&self, i: usize) -> i16 {
         let default = || self.kind.specs().get(i).map_or(0, |s| s.default);
@@ -827,6 +945,8 @@ impl Device {
                 .zip(self.kind.specs())
                 .all(|(v, s)| (s.min..=s.max).contains(v))
             && self.steps.len() <= self.kind.pattern()
+            && rows::valid(self)
+            && strokes::valid(self)
             && (self.scale.is_none() || self.kind == Kind::Retune)
             && self.scale.iter().all(ScaleFile::valid)
             && self.patch.is_some() == (self.kind == Kind::Patch)
@@ -855,9 +975,8 @@ impl Device {
     /// Longest time by which this device can outlast what it was given.
     fn tail(&self, longest: Time, unit: f64) -> Time {
         match self.kind {
-            Kind::Humanize => (self.get(0) as f64 * unit) as Time,
-            // A strummed chord has at most one note for each key.
-            Kind::Strum => (self.get(0) as f64 * unit) as Time * 128,
+            Kind::Humanize => early::tail(self, unit),
+            Kind::Strum => strokes::tail(self, unit),
             Kind::Length => keep::tail(self, longest),
             Kind::Patch => patch::TAIL,
             _ => more::tail(self, unit),
@@ -952,8 +1071,10 @@ impl Chain {
     /// Milliseconds that live keys wait, so that some notes can be moved to an
     /// earlier place. In a song every note is made that much ahead of time.
     pub fn wait_ms(&self, bpm: impl Into<Bpm>) -> f64 {
-        self.wait() as f64 / unit(bpm.into())
+        let unit = unit(bpm.into());
+        self.wait_at(0, &Moving::default(), unit) as f64 / unit
     }
+    #[cfg(test)]
     fn wait(&self) -> Time {
         self.wait_with(&Moving::default())
     }
@@ -1127,7 +1248,7 @@ impl Stage {
     fn new(d: &Device, at: usize, seed: u64, bpm: Bpm, clock: Clock, moving: &Moving) -> Self {
         use Kind::*;
         let place = at as u64 + 1;
-        let wait = nest::wait(d, at, moving);
+        let wait = nest::wait(d, at, moving, clock.most());
         let holds = d.kind.holds();
         let dials = Dials::new(d, at, moving).filter(|_| !holds);
         let mut v = [0; VALUES];
@@ -1141,6 +1262,7 @@ impl Stage {
             clock: &clock,
             wait,
             moves: dials.is_some(),
+            strums: strokes::may(d, &moving.of(at)),
             at: 0,
         });
         let waits = matches!(d.kind, Arpeggiator | Humanize | Strum);
@@ -1198,6 +1320,12 @@ impl Stage {
         let inside = self.nest.iter_mut().flat_map(|n| n.stages());
         inside.for_each(|s| s.chords(track, list));
     }
+    /// A clip begins `at` a time, which is later here.
+    fn open(&mut self, at: Time) -> bool {
+        let own = self.extra.as_mut().is_some_and(|x| x.open(at + self.late));
+        let inside = self.nest.iter_mut().flat_map(|n| n.stages());
+        inside.fold(own, |any, s| s.open(at) | any)
+    }
     fn hears(&self) -> bool {
         self.patch.is_some()
             || self.kind == Kind::Selector
@@ -1250,6 +1378,7 @@ impl Stage {
                 clock: &self.clock,
                 wait: self.wait,
                 moves: true,
+                strums: false,
                 at: t,
             });
         }
@@ -1377,11 +1506,18 @@ impl Stage {
 
     fn take(&mut self, e: Event, out: &mut Vec<Event>, now: &more::Now) {
         if matches!(e.act, Act::Control | Act::Shape) {
-            return out.push(e);
+            return match self.wait {
+                0 => out.push(e),
+                _ => self.beside(e),
+            };
         }
         let v = self.v;
         if e.act == Act::Close {
             self.closed = true;
+            if self.wait > 0 {
+                // Notes still wait here, and the end waits with them.
+                return self.beside(e);
+            }
             if self.kind == Kind::Arpeggiator {
                 self.held.retain(|h| h.down);
                 self.arrange();
@@ -1419,6 +1555,9 @@ impl Stage {
                 let swing = v[1] as i32;
                 let louder = below(hash(h, 3), 2 * swing as u64 + 1) as i32 - swing;
                 let velocity = loud((e.velocity as i32 + louder) as f32);
+                if self.wait > 0 {
+                    return self.hasten(Event { velocity, ..e }, late);
+                }
                 let late = (late * v[0] as f64 * self.clock.unit(e.at)) as Time;
                 self.shift(Event { velocity, ..e }, late, out);
             }
@@ -1431,6 +1570,7 @@ impl Stage {
                     self.next = Some(e.at);
                 }
             }
+            Kind::Humanize if self.wait > 0 => self.hastened(e),
             Kind::Humanize | Kind::Strum => match self.drop_held(e.id) {
                 Some(h) if h.n > 0 => self.follow(e.at + h.n, e.id),
                 _ => out.push(e),
@@ -1730,6 +1870,11 @@ impl Clock {
         let flow = self.flow.as_ref();
         flow.map_or(self.unit, |f| unit(f.range().0.into()).min(self.unit))
     }
+    /// The most that a millisecond takes anywhere, as far as that is known.
+    pub fn most(&self) -> f64 {
+        let flow = self.flow.as_ref();
+        flow.map_or(self.unit, |f| unit(f.range().1.into()).max(self.unit))
+    }
     /// How long so many milliseconds from `at` on are.
     pub fn span(&self, at: Time, ms: f64) -> Time {
         match &self.flow {
@@ -1765,6 +1910,10 @@ pub struct Engine {
     moves: bool,
     /// The keys of the project, for the devices that follow them.
     keys: Keys,
+    /// Where in the song it is. See `Now::songs`.
+    songs: Arc<[(Time, Time)]>,
+    /// Notes may come without any of the clip.
+    opens: bool,
     /// What milliseconds are under live keys, for all stages.
     live: Option<Arc<AtomicU64>>,
 }
@@ -1809,13 +1958,15 @@ impl Engine {
             late: 0,
         };
         Self {
-            wait: chain.wait_with(moving),
+            wait: chain.wait_at(0, moving, clock.most()),
             moves: !moving.0.is_empty(),
             board: None,
             keys: Arc::from([]),
+            songs: Arc::from([]),
+            opens: false,
             stages: nest::stages(chain, 0, seed, bpm, clock, moving),
-            from: Vec::with_capacity(QUEUE),
-            to: Vec::with_capacity(QUEUE),
+            from: Vec::with_capacity(rows::room(chain)),
+            to: Vec::with_capacity(rows::room(chain)),
             live,
         }
     }
@@ -1849,6 +2000,11 @@ impl Engine {
         self.patches(|p| p.dial(e));
         self.stages.iter_mut().for_each(|s| s.control(e));
     }
+    /// A clip begins. True if notes may come without any of its own.
+    fn open(&mut self, at: Time) -> bool {
+        let all = self.stages.iter_mut();
+        all.fold(false, |any, s| s.open(at) | any)
+    }
     /// Whether an effect listens to controllers.
     pub fn hears(&self) -> bool {
         self.stages.iter().any(Stage::hears)
@@ -1872,6 +2028,7 @@ impl Engine {
             grid: self.board.as_ref().map_or(0, |b| b.shift()),
             board: self.board.as_deref(),
             keys: &self.keys,
+            songs: &self.songs,
             turn: turn.filter(|_| self.moves),
         };
         self.to.clear();
@@ -2041,7 +2198,7 @@ impl Song {
             from: lap.map_or(0, |l| l.from),
         }
     }
-    fn frame(self, after: i64) -> u64 {
+    pub(super) fn frame(self, after: i64) -> u64 {
         let at = self.at + after;
         let from = self.from as i64;
         if self.lap > 0 && (from == 0 || at >= from) {
@@ -2081,8 +2238,48 @@ impl Turn {
             })
     }
     /// A clip that was made longer than its play is a clip like any other.
-    fn covers(&self, c: &Clip) -> bool {
+    pub(super) fn covers(&self, c: &Clip) -> bool {
         self.from <= c.offset && c.offset + c.len <= self.to
+    }
+}
+
+/// Counts how often the same material has played, for clips in order of their
+/// start. What follows without a gap counts on. `K` tells material apart that
+/// has the same frames.
+pub(super) struct Tally<K> {
+    /// Source ranges played since the last gap, with their count.
+    seen: Vec<(K, (u64, u64), u32)>,
+    end: u64,
+}
+impl<K: PartialEq> Tally<K> {
+    const GAP: u64 = RATE as u64 / 100;
+    pub fn new() -> Self {
+        Self {
+            seen: vec![],
+            end: 0,
+        }
+    }
+    /// The next clip lies here.
+    pub fn at(&mut self, c: &Clip) {
+        if c.start > self.end + Self::GAP {
+            self.seen.clear();
+        }
+        self.end = self.end.max(c.end());
+    }
+    /// The number that a play of some material has.
+    pub fn next(&self, key: &K, (from, to): (u64, u64)) -> u32 {
+        let before = self.seen.iter().filter(|(k, s, _)| s.0 < to && from < s.1 && k == key);
+        before.map(|s| s.2 + 1).max().unwrap_or(0)
+    }
+    pub fn played(&mut self, key: K, range: (u64, u64), cycle: u32) {
+        self.seen.retain(|(k, s, _)| *s != range || *k != key);
+        self.seen.push((key, range, cycle));
+    }
+    /// The last play goes on up to here.
+    pub fn goes_on(&mut self, to: u64) {
+        if let Some(s) = self.seen.last_mut() {
+            s.1 .1 = to;
+        }
     }
 }
 
@@ -2268,7 +2465,8 @@ impl Plan {
         self.early
     }
     fn look_ahead(&self) -> u64 {
-        match self.fx.wait_with(&self.moving) {
+        let fast = self.range.map_or(self.bpm.f64(), |r| r.1.max(self.bpm.f64()));
+        match self.fx.wait_at(0, &self.moving, unit(fast.into())) {
             0 => 0,
             wait => self.longest(wait + 2 * PPQ as Time * SUB),
         }
@@ -2311,7 +2509,13 @@ impl Plan {
     /// Whether it matters where in the song a pass lies.
     pub fn fills(&self) -> bool {
         let fill = |n: &Note| matches!(n.ops.occurrence, Occurrence::Fill | Occurrence::NotFill);
-        self.play.fill >= 2 && self.notes.iter().any(fill)
+        self.play.fill >= 2 && self.notes.iter().any(fill) || self.counts()
+    }
+    /// Whether one of its effects counts from the beginning of the song.
+    fn counts(&self) -> bool {
+        let all = self.fx.all();
+        let mut all = all.iter().enumerate();
+        all.any(|(i, d)| d.kind == Kind::Rows || strokes::may(d, &self.moving.of(i)))
     }
     /// Frames a pass can go on after its last source frame.
     pub fn tail(&self) -> u64 {
@@ -2335,22 +2539,16 @@ impl Plan {
     /// The same, with the part of each clip. Silent clips keep their turn. The
     /// end of a printed hand-over has no notes and belongs to no part.
     pub fn places(clips: &[Clip]) -> (Vec<Part>, Vec<Option<usize>>) {
-        const GAP: u64 = RATE as u64 / 100;
         let mut order: Vec<_> = (0..clips.len())
             .filter(|&i| clips[i].sounds_notes())
             .collect();
         order.sort_by_key(|&i| (clips[i].start, clips[i].offset));
         let mut out: Vec<Part> = vec![];
         let mut places = vec![None; clips.len()];
-        // Source ranges played since the last gap, with their count.
-        let mut seen: Vec<(u64, u64, u32)> = vec![];
-        let mut end = 0;
+        let mut tally = Tally::new();
         for i in order {
             let c = &clips[i];
-            if c.start > end + GAP {
-                seen.clear();
-            }
-            end = end.max(c.end());
+            tally.at(c);
             let (from, to) = (c.offset, c.offset + c.len);
             let turn = c.turn.filter(|t| t.covers(c));
             let start = c.start as i64 - c.offset as i64;
@@ -2378,23 +2576,17 @@ impl Plan {
                     None => p.turn.to = to,
                 }
                 p.clips.push(c.clone());
-                if let Some(s) = seen.last_mut() {
-                    s.1 = to;
-                }
+                tally.goes_on(to);
                 continue;
             }
-            let turn = turn.unwrap_or_else(|| {
-                let before = seen.iter().filter(|s| s.0 < to && from < s.1);
-                Turn {
-                    from,
-                    to,
-                    cycle: before.map(|s| s.2 + 1).max().unwrap_or(0),
-                    song: None,
-                    hush: None,
-                }
+            let turn = turn.unwrap_or_else(|| Turn {
+                from,
+                to,
+                cycle: tally.next(&(), (from, to)),
+                song: None,
+                hush: None,
             });
-            seen.retain(|s| (s.0, s.1) != (from, to));
-            seen.push((from, to, turn.cycle));
+            tally.played((), (from, to), turn.cycle);
             places[i] = Some(out.len());
             out.push(Part {
                 start: start + turn.from as i64,
@@ -2493,8 +2685,20 @@ impl Plan {
             // A note that comes in late or ends early keeps its place on
             // the curves.
             let share = |t: Time| (t - whole.0) as f64 / (whole.1 - whole.0).max(1) as f64;
+            let mut expression = n.expression.part(share(a), share(b));
+            if !expression.carry.is_empty() {
+                // Its curves count from its attack, or from the first of all if
+                // they go on through repeats.
+                let from = match expression.carry.steady() {
+                    true => n.tick as Time * SUB,
+                    false => whole.0,
+                };
+                let frames = on.max(span.from) - timing.frame(from).min(on);
+                let beats = (a - from).max(0) as u64 * (QUARTER / (PPQ as u64 * SUB as u64));
+                expression.carry = expression.carry.later(beats, frames);
+            }
             input.push(Event {
-                expression: n.expression.part(share(a), share(b)),
+                expression,
                 ..Event::on(a, id, n.key, velocity, b - a)
             });
             input.push(Event::off(b, id));
@@ -2516,36 +2720,21 @@ impl Plan {
                 let at = span.song.frame(at - span.from as i64);
                 self.play.fills(&self.sections, at)
             };
-            let on = below(hash(hash(seed, 0xC4A2), id), 100) < o.chance as u64
-                && o.recurs(span.cycle)
-                && match o.occurrence {
-                    Occurrence::Always => true,
-                    Occurrence::First => span.cycle == 0,
-                    Occurrence::NotFirst => span.cycle > 0,
-                    Occurrence::Fill => fill(),
-                    Occurrence::NotFill => !fill(),
-                    Occurrence::Previous => previous,
-                    Occurrence::NotPrevious => !previous,
-                };
+            let on = o.plays((seed, span.cycle), id, || previous, fill);
             now = Some(now.unwrap_or(false) || on);
             if !on {
                 continue;
             }
             let (at, len) = (n.tick as Time * SUB, n.len as Time * SUB);
-            if o.repeats <= 1 {
+            if o.attacks(n.len as f64) <= 1 {
                 note(at, at + len, id, n.velocity, n);
                 continue;
             }
-            let mut from = at;
-            for i in 0..o.repeats {
-                let to = at + (o.share(i + 1) * len as f64).round() as Time;
-                let left = (o.repeats - 1 - i) as Time;
-                let to = to.clamp(from + 1, (at + len - left).max(from + 1));
-                let level = ramp(o.ramp as i16, i as f32 / (o.repeats - 1) as f32);
+            let place = |share: f64| (share * len as f64).round() as Time;
+            o.each_attack(n.len as f64, len, place, |i, (from, to), level| {
                 let velocity = loud(n.velocity as f32 * level);
-                note(from, to, child(0, id, i as u64), velocity, n);
-                from = to;
-            }
+                note(at + from, at + to, child(0, id, i as u64), velocity, n);
+            });
         }
         input.push(Event::close(end));
         input.sort_unstable();
@@ -2559,6 +2748,8 @@ impl Plan {
             flow: flow.cloned(),
             chords: chords.collect(),
             keys: self.keys(&span, &timing),
+            songs: self.songs(&span, &timing),
+            opens: true,
             first,
             skip: None,
         };
@@ -2577,6 +2768,8 @@ mod joint_tests;
 mod later_tests;
 #[cfg(test)]
 mod more_tests;
+#[cfg(test)]
+mod meet_tests;
 #[cfg(test)]
 mod moving_tests;
 mod nest_tests;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::super::{mixer::Part, shell_tests::*, *};
+use super::super::{mixer::Part, shell_tests::*};
 use super::*;
 use crate::audio::{routing::Master, simulated::Output};
 use inspector::Field;

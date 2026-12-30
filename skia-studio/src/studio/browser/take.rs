@@ -18,6 +18,7 @@ use session::{
     preset::{
         content::{ClipSound, Content, Matter, Spot, TrackSound},
         rack::{Done, Put, Rack, Voice, Which},
+        whole::Whole,
         Site,
     },
     rig::Way,
@@ -76,6 +77,8 @@ enum Want {
 struct Load {
     item: Arc<Item>,
     want: Want,
+    /// Asked for from the network, so it connects nothing: see `net::gear`.
+    far: bool,
     work: JoinHandle<Result<Cargo>>,
 }
 /// A device that is being tried in place of another one.
@@ -88,6 +91,8 @@ struct Trial {
 #[derive(Default)]
 pub struct Taking {
     load: Option<Load>,
+    /// What is being put somewhere finds none of its connectors.
+    pub(in crate::studio) apart: bool,
     trial: Option<Trial>,
     /// The device and the result that stepping through presets chose last.
     step: Option<(Site, Which, String)>,
@@ -139,11 +144,9 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
             What::Sample => content(Content::Clip(Box::new(sample(item, path, timed)?))),
             What::Preset(_) if item.describes_itself() => {
                 let (mut c, _) = Preset::read(path)?.content()?;
-                if let Some(rack) = c.rack_mut() {
-                    if !rack.plugins().is_empty() {
-                        let (trusted, there) = preset::installed();
-                        rack.locate(&trusted, &there);
-                    }
+                if c.plugged() {
+                    let (trusted, there) = preset::installed();
+                    c.locate(&trusted, &there);
                 }
                 content(c)
             }
@@ -584,7 +587,7 @@ impl Studio {
         };
         let owner = |n: u16| match self.mixer.strips.get(n as usize)?.lane {
             mixer::Lane::Track(i) => Some(Owner::Track(i)),
-            mixer::Lane::Folder(_, 0) => None,
+            mixer::Lane::Folder(_, 0) | mixer::Lane::Stem(_) => None,
             mixer::Lane::Folder(_, id) | mixer::Lane::Bus(id) => Some(Owner::Bus(id)),
         };
         match hit.action {
@@ -614,6 +617,7 @@ impl Studio {
                 let n = match part {
                     P::Select(n) | P::Volume(n) | P::Pan(n) | P::Mute(n) | P::Solo(n) => n,
                     P::Insert(n, _) | P::Power(n, _) | P::Send(n, _) | P::AddSend(n) => n,
+                    P::More(n, ..) => n,
                     _ => return None,
                 };
                 Some((Target::Channel(owner(n)?.into()), hit))
@@ -744,11 +748,13 @@ impl Studio {
         let fit = self.prefs.set.browser.fit && item.what == What::Sample;
         let timed = fit.then(|| (frame_of(&self.now.session), at));
         let of = item.clone();
+        let far = self.browser.far || self.control.net.guard.is_some();
         #[cfg(test)]
         let config = crate::audio::plugins::same_config();
         self.browser.take.load = Some(Load {
             item,
             want,
+            far,
             work: std::thread::spawn(move || {
                 #[cfg(test)]
                 config();
@@ -757,7 +763,7 @@ impl Studio {
         });
     }
     /// The window has done its work. The panel stays.
-    fn browser_done(&mut self) -> Result<()> {
+    pub(super) fn browser_done(&mut self) -> Result<()> {
         if self.browser.shown == Some(Place::Popup) {
             self.browser_close()?;
         }
@@ -783,10 +789,13 @@ impl Studio {
         let read = read.unwrap_or_else(|_| Err(anyhow::anyhow!("The reader stopped")));
         let name = l.item.about.name.clone();
         let cargo = read.with_context(|| format!("{name} cannot be used"))?;
-        match l.want {
+        self.browser.take.apart = l.far;
+        let done = match l.want {
             Want::Use(target) => self.put(&l.item, cargo, target),
             Want::Try => self.trial_put(l.item, cargo),
-        }
+        };
+        self.browser.take.apart = false;
+        done
     }
     fn put(&mut self, item: &Arc<Item>, cargo: Cargo, target: Target) -> Result<()> {
         let from_window = self.browser.shown == Some(Place::Popup);
@@ -848,6 +857,7 @@ impl Studio {
         let (place, done) = match content {
             Content::Rack(kind, rack) => self.put_devices(kind, &rack, &name, target)?,
             Content::Track(t) => self.put_whole(&t, &name, target)?,
+            Content::Whole(w) => self.whole_put(&w, &name, target)?,
             Content::Clip(c) => {
                 let named = name.clone();
                 self.put_part(&name, target, move |s, spot| {
@@ -1040,7 +1050,39 @@ impl Studio {
         Ok((self.site_name(site), done))
     }
     fn put_whole(&mut self, t: &TrackSound, name: &str, target: Target) -> Result<(String, Done)> {
-        let to = match target {
+        let to = self.place_of(target);
+        let label = format!("Add track {name}");
+        let (at, done) = self.arrange_change(&label, |s| s.put_track(t, to))?;
+        self.landed(at, None);
+        Ok(("a new track".into(), done))
+    }
+    /// Tracks that kept what is on their timeline, at the same places in time.
+    fn whole_put(&mut self, w: &Whole, name: &str, target: Target) -> Result<(String, Done)> {
+        let to = self.place_of(target);
+        let label = format!("Add track {name}");
+        let new = self.arrange_change(&label, |s| {
+            let new = w.put(s, to)?;
+            crate::audio::routing::check(s)?;
+            Ok(new)
+        })?;
+        let place = match new.folder {
+            Some(id) => {
+                self.pick_folder(id);
+                self.reveal_row(self.focus_row());
+                "a new folder"
+            }
+            None => {
+                self.landed(new.tracks.start, None);
+                "a new track"
+            }
+        };
+        let mut done = Done::default();
+        done.lost = new.lost;
+        Ok((place.into(), done))
+    }
+    /// Where tracks go that are put there.
+    pub(super) fn place_of(&self, target: Target) -> folders::Place {
+        match target {
             Target::New(to, _) => to,
             Target::Track(i, _)
             | Target::Slot(i, _)
@@ -1063,11 +1105,7 @@ impl Studio {
                 folder: 0,
                 index: self.now.session.tracks.len(),
             },
-        };
-        let label = format!("Add track {name}");
-        let (at, done) = self.arrange_change(&label, |s| s.put_track(t, to))?;
-        self.landed(at, None);
-        Ok(("a new track".into(), done))
+        }
     }
     /// Something with a place in time.
     fn put_part(

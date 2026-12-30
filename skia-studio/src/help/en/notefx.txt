@@ -116,10 +116,13 @@ Changes how hard notes are struck. Use it to fit a keyboard to your hand, or to 
 # notefx.Humanize
 see: notefx.Quantize, notefx.Velocity
 Takes notes a little off the grid and out of the same strength. Small values bring a drum pattern to life.
+A note lands anywhere between the most that it may be early and the most that it may be late, always at the same place for the same seed. To play before the written time the effect has to look ahead: the notes of a clip are made that much sooner and everything stays together, but keys that you play live wait as long as “May be early” says. At zero nothing waits.
+“Timing shape” sets timing, velocity and earliness together to begin from. Rushed lies mostly before the beat, Laid back only behind it, and Loose on both sides.
 = Timing: Latest delay. Each note gets a random share of it.
 = Velocity: Greatest change of strength, up or down.
 = Chance: How many of the notes are heard at all.
 = Seed
+= May be early: How long before its written time a note may begin. No note begins before its clip does, and in a looped clip none before the round that it belongs to: the first beat of a loop is never early.
 
 # notefx.Length
 see: notefx.Latch, notefx.Quantize
@@ -139,11 +142,17 @@ Holds notes after the keys are up. Play a chord, let go, and use both hands for 
 = One at a time: A new held note ends the one before, even while its key is down.
 
 # notefx.Strum
-see: notefx.Chord, notefx.Humanize
+see: page.step-rows, notefx.Chord, notefx.Humanize
 Spreads the notes of a chord in time as a hand does on strings.
 Put it behind a Chord effect to play guitar-like chords with one finger. Longer times sound like a slow sweep.
-= Time per note: Delay from one string to the next.
-= Direction: Low to high, high to low, both in turn, or in the order the keys came.
+With a pattern the hand goes on for as long as you hold the chord: down, up, damped or resting, in time with the song. Its [page.step-rows|Steps page] draws the strokes and has patterns to begin from. Every key that is held is a string. It rings until it is struck again, damped or let go. Change the chord while the pattern runs, and the next stroke plays the new one.
+= Time per note: Delay from one string to the next. A stroke of a pattern can be faster or slower than that.
+= Direction: Low to high, high to low, both in turn, or in the order the keys came. A pattern has a direction for every stroke instead.
+= Pattern: Strums in the pattern while a chord is held. Off strums once, when the keys go down.
+= Strokes: How many strokes there are before the pattern begins again.
+= Stroke rate: Time from one stroke to the next.
+= Stroke swing: How late every second stroke comes.
+= Pattern start: With song counts the strokes from its first bar. First key begins the pattern with the chord.
 
 # notefx.Filter
 see: notefx.ChannelFilter, notefx.Velocity
@@ -225,6 +234,10 @@ A ball flies through a room and strikes the note at every wall. Where it hits se
 = Played note: Whether the throw itself is heard.
 = After release
 = Pitch counts: Whether the far wall lies so many semitones away or so many notes of the project's key.
+= Collisions: Puts the balls of all notes that are held into one room. Where two of them meet, both bounce back and both are struck, which counts as one of their hits. The picture then shows two notes, the second one thrown a little later.
+= Ball size: Width of a ball as a share of the room. Large balls meet often, small ones hardly ever. It counts while collisions are on.
+= Scatter: How far each ball is thrown away from the angle by chance, up to any direction at all. At zero the notes of a chord fly the same way and never meet. It counts while collisions are on.
+= Seed: Throws the scattered balls in other directions. The same number gives the same ones every time, also in an export.
 
 # notefx.Quantize
 see: notefx.Humanize, page.groove, page.piano
@@ -248,6 +261,28 @@ Plays held notes through a pattern of up to 64 steps. Each step has a level, a l
 = Play: Which of the held notes each step strikes.
 = Seed
 = Pitch counts: Whether the pitch of a step is counted in semitones or in notes of the project's key.
+
+# notefx.Rows
+see: page.step-rows, notefx.StepPlayer, notefx.Arpeggiator, notefx.Length
+A generator with up to eight rows of steps. Each row has a key, a number of steps, a rate and a direction of its own, so rows of different lengths drift against each other and meet again later.
+Hold a key and the rows play: drums with a key for each row, or a line that follows what you hold. Its [page.step-rows|Steps page] draws the rows and changes the steps. The settings here are the same ones, and all of them can have an automation curve or a modulator, as can every value of every step.
+= Start: With song counts the steps from its first bar, so that they fall in the same place in every pass. First key starts all rows with the first key that is held, Every key starts them again with each new one.
+= Plays: Held keys plays while something is held. All the time plays from the beginning of a clip to its end, whatever the clip holds; keys that you play live are still needed there.
+= Hold: Goes on after the keys are up, until a new chord comes.
+= Into the key: Moves each note to the nearest one of the project's key. Without a key nothing changes.
+= Velocity: Strength of all steps as a share of what is held.
+= Length: Length of all steps as a share of what the steps say.
+= Seed
+= Row # mute: Keeps the row silent. It goes on counting, so it comes back in its place.
+= Row # plays: Own key plays the key of the row, for drums. All held plays the whole chord, and Lowest, Highest and Latest one note of it.
+= Row # key: The key while the row plays one of its own.
+= Row # moved by: Semitones between the held key and the one that is heard.
+= Row # steps: Steps before the row begins again, from 1 to 64. The others are kept for later.
+= Row # rate: Time from one step to the next, with triplets and dotted notes.
+= Row # direction: The way through the steps. There and back plays the two ends once, Random takes any step at any time.
+= Row # swing: How late every second step comes, as a share of a step.
+= Row # seed: Other chances and another random order for this row alone.
+= Row # channel: MIDI channel of its notes, for an instrument with a sound for each channel. At zero they keep that of the held key.
 
 # notefx.ChordFit
 see: notefx.Scale, notefx.Chord, page.launcher
@@ -329,6 +364,8 @@ With In turn, every second note can get a strum or an echo; with Velocity, only 
 = Seed: Picks another order for Random.
 = First switch: The lowest of the keys that choose a layer. There is one for every layer, and they are not heard.
 = Controller: Number of the controller that chooses while Choose by is set to Controller. 128 is pressure, 129 pitch bend and 130 the program.
+= Free layers: With First free, a note goes to the first layer that is not busy. With Next free they take turns, and busy ones are left out. Either goes before Choose by, and notes in other layers are never stopped.
+= Notes each: Keys that a layer can hold at once until it is busy. When every layer is, the one with the fewest gets the next note.
 
 # notefx.Group
 see: notefx.Layers, device.Chain, container.Chain

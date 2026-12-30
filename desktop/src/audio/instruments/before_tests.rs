@@ -5,6 +5,10 @@
 //! The fixture was written by the program as it was then: every factory sound
 //! and some random settings, with a hash of each bit of what they played, and
 //! a few of the samples.
+//!
+//! One hash is newer. The organ `Random 9` ends with nothing but the click of
+//! a key that was let go. Its last four samples that were not zero, none above
+//! 3e-41, are zero now that the click comes to rest.
 use super::{voices::still, *};
 use crate::audio::same_tests::{Again, Later};
 use serde::{Deserialize, Serialize};
@@ -35,6 +39,7 @@ fn play(p: &Patch) -> Vec<[f32; 2]> {
             velocity,
             time: at,
             curves: still(),
+            carry: Default::default(),
         },
         channel: 0,
         tag: 0,

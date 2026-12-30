@@ -190,7 +190,7 @@ impl Stage {
         s.conform()?;
         Ok(s.tracks[0].lane.clips[0].len)
     }
-    fn show(mut s: Session, from: u64, frames: u64) -> Show {
+    pub(super) fn show(mut s: Session, from: u64, frames: u64) -> Show {
         // Nothing outside the program plays along.
         for t in &mut s.tracks {
             t.lane.midi.output = None;
@@ -259,9 +259,9 @@ impl Stage {
             Origin::File(path) => {
                 ensure!(item.describes_itself(), "Enter loads this");
                 let (mut c, _) = Preset::read(path)?.content()?;
-                if let Some(rack) = c.rack_mut().filter(|r| !r.plugins().is_empty()) {
+                if c.plugged() {
                     let (trusted, there) = preset::installed();
-                    rack.locate(&trusted, &there);
+                    c.locate(&trusted, &there);
                 }
                 c
             }
@@ -278,6 +278,7 @@ impl Stage {
                 rack.modulation = Default::default();
                 self.devices(Kind::Chain, &rack, bass)
             }
+            Content::Whole(w) => inside::played(w.piece),
             Content::Clip(c) => {
                 let mut s = self.bare();
                 let (track, clip, _) = s.put_clip(&c, Spot::Song(None, self.at))?;
@@ -356,7 +357,7 @@ impl Studio {
             Ok(Stage::show(s, stage.at, len + TAIL))
         })
     }
-    fn hear(
+    pub(super) fn hear(
         &mut self,
         name: String,
         make: impl FnOnce() -> Result<Show> + Send + 'static,

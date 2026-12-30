@@ -199,18 +199,33 @@ mode sends
   end
 end
 
+# The knobs go through the remote pages: those of the device, then those of its
+# track and of the project. The name of a page stands in the lower line for a
+# moment.
+function page_heading()
+  if remote.page_name == none
+    return ""
+  end
+  return remote.owner + ": " + remote.page_name
+end
+let page_text = fit("", 56)
+let page_until = 0
+on change page_heading() as heading_now
+  page_text = fit(heading_now, 56)
+  page_until = time() + 1500
+end
 mode device_knobs
-  bind dial[i] to device.knob[i] step fine_steps
-  show around[i] = dot(device.knob[i])
-  show top[i] = cell(device.knob[i].name)
-  show bottom[i] = cell(device.knob[i].text)
-  bind left_key to device.previous_page
-  bind right_key to device.next_page
+  bind dial[i] to remote.knob[i] step fine_steps
+  show around[i] = dot(remote.knob[i])
+  show top[i] = cell(remote.knob[i].name)
+  show bottom[i] = choose(time() < page_until, part(page_text, i * 7 - 6, 7), cell(remote.knob[i].text))
+  bind left_key to remote.previous_page
+  bind right_key to remote.next_page
   bind up_key to device.previous
   bind down_key to device.next
   layer device_flipped when flip
-    bind level[i] to device.knob[i]
-    bind finger[i] to device.knob[i].touch
+    bind level[i] to remote.knob[i]
+    bind finger[i] to remote.knob[i].touch
     bind dial[i] to bank.track[i].level step fine_steps
     show around[i] = from_left(bank.track[i].level)
   end
@@ -228,6 +243,7 @@ on to_sends pressed(v)
   enter sends
 end
 on to_device pressed(v)
+  page_until = time() + 1500
   enter device_knobs
 end
 show to_pan = mode_name() == "pan"

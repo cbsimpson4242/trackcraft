@@ -18,7 +18,7 @@ An export or a bounce never waits for anyone and has the tempo of the song. The 
 
 # page.sync-midi
 title: MIDI clock and time code
-see: page.sync, page.ports, page.launch, page.tempo
+see: page.sync, page.ports, page.launch, page.tempo, device.MidiClock, device.MidiSong, device.VoltClock
 Playing together with drum machines, recorders and video players over MIDI. The page says which port this program follows, how well that goes, and what is sent to each port.
 ## Following a device
 Choose the port with “Follow a port” and what to take from it with “Takes”: its tempo, its position, or both. A clock tells beats, so it can set the tempo. Time code tells hours, minutes, seconds and frames, so it says where the song is but not how fast it goes; the bars come from the tempo map of the song. If a port has both, time code leads.
@@ -27,4 +27,8 @@ Playback stays with the device by running a very little faster or slower. If the
 “Rate” has to be the same on both sides. “Song begins at” is the time code of the first bar; recorders often begin at one hour. “Dropout” says how many frames may be missing before playback stops.
 ## Sending
 Choose a port under “For port”, then what it gets: the clock, start and stop, and time code, each by itself. “Clock offset” sends to a port earlier or later, for a device that is slow to answer. The program follows a device or sends to others, not both at once: two clocks would chase each other.
+## One clock for each port
+Devices in the chains can send a clock as well: the [device.MidiClock|MIDI clock], and a [device.MidiSong|song device] starts and stops gear if you let it. A port never gets two clocks. If this page sends it one, that is the clock, and devices for the same port are silent. While the program follows a port, nobody sends a clock back to it. Otherwise the first clock device of the project has the port. The same goes for start, stop, continue and song position, which come from wherever the clock does, or else from the first song device with “Transport” on.
+“Given by” says who has the chosen port. “Clocks of devices” lists the devices that send a clock, also those that send it as a voltage, with the port or connector and the reason if one is silent. Click one to go there. “More clocks” shows the next four.
+If a port changes hands while the song plays, the old clock stops the gear before the new one starts it again.
 ! go.sync-midi sync.follow sync.send

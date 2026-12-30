@@ -167,6 +167,47 @@ pub(super) fn follower(d: &mut Draw<'_>, s: &Shown, p: &Plot, labels: bool) {
     }
 }
 
+/// The chains of the split of hits and tones, each with a meter of the bass,
+/// the middle and the treble that it gets.
+pub(super) fn hits(
+    d: &mut Draw<'_>,
+    p: &Plot,
+    parts: &[(String, usize)],
+    s: &Shown,
+    accent: u32,
+    small: bool,
+) {
+    let (w, h) = (p.r - p.l, p.b - p.t);
+    // The list needs a line for each chain, and the meter three more.
+    let line = if h > 150. { 20. } else { 14. };
+    let row = line * 4.;
+    if small || h < row * 2. + 8. || w < 160. {
+        return part_list(d, p, parts, &s.module, accent, small);
+    }
+    let top = d.py((p.t + p.b - row * 2. - 8.) / 2.);
+    for (i, (name, count)) in parts.iter().enumerate().take(2) {
+        let y = top + i as f32 * (row + 8.);
+        let c = if i == 0 { accent } else { COOL };
+        let middle = d.py(y + line / 2.);
+        d.circle(p.l + 12., middle + 0.5, 3., c);
+        d.text(p.l + 22., middle, 11., name, TEXT);
+        let text = match count {
+            0 => "Untouched".into(),
+            1 => "1 device".into(),
+            n => format!("{n} devices"),
+        };
+        d.right(p.r - 4., middle, 11., &text, if *count > 0 { MID } else { DIM });
+        for (k, name) in ["Low", "Mid", "High"].into_iter().enumerate() {
+            let y = d.py(y + line * (k as f32 + 1.5));
+            d.text(p.l + 22., y, 9., name, DIM);
+            let (l, r) = (d.px(p.l + 52.), d.px(p.r - 4.));
+            d.rect(l, y - 3., r - l, 6., 0., GRID);
+            let part = (s.levels[i * 3 + k] / -crate::audio::sound::parted::FLOOR).clamp(0., 1.);
+            d.rect(l, y - 3., d.px((r - l) * part), 6., 0., c);
+        }
+    }
+}
+
 /// Where envelopes, waves and keys have moved the cutoffs.
 pub(super) fn cutoffs(d: &mut Draw<'_>, s: &Shown, p: &Plot) {
     let pair = s.module.kind == Kind::FilterPair;

@@ -14,7 +14,7 @@ const BAR: u64 = 96_000;
 const PHASES: Owner = Owner::Track(1);
 
 /// Where the shared phase stands, which has a lane and a route around its ends.
-fn turn(s: &Session) -> Result<Param> {
+pub(super) fn turn(s: &Session) -> Result<Param> {
     let mut all = auto::list(s, PHASES).into_iter();
     let own = |p: &Param| {
         matches!(
@@ -28,7 +28,7 @@ fn turn(s: &Session) -> Result<Param> {
     };
     all.find(own).context("no shared phase")
 }
-fn hills() -> Drawing {
+pub(super) fn hills() -> Drawing {
     let dots = (0..MOST).map(|i| Dot {
         at: i as f64 / (MOST - 1) as f64,
         level: ((i * 37) % 64) as f64 / 64.,
@@ -97,7 +97,7 @@ fn track(name: &str, keys: [u8; 6], sound: instruments::Patch) -> Result<session
     t.lane.volume = 0.5;
     Ok(t)
 }
-fn project() -> Result<Session> {
+pub(crate) fn project() -> Result<Session> {
     let kit = instruments::factory(Sort::Drums).into_iter();
     let kit = kit.rev().find(|p| p.name == "Ringing circuits");
     let sound = instruments::factory(Sort::Polysynth).swap_remove(0);

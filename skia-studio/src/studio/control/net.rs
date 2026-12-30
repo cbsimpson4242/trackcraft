@@ -5,6 +5,9 @@
 //! Nothing that arrives can name a file or start a program: a message reaches
 //! what `places` has, and of the commands only those that `host::allowed` lets
 //! through.
+#[path = "net/gear.rs"]
+mod gear;
+pub use gear::connector;
 #[path = "net/host.rs"]
 pub mod host;
 #[path = "net/osc.rs"]

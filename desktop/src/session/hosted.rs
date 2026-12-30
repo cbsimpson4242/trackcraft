@@ -303,7 +303,8 @@ impl Session {
         sound.module_mut(at).context(GONE)?.on = on;
         Ok(())
     }
-    /// Whether a plug-in or a receiver listens to this track, so that its number is taken.
+    /// Whether a plug-in or a receiver listens to this track, or a page of remote
+    /// controls names it, so that its number is taken.
     pub fn is_heard(&self, id: u16) -> bool {
         let mut all = self.seats().into_iter();
         let lanes = self.tracks.iter().flat_map(|t| t.lane.lanes());
@@ -317,6 +318,7 @@ impl Session {
                 .tracks
                 .iter()
                 .any(|t| t.lane.feed.is_some_and(|f| f.from == id))
+            || self.is_paged(id)
     }
 
     /// The track that sends to this one.

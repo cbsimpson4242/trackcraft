@@ -229,6 +229,12 @@ fn any_track_is_replaced_by_its_sound_or_says_why_not() -> Result<()> {
             let new = inside(&s, &o);
             let (now, new) = match new.and_then(|new| Ok((render(&new)?, new))) {
                 Ok(both) => both,
+                // How long it rings on is only known once it is printed.
+                Err(e) if e.to_string().contains("which the tail makes longer") => {
+                    *why.entry("A modulator follows the whole song".into())
+                        .or_default() += 1;
+                    continue;
+                }
                 Err(e) => {
                     wrong.push(format!("song {seed}, track {i}, {point:?}: {e:#}"));
                     continue;
@@ -955,6 +961,77 @@ fn a_track_is_replaced_with_what_it_sounds_outside_of_its_clips() -> Result<()> 
     assert_eq!(new, [(20_000, 24_000), (60_000, 61_000)]);
     Ok(())
 }
+/// What ducks by a track ahead of its fader would have the fader in its key.
+#[test]
+fn a_key_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {
+    let mut s = song()?;
+    s.tracks[2].lane.volume = 0.2;
+    let kick = |point| order(What::Spots(vec![Spot::Track(2)], None), point, Tail::Silent);
+    // Behind the fader the key has it in any case.
+    let was = render(&s)?;
+    near(
+        &render(&inside(&s, &kick(Point::Strip))?)?,
+        &was,
+        1e-5,
+        "behind",
+    );
+    let hall = s.routing.add("Hall")?;
+    let key = s.tracks[0].lane.routing.dynamics;
+    let mut on_bus = s.clone();
+    let bus = on_bus.routing.buses.iter_mut().find(|b| b.id == hall);
+    bus.context("bus")?.dynamics = Dynamics { pre: true, ..key };
+    s.tracks[0].lane.routing.dynamics.pre = true;
+    for s in [s, on_bus] {
+        let was = render(&s)?;
+        let why = inside(&s, &kick(Point::Strip)).err().context("printed")?;
+        assert!(why.to_string().contains("ahead of its fader"), "{why}");
+        near(
+            &render(&inside(&s, &kick(Point::Devices))?)?,
+            &was,
+            1e-5,
+            "ahead",
+        );
+    }
+    Ok(())
+}
+/// The sidechain of another track or of a bus that listens ahead of the fader
+/// would hear the fader once that is printed.
+#[test]
+fn a_sidechain_ahead_of_the_fader_is_not_given_another_sound() -> Result<()> {
+    let mut plain = song()?;
+    let own = routing::track_key(&mut plain, 0)?;
+    let hall = plain.routing.add("Hall")?;
+    let all = |point| order(What::Spots(vec![Spot::Track(0)], None), point, Tail::Silent);
+    let key = |pre| Dynamics {
+        key: own,
+        pre,
+        threshold_db: -40.,
+        ..Default::default()
+    };
+    type Give = fn(&mut Session, Dynamics);
+    let track: Give = |s, d| s.tracks[1].lane.routing.dynamics = d;
+    let bus: Give = |s, d| {
+        let hall = s.routing.buses.iter_mut().find(|b| b.name == "Hall");
+        hall.unwrap().dynamics = d;
+    };
+    for (what, change) in [("track", track), ("bus", bus)] {
+        let mut s = plain.clone();
+        s.tracks[1].lane.routing.output = Output::Bus(hall);
+        change(&mut s, key(true));
+        s.check_whole()?;
+        let why = s.bounce_length(&all(Point::Strip), true).unwrap_err();
+        assert!(why.to_string().contains("ahead of its fader"), "{what}: {why}");
+        let was = render(&s)?;
+        let new = render(&inside(&s, &all(Point::Devices))?)?;
+        near(&new, &was, 1e-5, what);
+        // Behind the fader it hears the same as before.
+        change(&mut s, key(false));
+        let was = render(&s)?;
+        let new = render(&inside(&s, &all(Point::Strip))?)?;
+        near(&new, &was, 1e-5, what);
+    }
+    Ok(())
+}
 /// A send ahead of the fader would get what is behind it once that is printed.
 #[test]
 fn a_send_ahead_of_the_fader_keeps_the_fader_out_of_the_sound() -> Result<()> {
@@ -1029,5 +1106,100 @@ fn the_room_is_not_left_behind_a_sidechain() -> Result<()> {
         let new = inside(&s, &at(Point::Devices))?;
         near(&render(&new)?, &was, 1e-5, "one of them");
     }
+    Ok(())
+}
+/// Curves that notes carry are gone with the notes, so what they move has to be
+/// in the sound that takes their place.
+#[test]
+fn curves_that_notes_carry_are_in_the_bounce_or_it_is_refused() -> Result<()> {
+    use crate::{audio::automation::Point as Mark, session::carried::Trace};
+    let mut s = song()?;
+    let l = &mut s.tracks[1].lane;
+    l.sound.insert(None, Module::new(Kind::Compressor))?;
+    l.sound.enabled = true;
+    let ratio = Param::Module {
+        module: l.sound.modules[0].id,
+        kind: Kind::Compressor,
+        param: 1,
+    };
+    let plain = render(&s)?;
+    let with = |to: &Param| -> Result<Session> {
+        let mut s = s.clone();
+        let mut q = s.tracks[1].sequence()?;
+        let ends = [(0, 0.9), (200, 0.1)].map(|(at, v)| Mark::new(at, v, Shape::Linear));
+        let t = Trace {
+            amount: 0.6,
+            points: ends.to_vec(),
+            len: 200,
+            ..Trace::new(to.clone(), String::new())
+        };
+        let c = crate::session::carried::Carry::new(vec![t], false)?;
+        q.notes.iter_mut().for_each(|n| n.expression.carry = c);
+        let l = &s.tracks[1].lane;
+        let (voice, swing) = (l.voice, l.swing);
+        s.resequence(1, q, voice, swing)?;
+        Ok(s)
+    };
+    // The first point that has all of it, and whatever is behind that.
+    for (to, first) in [(ratio, Point::Devices), (Param::Volume, Point::Strip)] {
+        let s = with(&to)?;
+        let was = render(&s)?;
+        assert!(was.iter().zip(&plain).any(|(a, b)| (a - b).abs() > 1e-3), "{to:?}");
+        let mut there = false;
+        for point in Point::ALL {
+            there |= point == first;
+            let o = order(What::Spots(vec![Spot::Track(1)], None), point, Tail::Silent);
+            match s.bounce_length(&o, true) {
+                Ok(_) => assert!(there, "{to:?} {point:?}"),
+                Err(why) => {
+                    let why = why.to_string();
+                    assert!(!there && why.contains("Event curves of Keys move"), "{why}");
+                    continue;
+                }
+            }
+            near(&render(&inside(&s, &o)?)?, &was, 1e-5, &format!("{to:?}, {point:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// A modulator can follow how far the song is between its ends. What rings on
+/// past the end of the last clip would make the song longer.
+#[test]
+fn a_tail_does_not_make_the_song_longer_for_who_follows_it() -> Result<()> {
+    use crate::audio::modulation::{Input, Kind as Mover, Modulator};
+    let mut s = song()?;
+    let all = &mut s.tracks[2].lane.modulation;
+    let id = all.add(Modulator::new(Mover::Song, Home::Track))?;
+    let place = |s: &mut Session, output| {
+        let all = &mut s.tracks[2].lane.modulation;
+        all.list[0].routes.clear();
+        all.connect(id, output, Param::Balance, 0.5, String::new())
+    };
+    let lead = |tail| order(What::Spots(vec![Spot::Track(0)], None), Point::Devices, tail);
+    let refused = |s: &Session| {
+        let error = inside(s, &lead(Tail::Silent)).err().map(|e| e.to_string());
+        error.is_some_and(|e| e.starts_with("A modulator of Kick follows the whole song"))
+    };
+    // Bars and beats do not ask where the song ends.
+    place(&mut s, 1)?;
+    let new = inside(&s, &lead(Tail::Silent))?;
+    assert!(new.end() > s.end());
+    place(&mut s, 0)?;
+    assert!(refused(&s));
+    // Without a tail the song stays as long as it was.
+    assert_eq!(inside(&s, &lead(Tail::None))?.end(), s.end());
+    // What another modulator takes in counts as well, and one that is off not.
+    let mut other = Modulator::new(Mover::Hold, Home::Track);
+    other.inputs[0] = Some(Input {
+        modulator: id,
+        output: 0,
+    });
+    s.tracks[2].lane.modulation.list[0].routes.clear();
+    inside(&s, &lead(Tail::Silent))?;
+    s.tracks[2].lane.modulation.add(other)?;
+    assert!(refused(&s));
+    s.tracks[2].lane.modulation.list[0].on = false;
+    inside(&s, &lead(Tail::Silent))?;
     Ok(())
 }

@@ -7,7 +7,7 @@
 //! have them as chains of nodes in `inside`. Splits do so today.
 use super::{
     named,
-    ports::Ports,
+    ports::{self, Ports},
     rig::{self, Rigged},
     wire, Media,
 };
@@ -168,7 +168,7 @@ pub fn lone_pad(kit: &instruments::Patch, bank: &Bank, pad: usize) -> (instrumen
     let own = used.iter().filter_map(|&i| bank.get(i as usize).cloned());
     let own: Bank = own.collect();
     if own.len() != used.len() {
-        out.pads[0].sample = None;
+        out.pads[0].play(&[], false);
     }
     (out, own)
 }
@@ -184,10 +184,11 @@ pub fn put_pad(
         kit.put(pad_place(pad, k), one.at(pad_place(0, k)));
     }
     let mut new = one.pad(0);
-    new.sample = new.sample.and_then(|i| own.get(i as usize)).map(|m| {
-        bank.push(m.clone());
-        (bank.len() - 1) as u16
-    });
+    let kept = new.takes().filter_map(|i| own.get(i as usize));
+    let first = bank.len() as u16;
+    bank.extend(kept.cloned());
+    let all: Vec<u16> = (first..bank.len() as u16).collect();
+    new.play(&all, new.random);
     *kit.pad_mut(pad) = new;
 }
 
@@ -483,10 +484,15 @@ impl Rack {
         self.notes.relisten(|_| 0);
         hosted::taps_mut(&mut self.sound, &mut |t| *t = None);
         rig::wired(self, &mut |_, m| rig::unplug(m));
+        rig::patched(self, &mut |_, p| ports::loosen(p));
         let still = |all: &mut Modulators| {
             for m in &mut all.list {
                 m.port.clear();
                 m.key = 0;
+                if m.kind == crate::audio::modulation::Kind::VoltIn {
+                    // Which input it is says nothing on another computer.
+                    m.params[crate::audio::modulation::volts::INPUT] = 0.;
+                }
             }
         };
         still(&mut self.modulation);
@@ -698,6 +704,8 @@ fn notes_of(n: Node, unknown: &mut Vec<String>) -> Result<notefx::Device> {
         named::close_nodes(p, unknown)?;
     }
     let mut out: notefx::Device = wire::read(Value::Object(map), unknown)?;
+    // A preset names every setting. A project leaves out later ones at rest.
+    out.trim();
     for chain in inside {
         let all = chain.into_iter().map(|n| notes_of(n, unknown));
         out.chains.push(notefx::Chain(all.collect::<Result<_>>()?));
@@ -1077,6 +1085,8 @@ struct Moved {
     rig: bool,
     patch: bool,
     buses: Ids,
+    /// Modulators, if they came along.
+    modulators: Option<Ids>,
     /// What came as a layer and is none here, so it has other settings.
     plain: Vec<u16>,
 }
@@ -1122,6 +1132,11 @@ impl Moved {
                 }
             }
             Param::Send(bus) => *bus = new_of(&self.buses, *bus)?,
+            Param::Modulator { modulator, .. } | Param::Route { modulator, .. } => {
+                if let Some(all) = &self.modulators {
+                    *modulator = new_of(all, *modulator)?;
+                }
+            }
             _ => {}
         }
         Some(p)
@@ -1425,6 +1440,7 @@ impl Session {
         if let Some(what) = old {
             let id = self.track_of(owner);
             let mut mappings = std::mem::take(&mut self.mappings);
+            let mut before = blank();
             on_lane(self, owner, |l| {
                 l.clone_ids();
                 let first = home_of(l, what);
@@ -1440,11 +1456,20 @@ impl Session {
                     own.then(|| same_setting(p, &was, &rack)).flatten()
                 };
                 if keep {
-                    addresses(l, &mut |p| {
-                        if let Some(n) = is_on(p, &there, what).then(|| new(p)).flatten() {
+                    let turn = |p: &Param| is_on(p, &there, what).then(|| new(p)).flatten();
+                    let turn = |p: &mut Param| {
+                        // What is laid over a setting goes where that goes.
+                        if let Some(n) = p.through(turn) {
                             *p = n;
                         }
-                    });
+                    };
+                    addresses(l, &mut |p| turn(p));
+                    let kept = |p: &mut Param| {
+                        turn(p);
+                        true
+                    };
+                    l.strands.rename_lanes(kept);
+                    l.rename_carried(kept);
                     for m in &mut mappings {
                         let own = match (&mut m.to, owner) {
                             (Goal::Track(t, p), Owner::Track(_)) if *t == id && id != 0 => Some(p),
@@ -1470,7 +1495,10 @@ impl Session {
                     for m in &mut l.modulation.list {
                         m.routes.retain(|r| !is_on(&r.to, &there, what));
                     }
-                    stills(l, &|p| is_on(p, &there, what));
+                    let gone = |p: &Param| is_on(p.base(), &there, what);
+                    stills(l, &gone);
+                    l.strands.rename_lanes(|p| !gone(p));
+                    l.rename_carried(|p| !gone(p));
                     mappings.retain(|m| match (&m.to, owner) {
                         (Goal::Track(t, p), Owner::Track(_)) if *t == id && id != 0 => {
                             !is_on(p, &there, what)
@@ -1479,9 +1507,27 @@ impl Session {
                         _ => true,
                     });
                 }
+                before = there;
                 Ok(())
             })?;
             self.mappings = mappings;
+            // Pages of remote controls do as curves do.
+            let first = home_of(&before, what);
+            let head = |p: &Param| match p {
+                Param::Module { module, .. } => first == Home::Module(*module),
+                Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => {
+                    first == Home::Notes(*effect)
+                }
+                _ => true,
+            };
+            self.repage(owner, &|p| match (is_on(p, &before, what), keep) {
+                (false, _) => Some(p.clone()),
+                (true, false) => None,
+                (true, true) => {
+                    let new = head(p).then(|| same_setting(p, &was, &rack)).flatten();
+                    Some(new.unwrap_or_else(|| p.clone()))
+                }
+            });
         }
         if let Some(i) = track {
             self.put_voice(i, &mut rack, to, &mut moved, &mut done)?;
@@ -1491,7 +1537,7 @@ impl Session {
         // charge if they were to be kept.
         let had = !was.modulation.list.is_empty();
         if !(keep && had && old != Some(Which::All)) {
-            on_lane(self, owner, |l| {
+            let names = on_lane(self, owner, |l| {
                 let mut all = rack.modulation.clone();
                 let bus = |id: u16| new_of(&moved.buses, id);
                 done.lost.extend(all.repoint(bus, |_| None));
@@ -1515,6 +1561,7 @@ impl Session {
                     },
                 )
             })?;
+            moved.modulators = Some(names);
         }
         done.lost.retain(|x| !x.is_empty());
         done.names = moved;
@@ -1550,7 +1597,7 @@ impl Session {
                 hosted::MAX_PLAYERS
             );
             let notes = l.sequence.as_ref().is_none_or(|s| s.fx.valid());
-            ensure!(notes, notefx::Chain::FULL);
+            ensure!(notes, notefx::Chain::full());
             ensure!(l.modulation.valid(), "These modulators do not fit here");
             l.modular.check()
         })
@@ -1683,7 +1730,11 @@ impl Session {
         let t = self.tracks.get(i).context("Select a track with notes")?;
         let kind = t.lane.rig.as_ref().map(|r| r.kind);
         if kind.is_some_and(|k| k != Kind::Replacer) {
+            let lent = self.lend_slots(i);
             self.unrig(i, None)?;
+            if lent {
+                self.return_slots(i);
+            }
         }
         // The samples of its chains are not those of the new instrument.
         let l = &mut self.tracks[i];

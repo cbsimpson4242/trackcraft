@@ -81,7 +81,7 @@ impl notefx::Chain {
         let list = out.list(to.home).context("This effect holds no others")?;
         let at = to.at.min(list.len());
         list.insert(at, d);
-        ensure!(out.valid(), Self::FULL);
+        ensure!(out.valid(), Self::full());
         *self = out;
         self.place(id).context(GONE)
     }
@@ -107,7 +107,7 @@ impl notefx::Chain {
         let mut d = Device::new(kind);
         *d.inside_mut().context("Choose a container")? = inside;
         list.insert(at, d);
-        ensure!(out.valid(), Self::FULL);
+        ensure!(out.valid(), Self::full());
         *self = out;
         Ok(first)
     }
@@ -293,7 +293,7 @@ impl Track {
             let there = (n <= both).then(|| Way::new(&b[n..]));
             let here = Way::new(&a[n..]);
             let l = self.lane.within_mut(&a[..n]).context(LAYER)?;
-            lost += l.readdress(&|p| match p.past(here).and_then(own) {
+            lost += l.readdress(&|p| match p.past(here).and_then(|p| own(&p)) {
                 Some(new) => there.map(|way| new.under(way)),
                 None => Some(p.clone()),
             });
@@ -326,7 +326,7 @@ impl Track {
             let here = Way::new(&all[n..]);
             let l = self.lane.within_mut(&all[..n]).context(LAYER)?;
             lost += l.readdress(&|p| match p.past(here) {
-                Some(own) => to(own).map(|p| p.under(here)),
+                Some(own) => to(&own).map(|p| p.under(here)),
                 None => Some(p.clone()),
             });
         }

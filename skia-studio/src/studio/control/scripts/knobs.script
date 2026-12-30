@@ -1,13 +1,16 @@
-# Eight knobs for the device in focus.
+# Eight knobs for the remote pages: those of the device in focus, then those of
+# its track and those of the project, where somebody has made some. Or eight
+# user knobs, which move whatever you let them learn.
 #
-# This is the shortest useful script. A good way to begin: copy it with
+# This is the shortest script here. A good way to begin: copy it with
 # "Edit a copy" on the controllers page, and change a line at a time.
 
 name "Eight knobs for a device"
-about "Eight knobs on the page of the device in focus, with four buttons that turn pages and devices"
+about "Eight knobs on the remote pages of the device, track and project, or on whatever they learn, with four buttons that turn pages and devices"
 
 setting first = 20 from 0 to 108 "First knob, as a CC"
 setting announce = on "Say the page"
+setting turns = "Remote pages" of "Remote pages", "User knobs" "The knobs turn"
 
 # Eight knobs that send one controller each, from the first one on. For knobs
 # without ends, write encoder in place of knob and add: relative twos accel 3
@@ -21,18 +24,29 @@ button page_on cc first + 9
 button device_back cc first + 10
 button device_on cc first + 11
 
-bind dial[i] to device.knob[i]
-bind page_back to device.previous_page
-bind page_on to device.next_page
+mode pages
+  bind dial[i] to remote.knob[i]
+end
+mode own
+  bind dial[i] to user.knob[i]
+end
+on start
+  if turns == "User knobs"
+    enter own
+  end
+end
+
+bind page_back to remote.previous_page
+bind page_on to remote.next_page
 bind device_back to device.previous
 bind device_on to device.next
 
 # Which page the knobs are on, for a device without a display.
 function heading()
-  if device.name == none or device.page_name == none
+  if remote.page_name == none or turns == "User knobs"
     return none
   end
-  return device.name + ": " + device.page_name
+  return remote.owner + ": " + remote.page_name
 end
 
 on change heading() as text_now

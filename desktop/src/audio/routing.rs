@@ -22,7 +22,7 @@ use super::{
         run::{Engine, Tap},
         Modulators,
     },
-    sound, BLOCK,
+    sound, trim, BLOCK,
 };
 use crate::audio::exact::Exact;
 use crate::session::{Bpm, Section, Session, RATE};
@@ -44,13 +44,15 @@ pub(super) mod align;
 #[cfg(test)]
 mod align_tests;
 mod edit;
+mod order;
 pub(super) mod shared;
-use super::plugins::Tap as Ear;
+use super::{cells::Row, plugins::Tap as Ear};
 use align::Waits;
 pub use edit::{Place, Watched};
+use order::{sorted, Ids};
 
-pub const MAX_BUSES: usize = 32;
-pub const MAX_SENDS: usize = 16;
+pub const MAX_BUSES: usize = 1024;
+pub const MAX_SENDS: usize = 64;
 pub const MAX_GAIN: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +219,9 @@ pub struct Bus {
     pub off: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// What part of the music it carries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stem: Option<crate::session::stemtypes::Type>,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -238,6 +243,7 @@ impl Default for Bus {
             side: None,
             off: false,
             comment: String::new(),
+            stem: None,
         }
     }
 }
@@ -265,13 +271,15 @@ impl Routing {
     /// Bus references must resolve and must not loop. A sidechain key naming a
     /// track may outlive that track and is then ignored.
     pub fn valid(&self) -> bool {
-        let known = |id| self.index(id).is_some();
+        let ids = self.ids();
+        let known = |id| ids.at(id).is_some();
         self.buses.len() <= MAX_BUSES
             && self.buses.iter().enumerate().all(|(i, b)| {
                 b.id != 0
-                    && self.index(b.id) == Some(i)
+                    && ids.at(b.id) == Some(i)
                     && b.name.chars().count() <= 80
                     && crate::session::rest::fits(&b.comment)
+                    && crate::session::stemtypes::fits(&b.stem)
                     && b.output.valid()
                     && match b.output {
                         Output::Bus(id) => known(id),
@@ -304,6 +312,9 @@ impl Routing {
         }
         Ok(self.main)
     }
+    fn ids(&self) -> Ids {
+        Ids::new(self.buses.iter().map(|b| b.id))
+    }
     pub fn index(&self, id: u16) -> Option<usize> {
         self.buses.iter().position(|b| b.id == id)
     }
@@ -313,7 +324,8 @@ impl Routing {
     /// Add an empty bus feeding the master. Returns its identifier.
     pub fn add(&mut self, name: &str) -> Result<u16> {
         ensure!(self.buses.len() < MAX_BUSES, "Up to {MAX_BUSES} buses");
-        let free = |id: &u16| self.index(*id).is_none();
+        let ids = self.ids();
+        let free = |id: &u16| ids.at(*id).is_none();
         let id = (self.retired.saturating_add(1)..=u16::MAX)
             .find(free)
             .or_else(|| (1..=u16::MAX).find(free))
@@ -341,8 +353,16 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
     use super::{modular, modulation::Kind};
     let channels: Vec<_> = s.tracks.iter().map(|t| &t.lane.routing).collect();
     let tracks = channels.len();
-    let track = |id: u16| channels.iter().position(|c| id != 0 && c.id == id);
+    let ids = Ids::new(channels.iter().map(|c| c.id));
+    let track = |id: u16| ids.at(id);
     let (links, _) = plan(&s.routing, &channels, &ears(s))?;
+    let mut from = vec![vec![]; links.len()];
+    for (k, l) in links.iter().enumerate() {
+        if let Out::Node(to) = l.out {
+            from[to].push(k);
+        }
+        l.sends.iter().for_each(|s| from[s.0].push(k));
+    }
     let modulators = |i: usize| match i.checked_sub(tracks) {
         None => &s.tracks[i].lane.modulation.list,
         Some(b) => &s.routing.buses[b].modulation.list,
@@ -378,9 +398,7 @@ pub(super) fn upstream(s: &Session, full: &[usize], raw: &[usize]) -> Result<Vec
         }
         todo.extend(links[i].key.map(|k| (k, true)));
         todo.extend(links[i].ears.iter().map(|e| (e.1, true)));
-        let leads = |l: &Links| l.out == Out::Node(i) || l.sends.iter().any(|s| s.0 == i);
-        let from = links.iter().enumerate().filter(|(_, l)| leads(l));
-        todo.extend(from.map(|(k, _)| (k, true)));
+        todo.extend(from[i].iter().map(|&k| (k, true)));
     }
     Ok(found)
 }
@@ -431,25 +449,19 @@ pub fn remove_bus(s: &mut Session, id: u16) -> Result<()> {
 /// The sidechain key for a track, giving the track an identity if needed.
 pub fn track_key(s: &mut Session, track: usize) -> Result<Key> {
     let now = s.tracks.get(track).context("Choose a track")?;
-    let taken = |id: u16, s: &Session| {
-        s.tracks
-            .iter()
-            .enumerate()
-            .any(|(i, t)| i != track && t.lane.routing.id == id)
-    };
     let mut id = now.lane.routing.id;
-    if id == 0 || taken(id, s) {
+    let others = s.tracks.iter().enumerate().filter(|(i, _)| *i != track);
+    let taken = Ids::new(others.map(|(_, t)| t.lane.routing.id));
+    let taken = |id: u16| taken.at(id).is_some();
+    if id == 0 || taken(id) {
         // Skip identities that removed tracks have left behind in keys, so a
         // stale key can never attach itself to a different track.
-        let stale = |id| {
-            let key = Key::Track(id);
-            s.tracks.iter().any(|t| t.lane.routing.dynamics.key == key)
-                || s.routing.buses.iter().any(|b| b.dynamics.key == key)
-                || modulation::listened(s, id)
-                || s.is_heard(id)
-        };
+        let keys = s.tracks.iter().map(|t| t.lane.routing.dynamics.key);
+        let keys = keys.chain(s.routing.buses.iter().map(|b| b.dynamics.key));
+        let keys = Ids::new(keys.map(|k| if let Key::Track(id) = k { id } else { 0 }));
+        let stale = |id| keys.at(id).is_some() || modulation::listened(s, id) || s.is_heard(id);
         id = (1..=u16::MAX)
-            .find(|&id| !taken(id, s) && !stale(id))
+            .find(|&id| !taken(id) && !stale(id))
             .context("No free track identity")?;
         s.tracks[track].lane.routing.id = id;
     }
@@ -484,11 +496,12 @@ fn plan(
     heard: &[Vec<Ear>],
 ) -> Result<(Vec<Links>, Vec<usize>)> {
     let first = channels.len();
-    let node = |id| routing.index(id).map(|i| first + i);
+    let (buses, tracks) = (routing.ids(), Ids::new(channels.iter().map(|c| c.id)));
+    let node = |id| buses.at(id).map(|i| first + i);
     let source = |key: Key| match key {
         Key::None => None,
         Key::Bus(id) => node(id),
-        Key::Track(id) => channels.iter().position(|c| id != 0 && c.id == id),
+        Key::Track(id) => tracks.at(id),
     };
     let master = node(routing.main).map_or(Out::Master, Out::Node);
     let link = |output: Output, sends: &[Send], d: &Dynamics, ears: &[Ear]| Links {
@@ -538,15 +551,7 @@ fn plan(
         needs[i].extend(l.key);
         needs[i].extend(l.ears.iter().map(|e| e.1));
     }
-    let mut done = vec![false; links.len()];
-    let mut order = Vec::with_capacity(links.len());
-    while order.len() < links.len() {
-        let next = (0..links.len())
-            .find(|&i| !done[i] && needs[i].iter().all(|&n| done[n]))
-            .context("This routing would feed back into itself")?;
-        done[next] = true;
-        order.push(next);
-    }
+    let order = sorted(&needs).context("This routing would feed back into itself")?;
     Ok((links, order))
 }
 
@@ -708,6 +713,8 @@ struct Node {
     gains: Option<Box<[f32; BLOCK]>>,
     /// The signal ahead of a mute that moves, if a bounce wants that.
     bare: Option<Vec<f32>>,
+    /// The trim of its stem type.
+    trim: trim::Hold,
 }
 /// The gain of every frame on a straight way over one block.
 fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
@@ -867,6 +874,8 @@ impl Node {
                 n.post[..frames * 2].fill(0.);
             }
         }
+        // Behind its own fader and all that moves it.
+        n.trim.apply(&master.trims, n.waits.own, &mut n.post);
         n.level = [0.; 2];
         if n.open || n.open_sends.contains(&true) {
             for f in n.post[..frames * 2].chunks_exact(2) {
@@ -1022,9 +1031,13 @@ pub(super) struct Router {
     nodes: Vec<Node>,
     order: Vec<usize>,
     tracks: usize,
+    /// Where each bus is among them.
+    ids: Ids,
     silence: [f32; BLOCK * 2],
     /// Frames the mix is behind the cursor.
     pub lead: usize,
+    /// Frames of that which nothing needs yet.
+    pub spare: usize,
     desk: Desk,
 }
 /// Room to work on one node.
@@ -1099,6 +1112,7 @@ impl Router {
             raw[*k] = true;
         }
         let mut nodes = Vec::with_capacity(links.len());
+        let trims = trim::Parts::new(s);
         for (i, links) in links.into_iter().enumerate() {
             let bus = i.checked_sub(tracks).map(|b| &s.routing.buses[b]);
             let side = bus.map_or_else(|| channels[i].side, |b| b.side);
@@ -1167,14 +1181,17 @@ impl Router {
                 apart: false,
                 gains: None,
                 bare: None,
+                trim: trims.hold(i),
             });
         }
         let mut router = Self {
             nodes,
             order,
             tracks,
+            ids: s.routing.ids(),
             silence: [0.; BLOCK * 2],
             lead: 0,
+            spare: 0,
             desk: Desk::new(),
         };
         router.solo();
@@ -1217,12 +1234,15 @@ impl Router {
 
     /// Keep tails, envelopes and fader ramps across an edit where the same
     /// processor continues.
+    /// The node of a bus.
+    fn bus(&self, id: u16) -> Option<usize> {
+        self.ids.at(id).map(|i| self.tracks + i)
+    }
     /// The nodes that both have, here and there.
     fn known(&self, old: &Self) -> Vec<(usize, usize)> {
         let mut pairs: Vec<_> = (0..self.tracks.min(old.tracks)).map(|i| (i, i)).collect();
         for i in self.tracks..self.nodes.len() {
-            let id = self.nodes[i].id;
-            pairs.extend(old.nodes.iter().position(|n| id == n.id).map(|j| (i, j)));
+            pairs.extend(old.bus(self.nodes[i].id).map(|j| (i, j)));
         }
         pairs
     }
@@ -1230,7 +1250,11 @@ impl Router {
     pub fn finish(&mut self, new: &mut Self, more: usize) -> bool {
         let mut any = false;
         for (i, j) in new.known(self) {
-            any |= self.nodes[j].waits.finish(&mut new.nodes[i].waits, more);
+            let (old, new) = (&mut self.nodes[j], &mut new.nodes[i]);
+            any |= old.waits.finish(&mut new.waits, more);
+            if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
+                any |= a.0 != b.0 && b.1.finish_pads(&mut a.1);
+            }
         }
         any
     }
@@ -1248,6 +1272,7 @@ impl Router {
             }
             new.gain = old.gain;
             new.tap = old.tap;
+            new.trim.follow(&old.trim);
             if let (Some(a), Some(b)) = (&mut new.modulation, &mut old.modulation) {
                 a.adopt(b);
                 let mut lines = vec![];
@@ -1255,7 +1280,9 @@ impl Router {
                 a.visit(&mut |l| follow(l, &mut lines));
             }
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
-                if a.0 == b.0 {
+                if a.0 != b.0 {
+                    a.1.follow_pads(&mut b.1);
+                } else {
                     a.1.resume(&mut b.1);
                     // The rack that goes on still speaks to the old followers.
                     for (id, ear) in new.modulation.iter().flat_map(|m| m.modules()) {
@@ -1331,13 +1358,10 @@ impl Router {
         let node = match owner {
             Owner::Track(i) if i < self.tracks => &mut self.nodes[i],
             Owner::Track(_) | Owner::Clip(..) => return,
-            Owner::Bus(id) => {
-                let buses = &mut self.nodes[self.tracks..];
-                match buses.iter_mut().find(|n| n.id == id) {
-                    Some(n) => n,
-                    None => return,
-                }
-            }
+            Owner::Bus(id) => match self.bus(id) {
+                Some(i) => &mut self.nodes[i],
+                None => return,
+            },
         };
         if let Some(strip) = &mut node.strip {
             strip.visit(f);
@@ -1353,11 +1377,9 @@ impl Router {
         self.nodes.iter_mut().filter_map(|n| n.modulation.as_mut())
     }
     pub(super) fn engine(&mut self, owner: Owner) -> Option<&mut Box<Engine>> {
-        let mut nodes = self.nodes[self.tracks..].iter_mut();
-        nodes
-            .find(|n| owner == Owner::Bus(n.id))?
-            .modulation
-            .as_mut()
+        let Owner::Bus(id) = owner else { return None };
+        let i = self.bus(id)?;
+        self.nodes[i].modulation.as_mut()
     }
     /// Tie the lines of buses to their modulators.
     pub(super) fn tie(&mut self) {
@@ -1536,12 +1558,24 @@ impl Router {
             _ => None,
         }
     }
+    /// Go to the devices of every bus.
+    pub(super) fn racks(&mut self, f: &mut dyn FnMut(Owner, &mut super::sound::Rack)) {
+        for n in &mut self.nodes {
+            let owner = Owner::Bus(n.id);
+            n.rack.iter_mut().for_each(|r| f(owner, &mut r.1));
+        }
+    }
     /// Connect hardware on buses.
-    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay) {
+    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay, lead: usize) {
         for n in &mut self.nodes {
             let owner = Owner::Bus(n.id);
             let way = crate::session::rig::Way::default();
-            n.rack.iter_mut().for_each(|r| r.1.plug(owner, way, bay));
+            n.rack
+                .iter_mut()
+                .for_each(|r| r.1.plug(owner, way, bay, lead));
+            if let Some(m) = &mut n.modulation {
+                m.plug(owner, way, bay);
+            }
         }
     }
     /// What the node passes to its output: silence when soloed away.
@@ -1627,18 +1661,25 @@ impl Router {
     }
     /// Cue a bus or not, by its identifier.
     pub fn cue(&mut self, id: u16, on: bool) {
-        for n in self.nodes[self.tracks..].iter_mut().filter(|n| n.id == id) {
-            n.cued = on;
+        if let Some(i) = self.bus(id) {
+            self.nodes[i].cued = on;
         }
     }
     /// Take the next block of a bus from one gain to another.
     pub fn veil(&mut self, id: u16, from: f32, to: f32) {
-        for n in self.nodes[self.tracks..].iter_mut().filter(|n| n.id == id) {
-            n.veil = Some([from, to]);
+        if let Some(i) = self.bus(id) {
+            self.nodes[i].veil = Some([from, to]);
         }
     }
     pub fn level(&self, i: usize) -> [f32; 2] {
         self.nodes[i].level
+    }
+    /// For the meter of its stem type: which that is, how late the strip is, and
+    /// what it plays.
+    pub(super) fn member(&self, i: usize) -> Option<(usize, usize, &[f32])> {
+        let n = &self.nodes[i];
+        let of = n.trim.of()?;
+        (n.open && !n.asleep).then(|| (of, n.waits.own, n.given()))
     }
     pub fn reduction(&self, i: usize) -> f32 {
         self.nodes[i].worst
@@ -1651,18 +1692,20 @@ impl Router {
 /// Levels published by the playback worker with a steady fall, so readers of
 /// any frame rate see the same meter and never consume it.
 pub struct Meters {
-    buses: [[AtomicU32; 3]; MAX_BUSES],
-    tracks: [AtomicU32; crate::session::MAX_TRACKS],
-}
-impl Default for Meters {
-    fn default() -> Self {
-        Self {
-            buses: std::array::from_fn(|_| Default::default()),
-            tracks: std::array::from_fn(|_| Default::default()),
-        }
-    }
+    buses: Row<[AtomicU32; 3]>,
+    tracks: Row<AtomicU32>,
 }
 impl Meters {
+    pub fn new(tracks: usize, buses: usize) -> Self {
+        Self {
+            buses: Row::new(buses, MAX_BUSES),
+            tracks: Row::new(tracks, tracks),
+        }
+    }
+    /// Another graph is about to have this many.
+    pub(super) fn grow(&self, buses: usize) {
+        self.buses.grow(buses);
+    }
     fn hold(cell: &AtomicU32, value: f32) {
         let fall = (-(BLOCK as f32) / (RATE as f32 * 0.25)).xexp();
         let held = f32::from_bits(cell.load(Relaxed)) * fall;
@@ -2095,7 +2138,7 @@ mod tests {
         let s = busy()?;
         let mut graph = Graph::new(&s, s.end() - 100, true)?;
         let mut block = [[0.; 2]; BLOCK];
-        let meters = Meters::default();
+        let meters = Meters::new(3, 3);
         for _ in 0..400 {
             assert_eq!(graph.block(&mut block)?, BLOCK);
             assert!(block.iter().flatten().all(|x| x.is_finite()));

@@ -8,13 +8,18 @@ use tempfile::tempdir;
 /// Counts what the current thread allocates, to hold callbacks to none.
 struct Counted;
 thread_local!(static ALLOCATIONS: Cell<u64> = const { Cell::new(0) });
+thread_local!(static LARGEST: Cell<usize> = const { Cell::new(0) });
 fn count() {
     let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+}
+fn weigh(size: usize) {
+    let _ = LARGEST.try_with(|n| n.set(n.get().max(size)));
 }
 // SAFETY: every call goes to the system allocator unchanged.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count();
+        weigh(layout.size());
         System.alloc(layout)
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
@@ -23,6 +28,7 @@ unsafe impl GlobalAlloc for Counted {
     }
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         count();
+        weigh(size);
         System.realloc(p, layout, size)
     }
 }
@@ -33,12 +39,18 @@ pub(crate) fn allocations(f: impl FnOnce()) -> u64 {
     f();
     allocated() - before
 }
+/// The largest block that this thread asks for in the meantime.
+pub(crate) fn largest(f: impl FnOnce()) -> usize {
+    LARGEST.set(0);
+    f();
+    LARGEST.get()
+}
 /// What this thread has allocated so far.
 pub(super) fn allocated() -> u64 {
     ALLOCATIONS.with(Cell::get)
 }
 
-fn track(frames: u64, mut x: impl FnMut(u64) -> f32) -> Result<session::Track> {
+pub(super) fn track(frames: u64, mut x: impl FnMut(u64) -> f32) -> Result<session::Track> {
     session::create("Source".into(), |w| {
         for n in 0..frames {
             let x = x(n);
@@ -56,7 +68,7 @@ fn song(frames: u64, x: impl FnMut(u64) -> f32) -> Result<Session> {
     })
 }
 /// Unrelated values on every frame, below full scale after the fader.
-fn noise(n: u64) -> f32 {
+pub(super) fn noise(n: u64) -> f32 {
     let x = (n as u32 ^ 0x5bd1).wrapping_mul(0x9e37_79b1);
     (x ^ (x >> 15)).wrapping_mul(0x85eb_ca6b) as i32 as f32 / i32::MAX as f32 * 0.5
 }
@@ -83,7 +95,7 @@ fn loudest(x: &[Frame]) -> usize {
         .unwrap()
 }
 /// Run callbacks until the song has drained, or for `most` device frames.
-fn listen(p: &Playback, speaker: &mut Speaker, most: usize) -> Vec<Frame> {
+pub(super) fn listen(p: &Playback, speaker: &mut Speaker, most: usize) -> Vec<Frame> {
     let mut heard = vec![];
     for size in [64, 441, 512, 1024].into_iter().cycle() {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -538,7 +550,10 @@ fn device_rates_are_negotiated() -> Result<()> {
     Ok(())
 }
 
-/// Every track differs, every group is in use, and part of the session goes
+/// Tracks and groups of what these tests call a large session, which was the
+/// largest one for long. `size_tests` goes up to where the limits are now.
+const LARGE: usize = 256;
+/// Every track differs, 256 groups are in use, and part of the session goes
 /// through flexible routing when `buses` is set.
 fn large(count: usize, buses: bool) -> Result<Session> {
     let mut s = song(700, noise)?;
@@ -548,17 +563,15 @@ fn large(count: usize, buses: bool) -> Result<Session> {
         let l = &mut t.lane;
         l.name = format!("Track {}", i + 1);
         l.clips[0].start = i as u64 * 3;
-        l.volume = 0.5 + i as f64 / 512.;
-        l.pan = i as f64 / 128. - 1.;
+        l.volume = 0.5 + (i % LARGE) as f64 / 512.;
+        l.pan = (i % LARGE) as f64 / 128. - 1.;
         // Pairs: the even track feeds a group that ducks the odd one.
-        l.group = (session::MAX_GROUPS - 1 - (i / 2) % session::MAX_GROUPS) as u8;
+        l.group = (LARGE - 1 - (i / 2) % LARGE) as u16;
         l.bus = i % 2 == 0;
         l.duck = i % 2 == 1;
         s.tracks.push(t);
     }
-    s.extra_groups = (1..session::MAX_GROUPS)
-        .map(|g| 0.5 + g as f32 / 512.)
-        .collect();
+    s.extra_groups = (1..LARGE).map(|g| 0.5 + g as f32 / 512.).collect();
     if buses {
         let id = s.routing.add("Everything")?;
         s.routing.buses[0].gain = 0.7;
@@ -572,18 +585,17 @@ fn large(count: usize, buses: bool) -> Result<Session> {
 }
 
 #[test]
-fn the_largest_session_renders_saves_and_reopens_identically() -> Result<()> {
-    const { assert!(session::MAX_TRACKS >= 256 && session::MAX_GROUPS == 256) };
+fn a_large_session_renders_saves_and_reopens_identically() -> Result<()> {
     let dir = tempdir()?;
     for buses in [false, true] {
-        let mut s = large(session::MAX_TRACKS, buses)?;
+        let s = large(LARGE, buses)?;
         let mix = super::tests::render(&s)?;
         assert_eq!(mix.len() as u64, s.end() * 2);
         assert!(mix.iter().all(|x| x.is_finite()));
         let path = dir.path().join(format!("large-{buses}.tcs"));
         s.save(&path, false)?;
         let mut open = Session::open(&path)?;
-        assert_eq!(open.tracks.len(), session::MAX_TRACKS);
+        assert_eq!(open.tracks.len(), LARGE);
         assert!(open
             .tracks
             .iter()
@@ -613,16 +625,12 @@ fn the_largest_session_renders_saves_and_reopens_identically() -> Result<()> {
         let (mut p, mut speaker) = Playback::prepare(&s, 0, true, 44_100, 0)?;
         assert!(p.replace_graph(&s, true)? && p.replace_graph(&s, true)?);
         listen(&p, &mut speaker, 30_000);
-        assert_eq!(p.routing().track(session::MAX_TRACKS - 1), 0.);
+        assert_eq!(p.routing().track(LARGE - 1), 0.);
         drop(speaker);
         p.stop()?;
         if buses {
             export(&s, &dir.path().join("large.stems"))?;
         }
-        // One more is refused, on both sides of the file.
-        s.tracks.push(s.tracks[0].clone());
-        let over = dir.path().join("over.tcs");
-        assert!(s.save(&over, false).is_err() && !over.exists());
     }
     Ok(())
 }
@@ -672,9 +680,9 @@ fn a_project_from_the_64_track_build_opens_and_sounds_the_same() -> Result<()> {
 }
 
 #[test]
-fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
+fn a_whole_day_is_playable_to_the_last_frame() -> Result<()> {
     let end = session::MAX_FRAMES;
-    assert_eq!(end, RATE as u64 * 3600 * 12);
+    assert_eq!(end, RATE as u64 * 3600 * 24);
     let mut s = song(5_000, noise)?;
     s.timing(session::Marker {
         frame: end - 9_000,
@@ -717,8 +725,8 @@ fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
     let over = dir.path().join("over.tcs");
     s.save(&over, false)?;
     assert!(Session::open(&over).is_err());
-    // A mix and its stems may last as long as the arrangement. A bounce becomes
-    // a source, so it keeps the limit of a source.
+    // A mix and its stems may last as long as the arrangement. So may a bounce,
+    // as a source holds as much.
     s.tracks[0].lane.clips[0].start = end - 5_000;
     let stop = mastering::Progress::default();
     stop.cancel();
@@ -735,14 +743,13 @@ fn twelve_hours_are_playable_to_the_last_frame() -> Result<()> {
         let e = mastering::render_stems(&s, &path, opts, &stop).unwrap_err();
         assert!(e.to_string().contains("length limit"), "{e:#}");
     }
-    let e = mastering::bounce(&s, 0).err().unwrap();
-    assert!(e.to_string().contains("three hours"), "{e:#}");
+    const { assert!(session::MAX_MEDIA >= session::MAX_FRAMES) };
     Ok(())
 }
 
 #[test]
-#[ignore = "renders twelve hours twice"]
-fn the_end_of_twelve_hours_exports_as_it_plays() -> Result<()> {
+#[ignore = "renders a whole day twice"]
+fn the_end_of_a_whole_day_exports_as_it_plays() -> Result<()> {
     let end = session::MAX_FRAMES;
     let mut s = song(5_000, noise)?;
     s.tracks[0].lane.clips[0].start = end - 5_000;
@@ -825,9 +832,9 @@ fn edited_sequences_export_as_they_play() -> Result<()> {
     Ok(())
 }
 
-/// Every stem of the largest session, in track order.
-fn largest_stems(spec: mastering::Spec, dir: &Path) -> Result<(Session, Vec<PathBuf>)> {
-    let s = large(session::MAX_TRACKS, false)?;
+/// Every stem of a large session, in track order.
+fn large_stems(spec: mastering::Spec, dir: &Path) -> Result<(Session, Vec<PathBuf>)> {
+    let s = large(LARGE, false)?;
     let opts = mastering::Options {
         spec,
         ..Default::default()
@@ -835,7 +842,7 @@ fn largest_stems(spec: mastering::Spec, dir: &Path) -> Result<(Session, Vec<Path
     let folder = dir.join("all.stems");
     let sum = mastering::render_stems(&s, &folder, opts, &Default::default())?;
     let frames = (s.end() * u64::from(spec.rate) + 24_000) / 48_000;
-    assert_eq!((sum.files, sum.frames), (session::MAX_TRACKS, frames));
+    assert_eq!((sum.files, sum.frames), (LARGE, frames));
     let mut paths = fs::read_dir(&folder)?
         .map(|e| Ok(e?.path()))
         .collect::<Result<Vec<_>>>()?;
@@ -844,18 +851,18 @@ fn largest_stems(spec: mastering::Spec, dir: &Path) -> Result<(Session, Vec<Path
         let name = format!("{:03} Track {}", i + 1, i + 1);
         assert_eq!(path.file_stem().unwrap(), name.as_str());
     }
-    assert_eq!(paths.len(), session::MAX_TRACKS);
+    assert_eq!(paths.len(), LARGE);
     Ok((s, paths))
 }
 
 #[test]
-fn stems_of_the_largest_session_add_up_at_another_rate() -> Result<()> {
+fn stems_of_a_large_session_add_up_at_another_rate() -> Result<()> {
     let dir = tempdir()?;
     let spec = mastering::Spec {
         rate: 96_000,
         ..Default::default()
     };
-    let (s, paths) = largest_stems(spec, dir.path())?;
+    let (s, paths) = large_stems(spec, dir.path())?;
     let opts = mastering::Options {
         spec,
         ..Default::default()
@@ -879,7 +886,7 @@ fn stems_of_the_largest_session_add_up_at_another_rate() -> Result<()> {
 
 #[test]
 #[ignore = "runs 256 FFmpeg encoders at once"]
-fn the_largest_session_exports_lossy_stems() -> Result<()> {
+fn a_large_session_exports_lossy_stems() -> Result<()> {
     let spec = mastering::Spec {
         format: mastering::Format::Mp3,
         ..Default::default()
@@ -890,7 +897,7 @@ fn the_largest_session_exports_lossy_stems() -> Result<()> {
     }
     let dir = tempdir()?;
     let began = Instant::now();
-    largest_stems(spec, dir.path())?;
+    large_stems(spec, dir.path())?;
     println!("256 MP3 stems in {:.1} s", began.elapsed().as_secs_f64());
     Ok(())
 }
@@ -898,7 +905,7 @@ fn the_largest_session_exports_lossy_stems() -> Result<()> {
 #[test]
 #[ignore = "measures the speed of a full session"]
 fn full_session_speed() -> Result<()> {
-    let mut s = large(session::MAX_TRACKS, true)?;
+    let mut s = large(LARGE, true)?;
     // Long clips, so this is streaming rather than constant seeking.
     for t in &mut s.tracks {
         t.media = track(RATE as u64 * 5, |n| noise(n) / 64.)?.media;

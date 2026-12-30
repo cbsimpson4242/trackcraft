@@ -641,10 +641,24 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "events.split",
         "events.quantize",
         "modulator.around",
+        "modulator.keys-line",
+        "modulator.numbers",
+        "modulator.keys-split",
+        "modulator.keys-octaves",
         "shape.edit",
         "board.up",
         "board.line",
         "board.remove",
+        "stem.drums",
+        "stem.select",
+        "stem.solo",
+        "stem.mute",
+        "stem.trim-down",
+        "view.stems",
+        "spread.up",
+        "spread.reseed",
+        "rows.toggle",
+        "rows.write",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -663,16 +677,25 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "focus.raise",
         "focus.next",
         "inspector.open",
+        "spread.type",
+        "values.centre",
         "mixer.open",
         "view.theme",
+        "view.scale-up",
+        "view.scale-auto",
+        "go.display",
         "control.learn-last",
         "go.network",
         "go.controllers",
         "launcher.comment",
+        "nest.value-layers",
+        "nest.pad-effects",
         "preset.next",
         "preset.replace",
         "browse.use",
         "browse.delete",
+        "browse.inside",
+        "start.inside",
         "browser.popup",
         "plugin.reload",
         "engine.reset",
@@ -684,6 +707,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "patch.save",
         "audio.waves",
         "help.write-manual",
+        "help.speak",
         "project.reopen-all",
         "sync.session",
         "sync.together",
@@ -706,12 +730,30 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "preset.save-curve",
         "plugin.look",
         "plugin.look-at-start",
+        "plugin.format",
         "plugin.add-folder",
         "plugin.bring-back",
         "plugin.presets",
         "plugin.send-message",
         "plugin.menu",
         "plugin.parameter-menu",
+        "stems.split",
+        "stems.cancel",
+        "file.export-types",
+        "go.start",
+        "go.templates",
+        "track.new",
+        "track.new-instrument",
+        "track.new-plain",
+        "track.save-default",
+        "stock.use",
+        "stock.discard",
+        "stock.empty",
+        "stock.save",
+        "start.use",
+        "start.remove",
+        "start.folder",
+        "start.add-folder",
     ] {
         assert!(!allowed(id), "{id}");
     }
@@ -763,6 +805,221 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
     );
     assert_eq!(r.status, status);
     Ok(())
+}
+
+/// All of the start page, templates, defaults, other projects and exports, down
+/// to the last command, so that one that is added there is asked about here.
+#[test]
+fn every_command_about_projects_templates_and_exports_is_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let (mut r, mut c) = listen(wide()?)?;
+    r.shelf.root = Some(root.clone());
+    let kinds = [
+        "Files",
+        "Projects",
+        "Library",
+        "Start page",
+        "Templates page",
+        "Browser",
+        "Presets",
+        "Bounce",
+    ];
+    let starts = [
+        "file.",
+        "project.",
+        "start.",
+        "stock.",
+        "browse.",
+        "preset.",
+        "bounce.",
+        "master.",
+        "track.new",
+        "track.save",
+        "go.start",
+        "go.templates",
+    ];
+    let all = commands::registry().list.iter().filter(|x| {
+        kinds.contains(&x.category) || starts.iter().any(|s| x.id.starts_with(s))
+    });
+    let all: Vec<_> = all.collect();
+    // Each of these beginnings stands for something.
+    for s in starts {
+        assert!(all.iter().any(|x| x.id.starts_with(s)), "{s}");
+    }
+    let files = || -> Result<Vec<PathBuf>> {
+        let mut out = vec![];
+        let mut open = vec![root.clone()];
+        while let Some(d) = open.pop() {
+            for e in std::fs::read_dir(d)? {
+                let path = e?.path();
+                if path.is_dir() {
+                    open.push(path.clone());
+                }
+                out.push(path);
+            }
+        }
+        out.sort();
+        Ok(out)
+    };
+    let before = (files()?, r.now.id, r.tab_count(), r.undo.len());
+    let pages = (r.front.open, r.stock.open, r.mastering_busy());
+    for x in &all {
+        assert!(!allowed(&x.id), "{}", x.id);
+        c.take();
+        c.send(&mut r, &format!("/command/{}", x.id), &[])?;
+        let told = c.take();
+        let refused = |m: &Message| {
+            matches!(&m.args[0], Arg::Text(t) if t.contains("cannot be run from the network"))
+        };
+        assert!(told.len() == 1 && refused(&told[0]), "{}: {told:?}", x.id);
+        assert!(r.a.desk.dialog.is_none() && r.a.desk.entry.is_none(), "{}", x.id);
+    }
+    assert_eq!(before, (files()?, r.now.id, r.tab_count(), r.undo.len()));
+    assert_eq!(pages, (r.front.open, r.stock.open, r.mastering_busy()));
+    Ok(())
+}
+/// Tracks can be put into a folder from the network, but the default for new
+/// folders is a file of the user, which is not read for that.
+#[test]
+fn defaults_are_not_loaded_for_the_network() -> Result<()> {
+    use crate::session::catalog::{shelf::keep_usual, usual::Kind};
+    let dir = tempfile::tempdir()?;
+    let (mut r, c) = listen(wide()?)?;
+    r.shelf.root = Some(dir.path().canonicalize()?);
+    let templates = r.template_dir().context("No folder for templates")?;
+    let mut like = r.now.session.clone();
+    like.tracks.truncate(1);
+    like.fold_tracks(&[0], "Mine")?;
+    keep_usual(&templates, Kind::Folder, &like, &Default::default())?;
+    assert!(r.usual_piece(Kind::Folder)?.is_some());
+    let tracks = r.now.session.tracks.len();
+    c.send(&mut r, "/command/track.group", &[])?;
+    assert_eq!(r.now.session.folders.len(), 1);
+    assert_eq!(r.now.session.tracks.len(), tracks);
+    // Whoever sits here has it as before.
+    r.action(Undo)?;
+    r.group_tracks()?;
+    assert_eq!(r.now.session.tracks.len(), tracks + 1);
+    Ok(())
+}
+
+/// Every command of the histograms, the step rows and the strum patterns is one
+/// that may come in or one that may not. Those that may open no dialog, start no
+/// job, and are done with the step or the notes that are chosen here.
+#[test]
+fn every_command_of_the_note_tools_is_allowed_or_refused_on_purpose() -> Result<()> {
+    const REFUSED: [&str; 5] = [
+        // These ask for a number in a dialog.
+        "spread.type",
+        "values.centre",
+        "values.spread",
+        "values.chaos",
+        // How the inspector looks is a setting of the program.
+        "values.histograms",
+    ];
+    let mut a = wide()?;
+    let seq = session::Sequence::new(120, 2);
+    let t = session::sequence_track("Notes".into(), seq, session::Voice::Saw, 0, &[])?;
+    a.now.session.tracks[0] = t;
+    a.now.track = 0;
+    a.midi_effects_for_test([session::notefx::Kind::Rows])?;
+    let (mut r, mut c) = listen(a)?;
+    let all = commands::registry().list.iter();
+    let new = |id: &str| ["spread.", "values.", "rows."].iter().any(|f| id.starts_with(f));
+    let all: Vec<_> = all.filter(|x| new(&x.id)).collect();
+    assert!(all.len() >= 35, "{}", all.len());
+    for x in all {
+        let may = allowed(&x.id);
+        assert_eq!(may, !REFUSED.contains(&&*x.id), "{}", x.id);
+        r.perform(commands::index("rows.open"))?;
+        let tabs = r.tab_count();
+        c.take();
+        c.send(&mut r, &format!("/command/{}", x.id), &[])?;
+        let refused = |m: &Message| matches!(m.args.first(), Some(Arg::Text(t)) if t.contains("cannot be run from the network"));
+        let told = c.take();
+        assert_eq!(told.iter().any(refused), !may, "{}: {told:?}", x.id);
+        assert!(!r.typing() && r.browser.form.is_none(), "{} asks for something", x.id);
+        assert!(r.job.is_none() && r.tab_count() == tabs, "{}", x.id);
+    }
+    Ok(())
+}
+
+/// All of the commands for tools, stretching, operators, event curves, relative
+/// curves, automation clips, fingers and pens, one by one: what a message may
+/// run, and what it may not.
+#[test]
+fn every_command_for_tools_curves_and_fingers_was_decided_on() {
+    let families = [
+        "Tools",
+        "Select",
+        "Layers",
+        "Views",
+        "Snapping",
+        "Touch and pen",
+        "Stretch modes",
+        "Stretch page",
+        "Arrangement: marked time",
+        "Arrangement: select alike",
+        "Arrangement: events in clips",
+        "Notes: select alike",
+        "Notes: layers",
+        "Notes and events: curves",
+        "Events: choose alike",
+        "Events: chance and repeats",
+        "Events: curves for settings",
+        "Event curves: ",
+        "Automation lanes: clips",
+        "Automation clips: ",
+    ];
+    // Others joined a kind that was there before.
+    let single = [
+        "automation.kind",
+        "automation.flatten",
+        "lanes.flatten",
+        "lanes.kind",
+        "lanes.kind-back",
+        "lanes.kind-offset",
+        "lanes.kind-own",
+        "lanes.kind-scale",
+        "lanes.relative",
+        "lanes.write-here",
+        "lanes.tool-knife",
+    ];
+    let new = |c: &&commands::Command| {
+        families.iter().any(|f| c.category.starts_with(f)) || single.contains(&&*c.id)
+    };
+    let all: Vec<_> = commands::registry().list.iter().filter(new).collect();
+    let mut no: Vec<&str> = all.iter().map(|c| &*c.id).filter(|id| !allowed(id)).collect();
+    // Stretching and the page for it work on files of audio, as the editor for
+    // audio clips does, and what a finger or a pen does is a setting of the
+    // program.
+    no.retain(|id| !id.starts_with("stretch.") && !id.starts_with("keys."));
+    no.sort_unstable();
+    let known = [
+        // A library on disk.
+        "blocks.load",
+        // They ask for a text.
+        "blocks.name",
+        "blocks.save",
+        // Everything about writing is refused by its name.
+        "clips.write-out",
+        // It takes the next thing that is touched here.
+        "curves.learn",
+        "events.write-out",
+        "events.write-stretch",
+        "go.keys",
+        "go.touch",
+        "lanes.write-here",
+        "range.repeat",
+        "touch.keys",
+        "touch.mode",
+        "touch.ring",
+    ];
+    assert_eq!(no, known);
+    assert!(!all.iter().any(|c| c.id.starts_with("stretch.") && allowed(&c.id)));
+    assert!(!all.iter().any(|c| c.id.starts_with("keys.") && allowed(&c.id)));
+    assert!(all.len() > 200, "{}", all.len());
 }
 
 #[test]
@@ -863,7 +1120,12 @@ fn network_control_and_the_clock_of_a_session_keep_out_of_each_others_way() -> R
             ..Setup::default()
         };
         assert_eq!(file.sane().port, host::PORT);
-        assert_eq!(typed(&mut a, &port.to_string())?, host::PORT, "{}", a.status);
+        assert_eq!(
+            typed(&mut a, &port.to_string())?,
+            host::PORT,
+            "{}",
+            a.status
+        );
     }
     for port in [PORTS.start - 1, PORTS.end] {
         assert_eq!(typed(&mut a, &port.to_string())?, port, "{}", a.status);
@@ -871,3 +1133,114 @@ fn network_control_and_the_clock_of_a_session_keep_out_of_each_others_way() -> R
     assert!(!a.control.net.set.on);
     Ok(())
 }
+
+/// Remote pages, steps, markers, clips and the rest that came later: what a
+/// script reaches is within reach here too, by the same rules.
+#[test]
+fn pages_steps_and_clips_are_reached_from_the_network() -> Result<()> {
+    use crate::session::control::{Page, Slot};
+    for id in [
+        "remote.next-page",
+        "remote.next-level",
+        "remote.previous-level",
+    ] {
+        assert!(allowed(id), "{id}");
+    }
+    // What is made on the Remotes page is made by whoever sits there.
+    let there = commands::registry().list.iter();
+    let there: Vec<_> = there.filter(|c| c.category == remote::SHEET).collect();
+    assert!(there.len() >= 15);
+    for c in there {
+        assert!(!allowed(&c.id), "{}", c.id);
+    }
+    let mut a = Studio::new(None)?;
+    a.now.session.use_phrases_everywhere()?;
+    let notes = a.now.session.tracks.iter();
+    let i = notes
+        .clone()
+        .position(|t| t.lane.sequence.is_some())
+        .unwrap();
+    (a.now.track, a.now.clip) = (i, 0);
+    let mut p = Page {
+        name: "Blend".into(),
+        tags: vec!["mix".into()],
+        ..Default::default()
+    };
+    p.slots[0] = Some(Slot::new(Param::Volume));
+    a.now.session.tracks[i].lane.strands.remotes.0 = vec![p];
+    a.tidy();
+    let (mut r, mut c) = listen(a)?;
+    let troubles = |all: &[Message]| all.iter().any(|x| x.address == "/error");
+
+    c.send(&mut r, "/track/find_page", &[text("mix")])?;
+    assert_eq!(c.value(&mut r, "/remote/page_name")?, text("Blend"));
+    c.send(&mut r, "/remote/knob/1", &[float(0.25)])?;
+    near(at(&r, i, &Param::Volume), 0.25);
+
+    c.send(&mut r, "/steps/key", &[int(1)])?;
+    c.send(&mut r, "/steps/cell/2/1/velocity", &[float(1.)])?;
+    assert_eq!(c.value(&mut r, "/steps/cell/2/1/state")?, text("start"));
+    let row = c.ask(&mut r, "/steps/cell/*/1/state")?;
+    assert_eq!(row.len(), 8);
+    c.send(&mut r, "/steps/cell/2/1/on", &[int(0)])?;
+    assert_eq!(c.value(&mut r, "/steps/cell/2/1/state")?, text("empty"));
+
+    c.send(&mut r, "/markers/add", &[text("Verse")])?;
+    assert_eq!(
+        r.now
+            .session
+            .cues
+            .iter()
+            .filter(|f| f.name == "Verse")
+            .count(),
+        1
+    );
+    c.send(&mut r, "/key/scale", &[text("Minor")])?;
+    assert_eq!(c.value(&mut r, "/key/scale")?, text("natural minor"));
+    c.send(
+        &mut r,
+        "/automation/setting",
+        &[text(&format!("track/{}/mixer/volume", i + 1))],
+    )?;
+    c.send(&mut r, "/automation/add", &[float(2.), float(0.5)])?;
+    assert_eq!(
+        auto::points(&r.now.session, Owner::Track(i), &Param::Volume)
+            .unwrap()
+            .len(),
+        1
+    );
+    c.send(&mut r, "/modulators/add", &[text("Random")])?;
+    c.send(&mut r, "/user/knob/2", &[float(0.5)])?;
+    assert_eq!(c.value(&mut r, "/user/text/2")?, text("50%"));
+    c.send(&mut r, "/program/message", &[text("Hello")])?;
+    assert_eq!(r.notice(), Some("Hello"));
+
+    // What is counted is changed one by one, and what is only read stays.
+    let clips = r.now.session.tracks[i].lane.clips.len();
+    c.take();
+    c.send(&mut r, "/clips/*/delete", &[])?;
+    assert!(troubles(&c.take()));
+    assert_eq!(r.now.session.tracks[i].lane.clips.len(), clips);
+    for (address, v) in [
+        ("/clips/1/start", int(3)),
+        ("/steps/count", int(3)),
+        ("/remote/owner", text("Me")),
+    ] {
+        c.send(&mut r, address, &[v])?;
+        assert!(troubles(&c.take()), "{address}");
+    }
+    c.send(&mut r, "/clips/1/delete", &[])?;
+    assert_eq!(
+        r.now.session.tracks[i].lane.clips.len(),
+        clips.saturating_sub(1).max(1)
+    );
+    // Pages for a kind of device are a file of this computer.
+    r.view_show(remote::Level::Kind)?;
+    c.take();
+    c.send(&mut r, "/command/remote.take", &[])?;
+    assert!(troubles(&c.take()));
+    Ok(())
+}
+
+#[path = "gear_tests.rs"]
+mod gear;

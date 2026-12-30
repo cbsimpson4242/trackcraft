@@ -397,19 +397,21 @@ impl Decoded {
     }
 }
 
+const TOO_LONG: &str = "This file holds more than the 24 hours of audio that a track can";
 /// A stereo file being written, converted to 48 kHz where needed.
 struct Lane {
     left: Vec<[f32; 2]>,
     file: NamedTempFile,
-    wav: Option<WavWriter<BufWriter<File>>>,
+    wav: Option<wave::Writer>,
     convert: Option<Converter>,
     mixed: Vec<f32>,
     ready: Vec<f32>,
 }
 impl Lane {
-    fn new(left: Vec<[f32; 2]>, convert: Option<Converter>) -> Result<Self> {
+    /// `likely` frames are expected in it.
+    fn new(left: Vec<[f32; 2]>, convert: Option<Converter>, likely: u64) -> Result<Self> {
         let file = NamedTempFile::new()?;
-        let wav = WavWriter::new(BufWriter::with_capacity(1 << 16, file.reopen()?), spec())?;
+        let wav = wave::Writer::new(file.reopen()?, likely)?;
         Ok(Self {
             left,
             file,
@@ -444,8 +446,8 @@ impl Lane {
     fn put(&mut self) -> Result<()> {
         let wav = self.wav.as_mut().context("Already finished")?;
         ensure!(
-            u64::from(wav.duration()) + self.mixed.len() as u64 / 2 <= MAX_MEDIA,
-            "Source exceeds three hours"
+            wav.frames() + self.mixed.len() as u64 / 2 <= MAX_MEDIA,
+            TOO_LONG
         );
         for &x in &self.mixed {
             wav.write_sample(x)?;
@@ -502,7 +504,7 @@ fn run(
         ensure!(n > 0, "This file holds no audio");
         ensure!(
             n / u64::from(info.rate.max(1)) <= MAX_MEDIA / u64::from(RATE),
-            "Source exceeds three hours"
+            TOO_LONG
         );
     }
     let kernel = match convert {
@@ -513,6 +515,10 @@ fn run(
         let frames = info.frames.unwrap_or(0);
         kernel.clone().map(|k| Converter::new(k, frames, 0))
     };
+    // At the rate of the timeline.
+    let likely = info.frames.map_or(0, |n| {
+        (n as u128 * u128::from(RATE) / u128::from(info.rate.max(1))) as u64
+    });
     let places = speakers(info.channels, info.mask);
     let split = match layout {
         Layout::Mix => false,
@@ -524,11 +530,11 @@ fn run(
         for i in 0..info.channels {
             let mut only = vec![[0.; 2]; info.channels];
             only[i] = [1., 1.];
-            lanes.push(Lane::new(only, converter())?);
+            lanes.push(Lane::new(only, converter(), likely)?);
         }
     } else {
         let gains = places.iter().map(|p| p.0).collect();
-        lanes.push(Lane::new(gains, converter())?);
+        lanes.push(Lane::new(gains, converter(), likely)?);
     }
     let mut frames = 0;
     loop {
@@ -586,7 +592,7 @@ pub fn join(name: String, parts: &[Arc<Media>], progress: &Progress) -> Result<T
     let total: u64 = parts.iter().map(|m| m.frames).sum();
     ensure!(
         (1..=MAX_MEDIA).contains(&total),
-        "One track holds up to three hours of audio"
+        media::LONG
     );
     let mut t = create(name, |out| {
         let mut block = vec![0f32; 1 << 15];

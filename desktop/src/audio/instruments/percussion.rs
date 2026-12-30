@@ -13,6 +13,7 @@ use crate::audio::modulation::rush::runs;
 use std::array::from_fn;
 
 pub mod flavours;
+pub mod heavy;
 
 /// Names in the order that projects count them. New ones go to the end.
 pub const NAMES: &[&str] = &[
@@ -57,6 +58,7 @@ pub const NAMES: &[&str] = &[
     "FM open hat",
     "Split cymbal",
     "FM cymbal",
+    "Fold kick",
 ];
 /// The same without the first, for an instrument that is always one of them.
 pub const ALONE: &[&str] = match FIRST_NAMES {
@@ -66,9 +68,9 @@ pub const ALONE: &[&str] = match FIRST_NAMES {
 /// How many of them a project counts in the first of its two settings. The rest
 /// have one of their own, so that a curve on the first reads as it always did.
 pub const EARLY: usize = flavours::FIRST;
-/// The rest, with nothing in front.
+/// The second round, with nothing in front.
 pub const LATER: &[&str] = &{
-    let mut out = ["-"; NAMES.len() - EARLY + 1];
+    let mut out = ["-"; heavy::FIRST - EARLY + 1];
     let mut i = 1;
     while i < out.len() {
         out[i] = NAMES[EARLY - 1 + i];
@@ -76,20 +78,35 @@ pub const LATER: &[&str] = &{
     }
     out
 };
+/// The third round, for the same reason in a third setting.
+pub const LATEST: &[&str] = &{
+    let mut out = ["-"; NAMES.len() - heavy::FIRST + 1];
+    let mut i = 1;
+    while i < out.len() {
+        out[i] = NAMES[heavy::FIRST - 1 + i];
+        i += 1;
+    }
+    out
+};
 /// The names that the first setting knows.
 pub const FIRST_NAMES: &[&str] = NAMES.split_at(EARLY).0;
-/// The model that the two settings stand for together.
-pub fn chosen(early: usize, later: usize) -> usize {
-    match later {
-        0 => early.min(EARLY - 1),
-        n => (EARLY - 1 + n).min(NAMES.len() - 1),
+/// The model that the three settings stand for together. The last one that is
+/// in use counts.
+pub fn chosen(early: usize, later: usize, latest: usize) -> usize {
+    match (later, latest) {
+        (0, 0) => early.min(EARLY - 1),
+        (n, 0) => (EARLY - 1 + n).min(heavy::FIRST - 1),
+        (_, n) => (heavy::FIRST - 1 + n).min(NAMES.len() - 1),
     }
 }
-/// The two settings of a model.
-pub fn settings_of(model: usize) -> [f32; 2] {
-    match model.checked_sub(EARLY) {
-        None => [model as f32, 0.],
-        Some(n) => [0., n as f32 + 1.],
+/// The three settings of a model.
+pub fn settings_of(model: usize) -> [f32; 3] {
+    if model < EARLY {
+        [model as f32, 0., 0.]
+    } else if model < heavy::FIRST {
+        [0., (model - EARLY) as f32 + 1., 0.]
+    } else {
+        [0., 0., (model - heavy::FIRST) as f32 + 1.]
     }
 }
 /// What a model is like before its knobs are turned.
@@ -143,14 +160,17 @@ const OLD: [Model; EARLY] = [
     model(220., 900., 0.60, [("Material", 40.), ("Brightness", 50.), ("Damping", 45.), ("Drive", 0.), ("Strike", 40.), ("Width", 20.)]),
     model(820., 110., 1.07, [("Interval", 45.), ("Strike", 40.), ("Hollow", 50.), ("Drive", 5.), ("Tone", 65.), OFF]),
 ];
-pub const MODELS: [Model; EARLY + flavours::NEW.len()] = {
-    let mut out = [const { model(0., 0., 0., [OFF; 6]) }; EARLY + flavours::NEW.len()];
+const COUNT: usize = heavy::FIRST + heavy::NEW.len();
+pub const MODELS: [Model; COUNT] = {
+    let mut out = [const { model(0., 0., 0., [OFF; 6]) }; COUNT];
     let mut i = 0;
     while i < out.len() {
         out[i] = if i < EARLY {
             OLD[i]
-        } else {
+        } else if i < heavy::FIRST {
             flavours::NEW[i - EARLY]
+        } else {
+            heavy::NEW[i - heavy::FIRST]
         };
         i += 1;
     }
@@ -361,6 +381,7 @@ impl Hit {
             24 => [long, frames(between(40., 2_000., k[1])), 1., 1.],
             25 => [frames(6.), 1., 1., 1.],
             26 => [frames(5.), 1., 1., 1.],
+            heavy::FIRST.. => heavy::falls(s, long),
             _ => flavours::falls(s, long),
         };
         Self {
@@ -511,6 +532,7 @@ impl Hit {
                 m[2].tune(hz * 2.6, long * 0.3);
                 one.tune(0, up(800., 16_000., k[4]), 0.);
             }
+            heavy::FIRST.. => self.look_heavy(lift),
             flavours::FIRST.. => self.look_new(s, hz, long, lift),
             _ => {}
         }
@@ -927,6 +949,7 @@ impl Hit {
                     *y = sides.map(|x| drive(x + hit * 0.25, k[3]));
                 }
             }
+            heavy::FIRST.. => self.render_heavy(s, share, out, side),
             flavours::FIRST.. => self.render_new(s, share, out, side),
             _ => {}
         }

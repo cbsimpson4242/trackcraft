@@ -26,6 +26,14 @@ pub(super) trait Extra: Send {
     fn chords(&mut self, _: &[(Time, u16)]) {}
     /// A note from elsewhere, for the one that takes them.
     fn give(&mut self, _: Event) {}
+    /// A clip begins at this time. True if notes may come without any key.
+    fn open(&mut self, _: Time) -> bool {
+        false
+    }
+    /// The steps that its rows are at, for the picture.
+    fn heads(&self) -> Option<rows::Heads> {
+        None
+    }
 }
 /// What an effect may know about the moment.
 pub(super) struct Now<'a> {
@@ -35,6 +43,9 @@ pub(super) struct Now<'a> {
     pub grid: Time,
     pub board: Option<&'a Board>,
     pub keys: &'a Keys,
+    /// How far ahead the song is of the grid, by the time from which that is
+    /// so. None at all where both are the same.
+    pub songs: &'a [(Time, Time)],
     /// Where moving settings are.
     pub turn: Option<Reading<'a>>,
 }
@@ -46,6 +57,14 @@ impl Now<'_> {
         }
         let i = self.keys.partition_point(|k| k.0 <= at + self.grid);
         self.keys.get(i.max(1) - 1).and_then(|k| k.1)
+    }
+    /// What has to be added to a time to get the place in the song, and the
+    /// time at which that changes.
+    pub fn song(&self, at: Time) -> (Time, Time) {
+        let i = self.songs.partition_point(|s| s.0 <= at + self.grid);
+        let by = self.songs.get(i.max(1) - 1).map_or(0, |s| s.1);
+        let until = self.songs.get(i.max(1)).map(|s| s.0 - self.grid);
+        (self.grid + by, until.unwrap_or(Time::MAX))
     }
 }
 /// What an effect is made from.
@@ -59,6 +78,8 @@ pub(super) struct Make<'a> {
     pub wait: Time,
     /// Its settings may move while it plays.
     pub moves: bool,
+    /// It strums in a pattern, or may come to do so.
+    pub strums: bool,
     /// The time from which on they hold.
     pub at: Time,
 }
@@ -202,6 +223,16 @@ impl Later {
     pub fn owes(&mut self, n: usize) {
         self.owed = n;
     }
+    /// Whether this note still has to begin.
+    pub fn begins(&self, id: u64) -> bool {
+        self.heap.iter().any(|e| e.0.act == Act::On && e.0.id == id)
+    }
+    /// A note does not come after all. `open` says that its release was not
+    /// known yet.
+    pub fn cancel(&mut self, id: u64, open: bool) {
+        self.heap.retain(|e| e.0.id != id);
+        self.owed = self.owed.saturating_sub(open.into());
+    }
     /// Notes that have not begun do not come.
     pub fn hush(&mut self) {
         self.heap.retain(|e| e.0.act != Act::On);
@@ -234,6 +265,8 @@ pub(super) fn build(m: &Make) -> Option<Box<dyn Extra>> {
         Kind::Delay => Box::new(moves::Delay::new(m)),
         Kind::ChannelFilter | Kind::ChannelMap => Box::new(moves::Channels::new(m)),
         Kind::Receiver => Box::new(receive::Receiver::new(m)),
+        Kind::Rows => Box::new(rows::Rows::new(m)),
+        Kind::Strum if m.strums => Box::new(strokes::Strokes::new(m)),
         _ => return None,
     })
 }
@@ -259,6 +292,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
         Kind::ChannelFilter => moves::PASS,
         Kind::ChannelMap => moves::SEND,
         Kind::Receiver => receive::SPECS,
+        Kind::Rows => rows::SPECS,
         kind => nest::specs(kind),
     }
 }
@@ -273,13 +307,16 @@ pub(super) fn follows(d: &Device) -> bool {
         Kind::ChordFit => d.get(0) == chords::KEY || d.get(4) == chords::STAY,
         Kind::NoteMap => d.get(tuning::MAP_FOLLOW) != 0,
         Kind::Retune => d.get(tuning::FOLLOW) != 0,
+        Kind::Rows => d.get(rows::all::KEY) != 0,
         _ => false,
     }
 }
 /// How long a device holds every note back to be able to play some earlier.
-pub(super) fn wait(d: &Device) -> Time {
+/// `unit` is the most engine time that a millisecond can take.
+pub(super) fn wait(d: &Device, unit: f64) -> Time {
     match d.kind {
         Kind::Quantize => grid::wait(d),
+        Kind::Humanize => early::wait(d, unit),
         _ => 0,
     }
 }

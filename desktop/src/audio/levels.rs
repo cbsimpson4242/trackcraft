@@ -4,11 +4,11 @@
 //! block by block, ahead of the queue. The audio callback has no part in it.
 #![allow(dead_code)] // Classic shows peaks only.
 use super::{
+    cells::Row,
     routing::{Router, MAX_BUSES},
     Frame, RATE,
 };
 use crate::audio::exact::Exact;
-use crate::session::MAX_TRACKS;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     Arc,
@@ -16,32 +16,39 @@ use std::sync::{
 use trackcraft_native::{dsp::Meter, mixer::BlockMixer};
 
 /// Time an average level takes to follow, in seconds.
-const WINDOW: f32 = 0.3;
+pub(super) const WINDOW: f32 = 0.3;
 /// Loudness bins of a tenth of a unit, from -70 up.
 const BINS: usize = 900;
 const FLOOR: f64 = -70.;
 
 pub struct Levels {
-    tracks: [AtomicU32; MAX_TRACKS],
-    buses: [AtomicU32; MAX_BUSES],
+    tracks: Row<AtomicU32>,
+    buses: Row<AtomicU32>,
     master: AtomicU32,
     short: AtomicU32,
     integrated: AtomicU32,
     peak: AtomicU32,
     again: AtomicBool,
+    /// Of the stem types.
+    pub types: super::trim::Meters,
 }
-impl Default for Levels {
-    fn default() -> Self {
+impl Levels {
+    pub fn new(tracks: usize, buses: usize) -> Self {
         let none = || AtomicU32::new(f32::NEG_INFINITY.to_bits());
         Self {
-            tracks: std::array::from_fn(|_| Default::default()),
-            buses: std::array::from_fn(|_| Default::default()),
+            tracks: Row::new(tracks, tracks),
+            buses: Row::new(buses, MAX_BUSES),
             master: Default::default(),
             short: none(),
             integrated: none(),
             peak: none(),
             again: Default::default(),
+            types: Default::default(),
         }
+    }
+    /// Another graph is about to have this many.
+    pub(super) fn grow(&self, buses: usize) {
+        self.buses.grow(buses);
     }
 }
 /// Loudness of the mix in LUFS, and its true peak in dBTP.
@@ -89,7 +96,7 @@ impl Levels {
 
 /// The renderer's side.
 pub(super) struct Tap {
-    out: Arc<Levels>,
+    pub out: Arc<Levels>,
     meter: Meter,
     /// Tenths of a second of the meter that were counted.
     seen: usize,
@@ -206,7 +213,7 @@ mod tests {
     }
     fn hear(s: &Session) -> Result<(Arc<Levels>, Vec<Frame>)> {
         let mut graph = Graph::new(s, 0, false)?;
-        let out = Arc::new(Levels::default());
+        let out = Arc::new(Levels::new(2, 1));
         let mut tap = Tap::new(out.clone());
         let mut buf = [[0.; 2]; BLOCK];
         let mut all = vec![];
@@ -252,7 +259,7 @@ mod tests {
     }
     #[test]
     fn quiet_parts_do_not_count_and_the_measure_starts_again() {
-        let l = Arc::new(Levels::default());
+        let l = Arc::new(Levels::new(2, 1));
         let mut tap = Tap::new(l.clone());
         let mut play = |level: f32, blocks: usize| {
             let mut n = 0u32;

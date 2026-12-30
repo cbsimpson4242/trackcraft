@@ -284,7 +284,7 @@ fn cap(
 
 fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
     let (x, w) = (12., right - 12.);
-    let kh = ((h - 60.) / 6.2).clamp(19., 25.);
+    let kh = ((h - 60.) / 7.4).clamp(19., 25.);
     let half = (w - 6.) / 2.;
     let top = y + 7.;
     let rows = [
@@ -320,6 +320,14 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             "MIDI",
             p.learn.clone(),
         ),
+        (
+            Control::Kind,
+            "Kind",
+            crate::session::layers::kind_name(p.kind).into(),
+            Control::Flatten,
+            "Flatten",
+            String::new(),
+        ),
     ];
     let step = kh + 5.;
     let keys = y + h - 4. - rows.len() as f32 * step;
@@ -343,6 +351,7 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
         let lit = |c: Control| match c {
             Control::Mode => p.mode > 0,
             Control::Learn => p.learning,
+            Control::Kind => p.kind.is_some(),
             Control::Add => p.chooser.is_some(),
             _ => false,
         };
@@ -431,7 +440,7 @@ fn chooser(d: &mut Draw<'_>, v: &View<'_>, p: &Page, c: &Chooser, x: f32, y: f32
         d.text(x + 10., cy, 12., &typed, TEXT);
     }
     let caret = x + 11. + d.measure(&typed, 12.);
-    d.rect(d.px(caret), y + 12., 1., 14., 0., HOT);
+    d.caret(d.px(caret), y + 12., 14.);
     let count = c.items.len();
     let text = format!("{count} parameters of {}", p.owner);
     let room = w - field - 14. - 92.;
@@ -554,7 +563,9 @@ fn graph(
         if text != last {
             // Long numbers give up their space before anything else.
             let wide = d.measure(&text, 10.) > 48.;
-            let text = if wide {
+            let text = if text == "No change" {
+                "±0".into()
+            } else if wide {
                 text.trim_end_matches(" BPM").replace(' ', "")
             } else {
                 text.clone()
@@ -607,8 +618,7 @@ fn graph(
     };
     if own.w > 0. {
         let line = e.trace(&own, d.sx);
-        d.path(&line, 4.5, INK);
-        d.path(&line, 2., ink);
+        d.rimmed(line, 2., 1.25, ink);
     }
     // Dense writes read as a plain line. Handles return on zooming in.
     let seen = e.seen(axis);
@@ -709,8 +719,7 @@ fn repeats(
     match &all.points {
         Some(points) => {
             let line = Envelope { points, ..*e }.trace(&rest, d.sx);
-            d.path(&line, 3.5, INK);
-            d.path(&line, 1.4, ink);
+            d.rimmed(line, 1.4, 1.05, ink);
         }
         // Rounds too short to tell apart: a band as high as the curve goes.
         None => {

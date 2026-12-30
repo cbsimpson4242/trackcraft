@@ -87,6 +87,7 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Gain | Param::Pan => page("page.automation"),
         Param::Tempo => page("page.tempo"),
         Param::Crossfade | Param::CueLevel | Param::CueMix => page("page.cue"),
+        Param::Trim(_) => page("guide.stems-view"),
         // The strip of a layer is on the page of its container.
         Param::Within { param, .. } => match **param {
             Param::Volume => layer("Layer", "Level"),
@@ -100,6 +101,8 @@ pub fn of_param(p: &Param) -> Option<Place> {
         },
         // What sort of container it is, only the project knows.
         Param::Rig(_) => page("page.container"),
+        // A curve that scales or moves a setting is about that setting.
+        Param::Over(_, param) => of_param(param),
     }
 }
 /// An action on its own: the topic it belongs to, at its row.
@@ -118,12 +121,14 @@ pub fn of_command(at: usize) -> Place {
 
 impl Studio {
     /// Lanes, events and takes have keys of their own while a clip or a track
-    /// stays selected, and so has the curve window, which can lie over the
+    /// stays selected, and so have automation clips, event curves, the page
+    /// with the stretch modes, and the curve window, which can lie over the
     /// arrangement. The help is about them then.
     fn help_within(&self) -> Option<Place> {
         let first = *self.layers_below().first()?;
         use Context::*;
-        let own = matches!(first, Strands | Events | Takes | Board);
+        let line = matches!(first, Blocks | Carried | Stretch);
+        let own = line || matches!(first, Strands | Events | Takes | Board);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
@@ -134,8 +139,14 @@ impl Studio {
         if self.browsing() {
             return Some(Action::Library(self.browser_spot()));
         }
+        if self.starting() {
+            return Some(Action::Start(self.start_spot()));
+        }
+        if self.stocking() {
+            return Some(Action::Stock(self.stock_spot()));
+        }
         if self.inspector.focus {
-            let row = self.inspector.at.checked_sub(self.inspector.top)?;
+            let row = self.inspector.at;
             return Some(Action::Inspect(inspector::Part::Row(row)));
         }
         if self.arrange.focus {
@@ -153,7 +164,11 @@ impl Studio {
         if self.mixer_ready() {
             use mixer::{Part as M, Spot as S};
             let Some(s) = self.mixer.strips.get(self.mixer.at) else {
-                return Some(Strip(M::Master));
+                return Some(Strip(match self.mixer.spot {
+                    S::Desk(k) => M::Desk(k as u8),
+                    S::Law => M::Law,
+                    _ => M::Master,
+                }));
             };
             let at = self.mixer.at as u16;
             // The faders of tracks are the same as in the arrangement.
@@ -169,8 +184,8 @@ impl Studio {
                     S::Pan => M::Pan(at),
                     S::Output => M::Output(at),
                     S::Group => M::Group(at),
-                    S::Send(i) => M::Send(at, i as u8),
-                    S::Insert(i) => M::Insert(at, i as u8),
+                    S::Send(i) => M::Send(at, i as u16),
+                    S::Insert(i) => M::Insert(at, i as u16),
                     S::Desk(k) => M::Desk(k as u8),
                     S::Law => M::Law,
                 },
@@ -179,6 +194,10 @@ impl Studio {
         if self.tree_ready() {
             let rows = self.tree();
             return (!rows.is_empty()).then(|| Action::Nest(Nested::Row(self.tree_at(&rows))));
+        }
+        if self.rows_ready() {
+            let r = &self.midi.fx.rows;
+            return Some(Action::Rows(rows::Part::Cell(r.row as u8, r.step as u8)));
         }
         if self.grid_ready() {
             use launch::Part as G;
@@ -225,6 +244,9 @@ impl Studio {
         if let Some(e) = &self.desk.editor {
             let at = e.selected();
             return at.map_or_else(|| Place::topic("panel.shortcuts"), of_command);
+        }
+        if let Some(f) = &self.desk.dialog {
+            return Place::topic(f.purpose.topic());
         }
         if self.desk.ask.is_some() || self.entering() {
             return Place::topic("panel.text");
@@ -283,6 +305,8 @@ impl Studio {
             Page::Mixer => "page.mixer",
             Page::Notes if self.wave_clip().is_some() => "page.audio-clip",
             Page::Notes => "page.piano",
+            Page::Tools(0) if tab == self.tab && self.front.open => "page.start",
+            Page::Tools(0) if tab == self.tab && self.stock.open => "page.templates",
             Page::Tools(0) => "page.session",
             Page::Tools(1) => "page.takes",
             Page::Tools(2) => "page.clip",
@@ -299,7 +323,7 @@ impl Studio {
         })
     }
     /// The module of the patch that the pointer or the focus is on.
-    fn help_node(&self, keys: bool) -> Place {
+    pub(in crate::studio) fn help_node(&self, keys: bool) -> Place {
         let none = || Place::topic("page.modular");
         let Some(p) = self.patch_shown() else {
             return none();
@@ -385,6 +409,7 @@ impl Studio {
             },
             Action::Sampler(sampler::Part::Strip(..)) => page("page.pads".into()),
             Action::Sampler(_) => page("page.sampler".into()),
+            Action::Rows(_) => page("page.step-rows".into()),
             Roll(roll::Part::Velocity | roll::Part::Release) => page("page.velocity".into()),
             Roll(roll::Part::Feel) => page("page.expression".into()),
             Roll(roll::Part::Panel | roll::Part::Tools(_)) => page("page.note-tools".into()),
@@ -398,12 +423,21 @@ impl Studio {
                 arrange::Part::Folder(_) | arrange::Part::Fold(_) => page("page.folders".into()),
                 arrange::Part::Takes(_) => page("panel.take-lanes".into()),
                 arrange::Part::Height(_) => page("panel.track-head".into()),
-                arrange::Part::Strand(_) => page("page.lanes".into()),
+                arrange::Part::Strand(part) => page(self.help_strand(part).into()),
+                arrange::Part::Block(..) => page("page.folders".into()),
                 arrange::Part::Clear | arrange::Part::Field => page("page.arranger".into()),
             },
             Action::Seek | Previous | Next | ScrollUp | ScrollDown => page("page.arranger".into()),
             Action::Resize => command("view.dock-shorter"),
             Action::Project(_) => page("page.tabs".into()),
+            Action::Start(part) => match part.command() {
+                Some(id) => command(id),
+                None => page("page.start".into()),
+            },
+            Action::Stock(part) => match part.command() {
+                Some(id) => command(id),
+                None => page("page.templates".into()),
+            },
             Action::Window(part) => page(
                 match part {
                     windows::Part::Panel | windows::Part::Pane(_) | windows::Part::Divider(_) => {
@@ -416,9 +450,16 @@ impl Studio {
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
             Action::Curves(_) => page("panel.curves".into()),
+            Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
+            Action::Event(_) => self.help_line(a),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
             Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),
+            Strip(mixer::Part::Select(n) | mixer::Part::Volume(n) | mixer::Part::Fold(n))
+                if self.mixer.group(n as usize).is_some() =>
+            {
+                page("guide.stems-view".into())
+            }
             Strip(mixer::Part::Cue(_) | mixer::Part::Side(_)) => page("page.cue".into()),
             Master | Strip(_) if commands::action_at(a).is_none() => page("page.mixer".into()),
             Curve => page("page.automation".into()),
@@ -446,7 +487,7 @@ impl Studio {
     fn help_param(&self, owner: Owner, p: &Param) -> Option<Place> {
         if let (Owner::Track(i) | Owner::Clip(i, _), Param::Rig(k)) = (owner, p.inmost()) {
             let mut lane = &self.now.session.tracks.get(i)?.lane;
-            let mut p = p;
+            let mut p = p.base();
             while let Param::Within { cell, param } = p {
                 lane = &lane.rig.as_ref()?.cell(*cell)?.lane;
                 p = param;
@@ -535,6 +576,7 @@ impl Studio {
             return of_command(i);
         }
         Place::topic(match part {
+            _ if b.inside.is_some() => "page.project-inside",
             B::Column(_) | B::Value(..) => "panel.browser-filters",
             _ if b.goal.is_some() => "page.presets",
             _ if self.browser_over() => "panel.browser-window",
@@ -648,13 +690,16 @@ impl Studio {
     /// A row of the inspector: the thing behind it, or the panel.
     fn help_field(&self, a: Action) -> Place {
         let panel = Place::topic("panel.inspector");
+        if let Inspect(inspector::Part::Dial(..)) = a {
+            return Place::topic("panel.histograms");
+        }
         let Inspect(inspector::Part::Row(n)) = a else {
             return match commands::action_at(a) {
                 Some(i) => of_command(i),
                 None => panel,
             };
         };
-        let Some(row) = self.inspector.rows.get(self.inspector.top + n) else {
+        let Some(row) = self.inspector.rows.get(n) else {
             return panel;
         };
         use inspector::Field as F;
@@ -677,6 +722,7 @@ impl Studio {
                 fx.map_or(panel, |d| topic(Thing::NoteFx(d.kind)))
             }
             F::Modulator(_) => Place::topic("panel.modulators"),
+            F::Spread(..) | F::Histograms | F::Seed => Place::topic("panel.histograms"),
             F::Patch => Place::topic("page.modular"),
             F::Plugin | F::Knob(..) => Place::topic("page.plugins"),
             F::Device | F::Power | F::Amount => {

@@ -8,12 +8,12 @@ use super::{kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
 use crate::audio::exact::Exact;
 use crate::{
     audio::{automation::ease, modular::dsp::Table},
-    session::{notefx, RATE},
+    session::{carried::Carry, notefx, RATE},
 };
 
 mod later;
 #[allow(unused_imports)] // Classic draws no pictures of them.
-pub use later::{corner, curve, lined, scan, Tag};
+pub use later::{chance, corner, curve, lined, scan, Tag};
 
 const FS: f64 = RATE as f64;
 
@@ -390,6 +390,12 @@ impl State {
             }
             Kind::Follower if p[6] >= 0.5 => self.averaged(p, heard),
             Kind::Follower => {
+                self.more.meter(heard);
+                if let Some(ways) = super::shapes::Ways::new(p) {
+                    let all = heard.iter();
+                    self.level = all.fold(self.level, |level, x| ways.follow(level, *x));
+                    return;
+                }
                 let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).xexp();
                 let rates = [pole(p[1]), pole(p[2])];
                 for x in heard {
@@ -556,7 +562,7 @@ impl State {
             Kind::Velocity => one(ease(self.velocity, p[0])),
             Kind::Pressure => one(ease(self.level.clamp(0., 1.), p[0])),
             Kind::Timbre => one(self.level),
-            Kind::Key => one(((self.key - p[0]) / p[1]).clamp(-1., 1.)),
+            Kind::Key => one(super::keyed::value(p, self.key)),
             Kind::Lift => one(self.lift.unwrap_or(p[0])),
             Kind::Button | Kind::Gate | Kind::Midi | Kind::Maths => one(self.level),
             _ => {
@@ -603,6 +609,7 @@ impl State {
             }
             Kind::Lfo if p[7] >= 0.5 => self.phase = 0.,
             Kind::Steps if p[5] >= 0.5 => self.phase = 0.,
+            Kind::Carried => self.carry(&note.carry, own),
             _ => self.strike_later(kind, p, note),
         }
         (self.age, self.gate, self.seed) = (0., true, note.seed);
@@ -652,4 +659,8 @@ pub struct Struck {
     /// Place of the voice in the stack of its note, and how many there are.
     /// None at all where a whole track listens.
     pub stack: [u8; 2],
+    /// Free values of the slice that a sampler plays with this voice.
+    pub slice: [f32; 3],
+    /// Its curves, where a voice has them for itself.
+    pub carry: Carry,
 }

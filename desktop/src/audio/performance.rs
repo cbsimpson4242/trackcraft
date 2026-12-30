@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Transitions another thread may miss before the oldest are forgotten.
-const TAPPED: usize = 8192;
+const TAPPED: usize = 4 * crate::session::MAX_TRACKS;
 
 // The worker has rendered ahead of the speakers. Only expose transitions
 // once the device has consumed audio on the far side of the boundary.
@@ -71,6 +71,8 @@ pub struct Board {
     tap: Mutex<VecDeque<Launch>>,
     /// Notes for instruments outside.
     pub(super) midi: Mutex<VecDeque<midiout::Pulse>>,
+    /// Messages of devices in the chains.
+    pub(super) letters: Mutex<VecDeque<(midiout::letters::Seat, midiout::letters::Letter)>>,
     /// What plug-ins sent, for a recording of it.
     pub(super) heard: Mutex<VecDeque<hosted::Sent>>,
     pub recording: AtomicBool,
@@ -123,6 +125,7 @@ pub struct Bank {
     /// How the track plays its notes now, unless it has none.
     notes: Option<notes::Notes>,
     take: Option<Take>,
+    play: session::notefx::Play,
     same: bool,
     /// The patch again, if the new notes ask for more of it than the old ones.
     patch: Option<patching::Change>,
@@ -155,6 +158,10 @@ impl Bank {
         if let Some(notes) = notes.as_mut().filter(|_| external) {
             notes.whole = true;
         }
+        if let Some(notes) = notes.as_mut() {
+            notes.ends =
+                sound::volts::score::asked(&new.lane.sound).then(|| Vec::with_capacity(1024));
+        }
         // `s` may have another state of this track. Its settings are what
         // moves, so they come from the one that is about to play.
         let mut own;
@@ -179,11 +186,12 @@ impl Bank {
         Ok(Self {
             track,
             slots: bank(&new.lane),
-            clips: new.laid().into_owned(),
+            clips: s.spelled(new).laid().into_owned(),
             follow: new.lane.follow,
             reel,
             notes,
             take: None,
+            play: s.play,
             same: old.is_some_and(|t| new.continues(t)),
             patch,
             inner,
@@ -237,6 +245,13 @@ pub enum Command {
     /// Back to the arrangement, or silent, on one track or every launched one.
     Return(Option<usize>),
     Halt(Option<usize>),
+    /// The same for tracks from one to another: a slot, silence with `stop`, or
+    /// the arrangement.
+    Among {
+        tracks: (usize, usize),
+        slot: Option<usize>,
+        stop: bool,
+    },
     /// One transition on a frame that was chosen before.
     Plan {
         track: usize,
@@ -297,6 +312,14 @@ impl Playback {
     }
     pub fn halt(&self, track: Option<usize>) -> Result<()> {
         self.command(Command::Halt(track))
+    }
+    /// Launch a slot on the tracks from one to another that have it, or stop
+    /// what is launched there, or give them back. They all go together.
+    #[allow(dead_code)] // Classic has no folders in its grid.
+    pub fn among(&self, tracks: (usize, usize), slot: Option<usize>, stop: bool) -> Result<()> {
+        let any = |j: usize| (tracks.0..=tracks.1).any(|i| self.filled(Some(i), j));
+        ensure!(slot.is_none_or(any), "Empty slots");
+        self.command(Command::Among { tracks, slot, stop })
     }
     pub fn cancel(&self, track: usize) -> Result<()> {
         self.command(Command::Cancel(track))
@@ -586,6 +609,17 @@ impl Graph {
             }
         }
     }
+    /// The same on some tracks that lie together. No scene begins with that.
+    pub(super) fn open_among(
+        &mut self,
+        (first, last): (usize, usize),
+        slot: usize,
+        tx: &mpsc::Sender<Launch>,
+    ) {
+        for i in first..=last {
+            self.open_with(Some((Some(i), slot)), tx);
+        }
+    }
     /// Seed the random next actions.
     pub(super) fn seed(&mut self, seed: u64) {
         for i in 0..self.sources.len() {
@@ -680,6 +714,14 @@ impl Graph {
                     let wanted = track.is_none_or(|t| t == i);
                     if wanted && self.sources[i].deck.busy() {
                         self.launch(Some(i), None, stop, tx);
+                    }
+                }
+            }
+            Command::Among { tracks, slot, stop } => {
+                for i in tracks.0..=tracks.1 {
+                    let busy = self.sources.get(i).is_some_and(|s| s.deck.busy());
+                    if slot.is_some() || busy {
+                        self.launch(Some(i), slot, stop && slot.is_none(), tx);
                     }
                 }
             }
@@ -796,6 +838,7 @@ impl Source {
             (Some(now), Some(new)) => now.follow(new),
             (now, new) => *now = new,
         }
+        self.deck.play = b.play;
         self.deck.install(b.slots, b.follow, b.take, old, b.same);
         self.told = None;
         self.tie_again();
@@ -831,6 +874,11 @@ impl Source {
         let lag = if self.rack.free() { self.lag() } else { 0 };
         host as u64 + (self.rack.ahead() + lag) as u64
     }
+    /// Tell the connectors that the next frames are only a run-up.
+    fn run_up(&self, frames: u64) {
+        self.hubs.iter().for_each(|h| h.run_up(frames));
+        self.gauges.iter().for_each(|l| l.run_up(frames));
+    }
     pub(super) fn read(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let delay = self.ahead() as i64;
         if delay > 0 && self.host.is_none() {
@@ -841,6 +889,7 @@ impl Source {
             // Prime with exactly the declared latency at startup, seeks and loop wraps.
             let mut at = span.start;
             let mut scratch = [0f32; BLOCK * 2];
+            self.run_up(delay as u64);
             while at < span.start + delay {
                 let n = (span.start + delay - at).min(BLOCK as i64);
                 let buf = &mut scratch[..n as usize * 2];
@@ -865,6 +914,7 @@ impl Source {
         if self.played != Some(from + delay) {
             let mut scratch = [0f32; BLOCK * 2];
             let mut at = 0;
+            self.run_up(delay);
             (self.next, self.played) = (None, None);
             while at < delay {
                 let n = (delay - at).min(BLOCK as u64);
@@ -1054,6 +1104,7 @@ impl Source {
                     midi,
                     long,
                     lifts: &notes.lifts,
+                    brings: &notes.brings,
                     now: (start + shift) as i64,
                     ..Default::default()
                 };
@@ -1116,7 +1167,9 @@ impl Source {
         self.rack.section(section);
         if let Some(notes) = &self.notes {
             self.rack.play(&notes.events);
+            self.rack.score(notes);
         }
+        self.rack.stamp(start + shift);
         self.rack.process(dst, start);
         self.rack.trouble()
     }

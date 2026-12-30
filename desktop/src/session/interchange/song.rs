@@ -2,8 +2,8 @@
 //! What every exchange format is read into, and how it becomes a project.
 //!
 //! Places are in beats, quarter notes from the start of the song, as in the
-//! files. TrackCraft keeps time in frames and has whole tempos only, so the
-//! tempo map is settled first and everything else is placed on it.
+//! files. TrackCraft keeps time in frames, so the tempo map, with its fractions
+//! and its curves, is settled first and everything else is placed on it.
 use super::{
     super::{
         clips::{self, Phrase, Repeat, View, LEAST, MAX_TAPE},
@@ -34,6 +34,9 @@ use std::collections::{BTreeMap, HashMap};
 mod notes;
 #[path = "song/events.rs"]
 pub mod events;
+#[cfg(test)]
+#[path = "song/limits.rs"]
+mod limits;
 
 const FRAMES: f64 = RATE as f64;
 /// Pieces one looped clip may be repeated in.
@@ -364,7 +367,7 @@ pub struct Exact {
     pub buses: BTreeMap<String, routing::Bus>,
     /// Groups that are numbered groups here.
     #[serde(default)]
-    pub groups: BTreeMap<String, u8>,
+    pub groups: BTreeMap<String, u16>,
     #[serde(default)]
     pub retired: u16,
     /// The bus that everything passes on its way to the master.
@@ -398,6 +401,10 @@ pub struct Exact {
     /// Lanes of the project and its buses. Those of tracks are in `lane`.
     #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
     pub strands: Box<lanes::Shared>,
+    #[serde(default, skip_serializing_if = "stems::Shared::is_default")]
+    pub stems: Box<stems::Shared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretching: Option<Mode>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -434,6 +441,8 @@ impl Exact {
             globals,
             tonal,
             strands,
+            stems,
+            stretching,
         } = s;
         Self {
             play: *play,
@@ -450,6 +459,8 @@ impl Exact {
             globals: globals.clone(),
             tonal: tonal.clone(),
             strands: strands.clone(),
+            stems: stems.clone(),
+            stretching: *stretching,
             ..Self::default()
         }
     }
@@ -609,6 +620,15 @@ fn signature(n: u32, d: u32, report: &mut Report) -> (u8, u8) {
 /// that everything in the song is placed with.
 pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock> {
     let tempo = steps(&song.tempo, report);
+    for (what, count) in [
+        ("Time signatures", song.meter.len()),
+        ("Bar lines", song.breaks.len()),
+        ("Key changes", song.keys.len()),
+    ] {
+        if count > MAX_EVENTS {
+            report.lost(format!("{what} after the first {MAX_EVENTS}"));
+        }
+    }
     let mut meter: Vec<(f64, u8, u8)> = vec![];
     for &(beat, n, d) in song.meter.iter().take(MAX_EVENTS) {
         if beat.is_finite() {
@@ -1005,8 +1025,12 @@ impl Builder<'_> {
             if x.tonal.valid() {
                 s.tonal.clone_from(&x.tonal);
             }
+            s.stretching = x.stretching;
             if x.strands.valid() {
                 s.strands.clone_from(&x.strands);
+            }
+            if x.stems.valid() {
+                s.stems.clone_from(&x.stems);
             }
         }
         if let Some(v) = song.master {
@@ -1029,7 +1053,11 @@ impl Builder<'_> {
             && own[song.scenes.len()..].iter().all(plain);
         if !known && !song.scenes.iter().all(plain) {
             let mut scenes = song.scenes.clone();
-            scenes.truncate(launcher::MAX_SCENES);
+            if scenes.len() > launcher::MAX_SCENES {
+                scenes.truncate(launcher::MAX_SCENES);
+                self.report
+                    .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
+            }
             for (x, own) in scenes.iter_mut().zip(own) {
                 if like(own, x) {
                     x.clone_from(own);
@@ -1116,7 +1144,10 @@ impl Builder<'_> {
             Role::Folder { bus: false } => return Ok(Place::Gone),
             _ => {}
         }
-        if let Some(&n) = exact.and_then(|x| x.groups.get(&strip.key)) {
+        if let Some(&n) = exact
+            .and_then(|x| x.groups.get(&strip.key))
+            .filter(|n| usize::from(**n) < MAX_GROUPS)
+        {
             let gain = strip.volume.clamp(0., 2.) as f32;
             match n {
                 0 => s.bus_gain = gain,
@@ -1424,10 +1455,22 @@ impl Builder<'_> {
                 // Leave out what the clip does not play.
                 set.trim();
             }
-            let at = match out.sets.iter().find(|x| x.1.notes == set.notes) {
-                Some((base, known)) if set.end <= known.end.next_multiple_of(BAR) => *base,
-                _ => {
-                    let bars = set.end.div_ceil(BAR).max(1);
+            let bars = set.end.div_ceil(BAR).max(1);
+            let last = out.sets.len().saturating_sub(1);
+            let mut same = out.sets.iter_mut().enumerate();
+            // Nothing lies behind the last notes yet, so that a clip may show
+            // more of what follows them than the clips before it.
+            let same = same.find(|(k, (base, known))| {
+                let more = *k == last && *base + bars <= most;
+                known.notes == set.notes && (more || set.end <= known.end.next_multiple_of(BAR))
+            });
+            let at = match same {
+                Some((_, (base, known))) => {
+                    known.end = known.end.max(set.end);
+                    out.bars = out.bars.max(*base + bars);
+                    *base
+                }
+                None => {
                     let base = match out.bars {
                         0 => 0,
                         n => n + ring,
@@ -1804,6 +1847,15 @@ impl Builder<'_> {
         dress(c, job, media, clock, whole);
         c.level.gain = a.gain.clamp(0., level::MAX_GAIN as f64) as f32;
         c.level.pan = a.pan.clamp(-1., 1.) as f32;
+        for (what, count, most) in [
+            ("Gain points", a.swell.len(), level::MAX_POINTS),
+            ("Pitch points", a.bend.len(), elastic::MAX_BENDS),
+        ] {
+            if count > most {
+                self.report
+                    .lost(format!("{what} of clip {:?} after the first {most}", p.name));
+            }
+        }
         if a.swell.iter().any(|p| p.1 > f64::from(MAX_POINT)) {
             self.report
                 .rough("Gain curves inside clips reach +12 dB at most");
@@ -1968,6 +2020,7 @@ impl Builder<'_> {
                 voice,
                 swing,
                 strands,
+                stem,
             } = &x.lane;
             if clean(name) == l.name {
                 l.name.clone_from(name);
@@ -1979,6 +2032,9 @@ impl Builder<'_> {
                     false => l.look.color,
                 };
                 l.look = Look { color, ..*look };
+            }
+            if stemtypes::fits(stem) {
+                l.stem.clone_from(stem);
             }
             l.midi = midi.clone();
             l.record = *record;
@@ -2248,7 +2304,14 @@ impl Builder<'_> {
                 points,
             });
         }
-        out.truncate(automation::MAX_CURVES);
+        if out.len() > automation::MAX_CURVES {
+            out.truncate(automation::MAX_CURVES);
+            self.report.lost(format!(
+                "Automation curves of {:?} after the first {}",
+                strip.name,
+                automation::MAX_CURVES
+            ));
+        }
         for c in &mut out {
             c.label = automation::info(s, owner, &c.param).map_or_else(String::new, |i| i.label());
         }
@@ -2359,7 +2422,7 @@ impl Builder<'_> {
             _ => None,
         };
         // A group that did not get a bus passes its tracks on.
-        let resolve = |mut out: Out| -> (Output, Option<u8>) {
+        let resolve = |mut out: Out| -> (Output, Option<u16>) {
             for _ in 0..song.strips.len() + 1 {
                 match out {
                     Out::Master => return (Output::Master, None),
@@ -2460,6 +2523,9 @@ impl Builder<'_> {
     /// Say which tracks have modulators. They name buses and tracks as
     /// TrackCraft did, which only its own notes on the project can tell apart.
     fn modulators(&mut self, s: &mut Session, exact: bool) {
+        for t in s.tracks.iter_mut().filter(|_| !exact) {
+            t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
+        }
         let tracks = s.tracks.iter_mut().map(|t| &mut t.lane);
         // Those in chains go with what stores the chains.
         let tracks = tracks.map(|l| (&l.name, &mut l.modulation));
@@ -2530,6 +2596,7 @@ impl Builder<'_> {
             };
             if let Some(own) = own.filter(|o| o.look.valid()) {
                 (f.folded, f.at) = (own.folded, own.at);
+                f.stem = own.stem.clone().filter(|t| t.valid());
                 if clean(&own.name) == f.name && own.name.chars().count() <= 80 {
                     f.name.clone_from(&own.name);
                 }
@@ -2560,6 +2627,7 @@ impl Builder<'_> {
                     let own = x.buses.get(&strip.key);
                     let b = s.routing.buses.iter_mut().find(|b| b.id == *id);
                     if let (Some(own), Some(b)) = (own, b) {
+                        b.stem = own.stem.clone().filter(|t| t.valid());
                         if (b.pan - own.pan).abs() < 1e-6 {
                             b.pan = own.pan;
                         }
@@ -2610,7 +2678,7 @@ enum Place {
     Tracks(Vec<usize>),
     Bus(u16),
     /// One of the older numbered groups.
-    Group(u8),
+    Group(u16),
     Gone,
 }
 /// The tempo that most of these clips play at. Their notes keep its grid.
@@ -3111,7 +3179,7 @@ fn pitch(a: &Sound, source: impl Fn(f64) -> f64) -> Chart {
         }
     }
     let mut style = a.style.unwrap_or_else(Style::fresh);
-    if !bend.is_empty() && !matches!(style.mode, Mode::Stretch | Mode::Slice) {
+    if !bend.is_empty() && !style.mode.bends() {
         style.mode = Mode::Stretch;
     }
     Chart {

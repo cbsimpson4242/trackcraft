@@ -11,13 +11,24 @@ use crate::session::{
 };
 use anyhow::{ensure, Context, Result};
 
+#[path = "roll/carry.rs"]
+mod carry;
+#[path = "roll/deck.rs"]
+pub mod deck;
 #[path = "roll/feel.rs"]
 pub mod feel;
+#[path = "roll/look.rs"]
+pub mod look;
 #[path = "roll/meters.rs"]
 pub mod meters;
+use deck::{is_hit, order, Deck};
 pub use feel::Way;
 #[path = "roll/fold.rs"]
 pub mod fold;
+#[path = "roll/spread.rs"]
+pub mod spread;
+#[path = "roll/press.rs"]
+mod press;
 #[path = "roll/tools.rs"]
 pub mod tools;
 use tools::{level_of, put_level, Act, Drag};
@@ -235,6 +246,10 @@ impl Frame {
         let row = self.top - 1 - ((y - self.area.y) / self.row).floor() as i32;
         self.rows.key(row)
     }
+    /// Whether a note is a hit on a drum, which only has a beginning.
+    pub fn is_hit(&self, n: &Note) -> bool {
+        self.drums || is_hit(n)
+    }
     /// Half the width of a hit on a drum.
     pub fn radius(&self) -> f32 {
         (self.row * 0.42).clamp(3., 8.)
@@ -242,7 +257,7 @@ impl Frame {
     /// Horizontal position and width of a note as drawn and grabbed.
     pub fn bar(&self, n: &Note) -> (f32, f32) {
         let x = self.x(n.tick as f64);
-        if self.drums {
+        if self.is_hit(n) {
             return (x - self.radius(), 2. * self.radius());
         }
         (x, (self.x((n.tick + n.len) as f64) - x).max(SLIVER))
@@ -291,6 +306,8 @@ enum Gesture {
         keys: i32,
         /// So many notes of the key instead of semitones.
         steps: bool,
+        /// Hits go over their lanes, and other notes stay on their keys.
+        hits: bool,
     },
     Size {
         at: usize,
@@ -329,6 +346,7 @@ enum Gesture {
         steps: i32,
         /// How fast keys come up.
         lift: i32,
+        hits: bool,
     },
     /// One of the note tools.
     Tool(Drag),
@@ -363,7 +381,13 @@ pub struct Roll {
     /// Revision and track the notes came from. None if there are no notes to edit.
     source: Option<(u64, usize)>,
     held: Option<Held>,
-    clipboard: Vec<Note>,
+    /// The notes with values that the inspector is trying on them.
+    cast: Option<spread::Cast>,
+    /// Copied notes, and the clips that they lay in.
+    clipboard: (Vec<Note>, Deck),
+    deck: Deck,
+    /// The clip whose note was chosen.
+    wanted: Option<u16>,
     /// Note cursor as tick and key, and the corner an extended selection started from.
     pub cursor: (u32, u8),
     anchor: Option<(u32, u8)>,
@@ -379,6 +403,13 @@ pub struct Roll {
     /// Bars and beats where the selected clip lies.
     pub meters: meters::Meters,
     pub snap: bool,
+    /// Moves go by whole steps, so notes stay as far beside the grid as they are.
+    pub relative: bool,
+    pub hold: tools::strokes::Hold,
+    /// Time that is marked in the arrangement, on ticks of this clip.
+    pub range: Option<(f64, f64)>,
+    /// The tempo where the selected clip begins, for what notes do in seconds.
+    pub bpm: crate::session::Bpm,
     /// Defaults for new notes.
     pub len: u32,
     pub velocity: u8,
@@ -417,7 +448,10 @@ impl Default for Roll {
             ticks: BAR,
             source: None,
             held: None,
-            clipboard: vec![],
+            cast: None,
+            clipboard: Default::default(),
+            deck: Default::default(),
+            wanted: None,
             cursor: (0, 60),
             anchor: None,
             start: 0.,
@@ -429,6 +463,10 @@ impl Default for Roll {
             grid: STEP,
             meters: Default::default(),
             snap: true,
+            relative: false,
+            hold: Default::default(),
+            range: None,
+            bpm: 120.into(),
             len: STEP,
             velocity: 96,
             select: false,
@@ -454,9 +492,9 @@ impl Default for Roll {
 /// Order notes by time and key. A selected note replaces an unselected one that
 /// starts at the same time on the same key. Notes that meet otherwise merge.
 fn settle(mut all: Vec<(Note, bool)>) -> (Vec<Note>, Vec<bool>) {
-    all.sort_unstable_by_key(|(n, on)| (n.tick, n.key, !on, *n));
+    all.sort_unstable_by_key(|(n, on)| (order(n), !on, *n));
     all.dedup_by(|(b, second), (a, first)| {
-        let same = (a.tick, a.key) == (b.tick, b.key);
+        let same = order(a) == order(b);
         if same && first == second {
             a.len = a.len.max(b.len);
             a.velocity = a.velocity.max(b.velocity);
@@ -503,6 +541,7 @@ impl Roll {
     pub fn unload(&mut self) {
         self.source = None;
         self.held = None;
+        self.cast = None;
         self.feel.forget();
         self.notes.clear();
         self.picked.clear();
@@ -517,10 +556,12 @@ impl Roll {
     }
     /// Take the notes of a new revision. On the same track, notes that appear
     /// become the selection, so undo leaves what it restored selected. If none
-    /// appear, the selection stays.
+    /// appear, the selection stays. It also stays beside them if every note that
+    /// went was part of it: those were edited together, and some had no change.
     pub fn load(&mut self, source: (u64, usize), notes: Vec<Note>, ticks: u32) {
         let same = self.source.is_some_and(|s| s.1 == source.1);
         self.held = None;
+        self.cast = None;
         if !same || notes != self.notes {
             self.feel.forget();
         }
@@ -530,17 +571,22 @@ impl Roll {
         if same {
             if notes != self.notes {
                 let mut old = self.notes.iter().zip(&self.picked).peekable();
+                let mut went = vec![];
                 let kept: Vec<Option<bool>> = notes
                     .iter()
                     .map(|n| {
-                        while old.next_if(|o| o.0 < n).is_some() {}
+                        while let Some(o) = old.next_if(|o| order(o.0) < order(n)) {
+                            went.push(*o.1);
+                        }
                         old.next_if(|o| o.0 == n).map(|o| *o.1)
                     })
                     .collect();
+                went.extend(old.map(|o| *o.1));
                 let fresh = kept.contains(&None);
+                let stay = !fresh || (!went.is_empty() && !went.contains(&false));
                 self.picked = kept
                     .iter()
-                    .map(|k| if fresh { k.is_none() } else { *k == Some(true) })
+                    .map(|k| k.map_or(fresh, |on| on && stay))
                     .collect();
                 self.notes = notes;
             }
@@ -558,6 +604,7 @@ impl Roll {
     /// Take an edit that has been committed as `source`.
     pub fn accept(&mut self, source: (u64, usize), edit: Edit) {
         self.held = None;
+        self.cast = None;
         self.hover = None;
         self.source = Some(source);
         self.notes = edit.notes;
@@ -647,6 +694,9 @@ impl Roll {
     pub fn span(&self) -> f64 {
         self.span
     }
+    pub fn row_height(&self) -> f32 {
+        self.row
+    }
     /// Change the time scale around the point at `x`.
     pub fn zoom(&mut self, area: Area, factor: f64, x: f32) {
         let at = self.frame(area).tick(x);
@@ -669,12 +719,27 @@ impl Roll {
     pub fn fit(&mut self, area: Area) {
         self.start = 0.;
         self.span = self.longest();
-        let low = self.notes.iter().map(|n| n.key).min();
-        let high = self.notes.iter().map(|n| n.key).max();
-        if let (Some(low), Some(high)) = (low, high) {
-            let (low, high) = (self.rows.row(low.into()), self.rows.row(high.into()));
-            let rows = (high - low) as f32 + 3.;
-            self.row = (area.h / rows).clamp(ROWS.0, ROW);
+        self.fit_rows(area);
+    }
+    /// Rows as high as fits all notes. Where drums and low notes are too far
+    /// apart for that, the active clip is in view.
+    pub fn fit_rows(&mut self, area: Area) {
+        let ends = |of: Option<u16>| {
+            let own = |n: &&Note| of.is_none_or(|l| n.ops.layer == l);
+            let keys = || {
+                self.notes
+                    .iter()
+                    .filter(own)
+                    .map(|n| self.rows.row(n.key.into()))
+            };
+            keys().min().zip(keys().max())
+        };
+        let rows = |(low, high): (i32, i32)| (high - low) as f32 + 3.;
+        let all = ends(None);
+        let far = all.is_some_and(|a| area.h / rows(a) < ROWS.0);
+        let own = far.then(|| ends(Some(self.deck.own))).flatten();
+        if let Some((low, high)) = own.or(all) {
+            self.row = (area.h / rows((low, high))).clamp(ROWS.0, ROW);
             self.middle = (low as f32 + high as f32 + 1.) / 2.;
         }
         self.settle_rows(area);
@@ -786,10 +851,11 @@ impl Roll {
             self.only(i);
         }
     }
-    fn only(&mut self, i: usize) {
+    pub fn only(&mut self, i: usize) {
         self.picked.fill(false);
         self.picked[i] = true;
         self.anchor = None;
+        self.wanted = Some(self.notes[i].ops.layer);
     }
 }
 
@@ -806,15 +872,27 @@ impl Roll {
     /// Nearest grid line, or nearest tick without snapping.
     fn near(&self, tick: f64) -> i64 {
         if self.snap && !self.mods.fine() {
-            self.meters.near(tick, self.step())
+            self.held(tick, self.meters.near(tick, self.step()))
         } else {
             tick.round() as i64
         }
     }
+    /// Where something at `from` goes that is dragged to a place.
+    fn near_from(&self, from: u32, to: f64) -> i64 {
+        if !self.relative || !self.snap || self.mods.fine() {
+            return self.near(to);
+        }
+        let step = self.step() as f64;
+        let steps = ((to - from as f64) / step).round();
+        // Not ahead of the first tick, by whole steps.
+        let steps = steps.max(-(from as f64 / step).floor());
+        from as i64 + (steps * step) as i64
+    }
     /// Topmost note under a point. Selected notes lie on top.
     pub fn touch(&self, f: &Frame, x: f32, y: f32) -> Option<(usize, Zone)> {
         let key = f.key(y);
-        let last = f.tick(x + if f.drums { f.radius() } else { 1. });
+        let hits = f.drums || !self.deck.lanes.is_empty();
+        let last = f.tick(x + if hits { f.radius() } else { 1. });
         let end = self.notes.partition_point(|n| n.tick as f64 <= last);
         let under = |i: &usize| {
             let n = &self.notes[*i];
@@ -824,8 +902,10 @@ impl Roll {
             }
         };
         let hits = || (0..end).rev().filter(under);
-        let i = hits().find(|i| self.picked[*i]).or_else(|| hits().next())?;
-        if f.drums {
+        let own = |i: &usize| self.notes[*i].ops.layer == self.deck.own;
+        let best = |i: &usize| (!self.picked[*i], !own(i));
+        let i = hits().min_by_key(best)?;
+        if f.is_hit(&self.notes[i]) {
             return Some((i, Zone::Body));
         }
         let (left, w) = f.bar(&self.notes[i]);
@@ -857,16 +937,23 @@ impl Roll {
     }
     /// Note `i` with the running gesture applied.
     pub fn shown(&self, i: usize) -> Note {
+        if let Some(n) = self.cast_note(i) {
+            return n;
+        }
         let mut n = self.notes[i];
         let Some(h) = &self.held else { return n };
         let on = self.picked[i];
         match &h.gesture {
             Gesture::Move {
-                ticks, keys, steps, ..
+                ticks,
+                keys,
+                steps,
+                hits,
+                ..
             } if on => {
                 n.key = match steps {
-                    true => self.carried(&n, *keys, 0),
-                    false => (n.key as i32 + keys) as u8,
+                    true => self.raised(&n, *keys, 0, *hits),
+                    false => self.raised(&n, 0, *keys, *hits),
                 };
                 n.tick = (n.tick as i64 + ticks) as u32;
             }
@@ -892,8 +979,9 @@ impl Roll {
                 velocity,
                 steps,
                 lift,
+                hits,
             } if on => {
-                n.key = self.carried(&n, *steps, *keys);
+                n.key = self.raised(&n, *steps, *keys, *hits);
                 n.tick = (n.tick as i64 + ticks) as u32;
                 if *len != 0 {
                     let floor = (*floor).min(n.len) as i64;
@@ -982,6 +1070,9 @@ impl Roll {
     }
     /// Key that should sound for the running gesture.
     pub fn sounding(&self) -> Option<u8> {
+        self.at_hand().map(|k| self.deck.real(k))
+    }
+    fn at_hand(&self) -> Option<u8> {
         match &self.held.as_ref()?.gesture {
             Gesture::Draw { note, .. } => Some(note.key),
             Gesture::Move { at, .. } => Some(self.shown(*at).key),
@@ -993,8 +1084,8 @@ impl Roll {
     pub fn pointer(&self, part: Part) -> Pointer {
         let resting = match part {
             Part::Grid => match self.hover {
+                _ if self.tools.tool != tools::Tool::Plain && !self.mods.ctrl => Pointer::Draw,
                 _ if self.mods.add() && self.hover.is_none() => Pointer::Arrow,
-                _ if self.tools.tool != tools::Tool::Plain && !self.mods.add() => Pointer::Draw,
                 Some((_, Zone::Body)) => Pointer::Move,
                 Some(_) => Pointer::Resize,
                 None if self.select => Pointer::Arrow,
@@ -1019,7 +1110,7 @@ impl Roll {
         let f = self.frame(area);
         self.hover = self.touch(&f, x, y);
         let tick = f.tick(x).clamp(0., (self.ticks - 1) as f64) as u32;
-        self.point = Some((tick, f.key(y).clamp(0, 127) as u8));
+        self.point = Some((tick, self.rows.within(f.key(y))));
     }
 }
 
@@ -1038,7 +1129,7 @@ impl Roll {
         let at = (f.tick(x), f.key(y));
         let mut click = None;
         let gesture = match part {
-            Part::Grid if self.tools.tool != tools::Tool::Plain && !self.mods.add() => {
+            Part::Grid if self.tools.tool != tools::Tool::Plain && !self.mods.ctrl => {
                 match self.tool_press(&f, x, y) {
                     Some(drag) => Gesture::Tool(drag),
                     None => return,
@@ -1062,12 +1153,14 @@ impl Roll {
                     let n = self.notes[i];
                     self.cursor = (n.tick, n.key);
                     self.anchor = None;
+                    self.wanted = Some(n.ops.layer);
                     match zone {
                         Zone::Body => Gesture::Move {
                             at: i,
                             ticks: 0,
                             keys: 0,
-                            steps: self.guide(n.tick).is_some(),
+                            steps: self.guide(n.tick).is_some() && !is_hit(&n),
+                            hits: is_hit(&n),
                         },
                         zone => Gesture::Size {
                             at: i,
@@ -1086,7 +1179,7 @@ impl Roll {
                     Gesture::Band { to: at, add }
                 }
                 None => {
-                    if at.0 < 0. || at.0 >= self.ticks as f64 || !(0..128).contains(&at.1) {
+                    if at.0 < 0. || at.0 >= self.ticks as f64 || !self.rows.holds(at.1) {
                         return;
                     }
                     self.picked.fill(false);
@@ -1098,6 +1191,8 @@ impl Roll {
                         at.0 as u32
                     };
                     let key = self.fitting(at.1 as u8, tick);
+                    let Ok(ops) = self.blank(key) else { return };
+                    self.wanted = Some(ops.layer);
                     self.cursor = (tick, key);
                     let last = self.ticks - tick;
                     Gesture::Draw {
@@ -1107,7 +1202,7 @@ impl Roll {
                             len: self.len.min(last),
                             velocity: self.velocity,
                             expression: Default::default(),
-                            ops: Default::default(),
+                            ops,
                         },
                         cell: (tick, (tick + step).min(self.ticks)),
                     }
@@ -1138,9 +1233,12 @@ impl Roll {
                     }
                 }
             }
-            Part::Keys => Gesture::Keys {
-                key: at.1.clamp(0, 127) as u8,
-            },
+            Part::Keys => {
+                let key = self.rows.within(at.1);
+                // A drum is heard on its own track.
+                self.wanted = self.blank(key).ok().map(|o| o.layer);
+                Gesture::Keys { key }
+            }
             Part::TimeBar => {
                 // A press beside the thumb brings it to the pointer.
                 let (l, r) = self.time_thumb();
@@ -1178,10 +1276,7 @@ impl Roll {
     }
     fn place(&mut self, at: (f64, i32)) {
         let tick = at.0.clamp(0., (self.ticks - 1) as f64) as u32;
-        self.cursor = (
-            self.meters.floor(tick, self.step()),
-            at.1.clamp(0, 127) as u8,
-        );
+        self.cursor = (self.meters.floor(tick, self.step()), self.rows.within(at.1));
         self.anchor = None;
     }
     /// Notes a velocity line may change: all but unselected notes that share
@@ -1200,11 +1295,11 @@ impl Roll {
         open
     }
     /// Room for the selection as (earlier, later, lower, higher).
-    fn room(&self) -> Option<(i64, i64, i32, i32)> {
+    fn room(&self, hits: bool) -> Option<(i64, i64, i32, i32)> {
         let mut out: Option<(i64, i64, i32, i32)> = None;
         for (n, _) in self.notes.iter().zip(&self.picked).filter(|p| *p.1) {
             let (a, b) = (n.tick as i64, (self.ticks - n.tick - n.len) as i64);
-            let (l, h) = (n.key as i32, 127 - n.key as i32);
+            let (l, h) = self.headroom(n, hits);
             let o = out.unwrap_or((a, b, l, h));
             out = Some((o.0.min(a), o.1.min(b), o.2.min(l), o.3.min(h)));
         }
@@ -1250,6 +1345,7 @@ impl Roll {
                 ticks,
                 keys,
                 steps,
+                hits,
             } => {
                 let n = self.notes[*at];
                 // A mostly vertical drag leaves off-grid notes in time.
@@ -1257,9 +1353,9 @@ impl Roll {
                 let want = if still {
                     0
                 } else {
-                    self.near(n.tick as f64 + tick - h.from.0) - n.tick as i64
+                    self.near_from(n.tick, n.tick as f64 + tick - h.from.0) - n.tick as i64
                 };
-                if let Some((back, on, low, high)) = self.room() {
+                if let Some((back, on, low, high)) = self.room(*hits) {
                     *ticks = want.clamp(-back, on);
                     *keys = match self.key_at(n.tick).filter(|_| *steps) {
                         Some(k) => {
@@ -1278,7 +1374,7 @@ impl Roll {
             } => {
                 let n = self.notes[*at];
                 let edge = n.tick + if *zone == Zone::End { n.len } else { 0 };
-                *ticks = self.near(edge as f64 + tick - h.from.0) - edge as i64;
+                *ticks = self.near_from(edge, edge as f64 + tick - h.from.0) - edge as i64;
                 *floor = if snaps { self.step() } else { SHORTEST };
             }
             Gesture::Band { to, add } => {
@@ -1314,7 +1410,7 @@ impl Roll {
                     .filter(|p| *p.1)
                     .all(|(n, _)| *only.get_or_insert(n.tick) == n.tick);
             }
-            Gesture::Keys { key: now } => *now = key.clamp(0, 127) as u8,
+            Gesture::Keys { key: now } => *now = self.rows.within(key),
             Gesture::Time(from) => {
                 self.start = *from + dx as f64 / area.w.max(1.) as f64 * self.longest();
                 self.clamp();
@@ -1429,7 +1525,8 @@ impl Roll {
         let label = format!("{verb} {}", plural(changed.count()));
         self.edit(all, &label)
     }
-    fn edit(&self, all: Vec<(Note, bool)>, label: &str) -> Edit {
+    fn edit(&self, mut all: Vec<(Note, bool)>, label: &str) -> Edit {
+        self.number(&mut all);
         let end = all.iter().map(|(n, _)| n.tick + n.len).max().unwrap_or(0);
         let (notes, picked) = settle(all);
         Edit {
@@ -1457,14 +1554,19 @@ impl Roll {
 // ------------------------------------------------------------------- commands
 
 impl Roll {
-    /// Note starting exactly at a position.
+    /// Notes starting exactly at a position. Several clips may have one there.
+    fn all_at(&self, at: (u32, u8)) -> std::ops::Range<usize> {
+        let from = self.notes.partition_point(|n| (n.tick, n.key) < at);
+        let same = self.notes[from..].iter();
+        from..from + same.take_while(|n| (n.tick, n.key) == at).count()
+    }
+    /// One of them: a selected one, or else that of the active clip.
     fn at(&self, at: (u32, u8)) -> Option<usize> {
-        self.notes
-            .binary_search_by(|n| (n.tick, n.key).cmp(&at))
-            .ok()
+        let own = |i: &usize| self.notes[*i].ops.layer != self.deck.own;
+        self.all_at(at).min_by_key(|i| (!self.picked[*i], own(i)))
     }
     /// Note at the cursor, or the latest one still sounding there.
-    fn beneath(&self) -> Option<usize> {
+    pub(super) fn beneath(&self) -> Option<usize> {
         let (tick, key) = self.cursor;
         self.at(self.cursor).or_else(|| {
             let end = self.notes.partition_point(|n| n.tick <= tick);
@@ -1496,24 +1598,26 @@ impl Roll {
         self.cursor.1 = self.walked(dk);
     }
     fn seek(&mut self, d: i8, add: bool) -> Option<usize> {
-        let here = self.cursor;
         let at = |i: usize| (self.notes[i].tick, self.notes[i].key);
-        let fresh = self.at(here).filter(|i| !self.picked[*i]);
-        let i = match fresh {
-            Some(i) => i,
-            None if d > 0 => {
-                let i = self.notes.partition_point(|n| (n.tick, n.key) <= here);
-                (i < self.notes.len()).then_some(i)?
-            }
-            None => self
-                .notes
-                .partition_point(|n| (n.tick, n.key) < here)
-                .checked_sub(1)?,
+        let here = self.all_at(self.cursor);
+        let i = match (d > 0, here.clone().rfind(|i| self.picked[*i])) {
+            _ if here.is_empty() && d > 0 => here.start,
+            _ if here.is_empty() => here.start.checked_sub(1)?,
+            (true, last) => last.map_or(here.start, |i| i + 1),
+            (false, None) => here.end - 1,
+            (false, _) => here
+                .clone()
+                .find(|i| self.picked[*i])
+                .and_then(|i| i.checked_sub(1))?,
         };
+        if i >= self.notes.len() {
+            return None;
+        }
         self.cursor = at(i);
         if add {
             self.picked[i] = true;
             self.anchor = None;
+            self.wanted = Some(self.notes[i].ops.layer);
         } else {
             self.only(i);
         }
@@ -1533,13 +1637,16 @@ impl Roll {
             .collect()
     }
     fn paste(&self, block: &[Note], at: u32, verb: &str) -> Result<Edit> {
+        if block.iter().any(|n| n.ops.layer == 0) {
+            self.open()?;
+        }
         let end = block.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
         ensure!(
             at + end <= MAX_BARS * BAR,
             "The copy would pass the longest sequence of {MAX_BARS} bars"
         );
         ensure!(
-            self.notes.len() + block.len() <= MAX_NOTES,
+            self.notes.len() + block.len() <= self.most(),
             "This sequence is full"
         );
         let mut all: Vec<_> = self.notes.iter().map(|n| (*n, false)).collect();
@@ -1568,7 +1675,8 @@ impl Roll {
     fn nudge(&mut self, ticks: i64, keys: i32, len: i64, floor: u32, velocity: i32) -> Result<()> {
         let before = self.picked.clone();
         self.aim()?;
-        let (back, on, low, high) = self.room().context("Select a note first")?;
+        let hits = self.only_hits();
+        let (back, on, low, high) = self.room(hits).context("Select a note first")?;
         let h = self.held.get_or_insert(Held {
             gesture: Gesture::Nudge {
                 ticks: 0,
@@ -1578,6 +1686,7 @@ impl Roll {
                 velocity: 0,
                 steps: 0,
                 lift: 0,
+                hits,
             },
             at: (0., 0.),
             from: (0., 0),
@@ -1628,7 +1737,11 @@ impl Roll {
                     Change::Repeats(_) => n.ops.repeats = ops.repeats,
                     Change::Timing(_) => n.ops.curve = ops.curve,
                     Change::Loudness(_) => n.ops.ramp = ops.ramp,
-                    Change::Clear => n.ops = ops,
+                    Change::Clear => {
+                        let layer = n.ops.layer;
+                        n.ops = ops;
+                        n.ops.layer = layer;
+                    }
                 }
             }
             (n, *on)
@@ -1683,13 +1796,15 @@ impl Roll {
                 }
                 let (tick, key) = self.cursor;
                 let key = self.fitting(key, tick);
+                let ops = self.blank(key)?;
+                self.wanted = Some(ops.layer);
                 let note = Note {
                     tick: 0,
                     key,
                     len: self.len.min(self.ticks - tick),
                     velocity: self.velocity,
                     expression: Default::default(),
-                    ops: Default::default(),
+                    ops,
                 };
                 self.reveal(area);
                 let edit = self.paste(&[note], tick, "Added")?;
@@ -1702,7 +1817,9 @@ impl Roll {
             }
             Key::Nudge(d) => self.nudge(d as i64 * step, 0, 0, 0, 0)?,
             Key::NudgeFine(d) => self.nudge(d as i64 * FINE as i64, 0, 0, 0, 0)?,
-            Key::Transpose(d) if d.abs() == 1 && self.stepping() => self.climb(d as i32)?,
+            Key::Transpose(d) if d.abs() == 1 && self.stepping() && !self.only_hits() => {
+                self.climb(d as i32)?
+            }
             Key::Transpose(d) => self.nudge(0, d as i32, 0, 0, 0)?,
             Key::Length(d) => self.nudge(0, 0, d as i64 * step, step as u32, 0)?,
             Key::LengthFine(d) => self.nudge(0, 0, d as i64 * FINE as i64, SHORTEST, 0)?,
@@ -1762,7 +1879,7 @@ impl Roll {
             }
             Key::Copy | Key::Cut => {
                 self.aim()?;
-                self.clipboard = self.lifted();
+                self.clipboard = (self.lifted(), self.deck.clone());
                 if k == Key::Cut {
                     let label = format!("Cut {}", plural(self.count()));
                     return Ok(Some(Edit {
@@ -1772,9 +1889,9 @@ impl Roll {
                 }
             }
             Key::Paste => {
-                ensure!(!self.clipboard.is_empty(), "Copy notes first");
+                ensure!(!self.clipboard.0.is_empty(), "Copy notes first");
                 return self
-                    .paste(&self.clipboard, self.cursor.0, "Pasted")
+                    .paste(&self.copied(), self.cursor.0, "Pasted")
                     .map(Some);
             }
             Key::Quantize(starts, lengths) => {
@@ -1843,7 +1960,7 @@ impl Roll {
         self.clipboard = std::mem::take(&mut from.clipboard);
     }
     pub fn clipboard(&self) -> usize {
-        self.clipboard.len()
+        self.clipboard.0.len()
     }
 }
 

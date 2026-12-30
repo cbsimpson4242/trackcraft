@@ -195,10 +195,9 @@ impl Library {
             .filter(|p| p.extension().is_some_and(|e| e == ENDING))
             .collect();
         files.sort();
-        files.truncate(FILES);
         let mut news = false;
         let mut seen = vec![];
-        for path in files {
+        for (n, path) in files.into_iter().take(FILES + 1).enumerate() {
             let Some(key) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
@@ -210,10 +209,17 @@ impl Library {
             );
             let at = self.all.iter().position(|e| e.key == key);
             let known = at.and_then(|i| self.all[i].stamp);
-            if known == Some(stamp) && !all {
+            // One more than are read stands in the list to say so.
+            let over = n == FILES;
+            let same = match over {
+                true => at.is_some_and(|i| self.all[i].stamp.is_none()),
+                false => known == Some(stamp) && !all,
+            };
+            if same {
                 continue;
             }
             let text = match meta.len() as usize > lang::MAX_FILE || !meta.is_file() {
+                _ if over => Err(format!("Up to {FILES} scripts are read, in order of name")),
                 true => Err("The file is too large for a script".into()),
                 false => std::fs::read_to_string(&path)
                     .map_err(|e| format!("The file could not be read: {e}")),
@@ -226,7 +232,7 @@ impl Library {
             }
             self.revision += 1;
             let mut e = Entry::new(key, text, self.revision);
-            e.stamp = Some(stamp);
+            e.stamp = (!over).then_some(stamp);
             news = true;
             match at {
                 Some(i) => self.all[i] = e,

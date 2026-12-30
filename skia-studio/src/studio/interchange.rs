@@ -28,7 +28,7 @@ use std::sync::{
 };
 
 /// Files taken from one drop or folder.
-const MAX_FILES: usize = 512;
+const MAX_FILES: usize = session::MAX_TRACKS;
 const CLOSED: &str = "The project these files were for is closed. Nothing was added";
 
 /// Which tempo map a MIDI file brings.
@@ -343,7 +343,6 @@ fn unfold(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         list.sort();
         out.extend(list);
     }
-    out.truncate(MAX_FILES);
     out
 }
 
@@ -401,6 +400,11 @@ impl Studio {
         ensure!(
             !paths.is_empty(),
             "This folder holds no audio or MIDI files"
+        );
+        ensure!(
+            paths.len() <= MAX_FILES,
+            "Up to {MAX_FILES} files can be imported at once. These are {}",
+            paths.len()
         );
         if paths.iter().any(|p| project(p)) {
             ensure!(paths.len() == 1, "Open projects one at a time");
@@ -798,6 +802,9 @@ impl Studio {
         Ok(())
     }
     pub(super) fn export_dawproject(&mut self) -> Result<()> {
+        if self.stretch_first(Self::export_dawproject)? {
+            return Ok(());
+        }
         self.export_ready()?;
         let path = output_path("dawproject")?;
         let (s, title) = (self.now.session.clone(), self.title.clone());
@@ -809,6 +816,9 @@ impl Studio {
         })
     }
     pub(super) fn export_folder(&mut self) -> Result<()> {
+        if self.stretch_first(Self::export_folder)? {
+            return Ok(());
+        }
         self.export_ready()?;
         let path = output_path("project")?;
         let (s, title) = (self.now.session.clone(), self.title.clone());
@@ -831,6 +841,9 @@ impl Studio {
         })
     }
     pub(super) fn export_clips(&mut self) -> Result<()> {
+        if self.stretch_first(Self::export_clips)? {
+            return Ok(());
+        }
         self.export_ready()?;
         let picks = self.clips_to_export();
         ensure!(!picks.is_empty(), "Select a clip first");
@@ -883,13 +896,15 @@ impl Studio {
     pub(super) fn export_parts(&mut self) -> Result<()> {
         self.export_ready()?;
         let options = self.mastering_options()?;
+        let labels = self.stem_labels()?;
         let path = output_path("parts")?;
         let (s, title) = (self.now.session.clone(), self.title.clone());
         let played = self.exchange.settings.played;
         self.exchange_start(Work::Render, self.key, 1, move |shared| {
             shared.begin("stems and MIDI");
+            let how = (options, &labels);
             let report =
-                interchange::write_parts(&s, &title, &path, options, played, &shared.export)?;
+                interchange::write_parts(&s, &title, &path, how, played, &shared.export)?;
             Ok(Done::Written(path, report))
         })
     }

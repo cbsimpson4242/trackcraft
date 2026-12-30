@@ -36,7 +36,7 @@ fn file() -> &'static Path {
 pub(crate) fn studio(name: &str) -> Plugin {
     studio_of(file(), name)
 }
-pub(super) fn studio_of(file: &Path, name: &str) -> Plugin {
+pub(crate) fn studio_of(file: &Path, name: &str) -> Plugin {
     let id = match name.contains('.') || name.len() == 32 {
         true => name.to_string(),
         false => format!("org.trackcraft.studio.{name}"),

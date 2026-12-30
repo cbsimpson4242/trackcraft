@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Straight edges, text fields and hit areas at the scales between whole ones,
+//! in every window that there can be: several panels, further windows, the touch
+//! layout, and what lies over them.
+use super::*;
+use crate::{
+    paint::audit,
+    studio::{
+        display_page::tests::known,
+        sharp_tests::{colours, dimmed, quiet, soft, Picture},
+    },
+    theme, Viewport, LEAST,
+};
+use std::collections::BTreeSet;
+
+const BETWEEN: [f32; 3] = [1.25, 1.5, 1.75];
+/// Marks what lies over a page, and how dark that makes the page.
+const OVER: &str = " over ";
+const VEILS: [u8; 4] = [150, 120, 90, 60];
+
+/// A window of so many points on a display with `dense` pixels for each.
+fn dense(a: &mut Studio, id: u32, size: (u32, u32), dense: f32) -> (Bitmap, Viewport) {
+    let pixels = |n: u32| (n as f32 * dense).round() as u32;
+    let all = (pixels(size.0), pixels(size.1));
+    let least = a.window_least().unwrap_or(LEAST);
+    let (v, ..) = Viewport::on(size, all, 1., a.fixed_scale(), least, 0.);
+    let mut surface = surfaces::raster_n32_premul((all.0 as i32, all.1 as i32)).unwrap();
+    surface.canvas().scale((v.sx, v.sy));
+    a.window_paint(id, surface.canvas(), &fonts(), (v.sx, v.sy), (v.width, v.height));
+    let mut out = Bitmap::new();
+    out.alloc_pixels_flags(&surface.image_info());
+    assert!(surface.read_pixels_to_bitmap(&out, (0, 0)));
+    (out, v)
+}
+/// Lines that are covered in part in any window of this program.
+fn blurred(a: &mut Studio, what: &str, size: (u32, u32)) -> Vec<String> {
+    let mut wrong = vec![];
+    a.tick().unwrap();
+    for (w, id) in a.window_ids().into_iter().enumerate() {
+        dense(a, id, size, 1.);
+        audit::watch_fills();
+        let first = Picture::of(&dense(a, id, size, 1.).0);
+        let mut fine: BTreeSet<u32> = colours(&first, audit::fills());
+        if what.contains(OVER) {
+            // What is behind it is seen through a veil.
+            let seen = |c| VEILS.iter().flat_map(move |v| dimmed(c, *v));
+            let veiled: Vec<_> = fine.iter().copied().flat_map(seen).collect();
+            fine.extend(veiled);
+        }
+        for s in BETWEEN {
+            dense(a, id, size, s);
+            let p = Picture::of(&dense(a, id, size, s).0);
+            for line in soft(&p, &fine, s).iter().take(6) {
+                wrong.push(format!("{what}, window {w}, {s}: {line}"));
+            }
+        }
+        dense(a, id, size, 1.);
+    }
+    wrong
+}
+fn made(profile: &str, look: theme::Theme) -> Result<Studio> {
+    let mut a = quiet()?;
+    known(&mut a, true);
+    a.dress(look, 0);
+    a.windows_start(TWO.to_vec());
+    a.windows_use(profile)?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    Ok(a)
+}
+
+/// Panels are moved into their place in a window. That is by whole pixels, or
+/// everything in them would be soft.
+#[test]
+fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
+    let mut wrong = vec![];
+    for profile in PROFILES {
+        for look in [theme::Theme::Dark, theme::Theme::Light] {
+            let mut a = made(profile, look)?;
+            for size in SIZES {
+                wrong.extend(blurred(&mut a, &format!("{profile:?} {look:?}"), size));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+type Way = fn(&mut Studio) -> Result<()>;
+/// What the pages and lists of later days have to show.
+const SHOWN: [(&str, Way); 32] = [
+    ("display system", |a| run(a, "go.display")),
+    ("sync", |a| run(a, "go.sync")),
+    ("sync to midi", |a| run(a, "go.sync-midi")),
+    ("plug-ins", |a| run(a, "plugin.page")),
+    ("audio", |a| run(a, "go.audio-device")),
+    ("audio connectors", |a| run(a, "go.audio-connectors")),
+    ("audio hardware", |a| run(a, "go.audio-hardware")),
+    ("audio in use", |a| run(a, "go.audio-used")),
+    ("stem types", |a| {
+        a.now.track = 0;
+        run(a, "stem.drums")?;
+        run(a, "view.stems")
+    }),
+    ("events", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        run(a, "go.notes")?;
+        a.arrange.focus = false;
+        run(a, "audio.events")
+    }),
+    ("stretch modes", |a| {
+        a.now.track = 0;
+        a.now.clip = 0;
+        run(a, "go.notes")?;
+        run(a, "stretch.page")?;
+        ensure!(a.stretch_shown(), "No stretch page: {}", a.status);
+        Ok(())
+    }),
+    ("event curves", carrying),
+    ("settings for curves", |a| {
+        carrying(a)?;
+        run(a, "curves.choose")
+    }),
+    ("automation clips", |a| {
+        use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+        let at = |t, v| Point::new(t, v, Shape::Linear);
+        let (own, p) = (Owner::Track(0), Param::Volume);
+        auto::store(&mut a.now.session, own, &p, vec![at(0, 0.2), at(192_000, 0.7)])?;
+        a.now.session.make_block(own, &p, (48_000, 96_000))?;
+        a.strand_show(own, p)
+    }),
+    ("keys", |a| run(a, "go.keys")),
+    ("touch and pen", |a| run(a, "go.touch")),
+    ("ring", |a| run(a, "touch.ring")),
+    ("lanes", |a| {
+        use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+        let at = |t, v| Point::new(t, v, Shape::Linear);
+        let line = vec![at(0, 0.2), at(48_000, 0.2), at(96_000, 0.7), at(192_000, 0.7)];
+        auto::store(&mut a.now.session, Owner::Track(0), &Param::Pan, line)?;
+        a.strand_show(Owner::Track(0), Param::Pan)
+    }),
+    ("curve window", |a| drawn_curve(a)),
+    ("pictures of curves", |a| {
+        drawn_curve(a)?;
+        a.curves_key(curves::Key::Side)
+    }),
+    ("step rows", |a| steps(a, session::notefx::Kind::Rows)),
+    ("strokes", |a| steps(a, session::notefx::Kind::Strum)),
+    ("histograms", |a| {
+        a.pick_clips(vec![(0, 0), (1, 0)]);
+        seen(a);
+        run(a, "view.inspect")?;
+        ensure!(!a.inspector.spread.lines().is_empty(), "No histograms");
+        Ok(())
+    }),
+    ("start page", |a| {
+        homely(a, |a, _| run(a, "go.start"))
+    }),
+    ("templates", |a| {
+        homely(a, |a, _| run(a, "go.templates"))
+    }),
+    ("form", |a| run(a, "track.new")),
+    ("browser in a project", |a| {
+        homely(a, |a, dir| a.inside_open(dir.join("Harbour.tcs")))
+    }),
+    ("palette", |a| run(a, "help.palette")),
+    ("projects", |a| run(a, "project.recent")),
+    ("help", |a| run(a, "help.manual")),
+    ("browser", |a| keys(a, "Ctrl+B")),
+    ("comment", |a| run(a, "comment.track")),
+];
+/// The second of two events moves the volume of its track.
+fn carrying(a: &mut Studio) -> Result<()> {
+    use crate::audio::automation::{Owner, Param};
+    a.now.track = 0;
+    a.now.clip = 0;
+    run(a, "go.notes")?;
+    a.arrange.focus = false;
+    run(a, "audio.events")?;
+    seen(a);
+    a.events.picks = vec![0];
+    a.carried_new(Owner::Track(0), Param::Volume)?;
+    seen(a);
+    if !a.carried_shown() {
+        run(a, "events.curves")?;
+    }
+    seen(a);
+    ensure!(a.carried_shown(), "No curves: {}", a.status);
+    Ok(())
+}
+/// With a project and a template to show, once they have been read.
+fn homely(a: &mut Studio, open: fn(&mut Studio, &Path) -> Result<()>) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    std::fs::create_dir_all(root.join("Templates"))?;
+    a.now.session.save(&root.join("Harbour.tcs"), false)?;
+    a.now.session.save(&root.join("Templates/Quartet.tcs"), false)?;
+    a.shelf.root = Some(root.clone());
+    open(a, &root)?;
+    let limit = Instant::now() + std::time::Duration::from_secs(60);
+    while a.start_active() || a.stock_active() || a.browser.inside_reads() {
+        ensure!(Instant::now() < limit, "Timed out");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        seen(a);
+    }
+    Ok(())
+}
+fn steps(a: &mut Studio, kind: session::notefx::Kind) -> Result<()> {
+    let seq = session::Sequence::new(120, 2);
+    let t = session::sequence_track("Notes".into(), seq, session::Voice::Saw, 0, &[])?;
+    a.now.session.tracks[0] = t;
+    a.now.track = 0;
+    a.midi_effects_for_test([kind])?;
+    run(a, "rows.open")
+}
+fn drawn_curve(a: &mut Studio) -> Result<()> {
+    use crate::audio::modulation::{Home, Kind, Modulator};
+    let l = &mut a.now.session.tracks[0].lane;
+    l.modulation.add(Modulator::new(Kind::Drawn, Home::Track))?;
+    a.tidy();
+    a.now.track = 0;
+    a.action(Tab(Tab::Tools(modulation::PAGE)))?;
+    seen(a);
+    run(a, "shape.edit")
+}
+#[test]
+fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> {
+    let mut wrong = vec![];
+    // The main window, the lower panel of a further one, and under a finger.
+    for (profile, w, pane) in [("", 0, 0), ("dual-edit", 1, 1), ("tablet", 0, 0)] {
+        for (name, open) in SHOWN {
+            let mut a = made(profile, theme::Theme::Dark)?;
+            a.window_pane(w, pane);
+            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic", "form", "ring"];
+            let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
+            let what = format!("{name}{lies}{profile:?}");
+            open(&mut a).with_context(|| what.clone())?;
+            a.windows_settle();
+            seen(&mut a);
+            wrong.extend(blurred(&mut a, &what, SIZES[1]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// Two windows on two displays, and then the other way round: each is laid out
+/// for its own, has the same size in points, and what is pressed in it is what
+/// is drawn there.
+#[test]
+fn windows_on_displays_of_different_scales_are_right_each_for_itself() -> Result<()> {
+    for wayland in [true, false] {
+        let mut a = with_windows(3)?;
+        known(&mut a, wayland);
+        let ids = a.window_ids();
+        let mut layouts = vec![];
+        for turn in 0..3 {
+            let scales = [1., 1.5, 1.25];
+            for (k, id) in ids.iter().enumerate() {
+                let s = scales[(k + turn) % 3];
+                let size = SIZES[1];
+                let pixels = |n: u32| (n as f32 * s).round() as u32;
+                let all = (pixels(size.0), pixels(size.1));
+                // Wayland counts points, X11 pixels.
+                let (window, unit) = if wayland { (size, 1.) } else { (all, s) };
+                let least = a.window_least().unwrap_or(LEAST);
+                let (v, spot, have) = Viewport::on(window, all, unit, None, least, 0.);
+                assert!((have - s).abs() < 1e-3);
+                a.window_scaled(*id, v.scale);
+                a.window_drawn(*id, (k, have, spot.scale()));
+                dense(&mut a, *id, size, s);
+                let hits = a.window_hits(k);
+                for hit in &hits {
+                    let (x, y) = middle(*hit);
+                    let (px, py) = (x * spot.scale(), y * spot.scale());
+                    let (bx, by) = match wayland {
+                        true => spot.at(px, py),
+                        false => spot.at(px.round(), py.round()),
+                    };
+                    assert!((bx - x).abs() < 0.51 && (by - y).abs() < 0.51, "{hit:?}");
+                }
+                let places = |h: &Hit| (h.action, [h.x, h.y, h.w, h.h]);
+                layouts.push((k, hits.iter().map(places).collect::<Vec<_>>()));
+            }
+            // The page tells the scale of each.
+            let shown = a.prefs.display.known.windows.clone();
+            for (k, id) in ids.iter().enumerate() {
+                let want = scales[(k + turn) % 3];
+                assert!((shown[id].dense - want).abs() < 1e-3, "{shown:?}");
+            }
+        }
+        for (k, layout) in &layouts[3..] {
+            // Words have whole pixels, so a button may be a little wider.
+            let first = &layouts[*k].1;
+            assert_eq!(layout.len(), first.len(), "window {k}");
+            for (a, b) in layout.iter().zip(first) {
+                let near = a.1.iter().zip(b.1).all(|(x, y)| (x - y).abs() < 6.);
+                assert!(a.0 == b.0 && near, "window {k}: {a:?} {b:?}");
+            }
+        }
+        // One that closes is forgotten.
+        press(&mut a, 2, "Ctrl+Alt+Shift+0")?;
+        a.windows_settle();
+        a.window_drawn(ids[0], (0, 2., 1.));
+        assert_eq!(a.prefs.display.known.windows.len(), 2);
+    }
+    Ok(())
+}

@@ -10,7 +10,7 @@ use super::{
     performance::Command,
     pool::Pool,
     routing::{self, Key, Output, Send},
-    sound, *,
+    sound, trim, typed, *,
 };
 use session::{
     control,
@@ -28,6 +28,10 @@ use std::time::Instant;
 pub(super) mod chosen;
 #[path = "graph_tests/deeper.rs"]
 mod deeper;
+#[path = "graph_tests/marks.rs"]
+mod marks;
+#[path = "graph_tests/steps.rs"]
+mod steps;
 #[path = "graph_tests/union.rs"]
 pub(crate) mod union;
 
@@ -259,6 +263,9 @@ fn movers(
                 *v = spec.land(d.real());
             }
         }
+        if m.kind == Mover::VoltIn {
+            m.params[modulation::volts::INPUT] = 0.;
+        }
         if m.kind.listens() && m.kind != Mover::Cue && d.one(2) {
             m.params[0] = 1.;
         }
@@ -341,7 +348,7 @@ pub(super) fn song(seed: u64) -> Result<Session> {
         l.pan = d.real() as f64 * 2. - 1.;
         l.mute = d.one(9);
         l.solo = d.one(40);
-        l.group = d.of(3) as u8;
+        l.group = d.of(3) as u16;
         (l.bus, l.duck) = (d.one(5), d.one(5));
         if d.one(3) {
             l.send = d.real() as f64;
@@ -528,6 +535,10 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     if d.one(2) {
         desk(d, &mut s, plain);
     }
+    // With numbers of their own, so that all of the rest is as it was.
+    if !plain && !seed.is_multiple_of(3) {
+        marks::types(&mut Dice::new(seed + 11_000), &mut s)?;
+    }
     Ok(s)
 }
 /// Sides of the crossfader, what is cued, what is deactivated, and actions
@@ -635,6 +646,9 @@ fn wired(d: &mut Dice) -> Result<modular::Patch> {
                 n.params[k] = spec.value(d.real());
             }
         }
+        if n.kind.gear() {
+            n.params[modular::gear::PORT] = 0.;
+        }
         n.tonal = n.kind.tonal() && d.one(2);
         p.add(n)?;
     }
@@ -694,6 +708,7 @@ pub(crate) fn newer(seed: u64) -> Result<Session> {
                 if let (Note::ChordFit, Key::Track(id)) = (fx.kind, d.pick(&tracks)) {
                     fx.values[1] = id as i16;
                 }
+                steps::stir(d, &mut fx);
                 if fx.kind == Note::Patch && d.one(3) {
                     fx.patch = Some(Program::new(modular::Patch::preset(38 + d.of(3)))?);
                 }
@@ -737,6 +752,10 @@ pub(super) fn deepened(seed: u64, turn: &mut usize) -> Result<Session> {
                 if d.one(if n < first { 4 } else { 2 }) {
                     *v = spec.land(d.real());
                 }
+            }
+            // Nothing is connected, as for the devices of any project.
+            for (n, _) in io::claims::sockets(m.kind) {
+                m.params[n] = 0.;
             }
             let parts = m.chains.len();
             l.sound.enabled = true;
@@ -798,7 +817,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let board = performance::Board::default();
     let mut click = click::Click::new(s, cycle);
     click.on = d.one(2);
-    let heard = Arc::new(levels::Levels::default());
+    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len()));
     let mut tap = levels::Tap::new(heard.clone());
     let mut out = [[0.; 2]; BLOCK];
     // Parts of the mix are recorded on the way, as resampling does it.
@@ -951,10 +970,10 @@ pub(super) fn assert_alike(a: &Session, b: &Session, seed: u64, frames: usize) -
 fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
     // Without a router, with one, and with one that holds signals back.
     let mut ways = [0; 3];
-    let mut keys = [0; 16];
+    let mut keys = [0; 18];
     let mut playing = std::collections::HashSet::new();
     let mut kinds = std::collections::HashSet::new();
-    for seed in 1..=if SLOW { 4 } else { 24 } {
+    for seed in 1..=if SLOW { 4 } else { 32 } {
         let s = song(seed)?;
         let g = Graph::new(&s, 0, false)?;
         let way = g.router.as_ref().map_or(0, |r| 1 + (r.lead > 0) as usize);
@@ -990,6 +1009,10 @@ fn any_project_sounds_the_same_on_any_number_of_threads() -> Result<()> {
         keys[13] += s.tracks.iter().any(|t| t.lane.routing.side.is_some()) as usize;
         keys[14] += s.tracks.iter().any(|t| t.lane.rest.track) as usize;
         keys[15] += s.routing.buses.iter().any(|b| b.cue && b.side.is_some()) as usize;
+        let trims = &s.routing.master;
+        keys[16] += (s.typed() && trims.trims.types().next().is_some()) as usize;
+        let moves = |c: &Curve| matches!(c.param, automation::Param::Trim(_));
+        keys[17] += trims.curves.iter().any(moves) as usize;
     }
     assert!(
         SLOW || ways.iter().chain(&keys).all(|n| *n > 1),
@@ -1008,6 +1031,7 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
     let mut effects = std::collections::HashSet::new();
     let mut modules = std::collections::HashSet::new();
     let mut guided = 0;
+    let mut seen = steps::Seen::default();
     for seed in 300..if SLOW { 303 } else { 330 } {
         let s = newer(seed)?;
         heard += usize::from(assert_same(&s, seed, LEN as usize / 4, 1)?);
@@ -1017,6 +1041,7 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
             for fx in l.sequence.iter().flat_map(|q| &q.fx.0) {
                 effects.insert(fx.kind.name());
                 guided += usize::from(session::notefx::source(fx).is_some());
+                seen.note(fx);
             }
         }
     }
@@ -1024,6 +1049,7 @@ fn projects_with_everything_newer_sound_the_same_on_any_number_of_threads() -> R
     println!("{} effects, {} modules", effects.len(), modules.len());
     assert!(SLOW || effects.len() == Note::ALL.len() && guided > 1);
     assert!(SLOW || modules.len() > 150);
+    assert!(SLOW || seen.all());
     Ok(())
 }
 /// The same with every device that is new or got more settings.
@@ -1267,9 +1293,16 @@ fn compare_exports(
         let stems = dir.path().join(format!("{n}.stems"));
         let made = mastering::render(s, &mix, opts, &Progress::default());
         let apart = mastering::render_stems(s, &stems, opts, &Progress::default());
+        // Files of stem types are there as well, unless too many buses would be.
+        let types = dir.path().join(format!("{n}.types"));
+        let typed = typed::render(s, &types, opts, &Progress::default());
         pool::FORCED.set(0);
+        let typed = match typed {
+            Ok(_) => read(&types)?,
+            Err(e) => vec![(PathBuf::from(format!("{e:#}")), vec![])],
+        };
         let files = match (made, apart) {
-            (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?].concat()),
+            (Ok(_), Ok(_)) => Ok([read(&mix)?, read(&stems)?, typed].concat()),
             (Err(e), _) | (_, Err(e)) => Err(format!("{e:#}")),
         };
         done += files.is_ok() as usize;
@@ -1290,6 +1323,7 @@ fn compare_exports(
         // Many stems take a lot of room.
         let _ = std::fs::remove_file(&mix);
         let _ = std::fs::remove_dir_all(&stems);
+        let _ = std::fs::remove_dir_all(&types);
     }
     Ok(done)
 }

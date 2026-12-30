@@ -219,6 +219,9 @@ impl<'a> Read<'a> {
                     color,
                     ..Default::default()
                 });
+            } else {
+                self.report
+                    .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
             }
         }
         let locators = set.at("Locators/Locators");
@@ -449,6 +452,9 @@ impl<'a> Read<'a> {
                 if let Some(p) = self.clip(c, true)? {
                     if i < launcher::MAX_SCENES {
                         self.song.strips[at].slots.push((i, p));
+                    } else {
+                        self.report
+                            .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
                     }
                 }
             }
@@ -526,8 +532,15 @@ impl<'a> Read<'a> {
                 let (Some(at), Some(len)) = (n.number("Time"), n.number("Duration")) else {
                     continue;
                 };
-                if len <= 0. || out.len() >= MAX_NOTES * 4 {
+                if len <= 0. {
                     continue;
+                }
+                if out.len() >= MAX_NOTES * 4 {
+                    self.report.lost(format!(
+                        "Notes of clip {name:?} after the first {}",
+                        MAX_NOTES * 4
+                    ));
+                    return out;
                 }
                 let mut ops = notefx::Operators {
                     mute: n.flag("IsEnabled") == Some(false),
@@ -585,8 +598,15 @@ impl<'a> Read<'a> {
             .into_iter()
             .flat_map(|m| m.children())
             .filter_map(|m| m.number("BeatTime").zip(m.number("SecTime")))
-            .take(elastic::MAX_ANCHORS)
+            .take(elastic::MAX_ANCHORS + 1)
             .collect();
+        if a.warp.len() > elastic::MAX_ANCHORS {
+            a.warp.pop();
+            self.report.lost(format!(
+                "Warp markers of {name:?} after the first {}",
+                elastic::MAX_ANCHORS
+            ));
+        }
         a.warp.sort_by(|x, y| x.0.total_cmp(&y.0));
         a.warp.dedup_by(|x, y| x.0 == y.0);
         if a.warp.len() < 2 {

@@ -236,3 +236,82 @@ fn effects_go_only_so_deep_and_are_counted_in_order() {
     let plain = String::from_utf8(Chain(vec![up(1)]).to_json().unwrap()).unwrap();
     assert!(!plain.contains("chains") && !plain.contains("name"));
 }
+
+/// Notes that overlap, and which layer each of them gets.
+#[test]
+fn a_selector_finds_a_layer_with_room() {
+    let beat = |n: i64| n as Time * PPQ_TIME;
+    // Key, beginning and end in beats.
+    let notes = [
+        (60, 0, 4),
+        (62, 1, 9),
+        (64, 2, 3),
+        (65, 5, 9),
+        (67, 6, 9),
+        (69, 7, 9),
+        (36, 8, 9),
+    ];
+    let mut input = vec![Event::close(beat(12))];
+    for (i, (key, from, to)) in notes.into_iter().enumerate() {
+        input.push(Event::on(beat(from), i as u64 + 1, key, 100, beat(to - from)));
+        input.push(Event::off(beat(to), i as u64 + 1));
+    }
+    input.sort_unstable();
+    let which = |set: &[(usize, i16)], own: [&[(usize, i16)]; 3]| -> Vec<usize> {
+        let layers = own.iter().enumerate();
+        let layers = layers.map(|(i, r)| lay(r, vec![new(ChannelMap, &[(1, i as i16 + 1)])]));
+        let chain = Chain(vec![holds(Selector, set, layers.collect())]);
+        let out = run(&chain, &input, 1234);
+        assert_eq!(out, run(&chain, &input, PPQ_TIME * 3 + 1));
+        // Whatever it chooses, each note ends when its key comes up.
+        let off = out.iter().filter(|e| e.act == Act::Off).count();
+        let on = out.iter().filter(|e| e.act == Act::On);
+        let on: Vec<_> = on.map(|e| e.channel as usize).collect();
+        assert_eq!(on.len(), off);
+        on
+    };
+    let (first, next) = ((select::FREE, 1), (select::FREE, 2));
+    let all: [&[(usize, i16)]; 3] = [&[]; 3];
+    // 60 and 62 are held as 64 comes. 60 and 64 are gone when 65 does. From 69
+    // on all are full, and the first of those with the fewest gets the note.
+    assert_eq!(which(&[first], all), [0, 1, 2, 0, 2, 0, 1]);
+    // Behind the one before each time, past 62 on the second layer.
+    assert_eq!(which(&[next], all), [0, 1, 2, 0, 2, 0, 1]);
+    // Two fit into each.
+    let two = (select::ROOM, 2);
+    assert_eq!(which(&[first, two], all), [0, 0, 1, 0, 1, 1, 2]);
+    assert_eq!(which(&[next, two], all), [0, 1, 2, 0, 1, 2, 0]);
+    // It goes before the older choice, and never stops what others play.
+    let older = [first, (select::MODE, Mode::Random as i16), (select::HELD, 1)];
+    assert_eq!(which(&older, all), which(&[first], all));
+    // Layers that do not take the note are not asked.
+    let high: &[(usize, i16)] = &[(layer::LOW, 62)];
+    assert_eq!(which(&[first], [high, high, &[]]), [2, 0, 1, 1, 2, 0, 2]);
+    assert!(which(&[first], [high; 3]).len() == 5);
+    // Switched off is the same as not there.
+    let mut c = Chain(vec![holds(Selector, &[first], vec![lay(&[], vec![up(12)]); 2])]);
+    c.0[0].chains[0].0[0].on = false;
+    c.0[0].chains[0].0[0].chains[0].0[0].put(0, 0);
+    let keys_: Vec<u8> = struck(&run(&c, &keys(&[(60, 100)]), 999)).iter().map(|n| n.1).collect();
+    assert_eq!(keys_, [72]);
+}
+
+/// One of every kind and as many more as a track is likely to need, however
+/// many kinds there are, and what is said and written about it.
+#[test]
+fn a_chain_has_room_for_every_kind_and_more() {
+    const { assert!(MAX_DEVICES >= Kind::ALL.len() + 16 && MAX_DEVICES >= 32) };
+    let mut c = Chain(Kind::ALL.map(Device::new).to_vec());
+    assert!(c.valid());
+    c.0.resize(MAX_DEVICES, up(1));
+    assert!(c.valid());
+    let text = c.to_json().unwrap();
+    assert_eq!(Chain::from_json(&text).unwrap(), c);
+    // All of them play, one behind the other.
+    let plain = Chain(vec![up(1); MAX_DEVICES]);
+    let out = run(&plain, &keys(&[(40, 100)]), 999);
+    assert_eq!(struck(&out)[0].1, 40 + MAX_DEVICES as u8);
+    c.0.push(up(1));
+    assert!(!c.valid() && c.to_json().is_err());
+    assert!(Chain::full().contains(&format!(" {MAX_DEVICES} ")));
+}

@@ -51,7 +51,7 @@ impl Voice for Old {
         };
         let mut tape = Tape::default();
         if x.engine == SAMPLE {
-            let all = set.wave(&p.waves, pad).map_or(0, |w| w.len() / 2);
+            let all = set.wave(&p.waves, pad, 0).map_or(0, |w| w.len() / 2);
             tape.at = (all as f32 * x.start.min(0.99)).floor() as f64;
         }
         Self {
@@ -124,7 +124,7 @@ impl Voice for Old {
         };
         match x.engine {
             SAMPLE => {
-                if let Some(wave) = set.wave(&p.waves, self.pad) {
+                if let Some(wave) = set.wave(&p.waves, self.pad, 0) {
                     let reel = Reel {
                         start: 0,
                         end: wave.len() as u64 / 2,
@@ -330,6 +330,7 @@ fn pads_of_earlier_builds_sound_the_same_to_the_bit() {
                 glide: 0.,
                 alone: true,
                 curves: still(),
+                carry: Default::default(),
                 wheels: [0.; 5],
                 left: 1,
             };

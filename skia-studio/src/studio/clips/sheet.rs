@@ -14,10 +14,24 @@
 //! loop stay as they are. In the view of all clips, a note between two clips
 //! draws out the one that ends in the same bar or begins in it, and is a clip of
 //! that bar otherwise.
-use super::super::roll::tools::Ghost;
+//!
+//! Several clips that are selected lie on the roll in the same way, whatever
+//! tracks they are on. There, each note stays in its own clip. See `layers.rs`.
+use super::super::roll::{
+    deck::{order, plain},
+    tools::Ghost,
+};
 use super::*;
-use crate::session::{clips::Repeat, flow::Flow, takes::Place, Clip, Note, Track};
+use crate::session::{
+    clips::Repeat, flow::Flow, takes::Place, tempo::Section, Clip, Note, Track, MAX_TAPE_NOTES,
+};
 use std::collections::{BTreeMap, HashSet};
+
+#[path = "steps.rs"]
+pub mod steps;
+
+#[path = "layers.rs"]
+pub mod layers;
 
 /// Notes of other clips that are drawn at most.
 const MOST: usize = 20_000;
@@ -29,30 +43,50 @@ pub enum Look {
     Clip(Place),
     New,
     All,
+    /// Selected clips, and what tells them from others.
+    Layers(u64),
+}
+impl Look {
+    /// Ticks count from the start of the song.
+    fn whole(self) -> bool {
+        matches!(self, Self::All | Self::Layers(_))
+    }
 }
 /// The same for the title of the roll. A clip has a name and may be linked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Title {
     All,
+    /// So many clips together.
+    Layers(usize),
     New,
     Clip(String, bool),
 }
 /// Where a clip lies in the view of all.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stretch {
+    pub track: usize,
     pub clip: usize,
+    /// Its number among the layers, or zero in the view of all.
+    pub layer: u16,
+    /// Its notes are only shown.
+    locked: bool,
     pub from: f64,
     pub to: f64,
+    /// The frame where it stops being heard.
+    end: u64,
     /// The tick of its content at `from`, and ticks of the song in one of them.
     first: f64,
     rate: f64,
     repeat: Option<Repeat>,
 }
 impl Stretch {
+    /// The same before it is put into the content, and below zero ahead of it.
+    fn raw(&self, tick: u32) -> f64 {
+        self.first + (tick as f64 - self.from) / self.rate
+    }
     /// The tick of its content at one of the song.
     fn own(&self, tick: u32) -> u32 {
-        let t = self.first + (tick as f64 - self.from) / self.rate;
-        let t = t.round().max(0.) as u32;
+        let t = self.raw(tick).round().max(0.) as u32;
         match self.repeat {
             Some(r) if t >= r.end() => r.from + (t - r.from) % r.len,
             _ => t,
@@ -75,10 +109,12 @@ pub struct Sheet {
     known: Option<Known>,
     /// The clip on ticks of the roll.
     pub clip: Option<Clip>,
-    /// In the view of all: where they are, and the clip and the note of its
-    /// content behind each note of the roll.
+    /// In the view of all: where they are, and which of them each note of the
+    /// roll is in, with the note of its content.
     pub parts: Vec<Stretch>,
     origins: Vec<(usize, Note)>,
+    /// Selected clips together.
+    pub layers: layers::Layers,
     /// What the status line said about which clip.
     said: Option<(Known, String)>,
 }
@@ -116,6 +152,9 @@ impl Studio {
         let Some(t) = self.sheet_track() else {
             return Look::New;
         };
+        if self.layered() {
+            return Look::Layers(self.layers_code());
+        }
         if sheet.all {
             return Look::All;
         }
@@ -131,7 +170,7 @@ impl Studio {
         let own = Place::Clip(self.now.clip);
         match self.sheet_look() {
             Look::Clip(p) => Some(p),
-            Look::All => t.lane.at_place(own)?.notes.as_ref().map(|_| own),
+            Look::All | Look::Layers(_) => t.lane.at_place(own)?.notes.as_ref().map(|_| own),
             Look::New => None,
         }
     }
@@ -171,6 +210,7 @@ impl Studio {
     /// Bring the roll up to date with the selected track, clip and playhead.
     pub(in crate::studio) fn roll_sync(&mut self) {
         self.sheet_ready();
+        self.layers_ready();
         self.midi.roll.snap = self.snap;
         let look = self.sheet_look();
         let source = (self.now.id, self.sheet_number(look));
@@ -179,11 +219,19 @@ impl Studio {
         if !ready {
             self.midi.roll.unload();
             self.midi.sheet.clip = None;
-        } else if self.midi.roll.source() != Some(source) || !self.midi.roll.ready() {
-            self.sheet_load(look, source);
+        } else {
+            let fresh = self.layers_deck(look);
+            if fresh || self.midi.roll.source() != Some(source) || !self.midi.roll.ready() {
+                // Other clips do not change what is selected in those that stay.
+                let kept = (fresh && look.whole()).then(|| self.midi.roll.selection());
+                self.sheet_load(look, source);
+                if let Some(kept) = kept {
+                    self.midi.roll.select_again(&kept);
+                }
+            }
         }
         let m = &mut self.midi;
-        m.roll.grid = GRIDS[m.grid].0;
+        m.roll.grid = m.step.unwrap_or(GRIDS[m.grid].0);
         m.roll.len = LENGTHS[m.length].0;
         m.roll.velocity = m.velocity;
         // Words about a clip follow to the next one.
@@ -222,29 +270,44 @@ impl Studio {
             _ => c.repeat().map(|r| (r.from as f64, r.end() as f64)),
         };
         let window = match (look, turn) {
-            (Look::All, _) => None,
+            (Look::All | Look::Layers(_), _) => None,
             (_, Some((_, end))) => Some((first, last.min(end).max(first))),
             _ => Some((first, last.min(ticks as f64))),
         };
         let map = self.now.session.sections();
         let tick = |frame: u64| time.tick(c.offset + frame - c.start);
         let meters = roll::meters::Meters::under(&map, (c.start, c.end()), tick);
+        let within = |at: &u64| arranged && (c.start..=c.end()).contains(at);
+        let cues = self.now.session.cues.iter().map(|f| f.frame);
+        let marks = cues.filter(within).map(|at| fold(tick(at))).collect();
+        let a = &self.arrange;
+        let lanes = a.lanes.as_ref().is_none_or(|l| l.contains(&self.now.track));
+        let range = a
+            .range
+            .filter(|r| lanes && arranged && r.0 < c.end() && r.1 > c.start);
+        let range = range.map(|(a, b)| (tick(a.max(c.start)), tick(b.min(c.end()))));
         let around = (self.midi.sheet.known != Some(known)).then(|| self.sheet_beside(look));
+        let bpm = match look {
+            Look::Clip(Place::Slot(_)) => self.now.session.bpm,
+            _ => self.now.session.bpm_at(c.start),
+        };
         let roll = &mut self.midi.roll;
+        roll.bpm = bpm;
         (roll.playhead, roll.window, roll.turn) = (playhead, window, turn);
         (roll.meters, roll.groove) = (meters, groove);
+        (roll.hold.marks, roll.range) = (marks, range);
         if let Some(around) = around {
             let before = around.iter().any(|g| g.tick < 0.);
             let behind = around.iter().any(|g| g.tick >= ticks as f64);
             let bar = |on: bool| if on { BAR as f64 } else { 0. };
-            roll.sides = (
-                bar(before && look != Look::All),
-                bar(behind && look != Look::All),
-            );
+            roll.sides = (bar(before && !look.whole()), bar(behind && !look.whole()));
             roll.around = around;
             let parts = self.midi.sheet.parts.iter();
             self.midi.roll.parts = parts.map(|p| (p.from, p.to)).collect();
             self.midi.sheet.known = Some(known);
+            if self.midi.roll.layered() {
+                self.midi.roll.refold();
+            }
         }
         self.tools_sync();
     }
@@ -253,9 +316,13 @@ impl Studio {
     fn sheet_number(&self, look: Look) -> usize {
         let t = self.sheet_track();
         let content = |p: Place| Some(t?.lane.at_place(p)?.notes.as_ref()?.phrase as usize);
+        if let Look::Layers(_) = look {
+            // Another active one is still the same roll.
+            return usize::MAX;
+        }
         let code = match look {
             Look::New => 0,
-            Look::All => 1,
+            Look::All | Look::Layers(_) => 1,
             Look::Clip(p) => content(p).unwrap_or(0) + 2,
         };
         self.now.track + (code << 16)
@@ -264,13 +331,13 @@ impl Studio {
         let mut parts = vec![];
         let mut origins = vec![];
         let (notes, ticks) = match look {
-            Look::All => {
-                parts = self.stretches();
+            Look::All | Look::Layers(_) => {
+                parts = self.stretches(look);
                 let (all, end) = self.all_notes(&parts);
                 let mut notes = vec![];
-                for (n, clip, own) in all {
+                for (n, part, own) in all {
                     notes.push(n);
-                    origins.push((clip, own));
+                    origins.push((part, own));
                 }
                 (notes, end)
             }
@@ -300,7 +367,7 @@ impl Studio {
                     ..Clip::default()
                 })
             }
-            Look::All => Some(Clip {
+            Look::All | Look::Layers(_) => Some(Clip {
                 len: session::MAX_FRAMES - 1,
                 straight: true,
                 flow: Some(Flow::along(&map)),
@@ -315,20 +382,25 @@ impl Studio {
             return out;
         };
         let track = self.now.track;
-        if look == Look::All {
-            let ends = t.clip_ends();
+        if look.whole() {
+            let deck = self.midi.roll.deck();
             for p in &self.midi.sheet.parts {
-                let c = &t.lane.clips[p.clip];
+                let Some(t) = self.layer_track(p.track) else {
+                    continue;
+                };
+                let Some(c) = t.lane.clips.get(p.clip) else {
+                    continue;
+                };
                 let mut seen = HashSet::new();
-                t.each_note(c, ends[p.clip], |x| {
+                t.each_note(c, p.end, |x| {
                     // Those can be edited, as `all_notes` has it.
-                    let first = x.share.0 == 0. && seen.insert(x.index);
+                    let first = x.share.0 == 0. && seen.insert(x.index) && !p.locked;
                     if first || out.len() == MOST {
                         return;
                     }
                     out.push(Ghost {
-                        track,
-                        key: x.note.key,
+                        track: p.track,
+                        key: deck.laid(p.track, x.note.key),
                         tick: p.from + x.at * p.rate,
                         len: (x.to - x.at) * p.rate,
                     });
@@ -378,60 +450,56 @@ impl Studio {
 
     // --------------------------------------------------------- all of them
 
-    fn stretches(&self) -> Vec<Stretch> {
-        let Some(t) = self.sheet_track() else {
-            return vec![];
-        };
+    fn stretches(&self, look: Look) -> Vec<Stretch> {
         let map = self.now.session.sections();
-        let beat = |frame: u64| session::tempo::beat(&map, frame as f64) * session::PPQ as f64;
+        let all = self.clips_seen(look).into_iter();
+        let all = all.filter_map(|(track, clip, end, layer, locked)| {
+            let t = self.layer_track(track)?;
+            Some(Stretch {
+                track,
+                layer,
+                locked,
+                ..stretch(t, &map, clip, end)?
+            })
+        });
+        all.collect()
+    }
+    /// The clips that are on the roll: track, clip, where it stops being heard,
+    /// number, and whether it is locked.
+    fn clips_seen(&self, look: Look) -> Vec<(usize, usize, u64, u16, bool)> {
+        if look == Look::All {
+            let ends = self.sheet_track().map_or(vec![], |t| t.clip_ends());
+            let ends = ends.into_iter().enumerate();
+            return ends
+                .map(|(j, end)| (self.now.track, j, end, 0, false))
+                .collect();
+        }
         let mut out = vec![];
-        for (clip, end) in t.clip_ends().into_iter().enumerate() {
-            let c = &t.lane.clips[clip];
-            let place = Place::Clip(clip);
-            let shown = t
-                .shown(place)
-                .filter(|_| c.notes.is_some() && end > c.start);
-            let Some((first, last)) = shown else { continue };
-            let (from, whole) = (beat(c.start), beat(c.end()));
-            let rate = (whole - from) / (last - first).max(1e-6);
-            // Where notes keep to the tempo of the song, ticks are the same.
-            let rate = if (rate - 1.).abs() < 1e-3 { 1. } else { rate };
-            let repeat = c.repeat();
-            let first = match repeat {
-                Some(r) if first >= r.end() as f64 => {
-                    r.from as f64 + (first - r.from as f64) % r.len as f64
-                }
-                _ => first,
-            };
-            let near = from.round();
-            let from = if (from - near).abs() < 0.02 {
-                near
-            } else {
-                from
-            };
-            out.push(Stretch {
-                clip,
-                from,
-                to: beat(end),
-                first,
-                rate,
-                repeat,
+        let mut ends: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+        for (i, l) in self.layer_list().iter().enumerate() {
+            let own = ends.entry(l.track);
+            let own = own.or_insert_with(|| {
+                let t = self.layer_track(l.track);
+                t.map_or(vec![], |t| t.clip_ends())
             });
+            if let (Some(&end), false) = (own.get(l.clip), l.hidden || l.sound) {
+                out.push((l.track, l.clip, end, i as u16 + 1, l.locked));
+            }
         }
         out
     }
-    /// Notes on ticks of the song, with their clips and what they are there,
+    /// Notes on ticks of the song, with their parts and what they are there,
     /// and the ticks that all of it takes.
     fn all_notes(&self, parts: &[Stretch]) -> (Vec<(Note, usize, Note)>, u32) {
         let mut out = vec![];
-        let Some(t) = self.sheet_track() else {
-            return (out, BAR);
-        };
-        let ends = t.clip_ends();
-        for p in parts {
+        let deck = self.midi.roll.deck();
+        for (k, p) in parts.iter().enumerate().filter(|p| !p.1.locked) {
+            let Some(t) = self.layer_track(p.track) else {
+                continue;
+            };
             let zero = t.content_start(Place::Clip(p.clip));
             let mut seen = HashSet::new();
-            t.each_note(&t.lane.clips[p.clip], ends[p.clip], |x| {
+            t.each_note(&t.lane.clips[p.clip], p.end, |x| {
                 if x.share.0 > 0. || !seen.insert(x.index) {
                     return;
                 }
@@ -441,19 +509,18 @@ impl Studio {
                 };
                 let tick = (p.from + x.at * p.rate).round().max(0.) as u32;
                 let len = (x.note.len as f64 * p.rate).round().max(1.) as u32;
-                out.push((
-                    Note {
-                        tick,
-                        len,
-                        ..x.note
-                    },
-                    p.clip,
-                    own,
-                ));
+                let mut note = Note {
+                    tick,
+                    len,
+                    ..x.note
+                };
+                note.key = deck.laid(p.track, note.key);
+                note.ops.layer = p.layer;
+                out.push((note, k, own));
             });
         }
-        out.sort_by_key(|x| (x.0.tick, x.0.key));
-        out.dedup_by_key(|x| (x.0.tick, x.0.key));
+        out.sort_by_key(|x| order(&x.0));
+        out.dedup_by_key(|x| order(&x.0));
         let end = parts.iter().map(|p| p.to).fold(0., f64::max);
         let last = out.iter().map(|x| x.0.tick + x.0.len).max().unwrap_or(0);
         let bars = (end.ceil() as u32).max(last).div_ceil(BAR) + 1;
@@ -465,8 +532,14 @@ impl Studio {
     /// Render one finished edit and commit it as one undo step.
     pub(in crate::studio) fn roll_apply(&mut self, edit: Edit) -> Result<()> {
         self.finish_write();
-        ensure!(edit.notes.len() <= MAX_NOTES, "This sequence is full");
         let look = self.sheet_look();
+        // Every clip of a track holds more than one of them, and so do layers.
+        let most = match look {
+            Look::Layers(_) => usize::MAX,
+            Look::All => MAX_TAPE_NOTES,
+            _ => MAX_NOTES,
+        };
+        ensure!(edit.notes.len() <= most, "This sequence is full");
         if edit.notes == self.midi.roll.notes() {
             let source = (self.now.id, self.sheet_number(look));
             self.midi.roll.accept(source, edit);
@@ -475,7 +548,7 @@ impl Studio {
         }
         let added = edit.notes.len() == self.midi.roll.notes().len() + 1;
         self.midi.last = None;
-        if look == Look::All {
+        if look.whole() {
             return self.all_apply(edit);
         }
         let mut seq = self.sheet_notes()?;
@@ -577,10 +650,15 @@ impl Studio {
         let old: Vec<Note> = self.midi.roll.notes().to_vec();
         let (gone, new) = differ(&old, &edit.notes);
         // What goes and what comes, for each clip.
-        let mut jobs: BTreeMap<usize, (Vec<Note>, Vec<Note>)> = BTreeMap::new();
+        let mut jobs: BTreeMap<(usize, usize), (Vec<Note>, Vec<Note>)> = BTreeMap::new();
         for k in gone {
-            let (clip, own) = origins[k];
-            jobs.entry(clip).or_default().0.push(own);
+            let (part, own) = origins[k];
+            let p = &parts[part];
+            let job = jobs.entry((p.track, p.clip)).or_default();
+            job.0.push(own);
+        }
+        if let Look::Layers(_) = self.sheet_look() {
+            return self.layers_apply(edit, jobs, new);
         }
         let mut open = vec![];
         for n in new {
@@ -591,7 +669,7 @@ impl Studio {
                         len: ((n.len as f64 / p.rate).round() as u32).max(1),
                         ..n
                     };
-                    jobs.entry(p.clip).or_default().1.push(own);
+                    jobs.entry((p.track, p.clip)).or_default().1.push(own);
                 }
                 None => open.push(n),
             }
@@ -602,35 +680,12 @@ impl Studio {
         let frame = |tick: f64| session::tempo::frame(&map, tick / session::PPQ as f64);
         let mut selected = self.now.clip;
         self.midi_apply(&edit.label.clone(), |s, i| {
-            // Clips that are linked change once.
-            let mut done: Vec<(Place, Vec<Note>, Vec<Note>)> = vec![];
-            for (clip, (gone, new)) in jobs {
-                let l = &s.tracks[i].lane;
-                let c = l.clips.get(clip).context("The clip is gone")?;
-                let same = |d: &&mut (Place, Vec<Note>, Vec<Note>)| {
-                    l.at_place(d.0).is_some_and(|x| x.linked_to(c))
-                };
-                match done.iter_mut().find(same) {
-                    Some(d) => {
-                        d.1.extend(gone);
-                        d.2.extend(new);
-                    }
-                    None => done.push((Place::Clip(clip), gone, new)),
-                }
-            }
-            for (place, gone, new) in done {
-                let l = &s.tracks[i].lane;
+            for ((track, clip), (gone, new)) in linked_once(s, jobs)? {
+                let place = Place::Clip(clip);
+                let l = &s.tracks[track].lane;
                 let (voice, swing) = (l.voice, l.swing);
-                let mut seq = s.content(i, place)?;
-                seq.notes.retain(|n| !gone.contains(n));
-                let end = new.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
-                seq.bars = seq.bars.max(end.div_ceil(BAR));
-                seq.notes.extend(new);
-                seq.tidy();
-                if seq.seed == 0 && seq.notes.iter().any(|n| !n.ops.is_default()) {
-                    seq.seed = seed;
-                }
-                s.set_content(i, place, seq, voice, swing)?;
+                let seq = changed(s, (track, place), gone, new, seed)?;
+                s.set_content(track, place, seq, voice, swing)?;
             }
             // Notes outside of all clips, a bar at a time.
             while let Some(n) = open.first().copied() {
@@ -718,6 +773,7 @@ impl Studio {
     }
     pub(in crate::studio) fn roll_all_clips(&mut self) -> Result<()> {
         self.release()?;
+        self.midi.sheet.layers.on = false;
         self.roll_sync();
         ensure!(
             self.midi.roll.ready(),
@@ -737,8 +793,10 @@ impl Studio {
     }
     /// What the title of the roll says, and whether the clip is linked.
     pub fn sheet_title(&self) -> Title {
-        if self.sheet_look() == Look::All {
-            return Title::All;
+        match self.sheet_look() {
+            Look::All => return Title::All,
+            Look::Layers(_) => return Title::Layers(self.layer_list().len()),
+            _ => {}
         }
         let clip = self.sheet_track().zip(self.sheet_place());
         match clip.and_then(|(t, p)| t.lane.at_place(p)) {
@@ -760,8 +818,12 @@ impl Studio {
     }
     /// What is open in words.
     fn sheet_says(&self) -> String {
-        if self.sheet_look() == Look::All {
-            return "All clips of the track   •   Edits go to the clip under each note".into();
+        match self.sheet_look() {
+            Look::All => {
+                return "All clips of the track   •   Edits go to the clip under each note".into()
+            }
+            Look::Layers(_) => return self.layers_say(),
+            _ => {}
         }
         let Some((t, p)) = self.sheet_track().zip(self.sheet_place()) else {
             return "No clip here   •   Draw a note to make one".into();
@@ -786,6 +848,85 @@ impl Studio {
         }
         out
     }
+}
+/// Where a clip lies along the song, if it is heard at all.
+fn stretch(t: &Track, map: &[Section], clip: usize, end: u64) -> Option<Stretch> {
+    let beat = |frame: u64| session::tempo::beat(map, frame as f64) * session::PPQ as f64;
+    let c = t.lane.clips.get(clip)?;
+    let shown = t.shown(Place::Clip(clip));
+    let (first, last) = shown.filter(|_| c.notes.is_some() && end > c.start)?;
+    let (from, whole) = (beat(c.start), beat(c.end()));
+    let rate = (whole - from) / (last - first).max(1e-6);
+    // Where notes keep to the tempo of the song, ticks are the same.
+    let rate = if (rate - 1.).abs() < 1e-3 { 1. } else { rate };
+    let repeat = c.repeat();
+    let first = match repeat {
+        Some(r) if first >= r.end() as f64 => {
+            r.from as f64 + (first - r.from as f64) % r.len as f64
+        }
+        _ => first,
+    };
+    let near = from.round();
+    let from = if (from - near).abs() < 0.02 {
+        near
+    } else {
+        from
+    };
+    Some(Stretch {
+        track: 0,
+        clip,
+        layer: 0,
+        locked: false,
+        from,
+        to: beat(end),
+        end,
+        first,
+        rate,
+        repeat,
+    })
+}
+type Jobs = Vec<((usize, usize), (Vec<Note>, Vec<Note>))>;
+/// Clips that are linked change once, with what goes and comes in any of them.
+fn linked_once(
+    s: &Session,
+    jobs: impl IntoIterator<Item = ((usize, usize), (Vec<Note>, Vec<Note>))>,
+) -> Result<Jobs> {
+    let mut out: Jobs = vec![];
+    for ((track, clip), (gone, new)) in jobs {
+        let clips = &s.tracks[track].lane.clips;
+        let c = clips.get(clip).context("The clip is gone")?;
+        let mut same = out.iter_mut().filter(|d| d.0 .0 == track);
+        let same = same.find(|d| clips.get(d.0 .1).is_some_and(|x| x.linked_to(c)));
+        match same {
+            Some(d) => {
+                d.1 .0.extend(gone);
+                d.1 .1.extend(new);
+            }
+            None => out.push(((track, clip), (gone, new))),
+        }
+    }
+    Ok(out)
+}
+/// The content of a clip without some notes and with others.
+fn changed(
+    s: &Session,
+    (track, place): (usize, Place),
+    gone: Vec<Note>,
+    new: Vec<Note>,
+    seed: u32,
+) -> Result<Sequence> {
+    let mut seq = s.content(track, place)?;
+    let mut gone = gone;
+    gone.sort_unstable();
+    seq.notes.retain(|n| gone.binary_search(n).is_err());
+    let end = new.iter().map(|n| n.tick + n.len).max().unwrap_or(0);
+    seq.bars = seq.bars.max(end.div_ceil(BAR));
+    seq.notes.extend(new);
+    seq.tidy();
+    if seq.seed == 0 && seq.notes.iter().any(|n| !n.ops.is_default()) {
+        seq.seed = seed;
+    }
+    Ok(seq)
 }
 /// Change a clip's content and let it show these ticks. Returns how many bars
 /// stayed behind.
@@ -920,7 +1061,7 @@ fn differ(old: &[Note], new: &[Note]) -> (Vec<usize>, Vec<Note>) {
     while i < old.len() || j < new.len() {
         match (old.get(i), new.get(j)) {
             (Some(a), Some(b)) if a == b => (i, j) = (i + 1, j + 1),
-            (Some(a), b) if b.is_none_or(|b| (a.tick, a.key) <= (b.tick, b.key)) => {
+            (Some(a), b) if b.is_none_or(|b| order(a) <= order(b)) => {
                 gone.push(i);
                 i += 1;
             }

@@ -36,6 +36,7 @@ impl Studio {
             || self.entering()
             || self.desk.explain
             || self.drag.is_some()
+            || self.inspector.spread.holding()
             || g.grab.is_some()
             || g.manual.is_some()
             || self.midi.roll.mods.alt;
@@ -55,6 +56,7 @@ impl Studio {
                     | Action::Device(device::Part::Row | device::Part::Plot)
                     | Action::Nest(nest::Part::List | nest::Part::Pad)
                     | Action::Curve
+                    | Action::Rows(rows::Part::Cell(..))
                     | Action::Seek
                     | Action::Clip(..)
                     | Action::Resize
@@ -66,6 +68,12 @@ impl Studio {
                             | browser::Part::Input(_)
                             | browser::Part::Row(_)
                             | browser::Part::Bar
+                    )
+                    | Action::Start(
+                        start::Part::Panel | start::Part::Field | start::Part::Row(_)
+                    )
+                    | Action::Stock(
+                        templates::Part::Panel | templates::Part::Field | templates::Part::Card(_)
                     )
                     | Action::Wave(clip::Part::Wave | clip::Part::Ruler | clip::Part::Markers)
                     | Action::Roll(

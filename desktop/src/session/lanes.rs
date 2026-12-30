@@ -22,6 +22,7 @@ mod tests;
 #[allow(unused_imports)]
 pub use carry::{rest, Bundle, Went};
 pub use along::Turn as Reshape;
+pub(in crate::session) use along::placed;
 
 /// Heights of a lane: small, medium and large.
 pub const HEIGHTS: [u16; 3] = [30, 58, 116];
@@ -45,6 +46,9 @@ pub struct Row {
     /// Only its name is left.
     #[serde(default, skip_serializing_if = "sequence::is_false")]
     pub folded: bool,
+    /// Its tools take hold of automation clips, not of points.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub blocks: bool,
 }
 impl Row {
     pub fn new(param: Param) -> Self {
@@ -52,6 +56,7 @@ impl Row {
             param,
             height: medium(),
             folded: false,
+            blocks: false,
         }
     }
 }
@@ -79,6 +84,16 @@ pub struct Shelf {
     /// there until they are handed back. Belongs to the running program.
     #[serde(skip)]
     pub held: Vec<Param>,
+    /// Pages of remote controls for the whole track or bus.
+    #[serde(skip_serializing_if = "control::Book::is_empty")]
+    pub remotes: control::Book,
+    /// Settings that pages of folders and of the project name, while the devices
+    /// of this track are taken elsewhere. See `Session::lend_slots`.
+    #[serde(skip)]
+    pub guests: Vec<Option<Param>>,
+    /// Lanes with automation clips, and what else their curves are made of.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<autoclips::Held>,
 }
 static BARE: Shelf = Shelf {
     rows: vec![],
@@ -87,6 +102,9 @@ static BARE: Shelf = Shelf {
     off: vec![],
     deaf: false,
     held: vec![],
+    remotes: control::Book(vec![]),
+    guests: vec![],
+    clips: vec![],
 };
 fn once(all: &[Param]) -> bool {
     all.iter().enumerate().all(|(i, p)| !all[..i].contains(p))
@@ -95,13 +113,18 @@ impl Shelf {
     /// There is nothing to save.
     pub fn is_default(&self) -> bool {
         let states = self.shut || self.deaf || self.cover.is_some() || !self.off.is_empty();
-        self.rows.is_empty() && !states
+        self.rows.is_empty() && self.clips.is_empty() && !states && self.remotes.is_empty()
     }
     pub fn valid(&self) -> bool {
         let rows = &self.rows;
         rows.len() <= auto::MAX_CURVES
             && self.off.len() <= auto::MAX_CURVES
             && once(&self.off)
+            && self.remotes.valid()
+            && self.clips.iter().all(autoclips::Held::valid)
+            && self.clips.iter().enumerate().all(|(i, c)| {
+                self.clips[..i].iter().all(|x| x.param != c.param)
+            })
             && rows.iter().enumerate().all(|(i, r)| {
                 (LOWEST..=HIGHEST).contains(&r.height)
                     && rows[..i].iter().all(|x| x.param != r.param)
@@ -157,9 +180,16 @@ impl Shelf {
     /// Settings under other names, as when buses get new numbers. One that is
     /// lost takes its lane along.
     pub fn rename(&mut self, mut f: impl FnMut(&mut Param) -> bool) {
+        self.rename_lanes(&mut f);
+        self.rename_slots(f);
+    }
+    /// The same without the pages of remote controls, for those that see to
+    /// these with `Session::repage`.
+    pub fn rename_lanes(&mut self, mut f: impl FnMut(&mut Param) -> bool) {
         self.rows.retain_mut(|r| f(&mut r.param));
         self.off.retain_mut(&mut f);
         self.held.retain_mut(&mut f);
+        self.clips.retain_mut(|c| f(&mut c.param));
         if self.cover.as_mut().is_some_and(|p| !f(p)) {
             self.cover = None;
         }
@@ -168,7 +198,7 @@ impl Shelf {
     /// they go by shorter addresses. Those that were there keep their places.
     pub(in crate::session) fn unlead(&mut self, id: u16, inner: Self) {
         let way = rig::Way::new(&[id]);
-        let mine = |p: &Param| matches!(p, Param::Within { cell, .. } if *cell == id);
+        let mine = |p: &Param| matches!(p.base(), Param::Within { cell, .. } if *cell == id);
         fn put<T: PartialEq>(all: &mut Vec<T>, new: Vec<T>, own: impl Fn(&T, Option<&T>) -> bool) {
             let mut new = new;
             all.retain_mut(|x| match own(x, None) {
@@ -189,6 +219,13 @@ impl Shelf {
         put(&mut self.rows, rows.collect(), |x, n| {
             n.map_or(mine(&x.param), |n| n.param == x.param)
         });
+        let clips = inner.clips.into_iter().map(|c| autoclips::Held {
+            param: c.param.under(way),
+            ..c
+        });
+        put(&mut self.clips, clips.collect(), |x, n| {
+            n.map_or(mine(&x.param), |n| n.param == x.param)
+        });
         put(&mut self.off, under(inner.off), same);
         put(&mut self.held, under(inner.held), same);
         match inner.cover {
@@ -196,11 +233,16 @@ impl Shelf {
             None if self.cover.as_ref().is_some_and(mine) => self.cover = None,
             None => {}
         }
+        self.unlead_slots(way, inner.remotes, inner.guests);
         (self.shut, self.deaf) = (inner.shut, inner.deaf);
     }
     pub fn params(&self) -> impl Iterator<Item = &Param> {
         let rows = self.rows.iter().map(|r| &r.param);
-        rows.chain(&self.off).chain(&self.cover)
+        let clips = self.clips.iter().map(|c| &c.param);
+        rows.chain(&self.off)
+            .chain(&self.cover)
+            .chain(clips)
+            .chain(self.slots())
     }
     fn hush<'a>(&self, curves: impl Iterator<Item = &'a mut Curve>) {
         for c in curves.filter(|c| !self.reads(&c.param)) {

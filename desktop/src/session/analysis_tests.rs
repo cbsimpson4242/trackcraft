@@ -314,3 +314,14 @@ fn a_clip_becomes_a_sampler_that_replays_it() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn a_sample_is_cut_into_as_many_slices_as_fit_or_not_at_all() -> Result<()> {
+    let media = keep(&stereo(200_000, |i| (i as f64 * 0.05).sin() * 0.5))?;
+    let z = Zone::new("Long".into(), 3, media.frames, 60);
+    let count = cuts(&media, &z, Cuts::Parts(MAX_MARKS + 1))?.len();
+    assert_eq!(count, MAX_MARKS);
+    // These were cut off without a word.
+    let e = cuts(&media, &z, Cuts::Parts(MAX_MARKS + 2)).unwrap_err();
+    assert!(e.to_string().starts_with("This gives more than"), "{e}");
+    Ok(())
+}

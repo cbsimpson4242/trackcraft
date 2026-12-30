@@ -73,6 +73,7 @@ fn spot(a: &Studio, n: usize, at: u64, v: f32) -> (f32, f32) {
     (x + w * t as f32, y + ROOM + (h - 2. * ROOM) * (1. - v))
 }
 /// What an edit does is one step, and undo and redo bring back every byte.
+#[track_caller]
 fn exact(a: &mut Studio, edit: impl FnOnce(&mut Studio) -> Result<()>) -> Result<()> {
     see(a);
     let (before, n) = (bytes(a), steps(a));
@@ -82,6 +83,7 @@ fn exact(a: &mut Studio, edit: impl FnOnce(&mut Studio) -> Result<()>) -> Result
     let after = bytes(a);
     let l = &a.arrange.strands;
     let (chosen, mark, marked) = (l.chosen.clone(), l.mark, l.marked.clone());
+    let picked = l.blocks.picked.clone();
     assert!(before != after, "nothing happened: {}", a.status);
     assert_eq!(steps(a), n + 1, "{}", a.status);
     a.action(Undo)?;
@@ -91,6 +93,7 @@ fn exact(a: &mut Studio, edit: impl FnOnce(&mut Studio) -> Result<()>) -> Result
     // Tests go on with what the edit had selected.
     let l = &mut a.arrange.strands;
     (l.chosen, l.mark, l.marked) = (chosen, mark, marked);
+    l.blocks.picked = picked;
     see(a);
     Ok(())
 }
@@ -935,3 +938,63 @@ fn the_modes_that_write_leave_the_tempo_as_it_is_drawn() -> Result<()> {
     assert!(!a.status.contains("drawn, not"), "{}", a.status);
     Ok(())
 }
+
+/// The fader of a stem type writes into the lane of the trim in every mode, and
+/// never into a lane or a fader of a member.
+#[test]
+fn a_hand_on_a_trim_writes_into_the_lane_of_the_trim_alone() -> Result<()> {
+    use session::{folders::Row, stemtypes::Type};
+    let trim = Param::Trim(Type::Drums);
+    // The mode of everything, and whether the trim is moved.
+    let play = |mode: usize, moved: bool| -> Result<Studio> {
+        let (mut a, mut l) = playing()?;
+        for t in 0..2 {
+            a.now.session.set_type(Row::Track(t), Some(Type::Drums));
+        }
+        set(&mut a, FIRST, &VOLUME, &RISE);
+        set(&mut a, Owner::PROJECT, &trim, &[(0, 0.5, Shape::Hold)]);
+        for owner in [FIRST, SECOND, Owner::PROJECT] {
+            a.strand_set_mode(owner, mode);
+        }
+        run(&mut a, &mut l, 8000)?;
+        for v in [0.3, 0.35] {
+            if !moved {
+            } else if a.strand_writes(Owner::PROJECT) {
+                a.controller(Owner::PROJECT, trim.clone(), v, Duration::ZERO);
+            } else {
+                a.param_moved(Owner::PROJECT, trim.clone(), v)?;
+            }
+            run(&mut a, &mut l, 1600)?;
+        }
+        if moved {
+            let now = a.strand_now(Owner::PROJECT, &trim);
+            assert!((now - 0.35).abs() < 0.02, "{mode}: {now}");
+        }
+        run(&mut a, &mut l, 8000)?;
+        drop(l);
+        a.pause()?;
+        Ok(a)
+    };
+    for mode in 0..=3 {
+        let (a, still) = (play(mode, true)?, play(mode, false)?);
+        // A member that writes all the time writes what it does by itself.
+        let all = a.now.session.tracks.iter().zip(&still.now.session.tracks);
+        for (one, two) in all {
+            assert_eq!(one.lane.volume, two.lane.volume, "{mode}");
+            assert_eq!(one.lane.curves, two.lane.curves, "{mode}");
+        }
+        assert_eq!(a.now.session.shelf(FIRST).held, still.now.session.shelf(FIRST).held);
+        let written = pairs(&a, Owner::PROJECT, &trim).len() > 1;
+        assert_eq!(written, mode > 0, "{mode}");
+        let held = &a.now.session.shelf(Owner::PROJECT).held;
+        assert_eq!(held.contains(&trim), mode == 0, "{mode}");
+    }
+    Ok(())
+}
+
+#[path = "../autoclips/tests.rs"]
+mod blocks;
+#[path = "frame_tests.rs"]
+mod frames;
+#[path = "kinds_tests.rs"]
+mod kinds;

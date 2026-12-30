@@ -146,6 +146,7 @@ impl Session {
             "These notes do not fit into a clip"
         );
         self.settle_slots(track, p)?;
+        self.settle_carried(track, next.notes.iter().map(|n| n.expression.carry));
         let mut t = self.tracks.get(track).context("Choose a track")?.clone();
         t.adopt()?;
         let c = t.lane.at_place(p).context("Select a clip")?;
@@ -195,6 +196,7 @@ impl Session {
         if next.bars < bars {
             self.shorten(track, id, next.bars)?;
         }
+        self.check_carried(track)?;
         Ok(behind)
     }
     /// Move the ends of a clip so that it shows these ticks of its content, too,
@@ -586,6 +588,25 @@ impl Session {
             t.lane.clips[j] = c;
             t.settle_front(j)?;
         }
+        self.rounds_fit(clips)
+    }
+    /// A clip repeats up to `MAX_ROUNDS` times, and what is beyond would be
+    /// silent. Refuse a change that would leave some of it out.
+    fn rounds_fit(&self, clips: Picks) -> Result<()> {
+        for &(i, j) in clips {
+            let Some(t) = self.tracks.get(i) else {
+                continue;
+            };
+            let looped = |c: &&Clip| c.repeat().is_some();
+            let Some(c) = t.lane.clips.get(j).filter(looped) else {
+                continue;
+            };
+            let rounds = Path::of(&t.sequence()?, t.lane.swing, c).rounds();
+            ensure!(
+                rounds <= MAX_ROUNDS as f64,
+                "A clip can repeat up to {MAX_ROUNDS} times. Choose a longer loop or a shorter clip"
+            );
+        }
         Ok(())
     }
     fn resize_audio(&mut self, i: usize, j: usize, left: bool, edge: u64) -> Result<()> {
@@ -671,7 +692,7 @@ impl Session {
             }
         }
         ensure!(any, "Audio repeats as copies. Use Repeat clip");
-        Ok(())
+        self.rounds_fit(clips)
     }
     /// Repeat what clips show now until another end, as if their right edge was
     /// dragged there.
@@ -809,7 +830,7 @@ impl Session {
                 cut_short(n, to);
                 if n.tick < from {
                     let gone = (from - n.tick) as f64 / n.len as f64;
-                    n.expression = n.expression.part(gone, 1.);
+                    n.expression = n.expression.part(gone, 1.).since(from - n.tick, s.bpm);
                     (n.tick, n.len) = (from, n.tick + n.len - from);
                 }
             }

@@ -43,7 +43,7 @@ enum Node {
     /// A bus without a folder. It stands on its own, and what feeds it says so.
     Bus(usize),
     /// One of the older numbered groups.
-    Group(u8),
+    Group(u16),
 }
 
 struct Export<'a> {
@@ -58,7 +58,7 @@ struct Export<'a> {
     buses: Vec<Names>,
     /// Those of folders without a bus. The others go by that of their bus.
     folders: Vec<Names>,
-    groups: Vec<(u8, Names)>,
+    groups: Vec<(u16, Names)>,
     /// Gain and pan curves that stand on the fader.
     on_fader: Vec<(bool, bool)>,
     whole: bool,
@@ -76,7 +76,7 @@ pub fn write(
 ) -> Result<()> {
     ensure!(!s.tracks.is_empty(), "Add a track before exporting");
     // The file is for others, so it does not say whose folder a plug-in is in.
-    let mut plain = s.clone();
+    let mut plain = plainly(s, report);
     plain.hosted_mut(&mut |p| p.relocate(short(p.path()).into()));
     let s = &plain;
     let mut e = Export::new(s, report);
@@ -88,6 +88,11 @@ pub fn write(
         .text("Title", song_title(info, title));
     if !info.author.is_empty() {
         meta.text("Artist", &info.author);
+    }
+    for (name, text) in [("Album", &info.album), ("Year", &info.year)] {
+        if !text.is_empty() {
+            meta.text(name, text);
+        }
     }
     if !info.comments.is_empty() {
         meta.text("Comment", &info.comments);
@@ -124,6 +129,18 @@ pub fn write(
     })?;
     report.sort();
     Ok(())
+}
+
+/// A project where every setting has one curve at most, as other programs know
+/// them.
+pub(in crate::session::interchange) fn plainly(s: &Session, report: &mut Report) -> Session {
+    match s.flattened() {
+        Some(s) => {
+            report.rough("Automation clips, and automation that moves or scales a value, are written as the curve that they come to");
+            s
+        }
+        None => s.clone(),
+    }
 }
 
 /// The name of the piece, or else that of the project.
@@ -367,7 +384,7 @@ impl<'a> Export<'a> {
         };
         let group = match n {
             Node::Track(i) if output == Output::Master && s.tracks[i].lane.bus => {
-                let mine = |x: &&(u8, Names)| x.0 == s.tracks[i].lane.group;
+                let mine = |x: &&(u16, Names)| x.0 == s.tracks[i].lane.group;
                 self.groups.iter().find(mine).map(|g| g.1.channel.clone())
             }
             _ => None,
@@ -542,7 +559,9 @@ impl<'a> Export<'a> {
         lane.players.clear();
         let (mut ops, mut hidden, mut feel) = (vec![], vec![], vec![]);
         if let Ok(seq) = t.sequence() {
-            let more = |e: &sequence::Expression| !e.curves.is_empty() || e.lift.is_some();
+            let more = |e: &sequence::Expression| {
+                !e.curves.is_empty() || e.lift.is_some() || !e.carry.is_empty()
+            };
             let curved = |n: &&Note| !n.ops.mute && more(&n.expression);
             let notes = seq.notes.iter().filter(curved);
             feel.extend(notes.map(|n| (n.tick, n.key, n.expression)));
@@ -559,6 +578,13 @@ impl<'a> Export<'a> {
                     t.lane.name
                 ));
             }
+        }
+        if !t.lane.carried().is_empty() {
+            self.report.rough(format!(
+                "Event curves on {:?} are kept for TrackCraft. Other programs play its notes and \
+                 events without them",
+                t.lane.name
+            ));
         }
         let stacked = clips.iter().chain(slots.iter().flatten().flatten());
         if stacked.into_iter().any(|c| c.takes.is_some()) {
@@ -1323,6 +1349,11 @@ impl<'a> Export<'a> {
                     Mode::Raw => "repitch",
                     Mode::Slice => "slice",
                     Mode::Grain => "grain",
+                    Mode::Mix => "mix",
+                    Mode::Voice => "voice",
+                    Mode::Light => "light",
+                    Mode::Cycle => "cycle",
+                    Mode::Hits => "hits",
                 },
             );
         }

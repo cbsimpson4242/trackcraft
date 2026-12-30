@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How quickly projects of 1,000 tracks are drawn, scrolled and edited.
+use super::super::{shell_tests::*, *};
+use super::{add_send, Lane};
+use crate::{
+    audio::routing::{Output, Send},
+    paint,
+};
+use layout::Kind;
+use std::time::Instant;
+
+const TRACKS: usize = 1_000;
+const BUSES: usize = 200;
+const SENDS: usize = 32;
+
+fn huge(tracks: usize, buses: usize, sends: usize) -> Result<Studio> {
+    let mut a = wide(tracks)?;
+    let s = &mut a.now.session;
+    for n in 0..buses {
+        s.routing.add(&format!("Return {}", n + 1))?;
+    }
+    let ids: Vec<u16> = s.routing.buses.iter().map(|b| b.id).collect();
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        t.lane.routing.output = Output::Bus(ids[i % buses]);
+        let send = |k: usize| Send {
+            bus: ids[(i + k + 1) % buses],
+            level: 0.4,
+            pre: k % 4 == 3,
+        };
+        t.lane.routing.sends = (0..sends).map(send).collect();
+    }
+    Ok(a)
+}
+/// The commands of a frame that the window then draws, in milliseconds.
+fn frame(a: &mut Studio, fonts: &paint::Fonts) -> Result<f64> {
+    let size = (1920., 1080.);
+    let mut recorder = skia_safe::PictureRecorder::new();
+    let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(size.0, size.1), false);
+    let t = Instant::now();
+    a.tick()?;
+    a.refresh_tools(size.1);
+    let mut hits = vec![];
+    let mut d = paint::Draw {
+        canvas,
+        fonts,
+        hits: &mut hits,
+        sx: 1.,
+        sy: 1.,
+    };
+    crate::workspace::draw(&mut d, &a.view(), size.0, size.1);
+    a.hits = hits;
+    Ok(t.elapsed().as_secs_f64() * 1000.)
+}
+/// The usual frame of many, while each one is moved along by `step`.
+fn frames(
+    a: &mut Studio,
+    fonts: &paint::Fonts,
+    mut step: impl FnMut(&mut Studio, usize) -> Result<()>,
+) -> Result<f64> {
+    frame(a, fonts)?;
+    let mut all = vec![];
+    for i in 0..24 {
+        step(a, i)?;
+        all.push(frame(a, fonts)?);
+    }
+    all.sort_by(f64::total_cmp);
+    Ok(all[all.len() / 2])
+}
+/// A frame has 16 ms at 60 pictures a second.
+fn quick(what: &str, took: f64) {
+    println!("{what}: {took:.1} ms");
+    let limit = if cfg!(debug_assertions) { 250. } else { 16. };
+    assert!(took < limit, "{what} took {took:.1} ms");
+}
+
+#[test]
+fn a_thousand_tracks_are_drawn_and_scrolled_quickly() -> Result<()> {
+    let fonts = fonts();
+    let mut a = huge(TRACKS, BUSES, SENDS)?;
+    a.layout_show(Kind::Arrange)?;
+    let still = |_: &mut Studio, _: usize| Ok(());
+    quick("The arranger", frames(&mut a, &fonts, still)?);
+    let took = frames(&mut a, &fonts, |a, i| {
+        a.first = i * 40;
+        Ok(())
+    })?;
+    quick("The arranger, scrolling", took);
+    let took = frames(&mut a, &fonts, |a, i| a.show_track(i * 41))?;
+    quick("The arranger, going to other tracks", took);
+    a.show_track(0)?;
+    a.layout_show(Kind::Mix)?;
+    quick("The mixer", frames(&mut a, &fonts, still)?);
+    assert_eq!(a.mixer.strips.len(), TRACKS + BUSES);
+    let took = frames(&mut a, &fonts, |a, _| {
+        a.mixer_wheel(0., -50.);
+        Ok(())
+    })?;
+    quick("The mixer, scrolling", took);
+    a.mixer_select(TRACKS + BUSES - 1)?;
+    frame(&mut a, &fonts)?;
+    assert!(a.mixer.left > TRACKS, "The far end is in sight");
+    quick("The mixer at its far end", frames(&mut a, &fonts, still)?);
+    a.show_track(3)?;
+    a.open_routing()?;
+    quick("The routing page", frames(&mut a, &fonts, still)?);
+    Ok(())
+}
+
+/// What a click costs that changes one thing among a thousand.
+#[test]
+fn edits_among_a_thousand_tracks_are_quick() -> Result<()> {
+    let fonts = fonts();
+    let mut a = huge(TRACKS, BUSES, SENDS)?;
+    a.layout_show(Kind::Mix)?;
+    frame(&mut a, &fonts)?;
+    let limit = if cfg!(debug_assertions) { 2_500. } else { 150. };
+    let edit = |a: &mut Studio, what: &str, change: &mut dyn FnMut(&mut Studio) -> Result<()>| {
+        let mut best = f64::MAX;
+        for _ in 0..3 {
+            let steps = a.undo.len();
+            let t = Instant::now();
+            change(a)?;
+            best = best.min(t.elapsed().as_secs_f64() * 1000.);
+            assert_eq!(a.undo.len(), steps + 1, "{what} is one step");
+            let t = Instant::now();
+            keys(a, "Ctrl+Z")?;
+            best = best.max(t.elapsed().as_secs_f64() * 1000.);
+            frame(a, &fonts)?;
+        }
+        println!("{what}: {best:.1} ms with its undo");
+        assert!(best < limit, "{what} took {best:.1} ms");
+        anyhow::Ok(())
+    };
+    edit(&mut a, "Mute", &mut |a| a.action(Action::Mute(500)))?;
+    edit(&mut a, "Another send", &mut |a| {
+        a.arrange_change("Add send", |s| add_send(s, Lane::Track(500)))
+    })?;
+    edit(&mut a, "Another track", &mut |a| a.duplicate_tracks())?;
+    edit(&mut a, "A folder of a hundred tracks", &mut |a| {
+        a.arrange.tracks = (100..200).collect();
+        a.group_tracks()
+    })?;
+    edit(&mut a, "A hundred copies", &mut |a| {
+        a.arrange.tracks = (100..200).collect();
+        a.duplicate_tracks()
+    })?;
+    edit(&mut a, "Moving half of them", &mut |a| {
+        (a.now.track, a.arrange.tracks) = (500, (500..1000).collect());
+        a.move_chosen(-1)
+    })?;
+    edit(&mut a, "Half of them gone", &mut |a| {
+        (a.now.track, a.arrange.tracks) = (500, (500..1000).collect());
+        a.delete_tracks()
+    })?;
+    Ok(())
+}

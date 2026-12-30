@@ -633,7 +633,7 @@ fn newer_devices_patches_and_note_curves_are_carried_along() -> Result<()> {
     rack.remotes.0.push(session::control::Page {
         module: inner.id,
         name: "Mine".into(),
-        slots: Default::default(),
+        ..Default::default()
     });
     let knob = |m: &sound::Module, param: usize| Param::Module {
         module: m.id,

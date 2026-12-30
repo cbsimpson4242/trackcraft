@@ -238,6 +238,22 @@ fn speed(s: &Session) -> Result<(f64, u64)> {
     }
     Ok((best, mix.unwrap_or(0)))
 }
+/// The 100 curves of `woven(4, points)` with 200 more laid over them.
+fn overlaid(points: u64) -> Result<Session> {
+    let mut s = woven(4, points)?;
+    for i in 0..s.tracks.len() {
+        let owner = Owner::Track(i);
+        let own: Vec<_> = curves(&s, owner).iter().cloned().collect();
+        for c in own {
+            for layer in relative::Layer::ALL {
+                let mut over = c.points.clone();
+                over.iter_mut().for_each(|p| p.value += 0.2);
+                store(&mut s, owner, &c.param.kind(Some(layer)), over)?;
+            }
+        }
+    }
+    Ok(s)
+}
 /// `cargo test --release what_many_curves_cost -- --ignored --nocapture`
 #[test]
 #[ignore = "measures the machine"]
@@ -252,6 +268,8 @@ fn what_many_curves_cost() -> Result<()> {
         ("20 tracks with modulators", crowd),
         ("25 tracks without a curve", woven(0, 1)?),
         ("25 tracks, 100 curves of 200 points", woven(4, 200)?),
+        ("25 tracks, 300 curves of 200 points", woven(12, 200)?),
+        ("25 tracks, 100 curves with 200 over them", overlaid(200)?),
         ("25 tracks, 500 curves of 2,000 points", woven(20, 2000)?),
     ] {
         let (speed, sum) = speed(&s)?;

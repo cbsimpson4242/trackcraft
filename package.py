@@ -36,7 +36,7 @@ include = sources(root)
 if new := forgotten(root):
     print('Not packaged, because git does not track them:', ', '.join(new))
 with ZipFile(out/'TrackCraft-linux-source.zip','w',compression=ZIP_DEFLATED) as release:
-    for name in sorted(set(include)):
+    for name in include:
         release.write(root/name,'TrackCraft/'+name)
 print('Packaged offline HTML and', len(include), 'source files')
 
@@ -55,7 +55,7 @@ if native_binary:
     if binary.name != 'trackcraft-native' or not os.access(binary, os.X_OK):
         raise ValueError("Set TRACKCRAFT_NATIVE to the executable cargo release build")
     with ZipFile(out/'TrackCraft-linux-x86_64.zip','w',compression=ZIP_DEFLATED) as bundle:
-        for name in sorted(set(include)):
+        for name in include:
             bundle.write(root/name,'TrackCraft/'+name)
         bundle.write(binary,'TrackCraft/trackcraft-native')
         bundle.write(licenses[0],'TrackCraft/LICENSE_SKIA')

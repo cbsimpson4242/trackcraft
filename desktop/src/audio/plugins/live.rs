@@ -9,6 +9,11 @@
 //! arrives, and the track goes on without it; after [`HANG`] it is ended. The
 //! lock around the connection is never waited for.
 //!
+//! While it waits the thread sleeps in the system, with a limit, and so does the
+//! one that hands out the work of a block if only threads that wait like this
+//! still have some; see `pool.rs`. The core is free for the plugin all the time.
+//! Its thread is one step less urgent than the one that waits; see `rank.rs`.
+//!
 //! Everything else goes over a second connection, by a thread of the instance
 //! that takes [`Job`]s, so whoever asks never waits either. What the plugin says
 //! comes back as [`Word`]s.
@@ -16,10 +21,12 @@ use super::{
     helper::News,
     offers::{Item, Offers, Purpose, Tell},
     process::Process,
+    rank::Rank,
     stage,
     wire::Received,
     *,
 };
+use crate::audio::pool::Away;
 use std::{
     cell::Cell,
     collections::{HashMap, VecDeque},
@@ -119,6 +126,7 @@ struct Synced {
 }
 struct Audio {
     way: Way,
+    rank: Rank,
     /// An answer is still to come, since then.
     owed: Option<Instant>,
 }
@@ -190,6 +198,10 @@ pub struct Instance {
     pub misses: AtomicU64,
     /// Bytes read from the second connection.
     progress: AtomicU64,
+    /// The longest that the mix was held up by one block, in microseconds, and
+    /// the real-time priority that the plugin's thread had after the last one.
+    #[cfg(test)]
+    pub held: (AtomicU64, AtomicU32),
 }
 
 /// Instances that something still holds on to.
@@ -374,7 +386,16 @@ impl Lease {
             return false;
         };
         let patience = Duration::from_millis(i.patience.load(Relaxed).into());
-        match a.block(message, outs, pcm, to, patience) {
+        #[cfg(test)]
+        let began = Instant::now();
+        let done = a.block(message, outs, pcm, to, patience);
+        #[cfg(test)]
+        {
+            let held = began.elapsed().as_micros() as u64;
+            i.held.0.fetch_max(held, Relaxed);
+            i.held.1.store(a.rank.now().unwrap_or(0) as u32, Relaxed);
+        }
+        match done {
             Ok(true) => {
                 i.latency.store(to.latency, Relaxed);
                 i.tail.store(to.tail, Relaxed);
@@ -432,9 +453,11 @@ impl Audio {
         if link.failed {
             return Ok(false);
         }
+        // Nobody has to keep a core busy until this thread is back.
+        let _away = Away::begin();
         if let Some(since) = self.owed {
             // Not worth waiting for. A look is enough.
-            if !link.answer(Some(Duration::from_micros(1)))? {
+            if !link.look()? {
                 ensure!(since.elapsed() < HANG, late());
                 return Ok(false);
             }
@@ -443,9 +466,11 @@ impl Audio {
         }
         let began = Instant::now();
         link.ask(helper::MORE, message, HANG)?;
+        self.rank.raise();
         loop {
             let left = patience.saturating_sub(began.elapsed());
             if left.is_zero() {
+                self.rank.lower();
                 self.owed = Some(began);
                 return Ok(false);
             }
@@ -533,6 +558,8 @@ impl Instance {
             load: AtomicU32::new(0),
             misses: AtomicU64::new(0),
             progress: AtomicU64::new(0),
+            #[cfg(test)]
+            held: Default::default(),
         });
         locked(&ALL).push(Arc::downgrade(&new));
         let (weak, plugin) = (Arc::downgrade(&new), plugin.clone());
@@ -886,7 +913,7 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
         has.latency <= crate::session::RATE * 2,
         "Plugin latency exceeds two seconds"
     );
-    link.request(helper::LIVE, &[], OPEN_TIMEOUT)?;
+    let rank = Rank::new(link.request(helper::LIVE, &[], OPEN_TIMEOUT)?);
     let way = match stage::pick_up(link.who).filter(|_| link.process.is_inside()) {
         Some(here) => {
             // Its connection has done its part. The place in the list stays.
@@ -904,7 +931,11 @@ fn open(to: &Weak<Instance>, plugin: &Plugin, wanted: Wanted) -> Result<Talk> {
     i.latency.store(has.latency, Relaxed);
     i.tail.store(has.tail, Relaxed);
     *locked(&i.has) = has.clone();
-    *locked(&i.audio) = Some(Audio { way, owed: None });
+    *locked(&i.audio) = Some(Audio {
+        way,
+        rank,
+        owed: None,
+    });
     i.say(Word::Opened(has));
     i.set_status(Status::Running);
     Ok(Talk { socket, replies })

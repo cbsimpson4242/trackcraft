@@ -18,6 +18,7 @@ const HIT: &[Param] = &[
     percent("track", "Key track", 0.),
     percent("accent", "Accent", 30.),
     choice("later", "Further sound", percussion::LATER, 0),
+    choice("latest", "Latest sound", percussion::LATEST, 0),
 ];
 /// They have the names that the sound gives them.
 const KNOBS: &[Param] = &[
@@ -72,7 +73,7 @@ impl Set {
         self.track = r.share();
         self.accent = r.share();
         let early = self.strike.model;
-        self.strike.model = percussion::chosen(early, r.index());
+        self.strike.model = percussion::chosen(early, r.index(), r.index());
         self.strike.knobs = std::array::from_fn(|_| r.share());
         self.tone = r.tone();
         self.shaper = r.envelope();

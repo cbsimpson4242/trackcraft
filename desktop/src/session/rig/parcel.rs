@@ -11,6 +11,7 @@ use crate::audio::{
     sound::{nest::Spot, Module, Patch},
 };
 use notefx::Device;
+use std::borrow::Cow;
 
 #[derive(Clone, Default)]
 pub struct Parcel {
@@ -94,7 +95,7 @@ impl Parcel {
         let mut cell = rig.cells.pop().context(LAYER)?;
         cell.lane
             .modulation
-            .graft(&along, |_| Home::Instrument, |p| p.past(into).cloned())?;
+            .graft(&along, |_| Home::Instrument, |p| p.past(into).map(Cow::into_owned))?;
         let mut out = Self::packed(vec![cell], &one.bank)?;
         out.left = left;
         Ok(out)

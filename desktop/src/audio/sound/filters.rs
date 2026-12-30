@@ -8,7 +8,10 @@ use super::{
     over::Over,
     *,
 };
-use crate::audio::modular::dsp;
+use crate::audio::modular::{
+    dsp,
+    rough::{self, Side, Tune, MODELS},
+};
 
 pub const MODES: &[&str] = &["Low 24 dB", "Low 12 dB", "Band 12 dB", "High 24 dB"];
 pub const TYPES: &[&str] = &[
@@ -39,6 +42,9 @@ const SHAPES: &[&str] = &["Off", "Soft", "Tube", "Hard", "Diode", "Fold", "Sine 
 const MOVES: usize = 8;
 macro_rules! with_moves {
     ($places:expr; $($own:expr),* $(,)?) => {
+        with_moves![$places; $($own),*;]
+    };
+    ($places:expr; $($own:expr),*; $($last:expr),* $(,)?) => {
         &[
             $($own,)*
             log("Attack", 0.1, 500., 5., Ms),
@@ -52,6 +58,7 @@ macro_rules! with_moves {
             pick("Shaper", SHAPES, 0).later(),
             lin("Shape drive", 0., 36., 12., Db).later(),
             pick("Shaper at", $places, 0).later(),
+            $($last,)*
         ]
     };
 }
@@ -88,8 +95,33 @@ pub(super) const PAIR: &[Spec] = with_moves![
     lin("2 Drive", 0., 36., 0., Db),
     lin("2 Key track", 0., 1., 0., Percent).fixed(),
     octaves("2 Envelope"),
-    octaves("2 LFO"),
+    octaves("2 LFO");
+    pick("1 Character", CHARACTERS, 0).later(),
+    lin("1 Edge", 0., 1., 0.5, Percent).later(),
+    pick("2 Character", CHARACTERS, 0).later(),
+    lin("2 Edge", 0., 1., 0.5, Percent).later(),
 ];
+/// Filters that can stand in the place of the type.
+const CHARACTERS: &[&str] = &["Off", "Fizz", "Grit", "Ripple"];
+/// Where the character of one filter of the pair is, with its edge behind it.
+pub(super) fn character(i: usize) -> usize {
+    PAIR.len() - 4 + i * 2
+}
+/// What a filter of the pair is: one of the types, or behind them a character.
+fn sort(p: &[f32], i: usize) -> usize {
+    match choice(p[character(i)]) {
+        0 => choice(p[HEAD + i * EACH]).min(TYPES.len() - 1),
+        n => TYPES.len() - 1 + n.min(MODELS.len()),
+    }
+}
+/// The edge as the filters have it. Ripples crowd at one end or the other.
+fn edged(kind: usize, edge: f32) -> f32 {
+    if kind == TYPES.len() + rough::Model::Ripple as usize {
+        edge * 2. - 1.
+    } else {
+        edge
+    }
+}
 pub(super) const COMB: &[Spec] = &[
     MIX,
     pick("Tune by", &["Frequency", "Note", "Played keys"], 0).fixed(),
@@ -482,6 +514,7 @@ struct Single {
     cells: [Cell; 2],
     ladder: Core,
     echo: Loop,
+    rough: [(Side, Tune); 2],
 }
 impl Single {
     fn new() -> Self {
@@ -490,6 +523,7 @@ impl Single {
             cells: Default::default(),
             ladder: Core::default(),
             echo: Loop::new(),
+            rough: [(); 2].map(|()| (Side::new(), Tune::new(MODELS[0], 0.1, 0., 0.))),
         }
     }
     /// Start over in another shape, without a trace of the old one.
@@ -500,12 +534,19 @@ impl Single {
         self.echo.fresh = true;
         self.echo.dull = [0.; 2];
         self.echo.tape.clear();
+        self.rough.iter_mut().for_each(|r| r.0.clear());
     }
-    fn tune(&mut self, hz: [f32; 2], resonance: f32) {
+    fn tune(&mut self, hz: [f32; 2], resonance: f32, edge: f32) {
         match self.kind {
             0 => {}
             5 => self.echo.tune(hz.map(|hz| hz.min(5000.)), 0.1),
             6 => (0..2).for_each(|ch| self.ladder.tune(ch, hz[ch], resonance)),
+            kind if kind >= TYPES.len() => {
+                let (model, edge) = (MODELS[kind - TYPES.len()], edged(kind, edge));
+                for ((_, tune), hz) in self.rough.iter_mut().zip(hz) {
+                    *tune = Tune::new(model, rough::place(hz, RATE), resonance, edge);
+                }
+            }
             kind => {
                 for (cell, hz) in self.cells.iter_mut().zip(hz) {
                     cell.pass(kind - 1, hz as f64, sharp(resonance));
@@ -523,6 +564,10 @@ impl Single {
                 self.echo.run(x, back)[0].map(|y| y * (1. - back * 0.8))
             }
             6 => [0, 1].map(|ch| dsp::ladder_out(0, self.ladder.run(ch, t, x[ch]))),
+            kind if kind >= TYPES.len() => [0, 1].map(|ch| {
+                let (side, tune) = &mut self.rough[ch];
+                side.run(tune, x[ch])
+            }),
             _ => [0, 1].map(|ch| self.cells[ch].run(ch, x[ch] as f64) as f32),
         }
     }
@@ -543,7 +588,7 @@ impl Slot {
             fade: 1.,
         }
     }
-    fn tick(&mut self, kind: usize, hz: [f32; 2], resonance: f32, fresh: bool) {
+    fn tick(&mut self, kind: usize, hz: [f32; 2], [resonance, edge]: [f32; 2], fresh: bool) {
         if fresh {
             self.units[0].turn_into(kind);
         } else if kind != self.units[0].kind && self.fade >= 1. {
@@ -551,9 +596,9 @@ impl Slot {
             self.units[0].turn_into(kind);
             self.fade = 0.;
         }
-        self.units[0].tune(hz, resonance);
+        self.units[0].tune(hz, resonance, edge);
         if self.fade < 1. {
-            self.units[1].tune(hz, resonance);
+            self.units[1].tune(hz, resonance, edge);
         }
     }
     #[inline]
@@ -606,7 +651,7 @@ impl Device for Pair {
                 moved(q[1], far + p[2])
             });
             self.shown[i] = hz[0];
-            slot.tick(choice(q[0]).min(TYPES.len() - 1), hz, q[2], self.fresh);
+            slot.tick(sort(p, i), hz, [q[2], p[character(i) + 1]], self.fresh);
         }
         self.fresh = false;
     }
@@ -691,12 +736,13 @@ fn cell_at(kind: usize, hz: f64, cut: f32, resonance: f32) -> Turned {
     let size = (dr * dr + di * di).max(1e-12);
     ((nr * dr + ni * di) / size, (ni * dr - nr * di) / size)
 }
-/// Gain of both filters together in decibels, where they rest.
+/// Gain of both filters together in decibels, where they rest. The combs and
+/// the three characters are a little late, which is left out side by side.
 pub(super) fn pair_db(p: &[f32], hz: f64) -> f64 {
     let one = |i: usize| -> Turned {
         let q = &p[HEAD + i * EACH..][..EACH];
         let cut = moved(q[1], p[2]);
-        match choice(q[0]) {
+        match sort(p, i) {
             0 => (1., 0.),
             5 => {
                 let back = q[2] as f64 * 0.98;
@@ -705,6 +751,11 @@ pub(super) fn pair_db(p: &[f32], hz: f64) -> f64 {
                 (10f64.xpowf(db / 20.) * (1. - back * 0.8), 0.)
             }
             6 => ladder_at(hz, cut, q[2], 0),
+            kind if kind >= TYPES.len() => {
+                let set = [cut, q[2], edged(kind, p[character(i) + 1])];
+                let model = MODELS[kind - TYPES.len()];
+                rough::response(model, hz as f32, set, RATE).map(f64::from).into()
+            }
             kind => cell_at(kind, hz, cut, q[2]),
         }
     };

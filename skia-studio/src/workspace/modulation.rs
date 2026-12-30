@@ -5,11 +5,14 @@ use crate::{
     audio::modulation::{kernel, kinds, Kind, Modulator},
     studio::{
         mixer::Part as Lane,
-        modulation::{forecast, hue, Chip, Mark, Part, Way, STRIP},
+        modulation::{forecast, formed, hue, stacked, Chip, Mark, Part, Way, STRIP},
         nest::{page::Knob, Part as Nested},
         sampler::{Fader, Part as Picture},
     },
 };
+
+#[path = "modulation_more.rs"]
+mod more;
 
 fn put(d: &mut Draw<'_>, part: Part, x: f32, y: f32, w: f32, h: f32) {
     d.hit(Action::Sway(part), x, y, w, h);
@@ -39,6 +42,9 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
             None => String::new(),
         },
         Part::Open => "Settings and routes of this modulator".into(),
+        Part::Picture if s.sway_chosen().is_some_and(more::shows) => {
+            more::describe(s.sway_chosen()).into()
+        }
         Part::Picture => match s.sway_chosen().map(|m| m.kind) {
             Some(Kind::Pad) => "Drag the point. Right click puts it back".into(),
             Some(Kind::Macro | Kind::Midi) => "Drag up or down to turn it".into(),
@@ -49,6 +55,10 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
                 "Drag the point between the corners. Right click puts it back".into()
             }
             Some(Kind::Select) => "Drag left or right to choose".into(),
+            Some(Kind::Fader) => {
+                "Drag left or right to fade. Right click puts it back in the middle".into()
+            }
+            Some(Kind::Formula) => "What comes out at the top for what goes in from the left".into(),
             Some(Kind::Global) => "Drag up or down to turn the knob for all tracks".into(),
             Some(kind) if kind.drawn() => {
                 "Click for a point and drag it, right click removes it, Ctrl bends the line".into()
@@ -300,9 +310,17 @@ pub(super) fn dial_marks(d: &mut Draw<'_>, v: &View<'_>, a: Action, cx: f32, cy:
     if let Some(c) = m.open {
         d.arc(cx, cy, r + 6.5, start, sweep, 1., mix(WELL, c, 0.65));
     }
+    if let Some(to) = m.lands {
+        let r = r + 2.5;
+        let (a, b) = (start + sweep * m.value, start + sweep * to);
+        d.arc(cx, cy, r, a.min(b), (b - a).abs(), 1.5, LANDS);
+        let p = polar(cx, cy, r, b);
+        d.circle(p.0, p.1, 3.6, INK);
+        d.circle(p.0, p.1, 2.6, LANDS);
+    }
     for (i, w) in m.ways.iter().take(3).enumerate() {
         let r = r + 4. + i as f32 * 3.;
-        let (from, to) = reach(m.value, w);
+        let (from, to) = reach(m.from(), w);
         let wide = if w.chosen { 3. } else { 2. };
         d.arc(
             cx,
@@ -316,7 +334,7 @@ pub(super) fn dial_marks(d: &mut Draw<'_>, v: &View<'_>, a: Action, cx: f32, cy:
     }
     if v.playing && !m.ways.is_empty() {
         let live: f32 = m.ways.iter().map(|w| w.live).sum();
-        let at = start + sweep * (m.value + live).clamp(0., 1.);
+        let at = start + sweep * (m.from() + live).clamp(0., 1.);
         let p = polar(cx, cy, r, at);
         d.circle(p.0, p.1, 2.2, TEXT);
     }
@@ -343,7 +361,7 @@ pub(super) fn node_marks(
         );
     }
     if !round {
-        if !m.ways.is_empty() {
+        if !m.ways.is_empty() || m.lands.is_some() {
             bar_marks(d, &m, v.playing, x + 2., y + h - 2., w - 4.);
         }
         return;
@@ -352,9 +370,24 @@ pub(super) fn node_marks(
         let wide = if m.focus { 1.6 } else { 0.8 };
         d.arc(cx, cy, r * 1.42, 0., 360., wide, c);
     }
+    if let Some(to) = m.lands {
+        let r = r * 1.1;
+        let (a, b) = (135. + 270. * m.value, 135. + 270. * to);
+        d.arc(
+            cx,
+            cy,
+            r,
+            a.min(b),
+            (b - a).abs(),
+            (r * 0.12).max(1.),
+            LANDS,
+        );
+        let p = polar(cx, cy, r, b);
+        d.circle(p.0, p.1, (r * 0.2).max(1.6), LANDS);
+    }
     for (i, w) in m.ways.iter().take(2).enumerate() {
         let r = r * (1.18 + 0.2 * i as f32);
-        let (from, to) = reach(m.value, w);
+        let (from, to) = reach(m.from(), w);
         let wide = (r * 0.2).max(1.2);
         d.arc(
             cx,
@@ -371,19 +404,24 @@ pub(super) fn node_marks(
 pub(super) fn bar_marks(d: &mut Draw<'_>, m: &Mark, playing: bool, x: f32, y: f32, w: f32) {
     let place = |t: f32| x + w * t;
     for (i, way) in m.ways.iter().take(3).enumerate() {
-        let (a, b) = reach(m.value, way);
+        let (a, b) = reach(m.from(), way);
         let (a, b) = (place(a.min(b)), place(a.max(b)));
         let tall = if way.chosen { 3. } else { 2. };
         let y = y - i as f32 * 3.;
         d.rect(a, y, (b - a).max(1.), tall, 0., tone(way));
     }
-    if m.ways.is_empty() && m.open.is_none() {
+    if m.ways.is_empty() && m.open.is_none() && m.lands.is_none() {
         return;
+    }
+    if let Some(to) = m.lands {
+        let (a, b) = (place(m.value.min(to)), place(m.value.max(to)));
+        d.rect(a, y, b - a, 1., 0., LANDS);
+        d.rect(place(to) - 1., y - 3., 3., 7., 0., LANDS);
     }
     d.rect(place(m.value), y - 2., 1., 5., 0., TEXT);
     if playing && !m.ways.is_empty() {
         let live: f32 = m.ways.iter().map(|w| w.live).sum();
-        let at = place((m.value + live).clamp(0., 1.));
+        let at = place((m.from() + live).clamp(0., 1.));
         d.rect(at - 1., y - 1., 3., 4., 0., TEXT);
     }
 }
@@ -393,15 +431,20 @@ fn fader_marks(d: &mut Draw<'_>, m: &Mark, playing: bool, x: f32, y: f32, h: f32
     if let Some(c) = m.open {
         d.rect(x - 1., y, 1., h, 0., mix(WELL, c, 0.65));
     }
+    if let Some(to) = m.lands {
+        let (a, b) = (place(m.value.max(to)), place(m.value.min(to)));
+        d.rect(x - 1., a, 1., b - a, 0., LANDS);
+        d.rect(x - 3., place(to) - 1., 8., 3., 0., LANDS);
+    }
     for (i, way) in m.ways.iter().take(2).enumerate() {
-        let (a, b) = reach(m.value, way);
+        let (a, b) = reach(m.from(), way);
         let (a, b) = (place(a.max(b)), place(a.min(b)));
         let wide = if way.chosen { 3. } else { 2. };
         d.rect(x + i as f32 * 3., a, wide, (b - a).max(1.), 0., tone(way));
     }
     if playing && !m.ways.is_empty() {
         let live: f32 = m.ways.iter().map(|w| w.live).sum();
-        let at = place((m.value + live).clamp(0., 1.));
+        let at = place((m.from() + live).clamp(0., 1.));
         d.rect(x - 2., at - 1., 7., 2., 0., TEXT);
     }
 }
@@ -565,6 +608,8 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
     let note = fit(d, m.kind.about(), 10., end - x - used - 1.);
     d.right(end, y + 11., 10., &note, DIM);
     let (l, t, r, b) = (x + 10., y + 24., x + w - 10., y + h - 9.);
+    // A follower has a meter of what it hears beside its trail.
+    let l = l + more::meter(d, v, m, (l, t, r - l, b - t), c);
     let (pw, ph) = (r - l, b - t);
     let now = s.sway_now();
     let both = m.both();
@@ -572,7 +617,8 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
         let v = if both { (v + 1.) / 2. } else { v };
         b - ph * v.clamp(0., 1.)
     };
-    let hand = m.kind.played().is_some() || m.kind.rows().is_some() || m.kind == Kind::Global;
+    let rows = m.kind.rows().is_some() || m.kind.points().is_some();
+    let hand = m.kind.played().is_some() || rows || m.kind == Kind::Global;
     if hand {
         put(d, Part::Picture, l, t, pw, ph);
     }
@@ -612,7 +658,10 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
         }
         Kind::Stages | Kind::Path => stages(d, m, s.sway_at(), (l, t, pw, ph), c),
         Kind::Blend => blend(d, v, m, (l, t, pw, ph), c),
-        kind if kind.drawn() => curve(d, v, m, (l, t, pw, ph), c),
+        Kind::Fader => more::fader(d, m, (l, t, pw, ph), c),
+        Kind::Formula => more::formula(d, m, (l, t, pw, ph), c),
+        _ if m.drawn() => curve(d, v, m, (l, t, pw, ph), c),
+        _ if more::shows(m) => more::picture(d, v, m, (l, t, pw, ph), c),
         kind if kind.rows().is_some() => bars(d, v, m, (l, t, pw, ph), c),
         _ => {
             let line: Option<Vec<f32>> = forecast(m, (pw as usize).max(2));
@@ -667,7 +716,8 @@ fn picture(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, x: f32, y: f32, w: f32
             }
         }
     }
-    if v.playing && !plane && m.kind != Kind::Reshape {
+    let across = matches!(m.kind, Kind::Reshape | Kind::Formula | Kind::Fader);
+    if v.playing && !plane && !across {
         let at = up(now[0]);
         d.rect(r - 7., at - 1., 7., 2., 0., TEXT);
     }
@@ -743,7 +793,7 @@ fn stages(
 /// Values side by side, one of which is chosen: steps, notes, channels or
 /// voices.
 fn bars(d: &mut Draw<'_>, v: &View<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f32, f32), c: u32) {
-    let Some(rows) = m.kind.rows() else { return };
+    let Some(rows) = m.rows() else { return };
     let (n, chosen) = (m.used(), v.studio.sway_at());
     let each = w / n as f32;
     let specs = m.kind.specs();
@@ -795,9 +845,15 @@ fn curve(
     c: u32,
 ) {
     let (n, chosen) = (m.used(), v.studio.sway_at());
+    let keys = m.kind == Kind::Key;
+    if keys {
+        more::octaves(d, (l, t, w, h));
+    }
     for i in 1..4 {
         let k = i as f32 / 4.;
-        d.rect(d.px(l + w * k), t, 1., h, 0., RAISED);
+        if !keys {
+            d.rect(d.px(l + w * k), t, 1., h, 0., RAISED);
+        }
         d.rect(l, d.py(t + h * k), w, 1., 0., RAISED);
     }
     let place = |x: f32, y: f32| (l + w * x, t + h * (1. - y));

@@ -45,6 +45,8 @@ mod cue_tests;
 #[cfg(test)]
 pub(crate) mod device_tests;
 #[cfg(test)]
+mod event_op_tests;
+#[cfg(test)]
 pub(crate) mod event_tests;
 #[cfg(test)]
 mod follow_tests;
@@ -56,11 +58,25 @@ mod launch_tests;
 #[allow(dead_code)] // Classic has no tests of its editor.
 pub mod simulated;
 #[cfg(test)]
+mod note_tools_tests;
+#[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
 pub(crate) mod same_tests;
 #[cfg(test)]
+pub(crate) mod size_tests;
+#[cfg(test)]
+mod rows_tests;
+#[cfg(test)]
+mod strum_tests;
+#[cfg(test)]
+mod reshape_tests;
+#[cfg(test)]
+mod shaped_tests;
+#[cfg(test)]
 pub(crate) mod stage_tests;
+#[cfg(test)]
+mod tail_tests;
 #[cfg(test)]
 mod tempo_tests;
 #[cfg(test)]
@@ -72,6 +88,7 @@ pub mod audition;
 pub mod automation;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+mod cells;
 mod click;
 mod crew;
 #[allow(dead_code)] // Classic plays drawn curves but has no page for them.
@@ -124,6 +141,10 @@ pub use steer::MOST as STEER;
 mod stems;
 #[allow(dead_code)] // Classic records onto new tracks only.
 pub mod takes;
+#[allow(dead_code)] // Classic plays the trims of stem types, and shows none.
+pub mod trim;
+#[allow(dead_code)] // Classic writes stems of tracks only.
+pub mod typed;
 pub mod wavetable;
 pub use deck::Launch;
 #[allow(unused_imports)]
@@ -233,6 +254,10 @@ struct Source {
     given: Vec<session::notefx::Told>,
     base: usize,
     prompt: bool,
+    /// Where its voltages wait for the mix.
+    hubs: Vec<std::sync::Arc<io::volts::Hub>>,
+    /// The inputs that it reads voltages from.
+    gauges: Vec<std::sync::Arc<io::bay::Loop>>,
     /// Another pad has choked it.
     cut: rig::Cut,
     /// Without any length: how it begins where it goes on at another moment.
@@ -333,6 +358,9 @@ impl Source {
         if let Some(notes) = notes.as_mut().filter(|_| outside) {
             notes.whole = true;
         }
+        if let Some(notes) = notes.as_mut() {
+            notes.ends = sound::volts::score::asked(&lane.sound).then(|| Vec::with_capacity(1024));
+        }
         let envelope = automation::Envelope::new(s, i, &mut lines);
         let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
         let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
@@ -369,7 +397,7 @@ impl Source {
             duck: false,
             told: None,
             reel: deck::Reel::new(media, live),
-            clips: t.laid().into_owned(),
+            clips: s.spelled(t).laid().into_owned(),
             outside: None,
             asleep: lane.rest.track,
             hollow,
@@ -380,6 +408,8 @@ impl Source {
             given: Vec::with_capacity(BLOCK),
             base: 0,
             prompt: false,
+            hubs: vec![],
+            gauges: vec![],
             cut: rig::Cut::default(),
             soft: sound::Wait::default(),
         }))
@@ -430,7 +460,7 @@ impl Source {
     }
     /// Something on this track listens to another one.
     fn tied(&self) -> bool {
-        self.rack.outboard()
+        self.outboards()
             || self.prompts()
             || self.key.is_some()
             || self.modulation.as_ref().is_some_and(|m| m.tied())
@@ -494,7 +524,7 @@ pub struct Graph {
     /// Threads that share the work, how they do, and what each part costs.
     pool: Option<pool::Pool>,
     plan: graph::Plan,
-    costs: Option<load::Costs>,
+    costs: Option<Arc<load::Costs>>,
     /// Frames that plug-ins may ring on for past the end.
     tail: u64,
     /// The crossfader and the levels of the cue.
@@ -643,7 +673,7 @@ fn allow_open_files() {
             fn setrlimit(resource: i32, limit: *const Limit) -> i32;
         }
         const NOFILE: i32 = 7;
-        const WANTED: u64 = 8192;
+        const WANTED: u64 = 1 << 16;
         let mut limit = Limit { soft: 0, hard: 0 };
         // SAFETY: both calls take a pointer to a live value of the C layout.
         unsafe {
@@ -671,6 +701,8 @@ impl Graph {
         param: &automation::Param,
         mut act: impl FnMut(&mut automation::Line),
     ) {
+        // What is laid over a setting is part of its line.
+        let param = param.base();
         if let automation::Owner::Track(i) = owner {
             if let Some(s) = self.sources.get_mut(i) {
                 s.reach(param, &mut act);
@@ -720,11 +752,17 @@ impl Graph {
         stem.iter().fold(0f32, |max, v| max.max(v.abs()))
     }
     pub fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
-        Self::leading(s, start, cycle, 0)
+        Self::leading(s, start, cycle, (0, 0))
     }
     /// The same with a mix at least `lead` frames behind the cursor, for taking
-    /// over from a graph that has already run so far ahead.
-    fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
+    /// over from a graph that has already run so far ahead. With `spare` it is
+    /// that much further behind than it has to be.
+    fn leading(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        (lead, spare): (usize, usize),
+    ) -> Result<Self> {
         hosted::neighbours(s);
         let mut marks = rest::Marks::of(s);
         let s = &*s.awake();
@@ -852,11 +890,13 @@ impl Graph {
         // Others may have to wait for a track that cannot be read ahead.
         let tied = |s: &Source| s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0 || s.prompts();
         let fed = |s: &Source| s.feed.is_some();
-        let wanted = lead > 0 || sources.iter().any(|s| tied(s) || fed(s));
+        // So is a strip with a stem type, for the trim of that type.
+        let wanted = lead + spare > 0 || s.typed() || sources.iter().any(|s| tied(s) || fed(s));
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
+            router.spare = spare;
             ahead = router.line_up(&mut sources, lead);
         }
         sources.iter_mut().for_each(Source::settle);
@@ -925,7 +965,7 @@ impl Graph {
         hosted::pass_outs(&mut self.sources);
         let mut laps = performance::Laps::new(self.now);
         let now = self.now;
-        let costs = self.costs.as_ref();
+        let costs = self.costs.as_deref();
         let sources = &mut self.sources;
         // Past the end the sources and buses run on until nothing is under way.
         let mut beyond = self.ahead.run_on(&mut self.cursor);
@@ -1443,6 +1483,7 @@ enum Update {
     Cue(Vec<bool>, Vec<(u16, bool)>),
     /// The controls of the whole mix.
     Desk(master::Rests),
+    Trims(Vec<(crate::session::stemtypes::Type, f32)>),
     /// Other threads to share the mix with, or none.
     Crew(Option<pool::Pool>),
     /// A setting of a modulator, or the amount of a route.
@@ -1574,6 +1615,7 @@ impl Playback {
             click: beating,
             beat,
             begin,
+            among,
             ..
         } = roll;
         let tenant = plugins::live::fresh();
@@ -1581,7 +1623,11 @@ impl Playback {
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(&s.awake());
         let bay = desk.enter();
-        let mut graph = Graph::new(s, start, cycle)?;
+        // Gear cannot be asked to play sooner once it plays, so a plug-in that
+        // gets later under it needs time that is there already.
+        let shifts = desk.bound() && !s.awake().seats().is_empty();
+        let spare = if shifts { io::bay::SPARE } else { 0 };
+        let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
         drop((on_stage, bay));
         let lead = graph.lead();
         graph.seed(s.launcher.seed);
@@ -1601,7 +1647,10 @@ impl Playback {
         let board = Arc::new(performance::Board::default());
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
-        graph.open_with(opening, &events);
+        match among.zip(opening) {
+            Some((tracks, (_, slot))) => graph.open_among(tracks, slot, &events),
+            None => graph.open_with(opening, &events),
+        }
         let patches = patching::Bench::default();
         patches.connect(&mut graph.sources);
         let (crew, mut meter) = crew::Crew::hire(&mut graph);
@@ -1609,9 +1658,9 @@ impl Playback {
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
         let meters = peaks.clone();
-        let routing = Arc::new(routing::Meters::default());
+        let routing = Arc::new(routing::Meters::new(s.tracks.len(), s.routing.buses.len()));
         let routes = routing.clone();
-        let levels = Arc::new(levels::Levels::default());
+        let levels = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len()));
         let mut tap = levels::Tap::new(levels.clone());
         let scope = Arc::new(modulation::Scope::default());
         let shown = scope.clone();
@@ -1659,12 +1708,12 @@ impl Playback {
                             let mut data = Some(data);
                             graph.line(owner, &param, |l| {
                                 if let Some(data) = data.take() {
-                                    l.set(data);
+                                    l.set_for(&param, data);
                                 }
                             });
                         }
                         Update::Touch(owner, param, v) => {
-                            graph.line(owner, &param, |l| l.touch(v));
+                            graph.line(owner, &param, |l| l.touch_for(&param, v));
                         }
                         Update::Strip(i, v) => {
                             graph.set_controls(i, v);
@@ -1682,6 +1731,7 @@ impl Playback {
                         Update::Beat(beat) => heard.beat = beat,
                         Update::Cue(tracks, buses) => graph.listen_to(&tracks, &buses),
                         Update::Desk(rests) => graph.desk.rest(rests),
+                        Update::Trims(rests) => graph.desk.trims.rest(&rests),
                         Update::Tweak(owner, param, v) => graph.tweak(owner, &param, v),
                         Update::Taps(new) => taps = new,
                         Update::Mix(new) => mix = new,
@@ -1760,6 +1810,7 @@ impl Playback {
                     }
                     routes.publish(graph.router.as_ref());
                     tap.hear(&graph.mixer, graph.router.as_ref(), &buf[..n]);
+                    graph.desk.trims.hear(graph.router.as_ref(), &tap.out.types);
                 }
                 if !count {
                     strands.fold(&graph, &mut buf[..n]);
@@ -1874,13 +1925,18 @@ impl Playback {
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let next = Graph::leading(s, 0, cycle, self.lead.get())?;
+        let next = Graph::leading(s, 0, cycle, (self.lead.get(), 0))?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.
             return Ok(false);
         }
         self.lead.set(next.lead());
+        // Room for more buses is there before the graph that needs it.
+        let buses = s.routing.buses.len();
+        self.routing.grow(buses);
+        self.levels.grow(buses);
+        self.crew.grow(s.tracks.len(), buses);
         let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
         *self.slots.borrow_mut() = filled.collect();
         Ok(self
@@ -1924,6 +1980,9 @@ impl Playback {
         let _ = self.changes.send(Update::Cue(tracks, buses));
         let rests = master::rests(&s.routing.master);
         let _ = self.changes.send(Update::Desk(rests));
+        if s.typed() {
+            let _ = self.changes.send(Update::Trims(trim::rests(&s)));
+        }
     }
     pub fn update(&self, s: &Session) {
         let s = &*s.awake();
@@ -2119,28 +2178,28 @@ impl Capture {
 }
 
 /// Frames of a take between moments when all of it can be read.
-const FLUSH: u32 = 2048;
+const FLUSH: u64 = 2048;
 struct TakeFile<'a> {
     file: &'a File,
-    wav: WavWriter<BufWriter<&'a File>>,
+    wav: session::wave::Writer,
     /// Most frames to keep.
     limit: u64,
     stats: &'a Stats,
 }
 impl TakeFile<'_> {
     fn put(&mut self, [l, r]: Frame) -> Result<()> {
-        if u64::from(self.wav.duration()) >= self.limit {
+        if self.wav.frames() >= self.limit {
             // Keep what fits. The queue still drains, so the take ends whole.
             self.stats.full.store(true, Relaxed);
             return Ok(());
         }
         self.wav.write_sample(l)?;
         self.wav.write_sample(r)?;
-        if self.wav.duration().is_multiple_of(FLUSH) {
+        if self.wav.frames().is_multiple_of(FLUSH) {
             // The launcher may already be playing the start of this take.
             self.wav.flush()?;
         }
-        if self.wav.duration().is_multiple_of(RATE) {
+        if self.wav.frames().is_multiple_of(RATE.into()) {
             self.wav.flush()?;
             self.file.sync_data()?;
         }
@@ -2158,7 +2217,7 @@ fn write_take(
 ) -> Result<()> {
     let mut out = TakeFile {
         limit,
-        wav: WavWriter::new(BufWriter::new(&file), session::spec())?,
+        wav: session::wave::Writer::steady(file.try_clone()?)?,
         file: &file,
         stats,
     };

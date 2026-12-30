@@ -240,6 +240,14 @@ impl Session {
             lane.clips[0].offset = frames - 1;
             let mut new = lane.clips[1].clone();
             new.start = (e.start as i64 + new.start as i64 - start as i64).max(0) as u64;
+            let back = |c: &Clip| c.elastic.as_ref().is_some_and(Warp::reversed);
+            if back(e) != back(&new) && !e.carry().is_empty() {
+                // Its curves for the track turn around with its sound.
+                let map = self.sections();
+                let beat = |at: u64| tempo::beat(&map, at as f64);
+                let beats = (beat(start + e.len) - beat(start)) * tempo::QUARTER as f64;
+                new.set_carry(e.carry().turned(beats.round() as u64, e.len)?);
+            }
             events[k] = new;
         }
         let done = desk.tracks.pop().context("Missing track")?;

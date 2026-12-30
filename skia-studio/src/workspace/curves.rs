@@ -128,6 +128,17 @@ fn drawn(d: &mut Draw<'_>, line: &[(f32, f32)], w: f32, c: u32) {
         let (x, y) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
         x.min(y) < 0.01 && x.max(y) >= LONG
     };
+    // Pictures say the same height again and again, which is one stretch.
+    let mut whole: Vec<(f32, f32)> = Vec::with_capacity(line.len());
+    for p in line {
+        if let [.., a, b] = &whole[..] {
+            if a.1 == b.1 && b.1 == p.1 {
+                whole.pop();
+            }
+        }
+        whole.push(*p);
+    }
+    let line = &whole[..];
     let mut from = 0;
     while from + 1 < line.len() {
         let kind = flat(line[from], line[from + 1]);
@@ -217,7 +228,7 @@ fn canvas(d: &mut Draw<'_>, v: &View<'_>, b: &Board, (x, y, w, h): (f32, f32, f3
         d.rect(f.x, at, f.w, d.unit().1, 0., LINE_HIGH);
     }
     let line = trace(d, &f, &curve);
-    let rest = f.spot(0., zero.unwrap_or(0.)).1;
+    let rest = d.py(f.spot(0., zero.unwrap_or(0.)).1);
     let mut area = vec![(f.x, rest)];
     area.extend(&line);
     area.push((f.x + f.w, rest));
@@ -268,9 +279,11 @@ pub(super) fn picture(
         )
     };
     let line: Vec<_> = heights.iter().enumerate().map(to).collect();
-    let mut area = vec![(x, y + h)];
-    area.extend(&line);
-    area.push((x + w, y + h));
+    // Its sides and its foot lie on the page, and not under the line.
+    let (left, right, foot) = (d.px(x), d.px(x + w), d.py(y + h));
+    let mut area = vec![(left, foot)];
+    area.extend(line.iter().map(|p| (p.0.clamp(left, right), p.1)));
+    area.push((right, foot));
     d.glaze(&area, c, 0.2);
     drawn(d, &line, 1.4, c);
 }

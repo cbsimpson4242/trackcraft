@@ -10,14 +10,15 @@
 //!   Reading a library takes no more than these lines,
 //! * a line of JSON with the thing itself. Devices are a tree of nodes that
 //!   name their settings, see [`rack::Node`],
-//! * samples as WAV files, and long states of plug-ins, one after the other.
+//! * samples as WAV files, and long states of plug-ins, one after the other,
+//! * for tracks that keep what is on their timeline, a small project.
 //!
 //! Settings that a file does not have take their defaults. What a version does
 //! not know is left out when the preset is used and stays in the file when its
 //! description changes. Nothing in it says where or by whom it was made, unless
 //! someone writes that into the description.
 #![allow(dead_code)] // Classic has no library.
-use super::*;
+use super::{head::MAX_HEADER, *};
 use crate::audio::plugins::{self, Plugin, Store};
 use serde_json::{Map, Value};
 use std::io::BufRead;
@@ -27,10 +28,12 @@ mod named;
 pub mod ports;
 pub mod rack;
 mod rig;
+pub mod whole;
 #[cfg(test)]
 mod tests;
 mod wire;
 pub use content::Content;
+pub(super) use rig::unplug as rig_unplug;
 pub use rack::{Done, Put, Rack, Voice, Which};
 #[allow(unused_imports)] // Only the newer editor names one.
 pub use rig::Site;
@@ -39,8 +42,9 @@ pub use rig::Site;
 pub const SUFFIX: &str = "tcpreset";
 /// Files of a later version than this one cannot be used. More settings, kinds
 /// and fields do not need a new version. The second one has clips that loop their
-/// notes or have events. Only presets of those say so.
-pub const FORMAT: u32 = 2;
+/// notes or have events, the third one tracks with what is on their timeline.
+/// Only presets of those say so.
+pub const FORMAT: u32 = 3;
 /// The longest description. Whoever reads a library stops here.
 const MAX_HEAD: u64 = 1 << 20;
 const MAX_PARTS: usize = 1 << 13;
@@ -325,6 +329,9 @@ pub const PICTURE: usize = 49;
 fn slow(x: &f64) -> bool {
     *x == 0.
 }
+fn empty(x: &u64) -> bool {
+    *x == 0
+}
 fn nil(x: &u32) -> bool {
     *x == 0
 }
@@ -349,6 +356,9 @@ pub struct Head {
     media: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     states: Vec<u64>,
+    /// The size of the project behind them. Zero for none.
+    #[serde(default, skip_serializing_if = "empty")]
+    piece: u64,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -374,6 +384,7 @@ impl std::fmt::Display for Refusal {
 }
 impl std::error::Error for Refusal {}
 
+const LARGE: &str = "This preset is too large";
 /// The first line of a file, and how long it is.
 fn head(input: &mut impl BufRead) -> std::result::Result<Head, Refusal> {
     let refuse = |name, why: &str| Refusal {
@@ -416,6 +427,7 @@ pub struct Preset {
     body: Value,
     media: Vec<Arc<Media>>,
     states: Arc<Store>,
+    piece: Option<Arc<whole::Packed>>,
 }
 /// Strings that are places on a disk have no business in a preset, wherever
 /// they come from.
@@ -447,7 +459,15 @@ impl Preset {
         uproot(&mut body);
         let kind = content.kind();
         let mut needs: Vec<Need> = vec![];
-        for p in content.rack().into_iter().flat_map(Rack::plugins) {
+        if let Content::Whole(w) = &mut content {
+            w.tighten()?;
+        }
+        let (piece, inside) = match &content {
+            Content::Whole(w) => (Some(Arc::new(whole::Packed::new(&w.piece)?)), Some(w)),
+            _ => (None, None),
+        };
+        let racks = content.rack().into_iter().flat_map(Rack::plugins);
+        for p in racks.chain(inside.into_iter().flat_map(|w| w.plugins())) {
             let need = Need {
                 id: p.id().into(),
                 name: p.name(),
@@ -464,17 +484,22 @@ impl Preset {
                 format: content.format(),
                 kind,
                 about,
-                devices: content.rack().map_or(vec![], Rack::names),
+                devices: match inside {
+                    Some(w) => w.names(),
+                    None => content.rack().map_or(vec![], Rack::names),
+                },
                 needs,
                 facts,
                 body: 0,
                 media: vec![],
                 states: vec![],
+                piece: 0,
                 other: Map::new(),
             },
             body,
             media: freight.media,
             states: Arc::new(freight.states),
+            piece,
         })
     }
     /// The thing itself, and the names of settings that this version does not
@@ -488,6 +513,10 @@ impl Preset {
         let Value::Object(body) = self.body.clone() else {
             bail!("Damaged preset");
         };
+        if let Some(piece) = &self.piece {
+            let whole = whole::Whole::read(piece, &body);
+            return Ok((Content::Whole(Box::new(whole)), unknown));
+        }
         let content = Content::read(self.head.kind, body, &freight, &mut unknown)?;
         unknown.sort();
         unknown.dedup();
@@ -567,10 +596,12 @@ impl Preset {
     pub fn write_to(&self, out: &mut impl Write) -> Result<()> {
         let mut body = serde_json::to_vec(&self.body)?;
         body.push(b'\n');
+        ensure!(body.len() as u64 <= MAX_HEADER, LARGE);
         let head = Head {
             body: body.len() as u64,
             media: self.media.iter().map(|m| m.bytes).collect(),
             states: self.states.sizes(),
+            piece: self.piece.as_ref().map_or(0, |p| p.size),
             ..self.head.clone()
         };
         out.write_all(&line(&head)?)?;
@@ -578,7 +609,11 @@ impl Preset {
         for (m, size) in self.media.iter().zip(&head.media) {
             ensure!(m.store(out)? == *size, "A sample changed on the way");
         }
-        Ok(self.states.write(out)?)
+        self.states.write(out)?;
+        match &self.piece {
+            Some(p) => p.write(out),
+            None => Ok(()),
+        }
     }
     pub fn read(path: &Path) -> Result<Self> {
         let mut input = BufReader::new(File::open(path)?);
@@ -586,7 +621,7 @@ impl Preset {
     }
     pub fn read_from(input: &mut impl BufRead) -> Result<Self> {
         let head = head(input)?;
-        ensure!(head.body <= MAX_HEADER, "This preset is too large");
+        ensure!(head.body <= MAX_HEADER, LARGE);
         let mut body = vec![];
         input.take(head.body).read_to_end(&mut body)?;
         ensure!(body.len() as u64 == head.body, "This preset is cut short");
@@ -601,11 +636,16 @@ impl Preset {
             media.push(Arc::new(inspect(&path, Some(file.into_temp_path()))?));
         }
         let states = Store::read(&head.states, input)?;
+        let piece = match head.piece {
+            0 => None,
+            size => Some(Arc::new(whole::Packed::read(input, size)?)),
+        };
         Ok(Self {
             head,
             body,
             media,
             states: Arc::new(states),
+            piece,
         })
     }
 }

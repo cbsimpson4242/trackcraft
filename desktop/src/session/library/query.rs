@@ -513,7 +513,7 @@ pub fn run(from: &Arc<Catalogue>, filter: &Filter, order: Order, book: &[Collect
     }
 }
 /// Values of a column that anyone could look through.
-const MOST: usize = 5000;
+const MOST: usize = 1 << 16;
 fn bump_name<'a>(map: &mut HashMap<&'a str, u32>, name: &'a str) {
     if !name.is_empty() {
         *map.entry(name).or_default() += 1;

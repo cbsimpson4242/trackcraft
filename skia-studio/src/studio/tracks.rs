@@ -7,6 +7,7 @@ use super::{
     *,
 };
 use session::{
+    catalog::usual::Kind,
     folders::{Place, Row, MAX_HUE},
     transfer::Tracks,
 };
@@ -102,7 +103,7 @@ impl Studio {
                 self.now.track = i;
                 self.now.clip = 0;
                 self.status = format!("Time marked on {}", count(lanes.len(), "track"));
-                self.arrange.lanes = Some(lanes);
+                self.arrange.mark_on(Some(lanes));
             } else {
                 let mut tracks = self.chosen().0;
                 tracks.push(i);
@@ -128,7 +129,7 @@ impl Studio {
     }
     /// Fold or unfold the chosen folder, or the one around the chosen track.
     pub fn fold_here(&mut self) -> Result<()> {
-        let id = match self.arrange.folder {
+        let id = match self.group_here().or(self.arrange.folder) {
             Some(id) => id,
             None => {
                 let t = self.now.session.tracks.get(self.now.track);
@@ -155,6 +156,7 @@ impl Studio {
         let (tracks, folders) = self.chosen();
         let n = self.now.session.folders.len() + 1;
         let name = format!("Folder {n}");
+        let like = self.usual_piece(Kind::Folder).ok().flatten();
         let id = self.arrange_change("Group tracks", |s| match folders.first() {
             Some(inner) => {
                 let f = s.folder(*inner).context("Select a track first")?;
@@ -167,7 +169,27 @@ impl Studio {
                 s.move_folder(*inner, Place { folder: id, index })?;
                 Ok(id)
             }
-            None => Ok(s.fold_tracks(&tracks, &name)?.0),
+            None => {
+                let Some(like) = &like else {
+                    return Ok(s.fold_tracks(&tracks, &name)?.0);
+                };
+                // What was grouped goes behind the tracks that a new folder has.
+                let first = tracks.iter().min().context("Select a track first")?;
+                let place = Place {
+                    folder: s.tracks[*first].lane.folder,
+                    index: *first,
+                };
+                let new = s.begin(Kind::Folder, Some(like), place)?;
+                let id = new.folder.context("No folder was made")?;
+                let n = new.tracks.len();
+                let tracks: Vec<usize> = tracks
+                    .iter()
+                    .map(|i| if *i >= new.tracks.start { i + n } else { *i })
+                    .collect();
+                let index = s.folder_tracks(id).end;
+                s.move_tracks(&tracks, Place { folder: id, index })?;
+                Ok(id)
+            }
         })?;
         self.pick_folder(id);
         if self.now.session.folder(id).is_some_and(|f| f.bus == 0) {
@@ -529,17 +551,7 @@ impl Studio {
     }
     /// Below the row with the focus, in the same folder.
     pub(super) fn paste_tracks(&mut self, what: &Tracks, home: bool) -> Result<()> {
-        let s = &self.now.session;
-        let place = match self.focus_row() {
-            Row::Folder(k) => Place {
-                folder: s.folders[k].parent,
-                index: s.folder_tracks(s.folders[k].id).end,
-            },
-            Row::Track(i) => Place {
-                folder: s.tracks.get(i).map_or(0, |t| t.lane.folder),
-                index: (i + 1).min(s.tracks.len()),
-            },
-        };
+        let place = self.below_focus();
         let n = what.tracks.len();
         let label = format!("Paste {}", count(n, "track"));
         let (at, lost) = self.arrange_change(&label, |s| s.drop_tracks(what, place, home))?;

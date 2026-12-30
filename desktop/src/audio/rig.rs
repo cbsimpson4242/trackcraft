@@ -61,6 +61,8 @@ const SELECT: &[Spec] = &[
     key("First switch", 24.),
     // 128 to 130 are pressure, pitch bend and programs.
     number("Controller", 0., 130., 1.),
+    pick("Free layers", notefx::nest::FREE, 0).later(),
+    number("Notes each", 1., 32., 1.).later(),
 ];
 const CORNERS: &[Spec] = &[
     GAIN,
@@ -83,6 +85,12 @@ pub const EDGES: [Spec; 4] = [
     number("Softest", 1., 127., 1.),
     number("Loudest", 1., 127., 127.),
 ];
+/// Whether a setting of the container on a lane is one of its gates', which
+/// give notes to chains.
+pub fn chooses(l: Option<&session::Lane>, k: u8) -> bool {
+    let kind = l.and_then(|l| l.rig.as_ref()).map(|r| r.kind);
+    kind == Some(Kind::Selector) && (1..=CHOICE).contains(&(k as usize))
+}
 /// Whether a chain has this, or only a track.
 pub fn reaches(param: &Param) -> bool {
     !matches!(
@@ -726,8 +734,10 @@ impl Source {
         self.rack.ears().next().is_some() || cells.any(|c| c.source.eared())
     }
     /// Any device in here stands for hardware.
-    fn outboards(&self) -> bool {
-        self.rack.outboard() || cells_of(self.rig.iter()).any(|c| c.source.outboards())
+    pub(super) fn outboards(&self) -> bool {
+        self.rack.outboard()
+            || self.synth.wired()
+            || cells_of(self.rig.iter()).any(|c| c.source.outboards())
     }
     /// A replacer in here plays hardware, so the track cannot be read ahead.
     pub(super) fn prompts(&self) -> bool {
@@ -916,7 +926,9 @@ impl Source {
         let (fresh, deck) = (&mut old.deck, &mut self.deck);
         deck.quantum = fresh.quantum;
         let (slots, follow) = fresh.surrender();
-        deck.install(slots, follow, None, None, false);
+        deck.play = fresh.play;
+        let clips = (&mut old.clips, &self.clips[..]);
+        deck.restretch(slots, follow, &mut old.reel, clips);
         if let (Some(new), Some(old)) = (&mut self.modulation, &mut old.modulation) {
             new.adopt(old);
         }
@@ -926,6 +938,10 @@ impl Source {
         }
         if !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
+        }
+        // A rack that goes on still speaks to the old followers.
+        for (id, ear) in self.modulation.iter().flat_map(|m| m.modules()) {
+            self.rack.overhear(*id, ear);
         }
         // Curves go on from where they are, on the same parameters.
         self.synth.adopt(&mut old.synth);

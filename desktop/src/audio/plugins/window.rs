@@ -204,19 +204,30 @@ pub enum Window {
     Own,
 }
 impl Window {
-    /// Opens the editor where it can be shown.
+    /// Opens the editor where it can be shown. With the program on Wayland, a
+    /// window that the plugin has there comes first. Every other one is on X11,
+    /// where it can be sized, typed in and remembered as usual.
     pub fn open(title: &str, place: Place, effect: &dyn Effect) -> Result<Self> {
+        let ahead = place.wayland.then(|| own(title, effect));
+        if let Some(Ok(())) = ahead {
+            return Ok(Self::Own);
+        }
         let framed = Editor::connect().and_then(|mut new| {
             new.show(title, place, effect)?;
             Ok(new)
         });
-        match framed {
-            Ok(new) => Ok(Self::Framed(new.into())),
-            Err(e) if !wayland() => Err(e),
-            Err(e) => match own(title, effect) {
-                Ok(()) => Ok(Self::Own),
-                Err(own) => Err(e.context(format!("{own:#}"))),
-            },
+        let e = match framed {
+            Ok(new) => return Ok(Self::Framed(new.into())),
+            Err(e) => e,
+        };
+        let last = match ahead {
+            Some(tried) => tried,
+            None if wayland() => own(title, effect),
+            None => return Err(e),
+        };
+        match last {
+            Ok(()) => Ok(Self::Own),
+            Err(own) => Err(e.context(format!("{own:#}"))),
         }
     }
     /// The connection to the screen, or -1.

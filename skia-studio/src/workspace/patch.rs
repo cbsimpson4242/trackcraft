@@ -8,7 +8,7 @@ use crate::{
         Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
     },
     studio::patch::{
-        along, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
+        along, answers, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
         places, setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
         Popup, Spot, GRID, HEAD as TITLE, SETTINGS,
     },
@@ -728,7 +728,7 @@ fn node(
             let here = (x, y, a.w * z, a.h * z);
             if n.kind.records() && (quiet || n.sample.is_none()) {
                 recording(d, n, here, z, hue);
-            } else if n.kind == Kind::Sixteen {
+            } else if answers(n.kind) {
                 marks::response(d, n, here, z, hue);
             } else if n.kind.pictured() > 0 {
                 let k = p.picture(n.id);
@@ -905,7 +905,7 @@ fn knob(
         d.rect(x + 1.5, y + 1.5, w - 3., h - 4., 3., INK);
     }
     let on = if n.on { RED } else { FAINT };
-    if matches!(spec.unit, Unit::Choice(_)) || n.kind == Kind::Sidechain && k == 0 {
+    if matches!(spec.unit, Unit::Choice(_) | Unit::Port) || n.kind == Kind::Sidechain && k == 0 {
         // A choice shows its name on a key.
         let face = if lit { CHOICE_HOT } else { CHOICE };
         d.bezel(
@@ -1064,7 +1064,7 @@ fn list(d: &mut Draw<'_>, p: &Popup) {
     } else {
         d.measure(&text, 12.) + 1.
     };
-    d.rect(a.x + 16. + caret, a.y + 30., 1., 14., 0., HOT);
+    d.caret(a.x + 16. + caret, a.y + 30., 14.);
     // Families of modules stand beside them.
     let a = match p.families() {
         None => a,

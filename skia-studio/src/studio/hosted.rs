@@ -55,6 +55,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// those of the project the next time.
 const RELAPSE: Duration = Duration::from_secs(30);
 pub(super) const NONE: &str = "Add a plug-in to this channel first";
+const NO_X11: &str = "This plug-in needs XWayland for its window, and that is not running. Its parameters are on the next pages here";
 /// Controllers that the page offers, the common ones first.
 const CONTROLLERS: [u8; 12] = [1, 129, 128, 11, 7, 10, 64, 74, 71, 2, 5, 130];
 
@@ -506,7 +507,11 @@ impl Studio {
                     tool(
                         G,
                         "Own window",
-                        if editing { "Open" } else { "Show" },
+                        match self.window_refusal(p) {
+                            _ if editing => "Open",
+                            Some(why) => why,
+                            None => "Show",
+                        },
                         editing,
                     ),
                     tool("State", "Health", text, bad),
@@ -1023,10 +1028,14 @@ impl Studio {
             }
             return Ok(());
         }
+        let wayland = self.plugin_beside_x();
+        ensure!(self.window_refusal(p).is_none(), NO_X11);
         i.order(Job::Tell(plugins::offers::Tell::Desk(self.window_desk(p))));
         let place = plugins::Place {
             at: self.window_corner(p.window),
             scale: p.scale.map(|s| f64::from(s) / 100.),
+            wayland,
+            above: wayland && self.prefs.set.plugins_above,
         };
         let name = p.name();
         i.order(Job::Editor(place, name.clone()));
@@ -1146,7 +1155,13 @@ impl Studio {
                     l.bypass = false;
                 }
                 // Curves name them by position.
-                (Spot::Player(n), Owner::Track(i)) => s.tracks[i].remove_player(seat.way, n)?,
+                (Spot::Player(n), Owner::Track(i)) => {
+                    let lent = s.lend_slots(i);
+                    s.tracks[i].remove_player(seat.way, n)?;
+                    if lent {
+                        s.return_slots(i);
+                    }
+                }
                 (Spot::Module(id), _) => {
                     let sound = sound_of(s, seat)?;
                     let at = sound.index_of(id).context("This plug-in is gone")?;
@@ -1166,10 +1181,14 @@ impl Studio {
         self.change(|s, _, _| {
             match (seat.spot, seat.owner.host()) {
                 (Spot::Player(n), Owner::Track(i)) => {
+                    let lent = s.lend_slots(i);
                     let t = &mut s.tracks[i];
                     let last = t.lane.within(seat.way.path()).context(NONE)?.players.len() - 1;
                     let to = (n as i32 + d).clamp(0, last as i32) as usize;
                     t.carry_player(seat.way, n, seat.way, to)?;
+                    if lent {
+                        s.return_slots(i);
+                    }
                 }
                 (Spot::Module(id), _) => {
                     let sound = sound_of(s, seat)?;
@@ -1387,8 +1406,12 @@ impl Studio {
             None => n as usize - 1,
         };
         let preset = list[at].clone();
+        let more = match list.len() < plugins::presets::MOST {
+            true => "",
+            false => " and more that are not listed",
+        };
         self.hosted.chosen.insert(uid, at);
-        self.status = format!("{} of {n}   •   {}", at + 1, preset.name);
+        self.status = format!("{} of {n}{more}   •   {}", at + 1, preset.name);
         self.plugin_preset_load(uid, preset)
     }
     pub(super) fn plugin_preset_now(&mut self, d: i32) -> Result<()> {
@@ -2570,7 +2593,7 @@ impl Studio {
 }
 /// The plug-in's own number for a parameter, if it is one of this seat.
 pub(super) fn own_id(seat: Seat, param: &Param) -> Option<u32> {
-    match (seat.spot, param.past(seat.way)?) {
+    match (seat.spot, &*param.past(seat.way)?) {
         (Spot::Own, Param::Plugin { id, .. }) => Some(*id),
         (Spot::Player(n), Param::Player { at, id }) if *at as usize == n => Some(*id),
         (Spot::Module(m), Param::Hosted { module, id }) if *module == m => Some(*id),

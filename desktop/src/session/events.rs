@@ -31,13 +31,18 @@
 use super::*;
 mod carry;
 mod edit;
+mod operators;
 mod outline;
 mod shape;
+mod spread;
 mod whole;
 pub(super) use carry::{merged, renders};
 pub use edit::*;
+pub use operators::*;
 pub use shape::*;
 use crate::audio::automation::{self, Param, Point};
+use carried::Carry;
+use notefx::Operators;
 
 /// Most events of one clip.
 pub const MAX_EVENTS: usize = 65_536;
@@ -62,6 +67,20 @@ pub struct Tag {
     pub take: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub onsets: Option<Box<Onsets>>,
+    /// When it plays, and how often. See `events/operators.rs`.
+    #[serde(skip_serializing_if = "Operators::is_default")]
+    pub ops: Operators,
+    /// What random choices know it by in its clip, if it has operators. Zero
+    /// is none yet.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub number: u32,
+    /// Curves that move settings of the track. See `session/carried.rs`.
+    #[serde(skip_serializing_if = "Carry::is_empty")]
+    pub carry: Carry,
+    /// Frames of the event that lie ahead of one of the stretches that a clip is
+    /// laid out in, where it carries curves. Never kept.
+    #[serde(skip)]
+    pub gone: u64,
 }
 fn is_zero<T: Default + PartialEq>(x: &T) -> bool {
     *x == T::default()
@@ -89,10 +108,15 @@ struct Inner {
     events: Vec<Clip>,
     /// Where the last of the events up to each one is over.
     reach: Vec<u64>,
+    /// Some of them have operators, or carry curves.
+    acting: bool,
+    carrying: bool,
 }
 impl List {
     pub fn new(mut events: Vec<Clip>) -> Self {
         events.sort_by_key(|e| e.start);
+        let acting = operators::number(&mut events);
+        let carrying = events.iter().any(|e| !e.carry().is_empty());
         let mut end = 0;
         let reach = events
             .iter()
@@ -101,7 +125,12 @@ impl List {
                 end
             })
             .collect();
-        Self(Arc::new(Inner { events, reach }))
+        Self(Arc::new(Inner {
+            events,
+            reach,
+            acting,
+            carrying,
+        }))
     }
     /// The events that touch a stretch of the content, with others among them.
     fn near(&self, from: u64, to: u64) -> std::ops::Range<usize> {
@@ -198,6 +227,10 @@ pub struct Reel {
     /// Clips with the same number are linked. Zero is none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub link: u32,
+    /// Start of the random choices of its events. Linked clips and copies have
+    /// the same.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seed: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<Turn>,
     /// A file holds the list of linked clips once, with the first of them.
@@ -245,6 +278,10 @@ impl Reel {
     /// Where the last event is over.
     pub fn end(&self) -> u64 {
         self.list.as_ref().map_or(0, List::end)
+    }
+    /// Whether some of its events carry curves.
+    pub fn carrying(&self) -> bool {
+        self.list.as_ref().is_some_and(|l| l.0.carrying)
     }
     pub(super) fn set(&mut self, list: List) {
         self.list = Some(list);
@@ -374,10 +411,12 @@ impl Clip {
     }
     /// The part of `lay` that adds plain audio: media frames from `at` on, with
     /// their own gain and that of `host`, whose content they are `by` behind.
+    /// `look` says what takes the place of its own gain and fades.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pour(
         &self,
         host: Option<(&Clip, i64)>,
+        look: Look,
         media: &mut impl Frames,
         at: u64,
         out: &mut [f32],
@@ -390,8 +429,8 @@ impl Clip {
         let silent = self.silent || host.is_some_and(|h| h.0.silent);
         let gain = |frame: u64| match (silent, host) {
             (true, _) => 0.,
-            (_, Some((h, by))) => self.shade(frame) * h.shade(content(frame, by)),
-            _ => self.shade(frame),
+            (_, Some((h, by))) => self.shade_as(&look, frame) * h.shade(content(frame, by)),
+            _ => self.shade_as(&look, frame),
         };
         let sides = |frame: u64| {
             let own = self.sides_at(frame);
@@ -433,7 +472,34 @@ impl Clip {
             let out = &mut out[first as usize * 2..(first + p.len) as usize * 2];
             let by = p.at as i64 - p.offset as i64;
             let e = &reel.list()[p.event];
-            e.pour(Some((self, by)), media, p.offset, out, scratch, |i, g| {
+            let look = Look::of(e);
+            e.pour(Some((self, by)), look, media, p.offset, out, scratch, |i, g| {
+                shape(first + i, g)
+            })
+        })
+    }
+    /// The same once their operators have been asked. A clip without any plays
+    /// as ever.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lay_heard(
+        &self,
+        pass: &Pass,
+        media: &mut impl Frames,
+        at: u64,
+        out: &mut [f32],
+        scratch: &mut [f32],
+        shape: impl Fn(u64, f32) -> f32,
+    ) -> Result<()> {
+        let Some(reel) = self.reel.as_ref().filter(|r| r.acting()) else {
+            return self.lay(media, at, out, scratch, shape);
+        };
+        let end = at + out.len() as u64 / 2;
+        reel.each_heard(pass, (at, end), |h| {
+            let first = h.at - at;
+            let out = &mut out[first as usize * 2..(first + h.len) as usize * 2];
+            let by = h.at as i64 - h.offset as i64;
+            let e = &reel.list()[h.event];
+            e.pour(Some((self, by)), h.look, media, h.offset, out, scratch, |i, g| {
                 shape(first + i, g)
             })
         })
@@ -486,6 +552,10 @@ impl Clip {
                 }),
                 ..e.clone()
             });
+            if p.offset > e.offset && !e.carry().is_empty() {
+                let last = out.len() - 1;
+                out[last].tag_mut().gone = p.offset - e.offset;
+            }
             Ok(())
         })
         .ok()?;
@@ -576,6 +646,8 @@ impl Clip {
             && self.curves.iter().all(|c| known(&c.param))
             && self.elastic.as_ref().is_none_or(|w| w.valid(self, frames))
             && fades.all(|(a, b)| a < b && b <= frames)
+            && t.ops.valid()
+            && !t.ops.mute
             && names(&t.name)
             && t.onsets.as_ref().is_none_or(|o| {
                 o.sense <= 100 && rising(&o.added) && rising(&o.removed)
@@ -592,6 +664,10 @@ impl Lane {
     /// Whether clips of it have events of their own.
     pub fn has_events(&self) -> bool {
         self.all_clips().any(|c| c.reel.is_some())
+    }
+    /// Whether events of theirs have operators.
+    pub fn acting(&self) -> bool {
+        self.all_clips().any(Clip::acting)
     }
     /// Change every plain stretch of audio on it.
     pub(super) fn each_piece(&mut self, mut f: impl FnMut(&mut Clip)) {
@@ -671,12 +747,18 @@ impl Track {
 }
 
 impl Session {
+    /// Whether some of its events have operators, which needs the newest form.
+    pub(super) fn has_acts(&self) -> bool {
+        self.tracks.iter().any(|t| t.lane.acting())
+    }
     /// Whether it says anything that needs the third form of a project file.
     pub(super) fn has_events(&self) -> bool {
         self.tracks.iter().any(|t| t.lane.has_events())
     }
 }
 
+#[cfg(test)]
+mod operator_tests;
 #[cfg(test)]
 pub(crate) mod sample;
 #[cfg(test)]

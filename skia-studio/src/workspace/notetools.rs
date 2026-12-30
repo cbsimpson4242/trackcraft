@@ -4,7 +4,7 @@
 //! tool is about to do. The model lives in `studio/roll/tools.rs`.
 use super::*;
 use crate::{
-    session::key::{note_name, Key as ProjectKey},
+    session::key::Key as ProjectKey,
     studio::roll::{
         tools::{
             desk::{item_of, rows, Look, PAGES, QUANTIZE},
@@ -19,7 +19,7 @@ const LINE: f32 = 17.;
 
 /// Name of a note as the key has it where it is heard.
 pub(super) fn named(roll: &Roll, n: &Note) -> String {
-    note_name(n.key, roll.key_at(n.tick))
+    roll.row_name(n.key, n.tick)
 }
 /// Stretches of time with one key, in pixels up to `end`. One without a key if
 /// the project has none, or does not show it.
@@ -378,6 +378,7 @@ pub(super) fn state(roll: &Roll) -> Option<&'static str> {
     let t = &roll.tools;
     Some(match t.tool {
         _ if t.steps.on => "Step input",
+        Pick::Time => "Time",
         Pick::Knife => "Knife",
         Pick::Glue => "Glue",
         Pick::Eraser => "Eraser",

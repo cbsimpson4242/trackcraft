@@ -2,7 +2,7 @@
 //! What modules show beyond traces and knobs, and what is written around them.
 use super::*;
 use crate::{
-    audio::modular::{key_name, sixteen, spectrum, tuned, Picture, POINT},
+    audio::modular::{key_name, rough, sixteen, spectrum, spoken, tuned, Picture, POINT},
     studio::patch::{frame_area, lines, text_area, Mark, BAR, CORNER, LINE_H},
 };
 
@@ -365,13 +365,22 @@ pub(super) fn response(
     }
     let up = |db: f32| y + h / 2. - db.clamp(-MOST, MOST) / MOST * (h / 2. - 2.);
     d.rect(x, d.py(up(0.)), w, 1., 0., mix(WELL, MID, 0.4));
-    let set = [n.params[0], n.params[1], n.params[2]];
+    let p = &n.params;
+    let set = [p[0], p[1], p[2]];
+    let mouth = (n.kind == Kind::Vowel).then(|| spoken::Drawn::new(p, RATE as f32));
     let count = (w / 2.).clamp(16., 200.) as usize;
     let line: Vec<_> = (0..=count)
         .map(|i| {
             let t = i as f32 / count as f32;
             let hz = 20. * 1000f32.powf(t);
-            let gain = sixteen::response(n.params[3] as usize, hz, set, RATE as f32);
+            let gain = match (n.kind.rough(), &mouth) {
+                (Some(model), _) => {
+                    let [re, im] = rough::response(model, hz, [p[0], p[1], p[3]], RATE as f32);
+                    re.hypot(im)
+                }
+                (_, Some(mouth)) => mouth.gain(hz),
+                _ => sixteen::response(p[3] as usize, hz, set, RATE as f32),
+            };
             (x + (w - 1.) * t, up(20. * gain.max(1e-6).log10()))
         })
         .collect();

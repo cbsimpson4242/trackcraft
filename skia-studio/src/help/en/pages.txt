@@ -13,11 +13,48 @@ The bar under the row of projects. It starts, stops and records, and shows the p
 
 # page.tabs
 title: Open projects
-see: page.project, page.files, page.browser
+see: page.project, page.start, page.files, page.browser
 Every open project has a tab at the top of the window. One of them is on show and plays; the others keep their undo history, selection and view, but use no processor time.
 Click a tab to show its project, drag it to another place, or right-click it to close it. A project with unsaved changes asks before it closes. Shortcuts, copied clips and tracks, controllers and the library belong to the program, so you can copy in one project and paste in another.
 Up to 16 projects can be open. If the program ended without being closed, the next start offers the recovery copies of unsaved work.
 ! project.next project.previous project.close project.reopen project.reopen-all project.move-* project.recent
+
+# page.start
+title: Start page
+see: page.tabs, page.templates, page.project, page.settings, page.files
+Every project that you have, on one page. It is there when the program starts without a project, and <go.start> opens it at any time. The project that was on show waits behind it.
+Type to search. Every word has to be in the name, the folder, the title, the author or the comment of a project. <start.up> and <start.down> go through the list and on to the cards above it, <start.side> goes from one part to the next, and <start.use> opens what is chosen. A project opens in a tab of its own, or in place of a new one that nothing was done in. <start.close> clears the search first, then goes back.
+## What is listed
+- The projects that were open lately, wherever they are, and every project in your project folders and the folders in them. Links to other folders are not followed.
+- The folders are a setting: “Project folders” on the [page.settings|settings page] and <start.add-folder> here add one; a right click on the setting, or <focus.lower>, takes the last one away. Without a choice of yours it is the folder of the program inside your music folder.
+- They are read in the background, so you can go on meanwhile. What was found is remembered, and only files that changed are read again.
+- Date and length, the first tempo, the number of tracks and the comment come from the file itself. “From” in front of a tempo means that it changes on the way. A file that cannot be opened says why.
+## Keep the list tidy
+<start.pin> keeps a project at the top, and <start.sort> sorts the others by date or by name. <start.remove> takes one off the list, and never deletes a file; <start.restore> brings back all that were taken off. <start.folder> shows the folder that a project is in.
+## When a project was moved
+A project that is not where it was stays in the list and says so. Choose “Find it” or press <start.find>. If your folders hold one of the same name and size, the program asks whether that is the one. Otherwise the [page.files|list of files] opens: choose the file at its new place, and it takes the old one’s place in all lists.
+## Begin something new
+The first card is an empty project. The others are your templates; the template stays as it is, and “Templates” opens [page.templates|the page] to look after them. Below them are recovery copies, if there are any: work that was not saved when the program last kept a copy, and that is in no project file since. Opening one gives it a tab of its own, and Save as keeps it.
+! go.start start.*
+
+# page.templates
+title: Templates page
+see: page.start, page.new-tracks, page.project, page.tabs, page.exchange
+What new projects can begin with. <go.templates> opens it at any time, and the project on show waits behind it.
+Each template has a card: its name, what it is for, its tags, and a small picture of its track list with the folders, the colours and the places of the clips. The picture is drawn from the file, so it is always what you will get. The first card is an empty project.
+Type to search names, descriptions and tags. The arrow keys choose a card and <stock.use> starts a project from it, in a tab of its own; with the pointer, one click chooses and the next one starts. <stock.side> goes to the lists beside the cards, and <stock.close> goes back.
+## Look after them
+- <stock.edit> changes the name, the description and the tags.
+- <stock.duplicate> makes a copy under another name.
+- <stock.base> chooses what a new project begins with. A red dot marks that card. Choose it on “Empty project” and new projects are empty again.
+- <stock.discard> moves a template to the trash, after a question. Everything there is listed at the right, and <stock.restore> brings it back. Only <stock.empty> deletes files for good, and it asks first.
+## New tracks
+At the right is what new [page.new-tracks|tracks, folders and buses] begin like. <stock.use> adds one to the project, and <stock.discard> makes them plain again.
+## Make one
+<project.save-template> here or anywhere else keeps the open project as a template. It asks for a name and for what to keep: “Note clips”, “Audio clips” and “Automation” are your choice, while devices, routing, colours and scenes are always kept. Without audio clips a template stays small. If there is a template of this name, it says so first, and the old one goes to the trash.
+A template says nothing about this machine. Channels and MIDI ports are left out, but the names that you gave to inputs and outputs are remembered: where an audio device has one of the same name, it is connected again. Plug-ins are looked for among those installed.
+! go.templates stock.*
+! project.save-template
 
 # page.files
 title: File list
@@ -28,10 +65,10 @@ Click a folder to go into it, and a file to load it. A project opens in a tab of
 
 # page.session
 title: Session page
-see: page.files, page.export, page.engine, page.audio, page.settings, page.project
+see: page.start, page.files, page.export, page.engine, page.audio, page.settings, page.project
 The first of the pages: opening, saving and exporting, the audio devices, and the way to everything that concerns the whole program.
 Choose the output device first, then the buffer. The [page.audio|audio page] has the rest, such as names for connectors and more speakers. A small buffer reacts faster when you play notes; if you hear crackles or “Late blocks” counts up, choose a larger one. Monitoring lets you hear the input while it is recorded. Use headphones for it, or the microphone picks up its own sound.
-Saving writes the whole project into one file, with all of its audio. The version before stays beside it as a backup.
+Saving writes the whole project into one file, with all of its audio. The version before stays beside it as a backup. A project can have up to 4096 tracks and last up to 24 hours. Older versions of the program refuse a project that is too large for them, and leave it as it is.
 ! go.session go.engine
 ! file.new file.save file.save-as file.save-copy file.open-backup file.rename-project
 
@@ -41,12 +78,13 @@ see: page.session, page.mixer
 How hard the processor works, and which tracks and buses that goes to. The load is the time that a block of sound takes, measured against the time that it lasts. Above 100 percent there are gaps in the sound.
 Click a track to select it, or a bus to open its page. To bring the load down, choose a larger buffer on the Session page, mix on more cores, switch devices off that you do not hear, or [page.bounce|bounce] a finished track to audio. What you do not need now can be [page.rest|deactivated].
 A single long chain of devices cannot be shared between cores, so one heavy track sets a limit of its own.
+A mix on more than one core asks the system for real-time priority, so that it goes ahead of everything ordinary. Plug-ins that run outside of this program get it as well, one step below the mix, for as long as they answer in time. Where the system does not allow this, all of it works without. When you change “Cores” the status line says which it is, once something has played.
 ! engine.*
 
 # page.audio
 title: Audio page
-see: page.audio-device, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-missing, guide.audio-hardware, page.settings
-Everything about the audio device and its connectors, in five parts. “Page” goes through them: the device, the monitors, the connectors, hardware outside of the computer, and the routes that are missing.
+see: page.audio-device, page.audio-monitors, page.audio-connectors, page.audio-hardware, page.audio-used, page.audio-missing, guide.audio-hardware, page.settings
+Everything about the audio device and its connectors, in six parts. “Page” goes through them: the device, the monitors, the connectors, hardware outside of the computer, what is in use, and the routes that are missing.
 The settings here belong to the program and not to a project. Names of ports and the settings of the monitors are kept for each device, so that a device has its own again when you come back to it. If the open project asks for a connector that this device does not have, the page opens with the missing routes.
 If the device goes away, for example because its cable is pulled out, playback stops where it was, and a recording keeps what it has so far. The program keeps looking for the device and says when it is back.
 ! go.audio
@@ -79,6 +117,7 @@ The inputs and outputs of the device as you want to see them everywhere in the p
 Choose a port in the list, then give it a name such as Singer or Synth. A right click on the port, or <focus.lower>, asks for the name at once, and an empty text takes the name away. Names are up to 24 letters long.
 Two channels that follow each other make a stereo port, until “Width” splits them into two single ones. The same control puts them together again. Tracks that use a port keep its channel, so renaming it breaks nothing.
 While the inputs are on show, their rows show the level that arrives. This is the easiest way to find out which socket a cable is in.
+“DC-coupled” is a note of yours: the port passes a voltage that stands still, as a [device.VoltSynth|control voltage] needs. Look it up in the manual of the audio device, because the program cannot find out. The note is kept for the device. It changes no sound, but it is shown wherever an output or an input for a voltage is chosen.
 ! go.audio-connectors
 
 # page.audio-hardware
@@ -91,6 +130,19 @@ Connect the two ports with a cable, choose them under “Plays on” and “Come
 An effect or an instrument outside of the computer cannot play faster than it does. That is why the song is played once from start to end, and what comes back is kept until the project changes. <file.export-live> then exports the master, and the other two write stems or turn the selected track into audio. A [page.bounce|bounce] asks for the pass by itself if it needs one. Do not change the project during the pass; <transport.play> ends it early.
 ! go.audio-hardware audio.measure file.export-live file.stems-live track.bounce-live
 
+# page.audio-used
+title: Connectors in use
+see: page.audio, page.audio-connectors, page.sync-midi, page.plugins, device.VoltClock, device.VoltSynth, device.MidiClock
+Everything in the project that plays to an output of the device or listens to an input: speakers, tracks, buses, devices for hardware, voltages, and the modules of patches. What is switched off uses nothing and is not listed.
+Sounds may share an output, and any number may listen to one input. A voltage needs its output for itself, because it could harm speakers and would be wrong with a sound on top of it. Where one is chosen, an output that is taken is passed over, with the reason below. A project may still bring such a clash along, for example after a device was duplicated. Then what is heard keeps the output, and of two voltages the first one does. The other is silent, stands at the top here, and says who is in its way.
+Click a row to go to what it is about. A right click, or <focus.lower>, takes the connector away from it: a track goes back to the master, and a device has none. Undo brings it back.
+## Offsets of clocks
+Every device that sends a clock is listed with its port and its offset, in steps of a millisecond. More than zero is later. Less than zero is earlier, and for that the sound is held back a little. So gear that reacts slowly gets a clock of its own that is ahead.
+## Plug-ins and MIDI ports
+Under “Plug-ins” is what plug-ins hear and give besides the signal of their chain: every side input that listens to a track or bus, and every further output with the track that it is heard on. Under “Ports of the clock” are the MIDI ports that are sent the clock of the program or that the program follows, with what goes there. Either part is only shown while there is something in it. Click a row to go to it. A right click takes a side input away.
+Each window remembers which of the parts of this page it shows.
+! go.audio-used
+
 # page.audio-missing
 title: Missing routes
 see: page.audio, page.audio-connectors, page.audio-monitors, panel.track-ports
@@ -101,39 +153,113 @@ Click a route to go to the track, bus or device that wants it. A right click, or
 
 # page.export
 title: Export page
-see: page.bounce, page.exchange, page.session, page.audio-hardware
+see: guide.stem-types, guide.export-files, page.bounce, page.exchange, page.session, page.audio-hardware
 Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
 Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
+“Parts”, “File names” and “Tags” decide [guide.export-files|what becomes a file, what it is called and what it says about itself].
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
+- FLAC, AIFF, AIFF-C, WAV and ALAC keep every sample as it is. MP3, AAC, Vorbis and Opus are smaller and leave something out; “Quality” says how much.
+- MP3, AAC, ALAC, Vorbis and Opus are written by an encoder program that has to be installed beside this one. If there is none, or if it does not know the format, “Format” says so, and the footer names what is missing.
 - Stems are one file for every track, all of the same length, so that they line up in another program.
+- “One file per type”, or <file.export-types>, writes a file for each [guide.stem-types|stem type] and one for everything without a type.
+## Files of stem types
+Each file has the tracks of its type as they leave their faders, through the effects of the buses on their way to the master. A reverb or echo on a bus that others send to is not divided. It goes whole into the file of the type that its bus has, or into the one without a type.
+Where several types play through one bus, such as that of the whole mix, its effects work on each of them alone. That makes no difference to an equalizer or a reverb, and all files together are the mix. A limiter, a compressor or distortion treats a part in another way than the whole. The files do not add up exactly then, and the same goes for one of these inside of a reverb or an echo. “Adds up to the mix” says so before the export, and names the device; afterwards the program tells how far off they are.
+## Good to know
 - Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
 - A track with an [panel.track-ports|output of its own] is not part of the master. Stems put it into a folder of its own, named Direct outputs.
 - With hardware effects or instruments the song has to be [page.audio-hardware|played once in real time] first.
-! file.export file.export-options
+! file.export file.export-options file.export-types
+
+# guide.export-files
+title: Names, parts and tags of exported files
+see: page.export, page.markers, page.project, page.exchange
+The last controls of the [page.export|export page] say what becomes a file of its own, what files are called, and what they say about themselves.
+## Parts
+“Parts”, or <file.export-which>, chooses what of the song is exported.
+- “Page range” is the start and the end on the page. Changing one of them comes back to it.
+- “Loop” is the part that repeats while the song plays, or all of it if no part is set. “Marked time” is what is marked in the arranger. Stems and “Analyze only” follow these two as well.
+- “Between markers” writes a file from each marker to the next, and one for what lies before the first. “Named markers” writes only what a marker with a name begins; the next marker ends it, whether it has a name or not. The song is played once for all of them, so one file goes on exactly where the one before it stops. Stems and “Analyze only” keep to the page range.
+The effect tail belongs to a file that reaches the end of the song. “Normalize” measures each file by itself, so quiet parts are raised more than loud ones. Leave it off for parts that are to be played one after the other.
+All files of an export appear together once they are complete. If one cannot be written, there are none.
+## Names
+“File names”, or <file.export-names>, opens a form with a text for files and one for stems. Words in braces are fields, and what they stand for is filled in for each file:
+- {project} is the name of the project, {date} the day of today and {take} the first number that is free in the folder.
+- {marker} is the name of the marker that a part begins at, and {number} counts the parts. For stems {number} is the number of the track, and buses have a B in front of it.
+- {track} is the name of a track or bus, and {stem} the outermost folder that a track lies in. Both are for stems.
+- {depth} is the bit depth or the quality, and {rate} the sample rate.
+A field that has nothing to say is left out together with the dash or the space beside it. Characters that some disks refuse become an underscore, and very long names are cut.
+Below the texts you see the names that would come of them. One that is there already, or that two files would share, is marked, and such an export is refused before anything is written. {take} helps with the first and {marker}, {number} or {track} with the second. Stems get a new folder each time, which is called like a file, so {take} is always 01 in them.
+Without a text a file is called Studio with the time, parts have project, take, number and marker, and stems their number and track.
+## Tags
+“Tags”, or <file.export-tags>, has the title, the artist, the album and the year. They belong to the project, like the comment on the [page.project|project page], which goes into the files too. Where the title is empty the name of the project takes its place; if nothing at all is filled in, files have no tags. Parts and stems have their own name behind the title.
+“Tempo” and “Key” add what the song says about itself. Either is left out if it changes within the file, and only major and minor keys have a name that other programs understand. AAC and ALAC files have no place for a key and hold the tempo as a whole number; all other formats take everything.
+Bounces, exported clips and recordings of the master have no tags.
+! file.export-which file.export-names file.export-tags
+
+# page.new-tracks
+title: New tracks and their defaults
+see: page.templates, page.arranger, page.folders, page.buses, page.presets
+“+” above the names of the tracks, or <track.new>, adds an instrument track, an audio track, a folder or a bus below the selected one. Each of them has an action of its own as well, for the palette.
+Without a choice of yours they are plain. To let every new one begin like one of yours, select that and run <track.save-default>. It keeps the devices, the routing, the colour, the remote pages and the settings of the input; “Note clips”, “Audio clips” and “Automation” only if you say so. A default folder has its bus and, if you like, the tracks in it.
+## Where a default is used
+- By every action that adds a track, folder or bus, those on the page of buses among them.
+- By tracks that come into being while you record. They get the name and the input that was armed, and none of the clips of the default.
+- By <track.group>, which puts the selected tracks into a folder like yours, behind the ones that it brings along.
+Groups and returns that are made as part of a routing are plain. <track.new-plain> adds a plain one of the same kind as the selected row, whatever the default is.
+## Look after them
+The [page.templates|templates page] lists the default of each kind. “Make plain” takes one away: its file goes to the trash there, and can be brought back. The project that it was made from never changes.
+As in templates, nothing about this machine is kept: an input is connected again if it has the name that you gave it, and a bus is fed if the project has one of the same name.
+! track.new track.new-* track.save-default
 
 # page.project
 title: Project page
-see: page.tabs, page.session, page.settings
+see: page.tabs, page.templates, page.session, page.settings
 Notes about the piece, its files on disk, templates, and the ways back to an earlier state.
 “Collect and save” writes one file that holds everything the project uses and reads it back to check it. That is the file to give to somebody else or to put away. Plug-ins themselves cannot be collected; the page names those that the project needs.
-A template is a project to start new ones from, with its tracks, devices and routing. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
+A template is a project to start new ones from, with its tracks, devices and routing; the [page.templates|templates page] shows them all. Snapshots are copies of unsaved work that the program makes by itself. Up to 24 are kept for each project, close together for the latest and further apart for older ones. Opening one never touches the project’s file.
 Undo reaches back up to 1000 steps, and the history lists them with their names.
-! project.page project.collect project.save-template project.templates project.versions project.snapshot
+! project.page project.collect project.templates project.versions project.snapshot
 ! edit.undo edit.redo edit.history
 
 # page.settings
 title: Settings page
-see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays, page.display-system
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
-The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
-Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program].
-Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
+The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the display and the window. The high contrast theme has the clearest lines and text.
+Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program] and the [page.display-system|display system].
+Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file. “Start page” says whether the program begins with [page.start|all your projects] or with a new one, and “Project folders” where they are looked for.
+When the system asks the program to end, as it does when you log out, unsaved work is kept first, also with autosave off, and offered at the next start.
 ! go.settings view.theme
+
+# page.display-system
+title: Display system
+see: page.settings, page.displays, page.windows, guide.screens, page.plugins
+Which system the windows are on, how large everything is drawn, and what is not possible here. <go.display> opens the page. Click any line to read all of it in the status line.
+## Wayland or X11
+“Automatic” takes Wayland in a Wayland session and X11 otherwise. “Use” asks for one of the two, from the next start on. If it cannot open a window, the program takes the other one and says so. “Why” tells what decided.
+For a single start, set TRACKCRAFT_DISPLAY to wayland, x11 or auto before you start the program. It comes before the setting.
+## Scale
+Every display has a scale of its own, and everything is drawn with all of its pixels. The interface scale comes on top of that. A window that goes to another display takes that one’s scale at once. On X11 the desktop states one density for all displays. Where it states none, a small display with very many pixels counts as 200%, and any other as 100%.
+“Each window” shows what comes of both. It is less than you chose where the window has no room for more.
+## What is different on Wayland
+- A program does not learn where its windows are and cannot move them. Their sizes come back, and full screen comes back on its display.
+- Nothing can be dragged from one window to another. Copy it, or bring both panels into one window.
+- The desktop decides whether a window comes to the front.
+- Most plug-ins need X11 for their windows. With XWayland these open beside the program. They can be resized as far as the plug-in allows, open with the size that they had, and leave the program the keys that they leave it elsewhere. Without XWayland the [page.plugins|parameters] still work.
+- A plug-in that can open a window on Wayland itself does that instead. Such a window is all its own: the program does not know its size and gets no keys from it.
+- The window of a plug-in cannot belong to one of the program. It does not move, hide or come to the front with it.
+## Behaviour
+“Pointer on knobs” decides whether the pointer stays in place while you turn a knob, so that no edge of the screen ends the turn. It is back where it was as soon as you let go. The arrow keys turn the control with the focus in either case.
+“Desktop shortcuts” sends the keys that the desktop uses to the program while one of its windows has the focus. The desktop may keep some.
+“Plug-in windows” asks the desktop to keep them above all other windows. This is only for Wayland, and for those that need X11. On X11, “In front” on the [page.plugins|plug-in pages] keeps them in front of the program alone.
+“Fewer displays” decides whether windows [page.displays|whose display is gone] move to one that is there or fold into the main window.
+! go.display
 
 # page.exchange
 title: Import and export page
-see: page.export, page.files, page.browser
+see: page.export, page.files, page.browser, guide.set-files
 How imported files become tracks, and how the project gets into other programs.
 DAWproject is an open format that keeps tracks, clips, notes, levels and automation. The project folder holds the audio files and a readable description. Neither can carry everything, so “Results” lists what was kept, changed and left out. Read it before you delete the original.
 - Imports run in the background. A file that cannot be read says why, and the others go on.
@@ -141,6 +267,24 @@ DAWproject is an open format that keeps tracks, clips, notes, levels and automat
 - “Write notes” decides whether a MIDI file holds the notes as written, or as they are heard after effects, repeats and groove.
 - One import or export runs at a time. Undo takes an import back in one step.
 ! file.exchange file.export-dawproject file.export-folder file.export-midi file.export-clips file.export-parts file.results file.cancel-exchange
+
+# guide.set-files
+title: Reading .als files (an experiment)
+see: page.exchange, page.files, page.browser, page.start
+A file with the ending .als holds a set of another program: its tracks, clips and scenes. It opens like a project of your own and becomes a new project; the file itself is only read and stays as it is.
+This is an experiment. There is no public description of these files, so what is known about them comes from looking at them. A set can come out incomplete or slightly wrong, and nobody promises that it sounds as it did. Listen to it beside the original before you rely on it, and read “Results”, which lists what was changed and what was left out.
+## What comes along
+- Tracks with notes or audio, their groups and the tracks that others send to, with names, colours, volume, pan, mute, solo and sends.
+- Clips in the arrangement and in the launcher, with their loops, fades, pitch and level, and the notes with velocity and chance.
+- Scenes, markers, the tempo and the meter with their changes, and the automation curves of volume, pan and mute.
+- Audio that follows the tempo keeps its fixed points. Its way of stretching becomes the closest one that there is here, and that sounds different.
+## What does not
+- Every instrument and effect, the settings of plug-ins among them. Tracks with notes get the instrument that is used here for notes without one, so choose your sounds again.
+- Automation curves of devices and sends and those inside clips, bends of single notes, and velocities that are drawn at random.
+- Outputs of their own. Such tracks go to the master.
+## Audio files
+A set only names its audio. It is looked for in the folder of the set and below, and nowhere else. If something is missing, let the other program gather all files of the set into its folder first, and open that one. A clip whose audio is not found is left out, and “Results” says which.
+! file.browse file.results
 
 # page.library
 title: File library
@@ -169,14 +313,15 @@ Unlike the cue, the crossfader is part of the mix. It gets into exports, and it 
 
 # page.bounce
 title: Bounce page
-see: guide.bounce, page.rest, page.export, page.audio-hardware, page.clip
+see: guide.bounce, guide.stems, page.rest, page.export, page.audio-hardware, page.clip
 Turns what is played live into audio: clips, a marked time, whole tracks, folders, buses, or a slot of the launcher. The result has everything that the sound went through.
 “Source” says what is bounced. Usually that is whatever you selected last; the other choices always take clips, the marked time, tracks or slots. “Tap point” says where the sound is taken: ahead of the devices, ahead of the fader, or behind volume and pan.
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. On a track with notes all clips are printed. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
 - “Join selected” makes one clip out of several. Notes stay notes.
-“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars.
+- “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
+“Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars. In place, a tail that goes on past the end of the song makes the song longer. If a modulator follows the whole song, as [modulator.Song|Song] can, it would then move otherwise, so the program refuses and says so: choose no tail there.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs
 What goes through a [device.HardwareFx|hardware effect] or a [device.HardwareSynth|hardware instrument] cannot be bounced faster than it plays. The program asks whether to play the song once from start to end, and bounces after that. If the song has just been played for an export, the bounce takes what was heard then. A slot of the launcher has no place in the song, so it cannot be bounced through hardware.
@@ -187,6 +332,7 @@ What a [device.Receiver|receiver] or a [notefx.Receiver|note receiver] brings is
 Notes cannot be taken from audio. If other tracks follow the notes of a track, it is not replaced; the program says so. Bounce it to a new track, and the old one goes on giving its notes.
 ## Recording the master
 While “Record master” is on, every run of the transport writes what leaves the master to a file, with all that you do by hand. This also works while you launch clips. “Add recording” puts the last one on a new muted track, at the place where it began.
+“Files begin” with Play, or with the first sound: then the silence ahead of it is left out, so you can switch the recording on, start the transport and take your time. Silence alone makes no file. “Add recording” puts the whole run into the project either way, so that it is in its place.
 Only the master is recorded. The cue, previews, the metronome and tracks with an output of their own are not in it.
 The files have the format that is chosen here: WAV, AIFF or one of the others.
 ! bounce.*
@@ -287,8 +433,34 @@ see: page.arranger, page.clips, panel.track-head, panel.text
 The panel at the left of the arrangement and the mixer. It lists the properties of whatever is selected: notes, clips, a folder or tracks.
 With several things selected, a row says whether they agree. Raising or lowering a value moves all of them and keeps their differences. A value that you type makes them equal.
 Drag a value up or down, right-click to lower it, double-click to type it. Shift makes small steps. The wheel scrolls the list. The panel’s right edge sets its width.
+With two or more notes, events or clips selected, [panel.histograms|histograms] show how their values are spread.
 ! view.inspector view.inspect view.side-*
 ! inspector.*
+
+# panel.histograms
+title: Histograms of a selection
+see: panel.inspector, page.piano, page.events, page.clips, panel.text
+Pictures in the inspector of how the values of a selection lie together. They appear as soon as two or more notes, events or clips are selected, one for each value.
+Notes have velocity, release velocity, gain, pan, timbre, pressure, chance, length and how far they begin from the grid. Events and clips have gain, pan, pitch, formants and fades; clips of notes have no pitch of their own.
+## Three controls
+- Centre is the average. Moving it moves all values together.
+- Spread is how far the values lie from their centre. 100% is what it was, 0% makes all of them equal, and more than 100% moves them apart.
+- Chaos lets chance move each value, at most as far as it says and to either side.
+Everything counts from the values that the selection had when you began. While you turn a control, the editor shows what comes out and the old values stay behind the new ones in the picture. Turned back to where it began, nothing has changed.
+At a limit nothing changes places: the values on that side of the centre move closer together so that they still fit. Notes stay inside their clip, and no two notes of one key fall on the same start.
+A note with a drawn curve keeps its shape. For gain and pressure its highest point counts, for pan and timbre its beginning.
+## Chance
+Chaos goes by a seed. The same seed always moves the same values in the same way, so the outcome can be repeated. “Seed” shows it, and <spread.reseed> takes the next one.
+## With the pointer
+Drag a control to the right or up for more, and hold Shift for small steps. A right click goes one step down, and a double-click asks for a number. Each drag is one undo step.
+## With the keys
+<view.inspect> gives the inspector the keys, and <inspector.next> goes to a histogram. There the arrows turn the centre, with Shift the spread and with Ctrl the chaos. The change stays open while you go on turning. It is kept as one undo step as soon as you go to another row or do anything else, and <spread.drop> gives it up.
+<spread.type> asks for all three numbers at once, such as 80, 50%, 5. A part that you leave empty stays as it is.
+## By name
+The commands below work from anywhere, without the panel. They ask for one number, for the histogram with the focus or else for the first. The name of another value may go first, as in pan 20 or length 240.
+Pitch and formants of audio are rendered when you are done, so they are heard only then.
+! spread.*
+! values.*
 
 # panel.track-ports
 title: Input and output of a track

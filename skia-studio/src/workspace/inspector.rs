@@ -2,9 +2,13 @@
 //! The panel at the left with the properties of the selection. Its rows are
 //! made in `studio/inspector.rs`.
 use super::*;
-use crate::studio::inspector::{Part, Tint};
+use crate::studio::inspector::{Field, Part, Row, Tint};
+#[path = "inspector/spread.rs"]
+mod spread;
 
-const LINE: f32 = 20.;
+fn line_h() -> f32 {
+    room::or(20., 34.)
+}
 const TITLE: f32 = 22.;
 const ABOVE: f32 = 58.;
 
@@ -13,9 +17,17 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Row(_) => {
             "Drag or right-click changes it, double-click types a value. Shift makes small steps"
         }
+        Part::Dial(_, dial) => spread::describe(dial),
         Part::Panel => "Properties of what is selected. The wheel scrolls",
         Part::Fold => "Hide or show this panel",
         Part::Edge => "Drag to change the width of this panel",
+    }
+}
+/// Height of a row. One with a histogram is taller.
+fn high(r: &Row) -> f32 {
+    match r.field {
+        Field::Spread(..) => line_h() + spread::MORE,
+        _ => line_h(),
     }
 }
 /// A small arrow that hides the panel, or brings it back.
@@ -71,7 +83,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
     // Rows with a title above the first one of every section.
     let height = |k: usize| {
         let first = k == 0 || i.rows[k - 1].section != i.rows[k].section;
-        LINE + if first { TITLE } else { 0. }
+        high(&i.rows[k]) + if first { TITLE } else { 0. }
     };
     let all: f32 = (0..i.rows.len()).map(height).sum();
     // The row with the focus is always in view, unless the wheel says else.
@@ -103,20 +115,26 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, y: f32, h: f32) {
             d.bold(12., at + 12., 11., r.section, TEXT);
             at += TITLE;
         }
-        if at + LINE > top + room + 0.5 {
+        if at + high(r) > top + room + 0.5 && (k > first || high(r) == line_h()) {
             break;
         }
         row(d, v, k, at, w);
-        at += LINE;
+        if let Field::Spread(of, value) = r.field {
+            spread::draw(d, v, k, (of, value), at + line_h(), w);
+        }
+        at += high(r);
     }
     d.restore();
     if all > room {
         let shown = room / all;
         let from = (0..first).map(height).sum::<f32>() / all;
-        d.rect(w - 4., top, 3., room, 1., WELL);
-        d.rect(w - 4., top + from * room, 3., shown * room, 1., FAINT);
+        // Up to the edge: a gap between them would be another line.
+        d.rect(w - 3., top, 3., room, 1., WELL);
+        d.rect(w - 3., top + from * room, 3., shown * room, 1., FAINT);
     }
-    d.hit(edge, w - 3., y, 6., h);
+    // For a finger it leaves the way free to what lies above.
+    let (wide, above) = (room::or(6., 34.), room::or(0., 40.));
+    d.hit(edge, w - wide / 2., y + above, wide, h - above);
 }
 /// Name, kind and level of the track or folder with the focus.
 fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
@@ -190,11 +208,11 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     let hot = heat(v, a);
     let on = v.inspector.focus && v.inspector.at == k;
     if on {
-        d.bezel(5., y, w - 12., LINE, 3., TEXT, FIELD_ON);
+        d.bezel(5., y, w - 12., line_h(), 3., TEXT, FIELD_ON);
     } else if hot > 0. {
-        d.rect(5., y, w - 12., LINE, 3., FIELD);
+        d.rect(5., y, w - 12., line_h(), 3., FIELD);
     }
-    let cy = y + LINE / 2.;
+    let cy = y + line_h() / 2.;
     d.text(12., cy, 11., &r.label, MID);
     let right = w - 14.;
     let left = 12. + d.measure(&r.label, 11.) + 10.;
@@ -225,5 +243,5 @@ fn row(d: &mut Draw<'_>, v: &View<'_>, k: usize, y: f32, w: f32) {
     };
     let text = fit(d, value, 11., (end - left).max(20.));
     d.right(end, cy, 11., &text, ink);
-    d.hit(a, 4., y, w - 10., LINE);
+    d.hit(a, 4., y, w - 10., line_h());
 }

@@ -71,6 +71,16 @@ impl<'a> Path<'a> {
             _ => (at, 0),
         }
     }
+    /// How often it goes through what it repeats, begun rounds with it.
+    pub(super) fn rounds(&self) -> f64 {
+        match self.turn {
+            Some((from, len)) => {
+                let begun = ((self.first - from) / len).floor().max(0.);
+                ((self.last - from) / len).ceil() - begun
+            }
+            None => 1.,
+        }
+    }
     pub fn runs(&self) -> impl Iterator<Item = Run> + '_ {
         self.runs_from(self.first)
     }
@@ -205,10 +215,12 @@ pub struct Struck {
 }
 impl Struck {
     /// The note as it is heard there, with that part of its curves.
-    pub fn heard(&self) -> Note {
+    pub fn heard(&self, bpm: Bpm) -> Note {
         let mut n = self.note;
         if self.share != (0., 1.) {
             n.expression = n.expression.part(self.share.0, self.share.1);
+            let gone = (self.share.0 * n.len as f64).round() as u32;
+            n.expression = n.expression.since(gone, bpm);
         }
         n
     }

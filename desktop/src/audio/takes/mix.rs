@@ -13,14 +13,20 @@ use std::fs;
 pub struct Mix {
     reel: Reel,
     title: String,
+    /// Leave out the silence ahead of the first sound. The tape keeps it.
+    pub from_sound: bool,
 }
+/// Quieter than this is no sound yet. It is 100 dB below full scale.
+const FAINT: f32 = 1e-5;
 /// A finished file.
 pub struct Done {
     pub path: PathBuf,
     /// The first performance frame in it, and how many there are.
     pub start: u64,
     pub frames: u64,
-    /// The same sound for the project, which holds up to three hours.
+    /// Silence at the start that the file does not have.
+    pub skipped: u64,
+    /// The same sound for the project, which holds up to 24 hours.
     pub tape: session::takes::Tape,
     /// Where silence stands in for what the disk was too slow for, counted
     /// from the start.
@@ -38,7 +44,13 @@ impl Mix {
         };
         let (tap, reel) = Tap::new(s, Input::Master, &keep, "Master")?;
         let title = title.into();
-        Ok((tap, Self { reel, title }))
+        let from_sound = false;
+        let mix = Self {
+            reel,
+            title,
+            from_sound,
+        };
+        Ok((tap, mix))
     }
     /// The file that is written meanwhile.
     pub fn path(&self) -> &Path {
@@ -63,7 +75,8 @@ impl Mix {
     }
     /// Close the file and give it its form. `end` is the performance frame
     /// where the transport stopped: what was rendered ahead of that was never
-    /// heard. None if nothing was. The file as it was recorded stays there if
+    /// heard. None if nothing was, or only silence where the file is to begin
+    /// with a sound. The file as it was recorded stays there if
     /// this fails or is cancelled.
     pub fn finish(mut self, end: u64, spec: Spec, progress: &Progress) -> Result<Option<Done>> {
         let kept = self.path().to_owned();
@@ -72,21 +85,30 @@ impl Mix {
             .with_context(|| format!("Check {}", kept.display()))?;
         let start = self.reel.began().unwrap_or(end);
         let heard = end.saturating_sub(start).min(self.reel.received());
-        if heard == 0 {
+        let skipped = match self.from_sound {
+            true => silence(&kept, heard)?,
+            false => 0,
+        };
+        if heard == skipped {
             fs::remove_file(&kept)?;
             return Ok(None);
         }
         let dir = kept.parent().unwrap_or(Path::new("."));
         let path = unused(dir, &self.title, spec.format.extension())?;
-        let report = mastering::write(&path, spec, heard, progress, |out| {
+        let report = mastering::write(&path, spec, heard - skipped, progress, |out| {
             let mut file = session::decode::open(&kept)?.context("The recording is unreadable")?;
             let mut left = heard as usize * 2;
+            let mut skip = skipped as usize * 2;
             let mut pcm = vec![];
             while left > 0 {
                 pcm.clear();
                 ensure!(file.read(&mut pcm)? > 0, "The recording ends too early");
                 let n = pcm.len().min(left);
-                out(&pcm[..n])?;
+                let from = skip.min(n);
+                if from < n {
+                    out(&pcm[from..n])?;
+                }
+                skip -= from;
                 left -= n;
             }
             Ok(())
@@ -99,11 +121,27 @@ impl Mix {
             path,
             start,
             frames: heard,
+            skipped,
             tape: self.reel.files[0].tape.clone(),
             holes: holes.map(|(a, n)| (a, n.min(heard - a))).collect(),
             report,
         }))
     }
+}
+/// Frames ahead of the first sound, or all of them.
+fn silence(path: &Path, frames: u64) -> Result<u64> {
+    let mut file = session::decode::open(path)?.context("The recording is unreadable")?;
+    let (mut at, mut pcm) = (0, vec![]);
+    while at < frames {
+        pcm.clear();
+        ensure!(file.read(&mut pcm)? > 0, "The recording ends too early");
+        let loud = |f: &[f32]| f.iter().any(|x| x.abs() > FAINT);
+        if let Some(n) = pcm.chunks(2).position(loud) {
+            return Ok(frames.min(at + n as u64));
+        }
+        at += pcm.len() as u64 / 2;
+    }
+    Ok(frames)
 }
 /// A name in this folder that no file has yet.
 pub fn unused(dir: &Path, title: &str, ext: &str) -> Result<PathBuf> {
@@ -264,6 +302,44 @@ mod tests {
             let same = left.all(|(a, b)| a == b);
             assert_eq!(same, blend == 0. || apart, "at {blend}, {apart}");
         }
+        Ok(())
+    }
+    #[test]
+    fn a_file_can_begin_with_the_first_sound() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let quiet = 7_001;
+        let mut s = Session {
+            tracks: vec![crate::audio::graph_tests::noise(20_000, 5)?],
+            ..Session::default()
+        };
+        s.tracks[0].lane.clips[0].start = quiet;
+        let take = |s: &Session, from_sound| -> Result<Option<Done>> {
+            let (roll, mut mix) = roll(s, dir.path())?;
+            mix.from_sound = from_sound;
+            let (mut p, mut out) = Playback::simulated_roll(s, 0, false, RATE, None, roll)?;
+            while !p.done() {
+                out.play(512, Instant::now());
+            }
+            let end = p.performed();
+            p.stop()?;
+            mix.finish(end, Spec::default(), &Progress::default())
+        };
+        let all = take(&s, false)?.context("Nothing was recorded")?;
+        let cut = take(&s, true)?.context("Nothing was recorded")?;
+        assert_eq!((all.skipped, all.frames), (0, cut.frames));
+        // Noise may begin with a frame or two that nobody hears.
+        assert!((quiet..quiet + 4).contains(&cut.skipped), "{}", cut.skipped);
+        let (whole, short) = (heard(&all.path)?, heard(&cut.path)?);
+        let at = cut.skipped as usize * 2;
+        assert!(whole[..at].iter().all(|x| x.abs() <= FAINT) && whole[at..] == short[..]);
+        // The tape for the project is whole, so its place is still right.
+        assert_eq!(cut.tape.frames()?, all.tape.frames()?);
+        // Silence alone makes no file.
+        s.tracks[0].lane.mute = true;
+        let before = fs::read_dir(dir.path())?.count();
+        assert!(take(&s, true)?.is_none());
+        assert_eq!(fs::read_dir(dir.path())?.count(), before);
+        assert!(take(&s, false)?.is_some());
         Ok(())
     }
     #[test]

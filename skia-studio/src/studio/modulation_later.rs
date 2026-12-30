@@ -103,6 +103,19 @@ pub(super) const ABOUT: &[(&str, &str)] = &[
     ("Voice", "The place whose amount Level sets"),
     ("Spread", "How the places are told apart"),
     ("Random", "Draw the same places for every note, or new ones"),
+    ("Exponent", "How much Powers keeps the voices near the middle"),
+    ("Each voice", "How far each voice lies from the one before it"),
+    ("Value from", "Go by Centre and Span, or by a curve over all keys"),
+    ("Law", "How one side makes way for the other"),
+    ("Constant", "Added to whatever comes in"),
+    ("Linear", "How much of the input itself is taken"),
+    ("Square", "How much of the input times itself"),
+    ("Cube", "How much of its third power"),
+    ("Fourth power", "How much of its fourth power"),
+    ("Fifth power", "How much of its fifth power"),
+    ("All numbers", "Type the numbers of all powers in one line"),
+    ("Begin with", "Points for a curve over the keys, to change as you like"),
+    ("Rounds", "How many times Sine and Triangle go round over the stack"),
     ("Take in", "What goes through the curve"),
     (
         "Reads",
@@ -148,6 +161,53 @@ pub(super) const ABOUT: &[(&str, &str)] = &[
     ),
 ];
 
+/// Every kind as its page can first be seen, and once more with the points of
+/// its curve for those that only have one when a setting asks for it.
+pub(super) fn settled() -> Vec<(Kind, Modulator)> {
+    let mut out: Vec<_> = Kind::ALL
+        .map(|kind| (kind, Modulator::new(kind, Home::Track)))
+        .into();
+    let mut drawn = Modulator::new(Kind::Stack, Home::Track);
+    model::spreads::choose(&mut drawn.params, model::spreads::CURVE);
+    out.push((Kind::Stack, drawn));
+    let mut keys = Modulator::new(Kind::Key, Home::Track);
+    model::keyed::lay(&mut keys, 0);
+    out.push((Kind::Key, keys));
+    out
+}
+
+/// A setting that only goes on with the choices of another one, which has the
+/// control for both.
+pub(super) fn goes_on(kind: Kind, param: usize) -> bool {
+    kind == Kind::Stack && param == model::spreads::LATER
+}
+/// What a control says that stands for two settings.
+pub(super) fn joined(m: &Modulator, param: usize) -> Option<&'static str> {
+    let both = m.kind == Kind::Stack && param == 0;
+    both.then(|| model::spreads::NAMES[model::spreads::way(&m.params)])
+}
+/// Take the next choice of such a control.
+pub(super) fn join(m: &mut Modulator, d: i32) {
+    use model::spreads::{choose, way, NAMES};
+    let next = cycle(way(&m.params), d, NAMES.len());
+    choose(&mut m.params, next);
+}
+
+/// The key that a point of the curve over the keys stands on.
+pub(super) fn key_at(place: f32) -> String {
+    let spec = &Kind::Key.specs()[0];
+    spec.show((place * model::keyed::LAST).round())
+}
+/// Which of the curves to begin with is there.
+pub(super) fn layout(m: &Modulator) -> String {
+    use model::keyed::{laid, LAYOUTS};
+    match laid(m) {
+        Some(i) => LAYOUTS[i].into(),
+        None if m.drawn() => "Your own".into(),
+        None => "None".into(),
+    }
+}
+
 /// The place of an input by its name.
 pub(super) fn feed(kind: Kind, label: &str) -> Option<usize> {
     kind.feeds().iter().position(|f| *f == label)
@@ -156,11 +216,12 @@ pub(super) fn feed(kind: Kind, label: &str) -> Option<usize> {
 /// What voice control is made for, as far as the instrument of the track has it.
 fn helm(s: &Session, owner: Owner, way: Path) -> Vec<(u8, Param)> {
     let known = auto::list(s, owner);
-    let known: Vec<&Param> = known.iter().filter_map(|p| p.past(way)).collect();
+    let inner = |p: &Param| p.past(way).map(|p| p.into_owned());
+    let known: Vec<Param> = known.iter().filter_map(inner).collect();
     let of = |(output, ends): (u8, &[&str])| {
         let mine =
-            |p: &&&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
-        Some((output, (*known.iter().find(mine)?).clone()))
+            |p: &&Param| matches!(p, Param::Patch { id, .. } if ends.contains(&id.as_str()));
+        Some((output, known.iter().find(mine)?.clone()))
     };
     let all: [(u8, &[&str]); 3] = [
         (0, &["voice.mode"]),
@@ -353,10 +414,118 @@ impl Studio {
 
     // ------------------------------------------------------- drawn curves
 
+    /// Why nothing can be drawn in the picture, which shows what a formula
+    /// makes.
+    pub(super) fn sway_undrawn(&self) -> Option<&'static str> {
+        let m = self.sway_chosen()?;
+        formed(m).then_some(match m.kind {
+            Kind::Key => "Set Value from to Drawn curve to draw here",
+            _ => "Set Spread to Drawn or Drawn curve to draw here",
+        })
+    }
+    pub(in crate::studio) fn sway_numbers_refusal(&self) -> Option<&'static str> {
+        let m = self.sway_chosen();
+        let mine = self.sway_strip() && m.is_some_and(|m| m.kind == Kind::Formula);
+        if !mine {
+            return Some("Choose a modulator of the kind Polynomial first");
+        }
+        self.sway_locked(false)
+    }
+    /// Ask for the numbers of a polynomial in one line.
+    pub(in crate::studio) fn sway_numbers_ask(&mut self) -> Result<()> {
+        use model::shaping::{FACTORS, ORDERS};
+        if let Some(why) = self.sway_numbers_refusal() {
+            anyhow::bail!(why);
+        }
+        let m = self.sway_chosen().context(NONE)?;
+        let last = (1..ORDERS).rev().find(|i| m.param(FACTORS + i) != 0.);
+        let all = (0..=last.unwrap_or(0)).map(|i| m.param(FACTORS + i).to_string());
+        let (id, text) = (m.id, all.collect::<Vec<_>>().join("  "));
+        self.enter(
+            entry::What::Numbers(id),
+            "Numbers of the polynomial",
+            text,
+            "The constant first, then those of x, its square, and so on up to the fifth power",
+        );
+        Ok(())
+    }
+    /// Take what was typed there. Powers that are left out get a zero.
+    pub(in crate::studio) fn sway_numbers(&mut self, id: u16, text: &str) -> Result<()> {
+        use model::shaping::{FACTORS, ORDERS};
+        let parts = text.split(|c: char| c.is_whitespace() || c == ';');
+        let mut all = vec![];
+        for part in parts.filter(|p| !p.is_empty()) {
+            let spec = Kind::Formula.specs().get(FACTORS + all.len());
+            let spec = spec.filter(|_| all.len() < ORDERS);
+            let spec = spec.context("Type up to six numbers, with spaces between them")?;
+            // Some write a comma where others write a point.
+            let number = part.trim_end_matches(',').replace(',', ".");
+            let v: f32 = number
+                .parse()
+                .ok()
+                .with_context(|| format!("“{part}” is not a number"))?;
+            anyhow::ensure!(
+                (spec.min..=spec.max).contains(&v),
+                "Each number lies between {} and {}",
+                spec.min,
+                spec.max
+            );
+            all.push(v);
+        }
+        anyhow::ensure!(!all.is_empty(), "Type at least one number");
+        all.resize(ORDERS, 0.);
+        self.sway_edit(|list| {
+            let m = list.get_mut(id).filter(|m| m.kind == Kind::Formula);
+            let m = m.context("This modulator is no longer here")?;
+            m.params[FACTORS..FACTORS + ORDERS].copy_from_slice(&all);
+            Ok(())
+        })
+    }
+    pub(in crate::studio) fn sway_layout_refusal(&self) -> Option<&'static str> {
+        let m = self.sway_chosen();
+        let keys = m.is_some_and(|m| m.kind == Kind::Key);
+        (!keys).then_some("Choose a modulator of the kind Keys first")
+    }
+    /// Draw one of the curves over the keys, or the next one.
+    pub(in crate::studio) fn sway_layout(&mut self, which: Option<usize>, d: i32) -> Result<()> {
+        use model::keyed::{laid, lay, LAYOUTS};
+        if let Some(why) = self.sway_layout_refusal() {
+            anyhow::bail!(why);
+        }
+        let m = self.sway_chosen().context(NONE)?;
+        let next = which.unwrap_or_else(|| match laid(m) {
+            Some(i) => cycle(i, d, LAYOUTS.len()),
+            None if d < 0 => LAYOUTS.len() - 1,
+            None => 0,
+        });
+        let id = m.id;
+        self.sway_ready(false)?;
+        self.sway.step = 0;
+        self.sway_edit(|all| {
+            lay(all.get_mut(id).context(NONE)?, next);
+            Ok(())
+        })?;
+        self.status = format!("{} over the keys   •   Ctrl+Z to undo", LAYOUTS[next]);
+        Ok(())
+    }
+    /// How many voices the picture of a spread shows: those that the track's
+    /// instrument stacks, or eight.
+    pub fn sway_stack(&self) -> usize {
+        let owner = self.sway_owner();
+        let track = match owner {
+            Some(Owner::Track(i)) => self.now.session.tracks.get(i),
+            _ => None,
+        };
+        let lane = track.and_then(|t| t.lane.within(self.sway_way().path()));
+        let patch = lane.and_then(|l| l.sequence.as_ref()?.patch.as_ref());
+        let voices = patch.and_then(|p| p.get("stack.voices"));
+        voices.map(|v| v as usize).filter(|n| *n > 1).unwrap_or(8)
+    }
+
     pub(super) fn sway_point_refusal(&self, more: bool) -> Option<&'static str> {
         let m = self.sway_chosen()?;
-        let most = m.kind.rows().map_or(0, |r| r.most);
-        if !m.kind.drawn() {
+        let most = m.rows().map_or(0, |r| r.most);
+        if !m.drawn() {
             return Some("Only a drawn curve has points");
         }
         match more {
@@ -461,7 +630,7 @@ impl Studio {
         bend: Option<(f32, f32)>,
     ) {
         let Some(m) = self.sway_chosen() else { return };
-        let Some(rows) = m.kind.rows() else { return };
+        let Some(rows) = m.rows() else { return };
         let at = self.sway_step();
         let first = rows.head + at * rows.each;
         if let Some((from, was)) = bend {
@@ -601,6 +770,18 @@ impl Studio {
     }
 }
 
+/// Whether the values of its voices come from a formula.
+pub fn formed(m: &Modulator) -> bool {
+    use model::spreads::{way, AMOUNTS, CURVE};
+    if m.kind == Kind::Key {
+        return !m.drawn();
+    }
+    m.kind == Kind::Stack && ![AMOUNTS, CURVE].contains(&way(&m.params))
+}
+/// The value of each voice of a stack, as the engine has them.
+pub fn stacked(m: &Modulator, count: usize) -> Vec<f32> {
+    model::spreads::picture(&m.params, seed(m.id), count)
+}
 /// What a modulator will do, as levels from left to right, for those that can
 /// say so beforehand. Steps, stages and points are drawn in their own way.
 pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
@@ -688,12 +869,14 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
         s.advance_on(table, m.kind, &p, &now, dt, &[]);
         if i == 0 {
             let note = Struck {
+                slice: [0.6, -0.3, 0.2],
                 touch: [1., 0.],
                 lift: None,
                 stack: [0; 2],
                 key: 60.,
                 velocity: 1.,
                 seed: 1,
+                carry: Default::default(),
             };
             s.strike(m.kind, &p, &note, m.id as u32);
             s.tell(Tag::default());

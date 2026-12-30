@@ -2,9 +2,13 @@
 //! Pictures of the note effects that have one: what a note goes through, from
 //! the same lists that the engine plays.
 use super::*;
+#[path = "notefx/early.rs"]
+mod early;
+#[path = "notefx/rows.rs"]
+pub(super) mod rows;
 use crate::{
     session::notefx::{
-        arp, bend_of, echoes, hits, pitch_from, root_of, steps, struck, Hit, Kind, Step, LONG,
+        self, arp, bend_of, echoes, hits, pitch_from, root_of, steps, strokes, struck, Hit, Kind, Step, LONG,
         PPQ_TIME, RATES, STEPS, SUB,
     },
     studio::{lane_name, NoteDevice},
@@ -13,13 +17,15 @@ use crate::{
 /// Whether a device has a picture beside its settings.
 pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
     match n.device.kind {
-        Kind::StepPlayer => true,
+        Kind::StepPlayer | Kind::Rows => true,
+        Kind::Strum => n.rows.is_some() || n.device.get(strokes::strum::PATTERN) != 0,
         Kind::Arpeggiator => n.part.is_some(),
         _ if n.part.is_some() => false,
         Kind::Bend
         | Kind::Bounce
         | Kind::Reflect
         | Kind::Quantize
+        | Kind::Humanize
         | Kind::NoteMap
         | Kind::Retune
         | Kind::Echo
@@ -34,6 +40,9 @@ pub(super) fn draws(n: &NoteDevice<'_>) -> bool {
 type Area = (f32, f32, f32, f32);
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y: f32, h: f32) {
+    if let Some(sight) = n.rows {
+        return rows::page(d, v, n.device, sight, (w, y, h));
+    }
     let share = if n.part.is_some() { 0.28 } else { 0.27 };
     let side = ((w - 24.) * share).round();
     let left = w - side - 10.;
@@ -61,6 +70,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, n: &NoteDevice<'_>, w: f32, y
         Kind::Reflect => room(d, n, area, accent),
         Kind::Quantize => grid(d, n, area, accent),
         Kind::StepPlayer | Kind::Arpeggiator => pattern(d, n, area, accent),
+        Kind::Rows => rows::draw(d, v, n.device, None, area, accent),
+        Kind::Strum => rows::strokes(d, v, n.device, None, area, accent),
+        Kind::Humanize => early::draw(d, n, area, accent),
         Kind::Echo => strikes(d, n, &echoes(n.device, n.bpm), area, accent),
         Kind::Repeats => strikes(d, n, &struck(n.device, n.bpm), area, accent),
         Kind::NoteMap => map(d, n, area, accent),
@@ -76,6 +88,9 @@ fn title(n: &NoteDevice<'_>) -> &'static str {
         Kind::Reflect => "The room, and when it sounds",
         Kind::Quantize => "Where notes go",
         Kind::StepPlayer | Kind::Arpeggiator => "Steps",
+        Kind::Rows => "Rows of steps",
+        Kind::Strum => "Strokes",
+        Kind::Humanize => "Where notes land",
         Kind::Repeats => "Sixteen steps of a held note",
         Kind::NoteMap => "From below, to above",
         Kind::Retune => "Cents from equal steps",
@@ -172,7 +187,15 @@ fn strikes(d: &mut Draw<'_>, n: &NoteDevice<'_>, list: &[Hit], (x, y, w, h): Are
 
 /// The room from above with the way of the ball, and the strikes below.
 fn room(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
-    let list = hits(n.device, n.bpm);
+    let meets = n.device.get(notefx::MEETS) != 0;
+    // Where balls meet, a second note shows what becomes of both.
+    let (list, other) = match meets {
+        true => {
+            let [a, b] = notefx::meeting(n.device, n.bpm);
+            (a, b)
+        }
+        false => (hits(n.device, n.bpm), vec![]),
+    };
     let foot = (h * 0.34).clamp(40., 90.);
     let top = h - foot - 6.;
     let deep = n.device.get(5) as f32 / 100.;
@@ -182,12 +205,20 @@ fn room(d: &mut Draw<'_>, n: &NoteDevice<'_>, (x, y, w, h): Area, accent: u32) {
     let (l, t) = (d.px(cx - rw), d.py(cy - rh));
     d.bezel(l, t, rw * 2., rh * 2., 2., MID, PANEL);
     let place = |h: &Hit| (cx + h.place.0 * rw, cy - h.place.1 * rh);
-    let way: Vec<_> = list.iter().map(place).collect();
-    d.path(&way, 1., mix(PANEL, accent, 0.55));
-    for (i, (hit, p)) in list.iter().zip(&way).enumerate().rev() {
-        let r = 2. + 3. * hit.level;
-        d.circle(p.0, p.1, r + 1., INK);
-        d.circle(p.0, p.1, r, if i == 0 { TEXT } else { accent });
+    let size = n.device.get(notefx::MEETS + 1) as f32 / 100. * rw;
+    for (list, ink) in [(&other, HOT), (&list, accent)] {
+        let way: Vec<_> = list.iter().map(place).collect();
+        d.path(&way, 1., mix(PANEL, ink, 0.55));
+        for (i, (hit, p)) in list.iter().zip(&way).enumerate().rev() {
+            // Away from the walls it has met the other one.
+            let free = hit.place.0.abs().max(hit.place.1.abs()) < 0.999;
+            if meets && i > 0 && free {
+                d.circle(p.0, p.1, size, mix(PANEL, ink, 0.3));
+            }
+            let r = 2. + 3. * hit.level;
+            d.circle(p.0, p.1, r + 1., INK);
+            d.circle(p.0, p.1, r, if i == 0 { TEXT } else { ink });
+        }
     }
     d.text(x, y + 4., 9., "L", DIM);
     d.right(x + w, y + 4., 9., "R", DIM);

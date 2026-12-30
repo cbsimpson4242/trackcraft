@@ -23,7 +23,7 @@
 //! what one thread does on its own, and the measure for all of this. While a
 //! playback has little to do, the audio thread does the units alone.
 use super::{
-    pool::{Lent, Tasks},
+    pool::{Lent, Tasks, MOST},
     routing::{self, shared::Ways},
     *,
 };
@@ -114,6 +114,10 @@ impl Plan {
                 needs[last[i]].extend(there);
             }
         }
+        ensure!(
+            needs.len() <= MOST,
+            "This project needs more steps for a block than the engine can take"
+        );
         let tasks = Tasks::new(&needs).context("This routing would feed back into itself")?;
         Ok(Self {
             took: units.iter().map(|_| AtomicU64::new(0)).collect(),
@@ -190,7 +194,7 @@ impl Graph {
         else {
             return Ok(0);
         };
-        let costs = costs.as_ref();
+        let costs = costs.as_deref();
         // Past the end the sources and buses run on until nothing is under way.
         let mut beyond = ahead.run_on(&mut self.cursor);
         let cursor = beyond.as_mut().map_or(&mut self.cursor, |b| &mut b.0);

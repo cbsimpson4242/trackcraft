@@ -63,7 +63,7 @@
   //   transport.play  transport.stop  transport.record  transport.loop
   //   transport.click  edit.undo  edit.redo  jog
   //   master.volume
-  //   track.volume  track.pan  track.send.1 (to 8)  track.mute  track.solo
+  //   track.volume  track.pan  track.send.1 (to 64)  track.mute  track.solo
   //   track.arm  track.select            on the window of eight tracks
   //   bank.next  bank.previous  bank.right  bank.left
   //   remote.value                       on the device in focus

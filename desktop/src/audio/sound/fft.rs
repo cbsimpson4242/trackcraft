@@ -43,6 +43,16 @@ impl Fft {
             sin: sin.into(),
         }
     }
+    /// Take a quarter turn as exactly that. Rounding leaves 6e-17 of its
+    /// cosine, which brings what is nearly silent below the normal range.
+    pub fn square(&mut self) {
+        let (mut h, mut table) = (2, 0);
+        while h < self.n {
+            self.cos[table + h / 2] = 0.;
+            table += h;
+            h *= 2;
+        }
+    }
     pub fn len(&self) -> usize {
         self.n
     }
