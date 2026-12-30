@@ -726,11 +726,17 @@ impl Graph {
         stem.iter().fold(0f32, |max, v| max.max(v.abs()))
     }
     pub fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
-        Self::leading(s, start, cycle, 0)
+        Self::leading(s, start, cycle, (0, 0))
     }
     /// The same with a mix at least `lead` frames behind the cursor, for taking
-    /// over from a graph that has already run so far ahead.
-    fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
+    /// over from a graph that has already run so far ahead. With `spare` it is
+    /// that much further behind than it has to be.
+    fn leading(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        (lead, spare): (usize, usize),
+    ) -> Result<Self> {
         hosted::neighbours(s);
         let mut marks = rest::Marks::of(s);
         let s = &*s.awake();
@@ -858,11 +864,12 @@ impl Graph {
         // Others may have to wait for a track that cannot be read ahead.
         let tied = |s: &Source| s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0 || s.prompts();
         let fed = |s: &Source| s.feed.is_some();
-        let wanted = lead > 0 || sources.iter().any(|s| tied(s) || fed(s));
+        let wanted = lead + spare > 0 || sources.iter().any(|s| tied(s) || fed(s));
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
+            router.spare = spare;
             ahead = router.line_up(&mut sources, lead);
         }
         sources.iter_mut().for_each(Source::settle);
@@ -1587,7 +1594,11 @@ impl Playback {
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(&s.awake());
         let bay = desk.enter();
-        let mut graph = Graph::new(s, start, cycle)?;
+        // Gear cannot be asked to play sooner once it plays, so a plug-in that
+        // gets later under it needs time that is there already.
+        let shifts = desk.bound() && !s.awake().seats().is_empty();
+        let spare = if shifts { io::bay::SPARE } else { 0 };
+        let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
         drop((on_stage, bay));
         let lead = graph.lead();
         graph.seed(s.launcher.seed);
@@ -1880,7 +1891,7 @@ impl Playback {
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let next = Graph::leading(s, 0, cycle, self.lead.get())?;
+        let next = Graph::leading(s, 0, cycle, (self.lead.get(), 0))?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.

@@ -928,6 +928,10 @@ impl Source {
         if !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
         }
+        // A rack that goes on still speaks to the old followers.
+        for (id, ear) in self.modulation.iter().flat_map(|m| m.modules()) {
+            self.rack.overhear(*id, ear);
+        }
         // Curves go on from where they are, on the same parameters.
         self.synth.adopt(&mut old.synth);
         let mut lines = vec![];

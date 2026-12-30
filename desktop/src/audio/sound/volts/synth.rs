@@ -206,6 +206,10 @@ impl Player {
         self.group = Some(at);
         match say {
             Say::Clear => self.held.clear(),
+            Say::Again => {
+                self.held.clear();
+                self.soft = self.high;
+            }
             Say::On { key, velocity } => {
                 self.held.retain(|h| h.key != key);
                 if self.held.len() == HELD {

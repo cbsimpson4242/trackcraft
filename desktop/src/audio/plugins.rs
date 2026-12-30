@@ -67,6 +67,8 @@ mod editor;
 #[cfg(test)]
 mod guest_mix_tests;
 #[cfg(test)]
+mod gear_tests;
+#[cfg(test)]
 pub(crate) mod guest_tests;
 mod helper;
 mod house;

@@ -173,6 +173,12 @@ impl Rack {
     }
     /// Move a parameter while running. It glides there without clicks.
     pub(in crate::audio) fn set(&mut self, module: u16, param: usize, value: f32) {
+        if let Some(made) = &mut self.made {
+            let m = made.index_of(module).and_then(|i| made.module_mut(i));
+            if let Some(v) = m.and_then(|m| m.params.get_mut(param)) {
+                *v = value;
+            }
+        }
         for p in &mut self.modules {
             p.each(&mut |p| {
                 let specs = p.kind.specs();
@@ -273,6 +279,8 @@ pub(super) struct NoteLog {
     count: usize,
     now: u64,
     late: usize,
+    /// Its rack goes on in another version of the project.
+    pub again: bool,
     /// All there is to know, for a sound with a device that asks for it.
     pub full: Option<Box<volts::score::Score>>,
 }
@@ -283,6 +291,7 @@ impl NoteLog {
             count: 0,
             now: 0,
             late: 0,
+            again: false,
             full,
         }
     }
@@ -302,6 +311,14 @@ impl NoteLog {
             self.count += 1;
             self.log[self.count % LOG] = (self.now + at as u64, keys);
         }
+    }
+    /// Whoever tells the notes from now on tells those again that are held.
+    pub fn go_on(&mut self) {
+        let mut keys = self.log[self.count % LOG].1;
+        keys.count = 0;
+        self.count += 1;
+        self.log[self.count % LOG] = (self.now, keys);
+        self.again = true;
     }
     pub fn advance(&mut self, frames: usize) {
         self.now += frames as u64;

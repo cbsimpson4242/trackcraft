@@ -203,7 +203,7 @@ fn another_graph_takes_over_with_any_latency() -> Result<()> {
     let mut cuts = vec![];
     for (k, next) in [2, 3, 1, 0, 2, 0, 3, 3, 1].into_iter().enumerate() {
         rig.run(8_000 + k as u64 * 9_000)?;
-        let mut graph = Graph::leading(&all[next], 0, false, lead)?;
+        let mut graph = Graph::leading(&all[next], 0, false, (lead, 0))?;
         lead = graph.lead();
         assert!(graph.lead() >= rig.graph.lead());
         let frame = rig.graph.cursor.position();

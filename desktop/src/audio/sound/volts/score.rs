@@ -9,6 +9,9 @@ use crate::{audio::notes::Notes, session::expression::Lane};
 pub(in crate::audio) enum Say {
     /// The song jumped, and nothing of what was held is.
     Clear,
+    /// Another version of the project tells the notes from here on. One that
+    /// was held is told again if it still is.
+    Again,
     On {
         key: u8,
         velocity: u8,
@@ -70,9 +73,10 @@ pub(in crate::audio) fn asked(patch: &Patch) -> bool {
 impl NoteLog {
     pub(in crate::audio) fn score(&mut self, notes: &Notes) {
         let now = self.now();
+        let again = std::mem::take(&mut self.again);
         let Some(score) = &mut self.full else { return };
         if notes.fresh {
-            score.say(now, Say::Clear);
+            score.say(now, if again { Say::Again } else { Say::Clear });
         }
         // Two lists in order of time, in front of the notes that come later.
         let (mut moved, mut ends) = (&notes.touches[..], notes.ends.as_deref().unwrap_or(&[]));

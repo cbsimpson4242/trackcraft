@@ -2184,6 +2184,9 @@ pub struct Rack {
     notes: NoteLog,
     /// What hosted plug-ins need on top, if there are any.
     hosted: Option<Box<hosted::Desk>>,
+    /// The patch as it stands, for one that is late and may have to go on in
+    /// place of another one.
+    made: Option<Box<Patch>>,
     failed: Option<Box<anyhow::Error>>,
 }
 impl Rack {
@@ -2211,6 +2214,7 @@ impl Rack {
             .into(),
             failed: None,
             ticks: 0,
+            made: (active && latency > 0).then(|| Box::new(patch.clone())),
             hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
             notes: NoteLog::new(volts::score::of(patch)),

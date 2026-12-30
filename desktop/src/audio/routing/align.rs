@@ -234,7 +234,7 @@ impl Router {
         }
         let direct = (0..self.nodes.len()).filter(|&i| self.direct(i) || self.port(i).is_some());
         let lead = direct.map(|i| output[i]).max().unwrap_or(0);
-        self.lead = lead.next_multiple_of(BLOCK).max(ahead);
+        self.lead = (lead.next_multiple_of(BLOCK) + self.spare).max(ahead);
         if self.lead == 0 && output.iter().all(|v| *v == 0) {
             return holds;
         }

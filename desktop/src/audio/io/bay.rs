@@ -33,6 +33,9 @@ use std::{
 /// speakers, a few blocks of the largest buffer, and the filters of a device
 /// that runs at another rate.
 pub const HEAD: usize = 8192;
+/// Frames that a mix with hardware is further behind than it has to be if it has
+/// plug-ins, so that these can take so much longer while it plays.
+pub const SPARE: usize = 4096;
 /// Longest delay that can be made up for, in frames of the timeline.
 pub const LATEST: usize = 48_000;
 /// Frames of the timeline that the queue to the speakers may hold.
