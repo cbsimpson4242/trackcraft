@@ -837,9 +837,9 @@ impl Studio {
         match k {
             Dial::Gain => {
                 let gain = |g: f32| {
-                    let now = 20. * g.max(1e-4).log10();
+                    let now = 20. * g.max(1e-4).xlog10();
                     let db = ((now + steps * 0.5) * 10.).round() / 10.;
-                    let gain = if db <= -72. { 0. } else { 10f32.powf(db / 20.) };
+                    let gain = if db <= -72. { 0. } else { 10f32.xpowf(db / 20.) };
                     gain.min(MAX_GAIN)
                 };
                 self.status = format!("Event gain {}", clip::decibels(gain(first()?.level.gain)));

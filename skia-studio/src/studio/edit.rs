@@ -259,11 +259,11 @@ impl Studio {
                 16 => c.level.shape.0 = c.level.shape.0.step(d),
                 17 => c.level.shape.1 = c.level.shape.1.step(d),
                 18 => {
-                    let db = 20. * c.level.gain.max(1e-4).log10() + d as f32;
+                    let db = 20. * c.level.gain.max(1e-4).xlog10() + d as f32;
                     c.level.gain = if db < -72. {
                         0.
                     } else {
-                        10f32.powf(db / 20.).min(session::level::MAX_GAIN)
+                        10f32.xpowf(db / 20.).min(session::level::MAX_GAIN)
                     };
                 }
                 19 => {

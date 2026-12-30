@@ -982,7 +982,7 @@ impl Studio {
             Picture::Response { range, .. } => {
                 let (low, high) = picture::RANGE;
                 (
-                    low * (high / low).powf(tx),
+                    low * (high / low).xpowf(tx),
                     range.0 + (range.1 - range.0) * ty,
                 )
             }

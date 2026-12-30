@@ -353,8 +353,8 @@ impl Studio {
         let m = &self.now.session.routing.master;
         let next = match param {
             Param::CueLevel => {
-                let db = 20. * m.cue.max(1e-4).log10() + by;
-                let gain = if db < -72. { 0. } else { 10f32.powf(db / 20.) };
+                let db = 20. * m.cue.max(1e-4).xlog10() + by;
+                let gain = if db < -72. { 0. } else { 10f32.xpowf(db / 20.) };
                 gain.min(2.) / 2.
             }
             _ => {

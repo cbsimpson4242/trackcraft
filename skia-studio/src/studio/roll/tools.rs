@@ -6,6 +6,7 @@
 //!
 //! Tools work on the selected notes, or on all of them if none are.
 use super::{fold::Fold, meters::Meters, *};
+use crate::audio::exact::Exact;
 use crate::session::{
     expression::{Lane, Point, LIFE},
     key::{self, Pull, STAMPS, VOICINGS},
@@ -1060,7 +1061,7 @@ impl Roll {
             let last = chord.len().max(2) as f64 - 1.;
             for (k, &i) in chord.iter().enumerate() {
                 let k = if down { chord.len() - 1 - k } else { k } as f64;
-                let share = (k / last).powf(2f64.powf(bend / 50.));
+                let share = (k / last).xpowf(2f64.xpowf(bend / 50.));
                 let n = self.notes[i];
                 let by = ((time * share).round() as u32).min(n.len.saturating_sub(SHORTEST));
                 out.push((

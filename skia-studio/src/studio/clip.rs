@@ -1300,9 +1300,9 @@ impl Studio {
         match k {
             Knob::Gain => {
                 // Steps of half a decibel, from a floor that means silence.
-                let now = 20. * base.level.gain.max(1e-4).log10();
+                let now = 20. * base.level.gain.max(1e-4).xlog10();
                 let db = ((now + steps * 0.5) * 10.).round() / 10.;
-                let gain = if db <= -72. { 0. } else { 10f32.powf(db / 20.) };
+                let gain = if db <= -72. { 0. } else { 10f32.xpowf(db / 20.) };
                 self.wave_edit(|c| c.level.gain = gain.min(MAX_GAIN));
                 self.status = format!("Clip gain {}", decibels(gain.min(MAX_GAIN)));
             }
@@ -2170,7 +2170,7 @@ impl Studio {
                 let p = *points.get(i).context("Select a point")?;
                 let v = if self.wave.lane == Lane::Gain {
                     let db = d as f32 * if fine { 0.1 } else { 1. };
-                    let v = p.1.max(0.004) * 10f32.powf(db / 20.);
+                    let v = p.1.max(0.004) * 10f32.xpowf(db / 20.);
                     if v <= 0.004 {
                         0.
                     } else {

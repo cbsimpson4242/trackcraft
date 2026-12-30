@@ -230,7 +230,7 @@ fn gain(text: &str, most: f64) -> Result<f64> {
     let (n, unit) = number(text)?;
     let g = match unit.as_str() {
         "%" => n / 100.,
-        "" | "db" => 10f64.powf(n / 20.),
+        "" | "db" => 10f64.xpowf(n / 20.),
         _ => anyhow::bail!("Type a level such as -6 dB"),
     };
     Ok(g.clamp(0., most))
@@ -1460,11 +1460,11 @@ impl Studio {
                 Change::Set(t) => gain(t, most)?,
                 Change::Step(d, fine) => {
                     let step = if *fine { 0.1 } else { 1. };
-                    let db = 20. * now.max(1e-4).log10() + *d as f64 * step;
+                    let db = 20. * now.max(1e-4).xlog10() + *d as f64 * step;
                     if db < -72. {
                         0.
                     } else {
-                        10f64.powf(db / 20.).min(most)
+                        10f64.xpowf(db / 20.).min(most)
                     }
                 }
             })
@@ -1649,7 +1649,7 @@ impl Studio {
                         Change::Step(n, fine) => {
                             let n = *n as f64 * if *fine { 0.1 } else { 1. };
                             match d.fx {
-                                Fx::Filter => d.amount * 2f64.powf(n / 12.),
+                                Fx::Filter => d.amount * 2f64.xpowf(n / 12.),
                                 Fx::Drive => d.amount + n,
                                 _ => d.amount + n * 0.0625,
                             }

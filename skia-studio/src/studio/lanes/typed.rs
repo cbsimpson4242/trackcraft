@@ -94,7 +94,7 @@ pub(super) fn parse(scale: &Scale, text: &str) -> Option<f32> {
     let exact = [
         want,
         want / 100.,
-        10f64.powf(want / 20.),
+        10f64.xpowf(want / 20.),
         want * 1000.,
         want / 1000.,
         (want + 100.) / 200.,
