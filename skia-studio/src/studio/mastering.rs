@@ -958,7 +958,8 @@ mod tests {
         }
         assert_eq!(value(&a, 22), "Not exactly");
         a.mastering_tool(22, 1)?;
-        assert!(a.status.starts_with("Limiter on Whole"), "{}", a.status);
+        let why = "Not exactly the mix: Limiter on Whole works on each type alone";
+        assert!(a.status.starts_with(why), "{}", a.status);
         a.mastering_launch(Work::Types, dir.path().join("b.types"))?;
         finish(&mut a)?;
         assert!(a.status.contains("dBFS away from the mix"), "{}", a.status);
