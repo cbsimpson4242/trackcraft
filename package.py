@@ -3,10 +3,13 @@
 import base64
 import json
 from pathlib import Path
+import sys
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root/'tools'))
+from sources import forgotten, sources
 out = root / 'dist'
 out.mkdir(exist_ok=True)
 icon = json.loads((root/'t3.json').read_text())['iconPath']
@@ -29,14 +32,9 @@ for name, marker, tag in [
 html = html.replace('<html lang="en">', '<html lang="en">\n<!-- TrackCraft contributors, GPL-3.0-or-later. License included below. -->')
 html += '\n<!--\n' + (root/'LICENSE').read_text().replace('-->', '-- >') + '\n-->\n'
 (out/'TrackCraft.html').write_text(html)
-include = ['index.html','style.css','engine.js','ui.js','LICENSE','README.md','package.py',
-           'trackcraft','install-linux','.gitignore','t3.json',icon,'CONTRIBUTING.md']
-for folder in ['docs','tests','tools','bridge','native','desktop','skia-studio','.github']:
-    for path in (root/folder).rglob('*'):
-        if not path.is_file() or path.is_symlink() or {'target','__pycache__'}.intersection(path.parts):
-            continue
-        if path.suffix in ('.md','.c','.h','.cpp','.rs','.mjs','.js','.sh','.py','.toml','.lock','.yaml','.yml','.ttl','.json','.nml') or path.name in ('build-link','deck-engine','.gitignore'):
-            include.append(str(path.relative_to(root)))
+include = sources(root)
+if new := forgotten(root):
+    print('Not packaged, because git does not track them:', ', '.join(new))
 with ZipFile(out/'TrackCraft-linux-source.zip','w',compression=ZIP_DEFLATED) as release:
     for name in sorted(set(include)):
         release.write(root/name,'TrackCraft/'+name)

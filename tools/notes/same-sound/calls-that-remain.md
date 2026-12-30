@@ -1,0 +1,114 @@
+Calls of the system maths library that remain (desktop/src, native/src), file, why, line:function
+
+- desktop/src/audio/audition.rs (5, Heard): 30:powf, 53:ln_1p, 53:exp_m1, 133:powf, 168:sin
+- desktop/src/audio/automation.rs (10, Heard): 100:exp2, 254:log2, 255:log2, 595:ln, 595:ln, 596:cbrt, 614:powf, 655:log10, 3632:sin, 3700:powf
+- desktop/src/audio/click.rs (1, Heard): 56:sin
+- desktop/src/audio/handover.rs (1, Heard): 117:cos
+- desktop/src/audio/instruments.rs (1, Heard): 885:tanh
+- desktop/src/audio/instruments/analog.rs (11, Heard): 138:exp, 159:sin, 195:powf, 205:cos, 209:exp, 210:powf, 342:sin, 668:exp2, 678:exp2, 702:exp2, 956:exp2
+- desktop/src/audio/instruments/bins.rs (6, Heard): 47:cos, 305:log2, 306:exp2, 412:atan2, 419:sin, 419:cos
+- desktop/src/audio/instruments/character.rs (4, Heard): 45:ln_1p, 46:ln_1p, 48:exp_m1, 68:cos
+- desktop/src/audio/instruments/deeper.rs (5, Heard): 134:exp2, 242:exp2, 244:exp2, 254:exp2, 260:exp2
+- desktop/src/audio/instruments/drums.rs (11, Heard): 225:exp2, 378:powf, 378:exp2, 404:exp, 428:exp2, 445:exp2, 464:exp2, 480:exp2, 533:exp, 567:exp2, 584:exp
+- desktop/src/audio/instruments/dsp.rs (22, Heard): 32:exp2, 67:exp2, 71:log2, 192:sin, 199:sin, 313:tan, 329:powf, 338:tan, 343:hypot, 407:exp2, 527:exp_m1, 527:exp_m1, 531:powf, 539:exp, 540:exp, 555:exp, 556:exp, 601:exp, 603:exp, 687:exp, 732:sin, 830:exp
+- desktop/src/audio/instruments/motion.rs (5, Heard): 252:sin, 253:cos, 712:exp2, 811:exp2, 829:powf
+- desktop/src/audio/instruments/operators.rs (6, Heard): 234:log2, 367:exp2, 384:exp2, 392:exp, 417:exp2, 481:cos
+- desktop/src/audio/instruments/organ.rs (2, Heard): 129:powf, 261:exp2
+- desktop/src/audio/instruments/params.rs (6, Heard): 141:cbrt, 142:ln, 142:ln, 153:powf, 189:exp2, 429:powf
+- desktop/src/audio/instruments/partials.rs (4, Heard): 52:exp2, 71:powf, 73:log2, 75:exp2
+- desktop/src/audio/instruments/parts/draw.rs (1, Shown): 36:log2
+- desktop/src/audio/instruments/percussion.rs (18, Heard): 142:exp, 148:sin_cos, 229:powf, 324:exp2, 326:exp2, 341:powf, 346:exp, 392:exp, 423:exp, 425:exp2, 456:exp2, 511:exp2, 543:exp2, 627:exp, 673:exp, 715:exp2, 752:exp, 796:exp2
+- desktop/src/audio/instruments/pictures.rs (1, Shown): 117:exp2
+- desktop/src/audio/instruments/sampler.rs (6, Heard): 407:sin, 408:cos, 805:exp2, 1116:exp2, 1144:exp2, 1203:powf
+- desktop/src/audio/instruments/single.rs (1, Heard): 143:exp2
+- desktop/src/audio/io/wiring.rs (1, Heard): 72:powf
+- desktop/src/audio/levels.rs (3, Shown): 102:log10, 120:exp, 178:log10
+- desktop/src/audio/load.rs (1, Shown): 127:exp
+- desktop/src/audio/master.rs (1, Heard): 81:sin_cos
+- desktop/src/audio/mastering.rs (1, Heard): 261:powf
+- desktop/src/audio/mastering/flac.rs (4, Decided): 134:sin, 316:cos, 350:log2, 361:log2
+- desktop/src/audio/modular/dsp.rs (19, Heard): 17:powf, 94:powf, 162:sin, 162:atan2, 162:cos, 211:sin_cos, 497:exp, 518:powf, 521:sin, 552:cos, 556:cos, 559:sin, 560:cos, 560:sin, 571:tan, 572:powf, 583:sin, 585:cos, 588:powf
+- desktop/src/audio/modular/engine.rs (1, Heard): 70:exp
+- desktop/src/audio/modular/legacy.rs (15, Heard): 93:ln, 93:ln, 102:powf, 906:powf, 910:exp, 1131:exp2, 1137:sin, 1174:exp2, 1185:sin, 1229:exp2, 1230:tan, 1231:exp2, 1279:tanh, 1281:sin, 1295:exp2
+- desktop/src/audio/modular/run.rs (20, Heard): 804:exp, 805:exp, 1438:powf, 1567:powf, 1862:atan, 1999:exp2, 2139:powf, 2165:log2, 2215:powf, 2217:log2, 2439:exp2, 2445:sin, 2488:exp2, 2502:sin, 2556:exp2, 2557:tan, 2558:exp2, 2606:tanh, 2608:sin, 2629:exp2
+- desktop/src/audio/modular/run/filters.rs (3, Heard): 137:atan2, 245:atan, 366:log2
+- desktop/src/audio/modular/run/guides.rs (1, Heard): 80:powf
+- desktop/src/audio/modular/run/shapers.rs (4, Heard): 19:ln, 45:powf, 53:atan, 140:log2
+- desktop/src/audio/modular/run/signals.rs (5, Heard): 30:powf, 178:powf, 241:powf, 250:log2, 250:log2
+- desktop/src/audio/modular/run/sums.rs (10, Heard): 12:log2, 16:log2, 81:log2, 81:log2, 219:log2, 240:log2, 302:log2, 304:log2, 319:cbrt, 322:powf
+- desktop/src/audio/modular/run/waves.rs (1, Heard): 360:log2
+- desktop/src/audio/modular/spec.rs (3, Heard): 59:ln, 59:ln, 68:powf
+- desktop/src/audio/modular/tap.rs (3, Shown): 148:cos, 151:hypot, 151:log10
+- desktop/src/audio/modulation/kernel.rs (5, Heard): 46:exp_m1, 146:sin, 391:exp, 433:exp, 551:powf
+- desktop/src/audio/modulation/kernel/later.rs (8, Heard): 144:sin, 156:sin, 156:sin, 158:sin, 410:exp, 615:powf, 617:exp, 905:exp2
+- desktop/src/audio/rate.rs (1, Heard): 90:sin
+- desktop/src/audio/resample.rs (1, Heard): 101:sin
+- desktop/src/audio/rig.rs (2, Heard): 313:powf, 603:powf
+- desktop/src/audio/rig/replace.rs (4, Heard): 109:exp, 110:exp, 118:powf, 171:log10
+- desktop/src/audio/routing.rs (4, Heard): 906:exp, 934:log10, 940:powf, 1666:exp
+- desktop/src/audio/sound.rs (11, Heard): 242:ln, 242:ln, 251:powf, 771:sin, 1277:powf, 1281:exp, 1302:tan, 1317:powf, 1322:powf, 1850:tanh, 1869:log10
+- desktop/src/audio/sound/bands.rs (2, Heard): 101:tanh, 110:tan
+- desktop/src/audio/sound/blur.rs (2, Heard): 140:log10, 151:log10
+- desktop/src/audio/sound/catalog.rs (1, Decided): 460:ln
+- desktop/src/audio/sound/clipper.rs (4, Heard): 48:log10, 60:tanh, 137:powf, 164:log10
+- desktop/src/audio/sound/contour.rs (7, Heard): 55:powf, 59:ln, 59:ln, 92:exp, 108:ln, 108:ln, 117:log2
+- desktop/src/audio/sound/dynamics.rs (9, Heard): 80:powf, 327:log10, 648:tan, 665:log10, 668:log10, 856:log10, 931:sin, 941:sin, 1116:log10
+- desktop/src/audio/sound/echoes.rs (8, Heard): 487:sin, 627:exp2, 688:powf, 689:cos, 695:sin, 695:atan2, 695:cos, 696:powf
+- desktop/src/audio/sound/echoes/heads.rs (1, Heard): 249:tanh
+- desktop/src/audio/sound/eq.rs (4, Heard): 282:log10, 287:log10, 299:powf, 306:log10
+- desktop/src/audio/sound/fft.rs (3, Heard): 33:cos, 34:sin, 94:cos
+- desktop/src/audio/sound/filters.rs (18, Heard): 157:sin, 177:exp2, 358:atan, 417:exp2, 421:exp2, 438:exp2, 462:cos, 462:sin, 470:hypot, 471:hypot, 472:log10, 477:powf, 565:tanh, 655:tan, 681:tan, 705:powf, 716:hypot, 716:log10
+- desktop/src/audio/sound/fx.rs (17, Heard): 42:ln, 301:tan, 303:powf, 313:sin, 315:cos, 318:powf, 400:sin, 468:exp2, 579:exp2, 580:tan, 600:tanh, 600:tanh, 642:sin_cos, 651:exp2, 673:sin_cos, 689:sin, 703:log10
+- desktop/src/audio/sound/fx/crush.rs (4, Heard): 30:tanh, 37:exp2, 96:exp2, 137:log10
+- desktop/src/audio/sound/fx/shift.rs (1, Heard): 95:sin_cos
+- desktop/src/audio/sound/fx/swirl.rs (17, Heard): 55:sin, 63:cos, 66:sin, 67:sin, 128:tan, 186:sin, 206:sin_cos, 234:sin, 254:exp, 278:exp2, 279:exp2, 338:exp2, 341:tanh, 380:ln, 380:ln, 381:exp, 382:sin_cos
+- desktop/src/audio/sound/hosted.rs (1, Heard): 30:powf
+- desktop/src/audio/sound/impulse.rs (13, Heard): 290:exp2, 300:exp2, 305:powf, 321:cos, 341:sin, 419:powf, 420:exp, 423:exp, 424:exp, 431:exp, 461:exp, 461:exp, 501:exp
+- desktop/src/audio/sound/kit.rs (24, Heard): 46:exp, 297:powf, 301:tan, 301:ln, 303:tan, 305:tan, 309:ln, 317:exp, 328:ln, 389:exp, 398:powf, 406:powf, 427:powf, 434:tan, 443:powf, 485:tan, 490:tan, 495:tan, 506:tan, 511:tan, 517:tan, 557:sin, 585:powf, 593:sin
+- desktop/src/audio/sound/nest.rs (2, Heard): 605:cos, 605:sin
+- desktop/src/audio/sound/over.rs (5, Heard): 20:tan, 22:powf, 32:sin, 34:cos, 37:powf
+- desktop/src/audio/sound/passive.rs (4, Heard): 42:ln, 45:powf, 52:powf, 83:log10
+- desktop/src/audio/sound/picture.rs (36, Shown): 69:powf, 84:tan, 89:hypot, 89:hypot, 89:log10, 128:sin, 175:tan, 177:tan, 179:hypot, 179:hypot, 179:log10, 196:tanh, 196:log10, 198:tan, 201:log10, 231:log2, 234:log10, 253:powf, 255:log10, 297:tanh, 302:log10, 338:log10, 357:log10, 403:tanh, 403:tanh, 427:exp, 429:exp, 449:exp2, 468:log10, 487:hypot, 487:log10, 721:sin_cos, 754:powf, 754:sin, 755:sin, 814:log10
+- desktop/src/audio/sound/pitch.rs (9, Heard): 35:cos, 35:sin, 156:log2, 243:log2, 252:exp2, 259:cos, 261:cos, 262:sin, 264:atan2
+- desktop/src/audio/sound/place.rs (1, Heard): 145:sin_cos
+- desktop/src/audio/sound/rotary.rs (2, Heard): 93:tanh, 113:cos
+- desktop/src/audio/sound/space.rs (7, Heard): 121:cos, 121:sin, 180:exp, 194:exp, 195:exp, 202:cos, 202:sin
+- desktop/src/audio/sound/spectral.rs (28, Heard): 240:log2, 389:log2, 403:powf, 463:exp, 467:log2, 468:log10, 480:exp, 484:log2, 485:log10, 521:powf, 521:powf, 548:log2, 562:log2, 564:log2, 617:log2, 740:exp, 744:sin, 754:atan2, 775:sin_cos, 807:sin_cos, 873:exp2, 879:hypot, 879:hypot, 880:hypot, 882:atan2, 936:sin_cos, 946:exp, 985:ln
+- desktop/src/audio/sound/tones.rs (2, Heard): 28:powf, 48:log10
+- desktop/src/audio/sound/tools.rs (2, Heard): 198:powf, 222:sin
+- desktop/src/audio/sound/tracker.rs (4, Heard): 41:sin, 106:log2, 165:exp2, 191:exp2
+- desktop/src/audio/sound/view.rs (3, Shown): 62:exp, 63:powf, 103:log10
+- desktop/src/audio/sound/vocoder.rs (5, Heard): 30:powf, 52:tan, 136:powf, 138:exp2, 149:exp2
+- desktop/src/audio/steer.rs (1, Heard): 44:sin
+- desktop/src/audio/wavetable.rs (2, Heard): 201:sin, 202:cos
+- desktop/src/audio/wavetable/cut.rs (7, Decided): 74:cos, 85:sin_cos, 86:sin_cos, 98:hypot, 105:sin_cos, 118:atan2, 121:sin_cos
+- desktop/src/session.rs (8, Decided): 702:exp, 702:sin, 703:exp, 706:sin, 706:exp, 710:sin, 713:exp, 719:exp
+- desktop/src/session/analysis.rs (15, Decided): 28:exp2, 31:log2, 132:sin_cos, 135:cos, 140:atan2, 140:hypot, 210:log2, 213:ln, 217:exp, 219:log2, 265:log10, 429:log2, 429:exp, 431:log2, 432:exp
+- desktop/src/session/decode/aiff.rs (1, Decided): 19:exp2
+- desktop/src/session/events/shape.rs (2, Decided): 158:powf, 165:powf
+- desktop/src/session/expression.rs (2, Heard): 89:log10, 140:exp2
+- desktop/src/session/interchange/dawproject/read.rs (2, Decided): 57:log10, 64:powf
+- desktop/src/session/interchange/folder.rs (1, Decided): 167:log10
+- desktop/src/session/interchange/multisample/sf2.rs (3, Decided): 292:exp2, 528:powf, 532:exp2
+- desktop/src/session/interchange/multisample/sfz.rs (1, Decided): 331:log10
+- desktop/src/session/interchange/song.rs (1, Decided): 880:exp2
+- desktop/src/session/lanes/draw.rs (2, Decided): 183:sin, 188:log2
+- desktop/src/session/launcher.rs (1, Heard): 265:sin_cos
+- desktop/src/session/level.rs (4, Heard): 48:sin, 49:exp, 49:exp, 50:cos
+- desktop/src/session/notefx.rs (5, Heard): 250:powf, 250:powf, 342:cos, 1401:powf, 1401:powf
+- desktop/src/session/notefx/hits.rs (4, Heard): 85:powf, 104:cos, 104:sin, 174:hypot
+- desktop/src/session/notefx/shade.rs (3, Heard): 37:powf, 37:powf, 59:powf
+- desktop/src/session/notefx/tuning.rs (4, Heard): 89:log2, 97:log2, 100:log2, 180:log2
+- desktop/src/session/onsets.rs (7, Decided): 76:cos, 137:log10, 237:ln, 381:powf, 471:log2, 471:exp, 501:ln
+- desktop/src/session/pitches.rs (3, Decided): 70:log2, 108:sin_cos, 111:atan2
+- desktop/src/session/rig/edits.rs (1, Decided): 360:log10
+- desktop/src/session/sequence.rs (17, Heard): 578:powf, 616:exp, 616:sin, 617:sin, 617:exp, 622:powf, 623:exp, 623:sin, 648:powf, 651:powf, 652:powf, 713:powf, 740:powf, 749:tanh, 809:exp2, 925:exp, 938:sin
+- desktop/src/session/sequence/live.rs (3, Heard): 164:exp2, 270:exp2, 334:exp2
+- desktop/src/session/stretch.rs (21, Heard): 212:sin, 213:cos, 213:cos, 257:log2, 261:powf, 288:cos, 289:sin, 387:cos, 502:ln, 527:cos, 548:exp, 663:cos, 663:sin, 706:atan2, 720:sin_cos, 829:powf, 960:powf, 1029:cos, 1214:powf, 1387:cos, 1482:powf
+- desktop/src/session/studio.rs (3, Heard): 178:sin, 194:powf, 206:tanh
+- desktop/src/session/takes.rs (1, Heard): 1043:sin_cos
+- desktop/src/session/tempo.rs (2, Heard): 319:exp_m1, 356:ln_1p
+- native/src/dsp.rs (19, Heard): 60:sin, 162:tanh, 170:tanh, 173:tanh, 184:sin, 184:powf, 185:cos, 289:cos, 289:sin, 294:cos, 294:sin, 297:cos, 297:sin, 340:log10, 348:tan, 349:powf, 350:powf, 357:tan, 484:sin
+- native/src/render.rs (3, Heard): 126:powf, 132:log, 144:log
+- native/src/room.rs (1, Heard): 23:sin_cos
+- native/src/util.rs (2, Heard): 369:powf, 376:log10

@@ -1,0 +1,100 @@
+Two sets of runs, old against new, best time of each. The devices whose code did not change
+show how far the measurement itself is off: up to 8%.
+
+First set, 3 rounds:
+Saturator Curve 4              1.427% ->   1.268% of a core   -11.1%
+Amp Model 2                    2.579% ->   2.466% of a core    -4.4%
+default Split                  0.059% ->   0.057% of a core    -4.2%
+Folder Shape 2                 2.430% ->   2.338% of a core    -3.8%
+Folder Shape 0                 2.284% ->   2.200% of a core    -3.7%
+default Folder                 2.297% ->   2.216% of a core    -3.5%
+Amp Model 3                    2.553% ->   2.485% of a core    -2.7%
+Saturator Levels Two           1.868% ->   1.818% of a core    -2.6%
+default Offset                 0.058% ->   0.057% of a core    -2.1%
+Saturator Curve 3              0.898% ->   0.897% of a core    -0.1%
+Saturator Curve 5              0.987% ->   0.988% of a core    +0.2%
+Saturator Curve 2              1.549% ->   1.569% of a core    +1.3%
+Folder Shape 1                 2.684% ->   2.731% of a core    +1.7%
+default FX layers              0.039% ->   0.040% of a core    +2.1%
+Amp Cabinet 4                  2.036% ->   2.078% of a core    +2.1%
+default Comp                   0.142% ->   0.145% of a core    +2.1%
+Amp Cabinet 5                  2.035% ->   2.079% of a core    +2.1%
+default Emphasis               0.095% ->   0.097% of a core    +2.2%
+default Saturator              1.107% ->   1.132% of a core    +2.3%
+Amp Cabinet 2                  2.029% ->   2.075% of a core    +2.3%
+Saturator Curve 1              1.145% ->   1.173% of a core    +2.4%
+Amp Model 1                    2.024% ->   2.074% of a core    +2.5%
+Amp Cabinet 0                  1.683% ->   1.725% of a core    +2.5%
+Amp Cabinet 1                  2.033% ->   2.083% of a core    +2.5%
+Amp Model 0                    2.027% ->   2.077% of a core    +2.5%
+default Three-way              0.380% ->   0.390% of a core    +2.5%
+default Hit/tone               1.698% ->   1.742% of a core    +2.5%
+default Expander               0.252% ->   0.259% of a core    +2.8%
+default Scope                  0.037% ->   0.038% of a core    +3.0%
+Amp Cabinet 3                  2.024% ->   2.087% of a core    +3.1%
+default Two-way                0.237% ->   0.244% of a core    +3.1%
+default Spectrum               0.037% ->   0.038% of a core    +3.3%
+default Tuner                  0.055% ->   0.057% of a core    +3.3%
+default Nudge                  0.060% ->   0.062% of a core    +3.3%
+default Gain                   0.042% ->   0.043% of a core    +3.4%
+default FX select              0.038% ->   0.039% of a core    +3.4%
+default Tilt EQ                0.083% ->   0.086% of a core    +3.5%
+default Freeze                 1.188% ->   1.236% of a core    +4.0%
+default Pitch+                 2.630% ->   2.741% of a core    +4.2%
+default Loudness               0.691% ->   0.725% of a core    +5.0%
+default Harmonic               0.647% ->   0.679% of a core    +5.0%
+default Amp                    2.021% ->   2.140% of a core    +5.8%
+default FFT bands              0.832% ->   0.886% of a core    +6.4%
+default Contour                0.374% ->   0.403% of a core    +7.7%
+default Pitch osc              1.004% ->   1.085% of a core    +8.0%
+median of all 98 devices and curves 1.19 %
+
+Second set, rounds in turn:
+Saturator Curve 4              1.474% ->   1.335% of a core    -9.4%
+Amp Model 3                    2.672% ->   2.506% of a core    -6.2%
+default Split                  0.061% ->   0.057% of a core    -6.1%
+Saturator Levels Two           1.961% ->   1.848% of a core    -5.8%
+default Folder                 2.345% ->   2.244% of a core    -4.3%
+default EQ                     0.101% ->   0.097% of a core    -3.7%
+Amp Model 2                    2.638% ->   2.553% of a core    -3.2%
+default Echo                   0.412% ->   0.400% of a core    -2.9%
+default Flanger                0.301% ->   0.293% of a core    -2.9%
+default Receiver               0.043% ->   0.042% of a core    -2.8%
+default Band-pass              0.069% ->   0.067% of a core    -2.8%
+default Low-pass               0.069% ->   0.067% of a core    -2.8%
+default Stereo                 0.194% ->   0.188% of a core    -2.7%
+default Drive                  0.096% ->   0.094% of a core    -2.7%
+Folder Shape 0                 2.349% ->   2.287% of a core    -2.6%
+default Broad EQ               0.167% ->   0.162% of a core    -2.6%
+default Comb                   0.230% ->   0.224% of a core    -2.6%
+default Chorus                 0.735% ->   0.717% of a core    -2.4%
+default Phaser                 0.608% ->   0.593% of a core    -2.4%
+default M/S split              0.040% ->   0.039% of a core    -2.3%
+default Two-way                0.250% ->   0.244% of a core    -2.2%
+default True peak              0.849% ->   0.830% of a core    -2.2%
+default Reverb+                1.896% ->   1.854% of a core    -2.2%
+default Delay+                 0.572% ->   0.561% of a core    -2.0%
+Folder Shape 2                 2.462% ->   2.443% of a core    -0.7%
+Amp Cabinet 0                  1.753% ->   1.747% of a core    -0.3%
+Amp Cabinet 1                  2.112% ->   2.126% of a core    +0.6%
+Amp Cabinet 4                  2.111% ->   2.127% of a core    +0.8%
+Saturator Curve 3              0.927% ->   0.936% of a core    +1.0%
+Amp Cabinet 5                  2.111% ->   2.132% of a core    +1.0%
+Saturator Curve 5              1.015% ->   1.036% of a core    +2.0%
+default Pitch+                 2.706% ->   2.764% of a core    +2.1%
+default Emphasis               0.099% ->   0.101% of a core    +2.1%
+Amp Cabinet 3                  2.107% ->   2.152% of a core    +2.1%
+Saturator Curve 2              1.598% ->   1.636% of a core    +2.3%
+default Loudness               0.727% ->   0.745% of a core    +2.5%
+default Harmonic               0.669% ->   0.689% of a core    +3.1%
+default FFT bands              0.866% ->   0.895% of a core    +3.4%
+default Amp                    2.080% ->   2.153% of a core    +3.5%
+Amp Model 0                    2.089% ->   2.166% of a core    +3.7%
+default Contour                0.393% ->   0.407% of a core    +3.7%
+Amp Cabinet 2                  2.070% ->   2.160% of a core    +4.4%
+Saturator Curve 1              1.163% ->   1.219% of a core    +4.8%
+Amp Model 1                    2.073% ->   2.176% of a core    +5.0%
+Folder Shape 1                 2.713% ->   2.854% of a core    +5.2%
+default Tilt EQ                0.085% ->   0.090% of a core    +6.1%
+default Pitch osc              1.032% ->   1.105% of a core    +7.1%
+median of all 98 devices and curves -0.58 %

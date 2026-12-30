@@ -320,6 +320,9 @@ fn crash(root: &Path) -> Result<()> {
 
 #[test]
 fn unsaved_work_is_offered_after_a_crash_and_saves_to_its_own_file() -> Result<()> {
+    crate::studio::commands::tests::with_room(crash_and_recover)
+}
+fn crash_and_recover() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let file = root.join("Song.tcs");
