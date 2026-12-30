@@ -2,7 +2,7 @@
 //! Texts, frames, swaps, modules in cables, drawn curves and note patches.
 use super::*;
 use crate::{
-    audio::modular::{Region, Remark, POINTS},
+    audio::modular::{Region, Remark, FEW, POINTS},
     session::notefx::Kind as Effect,
 };
 
@@ -323,7 +323,40 @@ fn drawn_curves_have_points_to_take() {
         let out = d.c.key(&d.p, Key::Adjust(1, true), false).unwrap();
         d.take(out);
     }
-    assert_eq!(count(&d), POINTS as f32);
+    // The setting says as much as it can, and there are more behind it.
+    assert_eq!(count(&d), FEW as f32);
+    assert_eq!(d.p.nodes[0].points(), 36);
+    for _ in 0..30 {
+        let out = d.c.key(&d.p, Key::Adjust(1, true), false).unwrap();
+        d.take(out);
+    }
+    assert_eq!(d.p.nodes[0].points(), POINTS);
+    d.key(Key::Adjust(-1, true));
+    assert_eq!(d.p.nodes[0].points(), POINTS - 1);
+}
+#[test]
+fn an_envelope_holds_at_any_of_its_points() {
+    let mut p = Patch::default();
+    let mut n = Node::new(Kind::DrawnEnv);
+    crate::studio::patch::marks::repoint(&mut n, 40);
+    p.add(n).unwrap();
+    let mut d = Desk::new(p);
+    for (knob, end) in [(4u8, 40.), (5, 40.)] {
+        let more = beyond(Kind::DrawnEnv, knob).unwrap();
+        let all = |d: &Desk| d.p.nodes[0].params[knob as usize] + d.p.nodes[0].params[more];
+        d.c.focus = Some(0);
+        d.c.at = At::Knob(knob);
+        for _ in 0..60 {
+            d.key(Key::Adjust(1, true));
+        }
+        assert_eq!(all(&d), end);
+        assert_eq!(knob_text(&d.p.nodes[0], knob.into()), "40");
+        for _ in 0..30 {
+            d.key(Key::Adjust(-1, true));
+        }
+        assert_eq!(all(&d), end - 30.);
+        assert_eq!(d.p.nodes[0].params[more], 0.);
+    }
 }
 #[test]
 fn pads_follow_the_pointer_in_both_directions() {

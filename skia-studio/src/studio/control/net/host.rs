@@ -168,6 +168,8 @@ const KINDS: &[&str] = &[
     "Recording",
     "Take lanes",
     "Modulators",
+    "Drawn curves",
+    "Curve window",
     "Device graph",
     "Devices tab",
 ];
@@ -210,9 +212,13 @@ pub fn allowed(id: &str) -> bool {
         "track.new",
         "track.save-default",
     ];
+    // The pictures in the curve window are files of the library, chosen as in
+    // the browser. Enter uses the one with the focus.
+    let pictures = ["shape.choose", "board.add", "board.pictures", "board.sort"];
     kind && !matches!(c.run, commands::Run::Control(..))
         && !files.iter().any(|f| id.contains(f))
         && !blind.iter().any(|b| id.starts_with(b))
+        && !pictures.iter().any(|p| id.starts_with(p))
 }
 
 impl Net {

@@ -1755,10 +1755,17 @@ fn the_sync_page_says_what_each_port_is_sent_and_which_one_leads() -> Result<()>
     assert_eq!(value(&r, "Clock offset"), "-1 ms");
     assert!(r.sync.enabled());
     r.play()?;
-    r.run(24_000)?;
+    // A device takes ten milliseconds for a block, so the first one is heard
+    // before the next. A port that hears of the music later is told where it is
+    // instead of to start.
+    r.run(480)?;
+    r.run(23_520)?;
     r.pause()?;
     let bytes = r.back_from("tape");
-    assert!(bytes.contains(&0xf1) && bytes.contains(&0xfa) && !bytes.contains(&0xf8));
+    assert!(
+        bytes.contains(&0xf1) && bytes.contains(&0xfa) && !bytes.contains(&0xf8),
+        "{bytes:x?}"
+    );
     // A port that is sent to cannot lead, nor can any other by then.
     press(&mut r, "Direction", 1)?;
     assert_eq!(value(&r, "Direction"), "Following");

@@ -149,6 +149,12 @@ fn pitched_drum_voices_are_in_tune() {
         ("Alloy bell", &[(2, 0.)]),
         ("Struck tube", &[(4, 0.)]),
         ("Wood block", &[(1, 0.)]),
+        ("Ring rimshot", &[(0, 0.), (1, 0.), (4, 0.)]),
+        ("FM rimshot", &[(0, 0.), (4, 0.)]),
+        ("Struck cowbell", &[(1, 0.), (3, 0.)]),
+        ("FM cowbell", &[(0, 0.)]),
+        ("Bridge tom", &[(0, 0.), (1, 0.)]),
+        ("FM tom", &[(0, 0.), (1, 0.)]),
     ];
     for (name, knobs) in steady {
         let model = NAMES.iter().position(|n| n == name).unwrap();
@@ -320,5 +326,7 @@ fn a_tail_takes_no_longer_than_a_start() {
             assert!(!small && !hit.tiny(), "{} at tick {tick}", name);
         }
     }
-    assert!(percussion::ALONE.len() + 1 == NAMES.len());
+    assert!(percussion::ALONE.len() + percussion::LATER.len() == NAMES.len());
 }
+
+mod flavours;

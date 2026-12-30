@@ -18,10 +18,14 @@ pub mod curve;
 mod delays;
 mod filters;
 mod guides;
+mod newer;
 mod notes;
+mod player;
 mod shapers;
 mod signals;
+pub mod sixteen;
 mod sums;
+mod voices;
 mod waves;
 
 pub const MIDDLE_C: f32 = 261.625_58;
@@ -198,6 +202,7 @@ pub(super) enum Space {
     Choir(Choir),
     /// Waves made of a recording.
     Waves(std::sync::Arc<Vec<dsp::Bank>>),
+    Tuner(Box<super::tuner::Tuner>),
 }
 /// Most lines of a unison.
 pub const LINES_MOST: usize = 8;
@@ -244,6 +249,7 @@ impl Space {
                     Kind::LineIn | Kind::Recorder => REEL * 8,
                     Kind::TableScan if node.sample.is_some() => 6 << 20,
                     Kind::Delay => DELAY * 8,
+                    Kind::Tuner => 1 << 17,
                     Kind::Reverb => LINES.iter().sum::<usize>() * 4,
                     k => Self::tape(k) * slots * 8,
                 }
@@ -278,6 +284,7 @@ impl Space {
                 Some(s) => Self::Waves(waves::cut(s, 256 << node.params[4] as usize)),
                 None => Self::None,
             },
+            Kind::Tuner => Self::Tuner(Box::new(super::tuner::Tuner::new())),
             Kind::Delay => Self::Echo(Echo {
                 data: vec![[0.; 2]; DELAY * times + 2].into(),
                 at: 0,
@@ -321,6 +328,7 @@ impl Space {
             Self::Fast(f) => f.iter_mut().flatten().for_each(dsp::Rates::reset),
             Self::Choir(c) => (0..c.cells.len()).for_each(|i| c.clear(i)),
             Self::Waves(_) => {}
+            Self::Tuner(t) => t.reset(),
         }
     }
     /// Silence the line of one voice.
@@ -365,6 +373,7 @@ impl Space {
                 a.data[..b.used].copy_from_slice(&b.data[..b.used]);
                 (a.at, a.used, a.stamp) = (b.at, b.used, b.stamp);
             }
+            (Self::Tuner(a), Self::Tuner(b)) => a.copy(b),
             (Self::Fast(a), Self::Fast(b)) => {
                 for (a, b) in a.iter_mut().zip(b).take(slots) {
                     a.clone_from(b);
@@ -483,6 +492,10 @@ fn nearest(pitch: f32, root: f32, notes: u16) -> f32 {
     (best + root) / 12.
 }
 #[cfg(test)]
+pub(super) fn to_mask(kind: usize) -> u16 {
+    scale(kind)
+}
+#[cfg(test)]
 pub(super) fn to_scale(pitch: f32, root: f32, kind: usize) -> f32 {
     nearest(pitch, root, scale(kind))
 }
@@ -517,11 +530,13 @@ pub(super) struct Work<'a> {
     /// The wavetable of its own, if it has one.
     pub table: Option<&'a dsp::Table>,
     pub tonal: bool,
+    /// Where an oscillator goes back to.
+    pub home: f64,
 }
 impl Proc {
     /// Compute frames `io.a..io.b` for one voice.
     pub fn run(&mut self, io: &Io, out: &mut [Buf]) {
-        if self.kind.second() && self.kind.family() == Family::Io {
+        if self.kind.second() && self.kind.family() == Family::Io && !self.kind.third() {
             return self.talk(io, out);
         }
         let mut none = Space::None;
@@ -548,6 +563,7 @@ impl Proc {
             sample: self.sample.as_ref(),
             table: self.table.as_deref(),
             tonal: self.tonal,
+            home: 0.,
         };
         work.run(io, out);
     }
@@ -607,6 +623,7 @@ impl Work<'_> {
                 sample: None,
                 table: self.table,
                 tonal: false,
+                home: 0.,
             };
             let mut own = [[0.; N]; 2];
             work.run(&Io { slot: 0, ..*io }, &mut own);
@@ -689,7 +706,7 @@ impl Work<'_> {
         let bends = io.on & 6 != 0;
         for i in r.clone() {
             if resets && c.opened(io.x[3][0][i]) {
-                c.phase = 0.;
+                c.phase = self.home;
             }
             if bends {
                 inc[i] *= 1. + io.x[1][0][i];
@@ -790,6 +807,8 @@ struct Form {
     leave: f32,
     curves: [f32; 2],
     again: bool,
+    /// See `newer::bends`.
+    model: f32,
 }
 impl Cell {
     /// Begin a stretch of so many frames. The curve is an exponential that
@@ -808,6 +827,10 @@ impl Cell {
         self.d[3] = to;
         (self.n[0], self.n[1]) = (stage, n as i32);
     }
+    fn rise(&mut self, f: &Form) {
+        let (frames, curve) = newer::charge(f.model, self.d[0], f.rise, f.curves[0]);
+        self.go(RISE, 1., frames, curve);
+    }
     fn next(&mut self, f: &Form) {
         match self.n[0] {
             RISE if f.hold > 0. => {
@@ -815,7 +838,7 @@ impl Cell {
             }
             RISE | HOLD => self.go(FALL, f.stay.unwrap_or(0.), f.fall, f.curves[1]),
             FALL if f.stay.is_some() => self.n[0] = STAY,
-            FALL if f.again && self.gate => self.go(RISE, 1., f.rise, f.curves[0]),
+            FALL if f.again && self.gate => self.rise(f),
             _ => self.n[0] = IDLE,
         }
     }
@@ -839,7 +862,7 @@ impl Work<'_> {
         while i < io.b {
             let open = gates[i] > GATE;
             if open && !c.gate {
-                c.go(RISE, 1., f.rise, f.curves[0]);
+                c.rise(&f);
                 // It belongs to a note whose key is down.
                 c.attack = io.lane.open;
                 c.n[2] = 1;
@@ -1062,59 +1085,43 @@ impl Work<'_> {
         c.n[0] = at as i32;
     }
     fn vowel(&mut self, io: &Io, out: &mut [Buf]) {
-        /// Frequency, level in dB and width of four formants of a tenor.
-        const VOWELS: [[[f32; 3]; 4]; 5] = [
-            [
-                [650., 0., 80.],
-                [1080., -6., 90.],
-                [2650., -7., 120.],
-                [2900., -8., 130.],
-            ],
-            [
-                [400., 0., 70.],
-                [1700., -14., 80.],
-                [2600., -12., 100.],
-                [3200., -14., 120.],
-            ],
-            [
-                [290., 0., 40.],
-                [1870., -15., 90.],
-                [2800., -18., 100.],
-                [3250., -20., 120.],
-            ],
-            [
-                [400., 0., 40.],
-                [800., -10., 80.],
-                [2600., -12., 100.],
-                [2800., -12., 120.],
-            ],
-            [
-                [350., 0., 40.],
-                [600., -20., 60.],
-                [2700., -17., 100.],
-                [2900., -14., 120.],
-            ],
-        ];
+        let vowels = &voices::VOICES[self.p[3] as usize];
+        let wiring = self.p[4] as u8;
         let (c, p) = (&mut self.cells[io.slot], &self.p);
         for i in io.a..io.b {
             let vowel = (p[0] + io.x[1][0][i]).clamp(0., 4.);
             let shift = p[1] / 12. + io.x[2][0][i];
-            if c.moved([vowel, shift, p[2]]) {
+            if c.moved([vowel, shift, p[2] + 8. * p[3] + 64. * p[4]]) {
                 let n = (vowel as usize).min(3);
                 let t = vowel - n as f32;
                 for f in 0..4 {
                     let [hz, db, wide] = [0, 1, 2].map(|k| {
-                        let (a, b) = (VOWELS[n][f][k], VOWELS[n + 1][f][k]);
+                        let (a, b) = (vowels[n][f][k], vowels[n + 1][f][k]);
                         a + (b - a) * t
                     });
                     let g = warp((hz * exp2(shift)).clamp(20., 20000.) / io.rate);
                     let k = wide / hz * exp2(2. - 4. * p[2]);
                     c.k[f * 4..f * 4 + 3].copy_from_slice(&simper(g, k));
-                    c.k[f * 4 + 3] = k * amp(db);
+                    c.k[f * 4 + 3] = match wiring {
+                        0 => k * amp(db),
+                        // Each lifts its own part of what the last one left.
+                        1 => k * (amp((18. + db * 0.5).max(0.)) - 1.),
+                        _ if f % 2 == 1 => -k * amp(db),
+                        _ => k * amp(db),
+                    };
                 }
             }
             for ch in 0..io.chans {
                 let x = io.x[0][ch][i];
+                if wiring == 1 {
+                    let mut y = x * 0.25;
+                    for f in 0..4 {
+                        let a = &c.k[f * 4..f * 4 + 4];
+                        y += svf(&mut c.s[ch][f * 2..f * 2 + 2], y, a).0 * a[3];
+                    }
+                    out[ch][i] = y;
+                    continue;
+                }
                 let mut y = 0.;
                 for f in 0..4 {
                     let a = &c.k[f * 4..f * 4 + 4];
@@ -1261,6 +1268,9 @@ impl Work<'_> {
         if let Some(first) = self.kind.choir().filter(|&i| self.p[i] > 1.) {
             return self.choir(io, out, first);
         }
+        if self.kind.third() {
+            return self.third(io, out);
+        }
         if self.kind.second() {
             return self.second(io, out);
         }
@@ -1276,6 +1286,14 @@ impl Work<'_> {
             }
             Kind::Wavetable => {
                 let (n, at) = (self.p[4] as usize, self.p[5]);
+                let (way, from) = (self.p[10], self.p[11]);
+                if way > 0. || from > 0. {
+                    let first = io.x[0][0][io.a] + self.p[0] / 12. + self.p[1] / 1200.;
+                    let step = (MIDDLE_C / io.rate * exp2(first)).min(0.45);
+                    let seed = self.seed << 8 | io.slot as u64;
+                    newer::launch(&mut self.cells[io.slot], io, way, from, seed, step);
+                    self.home = from as f64;
+                }
                 let (own, how) = (self.table, dsp::Blend::of(self.p[9]));
                 let table = own.unwrap_or_else(|| dsp::table(n));
                 return self.oscillate(io, out, Tone::Table(table, how), at);
@@ -1294,7 +1312,9 @@ impl Work<'_> {
             }
             Kind::Ad | Kind::Ar | Kind::Adsr | Kind::Ahdsr => {
                 let p = &self.p;
-                let form = match self.kind {
+                // Where the model is, with the bias behind it.
+                let at = p.len() - 2;
+                let mut form = match self.kind {
                     Kind::Ad => Form {
                         rise: p[0],
                         hold: 0.,
@@ -1303,6 +1323,7 @@ impl Work<'_> {
                         leave: 0.,
                         curves: [p[2]; 2],
                         again: p[3] > 0.,
+                        model: p[at],
                     },
                     Kind::Ar => Form {
                         rise: p[0],
@@ -1312,6 +1333,7 @@ impl Work<'_> {
                         leave: p[1],
                         curves: [p[2]; 2],
                         again: false,
+                        model: p[at],
                     },
                     Kind::Adsr => Form {
                         rise: p[0],
@@ -1321,6 +1343,7 @@ impl Work<'_> {
                         leave: p[3],
                         curves: [p[4]; 2],
                         again: false,
+                        model: p[at],
                     },
                     _ => Form {
                         rise: p[0],
@@ -1330,9 +1353,18 @@ impl Work<'_> {
                         leave: p[4],
                         curves: [p[5], p[6]],
                         again: false,
+                        model: p[at],
                     },
                 };
-                return self.envelope(io, out, form);
+                form.curves = newer::bends(form.model, form.curves);
+                let bias = p[at + 1];
+                self.envelope(io, out, form);
+                if self.used & 4 != 0 && out.len() > 4 {
+                    for i in r {
+                        out[4][i] = out[0][i] + bias;
+                    }
+                }
+                return;
             }
             Kind::Svf => return self.multi(io, out),
             Kind::Ladder => return self.ladder(io, out),
@@ -1405,6 +1437,17 @@ impl Work<'_> {
             Kind::Sub => {
                 let mut inc = [0.; N];
                 steps(io, -12. * p[1], 0., &mut inc);
+                if p[4] > 0. {
+                    let mut y = [0.; N];
+                    let (saw, wave) = (dsp::saw(), p[4] as u8);
+                    for i in r {
+                        let t = c.phase as f32;
+                        let t = if t >= 1. { 0. } else { t };
+                        y[i] = newer::lower(wave, t, inc[i], saw.at(inc[i]));
+                        advance(&mut c.phase, inc[i]);
+                    }
+                    return level(io, out, &y, p[2], 1);
+                }
                 let bank = match p[0] as u8 {
                     0 => None,
                     1 => Some(dsp::triangle()),
@@ -1482,6 +1525,9 @@ impl Work<'_> {
                 let Some(s) = self.sample else {
                     return out.iter_mut().for_each(|o| o[r.clone()].fill(0.));
                 };
+                if p[8..11].iter().any(|x| *x > 0.) || s.zones().is_some() {
+                    return player::play(io, out, p, c, s);
+                }
                 let frames = s.frames() as f64;
                 let root = if p[7] == 0. { (p[0] - 60.) / 12. } else { 0. };
                 let tune = p[1] / 12. + p[2] / 1200. - root;
@@ -2713,6 +2759,7 @@ impl Work<'_> {
                 }
             }
             Kind::Compare => two(io, out, |a, b| if a > b { 1. } else { 0. }),
+            Kind::Output if p[1] > 0. => one(io, out, |x| newer::clipped(p[1], x * p[0])),
             _ => one(io, out, |x| x * p[0]),
         }
     }

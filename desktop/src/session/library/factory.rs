@@ -11,6 +11,7 @@ use super::{
     *,
 };
 use crate::audio::{
+    curves::built_in,
     instruments::{self, percussion},
     modular,
     modulation::{self, Home, Modulator},
@@ -34,6 +35,8 @@ pub enum Thing {
     NoteRow(usize),
     Patch(usize),
     Modulator(modulation::Kind),
+    /// A drawn curve.
+    Shape(usize),
 }
 const FROM: &str = "factory:";
 /// The words that tell a category, the first that fits.
@@ -94,12 +97,14 @@ impl Thing {
         out.extend((0..notefx::Chain::FACTORY.len()).map(Self::NoteRow));
         out.extend((0..modular::PRESETS.len()).map(Self::Patch));
         out.extend(modulation::Kind::ALL.map(Self::Modulator));
+        out.extend((0..built_in::all().len()).map(Self::Shape));
         out
     }
     /// Ready to be put into a project.
     pub fn content(self) -> Result<Content> {
         let mut rack = Rack::default();
         let kind = match self {
+            Self::Shape(i) => return Ok(Content::Shape(built_in::all()[i].drawing.clone())),
             Self::Module(kind, preset) => {
                 let mut m = sound::Module::new(kind);
                 if let Some(i) = preset {
@@ -187,6 +192,8 @@ impl Thing {
             Self::Patch(i) if modular::preset_is_notes(i) => Which::Notes(0),
             Self::Patch(_) => Which::Patch,
             Self::Modulator(_) => Which::Modulator(1),
+            // It is no part of one.
+            Self::Shape(_) => Which::All,
         }
     }
     /// A plain device, not a setting of one.
@@ -212,6 +219,7 @@ impl Thing {
             Self::Notes(_) => Kind::Notes,
             Self::Patch(_) => Kind::Patch,
             Self::Modulator(_) => Kind::Modulator,
+            Self::Shape(_) => Kind::Shape,
             Self::Row(_) | Self::NoteRow(_) => Kind::Chain,
         }
     }
@@ -231,6 +239,7 @@ impl Thing {
             Self::NoteRow(i) => notefx::Chain::FACTORY[i].into(),
             Self::Patch(i) => modular::PRESETS[i].into(),
             Self::Modulator(kind) => kind.name().into(),
+            Self::Shape(i) => built_in::all()[i].name.into(),
         }
     }
     /// Lasting, as the user's notes are kept under it.
@@ -248,6 +257,7 @@ impl Thing {
             Self::NoteRow(_) => "notes".into(),
             Self::Patch(_) => "patch".into(),
             Self::Modulator(kind) => return format!("{FROM}modulator:{kind:?}"),
+            Self::Shape(_) => "curve".into(),
         };
         format!("{FROM}{of}:{name}")
     }
@@ -315,6 +325,7 @@ impl Thing {
             Self::Patch(i) if modular::preset_is_notes(i) => "Creative",
             Self::Patch(i) if modular::preset_is_effect(i) => "Effect",
             Self::Patch(_) => told(&self.name()),
+            Self::Shape(i) => built_in::all()[i].category,
             Self::Modulator(kind) => {
                 use modulation::Kind as M;
                 match kind {
@@ -343,6 +354,9 @@ impl Thing {
             _ => String::new(),
         };
         let mut i = Item::new(self.id(), Origin::Factory(self), what, about);
+        if let Ok(Content::Shape(d)) = &content {
+            i.facts.picture = preset::content::picture(d);
+        }
         i.devices = content.map_or(vec![], |c| c.rack().map_or(vec![], |r| r.names()));
         i
     }

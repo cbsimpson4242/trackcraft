@@ -1150,6 +1150,10 @@ impl Studio {
                 self.release()?;
                 return self.more_secondary(part);
             }
+            Some(Action::Curves(part)) => {
+                self.release()?;
+                return self.curves_secondary(part, x, y);
+            }
             Some(Action::Help(_)) => return Ok(()),
             _ => return self.adjust_at(x, y, -1),
         };

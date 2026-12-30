@@ -896,7 +896,7 @@ A very short echo tuned to a pitch. It raises a whole row of overtones, so noise
 # device.Contour
 see: device.EqPlus, device.Spectrum
 A curve you draw over the spectrum, with 32 points from 20 Hz to 20 kHz. There are two curves, and a morph between them.
-Drag across the picture to draw. The bottom of the picture is silence, so you can also cut holes.
+Drag across the picture to draw. The bottom of the picture is silence, so you can also cut holes. The [panel.curves|curve window] loads curves from the library and saves them.
 = Mix
 = Morph: Goes from the first curve to the second.
 = Smooth: Rounds the curve. At zero it has steps.

@@ -129,6 +129,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     card(d, left, top, gw, high, &name);
     let tx = left + gw - 10.;
     let mut end = tx;
+    if m.kind == Kind::Contour {
+        end = curves::opener(d, v, tx, top + 3.) - 8.;
+    }
     if let Some(text) = reduction(shown).filter(|_| v.playing) {
         d.right(tx, top + 13., 11., &text, HOT);
         end -= d.measure(&text, 11.) + 12.;

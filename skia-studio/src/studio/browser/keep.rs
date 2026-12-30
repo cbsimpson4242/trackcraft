@@ -183,7 +183,7 @@ fn read_defaults(dir: &Path) -> Defaults {
 
 /// A path for a preset in the user's folder.
 pub(in crate::studio) fn path_for(folder: &Path, kind: Kind, name: &str) -> PathBuf {
-    let dir = folder.join(kind.name());
+    let dir = folder.join(kind.folder());
     dir.join(format!("{}.{}", lib::plain(name), preset::SUFFIX))
 }
 /// Write a preset, and keep what an older one of its name has that this
@@ -450,7 +450,13 @@ impl Studio {
     pub(in crate::studio) fn curve_save(&mut self) -> Result<()> {
         self.settle_save()?;
         let drawn = self.curve_drawn()?;
-        self.save_form(Content::Curve(drawn), "Curve".into())
+        self.save_form(Content::Curve(drawn), "Automation curve".into())
+    }
+
+    /// A curve of a modulator, a module or a device.
+    pub(in crate::studio) fn shape_save(&mut self, content: Content) -> Result<()> {
+        self.settle_save()?;
+        self.save_form(content, "Drawn curve".into())
     }
 
     // ------------------------------------------------------------- defaults

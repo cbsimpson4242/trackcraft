@@ -314,7 +314,14 @@ fn every_drum_voice_comes_back_on_another_pad() {
         p.dress(m, m);
         for k in 2..PAD_LEN {
             let i = instruments::pad_place(m, k);
-            if ![instruments::MODEL, instruments::MUTE, instruments::SOLO].contains(&k) {
+            if ![
+                instruments::MODEL,
+                instruments::LATER,
+                instruments::MUTE,
+                instruments::SOLO,
+            ]
+            .contains(&k)
+            {
                 p.put(i, Inst::Drums.layout().param(i).plain(chance(m * 40 + k)));
             }
         }

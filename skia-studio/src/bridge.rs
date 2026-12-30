@@ -5,8 +5,8 @@ use crate::{
         arrange, browser, clip,
         commands::Desk,
         controls::Sheet,
-        device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest, pace,
-        patch, piano, projects,
+        curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
+        pace, patch, piano, projects,
         roll::{self, Part},
         sampler, start, templates, windows,
     },
@@ -56,6 +56,8 @@ pub enum Action {
     Start(start::Part), // the page with all projects
     Stock(templates::Part), // the page with all templates
     Piano(piano::Part),
+    /// The window for drawn curves.
+    Curves(curves::Part),
     Tempo(pace::Part),
     /// What is around the panels where a program has several windows.
     Window(windows::Part),

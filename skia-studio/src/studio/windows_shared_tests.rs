@@ -898,3 +898,186 @@ fn sync_plugins_and_events_are_pages_of_their_window() -> Result<()> {
     }
     Ok(())
 }
+
+/// A modulator that draws a curve, on this track.
+fn mover(a: &mut Studio, track: usize) -> Result<()> {
+    use crate::audio::modulation::{Home, Kind, Modulator};
+    let l = &mut a.now.session.tracks[track].lane;
+    l.modulation.add(Modulator::new(Kind::Drawn, Home::Track))?;
+    a.tidy();
+    Ok(())
+}
+/// Open the curve window on the modulators page of a pane.
+fn curve(a: &mut Studio, w: usize, pane: usize, track: usize) -> Result<()> {
+    a.window_pane(w, pane);
+    a.now.track = track;
+    a.action(Action::Tab(Tab::Tools(modulation::PAGE)))?;
+    seen(a);
+    run(a, "shape.edit")?;
+    seen(a);
+    assert!(a.drawing(), "{}", a.status);
+    Ok(())
+}
+fn curves(a: &mut Studio) -> Vec<bool> {
+    having(a, |x| matches!(x, Action::Curves(_)))
+}
+/// The curve window is there wherever it is opened: in a window with several
+/// panes, on the tablet and on a small screen. It is drawn over the page, takes
+/// the pointer and the keys, and closes again.
+#[test]
+fn the_curve_window_is_drawn_and_used_in_every_profile() -> Result<()> {
+    use curves::{Key, Part};
+    for profile in PROFILES {
+        let mut a = wide(4)?;
+        mover(&mut a, 0)?;
+        a.windows_start(TWO.to_vec());
+        a.windows_use(profile)?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        let count = a.window_ids().len();
+        for w in 0..count {
+            for pane in 0..a.windows.list[w].panes.len() {
+                let what = format!("{profile}, window {w}, pane {pane}");
+                curve(&mut a, w, pane, 0).with_context(|| what.clone())?;
+                let mut want = vec![false; count];
+                want[a.windows.focus] = true;
+                let w = a.windows.focus;
+                assert_eq!(curves(&mut a), want, "{what}");
+                assert!(titles(&a)[w].ends_with("Curve window"), "{what}: {:?}", titles(&a));
+                // A point is dragged where it was drawn.
+                let shown = |a: &Studio| a.curves_shown().unwrap().0;
+                let was = shown(&a);
+                let hits = a.window_hits(w);
+                let canvas = hits.iter().rfind(|h| h.action == Action::Curves(Part::Canvas));
+                let frame = curves::Frame::of(*canvas.context(what.clone())?, was.low());
+                let p = was.points[0];
+                let (from, to) = (frame.spot(p.at, p.level), frame.spot(p.at, 0.3));
+                a.window_press(from.0, from.1)?;
+                let id = a.window_ids()[w];
+                a.window_motion(id, to.0, to.1);
+                a.window_release()?;
+                seen(&mut a);
+                assert!((shown(&a).points[0].level - 0.3).abs() < 0.13, "{what}");
+                assert!(shown(&a) != was, "{what}");
+                press(&mut a, w, "P")?;
+                seen(&mut a);
+                assert!(titles(&a)[w].ends_with("Pictures of curves"), "{what}");
+                tap(&mut a, w, Action::Curves(Part::Do(Key::Close)))?;
+                seen(&mut a);
+                assert!(!curves(&mut a).contains(&true) && !a.drawing(), "{what}");
+                a.action(Undo)?;
+            }
+        }
+    }
+    Ok(())
+}
+/// Every window has a curve of its own. An undo in one of them that takes the
+/// curve of the other away closes that.
+#[test]
+fn two_windows_show_two_curves() -> Result<()> {
+    use curves::Key;
+    let mut a = with_windows(3)?;
+    mover(&mut a, 0)?;
+    mover(&mut a, 1)?;
+    curve(&mut a, 0, 0, 0)?;
+    a.curves_key(Key::Time(2))?;
+    a.curves_key(Key::Side)?;
+    a.curves_key(Key::Category(2))?;
+    let of = |a: &Studio| {
+        let b = a.desk.board.as_ref().unwrap();
+        (b.goal, b.grid, b.sort, b.listing)
+    };
+    let first = of(&a);
+    curve(&mut a, 1, 1, 1)?;
+    a.curves_key(Key::Level(-1))?;
+    let second = of(&a);
+    assert!(first.0 != second.0 && first.1 != second.1 && first.2 != second.2);
+    assert_eq!(curves(&mut a)[..2], [true, true]);
+    let named = titles(&a);
+    assert!(named[0].ends_with("Pictures of curves"), "{named:?}");
+    assert!(named[1].ends_with("Curve window"), "{named:?}");
+    // The keys change the curve of their own window.
+    let lines = |a: &Studio| {
+        let all = a.now.session.tracks[..2].iter();
+        all.map(|t| format!("{:?}", t.lane.modulation.list)).collect::<Vec<_>>()
+    };
+    let was = lines(&a);
+    press(&mut a, 1, "Up")?;
+    assert!(lines(&a)[0] == was[0] && lines(&a)[1] != was[1]);
+    enter(&mut a, 0);
+    assert_eq!(of(&a), first);
+    // Closed in one, it stays in the other.
+    press(&mut a, 0, "Esc")?;
+    assert_eq!(curves(&mut a)[..2], [false, true]);
+    // What was chosen is still chosen when the next one opens there.
+    curve(&mut a, 0, 0, 0)?;
+    assert_eq!((of(&a).1, of(&a).2), (first.1, first.2));
+    // The modulator of the second one goes, by an edit in the first.
+    press(&mut a, 0, "Esc")?;
+    a.arrange_change("Remove", |s| {
+        s.tracks[1].lane.modulation.list.clear();
+        Ok(())
+    })?;
+    seen(&mut a);
+    assert_eq!(curves(&mut a)[..2], [false, false]);
+    enter(&mut a, 1);
+    assert!(!a.drawing());
+    Ok(())
+}
+/// The grid and the sort of pictures are kept with a window and its profile,
+/// also over the end of the program.
+#[test]
+fn a_profile_remembers_how_curves_are_drawn() -> Result<()> {
+    use curves::Key;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        mover(&mut a, 0)?;
+        a.load_settings(Some(file.clone()));
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    let of = |a: &Studio| {
+        let b = a.desk.board.as_ref().unwrap();
+        (b.grid, b.sort)
+    };
+    let mut a = start()?;
+    curve(&mut a, 0, 0, 0)?;
+    let plain = of(&a);
+    assert!(!std::fs::read_to_string(&file).unwrap_or_default().contains("sketch"));
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    curve(&mut a, 1, 1, 0)?;
+    a.curves_key(Key::Time(1))?;
+    a.curves_key(Key::Level(2))?;
+    a.curves_key(Key::Category(3))?;
+    let kept = of(&a);
+    assert!(kept.0 != plain.0 && kept.1 != plain.1);
+    // Another profile in between has its own.
+    a.windows_use("small")?;
+    seen(&mut a);
+    if !a.drawing() {
+        curve(&mut a, 0, 0, 0)?;
+    }
+    press(&mut a, 0, "Esc")?;
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    enter(&mut a, 1);
+    if !a.drawing() {
+        curve(&mut a, 1, 1, 0)?;
+    }
+    assert_eq!(of(&a), kept);
+    a.windows_keep();
+    drop(a);
+    let mut b = start()?;
+    // The curve itself belongs to a project and is not open again.
+    assert!(!curves(&mut b).contains(&true));
+    curve(&mut b, 1, 1, 0)?;
+    assert_eq!(of(&b), kept);
+    Ok(())
+}

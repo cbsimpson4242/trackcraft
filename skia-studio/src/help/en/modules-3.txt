@@ -181,6 +181,7 @@ A distortion you draw: the level that comes in is on the bottom edge, the level 
 = Smooth: Works at four times the rate, which removes false tones.
 = Mix
 = Points
+= More points: Points beyond the sixteen of the setting above, up to 64 in all.
 = # at
 = # level
 = # bend

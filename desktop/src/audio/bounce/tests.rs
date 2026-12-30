@@ -141,8 +141,11 @@ fn live(s: &Session, frames: u64) -> Result<Vec<f32>> {
 }
 /// The same samples. The way that live play takes from here to the output has a
 /// pan in the middle, whose far side is a cosine that misses zero by 6e-17. It
-/// shows only where the other channel is all there is.
+/// shows only where the other channel is all there is. Where a patch plays far
+/// beyond full scale it grows with that one, by as much for every pan it goes
+/// through: four of them make up `OTHER`.
 const LEAK: f32 = 1e-15;
+const OTHER: f32 = 2.5e-16;
 #[track_caller]
 fn equal(a: &[f32], b: &[f32], what: &str) {
     if let Some(why) = differs(a, b) {
@@ -153,15 +156,18 @@ fn differs(a: &[f32], b: &[f32]) -> Option<String> {
     if a.len() != b.len() {
         return Some(format!("{} samples and not {}", a.len(), b.len()));
     }
-    let other = |(a, b): (&f32, &f32)| a != b && (a - b).abs() > LEAK;
-    let n = a.iter().zip(b).position(other)?;
+    let leak = |n: usize| LEAK.max(b.get(n ^ 1).map_or(0., |x| x.abs() * OTHER));
+    let other = |n: &usize| a[*n] != b[*n] && (a[*n] - b[*n]).abs() > leak(*n);
+    let n = (0..a.len()).find(other)?;
     let worst = a.iter().zip(b).map(|(a, b)| (a - b).abs());
     let worst = worst.fold(0f32, f32::max);
     Some(format!(
-        "frame {} is {} and not {}, {worst} at most",
+        "frame {} is {} and not {}, beside {:?} and {:?}, {worst} at most",
         n / 2,
         a[n],
-        b[n]
+        b[n],
+        a.get(n ^ 1),
+        b.get(n ^ 1),
     ))
 }
 

@@ -198,10 +198,12 @@ fn every_part_of_every_module_can_be_hit() {
             }
             assert_eq!(find(d.on(0, -30., -20.)), Spot::Empty);
         }
-        // Knobs, steps and points together are all of its settings.
+        // Knobs, steps and points together are all of its settings. The knobs
+        // for a number of points go on with a setting of their own.
+        let on = (0..shape(kind).knobs.len() as u8).filter(|i| beyond(kind, *i).is_some());
         let rest = match kind.drawn() {
             _ if kind.sequence() => STEPS,
-            Some(_) => modular::POINTS * POINT,
+            Some(_) => modular::POINTS * POINT + 1 + on.count(),
             None => 0,
         };
         assert_eq!(shape(kind).knobs.len() + rest, kind.info().params.len());
@@ -557,13 +559,13 @@ fn a_patch_can_be_built_with_keys_alone() {
     // Tab passes every stop once and comes round.
     d.c.focus_on(&d.p, env, At::Body);
     let mut seen = vec![];
-    for _ in 0..9 {
+    for _ in 0..12 {
         seen.push(d.c.at);
         d.key(Key::Tab(1));
     }
     assert_eq!(d.c.at, At::Body);
     let want = [At::Body, At::In(0)].into_iter();
-    let want = want.chain((0..5).map(At::Knob)).chain((0..2).map(At::Out));
+    let want = want.chain((0..7).map(At::Knob)).chain((0..3).map(At::Out));
     assert_eq!(seen, want.collect::<Vec<_>>());
 }
 
@@ -858,6 +860,48 @@ fn canvas_keys_leave_transport_file_and_page_keys_alone() {
     assert_eq!(patch_key(K::RETURN, shift, true), Some(Key::Accept(true)));
 }
 
+#[test]
+fn buttons_of_the_front_are_pressed_by_hand_and_by_key() {
+    let mut d = Desk::new(Patch::default());
+    for name in ["Toggle in", "Toggle out", "Toggle in", "Toggle out"] {
+        d.key(Key::Fit);
+        d.add(name);
+    }
+    let ids: Vec<u16> = d.p.nodes.iter().map(|n| n.id).collect();
+    // The third and fourth have the number two, and nobody presses lamp five.
+    d.p.nodes[2].params[1] = 2.;
+    d.p.nodes[3].params[0] = 5.;
+    let front: Vec<u16> = macros(&d.p).map(|n| n.id).collect();
+    assert_eq!(front, [ids[0], ids[2], ids[3]]);
+    // The first one shines with the lamp of its number.
+    assert_eq!(lamp(&d.p, &d.p.nodes[0]), Some(1));
+    assert_eq!(lamp(&d.p, &d.p.nodes[2]), Some(2));
+    assert_eq!(lamp(&d.p, &d.p.nodes[3]), Some(3));
+    let out = d.c.press_macro(&d.p, 1, 30., 300.);
+    d.take(out);
+    assert_eq!(d.p.node(ids[2]).unwrap().params[0], 1.);
+    assert_eq!(d.past.last().unwrap().0, "Button pressed");
+    // Nothing is held after it, so that moving away turns nothing.
+    assert_eq!(d.c.motion(&d.p, 30., 200., NONE), Outcome::Nothing);
+    // By keys: the settings of the whole patch, and up from the first to the
+    // last ones.
+    d.keys(&[Key::Escape, Key::Settings]);
+    while d.c.panel != Some(SETTINGS.len()) {
+        d.key(Key::Move(0, 1));
+    }
+    d.key(Key::Enter);
+    assert_eq!(d.p.node(ids[0]).unwrap().params[0], 1.);
+    d.keys(&[Key::Move(0, 1), Key::Enter]);
+    assert_eq!(d.p.node(ids[2]).unwrap().params[0], 0.);
+    assert_eq!(d.past.last().unwrap().0, "Button released");
+    // A lamp cannot be pressed.
+    let steps = d.past.len();
+    d.keys(&[Key::Move(0, 1), Key::Enter]);
+    assert_eq!(d.past.len(), steps);
+    // Without anything playing, a button shows its own setting.
+    assert!(lit(&d.c, &d.p, &d.p.nodes[0]) && !lit(&d.c, &d.p, &d.p.nodes[2]));
+}
+
 // ------------------------------------------------------- within a project
 
 fn stage() -> Result<Studio> {
@@ -1004,6 +1048,48 @@ fn nodes_travel_between_tracks_and_clips_become_recordings() -> Result<()> {
     type_in(&mut a, Key::Record, "no recording")?;
     assert!(patch(&a).node(id).unwrap().sample.is_none());
     assert!(a.undo.len() > steps);
+    Ok(())
+}
+
+#[test]
+fn a_patch_takes_a_whole_sampler_along() -> Result<()> {
+    use crate::audio::instruments::{self, Zone};
+    let dir = tempfile::tempdir()?;
+    let pcm: Vec<f32> = (0..9600)
+        .flat_map(|i| [i as f32 / 20000., -(i as f32) / 20000.])
+        .collect();
+    let mut a = stage()?;
+    let media = session::bank::keep(&pcm)?;
+    let mut sampler = instruments::Patch::new(instruments::Kind::Sampler);
+    for (k, from) in [0u64, 4800].into_iter().enumerate() {
+        let mut z = Zone::new(format!("Zone {k}"), 0, 9600, 60 + k as u8);
+        (z.low, z.high) = (k as u8 * 64, 63 + k as u8 * 64);
+        (z.start, z.end) = (from, from + 4800);
+        sampler.zones.push(z);
+    }
+    let mut notes = session::Sequence::new(120, 1);
+    notes.play_with(sampler);
+    let t = session::sequence::instrument_track("Keys".into(), notes, 0, vec![media])?;
+    a.now.session.tracks.push(t);
+    type_in(&mut a, Key::Add, "sample")?;
+    let id = patch(&a).nodes.last().unwrap().id;
+    let steps = a.undo.len();
+    type_in(&mut a, Key::Record, "whole sampler")?;
+    assert_eq!(a.undo.len(), steps + 1);
+    assert!(a.status.starts_with("2 zones"), "{}", a.status);
+    let s = patch(&a).node(id).unwrap().sample.clone().unwrap();
+    let zones = &s.zones().unwrap().zones;
+    assert_eq!(zones.len(), 2);
+    // Both read the same sound, which is there once.
+    let kept = |k: usize| (zones[k].sample, zones[k].start, zones[k].end, zones[k].low);
+    assert_eq!([kept(0), kept(1)], [(0, 0, 4800, 0), (0, 4800, 9600, 64)]);
+    // It is kept with the project, and one step takes it back.
+    let file = dir.path().join("whole.tcs");
+    a.now.session.save(&file, false)?;
+    let b = Studio::new(Some(&file))?;
+    assert_eq!(patch(&b).node(id).unwrap().sample.as_ref(), Some(&s));
+    a.action(Undo)?;
+    assert!(patch(&a).node(id).unwrap().sample.is_none());
     Ok(())
 }
 

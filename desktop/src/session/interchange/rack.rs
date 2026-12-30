@@ -145,10 +145,19 @@ pub fn params(s: &Session, owner: Owner, unit: Unit) -> Vec<Param> {
         Param::Module { kind, param, .. } => *param as usize >= kind.first(),
         _ => false,
     };
+    // What has come since then stands behind all of it.
+    let latest = |p: &Param| match p.inmost() {
+        Param::Patch { kind, id } => kind.last_round(id),
+        Param::Node { kind, param, .. } => *param as usize >= kind.known_settings(),
+        Param::Modulator { kind, param, .. } => *param as usize >= kind.known_settings(),
+        _ => false,
+    };
+    let (end, all): (Vec<_>, Vec<_>) = all.into_iter().partition(latest);
     let (last, all): (Vec<_>, Vec<_>) = all.into_iter().partition(newest);
     let (late, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(added);
     all.extend(late);
     all.extend(last);
+    all.extend(end);
     all
 }
 

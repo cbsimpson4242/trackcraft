@@ -11,6 +11,8 @@ use super::dsp::{
 use crate::audio::modulation::rush::runs;
 use std::array::from_fn;
 
+pub mod flavours;
+
 /// Names in the order that projects count them. New ones go to the end.
 pub const NAMES: &[&str] = &[
     "None",
@@ -40,13 +42,57 @@ pub const NAMES: &[&str] = &[
     "Air sweep",
     "Struck tube",
     "Wood block",
+    "Two-band clap",
+    "FM clap",
+    "Ring rimshot",
+    "FM rimshot",
+    "Struck cowbell",
+    "FM cowbell",
+    "Bridge tom",
+    "FM tom",
+    "Rod closed hat",
+    "Rod open hat",
+    "FM closed hat",
+    "FM open hat",
+    "Split cymbal",
+    "FM cymbal",
 ];
 /// The same without the first, for an instrument that is always one of them.
-pub const ALONE: &[&str] = match NAMES {
+pub const ALONE: &[&str] = match FIRST_NAMES {
     [_, rest @ ..] => rest,
     [] => &[],
 };
+/// How many of them a project counts in the first of its two settings. The rest
+/// have one of their own, so that a curve on the first reads as it always did.
+pub const EARLY: usize = flavours::FIRST;
+/// The rest, with nothing in front.
+pub const LATER: &[&str] = &{
+    let mut out = ["-"; NAMES.len() - EARLY + 1];
+    let mut i = 1;
+    while i < out.len() {
+        out[i] = NAMES[EARLY - 1 + i];
+        i += 1;
+    }
+    out
+};
+/// The names that the first setting knows.
+pub const FIRST_NAMES: &[&str] = NAMES.split_at(EARLY).0;
+/// The model that the two settings stand for together.
+pub fn chosen(early: usize, later: usize) -> usize {
+    match later {
+        0 => early.min(EARLY - 1),
+        n => (EARLY - 1 + n).min(NAMES.len() - 1),
+    }
+}
+/// The two settings of a model.
+pub fn settings_of(model: usize) -> [f32; 2] {
+    match model.checked_sub(EARLY) {
+        None => [model as f32, 0.],
+        Some(n) => [0., n as f32 + 1.],
+    }
+}
 /// What a model is like before its knobs are turned.
+#[derive(Clone, Copy)]
 pub struct Model {
     /// Pitch it settles at, in hertz. Zero if it has none.
     pub root: f32,
@@ -67,7 +113,7 @@ const fn model(root: f32, decay: f32, level: f32, knobs: [(&'static str, f32); 6
     }
 }
 #[rustfmt::skip]
-pub const MODELS: [Model; 27] = [
+const OLD: [Model; EARLY] = [
     model(0., 400., 0., [OFF; 6]),
     model(50., 420., 1.34, [("Sweep", 55.), ("Sweep time", 35.), ("Click", 30.), ("Drive", 15.), ("Hold", 10.), ("Harmonics", 10.)]),
     model(49., 600., 1.27, [("Attack", 45.), ("Tone", 50.), ("Bend", 35.), ("Drive", 10.), ("Overtone", 10.), OFF]),
@@ -96,6 +142,19 @@ pub const MODELS: [Model; 27] = [
     model(220., 900., 0.60, [("Material", 40.), ("Brightness", 50.), ("Damping", 45.), ("Drive", 0.), ("Strike", 40.), ("Width", 20.)]),
     model(820., 110., 1.07, [("Interval", 45.), ("Strike", 40.), ("Hollow", 50.), ("Drive", 5.), ("Tone", 65.), OFF]),
 ];
+pub const MODELS: [Model; EARLY + flavours::NEW.len()] = {
+    let mut out = [const { model(0., 0., 0., [OFF; 6]) }; EARLY + flavours::NEW.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = if i < EARLY {
+            OLD[i]
+        } else {
+            flavours::NEW[i - EARLY]
+        };
+        i += 1;
+    }
+    out
+};
 const _: () = assert!(NAMES.len() == MODELS.len());
 /// Names of the knobs of a model.
 pub const fn knobs(model: usize) -> [&'static str; 6] {
@@ -121,7 +180,7 @@ impl Strike {
             1 => 0.13,
             20 => 0.21,
             24 => 0.45,
-            _ => 0.,
+            n => flavours::more(n),
         };
         ((self.decay.max(5.) / 1000. * 1.2 + more) * FS) as u64
     }
@@ -197,7 +256,9 @@ fn pitched(model: usize) -> [bool; 2] {
     match model {
         8 | 13 | 24 => [true, false],
         6 | 18 | 19 => [false, true],
-        20 => [true, true],
+        20 | flavours::TWO_BAND_CLAP => [true, true],
+        flavours::BRIDGE_TOM => [false, true],
+        flavours::RING_RIM => [true, false],
         _ => [false; 2],
     }
 }
@@ -240,6 +301,15 @@ fn drive(x: f32, d: f32) -> f32 {
 fn pulse(table: &[f32; SIZE + 1], phase: u32) -> f32 {
     read(table, phase) - read(table, phase.wrapping_add(1 << 31))
 }
+/// A push of one in all over `wide` frames, which rises and falls without a
+/// corner.
+fn pushed(t: u64, wide: u64) -> f32 {
+    if t >= wide {
+        return 0.;
+    }
+    let x = read(&tables().sine, (((t + 1) << 31) / (wide + 1)) as u32);
+    x * x * 2. / (wide + 1) as f32
+}
 /// Turns as a phase, from any number.
 #[inline(always)]
 fn turns(x: f32) -> u32 {
@@ -247,7 +317,7 @@ fn turns(x: f32) -> u32 {
 }
 /// Whether a model is made of struck metal.
 fn metal(model: usize) -> bool {
-    (9..=12).contains(&model)
+    (9..=12).contains(&model) || model == flavours::SPLIT_CYMBAL
 }
 impl Hit {
     pub fn new(s: &Strike, seed: u32) -> Self {
@@ -289,13 +359,14 @@ impl Hit {
             ],
             24 => [long, frames(between(40., 2_000., k[1])), 1., 1.],
             25 => [frames(6.), 1., 1., 1.],
-            _ => [frames(5.), 1., 1., 1.],
+            26 => [frames(5.), 1., 1., 1.],
+            _ => flavours::falls(s, long),
         };
         Self {
             model: s.model,
             at: 0,
             // Struck metal never starts in step.
-            phase: from_fn(|i| match metal(s.model) {
+            phase: from_fn(|i| match metal(s.model) || flavours::loose(s.model) {
                 true => hash(seed, i as u32 + 1),
                 false => 0,
             }),
@@ -438,6 +509,7 @@ impl Hit {
                 m[2].tune(hz * 2.6, long * 0.3);
                 one.tune(0, up(800., 16_000., k[4]), 0.);
             }
+            flavours::FIRST.. => self.look_new(s, hz, long, lift),
             _ => {}
         }
     }
@@ -493,16 +565,8 @@ impl Hit {
         let hz = MODELS[self.model].root * self.ratio;
         let share = hz / FS;
         let at = self.at;
-        // A push of one in all, which rises and falls without a corner.
         let wide = self.push;
-        let push = |i: usize| -> f32 {
-            let t = at + i as u64;
-            if t >= wide {
-                return 0.;
-            }
-            let x = read(sine, (((t + 1) << 31) / (wide + 1)) as u32);
-            x * x * 2. / (wide + 1) as f32
-        };
+        let push = |i: usize| pushed(at + i as u64, wide);
         out.fill([0.; 2]);
         let mut side = [[0f32; 2]; TICK];
         let side = &mut side[..out.len()];
@@ -861,6 +925,7 @@ impl Hit {
                     *y = sides.map(|x| drive(x + hit * 0.25, k[3]));
                 }
             }
+            flavours::FIRST.. => self.render_new(s, share, out, side),
             _ => {}
         }
         let level = MODELS[self.model].level;

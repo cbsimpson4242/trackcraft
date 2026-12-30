@@ -1,0 +1,18 @@
+modulator LFO: Phase
+modulator Drawn LFO: Phase
+modulator Shape scan: Phase
+modulator Swing LFO: Phase
+module LFO: Phase
+module Wavetable: From
+module Beat phase: Offset
+module Bar phase: Offset
+module Scale: Root
+module Drawn LFO: Phase
+module Table LFO: Phase
+module Ratio snap: Root
+module Scale steps: Root
+module Shared phase: Offset
+note effect Key / scale: Root
+note effect Randomize: Root
+note effect Room ball: Angle
+note effect Retune: Root

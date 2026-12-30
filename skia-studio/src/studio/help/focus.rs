@@ -118,15 +118,17 @@ pub fn of_command(at: usize) -> Place {
 
 impl Studio {
     /// Lanes, events and takes have keys of their own while a clip or a track
-    /// stays selected. The help is about them then.
+    /// stays selected, and so has the curve window, which can lie over the
+    /// arrangement. The help is about them then.
     fn help_within(&self) -> Option<Place> {
         let first = *self.layers_below().first()?;
-        let own = matches!(first, Context::Strands | Context::Events | Context::Takes);
+        use Context::*;
+        let own = matches!(first, Strands | Events | Takes | Board);
         own.then(|| Place::topic(pages::of_context(first)))
     }
     /// The control that the keys work on, where there is one on the screen.
     pub(in crate::studio) fn help_focus(&self) -> Option<Action> {
-        if self.overlay() || self.desk.help.manual.is_some() {
+        if self.overlay() || self.desk.help.manual.is_some() || self.drawing() {
             return None;
         }
         if self.browsing() {
@@ -240,6 +242,9 @@ impl Studio {
         let pointed = pointed.filter(|a| !matches!(a, Action::Help(_)));
         if let Some(a) = pointed {
             return self.help_of(a);
+        }
+        if self.drawing() {
+            return Place::topic("panel.curves");
         }
         if self.browsing() {
             return self.help_browser(self.browser_spot());
@@ -429,6 +434,7 @@ impl Studio {
             ),
             Inspect(_) => self.help_field(a),
             Action::Piano(_) => page("panel.piano".into()),
+            Action::Curves(_) => page("panel.curves".into()),
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
             Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),
@@ -707,10 +713,9 @@ impl Studio {
 }
 /// The drum that a pad plays, if it plays one.
 fn drum(p: &instruments::Patch, pad: usize) -> Option<Thing> {
-    let at = |k: usize| p.at(instruments::pad_place(pad.min(instruments::PADS - 1), k));
-    let model = at(instruments::MODEL) as usize;
-    Some(match model {
-        0 => Thing::Pad(at(0) as usize % instruments::ENGINES.len()),
+    let engine = p.at(instruments::pad_place(pad.min(instruments::PADS - 1), 0));
+    Some(match p.pad_model(pad) {
+        0 => Thing::Pad(engine as usize % instruments::ENGINES.len()),
         n => Thing::Voice(n),
     })
 }

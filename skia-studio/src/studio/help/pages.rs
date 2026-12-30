@@ -102,6 +102,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Sheet(sheet) => of_sheet(sheet),
         Context::Text => "panel.text",
         Context::Comment => "panel.comment",
+        Context::Board => "panel.curves",
         Context::Chooser => "panel.parameters",
         Context::Browser => "page.browser",
         Context::Start => "page.start",
