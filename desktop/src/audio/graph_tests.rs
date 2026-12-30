@@ -538,6 +538,9 @@ pub(super) fn song(seed: u64) -> Result<Session> {
     if !plain && !seed.is_multiple_of(3) {
         marks::types(&mut Dice::new(seed + 11_000), &mut s)?;
     }
+    if seed % 4 == 1 {
+        marks::kinds(&mut Dice::new(seed + 12_000), &mut s)?;
+    }
     Ok(s)
 }
 /// Sides of the crossfader, what is cued, what is deactivated, and actions

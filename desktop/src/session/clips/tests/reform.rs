@@ -287,13 +287,14 @@ fn edits_of_stored_audio_want_repeats_and_overlaps_printed_first() -> Result<()>
         assert_eq!(all.len(), 3);
         assert!(all.iter().all(|e| e.is::<notefx::Unplayed>()), "{all:?}");
     }
-    // What such an edit leaves is audio, and says so.
+    // What such an edit leaves is audio, and says so. The track still has its
+    // instrument for others.
     let mut new = s.clone();
     new.warp(0, 0, BEAT, BEAT * 3 / 2)?;
     new.tracks[0].tidy_phrases()?;
     let lane = &new.tracks[0].lane;
-    assert!(!lane.phrased() && lane.clips.iter().all(|c| c.notes.is_none()));
-    assert!(!new.tracks[0].takes_notes());
+    assert!(lane.clips.iter().all(|c| c.audio && c.notes.is_none()));
+    assert!(new.tracks[0].takes_notes() && new.tracks[0].tape.is_some());
     reopened(&new)?;
     Ok(())
 }

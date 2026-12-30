@@ -113,6 +113,8 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Active | F::ClipActive | F::SlotActive => {
             "What is not active stays in the project, makes no sound and takes no computing"
         }
+        F::Through => "Off, it comes in behind the devices, as a clip that was bounced with them does",
+        F::Kind => "Whether it records notes, audio or both, each into a clip of its own",
         F::Comment => "A text of your own about it",
         F::Follow(_) => "What the launcher does when it has played",
         F::Desk(0) => "Goes from the tracks on side A to those on side B",
@@ -1021,7 +1023,10 @@ impl Studio {
                 let list = room(format!("slots {i}"), Role::List, format!("Slots of {name}"));
                 let own = self.slot_name(i, j);
                 let text = match self.now.session.tracks.get(i)?.lane.slot(j) {
-                    Some(_) => format!("Scene {}, {own}", j + 1),
+                    Some(c) => {
+                        let kind = super::things::holds(&self.now.session.tracks[i].lane, c);
+                        say::list([&*format!("Scene {}", j + 1), &own, kind])
+                    }
                     None => format!("Scene {}, empty", j + 1),
                 };
                 let state = match self.live.state(i, j) {

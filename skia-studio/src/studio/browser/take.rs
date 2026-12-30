@@ -829,8 +829,9 @@ impl Studio {
                     let uid = plugin.uid();
                     self.now.track = track;
                     let label = format!("Insert {}", plugin.name());
-                    let done = self.nest_change(&label, |t, _| {
-                        t.put_plugin(way, row, Where::Behind, plugin).map(Some)
+                    let done = self.nest_change(&label, |t, around| {
+                        t.put_plugin(way, row, Where::Behind, plugin, around.pace())
+                            .map(Some)
                     });
                     done?;
                     self.browser_used(&item.id);

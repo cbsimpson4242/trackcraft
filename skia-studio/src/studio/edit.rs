@@ -351,7 +351,9 @@ fn warp_preserves_outer_bounds_and_original_media() -> Result<()> {
     s.warp(0, 0, end / 2, end / 2 + 480)?;
     assert_eq!(s.tracks[0].lane.clips[1].start, end / 2 + 480);
     assert_eq!(s.tracks[0].lane.clips[1].end(), end);
-    assert!(s.tracks[0].media.frames > src.media.frames);
+    // The clip is audio now. That of its notes stays beside it as it was.
+    let c = &s.tracks[0].lane.clips[0];
+    assert!(c.audio && s.tracks[0].media_of(c).frames >= src.media.frames);
     let kept = s.tracks[0].media.samples(0, src.media.frames)?;
     assert_eq!(kept, src.media.samples(0, src.media.frames)?);
     Ok(())

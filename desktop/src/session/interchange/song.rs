@@ -1304,22 +1304,36 @@ impl Builder<'_> {
                 slot: Some(*scene),
             });
         }
-        let both = !notes.is_empty() && !audio.is_empty();
-        if both {
-            self.report.rough(format!(
-                "{:?} holds notes and audio, which are two tracks now",
-                strip.name
-            ));
-        }
         let name: String = clean(&strip.name);
-        let keyed = strip.notes || !notes.is_empty();
-        if keyed || audio.is_empty() && has_instrument(strip) {
+        let played = has_instrument(strip);
+        // Files may say that a track could have notes although it has none.
+        let keyed = !notes.is_empty() || played || strip.notes && audio.is_empty();
+        let from = s.tracks.len();
+        if keyed {
             self.notes(s, strip, &name, notes, clock)?;
         }
-        if !audio.is_empty() || !keyed && !has_instrument(strip) {
-            let name = if both { format!("{name} audio") } else { name };
-            self.audio(s, &name, strip, audio, clock)?;
+        if keyed && audio.is_empty() {
+            return Ok(());
         }
+        let keys = s.tracks.split_off(from);
+        self.audio(s, &name, strip, audio, clock)?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        // Both are on one track, and what does not fit follows it.
+        let mut sounds = s.tracks.split_off(from).into_iter();
+        let mut keys = keys.into_iter();
+        if let Some((mut t, audio)) = keys.next().zip(sounds.next()) {
+            t.join_kinds(audio, s.pace())?;
+            let order = strip.clips.iter().map(|p| match p.body {
+                Body::Notes(_) => mixed::Kind::Notes,
+                _ => mixed::Kind::Audio,
+            });
+            t.order_kinds(strip.extra.as_ref().map(|_| order.collect()));
+            s.tracks.push(t);
+        }
+        s.tracks.extend(keys.chain(sounds));
+        ensure!(s.tracks.len() <= MAX_TRACKS, "There are too many tracks");
         Ok(())
     }
 
@@ -2859,7 +2873,7 @@ fn adopt(c: &mut Clip, x: &Clip, whole: u64, slot: bool) -> bool {
     if near(c.level.pan, level.pan) {
         c.level.pan = level.pan;
     }
-    c.straight = x.straight;
+    (c.straight, c.past) = (x.straight, x.past);
     c.brace = pair(x.brace);
     c.takes = takes::shifted(x, c.offset, whole);
     if !moved {
@@ -3263,6 +3277,7 @@ pub fn check(s: &Session) -> Result<()> {
         );
         for c in clips {
             let whole = t.room(c);
+            let media = t.media_of(c);
             ensure!(
                 c.len > 0
                     && c.offset <= whole
@@ -3270,16 +3285,16 @@ pub fn check(s: &Session) -> Result<()> {
                     && c.start <= MAX_FRAMES - c.len
                     && c.level.valid()
                     && automation::valid_to(whole.max(MAX_FRAMES), &c.curves)
-                    && c.valid_reel(t.media.frames)
+                    && c.valid_reel(media.frames)
                     && c.valid_launch()
                     && c.brace.is_none_or(|(a, b)| a < b)
                     && c.elastic
                         .as_ref()
-                        .is_none_or(|w| w.valid(c, t.media.frames))
+                        .is_none_or(|w| w.valid(c, media.frames))
                     && [c.fade_in, c.fade_out]
                         .into_iter()
                         .flatten()
-                        .all(|(a, b)| a < b && b <= whole.max(t.media.frames))
+                        .all(|(a, b)| a < b && b <= whole.max(media.frames))
                     && c.valid_view(l.sequence.as_ref(), l.swing),
                 "A clip on {:?} cannot be placed",
                 l.name

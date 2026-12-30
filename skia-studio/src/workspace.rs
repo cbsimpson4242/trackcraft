@@ -1757,7 +1757,8 @@ fn waveform(
     ink: u32,
     ghost: bool,
 ) {
-    let peaks = &t.media.peaks;
+    let media = t.media_of(c);
+    let peaks = &media.peaks;
     if peaks.is_empty() || r - l < 1. || h < 3. {
         return;
     }
@@ -1785,7 +1786,7 @@ fn waveform(
     for i in 0..=n {
         let x = ((from + i as f32) * step).clamp(l, r);
         let p = if c.reel.is_some() {
-            c.crest(&t.media, (src(x) as u64, src(x + step) as u64))
+            c.crest(media, (src(x) as u64, src(x + step) as u64))
         } else if bin > step {
             // Zoomed past the peak resolution: join bin centres.
             let f = (src(x) / PEAK as f64 - 0.5).max(0.);

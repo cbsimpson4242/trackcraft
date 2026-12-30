@@ -195,6 +195,7 @@ pub enum Field {
     Mute,
     Solo,
     Arm,
+    Records,
     Monitor,
     Selected,
     Select,
@@ -237,6 +238,8 @@ pub enum Part {
     Length,
     Loops,
     Linked,
+    Audio,
+    Devices,
 }
 /// What can be done with the browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -344,6 +347,8 @@ const ROWS: &[Row] = {
         ("clip.length", BEATS, false, S::Clip(Part::Length), "How many beats it lasts."),
         ("clip.loop", Switch, true, S::Clip(Part::Loops), "Whether the clip repeats what it shows until it ends."),
         ("clip.linked", Switch, false, S::Clip(Part::Linked), "Whether it shares its content with a linked clip."),
+        ("clip.audio", Switch, false, S::Clip(Part::Audio), "Whether it holds audio. A clip that does not holds notes, whatever else is on its track."),
+        ("clip.devices", Switch, true, S::Clip(Part::Devices), "Whether its audio goes through the devices of the track. Off, it comes in behind them. Clips of notes have none of this."),
         ("sync.on", Switch, true, S::SyncOn, "Whether this copy takes part in a shared session. Clients of the network can only read it."),
         ("sync.members", COUNT, false, S::SyncMembers, "How many copies are in the session, with this one."),
         ("transport.play", Action(""), false, S::Play, "Plays, or pauses if it plays already."),
@@ -510,6 +515,13 @@ const FIELDS: &[(&str, Kind, bool, Field, &str)] = {
             true,
             F::Arm,
             "Whether it is armed for clips.",
+        ),
+        (
+            "records",
+            Number(0., 3., true),
+            true,
+            F::Records,
+            "Which clips a recording makes on it: 0 is what it plays, 1 is notes, 2 is audio and 3 is one of each at once.",
         ),
         (
             "monitor",

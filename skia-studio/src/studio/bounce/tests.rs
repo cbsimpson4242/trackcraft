@@ -189,7 +189,7 @@ fn the_source_is_what_was_selected_last() -> Result<()> {
     a.bounce_go(Way::Inside)?;
     a.wait()?;
     let t = &a.now.session.tracks[1];
-    assert!(t.sequence().is_err() && t.lane.slot(2).is_some());
+    assert!(t.takes_notes() && t.lane.slot(2).is_some_and(|c| c.audio));
     Ok(())
 }
 #[test]
@@ -274,13 +274,13 @@ fn an_edit_that_needs_audio_offers_to_bounce_first_and_goes_on() -> Result<()> {
     a.ask_step(commands::Step::Accept)?;
     a.wait()?;
     let t = &a.now.session.tracks[1];
-    assert!(t.sequence().is_err(), "{}", a.status);
+    assert!(t.takes_notes() && t.sound_at(a.now.clip), "{}", a.status);
     assert!(t.lane.clips[a.now.clip].level.gain != 1., "{}", a.status);
     assert!(a.status.contains("Clip gain set"), "{}", a.status);
     a.action(Undo)?;
     a.action(Undo)?;
     assert!(a.bytes()? == before);
-    // Into a slot of a track with audio, a clip is printed on the way.
+    // Into a slot of a track with audio, a clip goes with its notes.
     let c = a.now.session.tracks[1].lane.clips[0].clone();
     a.a.now.session.put_slot(1, 0, Some(c))?;
     let source = a.now.session.phrased()?.tracks[1].clone();
@@ -291,7 +291,8 @@ fn an_edit_that_needs_audio_offers_to_bounce_first_and_goes_on() -> Result<()> {
     a.grid_command(launch::Key::Paste)?;
     a.wait()?;
     let s = &a.now.session;
-    assert!(s.tracks[0].lane.slot(1).is_some(), "{}", a.status);
+    let t = &s.tracks[0];
+    assert!(t.lane.slot(1).is_some_and(|c| t.keys(c)), "{}", a.status);
     assert!(s.tracks[1].lane == source.lane);
     Ok(())
 }
@@ -422,7 +423,7 @@ fn the_page_keeps_its_settings_and_explains_itself() -> Result<()> {
         a.refresh_tools(740.);
         a.panel.tools[k].value.clone()
     };
-    assert_eq!(a.panel.tools.len(), 23);
+    assert_eq!(a.panel.tools.len(), 24);
     assert_eq!(value(&mut a, 5), "Before fader");
     a.bounce_tool(5, 1)?;
     assert_eq!(value(&mut a, 5), "After fader");
@@ -445,4 +446,74 @@ fn the_page_keeps_its_settings_and_explains_itself() -> Result<()> {
     a.bounce_tool(8, 1)?;
     assert_eq!(a.sheet(), Some(controls::Sheet::Clip));
     Ok(())
+}
+/// One of two clips of notes becomes audio, and the notes stay for the other.
+#[test]
+fn a_selected_clip_is_bounced_beside_the_others() -> Result<()> {
+    let mut a = Rig::new()?;
+    a.now.track = 1;
+    a.now.session.duplicate_clips_along(&[(1, 0)], false)?;
+    a.arrange_refresh();
+    let (before, was) = (a.bytes()?, sound(&a.now.session)?);
+    let find = |a: &Rig, label: &str| {
+        let tools = a.a.bounce_tools();
+        tools.iter().position(|t| t.label == label).unwrap()
+    };
+    let count = a.undo.len();
+    for (point, keep) in [(Point::Raw, false), (Point::Devices, true)] {
+        while a.bouncer().point != point {
+            let k = find(&a, "Tap point");
+            a.bounce_tool(k, 1)?;
+        }
+        while a.bouncer().keep != keep {
+            let k = find(&a, "Old clip");
+            a.bounce_tool(k, 1)?;
+        }
+        a.now.clip = 1;
+        a.pick_clips(vec![(1, 1)]);
+        a.bounce_go(Way::Inside)?;
+        a.wait()?;
+        assert!(a.status.starts_with("Bounced in place"), "{}", a.status);
+        assert_eq!(a.undo.len(), count + 1);
+        let t = &a.now.session.tracks[1];
+        let kinds: Vec<_> = t.lane.clips.iter().map(|c| (c.audio, c.past, c.off)).collect();
+        let past = point == Point::Devices;
+        let mut want = vec![(false, false, false), (true, past, false)];
+        if keep {
+            want.push((false, false, true));
+        }
+        assert_eq!(kinds, want);
+        assert!(t.takes_notes() && !t.lane.rest.instrument);
+        // The new one is chosen, so that an edit can go on with it.
+        assert_eq!(a.now.clip, 1);
+        // What rings on behind the last clip is in the new one.
+        let now = sound(&a.now.session)?;
+        near(&now[..was.len()], &was, 2e-5);
+        a.action(Action::Undo)?;
+        assert!(a.bytes()? == before);
+    }
+    Ok(())
+}
+/// An edit of audio on a clip of notes bounces that clip and no other.
+#[test]
+fn an_edit_that_wants_audio_bounces_one_clip_first() -> Result<()> {
+    let mut a = Rig::new()?;
+    a.now.track = 1;
+    a.now.session.duplicate_clips_along(&[(1, 0)], false)?;
+    a.arrange_refresh();
+    a.now.clip = 1;
+    a.pick_clips(vec![(1, 1)]);
+    a.wave_normalize(false)?;
+    assert!(a.desk.ask.is_some(), "{}", a.status);
+    a.desk.ask = None;
+    a.bounce_answer(0)?;
+    a.wait()?;
+    let t = &a.now.session.tracks[1];
+    let kinds: Vec<_> = t.lane.clips.iter().map(|c| c.audio).collect();
+    assert_eq!(kinds, [false, true], "{}", a.status);
+    assert!(t.lane.clips[1].level.gain != 1., "{}", a.status);
+    // Now that it is audio nobody asks again.
+    a.wave_normalize(false)?;
+    assert!(a.desk.ask.is_none());
+    a.wait()
 }

@@ -26,7 +26,13 @@ fn file_name(i: usize, name: &str) -> String {
 fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
     let t = s.tracks.get(track).context("Select a clip")?;
     let mut c = s.turned(&t.lane.clips).get(clip).context("Select a clip")?.clone();
-    c.silent = false;
+    // Without the other kind of clips, and without whatever plays only those.
+    let mut t = match t.keys(&c) {
+        true => t.clone(),
+        false => t.heard_alone(s.pace())?,
+    };
+    t.tape = None;
+    (c.silent, c.audio) = (false, false);
     let mut one = Session {
         bpm: s.bpm,
         meter: s.meter,
@@ -36,7 +42,6 @@ fn alone(s: &Session, track: usize, clip: usize) -> Result<Session> {
         master: 1.,
         ..Session::default()
     };
-    let mut t = t.clone();
     let l = &mut t.lane;
     l.clips = vec![c];
     l.slots = Some(vec![]);
@@ -130,9 +135,11 @@ pub fn write_track_midi(
     report: &mut Report,
 ) -> Result<()> {
     let t = s.tracks.get(track).context("Choose a track")?;
-    ensure!(t.sequence().is_ok(), "This track plays audio");
-    let mut one = alone(s, track, 0)?;
-    one.tracks[0].lane.clips.clone_from(&t.lane.clips);
+    let own = |c: &&Clip| t.keys(c);
+    let first = t.lane.clips.iter().position(|c| t.keys(c));
+    let first = first.context("There are no notes on this track")?;
+    let mut one = alone(s, track, first)?;
+    one.tracks[0].lane.clips = t.lane.clips.iter().filter(own).cloned().collect();
     smf::write(&one, &t.lane.name, path, effects, report)?;
     Ok(())
 }

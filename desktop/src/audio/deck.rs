@@ -7,6 +7,7 @@
 //! the two. Transitions happen on exact frames, also inside a block, and also
 //! while the track is muted, so nothing depends on what can be heard.
 use super::{
+    aside::{Aside, Entry},
     modulation::carried::{Clock, Sounding},
     notes::Next,
     *,
@@ -81,6 +82,8 @@ fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
 pub(super) struct Reel {
     /// None once another graph has taken it over.
     media: Option<session::Reader>,
+    /// The audio of clips on a track that has notes as well.
+    tape: Option<session::Reader>,
     live: Option<session::Live>,
 }
 impl Reel {
@@ -90,13 +93,20 @@ impl Reel {
         self.live.as_ref().map(|l| l.opened())
     }
     pub fn new(media: session::Reader, live: Option<session::Live>) -> Self {
-        let media = Some(media);
-        Self { media, live }
+        Self {
+            media: Some(media),
+            tape: None,
+            live,
+        }
+    }
+    pub fn with(self, tape: Option<session::Reader>) -> Self {
+        Self { tape, ..self }
     }
     /// The same, for a hand-over away from it. Nothing is left here.
     pub fn leave(&mut self) -> Self {
         Self {
             media: self.media.take(),
+            tape: self.tape.take(),
             live: self.live.take(),
         }
     }
@@ -133,12 +143,16 @@ impl Reel {
         for (i, dst) in dst.chunks_mut(BLOCK * 2).enumerate() {
             let done = (i * BLOCK) as u64;
             let shape = |i: u64, gain: f32| faded(ramps, done + i, gain);
-            let live = self.live.as_mut();
+            let live = self.live.as_mut().filter(|_| !clip.audio);
             if live.is_some_and(|l| l.lay(clip, at + done, offset + done, dst, shape)) {
                 continue;
             }
             // Another graph may have taken it over.
-            let Some(media) = &mut self.media else {
+            let file = match clip.audio {
+                true => &mut self.tape,
+                false => &mut self.media,
+            };
+            let Some(media) = file else {
                 continue;
             };
             let at = offset + done;
@@ -831,6 +845,9 @@ impl Deck {
             State::Playing(v) if v.joined && v.at == at => v,
             _ => return Next::New,
         };
+        if v.clip.audio {
+            return Next::New;
+        }
         v.rounds(at)
             .next()
             .map_or(Next::New, |r| Next::Joins(&v.clip, r))
@@ -851,7 +868,8 @@ impl Deck {
         clips: &[Clip],
         reel: &mut Reel,
         notes: Option<&mut notes::Notes>,
-        audio: bool,
+        (audio, first): (bool, usize),
+        mut aside: Option<&mut Aside>,
         dst: &mut [f32],
     ) -> Result<()> {
         let back = self.past.iter().find(|p| p.0 > from);
@@ -882,13 +900,15 @@ impl Deck {
             reel,
             take: self.take.as_mut(),
             audio,
+            aside: aside.as_deref_mut(),
+            first,
             dst,
         };
         span.lay(state, notes, ramps)?;
         for tail in &mut self.tails {
             let end = (tail.since + BLEND).min(to);
             let yet = tail.since > from;
-            if end <= from || yet || matches!(tail.state, State::Stopped) || !audio {
+            if end <= from || yet || matches!(tail.state, State::Stopped) {
                 continue;
             }
             let ramps = |at: u64| -> Ramps {
@@ -916,6 +936,8 @@ impl Deck {
                 reel: tail.reel.as_mut().unwrap_or(&mut *span.reel),
                 take: if old { None } else { span.take.as_deref_mut() },
                 audio,
+                aside: span.aside.as_deref_mut(),
+                first,
                 dst: &mut span.dst[..(end - from) as usize * 2],
             }
             .lay(&tail.state, None, ramps)?;
@@ -1105,10 +1127,27 @@ struct Span<'a> {
     sounding: Option<&'a mut Vec<Sounding>>,
     reel: &'a mut Reel,
     take: Option<&'a mut Take>,
+    /// Whether clips on the main way are heard: not where something plays the
+    /// notes instead.
     audio: bool,
+    /// Where the others go, whose first sample for this stretch is `first`.
+    aside: Option<&'a mut Aside>,
+    first: usize,
     dst: &'a mut [f32],
 }
 impl Span<'_> {
+    /// Where a clip is added, for some samples of the stretch. None if nobody
+    /// hears it.
+    fn room(&mut self, c: &Clip, part: std::ops::Range<usize>) -> Option<(&mut [f32], &mut Reel)> {
+        let there = self.first + part.start..self.first + part.end;
+        let dst = match (Entry::of(c), &mut self.aside) {
+            (Entry::Main, _) => self.audio.then(|| &mut self.dst[part])?,
+            (Entry::Beside, Some(aside)) => aside.beside.part(there),
+            (Entry::Past, Some(aside)) => aside.past.part(there),
+            (_, None) => return None,
+        };
+        Some((dst, &mut *self.reel))
+    }
     fn lay(
         &mut self,
         state: &State,
@@ -1138,9 +1177,8 @@ impl Span<'_> {
                     if let Some(t) = c.tag.as_ref().filter(|t| !t.carry.is_empty()) {
                         tell(&mut self.sounding, (a, b), start as i64 - t.gone as i64, t.carry, None);
                     }
-                    if self.audio {
-                        self.reel
-                            .lay(c, None, a, offset, &mut self.dst[part(a, b)], ramps(a))?;
+                    if let Some((dst, reel)) = self.room(c, part(a, b)) {
+                        reel.lay(c, None, a, offset, dst, ramps(a))?;
                     }
                 }
             }
@@ -1153,7 +1191,8 @@ impl Span<'_> {
                     };
                     let end = to.min(at + step.run);
                     let offset = v.clip.offset + step.pos;
-                    if let Some(notes) = notes.as_deref_mut().filter(|_| !step.held) {
+                    if let Some(notes) = notes.as_deref_mut().filter(|_| !step.held && !v.clip.audio)
+                    {
                         if notes.live() {
                             notes.play(&v.clip, v.rounds(at.max(v.at)), at, self.lap);
                             at = end;
@@ -1166,11 +1205,14 @@ impl Span<'_> {
                         let bounds = (v.clip.offset + a, v.clip.offset + b);
                         notes.span(bounds, at, end, offset)?;
                     }
-                    let dst = &mut self.dst[part(at, end)];
-                    match self.take.as_mut().filter(|t| t.slot == v.slot) {
-                        _ if !self.audio => {}
-                        Some(take) => take.lay(&v.clip, offset, dst, ramps(at))?,
-                        None => {
+                    let mut take = self.take.take();
+                    let mine = take.as_mut().filter(|t| t.slot == v.slot);
+                    match (mine, self.room(&v.clip, part(at, end))) {
+                        (_, None) => {}
+                        (Some(take), Some((dst, _))) => {
+                            take.lay(&v.clip, offset, dst, ramps(at))?
+                        }
+                        (None, Some(_)) => {
                             let pass = v.pass(at, (self.song.0, self.song.1, self.lap));
                             let pass = pass.as_ref();
                             if let Some(r) = v.clip.reel.as_ref().filter(|r| r.carrying()) {
@@ -1184,9 +1226,12 @@ impl Span<'_> {
                                     tell(&mut self.sounding, range, since, carry, Some(tempo));
                                 });
                             }
-                            self.reel.lay(&v.clip, pass, at, offset, dst, ramps(at))?
+                            if let Some((dst, reel)) = self.room(&v.clip, part(at, end)) {
+                                reel.lay(&v.clip, pass, at, offset, dst, ramps(at))?;
+                            }
                         }
                     }
+                    self.take = take;
                     at = end;
                 }
             }

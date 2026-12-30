@@ -661,6 +661,7 @@ pub(super) fn banks(
             let with = |t: &session::Track| -> Result<session::Track> {
                 Ok(session::Track {
                     lane: stage(t, i)?.0,
+                    tape: None,
                     ..t.clone()
                 })
             };

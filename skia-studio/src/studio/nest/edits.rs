@@ -213,6 +213,7 @@ impl Track {
         item: Item,
         to: Where,
         plugin: Plugin,
+        bpm: session::Bpm,
     ) -> Result<(Way, Item)> {
         let home = match item {
             Item::Cell(id) => way.then(id),
@@ -220,7 +221,7 @@ impl Track {
         };
         let role = hosted::role(&plugin);
         if role != hosted::Role::Effect {
-            with_notes(self)?;
+            with_notes(self, bpm)?;
         }
         match role {
             hosted::Role::Effect => {
@@ -351,6 +352,7 @@ impl Studio {
             let lent = s.lend_slots(i);
             let t = s.tracks.get_mut(i).context(commands::NO_TRACKS)?;
             let next = edit(t, &around)?;
+            t.settle_kinds();
             let fits = t.lane.rig.as_ref().is_none_or(|r| r.valid());
             ensure!(fits && t.lane.sound.valid(), "This does not fit together");
             if lent {
@@ -378,7 +380,8 @@ impl Studio {
     pub fn nest_refusal(&self, new: New, to: Where) -> Option<&'static str> {
         let t = self.now.session.tracks.get(self.now.track)?;
         let l = t.lane.within(self.way().path())?;
-        let plays = l.sequence.is_some() || t.sequence().is_ok();
+        // A track gets a place for notes when it needs one.
+        let plays = l.sequence.is_some() || t.sequence().is_ok() || self.way().path().is_empty();
         let row = self.chosen_device();
         let family = row.as_ref().map(|r| r.item.family());
         match new {
@@ -459,8 +462,8 @@ impl Studio {
             New::Notes(kind) => {
                 let new = self.fresh_notes(kind);
                 let new = new.unwrap_or_else(|| notefx::Device::new(kind));
-                self.nest_change(&label, |t, _| {
-                    with_notes(t)?;
+                self.nest_change(&label, |t, around| {
+                    with_notes(t, around.pace())?;
                     auto::settle_notes(lane(t, way)?);
                     let l = lane(t, way)?;
                     let (home, mut berth) = note_berth(l, way, item, to)?;
@@ -495,9 +498,9 @@ impl Studio {
                     Item::Cell(id) => way.then(id),
                     _ => way,
                 };
-                self.nest_change(&label, |t, _| {
+                self.nest_change(&label, |t, around| {
                     if kind != rig::Kind::Replacer {
-                        with_notes(t)?;
+                        with_notes(t, around.pace())?;
                     }
                     let id = t.add_rig(home, kind, pad)?;
                     seeded(t, seed);
@@ -511,8 +514,12 @@ impl Studio {
             }
             New::Instrument(kind) => {
                 let own = kind.and_then(|k| self.fresh_voice(k));
-                self.nest_change(&label, |t, _| {
-                    with_notes(t)?;
+                self.nest_change(&label, |t, around| {
+                    with_notes(t, around.pace())?;
+                    // Whichever it is, somebody chose it.
+                    if t.lane.mute_keys() {
+                        t.lane.rest.instrument = false;
+                    }
                     if to == Where::Instead || !matches!(item, Item::Rig | Item::Cell(_)) {
                         ensure!(
                             to == Where::Instead,
@@ -698,8 +705,8 @@ impl Studio {
                     !kind.beside(),
                     "This one plays beside an instrument. Add it instead"
                 );
-                self.nest_change(&label, |t, _| {
-                    with_notes(t)?;
+                self.nest_change(&label, |t, around| {
+                    with_notes(t, around.pace())?;
                     t.add_rig(home, kind, 0)?;
                     seeded(t, seed);
                     Ok(Some((home, Item::Rig)))
@@ -1021,7 +1028,7 @@ impl Studio {
         let (way, item) = row.map_or((self.way(), Item::Instrument), |r| (r.way, r.item));
         let label = format!("{word} {}", count(new.count(), "device"));
         let seed = self.fresh_seed();
-        self.nest_change(&label, |t, _| {
+        self.nest_change(&label, |t, around| {
             if !new.modules.is_empty() {
                 let l = lane(t, way)?;
                 let layers = new.modules[0].kind == sound::Kind::Layer;
@@ -1043,7 +1050,7 @@ impl Studio {
                 let (id, _) = new.put_sound(&mut l.sound, &mut l.modulation, spot)?;
                 return Ok(Some((home, Item::Module(id))));
             }
-            with_notes(t)?;
+            with_notes(t, around.pace())?;
             if !new.notes.is_empty() {
                 let l = lane(t, way)?;
                 auto::settle_notes(l);
@@ -1507,11 +1514,14 @@ fn place_note(l: &mut Lane, berth: Berth, mut d: notefx::Device) -> Result<u16> 
     Ok(id)
 }
 /// The oldest projects have their notes in another form until these are
-/// changed for the first time.
-fn with_notes(t: &mut Track) -> Result<()> {
+/// changed for the first time. A track of audio gets a place for notes at a
+/// tempo, beside its audio.
+fn with_notes(t: &mut Track, bpm: session::Bpm) -> Result<()> {
+    if !t.takes_notes() {
+        t.make_room(session::mixed::Kind::Notes, bpm)?;
+    }
     if t.lane.sequence.is_none() {
-        let q = t.sequence();
-        t.lane.sequence = Some(q.context("Only a track with notes has these")?);
+        t.lane.sequence = Some(t.sequence()?);
         t.lane.notes.clear();
     }
     Ok(())

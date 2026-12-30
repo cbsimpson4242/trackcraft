@@ -23,6 +23,7 @@ use audio::{
 use session::catalog::usual::Kind;
 use session::{
     launcher::Lap,
+    mixed::Kind as Holds,
     takes::{Input, Monitor, Pass as Shot, Take},
     Clip, Track,
 };
@@ -325,12 +326,15 @@ impl Studio {
         let (any, mut left) = (!armed.is_empty(), vec![]);
         for i in armed {
             let t = &self.now.session.tracks[i];
-            let input = (!t.takes_notes()).then_some(t.lane.record.input);
-            if input == Some(Input::None) {
-                left.push(t.lane.name.clone());
-                continue;
+            // Armed for both, it is recorded twice at the same time.
+            for kind in Holds::ALL.into_iter().filter(|k| t.lane.records(*k)) {
+                let input = (kind == Holds::Audio).then_some(t.lane.record.input);
+                if input == Some(Input::None) {
+                    left.push(t.lane.name.clone());
+                    continue;
+                }
+                targets.push(target(Some(i), t.lane.name.clone(), input));
             }
-            targets.push(target(Some(i), t.lane.name.clone(), input));
         }
         // Those whose input this device does not have wait for another one.
         let there = |t: &Target| t.input.is_none_or(|i| self.input_there(i));
@@ -360,7 +364,7 @@ impl Studio {
         }
         Ok(())
     }
-    /// Start or finish recording notes only: onto the armed tracks that have
+    /// Start or finish recording notes only: onto the armed tracks that take
     /// some, else onto the selected one, else onto a new track.
     pub(super) fn notes_record(&mut self) -> Result<()> {
         if self.recording() {
@@ -372,7 +376,7 @@ impl Studio {
         ensure!(!self.live.running, "Stop the performance first");
         let notes = |i: &usize| {
             let t = self.now.session.tracks.get(*i);
-            t.is_some_and(Track::takes_notes)
+            t.is_some_and(|t| t.lane.records(Holds::Notes))
         };
         let mut on: Vec<usize> = self.armed_tracks().into_iter().filter(notes).collect();
         if on.is_empty() {
@@ -649,14 +653,13 @@ impl Studio {
     ) -> Result<Session> {
         let mut s = self.now.session.clone();
         let quiet = |t: &&Target| t.input.is_some() || self.recorder().replace;
-        let tracks: Vec<usize> = targets
-            .iter()
-            .filter(quiet)
-            .filter_map(|t| t.track)
-            .collect();
         let to = to.unwrap_or(MAX_FRAMES);
-        if !tracks.is_empty() && from < to {
-            s.clear_range((from, to), Some(&tracks))?;
+        for t in targets.iter().filter(quiet).filter(|_| from < to) {
+            // What it has of the other kind goes on beside the recording.
+            let kind = if t.input.is_some() { Holds::Audio } else { Holds::Notes };
+            if let Some(i) = t.track {
+                s.clear_kind(i, kind, (from, to))?;
+            }
         }
         if s.tracks.is_empty() {
             let mut t = session::import_rest()?;
@@ -933,13 +936,23 @@ impl Studio {
             );
         }
     }
+    /// The tempo that notes of a track are kept at, also if it has none yet, and
+    /// how far a wheel bends them.
+    pub(super) fn keys_like(&self, t: &Track) -> (session::Bpm, f32) {
+        match t.sequence() {
+            Ok(seq) => {
+                let bend = seq.patch.as_ref().and_then(|p| p.bend_range());
+                (seq.bpm, bend.unwrap_or(2.))
+            }
+            Err(_) => (self.now.session.pace(), 2.),
+        }
+    }
     /// The notes of a track, as passes over the timeline.
     fn note_shots(&self, i: usize, end: u64) -> Result<Vec<Shot>> {
         let pass = self.tape.pass.as_ref().context("Nothing is recorded")?;
         let t = self.now.session.tracks.get(i).context("Track removed")?;
-        let seq = t.sequence()?;
+        let (bpm, bend) = self.keys_like(t);
         let set = self.recorder();
-        let bend = seq.patch.as_ref().and_then(|p| p.bend_range());
         let frame = |at: Instant| {
             let f = pass.clock.count_at(at).unwrap_or(pass.begin as f64);
             f - pass.output
@@ -997,8 +1010,8 @@ impl Studio {
             let notes = struck(
                 events,
                 (from, from + len),
-                &self.now.session.counter(seq.bpm, start),
-                bend.unwrap_or(2.),
+                &self.now.session.counter(bpm, start),
+                bend,
                 false,
             )?;
             let mut take = Take {
@@ -1010,7 +1023,7 @@ impl Studio {
             if set.merge && pass.lap.is_some() {
                 if let Some(first) = out.first_mut() {
                     merge(first, start, len, take, |a, b| {
-                        let count = self.now.session.counter(seq.bpm, a);
+                        let count = self.now.session.counter(bpm, a);
                         count.ticks((b - a) as f64).round() as u32
                     });
                     continue;
@@ -1118,9 +1131,12 @@ impl Studio {
         next.session.use_phrases_everywhere()?;
         let s = &mut next.session;
         let (mut takes, mut clips, mut names) = (0, vec![], vec![]);
-        let mut raw = vec![];
+        // Clips of notes, which are laid last so that they stay where they are.
+        let (mut raw, mut keys) = (vec![], vec![]);
         let like = self.usual_piece(Kind::Audio).ok().flatten();
-        for (k, target) in pass.targets.iter().enumerate() {
+        let all = || pass.targets.iter().enumerate();
+        let audio = all().filter(|t| t.1.input.is_some());
+        for (k, target) in audio.chain(all().filter(|t| t.1.input.is_none())) {
             if target.input.is_none() {
                 let Some(i) = target.track else { continue };
                 let mine = shots.iter().find(|s| s.0 == k).map(|s| &s.1[..]);
@@ -1131,9 +1147,11 @@ impl Studio {
                 controls(&mut s.tracks[i], mine);
                 let hit = s.lay_passes(i, mine)?;
                 raw.push(i);
-                clips.extend(hit.into_iter().map(|j| (i, j)));
+                keys.extend(hit.into_iter().map(|j| (i, j)));
                 takes += mine.len();
-                names.push(target.name.clone());
+                if !names.contains(&target.name) {
+                    names.push(target.name.clone());
+                }
                 continue;
             }
             let reel = &pass.reels[target.reel];
@@ -1166,7 +1184,8 @@ impl Studio {
             };
             let long: u64 = parts.iter().map(|p| p.2).sum();
             let room = |i: &usize| {
-                let used = s.tracks[*i].media.frames;
+                let used = s.tracks[*i].media_for(session::mixed::Kind::Audio);
+                let used = used.frames;
                 used + long * 2 <= session::MAX_MEDIA
             };
             let i = match target.track.filter(room) {
@@ -1196,7 +1215,7 @@ impl Studio {
         }
         s.check_whole()?;
         let whole = self.span >= self.now.session.end();
-        if let Some(&(i, j)) = clips.first() {
+        if let Some(&(i, j)) = keys.first().or(clips.first()) {
             (next.track, next.clip) = (i, j);
         }
         let base = std::mem::replace(&mut self.now, next);
@@ -1211,7 +1230,7 @@ impl Studio {
             // Nothing but this program has the notes, so a copy is made soon.
             self.panel.soon();
         }
-        self.quantize_new(&raw, &clips)?;
+        self.quantize_new(&raw, &keys)?;
         // The lanes show what has just been played.
         self.arrange.lanes_of.take = usize::MAX;
         self.lanes_tidy();
@@ -1258,14 +1277,11 @@ impl Studio {
         ensure!(!self.live.running, "Stop the performance first");
         ensure!(!self.capturing(), commands::TAKING);
         let i = self.now.track;
-        let own = self
-            .now
-            .session
-            .tracks
-            .get(i)
-            .is_some_and(Track::takes_notes);
+        let tracks = &self.now.session.tracks;
+        let notes = |t: &Track| t.lane.records(Holds::Notes);
+        let own = tracks.get(i).is_some_and(notes);
         let mut armed = self.armed_tracks().into_iter();
-        let armed = armed.find(|i| self.now.session.tracks[*i].takes_notes());
+        let armed = armed.find(|i| notes(&tracks[*i]));
         let track = armed.or(own.then_some(i));
         track.map_or(Ok(()), |i| self.recordable(i))?;
         let heard = |p: &&Played| track.is_none_or(|i| self.hears(i, p.slot, p.message));
@@ -1308,7 +1324,7 @@ impl Studio {
         }
         let long = line - zero as u64;
         let bpm = match track {
-            Some(i) => s.tracks[i].sequence()?.bpm,
+            Some(i) => self.keys_like(&s.tracks[i]).0,
             None => tempo::at(&map, at).bpm_at(at),
         };
         let bend = track.and_then(|i| {

@@ -62,7 +62,7 @@ impl Studio {
     }
     /// How far a clip is on its way to stems, or that it waits for that.
     pub fn split_of(&self, t: &Track, c: &Clip) -> Option<Option<u64>> {
-        if !self.splitting() || t.takes_notes() {
+        if !self.splitting() || t.keys(c) {
             return None;
         }
         let now = self.splits.running.as_ref();

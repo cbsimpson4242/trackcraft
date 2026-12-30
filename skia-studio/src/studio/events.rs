@@ -433,7 +433,7 @@ impl Studio {
         }
         let t = self.now.session.tracks.get(here)?;
         let c = t.lane.clips.get(self.now.clip)?;
-        (!c.is_blank() && t.sequence().is_err()).then_some((here, Place::Clip(self.now.clip)))
+        (!c.is_blank() && !t.keys(c)).then_some((here, Place::Clip(self.now.clip)))
     }
     fn events_clip(&self) -> Option<&Audio> {
         let (i, p) = self.events_host()?;
@@ -502,7 +502,7 @@ impl Studio {
         }
         let t = self.now.session.tracks.get(self.now.track);
         let c = t.and_then(|t| Some((t, t.lane.clips.get(self.now.clip)?)));
-        let sound = c.is_some_and(|(t, c)| t.sequence().is_err() && !c.is_blank());
+        let sound = c.is_some_and(|(t, c)| !t.keys(c) && !c.is_blank());
         (!sound).then_some("Select a clip of sound first")
     }
     /// Ask for a name for the chosen events.
@@ -685,7 +685,7 @@ impl Studio {
             .collect();
         let t = &self.now.session.tracks[s.track];
         let mut hash = DefaultHasher::new();
-        (Arc::as_ptr(&t.media) as usize, &self.events.picks).hash(&mut hash);
+        (Arc::as_ptr(t.media_for(session::mixed::Kind::Audio)) as usize, &self.events.picks).hash(&mut hash);
         for e in &picks {
             (e.start, e.offset, e.len).hash(&mut hash);
             format!("{:?}{:?}", e.tag, e.elastic).hash(&mut hash);
@@ -780,19 +780,16 @@ impl Studio {
                 new.check_whole()?;
                 let (old, new) = (s.tracks[track].clone(), new.tracks.swap_remove(track));
                 let lane = old.lane != new.lane;
-                ensure!(lane || !Arc::ptr_eq(&old.media, &new.media), "That changes nothing");
+                ensure!(lane || !old.same_audio(&new), "That changes nothing");
                 Ok(Box::new(move |r: &mut Revision| {
                     let same = |t: &&mut session::Track| {
                         let l = &t.lane;
                         let clips = l.clips == old.lane.clips && l.slots == old.lane.slots;
-                        clips && Arc::ptr_eq(&t.media, &old.media)
+                        clips && t.same_audio(&old)
                     };
                     let now = r.session.tracks.get_mut(track).filter(same);
                     let now = now.context("The clip changed meanwhile")?;
-                    now.media = new.media;
-                    now.lane.clips = new.lane.clips;
-                    now.lane.slots = new.lane.slots;
-                    now.lane.has_appended_audio = new.lane.has_appended_audio;
+                    now.take_sound(new);
                     if let Ok(mut c) = coming.lock() {
                         *c = Some(kept.filter(|k| !k.is_empty()).unwrap_or(chosen));
                     }

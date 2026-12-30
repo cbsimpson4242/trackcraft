@@ -1443,7 +1443,7 @@ impl Track {
         ensure!(!c.silent, "Select a clip that is not silenced");
         let mut data = vec![0.; c.len.min(MAX_SAMPLE) as usize * 2];
         let mut scratch = data.clone();
-        c.mix(&mut self.media.reader()?, c.offset, &mut data, &mut scratch)?;
+        c.mix(&mut self.media_of(c).reader()?, c.offset, &mut data, &mut scratch)?;
         Ok(data)
     }
 }

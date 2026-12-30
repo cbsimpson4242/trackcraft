@@ -138,6 +138,7 @@ impl Walk<'_> {
             }
             (Some(q), _) if own => {
                 let name = match &q.patch {
+                    _ if l.mute_keys() => "No instrument".into(),
                     Some(p) => p.kind.name().into(),
                     None if q.sample.is_some() => "Sampler".into(),
                     None => format!("{:?}", q.instrument),

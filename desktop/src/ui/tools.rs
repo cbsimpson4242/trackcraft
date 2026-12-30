@@ -593,7 +593,7 @@ impl Studio {
         let before = clip.clone();
         let media = match clip.reel {
             Some(_) => t.room(&clip),
-            None => t.media.frames,
+            None => t.frames_of(&clip),
         };
         Grid::new("position").num_columns(3).show(ui, |ui| {
             let room = MAX_FRAMES - clip.len;

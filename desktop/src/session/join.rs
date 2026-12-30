@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Several clips of a track as one: audio is printed as it sounds ahead of the
 //! devices, and notes stay notes.
-use super::{stretch::Progress, *};
+use super::{mixed::Kind, stretch::Progress, *};
 use crate::audio::automation;
 use std::borrow::Cow;
 
@@ -11,6 +11,8 @@ pub struct Joined {
     base: Track,
     new: Track,
     pub clip: usize,
+    /// All of the new clips: notes and audio become one each.
+    pub clips: Vec<usize>,
 }
 impl Joined {
     pub fn track(&self) -> usize {
@@ -31,6 +33,9 @@ const STEPS: u64 = 32;
 impl Session {
     pub fn join(&self, track: usize, what: &Pieces, progress: &Progress) -> Result<Joined> {
         let base = self.tracks.get(track).context("Select a track")?.clone();
+        if base.tape.is_some() {
+            return self.join_kinds(track, base, what, progress);
+        }
         let mut own = vec![];
         let mut rest = vec![];
         // Clips of notes are joined as they are heard: without what others cover.
@@ -123,6 +128,60 @@ impl Session {
             base,
             new,
             clip,
+            clips: vec![clip],
+        })
+    }
+    /// The same on a track with notes and audio, where each stays what it is.
+    fn join_kinds(
+        &self,
+        track: usize,
+        base: Track,
+        what: &Pieces,
+        progress: &Progress,
+    ) -> Result<Joined> {
+        let mut s = self.clone();
+        let mut new = base.clone();
+        let mut parts = vec![];
+        for kind in Kind::ALL {
+            let heard = |c: &Clip| base.kind(c) == kind && c.heard();
+            let all = base.lane.clips.iter().enumerate().filter(|x| heard(x.1));
+            match what {
+                Pieces::Clips(some) => {
+                    let own = all.filter(|(j, _)| some.contains(j));
+                    let own: Vec<usize> = own.map(|(j, _)| base.lane.rank(j)).collect();
+                    if own.len() > 1 {
+                        parts.push((kind, Pieces::Clips(own)));
+                    }
+                }
+                Pieces::Range(a, b) => {
+                    let mut inside = all.filter(|(_, c)| c.start < *b && *a < c.end());
+                    if inside.next().is_some() {
+                        parts.push((kind, what.clone()));
+                    }
+                }
+            }
+        }
+        ensure!(
+            !parts.is_empty(),
+            "Notes and audio do not become one clip. Select several clips of a kind, or bounce them"
+        );
+        let mut found = vec![];
+        for (kind, own) in parts {
+            let half = new.half(kind, self.pace())?;
+            s.tracks[track] = half.clone();
+            let made = s.join(track, &own, progress)?;
+            new.weave(kind, &half, made.new);
+            found.push((kind, made.clip));
+        }
+        let place = |x: &(Kind, usize)| new.lane.nth(x.0, x.1);
+        let mut clips: Vec<usize> = found.iter().filter_map(place).collect();
+        clips.sort_unstable();
+        Ok(Joined {
+            track,
+            base,
+            clip: *clips.first().context("Missing clip")?,
+            clips,
+            new,
         })
     }
     /// Put the joined clip in. The track has to be as it was.
@@ -132,10 +191,10 @@ impl Session {
             .filter(|t| {
                 t.lane.clips == j.base.lane.clips
                     && t.lane.sequence == j.base.lane.sequence
-                    && Arc::ptr_eq(&t.media, &j.base.media)
+                    && t.same_audio(&j.base)
             })
             .context("The track changed meanwhile. Repeat the edit")?;
-        t.media = j.new.media;
+        (t.media, t.tape) = (j.new.media, j.new.tape);
         t.lane.clips = j.new.lane.clips;
         t.lane.sequence = j.new.lane.sequence;
         t.lane.notes = j.new.lane.notes;

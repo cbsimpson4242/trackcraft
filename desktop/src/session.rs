@@ -62,6 +62,8 @@ pub mod library;
 mod media;
 #[allow(dead_code)]
 mod midi;
+#[allow(dead_code)] // Classic asks for less of it.
+pub mod mixed;
 #[allow(dead_code)]
 pub mod mpe;
 #[allow(dead_code)]
@@ -214,6 +216,14 @@ pub struct Clip {
     /// of its track's audio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reel: Option<Box<events::Reel>>,
+    /// A clip of audio on a track that has notes as well. It plays the tape of
+    /// its track. Clips of tracks with one kind do not say what they hold.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub audio: bool,
+    /// Its sound has been through the devices of its track already, so it comes
+    /// in behind them.
+    #[serde(default, skip_serializing_if = "sequence::is_false")]
+    pub past: bool,
     /// What it has as one of the events of a clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<Box<events::Tag>>,
@@ -364,6 +374,8 @@ pub struct Media {
 pub struct Track {
     pub lane: Lane,
     pub media: Arc<Media>,
+    /// What its clips of audio play, if it has notes as well.
+    pub tape: Option<Arc<Media>>,
     /// Samples of its instrument.
     pub bank: bank::Bank,
     /// Its notes have another tempo than the audio kept of them, which had this
@@ -434,6 +446,10 @@ struct Manifest {
     bpm: Bpm,
     master: f32,
     tracks: Vec<(Lane, u64)>,
+    /// Tracks with clips of audio beside their notes, and the size of what those
+    /// play. It follows the audio of the tracks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tapes: Vec<(usize, u64)>,
     #[serde(default, skip_serializing_if = "bank::Listing::is_empty")]
     samples: bank::Listing,
     // Left out while unused, so that earlier builds read the project.
@@ -537,6 +553,7 @@ impl Track {
         Self {
             lane,
             media,
+            tape: None,
             bank: vec![],
             stale: None,
         }
@@ -843,6 +860,7 @@ impl Session {
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
                 .collect(),
+            tapes: mixed::tapes(tracks).map(|(i, m)| (i, m.bytes)).collect(),
         };
         (manifest, banked, states)
     }
@@ -870,6 +888,9 @@ impl Session {
         head::write(&manifest, out)?;
         for (t, (_, bytes)) in self.tracks.iter().zip(&manifest.tracks) {
             ensure!(t.media.store(out)? == *bytes, "Media changed during save");
+        }
+        for ((_, m), (_, bytes)) in mixed::tapes(&self.tracks).zip(&manifest.tapes) {
+            ensure!(m.store(out)? == *bytes, "Media changed during save");
         }
         for m in &banked {
             let copied = io::copy(&mut File::open(&m.path)?, out)?;
@@ -957,6 +978,7 @@ impl Session {
             stems: m.stems,
             stretching: m.stretching,
         };
+        mixed::check(&m.tapes, &m.tracks)?;
         for (mut lane, bytes) in m.tracks {
             ensure!(!lane.clips.is_empty(), "Track must contain a clip");
             ensure!(
@@ -1015,11 +1037,8 @@ impl Session {
             lane.clips.iter_mut().for_each(|c| c.attach(&map));
             ensure!(lane.fill(), "Linked clips have different events");
             let held = available;
-            for c in lane
-                .clips
-                .iter()
-                .chain(lane.slots.iter().flatten().flatten())
-            {
+            // Those that play a tape are looked at once that is there.
+            for c in lane.all_clips().filter(|c| !c.audio) {
                 // Along a changing tempo it has the length that this gives it.
                 let room = match (&c.flow, &lane.sequence) {
                     // Repeats may go on for as long as the timeline does.
@@ -1061,10 +1080,12 @@ impl Session {
             session.tracks.push(Track {
                 lane,
                 media: Arc::new(media),
+                tape: None,
                 bank: vec![],
                 stale: None,
             });
         }
+        mixed::read(&m.tapes, &mut input, &mut session.tracks)?;
         m.samples.read(&mut input, &mut session.tracks)?;
         session.take_states(&crate::audio::plugins::Store::read(&m.states, &mut input)?);
         ensure!(input.read(&mut buf)? == 0, "Unexpected data after session");

@@ -2,6 +2,7 @@
 //! What tracks record from, and who is heard on the way in.
 use super::*;
 use crate::audio::io::Jack;
+use session::takes::Wanted;
 
 impl Studio {
     pub(in crate::studio) fn input_name(&self, input: Input) -> String {
@@ -26,9 +27,20 @@ impl Studio {
         let Some(t) = self.now.session.tracks.get(i) else {
             return String::new();
         };
-        if !t.takes_notes() {
-            return self.input_name(t.lane.record.input);
+        if t.lane.records(Holds::Audio) {
+            let input = self.input_name(t.lane.record.input);
+            return match t.lane.records(Holds::Notes) {
+                true => format!("{} + {input}", self.notes_name(i)),
+                false => input,
+            };
         }
+        self.notes_name(i)
+    }
+    /// Where the notes come from that a track records, in words.
+    fn notes_name(&self, i: usize) -> String {
+        let Some(t) = self.now.session.tracks.get(i) else {
+            return String::new();
+        };
         if let Some(k) = self.notes_from(i) {
             let name = &self.now.session.tracks[k].lane.name;
             return format!("Plug-ins of {name}");
@@ -55,13 +67,13 @@ impl Studio {
         self.ask_channels(true).unwrap_or(2).max(1)
     }
     /// Choose the next thing for a track to record from: inputs one by one, in
-    /// pairs, then the master, buses, other tracks and nothing. Tracks of notes
-    /// go through ports.
+    /// pairs, then the master, buses, other tracks and nothing. Tracks that only
+    /// record notes go through ports.
     pub(in crate::studio) fn source_step(&mut self, i: usize, d: i32) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         let count = self.input_count() as u8;
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
-        if t.takes_notes() {
+        if !t.lane.records(Holds::Audio) {
             return self.source_notes(i, d);
         }
         let now = t.lane.record.input;
@@ -105,10 +117,11 @@ impl Studio {
         );
         Ok(())
     }
-    /// The track whose plug-ins' notes a track records, in place of a port's.
+    /// The track whose plug-ins' notes a track records, in place of a port's. One
+    /// that records audio as well has its input for that.
     pub(in crate::studio) fn notes_from(&self, i: usize) -> Option<usize> {
         let all = &self.now.session.tracks;
-        let t = all.get(i).filter(|t| t.takes_notes())?;
+        let t = all.get(i).filter(|t| !t.lane.records(Holds::Audio))?;
         let Input::Track(id) = t.lane.record.input else {
             return None;
         };
@@ -181,6 +194,41 @@ impl Studio {
         );
         Ok(())
     }
+    /// Choose which kinds of clips a recording makes on a track.
+    pub(in crate::studio) fn kinds_step(&mut self, i: usize, d: i32) -> Result<()> {
+        ensure!(!self.capturing(), commands::TAKING);
+        let all = Wanted::ALL;
+        let t = self.now.session.tracks.get(i).context("Choose a track")?;
+        let at = all.iter().position(|w| *w == t.lane.record.takes);
+        let next = all[(at.unwrap_or(0) as i32 + d).rem_euclid(all.len() as i32) as usize];
+        self.arrange_mark("What the track records", |s| {
+            s.tracks[i].lane.record.takes = next;
+            Ok(())
+        })?;
+        let t = &self.now.session.tracks[i];
+        let what = match Holds::ALL.map(|k| t.lane.records(k)) {
+            [true, true] => "notes and audio at once, into a clip each",
+            [true, _] => "notes",
+            _ => "audio",
+        };
+        let alone = t.lane.records(Holds::Notes) && (!t.takes_notes() || t.lane.mute_keys());
+        self.status = format!("{} records {what}", t.lane.name)
+            + if alone { "   •   No instrument plays them yet" } else { "" };
+        Ok(())
+    }
+    /// The same in words.
+    pub(in crate::studio) fn kinds_name(&self, i: usize) -> &'static str {
+        let Some(t) = self.now.session.tracks.get(i) else {
+            return "";
+        };
+        match (t.lane.record.takes, t.lane.usual()) {
+            (Wanted::Usual, Holds::Notes) => "Notes, as it plays",
+            (Wanted::Usual, Holds::Audio) => "Audio, as it plays",
+            (Wanted::Notes, _) => "Notes",
+            (Wanted::Audio, _) => "Audio",
+            (Wanted::Both, _) => "Notes and audio",
+        }
+    }
     pub(in crate::studio) fn channel_step(&mut self, i: usize, d: i32) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
         let was = std::mem::replace(&mut self.now.track, i);
@@ -191,7 +239,10 @@ impl Studio {
     pub(in crate::studio) fn monitor_step(&mut self, i: usize, d: i32) -> Result<()> {
         let all = Monitor::ALL;
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
-        ensure!(!t.takes_notes(), "Notes are heard through MIDI cue on F4");
+        ensure!(
+            t.lane.records(Holds::Audio),
+            "Notes are heard through MIDI cue on F4"
+        );
         let at = all.iter().position(|m| *m == t.lane.record.monitor);
         let next = all[(at.unwrap_or(0) as i32 + d).rem_euclid(3) as usize];
         self.arrange_mark("Monitoring of the track", |s| {
@@ -223,7 +274,7 @@ impl Studio {
     pub(super) fn metered(&self, channels: usize) -> Vec<usize> {
         let tracks = &self.now.session.tracks;
         let of = |i: usize| {
-            let t = tracks.get(i).filter(|t| !t.takes_notes());
+            let t = tracks.get(i).filter(|t| t.lane.records(Holds::Audio));
             t.map(|t| t.lane.record.input)
         };
         let picks = |all: &mut dyn Iterator<Item = Input>| {
@@ -294,7 +345,7 @@ impl Studio {
                 Monitor::Auto => self.live.armed(*i),
                 Monitor::Off => false,
             };
-            on && !r.input.inside() && !t.takes_notes() && self.input_there(r.input)
+            on && !r.input.inside() && t.lane.records(Holds::Audio) && self.input_there(r.input)
         })
         .map(|t| t.0)
         .collect()

@@ -1599,5 +1599,5 @@ pub(in crate::studio) fn unchanged(a: &Session, b: &Session) -> bool {
         && a.tracks
             .iter()
             .zip(&b.tracks)
-            .all(|(a, b)| Arc::ptr_eq(&a.media, &b.media) && lane(&a.lane) == lane(&b.lane))
+            .all(|(a, b)| a.same_audio(b) && lane(&a.lane) == lane(&b.lane))
 }

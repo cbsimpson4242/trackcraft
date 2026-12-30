@@ -327,14 +327,13 @@ fn over(
             if r <= l {
                 continue;
             }
-            let ink = if g.fits { TEXT } else { RED };
-            let c = clip_hue(v, i, c);
+            let (ink, c) = (TEXT, clip_hue(v, i, c));
             d.wash(
                 l,
                 ry + 2.,
                 r - l,
                 rh - 5.,
-                if g.fits { c } else { RED },
+                c,
                 120,
             );
             frame(d, l, ry + 2., r - l, rh - 5., ink);

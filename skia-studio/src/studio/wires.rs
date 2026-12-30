@@ -511,7 +511,7 @@ impl Studio {
             let l = &t.lane;
             look(false, port(l.routing.output), &l.name, Route::Track(i));
             let input = l.record.input;
-            if !t.takes_notes() && input != Input::default() {
+            if t.lane.records(session::mixed::Kind::Audio) && input != Input::default() {
                 look(true, jack_of(input), &l.name, Route::Input(i));
             }
         }
@@ -546,7 +546,7 @@ impl Studio {
             || spots.iter().any(|x| x.to.is_some())
             || !audio::io::volts::leads(s).is_empty();
         let other = |t: &session::Track| {
-            !t.takes_notes()
+            t.lane.records(session::mixed::Kind::Audio)
                 && t.lane.record.input != Input::default()
                 && !t.lane.record.input.inside()
         };

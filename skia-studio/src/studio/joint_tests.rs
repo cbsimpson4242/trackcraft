@@ -162,7 +162,11 @@ fn everything(n: usize) -> Result<Session> {
     for (&i, kind) in of_notes.iter().zip(kinds) {
         s.tracks[i].enclose(kind)?;
     }
-    // Nor one inside of a container.
+    // Chance does not give every song a container inside of another one.
+    let last = *of_notes.last().context("no notes")?;
+    s.tracks[last].enclose(Rig::Layers)?;
+    s.tracks[last].enclose(Rig::Layers)?;
+    // Nor an instrument outside of the computer inside of one.
     let first = &mut s.tracks[*of_notes.first().context("no notes")?].lane;
     let cell = first.rig.as_mut().and_then(|r| r.cells.first_mut());
     let sound = &mut cell.context("no container")?.lane.sound;

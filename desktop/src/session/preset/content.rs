@@ -171,7 +171,7 @@ impl ClipSound {
         rack.left.clear();
         let banked = t.lane.slots.iter().flatten().flatten().any(|x| x == c);
         let slot = Some(banked && !t.lane.clips.contains(c));
-        if let Ok(seq) = t.sequence() {
+        if let (Ok(seq), false) = (t.sequence(), c.audio) {
             // Its beats count, at whatever tempos the song has them. A preset
             // has them at one, and lies along the map of the song it goes to.
             let (own, clip) = t.single(c)?;
@@ -186,9 +186,11 @@ impl ClipSound {
         }
         let mut clip = c.clone().unprinted().unlinked();
         clip.takes = None;
+        clip.audio = false;
+        let own = t.media_of(c);
         let mut used = vec![];
         clip.pieces().iter().for_each(|e| wanted(e, &mut used));
-        used.iter_mut().for_each(|r| r.1 = r.1.min(t.media.frames));
+        used.iter_mut().for_each(|r| r.1 = r.1.min(own.frames));
         let pieces = joined(&mut used);
         let place = |at: u64| {
             let mut before = 0;
@@ -201,7 +203,7 @@ impl ClipSound {
             before
         };
         let kept = |at: u64| pieces.iter().any(|&(a, b)| (a..b).contains(&at));
-        let mut reader = t.media.reader()?;
+        let mut reader = own.reader()?;
         let mut block = vec![0f32; 1 << 15];
         let media = create(String::new(), |out| {
             for &(a, b) in &pieces {
@@ -730,17 +732,22 @@ impl Content {
 
 impl Track {
     /// Bring a clip of a preset onto this track with everything that it has.
-    fn lay(&mut self, from: &Track, c: &Clip) -> Result<Clip> {
-        if from.takes_notes() || c.pieces().iter().all(|e| e.elastic.is_none()) {
-            return self.graft(from, c);
+    fn lay(&mut self, from: &Track, c: &Clip, bpm: tempo::Bpm) -> Result<Clip> {
+        let mut carry = Default::default();
+        if from.keys(c) || c.pieces().iter().all(|e| e.elastic.is_none()) {
+            return self.graft_any(from, c, bpm, (0, &mut carry));
         }
         // All the audio comes along, so that it can be stretched again.
         let whole = Clip {
             len: from.media.frames,
             ..Clip::default()
         };
-        let base = self.graft(from, &whole)?.offset;
-        let mut clip = c.clone();
+        let there = self.graft_any(from, &whole, bpm, (0, &mut carry))?;
+        let base = there.offset;
+        let mut clip = Clip {
+            audio: there.audio,
+            ..c.clone()
+        };
         each_piece(&mut clip, |old| {
             let mut e = relocated(
                 &Clip {
@@ -822,17 +829,18 @@ impl Session {
         );
         let mut done = Done::default();
         let mut fresh = false;
-        let track = match track.filter(|t| self.fits(*t, &from)) {
+        // Audio is heard on every track. Notes in the song want an instrument,
+        // and have one along. A slot takes whatever is put there.
+        let heard = |t: &usize| {
+            let there = self.tracks.get(*t).map(|t| t.takes_notes() && !t.lane.mute_keys());
+            there.is_some_and(|keys| {
+                keys || matches!(to, Spot::Slot(..)) || matches!(c.matter, Matter::Audio(_))
+            })
+        };
+        let track = match track.filter(heard) {
             Some(t) => t,
             None => {
-                ensure!(
-                    matches!(to, Spot::Song(..)),
-                    "This clip needs a track with {}",
-                    match c.matter {
-                        Matter::Notes(_) => "notes",
-                        Matter::Audio(_) => "audio",
-                    }
-                );
+                ensure!(matches!(to, Spot::Song(..)), "Choose a track");
                 let name = match (c.name(), c.rack.names().first()) {
                     ("", Some(name)) => name.clone(),
                     ("", None) => "Clip".into(),
@@ -864,7 +872,8 @@ impl Session {
             (Some(false), Spot::Slot(..)) => from.lane.for_slot(own),
             _ => own.clone(),
         };
-        let mut clip = self.tracks[track].lay(&from, &own)?;
+        let bpm = self.pace();
+        let mut clip = self.tracks[track].lay(&from, &own, bpm)?;
         clip.start = at;
         // Curves find the settings they move on this track.
         let known = automation::list(self, Owner::Track(track));

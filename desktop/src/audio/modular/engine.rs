@@ -1539,6 +1539,10 @@ impl Engine {
 
     // ---------------------------------------------------------------- work
 
+    /// Whether it plays notes, rather than treat the sound of its track.
+    pub fn plays(&self) -> bool {
+        self.active && !self.listens
+    }
     /// Process interleaved stereo in place. `frame` is the timeline frame of
     /// the first pair. Events are (offset in this block, key, velocity) in
     /// playing order, with velocity zero for a release. Voices and tails carry
