@@ -51,6 +51,19 @@ pub struct Sight {
 /// A display as SDL sees it: its name, its place, its size and its units for
 /// one point.
 pub type Surveyed = (String, (i32, i32), (u32, u32), f32);
+/// Whether the displays are others than those that were last asked about.
+fn outdated(known: &Known, seen: &[Surveyed]) -> bool {
+    let sizes = known.displays.iter().zip(seen).any(|(a, b)| {
+        let wide = b.2 .0 as f32 * a.scale - a.pixels.0 as f32;
+        wide.abs() > 2. * a.scale
+    });
+    // Resolution and scale may change so that the size in points stays.
+    let scales = known.windows.values().any(|w| {
+        let there = known.displays.get(w.display);
+        there.is_some_and(|d| (d.scale - w.dense).abs() > 0.01)
+    });
+    !known.displays.is_empty() && (known.displays.len() != seen.len() || sizes || scales)
+}
 /// A size as a number of percent.
 fn percent(scale: f32) -> String {
     format!("{:.0}%", scale * 100.)
@@ -94,12 +107,7 @@ impl Studio {
         let known = &mut self.prefs.display.known;
         if known.wayland() {
             // SDL does not tell the scale of a display. The compositor does.
-            let differ = known.displays.len() != seen.len()
-                || known.displays.iter().zip(&seen).any(|(a, b)| {
-                    let wide = b.2 .0 as f32 * a.scale - a.pixels.0 as f32;
-                    wide.abs() > 2. * a.scale
-                });
-            if !known.displays.is_empty() && differ {
+            if outdated(known, &seen) {
                 if let Ok(found) = wayland::look() {
                     known.found = found;
                 }

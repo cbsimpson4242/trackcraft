@@ -78,6 +78,29 @@ fn row(a: &Studio, group: &str, label: &str) -> usize {
     at.unwrap_or_else(|| panic!("no {group}, {label}"))
 }
 
+/// A display is asked about again when its size in points changes, and also
+/// when only the scale of what is drawn there does.
+#[test]
+fn a_display_with_another_scale_is_asked_about_again() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    known(&mut a, true);
+    let id = a.window_ids()[0];
+    let seen = |second| {
+        vec![
+            ("One".into(), (0, 0), (2560, 1440), 1.),
+            ("Two".into(), (2560, 0), second, 1.),
+        ]
+    };
+    assert!(!outdated(a.known(), &seen((1280, 800))));
+    assert!(outdated(a.known(), &seen((1536, 960))));
+    assert!(outdated(a.known(), &seen((1280, 800))[..1]));
+    a.window_drawn(id, (1, 1.25, 1.));
+    assert!(outdated(a.known(), &seen((1280, 800))));
+    a.window_drawn(id, (0, 1., 1.));
+    assert!(!outdated(a.known(), &seen((1280, 800))));
+    Ok(())
+}
+
 #[test]
 fn the_page_tells_what_is_in_use_and_why() -> Result<()> {
     let mut a = Studio::new(None)?;
