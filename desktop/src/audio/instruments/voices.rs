@@ -764,6 +764,18 @@ pub trait Sound: Sized {
     /// Move on by whole ticks without making anything.
     fn skip(&mut self, _set: &Self::Set, _p: &Program, _frames: u64) {}
 }
+/// The next look of one instrument, and its next frames. Each has a function of
+/// its own: where all of them stand in one, compilers begin to work with the
+/// settings of one before they ask which one it is, and take what another has
+/// there, such as a length, for a number below the normal range.
+#[inline(never)]
+fn look_at<S: Sound>(x: &mut S, set: &S::Set, p: &Program, m: &Mods) {
+    x.look(set, p, m);
+}
+#[inline(never)]
+fn rush_on<S: Sound>(x: &mut S, set: &S::Set, p: &Program, out: &mut [[f32; 2]], by: Rushes) {
+    x.rush(set, p, out, by);
+}
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
 enum Core {
@@ -1024,7 +1036,7 @@ impl Voice {
         self.pan[0] = limit(pan.now + side.now + was[2]);
         self.level[1] = gain.end() * wheel.end() * now[1];
         self.pan[1] = limit(pan.end() + side.end() + now[2]);
-        core!(self.core, &p.set, x, s => x.look(s, p, &mods));
+        core!(self.core, &p.set, x, s => look_at(x, s, p, &mods));
     }
     /// Add the next frames. `shape` scales single frames, counted from the
     /// start of `out`.
@@ -1071,7 +1083,7 @@ impl Voice {
             });
             let mut block = [[0f32; 2]; TICK];
             let block = &mut block[..n];
-            core!(self.core, &p.set, x, s => x.rush(s, p, block, moves));
+            core!(self.core, &p.set, x, s => rush_on(x, s, p, block, moves));
             let ([a, b], [l, r]) = (self.level, self.pan);
             for (j, (y, x)) in out[i..i + n].iter_mut().zip(block).enumerate() {
                 let t = (phase + j) as f32 / TICK as f32;
