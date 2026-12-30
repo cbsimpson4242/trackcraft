@@ -153,7 +153,7 @@ Notes on a track that has no instrument make no sound. They are kept, and are he
 “Kind” in the [panel.inspector|inspector] and on the [page.takes|Takes page] says what an armed track records: notes, audio, or both at once, each into a clip of its own. Each kind has its own takes, and they are put together one by one.
 ## Turn one clip into audio
 Select a clip and press <bounce.in-place>. It becomes audio in its place, and all others stay as they are. “Tap point” on the [page.bounce|Bounce page] says how much is in it: the instrument alone, so that the devices still treat it, or everything up to the fader. Then it comes in behind the devices, and “Through devices” in the inspector is off. Switch it on to send any clip of audio through them, or off to lead it past them.
-“Old clip” keeps the notes beside the new clip, switched off. They lie beneath it: the arrow keys, and “Select next clip” in the command palette, go from one to the other. To go back later, switch them on and the audio off with “Active”. Undo does the same at once.
+“Old clip” keeps the notes beside the new clip, switched off. They lie beneath it: <arrange.next-clip> and <arrange.previous-clip> go from one to the other. To go back later, switch them on and the audio off with “Active”. Undo does the same at once.
 ## What still needs one kind
 - Joining makes one clip out of clips of one kind. Notes and audio are joined each for themselves.
 - Slicing into events, warping by hand and splitting into stems work on audio. The program offers to bounce a clip of notes first.

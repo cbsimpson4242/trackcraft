@@ -96,6 +96,10 @@ fn a_file_of_another_program_may_mix_both_kinds() -> Result<()> {
     };
     assert_eq!(sorted(b), sorted(&s));
     assert!(!back.report.to_string().contains("two tracks"));
+    // It can be stored like any other project.
+    let path = dir.path().join("read.tcs");
+    b.save(&path, false)?;
+    assert_eq!(Session::open(&path)?.tracks[0].lane, b.tracks[0].lane);
     for kind in mixed::Kind::ALL {
         let half = |s: &Session| -> Result<Vec<f32>> {
             let mut s = s.clone();

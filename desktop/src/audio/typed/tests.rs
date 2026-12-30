@@ -497,3 +497,65 @@ fn trims_are_in_the_files_and_in_copies_of_a_shared_bus() -> Result<()> {
     assert_eq!(of(&files, "Effects"), 0.);
     Ok(())
 }
+/// Notes and audio of one track are one channel, so they are never apart, by
+/// type as by track, whatever is behind them.
+#[test]
+fn both_kinds_of_one_track_stay_in_one_file() -> Result<()> {
+    let keys = |name: &str| -> Result<Track> {
+        let notes = (0..4).map(|i| (i * 4, 48 + i * 3, 90)).collect();
+        let mut t = crate::session::synth(120, notes, crate::session::Voice::Saw, 0)?;
+        t.lane.name = name.into();
+        Ok(t)
+    };
+    let mut s = song(&[])?;
+    for i in [0, 2] {
+        let old = s.tracks[i].clone();
+        let mut t = crate::audio::mixed_tests::joined(keys(&old.lane.name)?, old.clone())?;
+        // The clips lie side by side, and one skips the devices.
+        let c = t.lane.clips.iter_mut().find(|c| c.audio);
+        c.context("no audio")?.past = i == 0;
+        t.lane.sound = with(&[Kind::Saturator]);
+        t.lane.folder = old.lane.folder;
+        (t.lane.routing, t.lane.stem) = (old.lane.routing, old.lane.stem);
+        s.tracks[i] = t;
+    }
+    let (files, told, off) = go(&s, float())?;
+    assert!(told.adds_up() && off < 3e-6, "{} {off}", told.apart);
+    // Neither kind is missing from the file of its type.
+    for (i, name) in [(0, "01 Drums"), (2, "03 Voice")] {
+        for keys in [true, false] {
+            let mut less = s.clone();
+            let t = &mut less.tracks[i];
+            let kinds: Vec<_> = t.lane.clips.iter().map(|c| t.keys(c)).collect();
+            for (c, is) in t.lane.clips.iter_mut().zip(kinds) {
+                c.silent |= is == keys;
+            }
+            let (other, ..) = parts(&less, float())?;
+            let mut pairs = files[name].iter().zip(&other[name]);
+            assert!(pairs.any(|(a, b)| (a - b).abs() > 1e-3), "{name} {keys}");
+        }
+    }
+    // A file for each track, which is not divided either. In this song it is
+    // the same as the one of the type.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("b.stems");
+    crate::audio::stems::render(&s, &path, float(), &Progress::default())?;
+    let mut found = vec![];
+    let mut folders = vec![path];
+    while let Some(dir) = folders.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.contains("Kick") {
+                let x = WavReader::open(&path)?.into_samples::<f32>();
+                found.push(x.collect::<hound::Result<Vec<_>>>()?);
+            }
+        }
+    }
+    assert_eq!(found.len(), 1);
+    let mut pairs = found[0].iter().zip(&files["01 Drums"]);
+    assert!(pairs.all(|(a, b)| (a - b).abs() < 1e-6));
+    Ok(())
+}
