@@ -204,7 +204,7 @@ fn pads_step_notes_into_a_clip_and_read_them_back() -> Result<()> {
     let mut h = Hand::new(melody()?);
     assert!(h.yes("steps.ready") && h.num("steps.size") == 0.25);
     let count = h.num("steps.count") as usize;
-    assert!(count >= 16 && count % 16 == 0, "{count}");
+    assert!(count >= 16 && count.is_multiple_of(16), "{count}");
     // A clean window.
     h.put("steps.key", 24.);
     h.act("steps.clear", &[]);
