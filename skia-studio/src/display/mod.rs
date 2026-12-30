@@ -7,6 +7,7 @@ pub mod density;
 pub mod frame;
 pub mod icon;
 pub mod input;
+pub mod outgoing;
 pub mod wayland;
 pub mod x11;
 
