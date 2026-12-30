@@ -9,6 +9,8 @@ use std::sync::{
 
 /// Helpers beside the thread that asks.
 const MOST: usize = 3;
+/// Between two looks at whether the others are done.
+const NAP: Duration = Duration::from_micros(20);
 
 /// One round of work: a number for it, how much there is and how much is taken.
 #[derive(Default)]
@@ -20,6 +22,7 @@ struct Round {
     /// Workers that look at this round.
     busy: AtomicUsize,
     over: AtomicBool,
+    urgency: rank::Followers<MOST>,
     bell: Mutex<()>,
     rung: Condvar,
 }
@@ -27,15 +30,18 @@ pub struct Pool {
     round: Arc<Round>,
     workers: Mutex<Vec<thread::JoinHandle<()>>>,
 }
-/// Waits for the others, who are nearly done.
-fn rest(busy: impl Fn() -> bool) {
+/// Waits for the others, who are nearly done. One of them may be waiting for the
+/// very core that this thread is on, so it does not keep that for long.
+fn rest(busy: impl Fn() -> bool, urgency: &rank::Followers<MOST>) {
     let mut turns = 0;
     while busy() {
         turns += 1;
         if turns < 2000 {
             std::hint::spin_loop();
         } else {
-            thread::yield_now();
+            // This one may have become less urgent, for being late.
+            urgency.follow();
+            thread::sleep(NAP);
         }
     }
 }
@@ -58,10 +64,11 @@ impl Pool {
         let round = Arc::new(Round::default());
         let task = Arc::new(task);
         let cores = thread::available_parallelism().map_or(1, |n| n.get());
-        let workers = (0..MOST.min(cores.saturating_sub(1))).filter_map(|_| {
+        let workers = (0..MOST.min(cores.saturating_sub(1))).filter_map(|place| {
             let (round, task) = (round.clone(), task.clone());
             let work = move || {
                 room::working_for(who);
+                round.urgency.join(place);
                 let mut last = 0;
                 loop {
                     let mut bell = locked(&round.bell);
@@ -94,9 +101,10 @@ impl Pool {
     /// Does all tasks, on this thread as well, and returns when they are done.
     pub fn run(&self, tasks: u32, task: &dyn Fn(u32)) {
         let r = &self.round;
+        r.urgency.follow();
         {
             let _bell = locked(&r.bell);
-            rest(|| r.busy.load(SeqCst) > 0);
+            rest(|| r.busy.load(SeqCst) > 0, &r.urgency);
             r.next.store(0, SeqCst);
             r.done.store(0, SeqCst);
             let round = (r.now.load(SeqCst) >> 32) + 1;
@@ -104,10 +112,10 @@ impl Pool {
             r.rung.notify_all();
         }
         r.work(tasks as usize, task);
-        rest(|| r.done.load(SeqCst) < tasks as usize);
+        rest(|| r.done.load(SeqCst) < tasks as usize, &r.urgency);
         // One that woke late still looks at the counters of this round.
         let _bell = locked(&r.bell);
-        rest(|| r.busy.load(SeqCst) > 0);
+        rest(|| r.busy.load(SeqCst) > 0, &r.urgency);
         // Nobody finds work in a round that is over.
         r.next.store(usize::MAX / 2, SeqCst);
         r.now.store(r.now.load(SeqCst) >> 32 << 32, SeqCst);
