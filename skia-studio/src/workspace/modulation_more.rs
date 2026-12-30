@@ -97,7 +97,14 @@ pub(super) fn meter(
         let c = if i == 0 && level > 1. { RED } else { c };
         d.rect(x, t + tall - up, each, up, 1., mix(WELL, c, 0.8));
         for quarter in 1..4 {
-            d.rect(x, d.py(t + tall * quarter as f32 / 4.), 4., 1., 0., LINE_HIGH);
+            d.rect(
+                x,
+                d.py(t + tall * quarter as f32 / 4.),
+                4.,
+                1.,
+                0.,
+                LINE_HIGH,
+            );
         }
         d.center(x + each / 2., t + h - 5., 9., name, DIM);
     }
@@ -123,8 +130,9 @@ pub(super) fn fader(d: &mut Draw<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f3
             .collect();
         d.path(&line, 1.6, colours[i]);
     }
-    d.text(l + 4., t + h - 8., 9., shaping::FADE_OUTS[0], c);
-    d.right(l + w - 4., t + h - 8., 9., shaping::FADE_OUTS[1], TEXT);
+    // Halfway up at the edges, where no line comes by.
+    d.text(l + 4., t + h / 2., 9., shaping::FADE_OUTS[0], c);
+    d.right(l + w - 4., t + h / 2., 9., shaping::FADE_OUTS[1], TEXT);
     let x = l + w * at;
     d.rect(d.px(x).min(l + w - 1.), t, 1., h, 0., mix(WELL, c, 0.6));
     for i in [2, 1, 0] {
@@ -134,12 +142,7 @@ pub(super) fn fader(d: &mut Draw<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f3
     }
 }
 /// What a polynomial gives for everything that can go in.
-pub(super) fn formula(
-    d: &mut Draw<'_>,
-    m: &Modulator,
-    (l, t, w, h): (f32, f32, f32, f32),
-    c: u32,
-) {
+pub(super) fn formula(d: &mut Draw<'_>, m: &Modulator, (l, t, w, h): (f32, f32, f32, f32), c: u32) {
     for i in 1..4 {
         let k = i as f32 / 4.;
         d.rect(d.px(l + w * k), t, 1., h, 0., RAISED);

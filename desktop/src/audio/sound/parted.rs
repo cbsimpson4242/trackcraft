@@ -2,10 +2,7 @@
 //! What the split of hits and tones can do besides telling them apart: open
 //! before a hit comes, stay open after it, listen to the bass, the middle and
 //! the treble with ears of their own, and show what goes where.
-use super::{
-    spectral::zeros,
-    *,
-};
+use super::{spectral::zeros, *};
 
 /// Where these settings begin, behind the first ones.
 const AHEAD: usize = 4;

@@ -524,7 +524,7 @@ fn notes_choose_layers_of_effects_that_are_free() {
     assert_eq!(layers(&make(&[first], none)), [3, 0, 1, 1, 0, 2, 3, 3, 1]);
     assert_eq!(layers(&make(&[next], none)), [3, 0, 1, 1, 2, 3, 0, 0, 1]);
     // Muted layers get none, and two notes fit into the others.
-    let two = ("Notes per layer", 2.);
+    let two = ("Notes each", 2.);
     assert_eq!(
         layers(&make(&[first, two], 0)),
         [3, 1, 1, 1, 1, 2, 2, 2, 1]

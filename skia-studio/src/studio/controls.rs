@@ -1102,7 +1102,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Slice values", "Value 1", "", "First value that this slice hands to the modulator for slices"),
             ("Slice values", "Value 2", "", "Second value that this slice hands to the modulator for slices"),
             ("Slice values", "Value 3", "", "Third value that this slice hands to the modulator for slices"),
-            ("Slice values", "On the wave", "goes back one", "Which value changes when a slice is dragged up or down"),
+            ("Slice values", "On wave", "goes back one", "Which value changes when a slice is dragged up or down"),
             ("Variants", "Files together", "goes back one", "What files that are dropped at once become: one sound each, or variants of one"),
             ("Variants", "Add variant", "removes the last one of a pad", "Choose one more sample for this pad or this place on the keys"),
             ("Variants", "Chosen", "goes back one", "Play the variants one after the other, or at random"),

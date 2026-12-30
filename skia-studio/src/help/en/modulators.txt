@@ -148,8 +148,8 @@ Assign it to a filter cutoff as well as to the level, since hard notes are not o
 see: modulator.Pitches, modulator.Reshape
 Gives each note a value from its place on the keyboard. High notes can then be brighter or shorter than low ones.
 With “Value from” set to a drawn curve, the picture shows the whole keyboard from the lowest key to the highest, with a line at every C. Click for a point and drag it: points stand on keys. A line that is set to hold makes a split, and “Edit curve” opens the [panel.curves|curve window] for more.
-“Begin with” lays out points that you can go on from. Straight line rises over all keys, Split at centre is low below the key and high from it on, and Octave steps goes up once with every octave from the second C on a large keyboard. It replaces the points you have.
-= Centre: The key that gives nothing. Split at centre under Begin with jumps at this key.
+“Begin with” lays out points that you can go on from. Straight line rises over all keys, Split is low below the key and high from it on, and Octave steps goes up once with every octave from the second C on a large keyboard. It replaces the points you have.
+= Centre: The key that gives nothing. Split under Begin with jumps at this key.
 = Span: Distance from the center at which the value is full.
 = Value from: Centre and span is a straight line around one key. Drawn curve goes by points that you set for any part of the keyboard.
 = Points: How many points of the curve are in use.

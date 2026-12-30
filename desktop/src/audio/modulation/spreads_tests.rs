@@ -126,7 +126,12 @@ fn chance_repeats_and_its_picture_is_the_one_that_plays() {
         let m = unit(&[("Way", spread as f32), ("Seed", seed as f32)]);
         let mut p = m.params.clone();
         p.extend([0.; POINTS]);
-        assert_eq!(picture(&p, 7, 6), played(&m, 6), "{}", spreads::NAMES[spread]);
+        assert_eq!(
+            picture(&p, 7, 6),
+            played(&m, 6),
+            "{}",
+            spreads::NAMES[spread]
+        );
         assert_eq!(played(&m, 6), played(&m, 6));
     }
     let of = |seed| played(&unit(&[("Spread", RANDOM as f32), ("Seed", seed)]), 6);

@@ -73,7 +73,10 @@ fn each_note_gets_the_values_of_its_slice() -> Result<()> {
     }
     // The whole zone goes by its first slice.
     let mine = render(&song(zone(Pick::Whole, values), &[60], &to)?)?;
-    same(&mine, &render(&song(zone(Pick::Whole, [0.5; 4]), &[60], &to)?)?);
+    same(
+        &mine,
+        &render(&song(zone(Pick::Whole, [0.5; 4]), &[60], &to)?)?,
+    );
     // Backwards the last slice is heard first, and keeps what is its own.
     let turned = |values| {
         let mut z = zone(Pick::Key, values);
@@ -96,7 +99,9 @@ fn a_knob_that_is_moved_brings_its_slice_and_the_values_of_it() -> Result<()> {
         };
         let mut m = Modulator::new(Kind::Macro, Home::Instrument);
         m.params[0] = 1.;
-        let id = modulation::all_mut(&mut s, TRACK).context("no track")?.add(m)?;
+        let id = modulation::all_mut(&mut s, TRACK)
+            .context("no track")?
+            .add(m)?;
         assign(&mut s, TRACK, id, 0, &knob, 1.)?;
         Ok(s)
     };
@@ -114,7 +119,11 @@ fn slice_values_are_the_same_everywhere() -> Result<()> {
         (Param::Voice(Place::Pan), 0.5),
     ];
     for pick in [Pick::Turn, Pick::Random, Pick::Knob] {
-        let s = song(zone(pick, [0.5, 0., -0.75, 1.]), &[60, 62, 60, 65, 60, 62], &to)?;
+        let s = song(
+            zone(pick, [0.5, 0., -0.75, 1.]),
+            &[60, 62, 60, 65, 60, 62],
+            &to,
+        )?;
         depth::everywhere(&s, pick.name())?;
     }
     Ok(())

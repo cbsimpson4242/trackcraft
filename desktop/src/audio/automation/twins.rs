@@ -285,13 +285,12 @@ pub fn twins(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Twin>> {
         all.map(|(i, c)| (title(&c.lane.name, i), f(c))).collect()
     };
     if let Param::Edge { cell, edge } = *own {
-        let make = |c: &crate::session::rig::Cell| Some(Param::Edge { cell: c.id, edge }.under(way));
+        let make =
+            |c: &crate::session::rig::Cell| Some(Param::Edge { cell: c.id, edge }.under(way));
         return named(cells(l.rig.as_deref()?, cell, &make));
     }
     let (out, mine) = way.out()?;
-    let make = |c: &crate::session::rig::Cell| {
-        Some(across(l, &c.lane, own)?.under(out.then(c.id)))
-    };
+    let make = |c: &crate::session::rig::Cell| Some(across(l, &c.lane, own)?.under(out.then(c.id)));
     named(cells(top.within(out.path())?.rig.as_deref()?, mine, &make))
 }
 /// Give one control the exact setting that another one of its kind has.

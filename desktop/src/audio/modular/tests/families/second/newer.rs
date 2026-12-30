@@ -486,10 +486,14 @@ fn rough_filters_answer_as_they_are_drawn() {
     // Crowding moves them all to one end: by hand, the lowest one from 95 Hz to
     // 11.7 Hz or up to 295.8 Hz.
     let lowest = |edge: f32| {
-        let level = |hz: f32| at(Model::Ripple, hz, 0.9, edge);
-        let all = (4..1000).map(|i| i as f32);
+        // Two octaves up, as nothing below 16 Hz is asked for.
+        let level = |hz: f32| {
+            let [re, im] = response(Model::Ripple, hz, [4000., 0.9, edge], 192_000.);
+            re.hypot(im)
+        };
+        let all = (20..4000).map(|i| i as f32);
         let mut top = all.filter(|hz| level(*hz) > level(hz - 1.) && level(*hz) > level(hz + 1.));
-        top.next().unwrap()
+        top.next().unwrap() / 4.
     };
     near(lowest(-1.), 11.7, 2.);
     near(lowest(0.), 94.9, 2.);

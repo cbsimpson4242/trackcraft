@@ -122,7 +122,10 @@ impl Mouth {
     pub fn new(p: &[f32]) -> Self {
         let q = &p[HEAD..];
         if q[0] < 1. {
-            return Self { ends: None, code: 0 };
+            return Self {
+                ends: None,
+                code: 0,
+            };
         }
         let one = peaks(q[1] as usize, q[0] as usize - 1);
         Self {

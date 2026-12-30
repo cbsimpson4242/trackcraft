@@ -93,7 +93,7 @@ Use it for sounds that change from note to note, for soft and hard strokes with 
 = First switch: The key that chooses the first layer. The keys above it choose the others, and none of them makes a sound.
 = Controller: The number of the controller that chooses. Its way is divided evenly among the layers. 128 stands for pressure, 129 for pitch bend, and 130 for program changes, which name the layer directly.
 = Free layers: Gives each note to a layer that has room for it, instead of what Choose by says. First free always looks from the first layer on, so later ones play only while those before are busy. Next free goes on behind the layer that had the last note, and leaves out those that are busy. Layers that are off, or whose limits do not fit the note, are never asked.
-= Notes per layer: How many keys may be held in a layer before it counts as busy. With 1, several mono sounds make a synth that plays chords. If all are busy, the note goes to the layer with the fewest. Held notes always play to their end with this.
+= Notes each: How many keys may be held in a layer before it counts as busy. With 1, several mono sounds make a synth that plays chords. If all are busy, the note goes to the layer with the fewest. Held notes always play to their end with this.
 
 # container.Corners
 see: container.Layers, device.Corners, page.container

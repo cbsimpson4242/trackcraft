@@ -108,7 +108,11 @@ fn devices_of_other_layers_are_found_by_their_place() -> Result<()> {
     };
     assert_eq!((of(&next, 53), of(&next, 23)), (v, of(&s, 23)));
     // Only this one setting is another.
-    let at = next.tracks[0].lane.sound.index_of(53).context("no device")?;
+    let at = next.tracks[0]
+        .lane
+        .sound
+        .index_of(53)
+        .context("no device")?;
     let usual = of(&s, 53);
     let m = next.tracks[0].lane.sound.module_mut(at);
     m.context("no device")?.params[1] = usual;
@@ -244,6 +248,9 @@ fn note_effects_and_instruments_of_layers_are_found_too() -> Result<()> {
     assert_eq!(way(&near[0].1), Some(deep.split().0));
     // One that is before them is in the outer ones.
     let outer = inner(ids[0], knob(1, sound::Kind::Gain, 0));
-    assert_eq!(told(&s, TRACK, &outer), Some(vec![("Layer 2".into(), None), ("Layer 3".into(), None)]));
+    assert_eq!(
+        told(&s, TRACK, &outer),
+        Some(vec![("Layer 2".into(), None), ("Layer 3".into(), None)])
+    );
     Ok(())
 }

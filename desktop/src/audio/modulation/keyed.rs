@@ -12,7 +12,7 @@ use super::{
 /// The highest key, at the right end of the curve.
 pub const LAST: f32 = 127.;
 /// Curves to begin with.
-pub const LAYOUTS: [&str; 3] = ["Straight line", "Split at centre", "Octave steps"];
+pub const LAYOUTS: [&str; 3] = ["Straight line", "Split", "Octave steps"];
 /// The key of the second step of the last one: C at the left of a keyboard
 /// with 88 keys. There is a step for each octave from there on.
 const FIRST_C: usize = 24;

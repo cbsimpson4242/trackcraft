@@ -41,9 +41,7 @@ const OCTAVES: [(&str, f32); 9] = [
     ("Window", 3.),
 ];
 /// In the middle of each of the bands between those.
-const MIDDLES: [f32; 8] = [
-    90., 282.8, 565.7, 1131.4, 2262.7, 4525.5, 9051., 17_000.,
-];
+const MIDDLES: [f32; 8] = [90., 282.8, 565.7, 1131.4, 2262.7, 4525.5, 9051., 17_000.];
 
 #[test]
 fn eight_chains_have_a_band_each_and_add_up() {
@@ -156,10 +154,7 @@ fn each_third_of_the_hearing_has_its_own_say() {
         });
         db(all.sum::<f64>()) / 2.
     };
-    for (name, up, stays) in [
-        ("Low sense", 150., 8000.),
-        ("High sense", 8000., 150.),
-    ] {
+    for (name, up, stays) in [("Low sense", 150., 8000.), ("High sense", 8000., 150.)] {
         let more = level(&[(name, 1.)], up) - level(&[], up);
         let less = level(&[(name, -1.)], up) - level(&[], up);
         let same = level(&[(name, 1.)], stays) - level(&[], stays);
@@ -178,7 +173,7 @@ fn hits_are_seen_early_and_held() {
             let k = i % 12_000;
             let click = if k < 96 { dice.roll() * 0.8 } else { 0. };
             let tone = (std::f32::consts::TAU * 1000. * i as f32 / 48_000.).sin();
-            [click + tone * 0.02; 2]
+            [click + tone * 0.002; 2]
         })
         .collect();
     let split = |list: &[(&str, f32)]| named(Kind::TransientSplit, list);
@@ -196,7 +191,7 @@ fn hits_are_seen_early_and_held() {
             let at = m.latency() as i32 + n * 12_000;
             tone(&y, 1000., (at + from) as usize..(at + to) as usize).0
         });
-        mean.sum::<f64>() / 3. / 0.02
+        mean.sum::<f64>() / 3. / 0.002
     };
     let plain = split(&[]);
     let held = split(&[("Hold", 100.)]);

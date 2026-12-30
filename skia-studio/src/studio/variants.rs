@@ -47,14 +47,17 @@ pub(super) fn mates(zones: &[Zone], at: usize) -> Vec<usize> {
         .collect()
 }
 /// Put samples beside a zone, so that its keys play one of them all.
-fn join(p: &mut Patch, bank: &mut Bank, at: usize, all: Vec<sampler::Heard>, random: bool) -> Result<usize> {
+fn join(
+    p: &mut Patch,
+    bank: &mut Bank,
+    at: usize,
+    all: Vec<sampler::Heard>,
+    random: bool,
+) -> Result<usize> {
     let model = p.zones.get(at).context("Select a zone")?.clone();
     let mut group = mates(&p.zones, at);
     let count = group.len() + all.len();
-    ensure!(
-        count <= TURNS as usize,
-        "A zone has up to {TURNS} variants"
-    );
+    ensure!(count <= TURNS as usize, "A zone has up to {TURNS} variants");
     ensure!(
         p.zones.len() + all.len() <= MAX_ZONES,
         "A sampler holds up to {MAX_ZONES} zones"
@@ -97,7 +100,8 @@ impl Studio {
         let chosen = self.midi.inst.zone;
         let to = match (page, self.hover) {
             (Page::Pads | Page::Mixer, _) => {
-                let busy = |t: &Target| matches!(t, Target::Join(j) if Joins::PadMore(pad).with(*j));
+                let busy =
+                    |t: &Target| matches!(t, Target::Join(j) if Joins::PadMore(pad).with(*j));
                 let e = &self.midi.inst;
                 let waits = e.waiting.last().is_some_and(|w| busy(&w.1));
                 match waits || e.job.as_ref().is_some_and(|j| busy(&j.target)) {
@@ -136,7 +140,9 @@ impl Studio {
         let s = &mut self.midi.inst.several;
         *s = cycle(*s % SEVERAL.len(), SEVERAL.len(), d);
         self.status = match *s {
-            0 => "Files that are dropped together go apart: one pad after the other, or a zone each",
+            0 => {
+                "Files that are dropped together go apart: one pad after the other, or a zone each"
+            }
             1 => "Files that are dropped together on a pad or zone take turns there",
             _ => "Files that are dropped together on a pad or zone are drawn at random there",
         }
@@ -166,7 +172,8 @@ impl Studio {
                 let fresh = matches!(to, Joins::Pad(_));
                 self.patch_edit("", |p, bank| {
                     let was = p.pad(pad);
-                    let sounds = p.at(crate::audio::instruments::pad_place(pad, 0)) as usize == SAMPLE
+                    let sounds = p.at(crate::audio::instruments::pad_place(pad, 0)) as usize
+                        == SAMPLE
                         && p.pad_model(pad) == 0;
                     let adds = !fresh && sounds && was.sample.is_some();
                     let mut all: Vec<u16> = match adds {
@@ -256,7 +263,12 @@ impl Studio {
         let several = self.midi.inst.several % SEVERAL.len();
         vec![
             tool("Variants", "Files together", SEVERAL[several], several > 0),
-            tool("Variants", "Add variant", plural(count, "sample"), count > 1),
+            tool(
+                "Variants",
+                "Add variant",
+                plural(count, "sample"),
+                count > 1,
+            ),
             tool("Variants", "Chosen", way, count > 1),
         ]
     }
@@ -329,7 +341,7 @@ impl Studio {
             out.push(tool(CARD, &name, shown(v), v != 0.));
         }
         let drags = format!("Value {}", cut.which % VALUES + 1);
-        out.push(tool(CARD, "On the wave", drags, false));
+        out.push(tool(CARD, "On wave", drags, false));
         out
     }
     /// A control of that card, counted from its first.

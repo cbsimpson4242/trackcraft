@@ -5,11 +5,7 @@ use super::{lin, pick, share, Spec, Unit};
 
 pub const LAWS: [&str; 3] = ["Linear", "Equal power", "Switch"];
 pub const FADE_OUTS: [&str; 3] = ["First", "Second", "Centre"];
-pub(super) const FADER: &[Spec] = &[
-    share("Position", 0.5),
-    pick("Law", &LAWS, 0),
-    super::ONE,
-];
+pub(super) const FADER: &[Spec] = &[share("Position", 0.5), pick("Law", &LAWS, 0), super::ONE];
 /// What the first side, the second one and the middle get, from 0 to 1.
 pub fn faded(law: usize, position: f32) -> [f32; 3] {
     let x = position.clamp(0., 1.);

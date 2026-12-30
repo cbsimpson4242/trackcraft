@@ -103,7 +103,11 @@ impl Tune {
     fn gnarl(&self, x: f32) -> f32 {
         let z = x * self.hard;
         // One side meets a wall, the other leans on a cushion.
-        let z = if z > 0. { z.min(1.) } else { z / (1. - 0.5 * z) };
+        let z = if z > 0. {
+            z.min(1.)
+        } else {
+            z / (1. - 0.5 * z)
+        };
         z / self.hard
     }
     /// One frame at twice the rate.
@@ -203,12 +207,7 @@ impl Tune {
     }
 }
 /// What a filter makes of a quiet tone, for the pictures.
-pub fn response(
-    model: Model,
-    hz: f32,
-    [cutoff, resonance, edge]: [f32; 3],
-    rate: f32,
-) -> [f32; 2] {
+pub fn response(model: Model, hz: f32, [cutoff, resonance, edge]: [f32; 3], rate: f32) -> [f32; 2] {
     Tune::new(model, place(cutoff, rate), resonance, edge).answer(place(hz, rate))
 }
 /// A frequency as a warped number at twice the rate.

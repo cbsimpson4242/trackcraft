@@ -60,7 +60,10 @@ fn two_balls_bounce_back_from_each_other() {
     let d = straight().with(8, 50).with(9, 100);
     let all = heard(&d, &long, 300, 100 * SUB);
     let all: Vec<_> = all.iter().filter(|e| e.act == Act::On).collect();
-    let meets: Vec<_> = all.iter().filter(|e| (250..300).contains(&(e.at / SUB))).collect();
+    let meets: Vec<_> = all
+        .iter()
+        .filter(|e| (250..300).contains(&(e.at / SUB)))
+        .collect();
     let pan: Vec<_> = meets.iter().map(|e| (e.shade.pan, e.velocity)).collect();
     assert_eq!(pan, [(850, 25), (650, 50)]);
 }
@@ -116,7 +119,11 @@ fn a_full_room_is_the_same_each_time() {
             let end = 1500 + (hits::tail(&d, unit(120.into())) / SUB) as i64;
             let all = heard(&d, &CHORD, end, 100 * SUB);
             for chunk in [1, 777, 10_000 * SUB] {
-                assert_eq!(all, heard(&d, &CHORD, end, chunk), "{size} {scatter} {chunk}");
+                assert_eq!(
+                    all,
+                    heard(&d, &CHORD, end, chunk),
+                    "{size} {scatter} {chunk}"
+                );
             }
             let other = heard(&d.clone().with(MEETS + 3, 1), &CHORD, end, 777);
             assert_ne!(all, other, "{size} {scatter}: the seed does nothing");

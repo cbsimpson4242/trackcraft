@@ -35,7 +35,10 @@ fn table(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, z: &Zone, area: Area, c:
     let (x, y, w, h) = frame(d, area, "Slices", "Drag a value. Right-click sets 0");
     let rows = (((h - ROW) / ROW).floor().max(1.) as usize).min(all.len());
     let last = all.len() - rows;
-    let top = cut.top.clamp((chosen + 1).saturating_sub(rows), chosen).min(last);
+    let top = cut
+        .top
+        .clamp((chosen + 1).saturating_sub(rows), chosen)
+        .min(last);
     // Number, where it begins, its pitch, and the values.
     let fine = w >= 250.;
     let head = if fine { 118. } else { 28. };
@@ -72,22 +75,31 @@ fn table(d: &mut Draw<'_>, v: &View<'_>, s: &Shown<'_>, z: &Zone, area: Area, c:
         for (k, value) in z.worth(i).into_iter().enumerate() {
             let a = Action::Sampler(Part::Worth(i as u16, k as u8));
             let (l, tall) = (left(k), ROW - 3.);
-            let face = mix(GROOVE, TEXT, heat(v, a) * 0.12);
+            let face = mix(mix(WELL, GROOVE, 0.3), TEXT, heat(v, a) * 0.1);
             d.rect(l, ty + 1., wide, tall, 2., face);
-            bar(d, (l, ty + 1., wide, tall), value, mix(face, hue(k, c), 0.6));
+            bar(d, (l, ty + 1., wide, tall), value, face, hue(k, c));
             let text = variants::shown(value);
-            let ink = if value == 0. { DIM } else { TEXT };
+            let ink = if value == 0. { MID } else { TEXT };
             d.center(l + wide / 2., ty + 7., 9., &text, ink);
             d.hit(a, l, ty, wide, ROW);
         }
     }
 }
-/// A bar from the middle to one side.
-fn bar(d: &mut Draw<'_>, (x, y, w, h): Area, value: f32, ink: u32) {
+/// A bar from the middle to one side, faint enough for the text over it, and
+/// with a clear end.
+fn bar(d: &mut Draw<'_>, (x, y, w, h): Area, value: f32, face: u32, ink: u32) {
     let middle = x + (w / 2.).round();
     let long = (value * w / 2.).round();
-    let (l, wide) = if long < 0. { (middle + long, -long) } else { (middle, long) };
-    d.rect(l, y, wide, h, 0., ink);
+    let (l, wide) = if long < 0. {
+        (middle + long, -long)
+    } else {
+        (middle, long)
+    };
+    d.rect(l, y, wide, h, 0., mix(face, ink, 0.14));
+    if wide > 0. {
+        let end = (middle + long).clamp(x, x + w - 2.);
+        d.rect(end, y, 2., h, 0., ink);
+    }
 }
 /// The value that the pointer sets, as a bar over each slice of the waveform.
 /// `at` gives the place of a frame.

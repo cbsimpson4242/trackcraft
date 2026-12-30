@@ -60,7 +60,11 @@ fn centre_and_span_are_as_before_and_layouts_do_what_they_say() -> Result<()> {
     for centre in [1., 48., 60., 61., 126.] {
         let mut split = m.clone().with(&[("Centre", centre)]);
         lay(&mut split, 1);
-        like(&split, &[0., centre - 1., centre, 127.], &[-1., -1., 1., 1.]);
+        like(
+            &split,
+            &[0., centre - 1., centre, 127.],
+            &[-1., -1., 1., 1.],
+        );
     }
     // One step with every C, and flat between them.
     let mut octaves = m.clone();
@@ -118,9 +122,11 @@ fn keys_without_a_curve_are_written_as_before() -> Result<()> {
     let m = unit().with(&[("Span", 40.)]);
     let v = serde_json::to_value(&m)?;
     assert_eq!(v["params"], serde_json::json!([60., 40.]));
-    let old: Modulator =
-        serde_json::from_str(r#"{"id":7,"kind":"Key","params":[50.0]}"#)?;
-    assert_eq!((old.params[0], old.params[1], old.drawn()), (50., 24., false));
+    let old: Modulator = serde_json::from_str(r#"{"id":7,"kind":"Key","params":[50.0]}"#)?;
+    assert_eq!(
+        (old.params[0], old.params[1], old.drawn()),
+        (50., 24., false)
+    );
     let specs = Kind::Key.specs();
     assert!(specs[2..].iter().all(|s| s.later) && specs[..2].iter().all(|s| !s.later));
     assert_eq!(specs.len(), KEY_POINTS + KEY_POINT_MOST * POINT_EACH);

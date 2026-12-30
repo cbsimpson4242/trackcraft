@@ -1104,7 +1104,7 @@ Draw a curve for the setting Layer to change the effect with every part of the s
 = Crossfade: How long the change from one layer to the next takes.
 = Tails: Keep lets echoes and reverb of the layer before ring out. Cut fades them together with the layer.
 = Free layers: Lets the notes of the track choose the layer. First free takes the first layer that no held note has, Next free goes on to the next such layer. The sound of the whole track passes through the layer of the latest note, and echoes of the others ring out if Tails is set to Keep. Layer counts until the first note comes. A lane or modulator can change between the two, but not switch it on from Off.
-= Notes per layer: Notes that may be held on one layer before it is no longer free. If none is free, the layer with the fewest gets the note. Muted layers get none.
+= Notes each: Notes that may be held on one layer before it is no longer free. If none is free, the layer with the fewest gets the note. Muted layers get none.
 
 # device.Layer
 see: device.Layers, device.Selector, guide.devices-inside

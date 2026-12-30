@@ -1094,8 +1094,8 @@ fn slice_values_are_set_by_keys_and_by_dragging() -> Result<()> {
     a.midi.roll.mods.ctrl = false;
     assert_eq!(value(&a, "Value 2"), "+14%");
     // On the waveform, half the picture up is half of all there is.
-    control(&mut a, "On the wave", -1)?;
-    assert_eq!(value(&a, "On the wave"), "Value 3");
+    control(&mut a, "On wave", -1)?;
+    assert_eq!(value(&a, "On wave"), "Value 3");
     a.hits.clear();
     place(&mut a, Part::Cut(2), 200., 0., 100., 200.);
     let undo = a.undo.len();

@@ -43,7 +43,7 @@ pub(super) const SELECT: &[Spec] = &[
     log("Crossfade", 0.5, 2000., 10., Ms),
     pick("Tails", TAILS, 1),
     pick("Free layers", crate::session::notefx::nest::FREE, 0).later(),
-    lin("Notes per layer", 1., 32., 1., Steps(&COUNT)).later(),
+    lin("Notes each", 1., 32., 1., Steps(&COUNT)).later(),
 ];
 /// Where these two stand.
 pub(super) const FREE: usize = 5;

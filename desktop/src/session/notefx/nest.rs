@@ -89,7 +89,7 @@ pub const SELECT: &[Spec] = &[
     // As everywhere, 128 to 130 are pressure, pitch bend and programs.
     spec("Controller", (0, 130), 1, 1, Show::Number),
     choice("Free layers", FREE),
-    spec("Notes per layer", (1, 32), 1, 1, Show::Number),
+    spec("Notes each", (1, 32), 1, 1, Show::Number),
 ];
 const GATE: &[Spec] = &[
     SELECT[0],
