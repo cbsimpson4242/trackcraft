@@ -5,6 +5,7 @@
 use super::Exact;
 
 /// Numbers that a table can be read for, from all over what sounds need.
+#[allow(clippy::approx_constant)]
 const SOME: [f64; 12] = [
     0.001, 0.1, 0.4, 0.7071, 0.9999, 1.0001, 1.5, 2.5, 3.1, 10., 47.3, 700.5,
 ];

@@ -74,6 +74,7 @@ mod click;
 mod crew;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
+#[allow(dead_code)] // Few devices use them yet, so some have no caller.
 pub mod exact;
 mod graph;
 mod guests;

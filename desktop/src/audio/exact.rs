@@ -21,7 +21,8 @@
 //! and `calls.rs` finds the calls that still go to the system.
 #[cfg(test)]
 mod calls;
-#[allow(clippy::excessive_precision)]
+// Written by a tool, to the bit, with the names that its formulas have.
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod tables;
 #[cfg(test)]
 mod tests;
