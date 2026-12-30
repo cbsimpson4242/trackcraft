@@ -854,6 +854,8 @@ Two filters, one after the other or side by side. Each has its own type, and bot
 = Shaper: Bends the wave with one of six shapes on top of what Drive does. Soft, Tube and Diode round it, Hard cuts it off, and the two folds turn it back.
 = Shape drive: How hard the wave is pushed into the shaper.
 = Shaper at: Before both filters, between the first and the second, or after both.
+= # Character: One of three rougher low-passes in the place of the type. Fizz is bright, and its resonance breaks up when it gets loud. Grit drives its own way back until it snarls. Ripple has four peaks below the cutoff, like the teeth of a comb.
+= # Edge: How far the character goes: how soon Fizz breaks up, how hard Grit bites, or where the ripples crowd. In the middle they are evenly apart, lower down they lie in the bass, higher up next to the cutoff.
 
 # device.Ladder
 see: device.FilterPair, device.Lowpass, module.Ladder

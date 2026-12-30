@@ -4,7 +4,7 @@
 //! wrote. The next round needs a list of its own behind this one.
 use super::*;
 use crate::{
-    audio::modulation,
+    audio::{modular, modulation},
     session::notefx,
 };
 
@@ -26,12 +26,21 @@ pub(super) fn fresh(p: &Param) -> bool {
                 _ => return false,
             },
         ),
+        Param::Node { kind, param, .. } => (
+            *param as usize,
+            match kind {
+                modular::Kind::Vowel => 5,
+                _ => return false,
+            },
+        ),
         // Only a selector has so many.
         Param::Rig(param) => (*param as usize, 1 + notefx::nest::select::FREE),
         Param::Module { kind, param, .. } => (
             *param as usize,
             match kind {
                 sound::Kind::Selector => kind.first(),
+                // Behind the shaper of an earlier round.
+                sound::Kind::FilterPair => kind.first() + 3,
                 _ => return false,
             },
         ),

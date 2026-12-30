@@ -765,14 +765,19 @@ The gentlest filter there is, without resonance. Use it to trim a little treble 
 
 # module.Vowel
 see: module.Formant, module.Peaks
-Four peaks placed like those of a singing voice. Patch a slow wave to Vowel and the sound talks.
+Four peaks placed like those of a singing voice. Patch a slow wave to Vowel and the sound talks. The picture shows where the peaks are.
+Besides five singers it knows 22 spoken vowels, ten English and twelve Dutch, as they were measured with many men, women and children. Choose one in From vowel and another in To vowel, and Morph goes from the one to the other.
 = Vowel: From A at the bottom through E, I and O to U at the top.
-= Shift: Moves all peaks. Up is a smaller throat, down a larger one.
+= Shift: Moves all peaks, or formants, without changing the pitch. Up is a smaller throat, down a larger one.
 = Sharpness: How narrow the peaks are.
 = Voice: Whose mouth it is: tenor, soprano, alto, high tenor or bass.
 = Wiring: Side by side adds the peaks up. In a row sends the sound through one after another, which keeps what lies between them. Turned adds every other peak upside down, so that no holes appear between them.
+= From vowel: The spoken vowel that the way of Morph begins at, named by a word that has it. Off leaves the five sung vowels in place, and the four settings behind it do nothing.
+= To vowel: The spoken vowel at the other end. It can be one of the other language.
+= From speaker, To speaker: Whose mouth says it. Men have the lowest peaks and children the highest, so going from one to the other also changes the size of the voice.
+= Morph: How far the sound has come from the first vowel to the second. The peaks move in even steps of pitch.
 < Audio
-< Vowel: Is added to the vowel; each 1 is one letter further.
+< Vowel: Is added to the vowel; each 1 is one letter further. With a spoken vowel it is added to Morph, and 1 is the whole way.
 < Shift: Moves the peaks in octaves.
 > Audio
 

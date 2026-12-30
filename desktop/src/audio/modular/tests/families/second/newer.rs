@@ -423,6 +423,193 @@ fn sixteen_filters_stay_calm_under_the_fastest_cutoff() {
         }
     }
 }
+const ROUGH: [Kind; 3] = [Kind::Fizz, Kind::Grit, Kind::Ripple];
+/// The three filters with a character answer quiet sound as they are drawn, at
+/// every rate that the engine has and at several times that.
+#[test]
+fn rough_filters_answer_as_they_are_drawn() {
+    use crate::audio::modular::run::rough::{place, response, Model, Side, Tune, MODELS};
+    for rate in [44_100f32, 48_000., 96_000., 192_000.] {
+        for model in MODELS {
+            for (cutoff, resonance, edge) in [
+                (1000., 0., 0.),
+                (300., 0.5, 1.),
+                (1000., 0.8, 0.5),
+                (4000., 0.7, 0.2),
+                (900., 0.6, -0.7),
+            ] {
+                let tune = Tune::new(model, place(cutoff, rate), resonance, edge);
+                let mut side = Side::new();
+                let frames = 65536;
+                let x = |i| if i == 0 { 1e-3 } else { 0. };
+                let y: Vec<f32> = (0..frames).map(|i| side.run(&tune, x(i))).collect();
+                for hz in [60., 250., 700., 1000., 1300., 3000., 9000.] {
+                    // The tests count in frames of 48 kHz.
+                    let real = size(answer(&y, hz * 48000. / rate as f64)) + 60.;
+                    let set = [cutoff, resonance, edge];
+                    let [re, im] = response(model, hz as f32, set, rate);
+                    let drawn = 20. * re.hypot(im).max(1e-5).log10() as f64;
+                    assert!(
+                        (real - drawn).abs() < 0.3 || real < -60. && drawn < -60.,
+                        "{model:?} {set:?} at {hz} of {rate}: {real:.2} and {drawn:.2} dB"
+                    );
+                }
+            }
+        }
+    }
+    // By hand: 12 dB an octave in the end, and nothing lost far below.
+    let at = |model, hz: f32, r: f32, edge: f32| {
+        let [re, im] = response(model, hz, [1000., r, edge], 192_000.);
+        20. * re.hypot(im).log10()
+    };
+    let [re, im] = response(Model::Grit, 20., [1000., 0., 0.], 48_000.);
+    near(20. * re.hypot(im).log10(), 0., 0.1);
+    near(at(Model::Ripple, 20., 0., 0.), 0., 0.1);
+    let fall = at(Model::Ripple, 16000., 0., 0.) - at(Model::Ripple, 8000., 0., 0.);
+    near(fall, -12., 0.5);
+    // By hand: the four all-passes stand at an eighth, three, five and seven
+    // eighths of the cutoff and turn by twice atan((x / m) / (1 - x²)) each. What
+    // goes back helps where they turn by an odd number of half turns together,
+    // and takes away at the even ones.
+    let peaks = [94.9, 386.4, 674.2];
+    let dips = [247.5, 537.1, 835.];
+    for (peak, dip) in peaks.into_iter().zip(dips) {
+        let level = |hz: f32| at(Model::Ripple, hz, 0.6, 0.);
+        assert!(level(peak) > level(dip) + 9., "{peak} {dip}");
+        // The low-pass around it moves them only a little.
+        let around = |hz: f32| (-60..=60).map(move |d| hz + d as f32);
+        let high = around(peak).max_by(|a, b| level(*a).total_cmp(&level(*b)));
+        let low = around(dip).min_by(|a, b| level(*a).total_cmp(&level(*b)));
+        near(high.unwrap(), peak, 8.);
+        near(low.unwrap(), dip, 8.);
+    }
+    // Crowding moves them all to one end: by hand, the lowest one from 95 Hz to
+    // 11.7 Hz or up to 295.8 Hz.
+    let lowest = |edge: f32| {
+        let level = |hz: f32| at(Model::Ripple, hz, 0.9, edge);
+        let all = (4..1000).map(|i| i as f32);
+        let mut top = all.filter(|hz| level(*hz) > level(hz - 1.) && level(*hz) > level(hz + 1.));
+        top.next().unwrap()
+    };
+    near(lowest(-1.), 11.7, 2.);
+    near(lowest(0.), 94.9, 2.);
+    near(lowest(1.), 295.8, 4.);
+}
+/// None of them runs away, whatever comes in and however it is set, and each
+/// falls silent when nothing does.
+#[test]
+fn rough_filters_stay_calm_and_fall_silent() {
+    use crate::audio::modular::run::rough::{place, Side, Tune, MODELS};
+    let hiss = super::super::super::noise(12000);
+    for rate in [44_100f32, 48_000., 96_000., 192_000., 384_000.] {
+        for model in MODELS {
+            for cutoff in [16., 200., 3000., 20000.] {
+                for resonance in [0., 0.6, 1.] {
+                    for edge in [-1., 0., 0.5, 1.] {
+                        let tune = Tune::new(model, place(cutoff, rate), resonance, edge);
+                        let mut side = Side::new();
+                        let name = format!("{model:?} {cutoff} {resonance} {edge} at {rate}");
+                        assert!((0..64).all(|_| side.run(&tune, 0.) == 0.), "{name}");
+                        let mut top = 0f32;
+                        // An impulse, then loud noise.
+                        top = top.max(side.run(&tune, 64.).abs());
+                        for x in &hiss[..6000] {
+                            let y = side.run(&tune, x * 64.);
+                            assert!(y.is_finite(), "{name}");
+                            top = top.max(y.abs());
+                        }
+                        assert!(top < 16., "{name}: {top}");
+                        // The longest ring lasts some hundreds of cycles, and a
+                        // middle that was moved needs a moment to go back.
+                        let long = (rate / cutoff * 260.).clamp(20_000., 400_000.) as usize;
+                        let mut left = 0f32;
+                        for i in 0..long + 512 {
+                            let y = side.run(&tune, 0.);
+                            if i > long {
+                                left = left.max(y.abs());
+                            }
+                        }
+                        if cutoff >= 200. {
+                            assert!(left < 2e-2, "{name} still at {left}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A cutoff and an edge that are pushed around at the speed of sound.
+    let frames = 48000;
+    let x: Vec<f32> = sung(180., frames, &[0.4, 0.2, 0.1]);
+    for (hz, deep) in [(997., 4.), (6007., 7.), (23000., 9.)] {
+        let push: Vec<f32> = tone(hz, frames).iter().map(|v| v * deep).collect();
+        for kind in ROUGH {
+            for input in 1..4 {
+                let name = kind.info().params[1].name;
+                let set = [(name, 1.), ("Drive", 36.)];
+                let [y, _] = Bench::new(kind, &set, &[0], &[input]).run(0, &x, &push);
+                let top = peak(&y);
+                assert!(top.is_finite() && top < 16., "{kind:?} {input}: {top}");
+            }
+        }
+    }
+}
+/// What each of them is there for.
+#[test]
+fn rough_filters_have_their_own_dirt() {
+    // How much of a tone comes out at other places than its own.
+    let dirt = |kind: Kind, set: &[(&str, f32)], level: f32| {
+        let x: Vec<f32> = tone(300., 48000).iter().map(|v| v * level).collect();
+        let y = &through(kind, set, &x)[16000..];
+        let own = size(answer(y, 300.));
+        let others = (2..12).map(|k| size(answer(y, 300. * k as f64)));
+        others.fold(f64::MIN, f64::max) - own
+    };
+    let fizz = |edge: f32, level| {
+        let set = [("Cutoff", 300.), ("Resonance", 0.7), ("Break-up", edge)];
+        dirt(Kind::Fizz, &set, level)
+    };
+    let grit = |edge: f32, level| {
+        let set = [("Cutoff", 300.), ("Resonance", 0.7), ("Bite", edge)];
+        dirt(Kind::Grit, &set, level)
+    };
+    // Quiet sound stays clean, loud sound does not, and more so at the top.
+    for (name, quiet, soft, hard) in [
+        ("fizz", fizz(1., 1e-4), fizz(0., 0.5), fizz(1., 0.5)),
+        ("grit", grit(1., 1e-4), grit(0., 0.5), grit(1., 0.5)),
+    ] {
+        assert!(quiet < -50., "{name}: {quiet}");
+        assert!(hard > soft && hard > -25., "{name}: {soft} {hard}");
+    }
+}
+/// The picture of the vowels is what a click leaves behind.
+#[test]
+fn vowels_answer_as_they_are_drawn() {
+    use crate::audio::modular::run::spoken::Drawn;
+    for wiring in 0..3 {
+        for from in [0., 4., 15.] {
+            let set = [
+                ("Vowel", 1.5),
+                ("Wiring", wiring as f32),
+                ("From vowel", from),
+                ("To vowel", 7.),
+                ("Morph", 0.3),
+                ("Shift", 3.),
+            ];
+            let y = through(Kind::Vowel, &set, &click(32768, 1.));
+            let mut node = super::super::super::super::Node::new(Kind::Vowel);
+            for (name, v) in set {
+                let at = node.kind.info().params.iter().position(|p| p.name == name);
+                node.params[at.unwrap()] = v;
+            }
+            let drawn = Drawn::new(&node.params, 48000.);
+            for hz in [100., 300., 700., 1500., 2600., 6000.] {
+                let real = size(answer(&y, hz));
+                let drawn = 20. * drawn.gain(hz as f32).log10() as f64;
+                assert!((real - drawn).abs() < 0.1, "{wiring} {from} {hz}: {real} {drawn}");
+            }
+        }
+    }
+}
 #[test]
 fn vowels_have_five_voices_and_three_wirings() {
     // The first voice, side by side, is what it always was: the peaks lie at
@@ -449,6 +636,72 @@ fn vowels_have_five_voices_and_three_wirings() {
     // Turned, the hole between the first two formants is filled.
     let hole = |wiring: f32| gain(Kind::Vowel, &[("Wiring", wiring)], 0, 840.);
     assert!(hole(2.) > hole(0.) + 1., "{} {}", hole(2.), hole(0.));
+}
+/// Spoken vowels stand where they were measured, go from one to the other in
+/// even steps, and leave the sung ones as they were.
+#[test]
+fn any_two_spoken_vowels_can_be_mixed() {
+    use crate::audio::modular::run::spoken::{between, peaks, FROM, NAMES};
+    let near = |a: f32, b: f32, by: f32| assert!((a - b).abs() <= by, "{a}, not {b}");
+    let place = |name: &str| NAMES.iter().position(|n| *n == name).unwrap();
+    // Means of 66 takes of men and 25 of women, and the levels that the men
+    // were measured with.
+    let i = peaks(0, place("Eng. heed"));
+    assert_eq!([i[0][0], i[1][0], i[2][0]], [267., 2294., 2937.]);
+    let a = peaks(1, place("Dutch aa"));
+    assert_eq!([a[0][0], a[1][0], a[2][0]], [986., 1443., 2778.]);
+    for (name, second, third) in [
+        ("Dutch oe", -13.0, -36.0),
+        ("Dutch aa", -5.6, -20.5),
+        ("Dutch ie", -19.5, -20.6),
+        ("Dutch e", -11.5, -18.2),
+        ("Dutch oo", -7.4, -29.9),
+        ("Dutch uu", -18.1, -22.9),
+    ] {
+        let p = peaks(0, place(name));
+        assert_eq!(p[0][1], 0.);
+        near(p[1][1], second, 3.);
+        near(p[2][1], third, 8.5);
+    }
+    for speaker in 0..3 {
+        for vowel in 0..NAMES.len() {
+            let p = peaks(speaker, vowel);
+            assert!(p.windows(2).all(|w| w[0][0] < w[1][0]), "{}", NAMES[vowel]);
+            assert!(p.iter().all(|x| (-40. ..12.).contains(&x[1]) && x[2] > 60.));
+        }
+    }
+    // Halfway lies the middle in pitch.
+    let half = between(&i, &a, 0.5);
+    near(half[0][0], (267f32 * 986.).sqrt(), 0.1);
+    near(half[1][1], (i[1][1] + a[1][1]) / 2., 1e-4);
+
+    // The filter has its peaks there, moved by Shift as well.
+    let from = |name: &str| FROM.iter().position(|n| *n == name).unwrap() as f32;
+    let highest = |set: &[(&str, f32)], from: f64, to: f64| {
+        let mut all = vec![("Sharpness", 0.8)];
+        all.extend_from_slice(set);
+        let y = through(Kind::Vowel, &all, &click(32768, 1.));
+        let steps = (0..200).map(|k| from * (to / from).powf(k as f64 / 199.));
+        let sized = steps.map(|hz| (size(answer(&y, hz)), hz));
+        sized.fold((f64::MIN, 0.), |a, b| if b.0 > a.0 { b } else { a }).1
+    };
+    let men = [
+        ("From vowel", from("Eng. heed")),
+        ("To vowel", place("Dutch aa") as f32),
+        ("To speaker", 1.),
+    ];
+    let set = |more: &[(&'static str, f32)]| [&men[..], more].concat();
+    let is = |got: f64, want: f64| assert!((got / want - 1.).abs() < 0.03, "{got}, not {want}");
+    is(highest(&set(&[]), 150., 600.), 267.);
+    is(highest(&set(&[]), 1500., 2600.), 2294.);
+    is(highest(&set(&[("Morph", 1.)]), 600., 1200.), 986.);
+    is(highest(&set(&[("Morph", 0.5)]), 300., 900.), 513.);
+    is(highest(&set(&[("Shift", 12.)]), 300., 900.), 534.);
+    // The singers' settings do nothing then, and the others nothing without.
+    let play = |set: &[(&str, f32)]| through(Kind::Vowel, set, &click(4096, 1.));
+    assert_eq!(play(&set(&[])), play(&set(&[("Vowel", 3.), ("Voice", 2.)])));
+    let unused = [("To vowel", 9.), ("From speaker", 2.), ("Morph", 0.7)];
+    assert_eq!(play(&[]), play(&unused));
 }
 
 // -------------------------------------------------------------- envelopes

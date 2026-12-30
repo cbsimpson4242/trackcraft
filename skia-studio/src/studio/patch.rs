@@ -209,12 +209,15 @@ pub fn has_screen(kind: Kind) -> bool {
             | Kind::PeakHold
             | Kind::PitchFind
             | Kind::Tuner
-            | Kind::Sixteen
-    )
+    ) || answers(kind)
+}
+/// Filters that show how loud each frequency comes through.
+pub fn answers(kind: Kind) -> bool {
+    matches!(kind, Kind::Sixteen | Kind::Vowel) || kind.rough().is_some()
 }
 /// Those whose picture is larger than a trace.
 fn large(kind: Kind) -> bool {
-    kind.pictured() > 0 || kind == Kind::Sixteen
+    kind.pictured() > 0 || answers(kind)
 }
 /// Modules that show a level instead.
 pub fn has_meter(kind: Kind) -> bool {

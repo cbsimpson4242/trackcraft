@@ -865,7 +865,7 @@ pub fn handles(m: &Module) -> Vec<Handle> {
             .map(|i| {
                 let at = filters::HEAD + i * filters::EACH;
                 Handle {
-                    on: p[at] > 0.,
+                    on: p[at] > 0. || p[filters::character(i)] > 0.,
                     ..handle(p[at + 1], 0., Some(at + 1), None, Some(at + 2))
                 }
             })
@@ -964,7 +964,9 @@ pub fn idle(m: &Module, n: usize) -> bool {
             // The drive bends the sound of a filter that is off as well.
             let off = own < filters::EACH * 2 && ![0, 3].contains(&(own % filters::EACH));
             either(at, at - 1, at + 1)
-                || off && choice(p[filters::HEAD + own / filters::EACH * filters::EACH]) == 0
+                || off
+                    && choice(p[filters::HEAD + own / filters::EACH * filters::EACH]) == 0
+                    && choice(p[filters::character(own / filters::EACH)]) == 0
         }
         _ => false,
     }
@@ -1018,7 +1020,10 @@ fn idle_later(m: &Module, n: usize) -> bool {
         Kind::Saturator => n > colour::LEVELS && choice(p[colour::LEVELS]) == 0,
         Kind::Ladder | Kind::FilterPair => {
             let shaper = m.kind.first();
-            n > shaper && choice(p[shaper]) == 0
+            let bends = shaper + 1..shaper + 3;
+            // An edge without its character.
+            let edge = (0..2).map(filters::character).any(|c| n == c + 1 && p[c] == 0.);
+            bends.contains(&n) && choice(p[shaper]) == 0 || m.kind == Kind::FilterPair && edge
         }
         Kind::Convolver => n == impulse::BEND && p[impulse::FADE] == 0.,
         // The cutoff of a tap without a filter.

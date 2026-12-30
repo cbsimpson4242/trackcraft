@@ -81,3 +81,44 @@ All the usual filters in one module, with their curve on the card. None of them 
 < Resonance
 < Gain: Is added to the gain. One is 24 decibels.
 > Audio
+
+# module.Fizz
+see: module.Grit, module.Ripple, device.FilterPair
+A bright low-pass of 12 decibels an octave. Its resonance rings cleanly while it is quiet, and folds over into a spray of overtones as soon as it gets loud. The picture shows what a quiet sound goes through.
+However high the resonance is, it dies away when nothing comes in.
+= Cutoff
+= Resonance: How long and how loud the tone at the cutoff rings.
+= Drive: Level into the filter. More of it makes the resonance break up earlier.
+= Break-up: How many times the resonance folds over, and how much of that is heard.
+< Audio
+< Cutoff
+< Resonance: Is added to the resonance.
+< Break-up: Is added to Break-up.
+> Audio
+
+# module.Grit
+see: module.Fizz, module.WarmLadder, device.FilterPair
+A rough low-pass. What goes back from its end to its beginning is distorted on the way, on one side harder than on the other, so the overtones run through the filter again and again.
+Without Bite it is a soft filter that stays polite.
+= Cutoff
+= Resonance: How much goes back. The filter stays below the point where it would sing on its own.
+= Drive: Level into the filter, which the way back has to stand up to.
+= Bite: How hard the way back is driven. High values give a quiet, snarling resonance.
+< Audio
+< Cutoff
+< Resonance: Is added to the resonance.
+< Bite: Is added to Bite.
+> Audio
+
+# module.Ripple
+see: module.Comb, module.Peaks, device.FilterPair
+A low-pass with four peaks and four dips below its cutoff, like the first teeth of a comb. They move with the cutoff, so a sweep sounds like a flanger and a filter in one.
+= Cutoff
+= Ripple: Height of the peaks and depth of the dips. At zero it is a plain low-pass.
+= Drive: Level into the filter. Loud peaks are rounded.
+= Crowding: Where the peaks lie. In the middle they are evenly apart, below it they move down into the bass, above it up to the cutoff.
+< Audio
+< Cutoff
+< Ripple: Is added to Ripple.
+< Crowding: Is added to Crowding.
+> Audio

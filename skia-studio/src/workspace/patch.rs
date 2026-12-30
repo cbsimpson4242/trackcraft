@@ -8,7 +8,7 @@ use crate::{
         Cable, Family, Kind, Node, Normal, Patch, Signal, Unit, POINT, STEP_HEAD, TRACE,
     },
     studio::patch::{
-        along, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
+        along, answers, curve, describe as tell, given, has_meter, knob_text, lit, macros, mark_text,
         places, setting, shape, shown_of, At, Canvas, End, Grab, Home, Key, Loose, Mark, Part,
         Popup, Spot, GRID, HEAD as TITLE, SETTINGS,
     },
@@ -728,7 +728,7 @@ fn node(
             let here = (x, y, a.w * z, a.h * z);
             if n.kind.records() && (quiet || n.sample.is_none()) {
                 recording(d, n, here, z, hue);
-            } else if n.kind == Kind::Sixteen {
+            } else if answers(n.kind) {
                 marks::response(d, n, here, z, hue);
             } else if n.kind.pictured() > 0 {
                 let k = p.picture(n.id);

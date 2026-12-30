@@ -262,7 +262,7 @@ fn every_later_setting_has_a_lane_that_is_kept() -> Result<()> {
     };
     let nodes = [
         Node::Tuner, Node::ScaleSteps, Node::RootKey, Node::ToggleIn, Node::ToggleOut,
-        Node::SharedPhase, Node::Sixteen, Node::Output, Node::Sub, Node::Sample, Node::Ad,
+        Node::SharedPhase, Node::Sixteen, Node::Fizz, Node::Grit, Node::Ripple, Node::Output, Node::Sub, Node::Sample, Node::Ad,
         Node::Ar, Node::Adsr, Node::Vowel, Node::DrawnWave, Node::DrawnPhase, Node::DrawnLfo,
         Node::DrawnEnv, Node::DrawnShape,
     ];
