@@ -33,7 +33,9 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         lines.push(format!("and {} more", more + 1));
     }
     let top = 46. + lines.len() as f32 * LINE + if lines.is_empty() { 0. } else { 8. };
-    let ph = top + f.items.len() as f32 * ROW + 20. + 50.;
+    let below = top + f.items.len() as f32 * ROW + 8.;
+    let shown = f.shows.len() as f32 * LINE;
+    let ph = below + shown + 12. + 50.;
     let (x, y) = (d.px((w - pw) / 2.), d.py(((h - ph) / 2.).max(4.)));
     panel(d, x, y, pw, ph);
     let left = x + left;
@@ -51,6 +53,11 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         let at = (left + first, fy, width - first);
         item(d, v, a, &i.field, i.about, at, on);
         d.hit(a, left, fy, width, ROW - 4.);
+    }
+    for (n, (text, clash)) in f.shows.iter().enumerate() {
+        let text = fit(d, text, 12., width);
+        let ink = if *clash { HOT } else { MID };
+        d.text(left, y + below + (n as f32 + 0.5) * LINE, 12., &text, ink);
     }
     let by = y + ph - 40.;
     let ok = (d.measure(f.action, 11.) + 32.).max(82.);

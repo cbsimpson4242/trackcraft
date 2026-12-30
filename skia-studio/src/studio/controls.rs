@@ -473,6 +473,9 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Range", "Whole song", "=", "Export from start to end"),
             ("Range", "Effect tail", "", "Seconds kept after the end for echoes and reverb"),
             ("Results", "*", "=", "Measured by the last export or analysis"),
+            ("Files", "Parts", "goes back one", "What of the song is exported, or a file for each part between markers"),
+            ("Files", "File names", "=", "@file.export-names"),
+            ("Files", "Tags", "=", "@file.export-tags"),
         ],
     ),
     (

@@ -18,6 +18,10 @@ pub enum Purpose {
     Usual(session::catalog::usual::Kind, newtracks::Source),
     /// Bring buses of another project along, or leave them out.
     Bring,
+    /// Names of exported files. The ready-made ones that were chosen last.
+    Names(usize),
+    /// What exported files say about themselves.
+    Tags,
 }
 impl Purpose {
     /// The help topic about it.
@@ -26,6 +30,7 @@ impl Purpose {
             Self::Template | Self::About(_) => "page.templates",
             Self::NewTrack | Self::Usual(..) => "page.new-tracks",
             Self::Bring => "page.project-inside",
+            Self::Names(_) | Self::Tags => "guide.export-files",
         }
     }
 }
@@ -83,6 +88,8 @@ pub struct Dialog {
     pub title: String,
     pub lines: Vec<String>,
     pub items: Vec<Item>,
+    /// What comes of it, below the items, and whether that is in the way.
+    pub shows: Vec<(String, bool)>,
     pub action: &'static str,
     /// The item with the keys. After them come the button and Cancel.
     pub at: usize,
@@ -98,6 +105,7 @@ impl Dialog {
             title: title.into(),
             lines: vec![],
             items,
+            shows: vec![],
             action,
             at: 0,
             note: String::new(),
@@ -169,6 +177,7 @@ impl Studio {
         else {
             if new == " " && f.at < f.items.len() {
                 f.turn(1);
+                self.dialog_live();
             }
             return;
         };
@@ -182,6 +191,7 @@ impl Studio {
         let room = limit.saturating_sub(text.chars().count());
         text.extend(new.chars().take(room));
         f.changed();
+        self.dialog_live();
     }
     pub(super) fn dialog_step(&mut self, step: Step) -> Result<()> {
         let Some(f) = &mut self.desk.dialog else {
@@ -219,6 +229,7 @@ impl Studio {
             }
             _ => {}
         }
+        self.dialog_live();
         Ok(())
     }
     pub(super) fn dialog_press(&mut self, spot: Spot, d: i32) -> Result<()> {
@@ -232,12 +243,25 @@ impl Studio {
                 if !text || again {
                     f.turn(d);
                 }
+                self.dialog_live();
                 Ok(())
             }
             Spot::Choice(0) if d > 0 => self.dialog_use(),
             Spot::Choice(_) | Spot::Backdrop if d > 0 => self.dialog_step(Step::Close),
             _ => Ok(()),
         }
+    }
+    /// Show what would come of it as it is now.
+    fn dialog_live(&mut self) {
+        let Some(mut f) = self.desk.dialog.take() else {
+            return;
+        };
+        match f.purpose {
+            Purpose::Names(_) => self.names_live(&mut f),
+            Purpose::Tags => self.tags_live(&mut f),
+            _ => {}
+        }
+        self.desk.dialog = Some(f);
     }
     /// Do what it is for. If that fails it stays for another try.
     fn dialog_use(&mut self) -> Result<()> {
@@ -250,6 +274,8 @@ impl Studio {
             Purpose::NewTrack => self.new_done(&f),
             Purpose::Usual(kind, source) => self.usual_done(kind, source, &f),
             Purpose::Bring => self.inside_done(&f),
+            Purpose::Names(_) => self.names_done(&f),
+            Purpose::Tags => self.tags_done(&f),
         };
         match done {
             Ok(true) => Ok(()),
