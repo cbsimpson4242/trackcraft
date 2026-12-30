@@ -14,6 +14,8 @@ use crate::session::{
 use crate::{audio::instruments::Patch, bridge::Tool};
 use std::time::Duration;
 
+#[path = "behind.rs"]
+pub mod behind;
 #[path = "instrument.rs"]
 pub mod instrument;
 #[path = "notefx.rs"]
@@ -116,6 +118,7 @@ pub(super) struct MidiState {
     /// Instrument pages.
     pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,
+    behind: behind::Room,
     desk: notetools::Desk,
     /// Which clip the roll shows.
     pub(super) sheet: sheet::Sheet,
@@ -182,6 +185,7 @@ impl Default for MidiState {
             fx: Default::default(),
             inst: Default::default(),
             roll: Roll::default(),
+            behind: Default::default(),
             desk: Default::default(),
             sheet: Default::default(),
             voiced: None,
@@ -1030,7 +1034,10 @@ impl Studio {
         self.tab == Tab::Notes && !self.wave_shown() && self.midi.roll.ready()
     }
     pub(super) fn roll_active(&self) -> bool {
-        self.midi.drifted.is_some() || self.midi.until.is_some() || self.midi.desk.sounding()
+        self.midi.drifted.is_some()
+            || self.midi.until.is_some()
+            || self.midi.desk.sounding()
+            || self.behind_active()
     }
     fn roll_part(&self, part: Part) -> Option<Hit> {
         let found = |h: &&Hit| h.action == Roll(part);
@@ -1585,6 +1592,7 @@ impl Studio {
             self.midi.roll.chase(self.prefs.set.follow);
         }
         self.tools_tick();
+        self.behind_tick();
         let now = Instant::now();
         if self.midi.until.is_some_and(|t| now >= t) {
             self.roll_voice(None, 0);

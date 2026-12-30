@@ -231,6 +231,7 @@ fn a_window_keeps_its_colours_and_an_old_profile_has_none() -> Result<()> {
     let look = NoteLook {
         tint: Tint::Channel,
         legend: false,
+        ..NoteLook::default()
     };
     assert_eq!(*a.note_look(), look);
     // The other window begins with the same and then has its own.

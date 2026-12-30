@@ -164,6 +164,8 @@ pub enum Act {
     RowMute,
     Tint,
     Legend,
+    Behind,
+    BehindTrack,
 
     PitchGrain,
     GlideLength,
@@ -231,6 +233,8 @@ impl Act {
                 | Drums
                 | Tint
                 | Legend
+                | Behind
+                | BehindTrack
                 | PitchGrain
                 | GlideLength
                 | VibratoRate

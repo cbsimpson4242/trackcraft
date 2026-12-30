@@ -52,6 +52,7 @@ pub mod presets;
 mod rotary;
 mod space;
 pub mod spectral;
+pub mod still;
 mod stored;
 pub mod tap;
 pub mod tones;

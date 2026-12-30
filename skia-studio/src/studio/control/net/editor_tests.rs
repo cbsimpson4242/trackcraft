@@ -24,6 +24,8 @@ const EDITS: &[&str] = &[
 const PAGES: &[&str] = &[
     "tools.colors",
     "tools.legend",
+    "tools.behind",
+    "tools.behind-track",
     "tools.pitch-tool",
     "tools.pitch-steps",
     "tools.glide",

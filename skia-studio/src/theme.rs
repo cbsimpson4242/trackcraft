@@ -259,6 +259,8 @@ table! {
     CURVE_ADD      c 0x5CB8F0 0x1B639E 0x86D2FF
     CURVE_SCALE    c 0xD8A24A 0x7E5410 0xFFC96B
     SWAY_8         c 0xFF8A65 0xAF3D19 0xFFA588
+    // Sound behind the notes of the piano roll, where it is loudest.
+    BEHIND         x 0x414C58 0xBDC6D1 0x2F3D4D
     // Notes by channel, pitch class, layer or pad. Neighbours differ in lightness.
     NOTE_1         c 0xEB635D 0xAA2428 0xFF9F97
     NOTE_2         c 0xFF9036 0xA95602 0xFFC49C

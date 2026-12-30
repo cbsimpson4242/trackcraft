@@ -283,6 +283,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let root = root.filter(|_| kind == Instrument::Sampler).map(|s| s.root);
 
     rows(d, roll, &f, c, drums, root);
+    behind::draw(d, v, &f);
     notetools::ghosts(d, v, &f, &roll.tools.ghosts);
     notetools::ghosts(d, v, &f, &roll.around);
     loops(d, roll, &f, c);

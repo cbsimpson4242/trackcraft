@@ -6,7 +6,8 @@ use crate::{
     theme::{lookup, BASE, HOT, INK, TEXT, WELL},
 };
 use skia_safe::{
-    gradient_shader, paint::Cap, Canvas, Color, Font, FontHinting, FontMgr, FontStyle, Paint,
+    canvas::SrcRectConstraint, gradient_shader, images, paint::Cap, AlphaType, Canvas, Color,
+    ColorType, Data, FilterMode, Font, FontHinting, FontMgr, FontStyle, ImageInfo, Paint,
     PathBuilder, Rect, TileMode, Typeface,
 };
 use std::cell::Cell;
@@ -248,6 +249,30 @@ impl Draw<'_> {
         let mut p = fill(c);
         p.set_alpha_f(alpha);
         self.shape(pts, p, true)
+    }
+    /// A picture of cells that let what lies below show through, 255 not at all.
+    /// They are in rows of the same length, for which `rows` has the upper edge
+    /// and the height. Every cell is as wide as the others, in whole pixels.
+    pub fn cells(&mut self, (x, w): (f32, f32), rows: &[(f32, f32)], cells: &[u8], c: u32) {
+        let wide = cells.len() / rows.len().max(1);
+        let size = (wide as i32, rows.len() as i32);
+        let info = ImageInfo::new(size, ColorType::Alpha8, AlphaType::Premul, None);
+        let data = Data::new_copy(cells);
+        let Some(image) = images::raster_from_data(&info, data, wide) else {
+            return;
+        };
+        let mut p = fill(c);
+        p.set_anti_alias(false);
+        for (i, &(y, h)) in rows.iter().enumerate() {
+            let from = Rect::from_xywh(0., i as f32, wide as f32, 1.);
+            self.canvas.draw_image_rect_with_sampling_options(
+                &image,
+                Some((&from, SrcRectConstraint::Strict)),
+                self.pixels(x, y, w, h, false),
+                FilterMode::Nearest,
+                &p,
+            );
+        }
     }
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.canvas.save();

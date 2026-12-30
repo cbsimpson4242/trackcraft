@@ -21,6 +21,8 @@ pub enum Scope {
     KeyHere,
     /// Tracks whose notes lie behind those of the piano roll.
     Ghosts,
+    /// Tracks whose sound can lie there.
+    Behind,
     /// Devices and containers that can be put into a chain.
     Devices,
     /// Where a panel can go, and the display profiles.
@@ -58,6 +60,7 @@ impl Scope {
             Self::Panels => "Windows   •   Enter moves the panel with the keys",
             Self::Displays => "Display profiles   •   Enter shows one",
             Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
+            Self::Behind => "Sound behind the notes   •   Enter shows that of a track",
             Self::PluginMenu => "Menu   •   Enter does what it says",
             Self::PluginPrograms => "Programs of the plug-in   •   Enter chooses one",
             Self::PluginPresets => "Presets of the plug-in   •   Enter loads one",
@@ -195,7 +198,9 @@ impl Studio {
                     .map(line)
                     .collect()
             }
-            Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
+            Scope::Keys | Scope::KeyHere | Scope::Ghosts | Scope::Behind => {
+                self.note_entries(scope, why)
+            }
             Scope::Devices => self.nest_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
@@ -274,7 +279,9 @@ impl Studio {
                 self.flag_go(&f)
             }
             Scope::Curves => self.blocks_load(name),
-            Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
+            Scope::Keys | Scope::KeyHere | Scope::Ghosts | Scope::Behind => {
+                self.note_entry_run(scope, n)
+            }
             Scope::Devices => self.nest_run(n),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {

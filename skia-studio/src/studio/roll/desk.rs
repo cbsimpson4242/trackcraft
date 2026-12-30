@@ -157,6 +157,8 @@ pub static ITEMS: &[Item] = &[
     item(5, A::Drums, 1, Switch, "tools.drums", &["Shift+B"], "Drum view", "Drum view", "Show a row for every pad of a drum instrument, and hits instead of lengths"),
     item(5, A::Tint, 1, Value, "tools.colors", &[], "Colors", "Color notes by", "Color notes as their clip is, or by channel, pitch class, velocity, or the layer or pad that they play"),
     item(5, A::Legend, 1, Switch, "tools.legend", &[], "Names of colors", "Names of note colors", "Say above the notes what their colors stand for"),
+    item(5, A::Behind, 1, Value, "tools.behind", &[], "Sound behind", "Sound behind notes", "Show the wave or the spectrum of audio clips behind the notes, in time with them"),
+    item(5, A::BehindTrack, 1, Do, "tools.behind-track", &[], "Sound of", "Choose sound behind notes", "Choose the track whose audio clips lie behind the notes"),
     item(5, A::RowHear, 1, Do, "tools.row-hear", &["Shift+H"], "Hear row", "Hear row", "Play the key or pad of the note cursor's row"),
     item(5, A::RowMute, 1, Do, "tools.row-mute", &["Shift+X"], "Mute row", "Mute row", "Keep all notes on the note cursor's row from playing, or bring them back"),
 
@@ -284,6 +286,8 @@ impl Roll {
             A::Drums => on(t.drums),
             A::Tint => t.look.tint.name().into(),
             A::Legend => on(t.look.legend),
+            A::Behind => t.look.behind.kind.name().into(),
+            A::BehindTrack => t.look.behind.track_name(),
             A::PitchGrain => t.pen.grain.name().into(),
             A::GlideLength => format!("{}% of the note", t.pen.glide),
             A::VibratoRate => format!("{}.{} Hz", t.pen.rate / 10, t.pen.rate % 10),

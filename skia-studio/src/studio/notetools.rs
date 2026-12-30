@@ -207,6 +207,9 @@ impl Studio {
             why,
             pick: Pick::Listed(scope, n),
         };
+        if scope == Scope::Behind {
+            return self.behind_entries(why);
+        }
         if scope == Scope::Ghosts {
             let t = &self.midi.roll.tools;
             let line = |(n, i): (usize, usize)| {
@@ -255,6 +258,9 @@ impl Studio {
             .unwrap_or(0)
     }
     pub(in crate::studio) fn note_entry_run(&mut self, scope: Scope, n: usize) -> Result<()> {
+        if scope == Scope::Behind {
+            return self.behind_run(n);
+        }
         if scope == Scope::Ghosts {
             let all = self.note_tracks();
             let i = *all.get(n).context("This is no longer available")?;
@@ -360,6 +366,8 @@ impl Studio {
             },
             Act::Tint => self.note_tint(d.into()),
             Act::Legend => self.note_legend(),
+            Act::Behind => self.behind_turn(d.into()),
+            Act::BehindTrack => self.behind_list(),
             Act::RowHear => {
                 let velocity = self.midi.velocity;
                 self.tools_ring(&[(self.midi.roll.cursor.1, velocity)]);

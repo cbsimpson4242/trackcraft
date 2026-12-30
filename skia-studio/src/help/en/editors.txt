@@ -231,7 +231,7 @@ Quantize moves notes toward lines of a grid. Less strength keeps some of the pla
 
 # guide.note-colors
 title: Colors of notes
-see: page.piano, page.note-tools, page.layers, page.tools
+see: page.piano, page.note-tools, page.layers, page.tools, guide.sound-behind
 Notes have the color of their clip or track. They can show something else instead: the channel that they are sent on, their pitch class, how hard they are played, or the layer, the pad or the zone that plays them.
 <view.note-colors> goes to the next way and <view.note-colors-back> to the one before. The View page of the [page.note-tools|note tools] has the same as “Colors”. The choice counts for the piano roll and for every small picture of notes: in clips, in the launcher and in the lanes of takes. Each window keeps its own, and nothing in the project changes.
 - Channel: the channel of the MIDI output of the track, or the one that its note effects “To channel” send the note to.
@@ -241,6 +241,16 @@ Notes have the color of their clip or track. They can show something else instea
 ## Names of the colors
 A line above the notes names the colors that are there. A click on it goes to the next way, and a right click to the one before. “Names of colors” on the View page hides the line.
 ! view.note-colors view.note-colors-back
+
+# guide.sound-behind
+title: Sound behind the notes
+see: page.note-tools, page.piano, page.layers, guide.note-colors
+The piano roll can show a recording behind the notes, to write a part along with it or to find its notes. The View page of the [page.note-tools|note tools] has “Sound behind”, which goes from nothing to the wave and to the spectrum, and “Sound of”, which chooses the track. Each window keeps its own choice, and nothing in the project changes.
+- Wave: how loud it is, with its fades and levels, as on the clip in the arrangement.
+- Spectrum: how loud every key is. Each row of the roll is as bright as its own key sounds, so notes belong where the picture is bright. Overtones light the rows above. Low keys take longer to tell apart, so their beginnings look blurred.
+The sound lies where it is heard while the notes play, also with swing, with a groove and where the tempo moves. A clip that loops shows its first round. A slot of the launcher shows the slot of the other track in the same scene, as if both were launched together.
+Sound is shown as it was recorded, or as it was stretched, before the devices of its track. Silenced and switched off clips are left out. A track is remembered by its name.
+The spectrum is worked out in the background and fills in from where you look.
 
 # page.step-input
 title: Step input

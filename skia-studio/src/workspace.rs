@@ -68,6 +68,8 @@ mod inspector;
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/behind.rs"]
+mod behind;
 #[path = "workspace/legend.rs"]
 mod legend;
 #[path = "workspace/layers.rs"]

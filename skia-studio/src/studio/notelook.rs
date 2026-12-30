@@ -62,12 +62,15 @@ pub struct NoteLook {
     pub tint: Tint,
     /// The names of the colours stand above the notes.
     pub legend: bool,
+    /// Sound that lies behind them on the piano roll.
+    pub behind: midi::behind::Behind,
 }
 impl Default for NoteLook {
     fn default() -> Self {
         Self {
             tint: Tint::Clip,
             legend: true,
+            behind: Default::default(),
         }
     }
 }

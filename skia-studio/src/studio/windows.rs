@@ -2809,6 +2809,11 @@ impl Studio {
     pub(super) fn windows_each(&mut self, f: impl FnMut(&mut Window)) {
         self.windows.list.iter_mut().for_each(f);
     }
+    /// How every window shows notes.
+    pub(super) fn looks_each(&mut self, mut f: impl FnMut(&mut notelook::NoteLook)) {
+        let all = self.windows.list.iter_mut();
+        all.for_each(|w| f(&mut w.shell.look));
+    }
     pub(super) fn window_count(&self) -> usize {
         self.windows.list.len()
     }
