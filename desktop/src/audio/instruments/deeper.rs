@@ -179,6 +179,9 @@ pub struct Set {
     /// Only if it moves anything.
     pub third: Option<Third>,
     pub play: Play,
+    /// Worked out once: compilers begin to compare the two settings above before
+    /// they ask which instrument it is, and then read what another one has there.
+    fits: bool,
 }
 impl Set {
     pub fn read(r: &mut Reader) -> Self {
@@ -210,6 +213,13 @@ impl Set {
             third.cutoff2,
             third.noise,
         ];
+        let play = Play {
+            cutoff: r.raw(),
+            shape: r.share(),
+            attack: r.share(),
+            time: r.share(),
+            level: r.share(),
+        };
         Self {
             how,
             balance,
@@ -219,13 +229,8 @@ impl Set {
             across,
             curves,
             third: moves.iter().any(|x| *x != 0.).then_some(third),
-            play: Play {
-                cutoff: r.raw(),
-                shape: r.share(),
-                attack: r.share(),
-                time: r.share(),
-                level: r.share(),
-            },
+            fits: play.time != 0. || play.attack != 0.,
+            play,
         }
     }
     /// Both envelopes with their bends.
@@ -247,7 +252,7 @@ impl Set {
     }
     /// Whether a voice has envelopes of its own.
     pub fn fits(&self) -> bool {
-        self.play.time != 0. || self.play.attack != 0.
+        self.fits
     }
     /// The longest that a time gets on any key.
     pub fn longest(&self, frames: f32) -> f32 {
