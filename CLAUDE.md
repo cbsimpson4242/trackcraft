@@ -43,7 +43,7 @@ python3 -m unittest discover -s tools/tests
 
 ## Merge gate
 
-`.github/workflows/checks.yml` runs for pull requests, for pushes to `main` and to branches named `ci/**`, and by hand. A branch may be merged when its job `Merge gate` is green; that job needs all others but the one whose name says that it is known to fail.
+`.github/workflows/checks.yml` runs for pull requests, for pushes to `main` and to branches named `ci/**`, and by hand. A branch may be merged when its job `Merge gate` is green; that job needs all others.
 
 - The gate runs the checks above with the same commands. A test that fails there is run alone three times on the same machine; the summary of the run names it. It is never skipped.
 - The hosted machines have 4 cores and processors of more than one make, and the summary of the machine stands at the top of each job. The whole gate takes 45 to 60 minutes. The build cache saves less than a minute, since the program itself is most of every build.
