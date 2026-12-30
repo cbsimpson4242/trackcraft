@@ -938,7 +938,7 @@ fn the_display_system_is_a_page_of_its_window() -> Result<()> {
     // devices, whatever was there.
     let mut back = 0;
     for profile in PROFILES {
-        let mut again = |id: &str| -> Result<(Studio, Vec<String>, Vec<String>)> {
+        let again = |id: &str| -> Result<(Studio, Vec<String>, Vec<String>)> {
             let _ = std::fs::remove_file(&file);
             let mut a = start()?;
             a.windows_use(profile)?;
