@@ -341,7 +341,8 @@ impl Studio {
             // The manual has the text on show already.
             return Ok(());
         }
-        ensure!(self.desk.ask.is_none(), "Answer the question first");
+        let asked = self.desk.ask.is_some() || self.desk.dialog.is_some();
+        ensure!(!asked, "Answer the question first");
         // The panel lies below these lists, so they have to go.
         (self.desk.palette, self.desk.editor) = (None, None);
         self.desk.board = None;

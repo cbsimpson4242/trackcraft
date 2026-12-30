@@ -18,6 +18,7 @@ use session::{
     preset::{
         content::{ClipSound, Content, Matter, Spot, TrackSound},
         rack::{Done, Put, Rack, Voice, Which},
+        whole::Whole,
         Site,
     },
     rig::Way,
@@ -143,11 +144,9 @@ fn fetch(item: &Item, timed: Option<(Session, u64)>) -> Result<Cargo> {
             What::Sample => content(Content::Clip(Box::new(sample(item, path, timed)?))),
             What::Preset(_) if item.describes_itself() => {
                 let (mut c, _) = Preset::read(path)?.content()?;
-                if let Some(rack) = c.rack_mut() {
-                    if !rack.plugins().is_empty() {
-                        let (trusted, there) = preset::installed();
-                        rack.locate(&trusted, &there);
-                    }
+                if c.plugged() {
+                    let (trusted, there) = preset::installed();
+                    c.locate(&trusted, &there);
                 }
                 content(c)
             }
@@ -764,7 +763,7 @@ impl Studio {
         });
     }
     /// The window has done its work. The panel stays.
-    fn browser_done(&mut self) -> Result<()> {
+    pub(super) fn browser_done(&mut self) -> Result<()> {
         if self.browser.shown == Some(Place::Popup) {
             self.browser_close()?;
         }
@@ -858,6 +857,7 @@ impl Studio {
         let (place, done) = match content {
             Content::Rack(kind, rack) => self.put_devices(kind, &rack, &name, target)?,
             Content::Track(t) => self.put_whole(&t, &name, target)?,
+            Content::Whole(w) => self.whole_put(&w, &name, target)?,
             Content::Clip(c) => {
                 let named = name.clone();
                 self.put_part(&name, target, move |s, spot| {
@@ -1050,7 +1050,39 @@ impl Studio {
         Ok((self.site_name(site), done))
     }
     fn put_whole(&mut self, t: &TrackSound, name: &str, target: Target) -> Result<(String, Done)> {
-        let to = match target {
+        let to = self.place_of(target);
+        let label = format!("Add track {name}");
+        let (at, done) = self.arrange_change(&label, |s| s.put_track(t, to))?;
+        self.landed(at, None);
+        Ok(("a new track".into(), done))
+    }
+    /// Tracks that kept what is on their timeline, at the same places in time.
+    fn whole_put(&mut self, w: &Whole, name: &str, target: Target) -> Result<(String, Done)> {
+        let to = self.place_of(target);
+        let label = format!("Add track {name}");
+        let new = self.arrange_change(&label, |s| {
+            let new = w.put(s, to)?;
+            crate::audio::routing::check(s)?;
+            Ok(new)
+        })?;
+        let place = match new.folder {
+            Some(id) => {
+                self.pick_folder(id);
+                self.reveal_row(self.focus_row());
+                "a new folder"
+            }
+            None => {
+                self.landed(new.tracks.start, None);
+                "a new track"
+            }
+        };
+        let mut done = Done::default();
+        done.lost = new.lost;
+        Ok((place.into(), done))
+    }
+    /// Where tracks go that are put there.
+    pub(super) fn place_of(&self, target: Target) -> folders::Place {
+        match target {
             Target::New(to, _) => to,
             Target::Track(i, _)
             | Target::Slot(i, _)
@@ -1073,11 +1105,7 @@ impl Studio {
                 folder: 0,
                 index: self.now.session.tracks.len(),
             },
-        };
-        let label = format!("Add track {name}");
-        let (at, done) = self.arrange_change(&label, |s| s.put_track(t, to))?;
-        self.landed(at, None);
-        Ok(("a new track".into(), done))
+        }
     }
     /// Something with a place in time.
     fn put_part(

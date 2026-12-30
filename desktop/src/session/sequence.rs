@@ -1348,6 +1348,16 @@ pub fn instrument_track(name: String, seq: Sequence, swing: u8, bank: Bank) -> R
     render(name, seq, Voice::Sine, swing, &[], bank)
 }
 
+/// A track for these notes with everything that its instrument needs.
+pub(super) fn blank_track(
+    seq: Sequence,
+    (voice, swing): (Voice, u8),
+    source: &[f32],
+    bank: Bank,
+) -> Result<Track> {
+    render(String::new(), seq, voice, swing, source, bank)
+}
+
 pub(crate) fn read_frames(path: &Path, from: u64, len: u64) -> Result<Vec<f32>> {
     let mut wav = WavReader::open(path)?;
     wav.seek(from as u32)?;

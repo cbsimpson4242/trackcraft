@@ -499,6 +499,9 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Results", "*", "=", "Measured by the last export or analysis"),
             ("By stem type", "One file per type", "=", "@file.export-types"),
             ("By stem type", "Adds up to the mix", "=", "Whether all of these files together are the mix. Click for the reason if they are not"),
+            ("Files", "Parts", "goes back one", "What of the song is exported, or a file for each part between markers"),
+            ("Files", "File names", "=", "@file.export-names"),
+            ("Files", "Tags", "=", "@file.export-tags"),
         ],
     ),
     (
@@ -550,6 +553,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing", "Snap at first", "=", "Whether projects start with snap to grid"),
             ("Playing", "Loop at first", "=", "Whether projects start with loop turned on"),
             ("Playing", "Sync", "=", "@go.sync"),
+            ("Projects", "Start page", "=", "Whether the program begins with the start page or with a new project"),
+            ("Projects", "Project folders", "takes the last one away", "Add a folder with projects to the start page. Files are never touched"),
             ("Editing", "Double-click clip", "goes back one", "What a double-click on a clip of the arrangement does"),
             ("Editing", "Double-click track", "goes back one", "What a double-click on the name of a track does"),
             ("Editing", "Note grid", "goes back one", "Grid of the piano roll"),
@@ -725,6 +730,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Stems", "Split quality", "goes back one", "How finely the sound is looked at, and how often"),
             ("Stems", "Split with", "=", "Type the path of a program of your own that splits audio, or use what is built in"),
             ("Stems", "Cancel split", "=", "@stems.cancel"),
+            ("Master", "Files begin", "=", "@master.begin"),
         ],
     ),
     (

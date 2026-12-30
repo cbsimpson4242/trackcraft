@@ -3,9 +3,12 @@
 //! done in one small form. Files are written by a thread.
 use super::*;
 use crate::audio::{automation::Owner, instruments, modulation, sound};
+use crate::studio::newtracks::Source;
+use session::piece::Keep;
 use session::preset::{
     content::{ClipSound, Content, Pattern, TrackSound},
     rack::Which,
+    whole::Whole,
     Site,
 };
 
@@ -45,7 +48,8 @@ impl Field {
     }
 }
 enum Job {
-    Save(Box<Content>),
+    /// The track or folder, if it is to keep what is on its timeline.
+    Save(Box<Content>, Option<Source>),
     /// These results get another description.
     Describe(Vec<Arc<Item>>),
     /// These go into a collection, or out of it.
@@ -123,6 +127,15 @@ const RATING: &str = "Rating";
 const KEY: &str = "Key";
 const TEMPO: &str = "Tempo";
 const COLLECTION: &str = "Collection";
+/// What a preset of a track keeps besides its devices and its routing.
+const CLIPS: &str = "Clips";
+const CURVES: &str = "Automation";
+const CHILDREN: &str = "Tracks in it";
+fn switch(name: &'static str, on: bool) -> Field {
+    let answers = ["No", "Yes"];
+    let all = answers.iter().map(|x| x.to_string()).collect();
+    Field::new(name, answers[usize::from(on)].into(), 3).of(all)
+}
 
 /// What a thread has written.
 struct Written {
@@ -236,7 +249,15 @@ impl Studio {
     // --------------------------------------------------------------- saving
 
     /// Open the form for a new preset.
-    fn save_form(&mut self, mut content: Content, name: String) -> Result<()> {
+    fn save_form(&mut self, content: Content, name: String) -> Result<()> {
+        self.save_form_of(content, name, None)
+    }
+    fn save_form_of(
+        &mut self,
+        mut content: Content,
+        name: String,
+        source: Option<Source>,
+    ) -> Result<()> {
         if let Some(why) = self.no_library() {
             anyhow::bail!(why);
         }
@@ -247,10 +268,17 @@ impl Studio {
         let mut form = Form::new(
             format!("Save as preset   •   {}", kind.name()),
             "Save",
-            Job::Save(Box::new(content)),
+            Job::Save(Box::new(content), source),
             self.about_fields(What::Preset(kind), &about),
         );
         form.note = "It goes to your library, with everything it needs inside".into();
+        if let Some(source) = source {
+            form.fields.push(switch(CLIPS, false));
+            form.fields.push(switch(CURVES, false));
+            if matches!(source, Source::Folder(_)) {
+                form.fields.push(switch(CHILDREN, true));
+            }
+        }
         self.form_open(form);
         Ok(())
     }
@@ -350,9 +378,42 @@ impl Studio {
     }
     pub(in crate::studio) fn track_save(&mut self) -> Result<()> {
         self.settle_save()?;
-        let sound = TrackSound::of(&self.now.session, self.now.track)?;
+        let s = &self.now.session;
+        if let Some(f) = self.arrange.folder.and_then(|id| s.folder(id)) {
+            let source = Source::Folder(f.id);
+            let (name, whole) = (f.name.clone(), Whole::of(s, &[], &[f.id], Keep::NOTHING)?);
+            return self.save_form_of(Content::Whole(Box::new(whole)), name, Some(source));
+        }
+        let sound = TrackSound::of(s, self.now.track)?;
         let name = sound.lane.name.clone();
-        self.save_form(Content::Track(Box::new(sound)), name)
+        let source = Source::Track(self.now.track);
+        self.save_form_of(Content::Track(Box::new(sound)), name, Some(source))
+    }
+    /// What the form of a track or folder says that the preset keeps. A track
+    /// without anything on its timeline is a preset that earlier builds know.
+    fn whole_kept(&self, form: &Form, source: Source) -> Result<Option<Content>> {
+        let on = |name: &str| {
+            let said = form.field(name).to_lowercase();
+            said.starts_with('y')
+        };
+        let keep = Keep {
+            clips: on(CLIPS),
+            audio: on(CLIPS),
+            automation: on(CURVES),
+        };
+        let s = &self.now.session;
+        let mut whole = match source {
+            Source::Track(_) if keep == Keep::NOTHING => return Ok(None),
+            Source::Track(i) => Whole::of(s, &[i], &[], keep)?,
+            Source::Folder(id) => Whole::of(s, &[], &[id], keep)?,
+            Source::Bus(_) => anyhow::bail!("Save the chain of a bus instead"),
+        };
+        if matches!(source, Source::Folder(_)) && !on(CHILDREN) {
+            whole.alone()?;
+        }
+        let mut content = Content::Whole(Box::new(whole));
+        self.ports_name(&mut content);
+        Ok(Some(content))
     }
     /// The chosen slot of the launcher, or the chosen clip.
     fn clip_here(&self) -> Result<session::Clip> {
@@ -911,7 +972,7 @@ impl Studio {
     /// False asks for another confirmation.
     fn form_apply(&mut self, form: &mut Form) -> Result<bool> {
         match &form.job {
-            Job::Save(content) => {
+            Job::Save(content, source) => {
                 let mut about = self.about_new(String::new(), content.kind());
                 form.fill(&mut about, false);
                 ensure!(!about.name.is_empty(), "Type a name first");
@@ -929,7 +990,11 @@ impl Studio {
                     form.sure = Some(path);
                     return Ok(false);
                 }
-                let content = content.clone();
+                let content = match *source {
+                    Some(source) => self.whole_kept(form, source)?.map(Box::new),
+                    None => None,
+                }
+                .unwrap_or_else(|| content.clone());
                 self.status = format!("Saving {}", about.name);
                 self.browser.keep.work.push(std::thread::spawn(move || {
                     let say = format!("{} saved in your library", about.name);

@@ -348,7 +348,7 @@ pub(super) fn patched(rack: &mut Rack, f: &mut dyn FnMut(&[u16], &mut modular::P
     }
 }
 /// No device knows where it is connected.
-pub(super) fn unplug(m: &mut Module) {
+pub(in crate::session) fn unplug(m: &mut Module) {
     m.port = None;
     // The gear that a table was measured on is not in the preset, but its name
     // finds the table again where the user has one of that name.

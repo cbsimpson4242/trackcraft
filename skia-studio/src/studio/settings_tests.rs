@@ -53,6 +53,7 @@ fn every_setting_is_reached_by_keyboard_kept_and_applied_at_once() -> Result<()>
             // This only tells something.
             "Listening",
             // These ask for text or need some first. See the browser's tests.
+            "Project folders",
             "Library folder",
             "Other folders",
             "Remove folder",
@@ -185,10 +186,10 @@ fn the_page_has_room_for_everything_in_every_window() -> Result<()> {
         look(&mut a, size);
         let mut groups: Vec<&str> = a.panel.tools.iter().map(|t| t.group).collect();
         groups.dedup();
-        let want = ["Look", "Saving", "Library", "Audio", "Playing", "Editing"];
+        let want = ["Look", "Saving", "Library", "Audio", "Playing", "Projects"];
         assert_eq!(
             groups,
-            [&want[..], &["Screen reader", "Playing notes", "Help", "Displays"]].concat()
+            [&want[..], &["Editing", "Screen reader", "Playing notes", "Help", "Displays"]].concat()
         );
         // Whole names, and values that are not cut.
         audit::begin();

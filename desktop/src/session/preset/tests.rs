@@ -22,6 +22,7 @@ mod nested;
 mod pages;
 #[path = "tests/tables.rs"]
 mod tables;
+mod whole;
 
 const T: Owner = Owner::Track(0);
 

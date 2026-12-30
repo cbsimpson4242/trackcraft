@@ -33,6 +33,11 @@ pub struct Info {
     pub title: String,
     pub author: String,
     pub comments: String,
+    // For the tags of exported files. Left out while empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub album: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub year: String,
 }
 impl Info {
     pub const LONGEST: usize = 4000;
@@ -40,7 +45,8 @@ impl Info {
         *self == Self::default()
     }
     pub(super) fn valid(&self) -> bool {
-        [&self.title, &self.author, &self.comments]
+        let (album, year) = (&self.album, &self.year);
+        [&self.title, &self.author, &self.comments, album, year]
             .iter()
             .all(|t| t.chars().count() <= Self::LONGEST)
     }

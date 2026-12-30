@@ -74,15 +74,34 @@ pub struct Settings {
     pub(super) bounce: bounce::Settings,
     /// How clips are split into stems.
     pub(super) stems: stems::Settings,
+    /// Names and tags of exported files.
+    pub(super) export: mastering::Files,
+    /// Folders with projects, once others than the usual one were chosen.
+    pub(super) folders: Option<Vec<PathBuf>>,
+    /// Projects at the top of the start page, and those off its list.
+    pub(super) pinned: Vec<PathBuf>,
+    pub(super) hidden: Vec<PathBuf>,
+    pub(super) order: session::catalog::Order,
+    /// Begin with a new project in place of the start page.
+    pub(super) no_start: bool,
+    /// What the last template kept.
+    pub(super) keep: session::piece::Keep,
 }
 impl Settings {
     fn load(path: &Path) -> Result<Self> {
-        ensure!(path.metadata()?.len() < 1 << 20, "File too large");
+        ensure!(path.metadata()?.len() < 8 << 20, "File too large");
         let mut s: Self = serde_json::from_slice(&fs::read(path)?)?;
         s.recent.retain(|p| p.is_absolute());
         s.recent.truncate(RECENT);
         s.open.retain(|p| p.is_absolute());
         s.open.truncate(MOST_TABS);
+        for list in [&mut s.pinned, &mut s.hidden] {
+            list.retain(|p| p.is_absolute());
+        }
+        if let Some(all) = &mut s.folders {
+            all.retain(|p| p.is_absolute());
+            all.truncate(start::MAX_FOLDERS);
+        }
         Ok(s)
     }
 }
@@ -102,6 +121,9 @@ pub struct Shelf {
     config: Option<PathBuf>,
     /// Folder for templates and snapshots, in place of the music folder.
     pub(super) root: Option<PathBuf>,
+    /// While somebody on the network has something done. Defaults of the user
+    /// are files, and may have plug-ins in them, so they are left alone.
+    pub(super) guest: bool,
     /// Files of closed tabs, latest last.
     closed: Vec<PathBuf>,
     /// A tab that is dragged, and where the pointer went down.
@@ -126,6 +148,7 @@ impl Default for Shelf {
             settings: Settings::default(),
             config: None,
             root: None,
+            guest: false,
             closed: vec![],
             grab: None,
             lifted: 0,
@@ -152,7 +175,7 @@ pub(super) fn bytes(n: u64) -> String {
         n => format!("{} kB", n.div_ceil(1024)),
     }
 }
-pub(super) fn ago(at: SystemTime) -> String {
+pub fn ago(at: SystemTime) -> String {
     let secs = SystemTime::now().duration_since(at).unwrap_or_default();
     match secs.as_secs() {
         0..=59 => "just now".into(),
@@ -174,7 +197,7 @@ pub(super) fn unstamped(name: &str) -> &str {
     }
 }
 /// A project's name as part of a file name.
-fn plain(title: &str) -> String {
+pub(super) fn plain(title: &str) -> String {
     let ok = |c: char| c.is_alphanumeric() || " -_.()".contains(c);
     let s: String = title.chars().filter(|c| ok(*c)).take(60).collect();
     match s.trim().trim_start_matches('.') {
@@ -309,6 +332,10 @@ impl Studio {
     pub(super) fn pass_to(&mut self, next: &mut Self) {
         self.windows_pass(next);
         next.shelf = std::mem::take(&mut self.shelf);
+        next.front = std::mem::take(&mut self.front);
+        next.front.moved_on();
+        next.stock = std::mem::take(&mut self.stock);
+        next.stock.moved_on();
         next.library = std::mem::take(&mut self.library);
         next.browser = std::mem::take(&mut self.browser);
         // Ports stay open, with everything that has been learned for all
@@ -793,6 +820,9 @@ impl Studio {
             if let Err(e) = self.template_open(&name) {
                 self.status = format!("{e:#}");
             }
+            self.start_first();
+        } else if fresh {
+            self.start_first();
         }
     }
     pub(super) fn keep_settings(&mut self) {
@@ -830,6 +860,7 @@ impl Studio {
         s.recent.retain(|p| p != path);
         s.recent.insert(0, path.into());
         s.recent.truncate(RECENT);
+        s.hidden.retain(|p| p != path);
         self.keep_settings();
         self.note_open();
     }
@@ -885,36 +916,6 @@ impl Studio {
             .collect();
         out.sort_by_key(|t| t.0.to_lowercase());
         out
-    }
-    pub fn template_ask(&mut self) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the current file to finish");
-        let name = plain(&self.title);
-        let note = "New projects can start from it. A template of this name is replaced";
-        self.enter(What::Template, "Save as template", name, note);
-        Ok(())
-    }
-    pub(super) fn template_save(&mut self, name: &str) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the current file to finish");
-        ensure!(!name.is_empty(), "Type a name first");
-        let path = self
-            .place("Templates")?
-            .join(format!("{}.tcs", plain(name)));
-        self.hosted_flush();
-        self.now.session.save(&path, true)?;
-        self.status = format!("Template {} saved", stem(&path));
-        Ok(())
-    }
-    /// A new project that begins like a template. The template stays as it is.
-    pub(super) fn template_open(&mut self, name: &str) -> Result<()> {
-        let all = self.templates();
-        let (_, path) = all
-            .iter()
-            .find(|t| t.0 == name)
-            .with_context(|| format!("There is no template {name}"))?;
-        let s = Session::open(path)?;
-        self.tab_open(Self::from_session(s, "Untitled".into()))?;
-        self.status = format!("New project from {name}");
-        Ok(())
     }
     /// Which template new projects begin with: the next one, or none.
     pub(super) fn template_step(&mut self, d: i32) -> Result<()> {

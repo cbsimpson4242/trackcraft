@@ -98,7 +98,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 19],
+    open: [bool; 21],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -132,6 +132,8 @@ const EVENTS: usize = 17;
 const DISPLAY: usize = 18;
 /// Not one of them: the layout says it, which each window has for itself.
 const STEMS: usize = usize::MAX;
+const START: usize = 19;
+const TEMPLATES: usize = 20;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -152,6 +154,10 @@ pub(super) enum Inset {
     Events,
     /// The mixer with a strip for each stem type.
     Stems,
+    /// All projects.
+    Start,
+    /// All templates.
+    Templates,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
     /// The window for drawn curves, and its list of pictures while that has the
@@ -165,9 +171,13 @@ impl Inset {
     pub fn tab(self) -> Option<Tab> {
         match self {
             Self::None | Self::Curve | Self::Pictures => None,
-            Self::Audio(_) | Self::Cue | Self::Sync | Self::Clock | Self::Display => {
-                Some(Tab::Tools(0))
-            }
+            Self::Audio(_)
+            | Self::Cue
+            | Self::Sync
+            | Self::Clock
+            | Self::Display
+            | Self::Start
+            | Self::Templates => Some(Tab::Tools(0)),
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Stems => Some(Tab::Mixer),
@@ -195,6 +205,8 @@ impl Inset {
             Self::Plugins => Some("Plug-ins"),
             Self::Events => Some("Events"),
             Self::Stems => Some("Stems"),
+            Self::Start => Some("Start"),
+            Self::Templates => Some("Templates"),
             Self::Control(kind) => Some(kind.title()),
             Self::Curve => Some("Curve window"),
             Self::Pictures => Some("Pictures of curves"),
@@ -212,6 +224,8 @@ impl Inset {
             Self::Plugins,
             Self::Events,
             Self::Stems,
+            Self::Start,
+            Self::Templates,
         ];
         let audio = Face::ALL.map(Self::Audio);
         audio.into_iter().chain(own).chain(control)
@@ -226,6 +240,8 @@ impl Inset {
     ) -> Self {
         match tab {
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
+            Tab::Tools(0) if open(START) => Self::Start,
+            Tab::Tools(0) if open(TEMPLATES) => Self::Templates,
             Tab::Tools(0) if open(AUDIO) => Self::Audio(face),
             Tab::Tools(0) if open(DISPLAY) => Self::Display,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
@@ -259,6 +275,8 @@ impl Inset {
             Self::Display => &[DISPLAY],
             Self::Plugins => &[PLUGINS],
             Self::Events => &[EVENTS],
+            Self::Start => &[START],
+            Self::Templates => &[TEMPLATES],
         }
     }
 }
@@ -279,7 +297,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 19],
+            open: [false; 21],
             bounced: None,
             back: None,
             note: None,
@@ -727,6 +745,8 @@ impl Studio {
             &mut self.sync.midi,
             &mut self.events.open,
             &mut self.prefs.display.open,
+            &mut self.front.open,
+            &mut self.stock.open,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -944,6 +964,8 @@ impl Studio {
             PLUGINS => self.hosted.shown(),
             EVENTS => self.events.open,
             STEMS => self.layout.stems,
+            START => self.front.open,
+            TEMPLATES => self.stock.open,
             _ => false,
         })
     }
@@ -1009,6 +1031,8 @@ impl Studio {
                 *self.hosted.opened() = inset == Inset::Plugins;
                 self.events.open = inset == Inset::Events;
                 self.layout.stems |= inset == Inset::Stems;
+                self.front.open = inset == Inset::Start;
+                self.stock.open = inset == Inset::Templates;
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,
@@ -1455,6 +1479,7 @@ impl Studio {
         // Questions are in the window with the keys.
         let keys = at == self.windows.focus;
         let ask = self.desk.ask.take_if(|_| !keys);
+        let dialog = self.desk.dialog.take_if(|_| !keys);
         let tour = self.desk.help.tour.take_if(|_| !keys);
         // The note about a control is where that is.
         let (noted, pane) = self.pointed();
@@ -1549,6 +1574,9 @@ impl Studio {
         }
         if ask.is_some() {
             self.desk.ask = ask;
+        }
+        if dialog.is_some() {
+            self.desk.dialog = dialog;
         }
         if tour.is_some() {
             self.desk.help.tour = tour;
@@ -1866,7 +1894,9 @@ impl Studio {
         let cell = self.live.grab.is_some_and(|g| {
             g.moved && matches!(g.part, launch::Part::Cell(..) | launch::Part::Scene(_))
         });
-        let found = self.browser.carry.as_ref().is_some_and(|c| c.begun);
+        let inside = self.browser.inside.as_ref();
+        let found = self.browser.carry.as_ref().is_some_and(|c| c.begun)
+            || inside.is_some_and(|i| i.carried().is_some());
         cell || found
             || self.drag.as_ref().is_some_and(clip)
             || self.drag.is_none() && self.arrange.carries_row()
@@ -1876,7 +1906,8 @@ impl Studio {
     /// window or in another, if what is dragged can be let go there.
     fn over(&self, w: usize, x: f32, y: f32) -> Option<(usize, usize, f32, f32)> {
         let takes = |w: usize, p: usize| {
-            if self.browser.carry.is_some() {
+            let inside = self.browser.inside.as_ref();
+            if self.browser.carry.is_some() || inside.is_some_and(|i| i.carried().is_some()) {
                 // It says by itself what it can be put on.
                 return true;
             }

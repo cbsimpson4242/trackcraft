@@ -16,6 +16,8 @@ use session::{hosted, preset::rack::Which};
 mod clips;
 #[path = "tests/nested.rs"]
 mod nested;
+#[path = "tests/whole.rs"]
+mod whole;
 
 /// One with settings of the factory.
 const REVERB: sound::Kind = sound::Kind::ReverbPlus;

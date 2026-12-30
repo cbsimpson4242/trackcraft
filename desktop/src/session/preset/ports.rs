@@ -63,7 +63,7 @@ impl Ports {
     }
 }
 /// Where a hardware device has its send and its return.
-pub(super) fn places(kind: Kind) -> (Option<usize>, Option<usize>) {
+pub(in crate::session) fn places(kind: Kind) -> (Option<usize>, Option<usize>) {
     let at = |name: &str| kind.specs().iter().position(|s| s.name == name);
     match bay::hardware(kind) {
         true => (at("Send to"), at("Return")),
@@ -76,20 +76,40 @@ fn single(side: &Side, name: &str) -> Option<Jack> {
     let mut all = all.filter(|_| !name.is_empty());
     all.find(|j| side.named(*j).is_some_and(|n| n == name))
 }
+/// One channel for a voltage that has this name here. Half of a pair has the
+/// name of the pair, and which side.
+pub(in crate::session) fn channel(side: &Side, name: &str) -> Option<Jack> {
+    let jack = single(side, name).or_else(|| side.find(name));
+    jack.filter(|j| j.width() == 1)
+}
+/// The connector of a module of a patch that has this name here.
+pub(in crate::session) fn node_jack(side: &Side, name: &str, most: f32) -> Option<Jack> {
+    let jack = single(side, name).or_else(|| side.find(name));
+    jack.filter(|j| Jack::code(Some(*j)) <= most)
+}
 /// Settings that say where the voltages of a device go.
-pub(super) fn outlets(kind: Kind) -> impl Iterator<Item = usize> {
+pub(in crate::session) fn outlets(kind: Kind) -> impl Iterator<Item = usize> {
     let count = volts::outlets(kind).len();
     (0..count).filter_map(move |slot| volts::place(kind, slot))
 }
 /// No module knows where it is connected, and a calibration has only its name.
-pub(super) fn loosen(p: &mut Patch) {
+pub(in crate::session) fn loosen(p: &mut Patch) {
     for n in p.nodes.iter_mut().filter(|n| n.kind.gear()) {
         n.params[PORT] = Jack::code(None);
         n.tuning.iter_mut().for_each(|t| t.points.clear());
         n.tuning = n.tuning.take().filter(|t| !t.name.is_empty());
     }
 }
-pub(super) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
+/// Put the table of this name in place of a name alone.
+pub(in crate::session) fn retune(t: &mut Option<Tuning>, all: &[Tuning]) {
+    let Some(t) = t.as_mut().filter(|t| t.points.is_empty()) else {
+        return;
+    };
+    if let Some(own) = all.iter().find(|x| x.name == t.name) {
+        *t = own.clone();
+    }
+}
+pub(in crate::session) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
     for m in list {
         f(m);
         m.chains.iter_mut().for_each(|c| each(c, f));
@@ -98,6 +118,9 @@ pub(super) fn each(list: &mut [Module], f: &mut dyn FnMut(&mut Module)) {
 impl Content {
     /// Put the user's names in place of channels, as they are in the file.
     pub fn name_ports(&mut self, inputs: &Side, outputs: &Side) {
+        if let Self::Whole(w) = self {
+            return w.name_ports(inputs, outputs);
+        }
         let mut ports = Ports::default();
         let named = |side: &Side, jack| side.named(jack).unwrap_or_default();
         if let Self::Track(t) = self {
@@ -155,15 +178,11 @@ impl Content {
     }
     /// Take the calibrations of those names that this computer has.
     pub fn find_tunings(&mut self, all: &[Tuning]) {
+        if let Self::Whole(w) = self {
+            return w.piece.find_tunings(all);
+        }
         let Some(rack) = self.rack_mut() else { return };
-        let find = |t: &mut Option<Tuning>| {
-            let Some(t) = t.as_mut().filter(|t| t.points.is_empty()) else {
-                return;
-            };
-            if let Some(own) = all.iter().find(|x| x.name == t.name) {
-                *t = own.clone();
-            }
-        };
+        let find = |t: &mut Option<Tuning>| retune(t, all);
         rig::wired(rack, &mut |_, m| find(&mut m.tuning));
         rig::patched(rack, &mut |_, p| {
             p.nodes.iter_mut().for_each(|n| find(&mut n.tuning));
@@ -172,6 +191,9 @@ impl Content {
     /// Take the ports that have those names here. What is not here is left open
     /// and listed with what else had to be left out.
     pub fn find_ports(&mut self, inputs: &Side, outputs: &Side) {
+        if let Self::Whole(w) = self {
+            return w.find_ports(inputs, outputs);
+        }
         let Some(rack) = self.rack_mut() else { return };
         let ports = std::mem::take(&mut rack.ports);
         let mut lost = vec![];

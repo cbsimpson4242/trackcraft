@@ -41,9 +41,10 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         x -= 3.;
     }
     let count = v.tabs.len() as f32;
-    let room = x - 8. - 8. - 58.;
+    let room = x - 8. - 8. - 58. - HOME;
     let each = (room / count).min(190.);
-    let mut x = 8.;
+    home(d, v, h);
+    let mut x = 8. + HOME;
     for (k, t) in v.tabs.iter().enumerate() {
         let (me, close) = (
             Action::Project(Part::Tab(k)),
@@ -106,4 +107,24 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         d.hit(a, x + 1., 0., 26., h);
         x += 28.;
     }
+}
+
+/// Room for the way to all projects, before the first tab.
+const HOME: f32 = 28.;
+/// A small house, on the button that opens the start page.
+fn home(d: &mut Draw<'_>, v: &View<'_>, h: f32) {
+    let a = Action::Command(commands::index("go.start") as u16);
+    let (on, hot) = (v.studio.start_shown(), heat(v, a));
+    let face = if on {
+        LIT
+    } else {
+        mix(TAB, LIFT, 0.04 + hot * 0.16)
+    };
+    d.rect(8., 5., 24., h - 9., 4., face);
+    let ink = if on || hot > 0. { TEXT } else { MID };
+    let (cx, cy) = (d.px(20.), d.py(h / 2. + 0.5));
+    d.poly(&[(cx - 6., cy), (cx + 6., cy), (cx, cy - 6.)], ink);
+    d.rect(cx - 4., cy, 8., 5., 0., ink);
+    d.rect(cx - 1., cy + 2., 2., 3., 0., face);
+    d.hit(a, 7., 0., 26., h);
 }

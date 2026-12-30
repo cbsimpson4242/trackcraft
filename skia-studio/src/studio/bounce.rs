@@ -58,6 +58,8 @@ pub struct Settings {
     /// Folders and buses with what they send to others.
     returns: bool,
     source: Source,
+    /// The file of a recorded master leaves out the silence ahead of it.
+    pub(super) from_sound: bool,
     /// For files and recordings. None is a folder with the other music.
     pub folder: Option<PathBuf>,
 }

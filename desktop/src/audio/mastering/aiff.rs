@@ -30,6 +30,8 @@ pub(super) struct Writer<W: Write + Seek> {
     count: u64,
     data: u64,
     raw: Vec<u8>,
+    /// Chunks to follow the audio.
+    pub more: Vec<u8>,
 }
 impl<W: Write + Seek> Writer<W> {
     pub fn new(mut out: W, rate: u32, bits: u16, float: bool) -> Result<Self> {
@@ -67,6 +69,7 @@ impl<W: Write + Seek> Writer<W> {
             count,
             data,
             raw: vec![],
+            more: vec![],
         })
     }
     fn put(&mut self) -> Result<()> {
@@ -94,7 +97,8 @@ impl<W: Write + Seek> Writer<W> {
     }
     pub fn finish(mut self) -> Result<W> {
         // Stereo frames have an even length at any depth.
-        let form = self.data + 12 + self.bytes - 8;
+        self.out.write_all(&self.more)?;
+        let form = self.data + 12 + self.bytes - 8 + self.more.len() as u64;
         let frames = self.bytes / self.frame;
         for (at, v) in [(4, form), (self.count, frames), (self.data, self.bytes + 8)] {
             self.out.seek(SeekFrom::Start(at))?;

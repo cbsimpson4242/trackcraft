@@ -25,13 +25,13 @@ pub struct Clips {
 #[derive(Clone)]
 pub struct Tracks {
     pub tracks: Vec<Track>,
-    folders: Vec<Folder>,
+    pub(super) folders: Vec<Folder>,
     /// Buses of the folders, which come along.
-    own: Vec<Bus>,
+    pub(super) own: Vec<Bus>,
     /// Lanes with automation of those buses.
-    shelves: Vec<super::lanes::Shelf>,
+    pub(super) shelves: Vec<super::lanes::Shelf>,
     /// The other buses of the project, to find the same ones elsewhere.
-    others: Vec<(u16, String)>,
+    pub(super) others: Vec<(u16, String)>,
 }
 
 /// Two sources hold the same audio in a range. Files that only look alike by

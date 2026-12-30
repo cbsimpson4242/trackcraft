@@ -2,8 +2,8 @@
 //! What every exchange format is read into, and how it becomes a project.
 //!
 //! Places are in beats, quarter notes from the start of the song, as in the
-//! files. TrackCraft keeps time in frames and has whole tempos only, so the
-//! tempo map is settled first and everything else is placed on it.
+//! files. TrackCraft keeps time in frames, so the tempo map, with its fractions
+//! and its curves, is settled first and everything else is placed on it.
 use super::{
     super::{
         clips::{self, Phrase, Repeat, View, LEAST, MAX_TAPE},

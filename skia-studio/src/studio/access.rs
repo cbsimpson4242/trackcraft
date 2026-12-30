@@ -15,6 +15,8 @@ use std::{
 mod act;
 #[path = "access/bus.rs"]
 pub mod bus;
+#[path = "access/front.rs"]
+mod front;
 #[path = "access/model.rs"]
 mod model;
 #[path = "access/names.rs"]

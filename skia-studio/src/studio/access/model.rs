@@ -53,6 +53,14 @@ pub(super) enum Way {
     /// The point that the keys move in the window for drawn curves, and a
     /// picture beside it.
     Shape(usize),
+    /// The search of the start page or the templates, and what they list.
+    Search,
+    Start(start::At),
+    Stock(templates::At),
+    /// A part of a project that is not open, by its row.
+    Inside(usize),
+    /// A field of a form over the pages.
+    Item(usize),
 }
 /// Where a thing is that somebody wants something of.
 #[derive(Clone, Debug, PartialEq)]
@@ -229,6 +237,12 @@ impl Sheet {
         });
         self.put(parent, n, Way::Text)
     }
+    /// Something else is done with a node than was said when it was made.
+    pub fn lead(&mut self, i: usize, way: Way) {
+        if let Some(spot) = self.ways.get_mut(&self.tree.nodes[i].id) {
+            spot.way = way;
+        }
+    }
     /// Text that is only read.
     pub fn label(&mut self, parent: usize, key: &str, text: &str) -> usize {
         let n = self.node(key, Role::Label, text);
@@ -259,7 +273,7 @@ impl Sheet {
         });
         at as f64
     }
-    fn control(
+    pub fn control(
         &mut self,
         key: String,
         mut c: Card,
@@ -454,7 +468,14 @@ impl Studio {
             }
             Action::Event(events::Part::Clip(k, _)) => format!("event {k}"),
             Overlay(spot) => self.tell_place(spot)?,
+            Action::Start(part) => self.start_made(part)?,
+            Action::Stock(part) => self.stock_made(part)?,
             Action::Library(part) => match part {
+                browser::Part::Row(n) if self.browser.inside.is_some() => {
+                    let i = self.browser.inside.as_ref()?;
+                    format!("inside {}", i.top + n as usize)
+                }
+                browser::Part::Field if self.browser.inside.is_some() => "inside search".into(),
                 browser::Part::Row(n) => format!("found {}", self.browser.top + n as usize),
                 browser::Part::Field => "found search".into(),
                 browser::Part::Input(n) => format!("input {n}"),

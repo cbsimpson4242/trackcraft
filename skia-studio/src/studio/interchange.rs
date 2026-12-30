@@ -887,13 +887,15 @@ impl Studio {
     pub(super) fn export_parts(&mut self) -> Result<()> {
         self.export_ready()?;
         let options = self.mastering_options()?;
+        let labels = self.stem_labels()?;
         let path = output_path("parts")?;
         let (s, title) = (self.now.session.clone(), self.title.clone());
         let played = self.exchange.settings.played;
         self.exchange_start(Work::Render, self.key, 1, move |shared| {
             shared.begin("stems and MIDI");
+            let how = (options, &labels);
             let report =
-                interchange::write_parts(&s, &title, &path, options, played, &shared.export)?;
+                interchange::write_parts(&s, &title, &path, how, played, &shared.export)?;
             Ok(Done::Written(path, report))
         })
     }

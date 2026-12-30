@@ -3084,6 +3084,9 @@ impl Studio {
         if let Some(all) = self.windows.dock() {
             return all;
         }
+        if self.start_shown() || self.stock_shown() {
+            return f32::INFINITY;
+        }
         match self.patch_ready() {
             true if self.patch.full => f32::INFINITY,
             true if self.panel.dock == 0. => f32::MAX,

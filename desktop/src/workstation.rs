@@ -204,6 +204,7 @@ fn run() -> Result<()> {
         place("XDG_CACHE_HOME", ".cache"),
         home.as_ref().map(|h| h.join("Music/TrackCraft/Skia")),
     );
+    app.load_start(place("XDG_CACHE_HOME", ".cache"));
     app.open_shelf(
         keys.as_ref().map(|p| p.with_file_name("projects.json")),
         path.is_none(),

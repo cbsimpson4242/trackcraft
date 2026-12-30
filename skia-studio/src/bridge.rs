@@ -8,7 +8,7 @@ use crate::{
         curves, device, envelope, events, help, inspector, launch, layout, mixer, modulation, nest,
         pace, patch, piano, projects,
         roll::{self, Part},
-        sampler, windows,
+        sampler, start, templates, windows,
     },
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,8 @@ pub enum Action {
     Inspect(inspector::Part),
     Strip(mixer::Part),
     Project(projects::Part),
+    Start(start::Part), // the page with all projects
+    Stock(templates::Part), // the page with all templates
     Piano(piano::Part),
     /// The window for drawn curves.
     Curves(curves::Part),

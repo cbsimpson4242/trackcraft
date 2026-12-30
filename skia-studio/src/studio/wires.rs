@@ -340,6 +340,22 @@ impl Studio {
         content.find_tunings(&book.tunings);
         content
     }
+    /// Leave out what is only true on this machine. Gives the names of ports.
+    pub(super) fn uproot(&self, s: &mut Session) -> Vec<String> {
+        let (io, book) = (self.device(), &self.wires.book);
+        s.uproot(&book.inputs(&io), &book.outputs(&io))
+    }
+    /// Connect a piece from a file to what this machine has.
+    pub(super) fn replant(&self, s: &mut Session, names: &[String]) -> Vec<String> {
+        let (io, book) = (self.device(), &self.wires.book);
+        let there = match s.has_plugins() {
+            true => session::preset::installed(),
+            false => Default::default(),
+        };
+        let sides = (&book.inputs(&io), &book.outputs(&io));
+        s.find_tunings(&book.tunings);
+        s.replant(names, sides, (&there.0, &there.1))
+    }
     /// The name of a port, or its numbers, and whether it is there.
     pub(super) fn jack_name(&self, input: bool, jack: Jack) -> String {
         let (io, book) = (self.device(), &self.wires.book);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::super::{mixer::Part as Strips, shell_tests::*, *};
+use super::super::{mixer::Part as Strips, shell_tests::*};
 use super::{Part, *};
 use crate::audio::{
     plugins::{live, studio_tests::studio as plugin, tests::setup},

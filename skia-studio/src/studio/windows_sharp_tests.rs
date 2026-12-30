@@ -88,7 +88,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 18] = [
+const SHOWN: [(&str, Way); 22] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
@@ -121,12 +121,39 @@ const SHOWN: [(&str, Way); 18] = [
         drawn_curve(a)?;
         a.curves_key(curves::Key::Side)
     }),
+    ("start page", |a| {
+        homely(a, |a, _| run(a, "go.start"))
+    }),
+    ("templates", |a| {
+        homely(a, |a, _| run(a, "go.templates"))
+    }),
+    ("form", |a| run(a, "track.new")),
+    ("browser in a project", |a| {
+        homely(a, |a, dir| a.inside_open(dir.join("Harbour.tcs")))
+    }),
     ("palette", |a| run(a, "help.palette")),
     ("projects", |a| run(a, "project.recent")),
     ("help", |a| run(a, "help.manual")),
     ("browser", |a| keys(a, "Ctrl+B")),
     ("comment", |a| run(a, "comment.track")),
 ];
+/// With a project and a template to show, once they have been read.
+fn homely(a: &mut Studio, open: fn(&mut Studio, &Path) -> Result<()>) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    std::fs::create_dir_all(root.join("Templates"))?;
+    a.now.session.save(&root.join("Harbour.tcs"), false)?;
+    a.now.session.save(&root.join("Templates/Quartet.tcs"), false)?;
+    a.shelf.root = Some(root.clone());
+    open(a, &root)?;
+    let limit = Instant::now() + std::time::Duration::from_secs(60);
+    while a.start_active() || a.stock_active() || a.browser.inside_reads() {
+        ensure!(Instant::now() < limit, "Timed out");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        seen(a);
+    }
+    Ok(())
+}
 fn drawn_curve(a: &mut Studio) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};
     let l = &mut a.now.session.tracks[0].lane;
@@ -145,7 +172,7 @@ fn whatever_a_window_shows_has_sharp_edges_between_whole_scales() -> Result<()> 
         for (name, open) in SHOWN {
             let mut a = made(profile, theme::Theme::Dark)?;
             a.window_pane(w, pane);
-            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic"];
+            let above = ["curve", "pal", "proj", "help", "brow", "comm", "pic", "form"];
             let lies = if above.iter().any(|n| name.starts_with(n)) { OVER } else { " in " };
             let what = format!("{name}{lies}{profile:?}");
             open(&mut a).with_context(|| what.clone())?;

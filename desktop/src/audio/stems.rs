@@ -10,10 +10,15 @@
 //! has the master's exact length. Normalization is left out: its gain is only
 //! known once the whole mix is measured, and stems keep the mix balance.
 use super::{
-    mastering::{Codecs, Options, Plan, Printer, Progress, Stage},
+    mastering::{parts::Labels, Codecs, Options, Plan, Printer, Progress, Stage},
     *,
 };
 use std::fs;
+
+#[path = "stems/called.rs"]
+mod called;
+#[allow(unused_imports)]
+pub use called::names;
 
 /// What a folder of stems holds.
 #[derive(Clone, Debug)]
@@ -38,6 +43,16 @@ pub fn render(
     opts: Options,
     progress: &Progress,
 ) -> Result<Summary> {
+    render_as(session, path, opts, &Labels::default(), progress)
+}
+/// The same with names and tags of the user's.
+pub fn render_as(
+    session: &Session,
+    path: &Path,
+    opts: Options,
+    labels: &Labels,
+    progress: &Progress,
+) -> Result<Summary> {
     opts.check(&Codecs::needed(opts.spec.format))?;
     let parent = path
         .parent()
@@ -45,60 +60,21 @@ pub fn render(
         .unwrap_or(Path::new("."));
     ensure!(!path.try_exists()?, "Choose a new stems folder");
     let plan = Plan::new(session, &opts)?;
-    // Only how the channels hang together. The mix itself has the devices.
-    let mut outline = session.awake().into_owned();
-    outline.routing.buses.iter_mut().for_each(|b| {
-        if b.id != 0 {
-            b.effects = Default::default();
-        }
-    });
-    let router = routing::Router::new(&outline, session.bpm)?;
+    let stems = called::all(session, &opts.spec, labels)?;
     // Every stem keeps its file open beside the source it plays from.
     allow_open_files();
     let stage = tempfile::tempdir_in(parent)?;
-    let count = router
-        .as_ref()
-        .map_or(session.tracks.len(), routing::Router::len);
-    let mut files = Vec::with_capacity(count);
-    // Those that are deactivated have nothing to print.
-    let asleep = |i: usize| match i.checked_sub(session.tracks.len()) {
-        None => session.tracks[i].lane.rest.track,
-        Some(n) => session.routing.buses[n].off,
-    };
-    // Names sort in track order, however many there are.
-    let digits = if session.tracks.len() > 99 { 3 } else { 2 };
-    for i in (0..count).filter(|i| !asleep(*i)) {
-        let (prefix, name, n) = match session.tracks.get(i) {
-            Some(t) => ("", &t.lane.name, i + 1),
-            None => {
-                let n = i - session.tracks.len();
-                ("B", &session.routing.buses[n].name, n + 1)
-            }
-        };
-        let name: String = name
-            .chars()
-            .take(48)
-            .map(|c| {
-                if c.is_alphanumeric() || " -_".contains(c) {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+    let mut files = Vec::with_capacity(stems.len());
+    for stem in stems {
         let mut dir = stage.path().to_owned();
-        if let Some(r) = router.as_ref().filter(|r| !r.direct(i)) {
-            // What plays to outputs of the device is no part of the master.
-            dir.push(match r.port(i) {
-                Some(_) => "Direct outputs",
-                None => "Grouped",
-            });
+        if let Some(folder) = stem.folder {
+            dir.push(folder);
             fs::create_dir_all(&dir)?;
         }
-        let name = format!("{prefix}{n:0digits$} {}", name.trim());
-        let file = format!("{name}.{}", opts.spec.format.extension());
-        let printer = Printer::new(Some(&dir.join(file)), opts.spec, i as u64 + 1)?;
-        files.push((i, name, plan.feed(), printer));
+        let file = dir.join(&stem.file);
+        let tags = labels.tags.titled(&stem.of);
+        let printer = Printer::tagged(Some(&file), opts.spec, stem.channel as u64 + 1, &tags)?;
+        files.push((stem.channel, stem.name, plan.feed(), printer));
     }
     let mut pcm = [0f32; BLOCK * 2];
     plan.play(session, progress, |graph, _, part| {

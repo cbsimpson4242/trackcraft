@@ -18,8 +18,22 @@ mod aiff;
 #[allow(dead_code)]
 mod delivery;
 pub(crate) mod flac;
+#[allow(dead_code)]
+pub mod names;
+mod packed;
+#[allow(dead_code)]
+pub mod parts;
+#[allow(dead_code)]
+pub mod ranges;
+#[allow(dead_code)]
+pub mod tags;
+#[cfg(test)]
+#[path = "mastering/depth_tests.rs"]
+mod depth_tests;
 #[allow(unused_imports)]
-pub use super::stems::{render as render_stems, Summary as Stems};
+pub use super::stems::names as stem_names;
+#[allow(unused_imports)]
+pub use super::stems::{render as render_stems, render_as as render_stems_as, Summary as Stems};
 pub(super) use delivery::Printer;
 #[cfg(test)]
 pub use delivery::RATES;
@@ -120,6 +134,14 @@ pub(super) struct Plan {
 impl Plan {
     pub fn new(s: &Session, opts: &Options) -> Result<Self> {
         opts.spec.check()?;
+        let rate = opts.spec.rate;
+        let kernel = (rate != RATE)
+            .then(|| rate::Kernel::new(RATE, rate))
+            .transpose()?;
+        Self::with(s, opts, kernel)
+    }
+    /// The same with a converter that others use as well.
+    fn with(s: &Session, opts: &Options, kernel: Option<Arc<rate::Kernel>>) -> Result<Self> {
         let (from, to) = opts.range.unwrap_or((0, s.end()));
         ensure!(
             from < to && to <= s.end(),
@@ -136,14 +158,14 @@ impl Plan {
         };
         let to = to + (RATE as u64 * opts.tail as u64).max(rings);
         ensure!(to <= MAX_FRAMES, "Render exceeds the session length limit");
-        let rate = opts.spec.rate;
-        Ok(Self {
-            from,
-            to,
-            kernel: (rate != RATE)
-                .then(|| rate::Kernel::new(RATE, rate))
-                .transpose()?,
-        })
+        Ok(Self { from, to, kernel })
+    }
+    /// The song frames that a file is made from: the first, and the one behind.
+    fn first(&self) -> u64 {
+        self.from - self.context().min(self.from)
+    }
+    fn last(&self) -> u64 {
+        (self.to + self.context()).min(MAX_FRAMES)
     }
     /// Song frames either side of the range that shape its converted edges.
     fn context(&self) -> u64 {
@@ -166,8 +188,7 @@ impl Plan {
         progress: &Progress,
         mut each: impl FnMut(&Graph, &[Frame; BLOCK], Range<usize>) -> Result<()>,
     ) -> Result<()> {
-        let first = self.from - self.context().min(self.from);
-        let end = (self.to + self.context()).min(MAX_FRAMES);
+        let (first, end) = (self.first(), self.last());
         let crane = io::bay::offline(s)?;
         let bay = io::bay::Stage::enter(crane.as_ref().map(|c| c.bay.clone()));
         let mut g = Graph::new(s, 0, false)?;
@@ -216,6 +237,93 @@ impl Feed {
     }
 }
 
+/// One file on its way, from the frames of the engine to its measurements.
+struct Delivery {
+    feed: Feed,
+    out: Printer,
+    kept: Option<Kept>,
+}
+/// Everything so far, until its loudness is known.
+struct Kept {
+    cache: BufWriter<File>,
+    meter: Meter,
+    frames: u64,
+}
+impl Delivery {
+    fn new(
+        plan: &Plan,
+        path: Option<&Path>,
+        scratch: &Path,
+        opts: &Options,
+        tags: &tags::Tags,
+    ) -> Result<Self> {
+        let out = Printer::tagged(path, opts.spec, 0, tags)?;
+        let kept = || -> Result<Kept> {
+            let temp = tempfile::tempfile_in(scratch)?;
+            Ok(Kept {
+                cache: BufWriter::with_capacity(1 << 17, temp),
+                meter: Meter::new(opts.spec.rate, 2, true),
+                frames: 0,
+            })
+        };
+        Ok(Self {
+            feed: plan.feed(),
+            out,
+            kept: opts.target.map(|_| kept()).transpose()?,
+        })
+    }
+    fn push(&mut self, pcm: &[f32]) -> Result<()> {
+        let pcm = self.feed.push(pcm)?;
+        match &mut self.kept {
+            None => self.out.write(pcm),
+            Some(k) => k.push(pcm),
+        }
+    }
+    fn finish(mut self, opts: &Options, progress: &Progress) -> Result<Report> {
+        let rate = opts.spec.rate;
+        let last = self.feed.finish();
+        let Some(mut k) = self.kept else {
+            self.out.write(last)?;
+            return Ok(Report::new(self.out.finish(progress)?, rate, 0.));
+        };
+        k.push(last)?;
+        let first = level(&mut k.meter, k.frames);
+        ensure!(
+            first.integrated.is_finite(),
+            "Need at least 400 ms of measurable audio to normalize"
+        );
+        let target = f64::from(opts.target.unwrap_or_default());
+        let db = (target - first.integrated).min(opts.ceiling as f64 - first.peak);
+        let gain = 10f64.powf(db / 20.) as f32;
+        let temp = k.cache.into_inner().map_err(|e| e.into_error())?;
+        let mut input = BufReader::with_capacity(1 << 17, temp);
+        input.rewind()?;
+        let mut raw = [0; BLOCK * 8];
+        let mut pcm = [0f32; BLOCK * 2];
+        let mut done = 0;
+        while done < k.frames {
+            progress.step(Stage::Write, done, k.frames)?;
+            let n = (k.frames - done).min(BLOCK as u64) as usize;
+            input.read_exact(&mut raw[..n * 8])?;
+            for (x, b) in pcm.iter_mut().zip(raw[..n * 8].chunks_exact(4)) {
+                *x = f32::from_le_bytes([b[0], b[1], b[2], b[3]]) * gain;
+            }
+            self.out.write(&pcm[..n * 2])?;
+            done += n as u64;
+        }
+        Ok(Report::new(self.out.finish(progress)?, rate, db))
+    }
+}
+impl Kept {
+    fn push(&mut self, pcm: &[f32]) -> Result<()> {
+        self.meter.push(pcm);
+        self.frames += pcm.len() as u64 / 2;
+        for x in pcm {
+            self.cache.write_all(&x.to_le_bytes())?;
+        }
+        Ok(())
+    }
+}
 fn deliver(
     s: &Session,
     path: Option<&Path>,
@@ -224,62 +332,26 @@ fn deliver(
     progress: &Progress,
 ) -> Result<Report> {
     let plan = Plan::new(s, opts)?;
-    let rate = opts.spec.rate;
-    let mut feed = plan.feed();
-    let mut out = Printer::new(path, opts.spec, 0)?;
-    let Some(target) = opts.target else {
-        plan.play(s, progress, |_, mix, part| {
-            out.write(feed.push(mix[part].as_flattened())?)
-        })?;
-        out.write(feed.finish())?;
-        return Ok(Report::new(out.finish(progress)?, rate, 0.));
-    };
-    let mut temp = tempfile::tempfile_in(scratch)?;
-    let mut cache = BufWriter::with_capacity(1 << 17, &mut temp);
-    let mut meter = Meter::new(rate, 2, true);
-    let mut frames = 0;
-    let mut keep = |pcm: &[f32]| -> Result<()> {
-        meter.push(pcm);
-        frames += pcm.len() as u64 / 2;
-        for x in pcm {
-            cache.write_all(&x.to_le_bytes())?;
-        }
-        Ok(())
-    };
+    let mut file = Delivery::new(&plan, path, scratch, opts, &Default::default())?;
     plan.play(s, progress, |_, mix, part| {
-        keep(feed.push(mix[part].as_flattened())?)
+        file.push(mix[part].as_flattened())
     })?;
-    keep(feed.finish())?;
-    cache.flush()?;
-    drop(cache);
-    let first = level(&mut meter, frames);
-    ensure!(
-        first.integrated.is_finite(),
-        "Need at least 400 ms of measurable audio to normalize"
-    );
-    let db = (target as f64 - first.integrated).min(opts.ceiling as f64 - first.peak);
-    let gain = 10f64.powf(db / 20.) as f32;
-    temp.rewind()?;
-    let mut input = BufReader::with_capacity(1 << 17, temp);
-    let mut raw = [0; BLOCK * 8];
-    let mut pcm = [0f32; BLOCK * 2];
-    let mut done = 0;
-    while done < frames {
-        progress.step(Stage::Write, done, frames)?;
-        let n = (frames - done).min(BLOCK as u64) as usize;
-        input.read_exact(&mut raw[..n * 8])?;
-        for (x, b) in pcm.iter_mut().zip(raw[..n * 8].chunks_exact(4)) {
-            *x = f32::from_le_bytes([b[0], b[1], b[2], b[3]]) * gain;
-        }
-        out.write(&pcm[..n * 2])?;
-        done += n as u64;
-    }
-    Ok(Report::new(out.finish(progress)?, rate, db))
+    file.finish(opts, progress)
 }
 fn parent(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
+}
+/// What a file has to be called to be made.
+fn new_file(path: &Path, spec: Spec) -> Result<()> {
+    let ext = spec.format.extension();
+    ensure!(
+        path.extension().is_some_and(|s| s == ext),
+        "Choose a .{ext} file"
+    );
+    ensure!(!path.try_exists()?, "Choose a new file name");
+    Ok(())
 }
 impl Options {
     /// Everything that can be refused before a long render starts.
@@ -306,12 +378,7 @@ fn render_with(
     progress: &Progress,
 ) -> Result<Report> {
     opts.check(codecs)?;
-    let ext = opts.spec.format.extension();
-    ensure!(
-        path.extension().is_some_and(|s| s == ext),
-        "Choose a .{ext} file"
-    );
-    ensure!(!path.try_exists()?, "Choose a new file name");
+    new_file(path, opts.spec)?;
     let dir = parent(path);
     let temp = NamedTempFile::new_in(dir)?;
     let report = deliver(s, Some(temp.path()), dir, &opts, progress)?;
@@ -376,7 +443,7 @@ pub fn analyze(s: &Session, scratch: &Path, opts: Options, progress: &Progress) 
     let temp = opts
         .spec
         .format
-        .lossy()
+        .packed()
         .then(|| NamedTempFile::new_in(scratch))
         .transpose()?;
     let path = temp.as_ref().map(|t| t.path());
@@ -518,7 +585,7 @@ pub(super) mod tests {
             .collect::<hound::Result<_>>()?)
     }
     /// Read a file with FFmpeg as raw samples.
-    fn ffmpeg(path: &Path, kind: &str) -> Result<Vec<u8>> {
+    pub fn ffmpeg(path: &Path, kind: &str) -> Result<Vec<u8>> {
         let out = std::process::Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-i"])
             .arg(trackcraft_native::util::ffmpeg_path(path)?)

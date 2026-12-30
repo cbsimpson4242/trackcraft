@@ -95,6 +95,9 @@ impl Studio {
     /// The keys go there, and nothing else happens.
     fn access_go(&mut self, spot: &Spot) -> Result<()> {
         const NO: &str = "The keys cannot go there. Activate it instead";
+        if self.front_go(&spot.way)? {
+            return Ok(());
+        }
         match &spot.way {
             Way::Tool(..) => {
                 let i = self.access_tool(&spot.way)?;
@@ -208,7 +211,12 @@ impl Studio {
                 a if self.access_strip(a)? => {}
                 _ => bail!(NO),
             },
-            Way::None => bail!(NO),
+            Way::None
+            | Way::Search
+            | Way::Start(_)
+            | Way::Stock(_)
+            | Way::Inside(_)
+            | Way::Item(_) => bail!(NO),
         }
         Ok(())
     }
@@ -330,6 +338,9 @@ impl Studio {
                     false => Ok(()),
                 }
             }
+            Way::Search | Way::Start(_) | Way::Stock(_) | Way::Inside(_) | Way::Item(_) => {
+                self.front_press(&spot.way)
+            }
             Way::None
             | Way::Track(_)
             | Way::Clip(..)
@@ -396,6 +407,7 @@ impl Studio {
                     None => self.access_click(spot, a, d < 0),
                 },
             },
+            Way::Item(_) => self.front_step(&spot.way, d),
             _ => bail!("This has no value"),
         }
     }

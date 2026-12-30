@@ -204,6 +204,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     });
     if !ours {
         (s.info.author, s.info.comments) = (about("Artist"), about("Comment"));
+        (s.info.album, s.info.year) = (about("Album"), about("Year"));
     }
     Ok((s, title))
 }

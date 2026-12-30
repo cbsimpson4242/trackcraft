@@ -22,8 +22,6 @@ pub enum What {
     Field(inspector::Field),
     /// Title or author of the project.
     Info(usize),
-    /// Name of a template made from this project.
-    Template,
     /// File of the project.
     SaveAs,
     /// File that a self-contained copy goes to.
@@ -53,6 +51,8 @@ pub enum What {
     /// The user's own folder for presets, and another one for the browser.
     LibraryFolder,
     MoreFolder,
+    /// A folder that projects are looked for in.
+    ProjectFolder,
     /// Who is named in new presets.
     Creator,
     /// Name of a device, by the way to its chain.
@@ -99,6 +99,13 @@ pub enum Matter {
     Recover,
     /// Bounce a track for an edit that needs its sound.
     Bounce,
+    /// A project of the same name may be the one that is missing.
+    Moved(PathBuf, PathBuf),
+    /// Move a template to the trash, and delete what is in there.
+    Discard(PathBuf),
+    EmptyTrash,
+    /// New tracks of a kind have no default any more.
+    Plain(usize),
 }
 pub struct Ask {
     pub matter: Matter,
@@ -117,7 +124,8 @@ impl Studio {
             | What::Splitter
             | What::Manual
             | What::LibraryFolder
-            | What::MoreFolder => 1024,
+            | What::MoreFolder
+            | What::ProjectFolder => 1024,
             What::Allowed(_) => 400,
             _ => 80,
         };
@@ -207,7 +215,6 @@ impl Studio {
             }
             What::Field(f) => self.inspect_typed(*f, text),
             What::Info(n) => self.info_set(*n, text),
-            What::Template => self.template_save(text),
             What::Collect => self.collect(text),
             What::Manual => self.help_write(text),
             What::SaveAs => self.save_named(text),
@@ -224,6 +231,7 @@ impl Studio {
             What::Tuning(place, id) => self.tuning_named(*place, *id, text),
             What::LibraryFolder => self.library_choose(text),
             What::MoreFolder => self.folder_add(text),
+            What::ProjectFolder => self.start_add_folder(text),
             What::Creator => self.creator_set(text),
             What::Device(way, item) => self.nest_name(*way, *item, text),
             What::Displays(again) => self.profile_named(*again, text),
@@ -283,6 +291,10 @@ impl Studio {
             Matter::Close(tab) => self.close_answer(tab, n),
             Matter::Recover => self.recover_answer(n),
             Matter::Bounce => self.bounce_answer(n),
+            Matter::Moved(was, to) => self.moved_answer(was, to, n),
+            Matter::Discard(path) => self.discard_answer(&path, n),
+            Matter::EmptyTrash => self.trash_answer(n),
+            Matter::Plain(k) => self.plain_answer(k, n),
             other => self.save_answer(&other, n),
         }
     }

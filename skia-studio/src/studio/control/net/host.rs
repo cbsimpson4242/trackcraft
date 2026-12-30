@@ -199,7 +199,8 @@ pub fn allowed(id: &str) -> bool {
         "recover", "write-", "network", "plugin", "learn", "comment", "stems.",
     ];
     // These use whatever has the focus, which may be a button for a file or the
-    // window of a plug-in. The last ones are settings of the program.
+    // window of a plug-in. The last ones are settings of the program, and a page
+    // that looks through the user's folders.
     let blind = [
         "focus.",
         "inspector.open",
@@ -211,6 +212,10 @@ pub fn allowed(id: &str) -> bool {
         "view.theme",
         "view.scale",
         "go.display",
+        "go.start",
+        "go.templates",
+        "track.new",
+        "track.save-default",
     ];
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.
@@ -484,6 +489,13 @@ fn within(
     at: &[Index],
     act: impl FnOnce(&mut Reach<'_>) -> std::result::Result<(), String>,
 ) -> std::result::Result<(), String> {
+    // Files of the user are not read for it, whichever way it takes.
+    let act = |w: &mut Reach<'_>| {
+        w.a.shelf.guest = true;
+        let done = act(w);
+        w.a.shelf.guest = false;
+        done
+    };
     let Some(step) = connects(w, place, at) else {
         return act(w);
     };

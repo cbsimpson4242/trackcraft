@@ -3,6 +3,7 @@
 //! clip, or the shape of a curve.
 use super::{
     rack::{similar, Freight},
+    whole::Whole,
     wire, *,
 };
 use crate::audio::{
@@ -67,6 +68,8 @@ pub struct Drawn {
 pub enum Content {
     Rack(Kind, Box<Rack>),
     Track(Box<TrackSound>),
+    /// Tracks with what is on their timeline.
+    Whole(Box<Whole>),
     Clip(Box<ClipSound>),
     Pattern(Pattern),
     Curve(Drawn),
@@ -148,7 +151,7 @@ pub(in crate::session) fn relocated(old: &Clip, place: &dyn Fn(u64) -> u64, kept
     c
 }
 /// Change every plain stretch of audio in a clip.
-fn each_piece(c: &mut Clip, f: impl Fn(&Clip) -> Clip) {
+pub(super) fn each_piece(c: &mut Clip, f: impl Fn(&Clip) -> Clip) {
     match &mut c.reel {
         Some(r) => r.set(events::List::new(r.list().iter().map(f).collect())),
         None => *c = f(c),
@@ -457,13 +460,14 @@ impl Content {
     pub(super) fn format(&self) -> u32 {
         match self {
             Self::Clip(c) if c.deeper() => 2,
+            Self::Whole(_) => 3,
             _ => 1,
         }
     }
     pub fn kind(&self) -> Kind {
         match self {
             Self::Rack(kind, _) => *kind,
-            Self::Track(_) => Kind::Track,
+            Self::Track(_) | Self::Whole(_) => Kind::Track,
             Self::Clip(_) => Kind::Clip,
             Self::Pattern(_) => Kind::Pattern,
             Self::Curve(_) => Kind::Curve,
@@ -490,8 +494,25 @@ impl Content {
         if let Some(r) = self.rack_mut() {
             r.uproot();
         }
-        if let Self::Track(t) = self {
-            t.uproot();
+        match self {
+            Self::Track(t) => t.uproot(),
+            Self::Whole(w) => w.uproot(),
+            _ => {}
+        }
+    }
+    /// Plug-ins that have to be found on this computer.
+    pub fn plugged(&self) -> bool {
+        match self {
+            Self::Whole(w) => w.piece.has_plugins(),
+            _ => self.rack().is_some_and(|r| !r.plugins().is_empty()),
+        }
+    }
+    /// See [`Rack::locate`].
+    pub fn locate(&mut self, trusted: &[PathBuf], there: &[PathBuf]) {
+        if let Self::Whole(w) = self {
+            w.locate(trusted, there);
+        } else if let Some(r) = self.rack_mut() {
+            r.locate(trusted, there);
         }
     }
     pub(super) fn facts(&self, samples: usize) -> Facts {
@@ -512,6 +533,7 @@ impl Content {
                 out.notes = p.notes.len() as u32;
             }
             Self::Curve(d) => out.beats = d.beats,
+            Self::Whole(w) => out = w.facts(),
             Self::Shape(d) => out.picture = picture(d),
             _ => {}
         }
@@ -550,6 +572,7 @@ impl Content {
                 out
             }
             Self::Pattern(p) => tree(p)?,
+            Self::Whole(w) => w.tree(),
             Self::Curve(d) => tree(d)?,
             Self::Shape(d) => tree(d)?,
         })

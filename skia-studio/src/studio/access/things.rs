@@ -39,7 +39,7 @@ impl Search {
 
 impl Studio {
     /// Whether the rows of a list have the keys, or the field above it.
-    fn on_rows(&self, which: &'static str, text: &str, at: usize) -> bool {
+    pub(super) fn on_rows(&self, which: &'static str, text: &str, at: usize) -> bool {
         let mut all = self.access.search.borrow_mut();
         let i = all
             .iter()
@@ -61,7 +61,7 @@ impl Studio {
         (kept.at, kept.seen) = (at, true);
         kept.rows
     }
-    fn searched(&self, which: &'static str, text: &str, at: usize, count: usize) -> Focus {
+    pub(super) fn searched(&self, which: &'static str, text: &str, at: usize, count: usize) -> Focus {
         match count > 0 && self.on_rows(which, text, at) {
             true => Focus::Key(format!("{which} {at}")),
             false => Focus::Key(format!("{which} search")),
@@ -605,6 +605,9 @@ impl Studio {
         if let Some(e) = &d.editor {
             focus = self.tell_shortcuts(s, e);
         }
+        if let Some(f) = &d.dialog {
+            focus = Some(self.tell_dialog(s, f));
+        }
         if let Some(p) = &d.palette {
             focus = self.tell_palette(s, p);
         }
@@ -875,6 +878,9 @@ impl Studio {
         s.tree.nodes[at]
             .state
             .put(State::MODAL, self.browser_over());
+        if let (Some(i), None) = (&b.inside, &b.form) {
+            return Some(self.tell_inside(s, at, i));
+        }
         s.entry(at, "found search", "Search the browser", &b.filter.text);
         let list = room("results", Role::List, "Results");
         s.list(at, &list, b.count(), Some(b.at), |i| {
@@ -961,7 +967,17 @@ impl Studio {
             _ => {}
         }
         let away = self.arrange.focus || self.inspector.focus;
-        if self.events_shown() {
+        if self.start_shown() {
+            let own = self.tell_start(s);
+            if !away {
+                return own;
+            }
+        } else if self.stock_shown() {
+            let own = self.tell_stock(s);
+            if !away {
+                return own;
+            }
+        } else if self.events_shown() {
             let own = self.tell_events(s);
             if !away {
                 return own;
@@ -1018,6 +1034,7 @@ impl Studio {
     pub(super) fn tell_place(&self, spot: Spot) -> Option<String> {
         let d = &self.desk;
         Some(match spot {
+            Spot::Row(n) if d.dialog.is_some() && d.palette.is_none() => format!("item {n}"),
             Spot::Row(n) => match (&d.palette, &d.editor) {
                 (Some(p), _) => format!("palette {}", p.top + n as usize),
                 (_, Some(e)) => format!("shortcut {}", e.top + n as usize),
@@ -1033,6 +1050,7 @@ impl Studio {
             Spot::Panel => match () {
                 _ if d.ask.is_some() => "question",
                 _ if d.palette.is_some() => "palette",
+                _ if d.dialog.is_some() => "dialog",
                 _ if d.editor.is_some() => "shortcuts",
                 _ => "entry",
             }

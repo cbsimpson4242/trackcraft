@@ -271,6 +271,12 @@ impl Studio {
         Some(commands::registry().list[i].name.to_string())
     }
     pub(super) fn page_title(&self) -> String {
+        if self.start_shown() {
+            return "Start page".into();
+        }
+        if self.stock_shown() {
+            return "Page of templates".into();
+        }
         if let Some(sheet) = self.sheet() {
             return sheet.name().into();
         }
@@ -689,7 +695,15 @@ impl Studio {
                 | curves::Part::Canvas
                 | curves::Part::Row(_) => return None,
             },
+            Action::Start(part) => self.start_card(part, self.titled(a))?,
+            Action::Stock(part) => self.stock_card(part, self.titled(a))?,
             Action::Library(part) => match part {
+                browser::Part::Look(n) => {
+                    let found = self.browser.found.as_ref()?;
+                    let item = found.item(self.browser.top + n as usize)?;
+                    let name = format!("Look inside {}", item.about.name);
+                    Card::new(Role::Button, name, vec![self.browser_room()])
+                }
                 browser::Part::Do(_) => {
                     let (name, rooms) = (spoken(), vec![self.browser_room()]);
                     let name = self.titled(a).unwrap_or(name);

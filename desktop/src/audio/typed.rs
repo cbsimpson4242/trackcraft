@@ -18,7 +18,7 @@
 //! pass, so the difference is measured and told.
 use super::{
     automation::{Owner, Param},
-    mastering::{Codecs, Options, Plan, Printer, Progress, Stage},
+    mastering::{parts::Labels, Codecs, Options, Plan, Printer, Progress, Stage},
     modulation::Kind as Follow,
     routing::{Bus, Output, Send, MAX_BUSES, MAX_SENDS},
     sound::{Kind, Module, Source},
@@ -468,6 +468,16 @@ pub fn render(
     opts: Options,
     progress: &Progress,
 ) -> Result<Summary> {
+    render_as(session, path, opts, &Labels::default(), progress)
+}
+/// The same with tags. Files keep the names of their types.
+pub fn render_as(
+    session: &Session,
+    path: &Path,
+    opts: Options,
+    labels: &Labels,
+    progress: &Progress,
+) -> Result<Summary> {
     opts.check(&Codecs::needed(opts.spec.format))?;
     let parent = path
         .parent()
@@ -494,7 +504,8 @@ pub fn render(
         let name: String = title(&of).chars().map(safe).collect();
         let name = format!("{:02} {}", n + 1, name.trim());
         let file = format!("{name}.{}", opts.spec.format.extension());
-        let printer = Printer::new(Some(&stage.path().join(file)), opts.spec, n as u64 + 1)?;
+        let tags = labels.tags.titled(&title(&of));
+        let printer = Printer::tagged(Some(&stage.path().join(file)), opts.spec, n as u64 + 1, &tags)?;
         files.push((parts, name, plan.feed(), printer));
     }
     let mut pcm = [0f32; BLOCK * 2];

@@ -3,6 +3,7 @@
 use super::roll::{Area, Edit, Key, Roll};
 use super::*;
 use crate::audio::automation::{self as auto, Owner, Param, Tone};
+use crate::session::catalog::usual::Kind;
 #[cfg(test)]
 use crate::session::MidiInput;
 use crate::session::{
@@ -819,7 +820,15 @@ impl Studio {
         }
         if index == 0 {
             let seq = Sequence::new(self.now.session.bpm_at(self.cursor), self.prefs.set.bars);
-            self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?;
+            match self.usual_piece(Kind::Instrument).ok().flatten() {
+                Some(like) => self.add_usual(Kind::Instrument, &like, |t| {
+                    *t = t.playing(seq)?;
+                    Ok(())
+                })?,
+                None => {
+                    self.add_track(sequence_track("Sequence".into(), seq, Voice::Saw, 0, &[])?)?
+                }
+            }
             self.midi.last = None;
             self.tab = Tab::Notes;
             self.status =
@@ -1446,7 +1455,7 @@ impl Studio {
     /// Wheel movement: over the roll it scrolls or zooms the notes, elsewhere
     /// it zooms the arrangement.
     pub fn wheel(&mut self, x: f32, y: f32, across: f32, up: f32) -> Result<()> {
-        if self.tempo_wheel(x, y, up)? {
+        if self.tempo_wheel(x, y, up)? || self.start_wheel(x, y, up) || self.stock_wheel(x, y, up) {
             return Ok(());
         }
         if let Some(done) = self.device_wheel(x, y, across, up) {
@@ -1789,6 +1798,17 @@ impl Studio {
         seq.tidy();
         let count = seq.notes.len();
         let add = |a: &mut Self, seq: Sequence| -> Result<()> {
+            // A performance is kept even if the default cannot be used.
+            if let Ok(Some(like)) = a.usual_piece(Kind::Instrument) {
+                return a.add_usual(Kind::Instrument, &like, |t| {
+                    *t = t.playing(seq)?;
+                    t.lane.name = "MIDI take".into();
+                    let clip = &mut t.lane.clips[0];
+                    ensure!(start + clip.len <= MAX_FRAMES, "Take exceeds the timeline");
+                    clip.start = start;
+                    Ok(())
+                });
+            }
             let mut t = sequence_track("MIDI take".into(), seq, Voice::Saw, 0, &[])?;
             let clip = &mut t.lane.clips[0];
             ensure!(start + clip.len <= MAX_FRAMES, "Take exceeds the timeline");

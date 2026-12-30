@@ -17,6 +17,8 @@ pub mod analysis;
 pub mod bank;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+#[allow(dead_code)] // Classic has no page with all projects.
+pub mod catalog;
 pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
@@ -58,6 +60,8 @@ pub mod mpe;
 #[allow(dead_code)]
 pub mod notefx;
 pub mod onsets;
+#[allow(dead_code)] // Classic has no templates.
+pub mod piece;
 pub mod pitches;
 pub mod preset;
 #[allow(dead_code)] // Classic edits one clip at a time.
@@ -841,9 +845,13 @@ impl Session {
 
     pub fn open(path: &Path) -> Result<Self> {
         ensure!(path.is_file(), "Select a regular .tcs project file");
-        let file = File::open(path)?;
-        let left = file.metadata()?.len().saturating_sub(8);
-        let mut input = BufReader::new(file);
+        let mut input = BufReader::new(File::open(path)?);
+        let m = Self::head(&mut input)?;
+        Self::tracks_of(m, input)
+    }
+    /// What stands before the audio of a project file, with its own checks.
+    fn head(input: &mut BufReader<File>) -> Result<Manifest> {
+        let left = input.get_ref().metadata()?.len().saturating_sub(8);
         let mut buf = [0; 8];
         input.read_exact(&mut buf)?;
         if &buf == b"TRKCRF01" {
@@ -857,7 +865,7 @@ impl Session {
             [MAGIC, PHRASED, EVENTED].contains(&&buf),
             "Not a TrackCraft desktop session"
         );
-        let m: Manifest = head::read(&mut input, left)?;
+        let m: Manifest = head::read(input, left)?;
         ensure!(
             (1..=32).contains(&m.meter)
                 && m.bpm.valid()
@@ -880,6 +888,11 @@ impl Session {
                 && m.tracks.len() <= MAX_TRACKS,
             "Bad project settings"
         );
+        Ok(m)
+    }
+    /// The tracks with their audio, which follows.
+    fn tracks_of(m: Manifest, mut input: BufReader<File>) -> Result<Self> {
+        let mut buf = [0; 8];
         let mut strands = m.strands;
         strands.rounds = false;
         let mut session = Self {
