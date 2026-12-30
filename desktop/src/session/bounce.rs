@@ -851,7 +851,7 @@ impl Session {
         keys.extend(tracks.chain(buses).filter(|d| !d.pre).map(|d| d.key));
         keys.into_iter().any(|key| {
             let at = match key {
-                Key::None | Key::Track(0) => None,
+                Key::None | Key::Track(0) | Key::Input(_) | Key::Own => None,
                 Key::Track(id) => {
                     let mut all = self.tracks.iter();
                     all.position(|t| t.lane.routing.id == id)

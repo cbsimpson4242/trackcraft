@@ -445,7 +445,7 @@ impl Session {
                     None if home => Key::Track(x),
                     None => Key::None,
                 },
-                Key::None => Key::None,
+                Key::None | Key::Input(_) | Key::Own => Key::None,
             };
             takes::relisten(&mut l.record, |x| track(x).or(home.then_some(x)), bus);
             // So do plug-ins, and some tracks carry the output of others.

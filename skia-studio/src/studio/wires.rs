@@ -525,6 +525,7 @@ impl Studio {
                     (Who::Device { owner, .. }, _) => (owner, if input { "back" } else { "sent" }),
                     (Who::Modulator { owner, .. }, _) => (owner, "volts"),
                     (Who::Node { owner, .. }, _) => (owner, "patch"),
+                    (Who::Key { owner, .. }, _) => (owner, "key input"),
                     _ => continue,
                 };
                 let name = bay::name(s, owner).unwrap_or_default();
@@ -584,6 +585,13 @@ impl Studio {
                     let mut all = s.routing.buses.iter_mut();
                     let b = all.find(|b| b.id == id).context("This bus is gone")?;
                     b.output = Output::Master;
+                }
+                Route::Gear(Who::Key { owner, way, jack }) => {
+                    let sound = sound_mut(s, (owner, way));
+                    let sound = sound.context("This chain is gone")?;
+                    session::hosted::taps_mut(sound, &mut |t| {
+                        t.take_if(|t| t.jack() == Some(jack));
+                    });
                 }
                 Route::Gear(who) => {
                     let at = match who {
@@ -1500,6 +1508,20 @@ impl Studio {
                     self.patch_module(id)?;
                 }
             }
+            Route::Gear(Who::Key { owner, way, jack }) => {
+                let mut s = self.now.session.clone();
+                let sound = sound_mut(&mut s, (owner, way));
+                let all = sound.iter();
+                let mut all = all.flat_map(|p| (0..p.len()).filter_map(|i| p.module(i)));
+                let hears =
+                    |t: Option<audio::plugins::Tap>| t.and_then(|t| t.jack()) == Some(jack);
+                let one = all.find(|m| {
+                    let plug = m.hosted.as_deref().and_then(|p| p.key);
+                    m.on && (hears(m.ear()) || hears(plug))
+                });
+                let id = one.map(|m| m.id).context("This device is gone")?;
+                self.device_show(owner, way, id)?;
+            }
             Route::Gear(_) => {}
         }
         Ok(())
@@ -1817,23 +1839,30 @@ impl Studio {
         Ok(())
     }
 }
-/// A device of a track or a bus, wherever it is nested.
-pub(super) fn module_mut(
+/// The devices of a chain of a track, or of a bus.
+pub(super) fn sound_mut(
     s: &mut Session,
     (owner, way): (auto::Owner, Way),
-    id: u16,
-) -> Option<&mut audio::sound::Module> {
-    let patch = match owner.host() {
+) -> Option<&mut audio::sound::Patch> {
+    match owner.host() {
         auto::Owner::Track(i) => {
             let lane = &mut s.tracks.get_mut(i)?.lane;
-            &mut lane.within_mut(way.path())?.sound
+            Some(&mut lane.within_mut(way.path())?.sound)
         }
         auto::Owner::Bus(bus) => {
             let mut all = s.routing.buses.iter_mut();
-            &mut all.find(|b| b.id == bus)?.effects
+            Some(&mut all.find(|b| b.id == bus)?.effects)
         }
-        _ => return None,
-    };
+        _ => None,
+    }
+}
+/// A device of a track or a bus, wherever it is nested.
+pub(super) fn module_mut(
+    s: &mut Session,
+    at: (auto::Owner, Way),
+    id: u16,
+) -> Option<&mut audio::sound::Module> {
+    let patch = sound_mut(s, at)?;
     let at = patch.index_of(id)?;
     patch.module_mut(at)
 }

@@ -27,6 +27,7 @@ pub mod colour;
 pub mod contour;
 mod conv;
 pub mod dynamics;
+pub mod ear;
 pub mod echoes;
 pub mod eq;
 mod fft;
@@ -1539,6 +1540,8 @@ struct Proc {
     moving: bool,
     /// Latency of everything before this module.
     lag: usize,
+    /// Which of the rack's rings it listens to, instead of the channel's key.
+    own: Option<usize>,
     /// Holds the dry signal back for the module's own latency.
     wait: Wait,
     tap: Option<Arc<Tap>>,
@@ -1607,6 +1610,7 @@ impl Proc {
             landed: vec![false; m.params.len()],
             moving: false,
             lag,
+            own: None,
             wait: Wait::new(m.latency()),
             tap: None,
             ear: None,
@@ -1789,6 +1793,7 @@ impl Proc {
     }
     /// Process frames of the current tick, beginning at frame `at` within it.
     fn run(&mut self, buf: &mut [f32], at: usize, cue: &Cue) {
+        let cue = &cue.tuned(self.own);
         let Some(mut s) = self.swift.take_if(|s| s.on) else {
             return self.play(buf, at, cue);
         };
@@ -2184,6 +2189,8 @@ pub struct Rack {
     trail: Box<[(f32, [f32; 4])]>,
     ticks: usize,
     key: Option<Box<KeyRing>>,
+    /// Whatever some of its devices listen to on their own.
+    ears: Vec<ear::Ring>,
     notes: NoteLog,
     /// What hosted plug-ins need on top, if there are any.
     hosted: Option<Box<hosted::Desk>>,
@@ -2200,6 +2207,21 @@ impl Rack {
         let patch = known.as_ref().unwrap_or(patch);
         let active = patch.enabled && !patch.is_empty();
         let latency = patch.latency();
+        let ears = match active {
+            true => ear::Ring::all(patch, latency),
+            false => vec![],
+        };
+        let mut modules = match active {
+            true => Proc::chain(&patch.modules, &patch.routes, 0),
+            false => vec![],
+        };
+        for i in 0..patch.len() {
+            let ear = patch.module(i).and_then(|m| Some((m.id, m.ear()?)));
+            let Some((id, ear)) = ear else { continue };
+            if let Some(p) = modules.iter_mut().find_map(|p| p.find(id)) {
+                p.own = ears.iter().position(|e| e.ear == ear);
+            }
+        }
         Ok(Self {
             latency,
             outlet: None,
@@ -2220,14 +2242,11 @@ impl Rack {
             made: (active && latency > 0).then(|| Box::new(patch.clone())),
             hosted,
             key: (active && patch.listens()).then(|| Box::new(KeyRing::new(latency))),
+            ears,
             notes: NoteLog::new(volts::score::of(patch)),
             active,
             past: Past::new(bpm),
-            modules: if active {
-                Proc::chain(&patch.modules, &patch.routes, 0)
-            } else {
-                vec![]
-            },
+            modules,
             macros: patch.macros,
             macro_lines: vec![],
             lfos: patch.lfos,
@@ -2414,14 +2433,18 @@ impl Rack {
                 let rate = self.follow[usize::from(peak <= self.envelope)];
                 self.envelope = flush(self.envelope + (peak - self.envelope) * rate);
             }
+            self.ears.iter_mut().for_each(|e| e.take(chunk));
             let late = self.late + self.held.frames();
-            let cue = Cue::new(self.key.as_deref(), &self.notes).along(&self.past, late);
+            let cue = Cue::new(self.key.as_deref(), &self.notes)
+                .with(&self.ears, 0)
+                .along(&self.past, late);
             for p in &mut modules {
                 p.run(chunk, phase, &cue);
             }
             if let Some(key) = &mut self.key {
                 key.advance(n);
             }
+            self.ears.iter_mut().for_each(|e| e.ring.advance(n));
             self.notes.advance(n);
             self.past.pos += n as u64;
             at += n as u64;

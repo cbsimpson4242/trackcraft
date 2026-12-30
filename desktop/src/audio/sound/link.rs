@@ -21,10 +21,11 @@ impl Module {
     pub fn settled(&self, param: usize) -> bool {
         param < self.kind.specs().len() && catalog::settled(self.kind, &self.params, param)
     }
-    /// Takes the sidechain key of its channel.
+    /// Takes the sidechain key of its channel. One with a source of its own
+    /// does not.
     pub fn listens(&self) -> bool {
         self.on
-            && (catalog::listens(self.kind, &self.params)
+            && (self.asks() && self.tap.is_none()
                 || self.chains.iter().flatten().any(Module::listens))
     }
 }
@@ -61,6 +62,9 @@ impl Patch {
     pub fn changes(&self, old: &Self) -> Option<Vec<(u16, usize, f32)>> {
         // The engine only brings a key or notes to where they are used.
         if self.listens() != old.listens() || self.follows() != old.follows() {
+            return None;
+        }
+        if ear::list(self) != ear::list(old) {
             return None;
         }
         let mut out = vec![];
@@ -242,6 +246,16 @@ impl KeyRing {
             self.head = self.head.wrapping_add(1);
         }
     }
+    /// As `write`, frame by frame.
+    pub fn fill(&mut self, frames: usize, x: impl Fn(usize) -> [f32; 2]) {
+        self.at = self.head;
+        let mask = self.data.len() - 1;
+        for i in 0..frames {
+            let clean = |x: f32| if x.is_finite() { x } else { 0. };
+            self.data[self.head & mask] = x(i).map(clean);
+            self.head = self.head.wrapping_add(1);
+        }
+    }
     pub fn advance(&mut self, frames: usize) {
         self.at = self.at.wrapping_add(frames);
     }
@@ -358,6 +372,11 @@ impl NoteLog {
 #[derive(Clone, Copy)]
 pub(super) struct Cue<'a> {
     key: Option<&'a KeyRing>,
+    /// What devices listen to on their own, the one that is meant, and how many
+    /// frames their rings are behind.
+    pub(super) ears: &'a [ear::Ring],
+    pub(super) own: Option<&'a KeyRing>,
+    skip: usize,
     notes: &'a NoteLog,
     lag: usize,
     /// Frames of the call that were taken before.
@@ -379,6 +398,9 @@ impl<'a> Cue<'a> {
     pub fn new(key: Option<&'a KeyRing>, notes: &'a NoteLog) -> Self {
         Self {
             key,
+            ears: &[],
+            own: None,
+            skip: 0,
             notes,
             lag: 0,
             from: 0,
@@ -390,6 +412,10 @@ impl<'a> Cue<'a> {
             past: Some((past, late)),
             ..self
         }
+    }
+    /// With the rings that devices of their own listen to, `skip` frames on.
+    pub fn with(self, ears: &'a [ear::Ring], skip: usize) -> Self {
+        Self { ears, skip, ..self }
     }
     /// The place in the song of frame `i` of this call.
     pub fn song(&self, i: usize) -> Song<'a> {
@@ -428,10 +454,21 @@ impl<'a> Cue<'a> {
             ..self
         }
     }
+    /// The key for a device with a source of its own, or that of the channel.
+    pub(super) fn tuned(self, own: Option<usize>) -> Self {
+        Self {
+            own: own.and_then(|n| self.ears.get(n)).map(|e| &e.ring),
+            ..self
+        }
+    }
     /// The sidechain key at frame `i` of this call. Silence without one.
     pub fn key(&self, i: usize) -> [f32; 2] {
-        self.key.map_or([0.; 2], |k| {
-            k.data[k.at.wrapping_add(self.from + i).wrapping_sub(self.lag) & (k.data.len() - 1)]
+        let (ring, from) = match self.own {
+            Some(own) => (Some(own), self.from + self.skip),
+            None => (self.key, self.from),
+        };
+        ring.map_or([0.; 2], |k| {
+            k.data[k.at.wrapping_add(from + i).wrapping_sub(self.lag) & (k.data.len() - 1)]
         })
     }
     pub fn notes(&self) -> &'a NoteLog {

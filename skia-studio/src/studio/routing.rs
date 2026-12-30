@@ -86,6 +86,9 @@ fn decibels(v: f32) -> String {
 fn show_key(s: &Session, key: Key) -> String {
     match key {
         Key::None => "None".into(),
+        // Only what has a source of its own has these.
+        Key::Input(jack) => format!("Input {}", jack.label()),
+        Key::Own => "Own chain".into(),
         Key::Bus(id) => s
             .routing
             .bus(id)
@@ -146,7 +149,7 @@ fn choose_key(s: &mut Session, owner: Owner, d: i32) -> Result<()> {
     all.extend((0..s.tracks.len()).map(Pick::Track));
     all.extend(s.routing.buses.iter().map(|b| Pick::Bus(b.id)));
     let now = match owner.parts(s)?.2.key {
-        Key::None => Pick::None,
+        Key::None | Key::Input(_) | Key::Own => Pick::None,
         Key::Bus(id) => Pick::Bus(id),
         Key::Track(id) => s
             .tracks

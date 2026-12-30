@@ -89,6 +89,10 @@ pub enum Key {
     None,
     Track(u16),
     Bus(u16),
+    /// An input of the audio device. Only for what has a source of its own.
+    Input(super::io::Jack),
+    /// What comes into the chain of devices that the listener is in. The same.
+    Own,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,7 +135,10 @@ impl Default for Dynamics {
 impl Dynamics {
     // Range checks also reject NaN.
     pub fn valid(&self) -> bool {
-        !matches!(self.key, Key::Track(0) | Key::Bus(0))
+        !matches!(
+            self.key,
+            Key::Track(0) | Key::Bus(0) | Key::Input(_) | Key::Own
+        )
             && (-60. ..=0.).contains(&self.threshold_db)
             && (1. ..=20.).contains(&self.ratio)
             && (0. ..=60.).contains(&self.range_db)
@@ -498,7 +505,7 @@ fn plan(
     let (buses, tracks) = (routing.ids(), Ids::new(channels.iter().map(|c| c.id)));
     let node = |id| buses.at(id).map(|i| first + i);
     let source = |key: Key| match key {
-        Key::None => None,
+        Key::None | Key::Input(_) | Key::Own => None,
         Key::Bus(id) => node(id),
         Key::Track(id) => tracks.at(id),
     };

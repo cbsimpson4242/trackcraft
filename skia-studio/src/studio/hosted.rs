@@ -425,6 +425,8 @@ impl Studio {
                 .routing
                 .bus(id)
                 .map_or("Missing bus".into(), |b| b.name.clone()),
+            Key::Input(jack) => format!("Input {}", jack.label()),
+            Key::Own => "This chain, ahead of its devices".into(),
         }
     }
 
@@ -1298,7 +1300,7 @@ impl Studio {
         let s = &self.now.session;
         let all = self.feeds();
         let now = match was.map(|t| t.key) {
-            None | Some(Key::None) => Feed::Nothing,
+            None | Some(Key::None | Key::Input(_) | Key::Own) => Feed::Nothing,
             Some(Key::Bus(id)) => Feed::Bus(id),
             Some(Key::Track(id)) => {
                 let mut tracks = s.tracks.iter();

@@ -81,11 +81,12 @@ pub fn taps_mut(p: &mut sound::Patch, f: &mut dyn FnMut(&mut Option<plugins::Tap
     }
     walk(&mut p.modules, f);
 }
-/// What the receivers of a sound take, and whether they are on.
+/// What receivers and devices with a key of their own take, and whether they
+/// are on and listen.
 fn received(p: &sound::Patch) -> impl Iterator<Item = (bool, plugins::Tap)> + '_ {
     (0..p.len()).filter_map(|i| {
         let m = p.module(i)?;
-        Some((m.on && p.enabled, m.tap?))
+        Some((m.on && p.enabled && m.ear().is_some(), m.tap?))
     })
 }
 impl Lane {
@@ -224,7 +225,7 @@ impl Session {
             if let Some(tap) = p.key {
                 let lost = match tap.key {
                     Key::Bus(id) => !buses.contains(&id),
-                    Key::Track(_) => false,
+                    Key::Track(_) | Key::Input(_) | Key::Own => false,
                     Key::None => true,
                 };
                 if lost {
@@ -450,6 +451,7 @@ impl Renamed<'_> {
         let new = match tap.key {
             Key::Bus(id) => (self.bus)(id).map(Key::Bus),
             Key::Track(id) => self.track(id).map(Key::Track),
+            key @ (Key::Input(_) | Key::Own) => Some(key),
             Key::None => None,
         };
         match new {

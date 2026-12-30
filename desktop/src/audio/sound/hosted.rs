@@ -10,10 +10,10 @@
 //! A plug-in's latency is rounded up to whole ticks like that of any device.
 use super::{
     kit::whole,
-    link::{Cue, KeyRing},
+    link::Cue,
     *,
 };
-use crate::audio::plugins::{Feed, Host, Midi, Plugin, Tap as Ear};
+use crate::audio::plugins::{Feed, Host, Midi, Plugin};
 use crate::session::Section;
 use anyhow::Context;
 
@@ -70,7 +70,8 @@ impl Module {
 }
 pub(super) fn valid(m: &Module) -> bool {
     m.hosted.is_some() == (m.kind == Kind::Plugin)
-        && (m.tap.is_none() || m.kind == Kind::Receiver)
+        && m.tap
+            .is_none_or(|t| t.valid() && (m.kind == Kind::Receiver || m.kind.takes_key()))
         && m.hosted.as_ref().is_none_or(|p| p.valid())
 }
 
@@ -109,9 +110,6 @@ pub(super) struct Moment {
 /// What the plug-ins of a rack need besides what every device has.
 pub(super) struct Desk {
     slots: Vec<Slot>,
-    ears: Vec<(Ear, KeyRing)>,
-    /// The receivers, which ear each has, and the latency ahead of it.
-    takers: Vec<(u16, usize, usize)>,
     moments: Vec<Moment>,
     /// Tempo sections that came by lately.
     sections: Vec<Section>,
@@ -131,22 +129,7 @@ impl Desk {
         }
         let mut patch = patch.clone();
         let mut slots = vec![];
-        let mut ears: Vec<(Ear, KeyRing)> = vec![];
-        let mut takers = vec![];
-        open(&mut patch.modules, &mut |id, tap, plugin| {
-            let mut ear = |key: Ear| {
-                let known = ears.iter().position(|e| e.0 == key);
-                known.unwrap_or_else(|| {
-                    ears.push((key, KeyRing::new(0)));
-                    ears.len() - 1
-                })
-            };
-            if let Some(tap) = tap {
-                takers.push((id, ear(tap), 0));
-            }
-            let Some(plugin) = plugin else {
-                return Ok(());
-            };
+        open(&mut patch.modules, &mut |id, plugin| {
             let host = Host::for_mix(plugin, 0)?;
             anyhow::ensure!(
                 host.latency() <= RATE as u32 * 2,
@@ -155,7 +138,6 @@ impl Desk {
             let has = host.has().clone();
             let late = has.latency as usize;
             plugin.note(has);
-            let ear = plugin.key.filter(|_| plugin.has().side).map(ear);
             slots.push(Slot {
                 id,
                 hears: plugin.has().hears,
@@ -163,27 +145,25 @@ impl Desk {
                 pad: Wait::new(whole(late) - late),
                 lag: 0,
                 behind: 0,
-                ear,
+                ear: None,
                 next: None,
             });
             Ok(())
         })?;
-        let latency = patch.latency();
-        for (_, ring) in &mut ears {
-            *ring = KeyRing::new(latency);
+        let ears = ear::list(&patch);
+        for s in &mut slots {
+            let plugin = patch.index_of(s.id).and_then(|i| patch.module(i));
+            let plugin = plugin.and_then(|m| m.hosted.as_deref());
+            let ear = plugin.filter(|p| p.has().side).and_then(|p| p.key);
+            s.ear = ear.and_then(|e| ears.iter().position(|x| *x == e));
         }
         lags(&patch.modules, 0, &mut |id, lag| {
             for s in slots.iter_mut().filter(|s| s.id == id) {
                 (s.lag, s.behind) = (lag, lag);
             }
-            for t in takers.iter_mut().filter(|t| t.0 == id) {
-                t.2 = lag;
-            }
         });
         let desk = Self {
             slots,
-            ears,
-            takers,
             moments: Vec::with_capacity(MOST / TICK + 2),
             sections: Vec::with_capacity(16),
             notes: Vec::with_capacity(NOTES),
@@ -228,10 +208,12 @@ impl Desk {
         }
     }
 }
-type Opener<'a> = &'a mut dyn FnMut(u16, Option<Ear>, Option<&mut Plugin>) -> Result<()>;
+type Opener<'a> = &'a mut dyn FnMut(u16, &mut Plugin) -> Result<()>;
 fn open(list: &mut [Module], f: Opener) -> Result<()> {
     for m in list.iter_mut().filter(|m| m.on) {
-        f(m.id, m.tap, m.hosted.as_deref_mut())?;
+        if let Some(plugin) = m.hosted.as_deref_mut() {
+            f(m.id, plugin)?;
+        }
         for c in &mut m.chains {
             open(c, f)?;
         }
@@ -332,7 +314,9 @@ impl Scene<'_> {
         self.rack.notes.stand(self.notes + m.from as u64);
         self.rack.past.pos = m.pos;
         let late = self.rack.late + self.rack.held.frames();
-        Cue::new(self.rack.key.as_deref(), &self.rack.notes).along(&self.rack.past, late)
+        Cue::new(self.rack.key.as_deref(), &self.rack.notes)
+            .with(&self.rack.ears, m.from)
+            .along(&self.rack.past, late)
     }
     /// One device after another over the whole block.
     pub fn chain(&mut self, list: &mut [Proc], buf: &mut [f32], depth: usize) -> Result<()> {
@@ -464,16 +448,13 @@ impl Scene<'_> {
     }
     /// Another track beside what comes in.
     fn receive(&mut self, p: &mut Proc, buf: &mut [f32], dry: &mut [f32]) {
-        let mut takers = self.desk.takers.iter();
-        let taker = takers.find(|t| t.0 == p.id).copied();
         for i in 0..self.desk.moments.len() {
             let m = self.desk.moments[i];
             self.tick(p, &m);
             let mut other: Buf = [0.; TICK * 2];
             let part = m.from * 2..(m.from + m.frames) * 2;
-            if let Some((_, ear, lag)) = taker {
-                let ring = &self.desk.ears[ear].1;
-                ring.read(m.from, lag, &mut other[..part.len()]);
+            if let Some(ear) = p.own.and_then(|n| self.rack.ears.get(n)) {
+                ear.ring.read(m.from, p.lag, &mut other[..part.len()]);
             }
             let [from, to] = [&p.from, &p.to].map(|v| shares(v[LEVEL], v[SHARE]));
             let frames = buf[part.clone()].chunks_exact_mut(2);
@@ -490,7 +471,6 @@ impl Scene<'_> {
     fn host(&mut self, id: u16, buf: &mut [f32]) -> Result<()> {
         let Desk {
             slots,
-            ears,
             moments,
             sections,
             notes,
@@ -535,7 +515,7 @@ impl Scene<'_> {
                 Some(i) => {
                     let side = &mut side[..n * 2];
                     // The key is in step with what comes into the rack.
-                    ears[i].1.read(from, slot.lag, side);
+                    self.rack.ears[i].ring.read(from, slot.lag, side);
                     &*side
                 }
                 None => &[],
@@ -570,17 +550,6 @@ impl Rack {
         let desk = self.hosted.iter_mut();
         desk.flat_map(|d| d.slots.iter_mut().map(|s| &mut s.host))
     }
-    /// What its plug-ins listen to.
-    pub(in crate::audio) fn ears(&self) -> impl Iterator<Item = Ear> + '_ {
-        let desk = self.hosted.iter();
-        desk.flat_map(|d| d.ears.iter().map(|e| e.0))
-    }
-    /// What the ear with this number hears in the frames that come next.
-    pub(in crate::audio) fn listen(&mut self, ear: usize, key: &[f32]) {
-        if let Some((_, ring)) = self.hosted.as_mut().and_then(|d| d.ears.get_mut(ear)) {
-            ring.write(key);
-        }
-    }
     /// Go on with what waits for its key in the rack that this one takes the
     /// place of. A rack that is not held back by a key is ahead and hears the
     /// last moments again. False if what waits is of no use here, so that there
@@ -601,9 +570,7 @@ impl Rack {
             self.follow_pads(old);
             self.held.adopt(&mut old.held, 0);
             std::mem::swap(&mut self.key, &mut old.key);
-            if let (Some(new), Some(old)) = (&mut self.hosted, &mut old.hosted) {
-                std::mem::swap(&mut new.ears, &mut old.ears);
-            }
+            self.adopt_ears(old);
         }
         same
     }
@@ -630,11 +597,6 @@ impl Rack {
             if let Some(o) = old.slots.iter_mut().find(|o| o.id == s.id) {
                 f(&mut s.pad, &mut o.pad);
             }
-        }
-    }
-    pub(super) fn rewind_ears(&mut self, frames: usize) {
-        for (_, ring) in self.hosted.iter_mut().flat_map(|d| &mut d.ears) {
-            ring.back(frames);
         }
     }
     /// Why the last block could not be processed. Only a mix that nobody listens
@@ -715,6 +677,7 @@ impl Rack {
             from += frames;
             at += frames as u64;
         }
+        self.ears.iter_mut().for_each(|e| e.take(buf));
         let after = (self.envelope, self.macros, self.ticks);
         let mut scene = Scene {
             key: self.key.as_ref().map_or(0, |k| k.at()),
@@ -730,9 +693,7 @@ impl Rack {
             ring.stand(key.wrapping_add(total));
         }
         self.notes.stand(notes + total as u64);
-        for (_, ring) in &mut desk.ears {
-            ring.advance(total);
-        }
+        self.ears.iter_mut().for_each(|e| e.ring.advance(total));
         let behind = desk.slots.iter().map(|s| s.behind).max().unwrap_or(0);
         let old = self.past.pos.saturating_sub(behind as u64);
         desk.notes.retain(|n| n.0 >= old);

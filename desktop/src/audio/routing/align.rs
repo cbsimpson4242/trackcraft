@@ -120,7 +120,7 @@ impl Router {
             fed: s.feed.is_some(),
             rack: s.rack.latency() + s.lag(),
             effect: s.behind(),
-            ears: s.rack.ears().next().is_some(),
+            ears: s.rack.eared(),
             inner: s.rig.is_some().then(|| s.tardy()),
         };
         let holds = self.align(&sources.iter().map(needs).collect::<Vec<_>>(), lead);

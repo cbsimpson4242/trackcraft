@@ -427,3 +427,6 @@ fn every_device_survives_the_project_file_and_sounds_the_same() -> Result<()> {
     assert!(a.iter().any(|f| f[0].abs() > 1e-3));
     Ok(())
 }
+
+#[path = "ear_tests.rs"]
+mod ears;
