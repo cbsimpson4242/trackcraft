@@ -15,6 +15,8 @@ pub mod job;
 pub mod masks;
 #[cfg(test)]
 pub mod mixes;
+#[cfg(test)]
+mod moves_tests;
 pub mod place;
 #[cfg(test)]
 mod place_tests;

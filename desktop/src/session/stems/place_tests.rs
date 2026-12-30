@@ -41,7 +41,7 @@ fn song(tracks: Vec<Track>) -> Session {
         ..Session::default()
     }
 }
-fn plain() -> Result<Session> {
+pub(super) fn plain() -> Result<Session> {
     let mut s = song(vec![
         track("Loop", &music(24_000))?,
         track("Other", &music(12_000))?,
@@ -57,10 +57,10 @@ fn order(what: What) -> Order {
         quality: Quality::Fast,
     }
 }
-fn run(s: &Session, what: What) -> Result<Session> {
+pub(super) fn run(s: &Session, what: What) -> Result<Session> {
     run_with(s, order(what), None)
 }
-fn run_with(s: &Session, order: Order, hook: Option<&Hook>) -> Result<Session> {
+pub(super) fn run_with(s: &Session, order: Order, hook: Option<&Hook>) -> Result<Session> {
     let dir = tempfile::tempdir()?;
     let plan: Arc<Plan> = Arc::new(s.split_plan(&order)?);
     let progress = Progress::default();
@@ -74,7 +74,7 @@ fn run_with(s: &Session, order: Order, hook: Option<&Hook>) -> Result<Session> {
     new.place_stems(&split)?;
     Ok(new)
 }
-fn names(s: &Session) -> String {
+pub(super) fn names(s: &Session) -> String {
     let all = s.outline(true).into_iter().map(|l| match l.row {
         Row::Track(i) => s.tracks[i].lane.name.clone(),
         Row::Folder(i) => format!("[{}]", s.folders[i].name),
@@ -88,7 +88,7 @@ fn file(s: &Session) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 #[track_caller]
-fn near(a: &[f32], b: &[f32], most: f32) {
+pub(super) fn near(a: &[f32], b: &[f32], most: f32) {
     assert_eq!(a.len(), b.len());
     let far = a.iter().zip(b).map(|(a, b)| (a - b).abs());
     let (at, far) = far

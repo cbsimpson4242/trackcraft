@@ -14,9 +14,10 @@ use super::{
     job, Quality, Stem, Ways,
 };
 use crate::{
-    audio::automation::Param,
+    audio::automation::{Owner, Param},
     session::{
         events::{List, Reel},
+        lanes::Shelf,
         media::Build,
         preset::content,
         stretch::Progress,
@@ -402,6 +403,14 @@ impl Part {
             }
             clips.push(c);
         }
+        // The others that one was linked to may have stayed behind.
+        let alone: Vec<bool> = clips
+            .iter()
+            .map(|c| clips.iter().filter(|x| x.linked_to(c)).count() == 1)
+            .collect();
+        for (c, _) in clips.iter_mut().zip(alone).filter(|x| x.1) {
+            c.set_link(0);
+        }
 
         let count = ways.stems().len();
         let tapes = (0..count)
@@ -506,7 +515,7 @@ fn stretched(warp: &elastic::Warp, media: &Arc<Media>, progress: &Progress) -> R
 
 /// Whether a folder can take over all that a track does to its sound, so that
 /// it acts on the stems together as it did on their source.
-fn folds(l: &Lane) -> bool {
+fn folds(l: &Lane, clips: &[Clip]) -> bool {
     let older = l.fx != Fx::Dry
         || !l.chain.is_empty()
         || l.modular.active()
@@ -516,11 +525,23 @@ fn folds(l: &Lane) -> bool {
         || l.group != 0
         || l.bus
         || l.duck;
-    !older && l.modulation.list.is_empty() && l.curves.iter().all(|c| c.param != Param::Room)
+    // A clip can move a device while it plays. A folder has no clips, so such a
+    // device has to stay with them.
+    let mut moved = clips.iter().flat_map(|c| &c.curves);
+    let moved = moved.any(|c| follows(&c.param));
+    let room = l.curves.iter().any(|c| c.param == Param::Room);
+    !older && !moved && !room && l.modulation.list.is_empty()
 }
 /// Whether a curve belongs to what the folder takes over.
 fn follows(p: &Param) -> bool {
     p.strip() || matches!(p, Param::Module { .. } | Param::Hosted { .. })
+}
+/// The lanes and switches of the source for those of its settings that go to
+/// the folder, or for the others.
+fn shelf_of(l: &Lane, folder: bool) -> Shelf {
+    let mut own = l.strands.clone();
+    own.rename(|p| follows(p) == folder);
+    own
 }
 
 impl Session {
@@ -559,7 +580,7 @@ impl Session {
             for (c, start) in clips.iter_mut().zip(heard) {
                 c.start = start;
             }
-            let folded = folds(&source);
+            let folded = folds(&source, &clips);
             let tracks: Vec<Track> = stems
                 .iter()
                 .zip(&d.media)
@@ -611,6 +632,14 @@ impl Session {
         b.effects = l.sound.clone();
         let own = l.curves.iter().filter(|c| follows(&c.param));
         b.curves = own.cloned().collect();
+        let mut shelf = shelf_of(l, true);
+        // Nothing lies over the clips of a folder, so that has a lane instead.
+        if let Some(p) = shelf.cover.take() {
+            let shut = shelf.shut;
+            shelf.open(&p);
+            shelf.shut = shut;
+        }
+        self.with_shelf(Owner::Bus(id), |s| *s = shelf);
         self.check_whole()
     }
 }
@@ -636,11 +665,16 @@ fn stem_track(
         look: Default::default(),
         record: Default::default(),
         comment: String::new(),
-        strands: Default::default(),
         comp_group: 0,
         ..source.clone()
     };
     l.look.height = source.look.height;
+    if folded {
+        l.strands = shelf_of(source, false);
+    }
+    // What was switched off stays off. The same lanes under each of the stems
+    // would only take up room, so they are put away.
+    l.strands.shut |= !l.strands.rows.is_empty();
     l.stem = Some(stem.kind());
     (l.routing.id, l.routing.cue) = (0, false);
     if folded {
