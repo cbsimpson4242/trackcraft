@@ -1454,10 +1454,22 @@ impl Builder<'_> {
                 // Leave out what the clip does not play.
                 set.trim();
             }
-            let at = match out.sets.iter().find(|x| x.1.notes == set.notes) {
-                Some((base, known)) if set.end <= known.end.next_multiple_of(BAR) => *base,
-                _ => {
-                    let bars = set.end.div_ceil(BAR).max(1);
+            let bars = set.end.div_ceil(BAR).max(1);
+            let last = out.sets.len().saturating_sub(1);
+            let mut same = out.sets.iter_mut().enumerate();
+            // Nothing lies behind the last notes yet, so that a clip may show
+            // more of what follows them than the clips before it.
+            let same = same.find(|(k, (base, known))| {
+                let more = *k == last && *base + bars <= most;
+                known.notes == set.notes && (more || set.end <= known.end.next_multiple_of(BAR))
+            });
+            let at = match same {
+                Some((_, (base, known))) => {
+                    known.end = known.end.max(set.end);
+                    out.bars = out.bars.max(*base + bars);
+                    *base
+                }
+                None => {
                     let base = match out.bars {
                         0 => 0,
                         n => n + ring,

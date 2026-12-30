@@ -1897,6 +1897,37 @@ fn remarked() -> Result<Session> {
     super::super::song::check(&s)?;
     Ok(s)
 }
+/// Clips of one track in the older form play the same notes, however much of
+/// the silence behind them each one shows.
+#[test]
+fn clips_that_show_more_and_more_of_one_tape_share_its_notes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut seq = Sequence::new(120, 4);
+    for (tick, chance) in [(0, 70), (300, 100), (1_000, 40)] {
+        let mut n = note(tick, 60, 200, 90);
+        n.ops.chance = chance;
+        seq.notes.push(n);
+    }
+    let bar = Sequence::new(120, 1).frames();
+    let mut t = sequence_track("Bars".into(), seq, Voice::Saw, 0, &[])?;
+    let one = t.lane.clips[0].clone();
+    let shows = |start, bars| Clip {
+        start: start * bar,
+        len: bars * bar,
+        ..one.clone()
+    };
+    for order in [[1, 2, 4], [4, 1, 2]] {
+        let starts = [0, order[0], order[0] + order[1]];
+        t.lane.clips = starts.into_iter().zip(order).map(|(at, n)| shows(at, n)).collect();
+        let s = Session {
+            tracks: vec![t.clone()],
+            ..Session::default()
+        };
+        let back = round(&s, dir.path(), |_| {})?.session;
+        same(&s, &back);
+    }
+    Ok(())
+}
 /// The same for note effects and pads, on a tempo with decimals, a ramp and
 /// another meter.
 #[test]
