@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Most zones, and most stored numbers of all recordings together: twenty
 /// seconds of stereo, or twice as much in mono.
 pub const MAX_ZONES: usize = 128;
-pub const MAX_NUMBERS: usize = 48000 * 2 * 20;
+pub const MAX_NUMBERS: usize = crate::session::RATE as usize * 2 * 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

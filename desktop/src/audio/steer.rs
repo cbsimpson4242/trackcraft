@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 /// The most it departs from the speed of the mix: under seven cents.
 pub const MOST: f64 = 0.004;
 /// Change of speed per frame. It takes about a second to the most there is.
-const SLEW: f64 = MOST / 48_000.;
+const SLEW: f64 = MOST / crate::session::RATE as f64;
 const TAPS: usize = 32;
 const HALF: usize = TAPS / 2;
 const PHASES: usize = 256;

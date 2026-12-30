@@ -32,7 +32,7 @@ struct Offer {
     ear: Arc<Ear>,
 }
 
-pub(super) const RATE: f32 = 48000.;
+pub(super) const RATE: f32 = crate::session::RATE as f32;
 /// About +48 dBFS. Keeps extreme gain stages finite.
 pub(super) const RAIL: f32 = 256.;
 pub(super) const GATE: f32 = 0.5;

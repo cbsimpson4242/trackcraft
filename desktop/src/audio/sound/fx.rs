@@ -147,7 +147,7 @@ pub(super) fn specs(kind: Kind) -> &'static [Spec] {
                 &[
                     MIX,
                     lin("Bits", 1., 16., 8., Number),
-                    log("Rate", 200., 48000., 12000., Hz),
+                    log("Rate", 200., RATE, 12000., Hz),
                     lin("Jitter", 0., 1., 0., Percent),
                     lin("Output", -24., 12., 0., Db),
                     pick("Clock by", crush::CLOCKS, 0).fixed().later(),

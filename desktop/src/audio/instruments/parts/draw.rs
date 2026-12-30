@@ -82,7 +82,7 @@ pub fn response(p: &Patch) -> Vec<f32> {
     all.map(|(a, b)| (a * a + b * b).sqrt() as f32).collect()
 }
 /// Distance between the frequencies of `response`.
-pub const HERTZ: f32 = 48_000. / 4096.;
+pub const HERTZ: f32 = crate::session::RATE as f32 / 4096.;
 
 /// An envelope over its whole length.
 pub struct Outline {

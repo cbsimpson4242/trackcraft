@@ -1291,7 +1291,7 @@ fn struck(s: &Start, slice: [f32; 3]) -> Struck {
 }
 
 /// Frames of a wait that are always played out.
-const PLAYED: u64 = 48_000 * 4;
+const PLAYED: u64 = crate::session::RATE as u64 * 4;
 /// Puts moving settings where they are at a frame.
 pub type Turn<'a> = Option<&'a dyn Fn(&mut Program, u64)>;
 /// Plays an instrument from events as they come.
