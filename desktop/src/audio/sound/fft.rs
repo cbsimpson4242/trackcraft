@@ -5,6 +5,7 @@
 //! The rack mostly transforms a stereo pair as one complex signal, left in the
 //! real part and right in the imaginary. A real filter or an even mask then
 //! acts on both channels at once.
+use crate::audio::exact::Exact;
 
 /// One size of complex transform. `run` never allocates.
 pub(super) struct Fft {
@@ -30,8 +31,8 @@ impl Fft {
         while h < n {
             for k in 0..h {
                 let a = -std::f64::consts::PI * k as f64 / h as f64;
-                cos.push(a.cos() as f32);
-                sin.push(a.sin() as f32);
+                cos.push(a.xcos() as f32);
+                sin.push(a.xsin() as f32);
             }
             h *= 2;
         }
@@ -101,7 +102,7 @@ pub(super) fn hann(n: usize) -> Vec<f32> {
     (0..n)
         .map(|i| {
             let a = std::f64::consts::TAU * i as f64 / n as f64;
-            (0.5 - 0.5 * a.cos()) as f32
+            (0.5 - 0.5 * a.xcos()) as f32
         })
         .collect()
 }

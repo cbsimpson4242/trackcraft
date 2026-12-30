@@ -5,7 +5,7 @@
 //! The edit lists and every 151st sample of the mix were written by those
 //! builds. The audio beside them is made here. Alpha 7 has its own test in
 //! `device_tests`.
-use super::*;
+use super::{same_tests::Again, *};
 use std::fs;
 use tempfile::tempdir;
 
@@ -203,6 +203,37 @@ pub(super) fn file(header: &[u8], tracks: &[u32]) -> Result<Vec<u8>> {
     }
     Ok(file)
 }
+/// What is kept of a mix.
+fn some(mix: Vec<f32>) -> Vec<f32> {
+    mix.into_iter().step_by(151).collect()
+}
+/// Plays the projects of all stages once more and writes what they are now. The
+/// one that plays differently on purpose stays as its stage left it.
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_stage_sounds_again() -> Result<()> {
+    let Some(mut again) = Again::new() else {
+        return Ok(());
+    };
+    let _dir = plugins::tests::setup();
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../desktop/src/audio/fixtures");
+    let dir = tempdir()?;
+    let path = dir.path().join("project.tcs");
+    for (name, bytes) in files()? {
+        if name == "control" {
+            continue;
+        }
+        let file = format!("{name}-mix.json");
+        let mut kept: Vec<f32> =
+            serde_json::from_slice(&fs::read(Path::new(fixtures).join(&file))?)?;
+        fs::write(&path, bytes)?;
+        let now = some(super::tests::render(&Session::open(&path)?)?);
+        again.take(&format!("project {name}"), &mut kept, now);
+        again.keep(&file, &serde_json::to_string(&kept)?);
+    }
+    again.tell("the projects of all stages");
+    Ok(())
+}
 /// Open it, save it again, and compare it with what its stage played.
 fn check(header: &[u8], mix: &[u8], tracks: &[u32], close: f32) -> Result<Session> {
     let file = file(header, tracks)?;
@@ -214,7 +245,7 @@ fn check(header: &[u8], mix: &[u8], tracks: &[u32], close: f32) -> Result<Sessio
     assert!(fs::read(&again)? == file, "saved again it is another file");
     let mix: Vec<f32> = serde_json::from_slice(mix)?;
     let now = super::tests::render(&s)?;
-    let some: Vec<f32> = now.into_iter().step_by(151).collect();
+    let some = some(now);
     assert_eq!(some.len(), mix.len());
     let worst = some.iter().zip(&mix).map(|(a, b)| (a - b).abs());
     let worst = worst.fold(0f32, f32::max);
@@ -229,7 +260,7 @@ fn a_project_with_a_launcher_curves_and_instruments_is_unchanged() -> Result<()>
         include_bytes!("fixtures/launcher-header.json"),
         include_bytes!("fixtures/launcher-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     assert!(s.tracks[0].lane.slot(0).is_some() && !s.tracks[0].lane.curves.is_empty());
     assert!(s.folders.is_empty() && s.mappings.is_empty());
@@ -241,7 +272,7 @@ fn a_project_with_every_device_and_module_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/devices-header.json"),
         include_bytes!("fixtures/devices-mix.json"),
         &[0, 1, 2, 4, 5, 6, 7, 8, 9, 10],
-        1e-6,
+        0.,
     )?;
     let racks = s.tracks[3..].iter().map(|t| &t.lane.sound);
     let kinds: Vec<_> = racks
@@ -278,7 +309,7 @@ fn a_project_with_folders_markers_and_notes_about_it_is_unchanged() -> Result<()
         include_bytes!("fixtures/shell-header.json"),
         include_bytes!("fixtures/shell-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     assert_eq!((s.folders.len(), s.cues.len()), (2, 1));
     assert_eq!(s.info.title, "A title");
@@ -291,7 +322,7 @@ fn a_project_that_was_imported_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/exchange-header.json"),
         include_bytes!("fixtures/exchange-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     let q = s.tracks[1].lane.sequence.as_ref().unwrap();
     assert_eq!(q.program, Some(33));
@@ -308,7 +339,7 @@ fn a_project_with_groups_buses_and_keys_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/engine-header.json"),
         include_bytes!("fixtures/engine-mix.json"),
         &[0, 1, 2, 3, 4],
-        1e-6,
+        0.,
     )?;
     assert_eq!(s.routing.buses.len(), 2);
     assert!(s.tracks[0].lane.bus && s.tracks[1].lane.duck);
@@ -321,7 +352,7 @@ fn a_project_with_every_kind_of_modulator_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/modulators-header.json"),
         include_bytes!("fixtures/modulators-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     let kinds = |i: usize| s.tracks[i].lane.modulation.list.len();
     // All of the first sixteen kinds, one of them twice.
@@ -337,7 +368,7 @@ fn a_project_with_strips_that_solos_spare_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/daily-header.json"),
         include_bytes!("fixtures/daily-mix.json"),
         &[0, 1, 2, 3],
-        1e-6,
+        0.,
     )?;
     assert!(s.tracks[2].lane.solo && s.tracks[3].lane.routing.safe);
     assert!(s.routing.buses.iter().all(|b| b.safe));
@@ -352,7 +383,7 @@ fn a_project_with_takes_and_comps_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/takes-header.json"),
         include_bytes!("fixtures/takes-mix.json"),
         &[100, 101, 102],
-        1e-6,
+        0.,
     )?;
     let t = s.takes(0, Place::Clip(0))?;
     assert_eq!((t.takes.len(), t.comp.len()), (3, 4));
@@ -376,7 +407,7 @@ fn a_project_with_plugins_anywhere_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/plugins-header.json"),
         include_bytes!("fixtures/plugins-mix.json"),
         &[0, 103, 2, 3],
-        1e-6,
+        0.,
     )?;
     let seats = s.seats();
     assert!(seats.len() == 4 && seats.iter().all(|x| !x.1 && !x.2.approved()));
@@ -395,7 +426,7 @@ fn a_project_with_every_way_of_the_sampler_and_drum_voices_is_unchanged() -> Res
         include_bytes!("fixtures/sampler-header.json"),
         include_bytes!("fixtures/sampler-mix.json"),
         &[0, 1, 2, 5, 6],
-        1e-6,
+        0.,
     )?;
     let patch = |i: usize| s.tracks[i].lane.sequence.as_ref().unwrap().patch.as_deref();
     let [ways, kit, drum] = [0, 1, 2].map(|i| patch(i).unwrap());
@@ -419,7 +450,7 @@ fn a_project_with_later_modulators_and_its_own_knobs_is_unchanged() -> Result<()
         include_bytes!("fixtures/movers-header.json"),
         include_bytes!("fixtures/movers-mix.json"),
         &[0, 1],
-        1e-6,
+        0.,
     )?;
     let list = &s.tracks[0].lane.modulation.list;
     let has = |k: &modulation::Kind| list.iter().any(|m| m.kind == *k);
@@ -438,7 +469,7 @@ fn a_project_with_a_key_that_changes_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/keys-header.json"),
         include_bytes!("fixtures/keys-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     assert_eq!(s.tonal.marks.len(), 3);
     let notes = &s.tracks[0].lane.sequence.as_ref().unwrap().notes;
@@ -458,7 +489,7 @@ fn a_project_with_the_second_set_of_devices_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/more-devices-header.json"),
         include_bytes!("fixtures/more-devices-mix.json"),
         &[0, 1, 2, 3, 4, 5, 6],
-        1e-6,
+        0.,
     )?;
     let racks = s.tracks.iter().map(|t| &t.lane.sound);
     let sounds: Vec<_> = racks.flat_map(|p| &p.modules).map(|m| m.kind).collect();
@@ -485,7 +516,7 @@ fn a_project_with_the_second_part_of_the_modules_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/note-patches-header.json"),
         include_bytes!("fixtures/note-patches-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     let p = &s.tracks[0].lane.modular;
     let part = &Kind::ALL[Kind::Trio as usize..][..105];
@@ -508,7 +539,7 @@ fn projects_of_three_lines_that_came_together_are_unchanged() -> Result<()> {
                 include_bytes!(concat!("fixtures/", $name, "-header.json")),
                 include_bytes!(concat!("fixtures/", $name, "-mix.json")),
                 &$tracks,
-                1e-6,
+                0.,
             )
             .context($name)?
         };
@@ -544,7 +575,7 @@ fn a_project_of_the_three_lines_in_one_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/together-header.json"),
         include_bytes!("fixtures/together-mix.json"),
         &TOGETHER,
-        1e-6,
+        0.,
     )?;
     let moves = s.tracks.iter().map(|t| t.lane.modulation.list.len());
     assert!(moves.sum::<usize>() > 40);
@@ -561,7 +592,7 @@ fn a_project_with_a_tempo_curve_and_meters_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/tempo-header.json"),
         include_bytes!("fixtures/tempo-mix.json"),
         &[0, 1, 102],
-        1e-6,
+        0.,
     )?;
     let (points, meters) = (s.points(), s.meters());
     assert_eq!((points.len(), meters.len()), (4, 2));
@@ -580,7 +611,7 @@ fn a_project_with_lanes_and_bent_curves_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/lanes-header.json"),
         include_bytes!("fixtures/lanes-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     use automation::{Owner, Param, Shape};
     let first = s.shelf(Owner::Track(0));
@@ -604,7 +635,7 @@ fn a_project_with_cues_a_crossfader_and_deactivated_parts_is_unchanged() -> Resu
         include_bytes!("fixtures/cues-header.json"),
         include_bytes!("fixtures/cues-mix.json"),
         &[0, 1, 2, 3, 4],
-        1e-6,
+        0.,
     )?;
     let m = &s.routing.master;
     assert_eq!(
@@ -632,7 +663,7 @@ fn a_project_bounced_from_the_page_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/bounced-header.json"),
         include_bytes!("fixtures/bounced-mix.json"),
         &BOUNCED,
-        1e-6,
+        0.,
     )?;
     let l = |i: usize| &s.tracks[i].lane;
     let silent: Vec<_> = l(0).clips.iter().map(|c| c.silent).collect();
@@ -653,7 +684,7 @@ fn a_project_with_bounces_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/bounces-header.json"),
         include_bytes!("fixtures/bounces-mix.json"),
         &[104, 1, 1, 2],
-        1e-6,
+        0.,
     )?;
     let l = &s.tracks[0].lane;
     assert_eq!((l.clips.len(), l.clips[1].len), (2, 10_000));
@@ -671,7 +702,7 @@ fn a_project_with_ports_and_hardware_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/outside-header.json"),
         include_bytes!("fixtures/outside-mix.json"),
         &[0, 1, 2],
-        1e-6,
+        0.,
     )?;
     let port = routing::Output::Port;
     assert_eq!(s.tracks[0].lane.routing.output, port(Jack::Pair(2)));
@@ -697,7 +728,7 @@ fn a_project_with_all_that_came_together_later_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/merged-header.json"),
         include_bytes!("fixtures/merged-mix.json"),
         &[0, 1, 102],
-        1e-6,
+        0.,
     )?;
     let l = |i: usize| &s.tracks[i].lane;
     assert_eq!((s.points().len(), s.meters().len()), (4, 2));
@@ -734,7 +765,7 @@ fn a_project_with_devices_inside_devices_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/containers-header.json"),
         include_bytes!("fixtures/containers-mix.json"),
         &NESTED,
-        1e-6,
+        0.,
     )?;
     let lanes: Vec<_> = s.tracks.iter().flat_map(|t| t.lane.lanes()).collect();
     let rigs: Vec<_> = lanes.iter().filter_map(|l| l.rig.as_ref()).collect();
@@ -790,7 +821,7 @@ fn a_project_with_presets_and_hardware_in_containers_is_unchanged() -> Result<()
         include_bytes!("fixtures/line-nested-header.json"),
         include_bytes!("fixtures/line-nested-mix.json"),
         &NESTED,
-        1e-6,
+        0.,
     )?;
     let far = routing::Output::Port(Jack::Pair(2));
     assert_eq!(s.tracks[0].lane.routing.output, far);
@@ -837,7 +868,7 @@ fn a_project_with_chosen_parts_tables_and_stacks_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/parts-header.json"),
         include_bytes!("fixtures/parts-mix.json"),
         &PARTS,
-        1e-6,
+        0.,
     )?;
     let patch = |i: usize| s.tracks[i].lane.sequence.as_ref().unwrap().patch.as_deref();
     let [parts, tables, pairs] = [2, 3, 4].map(|i| patch(i).unwrap());
@@ -868,7 +899,7 @@ fn a_project_with_stacks_in_layers_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/stacked-layers-header.json"),
         include_bytes!("fixtures/stacked-layers-mix.json"),
         &[0, 103],
-        1e-6,
+        0.,
     )?;
     let l = &s.tracks[1].lane;
     let r = l.rig.as_ref().context("no container")?;
@@ -898,7 +929,7 @@ fn a_project_with_deactivated_layers_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/asleep-header.json"),
         include_bytes!("fixtures/asleep-mix.json"),
         &[0, 103],
-        1e-6,
+        0.,
     )?;
     assert_eq!((s.points().len(), s.meters().len()), (2, 2));
     assert!(s.points()[0].ramp && s.meters()[1].over == 5);
@@ -931,7 +962,7 @@ fn a_project_with_deeper_devices_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/effects-header.json"),
         include_bytes!("fixtures/effects-mix.json"),
         &[0, 1, 2, 3, 4, 5, 6],
-        1e-6,
+        0.,
     )?;
     let racks = s.tracks.iter().map(|t| &t.lane.sound);
     let all: Vec<_> = racks
@@ -967,7 +998,7 @@ fn a_project_with_plugins_that_were_set_up_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/guests-header.json"),
         include_bytes!("fixtures/guests-mix.json"),
         &[0, 103, 2],
-        1e-6,
+        0.,
     )?;
     let all: Vec<_> = s.seats().into_iter().map(|x| x.2).collect();
     assert_eq!(all.len(), 5);
@@ -995,7 +1026,7 @@ fn a_project_with_plugin_parameters_in_lanes_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/parameters-header.json"),
         include_bytes!("fixtures/parameters-mix.json"),
         &[0, 103, 2],
-        1e-6,
+        0.,
     )?;
     let hosted = |p: &Param| matches!(p, Param::Hosted { .. } | Param::Plugin { .. });
     for i in [0, 2] {
@@ -1025,7 +1056,7 @@ fn a_project_with_clips_of_their_own_notes_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/clips-header.json"),
         include_bytes!("fixtures/clips-mix.json"),
         &[109, 110, 2],
-        1e-6,
+        0.,
     )?;
     let l = |i: usize| &s.tracks[i].lane;
     assert!(l(0).phrased() && l(1).phrased() && !l(2).phrased());
@@ -1052,7 +1083,7 @@ fn a_project_with_events_in_its_clips_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/events-header.json"),
         include_bytes!("fixtures/events-mix.json"),
         &[111, 112, 2, 1],
-        1e-6,
+        0.,
     )?;
     let clip = |i: usize| &s.tracks[i].lane.clips[0];
     let events = clip(0).events().context("no events")?;
@@ -1086,7 +1117,7 @@ fn a_project_with_repeating_curves_under_lanes_is_unchanged() -> Result<()> {
         include_bytes!("fixtures/rounds-header.json"),
         include_bytes!("fixtures/rounds-mix.json"),
         &[109, 2],
-        1e-6,
+        0.,
     )?;
     assert!(s.strands.follow);
     assert_eq!(s.shelf(Owner::Track(0)).cover, Some(Param::Pan));
@@ -1122,7 +1153,7 @@ fn a_project_with_stretched_events_that_act_is_unchanged() -> Result<()> {
     use automation::{Owner, Param};
     use session::stretch::Mode;
     let (header, tracks) = (include_bytes!("fixtures/acts-header.json"), &[113, 103]);
-    let s = check(header, include_bytes!("fixtures/acts-mix.json"), tracks, 1e-6)?;
+    let s = check(header, include_bytes!("fixtures/acts-mix.json"), tracks, 0.)?;
     assert_eq!(s.stretching, Some(Mode::Light));
     let c = &s.tracks[0].lane.clips[0];
     let events = c.events().context("no events")?;
@@ -1182,7 +1213,12 @@ fn a_project_with_stretched_events_that_act_is_unchanged() -> Result<()> {
 fn a_project_with_every_layer_of_curves_is_unchanged() -> Result<()> {
     use automation::{Layer, Owner, Param};
     let (header, tracks) = (include_bytes!("fixtures/layers-header.json"), &[113, 103]);
-    let s = check(header, include_bytes!("fixtures/layers-mix.json"), tracks, 1e-6)?;
+    let s = check(
+        header,
+        include_bytes!("fixtures/layers-mix.json"),
+        tracks,
+        0.,
+    )?;
     let (one, two) = (Owner::Track(0), Owner::Track(1));
     let more = Param::Volume.kind(Some(Layer::Add));
     assert_eq!(automation::points(&s, one, &more).context("no curve")?.len(), 3);

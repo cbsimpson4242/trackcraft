@@ -53,7 +53,7 @@ const CYMBAL: [[f32; 2]; 2] = [[11.31, 6.71], [17.93, 9.13]];
 pub(super) fn depth(wish: f32, carrier: f32, by: f32) -> f32 {
     // Of this side tone upwards nothing may be left.
     let nth = (0.5 - carrier) / by.max(1e-6);
-    let most = 0.34 * (nth - 2.).max(0.).powf(1.22);
+    let most = 0.34 * (nth - 2.).max(0.).xpowf(1.22);
     wish.min(most / std::f32::consts::TAU)
 }
 /// Metal of sines and metal that rings: neither starts in step.
@@ -98,7 +98,7 @@ impl Hit {
         // What is below stays behind when a hit gets brighter, and where that is
         // most of the sound it may not go as far.
         let less = |low: f32, high: f32, t: f32| {
-            (between(low, high, t) * lift.powf(0.25)).clamp(20., 15_000.)
+            (between(low, high, t) * lift.xpowf(0.25)).clamp(20., 15_000.)
         };
         let t = self.at as f32 / FS;
         let [one, two] = &mut self.filter;
@@ -125,7 +125,7 @@ impl Hit {
             }
             FM_BELL => one.tune(3, 200., 0.),
             BRIDGE_TOM => {
-                let bend = 1. + k[0] * 0.7 * (-t / 0.035).exp();
+                let bend = 1. + k[0] * 0.7 * (-t / 0.035).xexp();
                 m[0].tune(hz * bend, long);
                 m[1].tune(hz * 2.03 * bend, long * 0.3);
                 one.tune(0, up(300., 9_000., k[4]), 0.);
@@ -136,7 +136,7 @@ impl Hit {
                 let apart = lerp(0.35, 1.35, k[2]);
                 let ring = frames(between(1.5, 45., k[0]));
                 for (m, r) in m.iter_mut().zip(RODS) {
-                    m.tune(hz * r.powf(apart), ring);
+                    m.tune(hz * r.xpowf(apart), ring);
                 }
                 one.tune(3, less(2_500., 11_000., k[1]), 0.1);
             }
@@ -205,7 +205,7 @@ impl Hit {
                     let t = (at + i as u64) as f32;
                     let hand = (t / gap).floor().min(hands - 1.);
                     let since = t - hand * gap;
-                    let burst = (since / 12.).min(1.) * (-since / frames(3.)).exp();
+                    let burst = (since / 12.).min(1.) * (-since / frames(3.)).xexp();
                     let tail = match hand >= hands - 1. {
                         true => self.fall[0].next() * lerp(0.1, 0.9, k[5]),
                         false => 0.,
@@ -309,7 +309,7 @@ impl Hit {
                 ends(out, k[3]);
             }
             FM_TOM => {
-                let amount = (k[0] * 2.2).exp2() - 1.;
+                let amount = (k[0] * 2.2).xexp2() - 1.;
                 let ratio = between(0.5, 5.2, k[2]);
                 for y in out.iter_mut() {
                     let now = share * (1. + amount * self.fall[1].next());

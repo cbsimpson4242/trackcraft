@@ -15,6 +15,7 @@
 //! A point can have a random range: every play of the note lands somewhere
 //! inside of it. Whoever plans the notes of a pass throws the dice, and what
 //! sounds has plain points.
+use crate::audio::exact::Exact;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -95,7 +96,7 @@ impl Lane {
             Self::Pressure => format!("{:.0}%", value as f32 / 10.),
             Self::Timbre => format!("{:+.0}%", value as f32 / 10.),
             Self::Gain if value == 0 => "-inf dB".into(),
-            Self::Gain => format!("{:+.1} dB", 20. * (value as f32 / 1000.).log10()),
+            Self::Gain => format!("{:+.1} dB", 20. * (value as f32 / 1000.).xlog10()),
             Self::Pan => match value / 10 {
                 0 => "C".into(),
                 n if n < 0 => format!("{} L", -n),
@@ -154,7 +155,7 @@ impl Ord for Line {
 }
 /// Cents to a factor of frequency.
 fn ratio(cents: f64) -> f64 {
-    (cents / 1200.).exp2()
+    (cents / 1200.).xexp2()
 }
 /// The mean factor over a straight line from one pitch to another.
 fn mean(from: f64, to: f64) -> f64 {

@@ -134,7 +134,7 @@ impl Work<'_> {
                         out[6 + ch][i] = if a == 0. && b == 0. {
                             0.
                         } else {
-                            fract(b.atan2(a) / TAU + 1.)
+                            fract(b.xatan2(a) / TAU + 1.)
                         };
                     }
                 }
@@ -242,7 +242,7 @@ impl Work<'_> {
                     let g = if hz[i] == last.0 {
                         last.1
                     } else {
-                        last = (hz[i], 1. - dsp::exp(-hz[i].min(4.).atan()));
+                        last = (hz[i], 1. - dsp::exp(-hz[i].min(4.).xatan()));
                         last.1
                     };
                     let k = 4.4 * (p[1] + x[2][0][i]).clamp(0., 1.);
@@ -363,7 +363,7 @@ impl Work<'_> {
                                 c.k[12..15].copy_from_slice(&simper(g[i], 1.2));
                                 for n in 0..3 {
                                     let odd = 2. * n as f32 + 1. + even;
-                                    let g = g[i] * exp2(odd.log2() * wide * 1.5);
+                                    let g = g[i] * exp2(odd.xlog2() * wide * 1.5);
                                     // Turned, some of the peaks push where the
                                     // others pull.
                                     let sign = dsp::sin(0.25 + p[3] * (n as f32 + 1.) * 0.25);

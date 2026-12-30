@@ -16,7 +16,7 @@ fn diodes(rhs: f32, g: f32) -> f32 {
     let mut v = line;
     if line > 2. * KNEE {
         let z = r / (g * LEAK);
-        v = line.min(KNEE * (z + (z * z + 1.).sqrt()).ln());
+        v = line.min(KNEE * (z + (z * z + 1.).sqrt()).xln());
     }
     for _ in 0..2 {
         let e = dsp::exp(v / KNEE);
@@ -42,7 +42,7 @@ fn colour(kind: u8, x: f32, d: f32) -> f32 {
         0 => {
             let v = x * g;
             // Straight for longer than a tangent, then round.
-            v / (1. + v * v * v.abs().sqrt()).powf(0.4)
+            v / (1. + v * v * v.abs().sqrt()).xpowf(0.4)
         }
         1 => {
             let v = x * g;
@@ -50,7 +50,7 @@ fn colour(kind: u8, x: f32, d: f32) -> f32 {
         }
         2 => {
             // The angle grows fast for small levels and turns back for large.
-            let v = (x * g * 1.5).atan();
+            let v = (x * g * 1.5).xatan();
             dsp::sin(v * (1. + 1.5 * d) / TAU)
         }
         3 => {
@@ -137,7 +137,7 @@ impl Work<'_> {
                             let round = loud + room * tanh((a - loud) / room);
                             a + (round - a) * top
                         } else if a < quiet && a > 0. && low != 0. {
-                            quiet * exp2((1. + low) * (a / quiet).log2())
+                            quiet * exp2((1. + low) * (a / quiet).xlog2())
                         } else {
                             a
                         };

@@ -3,6 +3,7 @@
 //! read as it is or by how loud it is. What comes in belongs to the mix that
 //! was heard then, so it is late by what the queue to the speakers holds.
 use super::*;
+use crate::audio::exact::Exact;
 use crate::audio::{
     io::{
         bay::{Bay, Loop},
@@ -29,7 +30,7 @@ pub const INPUT: usize = 0;
 pub(super) fn follow(p: &[f32], held: &mut f32, heard: &[f32]) -> f32 {
     let pole = |ms: f32| match ms < 0.0525 {
         true => 1.,
-        false => 1. - (-1000. / (ms * RATE as f32)).exp(),
+        false => 1. - (-1000. / (ms * RATE as f32)).xexp(),
     };
     let (up, level) = (pole(p[4]), p[1] >= 0.5);
     let down = if level { pole(p[5]) } else { up };

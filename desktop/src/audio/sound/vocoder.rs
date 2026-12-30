@@ -27,7 +27,7 @@ pub(super) const SPECS: &[Spec] = &[
 /// Centre of band `i`, evenly spread by pitch.
 pub fn centre(p: &[f32], i: usize) -> f32 {
     let n = count(p) as f32;
-    p[10] * (p[11] / p[10]).powf(i as f32 / (n - 1.))
+    p[10] * (p[11] / p[10]).xpowf(i as f32 / (n - 1.))
 }
 pub fn count(p: &[f32]) -> usize {
     (p[1].round() as usize).clamp(8, MOST)
@@ -49,7 +49,7 @@ impl Rows {
         }
     }
     fn tune(&mut self, i: usize, hz: f32, q: f32) {
-        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).tan();
+        let g = (std::f32::consts::PI * hz.min(RATE * 0.45) / RATE).xtan();
         let k = 1. / q;
         let a = 1. / (1. + g * (g + k));
         self.a[0][i] = a;
@@ -133,9 +133,9 @@ impl Device for Vocoder {
         }
         self.last = now;
         // Neighbours meet three decibels down at a bandwidth of one.
-        let ratio = (p[11] / p[10]).powf(1. / (self.bands - 1) as f32);
+        let ratio = (p[11] / p[10]).xpowf(1. / (self.bands - 1) as f32);
         let q = 1.1 / (ratio.sqrt() - 1. / ratio.sqrt()) / p[8];
-        let shift = (p[7] / 12.).exp2();
+        let shift = (p[7] / 12.).xexp2();
         for i in 0..self.bands {
             let hz = centre(p, i);
             self.listen.tune(i, hz, q);
@@ -146,7 +146,7 @@ impl Device for Vocoder {
         let q = p.to;
         let carrier = choice(q[2]);
         let keys = cue.keys();
-        let hz = |key: f32| 440. * ((key - 69.) / 12.).exp2() / RATE;
+        let hz = |key: f32| 440. * ((key - 69.) / 12.).xexp2() / RATE;
         self.voices = match choice(q[4]) {
             1 if keys.last > 0 => {
                 self.step[0] = hz(keys.last as f32);

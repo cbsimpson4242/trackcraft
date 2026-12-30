@@ -109,8 +109,8 @@ pub(super) fn charge(model: f32, from: f64, frames: f32, bend: f32) -> (f32, f32
     if model != ANALOGUE || from <= 0. {
         return (frames, bend);
     }
-    let goal = 1. / (1. - (-CHARGE).exp());
-    let rest = ((goal - from.min(1.)) / (goal - 1.)).ln() / CHARGE;
+    let goal = 1. / (1. - (-CHARGE).xexp());
+    let rest = ((goal - from.min(1.)) / (goal - 1.)).xln() / CHARGE;
     (frames * rest as f32, bend * rest as f32)
 }
 

@@ -4,6 +4,7 @@
 //! plug-in or a modular patch, and tracks without notes, get a plain tone,
 //! because only the mixing engine can run those.
 use super::*;
+use crate::audio::exact::Exact;
 use session::{
     notefx::{Act, Board, Chain, Engine, Event, Shade, Time, PPQ_TIME},
     LiveMidi::{self, *},
@@ -27,7 +28,7 @@ struct Voice {
 }
 impl Voice {
     fn tune(&mut self, bend: i16, rate: f32) {
-        self.inc = 440. / rate * 2f32.powf((self.key as f32 - 69. + bend as f32 / 4096.) / 12.);
+        self.inc = 440. / rate * 2f32.xpowf((self.key as f32 - 69. + bend as f32 / 4096.) / 12.);
     }
 }
 /// Synthesized at the device's own rate, so a key is heard without the delay
@@ -50,7 +51,7 @@ impl Bank {
             if rate == RATE {
                 x
             } else {
-                -(f32::ln_1p(-x) * RATE as f32 / rate as f32).exp_m1()
+                -(f32::xln_1p(-x) * RATE as f32 / rate as f32).xexp_m1()
             }
         };
         Self {
@@ -130,7 +131,7 @@ impl Bank {
                         } if v.ch == channel && v.key == key => match lane {
                             instruments::Lane::Pitch => {
                                 let key = key as f32 - 69. + value as f32 / 100.;
-                                v.inc = 440. / self.rate * 2f32.powf(key / 12.);
+                                v.inc = 440. / self.rate * 2f32.xpowf(key / 12.);
                             }
                             instruments::Lane::Pressure => v.pressure = value as f32 / 1000.,
                             _ => {}
@@ -165,7 +166,7 @@ impl Bank {
                 v.velocity * (1. + v.pressure)
             };
             v.gain += (target - v.gain) * if v.released { self.fall } else { self.rise };
-            sum += (v.phase * std::f32::consts::TAU).sin() * v.gain;
+            sum += (v.phase * std::f32::consts::TAU).xsin() * v.gain;
             v.phase = (v.phase + v.inc).fract();
             if v.released && v.gain < 1e-5 {
                 self.count -= 1;

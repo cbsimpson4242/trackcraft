@@ -3,7 +3,8 @@
 //! family in files of their own.
 pub(super) use super::tests::{gain, noise, patch, peak, render, sine, with};
 use super::{kit::Dice, *};
-use crate::audio::io::bay::hardware;
+use crate::audio::{exact::Exact, io::bay::hardware, same_tests::Again};
+use serde::{Deserialize, Serialize};
 
 mod bands;
 mod colour;
@@ -14,7 +15,7 @@ mod eq;
 mod filters;
 mod five;
 mod forms;
-mod kept;
+pub(in crate::audio) mod kept;
 mod nest;
 mod parted;
 mod picture;
@@ -22,7 +23,7 @@ mod pitch;
 mod place;
 mod quiet;
 mod space;
-mod spaces;
+pub(in crate::audio) mod spaces;
 mod spectral;
 mod stored;
 mod swirl;
@@ -115,41 +116,68 @@ pub(super) fn random(kind: Kind, dice: &mut Dice) -> Module {
     m
 }
 
+/// Noise in bursts, with a tone, for the earlier sounds.
+fn earlier_input() -> Vec<f32> {
+    let mut seed = 7u32;
+    (0..24000 * 2)
+        .map(|i| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let burst = if (i / 2) % 6000 < 1500 { 0.5 } else { 0.05 };
+            let tone = (((i / 2) * (i % 2 + 1)) as f64 * 0.03).xsin() as f32;
+            (seed as i32 as f32 / i32::MAX as f32 + tone) * burst
+        })
+        .collect()
+}
+/// The samples that are kept of an earlier sound.
+fn earlier(p: &Patch, input: &[f32]) -> Vec<f32> {
+    let mut heard = input.to_vec();
+    let mut rack = Rack::new(p, 97).unwrap();
+    for (i, c) in heard.chunks_mut(512).enumerate() {
+        rack.process(c, 1000 + i as u64 * 256);
+    }
+    heard.into_iter().skip(700).step_by(1337).collect()
+}
+#[derive(Serialize, Deserialize)]
+struct Earlier {
+    heard: Vec<f32>,
+    patch: serde_json::Value,
+}
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_earlier_sounds_again() {
+    let Some(mut again) = Again::new() else {
+        return;
+    };
+    let mut all: Vec<Earlier> = serde_json::from_str(include_str!("checks/compat.json")).unwrap();
+    let input = earlier_input();
+    for (i, entry) in all.iter_mut().enumerate() {
+        let p = Patch::from_json(entry.patch.to_string().as_bytes()).unwrap();
+        let name = p.module(0).map_or("nothing", |m| m.kind.name());
+        let name = format!("earlier {i} {name}");
+        again.take(&name, &mut entry.heard, earlier(&p, &input));
+    }
+    let lines = all.iter().map(|e| serde_json::to_string(e).unwrap());
+    let lines: Vec<_> = lines.collect();
+    again.write("compat.json", &format!("[\n{}\n]\n", lines.join(",\n")));
+}
 /// Sounds and samples written by the build before the collection.
 #[test]
 fn earlier_sounds_open_unchanged_and_sound_the_same() {
-    let input: Vec<f32> = {
-        let mut seed = 7u32;
-        (0..24000 * 2)
-            .map(|i| {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                let burst = if (i / 2) % 6000 < 1500 { 0.5 } else { 0.05 };
-                let tone = (((i / 2) * (i % 2 + 1)) as f64 * 0.03).sin() as f32;
-                (seed as i32 as f32 / i32::MAX as f32 + tone) * burst
-            })
-            .collect()
-    };
-    let all: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("checks/compat.json")).unwrap();
+    let input = earlier_input();
+    let all: Vec<Earlier> = serde_json::from_str(include_str!("checks/compat.json")).unwrap();
     // Four factory sounds, and twenty-two devices in two settings.
     assert_eq!(all.len(), 48);
     for entry in &all {
-        let text = entry["patch"].to_string();
+        let text = entry.patch.to_string();
         let p = Patch::from_json(text.as_bytes()).unwrap();
         // Floats are written in their shortest form, so compare as numbers.
         let again: serde_json::Value = serde_json::from_slice(&p.to_json().unwrap()).unwrap();
-        assert_eq!(again, entry["patch"], "saved again differently");
+        assert_eq!(again, entry.patch, "saved again differently");
         assert_eq!(p.latency(), 0);
-        let mut heard = input.clone();
-        let mut rack = Rack::new(&p, 97).unwrap();
-        for (i, c) in heard.chunks_mut(512).enumerate() {
-            rack.process(c, 1000 + i as u64 * 256);
-        }
-        for (i, want) in entry["heard"].as_array().unwrap().iter().enumerate() {
-            let want = want.as_f64().unwrap() as f32;
-            let got = heard[i * 1337 + 700];
-            let near = 1e-5 + want.abs() * 1e-5;
-            assert!((got - want).abs() <= near, "{text} {i}: {got} {want}");
+        let heard = earlier(&p, &input);
+        assert_eq!(heard.len(), entry.heard.len());
+        for (i, (got, want)) in heard.iter().zip(&entry.heard).enumerate() {
+            assert!(got.to_bits() == want.to_bits(), "{text} {i}: {got} {want}");
         }
     }
 }

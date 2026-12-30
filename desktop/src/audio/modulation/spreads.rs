@@ -8,6 +8,7 @@ use super::{
     kinds::{POINTS, POINT_EACH, SIDES, STACK_HEAD, STACK_POINTS},
     Kind,
 };
+use crate::audio::exact::Exact;
 
 /// Names of all ways, in the order that pages show them.
 pub const NAMES: [&str; 12] = [
@@ -94,7 +95,7 @@ pub fn value(p: &[f32], at: usize, count: usize, chance: impl FnOnce() -> f32) -
                 -far + 0.
             }
         }
-        5 => even.abs().powf(power).copysign(even),
+        5 => even.abs().xpowf(power).copysign(even),
         6 => (at as f32 * each).clamp(-1., 1.),
         7 => round(0),
         8 => round(1),

@@ -3,11 +3,13 @@
 import base64
 import json
 from pathlib import Path
-import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root/'tools'))
+from sources import forgotten, sources
 out = root / 'dist'
 out.mkdir(exist_ok=True)
 icon = json.loads((root/'t3.json').read_text())['iconPath']
@@ -30,17 +32,9 @@ for name, marker, tag in [
 html = html.replace('<html lang="en">', '<html lang="en">\n<!-- TrackCraft contributors, GPL-3.0-or-later. License included below. -->')
 html += '\n<!--\n' + (root/'LICENSE').read_text().replace('-->', '-- >') + '\n-->\n'
 (out/'TrackCraft.html').write_text(html)
-def sources():
-    """Everything the project is made of: what git tracks, or all files of an unpacked archive."""
-    if (root/'.git').exists():
-        names = subprocess.check_output(['git','ls-files','-z'],cwd=root).decode().split(chr(0))
-        return [name for name in filter(None,names) if (root/name).is_file()]
-    # What is built or added by packaging lies beside the sources there.
-    apart = {'target','dist','.work','__pycache__'}
-    built = {'trackcraft-native','trackcraft-skia','trackcraft-link','trackcraft-clap','LICENSE_SKIA','TrackCraft.html'}
-    names = [path.relative_to(root) for path in root.rglob('*') if path.is_file() and not path.is_symlink()]
-    return [str(name) for name in names if not apart.intersection(name.parts) and name.name not in built]
-include = sorted(set(sources()))
+include = sources(root)
+if new := forgotten(root):
+    print('Not packaged, because git does not track them:', ', '.join(new))
 with ZipFile(out/'TrackCraft-linux-source.zip','w',compression=ZIP_DEFLATED) as release:
     for name in include:
         release.write(root/name,'TrackCraft/'+name)

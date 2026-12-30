@@ -96,7 +96,7 @@ impl Work<'_> {
         let (c, p) = (&mut self.cells[io.slot], &self.p);
         let kind = (p[3] as usize).min(TYPES.len() - 1);
         let moves = io.on & 14 != 0;
-        let base = p[2].max(1e-4).log2();
+        let base = p[2].max(1e-4).xlog2();
         let key = [p[0], p[1], p[2] + 64. * kind as f32];
         if moves {
             c.mark[0] = f32::NAN;
@@ -154,10 +154,10 @@ impl Work<'_> {
 /// How loud a frequency comes out, as a factor. `gain` is in decibels.
 pub fn response(kind: usize, hz: f32, set: [f32; 3], rate: f32) -> f32 {
     let [cutoff, resonance, gain] = set;
-    let g = |hz: f32| (std::f64::consts::PI * (hz / rate).clamp(1e-5, 0.49) as f64).tan();
+    let g = |hz: f32| (std::f64::consts::PI * (hz / rate).clamp(1e-5, 0.49) as f64).xtan();
     // Where it is on the axis of the filter it was modelled on.
     let w = g(hz) / g(cutoff);
-    let boost = 10f64.powf(gain as f64 / 40.);
+    let boost = 10f64.xpowf(gain as f64 / 40.);
     if single(kind) {
         let (low, high) = match kind {
             LOW_SINGLE => (1., 0.),
@@ -174,8 +174,8 @@ pub fn response(kind: usize, hz: f32, set: [f32; 3], rate: f32) -> f32 {
         let [m0, m1, m2] = mix.map(f64::from);
         // (m0 (1 - w²) + m2) + j w (m0 k + m1), over 1 - w² + j w k
         let near = 1. - w * w;
-        let up = (m0 * near + m2).hypot(w * (m0 * k + m1));
-        out *= up / near.hypot(w * k).max(1e-12);
+        let up = (m0 * near + m2).xhypot(w * (m0 * k + m1));
+        out *= up / near.xhypot(w * k).max(1e-12);
     }
     out as f32
 }

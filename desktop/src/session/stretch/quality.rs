@@ -3,6 +3,7 @@
 //! limits here are the stated ones. They say how exact the arithmetic is, not
 //! how it sounds: nobody has listened to it.
 use super::*;
+use crate::audio::exact::Exact;
 use crate::session::{
     elastic::{Edit, Warp, HANDS},
     tempo::{Meter, Point as Place},
@@ -36,7 +37,7 @@ fn sides(wave: impl Fn(u64) -> [f32; 2]) -> Result<Session> {
     Ok(s)
 }
 fn tone(hz: f64) -> impl Fn(u64) -> f32 {
-    move |i| ((i as f64 * hz * TAU / RATE as f64).sin() * 0.5) as f32
+    move |i| ((i as f64 * hz * TAU / RATE as f64).xsin() * 0.5) as f32
 }
 fn both(s: &Session) -> Result<Vec<f32>> {
     let c = &s.tracks[0].lane.clips[0];
@@ -69,8 +70,8 @@ fn settings(len: u64, cents: i32) -> Vec<Edit> {
 fn amplitude(x: &[f32], hz: f64) -> f64 {
     let (mut c, mut s, mut sum) = (0., 0., 0.);
     for (i, v) in x.iter().enumerate() {
-        let w = 0.5 - 0.5 * (TAU * i as f64 / x.len() as f64).cos();
-        let (q, p) = (TAU * hz * i as f64 / RATE as f64).sin_cos();
+        let w = 0.5 - 0.5 * (TAU * i as f64 / x.len() as f64).xcos();
+        let (q, p) = (TAU * hz * i as f64 / RATE as f64).xsin_cos();
         c += w * *v as f64 * p;
         s += w * *v as f64 * q;
         sum += w;
@@ -89,13 +90,13 @@ fn off(x: &[f32], want: f64) -> f64 {
             at = near[if best[0] > best[2] { 0 } else { 2 }];
         }
     }
-    1200. * (at / want).log2()
+    1200. * (at / want).xlog2()
 }
 fn level(x: &[f32]) -> f64 {
     (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
 }
 fn db(x: f64) -> f64 {
-    20. * x.max(1e-12).log10()
+    20. * x.max(1e-12).xlog10()
 }
 fn steepest(x: &[f32]) -> f32 {
     x.windows(2).fold(0f32, |m, w| m.max((w[1] - w[0]).abs()))
@@ -111,7 +112,7 @@ fn clicks(i: u64) -> f32 {
     let last = HITS.iter().rev().find(|h| **h <= i);
     last.map_or(0., |h| {
         let t = (i - h) as f32;
-        0.9 * (-t / 60.).exp() * (t * 0.35).cos()
+        0.9 * (-t / 60.).xexp() * (t * 0.35).xcos()
     })
 }
 /// A sung vowel: pulses at `f0`, a function of seconds, through resonances.
@@ -127,8 +128,8 @@ fn vowel(f0: impl Fn(f64) -> f64, peaks: &[f64]) -> Vec<f32> {
         .collect();
     let mut out = vec![0f64; pulses.len()];
     for hz in peaks {
-        let r = (-PI * 90. / RATE as f64).exp();
-        let (a, b) = (2. * r * (TAU * hz / RATE as f64).cos(), -r * r);
+        let r = (-PI * 90. / RATE as f64).xexp();
+        let (a, b) = (2. * r * (TAU * hz / RATE as f64).xcos(), -r * r);
         let (mut p, mut q) = (0., 0.);
         for (x, y) in pulses.iter().zip(&mut out) {
             let v = x + a * p + b * q;
@@ -200,14 +201,14 @@ fn a_sine_keeps_its_pitch_and_level() -> Result<()> {
                     edits.push(Edit::Formant(cents));
                 }
                 let x = heard(&made(&source, mode, &edits)?)?;
-                let want = hz * 2f64.powf(cents as f64 / 1200.);
+                let want = hz * 2f64.xpowf(cents as f64 / 1200.);
                 for part in x[9600..x.len() - 9600].chunks_exact(9600) {
                     let ripple = db(level(part) / own);
                     let say = format!("{mode:?} {hz} Hz {len} {cents}");
                     assert!(ripple.abs() < 0.25, "{say}: {ripple} dB");
                     // Within a second and a half of its end a cell may turn by
                     // half a cycle to meet the next.
-                    let room = 1.5 + 1200. * (1. + 0.45 / hz * (want / hz).max(1.)).log2();
+                    let room = 1.5 + 1200. * (1. + 0.45 / hz * (want / hz).max(1.)).xlog2();
                     let cents = off(part, want);
                     assert!(cents.abs() < room, "{say}: {cents} cents");
                 }
@@ -225,7 +226,7 @@ fn a_held_chord_goes_on_under_hits() -> Result<()> {
         if i < 12_000 {
             return 0.;
         }
-        noise(i) * 0.4 * (-t / 400.).exp()
+        noise(i) * 0.4 * (-t / 400.).xexp()
     };
     let source = session(|i| notes.iter().map(|n| tone(*n)(i) * 0.25).sum::<f32>() + hit(i))?;
     let worst = |mode: Mode, len: u64| -> Result<f64> {
@@ -255,10 +256,10 @@ fn a_bass_goes_on_until_the_kick() -> Result<()> {
     const BEAT: u64 = 12_000;
     let kick = |i: u64| {
         let t = (i % BEAT) as f32 / RATE as f32;
-        let sweep = 70. * t + 1.5 * (1. - (-40. * t).exp());
-        let body = (std::f32::consts::TAU * sweep).sin() * 0.3 * (-14. * t).exp();
+        let sweep = 70. * t + 1.5 * (1. - (-40. * t).xexp());
+        let body = (std::f32::consts::TAU * sweep).xsin() * 0.3 * (-14. * t).xexp();
         let on = if i < BEAT { 0. } else { (t * 4000.).min(1.) };
-        (body + noise(i) * 0.25 * (-60. * t).exp()) * on
+        (body + noise(i) * 0.25 * (-60. * t).xexp()) * on
     };
     for hz in [82.4, 98., 110.] {
         let source = session(|i| tone(hz)(i) * 0.25 + kick(i))?;
@@ -305,10 +306,10 @@ fn a_voice_keeps_its_resonances_or_moves_them_as_set() -> Result<()> {
             }
             let x = heard(&made(&source, mode, &edits)?)?;
             let body = &x[8000..x.len() - 8000];
-            let f0 = 110. * 2f64.powf(cents as f64 / 1200.);
+            let f0 = 110. * 2f64.xpowf(cents as f64 / 1200.);
             let say = format!("{mode:?} {cents} {formant}");
             assert!(off(body, f0).abs() < 4., "{say}: {}", off(body, f0));
-            let moved = 2f64.powf(formant as f64 / 1200.);
+            let moved = 2f64.xpowf(formant as f64 / 1200.);
             for (b, own) in bands.iter().zip(own) {
                 let got = resonance(body, f0, *b) / (own * moved);
                 assert!((got - 1.).abs() < 0.08, "{say}: {got} of what it should be");
@@ -321,7 +322,7 @@ fn a_voice_keeps_its_resonances_or_moves_them_as_set() -> Result<()> {
 #[test]
 fn a_wavering_sawtooth_is_repeated_by_whole_periods() -> Result<()> {
     // Five and a half times a second, half a semitone either way.
-    let hz = |t: f64| 180. * 2f64.powf(0.5 / 12. * (TAU * 5.5 * t).sin());
+    let hz = |t: f64| 180. * 2f64.xpowf(0.5 / 12. * (TAU * 5.5 * t).xsin());
     let mut phase = 0f64;
     let wave: Vec<f32> = (0..FRAMES)
         .map(|i| {
@@ -345,7 +346,7 @@ fn a_wavering_sawtooth_is_repeated_by_whole_periods() -> Result<()> {
         let all = jumps(&x[4800..x.len() - 4800]);
         // One jump in every period, and every period as long as the pitch at
         // that time asks for: within one part in forty.
-        let ratio = 2f64.powf(cents as f64 / 1200.);
+        let ratio = 2f64.xpowf(cents as f64 / 1200.);
         for w in all.windows(2) {
             let at = (4800 + w[0]) as f64 * FRAMES as f64 / len as f64 / RATE as f64;
             let want = RATE as f64 / hz(at) / ratio;
@@ -508,7 +509,7 @@ fn the_image_stays_where_it_was() -> Result<()> {
                 edits.push(Edit::Formant(cents));
             }
             let x = both(&made(&source, mode, &edits)?)?;
-            let up = 2f64.powf(cents as f64 / 1200.);
+            let up = 2f64.xpowf(cents as f64 / 1200.);
             // Between two hits, late enough for all of them.
             let at = (100_000 * len / FRAMES) as usize;
             let part = &x[at * 2..(at + 9600) * 2];
@@ -558,7 +559,7 @@ fn nothing_clicks_and_silence_stays_silent() -> Result<()> {
                 let say = format!("{mode:?} {len} {cents} {back}");
                 let x = heard(&made(&source, mode, &edits)?)?;
                 // Faster playing makes for larger steps.
-                let up = 2f32.powf(cents as f32 / 1200.).max(1.);
+                let up = 2f32.xpowf(cents as f32 / 1200.).max(1.);
                 assert!(
                     steepest(&x) < own * up * 2.2,
                     "{say}: {}",
@@ -601,7 +602,7 @@ fn markers_and_a_tempo_ramp_hold_attacks_in_place() -> Result<()> {
     // Eight beats, half a second apart, over a held note.
     let wave = |i: u64| {
         let t = (i % 24_000) as f32;
-        0.8 * (-t / 60.).exp() * (t * 0.35).cos() + tone(150.)(i) * 0.05
+        0.8 * (-t / 60.).xexp() * (t * 0.35).xcos() + tone(150.)(i) * 0.05
     };
     let source = session(wave)?;
     let attack = |x: &[f32], want: usize| -> Result<i64> {
@@ -666,7 +667,7 @@ fn markers_and_a_tempo_ramp_hold_attacks_in_place() -> Result<()> {
 
 #[test]
 fn any_number_of_threads_and_any_order_of_edits_makes_the_same_audio() -> Result<()> {
-    let voice = vowel(|t| 140. + 8. * (t * 30.).sin(), &[600., 1700.]);
+    let voice = vowel(|t| 140. + 8. * (t * 30.).xsin(), &[600., 1700.]);
     let source = session(|i| clicks(i) * 0.4 + voice[i as usize] + noise(i) * 0.01)?;
     for mode in NEW {
         let edits = [
@@ -808,7 +809,7 @@ const FIRST: [f64; 12] = [
 #[ignore = "takes a while; prints what each mode costs"]
 fn what_thirty_two_clips_cost() -> Result<()> {
     let notes = [110., 164.81, 220., 277.18, 659.3];
-    let voice = vowel(|t| 140. + 8. * (t * 30.).sin(), &[600., 1700.]);
+    let voice = vowel(|t| 140. + 8. * (t * 30.).xsin(), &[600., 1700.]);
     let source = session(|i| {
         let chord: f32 = notes.iter().map(|n| tone(*n)(i) * 0.15).sum();
         chord + clicks(i) * 0.3 + voice[i as usize] * 0.4
