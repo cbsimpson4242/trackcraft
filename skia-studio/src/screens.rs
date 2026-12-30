@@ -283,7 +283,16 @@ impl Screens {
         window.gl_make_current(&self.gl).map_err(|e| anyhow!(e))?;
         self.current = window.id();
         self.ctx.reset(None);
-        let surface = render_target(&mut self.ctx, size)?;
+        let mut surface = render_target(&mut self.ctx, size)?;
+        if self.wayland {
+            // It may grow before anything is drawn in it. What it has by now
+            // would be shown as if it had the new size, for which a compositor
+            // ends the program. So that goes first.
+            surface.canvas().clear(skia_safe::Color::BLACK);
+            self.ctx.flush_and_submit();
+            let _ = self.video.gl_set_swap_interval(0);
+            window.gl_swap_window();
+        }
         if let Some(s) = &mut self.sight {
             s.watch(&window);
         }
