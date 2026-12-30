@@ -137,7 +137,7 @@ fn nudge(v: f32, d: i32, hundredths: i32, min: f32, max: f32) -> f32 {
 }
 /// Doubling steps suit times; values stay within the patch's range.
 fn scale(v: f32, d: i32, min: f32, max: f32) -> f32 {
-    (v * 2f32.powf(d as f32 / 2.)).clamp(min, max)
+    (v * 2f32.xpowf(d as f32 / 2.)).clamp(min, max)
 }
 fn title(p: &Patch, i: usize) -> String {
     p.module(i)

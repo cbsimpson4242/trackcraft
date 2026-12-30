@@ -161,7 +161,7 @@ impl Moving {
                     moved(Setting::PhaseMod, fm) * 100.,
                 ];
                 let interval = (interval + goal[Setting::Interval as usize]).clamp(0., 1.);
-                out.rates[i] = (tone_of(Setting::Interval, interval) / 12.).exp2();
+                out.rates[i] = (tone_of(Setting::Interval, interval) / 12.).xexp2();
             }
             clock = end;
         }
@@ -267,7 +267,7 @@ impl Moving {
     fn ratio(&self, frame: i64) -> f64 {
         let frame = frame.div_euclid(TICK as i64) * TICK as i64 + TICK as i64 - 1;
         let line = &self.tones[Setting::Interval as usize];
-        (tone(Setting::Interval, line.aim(frame)) / 12.).exp2()
+        (tone(Setting::Interval, line.aim(frame)) / 12.).xexp2()
     }
     /// Attack in frames and the decay of drums for a note struck here, whose
     /// own modulators move them `by` so much.
@@ -331,7 +331,7 @@ impl Moving {
                 Some((t, rate)) if t == tick => rate,
                 _ => {
                     let v = self.tones[Setting::Interval as usize].at(tick);
-                    (tone(Setting::Interval, v) / 12.).exp2()
+                    (tone(Setting::Interval, v) / 12.).xexp2()
                 }
             };
             last = Some((tick, rate));

@@ -3,6 +3,10 @@
 //! set to, and what they made of a second of sound, was written by the build
 //! before. New settings at their defaults must not change a bit of it.
 use super::*;
+use crate::audio::{
+    exact::Exact,
+    same_tests::{Again, Later},
+};
 
 /// A second of bursts, a tone, a click and quiet.
 fn signal() -> Vec<f32> {
@@ -12,7 +16,7 @@ fn signal() -> Vec<f32> {
             let (n, ch) = (i / 2, i % 2);
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let noise = seed as i32 as f32 / i32::MAX as f32;
-            let tone = ((n * (ch + 1) * 3) as f64 * 0.007).sin() as f32;
+            let tone = ((n * (ch + 1) * 3) as f64 * 0.007).xsin() as f32;
             match n {
                 0..18_000 if n % 6000 < 2000 => noise * 0.6 + tone * 0.2,
                 0..18_000 => noise * 0.03,
@@ -46,22 +50,10 @@ fn sum(all: impl Iterator<Item = u32>) -> u64 {
         (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
     })
 }
-/// The functions of this machine's library, as they round.
-fn library() -> u64 {
-    let x = (1..4000).map(|i| std::hint::black_box(i as f32 * 0.013));
-    sum(x.flat_map(|x| {
-        let y = x as f64;
-        let single = [x.sin(), x.exp(), x.ln(), x.tanh(), x.powf(0.7), x.exp2()];
-        let double = [y.sin(), y.exp(), y.ln(), y.tan(), y.powf(0.7), y.cos()];
-        let low = double.map(|v| v.to_bits() as u32);
-        single.map(f32::to_bits).into_iter().chain(low)
-    }))
-}
 const EVERY: usize = 3989;
 
 #[derive(Serialize, Deserialize)]
 struct Kept {
-    library: u64,
     all: Vec<Entry>,
 }
 #[derive(Serialize, Deserialize)]
@@ -69,6 +61,19 @@ struct Entry {
     patch: serde_json::Value,
     sum: u64,
     heard: Vec<f32>,
+}
+
+fn named(i: usize, p: &Patch) -> String {
+    let name = p.module(0).map_or("nothing", |m| m.kind.name());
+    format!("device {i} {name}")
+}
+/// Everything that is kept, played in full.
+pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
+    let kept: Kept = serde_json::from_str(include_str!("kept.json")).unwrap();
+    kept.all.into_iter().enumerate().map(|(i, e)| {
+        let p = Patch::from_json(e.patch.to_string().as_bytes()).unwrap();
+        (named(i, &p), Box::new(move || heard(&p)) as _)
+    })
 }
 
 /// Writes the file again. Only for a build whose sound is the right one.
@@ -107,20 +112,32 @@ fn write_what_every_device_sounds_like() {
             });
         }
     }
-    let kept = Kept {
-        library: library(),
-        all,
-    };
+    let kept = Kept { all };
     std::fs::write(path, serde_json::to_string(&kept).unwrap()).unwrap();
+}
+
+/// Plays the same sounds once more and writes what they are now.
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_kept_sounds_again() {
+    let Some(mut again) = Again::new() else {
+        return;
+    };
+    let mut kept: Kept = serde_json::from_str(include_str!("kept.json")).unwrap();
+    for (i, entry) in kept.all.iter_mut().enumerate() {
+        let p = Patch::from_json(entry.patch.to_string().as_bytes()).unwrap();
+        let y = heard(&p);
+        entry.sum = sum(y.iter().map(|x| x.to_bits()));
+        let some = y.into_iter().step_by(EVERY);
+        again.take(&named(i, &p), &mut entry.heard, some);
+    }
+    again.write("kept.json", &serde_json::to_string(&kept).unwrap());
 }
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "takes minutes unless optimized")]
 fn every_device_sounds_as_it_did_before_it_got_more_settings() {
     let kept: Kept = serde_json::from_str(include_str!("kept.json")).unwrap();
-    // Bits can only be compared where sines are rounded alike.
-    let exact = kept.library == library();
-    let mut same = 0;
     for entry in &kept.all {
         let text = entry.patch.to_string();
         let p = Patch::from_json(text.as_bytes()).unwrap();
@@ -128,14 +145,10 @@ fn every_device_sounds_as_it_did_before_it_got_more_settings() {
         assert_eq!(again, entry.patch, "saved again differently");
         let y = heard(&p);
         for (got, want) in y.iter().step_by(EVERY).zip(&entry.heard) {
-            assert!((got - want).abs() <= 1e-5 + want.abs() * 1e-4, "{text}");
+            assert!(got.to_bits() == want.to_bits(), "{got} was {want}: {text}");
         }
-        let alike = entry.sum == sum(y.iter().map(|x| x.to_bits()));
-        assert!(alike || !exact, "not bit for bit: {text}");
-        same += usize::from(alike);
+        let now = sum(y.iter().map(|x| x.to_bits()));
+        assert_eq!(now, entry.sum, "not the same to the bit: {text}");
     }
-    measure!(
-        "{same} of {} sounds are the same to the bit",
-        kept.all.len()
-    );
+    measure!("{} sounds are the same to the bit", kept.all.len());
 }

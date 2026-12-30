@@ -13,7 +13,7 @@ use crate::audio::{
 use instruments::{Kind as I, Patch};
 use std::collections::BTreeSet;
 
-const SONGS: usize = 5;
+pub(in crate::audio) const SONGS: usize = 5;
 /// Tracks of synths in each.
 const MORE: usize = 4;
 
@@ -26,7 +26,7 @@ fn cycles(d: &mut Dice, long: bool) -> Result<Own> {
         let x = k as f32 / (count - 1) as f32;
         pcm.extend((0..size).map(|i| {
             let t = i as f32 / size as f32 * std::f32::consts::TAU;
-            t.sin() * (1. - x) + (t * (1 + rich) as f32).sin() * x + (t * 2.).cos() * 0.2
+            t.xsin() * (1. - x) + (t * (1 + rich) as f32).xsin() * x + (t * 2.).xcos() * 0.2
         }));
     }
     Own::new(if long { "Long" } else { "Short" }, &pcm, size)
@@ -67,7 +67,7 @@ fn synth(d: &mut Dice, kind: I, turn: usize) -> Result<Patch> {
     }
     Ok(p)
 }
-fn song_of(n: usize) -> Result<Session> {
+pub(in crate::audio) fn song_of(n: usize) -> Result<Session> {
     let mut s = song(820 + n as u64)?;
     let d = &mut Dice::new(8_200 + n as u64);
     for i in 0..s.tracks.len() {

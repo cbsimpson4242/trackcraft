@@ -118,7 +118,7 @@ impl Space {
         for i in 0..LINES {
             // Every line starts somewhere else in its movement.
             let a = std::f32::consts::TAU * (i * 7 % LINES) as f32 / LINES as f32;
-            (turn[0][i], turn[1][i]) = (a.cos(), a.sin());
+            (turn[0][i], turn[1][i]) = (a.xcos(), a.xsin());
         }
         Self {
             pre: kit::Tape::new(RATE as usize / 2 + 64),
@@ -177,7 +177,7 @@ impl Device for Space {
             self.cuts[1].cut(false, p[14] as f64, std::f64::consts::FRAC_1_SQRT_2);
             let pass = |i: usize, seconds: f32| {
                 // Sixty decibels over the decay time.
-                (-6.907_755 * LENGTHS[i] * p[2] / (seconds * RATE)).exp()
+                (-6.907_755 * LENGTHS[i] * p[2] / (seconds * RATE)).xexp()
             };
             let high = p[3] * (1. - 0.93 * p[4]);
             let mut lost = 0.;
@@ -191,15 +191,15 @@ impl Device for Space {
             // A long decay stores more, so feed it less.
             self.aim = (lost / LINES as f32).sqrt() * 0.55;
             self.tone = [
-                1. - (-std::f32::consts::TAU * p[5] / RATE).exp(),
-                1. - (-std::f32::consts::TAU * 220. / RATE).exp(),
+                1. - (-std::f32::consts::TAU * p[5] / RATE).xexp(),
+                1. - (-std::f32::consts::TAU * 220. / RATE).xexp(),
             ];
         }
         for i in 0..LINES {
             // Rates a little apart keep the movements from meeting.
             let hz = p[11] * (0.7 + 0.6 * ((i * 5 % LINES) as f32 / LINES as f32));
             let a = std::f32::consts::TAU * hz / RATE;
-            (self.step[0][i], self.step[1][i]) = (a.cos(), a.sin());
+            (self.step[0][i], self.step[1][i]) = (a.xcos(), a.xsin());
             // Keep the rotation at unit size.
             let r = 1.5 - 0.5 * (self.turn[0][i].powi(2) + self.turn[1][i].powi(2));
             self.turn[0][i] *= r;

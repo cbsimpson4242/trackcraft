@@ -3,6 +3,7 @@
 //! the audio as WAV files with readable names, and a description to read.
 //! The audio can be changed in other programs as long as its length stays.
 use super::{super::*, frames, zip::inside, Report};
+use crate::audio::exact::Exact;
 use serde_json::Value;
 use std::{collections::HashMap, fs};
 use stretch::Progress;
@@ -164,7 +165,7 @@ fn describe(s: &Session, title: &str, audio: &[String]) -> String {
         let (t, file) = (&s.tracks[i], &audio[i]);
         let l = &t.lane;
         let db = if l.volume > 0. {
-            20. * l.volume.log10()
+            20. * l.volume.xlog10()
         } else {
             f64::NEG_INFINITY
         };

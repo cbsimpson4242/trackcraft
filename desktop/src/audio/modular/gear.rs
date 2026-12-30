@@ -12,6 +12,7 @@ use super::{
     engine::{Buf, Io},
     *,
 };
+use crate::audio::exact::Exact;
 use crate::audio::{
     automation::Owner,
     io::{
@@ -219,7 +220,7 @@ fn pole(samples: f32, times: usize) -> f32 {
     // The shortest time is none at all, also where it was rounded.
     match frames < 2.5 {
         true => 1.,
-        false => 1. - (-1. / frames).exp(),
+        false => 1. - (-1. / frames).xexp(),
     }
 }
 /// Where the voltage inputs have their smoothing.

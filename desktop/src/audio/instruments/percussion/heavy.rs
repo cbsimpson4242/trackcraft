@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Drums for effects and hard music, which came after the other two rounds.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// Where these begin in `NAMES`.
 pub const FIRST: usize = flavours::FIRST + flavours::NEW.len();
@@ -41,7 +42,7 @@ impl Hit {
     ) {
         let (k, at) = (s.knobs, self.at);
         let sine = &tables().sine;
-        let amount = (k[0] * 5.5).exp2() - 1.;
+        let amount = (k[0] * 5.5).xexp2() - 1.;
         // `out` holds the slow noise until it is written over.
         for (y, hit) in out.iter_mut().zip(side.iter_mut()) {
             let hiss = self.noise.white();
@@ -63,7 +64,7 @@ impl Hit {
             // The tone goes on underneath after the stroke, pushed about by
             // slow noise, and swells while the stroke fades.
             let t = (at + i as u64) as f32 / FS;
-            let swell = 1. - (-t / 0.09).exp();
+            let swell = 1. - (-t / 0.09).xexp();
             let low = read(sine, self.phase[1].wrapping_add(turns(slow * k[4] * 2.5)));
             self.phase[0] = self.phase[0].wrapping_add(step(add));
             self.phase[1] = self.phase[1].wrapping_add(step(share));

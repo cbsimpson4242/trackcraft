@@ -5,6 +5,7 @@ use super::{
     voices::{Rules, MAX_STACK},
     Index,
 };
+use crate::audio::exact::Exact;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,8 +139,8 @@ impl Param {
         let (min, max) = (self.min as f64, self.max as f64);
         let n = match self.unit {
             _ if max <= min => 0.,
-            Unit::Milliseconds => ((v - min) / (max - min)).cbrt(),
-            _ if self.even() => (v / min).ln() / (max / min).ln(),
+            Unit::Milliseconds => ((v - min) / (max - min)).xcbrt(),
+            _ if self.even() => (v / min).xln() / (max / min).xln(),
             _ => (v - min) / (max - min),
         };
         (n as f32).clamp(0., 1.)
@@ -150,7 +151,7 @@ impl Param {
         let (min, max) = (self.min as f64, self.max as f64);
         self.fit(match self.unit {
             Unit::Milliseconds => min + (max - min) * n * n * n,
-            _ if self.even() => min * (max / min).powf(n),
+            _ if self.even() => min * (max / min).xpowf(n),
             _ => min + (max - min) * n,
         } as f32)
     }
@@ -186,7 +187,7 @@ impl Param {
             }
             // A quarter of an octave, or a semitone.
             Unit::Hertz => {
-                let next = value * (d / if fine { 12. } else { 4. }).exp2();
+                let next = value * (d / if fine { 12. } else { 4. }).xexp2();
                 (next * 10.).round() / 10.
             }
         };
@@ -426,7 +427,7 @@ impl<'a> Reader<'a> {
     pub fn gain(&mut self) -> f32 {
         match self.raw() {
             x if x <= -60. => 0.,
-            x => 10f32.powf(x / 20.),
+            x => 10f32.xpowf(x / 20.),
         }
     }
     /// Envelope and how much velocity matters to it.

@@ -8,6 +8,7 @@ use super::{
     over::{Over, FACTORS, PHASES},
     *,
 };
+use crate::audio::exact::Exact;
 
 pub const CURVES: &[&str] = &["Soft", "Tube", "Tape", "Hard", "Diode", "Warm"];
 pub const FOLDS: &[&str] = &["Triangle", "Sine", "Circuit"];
@@ -71,19 +72,23 @@ pub(super) fn bend(kind: usize, x: f32) -> f32 {
         1 => {
             // One side gives way sooner, as in a triode.
             if x >= 0. {
-                1. - (-x).exp()
+                1. - (-x).xexp()
             } else {
-                ((1.7 * x).exp() - 1.) / 1.7
+                ((1.7 * x).xexp() - 1.) / 1.7
             }
         }
-        2 => x / (1. + x.abs().powf(2.5)).powf(0.4),
+        2 => {
+            // To the power of 2.5, by way of a root.
+            let a = x.abs() as f64;
+            x / (1. + (a * a * a.sqrt()) as f32).xpowf(0.4)
+        }
         3 => x.clamp(-1., 1.),
-        4 => x.asinh(),
+        4 => x.xasinh(),
         5 => {
             let v = x.clamp(-1.5, 1.5);
             v - v * v * v * 4. / 27.
         }
-        _ => x.tanh(),
+        _ => x.xtanh(),
     }
 }
 /// The part of a wave up to a level, with a soft corner. The rest is what is
@@ -132,7 +137,7 @@ pub fn saturate(p: &[f32], x: f32) -> f32 {
 pub(super) fn crease(kind: usize, x: f32) -> f32 {
     let triangle = || 1. - 4. * ((x * 0.25 + 0.25).rem_euclid(1.) - 0.5).abs();
     match kind {
-        1 => (x * std::f32::consts::FRAC_PI_2).sin(),
+        1 => (x * std::f32::consts::FRAC_PI_2).xsin(),
         // Folds that shrink the further out they lie.
         2 => triangle() / (1. + 0.12 * x.abs()),
         _ => triangle(),
@@ -141,7 +146,7 @@ pub(super) fn crease(kind: usize, x: f32) -> f32 {
 /// What the folder makes of a level.
 pub fn fold(p: &[f32], x: f32) -> f32 {
     let (kind, bias) = (choice(p[2]), p[3]);
-    let gain = 24f32.powf(p[1]);
+    let gain = 24f32.xpowf(p[1]);
     fold_at(kind, x * gain, bias)
 }
 #[inline]
@@ -218,7 +223,7 @@ impl Device for Shaper {
             let bias = p.get(3, i);
             let output = p.amp(5, i);
             let gain = if self.folds {
-                24f32.powf(p.get(1, i))
+                24f32.xpowf(p.get(1, i))
             } else {
                 p.amp(1, i)
             };
@@ -358,8 +363,8 @@ pub fn cabinet(which: usize, hz: f64) -> f64 {
     let hz = hz.max(1.);
     let x = c.low.0 / hz;
     // Fourth order below the box, fifth above the cone.
-    let mut db = -10. * ((1. - x * x).powi(2) + (x / c.low.1).powi(2)).log10();
-    db -= 10. * (1. + (hz / c.high).powi(10)).log10();
+    let mut db = -10. * ((1. - x * x).powi(2) + (x / c.low.1).powi(2)).xlog10();
+    db -= 10. * (1. + (hz / c.high).powi(10)).xlog10();
     for (f, gain, q) in c.peaks {
         let d = (hz / f - f / hz) * q;
         db += gain / (1. + d * d);
@@ -391,7 +396,7 @@ fn enclosure(which: usize) -> Vec<f32> {
     im.fill(0.);
     fft.run(&mut re, &mut im);
     for (r, i) in re.iter_mut().zip(&mut im) {
-        let (size, (sin, cos)) = (r.exp(), i.sin_cos());
+        let (size, (sin, cos)) = (r.xexp(), i.xsin_cos());
         (*r, *i) = (size * cos, size * sin);
     }
     fft.back(&mut re, &mut im);
@@ -431,7 +436,7 @@ pub fn tone(p: &[f32]) -> impl Fn(f64) -> f64 {
     move |hz| {
         let w = std::f64::consts::TAU * hz / RATE as f64;
         let all = cells[..6 + mic].iter().map(|c| c.power(w)).product::<f64>();
-        10. * all.max(1e-12).log10()
+        10. * all.max(1e-12).xlog10()
     }
 }
 
