@@ -303,7 +303,7 @@ fn cmd_render(argv: Vec<String>) -> Result<()> {
         }
     }
     o.gain = gain;
-    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, mp3_bitrate, quality }, overwrite, log_dir: Some(temp.path.clone()) };
+    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, mp3_bitrate, quality, ..Default::default() }, overwrite, log_dir: Some(temp.path.clone()) };
     let mut sink: Box<dyn Sink> = match (&output, analyze_only) {
         (Some(path), false) => open_output(path, rate, channels, &spec)?,
         _ => Box::new(NullSink),
@@ -437,7 +437,7 @@ fn cmd_capture(argv: Vec<String>) -> Result<()> {
     let temp = TempDir::new(temp_base.as_deref())?;
     let (mut rec, rate) = audio_io::Recorder::open(backend, &params, Some(temp.path.join("capture.log")))?;
     let ch = params.channels;
-    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, mp3_bitrate: None, quality: None }, overwrite, log_dir: Some(temp.path.clone()) };
+    let spec = OutputSpec { fmt, encode: media::EncodeOptions { bits: 24, ..Default::default() }, overwrite, log_dir: Some(temp.path.clone()) };
     let mut sink = open_output(&output, rate, ch, &spec)?;
     let mut meter = dsp::Meter::new(rate, ch, true_peak);
     let total = duration.map(|d| (d * rate as f64).round() as u64);

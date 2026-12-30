@@ -10,9 +10,11 @@ use std::{collections::HashMap, path::Path};
 pub enum Field {
     Project,
     Track,
-    /// What sort of stem a track belongs to, where the project says so.
+    /// What a track is a part of: the outermost folder that it lies in.
     Stem,
     Marker,
+    /// Of a track as the mixer counts, or of a stretch.
+    Number,
     Date,
     /// The first number that no file in the folder has yet.
     Take,
@@ -20,11 +22,12 @@ pub enum Field {
     Rate,
 }
 impl Field {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Project,
         Self::Track,
         Self::Stem,
         Self::Marker,
+        Self::Number,
         Self::Date,
         Self::Take,
         Self::Depth,
@@ -36,6 +39,7 @@ impl Field {
             Self::Track => "track",
             Self::Stem => "stem",
             Self::Marker => "marker",
+            Self::Number => "number",
             Self::Date => "date",
             Self::Take => "take",
             Self::Depth => "depth",
@@ -50,6 +54,7 @@ pub struct Facts {
     pub track: String,
     pub stem: String,
     pub marker: String,
+    pub number: String,
     /// As in 2026-01-31.
     pub date: String,
 }
@@ -60,18 +65,28 @@ enum Part {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scheme(Vec<Part>);
-/// For several files at once, where the user gave no scheme.
-pub const USUAL: &str = "{project} - {marker} {take}";
-/// The longest name in characters, without the ending.
+/// For several files at once, where the user gave no scheme. Songs have more
+/// than one verse, so the names count.
+pub const USUAL: &str = "{project} {take} - {number} {marker}";
+/// The longest name in characters, without the ending, and in bytes, which is
+/// what disks count.
 const LONGEST: usize = 120;
+const BYTES: usize = 240;
+/// The same for one field, so that what follows it is not cut off.
+const FIELD: (usize, usize) = (50, 100);
 const MOST: u32 = 9999;
 
 /// A name that every common file system can hold, or nothing.
-fn clean(text: &str) -> String {
+fn clean(text: &str, (most, bytes): (usize, usize)) -> String {
     let bad = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
     let text: String = text.chars().map(|c| if bad(c) { '_' } else { c }).collect();
     let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text: String = text.chars().take(LONGEST).collect();
+    let mut size = 0;
+    let fits = |c: &char| {
+        size += c.len_utf8();
+        size <= bytes
+    };
+    let text: String = text.chars().take(most).take_while(fits).collect();
     // One dot in front hides a file, and one at the end is lost elsewhere.
     text.trim_matches(|c: char| c == '.' || c.is_whitespace())
         .into()
@@ -110,11 +125,12 @@ impl Scheme {
     /// The name of a file without its ending.
     pub fn name(&self, f: &Facts, spec: &Spec, take: u32) -> String {
         let say = |field: Field| match field {
-            Field::Project => clean(&f.project),
-            Field::Track => clean(&f.track),
-            Field::Stem => clean(&f.stem),
-            Field::Marker => clean(&f.marker),
-            Field::Date => clean(&f.date),
+            Field::Project => clean(&f.project, FIELD),
+            Field::Track => clean(&f.track, FIELD),
+            Field::Stem => clean(&f.stem, FIELD),
+            Field::Marker => clean(&f.marker, FIELD),
+            Field::Number => clean(&f.number, FIELD),
+            Field::Date => clean(&f.date, FIELD),
             Field::Take => format!("{take:02}"),
             Field::Depth if spec.format.lossy() => spec.format.quality_name(spec.quality),
             Field::Depth => spec.depth_name(),
@@ -149,7 +165,7 @@ impl Scheme {
         if let Some(t) = between.filter(|t| t.contains([')', ']'])) {
             out += t.trim_end();
         }
-        let name = clean(&out);
+        let name = clean(&out, (LONGEST, BYTES));
         match name.is_empty() {
             true => "Untitled".into(),
             false => name,
@@ -223,6 +239,7 @@ mod tests {
             track: "Low: end".into(),
             stem: "Bass".into(),
             marker: "Verse 1".into(),
+            number: "07".into(),
             date: "2026-01-31".into(),
         }
     }
@@ -242,6 +259,7 @@ mod tests {
             ("{project} - {track}", "Evening - Low_ end"),
             ("{stem}/{track}", "Bass_Low_ end"),
             ("{Marker} {take}", "Verse 1 03"),
+            ("{number} {track}", "07 Low_ end"),
             ("{date} {project}", "2026-01-31 Evening"),
             ("{project} ({depth}, {rate})", "Evening (24-bit, 48 kHz)"),
             ("Mix of {project} take {take}", "Mix of Evening take 03"),
@@ -296,6 +314,14 @@ mod tests {
         };
         let n = name("{project}", &f);
         assert!(!n.contains('/') && !n.starts_with('.') && n.chars().count() <= LONGEST);
+        // Letters of more than one byte, with the take still behind them.
+        let f = Facts {
+            project: "音".repeat(300),
+            marker: "é".repeat(300),
+            ..facts()
+        };
+        let n = name("{project} - {marker} {take}", &f);
+        assert!(n.len() <= BYTES && n.ends_with(" 03"), "{n}");
         for bad in ["{what}", "{project", "", "   ", "{}"] {
             let e = Scheme::read(bad).unwrap_err().to_string();
             assert!(e.contains("fields") || e.contains("{take}"), "{e}");

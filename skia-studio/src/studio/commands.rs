@@ -584,6 +584,11 @@ fn files(r: &mut Rows) {
     r.add("file.export", &["Ctrl+E"], "Export master", "Render the song with the settings of the export page", Do(Export));
     r.add("file.export-options", &["Ctrl+Shift+E"], "Export and loudness options", "Choose range, format, loudness and tails, or measure the song", Call(Studio::open_mastering))
         .when(recording_or_live);
+    r.add("file.export-which", &[], "Choose what is exported", "One file of a range, the loop or the marked time, or a file for each part between markers", Call(Studio::export_which));
+    r.add("file.export-names", &[], "Names of exported files", "Make names from fields such as {project} and {take}, and see what comes of them", Call(Studio::names_ask))
+        .when(|a| a.filing().then_some(BUSY));
+    r.add("file.export-tags", &[], "Tags of exported files", "Title, artist, album and year of the song, and whether files say its tempo and key", Call(Studio::tags_ask))
+        .when(recording_or_live);
     r.add("file.exchange", &["Ctrl+Shift+F1"], "Import and export page", "Options for imported files, projects of other programs and MIDI", Call(Studio::open_exchange))
         .when(recording_or_live);
     r.add("file.export-dawproject", &[], "Export DAWproject", "Write the project in the format that many other DAWs open", Call(Studio::export_dawproject))

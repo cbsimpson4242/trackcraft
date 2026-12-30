@@ -89,6 +89,11 @@ pub fn write(
     if !info.author.is_empty() {
         meta.text("Artist", &info.author);
     }
+    for (name, text) in [("Album", &info.album), ("Year", &info.year)] {
+        if !text.is_empty() {
+            meta.text(name, text);
+        }
+    }
     if !info.comments.is_empty() {
         meta.text("Comment", &info.comments);
     }

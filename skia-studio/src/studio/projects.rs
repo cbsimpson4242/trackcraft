@@ -72,6 +72,8 @@ pub struct Settings {
     pub(super) record: record::Settings,
     /// How bounces are made, and where files and recordings go.
     pub(super) bounce: bounce::Settings,
+    /// Names and tags of exported files.
+    pub(super) export: mastering::Files,
     /// Folders with projects, once others than the usual one were chosen.
     pub(super) folders: Option<Vec<PathBuf>>,
     /// Projects at the top of the start page, and those off its list.

@@ -242,7 +242,7 @@ fn files_are_written_in_every_format_and_the_project_is_left_alone() -> Result<(
         // WAV, AIFF, AIFF-C, all of which hold the same.
         a.refresh_tools(740.);
         let k = row(&a, "Format");
-        a.bounce_tool(k, if n == 1 { -2 } else { 1 })?;
+        a.bounce_tool(k, if n == 1 { -4 } else { 1 })?;
     }
     assert_eq!((a.now.id, a.undo.len()), (id, 0));
     // A folder of one's own.

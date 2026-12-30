@@ -138,16 +138,43 @@ Click a route to go to the track, bus or device that wants it. A right click, or
 
 # page.export
 title: Export page
-see: page.bounce, page.exchange, page.session, page.audio-hardware
+see: guide.export-files, page.bounce, page.exchange, page.session, page.audio-hardware
 Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
 Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
+“Parts”, “File names” and “Tags” decide [guide.export-files|what becomes a file, what it is called and what it says about itself].
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
 - Stems are one file for every track, all of the same length, so that they line up in another program.
 - Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
 - A track with an [panel.track-ports|output of its own] is not part of the master. Stems put it into a folder of its own, named Direct outputs.
 - With hardware effects or instruments the song has to be [page.audio-hardware|played once in real time] first.
 ! file.export file.export-options
+
+# guide.export-files
+title: Names, parts and tags of exported files
+see: page.export, page.markers, page.project, page.exchange
+The last controls of the [page.export|export page] say what becomes a file of its own, what files are called, and what they say about themselves.
+## Parts
+“Parts”, or <file.export-which>, chooses what of the song is exported.
+- “Page range” is the start and the end on the page. Changing one of them comes back to it.
+- “Loop” is the part that repeats while the song plays, or all of it if no part is set. “Marked time” is what is marked in the arranger. Stems and “Analyze only” follow these two as well.
+- “Between markers” writes a file from each marker to the next, and one for what lies before the first. “Named markers” writes only what a marker with a name begins; the next marker ends it, whether it has a name or not. The song is played once for all of them, so one file goes on exactly where the one before it stops. Stems and “Analyze only” keep to the page range.
+The effect tail belongs to a file that reaches the end of the song. “Normalize” measures each file by itself, so quiet parts are raised more than loud ones. Leave it off for parts that are to be played one after the other.
+All files of an export appear together once they are complete. If one cannot be written, there are none.
+## Names
+“File names”, or <file.export-names>, opens a form with a text for files and one for stems. Words in braces are fields, and what they stand for is filled in for each file:
+- {project} is the name of the project, {date} the day of today and {take} the first number that is free in the folder.
+- {marker} is the name of the marker that a part begins at, and {number} counts the parts. For stems {number} is the number of the track, and buses have a B in front of it.
+- {track} is the name of a track or bus, and {stem} the outermost folder that a track lies in. Both are for stems.
+- {depth} is the bit depth or the quality, and {rate} the sample rate.
+A field that has nothing to say is left out together with the dash or the space beside it. Characters that some disks refuse become an underscore, and very long names are cut.
+Below the texts you see the names that would come of them. One that is there already, or that two files would share, is marked, and such an export is refused before anything is written. {take} helps with the first and {marker}, {number} or {track} with the second. Stems get a new folder each time, which is called like a file, so {take} is always 01 in them.
+Without a text a file is called Studio with the time, parts have project, take, number and marker, and stems their number and track.
+## Tags
+“Tags”, or <file.export-tags>, has the title, the artist, the album and the year. They belong to the project, like the comment on the [page.project|project page], which goes into the files too. Where the title is empty the name of the project takes its place; if nothing at all is filled in, files have no tags. Parts and stems have their own name behind the title.
+“Tempo” and “Key” add what the song says about itself. Either is left out if it changes within the file, and only major and minor keys have a name that other programs understand. AAC and ALAC files have no place for a key and hold the tempo as a whole number; all other formats take everything.
+Bounces, exported clips and recordings of the master have no tags.
+! file.export-which file.export-names file.export-tags
 
 # page.new-tracks
 title: New tracks and their defaults

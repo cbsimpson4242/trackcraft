@@ -4,12 +4,16 @@
 use super::*;
 use crate::{
     audio::mastering::{
-        analyze, render, render_stems, Codecs, Dither, Format, Options, Progress, Quality, Report,
-        Spec, Stems,
+        analyze, parts::render_parts, ranges::Which, render_stems_as, Codecs, Dither, Format,
+        Options, Progress, Quality, Report, Spec, Stems,
     },
     bridge::Tool,
 };
 use std::sync::Arc;
+
+#[path = "mastering/files.rs"]
+mod files;
+pub(super) use files::Files;
 
 /// Name, LUFS target and true peak ceiling.
 const PRESETS: [(&str, i32, i32); 4] = [
@@ -28,8 +32,8 @@ struct Settings {
     bits: u16,
     /// For 16 and 24 bits.
     dither: [Dither; 2],
-    /// For MP3, Vorbis and Opus.
-    quality: [Quality; 3],
+    /// For MP3, Vorbis, Opus and AAC.
+    quality: [Quality; 4],
     tail: u32,
     normalize: bool,
     target: i32,
@@ -37,6 +41,7 @@ struct Settings {
     /// Unset ends follow the arrangement as it grows or shrinks.
     start: Option<u64>,
     end: Option<u64>,
+    which: Which,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -45,13 +50,19 @@ impl Default for Settings {
             rate: RATE,
             bits: 24,
             dither: [Dither::Tpdf, Dither::Off],
-            quality: [Quality::Kbps(320), Quality::Vbr(6), Quality::Kbps(160)],
+            quality: [
+                Quality::Kbps(320),
+                Quality::Vbr(6),
+                Quality::Kbps(160),
+                Quality::Kbps(256),
+            ],
             tail: 0,
             normalize: false,
             target: -14,
             ceiling: -1,
             start: None,
             end: None,
+            which: Which::Chosen,
         }
     }
 }
@@ -78,7 +89,7 @@ impl Settings {
         let family = |r: u32| r.is_multiple_of(11_025);
         *rates
             .iter()
-            .find(|r| family(**r) == family(self.rate))
+            .rfind(|r| family(**r) == family(self.rate))
             .unwrap_or(&rates[0])
     }
     fn bits(&self) -> u16 {
@@ -99,7 +110,7 @@ impl Settings {
     }
     /// Position in `quality` for lossy formats.
     fn lossy(&self) -> Option<usize> {
-        [Format::Mp3, Format::Vorbis, Format::Opus]
+        [Format::Mp3, Format::Vorbis, Format::Opus, Format::Aac]
             .iter()
             .position(|f| *f == self.format)
     }
@@ -168,6 +179,8 @@ pub(super) enum Work {
 }
 enum Done {
     Report(Report),
+    /// Several files of one export.
+    Parts(Vec<Report>),
     Stems(Stems),
 }
 struct Worker {
@@ -178,6 +191,7 @@ struct Worker {
     path: Option<PathBuf>,
     id: u64,
     settings: Settings,
+    range: Option<(u64, u64)>,
     /// The last progress shown, so that newer messages are left alone.
     status: String,
 }
@@ -185,6 +199,8 @@ struct Measured {
     report: Report,
     id: u64,
     settings: Settings,
+    /// The loop and the marked time change without the settings.
+    range: Option<(u64, u64)>,
 }
 #[derive(Default)]
 pub(super) struct Editor {
@@ -251,8 +267,10 @@ impl Studio {
     pub(super) fn mastering_spec(&self) -> Spec {
         self.mastering.settings.spec()
     }
-    pub(super) fn mastering_options(&self) -> Result<Options> {
-        self.mastering.settings.options(self.now.session.end())
+    /// Whether an export now would measure the same.
+    fn mastering_fresh(&self, l: &Measured) -> bool {
+        let same = || self.mastering_options().is_ok_and(|o| o.range == l.range);
+        l.id == self.now.id && l.settings == self.mastering.settings && same()
     }
     pub(super) fn mastering_tools(&self) -> Vec<Tool> {
         let m = &self.mastering;
@@ -264,10 +282,7 @@ impl Studio {
             let value = progress.clone().filter(|_| on);
             tool("Export", label, value.unwrap_or(idle.into()), on)
         };
-        let fresh = m
-            .last
-            .as_ref()
-            .is_some_and(|l| l.id == self.now.id && l.settings == *s);
+        let fresh = m.last.as_ref().is_some_and(|l| self.mastering_fresh(l));
         let results = if m.last.is_some() && !fresh {
             "Results (outdated)"
         } else {
@@ -283,7 +298,10 @@ impl Studio {
                 fresh,
             )
         };
-        let whole = s.start.is_none() && s.end.is_none();
+        // The range counts for stems and the analysis of several parts.
+        let here = s.which == Which::Chosen || s.which.several();
+        let whole = here && s.start.is_none() && s.end.is_none();
+        let rings_out = self.export_rings_out();
         let name = s.format.name();
         vec![
             run("Export master", Work::Master, "Ctrl E"),
@@ -362,13 +380,13 @@ impl Studio {
                 "Range",
                 "Start at cursor",
                 clock(s.start.unwrap_or(0)),
-                s.start.is_some(),
+                here && s.start.is_some(),
             ),
             tool(
                 "Range",
                 "End at cursor",
                 clock(s.end.unwrap_or(len).min(len)),
-                s.end.is_some(),
+                here && s.end.is_some(),
             ),
             tool("Range", "Selected clip", "Use", false),
             tool(
@@ -380,12 +398,12 @@ impl Studio {
             tool(
                 "Range",
                 "Effect tail",
-                if s.rings_out(len) {
+                if rings_out {
                     format!("{} s", s.tail)
                 } else {
                     "Song end only".into()
                 },
-                s.tail > 0 && s.rings_out(len),
+                s.tail > 0 && rings_out,
             ),
             result("Integrated", |r| level(r.integrated, "LUFS")),
             result("True peak", |r| level(r.peak, "dBTP")),
@@ -394,6 +412,9 @@ impl Studio {
                 format!("{:+.1} dB / {}", r.gain, r.clipped)
             }),
         ]
+        .into_iter()
+        .chain(self.export_tools())
+        .collect()
     }
     pub(super) fn mastering_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let len = self.now.session.end();
@@ -418,7 +439,7 @@ impl Studio {
                     .last
                     .as_ref()
                     .context("Choose Analyze only or Export master first")?;
-                let old = l.id != self.now.id || l.settings != self.mastering.settings;
+                let old = !self.mastering_fresh(l);
                 self.status = format!(
                     "{}{}",
                     if old { "Outdated • " } else { "" },
@@ -426,8 +447,10 @@ impl Studio {
                 );
                 return Ok(());
             }
+            21.. => return self.export_tool(k - 21, d),
             _ => {}
         }
+        let rings_out = self.export_rings_out();
         // Edit a copy so a refused change leaves the settings alone.
         let mut s = self.mastering.settings;
         let name = s.format.name();
@@ -449,7 +472,7 @@ impl Studio {
             7 => {
                 let i = s
                     .depth()
-                    .context("Dither is for 16-bit and 24-bit WAV, FLAC or AIFF")?;
+                    .context("Dither is for 16-bit and 24-bit WAV, FLAC, AIFF or ALAC")?;
                 s.dither[i] = cycle(&Dither::ALL, s.dither[i], d);
             }
             8 => s.normalize = !s.normalize,
@@ -501,7 +524,7 @@ impl Studio {
             }
             16 => {
                 ensure!(
-                    s.rings_out(len),
+                    rings_out,
                     "The tail needs a range that reaches the song end"
                 );
                 s.tail = (s.tail as i32 + d).clamp(0, 30) as u32;
@@ -509,6 +532,8 @@ impl Studio {
             _ => anyhow::bail!("Unknown mastering control"),
         }
         if matches!(k, 12..=15) {
+            // Choosing a range here is choosing to export it.
+            s.which = Which::Chosen;
             let (start, end) = s.range(len)?;
             self.status = format!("Master range {} to {}", clock(start), clock(end));
         }
@@ -520,8 +545,13 @@ impl Studio {
     }
     /// Seconds that an export goes on behind the end.
     pub(super) fn mastering_tail(&self) -> Result<u32> {
-        let end = self.now.session.end();
-        Ok(self.mastering.settings.options(end)?.tail)
+        let page = self.mastering_options().map(|o| o.tail);
+        let s = &self.mastering.settings;
+        match s.which.several() {
+            // The last part ends with the song, whatever the page has.
+            true => Ok(page.unwrap_or(0).max(s.tail)),
+            false => page,
+        }
     }
     pub(super) fn mastering_start(&mut self, work: Work) -> Result<()> {
         ensure!(
@@ -530,17 +560,34 @@ impl Studio {
         );
         ensure!(!self.busy(), "Wait for the current file to finish");
         self.hosted_flush();
-        // Refuse impossible settings before making folders or names.
-        self.mastering.settings.options(self.now.session.end())?;
-        let path = output_path(match work {
-            Work::Stems => "stems",
-            _ => self.mastering.settings.format.extension(),
-        })?;
-        self.mastering_launch(work, path)
+        let paths = self.export_targets(work)?;
+        self.mastering_launch(work, paths)
     }
-    fn mastering_launch(&mut self, work: Work, path: PathBuf) -> Result<()> {
+    fn mastering_launch(&mut self, work: Work, paths: Vec<PathBuf>) -> Result<()> {
         let settings = self.mastering.settings;
-        let options = settings.options(self.now.session.end())?;
+        let mut options = match work {
+            // Each part has a range and a tail of its own.
+            Work::Master => Settings {
+                start: None,
+                end: None,
+                ..settings
+            }
+            .options(self.now.session.end())?,
+            _ => self.mastering_options()?,
+        };
+        let path = paths.first().context("There is nothing to export")?.clone();
+        let parts = match work {
+            Work::Master => self.export_parts_to(paths)?,
+            _ => vec![],
+        };
+        if let Some(tail) = parts.iter().map(|p| p.tail).max() {
+            options.tail = tail;
+        }
+        let range = self.mastering_options().ok().and_then(|o| o.range);
+        let labels = match work {
+            Work::Stems => self.stem_labels()?,
+            _ => Default::default(),
+        };
         let print = self.printed()?;
         ensure!(
             print.is_none() || options.tail <= self.printed_tail(),
@@ -552,8 +599,17 @@ impl Studio {
         let (out, shared) = (path.clone(), progress.clone());
         let export = move || {
             Ok(match work {
-                Work::Master => Done::Report(render(&session, &out, options, &shared)?),
-                Work::Stems => Done::Stems(render_stems(&session, &out, options, &shared)?),
+                Work::Master => {
+                    let mut all = render_parts(&session, &parts, options, &shared)?;
+                    match all.len() {
+                        1 => Done::Report(all.remove(0)),
+                        _ => Done::Parts(all),
+                    }
+                }
+                Work::Stems => {
+                    let made = render_stems_as(&session, &out, options, &labels, &shared)?;
+                    Done::Stems(made)
+                }
                 Work::Analyze => {
                     let scratch = out.parent().unwrap_or(Path::new("."));
                     Done::Report(analyze(&session, scratch, options, &shared)?)
@@ -568,6 +624,7 @@ impl Studio {
             path: (work != Work::Analyze).then_some(path),
             id: self.now.id,
             settings,
+            range,
             status: String::new(),
         });
         self.status = String::new();
@@ -638,6 +695,16 @@ impl Studio {
             Done::Report(r) => {
                 format!("{} • {}", exported("", spec, r.clipped, &name), summary(r))
             }
+            Done::Parts(all) => {
+                let clipped = all.iter().map(|r| r.clipped).sum();
+                let loudest = all.iter().map(|r| r.integrated).fold(f64::MIN, f64::max);
+                format!(
+                    "{} and {} more • Loudest {}",
+                    exported(&format!("{} files • ", all.len()), spec, clipped, &name),
+                    all.len() - 1,
+                    level(loudest, "LUFS")
+                )
+            }
             Done::Stems(s) => format!(
                 "{} • {} • Loudest {} at {}{}",
                 exported(&format!("{} stems • ", s.files), spec, s.clipped, &name),
@@ -656,6 +723,7 @@ impl Studio {
                 report,
                 id: w.id,
                 settings: w.settings,
+                range: w.range,
             });
         }
         Ok(())
@@ -682,15 +750,15 @@ mod tests {
         let mut a = Studio::new(None)?;
         let len = a.now.session.end();
         let tools = a.mastering_tools();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 24);
         let groups = tools.chunk_by(|a, b| a.group == b.group);
         let sizes: Vec<_> = groups.map(<[Tool]>::len).collect();
-        assert_eq!(sizes, [4, 4, 4, 5, 4]);
+        assert_eq!(sizes, [4, 4, 4, 5, 4, 3]);
         let o = a.mastering.settings.options(len)?;
         assert_eq!((o.spec.format, o.spec.bits), (Format::Wav, 24));
         assert_eq!((o.spec.rate, o.spec.dither), (48_000, Dither::Off));
         assert_eq!((o.tail, o.target, o.range), (0, None, None));
-        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(21, 1).is_err());
+        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(24, 1).is_err());
 
         a.mastering_tool(6, 1)?;
         a.mastering_tool(16, 99)?;
@@ -773,6 +841,27 @@ mod tests {
             (value(&a, 4), value(&a, 6)),
             ("AIFF-C".into(), "32-bit float".into())
         );
+        // Two that another program writes. Only the second keeps every sample.
+        a.mastering_tool(4, 1)?;
+        assert_eq!(
+            (value(&a, 4), value(&a, 5), value(&a, 6), value(&a, 7)),
+            (
+                "AAC".into(),
+                "88.2 kHz".into(),
+                "256 kbps".into(),
+                "Not needed".into()
+            )
+        );
+        assert!(a.status.contains("96 kHz only, not 176.4 kHz"));
+        a.mastering_tool(6, 1)?;
+        assert_eq!(value(&a, 6), "320 kbps");
+        assert!(a.mastering_tool(7, 1).is_err());
+        a.mastering_tool(4, 1)?;
+        assert_eq!(
+            (value(&a, 4), value(&a, 6)),
+            ("ALAC".into(), "24-bit".into())
+        );
+        assert!(a.status.contains("no 32-bit float"), "{}", a.status);
         // Nothing was lost on the way round.
         a.mastering_tool(4, 1)?;
         assert_eq!(value(&a, 5), "176.4 kHz");
@@ -845,14 +934,14 @@ mod tests {
         a.mastering_tool(4, 1)?;
         a.mastering_tool(9, 1)?;
         let file = dir.path().join("a.flac");
-        a.mastering_launch(Work::Master, file.clone())?;
+        a.mastering_launch(Work::Master, vec![file.clone()])?;
         assert!(a.status.starts_with("Master FLAC 24-bit 44.1 kHz"));
         finish(&mut a)?;
         assert!(a.status.starts_with("Exported") && a.status.contains("0:02.0"));
         assert!(std::fs::read(&file)?.starts_with(b"fLaC"));
         assert_eq!(a.mastering.last.as_ref().unwrap().report.frames, 88_200);
         let folder = dir.path().join("a.stems");
-        a.mastering_launch(Work::Stems, folder.clone())?;
+        a.mastering_launch(Work::Stems, vec![folder.clone()])?;
         // A message from elsewhere is not overwritten by progress.
         a.status = "Something else".into();
         a.mastering_progress();
@@ -874,7 +963,7 @@ mod tests {
             c.start += c.len * i;
             a.now.session.tracks[0].lane.clips.push(c);
         }
-        a.mastering_launch(Work::Master, dir.path().join("long.wav"))?;
+        a.mastering_launch(Work::Master, vec![dir.path().join("long.wav")])?;
         let tools = a.mastering_tools();
         assert!(tools[0].active && tools[0].value.ends_with('%'));
         assert_eq!(
@@ -901,7 +990,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         a.cursor = 48_000;
         a.mastering_tool(13, 1)?;
-        a.mastering_launch(Work::Master, dir.path().join("clean.wav"))?;
+        a.mastering_launch(Work::Master, vec![dir.path().join("clean.wav")])?;
         finish(&mut a)?;
         let start = "Exported WAV 24-bit 48 kHz • ";
         let folder = "~/Music/TrackCraft/Skia/";
@@ -909,7 +998,7 @@ mod tests {
         assert!(a.status.starts_with(&want), "{}", a.status);
         a.now.session.master = 8.;
         for (work, name) in [(Work::Master, "hot.wav"), (Work::Stems, "hot.stems")] {
-            a.mastering_launch(work, dir.path().join(name))?;
+            a.mastering_launch(work, vec![dir.path().join(name)])?;
             finish(&mut a)?;
             let clipped = " samples clipped • ";
             let at = a
@@ -921,7 +1010,7 @@ mod tests {
         }
         // Floating point keeps what is over.
         a.mastering_tool(6, 1)?;
-        a.mastering_launch(Work::Master, dir.path().join("float.wav"))?;
+        a.mastering_launch(Work::Master, vec![dir.path().join("float.wav")])?;
         finish(&mut a)?;
         assert!(a.status.contains("32-bit 48 kHz") && a.status.contains("over 0 dBFS"));
         Ok(())
@@ -950,7 +1039,7 @@ mod tests {
         a.cursor = 96000;
         a.mastering_tool(13, 1)?;
         assert!(a.mastering_tool(17, 1).is_err());
-        a.mastering_launch(Work::Analyze, dir.path().join("unused.wav"))?;
+        a.mastering_launch(Work::Analyze, vec![dir.path().join("unused.wav")])?;
         assert!(a.mastering_busy() && a.mastering_tool(2, 1).is_err());
         finish(&mut a)?;
         assert!(a.status.starts_with("Analyzed"));

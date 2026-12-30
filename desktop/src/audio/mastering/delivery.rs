@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a finished file holds: format, rate, depth, dither and the encoders.
 //! Loudness and peaks are taken from the samples that were delivered.
-use super::{super::*, aiff, flac, Progress, Stage};
+use super::{super::*, aiff, flac, packed, tags::Tags, Progress, Stage};
 use std::{fmt, io::Seek, io::SeekFrom, io::Write, process::Command, process::Stdio};
 use trackcraft_native::{
     dsp::Meter,
-    media::{DecodeSpec, Decoder, EncodeOptions, Encoder, FrameSource},
+    media::{DecodeSpec, Decoder, Encoder, FrameSource},
     util,
 };
 
@@ -20,6 +20,9 @@ pub enum Format {
     Aiff,
     /// AIFF-C, for floating point.
     Aifc,
+    /// Lossy and lossless coding in an MP4 file.
+    Aac,
+    Alac,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
@@ -49,7 +52,7 @@ impl Dither {
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 use Quality::{Kbps, Vbr};
 impl Format {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Wav,
         Self::Flac,
         Self::Mp3,
@@ -57,6 +60,8 @@ impl Format {
         Self::Opus,
         Self::Aiff,
         Self::Aifc,
+        Self::Aac,
+        Self::Alac,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -67,6 +72,8 @@ impl Format {
             Self::Opus => "Opus",
             Self::Aiff => "AIFF",
             Self::Aifc => "AIFF-C",
+            Self::Aac => "AAC",
+            Self::Alac => "ALAC",
         }
     }
     pub fn extension(self) -> &'static str {
@@ -78,6 +85,7 @@ impl Format {
             Self::Opus => "opus",
             Self::Aiff => "aiff",
             Self::Aifc => "aifc",
+            Self::Aac | Self::Alac => "m4a",
         }
     }
     /// Rates the format itself can hold.
@@ -85,6 +93,7 @@ impl Format {
         match self {
             Self::Mp3 => &RATES[..2],
             Self::Opus => &RATES[1..2],
+            Self::Aac => &RATES[..4],
             _ => &RATES,
         }
     }
@@ -92,7 +101,7 @@ impl Format {
     pub fn depths(self) -> &'static [u16] {
         match self {
             Self::Wav | Self::Aiff => &[16, 24, 32],
-            Self::Flac => &[16, 24],
+            Self::Flac | Self::Alac => &[16, 24],
             Self::Aifc => &[32],
             _ => &[],
         }
@@ -101,6 +110,7 @@ impl Format {
         match self {
             Self::Mp3 => &[Kbps(128), Kbps(192), Kbps(256), Kbps(320), Vbr(2), Vbr(0)],
             Self::Vorbis => &[Vbr(3), Vbr(5), Vbr(6), Vbr(8), Vbr(10)],
+            Self::Aac => packed::AAC,
             Self::Opus => &[Kbps(96), Kbps(128), Kbps(160), Kbps(192), Kbps(256)],
             _ => &[],
         }
@@ -117,10 +127,16 @@ impl Format {
             Self::Mp3 => Some("libmp3lame"),
             Self::Vorbis => Some("libvorbis"),
             Self::Opus => Some("libopus"),
+            Self::Aac => Some("aac"),
+            Self::Alac => Some("alac"),
             _ => None,
         }
     }
     pub fn lossy(self) -> bool {
+        matches!(self, Self::Mp3 | Self::Vorbis | Self::Opus | Self::Aac)
+    }
+    /// Another program writes the file.
+    pub fn packed(self) -> bool {
         self.encoder().is_some()
     }
 }
@@ -134,7 +150,7 @@ impl Codecs {
     }
     /// Look only when a format depends on the answer.
     pub(in crate::audio) fn needed(format: Format) -> Self {
-        if format.lossy() {
+        if format.packed() {
             Self::find()
         } else {
             Self(Ok(vec![]))
@@ -247,6 +263,8 @@ struct Wav<W: Write + Seek> {
     out: W,
     frame: u32,
     bytes: u64,
+    /// Chunks to follow the audio.
+    more: Vec<u8>,
 }
 impl<W: Write + Seek> Wav<W> {
     fn new(mut out: W, rate: u32, bits: u16) -> Result<Self> {
@@ -266,6 +284,7 @@ impl<W: Write + Seek> Wav<W> {
             out,
             frame,
             bytes: 0,
+            more: vec![],
         })
     }
     fn write(&mut self, raw: &[u8]) -> Result<()> {
@@ -274,7 +293,8 @@ impl<W: Write + Seek> Wav<W> {
         Ok(())
     }
     fn finish(mut self) -> Result<W> {
-        let riff = self.bytes + 72;
+        self.out.write_all(&self.more)?;
+        let riff = self.bytes + 72 + self.more.len() as u64;
         let mut patch = |at: u64, bytes: &[u8]| -> Result<()> {
             self.out.seek(SeekFrom::Start(at))?;
             Ok(self.out.write_all(bytes)?)
@@ -414,6 +434,10 @@ pub struct Printer {
 impl Printer {
     /// Write to a file that already exists and belongs to this export.
     pub fn new(path: Option<&Path>, spec: Spec, seed: u64) -> Result<Self> {
+        Self::tagged(path, spec, seed, &Tags::default())
+    }
+    /// The same with what the file says about itself.
+    pub fn tagged(path: Option<&Path>, spec: Spec, seed: u64, tags: &Tags) -> Result<Self> {
         spec.check()?;
         let open = |path: &Path| -> Result<Out> {
             let file = File::options()
@@ -425,31 +449,33 @@ impl Printer {
         };
         let sink = match (path, spec.format) {
             (None, f) => {
-                ensure!(!f.lossy(), "Measuring {} needs a file", f.name());
+                ensure!(!f.packed(), "Measuring {} needs a file", f.name());
                 Sink::None
             }
-            (Some(p), Format::Wav) => Sink::Wav(Wav::new(open(p)?, spec.rate, spec.bits)?),
+            (Some(p), Format::Wav) => Sink::Wav(Wav {
+                more: tags.wav(),
+                ..Wav::new(open(p)?, spec.rate, spec.bits)?
+            }),
             (Some(p), Format::Aiff | Format::Aifc) => {
                 let float = spec.float();
-                Sink::Aiff(aiff::Writer::new(open(p)?, spec.rate, spec.bits, float)?)
+                let mut aiff = aiff::Writer::new(open(p)?, spec.rate, spec.bits, float)?;
+                aiff.more = tags.aiff();
+                Sink::Aiff(aiff)
             }
             (Some(p), Format::Flac) => {
-                Sink::Flac(Box::new(flac::Writer::new(open(p)?, spec.rate, spec.bits)?))
+                let more = match tags.is_empty() {
+                    true => vec![],
+                    false => tags.comments(),
+                };
+                let flac = flac::Writer::tagged(open(p)?, spec.rate, spec.bits, more)?;
+                Sink::Flac(Box::new(flac))
             }
             (Some(p), f) => {
                 let log = tempfile::NamedTempFile::new()?;
                 // Only the extension picks the container. The path itself is
                 // passed whole, behind FFmpeg's `file:` prefix.
                 let kind = PathBuf::from("out").with_extension(f.extension());
-                let (kbps, quality) = match spec.quality {
-                    Kbps(n) => (Some(n), None),
-                    Vbr(n) => (None, Some(n.to_string())),
-                };
-                let options = EncodeOptions {
-                    bits: 24,
-                    mp3_bitrate: kbps,
-                    quality,
-                };
+                let options = packed::options(&spec, tags);
                 let to = Some(log.path().to_owned());
                 Sink::Codec {
                     encoder: Encoder::start(&kind, p, spec.rate, 2, &options, to)?,
@@ -500,6 +526,12 @@ impl Printer {
             }
             Sink::Flac(flac) => flac.write(&self.ints)?,
             Sink::Aiff(aiff) => aiff.ints(&self.ints)?,
+            Sink::Codec { encoder, .. } => {
+                // Every step is a number that floating point has.
+                let step = 1. / self.round.scale as f32;
+                let pcm: Vec<f32> = self.ints.iter().map(|v| *v as f32 * step).collect();
+                encoder.write(&pcm)?;
+            }
             _ => {}
         }
         let step = 1. / self.round.scale as f32;
@@ -522,7 +554,11 @@ impl Printer {
                 encoder.finish()?;
                 drop(log);
                 File::open(&path)?.sync_all()?;
-                return measure(&path, self.spec, self.frames, progress);
+                let mut level = measure(&path, self.spec, self.frames, progress)?;
+                if !self.spec.float() {
+                    level.clipped = self.round.clipped;
+                }
+                return Ok(level);
             }
         }
         let mut level = level(&mut self.meter, self.frames);
