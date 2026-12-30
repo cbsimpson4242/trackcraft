@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Prepare a build
+description: System packages, the pinned Rust toolchain and the build cache of one job
+inputs:
+  cache:
+    description: Name of this job's build cache; empty for a job that builds nothing
+    default: ''
+  target:
+    description: The crate whose build output is cached
+    default: ''
+runs:
+  using: composite
+  steps:
+    # Tests that measure speed depend on it.
+    - name: The machine
+      shell: bash
+      run: |
+        lscpu | grep -E '^(Model name|CPU\(s\)|Flags)' | cut -c1-900
+        free -g
+        ldd --version | head -1
+    # zip, unzip and gzip are here because some tests pass without testing
+    # anything when these programs are missing. A stalled download is given up
+    # and tried again; the installation itself is never cut off.
+    - name: Install system packages
+      shell: bash
+      run: |
+        packages="xvfb xauth xdotool ffmpeg libsdl2-dev libasound2-dev libgl-dev libegl-dev libgl1-mesa-dri
+          libfontconfig1-dev libfreetype-dev fonts-dejavu-core ladspa-sdk pkg-config clang zip unzip gzip"
+        apt() { sudo DEBIAN_FRONTEND=noninteractive "$@" -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20; }
+        for try in 1 2 3 4; do
+          if apt timeout 60 apt-get update &&
+            apt timeout 120 apt-get install -y --no-install-recommends --download-only $packages > /dev/null; then
+            break
+          fi
+          echo "::warning::Packages could not be downloaded, try $try"
+        done
+        apt apt-get install -y --no-install-recommends $packages > /dev/null
+    - name: Restore the build cache
+      if: inputs.cache != ''
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ inputs.target }}/target
+        key: ${{ inputs.cache }}-${{ runner.os }}-rust-${{ env.RUST_VERSION }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.target), format('{0}/Cargo.toml', inputs.target)) }}
+    - name: Install Rust ${{ env.RUST_VERSION }}
+      if: inputs.cache != ''
+      shell: bash
+      run: |
+        rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
+        rustup default "$RUST_VERSION"
+        rustc -Vv
+        cargo clippy --version
