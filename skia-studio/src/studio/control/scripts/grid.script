@@ -1,9 +1,9 @@
-# Sixty-four pads in eight rows: clips, notes in a scale, or drums. A row of
-# eight buttons above changes between them, and a column on the right launches
-# scenes.
+# Sixty-four pads in eight rows: clips, notes in a scale, the steps of a clip,
+# or drums. A row of eight buttons above changes between them, and a column on
+# the right launches scenes. The button for notes goes on to the steps, and back.
 
 name "Grid of 64 pads"
-about "Launches clips, plays notes in a scale, or plays the drum machine, with colors for all of it"
+about "Launches clips, plays notes in a scale, writes notes into a clip step by step, or plays the drum machine, with colors for all of it"
 
 setting numbering = "Rows of ten" of "Rows of ten", "In a row" "Numbers of the pads"
 setting first = 36 from 0 to 64 "First pad, if in a row"
@@ -75,14 +75,22 @@ light to_drums colors shades
 light stop_key colors shades
 
 show to_clips = choose(mode_name() == "clips", "white", "dim")
-show to_notes = choose(mode_name() == "keys_played", "white", "dim")
+show to_notes = choose(mode_name() == "keys_played", "white", choose(mode_name() == "steps_written", "cyan", "dim"))
 show to_drums = choose(mode_name() == "drums_played", "white", choose(drums.ready, "dim", "off"))
 show stop_key = "red"
 on to_clips pressed(v)
   enter clips
 end
 on to_notes pressed(v)
-  enter keys_played
+  if mode_name() == "keys_played" and steps.ready
+    steps.width = 8
+    steps.height = 8
+    steps.scale = layout == "Only the scale"
+    program.message = "Pads are steps of " + choose(steps.clip == none, "a new clip", steps.clip)
+    enter steps_written
+  else
+    enter keys_played
+  end
 end
 on to_drums pressed(v)
   enter drums_played
@@ -207,6 +215,47 @@ on mode keys_played left
   for n = 1 to 64
     let_go(n)
   end
+end
+
+# ------------------------------------------------------------------- steps
+
+# Eight steps from left to right and eight keys from the bottom up, of the clip
+# that the note editor is on. A pad puts a note there or takes it away. The
+# buttons go to other steps and by an octave.
+function step_light(x, y)
+  let state = steps.cell[x][y].state
+  if state == none
+    return "off"
+  elif state == "start"
+    return choose(steps.playing == x, "white", "green")
+  elif steps.playing == x
+    return "yellow"
+  elif state == "held"
+    return "mint"
+  elif steps.row[y].key % 12 == root_now()
+    return "violet"
+  end
+  return "dim"
+end
+mode steps_written
+  bind square[i] to steps.cell[column(i)][9 - row(i)].press
+  show square[i] = step_light(column(i), 9 - row(i))
+  on up_key pressed(v)
+    steps.move(0, 12)
+  end
+  on down_key pressed(v)
+    steps.move(0, -12)
+  end
+  on left_key pressed(v)
+    steps.move(-8, 0)
+  end
+  on right_key pressed(v)
+    steps.move(8, 0)
+  end
+  show up_key = choose(steps.key < 116, "white", "off")
+  show down_key = choose(steps.key > 0, "white", "off")
+  show left_key = choose(steps.first > 1, "white", "off")
+  show right_key = choose(steps.first + 8 <= steps.count, "white", "off")
 end
 
 # ------------------------------------------------------------------- drums

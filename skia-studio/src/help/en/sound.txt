@@ -228,6 +228,7 @@ see: page.controllers, page.remotes, page.automation
 All controls that have been learned, one by one: which message, from which port, and what it moves.
 “Lowest” and “Highest” limit how far the control goes, and “Invert” turns it around. “Takeover” says what happens when the knob on the device stands somewhere else than the setting: jump to it, wait until the knob passes it, or let both approach each other.
 A mapping can follow the selected track, or always belong to one. It is kept in the project, for every project, or with the profile of the port.
+A [page.stations|script] can have user knobs, which belong to no device. They are learned like a knob of a device: choose what to learn, then turn one. Here they are listed as controllers of a port called User knobs.
 ! go.mappings
 
 # page.remotes

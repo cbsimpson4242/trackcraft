@@ -22,8 +22,13 @@ pub mod external;
 pub mod mapping;
 #[path = "control/mcu.rs"]
 pub mod mcu;
+#[cfg(test)]
+#[path = "control/more_tests.rs"]
+mod more_tests;
 #[path = "control/net.rs"]
 pub mod net;
+#[path = "control/notice.rs"]
+pub mod notice;
 #[path = "control/pages.rs"]
 pub mod pages;
 #[cfg(test)]
@@ -58,6 +63,8 @@ pub mod surface;
 #[cfg(test)]
 #[path = "control/tests.rs"]
 mod tests;
+#[path = "control/user.rs"]
+pub mod user;
 #[path = "control/walk.rs"]
 pub mod walk;
 
@@ -134,6 +141,9 @@ pub struct Control {
     kinds_at: u64,
     /// A place on a page that waits for a control.
     catch: Option<remote::Catch>,
+    /// Knobs outside of any device, and a message on the screen.
+    user: user::Bank,
+    pub notice: notice::Notice,
     /// Addresses of settings, as scripts and the network name them.
     book: reach::Book,
     pub stations: stations::Stations,
@@ -172,6 +182,8 @@ impl Default for Control {
             kinds: Default::default(),
             kinds_at: 0,
             catch: None,
+            user: Default::default(),
+            notice: Default::default(),
             book: Default::default(),
             stations: Default::default(),
             net: Default::default(),
@@ -494,6 +506,7 @@ impl Studio {
         self.remote_listen();
         let far = self.net_tick();
         self.stations_tick();
+        self.control.notice.pass(Instant::now());
         self.surfaces_show();
         let played = self.stations_notes().into_iter().chain(far);
         notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
@@ -679,7 +692,7 @@ impl Studio {
     /// Bind the next control that moves to this.
     pub(super) fn control_learn_goal(&mut self, goal: Goal, label: String) -> Result<()> {
         ensure!(
-            self.control.ports.active(),
+            self.control.ports.active() || self.control.stations.busy(),
             "Choose a MIDI input on F4 or the MIDI ports page first"
         );
         self.status = format!("Move a controller for {label}");

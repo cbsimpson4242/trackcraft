@@ -320,6 +320,7 @@ impl Studio {
         self.control.ports.active()
             || self.control.stations.busy()
             || self.control.net.busy()
+            || self.notice().is_some()
             || self.midi.rebuild_at.is_some()
             || self.tempo.turned.is_some()
             || self.midi.inst.loading()

@@ -620,6 +620,8 @@ impl Studio {
     }
 }
 
+#[path = "clips/reach.rs"]
+mod reach;
 #[cfg(test)]
 #[path = "clips/speed.rs"]
 mod speed;

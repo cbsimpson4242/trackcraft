@@ -1371,6 +1371,18 @@ impl Studio {
         self.arrange.flag = Some(at);
         Ok(())
     }
+    /// The same with a name of its own, for controllers.
+    pub(super) fn flag_put(&mut self, name: &str) -> Result<()> {
+        ensure!(!self.holding(), "Let go of the pointer first");
+        self.flag_add()?;
+        let at = self.cursor;
+        let flag = self.now.session.cues.iter_mut().find(|f| f.frame == at);
+        if let Some(f) = flag.filter(|_| !name.is_empty()) {
+            // Still the one step to undo.
+            f.name = name.chars().take(80).collect();
+        }
+        Ok(())
+    }
     /// Go to the marker after the playhead, or the one before.
     pub fn flag_step(&mut self, d: i32) -> Result<()> {
         let at = self.cursor;

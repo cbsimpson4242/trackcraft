@@ -79,6 +79,11 @@ impl Studio {
             Ok(())
         })
     }
+    /// The same for controllers, which have no pointer to let go of.
+    pub(in crate::studio) fn key_put(&mut self, key: Option<ProjectKey>) -> Result<()> {
+        ensure!(!self.holding(), "Let go of the pointer first");
+        self.key_set(key)
+    }
     /// Begin a key at the playhead.
     fn key_begin(&mut self, key: Option<ProjectKey>) -> Result<()> {
         let at = self.cursor;

@@ -18,6 +18,8 @@ use crate::session::{control::Page, interchange, tempo};
 use audio::{instruments::Kind as Plays, routing::Side};
 use std::{fmt::Write as _, rc::Rc};
 
+#[path = "reach/more.rs"]
+mod more;
 #[path = "reach/remotes.rs"]
 mod remotes;
 
@@ -55,6 +57,10 @@ pub struct Cursor {
     stay: remote::Stay,
     pages: Option<Pages>,
     sight: Option<remotes::Sight>,
+    /// The window on the notes of a clip, and the address of the setting whose
+    /// automation curve is meant.
+    steps: more::Grid,
+    curve: String,
 }
 struct Pages {
     of: (u64, u64, usize, usize),
@@ -83,6 +89,8 @@ impl Default for Cursor {
             stay: Default::default(),
             pages: None,
             sight: None,
+            steps: Default::default(),
+            curve: String::new(),
         }
     }
 }
@@ -96,7 +104,9 @@ impl Cursor {
     }
     /// Another project is on show.
     pub fn moved_on(&mut self) {
+        self.steps.moved_on();
         *self = Self {
+            steps: std::mem::take(&mut self.steps),
             // Whoever holds a key there lets it go here.
             keys: std::mem::take(&mut self.keys),
             own: self.own,
@@ -288,7 +298,7 @@ impl Studio {
         let found = all.iter().find(|x| x.0 == rest)?;
         Some((owner, found.1.clone()))
     }
-    fn beat_of(&self, frame: u64) -> f64 {
+    pub(super) fn beat_of(&self, frame: u64) -> f64 {
         tempo::beat(&self.now.session.sections(), frame as f64)
     }
     fn frame_of(&self, beat: f64) -> u64 {
@@ -316,6 +326,8 @@ type Told<T> = std::result::Result<T, String>;
 enum Knob {
     Param(Owner, Param),
     Master,
+    /// One outside of any device.
+    User(usize),
 }
 fn number(v: &Value) -> Told<f64> {
     match v {
@@ -454,6 +466,7 @@ impl<'a> Reach<'a> {
                 })
             }
             Spot::Remote(_) => self.remote_knob(Self::nth(at, 0)?),
+            Spot::Mover(_) | Spot::User(_) => self.knob_more(spot, at)?,
             Spot::Bus(strip) => {
                 let Some(b) = s.routing.buses.get(Self::nth(at, 0)?) else {
                     return Ok(None);
@@ -480,6 +493,15 @@ impl<'a> Reach<'a> {
         })
     }
     fn read_knob(&mut self, knob: Knob, aspect: Aspect) -> Value {
+        if let Knob::User(n) = knob {
+            return match aspect {
+                Aspect::Value => self.a.user_value(n).into(),
+                Aspect::Text => self.a.user_text(n).into(),
+                Aspect::Name => self.a.user_name(n).into(),
+                Aspect::Steps => (self.a.user_steps(n) as usize).into(),
+                Aspect::Touch => false.into(),
+            };
+        }
         let Knob::Param(owner, param) = knob else {
             let m = self.a.now.session.master;
             return match aspect {
@@ -526,6 +548,7 @@ impl<'a> Reach<'a> {
         let ago = self.at.elapsed();
         match knob {
             Knob::Master => self.a.control_set(Aim::Master, v, ago),
+            Knob::User(n) => self.a.user_turn(n, v, ago, self.far),
             Knob::Param(owner, param) => {
                 let held = self
                     .c
@@ -565,6 +588,9 @@ impl<'a> Reach<'a> {
 
     /// How far the next number in the path of a place goes now.
     pub fn count(&self, p: &Place, at: &[Index]) -> usize {
+        if let Some(n) = self.count_more(p.spot, at) {
+            return n;
+        }
         let s = &self.a.now.session;
         match (p.spot, at.len()) {
             (Spot::Track(Of::Bank, _), 0) => self.c.size,
@@ -958,8 +984,8 @@ impl World for Reach<'_> {
             }
             return Ok(knob.map_or(Value::None, |k| self.read_knob(k, aspect)));
         }
-        if let Spot::Remote(what) = p.spot {
-            return Ok(self.read_remote(what));
+        if let Some(v) = self.read_more(p.spot, at) {
+            return v;
         }
         let a = &*self.a;
         let s = &a.now.session;
@@ -1188,6 +1214,9 @@ impl World for Reach<'_> {
             Kind::Number(low, high, _) => number(v)?.clamp(low, high),
             _ => 0.,
         };
+        if let Some(done) = self.write_more(p.spot, at, n, v) {
+            return done;
+        }
         let place = (n.round() as usize).saturating_sub(1);
         match p.spot {
             Spot::Playing => {
@@ -1433,9 +1462,9 @@ impl World for Reach<'_> {
         let word = *p.parts.last().expect("a path has parts");
         // Two of a kind differ by their last word.
         let way: i64 = if word.starts_with("previous") { -1 } else { 1 };
-        if let Spot::Remote(what) = p.spot {
-            self.do_remote(what, way, args);
-            return Ok(());
+        if let Some(done) = self.do_more(p.spot, at, args, way) {
+            self.c.settle(self.a);
+            return done;
         }
         let by = arg(0)?.round().clamp(-1e6, 1e6) as i64;
         let near =
