@@ -385,6 +385,13 @@ impl Studio {
     pub(super) fn tool_elsewhere(&self) -> Option<&'static str> {
         self.drawing().then_some(DRAWING)
     }
+    /// Why a tool that not every editor has cannot be chosen.
+    pub(super) fn tool_missing(&self, tool: Tool) -> Option<&'static str> {
+        let editor = self.tool_editor();
+        // The lanes share the tool of the arrangement.
+        let there = editor == Editor::Lane || Tool::of(editor).contains(&tool);
+        self.tool_elsewhere().or((!there).then_some(NOT_HERE))
+    }
     pub(super) fn tool_action(&mut self, part: Part) -> Result<()> {
         match part {
             Part::Pick(editor, tool) => self.tool_pick(editor, tool),
@@ -667,7 +674,7 @@ impl Studio {
         self.tools_used();
         let editor = self.tool_editor();
         let tool = self.tool_of(editor);
-        let tool = tool.context("Choose one of the five tools first   •   4 to 8")?;
+        let tool = tool.context("Choose one of the shared tools first   •   4 to 8, Audition or Spray")?;
         ensure!(
             editor != Editor::Lane || Tool::of(editor).contains(&tool),
             NOT_HERE

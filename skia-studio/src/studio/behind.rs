@@ -120,12 +120,14 @@ impl Want {
         (Arc::as_ptr(&self.media) as usize, self.depth, self.at)
     }
 }
+/// A page that was asked for, or why there is none.
+type Made = (Want, Result<Page>);
 #[derive(Default)]
 struct Shelf {
     pages: HashMap<Name, Kept>,
     wants: Vec<Want>,
     turn: u64,
-    job: Option<JoinHandle<Vec<(Want, Result<Page>)>>>,
+    job: Option<JoinHandle<Vec<Made>>>,
     /// Pictures that are still to be drawn with what has come.
     fresh: u8,
 }
@@ -351,9 +353,9 @@ impl Scene<'_> {
                 }
                 let a = run.partition_point(|s| s.1 <= c.start);
                 let b = run.partition_point(|s| s.0 < c.end());
-                for i in a..b.max(a) {
-                    let p = run[i].0.max(c.start) - c.start + c.offset;
-                    let q = run[i].1.min(c.end()) - c.start + c.offset;
+                for (i, s) in run.iter().enumerate().take(b).skip(a) {
+                    let p = s.0.max(c.start) - c.start + c.offset;
+                    let q = s.1.min(c.end()) - c.start + c.offset;
                     f(from + i, c, (p, q));
                 }
             }
@@ -376,7 +378,8 @@ impl Scene<'_> {
         let wide = spans.len();
         let mut out = vec![0; wide * keys.len()];
         let mut shelf = self.shelf.borrow_mut();
-        let mut open: Option<((u8, u64), Option<Arc<Page>>)> = None;
+        // The page at hand, and which one it is.
+        let mut open = ((u8::MAX, 0), None);
         self.each(spans, |i, c, (a, b)| {
             let (long, mid) = (b - a, (a + b) / 2);
             let mut depth = 0;
@@ -386,10 +389,10 @@ impl Scene<'_> {
             let mut add = |source: u64, shade: f32| {
                 let at = (source + hop(depth) / 2) / hop(depth);
                 let name = (depth, at / MOMENTS);
-                if open.as_ref().is_none_or(|o| o.0 != name) {
-                    open = Some((name, shelf.page(self.media, depth, name.1)));
+                if open.0 != name {
+                    open = (name, shelf.page(self.media, depth, name.1));
                 }
-                let Some((_, Some(page))) = &open else {
+                let Some(page) = &open.1 else {
                     return;
                 };
                 let all = &page[(at % MOMENTS) as usize];

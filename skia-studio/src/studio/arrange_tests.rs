@@ -318,9 +318,10 @@ fn marked_time_is_cut_pasted_rippled_and_looped() -> Result<()> {
 
     // Silence goes in and the rest moves back, on one track if so marked.
     see(&mut a);
+    // On the very edge of a clip Alt would stretch it, so this begins beside it.
     hold(&mut a, "Alt");
     let (from, to) = (at(&a, 2 * BAR, 0), at(&a, 3 * BAR, 1));
-    drag(&mut a, from, to)?;
+    drag(&mut a, (from.0 - 2., from.1), to)?;
     hold(&mut a, "");
     assert_eq!(a.arrange.lanes, Some(vec![0, 1]));
     keys(&mut a, "Insert")?;
