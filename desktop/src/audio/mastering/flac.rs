@@ -4,6 +4,7 @@
 //! Frames follow the streamable subset in RFC 9639. Every frame is decoded
 //! again before it is written, so a file is only finished when it holds
 //! exactly the samples it was given.
+use crate::audio::exact::Exact;
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     f64::consts::PI,
@@ -131,7 +132,7 @@ impl Md5 {
     pub(crate) fn new() -> Self {
         Self {
             state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
-            table: std::array::from_fn(|i| ((i as f64 + 1.).sin().abs() * 4294967296.) as u32),
+            table: std::array::from_fn(|i| ((i as f64 + 1.).xsin().abs() * 4294967296.) as u32),
             hold: Vec::with_capacity(64),
             len: 0,
         }
@@ -313,7 +314,7 @@ fn predictor(x: &[i64], bits: u32) -> Option<(Vec<i32>, u32)> {
             let edge = (i.min(n - 1 - i) as f64 + 0.5) / taper;
             *v as f64
                 * if edge < 1. {
-                    0.5 - 0.5 * (PI * edge).cos()
+                    0.5 - 0.5 * (PI * edge).xcos()
                 } else {
                     1.
                 }
@@ -347,7 +348,7 @@ fn predictor(x: &[i64], bits: u32) -> Option<(Vec<i32>, u32)> {
             break;
         }
         // Expected size of the residual and of the coefficients.
-        let each = (0.5 * (error / n as f64).log2() + 1.).max(1.);
+        let each = (0.5 * (error / n as f64).xlog2() + 1.).max(1.);
         let cost = each * n as f64 + (i as u32 + 1) as f64 * f64::from(bits + PRECISION);
         if cost < best.0 {
             best = (cost, a[..=i].to_vec());
@@ -358,7 +359,7 @@ fn predictor(x: &[i64], bits: u32) -> Option<(Vec<i32>, u32)> {
         return None;
     }
     let limit = (1 << (PRECISION - 1)) - 1;
-    let shift = (PRECISION as i32 - 2 - top.log2().floor() as i32).clamp(0, 15) as u32;
+    let shift = (PRECISION as i32 - 2 - top.xlog2().floor() as i32).clamp(0, 15) as u32;
     let mut carry = 0.;
     let coefs = best
         .1

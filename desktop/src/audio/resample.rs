@@ -13,6 +13,7 @@
 //!
 //! Tables are built by `new`. Nothing after that allocates, locks or fails.
 use super::Frame;
+use crate::audio::exact::Exact;
 
 /// Device rates that can be opened, lowest first.
 pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
@@ -98,7 +99,7 @@ impl Resampler {
                 let t = j as f64 + 1. - half - phase as f64 / up as f64;
                 let window = bessel(beta * (1. - (t / half).powi(2)).max(0.).sqrt()) / peak;
                 let x = std::f64::consts::PI * cutoff * t;
-                *h = window * if x == 0. { 1. } else { x.sin() / x };
+                *h = window * if x == 0. { 1. } else { x.xsin() / x };
             }
             // Every phase passes a constant level exactly.
             let sum: f64 = row.iter().sum();

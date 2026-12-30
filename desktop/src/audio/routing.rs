@@ -24,6 +24,7 @@ use super::{
     },
     sound, BLOCK,
 };
+use crate::audio::exact::Exact;
 use crate::session::{Bpm, Section, Session, RATE};
 use anyhow::{ensure, Context, Result};
 #[allow(unused_imports)] // Classic has no crossfader.
@@ -903,7 +904,7 @@ impl Node {
         let mut d = self.dynamics;
         let mut reduction = self.reduction;
         let mut worst = 0f32;
-        let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).exp();
+        let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).xexp();
         // Attack is the reaction to a key, so it opens a gate.
         let poles = |d: &Dynamics| match d.mode {
             Mode::Compress => (pole(d.attack_ms), pole(d.release_ms)),
@@ -931,13 +932,13 @@ impl Node {
                 }
             }
             let peak = f[0].abs().max(f[1].abs()).max(1e-6);
-            let target = d.target(20. * peak.log10());
+            let target = d.target(20. * peak.xlog10());
             reduction += (target - reduction) * if target > reduction { up } else { down };
             if reduction < 1e-6 {
                 reduction = 0.;
             }
             worst = worst.max(reduction);
-            *g = 10f32.powf(-reduction / 20.);
+            *g = 10f32.xpowf(-reduction / 20.);
         }
         self.reduction = reduction;
         self.worst = worst;
@@ -1663,7 +1664,7 @@ impl Default for Meters {
 }
 impl Meters {
     fn hold(cell: &AtomicU32, value: f32) {
-        let fall = (-(BLOCK as f32) / (RATE as f32 * 0.25)).exp();
+        let fall = (-(BLOCK as f32) / (RATE as f32 * 0.25)).xexp();
         let held = f32::from_bits(cell.load(Relaxed)) * fall;
         let next = if held < 1e-5 { value } else { value.max(held) };
         cell.store(next.to_bits(), Relaxed);

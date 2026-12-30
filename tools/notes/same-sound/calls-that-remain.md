@@ -1,29 +1,11 @@
 Calls of the system maths library that remain (desktop/src, native/src), file, why, line:function
 
-- desktop/src/audio/audition.rs (5, Heard): 30:powf, 53:ln_1p, 53:exp_m1, 133:powf, 168:sin
-- desktop/src/audio/automation.rs (10, Heard): 100:exp2, 254:log2, 255:log2, 595:ln, 595:ln, 596:cbrt, 614:powf, 655:log10, 3637:sin, 3705:powf
-- desktop/src/audio/click.rs (1, Heard): 56:sin
-- desktop/src/audio/handover.rs (1, Heard): 117:cos
 - desktop/src/audio/instruments/parts/draw.rs (1, Shown): 36:log2
 - desktop/src/audio/instruments/pictures.rs (1, Shown): 117:exp2
-- desktop/src/audio/io/wiring.rs (1, Heard): 72:powf
-- desktop/src/audio/levels.rs (3, Shown): 102:log10, 120:exp, 178:log10
 - desktop/src/audio/load.rs (1, Shown): 127:exp
-- desktop/src/audio/master.rs (1, Heard): 81:sin_cos
-- desktop/src/audio/mastering.rs (1, Heard): 261:powf
-- desktop/src/audio/mastering/flac.rs (4, Decided): 134:sin, 316:cos, 350:log2, 361:log2
 - desktop/src/audio/modular/tap.rs (3, Shown): 148:cos, 151:hypot, 151:log10
-- desktop/src/audio/modulation/kernel.rs (5, Heard): 46:exp_m1, 146:sin, 392:exp, 434:exp, 552:powf
-- desktop/src/audio/modulation/kernel/later.rs (9, Heard): 158:sin, 170:sin, 170:sin, 172:sin, 439:exp, 646:exp, 667:powf, 669:exp, 965:exp2
-- desktop/src/audio/modulation/sift.rs (1, Heard): 18:tan
-- desktop/src/audio/rate.rs (1, Heard): 90:sin
-- desktop/src/audio/resample.rs (1, Heard): 101:sin
-- desktop/src/audio/rig.rs (2, Heard): 313:powf, 603:powf
-- desktop/src/audio/rig/replace.rs (4, Heard): 109:exp, 110:exp, 118:powf, 171:log10
-- desktop/src/audio/routing.rs (4, Heard): 906:exp, 934:log10, 940:powf, 1666:exp
 - desktop/src/audio/sound/picture.rs (36, Shown): 69:powf, 84:tan, 89:hypot, 89:hypot, 89:log10, 128:sin, 175:tan, 177:tan, 179:hypot, 179:hypot, 179:log10, 196:tanh, 196:log10, 198:tan, 201:log10, 231:log2, 234:log10, 253:powf, 255:log10, 297:tanh, 302:log10, 338:log10, 357:log10, 403:tanh, 403:tanh, 427:exp, 429:exp, 449:exp2, 468:log10, 487:hypot, 487:log10, 721:sin_cos, 754:powf, 754:sin, 755:sin, 814:log10
 - desktop/src/audio/sound/view.rs (3, Shown): 62:exp, 63:powf, 103:log10
-- desktop/src/audio/steer.rs (1, Heard): 44:sin
 - desktop/src/session.rs (8, Decided): 702:exp, 702:sin, 703:exp, 706:sin, 706:exp, 710:sin, 713:exp, 719:exp
 - desktop/src/session/analysis.rs (15, Decided): 28:exp2, 31:log2, 132:sin_cos, 135:cos, 140:atan2, 140:hypot, 210:log2, 213:ln, 217:exp, 219:log2, 265:log10, 429:log2, 429:exp, 431:log2, 432:exp
 - desktop/src/session/decode/aiff.rs (1, Decided): 19:exp2

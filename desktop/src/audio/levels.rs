@@ -7,6 +7,7 @@ use super::{
     routing::{Router, MAX_BUSES},
     Frame, RATE,
 };
+use crate::audio::exact::Exact;
 use crate::session::MAX_TRACKS;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -99,7 +100,7 @@ fn lufs(energy: f64) -> f64 {
     if energy <= 0. {
         f64::NEG_INFINITY
     } else {
-        -0.691 + 10. * energy.log10()
+        -0.691 + 10. * energy.xlog10()
     }
 }
 fn square(samples: impl Iterator<Item = [f32; 2]>, n: usize) -> f32 {
@@ -117,7 +118,7 @@ impl Tap {
     }
     pub fn hear(&mut self, mixer: &BlockMixer, router: Option<&Router>, mix: &[Frame]) {
         let n = mix.len();
-        let k = 1. - (-(n as f32) / (RATE as f32 * WINDOW)).exp();
+        let k = 1. - (-(n as f32) / (RATE as f32 * WINDOW)).xexp();
         let follow = |cell: &AtomicU32, now: f32| {
             let old = f32::from_bits(cell.load(Relaxed));
             let next = old + (now - old) * k;
@@ -175,7 +176,7 @@ impl Tap {
         };
         let gate = mean(0).map_or(0, |l| (((l - 10. - FLOOR) * 10.).max(0.)) as usize);
         let whole = mean(gate.min(BINS - 1)).unwrap_or(f64::NEG_INFINITY);
-        let peak = 20. * self.meter.highest().max(1e-9).log10();
+        let peak = 20. * self.meter.highest().max(1e-9).xlog10();
         for (cell, v) in [
             (&self.out.short, short),
             (&self.out.integrated, whole),

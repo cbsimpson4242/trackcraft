@@ -17,6 +17,7 @@ use super::{
     routing::Stretch,
     Frame, BLOCK,
 };
+use crate::audio::exact::Exact;
 use crate::session::{control::Book, Session};
 use serde::{Deserialize, Serialize};
 
@@ -78,7 +79,7 @@ impl Law {
         }
         match self {
             Self::Power => {
-                let (b, a) = (at * std::f32::consts::FRAC_PI_2).sin_cos();
+                let (b, a) = (at * std::f32::consts::FRAC_PI_2).xsin_cos();
                 [a, b]
             }
             Self::Linear => [1. - at, at],

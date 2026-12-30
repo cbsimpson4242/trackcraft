@@ -8,6 +8,7 @@
 //! speakers, headphones, their levels, dim and mono. All of it is applied here,
 //! behind everything that an export, a stem or a recording of the master hears.
 use super::ports::{Jack, MOST};
+use crate::audio::exact::Exact;
 use serde::{Deserialize, Serialize};
 
 /// What a strand carries.
@@ -69,7 +70,7 @@ impl Monitor {
         // Exactly one when nothing is set, so the mix arrives bit for bit.
         match db {
             0. => 1.,
-            db => 10f32.powf(db / 20.),
+            db => 10f32.xpowf(db / 20.),
         }
     }
     fn sane(&mut self) {
