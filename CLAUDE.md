@@ -45,6 +45,10 @@ python3 -m unittest discover -s tools/tests
 - New pages go in `Inset` (`skia-studio/src/studio/windows.rs`) so each window remembers them. Controllable values go in `skia-studio/src/studio/control/places.rs`. Every new command is checked against `allowed` in `skia-studio/src/studio/control/net/host.rs`: nothing that opens, writes, deletes or loads files, and nothing that reconfigures hardware, is reachable from the network.
 - A new device changes every randomly built test song; follow how the last added devices handled that and say what you did.
 - Wrap-around ("Comes round") belongs to a modulation route, never to automation. A patch module with an unwired pitch input runs per voice.
+- The trim of a stem type is a setting of the project (`Param::Trim`) with an automation lane of its own. It is a gain behind the fader of each member and is never written into a member's fader, lane or clip. A mark of a type alone changes nothing that is heard.
+- The export by stem type says beforehand when its files cannot add up to the mix. Every new device and modulator is decided in `linear` and `uneven` of `desktop/src/audio/typed.rs`, also with its own choices and with what is nested inside of it.
+- A split hands over everything that a track has: lanes, what is switched off or put away, clip automation curves, routes, loops and links. Whatever a track learns to hold is added to `desktop/src/session/stems/place.rs`.
+- Random test songs carry stem types, trims and routes around the ends through `desktop/src/audio/graph_tests/marks.rs`, which draws from dice of its own so that the rest of each song stays as it was.
 - Put new code in new files where you can, keep edits to shared files (`session.rs`, `audio.rs`, `studio.rs`, `workspace.rs`, `workstation.rs`, `commands.rs`, `command_tests.rs`, `stage_tests.rs`, the kind lists) small and local, and do not reformat or reorder code you are not changing. Other branches are changing this program at the same time.
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
