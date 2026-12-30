@@ -213,9 +213,7 @@ fn playback_export_stems_and_bounce_agree() -> Result<()> {
     let mut heard = vec![];
     while !p.done() {
         let mut data = [0f32; 512];
-        while speaker.rx.slots() < 256 && !speaker.rx.is_abandoned() {
-            thread::yield_now();
-        }
+        speaker.until_there(256);
         speaker.fill(&mut data);
         heard.extend(data);
     }
@@ -823,9 +821,7 @@ fn automated_tracks_with_effects_agree_everywhere() -> Result<()> {
     let mut heard = vec![];
     while !p.done() {
         let mut data = [0f32; 512];
-        while speaker.rx.slots() < 256 && !speaker.rx.is_abandoned() {
-            thread::yield_now();
-        }
+        speaker.until_there(256);
         speaker.fill(&mut data);
         heard.extend(data);
     }

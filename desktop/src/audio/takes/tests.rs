@@ -23,7 +23,7 @@ fn wait(what: &str, done: impl Fn() -> bool) {
     let until = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < until, "{what}");
-        thread::yield_now();
+        thread::sleep(Duration::from_micros(50));
     }
 }
 fn tape(f: &Files) -> Vec<Frame> {

@@ -48,6 +48,8 @@ python3 -m unittest discover -s tools/tests
 - The gate runs the checks above with the same commands. A test that fails there is run alone three times on the same machine; the summary of the run names it. It is never skipped.
 - The hosted machines have 4 cores and processors of more than one make, and the summary of the machine stands at the top of each job. The whole gate takes 45 to 60 minutes. The build cache saves less than a minute, since the program itself is most of every build.
 - The Classic suite is split by test names in `tools/ci/classic_shards.json`. The last shard takes whatever no other one takes, so a new test needs no change there, and the gate fails unless the shards together ran every test exactly once. Split a shard when it gets much longer than the others.
+- Every test job prints the most memory that its suite used (`tools/ci/memory.py`). The largest, the thousand-track tests side by side, took 1.9 GB. A suite is ended with a message when less than 768 MiB are left on the machine, since a machine without memory is lost together with its log.
+- A test that waits for another thread sleeps while it looks and gives up after a time (`wait` and `Speaker::until_there` in `desktop/src/audio/tests.rs`), and a simulated device that runs until something is done keeps only what it still needs.
 - Every commit of a pull request needs the project's address as author and committer. A merge or an update of the branch made on the hosting site has another one and fails: rebase or merge in your own clone.
 - Only actions published by the hosting site itself, no secrets, and read access alone.
 

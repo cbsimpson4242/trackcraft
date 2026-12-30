@@ -124,7 +124,7 @@ impl Output {
         let (rx, width) = (&self.speaker().rx, self.width());
         while rx.slots() < frames * width && !rx.is_abandoned() {
             assert!(Instant::now() < deadline, "the queue never filled");
-            thread::yield_now();
+            thread::sleep(Duration::from_micros(50));
         }
     }
     /// One callback for the first two outputs, into memory that is there
@@ -178,7 +178,7 @@ impl Output {
         for rx in [Some(&speaker.rx), next].into_iter().flatten() {
             while !rx.is_abandoned() && rx.buffer().capacity() - rx.slots() >= BLOCK * width {
                 assert!(Instant::now() < deadline, "the renderer never caught up");
-                thread::yield_now();
+                thread::sleep(Duration::from_micros(50));
             }
         }
     }
@@ -230,7 +230,7 @@ impl Input {
         let waits = |q: &Producer<Frame>| !q.is_abandoned() && q.slots() < q.buffer().capacity();
         while self.0.tx.iter().any(waits) {
             assert!(Instant::now() < deadline, "the take writer never caught up");
-            thread::yield_now();
+            thread::sleep(Duration::from_micros(50));
         }
     }
 }

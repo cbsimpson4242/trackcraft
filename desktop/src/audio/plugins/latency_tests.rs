@@ -209,7 +209,7 @@ fn a_change_and_a_block_never_overlap() -> Result<()> {
         let end = Instant::now() + LONG;
         while count.load(SeqCst) == 0 && !blocks.is_finished() {
             assert!(Instant::now() < end, "no block came");
-            thread::yield_now();
+            thread::sleep(Duration::from_micros(50));
         }
         let first = count.load(SeqCst);
         let on = |i: &u32| *i < 300 || count.load(SeqCst) == first && Instant::now() < end;

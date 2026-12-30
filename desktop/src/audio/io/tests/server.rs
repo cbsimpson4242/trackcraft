@@ -457,6 +457,7 @@ fn noise_on_the_servers_input_is_no_test_signal() -> Result<()> {
         }
         assert!(Instant::now() < until);
         d.turn();
+        thread::sleep(Duration::from_micros(50));
     };
     assert!(e.contains("Check the cable"), "{e}");
     Ok(())

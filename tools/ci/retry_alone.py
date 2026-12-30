@@ -18,6 +18,9 @@ Everything else is a failure: a build error, a test program that stops before
 its last line, a list of failures that does not agree with the counts, a run
 from which tests are missing, or more failures than a busy machine explains.
 No test is skipped and no limit is changed.
+
+At the end it says how much memory the suite took at most. A suite that takes
+nearly all of the machine is ended and has failed.
 """
 import argparse
 import json
@@ -26,6 +29,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+
+import memory
 
 RUNS = 3
 START = re.compile(r'running (\d+) tests?$')
@@ -109,16 +114,25 @@ def alone(arguments, test):
     return kept + ['--test-threads=1', '--exact', test]
 
 
-def run(line):
-    """Run a command, show what it prints as it comes, and keep it."""
+def run(line, seen=None):
+    """Run a command, show what it prints as it comes, and keep it.
+
+    What it took goes into the list `seen`.
+    """
     print('+', ' '.join(line), flush=True)
     child = subprocess.Popen(line, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     kept = []
-    for part in child.stdout:
-        sys.stdout.buffer.write(part)
-        sys.stdout.buffer.flush()
-        kept.append(part)
-    return child.wait(), b''.join(kept).decode(errors='replace')
+    with memory.Watch(child.pid) as watch:
+        for part in child.stdout:
+            sys.stdout.buffer.write(part)
+            sys.stdout.buffer.flush()
+            kept.append(part)
+        code = child.wait()
+    if watch.ended:
+        print(watch, flush=True)
+    if seen is not None:
+        seen.append(watch)
+    return code, b''.join(kept).decode(errors='replace')
 
 
 def passes_alone(program, arguments, test, runner=run):
@@ -171,6 +185,8 @@ def tell(report, name, file=sys.stdout):
         print(', '.join(f'{counts[k]} {k}' for k in COUNTS if counts[k] or k in COUNTS[:3]) + '\n', file=file)
     if report['why']:
         print(report['why'] + '\n', file=file)
+    if report.get('memory'):
+        print(report['memory'] + '\n', file=file)
     for test, good in report['alone'].items():
         print(f'- `{test}` failed in the suite and passed {good} of {RUNS} runs alone', file=file)
 
@@ -189,7 +205,10 @@ def main(argv):
     given = options.parse_args(argv[:first])
     if not program:
         sys.exit(__doc__)
-    report = check(program, arguments, given.whole, given.most)
+    seen = []
+    report = check(program, arguments, given.whole, given.most, lambda line: run(line, seen))
+    # Tests that run alone take less than all of them did.
+    report['memory'] = str(max(seen, key=lambda w: (w.ended, w.most)))
     print()
     tell(report, given.name)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
