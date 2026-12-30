@@ -732,7 +732,7 @@ impl Device for Bank {
             let mut out = [0f32; 2];
             for (n, v) in self.voices.iter_mut().enumerate() {
                 for (now, aim) in v.now.iter_mut().zip(v.aim) {
-                    *now += (aim - *now) * glide;
+                    *now = flush(*now + (aim - *now) * glide);
                 }
                 let level = p.get(9 + n * 2, i);
                 if level <= -59.9 && p.from[9 + n * 2] <= -59.9 {

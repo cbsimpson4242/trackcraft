@@ -605,7 +605,7 @@ impl Device for Hall {
         let slow = pole(80.);
         let (low, high) = (p.to[9] > 20.5, p.to[10] < 19_990.);
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
-            self.delay += (p.to[7] - self.delay) * slow;
+            self.delay = flush(self.delay + (p.to[7] - self.delay) * slow);
             let mut x = [f[0], f[1]];
             for ch in 0..2 {
                 let mut v = x[ch] as f64;

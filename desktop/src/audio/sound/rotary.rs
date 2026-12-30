@@ -97,7 +97,7 @@ impl Device for Rotary {
             let mut out = [0f32; 2];
             for (n, r) in self.rotors.iter_mut().enumerate() {
                 let aim = self.aim * [1., 0.88][n];
-                r.speed += (aim - r.speed) * turn[n];
+                r.speed = flush(r.speed + (aim - r.speed) * turn[n]);
                 // They turn against each other.
                 let step = r.speed / RATE * [1., -1.][n];
                 r.phase = (r.phase + step).rem_euclid(1.);

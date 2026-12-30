@@ -436,7 +436,7 @@ impl Splitter {
                 ((half + edge - off) / edge).clamp(0., 1.) * gate
             };
             // Two frames of ease, or a held note would flicker.
-            *m += (aim - *m) * if self.ready { 0.6 } else { 1. };
+            *m = flush(*m + (aim - *m) * if self.ready { 0.6 } else { 1. });
         }
     }
     /// Give every second harmonic to the third part.
@@ -469,7 +469,7 @@ impl Splitter {
             let aim = ((db - from) / soft + 0.5).clamp(0., 1.);
             let m = &mut self.over[k];
             let rate = if aim > *m { rise } else { fall };
-            *m += (aim - *m) * if self.ready { rate } else { 1. };
+            *m = flush(*m + (aim - *m) * if self.ready { rate } else { 1. });
             middle[k] = (*m - loud[k]).max(0.);
         }
     }
@@ -486,7 +486,7 @@ impl Splitter {
             let aim = ((db - p[1]) / soft + 0.5).clamp(0., 1.);
             let m = &mut self.masks[0][k];
             let rate = if aim > *m { rise } else { fall };
-            *m += (aim - *m) * if self.ready { rate } else { 1. };
+            *m = flush(*m + (aim - *m) * if self.ready { rate } else { 1. });
         }
     }
     fn by_steadiness(&mut self, p: &[f32]) {
@@ -714,8 +714,11 @@ impl Freeze {
         let n = latency(Kind::Freeze, p);
         let bins = n / 2 + 1;
         let pair = || [zeros(bins), zeros(bins)];
+        let mut frames = Frames::new(n, 4, 1, 1);
+        // A blur can take minutes to fade, most of them at levels like that.
+        frames.fft.square();
         Self {
-            frames: Frames::new(n, 4, 1, 1),
+            frames,
             bins,
             re: zeros(n),
             im: zeros(n),
@@ -759,7 +762,11 @@ impl Freeze {
                     let rate = if self.held { rate.max(0.3) } else { rate };
                     let held = &mut self.size[ch][k];
                     let old = *held * *held;
-                    *held = flush((old + (power - old) * rate).max(0.).sqrt());
+                    *held = (old + (power - old) * rate).max(0.).sqrt();
+                    if *held < 1e-18 {
+                        // Its square would be below the normal range.
+                        *held = 0.;
+                    }
                     let turn = now - was;
                     self.step[ch][k] = turn - TAU * (turn / TAU).round();
                     self.last[ch][k] = now;
@@ -896,7 +903,7 @@ impl Shifter {
         // A hit much louder than what came before keeps its own phases.
         let sudden = rise / total;
         let hit = p[4] > 0. && sudden > 0.95 - 0.55 * p[4] && sudden > self.calm * 1.5;
-        self.calm = self.calm.max(sudden) * 0.9;
+        self.calm = flush(self.calm.max(sudden) * 0.9);
         if p[3] > 0. {
             self.envelope();
         }

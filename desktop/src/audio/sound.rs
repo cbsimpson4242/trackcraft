@@ -1675,7 +1675,8 @@ impl Proc {
                 }
                 if hit {
                     let rate = if t.snap || spec.stepped() { 1. } else { glide };
-                    self.norm[i] += (target.clamp(0., 1.) - self.norm[i]) * rate;
+                    let left = target.clamp(0., 1.) - self.norm[i];
+                    self.norm[i] = flush(self.norm[i] + left * rate);
                     self.to[i] = spec.value(self.norm[i]);
                 } else if self.moving {
                     // The same glide towards a value set by hand.
