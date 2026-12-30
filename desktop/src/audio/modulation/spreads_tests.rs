@@ -33,6 +33,7 @@ fn played(m: &Modulator, count: u8) -> Vec<f32> {
             touch: [0.; 2],
             lift: None,
             stack: [at, count],
+            slice: [0.; 3],
             key: 60.,
             velocity: 0.5,
             seed: 40 + at as u32,

@@ -168,7 +168,7 @@ pub fn lone_pad(kit: &instruments::Patch, bank: &Bank, pad: usize) -> (instrumen
     let own = used.iter().filter_map(|&i| bank.get(i as usize).cloned());
     let own: Bank = own.collect();
     if own.len() != used.len() {
-        out.pads[0].sample = None;
+        out.pads[0].play(&[], false);
     }
     (out, own)
 }
@@ -184,10 +184,11 @@ pub fn put_pad(
         kit.put(pad_place(pad, k), one.at(pad_place(0, k)));
     }
     let mut new = one.pad(0);
-    new.sample = new.sample.and_then(|i| own.get(i as usize)).map(|m| {
-        bank.push(m.clone());
-        (bank.len() - 1) as u16
-    });
+    let kept = new.takes().filter_map(|i| own.get(i as usize));
+    let first = bank.len() as u16;
+    bank.extend(kept.cloned());
+    let all: Vec<u16> = (first..bank.len() as u16).collect();
+    new.play(&all, new.random);
     *kit.pad_mut(pad) = new;
 }
 

@@ -122,6 +122,8 @@ pub enum Kind {
     Fader,
     /// Another modulator through a polynomial.
     Formula,
+    /// The free values of the slice that a sampler plays.
+    Slice,
 }
 
 /// The numbers as text, for settings that count something.
@@ -367,7 +369,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -414,6 +416,7 @@ impl Kind {
         Self::Stack,
         Self::Fader,
         Self::Formula,
+        Self::Slice,
     ];
     pub fn name(self) -> &'static str {
         match self {

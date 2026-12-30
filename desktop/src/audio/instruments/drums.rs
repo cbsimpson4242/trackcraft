@@ -17,7 +17,7 @@ use crate::{
     audio::modulation::rush::{runs, Rushes},
     session::sequence::{decay as classic_decay, drum as classic},
 };
-use std::{array::from_fn, borrow::Cow};
+use std::{array::from_fn, borrow::Cow, sync::Arc};
 
 pub const PADS: usize = 64;
 /// What a pad can play. Projects keep the position in this list.
@@ -154,6 +154,8 @@ pub struct Set {
     base: u8,
     pub soft: bool,
     samples: [Option<u16>; PADS],
+    /// More samples of each pad, and whether they are drawn by chance.
+    variants: Arc<[(Vec<u16>, bool)]>,
     /// Pads that are deactivated.
     off: [bool; PADS],
     pads: [Settings; PADS],
@@ -170,6 +172,10 @@ impl Set {
             base: 36,
             soft: false,
             samples: from_fn(|i| pads.get(i).and_then(|p| p.sample)),
+            variants: match pads.iter().any(|p| !p.variants.is_empty()) {
+                true => (pads.iter().map(|p| (p.variants.clone(), p.random))).collect(),
+                false => Arc::new([]),
+            },
             off: from_fn(|i| pads.get(i).is_some_and(|p| p.off)),
             pads: [Settings::default(); PADS],
             chained: 0,
@@ -211,11 +217,36 @@ impl Set {
     pub fn lower(&mut self, semitones: f32) {
         self.pads.iter_mut().for_each(|p| p.tune -= semitones);
     }
-    fn wave<'a>(&self, waves: &'a [Wave], pad: usize) -> Option<&'a Wave> {
-        waves.get(self.samples[pad]? as usize)
+    fn wave<'a>(&self, waves: &'a [Wave], pad: usize, take: usize) -> Option<&'a Wave> {
+        let sample = match take {
+            0 => self.samples[pad]?,
+            n => *self.variants.get(pad)?.0.get(n - 1)?,
+        };
+        waves.get(sample as usize)
+    }
+    /// How many samples a pad has beside its first.
+    fn more(&self, pad: usize) -> usize {
+        self.variants.get(pad).map_or(0, |v| v.0.len())
+    }
+    /// Whether the samples of some pad take turns.
+    pub fn turns(&self) -> bool {
+        self.variants.iter().any(|v| !v.0.is_empty() && !v.1)
+    }
+    /// The sample that a hit plays, from how often its key was struck before
+    /// or from a number drawn for it.
+    fn take(&self, pad: usize, turn: &mut u32, draw: u32) -> usize {
+        let count = self.more(pad) + 1;
+        if count == 1 || self.pads[pad].engine != SAMPLE || self.pads[pad].strike.model > 0 {
+            return 0;
+        }
+        if self.variants[pad].1 {
+            return (draw as u64 * count as u64 >> 32) as usize;
+        }
+        *turn = turn.wrapping_add(1);
+        turn.wrapping_sub(1) as usize % count
     }
     /// Frames until a pad is silent.
-    fn length(&self, waves: &[Wave], pad: usize, lowest: f32) -> u64 {
+    fn length(&self, waves: &[Wave], pad: usize, take: usize, lowest: f32) -> u64 {
         let s = &self.pads[pad];
         if s.strike.model > 0 {
             return s.strike.length();
@@ -224,7 +255,7 @@ impl Set {
         let frames = match s.engine {
             0 => 0.,
             SAMPLE => {
-                let all = self.wave(waves, pad).map_or(0, |w| w.len() / 2);
+                let all = self.wave(waves, pad, take).map_or(0, |w| w.len() / 2);
                 let speed = ((s.tune + lowest.min(0.) - 2.) / 12.).exp2();
                 let all = all as f32 * (1. - s.start) / speed + REACH as f32;
                 if s.decay >= WHOLE {
@@ -239,15 +270,27 @@ impl Set {
         };
         frames as u64
     }
-    pub fn layers(&self, waves: &[Wave], key: u8, lowest: f32, out: &mut [Layer; LAYERS]) -> usize {
+    pub fn layers(
+        &self,
+        waves: &[Wave],
+        key: u8,
+        (turn, draw): (&mut u32, u32),
+        lowest: f32,
+        out: &mut [Layer; LAYERS],
+    ) -> usize {
         let Some(pad) = key.checked_sub(self.base).map(usize::from) else {
             return 0;
+        };
+        let sounds = pad < PADS && self.pads[pad].open && self.chained >> pad & 1 == 0;
+        let take = match sounds {
+            true => self.take(pad, turn, draw),
+            false => 0,
         };
         let most = if pad < PADS && self.pads[pad].open && self.chained >> pad & 1 != 0 {
             // Only to choke the others of its group.
             TICK as u64
         } else if pad < PADS && self.pads[pad].open {
-            self.length(waves, pad, lowest)
+            self.length(waves, pad, take, lowest)
         } else {
             0
         };
@@ -256,6 +299,7 @@ impl Set {
         }
         out[0] = Layer {
             index: pad as u16,
+            part: take as u16,
             choke: self.pads[pad].choke,
             choked_by: self.pads[pad].choke,
             once: true,
@@ -265,7 +309,8 @@ impl Set {
         1
     }
     pub fn tail(&self, waves: &[Wave]) -> u64 {
-        let all = (0..PADS).map(|i| self.length(waves, i, 0.));
+        let all = (0..PADS).flat_map(|i| (0..=self.more(i)).map(move |k| (i, k)));
+        let all = all.map(|(i, k)| self.length(waves, i, k, 0.));
         all.max().unwrap_or(0)
     }
 }
@@ -280,6 +325,8 @@ const METAL: [f32; 6] = [1., 1.342, 1.2312, 1.6532, 1.9523, 2.1523];
 #[derive(Clone)]
 pub struct Sound {
     pad: usize,
+    /// Which of its samples.
+    take: usize,
     seed: u32,
     at: u64,
     pitch: f32,
@@ -332,11 +379,12 @@ impl Voice for Sound {
         };
         let mut tape = Tape::default();
         if x.engine == SAMPLE {
-            let all = set.wave(&p.waves, pad).map_or(0, |w| w.len() / 2);
+            let all = set.wave(&p.waves, pad, s.part as usize).map_or(0, |w| w.len() / 2);
             tape.at = (all as f32 * x.start.min(0.99)).floor() as f64;
         }
         Self {
             pad,
+            take: s.part as usize,
             seed: s.seed,
             at: 0,
             pitch: s.key as f32,
@@ -438,7 +486,7 @@ impl Sound {
         };
         match x.engine {
             SAMPLE => {
-                if let Some(wave) = set.wave(&p.waves, self.pad) {
+                if let Some(wave) = set.wave(&p.waves, self.pad, self.take) {
                     let reel = Reel {
                         start: 0,
                         end: wave.len() as u64 / 2,

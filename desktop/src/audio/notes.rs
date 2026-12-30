@@ -580,6 +580,7 @@ impl Voice {
             touch: [0.; 2],
             lift: self.strike.feel().0.lift.map(|v| v as f32 / 127.),
             // The older instruments have no stacks.
+            slice: [0.; 3],
             stack: [0; 2],
         }
     }

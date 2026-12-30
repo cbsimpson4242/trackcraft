@@ -868,6 +868,7 @@ pub fn forecast(m: &Modulator, points: usize) -> Option<Vec<f32>> {
         s.advance_on(table, m.kind, &p, &now, dt, &[]);
         if i == 0 {
             let note = Struck {
+                slice: [0.6, -0.3, 0.2],
                 touch: [1., 0.],
                 lift: None,
                 stack: [0; 2],

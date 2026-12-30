@@ -1046,6 +1046,11 @@ impl State {
                 }
             }
             Kind::Formula => each(self.level, &none),
+            Kind::Slice => {
+                for (y, v) in out.iter_mut().zip(&self.more.aux[..3]) {
+                    *y = ranged(*v, p[0]);
+                }
+            }
             Kind::Signal | Kind::Reshape | Kind::Global | Kind::Hold | Kind::Offered => {
                 each(self.level, &none)
             }
@@ -1057,6 +1062,7 @@ impl State {
     pub(super) fn strike_later(&mut self, kind: Kind, p: &[f32], note: &Struck) {
         match kind {
             Kind::Stack | Kind::Voice => self.more.stack = note.stack,
+            Kind::Slice => self.more.aux[..3].copy_from_slice(&note.slice),
             Kind::Drawn if p[6] >= 0.5 => self.phase = 0.,
             Kind::Scan if p[7] >= 0.5 => self.phase = 0.,
             Kind::Swung if p[9] >= 0.5 => self.phase = 0.,

@@ -1330,6 +1330,7 @@ impl Engine {
                 touch: self.touch,
                 lift: None,
                 stack: [0; 2],
+                slice: [0.; 3],
                 key: key as f32,
                 velocity: velocity.min(127) as f32 / 127.,
                 seed: hash(frame, key as u64) as u32,
@@ -1566,10 +1567,16 @@ impl Engine {
         self.listen(heard, frames, begin + heard as u64);
         if let Some(scope) = &self.scope {
             if scope.watched.load(Relaxed) == self.mark {
-                for u in &plan.units {
+                for (n, u) in plan.units.iter().enumerate() {
                     let own = &self.cells.outs[u.out..u.out + u.outs];
                     for (cell, v) in scope.values[u.place].iter().zip(own) {
                         cell.store(v.to_bits(), Relaxed);
+                    }
+                    if u.kind == Kind::Follower {
+                        // Behind its value goes what its meter shows.
+                        let p = &self.cells.plain[u.first..u.first + u.count];
+                        let heard = self.cells.states[n].hears(p);
+                        scope.values[u.place][1].store(heard.to_bits(), Relaxed);
                     }
                 }
             }

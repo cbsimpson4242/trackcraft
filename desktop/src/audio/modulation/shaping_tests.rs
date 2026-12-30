@@ -20,6 +20,7 @@ fn gives(kind: Kind, set: &[(&str, f32)], key: f32, velocity: f32, x: f32) -> [f
         touch: [0.; 2],
         lift: None,
         stack: [0; 2],
+        slice: [0.; 3],
         key,
         velocity,
         seed: 4,

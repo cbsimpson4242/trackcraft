@@ -1098,6 +1098,14 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Cut", "Slice length", "goes back one", "Length of slices that are cut at beats"),
             ("Cut", "Parts", "goes back one", "Number of equal parts"),
             ("Cut", "Find slices", "=", "Cut the chosen zone this way. Its cuts show in the picture"),
+            ("Slice values", "Slice", "goes back one", "Choose the slice whose values are set here"),
+            ("Slice values", "Value 1", "", "First value that this slice hands to the modulator for slices"),
+            ("Slice values", "Value 2", "", "Second value that this slice hands to the modulator for slices"),
+            ("Slice values", "Value 3", "", "Third value that this slice hands to the modulator for slices"),
+            ("Slice values", "On the wave", "goes back one", "Which value changes when a slice is dragged up or down"),
+            ("Variants", "Files together", "goes back one", "What files that are dropped at once become: one sound each, or variants of one"),
+            ("Variants", "Add variant", "removes the last one of a pad", "Choose one more sample for this pad or this place on the keys"),
+            ("Variants", "Chosen", "goes back one", "Play the variants one after the other, or at random"),
             ("Cut", "Clear slices", "=", "Take every cut of this zone away"),
             ("To keys", "First key", "", "Key of the first slice. The others follow"),
             ("To keys", "Each key", "goes back one", "Play a slice to its end, while held, on through the rest, or as a loop"),
@@ -1785,7 +1793,8 @@ pub fn plays(kind: Kind, group: &str, label: &str) -> bool {
         ("Instrument", "Selected" | "Fill gaps" | "Map by pitch" | "Snap")
         | ("Instrument", "Find pitch" | "Normalize")
         | ("Marker" | "Playing" | "Blend" | "Choke" | "Own envelope" | "Cut", _)
-        | ("To keys" | "Together" | "Sampler file", _) => kind == Kind::Sampler,
+        | ("To keys" | "Together" | "Sampler file" | "Slice values", _) => kind == Kind::Sampler,
+        ("Variants", _) => matches!(kind, Kind::Drums | Kind::Sampler),
         ("Instrument", "Chain") | ("Pad strip", _) => kind == Kind::Drums,
         ("Even more sounds", _) => matches!(kind, Kind::Drums | Kind::Drum),
         ("Character", _) => matches!(kind, Kind::Drums | Kind::Drum),

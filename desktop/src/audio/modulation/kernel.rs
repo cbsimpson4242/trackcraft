@@ -657,4 +657,6 @@ pub struct Struck {
     /// Place of the voice in the stack of its note, and how many there are.
     /// None at all where a whole track listens.
     pub stack: [u8; 2],
+    /// Free values of the slice that a sampler plays with this voice.
+    pub slice: [f32; 3],
 }

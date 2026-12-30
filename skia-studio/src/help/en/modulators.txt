@@ -542,6 +542,15 @@ Drag in the picture from left to right. It shows what each output gives at every
 > Second: Full at the right end and nothing at the left.
 > Centre: Full in the middle and nothing at both ends. With Switch it is on over the middle third.
 
+# modulator.Slice
+see: page.sampler, instrument.Sampler, modulator.Voice
+Three numbers that you give each slice of a sampler zone. A note reads those of the slice it plays when it begins, so one slice can be darker, another further to the left, and a third be sent into an echo.
+Set the numbers on the page “Slices” of the sampler, in the list or by dragging a slice on the waveform. A zone that plays as a whole gives those of its first slice. Other instruments give zero.
+= Range
+> Value 1: The first number of the slice.
+> Value 2: The second number of the slice.
+> Value 3: The third number of the slice.
+
 # modulator.Formula
 see: modulator.Reshape, modulator.Maths
 Works a value out by a formula: a constant, plus the input, its square, its cube, and its fourth and fifth power, each times a number that you set. Use it where a shape should be exact and easy to repeat. Reshape does the same with a curve you draw.

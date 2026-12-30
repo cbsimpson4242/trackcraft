@@ -251,6 +251,7 @@ impl Guests {
                 touch: [0.; 2],
                 lift,
                 stack: [copy, copies],
+                slice: [0.; 3],
                 key: key as f32,
                 velocity: velocity.min(127) as f32 / 127.,
                 seed: match copy {

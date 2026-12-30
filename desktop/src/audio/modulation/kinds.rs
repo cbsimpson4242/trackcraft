@@ -718,6 +718,11 @@ impl Kind {
                 "Bends a modulator, the key or velocity by numbers you type",
                 super::shaping::FORMULA,
             ),
+            Kind::Slice => (
+                "Slice values",
+                "Three values that you give each slice of a sampler zone",
+                &[BOTH],
+            ),
             _ => return None,
         })
     }
@@ -742,6 +747,7 @@ impl Kind {
             Kind::Song => &["Song", "Bars", "Beat", "Tempo", "Playing", "Fill"],
             Kind::Voicing => &["Mode", "Glide", "Detune"],
             Kind::Fader => &super::shaping::FADE_OUTS,
+            Kind::Slice => &["Value 1", "Value 2", "Value 3"],
             _ => &["Output"],
         }
     }
@@ -805,7 +811,7 @@ impl Modulator {
         let is = |i: usize, v: f32| self.param(i) == v;
         match self.kind {
             Kind::Vibrato | Kind::After | Kind::Pitches | Kind::Count => true,
-            Kind::Channel | Kind::Voice | Kind::Stack => true,
+            Kind::Channel | Kind::Voice | Kind::Stack | Kind::Slice => true,
             Kind::Drawn => !is(6, 0.),
             Kind::Path => !is(11, 2.),
             Kind::Scan => is(7, 1.),
@@ -828,6 +834,7 @@ impl Modulator {
             Kind::Steps | Kind::Random => two(4),
             Kind::Pad | Kind::Fader | Kind::Formula => two(2),
             Kind::Macro | Kind::Global | Kind::Offered => two(1),
+            Kind::Slice => two(0),
             Kind::Midi => self.param(0) == 1.,
             Kind::Key | Kind::Timbre | Kind::Maths => true,
             Kind::Drawn => two(5),

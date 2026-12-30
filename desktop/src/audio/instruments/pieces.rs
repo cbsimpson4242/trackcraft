@@ -111,11 +111,12 @@ impl<'a> Piece<'a> {
         let Some(p) = part else {
             return Self::Whole(z);
         };
-        // Neither of the empty lists takes memory of its own.
+        // None of the empty lists takes memory of its own.
         Self::Part(Zone {
             name: String::new(),
             marks: vec![],
             tones: vec![],
+            values: vec![],
             start: p.start,
             end: p.end,
             repeat: p.repeat,

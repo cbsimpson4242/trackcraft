@@ -21,6 +21,7 @@ fn played(m: &Modulator, keys: &[f32]) -> Vec<f32> {
             touch: [0.; 2],
             lift: None,
             stack: [0; 2],
+            slice: [0.; 3],
             key: *key,
             velocity: 0.5,
             seed: 4,

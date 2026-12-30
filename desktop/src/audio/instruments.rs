@@ -50,6 +50,7 @@ mod sampler;
 mod score;
 mod single;
 mod voices;
+mod worth;
 pub mod zones;
 pub use drums::{
     knob_at, place as pad_place, ACCENT, CHOKING, ENGINES, KNOBS, LATER, MODEL, MUTE, PADS,
@@ -63,6 +64,7 @@ pub use parts::{
 };
 pub use pieces::Pick;
 pub use presets::factory;
+pub use worth::VALUES;
 pub use sampler::{key_of, Own, Zone, CHOKES, MAX_MARKS, MAX_ZONES, TURNS, UNCHOKED};
 pub use score::Score;
 pub use voices::{
@@ -194,6 +196,26 @@ pub struct Pad {
     /// Deactivated: no note begins a voice of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// More samples, which hits play in turn with the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<u16>,
+    /// They are drawn by chance instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random: bool,
+}
+impl Pad {
+    /// The most samples of one pad.
+    pub const VARIANTS: usize = 64;
+    /// Its samples, the first one first.
+    pub fn takes(&self) -> impl Iterator<Item = u16> + '_ {
+        self.sample.into_iter().chain(self.variants.iter().copied())
+    }
+    /// Let it play these, or none.
+    pub fn play(&mut self, all: &[u16], random: bool) {
+        self.sample = all.first().copied();
+        self.variants = all.get(1..).unwrap_or(&[]).to_vec();
+        self.random = random && !self.variants.is_empty();
+    }
 }
 
 /// An instrument with its settings, as a project keeps it. Samples are kept
@@ -424,7 +446,7 @@ impl Patch {
     }
     /// Samples that are used, for a check against the bank.
     pub(crate) fn samples(&self) -> impl Iterator<Item = u16> + '_ {
-        let pads = self.pads.iter().filter_map(|p| p.sample);
+        let pads = self.pads.iter().flat_map(Pad::takes);
         self.zones.iter().map(|z| z.sample).chain(pads)
     }
     /// Renumber samples without gaps, and return which ones are left.
@@ -440,7 +462,8 @@ impl Patch {
         self.zones
             .iter_mut()
             .for_each(|z| z.sample = place(z.sample));
-        let pads = self.pads.iter_mut().filter_map(|p| p.sample.as_mut());
+        let pads = self.pads.iter_mut();
+        let pads = pads.flat_map(|p| p.sample.iter_mut().chain(&mut p.variants));
         pads.for_each(|i| *i = place(*i));
     }
     /// Whether this patch can play from sources of these lengths in frames.
@@ -504,6 +527,13 @@ struct Pulse {
     place: i64,
 }
 impl Program {
+    /// The free values of the slice that a voice is about to play.
+    fn worth(&self, s: &voices::Start) -> worth::Values {
+        match &self.set {
+            Set::Sampler(set) => set.worth(s),
+            _ => [0.; worth::VALUES],
+        }
+    }
     pub fn new(patch: &Patch, waves: Vec<Wave>, seed: u32, bpm: impl Into<Bpm>) -> Result<Self> {
         let frames: Vec<_> = waves.iter().map(|w| w.len() as u64 / 2).collect();
         ensure!(patch.fits(&frames), "Missing sample for this instrument");
@@ -900,7 +930,11 @@ impl Program {
     /// Whether a note can depend on others that have long been silent: on the
     /// key a glide comes from, or on whose turn it is.
     pub fn recalls(&self) -> bool {
-        let turns = matches!(&self.set, Set::Sampler(s) if s.turns() || s.counts());
+        let turns = match &self.set {
+            Set::Sampler(s) => s.turns() || s.counts(),
+            Set::Drums(s) => s.turns(),
+            _ => false,
+        };
         turns || self.rules().glide > 0.
     }
     /// Longest time a note rings after its key comes up.
@@ -988,3 +1022,5 @@ mod stack_tests;
 mod steady_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worth_tests;

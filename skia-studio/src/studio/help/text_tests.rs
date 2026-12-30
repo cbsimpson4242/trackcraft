@@ -640,6 +640,7 @@ fn drawn() -> String {
         include_str!("../../workspace/browser.rs"),
         include_str!("../../workspace/curves.rs"),
         include_str!("../../workspace/modulation_more.rs"),
+        include_str!("../variants.rs"),
         include_str!("../nest/panel.rs"),
         include_str!("../windows.rs"),
         include_str!("../displays.rs"),
