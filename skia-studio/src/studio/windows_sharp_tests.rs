@@ -88,11 +88,16 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 13] = [
+const SHOWN: [(&str, Way); 14] = [
     ("display system", |a| run(a, "go.display")),
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
     ("plug-ins", |a| run(a, "plugin.page")),
+    ("stem types", |a| {
+        a.now.track = 0;
+        run(a, "stem.drums")?;
+        run(a, "view.stems")
+    }),
     ("events", |a| {
         a.now.track = 0;
         a.now.clip = 0;

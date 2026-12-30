@@ -138,6 +138,7 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Chance => "How often it plays",
         F::Repeats => "How many times it plays within its length",
         F::When => "In which rounds of the loop it plays",
+        F::Stem => "What part of the music it is, for one file and one strip per type",
         F::Remotes => "Its own pages of remote controls. Opening this shows them",
         F::Remote(_) => "One of its pages of remote controls. Raising it puts the knobs there",
         _ => return None,
@@ -173,6 +174,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Select(_) => "Chooses it, for the pages and the inspector",
             M::Fold(_) => "Hides or shows the tracks in it",
             M::Device(_) => "Takes the next one",
+            M::Stems => "Shows one strip for each stem type, or for each track again",
             _ => return None,
         },
         Grid(part) => match part {
@@ -300,7 +302,9 @@ impl Studio {
     }
     fn strip_of(&self, i: usize) -> Option<usize> {
         let mut all = self.mixer.strips.iter();
-        all.position(|s| s.lane == mixer::Lane::Track(i))
+        let n = all.position(|s| s.lane == mixer::Lane::Track(i))?;
+        // Behind a stem type that is closed it is on no strip.
+        self.mixer.place(n).map(|_| n)
     }
     fn strip_room(&self, n: usize) -> Vec<Room> {
         let name = match self.mixer.strips.get(n) {
@@ -308,6 +312,7 @@ impl Studio {
                 mixer::Lane::Track(_) => s.name.clone(),
                 mixer::Lane::Folder(..) => format!("{}, folder", s.name),
                 mixer::Lane::Bus(_) => format!("{}, bus", s.name),
+                mixer::Lane::Stem(_) => format!("{}, stem type", s.name),
             },
             None => "Master".into(),
         };
@@ -947,7 +952,11 @@ impl Studio {
             }
             M::Fold(n) => {
                 let (s, r) = own(n)?;
-                let mut c = Card::new(Role::Button, "Fold this folder", r);
+                let what = match s.lane {
+                    mixer::Lane::Stem(_) => "Strips of this stem type",
+                    _ => "Fold this folder",
+                };
+                let mut c = Card::new(Role::Button, what, r);
                 c.folded = s.folded;
                 c
             }
@@ -959,6 +968,10 @@ impl Studio {
             M::Loud => Card::new(Role::Button, "Measure loudness again", master()),
             M::Device(_) => Card::new(Role::Button, said(), master()),
             M::Master => self.master_card("Volume", master()),
+            M::Stems => {
+                Card::new(Role::Toggle, "One strip for each stem type", master())
+                    .on(self.mixer.stems.on)
+            }
             M::Bar => return None,
         })
     }

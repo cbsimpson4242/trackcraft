@@ -649,6 +649,12 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "board.up",
         "board.line",
         "board.remove",
+        "stem.drums",
+        "stem.select",
+        "stem.solo",
+        "stem.mute",
+        "stem.trim-down",
+        "view.stems",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -723,6 +729,9 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "plugin.send-message",
         "plugin.menu",
         "plugin.parameter-menu",
+        "stems.split",
+        "stems.cancel",
+        "file.export-types",
     ] {
         assert!(!allowed(id), "{id}");
     }

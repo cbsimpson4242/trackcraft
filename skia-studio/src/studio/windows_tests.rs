@@ -12,6 +12,8 @@ use skia_safe::{surfaces, Bitmap};
 mod shared;
 #[path = "windows_sharp_tests.rs"]
 mod sharp;
+#[path = "stemview/windows_tests.rs"]
+mod stems;
 
 const PROFILES: [&str; 7] = [
     "",

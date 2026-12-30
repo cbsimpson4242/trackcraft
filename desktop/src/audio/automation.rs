@@ -437,6 +437,8 @@ pub enum Param {
     Crossfade,
     CueLevel,
     CueMix,
+    /// The level of everything of a stem type, behind the faders of its members.
+    Trim(crate::session::stemtypes::Type),
     /// Something in a chain of the track's instrument container, by the lasting
     /// address of the chain.
     Within {
@@ -455,8 +457,11 @@ pub enum Param {
 impl Param {
     /// Belongs to the project itself.
     pub fn project(&self) -> bool {
-        use Param::{Crossfade, CueLevel, CueMix, Global, Tempo};
-        matches!(self, Global(_) | Tempo | Crossfade | CueLevel | CueMix)
+        use Param::{Crossfade, CueLevel, CueMix, Global, Tempo, Trim};
+        matches!(
+            self,
+            Global(_) | Tempo | Crossfade | CueLevel | CueMix | Trim(_)
+        )
     }
     /// Belongs to the mixer strip, after a bounce's tap.
     pub fn strip(&self) -> bool {
@@ -1197,6 +1202,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                 Param::Crossfade => of("Master", "Crossfader", CROSS),
                 Param::CueLevel => of("Master", "Cue level", FADER),
                 Param::CueMix => of("Master", "Cue mix", PART),
+                Param::Trim(t) => of("Stem types", &format!("{} trim", t.name()), FADER),
                 Param::Global(k) if (*k as usize) < modulation::kinds::KNOBS => {
                     of("Project", &s.globals.name(*k as usize), PART)
                 }
@@ -1368,7 +1374,7 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
         }
         Param::Modulator { .. } | Param::Route { .. } => modulation::info(&l.modulation, param),
         Param::Global(_) => None,
-        Param::Crossfade | Param::CueLevel | Param::CueMix => None,
+        Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => None,
         Param::Within { cell, param } => {
             let r = l.rig.as_ref().filter(|_| rig::reaches(param))?;
             let at = r.index(*cell)?;
@@ -1482,6 +1488,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
         Owner::PROJECT => {
             out.push(Param::Tempo);
             out.extend(Master::PARAMS);
+            out.extend(super::trim::types(s).into_iter().map(Param::Trim));
             out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global));
         }
         Owner::Bus(id) => {
@@ -1750,7 +1757,9 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                     (*cell.bounds.get(*edge as usize)?).into()
                 }
                 Param::Within { .. } | Param::Global(_) | Param::Tempo => return None,
-                Param::Crossfade | Param::CueLevel | Param::CueMix => return None,
+                Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => {
+                    return None
+                }
             }
         }
     };
@@ -1867,7 +1876,7 @@ fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
         Param::Gain | Param::Pan | Param::Voice(_) => return None,
         Param::Global(_) | Param::Tempo => return None,
-        Param::Crossfade | Param::CueLevel | Param::CueMix => return None,
+        Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => return None,
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
         }

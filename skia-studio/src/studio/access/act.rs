@@ -217,7 +217,8 @@ impl Studio {
         use mixer::{Part as M, Spot as S};
         let track = |a: &Self, i| {
             let is = |s: &mixer::Strip| s.lane == mixer::Lane::Track(i);
-            a.mixer.strips.iter().position(is)
+            let n = a.mixer.strips.iter().position(is)?;
+            a.mixer.place(n).map(|_| n)
         };
         if !self.mixer_ready() {
             return Ok(false);

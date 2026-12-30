@@ -348,6 +348,18 @@ impl Warp {
     pub(super) fn cached(&self) -> Option<(u64, u64)> {
         (!self.untouched()).then(|| (self.cache, self.cache + self.len()))
     }
+    /// Its stretched audio once more, from what is where its source was. Lies
+    /// behind the last frame of `media`.
+    pub(super) fn again(&mut self, media: &Arc<Media>, progress: &Progress) -> Result<Arc<Media>> {
+        self.renew();
+        let t = Track::whole(String::new(), media.clone());
+        let (plain, keep) = (Clip::default(), media.frames);
+        Session::default().parts(&t, &plain, self, keep, 0, progress, &mut 0)
+    }
+    /// It was rendered by this build.
+    pub(super) fn renew(&mut self) {
+        self.engine = ENGINE;
+    }
     /// Follow audio that has moved inside the media.
     pub(super) fn relocate(&mut self, to: impl Fn(u64) -> u64) {
         let from = self.region().0;

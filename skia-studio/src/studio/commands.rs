@@ -392,6 +392,7 @@ fn build(r: &mut Rows) {
     sync::sync(r);
     drawn::all(r);
     bounces(r);
+    stem_types(r);
     views(r);
     windows(r);
     pages(r);
@@ -581,6 +582,8 @@ fn files(r: &mut Rows) {
         .when(recording_or_live);
     r.add("file.exchange", &["Ctrl+Shift+F1"], "Import and export page", "Options for imported files, projects of other programs and MIDI", Call(Studio::open_exchange))
         .when(recording_or_live);
+    r.add("file.export-types", &[], "Export by stem type", "Write one file for each stem type to a new folder, through the effects on their way to the master", Call(Studio::export_types))
+        .when(Studio::types_refusal);
     r.add("file.export-dawproject", &[], "Export DAWproject", "Write the project in the format that many other DAWs open", Call(Studio::export_dawproject))
         .when(writable);
     r.add("file.export-folder", &[], "Export project folder", "Unpack the project into audio files and a readable description", Call(Studio::export_folder))
@@ -892,6 +895,48 @@ fn tracks(r: &mut Rows) {
     r.add("track.clear-mutes", &["Ctrl+Shift+U"], "Clear all mutes", "Turn off every mute of tracks and buses", Call(Studio::mutes_clear))
         .when(|a| mixable(a).or_else(|| (!a.muted()).then_some("Nothing is muted")));
 }
+/// What part of the music a strip is. See `stemtypes.rs`.
+#[rustfmt::skip]
+fn stem_types(r: &mut Rows) {
+    use super::stemtypes::All;
+    use session::stemtypes::Type;
+    use Run::Call;
+    r.section("Stem types", Context::Global, 0);
+    r.add("stem.drums", &[], "Mark as drums", "Say that the selected tracks, folder or bus are drums. Nothing sounds different unless drums have a trim", Call(|a| a.stem_mark(Some(Type::Drums))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.bass", &[], "Mark as bass", "Say that the selected tracks, folder or bus are the bass", Call(|a| a.stem_mark(Some(Type::Bass))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.voice", &[], "Mark as voice", "Say that the selected tracks, folder or bus are voices", Call(|a| a.stem_mark(Some(Type::Voice))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.melody", &[], "Mark as melody", "Say that the selected tracks, folder or bus are the melody", Call(|a| a.stem_mark(Some(Type::Melody))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.harmony", &[], "Mark as harmony", "Say that the selected tracks, folder or bus are the harmony", Call(|a| a.stem_mark(Some(Type::Harmony))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.effects", &[], "Mark as effects", "Say that the selected tracks, folder or bus are effects, such as a reverb that others send to", Call(|a| a.stem_mark(Some(Type::Effects))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.other", &[], "Mark as other", "Say that the selected tracks, folder or bus are something else than the usual types", Call(|a| a.stem_mark(Some(Type::Other))))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.none", &[], "Remove stem type", "Take the mark of the selected tracks, folder or bus away. A folder around them still counts", Call(|a| a.stem_mark(None)))
+        .when(Studio::stem_mark_refusal);
+    r.add("stem.name", &[], "Name a stem type", "Type a stem type for the selected tracks, folder or bus, also one of your own", Call(Studio::stem_name))
+        .when(|a| prompts(a).or_else(|| a.stem_mark_refusal()));
+    r.add("stem.select", &[], "Select all of this stem type", "Select every track of the type that the selected one has", Call(|a| a.stem_all(All::Select)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.solo", &[], "Solo all of this stem type", "Hear only what has the type of the selected track, or end that", Call(|a| a.stem_all(All::Solo)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.mute", &[], "Mute all of this stem type", "Silence everything of the type of the selected track, or bring all of it back", Call(|a| a.stem_all(All::Mute)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.disarm", &[], "Disarm all of this stem type", "Tracks of the type of the selected one no longer record", Call(|a| a.stem_all(All::Disarm)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.color", &[], "Color all of this stem type", "Give every track of this type the color of the selected one", Call(|a| a.stem_all(All::Color)))
+        .when(Studio::stem_all_refusal);
+    r.add("stem.trim-up", &[], "Raise trim of this stem type", "Make everything of the type of the selected track louder by a decibel", Call(|a| a.stem_trim(1))).repeats()
+        .when(Studio::stem_all_refusal);
+    r.add("stem.trim-down", &[], "Lower trim of this stem type", "Make everything of the type of the selected track softer by a decibel", Call(|a| a.stem_trim(-1))).repeats()
+        .when(Studio::stem_all_refusal);
+    r.add("stem.trim-reset", &[], "Reset trim of this stem type", "Play everything of the type of the selected track at the level of its own faders", Call(Studio::stem_trim_reset))
+        .when(Studio::stem_all_refusal);
+}
 /// Audio made of what is there. See `bounce.rs`.
 #[rustfmt::skip]
 fn bounces(r: &mut Rows) {
@@ -909,6 +954,10 @@ fn bounces(r: &mut Rows) {
         .when(Studio::bounce_refusal);
     r.add("bounce.cancel", &[], "Cancel bounce", "Stop the bounce that is running. Nothing changes", Call(Studio::bounce_cancel))
         .when(|a| (a.bounce.is_none() && !a.master_ending()).then_some("No bounce is running"));
+    r.add("stems.split", &[], "Split into stems", "Take clips of audio, or marked time, apart into tracks for drums, bass, voice and the rest", Call(Studio::split_go))
+        .when(Studio::stems_refusal);
+    r.add("stems.cancel", &[], "Cancel splitting", "Stop the split that is under way, and those that wait for it. Nothing changes", Call(Studio::split_cancel))
+        .when(|a| (!a.splitting()).then_some("Nothing is being split"));
     r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Write what leaves the master to a file while the transport runs, or stop doing it", Call(Studio::master_toggle));
     r.add("master.add", &["Ctrl+Alt+Shift+A"], "Add recording of the master", "Put the last recording of the master on a new muted track", Call(Studio::master_add))
         .when(Studio::master_add_refusal);
@@ -929,6 +978,7 @@ fn views(r: &mut Rows) {
         .when(|a| a.capturing().then_some(TAKING));
     r.add("view.mix", &["Ctrl+2"], "Mix layout", "The mixer in the whole window", Call(|a| a.layout_show(Kind::Mix)))
         .when(|a| a.capturing().then_some(TAKING));
+    r.add("view.stems", &[], "Stems view", "Show a strip for each stem type in the mixer of this window, or one for each track again", Call(Studio::stems_view));
     r.add("view.edit", &["Ctrl+3"], "Edit layout", "A tall panel for notes, clips and devices", Call(|a| a.layout_show(Kind::Edit)))
         .when(|a| a.capturing().then_some(TAKING));
     r.add("view.inspector", &["Alt+I"], "Show or hide inspector", "Hide the panel at the left, or bring it back", Call(Studio::layout_side));
@@ -1388,7 +1438,7 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.rest", &["Shift+M"], "Deactivate strip", "Take the strip out of the project's work, or bring it back as it was", K(Desk_::RestStrip));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
     r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
-    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder", K(Desk_::Fold));
+    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder or stem type", K(Desk_::Fold));
     r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
     r.add("mixer.rest-insert", &["Shift+B"], "Deactivate insert", "Take the insert with the focus out of the project's work, or bring it back as it was", K(Desk_::Rest));
     r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
@@ -3136,6 +3186,7 @@ fn action_of(a: Action) -> Option<usize> {
         _ => None,
     };
     let named = match a {
+        Strip(M::Stems) => Some("view.stems"),
         Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),

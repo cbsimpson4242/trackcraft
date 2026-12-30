@@ -516,7 +516,7 @@ impl Studio {
             match self.mixer.strips.get(self.mixer.at).map(|x| x.lane) {
                 Some(Lane::Track(_)) => strip(),
                 Some(Lane::Folder(_, id) | Lane::Bus(id)) => Some(About::Bus(id)),
-                None => None,
+                Some(Lane::Stem(_)) | None => None,
             }
         } else if self.grid_ready() {
             let (i, j) = (self.now.track, self.live.slot);

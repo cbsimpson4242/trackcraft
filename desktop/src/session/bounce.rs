@@ -8,6 +8,7 @@ use super::{
     folders::Folder,
     launcher::{self, Quantum},
     media::Build,
+    stemtypes::Type,
     *,
 };
 pub use crate::audio::bounce::{Point, Printed, Spot};
@@ -18,7 +19,9 @@ use crate::audio::{
     modulation::{self, Home},
     routing::{Key, Output, Side},
     sound::Kind,
+    trim,
 };
+use std::borrow::Cow;
 
 /// What follows the end of the chosen material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -711,6 +714,55 @@ impl Session {
             Job::Slot(i, j, ..) => self.tracks[*i].lane.slot(*j).map_or(0, |c| c.len * 3),
         }
     }
+    /// The project without the trim of the stem type that printed sound is going
+    /// to have again, which would turn it down twice. Other trims are printed.
+    fn untrimmed(&self, spot: Spot) -> Cow<'_, Self> {
+        let of = self.trim_ahead(spot);
+        let Some(of) = of else {
+            return Cow::Borrowed(self);
+        };
+        let mut s = self.clone();
+        trim::rest(&mut s, &of);
+        Cow::Owned(s)
+    }
+    fn trim_ahead(&self, spot: Spot) -> Option<Type> {
+        let all = self.types();
+        let of = match spot {
+            Spot::Track(i) => all.tracks.get(i)?,
+            Spot::Bus(id) => all.buses.get(self.routing.index(id)?)?,
+            Spot::Folder(id) => {
+                let k = self.folders.iter().position(|f| f.id == id)?;
+                all.folders.get(k)?
+            }
+        };
+        of.clone().filter(|t| trim::moves(self, t))
+    }
+    /// Channels that leave out another trim are printed on their own.
+    fn by_trim(&self, jobs: Vec<Job>) -> Vec<Job> {
+        let mut out = vec![];
+        for job in jobs {
+            let Job::Song(s, parts) = job else {
+                out.push(job);
+                continue;
+            };
+            let mut groups: Vec<(Option<Type>, Vec<_>)> = vec![];
+            for part in parts {
+                let of = self.trim_ahead(part.0.spot);
+                match groups.iter_mut().find(|g| g.0 == of) {
+                    Some(g) => g.1.push(part),
+                    None => groups.push((of, vec![part])),
+                }
+            }
+            for (of, parts) in groups {
+                let mut s = s.clone();
+                if let Some(of) = of {
+                    trim::rest(&mut s, &of);
+                }
+                out.push(Job::Song(s, parts));
+            }
+        }
+        out
+    }
     /// Render everything an order asks for, off the audio thread and without a
     /// change to the project. `inside` prepares it for `in_place`. Its audio is
     /// in scratch files in `dir` that go away with it.
@@ -721,7 +773,7 @@ impl Session {
         dir: &Path,
         progress: &Progress,
     ) -> Result<Vec<Take>> {
-        let jobs = self.jobs(order, inside)?;
+        let jobs = self.by_trim(self.jobs(order, inside)?);
         let total = jobs.iter().map(|j| self.weight(j)).sum();
         let mut done = 0;
         let range = match order.what {
@@ -756,7 +808,8 @@ impl Session {
                         tail => Some(self.rest(at, tail) - at),
                     };
                     let seat = (track, slot);
-                    let printed = bounce::take_slot(self, seat, point, tail, dir, share, progress)?;
+                    let own = self.untrimmed(Spot::Track(track));
+                    let printed = bounce::take_slot(&own, seat, point, tail, dir, share, progress)?;
                     out.push(Take {
                         side: self.tracks[track].lane.routing.side,
                         spot: Spot::Track(track),
@@ -952,6 +1005,7 @@ impl Session {
             Spot::Track(i) => {
                 let l = &self.tracks[i].lane;
                 (new.folder, new.look) = (l.folder, l.look);
+                new.stem.clone_from(&l.stem);
                 new.routing = l.routing.clone();
                 new.curves = l
                     .curves
@@ -994,6 +1048,7 @@ impl Session {
                 let folder = folder.unwrap_or(&plain);
                 new.folder = folder.parent;
                 new.look = folder.look;
+                new.stem.clone_from(&folder.stem);
                 (new.volume, new.pan) = (1., 0.);
                 new.routing.output = match self.leaves(take.spot) {
                     Ok(Some(own)) => own,
@@ -1006,6 +1061,9 @@ impl Session {
                 let Some(b) = self.routing.bus(id).filter(|_| !take.returns) else {
                     return;
                 };
+                if b.stem.is_some() {
+                    new.stem.clone_from(&b.stem);
+                }
                 new.routing.output = b.output;
                 new.routing.sends = b.sends.clone();
                 new.curves = b

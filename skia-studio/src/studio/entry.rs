@@ -42,6 +42,10 @@ pub enum What {
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
     Bounces,
+    /// The program that splits audio.
+    Splitter,
+    /// Stem type of what is selected.
+    StemType,
     /// Name of an input or an output of the audio device.
     Port(bool, audio::io::Jack),
     /// The user's own folder for presets, and another one for the browser.
@@ -108,6 +112,7 @@ impl Studio {
             What::Collect
             | What::SaveAs
             | What::Bounces
+            | What::Splitter
             | What::Manual
             | What::LibraryFolder
             | What::MoreFolder => 1024,
@@ -211,6 +216,8 @@ impl Studio {
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
             What::CodeStart => self.code_start_typed(text),
             What::Bounces => self.bounce_folder_set(text),
+            What::Splitter => self.split_program_set(text),
+            What::StemType => self.stem_typed(text),
             What::Port(input, jack) => self.port_named(*input, *jack, text),
             What::LibraryFolder => self.library_choose(text),
             What::MoreFolder => self.folder_add(text),

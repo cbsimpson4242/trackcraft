@@ -110,6 +110,17 @@ impl Studio {
     pub(super) fn stems(&mut self) -> Result<()> {
         self.mastering_start(mastering::Work::Stems)
     }
+    /// Why no files of stem types can be written now.
+    pub(super) fn types_refusal(&self) -> Option<&'static str> {
+        if self.busy() || self.mastering_busy() {
+            return Some(commands::BUSY);
+        }
+        let none = (self.now.session.end() == 0).then_some("There is nothing to export yet");
+        none.or_else(|| self.mastering_range_refusal())
+    }
+    pub(super) fn export_types(&mut self) -> Result<()> {
+        self.mastering_start(mastering::Work::Types)
+    }
     pub(super) fn clip_tools(&self) -> Vec<Tool> {
         let Some(t) = self.now.session.tracks.get(self.now.track) else {
             return vec![];

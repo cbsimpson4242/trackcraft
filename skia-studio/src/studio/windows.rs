@@ -127,6 +127,8 @@ const SYNC: usize = 15;
 const SYNC_MIDI: usize = 16;
 const EVENTS: usize = 17;
 const DISPLAY: usize = 18;
+/// Not one of them: the layout says it, which each window has for itself.
+const STEMS: usize = usize::MAX;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +146,8 @@ pub(super) enum Inset {
     Plugins,
     /// Clips of audio are shown as events in the editor.
     Events,
+    /// The mixer with a strip for each stem type.
+    Stems,
     /// Ports, mappings, controllers and the others of their kind.
     Control(control::pages::Kind),
     /// The window for drawn curves, and its list of pictures while that has the
@@ -162,6 +166,7 @@ impl Inset {
             }
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
+            Self::Stems => Some(Tab::Mixer),
             Self::Bounce => Some(Tab::Tools(2)),
             Self::Control(_) => Some(Tab::Tools(3)),
         }
@@ -177,6 +182,7 @@ impl Inset {
             Self::Display => Some("Display system"),
             Self::Plugins => Some("Plug-ins"),
             Self::Events => Some("Events"),
+            Self::Stems => Some("Stems"),
             Self::Control(kind) => Some(kind.title()),
             Self::Curve => Some("Curve window"),
             Self::Pictures => Some("Pictures of curves"),
@@ -194,6 +200,7 @@ impl Inset {
             Self::Display,
             Self::Plugins,
             Self::Events,
+            Self::Stems,
         ];
         own.into_iter().chain(control)
     }
@@ -210,6 +217,7 @@ impl Inset {
             Tab::Tools(0) if open(SYNC) => Self::Sync,
             Tab::Tools(6) if open(PLUGINS) => Self::Plugins,
             Tab::Notes if open(EVENTS) => Self::Events,
+            Tab::Mixer if open(STEMS) => Self::Stems,
             Tab::Tools(2) if open(BOUNCE) => Self::Bounce,
             _ => Self::None,
         }
@@ -225,7 +233,7 @@ impl Inset {
     /// The flags that open it.
     fn places(self) -> &'static [usize] {
         match self {
-            Self::None | Self::Control(_) | Self::Curve | Self::Pictures => &[],
+            Self::None | Self::Control(_) | Self::Curve | Self::Pictures | Self::Stems => &[],
             Self::Audio => &[AUDIO],
             Self::Cue => &[CUE],
             Self::Bounce => &[BOUNCE],
@@ -238,13 +246,16 @@ impl Inset {
     }
 }
 impl Page {
-    fn inset(&self) -> Inset {
-        Inset::of(self.tab, self.control, |k| self.open[k])
+    fn inset(&self, layout: &layout::Layout) -> Inset {
+        Inset::of(self.tab, self.control, |k| match k {
+            STEMS => layout.stems,
+            k => self.open[k],
+        })
     }
     /// Looked at and left again. The audio page and the cue are some to keep on
     /// a screen.
-    fn passing(&self) -> bool {
-        matches!(self.tab, NOWHERE | Tab::Tools(0 | 7)) && self.inset() == Inset::None
+    fn passing(&self, layout: &layout::Layout) -> bool {
+        matches!(self.tab, NOWHERE | Tab::Tools(0 | 7)) && self.inset(layout) == Inset::None
     }
 }
 impl Default for Page {
@@ -327,7 +338,7 @@ impl Default for State {
 impl State {
     /// The audio page is on show.
     pub fn listens(&self) -> bool {
-        self.page.inset() == Inset::Audio
+        self.page.inset(&self.layout) == Inset::Audio
     }
     pub fn mixes(&self) -> bool {
         self.layout.mixing() || self.page.tab == Tab::Mixer
@@ -790,6 +801,10 @@ impl Studio {
         }
         self.trade_shell(&mut shell);
         self.windows.seat = Some((w, p));
+        // Its mixer may have other strips.
+        if self.mixer.stems.on != self.layout.stems {
+            self.mixer_refresh();
+        }
     }
     /// The pane with the keys, or the one that something is dragged over.
     fn settle_down(&mut self) {
@@ -906,6 +921,7 @@ impl Studio {
             SYNC_MIDI => self.sync.midi,
             PLUGINS => self.hosted.shown(),
             EVENTS => self.events.open,
+            STEMS => self.layout.stems,
             _ => false,
         })
     }
@@ -967,6 +983,7 @@ impl Studio {
                 self.prefs.display.open = inset == Inset::Display;
                 *self.hosted.opened() = inset == Inset::Plugins;
                 self.events.open = inset == Inset::Events;
+                self.layout.stems |= inset == Inset::Stems;
                 self.control.page.open = match inset {
                     Inset::Control(kind) => Some(kind),
                     _ => None,
@@ -1053,7 +1070,10 @@ impl Studio {
         let from = self.windows.here();
         let mut page = Page::default();
         self.trade_page(&mut page);
+        // The stems view was asked for here and is seen there.
+        let stems = page.tab == Tab::Mixer && take(&mut self.layout.stems);
         self.go_to(w, p);
+        self.layout.stems |= stems;
         let was = self.tab;
         self.trade_page(&mut page);
         // Where the page goes back to is what this pane has shown.
@@ -1345,12 +1365,12 @@ impl Studio {
                     &pane.own.layout,
                     pane.own.page.tab,
                     [SETTINGS, LIBRARY].map(|k| pane.own.page.open[k]),
-                    pane.own.page.inset(),
+                    pane.own.page.inset(&pane.own.layout),
                     pane.own.page.browser.is_some(),
                 ),
             };
             if layout.mixing() {
-                out.push("Mixer");
+                out.push(if layout.stems { "Stems" } else { "Mixer" });
                 continue;
             }
             if pane.show != Show::Lower {
@@ -1359,7 +1379,7 @@ impl Studio {
             if pane.show != Show::Upper {
                 out.push(match tab {
                     Tab::Devices => "Devices",
-                    Tab::Mixer => "Mixer",
+                    Tab::Mixer => inset.name().unwrap_or("Mixer"),
                     Tab::Notes => "Notes",
                     Tab::Tools(0) if files => "Files",
                     Tab::Tools(0) if open[1] => "Library",
@@ -2186,12 +2206,12 @@ impl Studio {
         let browser = new.own.browser.take();
         let win = &mut self.windows.list[w];
         let mixer = new.own.layout.mixing();
-        let tab = (new.own.page.tab, new.own.page.inset());
+        let tab = (new.own.page.tab, new.own.page.inset(&new.own.layout));
         let same = |p: &Pane| match new.show {
             Show::Both => false,
             Show::Upper => p.own.layout.mixing() == mixer && (mixer || p.show != Show::Lower),
             Show::Lower => {
-                let own = (p.own.page.tab, p.own.page.inset());
+                let own = (p.own.page.tab, p.own.page.inset(&p.own.layout));
                 p.show != Show::Upper && !p.own.layout.mixing() && own == tab
             }
         };
@@ -2553,13 +2573,14 @@ impl Studio {
 }
 fn piece_name(p: &Pane) -> &'static str {
     match (p.show, p.own.page.tab) {
+        _ if p.own.layout.mixing() && p.own.layout.stems => "Stems",
         _ if p.own.layout.mixing() => "Mixer",
         (Show::Lower, Tab::Devices) => "Devices",
-        (Show::Lower, Tab::Mixer) => "Mixer",
+        (Show::Lower, Tab::Mixer) => p.own.page.inset(&p.own.layout).name().unwrap_or("Mixer"),
         (Show::Lower, Tab::Notes) => "Notes",
         (Show::Lower, Tab::Tools(n)) => {
             let usual = PAGES.get(n).copied().unwrap_or("The page");
-            p.own.page.inset().name().unwrap_or(usual)
+            p.own.page.inset(&p.own.layout).name().unwrap_or(usual)
         }
         _ => "Arrangement",
     }
@@ -2584,8 +2605,9 @@ impl Pane {
                 (Show::Upper, _) | (_, true) => None,
                 _ => {
                     let own = &self.own.page;
-                    let usual = self.usual.filter(|_| own.passing());
-                    let (tab, inset) = usual.unwrap_or((own.tab, own.inset()));
+                    let at = &self.own.layout;
+                    let usual = self.usual.filter(|_| own.passing(at));
+                    let (tab, inset) = usual.unwrap_or((own.tab, own.inset(at)));
                     Some(displays::page_name(tab, inset))
                 }
             },
@@ -2613,6 +2635,7 @@ impl Pane {
         let works = p.browser && p.show != Show::Lower;
         out.own.browser = works.then_some(browser::Place::Panel);
         out.own.layout = p.layout.clone();
+        out.own.layout.stems |= inset == Inset::Stems;
         out.own.dock[0] = p.dock;
         out.share = p.share;
         if p.show == Show::Upper && p.layout.mixing() {

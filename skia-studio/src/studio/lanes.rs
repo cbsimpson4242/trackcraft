@@ -1212,6 +1212,7 @@ impl Studio {
             }
             (Owner::PROJECT, Param::Tempo) => self.action(Action::Tab(Tab::Tools(8)))?,
             (_, Param::Crossfade | Param::CueLevel | Param::CueMix) => self.open_cue()?,
+            (_, Param::Trim(_)) => self.stems_show(true)?,
             (Owner::PROJECT, Param::Global(_)) => self.perform(commands::index("go.modulators"))?,
             _ => self.action(Action::Tab(Tab::Mixer))?,
         }

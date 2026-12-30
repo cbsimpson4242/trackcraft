@@ -246,6 +246,10 @@ fn every_page_tells_all_of_its_controls() {
     // And each set of controls, on a track that plays an instrument.
     a.layout_show(layout::Kind::Mix).unwrap();
     l.at(&mut a, "the whole mixer");
+    a.stem_mark(Some(session::stemtypes::Type::Drums)).unwrap();
+    a.stems_show(true).unwrap();
+    l.at(&mut a, "the stems view");
+    a.stems_show(false).unwrap();
     a.layout_show(layout::Kind::Arrange).unwrap();
     let mut sheets: Vec<_> = controls::all().map(|c| c.sheet).collect();
     sheets.dedup();

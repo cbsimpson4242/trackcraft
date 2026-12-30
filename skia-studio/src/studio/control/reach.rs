@@ -478,6 +478,10 @@ impl<'a> Reach<'a> {
                 };
                 Some(Knob::Param(Owner::Bus(b.id), param))
             }
+            Spot::Trim(k) => {
+                let of = session::stemtypes::Type::ALL.get(usize::from(k));
+                of.map(|of| Knob::Param(Owner::PROJECT, Param::Trim(of.clone())))
+            }
             Spot::Master(strip) => Some(match strip {
                 Strip::Fade => Knob::Param(Owner::PROJECT, Param::Crossfade),
                 Strip::CueLevel => Knob::Param(Owner::PROJECT, Param::CueLevel),

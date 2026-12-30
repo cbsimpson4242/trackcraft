@@ -4,6 +4,8 @@
 //! room to spare. The strips are made in `studio/mixer.rs`.
 use super::*;
 use crate::studio::mixer::{Lane, Level, Part, Spot, Strip};
+#[path = "stemview.rs"]
+mod stemview;
 
 pub const WIDTH: f32 = 96.;
 const GAP: f32 = 4.;
@@ -38,12 +40,13 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Device(false) => "Audio output device. Click takes the next one",
         Part::Device(true) => "Audio input device of every track. Click takes the next one",
         Part::Bar => "Scroll through the strips",
+        Part::Stems => "One strip for each stem type, or one for each track again",
     }
 }
 
 /// The same for a strip while something plays, with what it costs.
 pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
-    let about = describe(part);
+    let about = stemview::describe(v, part).unwrap_or_else(|| describe(part));
     let load = match part {
         Part::Select(n) => v.mixer.strips.get(n as usize),
         _ => None,
@@ -119,19 +122,39 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h: f3
     let left = x + 8.;
     let room = w - MASTER - 24.;
     let fit = ((room + GAP) / (WIDTH + GAP)).floor().max(1.) as usize;
-    let bar = m.strips.len() > fit;
+    let count = m.count();
+    let bar = count > fit;
+    if m.stems.on && !v.session.typed() {
+        let (cx, cy) = (x + (w - MASTER) / 2. + WIDTH / 2., y + h / 2.);
+        d.center(cx, cy, 11., stemview::EMPTY, MID);
+    }
     let (sy, sh) = (y + 8., h - 16. - if bar { 10. } else { 0. });
-    let first = m.left.min(m.strips.len().saturating_sub(fit));
-    let shown: Vec<&Strip> = m.strips.iter().skip(first).take(fit).collect();
-    let plan = Plan::new(sy, sh, &shown);
+    let first = m.left.min(count.saturating_sub(fit));
+    let places = first..count.min(first + fit);
+    let shown: Vec<(usize, &Strip)> = places
+        .map(|k| m.strip_at(k))
+        .filter_map(|n| Some((n, m.strips.get(n)?)))
+        .collect();
+    let plan = Plan::new(sy, sh, &shown.iter().map(|s| s.1).collect::<Vec<_>>());
     let mut at = left;
-    for (n, s) in shown.iter().enumerate() {
-        strip(d, v, &plan, first + n, s, at);
+    let mut of = None;
+    for (n, s) in shown {
+        match m.group(n) {
+            Some(g) => {
+                of = g.open.then(|| stemview::accent(g));
+                stemview::strip(d, v, &plan, n, s, at);
+            }
+            None => strip(d, v, &plan, n, s, at),
+        }
+        // An open type and all of its strips are under one line.
+        if let Some(c) = of {
+            d.rect(at, sy - 5., WIDTH + GAP, 2., 0., c);
+        }
         at += WIDTH + GAP;
     }
     if bar {
         let (by, bw) = (y + h - 14., room - GAP);
-        let all = m.strips.len() as f32;
+        let all = count as f32;
         let a = Action::Strip(Part::Bar);
         d.rect(left, by, bw, 8., 4., WELL);
         let (from, size) = (first as f32 / all * bw, (fit as f32 / all * bw).max(24.));
@@ -248,7 +271,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
     let c = match s.lane {
         Lane::Track(i) => hue(v, i),
         Lane::Folder(k, _) => rows::folder_hue(v, k),
-        Lane::Bus(_) => SLATE,
+        Lane::Bus(_) | Lane::Stem(_) => SLATE,
     };
     let (y, w, h) = (p.y, WIDTH, p.h);
     plate(d, x, y, w, h, on, main && keys, c);
@@ -290,7 +313,9 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         None => !s.mute,
     };
     let ink = if heard && !s.off { TEXT } else { DIM };
-    let room = x + w - 6. - nx;
+    let more = if s.stem.is_some() { stems::SIGN + 3. } else { 0. };
+    let room = x + w - 6. - nx - more;
+    stems::sign(d, s.stem.as_ref(), x + w - 6. - stems::SIGN, y + 15.);
     let name = if on { fit_bold } else { fit }(d, &s.name, 11., room);
     let long = if on {
         d.bold(nx, y + 15., 11., &name, ink);
@@ -586,6 +611,8 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     plate(d, x, y, MASTER, h, on, on && keys, RED);
     d.hit(Action::Strip(Part::Master), x, y, MASTER, h);
     d.bold(x + 10., y + 15., 11., "Master", TEXT);
+    // The corner is for the button that gives the panel a window of its own.
+    stemview::switch(d, v, x + MASTER - 90., y + 6.);
     let gain = v.session.master;
     // The devices behind it all, where there is room for them.
     let devices = h > 300.;

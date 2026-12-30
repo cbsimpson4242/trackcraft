@@ -106,7 +106,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
         match line.row {
             Row::Track(i) => {
                 let t = &v.session.tracks[i];
-                head(d, v, i, line.depth, t, (x, ry, own));
+                head(d, v, (r, i), line.depth, t, (x, ry, own));
                 d.clip(axis.x, ry, axis.w, rh);
                 let score = score(t);
                 let ends = t.clip_ends();
@@ -591,7 +591,7 @@ fn nest(d: &mut Draw<'_>, v: &View<'_>, inside: u16, depth: u8, x: f32, y: f32, 
 fn head(
     d: &mut Draw<'_>,
     v: &View<'_>,
-    i: usize,
+    (r, i): (usize, usize),
     depth: u8,
     t: &Track,
     (x0, y, h): (f32, f32, f32),
@@ -619,7 +619,14 @@ fn head(
     // Deep in folders the name needs all the room that there is.
     let owner = auto::Owner::Track(i);
     let lanes = w >= 150. && (on || strands::marked(v, owner));
+    let sign = v.mixer.strips.get(r).and_then(|s| s.stem.as_ref());
     let room = w - if lanes { 123. } else { 103. };
+    // The inspector has the type of the selected track, so its name goes first.
+    let sign = sign.filter(|_| {
+        !(on && lanes) || d.measure_bold(&t.lane.name, 12.) <= room - stems::SIGN - 3.
+    });
+    let more = if sign.is_some() { stems::SIGN + 3. } else { 0. };
+    let room = room - more;
     let off = t.lane.rest.track;
     let ink = if audible(v, t) && !off { TEXT } else { DIM };
     let name = if on { fit_bold } else { fit }(d, &t.lane.name, 12., room);
@@ -638,6 +645,8 @@ fn head(
     comment::corner(d, &t.lane.comment, x0 + HEAD, y, MID);
     let right = x0 + HEAD;
     let kh = 18f32.min(h - 5.);
+    let edge = right - if lanes { 101. } else { 81. };
+    stems::sign(d, sign, edge - more, p);
     if lanes {
         strands::switch(d, v, owner, right - 101., p - kh / 2., 17., kh);
     }
@@ -727,7 +736,9 @@ fn folder(
     let owner = auto::Owner::Bus(f.bus);
     let sounds = v.session.routing.index(f.bus).is_some();
     let lanes = sounds && (on || strands::marked(v, owner));
-    let less = if lanes { 110. } else { 90. };
+    let sign = v.mixer.strips.get(r).and_then(|s| s.stem.as_ref());
+    let more = if sign.is_some() { stems::SIGN + 3. } else { 0. };
+    let less = if lanes { 110. } else { 90. } + more;
     let name = fit_bold(d, &f.name, 12., w - less);
     let bus = v.session.routing.bus(f.bus);
     let off = bus.is_some_and(|b| b.off);
@@ -741,6 +752,8 @@ fn folder(
         comment::corner(d, &b.comment, x0 + HEAD, y, MID);
     }
     let right = x0 + HEAD;
+    let edge = right - if lanes { 76. } else { 56. };
+    stems::sign(d, sign, edge - more, p);
     if lanes {
         let kh = 18f32.min(h - 5.);
         strands::switch(d, v, owner, right - 76., p - kh / 2., 17., kh);
