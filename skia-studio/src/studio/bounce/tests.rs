@@ -422,7 +422,7 @@ fn the_page_keeps_its_settings_and_explains_itself() -> Result<()> {
         a.refresh_tools(740.);
         a.panel.tools[k].value.clone()
     };
-    assert_eq!(a.panel.tools.len(), 17);
+    assert_eq!(a.panel.tools.len(), 22);
     assert_eq!(value(&mut a, 5), "Before fader");
     a.bounce_tool(5, 1)?;
     assert_eq!(value(&mut a, 5), "After fader");

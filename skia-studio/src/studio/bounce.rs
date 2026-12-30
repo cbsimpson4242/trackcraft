@@ -227,7 +227,7 @@ impl Studio {
         }
         match self.mixer.strips.get(self.mixer.at)?.lane {
             mixer::Lane::Bus(id) => Some(Spot::Bus(id)),
-            mixer::Lane::Folder(..) | mixer::Lane::Track(_) => None,
+            mixer::Lane::Folder(..) | mixer::Lane::Track(_) | mixer::Lane::Stem(_) => None,
         }
     }
     fn bounce_spots(&self) -> Vec<Spot> {
@@ -933,6 +933,7 @@ impl Studio {
         };
         all.push(tool("Files", "Folder", folder, set.folder.is_some()));
         all.extend(self.master_rows());
+        all.extend(self.split_rows());
         all
     }
     pub(super) fn bounce_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -988,7 +989,8 @@ impl Studio {
             10 => self.consolidate()?,
             11..=13 => self.mastering_tool(k - 7, d)?,
             14 => self.bounce_folder_ask(),
-            k => self.master_tool(k - 15)?,
+            15 | 16 => self.master_tool(k - 15)?,
+            k => self.split_row(k - 17, d)?,
         }
         Ok(())
     }

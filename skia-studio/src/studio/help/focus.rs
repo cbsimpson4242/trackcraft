@@ -87,6 +87,7 @@ pub fn of_param(p: &Param) -> Option<Place> {
         Param::Gain | Param::Pan => page("page.automation"),
         Param::Tempo => page("page.tempo"),
         Param::Crossfade | Param::CueLevel | Param::CueMix => page("page.cue"),
+        Param::Trim(_) => page("guide.stems-view"),
         // The strip of a layer is on the page of its container.
         Param::Within { param, .. } => match **param {
             Param::Volume => layer("Layer", "Level"),
@@ -419,6 +420,11 @@ impl Studio {
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
             Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),
+            Strip(mixer::Part::Select(n) | mixer::Part::Volume(n) | mixer::Part::Fold(n))
+                if self.mixer.group(n as usize).is_some() =>
+            {
+                page("guide.stems-view".into())
+            }
             Strip(mixer::Part::Cue(_) | mixer::Part::Side(_)) => page("page.cue".into()),
             Master | Strip(_) if commands::action_at(a).is_none() => page("page.mixer".into()),
             Curve => page("page.automation".into()),

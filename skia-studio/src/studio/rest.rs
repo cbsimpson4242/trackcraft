@@ -302,6 +302,7 @@ impl Studio {
         let (owner, sound) = match lane {
             Lane::Track(i) => (Owner::Track(i), &s.tracks.get(i)?.lane.sound),
             Lane::Folder(_, id) | Lane::Bus(id) => (Owner::Bus(id), &s.routing.bus(id)?.effects),
+            Lane::Stem(_) => return None,
         };
         let part = match slot {
             Slot::Plugin => Part::Plugin,

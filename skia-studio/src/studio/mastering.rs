@@ -7,6 +7,7 @@ use crate::{
         analyze, render, render_stems, Codecs, Dither, Format, Options, Progress, Quality, Report,
         Spec, Stems,
     },
+    audio::typed,
     bridge::Tool,
 };
 use std::sync::Arc;
@@ -164,11 +165,14 @@ impl Settings {
 pub(super) enum Work {
     Master,
     Stems,
+    /// One file for each stem type.
+    Types,
     Analyze,
 }
 enum Done {
     Report(Report),
     Stems(Stems),
+    Types(typed::Summary),
 }
 struct Worker {
     handle: JoinHandle<Result<Done>>,
@@ -205,6 +209,9 @@ impl Editor {
         Some(error.to_string())
     }
 }
+
+/// Group of the tools for an export by stem type.
+const TYPES: &str = "By stem type";
 
 fn clock(frame: u64) -> String {
     clock_at(frame, RATE)
@@ -393,6 +400,19 @@ impl Studio {
             result("Gain / clipped", |r| {
                 format!("{:+.1} dB / {}", r.gain, r.clipped)
             }),
+            {
+                let on = m.worker.as_ref().is_some_and(|w| w.work == Work::Types);
+                let value = progress.clone().filter(|_| on);
+                let idle = match typed::files(&self.now.session).len() {
+                    1 => "1 file".into(),
+                    n => format!("{n} files"),
+                };
+                tool(TYPES, "One file per type", value.unwrap_or(idle), on)
+            },
+            match typed::uneven(&self.now.session).first() {
+                None => tool(TYPES, "Adds up to the mix", "Yes", true),
+                Some(_) => tool(TYPES, "Adds up to the mix", "Not exactly", false),
+            },
         ]
     }
     pub(super) fn mastering_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -424,6 +444,11 @@ impl Studio {
                     if old { "Outdated • " } else { "" },
                     summary(&l.report)
                 );
+                return Ok(());
+            }
+            21 => return self.mastering_start(Work::Types),
+            22 => {
+                self.status = self.types_told();
                 return Ok(());
             }
             _ => {}
@@ -518,6 +543,28 @@ impl Studio {
         }
         Ok(())
     }
+    /// Whether the files of all stem types will add up to the mix, and if not,
+    /// why.
+    fn types_told(&self) -> String {
+        let files = typed::files(&self.now.session).join(", ");
+        match typed::uneven(&self.now.session).as_slice() {
+            [] => format!("Files: {files}   •   Together they are the mix"),
+            [(bus, device), more @ ..] => {
+                let more = match more.len() {
+                    0 => String::new(),
+                    n => format!(", and {n} more like it"),
+                };
+                format!(
+                    "Not exactly the mix: {device} on {bus} works on each type alone{more}   •   Switch it off if that matters"
+                )
+            }
+        }
+    }
+    pub(super) fn mastering_range_refusal(&self) -> Option<&'static str> {
+        let range = self.mastering.settings.range(self.now.session.end());
+        let why = "The range of the Export page is outside the song. Choose Whole song";
+        range.is_err().then_some(why)
+    }
     /// Seconds that an export goes on behind the end.
     pub(super) fn mastering_tail(&self) -> Result<u32> {
         let end = self.now.session.end();
@@ -534,6 +581,7 @@ impl Studio {
         self.mastering.settings.options(self.now.session.end())?;
         let path = output_path(match work {
             Work::Stems => "stems",
+            Work::Types => "types",
             _ => self.mastering.settings.format.extension(),
         })?;
         self.mastering_launch(work, path)
@@ -554,6 +602,7 @@ impl Studio {
             Ok(match work {
                 Work::Master => Done::Report(render(&session, &out, options, &shared)?),
                 Work::Stems => Done::Stems(render_stems(&session, &out, options, &shared)?),
+                Work::Types => Done::Types(typed::render(&session, &out, options, &shared)?),
                 Work::Analyze => {
                     let scratch = out.parent().unwrap_or(Path::new("."));
                     Done::Report(analyze(&session, scratch, options, &shared)?)
@@ -585,6 +634,7 @@ impl Studio {
                 match w.work {
                     Work::Master => "Master",
                     Work::Stems => "Stems",
+                    Work::Types => "Stem types",
                     Work::Analyze => "Analysis",
                 },
                 w.settings.spec(),
@@ -627,7 +677,7 @@ impl Studio {
         }
         let done = done.context(match w.work {
             Work::Master => "Export failed",
-            Work::Stems => "Stem export failed",
+            Work::Stems | Work::Types => "Stem export failed",
             Work::Analyze => "Analysis failed",
         })?;
         let name = w.path.as_ref().and_then(|p| p.file_name());
@@ -649,6 +699,18 @@ impl Studio {
                 } else {
                     ""
                 }
+            ),
+            Done::Types(s) => format!(
+                "{}{} • {}",
+                match s.adds_up() {
+                    true => "The files add up to the mix • ".to_string(),
+                    false => format!(
+                        "The files are up to {:.0} dBFS away from the mix, as effects on shared buses treat each type alone • ",
+                        s.apart
+                    ),
+                },
+                exported(&format!("{} stem types • ", s.files), spec, s.clipped, &name),
+                clock_at(s.frames, s.rate),
             ),
         };
         if let Done::Report(report) = done {
@@ -682,15 +744,15 @@ mod tests {
         let mut a = Studio::new(None)?;
         let len = a.now.session.end();
         let tools = a.mastering_tools();
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 23);
         let groups = tools.chunk_by(|a, b| a.group == b.group);
         let sizes: Vec<_> = groups.map(<[Tool]>::len).collect();
-        assert_eq!(sizes, [4, 4, 4, 5, 4]);
+        assert_eq!(sizes, [4, 4, 4, 5, 4, 2]);
         let o = a.mastering.settings.options(len)?;
         assert_eq!((o.spec.format, o.spec.bits), (Format::Wav, 24));
         assert_eq!((o.spec.rate, o.spec.dither), (48_000, Dither::Off));
         assert_eq!((o.tail, o.target, o.range), (0, None, None));
-        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(21, 1).is_err());
+        assert!(a.mastering_tool(10, 1).is_err() && a.mastering_tool(23, 1).is_err());
 
         a.mastering_tool(6, 1)?;
         a.mastering_tool(16, 99)?;
@@ -860,6 +922,47 @@ mod tests {
         finish(&mut a)?;
         assert!(a.status.contains("6 stems") && a.status.contains("master only"));
         assert_eq!(std::fs::read_dir(folder)?.count(), 6);
+        Ok(())
+    }
+    #[test]
+    fn files_of_stem_types_say_whether_they_add_up() -> Result<()> {
+        use audio::sound::{Kind, Module};
+        use session::{folders::Row, stemtypes::Type};
+        let mut a = Studio::new(None)?;
+        let dir = tempfile::tempdir()?;
+        let value = |a: &Studio, k: usize| a.mastering_tools()[k].value.clone();
+        assert_eq!((value(&a, 21), value(&a, 22)), ("1 file".into(), "Yes".into()));
+        for (i, of) in [Type::Melody, Type::Drums, Type::Bass].into_iter().enumerate() {
+            a.now.session.set_type(Row::Track(i), Some(of));
+        }
+        assert_eq!((value(&a, 21), value(&a, 22)), ("4 files".into(), "Yes".into()));
+        a.mastering_tool(22, 1)?;
+        assert!(a.status.starts_with("Files: Drums, Bass, Melody, Without a type"), "{}", a.status);
+        let folder = dir.path().join("a.types");
+        a.mastering_launch(Work::Types, folder.clone())?;
+        finish(&mut a)?;
+        assert!(a.status.starts_with("The files add up to the mix"), "{}", a.status);
+        assert!(a.status.contains("4 stem types"));
+        assert_eq!(std::fs::read_dir(folder)?.count(), 4);
+        // A limiter on the whole mix is named before, and measured behind.
+        let main = a.now.session.routing.whole_mix()?;
+        let at = a.now.session.routing.index(main).unwrap();
+        let b = &mut a.now.session.routing.buses[at];
+        (b.name, b.effects.enabled) = ("Whole".into(), true);
+        for (kind, up) in [(Kind::Gain, true), (Kind::Limiter, false)] {
+            let mut m = Module::new(kind);
+            if up {
+                m.params[0] = kind.specs()[0].max;
+            }
+            b.effects.insert(None, m)?;
+        }
+        assert_eq!(value(&a, 22), "Not exactly");
+        a.mastering_tool(22, 1)?;
+        let why = "Not exactly the mix: Limiter on Whole works on each type alone";
+        assert!(a.status.starts_with(why), "{}", a.status);
+        a.mastering_launch(Work::Types, dir.path().join("b.types"))?;
+        finish(&mut a)?;
+        assert!(a.status.contains("dBFS away from the mix"), "{}", a.status);
         Ok(())
     }
 

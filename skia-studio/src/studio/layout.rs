@@ -52,6 +52,9 @@ const RAIL: f32 = 16.;
 pub struct Layout {
     pub kind: Kind,
     sizes: [Sizes; 3],
+    /// The mixer shows a strip for each stem type.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stems: bool,
 }
 impl Layout {
     pub fn valid(&self) -> bool {

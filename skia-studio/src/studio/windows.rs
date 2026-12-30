@@ -780,6 +780,10 @@ impl Studio {
         }
         self.trade_shell(&mut shell);
         self.windows.seat = Some((w, p));
+        // Its mixer may have other strips.
+        if self.mixer.stems.on != self.layout.stems {
+            self.mixer_refresh();
+        }
     }
     /// The pane with the keys, or the one that something is dragged over.
     fn settle_down(&mut self) {

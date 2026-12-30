@@ -133,6 +133,71 @@ Undo takes the bounce back. If that is long ago, bring the devices back with <re
 ## Free the computer without bouncing
 Anything that is only a try-out, such as a second instrument or an old idea, can be deactivated as it is. It stays in the project and uses nothing.
 
+# guide.stems
+title: Splitting a recording into stems
+see: page.bounce, guide.bounce, guide.stem-types, page.clip, page.folders
+Takes a finished recording apart into drums, bass, voice and the rest, each on a track of its own. Everything happens on this computer, and nothing is sent anywhere.
+## What to expect
+The parts are told from each other by simple traits: hits are short, tones hold on, the bass is the lowest line, and a voice slides from pitch to pitch, mostly in the middle between the sides. Nothing here has learned from other music, as separate programs for this task have. On a sparse recording the parts come out clean enough to make them louder, softer or to mute one. On a dense mix you will hear some of the others in each of them, most of all of keyboards and strings in the voice. Before you use one alone, listen to it.
+In a mono recording nothing tells the middle from the sides, so a voice is found by its overtones alone. Whatever shares them comes along. The program says so when it is done.
+## Split a clip
+Select one or more clips of audio, or mark some time on audio tracks, and run <stems.split>. It is on the [page.bounce|Bounce page], too. You can go on working meanwhile: the clip shows how far it is, and more splits wait in line. <stems.cancel> stops them.
+- The parts go to new tracks below the source, in a folder with its name. Their clips lie at the same place, with the same events, fades and stretch.
+- The folder takes over the devices, the volume, the pan and the sends of the source. The song sounds as it did until you change something. If the track has devices of the older kind, or modulators, each new track gets a copy of all of them instead.
+- The source stays where it is, and its clips are muted. One undo takes everything back.
+- If the project is saved while a split is under way, whoever opens it later begins that split again.
+## Settings
+All of them are on the [page.bounce|Bounce page].
+- “Parts” is how many there are. With two you get the drums and everything else. With five, what holds on in the rest, such as strings, is apart from what does not.
+- “Split quality” is how closely the program looks. “Careful” takes about three times as long as “Normal” and is only a little better.
+- “Split with” names a program of your own that does the work instead.
+## The parts add up
+The rest is whatever the other parts leave of the source, so together they are the source again to the last sample. That is true of the recording as it is. Stretched clips are stretched again part by part, and come close.
+## A program of your own
+It is started as: program, source file, folder, and the names of the parts, such as drums, bass, voice and rest. The source is a WAV file. For each name the program has to leave a WAV file in the folder, such as drums.wav, as long as the source and at the same rate. If one is missing or has another length, nothing changes. A program that takes far too long is stopped. The path belongs to this computer and is never read from a project. Parts from such a program need not add up to the source.
+! stems.split stems.cancel
+
+# guide.stem-types
+title: Stem types
+see: guide.stems, guide.stems-view, page.mixer, page.folders, page.export, panel.inspector
+A mark that says what part of the music a track, folder or bus is: drums, bass, voice, melody, harmony, effects, other, or a name of your own. It changes nothing about the sound by itself. With it you can select, solo, mute or color everything of one type at once, [guide.stems-view|mix] it with one fader, and [page.export|export] a file for each.
+## Give something a type
+Select tracks or a folder, or the strip of a bus in the mixer, and use one of the commands in the palette, such as <stem.drums>. The inspector has the row “Stem type”: step through the types there, or type a name. <stem.name> asks for one, too, and <stem.none> takes the mark away.
+Two letters beside the name of a row or strip are its sign, such as Dr for drums. A bright one is a mark of its own, a dim one comes from what it is in.
+## What counts as which type
+- A mark on a folder counts for everything in it, until something inside has a mark of its own.
+- Outside of marked folders, whatever plays into a marked bus counts with that bus.
+- A bus that belongs to a folder has the mark of the folder.
+- Sends do not count. A reverb that drums and voices share has the type that you give it, such as effects.
+Parts that <stems.split> makes are marked already. Presets of tracks and copies keep their mark.
+## Work with a whole type
+These go by the type of whatever is selected.
+- <stem.select> selects all of its tracks.
+- <stem.solo> and <stem.mute> switch all of them, and buses of the type that only others send to. If some are on and some are not, all of them are switched on first.
+- <stem.disarm> keeps them from recording.
+- <stem.color> gives them the color of the selected track.
+- <stem.trim-up> and <stem.trim-down> move the trim of the type, and <stem.trim-reset> sets it to 0 dB. It is the fader of the [guide.stems-view|stems view].
+! stem.*
+
+# guide.stems-view
+title: Stems view
+see: guide.stem-types, page.mixer, page.automation, page.folders, page.export
+The mixer with one strip for each [guide.stem-types|stem type] instead of one for each track. “Stems” on the master strip and <view.stems> change over between the two. Each window remembers which one it shows.
+## The strip of a type
+- The fader is a trim: a level of its own behind the faders of the members. These stay where they are, so the balance among them stays as well. At 0 dB it does nothing.
+- M and S mute and solo all members, with the switches of the members themselves. If some are on and some are not, all are switched on first. C puts them on the cue.
+- The meter shows the members added up, behind their faders and the trim.
+- A click on the triangle or on the names opens the type, and its own strips appear beside it. So does <mixer.fold>.
+What has no type is at the end, without a fader.
+## Automation
+A trim has a lane like any fader: select the strip and press <go.automate>, or click the fader with Alt. The lane is with those of the master.
+A trim never moves the fader of a track, and never writes to its lane. What you hear is the level of the track, by its fader or its lane, and then the trim on top. So a lane of a track and a lane of its type work together, and it makes no difference which one you draw first.
+## What the trim acts on
+- It acts on the output of a member, on sends behind its fader and on keys that listen there. Sends ahead of the fader keep their level.
+- A bus counts as a member if nothing else of its type plays into it. Otherwise the same sound would be turned down twice.
+- Stems, exports and recordings of the mix have the trims in them. A [page.bounce|bounce] leaves out the trim of the type that the new track gets, because it still plays through that one.
+! view.stems
+
 # guide.wavetables
 title: Wavetables of your own
 see: instrument.Wavetable, instrument.Parts, module.Wavetable, modulator.Scan, page.audio

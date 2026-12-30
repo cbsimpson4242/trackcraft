@@ -397,6 +397,8 @@ pub struct Exact {
     /// Lanes of the project and its buses. Those of tracks are in `lane`.
     #[serde(default, skip_serializing_if = "lanes::Shared::is_default")]
     pub strands: Box<lanes::Shared>,
+    #[serde(default, skip_serializing_if = "stems::Shared::is_default")]
+    pub stems: Box<stems::Shared>,
 }
 impl Exact {
     /// What is known without looking at tracks. Every field of a project is
@@ -433,6 +435,7 @@ impl Exact {
             globals,
             tonal,
             strands,
+            stems,
         } = s;
         Self {
             play: *play,
@@ -449,6 +452,7 @@ impl Exact {
             globals: globals.clone(),
             tonal: tonal.clone(),
             strands: strands.clone(),
+            stems: stems.clone(),
             ..Self::default()
         }
     }
@@ -1006,6 +1010,9 @@ impl Builder<'_> {
             }
             if x.strands.valid() {
                 s.strands.clone_from(&x.strands);
+            }
+            if x.stems.valid() {
+                s.stems.clone_from(&x.stems);
             }
         }
         if let Some(v) = song.master {
@@ -1967,6 +1974,7 @@ impl Builder<'_> {
                 voice,
                 swing,
                 strands,
+                stem,
             } = &x.lane;
             if clean(name) == l.name {
                 l.name.clone_from(name);
@@ -1978,6 +1986,9 @@ impl Builder<'_> {
                     false => l.look.color,
                 };
                 l.look = Look { color, ..*look };
+            }
+            if stemtypes::fits(stem) {
+                l.stem.clone_from(stem);
             }
             l.midi = midi.clone();
             l.record = *record;
@@ -2529,6 +2540,7 @@ impl Builder<'_> {
             };
             if let Some(own) = own.filter(|o| o.look.valid()) {
                 (f.folded, f.at) = (own.folded, own.at);
+                f.stem = own.stem.clone().filter(|t| t.valid());
                 if clean(&own.name) == f.name && own.name.chars().count() <= 80 {
                     f.name.clone_from(&own.name);
                 }
@@ -2559,6 +2571,7 @@ impl Builder<'_> {
                     let own = x.buses.get(&strip.key);
                     let b = s.routing.buses.iter_mut().find(|b| b.id == *id);
                     if let (Some(own), Some(b)) = (own, b) {
+                        b.stem = own.stem.clone().filter(|t| t.valid());
                         if (b.pan - own.pan).abs() < 1e-6 {
                             b.pan = own.pan;
                         }

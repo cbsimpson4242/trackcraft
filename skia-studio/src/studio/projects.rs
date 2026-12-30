@@ -72,6 +72,8 @@ pub struct Settings {
     pub(super) record: record::Settings,
     /// How bounces are made, and where files and recordings go.
     pub(super) bounce: bounce::Settings,
+    /// How clips are split into stems.
+    pub(super) stems: stems::Settings,
 }
 impl Settings {
     fn load(path: &Path) -> Result<Self> {
@@ -1035,7 +1037,7 @@ impl Studio {
         if nowhere || off || !old.dirty() || old.panel.is_copied(old.now.id) {
             return;
         }
-        let (title, snapshot) = (old.title.clone(), old.now.session.clone());
+        let (title, snapshot) = (old.title.clone(), old.with_splits(old.now.session.clone()));
         let path = self.version_path(&title);
         old.panel.copied(old.now.id);
         let (note, work) = match path {

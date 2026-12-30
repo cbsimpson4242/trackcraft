@@ -22,7 +22,7 @@ use super::{
         run::{Engine, Tap},
         Modulators,
     },
-    sound, BLOCK,
+    sound, trim, BLOCK,
 };
 use crate::session::{Bpm, Section, Session, RATE};
 use anyhow::{ensure, Context, Result};
@@ -216,6 +216,9 @@ pub struct Bus {
     pub off: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// What part of the music it carries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stem: Option<crate::session::stemtypes::Type>,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -237,6 +240,7 @@ impl Default for Bus {
             side: None,
             off: false,
             comment: String::new(),
+            stem: None,
         }
     }
 }
@@ -271,6 +275,7 @@ impl Routing {
                     && self.index(b.id) == Some(i)
                     && b.name.chars().count() <= 80
                     && crate::session::rest::fits(&b.comment)
+                    && crate::session::stemtypes::fits(&b.stem)
                     && b.output.valid()
                     && match b.output {
                         Output::Bus(id) => known(id),
@@ -707,6 +712,8 @@ struct Node {
     gains: Option<Box<[f32; BLOCK]>>,
     /// The signal ahead of a mute that moves, if a bounce wants that.
     bare: Option<Vec<f32>>,
+    /// The trim of its stem type.
+    trim: trim::Hold,
 }
 /// The gain of every frame on a straight way over one block.
 fn ramp([from, to]: [f32; 2], frames: usize) -> impl Iterator<Item = f32> {
@@ -866,6 +873,8 @@ impl Node {
                 n.post[..frames * 2].fill(0.);
             }
         }
+        // Behind its own fader and all that moves it.
+        n.trim.apply(&master.trims, n.waits.own, &mut n.post);
         n.level = [0.; 2];
         if n.open || n.open_sends.contains(&true) {
             for f in n.post[..frames * 2].chunks_exact(2) {
@@ -1098,6 +1107,7 @@ impl Router {
             raw[*k] = true;
         }
         let mut nodes = Vec::with_capacity(links.len());
+        let trims = trim::Parts::new(s);
         for (i, links) in links.into_iter().enumerate() {
             let bus = i.checked_sub(tracks).map(|b| &s.routing.buses[b]);
             let side = bus.map_or_else(|| channels[i].side, |b| b.side);
@@ -1166,6 +1176,7 @@ impl Router {
                 apart: false,
                 gains: None,
                 bare: None,
+                trim: trims.hold(i),
             });
         }
         let mut router = Self {
@@ -1247,6 +1258,7 @@ impl Router {
             }
             new.gain = old.gain;
             new.tap = old.tap;
+            new.trim.follow(&old.trim);
             if let (Some(a), Some(b)) = (&mut new.modulation, &mut old.modulation) {
                 a.adopt(b);
                 let mut lines = vec![];
@@ -1638,6 +1650,13 @@ impl Router {
     }
     pub fn level(&self, i: usize) -> [f32; 2] {
         self.nodes[i].level
+    }
+    /// For the meter of its stem type: which that is, how late the strip is, and
+    /// what it plays.
+    pub(super) fn member(&self, i: usize) -> Option<(usize, usize, &[f32])> {
+        let n = &self.nodes[i];
+        let of = n.trim.of()?;
+        (n.open && !n.asleep).then(|| (of, n.waits.own, n.given()))
     }
     pub fn reduction(&self, i: usize) -> f32 {
         self.nodes[i].worst

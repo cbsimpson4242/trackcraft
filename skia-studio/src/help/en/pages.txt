@@ -101,16 +101,21 @@ Click a route to go to the track, bus or device that wants it. A right click, or
 
 # page.export
 title: Export page
-see: page.bounce, page.exchange, page.session, page.audio-hardware
+see: guide.stem-types, page.bounce, page.exchange, page.session, page.audio-hardware
 Writes the song to an audio file, or measures its loudness without writing one. <file.export> uses the same settings without opening the page.
 Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth, then the range: the whole song, the time of the selected clip, or from one place of the playhead to another. “Effect tail” keeps some seconds after the end, so that echoes and reverb can fade.
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
 - Stems are one file for every track, all of the same length, so that they line up in another program.
+- “One file per type”, or <file.export-types>, writes a file for each [guide.stem-types|stem type] and one for everything without a type.
+## Files of stem types
+Each file has the tracks of its type as they leave their faders, through the effects of the buses on their way to the master. A reverb or echo on a bus that others send to is not divided. It goes whole into the file of the type that its bus has, or into the one without a type.
+Where several types play through one bus, such as that of the whole mix, its effects work on each of them alone. That makes no difference to an equalizer or a reverb, and all files together are the mix. A limiter, a compressor or distortion treats a part in another way than the whole. The files do not add up exactly then. “Adds up to the mix” says so before the export, and names the device; afterwards the program tells how far off they are.
+## Good to know
 - Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
 - A track with an [panel.track-ports|output of its own] is not part of the master. Stems put it into a folder of its own, named Direct outputs.
 - With hardware effects or instruments the song has to be [page.audio-hardware|played once in real time] first.
-! file.export file.export-options
+! file.export file.export-options file.export-types
 
 # page.project
 title: Project page
@@ -169,13 +174,14 @@ Unlike the cue, the crossfader is part of the mix. It gets into exports, and it 
 
 # page.bounce
 title: Bounce page
-see: guide.bounce, page.rest, page.export, page.audio-hardware, page.clip
+see: guide.bounce, guide.stems, page.rest, page.export, page.audio-hardware, page.clip
 Turns what is played live into audio: clips, a marked time, whole tracks, folders, buses, or a slot of the launcher. The result has everything that the sound went through.
 “Source” says what is bounced. Usually that is whatever you selected last; the other choices always take clips, the marked time, tracks or slots. “Tap point” says where the sound is taken: ahead of the devices, ahead of the fader, or behind volume and pan.
 - “To new track” puts the audio on a track below its source, which is muted unless “Original” says otherwise.
 - “In place” puts the audio where the source was and deactivates the devices that it went through. They stay there, and can be [page.rest|brought back]. Curves of the clips and of the track that act on those devices are part of the audio and are gone from the track. On a track with notes all clips are printed. Folders and buses have no clips of their own and go to a new track.
 - “To files” writes audio files and leaves the project as it is.
 - “Join selected” makes one clip out of several. Notes stay notes.
+- “Split into stems” takes a recording apart into drums, bass, voice and the rest. See [guide.stems|splitting a recording into stems].
 “Tail” keeps what rings on after the end: until it is silent, which takes 30 seconds at most, or for some bars.
 With “Folder sends” on, a folder or bus is taken together with the reverbs and echoes that it sends to.
 ## Hardware and outputs
