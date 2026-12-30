@@ -394,8 +394,8 @@ impl Studio {
                         comment: l_.comment.clone(),
                         output: self.output_name(l_.routing.output),
                         group: match (l_.bus, l_.duck) {
-                            (true, _) => format!("Group {}", l_.group as u16 + 1),
-                            (_, true) => format!("Ducks {}", l_.group as u16 + 1),
+                            (true, _) => format!("Group {}", l_.group + 1),
+                            (_, true) => format!("Ducks {}", l_.group + 1),
                             _ => String::new(),
                         },
                         sends: sends(&l_.routing.sends),

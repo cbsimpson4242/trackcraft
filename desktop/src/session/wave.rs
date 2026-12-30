@@ -173,7 +173,7 @@ impl Writer {
             samples: 0,
         })
     }
-    pub fn write_sample(&mut self, x: f32) -> Result<()> {
+    pub fn write_sample(&mut self, x: f32) -> std::io::Result<()> {
         self.out.write_all(&x.to_le_bytes())?;
         self.samples += 1;
         Ok(())

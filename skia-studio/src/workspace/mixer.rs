@@ -343,7 +343,7 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         return;
     }
     // Inserts and sends.
-    let chosen = |f: fn(Spot) -> Option<usize>| Some(m.spot).filter(|_| main).and_then(f);
+    let chosen = |f: fn(Spot) -> Option<usize>| main.then_some(m.spot).and_then(f);
     let there = chosen(|s| match s {
         Spot::Insert(k) => Some(k),
         _ => None,
