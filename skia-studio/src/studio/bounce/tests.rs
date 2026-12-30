@@ -191,12 +191,14 @@ fn the_source_is_what_was_selected_last() -> Result<()> {
     a.bounce_go(Way::Inside)?;
     a.wait()?;
     // Until a clip is chosen, also when a setting is clicked after that.
-    a.action(Clip(0, 0))?;
-    a.arrange.focus = true;
-    a.refresh_tools(740.);
+    use crate::studio::shell_tests::{click, look};
+    look(&mut a, (1440, 900));
+    click(&mut a, Clip(0, 0))?;
+    look(&mut a, (1440, 900));
+    assert!(a.arrange.focus);
     let keep = a.panel.tools.iter().position(|t| t.label == "Old clip");
-    a.action(Tool(keep.context("no such control")?))?;
-    a.refresh_tools(740.);
+    click(&mut a, Tool(keep.context("no such control")?))?;
+    look(&mut a, (1440, 900));
     assert!(!a.arrange.focus);
     assert_eq!(what(&a)?, What::Clips(vec![(0, 0)]));
     let t = &a.now.session.tracks[1];
