@@ -264,7 +264,7 @@ impl Session {
         })
     }
     /// Every slot of folders and of the project.
-    fn far_slots(&mut self) -> impl Iterator<Item = &mut Option<Slot>> {
+    pub(in crate::session) fn far_slots(&mut self) -> impl Iterator<Item = &mut Option<Slot>> {
         let folders = self.folders.iter_mut().map(|f| &mut f.remotes);
         let books = folders.chain([&mut self.routing.master.remotes]);
         books.flat_map(|b| &mut b.0).flat_map(|p| &mut p.slots)

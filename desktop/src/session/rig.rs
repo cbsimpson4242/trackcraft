@@ -23,6 +23,8 @@ use crate::audio::{
     rig as engine,
 };
 
+#[allow(dead_code)]
+pub mod across;
 mod edits;
 #[allow(dead_code)] // Only the default editor moves devices.
 mod moves;
