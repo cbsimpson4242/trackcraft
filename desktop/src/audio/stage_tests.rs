@@ -13,6 +13,8 @@ use tempfile::tempdir;
 mod deeper;
 #[path = "stage_tests/drawn.rs"]
 mod drawn;
+#[path = "stage_tests/gear.rs"]
+mod gear;
 #[path = "stage_tests/joint.rs"]
 mod joint;
 
@@ -115,7 +117,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
             &include_bytes!(concat!("fixtures/", $name, "-header.json"))[..]
         };
     }
-    let all: [(_, _, &[u32]); 40] = [
+    let all: [(_, _, &[u32]); 41] = [
         ("launcher", header!("launcher"), &[0, 1, 2]),
         ("devices", header!("devices"), &many),
         ("control", header!("control"), &[0, 1, 2, 7]),
@@ -160,6 +162,7 @@ pub(crate) fn files() -> Result<Vec<(&'static str, Vec<u8>)>> {
         ("rounds", header!("rounds"), &[109, 2]),
         ("joint", header!("joint"), &joint::TRACKS),
         ("drawn", header!("drawn"), &drawn::TRACKS),
+        ("gear", header!("gear"), &gear::TRACKS),
     ];
     let made = all.map(|(name, header, tracks)| Ok((name, file(header, tracks)?)));
     made.into_iter().collect()
