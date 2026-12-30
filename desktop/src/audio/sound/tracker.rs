@@ -38,7 +38,7 @@ pub(super) fn wave(shape: usize, t: f64, step: f64) -> f32 {
         up + corner(t, step) - corner((t + 1. - wide).fract(), step)
     };
     (match shape {
-        0 => (std::f64::consts::TAU * t).sin(),
+        0 => (std::f64::consts::TAU * t).xsin(),
         1 => 1. - 4. * ((t + 0.25).fract() - 0.5).abs(),
         2 => 2. * t - 1. - corner(t, step),
         3 => square(0.5),
@@ -103,7 +103,7 @@ impl Tracker {
             self.leap = None;
             return;
         };
-        let new = found.hz.log2();
+        let new = found.hz.xlog2();
         let far = |old: f32| (new - old).abs() > 0.4;
         if self.heard.is_some_and(far) && self.leap.is_none_or(far) {
             self.leap = Some(new);
@@ -162,7 +162,7 @@ impl Device for Tracker {
             let heard = self.heard.is_some() && self.level > gate;
             self.open = flush(self.open + (f32::from(heard) - self.open) * swift);
             self.now += (self.aim - self.now) * glide;
-            let hz = self.now.exp2().clamp(1., 15_000.) as f64;
+            let hz = self.now.xexp2().clamp(1., 15_000.) as f64;
             let step = hz / RATE as f64;
             self.phase = (self.phase + step).fract();
             let mut y = wave(self.shapes[0], self.phase, step);
@@ -188,7 +188,7 @@ impl Device for Tracker {
     }
     fn show(&mut self, tap: &Tap) {
         let on = self.open > 0.5;
-        let hz = |v: Option<f32>| v.filter(|_| on).map_or(0., f32::exp2);
+        let hz = |v: Option<f32>| v.filter(|_| on).map_or(0., f32::xexp2);
         tap.level(0, hz(self.heard));
         tap.level(1, hz(Some(self.now)));
         tap.level(2, self.level);

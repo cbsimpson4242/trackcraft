@@ -10,6 +10,7 @@ use super::{
     rig::{Plug, Rig},
     *,
 };
+use crate::audio::exact::Exact;
 use sound::{
     pitch::Finder,
     volts::tuning::{Scale, Tuning},
@@ -47,7 +48,7 @@ impl Task {
     fn steps(&self) -> Vec<f32> {
         let top = self.full.min(MOST);
         let all: Vec<f32> = match self.scale.hertz {
-            true => (0..12).map(|n| 0.25 * (n as f32 / 2.).exp2()).collect(),
+            true => (0..12).map(|n| 0.25 * (n as f32 / 2.).xexp2()).collect(),
             false => (-2..=10).map(|n| n as f32 * 0.5).collect(),
         };
         all.into_iter().filter(|v| v.abs() <= top).collect()
@@ -177,7 +178,7 @@ impl Calibration {
                 let x = x?;
                 let found = finder.find(|i| x[i], LOW / scale, HIGH / scale)?;
                 let hz = found.hz * scale;
-                (found.sure >= SURE).then(|| 69. + 12. * (hz / 440.).log2())
+                (found.sure >= SURE).then(|| 69. + 12. * (hz / 440.).xlog2())
             };
             let _ = tx.send(parts.into_iter().map(one).collect());
         });

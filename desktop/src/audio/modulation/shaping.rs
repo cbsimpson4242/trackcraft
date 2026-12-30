@@ -2,6 +2,7 @@
 //! Two modulators that are formulas: the crossfader, which gives two values
 //! that make way for each other, and the polynomial, which bends another one.
 use super::{lin, pick, share, Spec, Unit};
+use crate::audio::exact::Exact;
 
 pub const LAWS: [&str; 3] = ["Linear", "Equal power", "Switch"];
 pub const FADE_OUTS: [&str; 3] = ["First", "Second", "Centre"];
@@ -14,7 +15,7 @@ pub fn faded(law: usize, position: f32) -> [f32; 3] {
         0 => [1. - x, x, 1. - (2. * x - 1.).abs()],
         // The squares of the two sides add up to one everywhere.
         1 => {
-            let (second, first) = (x * std::f32::consts::FRAC_PI_2).sin_cos();
+            let (second, first) = (x * std::f32::consts::FRAC_PI_2).xsin_cos();
             let middle = 2. * first * second;
             [first, second, middle].map(|v| v.clamp(0., 1.))
         }

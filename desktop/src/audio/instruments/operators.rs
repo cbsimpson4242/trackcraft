@@ -8,6 +8,7 @@ use super::{
     voices::{Mods, Rules, Sound as Voice, Start},
     Program,
 };
+use crate::audio::exact::Exact;
 use crate::audio::modulation::rush::Rushes;
 use std::array::from_fn;
 
@@ -231,7 +232,7 @@ impl Set {
     pub fn read(&mut self, r: &mut Reader) {
         for op in &mut self.ops {
             let times = r.raw();
-            op.tune = 12. * times.log2() + r.share();
+            op.tune = 12. * times.xlog2() + r.share();
             let fixed = r.index() == 1;
             let hertz = r.raw();
             op.fixed = fixed.then_some(hertz / FS);
@@ -364,7 +365,7 @@ impl Voice for Sound {
         let pitch = m.pitch + lfo * set.sway.pitch;
         let touch = 1. + m.pressure * set.pressure + m.timbre * set.timbre + lfo * set.sway.shape;
         let high = ((pitch - 60.) / 12.).max(0.);
-        self.depth = touch.max(0.) * (-high * set.key).exp2();
+        self.depth = touch.max(0.) * (-high * set.key).xexp2();
         for (i, op) in set.ops.iter().enumerate() {
             let share = op.fixed.unwrap_or(increment(pitch + op.tune));
             self.steps[i] = step(share);
@@ -381,7 +382,7 @@ impl Voice for Sound {
             + lfo * set.sway.cutoff
             + m.timbre * set.timbre_cutoff
             + (pitch - 60.) / 12. * set.tone.track;
-        let cutoff = (set.tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
+        let cutoff = (set.tone.cutoff * octaves.xexp2()).clamp(16., 20_000.);
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
@@ -389,7 +390,7 @@ impl Voice for Sound {
         let gain = set.level * (1. - set.sway.level * (0.5 - 0.5 * lfo));
         self.gain = [if self.frame == 0 { gain } else { self.gain[1] }, gain];
         self.frame = 0;
-        let fall = (-6.9 * TICK as f32 / set.noise_decay).exp();
+        let fall = (-6.9 * TICK as f32 / set.noise_decay).xexp();
         self.noise_env = set.noise_hold + (self.noise_env - set.noise_hold) * fall;
         if self.noise_env < 1e-18 {
             self.noise_env = 0.;
@@ -417,7 +418,7 @@ impl Voice for Sound {
         }
         for (f, y) in out.iter_mut().enumerate() {
             if let Some(all) = rush.pitch.filter(|all| f == 0 || all[f] != all[f - 1]) {
-                let factor = (all[f] as f64 / 12.).exp2();
+                let factor = (all[f] as f64 / 12.).xexp2();
                 for ((step, base), op) in self.steps.iter_mut().zip(self.base.0).zip(&set.ops) {
                     if op.fixed.is_none() {
                         *step = (base as f64 * factor) as u32;
@@ -481,5 +482,5 @@ impl Voice for Sound {
 
 /// One cycle of a distorted operator, for its picture.
 pub fn picture(shape: usize, bend: f32, p: f32) -> f32 {
-    distort(shape, p, bend, |q| -(std::f32::consts::TAU * q).cos())
+    distort(shape, p, bend, |q| -(std::f32::consts::TAU * q).xcos())
 }

@@ -4,6 +4,7 @@
 //! shape can be read without edges that alias.
 use super::super::kinds::{Kind, FEW, POINT, POINTS};
 use crate::audio::curves::{patched, Way};
+use crate::audio::exact::Exact;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Curve {
@@ -41,10 +42,10 @@ pub fn areas_of(way: Way, x: f64, bend: f64) -> (f64, f64) {
         Way::Smooth => (x3 - x2 * x2 / 2., x2 * x2 / 4. - x2 * x3 / 10.),
         Way::Other => {
             // x / (x + (1 - x) k), as the modulators bend.
-            let k = (6. * bend).exp2();
+            let k = (6. * bend).xexp2();
             let c = 1. - k;
             if c.abs() > 0.2 {
-                let log = ((k + c * x) / k).ln();
+                let log = ((k + c * x) / k).xln();
                 let one = x / c - k / (c * c) * log;
                 let two = x2 / (2. * c) - k / (c * c) * ((k + c * x) / c * log - x);
                 return (one, two);

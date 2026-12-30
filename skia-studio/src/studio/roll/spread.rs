@@ -3,6 +3,7 @@
 //! ones. While somebody turns a control of the inspector the roll shows a cast:
 //! copies with the new values, over notes that stay as they are.
 use super::{Edit, Note, Roll};
+use crate::audio::exact::Exact;
 use crate::{
     session::{
         expression::{Lane, Point, LIFE},
@@ -48,7 +49,7 @@ fn level(n: &Note, lane: Lane) -> f64 {
     match lane {
         Lane::Gain => match peak() {
             ..=0 => QUIET,
-            p => (20. * (f64::from(p) / 1000.).log10()).max(QUIET),
+            p => (20. * (f64::from(p) / 1000.).xlog10()).max(QUIET),
         },
         Lane::Pressure => f64::from(peak()) / 10.,
         _ => {
@@ -63,7 +64,7 @@ fn moved(n: &Note, lane: Lane, to: f64) -> Vec<Point> {
     let mut points = n.expression.points(lane);
     let raw = match lane {
         Lane::Gain if to <= QUIET => 0.,
-        Lane::Gain => 1000. * 10f64.powf(to / 20.),
+        Lane::Gain => 1000. * 10f64.xpowf(to / 20.),
         _ => to * 10.,
     };
     if points.is_empty() {

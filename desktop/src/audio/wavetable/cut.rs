@@ -71,7 +71,7 @@ fn measure(x: &[f32], middle: f64, wide: f64, period: f64) -> Harmonics {
     let range = from.ceil() as usize..((from + wide).ceil() as usize).min(x.len());
     let window: Vec<f64> = range
         .clone()
-        .map(|i| 1. - (TAU * (i as f64 - from) / wide).cos())
+        .map(|i| 1. - (TAU * (i as f64 - from) / wide).xcos())
         .collect();
     let all: f64 = window.iter().sum();
     let heard: Vec<f64> = x[range.clone()]
@@ -82,8 +82,8 @@ fn measure(x: &[f32], middle: f64, wide: f64, period: f64) -> Harmonics {
     let (mut s, mut c) = (vec![0.; top + 1], vec![0.; top + 1]);
     for h in 1..=top {
         let step = TAU * h as f64 / period;
-        let (sin, cos) = step.sin_cos();
-        let (mut b, mut a) = (step * (range.start as f64 - from)).sin_cos();
+        let (sin, cos) = step.xsin_cos();
+        let (mut b, mut a) = (step * (range.start as f64 - from)).xsin_cos();
         for y in &heard {
             s[h] += y * b;
             c[h] += y * a;
@@ -95,14 +95,14 @@ fn measure(x: &[f32], middle: f64, wide: f64, period: f64) -> Harmonics {
 /// Turn a cycle so that its fundamental starts at zero and rises. Without one
 /// that is worth it, turn it to where it is most like the one before.
 fn turn(now: &mut Harmonics, last: Option<&Harmonics>) {
-    let size = |h: usize| now.0[h].hypot(now.1[h]);
+    let size = |h: usize| now.0[h].xhypot(now.1[h]);
     let all = (1..now.0.len()).map(size).fold(0f64, f64::max);
     let by = match last {
         Some(last) if size(1) < all * 0.05 => {
             let top = now.0.len().min(last.0.len()).min(64);
             let like = |by: f64| -> f64 {
                 let each = (1..top).map(|h| {
-                    let (sin, cos) = (h as f64 * by).sin_cos();
+                    let (sin, cos) = (h as f64 * by).xsin_cos();
                     let s = now.0[h] * cos - now.1[h] * sin;
                     let c = now.1[h] * cos + now.0[h] * sin;
                     s * last.0[h] + c * last.1[h]
@@ -115,10 +115,10 @@ fn turn(now: &mut Harmonics, last: Option<&Harmonics>) {
                 .fold((0., f64::MIN), |a, b| if b.1 > a.1 { b } else { a })
                 .0
         }
-        _ => -now.1[1].atan2(now.0[1]),
+        _ => -now.1[1].xatan2(now.0[1]),
     };
     for h in 1..now.0.len() {
-        let (sin, cos) = (h as f64 * by).sin_cos();
+        let (sin, cos) = (h as f64 * by).xsin_cos();
         let (s, c) = (now.0[h], now.1[h]);
         (now.0[h], now.1[h]) = (s * cos - c * sin, c * cos + s * sin);
     }

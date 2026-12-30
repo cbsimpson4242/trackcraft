@@ -13,6 +13,7 @@ use super::{
     tap::{Probe, Tap},
     *,
 };
+use crate::audio::exact::Exact;
 use crate::session::{Bpm, Section};
 use crate::{
     audio::{
@@ -67,7 +68,7 @@ pub(super) fn safe(x: f32) -> f32 {
 }
 /// The first release's time constant: all but 1/10000 of the way in `ms`.
 pub(super) fn reach(ms: f32, rate: f32) -> f32 {
-    1. - (-9.21 / (ms.max(0.02) * rate / 1000.)).exp()
+    1. - (-9.21 / (ms.max(0.02) * rate / 1000.)).xexp()
 }
 /// A setting as the node uses it: levels as gains and times as frames, or as
 /// coefficients in modules of the first release.

@@ -2206,7 +2206,7 @@ impl Studio {
                     self.status = "Add a filter to use the cutoff controller".into();
                     return Ok(());
                 };
-                d.amount = (30. * (20000f64 / 30.).powf(x)).clamp(30., 20000.);
+                d.amount = (30. * (20000f64 / 30.).xpowf(x)).clamp(30., 20000.);
                 // Playback restarts once, after the knob rests.
                 self.midi.rebuild_at = Some(Instant::now() + REST);
             }

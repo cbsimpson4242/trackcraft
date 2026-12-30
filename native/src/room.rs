@@ -2,6 +2,7 @@
 //! Uniform partitioned convolution with the deterministic stereo impulse from
 //! engine.js. Linearity lets us include each track's room contribution in its
 //! stem while sharing all precomputed impulse spectra across channels.
+use crate::exact::Exact;
 use std::sync::Arc;
 type Bin = [f32; 2];
 fn product([x, y]: Bin, [a, b]: Bin) -> Bin {
@@ -20,7 +21,7 @@ fn fft(a: &mut [Bin], inverse: bool) {
     let mut h = 1;
     while h < n {
         let step = std::f64::consts::PI / h as f64 * if inverse { 1.0 } else { -1.0 };
-        let (sin, cos) = step.sin_cos();
+        let (sin, cos) = step.xsin_cos();
         let (mut re, mut im) = (1., 0.);
         for k in 0..h {
             for j in (k..n).step_by(h * 2) {

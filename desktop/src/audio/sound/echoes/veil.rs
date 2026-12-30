@@ -3,6 +3,7 @@
 //! of the two clouds. All of them stand on allpasses, which take their time but
 //! nothing of the level, so a loop that fades fades with them as well.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// The first leaves it to the character.
 pub const BLURS: &[&str] = &[
@@ -70,7 +71,7 @@ impl Veil {
             at: 0,
             coil: Box::new([[[0.; 2]; STEP]; STAGES]),
             dull: [0.; 2],
-            part: 1. - (-TAU * 2600. / RATE).exp(),
+            part: 1. - (-TAU * 2600. / RATE).xexp(),
             frame: 0,
             kind: 0,
             share: 0.,
@@ -118,7 +119,7 @@ impl Veil {
     /// A wave between -1 and 1, so many times a second.
     fn wave(&self, often: f64, from: f64) -> f32 {
         let turn = (self.frame as f64 * (often / RATE as f64) + from).fract();
-        (TAU * turn as f32).sin()
+        (TAU * turn as f32).xsin()
     }
     /// So many allpasses that stand still.
     #[inline]
@@ -176,7 +177,7 @@ impl Veil {
     fn smoke(&mut self, x: [f32; 2]) -> [f32; 2] {
         let y = self.still(x, &SMOKES, 4, 0.66);
         // Turning the pair of sides around gains nothing.
-        let (sin, cos) = (0.6 * self.wave(DRIFT, 0.)).sin_cos();
+        let (sin, cos) = (0.6 * self.wave(DRIFT, 0.)).xsin_cos();
         let y = [y[0] * cos - y[1] * sin, y[0] * sin + y[1] * cos];
         [0, 1].map(|ch| {
             self.dull[ch] = flush(self.dull[ch] + (y[ch] - self.dull[ch]) * self.part);

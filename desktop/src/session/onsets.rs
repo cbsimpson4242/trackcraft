@@ -73,7 +73,7 @@ impl Worker {
             reader: media.reader()?,
             fft: Fft::new(SIZE),
             window: (0..SIZE)
-                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).cos())
+                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SIZE as f32).xcos())
                 .collect(),
             edges: bands(),
         })
@@ -134,7 +134,7 @@ impl Worker {
                     })
                     .sum();
                 let size = power.sqrt() * scale;
-                *level = (1. + 1000. * size).log10();
+                *level = (1. + 1000. * size).xlog10();
                 loud[b] = size;
             }
         }
@@ -234,7 +234,7 @@ fn attack(data: &[f32], near: i64) -> Option<i64> {
     let step = |b: usize| {
         let after = mean(&blocks[b..(b + 4).min(blocks.len())]);
         let before = mean(&blocks[b.saturating_sub(8)..b]);
-        (after - before).max(0.) * (after / (before + top * 1e-3)).max(1.).ln()
+        (after - before).max(0.) * (after / (before + top * 1e-3)).max(1.).xln()
     };
     let best = (4..blocks.len() - 4).max_by(|a, b| step(*a).total_cmp(&step(*b)))?;
     let quiet = mean(&blocks[best.saturating_sub(8)..best]) / BLOCK as f32;
@@ -378,7 +378,7 @@ pub struct Tempo {
 impl Analysis {
     fn threshold(sense: u8) -> f32 {
         // From only the hardest hits to nearly every change.
-        0.6 * 10f32.powf(-(sense.min(100) as f32) / 100. * 1.6)
+        0.6 * 10f32.xpowf(-(sense.min(100) as f32) / 100. * 1.6)
     }
     pub fn found(&self, sense: u8) -> impl Iterator<Item = &Onset> {
         let least = Self::threshold(sense);
@@ -468,7 +468,7 @@ impl Analysis {
             }
         };
         // Leans gently to the middle, as half and double both fit.
-        let lean = |bpm: f64| (-0.5 * ((bpm / 120.).log2() / 1.5).powi(2)).exp();
+        let lean = |bpm: f64| (-0.5 * ((bpm / 120.).xlog2() / 1.5).powi(2)).xexp();
         let all = (0..)
             .map(|i| 55. * 1.004f64.powi(i))
             .take_while(|b| *b <= 200.);
@@ -498,7 +498,7 @@ impl Analysis {
             .sqrt();
         let (near, far) = ((period * 0.6) as usize, (period * 1.7).ceil() as usize);
         let cost: Vec<f32> = (near.max(1)..=far)
-            .map(|d| -400. * ((d as f64 / period).ln() as f32).powi(2) * 0.25)
+            .map(|d| -400. * ((d as f64 / period).xln() as f32).powi(2) * 0.25)
             .collect();
         let near = near.max(1);
         let mut best = vec![0f32; n];

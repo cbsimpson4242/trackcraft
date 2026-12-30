@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a follower hears of a sound: only what lies between two cutoffs.
+use crate::audio::exact::Exact;
 use crate::session::RATE;
 use std::f32::consts::{PI, SQRT_2};
 
@@ -15,7 +16,7 @@ impl Cut {
         if self.hz != hz {
             self.hz = hz;
             let rate = RATE as f32;
-            let g = (PI * hz.min(0.49 * rate) / rate).tan();
+            let g = (PI * hz.min(0.49 * rate) / rate).xtan();
             let a = 1. / (1. + g * (g + SQRT_2));
             self.a = [a, g * a, g * g * a];
         }

@@ -266,6 +266,12 @@ pub(super) struct Echoes {
     last: [f32; 2],
     fresh: bool,
 }
+/// Sine of a phase in cycles. A call of its own, which keeps the loop over
+/// frames around it short enough for the compiler to do it well.
+#[inline(never)]
+fn sine(phase: f32) -> f32 {
+    (TAU * phase).xsin()
+}
 impl Echoes {
     pub fn new(kind: Kind) -> Self {
         Self {
@@ -500,7 +506,7 @@ impl Echoes {
             let x = [f[0], f[1]];
             let depth = p.get(n + 3, i);
             for (ch, sway) in self.sway.iter_mut().enumerate() {
-                let wave = (TAU * (self.phase as f32 + ch as f32 * 0.25)).sin();
+                let wave = sine(self.phase as f32 + ch as f32 * 0.25);
                 *sway += (wave * depth * depth * 0.006 * RATE - *sway) * slowly;
                 *sway = flush(*sway);
             }
@@ -640,7 +646,7 @@ pub fn pitch(p: &[f32], i: usize) -> f32 {
     hertz(p[1] + p[8 + i * 2])
 }
 fn hertz(key: f32) -> f32 {
-    (440. * ((key - 69.) / 12.).exp2()).min(9000.)
+    (440. * ((key - 69.) / 12.).xexp2()).min(9000.)
 }
 
 struct Voice {
@@ -701,15 +707,15 @@ impl Bank {
             // from the overtones. The pitch itself decays as stated.
             let lost = 3. * period as f64 / (p[4] as f64 * RATE as f64);
             let share = 0.9 * p[5] as f64;
-            let s = 10f64.powf(-2. * lost * share);
-            let (m, n) = (1. - s * w.cos(), 1. - s);
+            let s = 10f64.xpowf(-2. * lost * share);
+            let (m, n) = (1. - s * w.xcos(), 1. - s);
             let a = if n > 1e-12 {
                 (m - (m * m - n * n).max(0.).sqrt()) / n
             } else {
                 0.
             };
-            let late = (a * w.sin()).atan2(1. - a * w.cos()) / w;
-            let g = 10f64.powf(-lost * (1. - share));
+            let late = (a * w.xsin()).xatan2(1. - a * w.xcos()) / w;
+            let g = 10f64.xpowf(-lost * (1. - share));
             let feed = (2. * lost as f32).max(1e-5).sqrt();
             v.aim = [(period - late as f32).max(3.), g as f32, a as f32, feed];
             let tuned = [hz, p[4]];

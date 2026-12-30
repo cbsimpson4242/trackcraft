@@ -3,6 +3,7 @@
 //! it should need. No oscillator and no converter is exact, but what is wrong
 //! with them is much the same tomorrow. `io::calibrate` measures it.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// How a pitch is told with a voltage.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,14 +19,14 @@ impl Scale {
     pub fn volts(&self, key: f32) -> f32 {
         let octaves = ((key - self.base) * self.stretch + self.cents / 100.) / 12.;
         match self.hertz {
-            true => octaves.clamp(-20., 20.).exp2(),
+            true => octaves.clamp(-20., 20.).xexp2(),
             false => octaves,
         }
     }
     /// The key that belongs to a voltage.
     pub fn key(&self, volts: f32) -> f32 {
         let octaves = match self.hertz {
-            true => volts.max(1e-6).log2(),
+            true => volts.max(1e-6).xlog2(),
             false => volts,
         };
         (octaves * 12. - self.cents / 100.) / self.stretch + self.base

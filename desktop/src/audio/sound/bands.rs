@@ -98,7 +98,7 @@ pub(super) fn shape(kind: Kind, p: &[f32], b: usize, hz: f64) -> f64 {
     let two = kind == Kind::TwoWay;
     if linear(kind, p) {
         // Long filters turn within some fifty hertz.
-        let under = |f: f64| 0.5 - 0.5 * ((hz - f) / 18.).tanh();
+        let under = |f: f64| 0.5 - 0.5 * ((hz - f) / 18.).xtanh();
         return match b {
             0 => under(f[0]),
             1 if two => 1. - under(f[0]),
@@ -107,7 +107,7 @@ pub(super) fn shape(kind: Kind, p: &[f32], b: usize, hz: f64) -> f64 {
         };
     }
     let order = [2, 4, 8][choice(p[slope(kind)]).min(2)];
-    let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).tan();
+    let warp = |hz: f64| (std::f64::consts::PI * hz.min(23_990.) / RATE as f64).xtan();
     let under = |f: f64| 1. / (1. + (warp(hz) / warp(f)).powi(order));
     let over = |f: f64| 1. / (1. + (warp(f) / warp(hz)).powi(order));
     match b {

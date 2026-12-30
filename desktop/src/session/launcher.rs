@@ -262,7 +262,7 @@ impl Edge {
         let (rise, fall) = match k {
             ..0 => (0., 1.),
             k if k >= BLEND as i64 => (1., 0.),
-            k => ((k as f32 + 0.5) / BLEND as f32 * std::f32::consts::FRAC_PI_2).sin_cos(),
+            k => ((k as f32 + 0.5) / BLEND as f32 * std::f32::consts::FRAC_PI_2).xsin_cos(),
         };
         if self.out {
             fall

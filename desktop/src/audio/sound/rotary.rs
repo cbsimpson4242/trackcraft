@@ -90,7 +90,7 @@ impl Device for Rotary {
             let drive = p.get(11, i);
             if drive > 0. {
                 let d = amp(drive);
-                let warm = (x * d).tanh() / d.sqrt();
+                let warm = (x * d).xtanh() / d.sqrt();
                 x += (warm - x) * (drive / 3.).min(1.);
             }
             let spread = p.get(10, i) * PI * 0.5;
@@ -110,7 +110,7 @@ impl Device for Rotary {
                 for (ch, out) in out.iter_mut().enumerate() {
                     let side = if ch == 0 { -spread } else { spread };
                     // One when the mouth points at the microphone.
-                    let facing = (TAU * r.phase + side).cos();
+                    let facing = (TAU * r.phase + side).xcos();
                     let far = AWAY - REACH[n] * p.get(8, i) * facing;
                     let y = r.tape.read(far * RATE / 1000., 0);
                     let toward = 0.5 + 0.5 * facing;
