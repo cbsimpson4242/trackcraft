@@ -8,6 +8,8 @@ mod bridge;
 mod paint;
 #[allow(dead_code, unused_imports)]
 mod session;
+#[path = "../../skia-studio/src/stop.rs"]
+mod stop;
 #[path = "../../skia-studio/src/studio.rs"]
 mod studio;
 #[path = "../../skia-studio/src/theme.rs"]
@@ -155,6 +157,7 @@ fn run() -> Result<()> {
     app.open_journal(keys.as_ref().map(|p| p.with_file_name("running")));
     app.load_keys(keys);
     touch::feed::prepare();
+    stop::listen();
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let video = sdl.video().map_err(|e| anyhow!(e))?;
     let attrs = video.gl_attr();
@@ -215,6 +218,7 @@ fn run() -> Result<()> {
     let mut redraw = true;
     let mut last = Instant::now();
     let mut script = touch::replay::Replay::wanted();
+    let mut ending = false;
     let text_input = video.text_input();
     text_input.stop();
     loop {
@@ -414,6 +418,20 @@ fn run() -> Result<()> {
         if let Some(text) = app.lent() {
             // Without a clipboard the words stay in this program.
             let _ = video.clipboard().set_clipboard_text(&text);
+        }
+        ending |= stop::asked();
+        if ending {
+            match app.stop() {
+                Ok(true) => break,
+                // Something is being written, and will be done soon.
+                Ok(false) => {}
+                Err(e) => {
+                    // The next signal ends it all the same.
+                    ending = false;
+                    report(&mut app, Err(e));
+                    redraw = true;
+                }
+            }
         }
         if app.finished() {
             break;

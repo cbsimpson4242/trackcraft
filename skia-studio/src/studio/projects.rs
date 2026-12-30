@@ -657,6 +657,35 @@ impl Studio {
         self.done = true;
         Ok(true)
     }
+    /// The system wants the program to end, and nobody may be there to answer.
+    /// Unsaved work gets a snapshot, and the next start offers it as after a
+    /// crash. True once nothing is being written any more.
+    pub fn stop(&mut self) -> Result<bool> {
+        self.release()?;
+        if self.writes() || self.panel.recovery.is_some() {
+            return Ok(false);
+        }
+        self.backups_tick(true)?;
+        let mut open = std::mem::take(&mut self.shelf.slots);
+        let mut kept = Ok(self.dirty() || self.capturing());
+        if self.dirty() && !self.panel.is_copied(self.now.id) {
+            kept = self.snapshot_now().map(|()| true);
+        }
+        for s in &mut open {
+            if let Slot::Open(old) = s {
+                self.back_up_always(old);
+                kept = kept.map(|k| k || old.dirty());
+            }
+        }
+        self.shelf.slots = open;
+        let kept = self.backups_tick(true).and(kept)?;
+        self.exchange_quit();
+        if !kept {
+            self.journal_close();
+        }
+        self.note_open();
+        Ok(true)
+    }
     /// Everything is settled and the window can go.
     pub fn finished(&self) -> bool {
         self.done
@@ -1008,6 +1037,11 @@ impl Studio {
     pub fn snapshot(&mut self) -> Result<()> {
         ensure!(!self.busy(), "Wait for the current file to finish");
         ensure!(!self.capturing(), "Stop recording first");
+        self.snapshot_now()?;
+        self.status = "Snapshot written   •   Snapshots lists them all".into();
+        Ok(())
+    }
+    fn snapshot_now(&mut self) -> Result<()> {
         let path = self.next_version()?;
         self.hosted_flush();
         self.now.session.save(&path, true)?;
@@ -1015,7 +1049,6 @@ impl Studio {
         self.journal_note(self.key, self.lost(path));
         self.takes_settled(Some(self.key));
         self.prune_versions();
-        self.status = "Snapshot written   •   Snapshots lists them all".into();
         Ok(())
     }
     /// The timer only looks after the project on show, so unsaved work gets a
@@ -1023,8 +1056,12 @@ impl Studio {
     fn back_up(&mut self, old: &mut Self) {
         // Tests without a folder of their own never write to the user's.
         let nowhere = cfg!(test) && self.shelf.root.is_none();
-        let off = self.prefs.set.autosave == 0;
-        if nowhere || off || !old.dirty() || old.panel.is_copied(old.now.id) {
+        if !nowhere && self.prefs.set.autosave != 0 {
+            self.back_up_always(old);
+        }
+    }
+    fn back_up_always(&mut self, old: &mut Self) {
+        if !old.dirty() || old.panel.is_copied(old.now.id) {
             return;
         }
         let (title, snapshot) = (old.title.clone(), old.now.session.clone());
