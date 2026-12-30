@@ -3,6 +3,7 @@
 //! before a hit comes, stay open after it, listen to the bass, the middle and
 //! the treble with ears of their own, and show what goes where.
 use super::{spectral::zeros, *};
+use crate::audio::exact::Exact;
 
 /// Where these settings begin, behind the first ones.
 const AHEAD: usize = 4;
@@ -23,8 +24,8 @@ pub(super) fn ahead(p: &[f32], hop: usize) -> usize {
 /// How much each of the three has to say at a frequency. It adds up to one.
 pub fn weights(hz: f32) -> [f32; 3] {
     let up = |i: usize| {
-        let (low, high) = (PLACES[i].log2(), PLACES[i + 1].log2());
-        ((hz.max(1.).log2() - low) / (high - low)).clamp(0., 1.)
+        let (low, high) = (PLACES[i].xlog2(), PLACES[i + 1].xlog2());
+        ((hz.max(1.).xlog2() - low) / (high - low)).clamp(0., 1.)
     };
     let (a, b) = (up(0), up(1));
     [1. - a, a - b, b]
@@ -138,6 +139,6 @@ impl Hits {
         }
         // Of both channels, through a window that leaves half of the power.
         let scale = 2. / (n as f32).powi(2);
-        self.shown = sums.map(|s| 10. * (s * scale).max(1e-10).log10());
+        self.shown = sums.map(|s| 10. * (s * scale).max(1e-10).xlog10());
     }
 }

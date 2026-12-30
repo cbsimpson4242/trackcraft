@@ -4,6 +4,7 @@
 //! callback to the cable. Time passes only when a test lets it, so ten minutes
 //! take a few seconds.
 use super::{super::loopback::Probe, *};
+use crate::audio::exact::Exact;
 use deck::{LIMIT, SETTLED};
 use std::f64::consts::TAU;
 
@@ -307,7 +308,7 @@ impl Engine {
     fn feed(&mut self, strands: usize) {
         while self.tx.slots() >= strands {
             let a = self.sent as f64 * TAU / TURN;
-            let f = [a.sin() as f32 * 0.5, a.cos() as f32 * 0.5];
+            let f = [a.xsin() as f32 * 0.5, a.xcos() as f32 * 0.5];
             for _ in 0..strands {
                 let _ = self.tx.push(f);
             }
@@ -336,7 +337,7 @@ impl Engine {
     }
 }
 fn phase(f: [f32; 2]) -> f64 {
-    f64::from(f[0]).atan2(f64::from(f[1])) / TAU * TURN
+    f64::from(f[0]).xatan2(f64::from(f[1])) / TAU * TURN
 }
 /// Frames that one turning is ahead of another.
 fn apart(a: f64, b: f64) -> f64 {
@@ -347,7 +348,7 @@ fn played(w: &World, card: usize, first: usize, ago: f64) -> [f32; 2] {
     [0, 1].map(|c| w.heard(card, first + c, w.time - ago))
 }
 fn loud(f: [f32; 2]) -> bool {
-    f[0].hypot(f[1]) > 0.3
+    f[0].xhypot(f[1]) > 0.3
 }
 
 /// Two cards of different makes.
@@ -414,7 +415,7 @@ fn two_drifting_cards_stay_in_step() -> Result<()> {
     // Both inputs hear the same.
     bench.world().air = Some(Box::new(|c, t| {
         let a = t * 48_000. / TURN * TAU;
-        (if c == 0 { a.sin() } else { a.cos() }) as f32 * 0.5
+        (if c == 0 { a.xsin() } else { a.xcos() }) as f32 * 0.5
     }));
     let rig = bench.rig();
     let mut e = Engine::new(&bench, &rig, sends(2))?;
@@ -605,7 +606,7 @@ fn the_card_with_the_clock_plays_every_frame_as_it_is() -> Result<()> {
     // The queue begins with a sine from zero on, whose first frame has a cosine.
     for n in 0..made - first {
         let a = n as f64 * TAU / TURN;
-        assert_eq!(frame(first + n), [a.sin() as f32 * 0.5, a.cos() as f32 * 0.5]);
+        assert_eq!(frame(first + n), [a.xsin() as f32 * 0.5, a.xcos() as f32 * 0.5]);
     }
     Ok(())
 }

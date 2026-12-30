@@ -52,7 +52,7 @@ impl Shape {
     fn at(self, turns: [f64; 3], offset: f32) -> f32 {
         let one = (turns[0] as f32 + offset).rem_euclid(1.);
         match self {
-            Self::Sine => (TAU * one).sin(),
+            Self::Sine => (TAU * one).xsin(),
             Self::Triangle => 1. - 4. * ((one + 0.25).fract() - 0.5).abs(),
             Self::Lamp => {
                 let bent = if one < 0.3 {
@@ -60,11 +60,11 @@ impl Shape {
                 } else {
                     0.5 + (one - 0.3) / 1.4
                 };
-                -(TAU * bent).cos()
+                -(TAU * bent).xcos()
             }
             Self::Wander => {
-                let more = |i: usize, k: f32| (TAU * (turns[i] as f32 + offset * k)).sin();
-                0.45 * (TAU * one).sin() + 0.35 * more(1, 3.) + 0.2 * more(2, 7.)
+                let more = |i: usize, k: f32| (TAU * (turns[i] as f32 + offset * k)).xsin();
+                0.45 * (TAU * one).xsin() + 0.35 * more(1, 3.) + 0.2 * more(2, 7.)
             }
         }
     }
@@ -125,7 +125,7 @@ fn spread(character: usize) -> Option<&'static [f32]> {
     }
 }
 fn stages(hz: f32) -> f32 {
-    let g = (PI * hz.clamp(10., RATE * 0.45) / RATE).tan();
+    let g = (PI * hz.clamp(10., RATE * 0.45) / RATE).xtan();
     (g - 1.) / (g + 1.)
 }
 
@@ -183,7 +183,7 @@ impl Swirl {
             2 | FALLING => {
                 let at = (self.turns[0] as f32 + (v as f32 + side * ch as f32) / n as f32).fract();
                 let up = if self.sweep == FALLING { -1. } else { 1. };
-                (up * (2. * at - 1.), 2. * (PI * at).sin().powi(2))
+                (up * (2. * at - 1.), 2. * (PI * at).xsin().powi(2))
             }
             _ => {
                 let shape = Shape::of(self.kind, self.character);
@@ -203,7 +203,7 @@ impl Swirl {
         let up = if self.sweep == FALLING { -1. } else { 1. };
         let [a, b] = self.nets[ch].run(y);
         let turn = self.turns[0] as f32 + side * ch as f32;
-        let (sin, cos) = (TAU * turn * up).sin_cos();
+        let (sin, cos) = (TAU * turn * up).xsin_cos();
         a * cos - b * sin
     }
     fn chorus(&mut self, p: &Ramp, i: usize, x: [f32; 2]) -> [f32; 2] {
@@ -231,7 +231,7 @@ impl Swirl {
                 if self.character == 1 && self.sweep == 0 {
                     // Strings tremble quickly on top of the slow movement.
                     let quick = TAU * (self.turns[2] as f32 + v as f32 / 3.);
-                    ms += 0.22 * depth * quick.sin();
+                    ms += 0.22 * depth * quick.xsin();
                 }
                 let own = (count - v as f32).clamp(0., 1.);
                 let mut pan = 1.;
@@ -251,7 +251,7 @@ impl Swirl {
         if hz >= 20_000. {
             return y;
         }
-        let g = 1. - (-TAU * hz / RATE).exp();
+        let g = 1. - (-TAU * hz / RATE).xexp();
         [0, 1].map(|ch| {
             self.tone[ch] = flush(self.tone[ch] + (y[ch] - self.tone[ch]) * g);
             self.tone[ch]
@@ -275,8 +275,8 @@ impl Swirl {
                 1 if endless => delay * 2.,
                 // From nothing to twice the delay, across the fixed one.
                 1 => delay * (1. + depth * at),
-                2 => delay * 1.5 * (2. * depth * at).exp2(),
-                3 => delay * 0.4 * (1.2 * depth * at).exp2(),
+                2 => delay * 1.5 * (2. * depth * at).xexp2(),
+                3 => delay * 0.4 * (1.2 * depth * at).xexp2(),
                 _ => delay * (1. + 0.9 * depth * at),
             };
             let d = ms.min(48.) * RATE / 1000. + if self.character == 1 { 2. } else { 0. };
@@ -335,10 +335,10 @@ impl Swirl {
                 true => 0.,
                 false => self.sweep(0, 1, ch, side, hold).0,
             };
-            let hz = centre * (2. * depth * at).exp2();
+            let hz = centre * (2. * depth * at).xexp2();
             let mut y = self.last[ch] * back;
             if self.character == 1 {
-                y = y.tanh();
+                y = y.xtanh();
             }
             y = (x[ch] + y).clamp(-RAIL, RAIL);
             let mut c = stages(hz);
@@ -377,9 +377,9 @@ impl Swirl {
             let at = (2. + 2. * depth * at).clamp(0., 3.999);
             let (n, t) = (at as usize, at.fract());
             for (k, state) in self.formants.iter_mut().enumerate() {
-                let (a, b) = (SPOKEN[n][k].ln(), SPOKEN[n + 1][k].ln());
-                let hz = (a + (b - a) * t).exp() * centre / 800.;
-                let (sin, cos) = (TAU * hz.clamp(60., 18_000.) / RATE).sin_cos();
+                let (a, b) = (SPOKEN[n][k].xln(), SPOKEN[n + 1][k].xln());
+                let hz = (a + (b - a) * t).xexp() * centre / 800.;
+                let (sin, cos) = (TAU * hz.clamp(60., 18_000.) / RATE).xsin_cos();
                 let wide = sin / (2. * (3. + 7. * back.abs()));
                 let top = 1. / (1. + wide);
                 let (b0, b1) = ((1. - wide) * top, -2. * cos * top);

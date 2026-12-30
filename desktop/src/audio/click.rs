@@ -7,6 +7,7 @@
 //! the accents of every meter. All sounds are worked out from the frames since
 //! the beat alone, so it makes no difference where a block begins.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// Length of one click, and the two pitches of the first sound.
 const LEN: u64 = RATE as u64 / 25;
@@ -47,7 +48,7 @@ impl Sound {
         }
         let t = since as f64 / RATE as f64;
         let left = 1. - since as f64 / LEN as f64;
-        let wave = |hertz: f64| (t * hertz * std::f64::consts::TAU).sin();
+        let wave = |hertz: f64| (t * hertz * std::f64::consts::TAU).xsin();
         let by = |low: f64, up: f64| if high { up } else { low };
         match self {
             Self::Beep => wave(by(LOW, HIGH)) * left.powi(2),
@@ -74,8 +75,8 @@ impl Sound {
             // A low tone that falls.
             Self::Thump => {
                 let f = by(95., 140.);
-                let fall = f * t + 3. * (1. - (-t * 90.).exp());
-                (fall * std::f64::consts::TAU).sin() * 1.4 * left.powi(3)
+                let fall = f * t + 3. * (1. - (-t * 90.).xexp());
+                (fall * std::f64::consts::TAU).xsin() * 1.4 * left.powi(3)
             }
         }
     }
@@ -199,7 +200,7 @@ impl Style {
     fn gain(&self) -> f64 {
         match self.level {
             0 => 1.,
-            n => 10f64.powf(f64::from(n) / 20.),
+            n => 10f64.xpowf(f64::from(n) / 20.),
         }
     }
 }
@@ -301,7 +302,6 @@ impl Click {
 
 /// Write the beats of a part of the song to a file of their own, as they are
 /// heard beside it.
-#[allow(dead_code)] // Classic has no page for it.
 pub fn render(
     s: &Session,
     path: &Path,
@@ -389,7 +389,7 @@ mod tests {
         let hertz = if first { HIGH } else { LOW };
         let fade = (1. - since as f64 / LEN as f64).powi(2);
         let level = if first { 0.35 } else { 0.22 };
-        ((t * hertz * std::f64::consts::TAU).sin() * fade * level) as f32
+        ((t * hertz * std::f64::consts::TAU).xsin() * fade * level) as f32
     }
 
     #[test]
@@ -449,7 +449,7 @@ mod tests {
             c.add((i * (BLOCK + 3)) as u64, part);
         }
         let bar = "1..+.+.".repeat(2) + &"1-.".repeat(2);
-        let gain = 10f64.powf(-6. / 20.);
+        let gain = 10f64.xpowf(-6. / 20.);
         for (beat, letter) in bar.chars().enumerate() {
             for n in 0..24_000 {
                 let want = match letter {

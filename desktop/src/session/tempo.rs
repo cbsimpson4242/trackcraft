@@ -318,7 +318,7 @@ impl Section {
             return t * b / MINUTE;
         }
         let k = self.slope();
-        b / k * (t * k / MINUTE).exp_m1()
+        b / k * (t * k / MINUTE).xexp_m1()
     }
     /// This section as a device sees it at a frame: a plain one, in one tempo
     /// and with a beat known exactly at a whole frame. On a ramp it is the line
@@ -355,7 +355,7 @@ impl Section {
         let k = self.slope();
         // Far before a ramp that speeds up there is no such place.
         let x = (k * quarters / b).max(-0.999);
-        self.exact + MINUTE / k * x.ln_1p()
+        self.exact + MINUTE / k * x.xln_1p()
     }
     /// The place of a quarter note of the project, between frames.
     pub fn frame_at(&self, beat: f64) -> f64 {

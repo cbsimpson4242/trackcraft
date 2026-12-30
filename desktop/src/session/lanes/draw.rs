@@ -180,12 +180,12 @@ pub fn wave(
             }
             Wave::Sine => {
                 let turn = std::f32::consts::TAU / (4 * FACETS) as f32;
-                let y = |k: f32| (k * turn).sin();
+                let y = |k: f32| (k * turn).xsin();
                 for k in 0..4 * FACETS {
                     let k0 = k as f32;
                     // Bent so that the middle of each part is on the sine too.
                     let half = (y(k0 + 0.5) - y(k0)) / (y(k0 + 1.) - y(k0));
-                    let bend = (1. / half - 1.).log2() / 6.;
+                    let bend = (1. / half - 1.).xlog2() / 6.;
                     let v = middle + (high - low) / 2. * y(k0);
                     put(
                         place(f64::from(k) / f64::from(4 * FACETS)),

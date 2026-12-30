@@ -2,6 +2,7 @@
 //! Building blocks of the instruments: band-limited tables, a resonant filter,
 //! envelopes, slow oscillators and noise. Tables are built once, before any
 //! voice exists. Nothing else here allocates, locks or fails.
+use crate::audio::exact::Exact;
 use crate::{audio::modulation::rush::runs, session::RATE};
 use std::{
     f32::consts::{PI, TAU},
@@ -29,7 +30,7 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 /// Pitch in semitones as a share of the sample rate.
 pub fn increment(pitch: f32) -> f32 {
-    440. / FS * ((pitch - 69.) / 12.).exp2()
+    440. / FS * ((pitch - 69.) / 12.).xexp2()
 }
 /// A share of the sample rate as a step of a 32-bit phase.
 pub fn step(share: f32) -> u32 {
@@ -64,11 +65,11 @@ pub fn read(table: &[f32; SIZE + 1], phase: u32) -> f32 {
 }
 /// Highest harmonic kept in a table.
 pub fn harmonics(level: usize) -> usize {
-    (FULL as f32 / (level as f32 / PER_OCTAVE).exp2() + 1e-3).floor() as usize
+    (FULL as f32 / (level as f32 / PER_OCTAVE).xexp2() + 1e-3).floor() as usize
 }
 /// The table for a pitch, as a share of the sample rate.
 fn level_of(share: f32) -> usize {
-    let octaves = (share * (2 * FULL) as f32).max(1e-9).log2();
+    let octaves = (share * (2 * FULL) as f32).max(1e-9).xlog2();
     ((octaves * PER_OCTAVE).ceil().max(0.) as usize).min(LEVELS - 1)
 }
 /// The highest share that each table is for.
@@ -189,14 +190,14 @@ pub fn tables() -> &'static Tables {
     TABLES.get_or_init(|| {
         let mut sine = [0f32; SIZE + 1];
         for (i, y) in sine.iter_mut().enumerate() {
-            *y = (std::f64::consts::TAU * (i % SIZE) as f64 / SIZE as f64).sin() as f32;
+            *y = (std::f64::consts::TAU * (i % SIZE) as f64 / SIZE as f64).xsin() as f32;
         }
         let sinc = |x: f64| {
             let x = std::f64::consts::PI * x;
             if x == 0. {
                 1.
             } else {
-                x.sin() / x
+                x.xsin() / x
             }
         };
         // Integrate a slightly narrower sinc to get a step without ripple
@@ -310,7 +311,7 @@ struct Coefficients {
 }
 impl Coefficients {
     fn new(mode: usize, cutoff: f32, k: f32) -> Self {
-        let g = (PI * (cutoff / FS).clamp(0.0002, 0.42)).tan();
+        let g = (PI * (cutoff / FS).clamp(0.0002, 0.42)).xtan();
         let a1 = 1. / (1. + g * (g + k));
         Self {
             a: [a1, g * a1, g * g * a1],
@@ -326,7 +327,7 @@ impl Coefficients {
 /// Damping of the first and second stage. Without resonance the slope is
 /// flat up to the cutoff, and full resonance rings for a while but always ends.
 fn damping(mode: usize, resonance: f32) -> [f32; 2] {
-    let k = |flat: f32| flat * (0.05 / flat).powf(resonance.clamp(0., 1.));
+    let k = |flat: f32| flat * (0.05 / flat).xpowf(resonance.clamp(0., 1.));
     if mode == 1 {
         [1.8478, k(0.7654)]
     } else {
@@ -335,12 +336,12 @@ fn damping(mode: usize, resonance: f32) -> [f32; 2] {
 }
 /// Gain of the filter at a frequency, from the same prototype.
 pub fn response(mode: usize, cutoff: f32, resonance: f32, freq: f32) -> f32 {
-    let warp = |f: f32| (PI * (f / FS).clamp(0.0002, 0.4999)).tan() as f64;
+    let warp = |f: f32| (PI * (f / FS).clamp(0.0002, 0.4999)).xtan() as f64;
     let w = warp(freq) / warp(cutoff.min(0.42 * FS));
     let k = damping(mode, resonance).map(f64::from);
     // One stage at s = jw: denominator 1 - w^2 + jkw.
     let stage = |k: f64| {
-        let low = 1. / (1. - w * w).hypot(k * w);
+        let low = 1. / (1. - w * w).xhypot(k * w);
         match mode {
             0 | 1 => low,
             2 => k * w * low,
@@ -404,7 +405,7 @@ impl Filter {
         if octaves == 0. && !self.hurried {
             return;
         }
-        let cutoff = (cutoff * octaves.exp2()).clamp(16., 19_900.);
+        let cutoff = (cutoff * octaves.xexp2()).clamp(16., 19_900.);
         let known = self.damped.filter(|d| d.0 == (mode, resonance));
         let (_, k) = *self
             .damped
@@ -524,11 +525,11 @@ impl Adsr {
             return x;
         }
         let k = -4. * self.rise;
-        (k * x).exp_m1() / k.exp_m1()
+        (k * x).xexp_m1() / k.xexp_m1()
     }
     /// Speed of its falls.
     fn speed(&self) -> f32 {
-        CURVE * 4f32.powf(self.bend)
+        CURVE * 4f32.xpowf(self.bend)
     }
     /// What is left of a fall after a share of its time.
     pub fn fallen(&self, x: f32) -> f32 {
@@ -536,8 +537,8 @@ impl Adsr {
             return fall(x);
         }
         let c = self.speed();
-        let end = (-c).exp();
-        ((-c * x.clamp(0., 1.)).exp() - end) / (1. - end)
+        let end = (-c).xexp();
+        ((-c * x.clamp(0., 1.)).xexp() - end) / (1. - end)
     }
     /// Level `at` frames after the key went down, for drawing.
     pub fn level(&self, at: f32) -> f32 {
@@ -552,8 +553,8 @@ impl Adsr {
 const CURVE: f32 = 5.;
 /// An exponential fall from 1 that does reach 0, at `x` = 1.
 pub fn fall(x: f32) -> f32 {
-    let end = (-CURVE).exp();
-    ((-CURVE * x.clamp(0., 1.)).exp() - end) / (1. - end)
+    let end = (-CURVE).xexp();
+    ((-CURVE * x.clamp(0., 1.)).xexp() - end) / (1. - end)
 }
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum Stage {
@@ -598,9 +599,9 @@ impl Env {
     pub fn fill(&mut self, p: &Adsr, out: &mut [f32]) {
         let (curve, end) = match p.bend {
             0. => (CURVE, 0.006_737_947),
-            _ => (p.speed(), (-p.speed()).exp()),
+            _ => (p.speed(), (-p.speed()).xexp()),
         };
-        let decayed = |len: f32| (-curve / len).exp();
+        let decayed = |len: f32| (-curve / len).xexp();
         let mut i = 0;
         while i < out.len() {
             match self.stage {
@@ -684,7 +685,7 @@ impl Env {
             self.at += n;
             frames -= n;
             let x = (self.at / len).max(0.);
-            self.run = (-p.speed() * x).exp();
+            self.run = (-p.speed() * x).xexp();
             self.level = match self.stage {
                 Stage::Attack => lerp(self.from, 1., p.climbed(x)),
                 Stage::Decay => lerp(p.sustain, 1., p.fallen(x)),
@@ -729,7 +730,7 @@ impl Slow {
     fn wave(&self, phase: f32, turn: u32, seed: u32) -> f32 {
         let random = |k: u32| spread(hash(seed, k));
         match self.shape {
-            0 => (TAU * phase).sin(),
+            0 => (TAU * phase).xsin(),
             1 => 1. - 4. * ((phase + 0.25).fract() - 0.5).abs(),
             2 => 2. * phase - 1.,
             3 => 1. - 2. * phase,
@@ -827,7 +828,7 @@ impl Decay {
     pub fn new(frames: f32) -> Self {
         Self {
             level: 1.,
-            rate: (-6.907_755 / frames.max(1.)).exp(),
+            rate: (-6.907_755 / frames.max(1.)).xexp(),
         }
     }
     #[inline(always)]

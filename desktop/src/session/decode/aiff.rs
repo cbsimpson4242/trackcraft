@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! AIFF and AIFF-C with uncompressed audio.
 use super::{Hint, Info, Input, Pcm, Raw, MAX_CHANNELS};
+use crate::audio::exact::Exact;
 use anyhow::{ensure, Context, Result};
 use std::io::SeekFrom;
 
@@ -16,7 +17,7 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 fn extended(b: &[u8]) -> f64 {
     let exponent = i32::from(u16_at(b, 0) & 0x7FFF) - 16383 - 63;
     let mantissa = u64::from(u32_at(b, 2)) << 32 | u64::from(u32_at(b, 6));
-    mantissa as f64 * f64::from(exponent).exp2()
+    mantissa as f64 * f64::from(exponent).xexp2()
 }
 
 struct Common {

@@ -5,6 +5,7 @@
 //! hands out a mix, and goes through a queue as short as one can be without
 //! gaps of its own. At the end of the way it is multiplied by nothing.
 use super::*;
+use crate::audio::exact::Exact;
 use std::{sync::atomic::AtomicU32, time::Instant};
 
 /// How long a test takes.
@@ -46,7 +47,7 @@ impl Silent {
         let step = std::f64::consts::TAU * 440. / f64::from(shape.rate);
         // The queue is full before the device asks for the first frame.
         let mut left = (0..frames).map(move |n| {
-            let x = (n as f64 * step).sin() as f32 * 0.;
+            let x = (n as f64 * step).xsin() as f32 * 0.;
             [x; 2]
         });
         let mut fill = move || {

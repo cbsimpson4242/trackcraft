@@ -2,6 +2,7 @@
 //! What the sampler gave before it learned more, for each way to play: new
 //! settings that nobody has touched must not change any of it.
 use super::{voices::still, *};
+use crate::audio::exact::Exact;
 
 const FRAMES: usize = 24_000;
 /// Mean level of each stretch of a render, left and right.
@@ -44,8 +45,8 @@ fn recording(frames: usize) -> Vec<f32> {
     let mut out = vec![];
     for i in 0..frames {
         let t = i as f64 / RATE as f64;
-        let turn = |n: f64| (std::f64::consts::TAU * 261.6256 * n * t).sin() as f32;
-        let swell = 0.6 + 0.4 * (t * 7.).cos() as f32;
+        let turn = |n: f64| (std::f64::consts::TAU * 261.6256 * n * t).xsin() as f32;
+        let swell = 0.6 + 0.4 * (t * 7.).xcos() as f32;
         let hiss = noise.white() * 0.03;
         let body = turn(1.) * 0.3 + turn(2.) * 0.2 + turn(5.) * 0.08;
         out.extend([body * swell + hiss, body * (1.2 - swell) - hiss]);
@@ -149,7 +150,7 @@ fn every_way_sounds_as_it_did_before_it_had_more_settings() {
     for ((name, p), before) in all.iter().zip(BEFORE) {
         let x = render(p);
         for (a, b) in levels(&x).iter().flatten().zip(before.iter().flatten()) {
-            assert!((a - b).abs() < 2e-6, "{name}: {a} was {b}");
+            assert!(a.to_bits() == b.to_bits(), "{name}: {a} was {b}");
         }
     }
 }

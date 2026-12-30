@@ -6,6 +6,7 @@
 //! there. Neither ever waits for the other, and since every frame has a number,
 //! a side that was away for a while finds its place again at once.
 use super::*;
+use crate::audio::exact::Exact;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
 /// Zero crossings of the filter on each side of a frame.
@@ -98,7 +99,7 @@ impl Filter {
                 let sinc = match x.fract() == 0. {
                     // Whole frames are the frames themselves.
                     true => f64::from(u8::from(x == 0.)),
-                    false => (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x),
+                    false => (std::f64::consts::PI * x).xsin() / (std::f64::consts::PI * x),
                 };
                 sinc * bessel(9. * window)
             });
@@ -258,7 +259,7 @@ mod tests {
     use super::*;
 
     fn tone(i: f64, hz: f64) -> f32 {
-        (std::f64::consts::TAU * hz * i / 48_000.).sin() as f32 * 0.5
+        (std::f64::consts::TAU * hz * i / 48_000.).xsin() as f32 * 0.5
     }
     fn full(channels: usize, frames: usize, f: impl Fn(usize, usize) -> f32) -> Tape {
         let tape = Tape::new(channels, frames);

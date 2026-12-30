@@ -9,6 +9,7 @@
 //! Until it is first asked for, frames pass untouched. Tables are made before
 //! playback starts. Nothing after that allocates, locks or fails.
 use super::Frame;
+use crate::audio::exact::Exact;
 use rtrb::Consumer;
 use std::sync::OnceLock;
 
@@ -41,7 +42,7 @@ fn table() -> &'static [[f32; TAPS]] {
                     let window = (1. - (t / HALF as f64).powi(2)).max(0.).sqrt();
                     let x = std::f64::consts::PI * t;
                     let sinc = if t.fract() != 0. {
-                        x.sin() / x
+                        x.xsin() / x
                     } else {
                         // Whole frames are the frames themselves.
                         f64::from(u8::from(t == 0.))

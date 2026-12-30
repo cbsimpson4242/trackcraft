@@ -4,6 +4,7 @@
 //! Nothing of this is saved. Results stay in memory, named by the audio they
 //! were made from, so they are made again whenever that is other audio.
 use super::*;
+use crate::audio::exact::Exact;
 use std::sync::{Mutex, OnceLock};
 
 /// One period of a voiced sound.
@@ -181,7 +182,7 @@ fn guesses(
     let mut data = vec![0.; (frames as i64 * thin + 2 * half) as usize * 2];
     feed.read(from, &mut data)?;
     let taper: Vec<f32> = (0..=2 * half)
-        .map(|i| (0.5 - 0.5 * (TAU * (i + 1) as f64 / (2 * half + 2) as f64).cos()) as f32)
+        .map(|i| (0.5 - 0.5 * (TAU * (i + 1) as f64 / (2 * half + 2) as f64).xcos()) as f32)
         .collect();
     let whole: f32 = taper.iter().sum();
     let mut x = vec![0f32; frames * 2];
@@ -197,7 +198,7 @@ fn guesses(
     // A rumble or an offset would look like a pitch.
     let mut slow = [0f32; 2];
     let mut flat = x.clone();
-    let ease = 1. - (-(TAU * 40.) * thin as f64 / RATE as f64).exp() as f32;
+    let ease = 1. - (-(TAU * 40.) * thin as f64 / RATE as f64).xexp() as f32;
     for f in flat.chunks_exact_mut(2) {
         for c in 0..2 {
             slow[c] += (f[c] - slow[c]) * ease;
@@ -245,7 +246,7 @@ fn guesses(
 /// Twice a period repeats as well as the period does. Prefer the short one.
 fn worth(g: &Guess) -> f32 {
     match g.lag > 0. {
-        true => g.fit - 0.05 * (g.lag / 10.).max(1.).log2(),
+        true => g.fit - 0.05 * (g.lag / 10.).max(1.).xlog2(),
         false => -1.,
     }
 }
@@ -293,7 +294,7 @@ fn follow(looks: &[[Guess; GUESSES]]) -> Vec<f32> {
                 let step = match (i, j) {
                     (NONE, NONE) => 0.,
                     (NONE, _) | (_, NONE) => TURN,
-                    _ => OCTAVE * (was[i].lag / look[j].lag).log2().abs(),
+                    _ => OCTAVE * (was[i].lag / look[j].lag).xlog2().abs(),
                 };
                 let all = cost[i] + step + own;
                 if all < next[j] {

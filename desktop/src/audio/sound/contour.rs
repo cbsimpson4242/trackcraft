@@ -52,11 +52,11 @@ pub(super) fn latency(p: &[f32]) -> usize {
 }
 /// Frequency of a point.
 pub fn place(i: usize) -> f32 {
-    20. * 1000f32.powf(i as f32 / (POINTS - 1) as f32)
+    20. * 1000f32.xpowf(i as f32 / (POINTS - 1) as f32)
 }
 /// The point nearest to a frequency.
 pub fn nearest(hz: f32) -> usize {
-    let at = (hz.max(20.) / 20.).ln() / 1000f32.ln();
+    let at = (hz.max(20.) / 20.).xln() / 1000f32.xln();
     ((at * (POINTS - 1) as f32).round() as usize).min(POINTS - 1)
 }
 
@@ -89,7 +89,7 @@ impl Curve {
                 let (mut sum, mut all) = (0f32, 0f32);
                 for (k, x) in plain.iter().enumerate() {
                     let far = (k as f32 - i as f32) / wide;
-                    let w = (-0.5 * far * far).exp();
+                    let w = (-0.5 * far * far).xexp();
                     sum += x * w;
                     all += w;
                 }
@@ -105,7 +105,7 @@ impl Curve {
     /// Gain in decibels at a frequency.
     pub fn at(&self, hz: f32) -> f32 {
         let hz = hz.clamp(20., 20_000.);
-        let at = (hz / 20.).ln() / 1000f32.ln() * (POINTS - 1) as f32;
+        let at = (hz / 20.).xln() / 1000f32.xln() * (POINTS - 1) as f32;
         let i = (at as usize).min(POINTS - 2);
         let t = at - i as f32;
         // From steps with short ramps to a curve without corners.
@@ -114,7 +114,7 @@ impl Curve {
         let share = (self.smooth * 4.).min(1.);
         let t = hard + (soft - hard) * share;
         let (a, b) = (self.db[i], self.db[i + 1]);
-        a + (b - a) * t + self.tilt * (hz / 1000.).log2()
+        a + (b - a) * t + self.tilt * (hz / 1000.).xlog2()
     }
 }
 

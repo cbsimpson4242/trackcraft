@@ -27,14 +27,14 @@ pub(in crate::audio::sound) fn level(p: &[f32], x: f32, noise: f32) -> f32 {
     let v = x * amp(p[DRIVE]);
     let v = match choice(p[SHAPE]) {
         0 => x,
-        1 => v.tanh(),
+        1 => v.xtanh(),
         2 => v.clamp(-1., 1.),
         3 => 1. - 4. * ((v * 0.25 + 0.25).rem_euclid(1.) - 0.5).abs(),
         // Past the top it goes on from the bottom, like a counter.
         4 => (v + 1.).rem_euclid(2.) - 1.,
         _ => v.max(0.),
     };
-    let levels = (p[1] - 1.).exp2();
+    let levels = (p[1] - 1.).xexp2();
     let v = v * levels + noise;
     let v = match choice(p[ROUND]) {
         0 => v.round(),
@@ -93,7 +93,8 @@ impl Form for Crush {
     fn tick(&mut self, _: &[f32], _: &Tick) {}
     fn run(&mut self, p: &Ramp, buf: &mut [f32], key: u8) {
         let keyed = follows(p.to) && key > 0;
-        let hz = 440. * ((key as f32 - 69.) / 12.).exp2();
+        let hz = 440. * ((key as f32 - 69.) / 12.).xexp2();
+        let (fall, swift) = (pole(20.), pole(1.));
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             let x = [f[0], f[1]];
             let random = self.roll();
@@ -132,15 +133,15 @@ impl Form for Crush {
             self.clock += step;
             self.last = x;
             let peak = x[0].abs().max(x[1].abs());
-            self.envelope = peak.max(flush(self.envelope * (1. - pole(20.))));
+            self.envelope = peak.max(flush(self.envelope * (1. - fall)));
             let gate = p.get(GATE, i);
-            let heard = 20. * self.envelope.max(1e-6).log10();
+            let heard = 20. * self.envelope.max(1e-6).xlog10();
             if gate <= OPEN || heard >= gate {
                 self.open = true;
             } else if heard < gate - 3. {
                 self.open = false;
             }
-            glide(&mut self.gain, self.open as u8 as f32, pole(1.));
+            glide(&mut self.gain, self.open as u8 as f32, swift);
             let gain = self.gain * p.amp(4, i);
             (f[0], f[1]) = (y[0] * gain, y[1] * gain);
         }

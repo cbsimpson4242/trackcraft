@@ -106,8 +106,8 @@ impl Replacer {
     /// Listen to some frames of the timeline and note who is struck.
     pub fn listen(&mut self, start: u64, shift: u64, pcm: &[f32]) {
         self.told.clear();
-        let fall = (-1. / (0.012 * RATE as f32)).exp();
-        let pole = |hz: f32| 1. - (-std::f32::consts::TAU * hz / RATE as f32).exp();
+        let fall = (-1. / (0.012 * RATE as f32)).xexp();
+        let pole = |hz: f32| 1. - (-std::f32::consts::TAU * hz / RATE as f32).xexp();
         let mut next = start;
         let [mut over, mut low, mut high, mut hold] = [0.; 4];
         for (i, f) in pcm.chunks_exact(2).enumerate() {
@@ -115,7 +115,7 @@ impl Replacer {
             if at >= next {
                 self.look(at);
                 next = (at / EVERY + 1) * EVERY;
-                over = 10f32.powf(self.values[THRESHOLD] / 20.);
+                over = 10f32.xpowf(self.values[THRESHOLD] / 20.);
                 low = match self.values[LOW] {
                     hz if hz <= 20.5 => 0.,
                     hz => pole(hz),
@@ -168,7 +168,7 @@ impl Replacer {
         }
     }
     fn tell(&mut self, frame: u64, id: u64, peak: Option<f32>) {
-        let loud = peak.map_or(0., |p| 1. + 126. * (1. + p.max(1e-6).log10() / 3.));
+        let loud = peak.map_or(0., |p| 1. + 126. * (1. + p.max(1e-6).xlog10() / 3.));
         let follow = self.values[VELOCITY];
         let velocity = 100. + (loud - 100.) * follow;
         if self.told.len() < self.told.capacity() {

@@ -29,7 +29,7 @@ fn a_project_with_tools_curves_and_routes_of_two_lines_is_unchanged() -> Result<
         include_bytes!("../fixtures/tools-header.json"),
         include_bytes!("../fixtures/tools-mix.json"),
     );
-    let s = check(header, mix, &TRACKS, 1e-6)?;
+    let s = check(header, mix, &TRACKS, 0.)?;
     assert_eq!(&file(header, &TRACKS)?[..8], b"TCSTUD05");
     // Cut in two with the knife. The first half is stretched as one.
     let clips = &s.tracks[2].lane.clips;

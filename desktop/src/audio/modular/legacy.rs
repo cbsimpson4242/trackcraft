@@ -15,6 +15,7 @@
 //! The graph runs one frame at a time, so results do not depend on block size
 //! and a loop through a delay is exactly one frame longer than its setting.
 #![allow(dead_code)] // Classic loads patches but has no patch editor.
+use crate::audio::exact::Exact;
 use crate::session::Bpm;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -90,7 +91,7 @@ impl Spec {
     pub fn norm(&self, value: f32) -> f32 {
         let v = value.clamp(self.min, self.max);
         if self.log {
-            (v / self.min).ln() / (self.max / self.min).ln()
+            (v / self.min).xln() / (self.max / self.min).xln()
         } else {
             (v - self.min) / (self.max - self.min)
         }
@@ -99,7 +100,7 @@ impl Spec {
     pub fn value(&self, norm: f32) -> f32 {
         let n = norm.clamp(0., 1.);
         let v = if self.log {
-            self.min * (self.max / self.min).powf(n)
+            self.min * (self.max / self.min).xpowf(n)
         } else {
             self.min + (self.max - self.min) * n
         };
@@ -903,11 +904,11 @@ impl Patch {
 type Frame = [f32; 2];
 
 fn amp(db: f32) -> f32 {
-    10f32.powf(db / 20.)
+    10f32.xpowf(db / 20.)
 }
 /// Per-frame coefficient that covers all but 1/10000 of the way in `ms`.
 fn reach(ms: f32) -> f32 {
-    1. - (-9.21 / (ms.max(0.02) * RATE / 1000.)).exp()
+    1. - (-9.21 / (ms.max(0.02) * RATE / 1000.)).xexp()
 }
 /// Remove denormals from recursive state.
 fn flush(x: f32) -> f32 {
@@ -1128,13 +1129,13 @@ impl Proc {
                 let pitch = pitch + x[1][0] + p[1] / 12. + p[2] / 1200.;
                 if c.key[0] != pitch {
                     c.key[0] = pitch;
-                    c.step = (MIDDLE_C * pitch.exp2()).min(RATE * 0.45) / RATE;
+                    c.step = (MIDDLE_C * pitch.xexp2()).min(RATE * 0.45) / RATE;
                 }
                 let step = c.step;
                 let wrap = |p: f64| (p.rem_euclid(1.) as f32).min(0.999_999_9);
                 let t = wrap(c.phase + x[2][0] as f64);
                 let y = match p[0] as u8 {
-                    0 => (std::f32::consts::TAU * t).sin(),
+                    0 => (std::f32::consts::TAU * t).xsin(),
                     1 => 1. - 4. * ((t + 0.25).fract() - 0.5).abs(),
                     2 => 2. * t - 1. - blep(t, step),
                     _ => {
@@ -1171,7 +1172,7 @@ impl Proc {
                         c.phase = 0.;
                     }
                     let at = c.phase;
-                    let bend = if on[1] { x[1][0].exp2() as f64 } else { 1. };
+                    let bend = if on[1] { x[1][0].xexp2() as f64 } else { 1. };
                     c.phase += (rate * bend).min(0.5);
                     at
                 } else if tempo {
@@ -1182,7 +1183,7 @@ impl Proc {
                 let cycles = cycles + p[4] as f64;
                 let t = cycles.rem_euclid(1.) as f32;
                 let y = match p[0] as u8 {
-                    0 => (std::f32::consts::TAU * t).sin(),
+                    0 => (std::f32::consts::TAU * t).xsin(),
                     1 => 1. - 4. * ((t + 0.25).fract() - 0.5).abs(),
                     2 => 2. * t - 1.,
                     3 if t < 0.5 => 1.,
@@ -1226,9 +1227,9 @@ impl Proc {
                 let near = |i: usize| (key[i] - c.key[i]).abs() < 1e-3;
                 if !(near(0) && near(1)) {
                     c.key = key;
-                    let hz = (p[1] * key[0].exp2()).clamp(20., 20000.);
-                    let g = (std::f32::consts::PI * hz / RATE).tan();
-                    let k = 1. / (p[2] * key[1].exp2()).clamp(0.5, 20.);
+                    let hz = (p[1] * key[0].xexp2()).clamp(20., 20000.);
+                    let g = (std::f32::consts::PI * hz / RATE).xtan();
+                    let k = 1. / (p[2] * key[1].xexp2()).clamp(0.5, 20.);
                     let a = 1. / (1. + g * (g + k));
                     c.coef = [a, g * a, g * g * a];
                     c.step = k;
@@ -1276,9 +1277,9 @@ impl Proc {
                 x[0].map(|x| {
                     let y = x * c.step;
                     let y = match p[0] as u8 {
-                        0 => y.tanh(),
+                        0 => y.xtanh(),
                         1 => y.clamp(-1., 1.),
-                        _ => (y * std::f32::consts::FRAC_PI_2).sin(),
+                        _ => (y * std::f32::consts::FRAC_PI_2).xsin(),
                     };
                     x + (y * p[2] - x) * p[3]
                 })
@@ -1292,7 +1293,7 @@ impl Proc {
                 } else {
                     p[1]
                 };
-                let bend = if on[1] { x[1][0].exp2() } else { 1. };
+                let bend = if on[1] { x[1][0].xexp2() } else { 1. };
                 let goal = (base * bend).clamp(1., DELAY as f32);
                 // Time changes glide, as moving a tape head would.
                 c.level = if c.level == 0. {

@@ -62,6 +62,8 @@ mod note_tools_tests;
 #[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
+pub(crate) mod same_tests;
+#[cfg(test)]
 pub(crate) mod size_tests;
 #[cfg(test)]
 mod rows_tests;
@@ -87,12 +89,14 @@ pub mod automation;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
 mod cells;
+#[allow(dead_code)] // Classic has no page for how it sounds.
 pub mod click;
 mod crew;
 #[allow(dead_code)] // Classic plays drawn curves but has no page for them.
 pub mod curves;
 #[allow(dead_code)] // Classic launches clips but does not edit them live.
 mod deck;
+pub mod exact;
 mod graph;
 mod guests;
 mod handover;

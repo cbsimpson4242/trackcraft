@@ -14,6 +14,7 @@ use super::{
     tables::Func,
     Fault, Value, DEEPEST, LONGEST,
 };
+use crate::audio::exact::Exact;
 use crate::session::{
     control::{Goal, Mapping, Reading, Signal, Source as From, Takeover},
     key, LiveMidi,
@@ -1775,7 +1776,7 @@ impl Run<'_> {
                 n.sqrt().into()
             }
             "power" => {
-                let n = num(self, 0)?.powf(num(self, 1)?);
+                let n = num(self, 0)?.xpowf(num(self, 1)?);
                 if !n.is_finite() {
                     return self.bad("This number is too large");
                 }

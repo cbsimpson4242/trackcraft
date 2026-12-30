@@ -20,6 +20,7 @@ use super::{
     partials::Partials,
     sampler::Zone,
 };
+use crate::audio::exact::Exact;
 use serde::{Deserialize, Serialize};
 use std::{
     ops::{Deref, DerefMut},
@@ -249,8 +250,8 @@ impl Lens {
             for (k, w) in w.iter_mut().enumerate() {
                 let d = start + k as f32;
                 let x = std::f32::consts::PI * d * narrow;
-                let s = if x.abs() < 1e-4 { 1. } else { x.sin() / x };
-                let c = (std::f32::consts::FRAC_PI_2 * d / self.half as f32).cos();
+                let s = if x.abs() < 1e-4 { 1. } else { x.xsin() / x };
+                let c = (std::f32::consts::FRAC_PI_2 * d / self.half as f32).xcos();
                 *w = s * c.max(0.) * c.max(0.);
             }
         }
@@ -709,7 +710,7 @@ impl Desk {
     fn period(z: &Zone, m: &Motion) -> (f64, f64) {
         let own = z.root as f32 - z.cents as f32 / 100.;
         let long = PERIODS[m.cycle.length.min(4)] / increment(own) as f64;
-        (long, long * (m.cycle.formant as f64 / 12.).exp2())
+        (long, long * (m.cycle.formant as f64 / 12.).xexp2())
     }
     /// Which cycle is at the playhead.
     fn scan(&mut self, z: &Zone, m: &Motion) {
@@ -808,7 +809,7 @@ impl Desk {
         let Some(slot) = self.grains.iter_mut().find(|g| g.len == 0) else {
             return;
         };
-        let speed = speed * (g.detune as f64 * b as f64 / 12.).exp2();
+        let speed = speed * (g.detune as f64 * b as f64 / 12.).xexp2();
         let long = g.size.max(16.) as i32;
         let back = match g.direction {
             0 => false,
@@ -826,7 +827,7 @@ impl Desk {
         let window = [0.5, 0.875, 0.3, 0.3][g.window.min(3)];
         let over = (g.density / FS * long as f32).min(MOST as f32) * window;
         let loose = (g.spray / (0.01 * FS) + g.detune * 2.).min(1.);
-        let level = over.max(1.).powf(0.5 * loose - 1.);
+        let level = over.max(1.).xpowf(0.5 * loose - 1.);
         let side = g.spread * c;
         *slot = Grain {
             at: from + step * age.max(0) as f64,

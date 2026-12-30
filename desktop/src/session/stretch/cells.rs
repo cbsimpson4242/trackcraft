@@ -6,6 +6,7 @@
 //! the recipe, so cells render on any thread in any order, and one whose pins
 //! have only moved together is used again.
 use super::*;
+use crate::audio::exact::Exact;
 
 /// A source frame that is held at a frame of the clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,7 +326,7 @@ impl Clock {
             .iter()
             .map(|p| ((p.t - part.t.0) as f64, p.s as f64))
             .collect();
-        let ratio = |t: f64| 2f64.powf(recipe.cents_at(at(&places, t)) / 1200.);
+        let ratio = |t: f64| 2f64.xpowf(recipe.cents_at(at(&places, t)) / 1200.);
         let len = part.len();
         let mut table = vec![0.];
         let (mut last, mut sum) = (ratio(0.), 0.);

@@ -9,6 +9,7 @@
 //! layer above takes everything this file describes from any source that has
 //! it, through `Contact`.
 use super::{Contact, Phase};
+use crate::audio::exact::Exact;
 use std::time::Duration;
 
 /// Fingers are taken for the ball of the hand for so long after a pen was
@@ -67,9 +68,9 @@ impl Feel {
     pub fn shape(self, pressure: f32) -> f32 {
         let p = ((pressure - FAINT) / (1. - FAINT)).clamp(0., 1.);
         match self {
-            Self::Soft => p.powf(0.55),
+            Self::Soft => p.xpowf(0.55),
             Self::Even => p,
-            Self::Firm => p.powf(1.8),
+            Self::Firm => p.xpowf(1.8),
         }
     }
 }
