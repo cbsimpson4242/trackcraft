@@ -236,3 +236,23 @@ fn effects_go_only_so_deep_and_are_counted_in_order() {
     let plain = String::from_utf8(Chain(vec![up(1)]).to_json().unwrap()).unwrap();
     assert!(!plain.contains("chains") && !plain.contains("name"));
 }
+
+/// One of every kind and as many more as a track is likely to need, however
+/// many kinds there are, and what is said and written about it.
+#[test]
+fn a_chain_has_room_for_every_kind_and_more() {
+    const { assert!(MAX_DEVICES >= Kind::ALL.len() + 16 && MAX_DEVICES >= 32) };
+    let mut c = Chain(Kind::ALL.map(Device::new).to_vec());
+    assert!(c.valid());
+    c.0.resize(MAX_DEVICES, up(1));
+    assert!(c.valid());
+    let text = c.to_json().unwrap();
+    assert_eq!(Chain::from_json(&text).unwrap(), c);
+    // All of them play, one behind the other.
+    let plain = Chain(vec![up(1); MAX_DEVICES]);
+    let out = run(&plain, &keys(&[(40, 100)]), 999);
+    assert_eq!(struck(&out)[0].1, 40 + MAX_DEVICES as u8);
+    c.0.push(up(1));
+    assert!(!c.valid() && c.to_json().is_err());
+    assert!(Chain::full().contains(&format!(" {MAX_DEVICES} ")));
+}

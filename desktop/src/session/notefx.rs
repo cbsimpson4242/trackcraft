@@ -72,7 +72,10 @@ pub type Time = i64;
 pub const SUB: Time = 64;
 /// Engine time in one quarter note.
 pub const PPQ_TIME: Time = PPQ as Time * SUB;
-pub const MAX_DEVICES: usize = 32;
+/// Effects that a track may have: one of every kind and `SPARE` more, in whole
+/// sixteens. So it grows with the kinds and never falls behind them.
+pub const MAX_DEVICES: usize = (Kind::ALL.len() + SPARE).next_multiple_of(16);
+const SPARE: usize = 16;
 pub const STEPS: usize = 16;
 /// Steps of the longest pattern.
 pub const LONG: usize = 64;

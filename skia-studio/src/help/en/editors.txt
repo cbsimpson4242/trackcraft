@@ -238,7 +238,7 @@ Exact numbers for one note: key, velocity, start and length in ticks, and how it
 title: Note effects
 see: page.operators, page.groove, page.step-rows, page.piano, page.key, page.modular
 Devices that change notes before the instrument hears them: arpeggios, chords, echoes, scales, chance and more. The notes in the piano roll stay as they are.
-A track can have up to 32 of them. They work one after the other, so an arpeggiator behind a chord effect plays the notes of the chord. “Add or remove” adds one after the chosen effect, and “Type” changes it. The Steps page draws the pattern of an effect that has one. The Library page loads finished chains and stores your own.
+A track can have up to 48 of them. They work one after the other, so an arpeggiator behind a chord effect plays the notes of the chord. “Add or remove” adds one after the chosen effect, and “Type” changes it. The Steps page draws the pattern of an effect that has one. The Library page loads finished chains and stores your own.
 To make notes from effects visible, export the track as MIDI with “Write notes” set to notes with effects.
 ! go.note-effects notes.effects
 

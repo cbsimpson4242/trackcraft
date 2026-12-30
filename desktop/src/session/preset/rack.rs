@@ -1550,7 +1550,7 @@ impl Session {
                 hosted::MAX_PLAYERS
             );
             let notes = l.sequence.as_ref().is_none_or(|s| s.fx.valid());
-            ensure!(notes, notefx::Chain::FULL);
+            ensure!(notes, notefx::Chain::full());
             ensure!(l.modulation.valid(), "These modulators do not fit here");
             l.modular.check()
         })

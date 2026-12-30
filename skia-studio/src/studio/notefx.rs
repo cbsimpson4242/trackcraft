@@ -303,7 +303,7 @@ impl Studio {
     fn fx_apply(&mut self, status: &str, mut chain: Chain) -> Result<()> {
         // What is at rest is not written down, as before there was more of it.
         chain.each_mut(&mut |d| d.trim());
-        ensure!(chain.valid(), Chain::FULL);
+        ensure!(chain.valid(), Chain::full());
         let seed = self.fresh_seed();
         let way = self.way();
         if way.out().is_some() {

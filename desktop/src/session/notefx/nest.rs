@@ -185,7 +185,10 @@ impl Device {
     }
 }
 impl Chain {
-    pub const FULL: &'static str = "There is room for 32 note effects on a track";
+    /// What to say when no more fit.
+    pub fn full() -> String {
+        format!("There is room for {MAX_DEVICES} note effects on a track")
+    }
     /// Every device, those in others behind the one that holds them.
     pub fn all(&self) -> Vec<&Device> {
         fn walk<'a>(list: &'a [Device], out: &mut Vec<&'a Device>) {
