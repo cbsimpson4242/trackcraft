@@ -322,7 +322,7 @@ pub fn richest() -> Result<Session> {
         };
         p.slots[3] = Some(Slot {
             name: "Knob".into(),
-            param,
+            ..Slot::new(param)
         });
         Book(vec![p])
     };

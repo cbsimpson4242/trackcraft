@@ -115,6 +115,7 @@ pub fn frame(
     for h in &mut d.hits[first..] {
         (h.x, h.y, h.w, h.h) = (h.x * zoom, h.y * zoom, h.w * zoom, h.h * zoom);
     }
+    notice::draw(d, v, w, end);
 }
 fn divider(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, k: Option<usize>) {
     d.rect(0., y, w, GAP, 0., INK);

@@ -28,6 +28,8 @@ mod draw_tests;
 mod edit;
 #[path = "lanes/pointer.rs"]
 mod pointer;
+#[path = "lanes/points.rs"]
+mod points;
 #[cfg(test)]
 #[path = "lanes/tests.rs"]
 mod tests;
@@ -235,7 +237,7 @@ pub struct Lanes {
     /// When the view last moved below something that is held.
     scrolled: Option<Instant>,
     /// The last step by key, which a repeated one goes on with.
-    step: Option<(u64, Key, Instant)>,
+    pub(super) step: Option<(u64, Key, Instant)>,
     /// Curves that playback was told to leave out.
     quiet: Vec<(Owner, Param)>,
     /// Curves that could not go along with clips in the last edit.

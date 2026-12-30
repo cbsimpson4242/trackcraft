@@ -510,7 +510,7 @@ fn shows_of(word: &str) -> Option<Shows> {
 fn free(line: u32, name: &str) -> Res<()> {
     let what = match name {
         _ if tables::taken(name) => "a word of the language",
-        _ if places::root(name) => "a place in the program",
+        _ if places::root(name) && !places::later(name) => "a place in the program",
         _ => return Ok(()),
     };
     Err(Fault::new(
@@ -768,7 +768,11 @@ impl<'a> Reader<'a, '_> {
         if let Some(ex) = self.variable(name) {
             return Ok(self.of(ex));
         }
-        if places::root(name) {
+        let mine = || {
+            let k = &self.k;
+            k.controls.iter().any(|c| c.0 == name) || k.own.iter().any(|o| o.0 == name)
+        };
+        if places::root(name) && !(places::later(name) && mine()) {
             return self.place(name);
         }
         if self.sign("(") {

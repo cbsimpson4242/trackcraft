@@ -866,11 +866,124 @@ fn network_control_and_the_clock_of_a_session_keep_out_of_each_others_way() -> R
             ..Setup::default()
         };
         assert_eq!(file.sane().port, host::PORT);
-        assert_eq!(typed(&mut a, &port.to_string())?, host::PORT, "{}", a.status);
+        assert_eq!(
+            typed(&mut a, &port.to_string())?,
+            host::PORT,
+            "{}",
+            a.status
+        );
     }
     for port in [PORTS.start - 1, PORTS.end] {
         assert_eq!(typed(&mut a, &port.to_string())?, port, "{}", a.status);
     }
     assert!(!a.control.net.set.on);
+    Ok(())
+}
+
+/// Remote pages, steps, markers, clips and the rest that came later: what a
+/// script reaches is within reach here too, by the same rules.
+#[test]
+fn pages_steps_and_clips_are_reached_from_the_network() -> Result<()> {
+    use crate::session::control::{Page, Slot};
+    for id in [
+        "remote.next-page",
+        "remote.next-level",
+        "remote.previous-level",
+    ] {
+        assert!(allowed(id), "{id}");
+    }
+    // What is made on the Remotes page is made by whoever sits there.
+    let there = commands::registry().list.iter();
+    let there: Vec<_> = there.filter(|c| c.category == remote::SHEET).collect();
+    assert!(there.len() >= 15);
+    for c in there {
+        assert!(!allowed(&c.id), "{}", c.id);
+    }
+    let mut a = Studio::new(None)?;
+    a.now.session.use_phrases_everywhere()?;
+    let notes = a.now.session.tracks.iter();
+    let i = notes
+        .clone()
+        .position(|t| t.lane.sequence.is_some())
+        .unwrap();
+    (a.now.track, a.now.clip) = (i, 0);
+    let mut p = Page {
+        name: "Blend".into(),
+        tags: vec!["mix".into()],
+        ..Default::default()
+    };
+    p.slots[0] = Some(Slot::new(Param::Volume));
+    a.now.session.tracks[i].lane.strands.remotes.0 = vec![p];
+    a.tidy();
+    let (mut r, mut c) = listen(a)?;
+    let troubles = |all: &[Message]| all.iter().any(|x| x.address == "/error");
+
+    c.send(&mut r, "/track/find_page", &[text("mix")])?;
+    assert_eq!(c.value(&mut r, "/remote/page_name")?, text("Blend"));
+    c.send(&mut r, "/remote/knob/1", &[float(0.25)])?;
+    near(at(&r, i, &Param::Volume), 0.25);
+
+    c.send(&mut r, "/steps/key", &[int(1)])?;
+    c.send(&mut r, "/steps/cell/2/1/velocity", &[float(1.)])?;
+    assert_eq!(c.value(&mut r, "/steps/cell/2/1/state")?, text("start"));
+    let row = c.ask(&mut r, "/steps/cell/*/1/state")?;
+    assert_eq!(row.len(), 8);
+    c.send(&mut r, "/steps/cell/2/1/on", &[int(0)])?;
+    assert_eq!(c.value(&mut r, "/steps/cell/2/1/state")?, text("empty"));
+
+    c.send(&mut r, "/markers/add", &[text("Verse")])?;
+    assert_eq!(
+        r.now
+            .session
+            .cues
+            .iter()
+            .filter(|f| f.name == "Verse")
+            .count(),
+        1
+    );
+    c.send(&mut r, "/key/scale", &[text("Minor")])?;
+    assert_eq!(c.value(&mut r, "/key/scale")?, text("natural minor"));
+    c.send(
+        &mut r,
+        "/automation/setting",
+        &[text(&format!("track/{}/mixer/volume", i + 1))],
+    )?;
+    c.send(&mut r, "/automation/add", &[float(2.), float(0.5)])?;
+    assert_eq!(
+        auto::points(&r.now.session, Owner::Track(i), &Param::Volume)
+            .unwrap()
+            .len(),
+        1
+    );
+    c.send(&mut r, "/modulators/add", &[text("Random")])?;
+    c.send(&mut r, "/user/knob/2", &[float(0.5)])?;
+    assert_eq!(c.value(&mut r, "/user/text/2")?, text("50%"));
+    c.send(&mut r, "/program/message", &[text("Hello")])?;
+    assert_eq!(r.notice(), Some("Hello"));
+
+    // What is counted is changed one by one, and what is only read stays.
+    let clips = r.now.session.tracks[i].lane.clips.len();
+    c.take();
+    c.send(&mut r, "/clips/*/delete", &[])?;
+    assert!(troubles(&c.take()));
+    assert_eq!(r.now.session.tracks[i].lane.clips.len(), clips);
+    for (address, v) in [
+        ("/clips/1/start", int(3)),
+        ("/steps/count", int(3)),
+        ("/remote/owner", text("Me")),
+    ] {
+        c.send(&mut r, address, &[v])?;
+        assert!(troubles(&c.take()), "{address}");
+    }
+    c.send(&mut r, "/clips/1/delete", &[])?;
+    assert_eq!(
+        r.now.session.tracks[i].lane.clips.len(),
+        clips.saturating_sub(1).max(1)
+    );
+    // Pages for a kind of device are a file of this computer.
+    r.view_show(remote::Level::Kind)?;
+    c.take();
+    c.send(&mut r, "/command/remote.take", &[])?;
+    assert!(troubles(&c.take()));
     Ok(())
 }

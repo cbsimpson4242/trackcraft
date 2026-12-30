@@ -6,6 +6,10 @@
 use super::walk::Step;
 use std::sync::OnceLock;
 
+#[path = "places/more.rs"]
+mod more;
+pub use more::{Mover, Remote, Song, Steps, User};
+
 /// What is kept at a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -118,6 +122,11 @@ pub enum Spot {
     PageName,
     PageMove,
     Knob,
+    Remote(Remote),
+    Steps(Steps),
+    Song(Song),
+    Mover(Mover),
+    User(User),
     Browser(Browse),
     Window(Glass),
     Buses,
@@ -434,8 +443,8 @@ const ROWS: &[Row] = {
         ("notes.pressure", Action("value, key"), false, S::NotesPressure, "Pressure of the channel, or of one key."),
         ("notes.control", Action("number, value"), false, S::NotesControl, "Any other controller, from 0 to 119."),
         ("notes.off", Action(""), false, S::NotesOff, "Lets every key go, everywhere."),
-        ("key.root", Number(0., 11., true), false, S::Root, "The root of the key of the project at the playhead, from 0 for C. None without a key."),
-        ("key.scale", Text, false, S::Scale, "The name of its scale."),
+        ("key.root", Number(0., 11., true), true, S::Root, "The root of the key of the project at the playhead, from 0 for C. None without a key. A new one holds from where that key began, and without a key it begins C major or whatever root is asked for."),
+        ("key.scale", Text, true, S::Scale, "The name of its scale, such as Major or Dorian. No text takes the key away."),
         ("command.@", Action(""), false, S::Command, "Runs a command by its id. See the ids of commands."),
         ("command_name.@", Text, false, S::CommandName, "What the command is called."),
         ("command_ready.@", Switch, false, S::CommandReady, "Whether it can run now."),
@@ -602,7 +611,7 @@ pub fn all() -> &'static [Place] {
             about,
         };
         let mut out = vec![];
-        for (path, kind, write, spot, about) in ROWS {
+        for (path, kind, write, spot, about) in ROWS.iter().chain(more::ROWS) {
             out.push(place(path, *kind, *write, *spot, about));
         }
         for (root, of) in [
@@ -623,6 +632,11 @@ pub fn all() -> &'static [Place] {
 /// Whether a word begins the path of a place.
 pub fn root(name: &str) -> bool {
     all().iter().any(|p| p.parts[0] == name)
+}
+/// Words that begin places since scripts were written without them. A script
+/// that calls something of its own like this goes on to mean that.
+pub fn later(name: &str) -> bool {
+    more::ROOTS.contains(&name)
 }
 /// The place of a path, with `None` where a number or text stands.
 pub fn find(path: &[Option<&str>]) -> Option<&'static Place> {

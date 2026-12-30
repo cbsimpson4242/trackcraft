@@ -19,6 +19,9 @@ use super::*;
 use crate::session::{clips::Repeat, flow::Flow, takes::Place, Clip, Note, Track};
 use std::collections::{BTreeMap, HashSet};
 
+#[path = "steps.rs"]
+pub mod steps;
+
 /// Notes of other clips that are drawn at most.
 const MOST: usize = 20_000;
 

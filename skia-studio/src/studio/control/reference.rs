@@ -30,13 +30,19 @@ fn kind(p: &Place) -> String {
         _ => format!("{what}, only to be read"),
     }
 }
-const CHAPTERS: [&str; 11] = [
+const CHAPTERS: [&str; 17] = [
     "Transport",
     "Tracks and the bank",
     "The device in focus",
+    "Remote pages",
+    "Modulators of the device",
+    "User knobs",
     "Browser",
     "Windows",
     "Launcher",
+    "Clips of the arrangement and markers",
+    "Notes as steps",
+    "Automation curves",
     "Buses and the mix",
     "Drum pads",
     "Notes and the key",
@@ -49,6 +55,12 @@ fn chapter(p: &Place) -> &'static str {
         "transport" => "Transport",
         "track" | "bank" | "tracks" => "Tracks and the bank",
         "device" => "The device in focus",
+        "remote" => "Remote pages",
+        "modulators" => "Modulators of the device",
+        "user" => "User knobs",
+        "clip" | "clips" | "markers" => "Clips of the arrangement and markers",
+        "steps" => "Notes as steps",
+        "automation" => "Automation curves",
         "browser" => "Browser",
         "window" => "Windows",
         "grid" | "scenes" => "Launcher",
@@ -111,6 +123,7 @@ pub fn text() -> String {
          see: guide.script-language, guide.addresses, guide.command-ids, guide.controller\n\
          Each place has two names: one for scripts, and in brackets the same as the address of a network message. The letter n stands for a number that counts from 1.\n\
          Volumes, pans and all other settings go from 0 to 1. A place that is not there now, such as a track beyond the last, is none.\n\
+         A script cannot call something of its own like the first word of a place. Only remote, steps, markers, automation, clips, modulators and user may be used again, and then mean what the script says.\n\
          ## More about a setting\n\
          Behind the name of a setting there may be one more word, such as track.level.text or /track/level/text:\n",
     );
@@ -152,7 +165,7 @@ pub fn text() -> String {
         "## Patterns\n\
          - * stands for any letters up to the next /, and ? for one letter.\n\
          - [1-4] is one letter of these, [!1-4] is one of the others, and {{level,pan}} is one of the words.\n\
-         - A message with a pattern goes to all addresses that it fits. Commands are only run one by one.\n\
+         - A message with a pattern goes to all addresses that it fits. Commands are only run one by one, and so is what is done to clips, markers, points and modulators, since their numbers change with it.\n\
          ## Bundles\n\
          Messages of a bundle are carried out in their order. If its time tag lies ahead, they wait for that moment, but no longer than {} seconds.\n\
          ## Limits of the network\n\

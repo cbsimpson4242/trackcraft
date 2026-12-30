@@ -320,6 +320,7 @@ impl Studio {
         self.control.ports.active()
             || self.control.stations.busy()
             || self.control.net.busy()
+            || self.notice().is_some()
             || self.midi.rebuild_at.is_some()
             || self.tempo.turned.is_some()
             || self.midi.inst.loading()
@@ -1893,7 +1894,8 @@ impl Studio {
     /// The parameter behind a control of the F4 page.
     pub(super) fn midi_param(&self, i: usize) -> Option<Param> {
         if self.control_page().is_some() {
-            return self.control_param(i);
+            // These may belong to other tracks, too. See `parameter`.
+            return None;
         }
         // The pages for note effects put other controls in the same places.
         if let Some(page) = self.midi.fx.page {

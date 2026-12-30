@@ -79,6 +79,13 @@ pub struct Shelf {
     /// there until they are handed back. Belongs to the running program.
     #[serde(skip)]
     pub held: Vec<Param>,
+    /// Pages of remote controls for the whole track or bus.
+    #[serde(skip_serializing_if = "control::Book::is_empty")]
+    pub remotes: control::Book,
+    /// Settings that pages of folders and of the project name, while the devices
+    /// of this track are taken elsewhere. See `Session::lend_slots`.
+    #[serde(skip)]
+    pub guests: Vec<Option<Param>>,
 }
 static BARE: Shelf = Shelf {
     rows: vec![],
@@ -87,6 +94,8 @@ static BARE: Shelf = Shelf {
     off: vec![],
     deaf: false,
     held: vec![],
+    remotes: control::Book(vec![]),
+    guests: vec![],
 };
 fn once(all: &[Param]) -> bool {
     all.iter().enumerate().all(|(i, p)| !all[..i].contains(p))
@@ -95,13 +104,14 @@ impl Shelf {
     /// There is nothing to save.
     pub fn is_default(&self) -> bool {
         let states = self.shut || self.deaf || self.cover.is_some() || !self.off.is_empty();
-        self.rows.is_empty() && !states
+        self.rows.is_empty() && !states && self.remotes.is_empty()
     }
     pub fn valid(&self) -> bool {
         let rows = &self.rows;
         rows.len() <= auto::MAX_CURVES
             && self.off.len() <= auto::MAX_CURVES
             && once(&self.off)
+            && self.remotes.valid()
             && rows.iter().enumerate().all(|(i, r)| {
                 (LOWEST..=HIGHEST).contains(&r.height)
                     && rows[..i].iter().all(|x| x.param != r.param)
@@ -163,6 +173,7 @@ impl Shelf {
         if self.cover.as_mut().is_some_and(|p| !f(p)) {
             self.cover = None;
         }
+        self.rename_slots(f);
     }
     /// Take back what has become of the lanes of one chain in a container, where
     /// they go by shorter addresses. Those that were there keep their places.
@@ -196,11 +207,12 @@ impl Shelf {
             None if self.cover.as_ref().is_some_and(mine) => self.cover = None,
             None => {}
         }
+        self.unlead_slots(way, inner.remotes, inner.guests);
         (self.shut, self.deaf) = (inner.shut, inner.deaf);
     }
     pub fn params(&self) -> impl Iterator<Item = &Param> {
         let rows = self.rows.iter().map(|r| &r.param);
-        rows.chain(&self.off).chain(&self.cover)
+        rows.chain(&self.off).chain(&self.cover).chain(self.slots())
     }
     fn hush<'a>(&self, curves: impl Iterator<Item = &'a mut Curve>) {
         for c in curves.filter(|c| !self.reads(&c.param)) {

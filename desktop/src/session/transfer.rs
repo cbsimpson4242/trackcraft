@@ -397,6 +397,10 @@ impl Session {
             }
             .sound(&mut self.routing.buses[i].effects);
         }
+        for (_, new) in &folders {
+            let book = &mut self.folder_mut(*new).unwrap().remotes;
+            book.repoint(&track, &bus);
+        }
         let mut fresh = vec![];
         for t in &what.tracks {
             let mut t = t.clone();

@@ -33,6 +33,8 @@ use std::collections::VecDeque;
 
 #[path = "modulation_later.rs"]
 mod later;
+#[path = "modulation_reach.rs"]
+mod reach;
 #[cfg(test)]
 #[path = "modulation_later_tests.rs"]
 mod later_tests;

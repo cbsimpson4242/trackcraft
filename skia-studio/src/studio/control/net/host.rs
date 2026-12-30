@@ -466,6 +466,10 @@ fn obey(w: &mut Reach<'_>, m: &Message) -> Vec<Message> {
                         Err(format!("{id} cannot be run from the network"))
                     }
                     (Spot::Command, _) if many => Err("Commands are run one by one".into()),
+                    // What comes after one that is gone is counted anew.
+                    (Spot::Song(_) | Spot::Mover(_), Some(_)) if many => {
+                        Err(format!("{} is done one by one", x.address))
+                    }
                     _ => w.act(x.place, &x.at, &values),
                 }
             }

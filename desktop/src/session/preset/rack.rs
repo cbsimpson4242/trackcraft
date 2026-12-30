@@ -1077,6 +1077,8 @@ struct Moved {
     rig: bool,
     patch: bool,
     buses: Ids,
+    /// Modulators, if they came along.
+    modulators: Option<Ids>,
     /// What came as a layer and is none here, so it has other settings.
     plain: Vec<u16>,
 }
@@ -1122,6 +1124,11 @@ impl Moved {
                 }
             }
             Param::Send(bus) => *bus = new_of(&self.buses, *bus)?,
+            Param::Modulator { modulator, .. } | Param::Route { modulator, .. } => {
+                if let Some(all) = &self.modulators {
+                    *modulator = new_of(all, *modulator)?;
+                }
+            }
             _ => {}
         }
         Some(p)
@@ -1425,6 +1432,7 @@ impl Session {
         if let Some(what) = old {
             let id = self.track_of(owner);
             let mut mappings = std::mem::take(&mut self.mappings);
+            let mut before = blank();
             on_lane(self, owner, |l| {
                 l.clone_ids();
                 let first = home_of(l, what);
@@ -1479,9 +1487,27 @@ impl Session {
                         _ => true,
                     });
                 }
+                before = there;
                 Ok(())
             })?;
             self.mappings = mappings;
+            // Pages of remote controls do as curves do.
+            let first = home_of(&before, what);
+            let head = |p: &Param| match p {
+                Param::Module { module, .. } => first == Home::Module(*module),
+                Param::Notes { effect, .. } | Param::NoteNode { effect, .. } => {
+                    first == Home::Notes(*effect)
+                }
+                _ => true,
+            };
+            self.repage(owner, &|p| match (is_on(p, &before, what), keep) {
+                (false, _) => Some(p.clone()),
+                (true, false) => None,
+                (true, true) => {
+                    let new = head(p).then(|| same_setting(p, &was, &rack)).flatten();
+                    Some(new.unwrap_or_else(|| p.clone()))
+                }
+            });
         }
         if let Some(i) = track {
             self.put_voice(i, &mut rack, to, &mut moved, &mut done)?;
@@ -1491,7 +1517,7 @@ impl Session {
         // charge if they were to be kept.
         let had = !was.modulation.list.is_empty();
         if !(keep && had && old != Some(Which::All)) {
-            on_lane(self, owner, |l| {
+            let names = on_lane(self, owner, |l| {
                 let mut all = rack.modulation.clone();
                 let bus = |id: u16| new_of(&moved.buses, id);
                 done.lost.extend(all.repoint(bus, |_| None));
@@ -1515,6 +1541,7 @@ impl Session {
                     },
                 )
             })?;
+            moved.modulators = Some(names);
         }
         done.lost.retain(|x| !x.is_empty());
         done.names = moved;
@@ -1683,7 +1710,11 @@ impl Session {
         let t = self.tracks.get(i).context("Select a track with notes")?;
         let kind = t.lane.rig.as_ref().map(|r| r.kind);
         if kind.is_some_and(|k| k != Kind::Replacer) {
+            let lent = self.lend_slots(i);
             self.unrig(i, None)?;
+            if lent {
+                self.return_slots(i);
+            }
         }
         // The samples of its chains are not those of the new instrument.
         let l = &mut self.tracks[i];

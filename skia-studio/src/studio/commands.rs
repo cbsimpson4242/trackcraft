@@ -396,6 +396,7 @@ fn build(r: &mut Rows) {
     windows(r);
     pages(r);
     controllers(r);
+    remotes(r);
     scripts(r);
     keys(r);
     hosted(r);
@@ -1060,10 +1061,15 @@ fn controllers(r: &mut Rows) {
     }
     r.section("Controllers", Context::Global, 0);
     r.add("midi.panic", &["Ctrl+Shift+P"], "All notes off", "Let go of every note, here and on instruments outside", Call(Studio::panic));
-    r.add("remote.next-page", &[], "Next remote page", "Put the eight knobs on the next page of the device", Call(|a| a.remote_turn(1))).when(devices);
+    r.add("remote.next-page", &[], "Next remote page", "Put the eight knobs on the next page of the device, and after those on the pages of the track and the project", Call(|a| a.remote_turn(1))).when(devices);
     r.add("remote.previous-page", &[], "Previous remote page", "Put the eight knobs on the page before", Call(|a| a.remote_turn(-1))).when(devices);
     r.add("remote.next-device", &[], "Next remote device", "Put the eight knobs on the next device of the track", Call(|a| a.remote_device(1))).when(devices);
     r.add("remote.previous-device", &[], "Previous remote device", "Put the eight knobs on the device before", Call(|a| a.remote_device(-1))).when(devices);
+    r.add("remote.next-level", &[], "Next kind of remote pages", "Go on from the pages of the device to those for its kind, of the track and of the project", Call(|a| a.remote_level_step(1)))
+        .when(Studio::remote_alone);
+    r.add("remote.previous-level", &[], "Previous kind of remote pages", "Go back from the pages of the project to those of the track and of the device", Call(|a| a.remote_level_step(-1)))
+        .when(Studio::remote_alone);
+    r.add("remote.list", &[], "Find remote page", "Choose a page of the device, the track or the project by its name or tag", Call(|a| a.show_list(Scope::Remotes)));
     r.add("control.learn-last", &["Ctrl+Alt+G"], "Learn last touched plug-in knob", "Bind the next knob that moves to the one last turned in a plug-in's own window", Call(Studio::learn_touched))
         .when(|a| a.hosted_touched().is_none().then_some("Turn a knob in the window of a plug-in first")
             .or_else(|| (!a.midi_ready_to_learn()).then_some("Choose a MIDI input on F4 first")));
@@ -1072,6 +1078,30 @@ fn controllers(r: &mut Rows) {
     r.add("control.learn", &["Ctrl+L"], "Learn focused control", "Bind the next knob that moves to the control with the focus", Call(Studio::learn_focused))
         .when(|a| a.focused_parameter().is_none().then_some("Move the focus to a control with a parameter first")
             .or_else(|| (!a.midi_ready_to_learn()).then_some("Choose a MIDI input on F4 first")));
+}
+/// Keys of the Remotes page. No message from the network may run these, as some
+/// of the pages are kept in a file.
+#[rustfmt::skip]
+fn remotes(r: &mut Rows) {
+    use Run::Call;
+    r.section(control::remote::SHEET, Context::Sheet(Sheet::Remotes), 0);
+    r.add("remote.touch", &["Alt+C"], "Touch a control for a remote", "Put the next control that is clicked on any page, or turned in a plug-in's window, on the chosen knob", Call(Studio::remote_catch))
+        .when(recording_or_live);
+    r.add("remote.pick", &["Alt+F"], "Find setting for a remote", "Choose the setting of a knob from a list that can be searched", Call(|a| a.show_list(Scope::RemoteSettings)))
+        .when(recording_or_live);
+    r.add("remote.page-down", &["Page Down"], "Next page here", "Show the next page of the Remotes page", Call(|a| a.view_turn(1))).repeats();
+    r.add("remote.page-up", &["Page Up"], "Previous page here", "Show the page before on the Remotes page", Call(|a| a.view_turn(-1))).repeats();
+    r.add("remote.knob-later", &["Alt+Right"], "Move remote to next knob", "Change places with the knob behind it", Call(|a| a.remote_swap(1))).when(recording_or_live);
+    r.add("remote.knob-earlier", &["Alt+Left"], "Move remote to previous knob", "Change places with the knob before it", Call(|a| a.remote_swap(-1))).when(recording_or_live);
+    r.add("remote.knob-name", &["Alt+Shift+R"], "Rename remote", "Give the chosen knob a name of its own", Call(|a| a.library_open(6))).when(recording_or_live);
+    r.add("remote.knob-clear", &["Delete"], "Clear remote", "Leave the chosen knob without a setting", Call(Studio::remote_clear)).when(recording_or_live);
+    r.add("remote.page-add", &["Insert"], "Add remote page", "Add an empty page after this one", Call(Studio::remote_add)).when(recording_or_live);
+    r.add("remote.page-copy", &["Shift+Insert"], "Duplicate remote page", "Add the same page once more after this one", Call(Studio::remote_double)).when(recording_or_live);
+    r.add("remote.page-name", &["Alt+R"], "Rename remote page", "Give the page another name", Call(|a| a.library_open(5))).when(recording_or_live);
+    r.add("remote.page-tags", &["Alt+G"], "Tag remote page", "Give the page words that it is found by", Call(Studio::remote_tag_open)).when(recording_or_live);
+    r.add("remote.page-later", &["Alt+Page Down"], "Move remote page back", "Put the page after the next one", Call(|a| a.remote_shift(1))).when(recording_or_live);
+    r.add("remote.page-earlier", &["Alt+Page Up"], "Move remote page forward", "Put the page before the one before", Call(|a| a.remote_shift(-1))).when(recording_or_live);
+    r.add("remote.page-remove", &["Shift+Delete"], "Remove remote page", "Remove the page on show", Call(Studio::remote_remove)).when(recording_or_live);
 }
 /// Controllers with a script of their own, and the network. No message from
 /// the network may run these.

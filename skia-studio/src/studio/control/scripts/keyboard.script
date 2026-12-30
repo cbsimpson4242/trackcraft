@@ -17,7 +17,7 @@ pad square[8] note first_pad + i - 1 channel pad_channel pressure
 light square
 
 layer knobs_device when knobs_do == "Device"
-  bind dial[i] to device.knob[i]
+  bind dial[i] to remote.knob[i]
 end
 layer knobs_levels when knobs_do == "Levels"
   bind dial[i] to bank.track[i].level taper

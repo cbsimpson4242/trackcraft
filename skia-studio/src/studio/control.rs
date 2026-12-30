@@ -22,8 +22,13 @@ pub mod external;
 pub mod mapping;
 #[path = "control/mcu.rs"]
 pub mod mcu;
+#[cfg(test)]
+#[path = "control/more_tests.rs"]
+mod more_tests;
 #[path = "control/net.rs"]
 pub mod net;
+#[path = "control/notice.rs"]
+pub mod notice;
 #[path = "control/pages.rs"]
 pub mod pages;
 #[cfg(test)]
@@ -41,6 +46,9 @@ pub mod reach;
 pub mod reference;
 #[path = "control/remote.rs"]
 pub mod remote;
+#[cfg(test)]
+#[path = "control/remote_tests.rs"]
+mod remote_tests;
 #[path = "control/script.rs"]
 pub mod script;
 #[path = "control/station_pages.rs"]
@@ -55,6 +63,8 @@ pub mod surface;
 #[cfg(test)]
 #[path = "control/tests.rs"]
 mod tests;
+#[path = "control/user.rs"]
+pub mod user;
 #[path = "control/walk.rs"]
 pub mod walk;
 
@@ -126,6 +136,14 @@ pub struct Control {
     /// which look at it many times.
     glance: Option<(session::control::Page, usize, usize)>,
     pub page: pages::Page,
+    /// Pages for kinds of devices, and how often they were changed.
+    kinds: remote::Kinds,
+    kinds_at: u64,
+    /// A place on a page that waits for a control.
+    catch: Option<remote::Catch>,
+    /// Knobs outside of any device, and a message on the screen.
+    user: user::Bank,
+    pub notice: notice::Notice,
     /// Addresses of settings, as scripts and the network name them.
     book: reach::Book,
     pub stations: stations::Stations,
@@ -161,6 +179,11 @@ impl Default for Control {
             stay: Default::default(),
             glance: None,
             page: Default::default(),
+            kinds: Default::default(),
+            kinds_at: 0,
+            catch: None,
+            user: Default::default(),
+            notice: Default::default(),
             book: Default::default(),
             stations: Default::default(),
             net: Default::default(),
@@ -180,6 +203,7 @@ impl Control {
     pub fn moved_on(&mut self) {
         self.learn = None;
         self.fresh = None;
+        self.catch = None;
         self.glance = None;
         self.focus = Default::default();
         self.stay = Default::default();
@@ -234,6 +258,7 @@ impl Studio {
                 }
             }
         }
+        self.kinds_load();
         self.stations_load();
         self.control.ports.watch();
     }
@@ -478,8 +503,10 @@ impl Studio {
             self.midi_hush();
         }
         self.remote_stay();
+        self.remote_listen();
         let far = self.net_tick();
         self.stations_tick();
+        self.control.notice.pass(Instant::now());
         self.surfaces_show();
         let played = self.stations_notes().into_iter().chain(far);
         notes.extend(played.map(|(at, m)| (at, m, piano::SLOT)));
@@ -665,7 +692,7 @@ impl Studio {
     /// Bind the next control that moves to this.
     pub(super) fn control_learn_goal(&mut self, goal: Goal, label: String) -> Result<()> {
         ensure!(
-            self.control.ports.active(),
+            self.control.ports.active() || self.control.stations.busy(),
             "Choose a MIDI input on F4 or the MIDI ports page first"
         );
         self.status = format!("Move a controller for {label}");

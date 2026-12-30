@@ -348,10 +348,14 @@ impl Studio {
         let i = self.now.track;
         let around = self.now.session.clone();
         let next = self.arrange_change(label, |s| {
+            let lent = s.lend_slots(i);
             let t = s.tracks.get_mut(i).context(commands::NO_TRACKS)?;
             let next = edit(t, &around)?;
             let fits = t.lane.rig.as_ref().is_none_or(|r| r.valid());
             ensure!(fits && t.lane.sound.valid(), "This does not fit together");
+            if lent {
+                s.return_slots(i);
+            }
             s.reprint(i, &around.tracks[i])?;
             Ok(next)
         })?;

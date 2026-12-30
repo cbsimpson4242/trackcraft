@@ -220,8 +220,14 @@ pub fn unfold(s: &mut Session, track: usize, way: Way) -> Result<Unfolded> {
             p.value = (0.5 + (p.value - 0.5) * by.unwrap_or(1.)).clamp(0., 1.);
         }
     }
-    // Controllers that were learned for this track go on with the modules.
+    // Pages of remote controls and controllers that were learned for this track
+    // go on with the modules.
     let id = whole.routing.id;
+    s.repage(owner, &|p| {
+        let own = p.past(way).filter(|p| own(p));
+        let new = own.map(|p| heir(&made.heirs, p).map(|h| address(h).under(way)));
+        new.unwrap_or_else(|| Some(p.clone()))
+    });
     for m in &mut s.mappings {
         let Goal::Track(track, p) = &mut m.to else {
             continue;

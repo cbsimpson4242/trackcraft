@@ -586,6 +586,7 @@ impl Studio {
                 match self.tab {
                     _ if self.library_active() || self.panel.browser.is_some() => None,
                     Tab::Tools(0) if self.phones.open => self.cue_param(i),
+                    Tab::Tools(3) if self.control_page().is_some() => self.control_param(i),
                     Tab::Tools(3) => self.midi_param(i).map(track),
                     Tab::Tools(5) if self.routes => self.routing_param(i),
                     Tab::Tools(5) => self.mix_param(i).map(track),

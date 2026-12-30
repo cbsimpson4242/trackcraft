@@ -286,7 +286,8 @@ impl TrackSound {
             automation: vec![],
             pan_curve: vec![],
             curves: vec![],
-            strands: Default::default(),
+            // Its pages of remote controls are part of how it is played.
+            strands: t.lane.paged(),
             effect_print: None,
             has_appended_audio: false,
             // So does its place among other tracks.
@@ -578,6 +579,7 @@ impl Content {
                         && lane.midi.valid()
                         && lane.record.valid()
                         && lane.look.valid()
+                        && lane.strands.valid()
                         && lane.clips.is_empty()
                         && lane.sequence.is_none(),
                     "Settings of this track are out of range"
@@ -757,6 +759,8 @@ impl Session {
         let all = transfer::Tracks::alone(new, t.buses.clone());
         let (at, lost) = self.drop_tracks(&all, to, false)?;
         let mut done = Done::default();
+        // Its pages wait until the devices have their new names.
+        let pages = std::mem::take(&mut self.tracks[at].lane.strands.remotes);
         if !t.rack.is_empty() {
             let put = Put::Instead {
                 old: Which::All,
@@ -764,6 +768,15 @@ impl Session {
             };
             done = self.put_rack(Owner::Track(at), &t.rack, put)?;
         }
+        let shelf = &mut self.tracks[at].lane.strands;
+        shelf.remotes = pages;
+        shelf.rename_slots(|p| {
+            let new = match p.strip() || p.envelope() {
+                true => Some(p.clone()),
+                false => done.param(p),
+            };
+            new.map(|new| *p = new).is_some()
+        });
         done.lost
             .extend(lost.iter().map(|b| format!("the send to {b}")));
         Ok((at, done))

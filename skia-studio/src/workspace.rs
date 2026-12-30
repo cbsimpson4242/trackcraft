@@ -60,6 +60,8 @@ mod modulation;
 mod nest;
 #[path = "workspace/notefx.rs"]
 mod notefx;
+#[path = "workspace/notice.rs"]
+mod notice;
 #[path = "workspace/notetools.rs"]
 mod notetools;
 #[path = "workspace/palette.rs"]
@@ -149,6 +151,7 @@ pub fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     entry::draw(d, v, w, h);
     comment::draw(d, v, w, h);
     palette::draw(d, v, w, h);
+    notice::draw(d, v, w, h - FOOT - if v.piano.panel { PIANO } else { 0. });
 }
 /// What lies between the header and the status line.
 fn panels(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {

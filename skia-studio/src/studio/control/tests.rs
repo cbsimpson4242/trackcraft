@@ -797,7 +797,7 @@ fn every_device_has_pages_and_they_travel_with_it() -> Result<()> {
         slots: std::array::from_fn(|i| {
             (i == 3).then(|| Slot {
                 name: "X".into(),
-                param: Param::Macro(1),
+                ..Slot::new(Param::Macro(1))
             })
         }),
         ..Default::default()

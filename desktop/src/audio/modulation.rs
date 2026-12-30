@@ -1222,7 +1222,7 @@ impl Modulators {
         other: &Self,
         home: impl Fn(Home) -> Home,
         target: impl Fn(&Param) -> Option<Param>,
-    ) -> Result<()> {
+    ) -> Result<Vec<(u16, u16)>> {
         let mut ids: Vec<(u16, u16)> = vec![];
         for m in &other.list {
             let mut m = m.clone();
@@ -1261,7 +1261,7 @@ impl Modulators {
             });
         }
         self.prune();
-        Ok(())
+        Ok(ids)
     }
 }
 
