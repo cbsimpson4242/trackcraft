@@ -74,7 +74,7 @@ impl Voice for Old {
             + m.pressure * set.pressure_cutoff
             + m.timbre * set.timbre_cutoff
             + (pitch - 60.) / 12. * set.tone.track;
-        let cutoff = (set.tone.cutoff * octaves.exp2()).clamp(16., 20_000.);
+        let cutoff = (set.tone.cutoff * octaves.xexp2()).clamp(16., 20_000.);
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);

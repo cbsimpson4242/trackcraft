@@ -13,6 +13,7 @@ use super::{
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS, POOL},
     Program, Wave, MAX_VOICES,
 };
+use crate::audio::exact::Exact;
 use crate::{
     audio::modulation::rush::{runs, Rushes},
     session::key::Key,
@@ -404,8 +405,8 @@ impl Tape {
                         t.weight(d * narrow)
                     } else {
                         let x = std::f32::consts::PI * d * narrow;
-                        let s = if x.abs() < 1e-4 { 1. } else { x.sin() / x };
-                        let c = (std::f32::consts::FRAC_PI_2 * d / half as f32).cos();
+                        let s = if x.abs() < 1e-4 { 1. } else { x.xsin() / x };
+                        let c = (std::f32::consts::FRAC_PI_2 * d / half as f32).xcos();
                         s * c.max(0.) * c.max(0.)
                     };
                     let f = if near {
@@ -802,7 +803,7 @@ impl Set {
         if let Some(g) = self.groups.of(z.group) {
             up += g.tune;
         }
-        (up as f64 / 12.).exp2()
+        (up as f64 / 12.).xexp2()
     }
     /// Frames a zone lasts at the lowest pitch it can be bent to.
     fn length(&self, z: &Zone, key: u8, lowest: f32) -> u64 {
@@ -1113,7 +1114,7 @@ impl Voice for Sound {
             + m.timbre * set.timbre_cutoff
             + (pitch - 60.) / 12. * set.tone.track;
         let own = z.own.and_then(|o| o.cutoff).map_or(1., |c| c / 20_000.);
-        let cutoff = (set.tone.cutoff * own * octaves.exp2()).clamp(16., 20_000.);
+        let cutoff = (set.tone.cutoff * own * octaves.xexp2()).clamp(16., 20_000.);
         let tone = &set.tone;
         self.filter
             .tune(tone.mode, cutoff, tone.resonance, tone.drive);
@@ -1141,7 +1142,7 @@ impl Voice for Sound {
         let bends = rush.pitch.map(|all| &all[waits..]);
         runs(bends, out.len() - waits, |part, by| {
             if let Some(by) = by {
-                self.rush = (by as f64 / 12.).exp2();
+                self.rush = (by as f64 / 12.).xexp2();
                 self.speed = self.base.0 * self.rush;
                 self.pitch = self.base.1 + by;
             }
@@ -1200,7 +1201,7 @@ impl Sound {
 impl Zone {
     /// Factors for the left and right channel.
     pub(in crate::audio) fn side(&self) -> [f32; 2] {
-        let gain = 10f32.powf(self.gain / 20.);
+        let gain = 10f32.xpowf(self.gain / 20.);
         [
             gain * (1. - self.pan.max(0.)),
             gain * (1. + self.pan.min(0.)),

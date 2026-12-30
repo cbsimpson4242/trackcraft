@@ -82,7 +82,7 @@ impl Voice for Old {
         self.pitch = m.pitch - m.key as f32 + x.tune;
         self.pressure = 1. + m.pressure;
         let bright = m.timbre * 2.;
-        let up = |low: f32, high: f32, t: f32| low * (high / low).powf(t) * bright.exp2();
+        let up = |low: f32, high: f32, t: f32| low * (high / low).xpowf(t) * bright.xexp2();
         let (mode, cutoff, resonance) = match x.engine {
             SAMPLE => (
                 0,
@@ -108,13 +108,13 @@ impl Voice for Old {
             9 => 10.,
             _ => 1.,
         };
-        self.sweep *= (-(TICK as f32) / Self::frames(time)).exp();
+        self.sweep *= (-(TICK as f32) / Self::frames(time)).xexp();
     }
     fn render(&mut self, set: &Set, p: &Program, out: &mut [[f32; 2]]) {
         let x = &set.pads[self.pad];
         let [a, b, c, d] = x.knobs;
         let t = tables();
-        let hertz = |f: f32| f / FS * (self.pitch / 12.).exp2();
+        let hertz = |f: f32| f / FS * (self.pitch / 12.).xexp2();
         let drive = |x: f32, d: f32| {
             if d > 0. {
                 soften(x * (1. + d * 8.)) / (1. + d * 8.).sqrt()
@@ -131,7 +131,7 @@ impl Voice for Old {
                         repeat: None,
                         fade: 0,
                     };
-                    let speed = (self.pitch as f64 / 12.).exp2();
+                    let speed = (self.pitch as f64 / 12.).xexp2();
                     self.tape.play(wave, &reel, speed, out);
                 }
                 self.filter.run(out);
@@ -150,7 +150,7 @@ impl Voice for Old {
                 } else {
                     (98., a * 2.)
                 };
-                let add = step(hertz(root) * (octaves * self.sweep).exp2());
+                let add = step(hertz(root) * (octaves * self.sweep).xexp2());
                 let mut side = [[0f32; 2]; TICK];
                 let side = &mut side[..out.len()];
                 for y in side.iter_mut() {
@@ -166,7 +166,7 @@ impl Voice for Old {
                 }
             }
             3 => {
-                let adds = [185., 330.].map(|f| step(hertz(f) * (0.6 * self.sweep).exp2()));
+                let adds = [185., 330.].map(|f| step(hertz(f) * (0.6 * self.sweep).xexp2()));
                 let mut side = [[0f32; 2]; TICK];
                 let side = &mut side[..out.len()];
                 for y in side.iter_mut() {
@@ -219,7 +219,7 @@ impl Voice for Old {
                     let at = (self.at + i as u64) as f32;
                     let hand = (at / gap).floor();
                     let burst = if hand < 3. {
-                        (-(at - hand * gap) / Self::frames(2.5)).exp()
+                        (-(at - hand * gap) / Self::frames(2.5)).xexp()
                     } else {
                         0.
                     };
@@ -253,7 +253,7 @@ impl Voice for Old {
                     .for_each(|y| *y = y.map(|x| drive(x * 1.2, d) * 0.8));
             }
             9 => {
-                let root = hertz(820.) * (0.4 * self.sweep).exp2();
+                let root = hertz(820.) * (0.4 * self.sweep).xexp2();
                 let steps = [step(root), step(root * lerp(1.3, 3.2, a))];
                 for y in out.iter_mut() {
                     let low = read(&t.sine, self.phase[0]) * self.decay[0].next();
@@ -270,7 +270,7 @@ impl Voice for Old {
                 let fall = classic_decay(x.key) / x.stretch();
                 for (i, y) in out.iter_mut().enumerate() {
                     let i = self.at + i as u64;
-                    let level = (-fall * (i as f32 / FS)).exp() * 0.7;
+                    let level = (-fall * (i as f32 / FS)).xexp() * 0.7;
                     let z = classic(x.key, i) * level;
                     *y = [y[0] + z, y[1] + z];
                 }

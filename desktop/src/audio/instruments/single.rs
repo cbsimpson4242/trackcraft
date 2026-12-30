@@ -7,6 +7,7 @@ use super::{
     voices::{Layer, Mods, Rules, Sound as Voice, Start, LAYERS},
     Program,
 };
+use crate::audio::exact::Exact;
 use crate::audio::modulation::rush::Rushes;
 
 const HIT: &[Param] = &[
@@ -143,7 +144,7 @@ impl Voice for Sound {
         self.shaper.fill(&set.shaper.0, &mut waste);
         let t = &set.tone;
         let octaves = env * t.envelope + (m.pitch - MIDDLE) / 12. * t.track;
-        let cutoff = (t.cutoff * octaves.exp2()).clamp(16., 20_000.);
+        let cutoff = (t.cutoff * octaves.xexp2()).clamp(16., 20_000.);
         self.filter.tune(t.mode, cutoff, t.resonance, t.drive);
         self.base = cutoff;
         let level = lerp(1., self.velocity, set.velocity) * stress(self.punch).0;

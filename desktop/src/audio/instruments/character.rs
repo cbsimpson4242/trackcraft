@@ -5,6 +5,7 @@ use super::{
     motion::Lens,
     sampler::{Reel, Tape},
 };
+use crate::audio::exact::Exact;
 
 pub const TONES: &[&str] = &["Clean", "Soft", "Old digital", "Gritty"];
 pub const CLEAN: usize = 0;
@@ -42,10 +43,10 @@ pub fn coarse(tone: usize, x: [f32; 2]) -> [f32; 2] {
         if tone != GRITTY {
             return (x * 2_048.).round() / 2_048.;
         }
-        let all = BEND.ln_1p();
-        let small = (BEND * x.abs()).ln_1p() / all;
+        let all = BEND.xln_1p();
+        let small = (BEND * x.abs()).xln_1p() / all;
         let small = (small * 127.).round() / 127.;
-        ((small * all).exp_m1() / BEND).copysign(x)
+        ((small * all).xexp_m1() / BEND).copysign(x)
     })
 }
 /// Add frames of a tape that is not read cleanly.
@@ -65,7 +66,7 @@ pub fn play(tape: &mut Tape, tone: usize, x: &[f32], r: &Reel, speed: f64, out: 
 /// follows, and how loud it is.
 pub fn seam(kind: usize, phase: f64) -> (f32, f32) {
     const SHORT: f64 = 0.125;
-    let rise = |t: f64| (0.5 - 0.5 * (std::f64::consts::PI * t).cos()) as f32;
+    let rise = |t: f64| (0.5 - 0.5 * (std::f64::consts::PI * t).xcos()) as f32;
     match kind {
         0 => (rise(phase), 1.),
         1 => (rise((phase / SHORT).min(1.)), 1.),

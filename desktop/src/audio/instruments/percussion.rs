@@ -8,6 +8,7 @@
 use super::dsp::{
     hash, lerp, level, read, soften, step, tables, Aim, Decay, Filter, Noise, FS, SIZE, TICK,
 };
+use crate::audio::exact::Exact;
 use crate::audio::modulation::rush::runs;
 use std::array::from_fn;
 
@@ -198,13 +199,13 @@ struct Mode {
 impl Mode {
     /// `frames` is the time over which it falls by 60 dB.
     fn tune(&mut self, hertz: f32, frames: f32) {
-        self.aim = [hertz, (-6.907_755 / frames.max(1.)).exp()];
+        self.aim = [hertz, (-6.907_755 / frames.max(1.)).xexp()];
         self.turn(1.);
     }
     /// Ring at so many times its pitch.
     fn turn(&mut self, factor: f32) {
         let [hertz, fall] = self.aim;
-        let (s, c) = (std::f32::consts::TAU * (hertz * factor / FS).min(0.47)).sin_cos();
+        let (s, c) = (std::f32::consts::TAU * (hertz * factor / FS).min(0.47)).xsin_cos();
         self.by = [c * fall, s * fall];
     }
     /// Push it with `x`, and move on by a frame.
@@ -287,7 +288,7 @@ fn frames(ms: f32) -> f32 {
 }
 /// From one to the other, even to the ear.
 fn between(low: f32, high: f32, t: f32) -> f32 {
-    low * (high / low).powf(t)
+    low * (high / low).xpowf(t)
 }
 fn drive(x: f32, d: f32) -> f32 {
     if d > 0. {
@@ -392,9 +393,9 @@ impl Hit {
     /// octaves. Once every tick.
     pub fn look(&mut self, s: &Strike, pitch: f32, bright: f32) {
         let k = s.knobs;
-        self.ratio = (pitch / 12.).exp2();
+        self.ratio = (pitch / 12.).xexp2();
         self.base = self.ratio;
-        let (hz, lift) = (MODELS[self.model].root * self.ratio, bright.exp2());
+        let (hz, lift) = (MODELS[self.model].root * self.ratio, bright.xexp2());
         if self.at == 0 {
             self.push = push_of(if self.model == 11 { hz * 5. } else { hz });
         }
@@ -409,12 +410,12 @@ impl Hit {
         if metal(self.model) {
             // How far its partials lie apart.
             let dense = lerp(0.6, 1.5, if self.model < 11 { k[2] } else { k[5] });
-            self.metal = METAL.map(|m| m.powf(dense));
+            self.metal = METAL.map(|m| m.xpowf(dense));
         }
         match self.model {
             1 | 3 => one.tune(0, up(1_200., 7_000., 0.5), 0.),
             2 => {
-                let bend = 1. + k[2] * 1.4 * (-t / 0.006).exp();
+                let bend = 1. + k[2] * 1.4 * (-t / 0.006).xexp();
                 m[0].tune(hz * bend, long);
                 m[1].tune(hz * 2.9 * bend, long * 0.25);
                 one.tune(0, up(150., 12_000., k[1]), 0.);
@@ -460,7 +461,7 @@ impl Hit {
             }
             15..=17 => one.tune(0, up(400., 12_000., k[5]), 0.),
             18 | 19 => {
-                let bend = 1. + k[4] * 0.5 * (-t / 0.015).exp();
+                let bend = 1. + k[4] * 0.5 * (-t / 0.015).xexp();
                 let short = lerp(1., 0.5, k[0]);
                 m[0].tune(hz * bend, long * short);
                 m[1].tune(hz * 1.53 * bend, long * 0.5);
@@ -491,9 +492,10 @@ impl Hit {
                 let start = if way < 0. { 0. } else { span };
                 let end = span - start;
                 // The filter moves as far as the envelope has fallen.
-                let left = (-6.907_755 * self.at as f32 / frames(between(40., 2_000., k[1]))).exp();
+                let left =
+                    (-6.907_755 * self.at as f32 / frames(between(40., 2_000., k[1]))).xexp();
                 let octaves = lerp(end, start, left);
-                let centre = 260. * self.ratio * octaves.exp2() * lift;
+                let centre = 260. * self.ratio * octaves.xexp2() * lift;
                 one.tune(2, centre.clamp(40., 18_000.), lerp(0.1, 0.85, k[2]));
             }
             25 => {
@@ -525,7 +527,7 @@ impl Hit {
     /// Take the next frames so many semitones away from where the last look has
     /// put it.
     fn hurry(&mut self, pitch: f32) {
-        let factor = (pitch / 12.).exp2();
+        let factor = (pitch / 12.).xexp2();
         let ratio = self.base * factor;
         if ratio == self.ratio {
             return;
@@ -572,7 +574,7 @@ impl Hit {
         let side = &mut side[..out.len()];
         match self.model {
             1 => {
-                let amount = (k[0] * 5.5).exp2() - 1.;
+                let amount = (k[0] * 5.5).xexp2() - 1.;
                 let hold = frames(k[4] * 120.) as u64;
                 let shape = 1. + k[5] * 5.;
                 for y in side.iter_mut() {
@@ -604,7 +606,7 @@ impl Hit {
                 out.iter_mut().for_each(|y| *y = y.map(|x| drive(x, k[3])));
             }
             3 => {
-                let amount = (k[0] * 5.5).exp2() - 1.;
+                let amount = (k[0] * 5.5).xexp2() - 1.;
                 let ratio = between(0.5, 8., k[2]);
                 for y in side.iter_mut() {
                     *y = [self.noise.white() * self.fall[3].next(); 2];
@@ -688,7 +690,7 @@ impl Hit {
                     let hand = (t / gap).floor().min(hands - 1.);
                     let since = t - hand * gap;
                     let rise = (since / 12.).min(1.);
-                    let burst = rise * (-since / frames(2.4)).exp();
+                    let burst = rise * (-since / frames(2.4)).xexp();
                     let tail = match hand >= hands - 1. {
                         true => self.fall[0].next() * lerp(0.15, 1., k[2]),
                         false => 0.,
@@ -734,7 +736,7 @@ impl Hit {
                 for (i, y) in out.iter_mut().enumerate() {
                     let (a, b) = (self.noise.white(), self.noise.white());
                     let hiss = [a, lerp(a, b, k[3])];
-                    let up = 1. - (-(((at + i as u64) as f32) / rise)).exp();
+                    let up = 1. - (-(((at + i as u64) as f32) / rise)).xexp();
                     let (long, short) = (self.fall[0].next() * up, self.fall[2].next());
                     let tick = self.fall[1].next() * k[4];
                     for (y, h) in y.iter_mut().zip(hiss) {
@@ -776,7 +778,7 @@ impl Hit {
                 out.iter_mut().for_each(|y| *y = y.map(|x| drive(x, k[3])));
             }
             15..=17 => {
-                let amount = (k[0] * 2.5).exp2() - 1.;
+                let amount = (k[0] * 2.5).xexp2() - 1.;
                 for y in out.iter_mut() {
                     let bend = 1. + amount * self.fall[2].next();
                     let a = read(sine, self.phase[0]) * self.fall[0].next();
@@ -813,7 +815,7 @@ impl Hit {
                     t if t < 0. => 0.,
                     t if t < rise => t / rise,
                     t if t > rise + 5. * long => 0.,
-                    t => (-6.907_755 * (t - rise) / long).exp(),
+                    t => (-6.907_755 * (t - rise) / long).xexp(),
                 };
                 for (i, y) in out.iter_mut().enumerate() {
                     let t = (at + i as u64) as f32;
@@ -857,7 +859,7 @@ impl Hit {
                 }
             }
             22 => {
-                let amount = (k[0] * 7.).exp2() - 1.;
+                let amount = (k[0] * 7.).xexp2() - 1.;
                 for y in out.iter_mut() {
                     let bend = share * (1. + amount * self.fall[1].next());
                     let by = self.last * k[2] * 0.35;
