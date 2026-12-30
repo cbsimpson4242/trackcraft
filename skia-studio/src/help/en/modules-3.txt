@@ -829,7 +829,7 @@ Brings the sound at an input of the audio device into the patch: a synthesizer o
 It belongs to what is heard at that moment, while the mix is made ahead, so it comes about a sixth of a second later than the song. For gear that has to be in time, use the device Hardware instrument or Hardware effect, which make up for the way. It only hears something while the song plays, and an export needs a pass in real time first.
 = Input: Where the sound comes in. Click it, or press Enter on it, for a list of the inputs. A preset keeps it only as the name that you gave the input.
 = Gain: Level of what comes in.
-> Audio: The sound at the input.
+> Audio: The sound at the input, the same for every voice.
 
 # module.GearOut
 see: module.GearIn, module.VoltsOut, module.Output, page.audio
@@ -843,7 +843,7 @@ What goes there is not in the mix. If nothing of the patch reaches its audio out
 # module.VoltsIn
 see: module.VoltsOut, module.PitchVoltsIn, modulator.VoltIn, page.audio
 Reads a voltage that comes in at an input of the audio device, from a sequencer, an envelope or a slow oscillator of analogue gear.
-The input has to be DC-coupled. Others only let sound through, and a voltage that stands still fades to nothing in them. What it reads comes about a sixth of a second later than the song. Patch it to a gate input and it counts as open above one half.
+The input has to be DC-coupled. Others only let sound through, and a voltage that stands still fades to nothing in them. What it reads comes about a sixth of a second later than the song. Patch it to a gate input and it counts as open above one half. There is one voltage for all voices.
 = Input: Single input channel with the voltage. A preset keeps it only as the name that you gave the input.
 = Gain: What the most that the input can take becomes. A negative gain turns the movement round.
 = Offset: Added behind the gain.
@@ -871,7 +871,7 @@ The input has to be DC-coupled. The pitch comes about a sixth of a second later 
 = Base key: The key at zero volts, or at one volt with Hertz.
 = Tune: Moves the pitch up or down, in hundredths of a semitone.
 = Smooth: Glides over small steps and noise. At the lowest setting it does nothing.
-> Pitch: The pitch, for the pitch input of an oscillator or a filter.
+> Pitch: The pitch, for the pitch input of an oscillator or a filter. It is the same for every voice.
 
 # module.PitchVoltsOut
 see: module.PitchVoltsIn, module.VoltsOut, device.VoltSynth
@@ -883,4 +883,4 @@ To be in tune, use a calibration: make it once with the device Voltage instrumen
 = Base key: The key at zero volts, or at one volt with Hertz.
 = Tune: Moves all notes up or down, in hundredths of a semitone.
 = Stretch: Makes all intervals wider or narrower, for an oscillator without a calibration.
-< Pitch: The pitch to play. Patch the pitch of a Note module here.
+< Pitch: The pitch to play. Patch the pitch of a Note module here. Without a cable it stays at the middle C, as there is one pitch for all voices.

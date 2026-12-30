@@ -40,7 +40,7 @@ pub(super) fn alone(t: Track) -> Session {
 /// The first bar over and over for three bars, with something on top from the
 /// middle of the third on; and the same linked, a beat further on in its
 /// content. A muted copy lies between them.
-pub(super) fn clips(live: bool) -> Result<Session> {
+pub(in crate::audio) fn clips(live: bool) -> Result<Session> {
     let mut s = alone(line(live, tune(), 2)?);
     s.use_phrases(0)?;
     s.tracks[0].lane.clips[0].len = FULL;
@@ -61,7 +61,7 @@ fn beats() -> Vec<(u32, u8)> {
     let last = (0..12).map(|k| (16 + k, 48 + (k as u8 + 1) % 4));
     first.chain(top).chain(last).collect()
 }
-pub(super) fn plain(live: bool) -> Result<Session> {
+pub(in crate::audio) fn plain(live: bool) -> Result<Session> {
     let notes = beats().into_iter().map(|(b, key)| note(b * PPQ, key, 200));
     Ok(alone(line(live, notes.collect(), BARS as u32)?))
 }

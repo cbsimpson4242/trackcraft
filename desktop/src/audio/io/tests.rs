@@ -14,8 +14,10 @@ use std::time::Instant;
 use tempfile::tempdir;
 use Jack::{Mono, Pair};
 
+mod clips;
 mod gear;
 mod letters;
+mod modulators;
 mod modules;
 mod nested;
 mod server;

@@ -8,7 +8,7 @@ use crate::audio::{
 };
 
 /// A module with some settings by name.
-fn unit(kind: Unit, all: &[(&str, f32)]) -> Node {
+pub(super) fn unit(kind: Unit, all: &[(&str, f32)]) -> Node {
     let mut n = Node::new(kind);
     for (name, v) in all {
         let at = kind.info().params.iter().position(|s| s.name == *name);
@@ -17,7 +17,7 @@ fn unit(kind: Unit, all: &[(&str, f32)]) -> Node {
     n
 }
 /// Modules in a patch, with cables between positions and ports.
-fn patch(nodes: Vec<Node>, cables: &[(u16, u8, u16, u8)]) -> Patch {
+pub(super) fn patch(nodes: Vec<Node>, cables: &[(u16, u8, u16, u8)]) -> Patch {
     let mut p = Patch {
         enabled: true,
         ..Default::default()
