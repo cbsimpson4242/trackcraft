@@ -92,7 +92,7 @@ impl Form for Shift {
             for (ch, y) in f.iter_mut().enumerate() {
                 let round = self.line.near(self.late, ch) * back;
                 let [re, im] = self.nets[ch].run((*y + round).clamp(-RAIL, RAIL));
-                let (sin, cos) = (TAU * self.phase[ch] as f32).sin_cos();
+                let (sin, cos) = (TAU * self.phase[ch] as f32).xsin_cos();
                 *y = re * cos - im * sin;
                 self.phase[ch] = (self.phase[ch] + self.step[ch]).rem_euclid(1.);
             }

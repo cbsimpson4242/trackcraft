@@ -39,7 +39,7 @@ pub(super) const DIVISIONS: [f32; 17] = [
 ];
 /// The musical division closest to a free beat length.
 pub(super) fn division(beats: f32) -> f32 {
-    let distance = |d: f32| (d / beats.max(1e-3)).ln().abs();
+    let distance = |d: f32| (d / beats.max(1e-3)).xln().abs();
     DIVISIONS
         .into_iter()
         .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
@@ -298,9 +298,9 @@ impl Hilbert {
         // Transition as a fraction of the sample rate: accurate above 48 Hz.
         let transition = 0.001;
         let k = ((1. - 2. * transition) * std::f64::consts::FRAC_PI_4)
-            .tan()
+            .xtan()
             .powi(2);
-        let root = (1. - k * k).powf(0.25);
+        let root = (1. - k * k).xpowf(0.25);
         let e = 0.5 * (1. - root) / (1. + root);
         let nome = e * (1. + 2. * e.powi(4) + 15. * e.powi(8) + 150. * e.powi(12));
         let order = (4 * POLES + 1) as f64;
@@ -310,12 +310,12 @@ impl Hilbert {
             let (mut top, mut bottom) = (0., 0.5);
             for n in 0..12 {
                 let sign = if n % 2 == 0 { 1. } else { -1. };
-                top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).sin();
+                top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).xsin();
                 if n > 0 {
-                    bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).cos();
+                    bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).xcos();
                 }
             }
-            let w = (top * nome.powf(0.25) / bottom).powi(2);
+            let w = (top * nome.xpowf(0.25) / bottom).powi(2);
             let x = ((1. - w * k) * (1. - w / k)).max(0.).sqrt() / (1. + w);
             coefs[i % 2][i / 2] = ((1. - x) / (1. + x)) as f32;
         }
@@ -397,7 +397,7 @@ pub(super) struct Fx {
 
 /// Oscillator value, `offset` cycles ahead.
 fn sine(phase: f64, offset: f32) -> f32 {
-    (TAU * (phase as f32 + offset)).sin()
+    (TAU * (phase as f32 + offset)).xsin()
 }
 fn glide(lag: &mut f32, target: f32, rate: f32) -> f32 {
     *lag = flush(*lag + (target - *lag) * rate);
@@ -465,7 +465,7 @@ impl Fx {
                 ([shift, shift * (1. - 2. * p[4] as f64)], None, t.snap)
             }
             State::Pitch(_) => {
-                let ratio = ((p[1] + p[2] / 100.) as f64 / 12.).exp2();
+                let ratio = ((p[1] + p[2] / 100.) as f64 / 12.).xexp2();
                 let step = (1. - ratio) / (p[3] as f64 * rate / 1000.);
                 ([step; 2], None, false)
             }
@@ -576,8 +576,8 @@ impl Fx {
                     for ch in 0..2 {
                         let offset = ch as f32 * p(8) * 0.5;
                         let sweep = glide(&mut lag[ch], sine(phase[0], offset), rate);
-                        let hz = (p(4) * (2. * p(5) * sweep).exp2()).min(RATE * 0.45);
-                        let g = (PI * hz / RATE).tan();
+                        let hz = (p(4) * (2. * p(5) * sweep).xexp2()).min(RATE * 0.45);
+                        let g = (PI * hz / RATE).xtan();
                         let c = (g - 1.) / (g + 1.);
                         let mut y = (x[ch] + last[ch] * feedback).clamp(-RAIL, RAIL);
                         for (n, z) in cells[ch].iter_mut().enumerate() {
@@ -597,7 +597,7 @@ impl Fx {
                     for ch in 0..2 {
                         // Loudest on the beat; full stereo is an auto-pan.
                         let wave = sine(phase[0], 0.25 + ch as f32 * p(6) * 0.5);
-                        let wave = (wave * bend).tanh() / bend.tanh();
+                        let wave = (wave * bend).xtanh() / bend.xtanh();
                         let wave = glide(&mut lag[ch], wave, rate);
                         f[ch] *= 1. - p(4) * (0.5 - 0.5 * wave);
                     }
@@ -639,7 +639,7 @@ impl Fx {
                     // Written so that neutral settings return the input exactly.
                     let side = side * (b - a) - low * p(3) * b;
                     let y = [x[0] * a + side, x[1] * a - side];
-                    let (sin, cos) = (p(5) * PI / 4.).sin_cos();
+                    let (sin, cos) = (p(5) * PI / 4.).xsin_cos();
                     line.write([y[0] * cos - y[1] * sin, y[1] * cos + y[0] * sin]);
                     let haas = p(6) * frame_ms;
                     f[0] = line.near(-haas, 0);
@@ -648,7 +648,7 @@ impl Fx {
                 State::Crusher { held, clock, seed } => {
                     if *clock >= 1. {
                         *clock -= clock.floor();
-                        let levels = (p(1) - 1.).exp2();
+                        let levels = (p(1) - 1.).xexp2();
                         *held = x.map(|x| (x * levels).round() / levels);
                     }
                     // Xorshift: repeatable, and never zero.
@@ -670,7 +670,7 @@ impl Fx {
                     for ch in 0..2 {
                         let feed = (x[ch] + last[ch] * p(3)).clamp(-RAIL, RAIL);
                         let [re, im] = nets[ch].run(feed);
-                        let (sin, cos) = (TAU * phase[ch] as f32).sin_cos();
+                        let (sin, cos) = (TAU * phase[ch] as f32).xsin_cos();
                         last[ch] = re * cos - im * sin;
                         f[ch] = last[ch];
                     }
@@ -686,7 +686,7 @@ impl Fx {
                     for ch in 0..2 {
                         f[ch] = heads
                             .iter()
-                            .map(|h| line.read(h * window, ch) * (PI * h).sin().powi(2))
+                            .map(|h| line.read(h * window, ch) * (PI * h).xsin().powi(2))
                             .sum();
                         feed[ch] += f[ch] * p(4);
                     }
@@ -700,7 +700,7 @@ impl Fx {
                 } => {
                     let peak = x[0].abs().max(x[1].abs());
                     *envelope = peak.max(flush(*envelope * (1. - pole(10.))));
-                    let level = 20. * envelope.max(1e-6).log10();
+                    let level = 20. * envelope.max(1e-6).xlog10();
                     if level >= p(1) {
                         *open = true;
                         *hold = p(5) * frame_ms;

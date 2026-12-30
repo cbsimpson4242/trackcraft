@@ -602,7 +602,7 @@ impl Nest {
                 if pan != now {
                     now = pan;
                     let far = (1. - pan.abs().min(1.)) as f64 * std::f64::consts::FRAC_PI_2;
-                    turn = (far.cos() as f32, far.sin() as f32);
+                    turn = (far.xcos() as f32, far.xsin() as f32);
                 }
                 let (over, stay) = turn;
                 if now < 0. {

@@ -17,9 +17,9 @@ const SECTIONS: [(usize, f64); 3] = [(8, 0.0833), (4, 0.29), (3, 0.39)];
 /// Coefficients of an elliptic half-band filter made of two allpass chains.
 pub(super) fn halfband(count: usize, transition: f64) -> Vec<f32> {
     let k = ((1. - 2. * transition) * std::f64::consts::FRAC_PI_4)
-        .tan()
+        .xtan()
         .powi(2);
-    let root = (1. - k * k).powf(0.25);
+    let root = (1. - k * k).xpowf(0.25);
     let e = 0.5 * (1. - root) / (1. + root);
     let nome = e * (1. + 2. * e.powi(4) + 15. * e.powi(8) + 150. * e.powi(12));
     let order = (2 * count + 1) as f64;
@@ -29,12 +29,12 @@ pub(super) fn halfband(count: usize, transition: f64) -> Vec<f32> {
             let (mut top, mut bottom) = (0., 0.5);
             for n in 0..12 {
                 let sign = if n % 2 == 0 { 1. } else { -1. };
-                top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).sin();
+                top += sign * nome.powi(n * (n + 1)) * ((2 * n + 1) as f64 * angle).xsin();
                 if n > 0 {
-                    bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).cos();
+                    bottom += sign * nome.powi(n * n) * ((2 * n) as f64 * angle).xcos();
                 }
             }
-            let w = (top * nome.powf(0.25) / bottom).powi(2);
+            let w = (top * nome.xpowf(0.25) / bottom).powi(2);
             let x = ((1. - w * k) * (1. - w / k)).max(0.).sqrt() / (1. + w);
             ((1. - x) / (1. + x)) as f32
         })

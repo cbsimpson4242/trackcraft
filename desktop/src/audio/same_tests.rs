@@ -15,6 +15,13 @@
 //! The first keeps one number for the bits of each sound, the second all of its
 //! samples. Where there is a file already, it is compared with: the first fails
 //! where one bit is another, the second tells how far apart the samples are.
+//!
+//! To keep the stored sounds again, which is allowed only where nothing but the
+//! rounding moved them, and only together with the change that moved them:
+//!
+//! ```text
+//! AGAIN=/path/to/folder cargo test --release sounds_again -- --ignored --nocapture
+//! ```
 use super::{graph_tests, instruments, sound, stage_tests, *};
 use std::{collections::BTreeMap, fmt::Write as _, time::Instant};
 
@@ -74,6 +81,51 @@ fn share(hand: usize, hear: &mut dyn FnMut(&str, &[f32])) -> Result<()> {
         song(format!("whole {n}"), s, n as u64 * 3)?;
     }
     Ok(())
+}
+
+/// Keeps the sounds of a stored reference again, for a change of the arithmetic
+/// that moves the last bits and nothing else. What the sounds are set to stays,
+/// as that is what older projects hold. It says how far each one moved, and
+/// refuses what moved by more than -100 dBFS, unless `MOVED` names it: that is
+/// for sounds that make much of the least difference, once it is known why.
+pub(super) struct Again {
+    folder: PathBuf,
+    moved: Vec<(f32, String)>,
+}
+impl Again {
+    /// None unless `AGAIN` names a folder to write to.
+    pub fn new() -> Option<Self> {
+        let folder = std::env::var_os("AGAIN").map(PathBuf::from)?;
+        let moved = vec![];
+        Some(Self { folder, moved })
+    }
+    pub fn take(&mut self, name: &str, kept: &mut [f32], now: impl IntoIterator<Item = f32>) {
+        let mut now = now.into_iter();
+        let mut most = 0f32;
+        for kept in kept {
+            let now = now.next().expect("less than was kept");
+            most = most.max((now - *kept).abs());
+            *kept = now;
+        }
+        assert!(now.next().is_none(), "more than was kept");
+        self.moved.push((most, name.into()));
+    }
+    pub fn write(mut self, file: &str, text: &str) {
+        self.moved.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let named = std::env::var("MOVED").unwrap_or_default();
+        let named: Vec<&str> = named.split(',').collect();
+        let mut refused = vec![];
+        for (most, name) in self.moved.iter().filter(|m| m.0 > 1e-6) {
+            println!("{:7.1} dB, {name}", 20. * most.log10());
+            if *most > 1e-5 && !named.contains(&name.as_str()) {
+                refused.push(name);
+            }
+        }
+        let moved = self.moved.iter().filter(|m| m.0 > 0.).count();
+        println!("{moved} of {} moved, in {file}", self.moved.len());
+        assert!(refused.is_empty(), "too far: {refused:?}");
+        std::fs::write(self.folder.join(file), text).unwrap();
+    }
 }
 fn sum(y: &[f32]) -> u64 {
     y.iter().fold(0xcbf2_9ce4_8422_2325, |h, x| {

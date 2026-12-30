@@ -237,7 +237,7 @@ impl Splitter {
         let some = |on: bool| zeros(if on { bins } else { 0 });
         let mut octaves = some(kind == Kind::FreqSplit);
         for (k, v) in octaves.iter_mut().enumerate() {
-            *v = (k.max(1) as f32 * RATE / n as f32).log2();
+            *v = (k.max(1) as f32 * RATE / n as f32).xlog2();
         }
         let past = if kind == Kind::TransientSplit {
             SPAN
@@ -386,7 +386,7 @@ impl Splitter {
     fn by_pitch(&mut self, p: &[f32]) {
         let bin = RATE / self.frames.n as f32;
         let (low, high) = (p[1] / bin, p[2].max(p[1] * 1.1) / bin);
-        let steps = ((high / low).log2() * 72.).ceil().max(1.) as usize;
+        let steps = ((high / low).xlog2() * 72.).ceil().max(1.) as usize;
         let total: f32 = self.level.iter().map(|v| v * v).sum::<f32>().sqrt();
         // The candidate whose harmonics hold most, with little in between.
         let score = |f0: f32| {
@@ -400,7 +400,7 @@ impl Splitter {
         };
         let mut best = (0f32, 0f32);
         for i in 0..=steps {
-            let f0 = low * (high / low).powf(i as f32 / steps as f32);
+            let f0 = low * (high / low).xpowf(i as f32 / steps as f32);
             let s = score(f0);
             if s > best.0 {
                 best = (s, f0);
@@ -460,12 +460,12 @@ impl Splitter {
         };
         let n = self.frames.n as f32;
         let scale = 2. / (n * 2. / PI);
-        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).exp();
+        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).xexp();
         let (rise, fall) = (per(p[4]), per(p[5]));
         let (from, soft) = (p[LOW_THRESHOLD].min(p[1]), p[2].max(0.1));
         for k in 0..self.bins {
-            let octaves = (k.max(1) as f32 * RATE / n / 1000.).log2();
-            let db = 20. * (self.level[k] * scale).max(1e-9).log10() + octaves * p[3];
+            let octaves = (k.max(1) as f32 * RATE / n / 1000.).xlog2();
+            let db = 20. * (self.level[k] * scale).max(1e-9).xlog10() + octaves * p[3];
             let aim = ((db - from) / soft + 0.5).clamp(0., 1.);
             let m = &mut self.over[k];
             let rate = if aim > *m { rise } else { fall };
@@ -477,12 +477,12 @@ impl Splitter {
         let n = self.frames.n as f32;
         // A sine at full scale reads zero: its window sum is 2n/pi.
         let scale = 2. / (n * 2. / PI);
-        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).exp();
+        let per = |ms: f32| 1. - (-(self.frames.hop as f32) / (ms * RATE / 1000.)).xexp();
         let (rise, fall) = (per(p[4]), per(p[5]));
         let soft = p[2].max(0.1);
         for k in 0..self.bins {
-            let octaves = (k.max(1) as f32 * RATE / n / 1000.).log2();
-            let db = 20. * (self.level[k] * scale).max(1e-9).log10() + octaves * p[3];
+            let octaves = (k.max(1) as f32 * RATE / n / 1000.).xlog2();
+            let db = 20. * (self.level[k] * scale).max(1e-9).xlog10() + octaves * p[3];
             let aim = ((db - p[1]) / soft + 0.5).clamp(0., 1.);
             let m = &mut self.masks[0][k];
             let rate = if aim > *m { rise } else { fall };
@@ -518,7 +518,7 @@ impl Splitter {
             }
             let tone = middle_of(&mut along);
             let hit = across.middle() * bias;
-            let (a, b) = (hit.powf(hard), tone.powf(hard));
+            let (a, b) = (hit.xpowf(hard), tone.xpowf(hard));
             self.masks[0][k] = if a + b > 1e-30 { a / (a + b) } else { 0. };
         }
         self.re.copy_from_slice(&self.past[middle][0]);
@@ -545,7 +545,7 @@ impl Deal {
             return None;
         }
         // The second crossover divides them into halves.
-        let [low, middle, high] = crossings(p).map(f32::log2);
+        let [low, middle, high] = crossings(p).map(f32::xlog2);
         let half = (bands - 2) / 2;
         let edge = |i: usize| {
             if i <= half {
@@ -559,9 +559,9 @@ impl Deal {
         let at = |v: f32| {
             let last = (bands - 1) as f32;
             if v <= 1. {
-                line(10f32.log2(), edge(0), v)
+                line(10f32.xlog2(), edge(0), v)
             } else if v >= last {
-                line(edge(bands - 2), (RATE * 2.).log2(), v - last)
+                line(edge(bands - 2), (RATE * 2.).xlog2(), v - last)
             } else {
                 line(edge(v as usize - 1), edge(v as usize), v.fract())
             }
@@ -614,7 +614,7 @@ impl Deal {
 pub fn share(hz: f32, part: usize, crossings: &[f32; 3], slope: f32) -> f32 {
     // What lies under a crossover, over a slope given in octaves.
     let under = |i: usize| {
-        let octaves = (hz / crossings[i]).max(1e-6).log2();
+        let octaves = (hz / crossings[i]).max(1e-6).xlog2();
         let t = (0.5 - octaves / slope).clamp(0., 1.);
         t * t * (3. - 2. * t)
     };
@@ -737,11 +737,11 @@ impl Freeze {
         let rate = if slow < 0.01 {
             1.
         } else {
-            1. - (-hop / (slow * RATE)).exp()
+            1. - (-hop / (slow * RATE)).xexp()
         };
         // Frames that no longer agree add up to less, by up to 4.3 dB.
         let agree = if p[4] > 1e-3 {
-            ((PI * p[4]).sin() / (PI * p[4])).powi(2)
+            ((PI * p[4]).xsin() / (PI * p[4])).powi(2)
         } else {
             1.
         };
@@ -751,7 +751,7 @@ impl Freeze {
             let mut out = apart(&self.re, &self.im, k);
             for ch in 0..2 {
                 let [x, y] = out[ch];
-                let (now, was) = (y.atan2(x), self.last[ch][k]);
+                let (now, was) = (y.xatan2(x), self.last[ch][k]);
                 if !freeze {
                     // Averages of power keep the loudness.
                     let power = x * x + y * y;
@@ -772,7 +772,7 @@ impl Freeze {
                 let stray = self.dice.roll() * PI * p[4];
                 let next = *phase + self.step[ch][k] + stray;
                 *phase = next - TAU * (next / TAU).round();
-                let (sin, cos) = phase.sin_cos();
+                let (sin, cos) = phase.xsin_cos();
                 let size = self.size[ch][k] * more;
                 out[ch] = [size * cos, size * sin];
             }
@@ -804,7 +804,7 @@ impl Freeze {
                 let gain = gain.min(1e6);
                 // Bins that all move together would gather at the edges of
                 // the window, so what is spread is also turned about.
-                let (sin, cos) = (self.dice.roll() * PI * amount.sqrt()).sin_cos();
+                let (sin, cos) = (self.dice.roll() * PI * amount.sqrt()).xsin_cos();
                 let [x, y] = out[ch];
                 out[ch] = [(x * cos - y * sin) * gain, (x * sin + y * cos) * gain];
                 together(&mut self.re, &mut self.im, k, out);
@@ -870,16 +870,16 @@ impl Shifter {
     }
     fn frame(&mut self, p: &[f32]) {
         self.frames.analyse(&mut self.re, &mut self.im);
-        let ratio = ((p[1] + p[2] / 100.) / 12.).exp2();
+        let ratio = ((p[1] + p[2] / 100.) / 12.).xexp2();
         let (n, hop) = (self.re.len(), self.frames.hop as f32);
         let mut rise = 0f32;
         let mut total = 1e-9f32;
         for k in 0..self.bins {
             let [l, r] = apart(&self.re, &self.im, k);
-            let (a, b) = (l[0].hypot(l[1]), r[0].hypot(r[1]));
-            self.level[k] = a.hypot(b);
+            let (a, b) = (l[0].xhypot(l[1]), r[0].xhypot(r[1]));
+            self.level[k] = a.xhypot(b);
             let side = if a >= b { l } else { r };
-            self.now[k] = side[1].atan2(side[0]);
+            self.now[k] = side[1].xatan2(side[0]);
             // Treble says more about a hit than bass.
             let weight = (k as f32 / self.bins as f32).sqrt();
             rise += (self.level[k] - self.before[k]).max(0.) * weight;
@@ -933,7 +933,7 @@ impl Shifter {
             };
             next[from..=to].fill(angle);
             let bins = (shift * n as f32 / TAU).round() as i64;
-            let (sin, cos) = angle.sin_cos();
+            let (sin, cos) = angle.xsin_cos();
             for i in from..=to {
                 let at = i as i64 + bins;
                 if at < 0 || at >= self.bins as i64 {
@@ -943,7 +943,7 @@ impl Shifter {
                 let mut gain = 1.;
                 if p[3] > 0. {
                     let change = (self.shape[at] - self.shape[i]).clamp(-9., 5.);
-                    gain = (change * p[3]).exp();
+                    gain = (change * p[3]).xexp();
                 }
                 let [l, r] = apart(&self.re, &self.im, i);
                 let spin = |v: [f32; 2]| {
@@ -982,7 +982,7 @@ impl Shifter {
         for k in 0..self.bins {
             let (from, to) = (k.saturating_sub(half), (k + half + 1).min(self.bins));
             let mean = (self.sums[to] - self.sums[from]).max(0.) / (to - from) as f32;
-            self.shape[k] = 0.5 * (mean + 1e-12).ln();
+            self.shape[k] = 0.5 * (mean + 1e-12).xln();
         }
     }
 }

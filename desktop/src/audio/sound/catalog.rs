@@ -457,7 +457,7 @@ pub(super) fn length(v: f32) -> String {
     nearest(v).1.into()
 }
 fn nearest(v: f32) -> (f32, &'static str) {
-    let distance = |b: f32| (b / v.max(1e-3)).ln().abs();
+    let distance = |b: f32| (b / v.max(1e-3)).xln().abs();
     LENGTHS
         .into_iter()
         .min_by(|a, b| distance(a.0).total_cmp(&distance(b.0)))

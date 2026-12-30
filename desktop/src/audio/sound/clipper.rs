@@ -45,7 +45,7 @@ pub(super) fn crossings(p: &[f32]) -> [f32; 2] {
 /// The most that can come out of band `b` at a frequency, in decibels.
 pub(super) fn most(p: &[f32], b: usize, hz: f64) -> f64 {
     let share = bands::shape(Kind::BandSplit, &split(p), b, hz);
-    20. * share.max(1e-4).log10() + (p[CEILINGS + b] + p[10]) as f64
+    20. * share.max(1e-4).xlog10() + (p[CEILINGS + b] + p[10]) as f64
 }
 /// A level against its ceiling, between a hard corner and a soft one that
 /// starts at half of it.
@@ -57,7 +57,7 @@ fn corner(x: f32, soft: f32) -> f32 {
     }
     let over = x.abs() - 0.5;
     let round = if over > 0. {
-        (0.5 + 0.5 * (over * 2.).tanh()).copysign(x)
+        (0.5 + 0.5 * (over * 2.).xtanh()).copysign(x)
     } else {
         x
     };
@@ -134,7 +134,7 @@ impl Device for Clipper {
                 let mut taken = 1.;
                 if let Some(e) = &mut band.early {
                     let peak = x[0].abs().max(x[1].abs());
-                    let want = if peak > 1. { peak.powf(-0.5) } else { 1. };
+                    let want = if peak > 1. { peak.xpowf(-0.5) } else { 1. };
                     let low = e.lowest.push(want);
                     e.back = if low < e.back {
                         low
@@ -161,7 +161,7 @@ impl Device for Clipper {
     }
     fn show(&mut self, tap: &Tap) {
         for (b, over) in self.shown.iter().enumerate() {
-            tap.level(b, -20. * (over + 1.).log10());
+            tap.level(b, -20. * (over + 1.).xlog10());
         }
     }
 }

@@ -3,7 +3,10 @@
 //! set to, and what they made of a second of sound, was written by the build
 //! before. New settings at their defaults must not change a bit of it.
 use super::*;
-use crate::audio::{exact::Exact, same_tests::Later};
+use crate::audio::{
+    exact::Exact,
+    same_tests::{Again, Later},
+};
 
 /// A second of bursts, a tone, a click and quiet.
 fn signal() -> Vec<f32> {
@@ -72,16 +75,16 @@ struct Entry {
     heard: Vec<f32>,
 }
 
+fn named(i: usize, p: &Patch) -> String {
+    let name = p.module(0).map_or("nothing", |m| m.kind.name());
+    format!("device {i} {name}")
+}
 /// Everything that is kept, played in full.
 pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
     let kept: Kept = serde_json::from_str(include_str!("kept.json")).unwrap();
     kept.all.into_iter().enumerate().map(|(i, e)| {
         let p = Patch::from_json(e.patch.to_string().as_bytes()).unwrap();
-        let name = p.module(0).map_or("nothing", |m| m.kind.name());
-        (
-            format!("device {i} {name}"),
-            Box::new(move || heard(&p)) as _,
-        )
+        (named(i, &p), Box::new(move || heard(&p)) as _)
     })
 }
 
@@ -128,39 +131,23 @@ fn write_what_every_device_sounds_like() {
     std::fs::write(path, serde_json::to_string(&kept).unwrap()).unwrap();
 }
 
-/// Plays the same sounds once more and writes what they are now, for a change
-/// of the arithmetic that moves the last bits. What they are set to stays, as
-/// that is what older projects hold. Refuses whatever anybody could hear.
+/// Plays the same sounds once more and writes what they are now.
 #[test]
 #[ignore = "writes the reference"]
 fn write_the_kept_sounds_again() {
-    let Ok(path) = std::env::var("KEPT_AGAIN") else {
+    let Some(mut again) = Again::new() else {
         return;
     };
     let mut kept: Kept = serde_json::from_str(include_str!("kept.json")).unwrap();
-    let (mut moved, mut most) = (0, 0f32);
-    for entry in &mut kept.all {
-        let text = entry.patch.to_string();
-        let y = heard(&Patch::from_json(text.as_bytes()).unwrap());
-        let now = sum(y.iter().map(|x| x.to_bits()));
-        if now == entry.sum {
-            continue;
-        }
-        moved += 1;
-        for (got, want) in y.iter().step_by(EVERY).zip(&mut entry.heard) {
-            most = most.max((*got - *want).abs());
-            // -120 dB of full scale.
-            assert!((*got - *want).abs() < 1e-6, "{text}: {got} {want}");
-            *want = *got;
-        }
-        entry.sum = now;
+    for (i, entry) in kept.all.iter_mut().enumerate() {
+        let p = Patch::from_json(entry.patch.to_string().as_bytes()).unwrap();
+        let y = heard(&p);
+        entry.sum = sum(y.iter().map(|x| x.to_bits()));
+        let some = y.into_iter().step_by(EVERY);
+        again.take(&named(i, &p), &mut entry.heard, some);
     }
     kept.library = library();
-    println!(
-        "{moved} sounds moved, by {:.1} dB at most",
-        20. * most.log10()
-    );
-    std::fs::write(path, serde_json::to_string(&kept).unwrap()).unwrap();
+    again.write("kept.json", &serde_json::to_string(&kept).unwrap());
 }
 
 #[test]

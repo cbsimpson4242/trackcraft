@@ -279,12 +279,12 @@ impl Curve {
             .map(|b| b.power(w))
             .product::<f64>()
             .max(1e-20)
-            .log10()
+            .xlog10()
             + self.gain
     }
     pub fn band(&self, i: usize, hz: f64) -> f64 {
         let w = std::f64::consts::TAU * hz / RATE as f64;
-        10. * self.bands[i].power(w).max(1e-20).log10()
+        10. * self.bands[i].power(w).max(1e-20).xlog10()
     }
     fn makeup(&self) -> f64 {
         makeup(&self.bands)
@@ -296,14 +296,14 @@ fn makeup(bands: &[Band; BANDS]) -> f64 {
     const POINTS: usize = 32;
     let mut sum = 0.;
     for i in 0..POINTS {
-        let hz = 25. * 800f64.powf((i as f64 + 0.5) / POINTS as f64);
+        let hz = 25. * 800f64.xpowf((i as f64 + 0.5) / POINTS as f64);
         let w = std::f64::consts::TAU * hz / RATE as f64;
         for view in [View::First, View::Second] {
             let shown = bands.iter().filter(|b| Curve::shown(view, b.side));
             sum += shown.map(|b| b.power(w)).product::<f64>();
         }
     }
-    -10. * (sum / (2 * POINTS) as f64).max(1e-6).log10()
+    -10. * (sum / (2 * POINTS) as f64).max(1e-6).xlog10()
 }
 
 pub(super) struct Eq {

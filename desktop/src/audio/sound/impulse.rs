@@ -287,7 +287,7 @@ fn form(source: &[f32], m: &Module) -> Vec<f32> {
         }
     }
     // Tuning is the same as another speed of a tape.
-    let speed = (p[LATER + 1] as f64 / 12.).exp2();
+    let speed = (p[LATER + 1] as f64 / 12.).xexp2();
     let mut out = if p[4] == 1. && speed == 1. {
         cut
     } else {
@@ -297,12 +297,12 @@ fn form(source: &[f32], m: &Module) -> Vec<f32> {
     if p[6] > 0. {
         // From untouched to sixty decibels down at the end, evenly or most of
         // it late or early.
-        let bend = (2. * p[BEND]).exp2();
+        let bend = (2. * p[BEND]).xexp2();
         for (i, f) in out.chunks_exact_mut(2).enumerate() {
             let g = if p[BEND] == 0. {
                 amp(-60. * p[6] * i as f32 / n as f32)
             } else {
-                amp(-60. * p[6] * (i as f32 / n as f32).powf(bend))
+                amp(-60. * p[6] * (i as f32 / n as f32).xpowf(bend))
             };
             f[0] *= g;
             f[1] *= g;
@@ -318,7 +318,7 @@ fn form(source: &[f32], m: &Module) -> Vec<f32> {
     for (share, late) in [(p[LATER + 2], false), (p[LATER + 4], true)] {
         let edge = (share * n as f32) as usize;
         for i in 0..edge {
-            let g = 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / edge as f32).cos();
+            let g = 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / edge as f32).xcos();
             let at = if late { n - 1 - i } else { i };
             out[at * 2] *= g;
             out[at * 2 + 1] *= g;
@@ -338,7 +338,7 @@ fn stretch(x: &[f32], ratio: f64) -> Vec<f32> {
         .map(|i| {
             let t = i as f64 / 256.;
             let a = std::f64::consts::PI * t;
-            let s = if t == 0. { 1. } else { a.sin() / a };
+            let s = if t == 0. { 1. } else { a.xsin() / a };
             s * bessel(8. * (1. - (t / REACH).powi(2)).max(0.).sqrt()) / bessel(8.)
         })
         .collect();
@@ -416,19 +416,19 @@ fn generate(which: usize, pair: usize) -> Vec<f32> {
             let t = i as f64 / RATE as f64;
             // The cutoff falls so that the treble is gone in its own time.
             let octaves = t * (1. / r.treble - 1. / r.decay) * 3.;
-            let hz = (r.bright / 2f64.powf(octaves)).max(250.);
-            let a = 1. - (-std::f64::consts::TAU * hz / RATE as f64).exp();
+            let hz = (r.bright / 2f64.xpowf(octaves)).max(250.);
+            let a = 1. - (-std::f64::consts::TAU * hz / RATE as f64).xexp();
             low[0] += (dice.roll() as f64 - low[0]) * a;
             low[1] += (low[0] - low[1]) * a;
-            let rise = 1. - (-t / r.rise).exp();
-            let level = (-6.907_755 * t / r.decay).exp() * rise;
+            let rise = 1. - (-t / r.rise).xexp();
+            let level = (-6.907_755 * t / r.decay).xexp() * rise;
             // Filtered noise is quieter, so make up for what was taken.
             out[i * 2 + ch] = (low[1] * level / a.sqrt()) as f32;
         }
         for k in 0..r.early {
             let share = (k as f64 + 0.5 + 0.4 * dice.roll() as f64) / r.early as f64;
             let at = (share * share.sqrt() * r.span * RATE as f64) as usize;
-            let level = 1.6 * (-2.5 * share).exp() * dice.roll().signum() as f64;
+            let level = 1.6 * (-2.5 * share).xexp() * dice.roll().signum() as f64;
             // Walls take treble, so later reflections are duller.
             for (j, h) in [0.2, 0.6, 0.2].into_iter().enumerate() {
                 let h = if share < 0.25 { [0., 1., 0.][j] } else { h };
@@ -458,7 +458,7 @@ fn plate(pair: usize) -> Vec<f32> {
         let mut x = vec![0f32; n];
         for i in 0..n {
             let t = i as f32 / RATE;
-            x[i] = dice.roll() * (-6.9 * t / 1.9).exp() * (1. - (-t / 0.0015).exp());
+            x[i] = dice.roll() * (-6.9 * t / 1.9).xexp() * (1. - (-t / 0.0015).xexp());
         }
         sweep(&mut x, 0.62, 90);
         let mut high = 0f32;
@@ -498,7 +498,7 @@ fn spring(pair: usize) -> Vec<f32> {
             let mut sign = 1.;
             while at < n {
                 let t = at as f32 / RATE;
-                x[at] = level as f32 * sign * (-6.9 * t / 2.2).exp();
+                x[at] = level as f32 * sign * (-6.9 * t / 2.2).xexp();
                 sign = -sign;
                 at += step;
             }
