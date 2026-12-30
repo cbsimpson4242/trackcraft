@@ -307,7 +307,14 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
             let v = read(&fixed, owner, &param).unwrap();
             let mut moving = base.clone();
             store(&mut moving, owner, &param, pts(&[(0, v, LINE)]))?;
-            let (a, b) = (render(&fixed)?, render(&moving)?);
+            // Another tempo leaves notes to be rendered anew, as every edit does.
+            for s in [&mut fixed, &mut moving] {
+                if s.stale_frames() > 0 {
+                    s.refit_audio()?;
+                }
+            }
+            let a = render(&fixed).with_context(|| format!("{what} set"))?;
+            let b = render(&moving).with_context(|| format!("{what} by a curve"))?;
             let error = apart(&a, &b);
             assert!(error < 2e-3, "{what}: {error}");
             let keyed = match owner {
