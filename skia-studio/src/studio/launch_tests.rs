@@ -356,6 +356,7 @@ fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
         app.now.session.insert_scene(count)?;
     }
     app.grid_tidy();
+    let last = session::MAX_TRACKS - 1;
     let l = launch::Layout::default();
     let seen = |a: &Studio| {
         let (i, j) = (a.now.track, a.live.slot);
@@ -371,10 +372,10 @@ fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
         Ok(())
     };
     go(Key::Move(1, 0), 80, (0, 69))?;
-    go(Key::Move(0, 1), 300, (255, 69))?;
-    go(Key::Page(0, -1), 3, (255 - 3 * l.rows, 69))?;
-    go(Key::Page(-1, 0), 2, (255 - 3 * l.rows, 69 - 2 * l.cols))?;
-    go(Key::Page(0, -1), 100, (0, 69 - 2 * l.cols))?;
+    go(Key::Move(0, 1), last + 45, (last, 69))?;
+    go(Key::Page(0, -1), 3, (last - 3 * l.rows, 69))?;
+    go(Key::Page(-1, 0), 2, (last - 3 * l.rows, 69 - 2 * l.cols))?;
+    go(Key::Page(0, -1), last / l.rows + 1, (0, 69 - 2 * l.cols))?;
     go(Key::Page(-1, 0), 100, (0, 0))?;
     app.grid_key(Key::Edge(true), false)?;
     assert_eq!(app.live.slot, 69);
@@ -400,8 +401,8 @@ fn focus_moves_over_the_whole_project_and_stays_in_view() -> Result<()> {
     // The wheel scrolls both ways and never past the end.
     app.grid_wheel(Part::Area, 0., -40.)?;
     assert_eq!(app.live.top, 40);
-    app.grid_wheel(Part::Area, 0., -1000.)?;
-    assert_eq!(app.live.top, 256 - l.rows);
+    app.grid_wheel(Part::Area, 0., -(last as f32) - 1000.)?;
+    assert_eq!(app.live.top, last + 1 - l.rows);
     app.grid_wheel(Part::Across, 0., 1000.)?;
     assert_eq!(app.live.left, 0);
     app.grid_wheel(Part::Scene(3), 0., -1000.)?;

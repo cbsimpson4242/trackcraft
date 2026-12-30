@@ -99,7 +99,7 @@ pub use studio::{synth, Device, Voice};
 
 pub const RATE: u32 = 48000;
 pub const PEAK: usize = 1024;
-pub const MAX_TRACKS: usize = 256;
+pub const MAX_TRACKS: usize = 4096;
 /// Numbered mix groups. Every value of a lane's `group` byte names one.
 pub const MAX_GROUPS: usize = u8::MAX as usize + 1;
 /// Longest arrangement.

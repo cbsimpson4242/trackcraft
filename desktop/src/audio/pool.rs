@@ -26,8 +26,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Units one block can have.
-pub const MOST: usize = 1024;
+/// Units one block can have: two for each track, one for each bus, and the
+/// numbered groups.
+pub const MOST: usize = 2 * crate::session::MAX_TRACKS + super::routing::MAX_BUSES + 1;
+const _: () = assert!(MOST <= u16::MAX as usize);
 /// How long a helper looks for more before it parks. An export has the next
 /// block ready sooner than a thread can be woken.
 const LIVE: Duration = Duration::from_micros(50);
@@ -199,11 +201,14 @@ impl Tasks {
                 n
             })
             .collect();
+        let mut waiting = vec![vec![]; count];
+        for (j, needs) in clean.iter().enumerate() {
+            needs.iter().for_each(|&i| waiting[i].push(j as u16));
+        }
         let (mut after, mut ends) = (vec![], vec![]);
-        for i in 0..count {
+        for waits in waiting {
             let from = after.len() as u32;
-            let waits = (0..count).filter(|&j| clean[j].contains(&i));
-            after.extend(waits.map(|j| j as u16));
+            after.extend(waits);
             ends.push(from..after.len() as u32);
         }
         let tasks = Self {

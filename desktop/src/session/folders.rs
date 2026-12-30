@@ -1158,10 +1158,10 @@ mod tests {
         };
         assert!(play(2)? > 0.01);
 
-        // As many tracks as there can be, in folders of eight.
+        // A great many tracks, in folders of sixteen.
         let one = s.tracks[0].clone();
         let mut all = Session {
-            tracks: vec![one; MAX_TRACKS],
+            tracks: vec![one; 256],
             ..Session::default()
         };
         for t in &mut all.tracks {

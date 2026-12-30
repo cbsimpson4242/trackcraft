@@ -181,7 +181,11 @@ impl Router {
         // How late each node takes its input and gives its output.
         let mut input = vec![0usize; self.nodes.len()];
         let mut output = vec![0usize; self.nodes.len()];
+        let mut last = None;
         for &i in &self.order {
+            if let Some(j) = last.replace(i) {
+                self.pass_on(j, output[j], &mut input);
+            }
             let key = self.nodes[i].links.key;
             let late = key.map_or(0, |k| output[k]);
             // Whoever listens for itself waits for the latest of its keys.
@@ -222,12 +226,6 @@ impl Router {
             let rack = self.nodes[i].rack.as_mut();
             let (listens, latency) = rack.map_or((false, 0), |r| (r.1.listens(), r.1.latency()));
             let listens = listens || heard.is_some();
-            for (j, n) in self.nodes.iter().enumerate() {
-                let feeds = n.links.out == Out::Node(i) || n.links.sends.iter().any(|s| s.0 == i);
-                if feeds {
-                    input[i] = input[i].max(output[j]);
-                }
-            }
             let before = if listens { 0 } else { latency };
             input[i] = input[i].max(late.saturating_sub(before));
             output[i] = input[i] + latency;
@@ -286,6 +284,17 @@ impl Router {
             }
         }
         holds
+    }
+    /// Nothing that node `j` feeds is earlier than what comes out of it.
+    fn pass_on(&self, j: usize, late: usize, input: &mut [usize]) {
+        let l = &self.nodes[j].links;
+        let out = match l.out {
+            Out::Node(to) => Some(to),
+            _ => None,
+        };
+        for to in out.into_iter().chain(l.sends.iter().map(|s| s.0)) {
+            input[to] = input[to].max(late);
+        }
     }
     /// As `feed`, with every way as long as it has to be. A way that is closed
     /// carries silence, so nothing old waits in it.

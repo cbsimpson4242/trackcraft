@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Transitions another thread may miss before the oldest are forgotten.
-const TAPPED: usize = 8192;
+const TAPPED: usize = 4 * crate::session::MAX_TRACKS;
 
 // The worker has rendered ahead of the speakers. Only expose transitions
 // once the device has consumed audio on the far side of the boundary.

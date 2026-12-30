@@ -797,7 +797,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let board = performance::Board::default();
     let mut click = click::Click::new(s, cycle);
     click.on = d.one(2);
-    let heard = Arc::new(levels::Levels::default());
+    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len()));
     let mut tap = levels::Tap::new(heard.clone());
     let mut out = [[0.; 2]; BLOCK];
     // Parts of the mix are recorded on the way, as resampling does it.

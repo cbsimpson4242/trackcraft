@@ -1553,10 +1553,12 @@ fn folders_groups_and_moving_notes_of_other_programs() -> Result<()> {
         let got = super::super::open(&path, &Progress::default())?;
         let s = &got.session;
         assert_eq!(s.folders.len(), n.min(folders::MAX_FOLDERS));
-        assert_eq!(s.routing.buses.len(), routing::MAX_BUSES);
+        assert_eq!(s.routing.buses.len(), n);
         let last = s.routing.buses.last().unwrap();
         assert_eq!(s.tracks[0].lane.routing.output, Output::Bus(last.id));
-        assert!(got.report.count(super::super::Fate::Approximated) > 0);
+        // Every one of 40 has a bus of its own. Of 200 some are no folders.
+        let lost = got.report.count(super::super::Fate::Dropped) > 0;
+        assert_eq!(lost, n > folders::MAX_FOLDERS);
     }
     Ok(())
 }
