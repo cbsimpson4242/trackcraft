@@ -29,6 +29,7 @@ struct Ending {
     note: journal::Open,
     /// Where it began on the timeline.
     start: u64,
+    from_sound: bool,
 }
 struct Recording {
     done: Done,
@@ -108,7 +109,9 @@ impl Studio {
         let spec = self.mastering_spec();
         let progress = Arc::new(Progress::default());
         let shared = progress.clone();
-        let mix = r.mix;
+        let mut mix = r.mix;
+        mix.from_sound = self.bouncer().from_sound;
+        let from_sound = mix.from_sound;
         let handle = std::thread::Builder::new()
             .name("master file".into())
             .spawn(move || mix.finish(end, spec, &shared))?;
@@ -117,6 +120,7 @@ impl Studio {
             progress,
             note: r.note,
             start,
+            from_sound,
         });
         Ok(())
     }
@@ -207,6 +211,9 @@ impl Studio {
         let done = e.handle.join().unwrap_or_else(gone)?;
         e.note.close();
         let Some(done) = done else {
+            if e.from_sound {
+                self.status = "The master was silent, so there is no recording".into();
+            }
             return Ok(());
         };
         let gaps = match done.holes.len() {
@@ -215,7 +222,7 @@ impl Studio {
         };
         self.status = format!(
             "Recorded {}{gaps} to {}   •   {} adds it to the project",
-            time(done.frames),
+            time(done.frames - done.skipped),
             saving::short(&done.path),
             self.key_text("master.add")
         );
@@ -270,21 +277,41 @@ impl Studio {
         };
         tool("Master", "Record master", state, m.on)
     }
-    pub(super) fn master_rows(&self) -> [Tool; 2] {
+    pub(super) fn master_rows(&self) -> [Tool; 3] {
         let m = &self.printer.master;
         let last = match &m.last {
             Some(r) if r.added == Some(self.key) => "Added".into(),
-            Some(r) => time(r.done.frames),
+            Some(r) => time(r.done.frames - r.done.skipped),
             None => "None yet".into(),
         };
         [
             self.master_row(),
             tool("Master", "Add recording", last, false),
+            tool(
+                "Master",
+                "Files begin",
+                match self.bouncer().from_sound {
+                    true => "With the first sound",
+                    false => "With Play",
+                },
+                self.bouncer().from_sound,
+            ),
         ]
+    }
+    /// Whether files have the silence ahead of the first sound.
+    pub fn master_begin(&mut self) -> Result<()> {
+        self.bouncer_set(|s| s.from_sound ^= true);
+        self.status = match self.bouncer().from_sound {
+            true => "Recordings of the master begin with the first sound in them",
+            false => "Recordings of the master begin when the transport starts",
+        }
+        .into();
+        Ok(())
     }
     pub(super) fn master_tool(&mut self, k: usize) -> Result<()> {
         match k {
             0 => self.master_toggle(),
+            2 => self.master_begin(),
             _ => self.master_add(),
         }
     }

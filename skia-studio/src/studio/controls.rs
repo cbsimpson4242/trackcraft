@@ -678,6 +678,7 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Files", "Folder", "=", "Type the folder for bounced files and recordings of the master"),
             ("Master", "Record master", "=", "@master.record"),
             ("Master", "Add recording", "=", "@master.add"),
+            ("Master", "Files begin", "=", "@master.begin"),
         ],
     ),
     (
