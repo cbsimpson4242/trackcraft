@@ -11,6 +11,7 @@ use super::{
     kit::{choice, on, Dice},
     *,
 };
+use crate::audio::exact::Exact;
 use std::f32::consts::{PI, TAU};
 
 const WINDOWS: &[&str] = &["1024", "2048", "4096", "8192"];
@@ -582,7 +583,7 @@ impl Deal {
         if own && place == 0. {
             return None;
         }
-        let set = crossings(p).map(f32::log2);
+        let set = crossings(p).map(f32::xlog2);
         // The second crossover divides them into halves.
         let [low, middle, high, ..] = set;
         let half = (bands - 2) / 2;

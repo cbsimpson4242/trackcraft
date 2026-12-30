@@ -23,7 +23,7 @@ mod pitch;
 mod place;
 mod quiet;
 mod space;
-mod spaces;
+pub(in crate::audio) mod spaces;
 mod spectral;
 mod stored;
 mod swirl;

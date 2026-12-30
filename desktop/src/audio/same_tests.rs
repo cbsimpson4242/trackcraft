@@ -54,6 +54,7 @@ fn share(part: usize, of: usize, hear: &mut dyn FnMut(&str, &[f32])) -> Result<(
         turn % of == part
     };
     let kept = sound::checks::kept::all();
+    let kept = kept.chain(sound::checks::spaces::all());
     let kept = kept.chain(instruments::before_tests::all());
     for (name, play) in kept.chain(instruments::kept_tests::all()) {
         if mine() {
@@ -413,6 +414,8 @@ fn write_how_long_all_sounds_take() -> Result<()> {
     let mut times: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for _ in 0..RUNS {
         let kept = sound::checks::kept::all();
+        let kept = kept.chain(sound::checks::spaces::all());
+        let kept = kept.chain(crate::session::read_tests::all());
         let kept = kept.chain(instruments::before_tests::all());
         for (name, play) in kept.chain(instruments::kept_tests::all()) {
             let before = pace();

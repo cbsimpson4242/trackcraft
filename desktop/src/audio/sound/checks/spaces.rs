@@ -16,6 +16,13 @@ fn space(name: &str) -> f32 {
 fn shape(name: &str) -> Vec<f32> {
     impulse::shape(&halls(&[("Space", space(name))]))
 }
+/// Every further space, for the comparison of machines.
+pub(in crate::audio) fn all() -> impl Iterator<Item = crate::audio::same_tests::Later> {
+    SPACES.iter().map(|s| {
+        let play = move || shape(s);
+        (format!("space {s}"), Box::new(play) as _)
+    })
+}
 fn side(h: &[f32], ch: usize) -> Vec<f32> {
     h.iter().skip(ch).step_by(2).copied().collect()
 }

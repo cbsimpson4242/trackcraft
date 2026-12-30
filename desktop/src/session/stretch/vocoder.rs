@@ -11,6 +11,7 @@ use super::{
     cells::{Cell, Chart},
     *,
 };
+use crate::audio::exact::Exact;
 
 /// Every size of this mode, from the rate alone.
 pub(super) struct Sizes {
@@ -183,7 +184,7 @@ impl Register {
             n,
             fft: Fft::new(n),
             window: (0..n)
-                .map(|i| (0.5 - 0.5 * (TAU * i as f64 / n as f64).cos()) as f32)
+                .map(|i| (0.5 - 0.5 * (TAU * i as f64 / n as f64).xcos()) as f32)
                 .collect(),
             share: share[from..=to].to_vec(),
             from,
@@ -304,7 +305,7 @@ impl Register {
             if let Some(all) = gains {
                 let at = k as f32 * all.len().saturating_sub(1) as f32 / half as f32;
                 let j = (at as usize).min(all.len() - 2);
-                g *= (all[j] + (all[j + 1] - all[j]) * (at - j as f32)).exp();
+                g *= (all[j] + (all[j + 1] - all[j]) * (at - j as f32)).xexp();
             }
             let t = turn[owner[i] as usize];
             let t = [t[0] * g, t[1] * g];
@@ -495,7 +496,7 @@ impl Register {
         let mut end = self.look(job, job.span, free, fade);
         for k in 0..bins {
             let a = TAU * (self.from + k) as f64 / self.n as f64 * job.slip;
-            let t = [a.cos() as f32, a.sin() as f32];
+            let t = [a.xcos() as f32, a.xsin() as f32];
             for c in [0, 2] {
                 let v = times([end.0[c][k], end.0[c + 1][k]], t);
                 (end.0[c][k], end.0[c + 1][k]) = (v[0], v[1]);
@@ -543,7 +544,7 @@ impl Register {
                     last = p;
                     let (a, b) = (want[q], l.turn[q]);
                     let d = times(a, [b[0], -b[1]]);
-                    value = d[1].atan2(d[0]);
+                    value = d[1].xatan2(d[0]);
                     if l.fresh[q] && i > 0 {
                         since[q] = i as f64;
                     } else if i > 0 {
@@ -552,7 +553,7 @@ impl Register {
                         value += turns.round() * std::f32::consts::TAU;
                     }
                     let share = ease(i as f64, since[q], total);
-                    let (s, c) = (value * share).sin_cos();
+                    let (s, c) = (value * share).xsin_cos();
                     turn[q] = times(l.turn[q], [c, s]);
                     if let Some(t) = l
                         .index
@@ -661,7 +662,7 @@ impl Renderer {
         let resonance = |u: f64| {
             let s = source(u);
             let kept = match recipe.style.formants {
-                true => 2f64.powf(recipe.cents_at(s) / 1200.),
+                true => 2f64.xpowf(recipe.cents_at(s) / 1200.),
                 false => 1.,
             };
             match recipe.shaped(&part) {

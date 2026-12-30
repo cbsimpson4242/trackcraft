@@ -719,7 +719,7 @@ impl State {
     }
     /// The peaks that a follower hears, behind its filters and its gain.
     pub fn hears(&self, p: &[f32]) -> f32 {
-        self.more.aux[1] * 10f32.powf(p[3] / 20.)
+        self.more.aux[1] * 10f32.xpowf(p[3] / 20.)
     }
     /// The sound itself goes through gain, filter and rectifier, frame by frame.
     pub fn wave(&mut self, p: &[f32], heard: &[f32], mut each: impl FnMut(usize, f32)) {

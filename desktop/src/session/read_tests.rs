@@ -51,6 +51,20 @@ fn stretched(edits: &[Edit]) -> Result<Vec<f32>> {
     let c = &s.tracks[0].lane.clips[0];
     s.tracks[0].media.samples(c.offset, c.len)
 }
+/// The stems of a mix, one after the other.
+fn split(n: usize) -> Result<Vec<f32>> {
+    let mix = &stems::mixes::all(RATE as f64, 3.)[[0, 2, 5][n]];
+    let media = keep(mix.sum().as_flattened())?;
+    let ways = (stems::Ways::Five, stems::Quality::Fast);
+    let mut all = vec![vec![]; stems::Ways::Five.stems().len()];
+    let mut out = |i: usize, _, x: &[f32]| {
+        all[i].extend_from_slice(x);
+        Ok(())
+    };
+    let none = Progress::default();
+    stems::job::separate(&media, (0, media.frames), ways, 1, &none, &mut out)?;
+    Ok(all.concat())
+}
 /// Attacks and how strong they are, then the tempo and its beats.
 fn attacks() -> Result<Vec<f32>> {
     let media = keep(&recording(12.))?;
@@ -124,14 +138,15 @@ pub(crate) fn all() -> Vec<Later> {
     };
     for mode in Mode::ALL {
         let own = vec![Edit::Mode(mode), Edit::Tail(Tail::PingPong)];
+        let mut bent = vec![Edit::Glide(bend(0.4, 0.7))];
+        if mode.shapes() {
+            bent.push(Edit::Throat(bend(0.6, 0.45)));
+        }
         let ways = [
             ("longer", vec![Edit::Length(130_000)]),
             ("shorter", vec![Edit::Length(61_000)]),
             ("higher", vec![Edit::Pitch(350)]),
-            (
-                "bent",
-                vec![Edit::Glide(bend(0.4, 0.7)), Edit::Throat(bend(0.6, 0.45))],
-            ),
+            ("bent", bent),
             (
                 "lower voice",
                 vec![Edit::Formants(true), Edit::Pitch(-730), Edit::Formant(200)],
@@ -142,7 +157,8 @@ pub(crate) fn all() -> Vec<Later> {
             let can = match name {
                 "longer" | "shorter" => true,
                 "higher" => mode != Mode::Raw,
-                _ => mode == Mode::Stretch,
+                "bent" => mode.bends(),
+                _ => mode.holds_formants(),
             };
             if !can {
                 continue;
@@ -151,6 +167,12 @@ pub(crate) fn all() -> Vec<Later> {
             let play = move || stretched(&edits);
             add(format!("clip {} {name}", mode.name()), Box::new(play));
         }
+    }
+    for (n, name) in ["everything", "drums and bass", "voice"]
+        .into_iter()
+        .enumerate()
+    {
+        add(format!("stems of {name}"), Box::new(move || split(n)));
     }
     add("read attacks".into(), Box::new(attacks));
     add("read notes".into(), Box::new(notes));

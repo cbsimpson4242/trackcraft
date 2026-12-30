@@ -2,6 +2,7 @@
 //! How a follower goes up to what it hears and back down: in one of three
 //! shapes for each way. A shape looks only at where the level is and where it
 //! has to go, so it does not matter when it began.
+use crate::audio::exact::Exact;
 use crate::audio::RATE;
 
 pub const SHAPES: [&str; 3] = ["Rounded", "Straight", "Late"];
@@ -28,10 +29,10 @@ impl Step {
     fn new(shape: f32, ms: f32) -> Self {
         let frames = ms * RATE as f32 / 1000.;
         match shape as usize {
-            0 => Self::Share(1. - (-1. / frames).exp()),
+            0 => Self::Share(1. - (-1. / frames).xexp()),
             1 => Self::Fixed(1. / frames),
             // It covers the whole way in this time.
-            _ => Self::Behind((((1. + EDGE) / EDGE).ln() / frames).exp_m1()),
+            _ => Self::Behind((((1. + EDGE) / EDGE).xln() / frames).xexp_m1()),
         }
     }
     /// How far it goes, if `left` is still to go and `behind` lies behind it.
@@ -58,7 +59,7 @@ impl Ways {
         used.then(|| Self {
             up: Step::new(p[RISE], p[1]),
             down: Step::new(p[FALL], p[2]),
-            gain: 10f32.powf(p[3] / 20.),
+            gain: 10f32.xpowf(p[3] / 20.),
         })
     }
     /// The level a frame later, ahead of the gain. The whole range is what the

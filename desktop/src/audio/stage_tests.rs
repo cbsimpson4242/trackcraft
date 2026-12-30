@@ -1153,7 +1153,7 @@ fn a_project_with_stretched_events_that_act_is_unchanged() -> Result<()> {
     use automation::{Owner, Param};
     use session::stretch::Mode;
     let (header, tracks) = (include_bytes!("fixtures/acts-header.json"), &[113, 103]);
-    let s = check(header, include_bytes!("fixtures/acts-mix.json"), tracks, 1e-6)?;
+    let s = check(header, include_bytes!("fixtures/acts-mix.json"), tracks, 0.)?;
     assert_eq!(s.stretching, Some(Mode::Light));
     let c = &s.tracks[0].lane.clips[0];
     let events = c.events().context("no events")?;
@@ -1213,7 +1213,12 @@ fn a_project_with_stretched_events_that_act_is_unchanged() -> Result<()> {
 fn a_project_with_every_layer_of_curves_is_unchanged() -> Result<()> {
     use automation::{Layer, Owner, Param};
     let (header, tracks) = (include_bytes!("fixtures/layers-header.json"), &[113, 103]);
-    let s = check(header, include_bytes!("fixtures/layers-mix.json"), tracks, 1e-6)?;
+    let s = check(
+        header,
+        include_bytes!("fixtures/layers-mix.json"),
+        tracks,
+        0.,
+    )?;
     let (one, two) = (Owner::Track(0), Owner::Track(1));
     let more = Param::Volume.kind(Some(Layer::Add));
     assert_eq!(automation::points(&s, one, &more).context("no curve")?.len(), 3);

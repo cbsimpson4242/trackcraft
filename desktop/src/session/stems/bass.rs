@@ -7,6 +7,7 @@
 //! kick drum has down there does not hold on, so it is not in the picture that
 //! this looks at.
 use super::spectrum::{rise, Grid, Sizes};
+use crate::audio::exact::Exact;
 
 /// Candidates in an octave.
 const FINE: f64 = 48.;
@@ -68,7 +69,7 @@ pub fn peak(row: &[f32], at: f64) -> f64 {
     let Some(k) = all.max_by(|a, b| row[*a].total_cmp(&row[*b])) else {
         return at;
     };
-    let ln = |x: f32| (x as f64).max(1e-12).ln();
+    let ln = |x: f32| (x as f64).max(1e-12).xln();
     let (a, b, c) = (ln(row[k - 1]), ln(row[k]), ln(row[k + 1]));
     let bend = a - 2. * b + c;
     match bend < -1e-9 {
@@ -79,8 +80,8 @@ pub fn peak(row: &[f32], at: f64) -> f64 {
 
 /// The pitch at every step, or none, and how sure it is.
 pub fn track(x: &Grid, s: &Sizes, n: usize) -> Vec<Option<(f64, f32)>> {
-    let count = ((HIGH / LOW).log2() * FINE) as usize + 1;
-    let pitch = |c: usize| LOW * (c as f64 / FINE).exp2();
+    let count = ((HIGH / LOW).xlog2() * FINE) as usize + 1;
+    let pitch = |c: usize| LOW * (c as f64 / FINE).xexp2();
     let mut score = Grid::new(x.steps(), count);
     for t in 0..x.steps() {
         let row = x.row(t);

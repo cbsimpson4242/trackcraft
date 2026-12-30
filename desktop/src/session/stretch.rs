@@ -643,7 +643,7 @@ impl Vocoder {
     fn hold_formants(&mut self, x: &mut Bins, pitch: f64) {
         self.resonances(x, pitch);
         for (k, g) in self.log[..=self.n / 2].iter().enumerate() {
-            let gain = g.exp();
+            let gain = g.xexp();
             for v in &mut x.0 {
                 v[k] *= gain;
             }
