@@ -12,7 +12,7 @@ use tempfile::tempdir;
 
 /// Tracks that feed buses in turn and send to `sends` of them. Eight sources
 /// are enough, as every track places and mixes them in its own way.
-pub(super) fn vast(tracks: usize, buses: usize, sends: usize) -> Result<Session> {
+pub(crate) fn vast(tracks: usize, buses: usize, sends: usize) -> Result<Session> {
     let mut s = Session {
         master: 0.9,
         ..Session::default()

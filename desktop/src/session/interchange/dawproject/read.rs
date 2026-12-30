@@ -21,8 +21,9 @@ use crate::{
 };
 use std::collections::HashMap;
 
-/// Tracks and clips a file may have before the rest is left out.
-const MAX_STRIPS: usize = 1024;
+/// Tracks with buses, and clips, a file may have before the rest is left out. A
+/// project of our own always fits.
+const MAX_STRIPS: usize = 2 * (MAX_TRACKS + crate::audio::routing::MAX_BUSES);
 const MAX_CLIPS: usize = 100_000;
 const MAX_TONES: usize = 1_000_000;
 

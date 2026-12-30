@@ -1562,6 +1562,17 @@ fn folders_groups_and_moving_notes_of_other_programs() -> Result<()> {
     }
     Ok(())
 }
+/// More tracks and buses than such a file could bring at first.
+#[test]
+fn a_very_large_project_returns_whole() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = crate::audio::size_tests::vast(1_200, 300, 20)?;
+    let got = round(&s, dir.path(), |_| ())?;
+    let lost = got.report.count(super::super::Fate::Dropped);
+    assert_eq!(lost, 0, "{}", got.report);
+    same(&got.session, &s);
+    Ok(())
+}
 /// Tracks that another program moved keep the order it gave them, wherever that
 /// is needed to keep folders together.
 #[test]

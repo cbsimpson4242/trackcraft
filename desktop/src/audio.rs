@@ -58,7 +58,7 @@ pub mod simulated;
 #[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
-mod size_tests;
+pub(crate) mod size_tests;
 #[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
