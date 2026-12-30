@@ -25,6 +25,8 @@ pub mod sheet;
 use notefx::Page;
 use roll::tools::Act;
 
+/// Keys of a MIDI device that launch clips, from the lowest pad of the drums.
+pub(super) const PAD_KEYS: std::ops::RangeInclusive<u8> = 36..=51;
 pub(super) const GRIDS: [(u32, &str); 6] = [
     (480, "1/4"),
     (240, "1/8"),
@@ -2292,13 +2294,12 @@ impl Studio {
             self.playing.watch(message, slot);
             if self.live.pads && !self.midi_recording() && !self.recording() && self.drag.is_none()
             {
-                if let LiveMidi::On {
-                    key: key @ 36..=51,
-                    velocity: 1..,
-                    ..
-                } = message
-                {
-                    self.launch_pad((key - 36) as usize)?;
+                let key = match message {
+                    LiveMidi::On { key, velocity: 1.., .. } => Some(key),
+                    _ => None,
+                };
+                if let Some(key) = key.filter(|k| PAD_KEYS.contains(k)) {
+                    self.launch_pad((key - PAD_KEYS.start()) as usize)?;
                 }
             }
             let mine = self.hears(self.now.track, slot, message);

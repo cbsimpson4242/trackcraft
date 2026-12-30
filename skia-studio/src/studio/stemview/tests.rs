@@ -274,3 +274,17 @@ fn it_fits_at_every_size_and_every_part_says_what_it_does() -> Result<()> {
     }
     Ok(())
 }
+/// As the help says.
+#[test]
+fn alt_and_a_click_show_the_curve_of_a_trim() -> Result<()> {
+    let mut a = band()?;
+    a.stems_show(true)?;
+    see(&mut a);
+    let fader = Strip(Part::Volume(at(&a, "Bass")));
+    hold(&mut a, "Alt");
+    click(&mut a, fader)?;
+    hold(&mut a, "");
+    let trim = Param::Trim(Type::Bass);
+    assert_eq!((a.curve_owner(), a.curve_param()), (Owner::PROJECT, Some(trim)));
+    Ok(())
+}

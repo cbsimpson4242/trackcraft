@@ -35,7 +35,7 @@ pub mod gear;
 mod kinds;
 #[cfg(test)]
 mod legacy;
-mod many;
+pub mod many;
 pub(super) mod part;
 mod remarks;
 mod run;

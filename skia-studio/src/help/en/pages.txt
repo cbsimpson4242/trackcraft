@@ -281,7 +281,7 @@ This is an experiment. There is no public description of these files, so what is
 ## What does not
 - Every instrument and effect, the settings of plug-ins among them. Tracks with notes get the instrument that is used here for notes without one, so choose your sounds again.
 - Automation curves of devices and sends and those inside clips, bends of single notes, and velocities that are drawn at random.
-- Outputs of their own. Such tracks go to the master.
+- Outputs to hardware, and into tracks that have clips of their own. Such tracks go to the master. A track without clips that others play into comes along as a bus, and a track that was sent nowhere stays off.
 ## Audio files
 A set only names its audio. It is looked for in the folder of the set and below, and nowhere else. If something is missing, let the other program gather all files of the set into its folder first, and open that one. A clip whose audio is not found is left out, and “Results” says which.
 ! file.browse file.results

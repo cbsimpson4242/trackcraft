@@ -245,7 +245,7 @@ fn frames(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Dawproject,
-    Live,
+    Als,
     Folder,
 }
 fn kind(path: &Path) -> Option<Kind> {
@@ -257,7 +257,7 @@ fn kind(path: &Path) -> Option<Kind> {
     if ext.eq_ignore_ascii_case("dawproject") {
         Some(Kind::Dawproject)
     } else if ext.eq_ignore_ascii_case("als") {
-        Some(Kind::Live)
+        Some(Kind::Als)
     } else {
         None
     }
@@ -268,14 +268,14 @@ pub fn is_project(path: &Path) -> bool {
 }
 /// Whether the format has no public description to hold the reader to.
 pub fn is_experimental(path: &Path) -> bool {
-    kind(path) == Some(Kind::Live)
+    kind(path) == Some(Kind::Als)
 }
 /// Read a project of another program, or a project folder.
 pub fn open(path: &Path, progress: &Progress) -> Result<Imported> {
     let mut report = Report::default();
     let read = match kind(path).context("TrackCraft does not know this kind of project")? {
         Kind::Dawproject => dawproject::read,
-        Kind::Live => als::read,
+        Kind::Als => als::read,
         Kind::Folder => folder::read,
     };
     let (mut session, title) = read(path, progress, &mut report)?;

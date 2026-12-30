@@ -209,6 +209,22 @@ fn keys_and_pointer_do_the_same_at_edges() -> Result<()> {
 }
 
 #[test]
+fn with_ctrl_and_shift_a_dragged_copy_is_linked() -> Result<()> {
+    for (held, linked) in [("Ctrl", false), ("Ctrl+Shift", true)] {
+        let mut a = studio()?;
+        pick(&mut a, &[(1, 0)]);
+        let n = all(&a, 1).len();
+        let (from, to) = (at(&a, BAR / 2, 1), at(&a, 2 * BAR + BAR / 2, 1));
+        hold(&mut a, held);
+        drag(&mut a, from, to)?;
+        hold(&mut a, "");
+        assert_eq!((all(&a, 1).len(), steps(&a)), (n + 1, 1), "{}", a.status);
+        let clips = &a.now.session.tracks[1].lane.clips;
+        assert_eq!(clips[0].linked_to(&clips[1]), linked, "{held}");
+    }
+    Ok(())
+}
+#[test]
 fn a_drag_at_the_right_edge_with_ctrl_repeats_and_plays() -> Result<()> {
     let mut a = studio()?;
     pick(&mut a, &[(1, 0)]);

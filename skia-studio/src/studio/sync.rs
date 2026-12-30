@@ -31,9 +31,9 @@ mod meet;
 #[path = "sync/member.rs"]
 mod member;
 #[path = "sync/net.rs"]
-mod net;
+pub(super) mod net;
 #[path = "sync/page.rs"]
-mod page;
+pub(super) mod page;
 #[path = "sync/prefs.rs"]
 mod prefs;
 #[path = "sync/rail.rs"]

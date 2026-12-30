@@ -48,7 +48,7 @@ mod play_tests;
 pub mod ring;
 #[cfg(test)]
 #[path = "touch/ring_tests.rs"]
-mod ring_tests;
+pub(super) mod ring_tests;
 #[cfg(test)]
 #[path = "touch/sizes.rs"]
 pub(super) mod sizes;

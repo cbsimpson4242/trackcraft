@@ -172,7 +172,7 @@ impl Store {
 }
 
 /// Built-in profiles: how they are kept, their name, and what they are for.
-const BUILT_IN: [(&str, &str, &str); 7] = [
+pub(super) const BUILT_IN: [(&str, &str, &str); 7] = [
     (
         "",
         "Single display, large",

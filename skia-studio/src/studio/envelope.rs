@@ -338,7 +338,7 @@ impl Studio {
         self.curve_owner() == Owner::PROJECT && self.curve_param() == Some(Param::Tempo)
     }
     /// The curve that is shown.
-    fn curve_param(&self) -> Option<Param> {
+    pub(super) fn curve_param(&self) -> Option<Param> {
         let lanes = self.curve_lanes();
         let now = lanes.iter().find(|p| **p == self.envelope.param);
         now.or(lanes.first()).cloned()

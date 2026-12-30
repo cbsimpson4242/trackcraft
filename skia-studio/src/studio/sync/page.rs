@@ -6,7 +6,7 @@ use super::{meet::Leading, net::Reach, *};
 use crate::bridge::Tool;
 
 #[path = "page_midi.rs"]
-mod midi;
+pub(in crate::studio) mod midi;
 
 const PAGE: &str = "Shared session";
 const THERE: &str = "In the session";

@@ -332,3 +332,33 @@ fn meters_are_dragged_from_bar_to_bar() -> Result<()> {
     assert!(a.meter_move(0, 1).is_err());
     Ok(())
 }
+#[test]
+fn tempo_points_go_by_hundredths_with_ctrl() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    keys(&mut a, "Ctrl+Alt+Shift+L")?;
+    see(&mut a);
+    let h = find(&a, Action::Tempo(Part::Graph));
+    let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
+    a.press(x, y)?;
+    a.release()?;
+    let speed = |a: &Studio| a.now.session.points()[1].bpm.f64();
+    let old = speed(&a);
+    assert_eq!(old.fract(), 0.);
+    // The same way of the hand, in whole numbers and with the key held.
+    let mut ends = vec![];
+    for held in ["", "Ctrl"] {
+        see(&mut a);
+        a.press(x, y)?;
+        hold(&mut a, held);
+        a.motion(x, y - 3.);
+        a.motion(x, y - 7.);
+        a.release()?;
+        hold(&mut a, "");
+        ends.push(speed(&a) - old);
+        a.action(Undo)?;
+    }
+    assert!(ends[0] >= 1. && ends[0].fract() == 0., "{ends:?}");
+    let small = ends[1] * 100.;
+    assert!(small > 0.5 && (small - small.round()).abs() < 1e-6 && ends[1] < ends[0], "{ends:?}");
+    Ok(())
+}

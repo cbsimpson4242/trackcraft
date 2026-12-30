@@ -329,6 +329,28 @@ fn the_pointer_turns_the_controls_and_comes_back_to_the_same_values() -> Result<
     Ok(())
 }
 
+#[test]
+fn shift_turns_a_histogram_in_small_steps() -> Result<()> {
+    let mut a = roll()?;
+    go(&mut a, Of::Notes, Value::Velocity);
+    let k = a.inspector.at;
+    let mut ways = vec![];
+    for held in ["", "Shift"] {
+        see(&mut a);
+        let dial = Action::Inspect(Part::Dial(k, Dial::Centre));
+        let (x, y) = middle(find(&a, dial));
+        hold(&mut a, held);
+        a.press(x, y)?;
+        a.motion(x + 30., y);
+        ways.push(shown(&a, Value::Velocity)[0] - 60.);
+        a.motion(x, y);
+        a.release()?;
+        hold(&mut a, "");
+    }
+    assert!(ways[0] == 10. && ways[1] > 0. && ways[1] <= 2., "{ways:?}");
+    Ok(())
+}
+
 /// A note at the centre is not changed by a spread. It stays selected with the
 /// others when that is undone and done again, so the next turn has all of them.
 #[test]

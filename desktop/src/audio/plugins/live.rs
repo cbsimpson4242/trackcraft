@@ -39,7 +39,7 @@ use std::{
 /// How long the mix waits for a block that is late.
 const PATIENCE: u32 = if cfg!(test) { 1000 } else { 20 };
 /// After so long without an answer a plugin is ended.
-const HANG: Duration = Duration::from_secs(2);
+pub const HANG: Duration = Duration::from_secs(2);
 /// How long playback waits at its start for plugins that are still loading.
 /// The others join in once they are ready.
 pub const WAIT: Duration = Duration::from_secs(5);
