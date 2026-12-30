@@ -79,6 +79,9 @@ pub fn pages() -> Result<Vec<(String, Studio)>> {
     a.slot_lanes_toggle()?;
     on("Takes of a slot", Tab::Tools(9), a)?;
     let mut a = wide(6)?;
+    a.slots_with_automation()?;
+    on("Automation in slots", Tab::Tools(9), a)?;
+    let mut a = wide(6)?;
     a.playing.panel = true;
     on("Keys", Tab::Devices, a)?;
     all.extend(line_tests::pages()?);
@@ -108,7 +111,7 @@ fn roomy(a: Action) -> bool {
                     | M::Send(..) | M::AddSend(_) | M::Output(_) | M::Group(_) | M::Insert(..)
             )
         }
-        Grid(launch::Part::Cell(..) | launch::Part::Scene(_)) => true,
+        Grid(launch::Part::Cell(..) | launch::Part::Rail(..) | launch::Part::Scene(_)) => true,
         _ => false,
     }
 }

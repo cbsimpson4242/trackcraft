@@ -24,7 +24,7 @@ fn words(r: &Rig, j: usize) -> Option<String> {
 }
 /// The last transition heard on the first track.
 fn began(r: &Rig) -> u64 {
-    r.app.live.heard[0].frame
+    r.app.live.heard[&0].frame
 }
 
 #[test]
@@ -100,14 +100,14 @@ fn rounds_are_right_after_a_change_of_tempo_in_every_mode() -> Result<()> {
             r.run(r.played + 1)?;
         }
         let at = began(&r);
-        while r.app.live.heard[0].slot == Some(0) {
+        while r.app.live.heard[&0].slot == Some(0) {
             let gone = r.app.live.now - at;
             // The clip keeps its length in frames, whatever the song does.
             let round = (gone / 24_000 + 1).min(5);
             assert_eq!(words(&r, 0).unwrap(), format!("{round} of 5"), "{mode:?}");
             r.run(r.played + 1)?;
         }
-        assert_eq!(r.app.live.heard[0].slot, Some(1));
+        assert_eq!(r.app.live.heard[&0].slot, Some(1));
         assert!(began(&r).abs_diff(at + 5 * 24_000) <= 2, "{mode:?}");
         r.app.pause()?;
     }

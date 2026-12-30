@@ -3,7 +3,7 @@
 //! be stepped, dragged and typed into. With several clips, notes or tracks
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
-use super::{arrange::On, comment::brief, launch::Knob, Change as Operate, *};
+use super::{arrange::On, clips::patterns::Aim, comment::brief, launch::Knob, Change as Operate, *};
 #[path = "inspector/spread.rs"]
 pub mod spread;
 use crate::audio::{
@@ -70,6 +70,9 @@ pub enum Field {
     // Clip
     ClipName,
     ClipColor,
+    /// What it plays, and clips that are equal to it.
+    Pattern,
+    Equal,
     Start,
     Length,
     Offset,
@@ -547,8 +550,23 @@ impl Studio {
         if self.grid_ready() {
             let (i, j) = (self.now.track, self.live.slot);
             let slot = s.tracks[i].lane.slot(j).filter(|_| !self.live.head);
-            let on = if self.live.head { SCENE } else { SLOT };
-            if let Some(c) = slot {
+            let sweep = self.sweep_shown();
+            let on = match self.live.head && sweep.is_none() && self.live.bus.is_none() {
+                true => SCENE,
+                false => SLOT,
+            };
+            if let Some((rail, x)) = sweep {
+                let active = (on_off(!x.off), false);
+                row(on, Field::SlotActive, "Active", active, true);
+                let text = (note(&x.comment), false);
+                row(on, Field::Comment, "Comment", text, true);
+                for (k, c) in x.curves.iter().enumerate() {
+                    let kind = kind_name(c.param.layer()).to_string();
+                    let info = audio::automation::info(s, rail.owner(), c.param.base());
+                    let name = info.map_or(c.label.clone(), |i| i.name);
+                    row(on, Field::SlotCurve(k), &name, (kind, false), false);
+                }
+            } else if let Some(c) = slot {
                 row(
                     on,
                     Field::SlotActive,
@@ -568,7 +586,7 @@ impl Studio {
                     let name = curve_name(s, i, x);
                     row(on, Field::SlotCurve(k), &name, (kind, false), false);
                 }
-            } else if self.live.head {
+            } else if self.live.head && self.live.bus.is_none() {
                 let text = s.scene(j).comment;
                 row(on, Field::Comment, "Comment", (note(&text), false), true);
             }
@@ -607,6 +625,12 @@ impl Studio {
                 agree(all().map(|c| c.cue().color), |c| color_name(*c)),
                 true,
             );
+            if clips.iter().any(|&(i, j)| !s.tracks[i].lane.clips[j].is_blank()) {
+                let links = clips.iter().map(|&(i, j)| (i, session::takes::Place::Clip(j)));
+                let links = agree(links.map(|x| self.link_text(x)), String::clone);
+                row(C, Field::Pattern, "Pattern", links, false);
+                row(C, Field::Equal, "Equal clips", ("Link".into(), false), false);
+            }
             row(
                 C,
                 Field::Start,
@@ -1347,6 +1371,8 @@ impl Studio {
                 | Field::SlotActive
                 | Field::ClipCurve(_)
                 | Field::SlotCurve(_)
+                | Field::Pattern
+                | Field::Equal
                 | Field::Comment
                 | Field::Spread(..)
                 | Field::Histograms
@@ -1525,14 +1551,30 @@ impl Studio {
             (Field::SlotActive, _) => {
                 let (i, j) = (self.now.track, self.live.slot);
                 let t = self.now.session.tracks.get(i);
-                let c = t
-                    .and_then(|t| t.lane.slot(j))
-                    .context("This slot is empty")?;
+                let was = match self.sweep_shown() {
+                    Some((_, x)) => x.off,
+                    None => {
+                        let c = t.and_then(|t| t.lane.slot(j));
+                        c.context("This slot is empty")?.off
+                    }
+                };
                 let off = match &change {
                     Change::Set(t) => !switch(t)?,
-                    _ => !c.off,
+                    _ => !was,
                 };
                 return self.slot_off(i, j, off);
+            }
+            (Field::Pattern, Some(_)) => return self.pattern_choose(Aim::Clips),
+            (Field::Equal, Some(_)) => return self.equal_link(Aim::Clips),
+            (Field::SlotCurve(k), Some(d)) if self.sweep_here().is_some() => {
+                let at = self.sweep_here().context("This slot is empty")?;
+                let s = &self.now.session;
+                let curve = s.sweep(at.0, at.1).and_then(|x| x.curves.get(k));
+                let param = curve.context("The curves changed")?.param.clone();
+                let next = s.next_sweep_kind(at, &param, d)?;
+                return self.grid_change("Kind of automation curve", |s| {
+                    s.turn_sweep_kind(at, &param, next).map(drop)
+                });
             }
             (Field::ClipCurve(k) | Field::SlotCurve(k), Some(d)) => {
                 let at = match f {

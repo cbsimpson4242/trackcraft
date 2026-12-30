@@ -65,11 +65,12 @@ pub(super) fn folder(
     (x, y, right, h): (f32, f32, f32, f32),
 ) -> f32 {
     let (mid, keys) = halves(y, h);
+    // The edge of the inspector takes the first half of it.
     d.hit(
         Action::Arrange(arrange::Part::Fold(r)),
         x,
         mid - LEAST / 2.,
-        LEAST,
+        LEAST * 1.5,
         LEAST.min(h - 1.),
     );
     let strip = v.mixer.strips.get(r).filter(|s| s.sounds());

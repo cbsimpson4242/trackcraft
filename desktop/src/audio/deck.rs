@@ -393,14 +393,25 @@ pub(super) fn bank(lane: &session::Lane) -> Vec<Option<Arc<Clip>>> {
 impl Deck {
     pub fn new(track: usize, s: &Session, start: u64, cycle: bool, map: Arc<[Section]>) -> Self {
         let lane = &s.tracks[track].lane;
+        Self::alone(track, (bank(lane), lane.follow), s, start, cycle, map)
+    }
+    /// One with these slots, which need not be those of a track.
+    pub fn alone(
+        track: usize,
+        (bank, follow): (Vec<Option<Arc<Clip>>>, u8),
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        map: Arc<[Section]>,
+    ) -> Self {
         Self {
             track,
             shift: 0,
             time: start,
             begin: start,
             lap: cycle.then(|| s.lap()),
-            bank: bank(lane),
-            follow: lane.follow,
+            bank,
+            follow,
             quantum: s.launch_quantum(),
             play: s.play,
             sections: map,
@@ -420,6 +431,10 @@ impl Deck {
             waited: None,
             stale: false,
         }
+    }
+    /// Everything before this frame has been decided.
+    pub fn settled(&self) -> u64 {
+        self.time
     }
     fn tell(&self, e: &Launch) {
         if let Some(tx) = &self.report {

@@ -9,6 +9,7 @@ use super::{
     *,
 };
 use crate::{
+    session::launcher::sweeps::Rail,
     studio::{carried as curve, clips::Switch, stretch::Row as Line, tools::Editor, touch::ring},
     workspace,
 };
@@ -286,8 +287,9 @@ impl Studio {
                 let (f, mut rooms) = head(id)?;
                 let list = room(format!("folder slots {id}"), Role::List, format!("Slots of {}", f.name));
                 rooms.push(list);
-                let all = s.folder_tracks(id);
-                let clips = s.tracks[all.clone()].iter().filter(|t| t.lane.slot(j).is_some());
+                let all = launch::groups::numbers(s, Some(id));
+                let clips = s.folder_tracks(id).filter(|i| !s.slot_free(*i, j));
+                let own = s.sweep(Rail::Bus(f.bus), j).filter(|_| f.bus != 0);
                 let state = match self.live.state_of(all.clone(), j) {
                     launch::Now::Idle => String::new(),
                     now => format!("{now:?}").to_lowercase(),
@@ -296,10 +298,16 @@ impl Studio {
                     0 => "empty".into(),
                     n => say::count(n, "clip"),
                 };
+                let held = match own {
+                    Some(x) => {
+                        let moves = launch::sweeps::about(s, Rail::Bus(f.bus), x);
+                        say::list([&*held, &format!("automation of {moves}")])
+                    }
+                    None => held,
+                };
                 let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
                 let mut c = Card::new(Role::ListItem, name, rooms);
                 c.chosen = self.live.head && self.live.folder == Some(id) && self.live.slot == j;
-                c.about = self.live.read_first(all.clone(), j).unwrap_or_default();
                 c.about = say::name(&workspace::said(v, Grid(part)));
                 c
             }
@@ -314,6 +322,55 @@ impl Studio {
             G::GroupBack(id) => Card::new(Role::Button, "Back to the arrangement", head(id)?.1),
             _ => return None,
         })
+    }
+    /// The row of a bus in the launcher, or a slot of a track with automation.
+    pub(super) fn rail_card(&self, v: &View<'_>, part: launch::Part) -> Option<Card> {
+        use launch::Part as G;
+        let s = &self.now.session;
+        let (rail, j) = match part {
+            G::Cell(i, j) => (Rail::Track(i), Some(j)),
+            G::Rail(id, j) => (Rail::Bus(id), Some(j)),
+            G::RailLabel(id) | G::RailStop(id) | G::RailBack(id) => (Rail::Bus(id), None),
+            _ => return None,
+        };
+        let (row, name) = (rail.number(), self.rail_name(rail));
+        let Some(j) = j else {
+            let own = room(format!("column {row}"), Role::Panel, format!("{name}, launcher"));
+            let label = match part {
+                G::RailLabel(_) => "Select this bus",
+                G::RailStop(_) => "Stop the automation",
+                _ => "Back to the lanes",
+            };
+            return Some(Card::new(Role::Button, label, vec![self.page_room(), own]));
+        };
+        let key = match rail {
+            Rail::Track(i) => i,
+            Rail::Bus(_) => row,
+        };
+        let list = room(format!("slots {key}"), Role::List, format!("Slots of {name}"));
+        let held = match s.sweep(rail, j) {
+            Some(x) => {
+                let own = x.cue().name.as_str();
+                let moves = format!("automation of {}", launch::sweeps::about(s, rail, x));
+                say::list([own, &moves])
+            }
+            None => "empty".into(),
+        };
+        let state = match self.live.state(row, j) {
+            launch::Now::Idle => String::new(),
+            now => format!("{now:?}").to_lowercase(),
+        };
+        let name = say::list([&*format!("Scene {}", j + 1), &held, &state]);
+        let mut c = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+        c.about = match self.live.read_out(row, j) {
+            Some(turn) => turn,
+            None => say::name(&workspace::said(v, Grid(part))),
+        };
+        let here = match rail {
+            Rail::Track(i) => i == self.now.track && !self.live.head,
+            Rail::Bus(id) => self.live.bus == Some(id),
+        };
+        Some(c.chosen(here && self.live.slot == j))
     }
     /// The clips in a folder that touch each other, as they are chosen together.
     pub(super) fn block_card(&self, row: usize, n: usize) -> Option<Card> {

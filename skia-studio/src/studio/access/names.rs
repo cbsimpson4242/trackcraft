@@ -69,7 +69,7 @@ impl Card {
         self.value = say::value(text);
         self
     }
-    fn chosen(mut self, yes: bool) -> Self {
+    pub(super) fn chosen(mut self, yes: bool) -> Self {
         self.chosen = yes;
         self
     }
@@ -119,6 +119,8 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Desk(1) => "Level of the cue",
         F::Desk(_) => "From the mix alone to the cue alone, where they share an output",
         F::Law => "How the two sides are mixed on the way",
+        F::Pattern => "Choose what it plays among all patterns of the project",
+        F::Equal => "Link it with the clips of its track that are equal note for note",
         F::Start => "Where it begins in the song",
         F::Length => "How long it is",
         F::Offset => "Where in its recording it begins",
@@ -1017,6 +1019,9 @@ impl Studio {
         };
         Some(match part {
             G::Cell(i, j) => {
+                if self.sweep_at(i, j).is_some() {
+                    return self.rail_card(v, part);
+                }
                 let name = self.track_name(i);
                 let list = room(format!("slots {i}"), Role::List, format!("Slots of {name}"));
                 let own = self.slot_name(i, j);
@@ -1043,10 +1048,9 @@ impl Studio {
                 let own = self.now.session.scene(j).name;
                 let text = format!("Scene {}", j + 1);
                 let name = say::list([text.as_str(), &own]);
-                let whole = self.live.head && self.live.folder.is_none();
-                let here = whole && self.live.slot == j;
+                let here = self.live.whole() && self.live.slot == j;
                 let mut card = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
-                let all = 0..self.now.session.tracks.len();
+                let all = launch::groups::numbers(&self.now.session, None);
                 card.about = self.live.read_first(all, j).unwrap_or_default();
                 card.chosen(here)
             }
@@ -1077,6 +1081,9 @@ impl Studio {
             }
             G::Group(..) | G::GroupLabel(_) | G::GroupFold(_) | G::GroupStop(_) | G::GroupBack(_) => {
                 self.group_card(v, part)?
+            }
+            G::Rail(..) | G::RailLabel(_) | G::RailStop(_) | G::RailBack(_) => {
+                self.rail_card(v, part)?
             }
             G::Comp(part) => {
                 let (takes::Part::Take(i, j, k) | takes::Part::Alone(i, j, k) | takes::Part::Mark(i, j, k)) = part

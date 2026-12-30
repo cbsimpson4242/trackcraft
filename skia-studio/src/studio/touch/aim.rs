@@ -41,6 +41,7 @@ pub(super) fn ground(a: Action) -> bool {
             part,
             launch::Part::Area
                 | launch::Part::Cell(..)
+                | launch::Part::Rail(..)
                 | launch::Part::Lanes
                 | launch::Part::Comp(takes::Part::Take(..))
         ),
@@ -211,9 +212,12 @@ impl Studio {
             Action::Patch(patch::Part::Canvas) => What::Tool(View::Patch),
             // A swipe over them chooses what is heard.
             Grid(launch::Part::Comp(takes::Part::Take(..))) => What::Tool(View::None),
-            Grid(launch::Part::Area | launch::Part::Label(_) | launch::Part::GroupLabel(_)) => {
-                What::List(View::Grid)
-            }
+            Grid(
+                launch::Part::Area
+                | launch::Part::Label(_)
+                | launch::Part::GroupLabel(_)
+                | launch::Part::RailLabel(_),
+            ) => What::List(View::Grid),
             a if button(a) => What::Button,
             _ => What::Tool(View::None),
         }

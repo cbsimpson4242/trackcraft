@@ -259,6 +259,8 @@ pub enum Command {
         tracks: (usize, usize),
         slot: Option<usize>,
         stop: bool,
+        /// The same for the automation clips of a bus.
+        bus: Option<u16>,
     },
     /// One transition on a frame that was chosen before.
     Plan {
@@ -278,6 +280,8 @@ pub enum Command {
     /// What follows each scene.
     Scenes(Vec<Option<session::follow::Follow>>),
     Bank(Box<Bank>),
+    /// Other automation clips for one row.
+    Sweep(Box<movers::Stock>),
 }
 
 /// A slot to launch together with the transport, on one track or on all.
@@ -297,7 +301,7 @@ impl Playback {
     ) -> Result<(Self, Speaker)> {
         Self::prime(s, start, cycle, rate, buffer, None, Default::default())
     }
-    fn command(&self, c: Command) -> Result<()> {
+    pub(super) fn command(&self, c: Command) -> Result<()> {
         ensure!(!self.done(), "Playback has stopped");
         self.changes
             .send(Update::Live(c))
@@ -307,6 +311,7 @@ impl Playback {
         let slots = self.slots.borrow();
         let mut banks = slots.iter().enumerate();
         banks.any(|(i, bank)| track.is_none_or(|t| t == i) && bank.get(slot) == Some(&true))
+            || self.sweeps_at(track, slot)
     }
     pub fn launch(&self, track: Option<usize>, slot: Option<usize>) -> Result<()> {
         ensure!(slot.is_none_or(|j| self.filled(track, j)), "Empty slot");
@@ -330,10 +335,25 @@ impl Playback {
     /// Launch a slot on the tracks from one to another that have it, or stop
     /// what is launched there, or give them back. They all go together.
     #[allow(dead_code)] // Classic has no folders in its grid.
-    pub fn among(&self, tracks: (usize, usize), slot: Option<usize>, stop: bool) -> Result<()> {
-        let any = |j: usize| (tracks.0..=tracks.1).any(|i| self.filled(Some(i), j));
+    pub fn among(
+        &self,
+        tracks: (usize, usize),
+        bus: Option<u16>,
+        slot: Option<usize>,
+        stop: bool,
+    ) -> Result<()> {
+        let any = |j: usize| {
+            let row = bus.map(|id| session::launcher::Rail::Bus(id).number());
+            let mut rows = (tracks.0..=tracks.1).chain(row);
+            rows.any(|i| self.filled(Some(i), j))
+        };
         ensure!(slot.is_none_or(any), "Empty slots");
-        self.command(Command::Among { tracks, slot, stop })
+        self.command(Command::Among {
+            tracks,
+            slot,
+            stop,
+            bus,
+        })
     }
     pub fn cancel(&self, track: usize) -> Result<()> {
         self.command(Command::Cancel(track))
@@ -620,6 +640,7 @@ impl Graph {
             let begin = first.deck.begin;
             self.scenes.start(slot, begin, Some(&first.deck), tx);
         }
+        self.open_movers(opening, tx);
         for i in 0..self.sources.len() {
             let s = &mut self.sources[i];
             let deck = &mut s.deck;
@@ -634,12 +655,16 @@ impl Graph {
     /// The same on some tracks that lie together. No scene begins with that.
     pub(super) fn open_among(
         &mut self,
-        (first, last): (usize, usize),
+        ((first, last), bus): ((usize, usize), Option<u16>),
         slot: usize,
         tx: &mpsc::Sender<Launch>,
     ) {
         for i in first..=last {
             self.open_with(Some((Some(i), slot)), tx);
+        }
+        let row = bus.map(|id| session::launcher::Rail::Bus(id).number());
+        if row.is_some() {
+            self.open_movers(Some((row, slot)), tx);
         }
     }
     /// Seed the random next actions.
@@ -651,12 +676,16 @@ impl Graph {
             s.follow_decks(&mut |d| d.seed = seed);
             self.copies(i, &mut |s| s.deck.seed = seed);
         }
+        for m in &mut self.movers {
+            let n = m.rail.number() as u64;
+            m.deck.seed = seed.wrapping_add(n.wrapping_mul(0xA076_1D64_78BD_642F));
+        }
         self.scenes.seed(!seed);
     }
     /// Run on past the arrangement while clips are launched, and end with it
     /// once every track is back.
     pub(super) fn open_end(&mut self) {
-        let busy = self.sources.iter().any(|s| s.deck.busy());
+        let busy = self.busy();
         let end = self.end + self.tail;
         if !busy && self.limit == end || self.sources.iter().any(|s| s.deck.lap.is_some()) {
             return;
@@ -665,12 +694,11 @@ impl Graph {
         let past = if busy { self.ahead.past } else { 0 };
         let at = (self.cursor.position() + past) as u64;
         let limit = self
-            .sources
-            .iter()
-            .map(|s| match s.deck.busy() {
-                true => s.deck.needs().unwrap_or(MAX_FRAMES),
+            .decks()
+            .map(|deck| match deck.busy() {
+                true => deck.needs().unwrap_or(MAX_FRAMES),
                 // Devices with a latency have it read some time before.
-                false => s.deck.turned(),
+                false => deck.turned(),
             })
             .fold(end, u64::max)
             .max(at)
@@ -715,6 +743,9 @@ impl Graph {
             source.follow_decks(&mut |d| d.queue(slot, stop, frame));
             self.copies(i, &mut |s| s.deck.queue(slot, stop, frame));
         }
+        if slot.is_some() {
+            self.launch_movers(track, slot, stop, tx);
+        }
         if let (None, Some(j), Some(first)) = (track, slot, self.sources.first()) {
             let at = first.deck.boundary(after, first.deck.quantum);
             self.scenes.start(j, at, Some(&first.deck), tx);
@@ -738,16 +769,32 @@ impl Graph {
                         self.launch(Some(i), None, stop, tx);
                     }
                 }
+                self.launch_movers(track, None, stop, tx);
             }
-            Command::Among { tracks, slot, stop } => {
+            Command::Among {
+                tracks,
+                slot,
+                stop,
+                bus,
+            } => {
                 for i in tracks.0..=tracks.1 {
                     let busy = self.sources.get(i).is_some_and(|s| s.deck.busy());
                     if slot.is_some() || busy {
                         self.launch(Some(i), slot, stop && slot.is_none(), tx);
                     }
+                    if slot.is_none() {
+                        self.launch_movers(Some(i), None, stop, tx);
+                    }
+                }
+                if let Some(id) = bus {
+                    let row = Some(session::launcher::Rail::Bus(id).number());
+                    self.launch_movers(row, slot, stop && slot.is_none(), tx);
                 }
             }
             Command::Press(i, j) | Command::Release(i, j) => {
+                if self.press_mover(i, j, matches!(c, Command::Press(..)), tx) {
+                    return;
+                }
                 let Some(deck) = self.sources.get_mut(i).map(|s| &mut s.deck) else {
                     return;
                 };
@@ -786,8 +833,10 @@ impl Graph {
                     s.all(&mut |s| s.deck.cancel(None));
                 }
                 self.copies(i, &mut |s| s.deck.cancel(None));
+                self.cancel_movers(i);
             }
             Command::Quantum(q) => {
+                self.quantize_movers(q);
                 (0..self.sources.len()).for_each(|i| self.copies(i, &mut |s| s.deck.quantum = q));
                 let sources = self.sources.iter_mut();
                 sources.for_each(|s| s.all(&mut |s| s.deck.quantum = q));
@@ -796,7 +845,13 @@ impl Graph {
                 let deck = self.sources.first().map(|s| &s.deck);
                 self.scenes.change(follows, deck, self.now + self.delay());
             }
-            Command::Again { track, from, now } => self.again(track, from, now, tx),
+            Command::Again { track, from, now } => {
+                match session::launcher::Rail::numbered(track) {
+                    Some(_) => self.again_mover(track, from, now, tx),
+                    None => self.again(track, from, now, tx),
+                }
+            }
+            Command::Sweep(new) => self.stock(*new, tx),
             Command::Bank(b) => {
                 let b = *b;
                 let Some(s) = self.sources.get_mut(b.track) else {
@@ -829,6 +884,7 @@ impl Graph {
         for (new, old) in self.sources.iter_mut().zip(&mut old.sources) {
             new.adopt(old);
         }
+        self.adopt_movers(old);
         let deck = self.sources.first().map(|s| &s.deck);
         self.scenes
             .adopt(&mut old.scenes, deck, self.now + self.delay());

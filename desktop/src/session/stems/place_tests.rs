@@ -113,6 +113,33 @@ fn added(s: &Session, tracks: std::ops::Range<usize>) -> Vec<f32> {
 }
 
 #[test]
+fn automation_in_slots_is_handed_over() -> Result<()> {
+    use crate::session::launcher::{Rail, Sweep};
+    let clip = |params: &[Param]| {
+        let mut x = Sweep::new(4);
+        let curve = |p: &Param| Curve {
+            param: p.clone(),
+            label: String::new(),
+            points: vec![Point::new(0, 0.3, Shape::Linear)],
+        };
+        x.curves = params.iter().map(curve).collect();
+        x
+    };
+    let mut old = plain()?;
+    old.put_sweep(Rail::Track(0), 2, Some(clip(&[Param::Gain, Param::Volume])))?;
+    let new = run(&old, What::Clips(vec![(0, 0)]))?;
+    // What acts on all of them together is the folder's now, and the rest is
+    // with each of them.
+    let bus = Rail::Bus(new.folders[0].bus);
+    assert_eq!(new.sweep(bus, 2), Some(&clip(&[Param::Volume])));
+    for i in 1..5 {
+        assert_eq!(new.sweep(Rail::Track(i), 2), Some(&clip(&[Param::Gain])));
+    }
+    assert_eq!(new.sweeps(Rail::Track(0)), old.sweeps(Rail::Track(0)));
+    Ok(())
+}
+
+#[test]
 fn stems_go_below_their_source_in_a_folder_of_its_name() -> Result<()> {
     let old = plain()?;
     let before = file(&old);

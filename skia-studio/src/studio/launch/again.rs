@@ -6,19 +6,36 @@ use super::*;
 use session::takes::Place;
 
 const NONE: &str = "No clip of the launcher plays on this track";
-const CLOSED: &str = "Open the clip that plays in the piano roll or the audio editor first";
+const CLOSED: &str = "Open the clip that plays in the piano roll or the audio editor, or choose a point of its automation curve";
 
 impl Studio {
-    /// The slot that is heard on the selected track.
+    /// The slot that is heard on the selected track, or the automation clip
+    /// that is being edited or has the focus. Music comes first.
     fn again_slot(&self) -> Option<(usize, usize)> {
         self.play.as_ref().filter(|_| self.live.running)?;
+        let heard = |i: usize| Some((i, self.live.sounding(i)?));
+        let page = self.curve_slot().filter(|_| self.curve_ready());
+        if let Some((rail, _)) = page {
+            return heard(rail.number());
+        }
+        if let (true, Some(rail)) = (self.live.head, self.grid_rail()) {
+            return heard(rail.number());
+        }
         let i = self.now.track;
-        Some((i, self.live.sounding(i)?))
+        heard(i).or_else(|| heard(sweeps::beside(i)))
     }
     /// The cursor of the open editor as a frame of the clip that plays. Another
     /// clip with the same notes will do.
     fn again_cursor(&self) -> Option<u64> {
         let (i, j) = self.again_slot()?;
+        if let Some((rail, k)) = self.curve_slot().filter(|_| self.curve_ready()) {
+            // A graph has no cursor but the point that is chosen.
+            let first = self.envelope.selected.iter().min().copied();
+            let last = self.curve_end().saturating_sub(1);
+            return first
+                .filter(|_| (rail.number(), k) == (i, j))
+                .map(|at| at.min(last));
+        }
         let t = self.now.session.tracks.get(i)?;
         let c = t.lane.slot(j)?;
         if self.tab != Tab::Notes {

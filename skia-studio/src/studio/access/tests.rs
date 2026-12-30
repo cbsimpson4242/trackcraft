@@ -262,6 +262,10 @@ fn every_page_tells_all_of_its_controls() {
     a.slot_lanes_toggle().unwrap();
     l.at(&mut a, "the takes of a slot");
     a.slot_lanes_toggle().unwrap();
+    a.slots_with_automation().unwrap();
+    l.at(&mut a, "automation in slots");
+    a.sweep_open().unwrap();
+    l.at(&mut a, "the curves of an automation clip");
     a.action(Select(0)).unwrap();
     let mut sheets: Vec<_> = controls::all().map(|c| c.sheet).collect();
     sheets.dedup();
@@ -969,6 +973,16 @@ fn automation_lanes_and_points_are_told() {
         said,
         ["Automation curve: Owner, spin button, Track 1 Prism Arp"]
     );
+}
+#[test]
+fn automation_in_slots_is_told() {
+    let mut a = song();
+    a.slots_with_automation().unwrap();
+    a.action(Tab(Tab::Tools(9))).unwrap();
+    let mut s = Stage::new(a);
+    let t = s.find("list item", "Scene 1, Rise, automation of Volume");
+    s.does(&t, "activate");
+    assert_eq!(s.a.live.bus.map(|_| s.a.live.slot), Some(0));
 }
 #[test]
 fn takes_of_a_slot_are_told_and_marked() {

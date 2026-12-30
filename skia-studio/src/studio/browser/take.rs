@@ -350,7 +350,7 @@ impl Studio {
                 let t = self.now.session.tracks.get(i)?;
                 t.lane.within(site.way.path())
             }
-            Owner::Bus(_) => None,
+            _ => None,
         }
     }
     /// The row that was chosen in the list of devices, if one was.
@@ -430,6 +430,7 @@ impl Studio {
                 .get(i)
                 .map_or(String::new(), |t| t.lane.name.clone()),
             Owner::Bus(id) => s.routing.bus(id).map_or(String::new(), |b| b.name.clone()),
+            Owner::Slot(..) => String::new(),
         }
     }
     fn goal_for(&self, (site, which): (Site, Which)) -> Result<Goal> {

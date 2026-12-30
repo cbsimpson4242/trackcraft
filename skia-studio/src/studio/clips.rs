@@ -275,7 +275,7 @@ impl Studio {
                     for &(i, j) in &clips {
                         let count = s.scene_count();
                         let mut all = 0..count;
-                        let free = all.find(|k| s.tracks[i].lane.slot(*k).is_none());
+                        let free = all.find(|k| s.slot_free(i, *k));
                         let slot = free.unwrap_or(count);
                         if slot == count {
                             s.insert_scene(count)?;
@@ -396,9 +396,15 @@ impl Studio {
         let fit = |i: &&usize| s.tracks.get(**i).is_some_and(session::Track::takes_notes);
         let tracks: Vec<usize> = tracks.iter().filter(fit).copied().collect();
         ensure!(!tracks.is_empty(), "This track plays audio");
+        let named = self.names_clips();
         let new = self.arrange_change("New clip", |s| {
             let draw = |i: &usize| Ok((*i, s.draw_clip(*i, from, to)?));
-            tracks.iter().map(draw).collect::<Result<Vec<_>>>()
+            let new = tracks.iter().map(draw).collect::<Result<Vec<_>>>()?;
+            if named {
+                let spots: Vec<_> = new.iter().map(|x| (x.0, Place::Clip(x.1))).collect();
+                s.name_new(&spots);
+            }
+            Ok(new)
         })?;
         self.pick_new(new);
         self.status = "New clip   •   Enter opens it, Ctrl+Z takes it away".into();
@@ -549,6 +555,9 @@ impl Studio {
 
     /// Show the notes of the chosen slot in the piano roll.
     pub(super) fn slot_open(&mut self) -> Result<()> {
+        if self.sweep_here().is_some() {
+            return self.sweep_open();
+        }
         ensure!(!self.live.head, "Choose a slot first");
         let (i, j) = (self.now.track, self.live.slot);
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
@@ -568,6 +577,7 @@ impl Studio {
         let c = t.lane.slot(self.live.slot);
         match c {
             _ if self.live.head => Some("Choose a slot first"),
+            None if self.sweep_here().is_some() => Some("Automation clips are not linked"),
             None => Some("This slot is empty"),
             Some(_) if unlink && !t.lane.linked_at(Place::Slot(self.live.slot)) => {
                 Some("This clip is not linked")
@@ -580,14 +590,8 @@ impl Studio {
         ensure!(!self.live.head, "Choose a slot first");
         let (i, j) = (self.now.track, self.live.slot);
         let count = self.now.session.scene_count();
-        let lane = &self
-            .now
-            .session
-            .tracks
-            .get(i)
-            .context("Choose a track")?
-            .lane;
-        let free = (j + 1..count).find(|&k| lane.slot(k).is_none());
+        ensure!(i < self.now.session.tracks.len(), "Choose a track");
+        let free = (j + 1..count).find(|&k| self.now.session.slot_free(i, k));
         let to = free.unwrap_or(count);
         self.grid_change("Linked copy", |s| {
             if to == count {
@@ -623,6 +627,8 @@ impl Studio {
     }
 }
 
+#[path = "clips/patterns.rs"]
+pub mod patterns;
 #[path = "clips/reach.rs"]
 mod reach;
 #[cfg(test)]

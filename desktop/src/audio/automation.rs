@@ -30,7 +30,7 @@ use super::{
 };
 use crate::audio::exact::Exact;
 use crate::session::{
-    launcher::{Lap, Motion},
+    launcher::{Lap, Motion, Rail},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
     tempo, Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
 };
@@ -45,6 +45,8 @@ pub mod twins;
 mod merge;
 #[path = "automation/relative.rs"]
 pub mod relative;
+/// What automation clips of the launcher do to a line.
+pub(crate) mod cover;
 #[path = "automation/tempo.rs"]
 pub mod song;
 pub use merge::{merged, merged_clip, soft};
@@ -313,6 +315,10 @@ pub enum Owner {
     /// the place of the track's own curves there. A copy in a slot does the
     /// same while it is launched.
     Clip(usize, usize),
+    /// An automation clip in a slot of a track or bus. Its curves move their
+    /// settings, those of the strip as well, while it is launched. For whoever
+    /// edits them, their times are frames of the clip.
+    Slot(Rail, usize),
 }
 impl Owner {
     /// The project itself, under the number that no bus has: its tempo, the
@@ -322,6 +328,7 @@ impl Owner {
     pub fn host(self) -> Self {
         match self {
             Owner::Clip(i, _) => Owner::Track(i),
+            Owner::Slot(rail, _) => rail.owner(),
             owner => owner,
         }
     }
@@ -1129,7 +1136,11 @@ fn played(l: &Lane) -> impl Iterator<Item = &Clip> {
 }
 /// Every curve stored with a lane and its clips.
 fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
-    l.curves.iter().chain(played(l).flat_map(|c| &c.curves))
+    let swept = crate::session::launcher::sweeps::curves(&l.sweeps);
+    l.curves
+        .iter()
+        .chain(played(l).flat_map(|c| &c.curves))
+        .chain(swept)
 }
 /// Every address that a curve or a modulator of a lane names, so that nothing
 /// new takes the place of what one of them was meant for.
@@ -1254,6 +1265,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
         })
     };
     let l = match owner {
+        Owner::Slot(..) => return None,
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::PROJECT => {
             return match param {
@@ -1466,6 +1478,7 @@ pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
         return relative::refusal(s, owner, *layer, of);
     }
     let lane = match owner.host() {
+        Owner::Slot(..) => return None,
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::Bus(id) => {
             let effects = || s.routing.bus(id).map(|b| &b.effects);
@@ -1520,6 +1533,9 @@ fn built(patch: &sound::Patch, param: &Param) -> Option<&'static str> {
 
 /// Every parameter of a track or bus in signal order.
 pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
+    if let Owner::Slot(rail, _) = owner {
+        return list(s, rail.owner());
+    }
     if let Owner::Clip(..) = owner {
         let mut out = list(s, owner.host());
         out.retain(|p| !p.strip());
@@ -1562,6 +1578,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             out.extend(RESPONSES.map(Param::Sidechain));
             modules(&mut out, &b.effects);
         }
+        Owner::Slot(..) => {}
         Owner::Track(i) | Owner::Clip(i, _) => {
             let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
                 return out;
@@ -1722,7 +1739,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
         let s = sends.iter().find(|s| s.bus == bus)?;
         Some(s.level as f64)
     };
-    let plain = match owner {
+    let plain = match owner.host() {
         Owner::PROJECT => match param {
             Param::Global(k) => s.globals.value(*k as usize) as f64,
             param => s.routing.master.value(param)? as f64,
@@ -1741,6 +1758,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 _ => return None,
             }
         }
+        Owner::Slot(..) => return None,
         Owner::Track(i) | Owner::Clip(i, _) => {
             let mut l = &s.tracks.get(i)?.lane;
             let mut param = param;
@@ -2086,8 +2104,9 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
         return song::write(s, norm);
     }
     settle(s, owner, param);
-    let slot = match owner {
+    let slot = match owner.host() {
         Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
+        Owner::Slot(..) => None,
         Owner::PROJECT => project_slot(s, param),
         Owner::Bus(id) => {
             let at = s.routing.index(id).context("Choose a bus")?;
@@ -2098,7 +2117,8 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
 }
 /// Give one control the exact setting it has in another session.
 pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
-    match owner {
+    match owner.host() {
+        Owner::Slot(..) => {}
         Owner::Track(i) | Owner::Clip(i, _) => {
             let (Some(to), Some(t)) = (s.tracks.get_mut(i), from.tracks.get(i)) else {
                 return;
@@ -2184,6 +2204,7 @@ pub fn curves(s: &Session, owner: Owner) -> Curves<'_> {
             let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
             clip.map_or(&[], |c| &c.curves)
         }
+        Owner::Slot(rail, j) => s.sweep(rail, j).map_or(&[], |x| &x.curves),
     };
     Curves(list, &[])
 }
@@ -2204,6 +2225,7 @@ pub(crate) fn curves_mut<'a>(
             Some(&mut s.routing.buses[at].curves)
         }
         Owner::Clip(i, j) => Some(&mut s.tracks.get_mut(i)?.lane.clips.get_mut(j)?.curves),
+        Owner::Slot(rail, j) => Some(&mut s.sweep_mut(rail, j)?.curves),
     }
 }
 /// The older envelope fields as points.
@@ -2434,6 +2456,9 @@ pub fn home(s: &Session, owner: Owner, at: u64) -> u64 {
 }
 /// The first and the last place for points of a clip that repeats.
 pub fn bounds(s: &Session, owner: Owner) -> Option<(u64, u64)> {
+    if let Owner::Slot(rail, j) = owner {
+        return Some((0, s.sweep(rail, j)?.frames(s.bpm)));
+    }
     let Owner::Clip(i, j) = owner else {
         return None;
     };
@@ -2505,6 +2530,9 @@ fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
 /// The points of a curve, or None if there is no such curve. A track always
 /// has its gain and pan envelopes. Times are on the timeline, whoever has it.
 pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
+    if let Owner::Slot(rail, j) = owner {
+        return s.sweep(rail, j)?.points(param, s.bpm);
+    }
     if let Owner::Clip(i, j) = owner {
         let l = &s.tracks.get(i)?.lane;
         let c = l.clips.get(j)?;
@@ -2556,6 +2584,10 @@ pub(crate) fn store_whole(
 ) -> Result<()> {
     if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
         return song::store(s, &points);
+    }
+    if let Owner::Slot(rail, j) = owner {
+        let sweep = s.sweep(rail, j).context("Select an automation clip")?;
+        points = sweep.kept(param, points, s.bpm);
     }
     if let Owner::Clip(i, j) = owner {
         ensure!(!param.strip(), "The mixer's curves belong to the track");
@@ -2852,6 +2884,13 @@ impl Data {
         let (Owner::Track(i), true) = (owner, param.envelope()) else {
             return Self::default();
         };
+        if cover::swept(s, owner, param) {
+            // The clips of the launcher count from 0 to 1.
+            return Self {
+                points: points(s, owner, param).unwrap_or_default(),
+                ..Self::default()
+            };
+        }
         let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
             return Self::default();
         };
@@ -2963,6 +3002,8 @@ pub struct Line {
     pub(super) sway: Option<Sway>,
     /// What is laid over the value, ahead of that.
     over: relative::Overlay,
+    /// What automation clips of the launcher do to it, if there are any.
+    cover: Option<Box<cover::Cover>>,
 }
 impl Line {
     pub fn new(param: Param, data: Data, rest: f32) -> Self {
@@ -2984,6 +3025,7 @@ impl Line {
             here: None,
             sway: None,
             over: Default::default(),
+            cover: None,
         }
         .ready()
     }
@@ -3006,6 +3048,7 @@ impl Line {
     pub(super) fn of(s: &Session, owner: Owner, param: Param) -> Self {
         let data = Data::of(s, owner, &param);
         let over = relative::Overlay::of(s, owner, &param);
+        let swept = cover::swept(s, owner, &param);
         let rest = match (&param, data.plain) {
             (Param::Gain, true) => 1.,
             (Param::Pan, true) => 0.,
@@ -3013,7 +3056,7 @@ impl Line {
         };
         Self {
             over,
-            ..Self::new(param, data, rest)
+            ..Self::new(param, data, rest).covered(swept)
         }
     }
     /// Neither moving nor able to move by itself.
@@ -3025,6 +3068,7 @@ impl Line {
             && !self.moved
             && self.sway.is_none()
             && self.over.is_empty()
+            && self.cover.is_none()
     }
     pub fn rest(&self) -> f32 {
         self.rest
@@ -3298,6 +3342,9 @@ impl Line {
             _ => v,
         });
         if self.touch != value {
+            if value.is_none() {
+                self.let_go();
+            }
             self.touch = value;
             self.moved = true;
         }
@@ -3305,6 +3352,7 @@ impl Line {
     /// The control itself was moved.
     pub fn move_rest(&mut self, rest: f32) {
         if self.rest != rest {
+            self.let_go();
             self.rest = rest;
             self.moved = true;
         }
@@ -3329,6 +3377,10 @@ impl Line {
             self.total = old.total;
             self.touch = old.touch;
             self.moved = true;
+            self.follow_cover(old);
+            if self.rest != old.rest {
+                self.let_go();
+            }
         }
     }
     fn seat(&mut self, frame: u64) -> usize {
@@ -3418,7 +3470,8 @@ impl Line {
     /// soon: modulation is that of `late` frames before, and none from ahead of
     /// where it began.
     pub(super) fn aim_at(&self, at: i64, late: u64) -> f32 {
-        let base = self.touch.unwrap_or_else(|| {
+        let led = || self.lead_at(at, false);
+        let base = self.touch.or_else(led).unwrap_or_else(|| {
             let now = at.max(0) as u64;
             if self.runs.is_empty() {
                 let frame = self.timeline(at);
@@ -3438,7 +3491,9 @@ impl Line {
         }
     }
     fn base(&self, frame: i64) -> f32 {
-        let v = self.touch.unwrap_or_else(|| match self.moment(frame) {
+        let led = || self.lead_at(frame.wrapping_add(self.shift as i64), false);
+        let v = self.touch.or_else(led);
+        let v = v.unwrap_or_else(|| match self.moment(frame) {
             Some(at) => self.roam(self.stretch(at), at, false),
             None => self.alone(frame.max(0) as u64),
         });
@@ -3446,6 +3501,9 @@ impl Line {
     }
     fn goal(&mut self, now: i64, hard: bool) -> f32 {
         if let Some(v) = self.touch {
+            return v;
+        }
+        if let Some(v) = self.lead_at(now, hard) {
             return v;
         }
         if !self.runs.is_empty() {
@@ -3476,6 +3534,7 @@ impl Line {
     fn idle(&self) -> bool {
         self.data.points.is_empty()
             && self.runs.is_empty()
+            && self.cover.as_ref().is_none_or(|c| c.is_empty())
             && self.touch.is_none()
             && !self.moved
             && self.left == 0
@@ -3561,6 +3620,9 @@ impl Line {
             return false;
         }
         let now = self.heard(frame);
+        if let Some(found) = self.lead_corner(now) {
+            return found;
+        }
         if !self.runs.is_empty() {
             let at = now.max(0) as u64;
             let s = self.stretch(at);
@@ -3609,6 +3671,12 @@ pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
             if !params.contains(&p) {
                 params.push(p);
             }
+        }
+    }
+    let swept = s.sweeps(Rail::of(owner));
+    for c in crate::session::launcher::sweeps::curves(swept) {
+        if !params.contains(&c.param.base()) {
+            params.push(c.param.base());
         }
     }
     params

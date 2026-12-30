@@ -778,6 +778,11 @@ impl Studio {
                     },
                 }
             }
+            Owner::Slot(..) => Track {
+                name: String::new(),
+                color: None,
+                kind: Channel::Track,
+            },
         }
     }
     fn guest_marks(&self, seat: Seat, p: &Plugin, color: [u8; 3]) -> Vec<Mark> {

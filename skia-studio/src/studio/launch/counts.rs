@@ -32,6 +32,12 @@ pub(super) struct Ground {
     map: Vec<Section>,
     lap: Option<Lap>,
 }
+impl Ground {
+    /// The place on the timeline of a performance frame.
+    pub fn timeline(&self, frame: u64) -> u64 {
+        self.lap.map_or(frame, |lap| lap.timeline(frame))
+    }
+}
 impl Turn {
     fn of(e: &Launch, slot: usize, clip: Arc<Region>) -> Self {
         Self {
@@ -64,14 +70,12 @@ impl Live {
             map: &ground.map,
             lap: ground.lap,
             quantum: base.launch_quantum(),
-            follow: base.tracks.get(track).map_or(0, |t| t.lane.follow),
+            follow: sweeps::follow_of(base, track),
         }
     }
     /// A clip begins, or a track lets go of one.
     pub(super) fn turn_to(&mut self, e: &Launch) {
-        let count = self.turns.len().max(e.track + 1);
-        self.turns.resize_with(count, || None);
-        let old = self.turns[e.track].take();
+        let old = self.turns.remove(&e.track);
         let (Some(slot), Some(clip)) = (e.slot, e.clip.clone()) else {
             return;
         };
@@ -91,7 +95,7 @@ impl Live {
                 let ways = Self::ways(&self.ground, base, e.track);
                 now.due = ways.due_after(now.clip.cue(), &now.motion, &mut now.wait, e.frame);
             }
-            self.turns[e.track] = Some(now);
+            self.turns.insert(e.track, now);
             return;
         }
         // The same sound under another number: the clip went to another slot.
@@ -105,7 +109,7 @@ impl Live {
             let ways = Self::ways(&self.ground, base, e.track);
             t.due = ways.due(t.clip.cue(), &t.motion, t.wait);
         }
-        self.turns[e.track] = Some(t);
+        self.turns.insert(e.track, t);
     }
     /// The time that this playback runs in.
     pub(super) fn ground_on(&mut self, play: &Playback) {
@@ -122,12 +126,12 @@ impl Live {
     /// Tracks got new slots, and what plays there goes on with them.
     pub(super) fn turn_with(&mut self, tracks: Vec<usize>, at: u64) {
         let Some(base) = &self.base else { return };
+        let mut others = vec![];
         for i in tracks {
-            let Some(Some(t)) = self.turns.get_mut(i) else {
+            let Some(t) = self.turns.get_mut(&i) else {
                 continue;
             };
-            let lane = base.tracks.get(i).map(|t| &t.lane);
-            let Some(clip) = lane.and_then(|l| l.launched(t.slot)) else {
+            let Some(clip) = sweeps::played(base, i, t.slot) else {
                 continue;
             };
             let motion = Motion::new(&clip, 120);
@@ -137,19 +141,25 @@ impl Live {
                 continue;
             }
             let same = t.clip.cue() == clip.cue() && t.wait.passed > 0;
-            t.clip = Arc::new(clip.into_owned());
+            t.clip = Arc::new(clip);
             if !(same && t.due.is_some_and(|due| due > at)) {
                 let ways = Self::ways(&self.ground, base, i);
                 let at = at.max(t.wait.at);
                 t.due = ways.due_after(t.clip.cue(), &t.motion, &mut t.wait, at);
             }
+            if let Some(rail) = Rail::numbered(i) {
+                let began = (t.wait.at, t.wait.from);
+                others.push((rail, at.max(t.wait.at), t.clip.clone(), t.motion, began));
+            }
+        }
+        for (rail, from, clip, motion, began) in others {
+            self.leave_with(rail, from, &clip, motion, began);
         }
     }
     /// Next actions whose time has come, but let their clip go on.
     pub(super) fn turn_on(&mut self) {
         let Some(base) = &self.base else { return };
-        for (i, t) in self.turns.iter_mut().enumerate() {
-            let Some(t) = t else { continue };
+        for (&i, t) in &mut self.turns {
             // A chance may have been missed more than once while nothing was
             // drawn, but not forever.
             for _ in 0..64 {
@@ -169,7 +179,7 @@ impl Live {
 
     fn turn(&self, track: usize) -> Option<&Turn> {
         self.progress(track)?;
-        self.turns.get(track)?.as_ref()
+        self.turns.get(&track)
     }
     /// The round that is heard on a track, and the last one before something
     /// follows, if that counts them. None where nothing goes round.
@@ -196,6 +206,7 @@ impl Live {
     /// Whether what ends a clip is the next action that its rounds lead to. The
     /// engine tells of that a moment ahead, and the last round is still heard.
     fn counted_out(&self, track: usize, slot: usize) -> bool {
+        let track = self.seat(track, slot);
         let due = self.turn(track).and_then(|t| t.due);
         self.state(track, slot) == Now::Stopping
             && due.is_some()
@@ -204,6 +215,7 @@ impl Live {
     /// Quarter notes until what is announced for a slot happens: it begins,
     /// ends, or starts to record.
     pub fn until(&self, track: usize, slot: usize) -> Option<f64> {
+        let track = self.seat(track, slot);
         let at = match self.state(track, slot) {
             _ if self.counted_out(track, slot) => return None,
             Now::Armed => self.take.as_ref()?.start,
@@ -217,10 +229,13 @@ impl Live {
         Some(quarters(&g.map, g.lap, self.now, at.max(self.now)))
     }
     /// The slot that a track is on: the one that plays, or else the one that
-    /// waits or records.
+    /// waits or records. Music comes before automation.
     pub fn column(&self, track: usize) -> Option<usize> {
-        let plays = self.sounding(track).filter(|_| self.progress(track).is_some());
-        let waits = || self.waiting(track).and_then(|e| e.slot);
+        let row = sweeps::beside(track);
+        let own = |i: usize| self.sounding(i).filter(|_| self.progress(i).is_some());
+        let plays = own(track).or_else(|| own(row));
+        let next = |i: usize| self.waiting(i).and_then(|e| e.slot);
+        let waits = || next(track).or_else(|| next(row));
         let take = || {
             let take = self.take.as_ref();
             take.and_then(|t| t.slots().find(|s| s.0 == track))
@@ -256,7 +271,7 @@ impl Live {
             None if self.state(track, slot) != Now::Playing && !self.counted_out(track, slot) => {
                 return None;
             }
-            None => self.count(track)?,
+            None => self.count(self.seat(track, slot))?,
         };
         Some(match c.of {
             Some(of) => [
@@ -275,6 +290,7 @@ impl Live {
                 None => format!("Records round {}", c.round),
             });
         }
+        let track = self.seat(track, slot);
         let (word, at) = match self.state(track, slot) {
             Now::Armed => ("Records from", self.take.as_ref()?.start),
             Now::Queued => ("Starts at", self.waiting(track)?.frame),
@@ -301,9 +317,13 @@ impl Live {
             _ => format!("{word} bar {bar}, beat {beat}"),
         })
     }
-    /// The first of these tracks that has something to say about a scene.
-    pub fn read_first(&self, tracks: std::ops::Range<usize>, slot: usize) -> Option<String> {
-        tracks.into_iter().find_map(|i| self.read_out(i, slot))
+    /// The first of these rows that has something to say about a scene.
+    pub fn read_first(
+        &self,
+        rows: impl IntoIterator<Item = usize>,
+        slot: usize,
+    ) -> Option<String> {
+        rows.into_iter().find_map(|i| self.read_out(i, slot))
     }
     /// The same as part of a sentence, for the status line.
     pub fn told_fully(&self, track: usize, slot: usize) -> Option<String> {

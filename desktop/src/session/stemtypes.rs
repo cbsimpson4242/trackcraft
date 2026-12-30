@@ -112,7 +112,7 @@ impl Types {
         match owner {
             Owner::Track(i) => self.tracks.get(i)?.as_ref(),
             Owner::Bus(id) => self.buses.get(s.routing.index(id)?)?.as_ref(),
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         }
     }
 }
@@ -250,7 +250,7 @@ impl Session {
                 Some(f) => f.stem.as_ref(),
                 None => self.routing.bus(id)?.stem.as_ref(),
             },
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         }
     }
     /// Mark a track or a folder.

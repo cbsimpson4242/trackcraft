@@ -150,6 +150,7 @@ impl Studio {
         }
         match hit.action {
             Grid(Slot::Cell(..) | Slot::Play(..) | Slot::Scene(_) | Slot::Group(..)) => true,
+            Grid(Slot::Rail(..)) => true,
             Device(device::Part::Handle(_)) => true,
             Roll(roll::Part::Keys | roll::Part::TimeBar | roll::Part::PitchBar)
             | Wave(clip::Part::Bar)
@@ -215,6 +216,16 @@ impl Studio {
                 }
                 false => Held::Slot(part),
             },
+            Grid(part @ Slot::Rail(id, j)) => {
+                let i = session::launcher::sweeps::Rail::Bus(id).number();
+                match self.slot_gates(i, j) {
+                    true => {
+                        self.slot_press(i, j, true)?;
+                        Held::Gate(i, j)
+                    }
+                    false => Held::Slot(part),
+                }
+            }
             Device(device::Part::Handle(i)) => {
                 let base = self.now.clone();
                 let point = self.point_take(i, s.at)?;
@@ -600,8 +611,8 @@ impl Studio {
 
     /// Whether a slot plays for as long as it is held.
     fn slot_gates(&self, i: usize, j: usize) -> bool {
-        let slot = self.now.session.tracks.get(i).and_then(|t| t.lane.slot(j));
-        slot.is_some_and(|c| c.cue().mode == session::launcher::Mode::Gate)
+        let cue = self.cue_at(i, j);
+        cue.is_some_and(|c| c.mode == session::launcher::Mode::Gate)
     }
     /// A finger leaves its slot. Beside other fingers it scrolls, and they do.
     fn grip_carry(&mut self, n: usize, mut g: Grip, part: Slot) -> Result<()> {

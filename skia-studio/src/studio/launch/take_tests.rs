@@ -280,7 +280,7 @@ fn a_slot_is_comped_with_the_keyboard_while_it_plays() -> Result<()> {
     while r.state(1, 1) != Now::Playing {
         r.run(r.played + 1)?;
     }
-    let at = r.app.live.heard[1].frame;
+    let at = r.app.live.heard[&1].frame;
     press(&mut r, "V")?;
     r.run(at + 24_500)?;
     press(&mut r, "X")?;

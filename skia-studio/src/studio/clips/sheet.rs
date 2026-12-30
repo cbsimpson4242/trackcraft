@@ -620,6 +620,7 @@ impl Studio {
             .map_or(self.cursor, |c| c.start);
         let mut front = 0;
         let mut laid = None;
+        let named = self.names_clips();
         let map = self.now.session.sections();
         self.midi_apply(status, |s, i| match place {
             Some(p) => {
@@ -640,7 +641,11 @@ impl Studio {
                 if !notes.is_empty() {
                     let beat = session::tempo::beat(&map, start as f64);
                     let end = session::tempo::frame(&map, beat + f64::from(bars) * 4.);
-                    laid = Some(s.lay_notes(i, start, end, notes)?);
+                    let clip = s.lay_notes(i, start, end, notes)?;
+                    if named {
+                        s.name_new(&[(i, Place::Clip(clip))]);
+                    }
+                    laid = Some(clip);
                 }
                 Ok(())
             }
@@ -685,6 +690,7 @@ impl Studio {
         let seed = self.fresh_seed();
         let frame = |tick: f64| session::tempo::frame(&map, tick / session::PPQ as f64);
         let mut selected = self.now.clip;
+        let named = self.names_clips();
         self.midi_apply(&edit.label.clone(), |s, i| {
             for ((track, clip), (gone, new)) in linked_once(s, jobs)? {
                 let place = Place::Clip(clip);
@@ -700,7 +706,15 @@ impl Studio {
                 let to = from + size;
                 let (here, rest) = open.into_iter().partition(|n| (from..to).contains(&n.tick));
                 open = rest;
+                let count = |s: &Session| {
+                    let clips = s.tracks[i].lane.clips.iter();
+                    clips.filter(|c| !c.is_blank()).count()
+                };
+                let before = count(s);
                 selected = fill_gap(s, i, here, (from, to), &frame)?;
+                if named && count(s) > before {
+                    s.name_new(&[(i, Place::Clip(selected))]);
+                }
             }
             Ok(())
         })?;

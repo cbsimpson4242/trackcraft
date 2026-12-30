@@ -37,12 +37,15 @@ mod adopt;
 mod carry;
 mod edit;
 mod laid;
+mod patterns;
 mod room;
 mod rounds;
 pub use carry::Carry;
 pub use edit::*;
 pub(super) use laid::apart;
 pub use laid::Struck;
+#[allow(unused_imports)] // Classic has no list of them.
+pub use patterns::{Pattern, Spot};
 pub use room::OWN_BARS;
 pub(crate) use rounds::Cycle;
 

@@ -23,15 +23,16 @@ pub(super) fn nest(d: &mut Draw<'_>, v: &View<'_>, inside: u16, x: f32, y: f32, 
     shown as f32 * STEP_IN
 }
 /// What the tracks of a folder do, in words.
-fn doing(v: &View<'_>, tracks: Range<usize>) -> (String, bool) {
+fn doing(v: &View<'_>, tracks: Range<usize>, row: usize) -> (String, bool) {
     let live = v.live;
     let all = tracks.len();
-    let playing = tracks
-        .clone()
-        .filter(|i| live.sounding(*i).is_some())
-        .count();
-    let owned = tracks.clone().any(|i| live.owns(i));
-    let waits = tracks.clone().any(|i| live.queued(i));
+    let sounds = |i: &usize| live.sounding(*i).is_some();
+    let playing = tracks.clone().filter(sounds).count();
+    let owned = tracks.clone().any(|i| live.holds(i)) || live.owns(row);
+    let waits = tracks.clone().any(|i| live.waits(i)) || live.queued(row);
+    if playing == 0 && sounds(&row) {
+        return ("Automation".into(), true);
+    }
     match (all, playing) {
         (0, _) => ("Empty".into(), false),
         (_, 0) if waits => ("Starting".into(), false),
@@ -64,8 +65,9 @@ pub(super) fn label(
     put(d, part, x, y, w, h);
     let cy = y + h / 2.;
     let tracks = v.session.folder_tracks(f.id);
-    let owned = tracks.clone().any(|i| live.owns(i));
-    let waits = tracks.clone().any(|i| live.queued(i));
+    let row = Rail::Bus(f.bus).number();
+    let owned = tracks.clone().any(|i| live.holds(i)) || live.owns(row);
+    let waits = tracks.clone().any(|i| live.waits(i)) || live.queued(row);
     let mut kx = x + w - 3.;
     for (part, enabled) in [
         (Part::GroupBack(f.id), owned),
@@ -102,7 +104,7 @@ pub(super) fn label(
     let ink = if tracks.is_empty() { DIM } else { TEXT };
     d.bold(x + 24., ny, 11., &name, ink);
     if two {
-        let (text, sounds) = doing(v, tracks);
+        let (text, sounds) = doing(v, tracks, row);
         let text = fit(d, &text, 9., room);
         let ink = match (sounds, on) {
             (true, false) => HOT,
@@ -124,11 +126,10 @@ pub(super) fn scene(
     let (s, live) = (v.session, v.live);
     let part = Part::Group(f.id, j);
     let tracks = s.folder_tracks(f.id);
-    let filled: Vec<usize> = tracks
-        .clone()
-        .filter(|i| s.tracks[*i].lane.slot(j).is_some())
-        .collect();
-    let now = live.state_of(tracks, j);
+    let bus = s.sweep(Rail::Bus(f.bus), j).filter(|_| f.bus != 0);
+    let mut filled: Vec<usize> = tracks.clone().filter(|i| !s.slot_free(*i, j)).collect();
+    filled.extend(bus.map(|_| Rail::Bus(f.bus).number()));
+    let now = live.state_of(numbers(s, Some(f.id)), j);
     let hot = warm(v, part);
     let bounds = d.snap(x, y, w, h);
     let (sx, sy, sw, sh) = bounds;
@@ -185,14 +186,26 @@ pub(super) fn scene(
             Some([long, _]) => [format!("{word} {long}"), long],
             None => [word, short],
         };
-        say(d, &texts, x + 21., cy, w - 26., ink);
+        // The folder's own automation is told apart from the clips.
+        let own = match bus {
+            Some(_) if w > 60. => sweeps::sign(d, x + 21., cy, ink),
+            _ => 0.,
+        };
+        say(d, &texts, x + 21. + own, cy, w - 26. - own, ink);
         if tall && !filled.is_empty() {
             // One mark for every clip, in the colour that it has below.
             let room = w - 12.;
             let each = (room / n as f32).min(DOT + 3.);
             for (k, i) in filled.iter().enumerate() {
-                let clip = s.tracks[*i].lane.slot(j);
-                let c = hue_of(v, clip.map_or(0, |c| c.cue().color), *i);
+                let rail = Rail::numbered(*i).unwrap_or(Rail::Track(*i));
+                let c = match (rail, s.sweep(rail, j)) {
+                    (_, Some(x)) => sweeps::hue_in(v, rail, x),
+                    (Rail::Track(i), None) => {
+                        let clip = s.tracks[i].lane.slot(j);
+                        hue_of(v, clip.map_or(0, |c| c.cue().color), i)
+                    }
+                    (rail, None) => sweeps::tint(v, rail),
+                };
                 let at = d.snap(
                     x + 6. + k as f32 * each,
                     y + h - 8.,
@@ -225,8 +238,14 @@ pub(super) fn describe(v: &View<'_>, part: Part) -> String {
     let name = &f.name;
     match part {
         Part::Group(_, j) => {
-            let own = &v.session.tracks[v.session.folder_tracks(id)];
-            if own.iter().all(|t| t.lane.slot(j).is_none()) {
+            let s = v.session;
+            let own = s.sweep(Rail::Bus(f.bus), j).filter(|_| f.bus != 0);
+            let empty = s.folder_tracks(id).all(|i| s.slot_free(i, j));
+            if let (Some(x), true) = (own, empty) {
+                let does = sweeps::told(v, (Rail::Bus(f.bus), j), x);
+                return format!("Scene {}, {name}: {does}", j + 1);
+            }
+            if empty {
                 return format!("{name} has no clip in scene {}", j + 1);
             }
             let to = "drag to the ruler or a track to write it there";

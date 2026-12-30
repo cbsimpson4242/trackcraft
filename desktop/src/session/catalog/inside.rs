@@ -131,7 +131,7 @@ impl Session {
                 Row::Track(i) => {
                     let l = &self.tracks[i].lane;
                     let clips = l.clips.iter().filter(|c| !c.is_blank()).count();
-                    let slots = l.slots.iter().flatten().flatten().count();
+                    let slots = l.slots.iter().flatten().flatten().count() + l.swept().count();
                     let first = l.clips.iter().filter(|c| !c.is_blank());
                     let from = first.clone().map(|c| c.start).min().unwrap_or(0);
                     let end = first.map(|c| c.start.saturating_add(c.len)).max();
@@ -178,7 +178,8 @@ impl Session {
         }
         for j in 0..self.scene_count() {
             let filled = |t: &&Track| t.lane.slot(j).is_some();
-            let count = self.tracks.iter().filter(filled).count();
+            let swept = self.rails().filter(|r| self.sweep(*r, j).is_some());
+            let count = self.tracks.iter().filter(filled).count() + swept.count();
             if count == 0 {
                 continue;
             }

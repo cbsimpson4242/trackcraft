@@ -1194,6 +1194,9 @@ impl Studio {
             self.status = "Nothing was recorded in this time".into();
             return Ok(());
         }
+        if self.names_clips() {
+            clips::patterns::name_fresh(s, &self.now.session, &clips);
+        }
         s.check_whole()?;
         let whole = self.span >= self.now.session.end();
         if let Some(&(i, j)) = clips.first() {
@@ -1346,6 +1349,7 @@ impl Studio {
         ensure!(start + long <= MAX_FRAMES, "At timeline limit");
         let mut hit = (0, 0);
         let like = self.usual_piece(Kind::Instrument).ok().flatten();
+        let old = self.names_clips().then(|| self.now.session.clone());
         self.arrange_change("Capture what was played", |s| {
             let i = match track {
                 Some(i) => i,
@@ -1373,6 +1377,9 @@ impl Studio {
             controls(&mut s.tracks[i], std::slice::from_ref(&shot));
             let j = s.lay_passes(i, &[shot])?;
             hit = (i, j.first().copied().unwrap_or(0));
+            if let Some(old) = &old {
+                clips::patterns::name_fresh(s, old, &[hit]);
+            }
             Ok(())
         })?;
         (self.now.track, self.now.clip) = hit;

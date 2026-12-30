@@ -695,6 +695,7 @@ pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner
             trial.globals == new.globals && trial.routing.master == new.routing.master
         }
         Owner::Bus(_) => trial.routing == new.routing,
+        Owner::Slot(..) => false,
     };
     same.then_some((owner, param))
 }

@@ -675,6 +675,10 @@ impl Studio {
         if *param == Param::Tempo {
             return self.tempo_now();
         }
+        // An automation clip of the launcher comes before the lane.
+        if let Some(v) = self.live.covered(owner, param) {
+            return Some(v);
+        }
         let s = &self.now.session;
         let curve = auto::points(s, owner, param).filter(|p| !p.is_empty());
         let curve = curve.filter(|_| s.reads(owner, param));

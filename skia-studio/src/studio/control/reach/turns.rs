@@ -8,14 +8,16 @@ impl Reach<'_> {
         let live = &self.a.live;
         let number = |n: Option<u64>| n.map_or(Value::None, |n| (n as usize).into());
         let taken = live.taken(i, j);
-        let count = || match live.sounding(i) == Some(j) {
-            true => live.count(i),
+        // Music and automation of a track go round by themselves.
+        let row = live.seat(i, j);
+        let count = || match live.sounding(row) == Some(j) {
+            true => live.count(row),
             false => taken.map(|t| t.0),
         };
         match what {
             Turn::Progress if taken.is_some() => taken.map_or(Value::None, |t| t.1.into()),
-            Turn::Progress if live.sounding(i) == Some(j) => {
-                live.part(i).map_or(Value::None, Value::from)
+            Turn::Progress if live.sounding(row) == Some(j) => {
+                live.part(row).map_or(Value::None, Value::from)
             }
             Turn::Progress => Value::None,
             Turn::Round => number(count().map(|c| c.round)),

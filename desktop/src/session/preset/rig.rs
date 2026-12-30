@@ -374,6 +374,7 @@ impl Session {
     pub fn rack(&self, site: impl Into<Site>, what: Which) -> Result<Rack> {
         let Site { owner, way } = site.into();
         let all = match owner.host() {
+            Owner::Slot(..) => anyhow::bail!("Select a track first"),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let t = self.tracks.get(i).context("Select a track first")?;
                 match way.path() {

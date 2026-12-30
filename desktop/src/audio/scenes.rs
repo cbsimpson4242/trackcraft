@@ -122,6 +122,7 @@ impl Graph {
         }
         let horizon = self.now + self.delay() + BLOCK as u64;
         let (scenes, sources) = (&mut self.scenes, &mut self.sources);
+        let movers = &mut self.movers;
         while let Some(run) = scenes.running.take() {
             let Some(due) = run.due.filter(|due| *due < horizon) else {
                 scenes.running = Some(run);
@@ -131,7 +132,10 @@ impl Graph {
                 return;
             };
             scenes.filled.clear();
-            let holds = |j: &usize| sources.iter().any(|s| s.deck.mode(*j).is_some());
+            let holds = |j: &usize| {
+                sources.iter().any(|s| s.deck.mode(*j).is_some())
+                    || movers.iter().any(|m| m.deck.mode(*j).is_some())
+            };
             scenes.filled.extend((0..MAX_SCENES).filter(holds));
             let seed = &mut scenes.seed;
             let slot = match then.from(run.scene, &scenes.filled, |n| draw(seed, n)) {
@@ -143,7 +147,8 @@ impl Graph {
                 Goal::Stop => None,
                 Goal::Scene(j) => Some(j),
             };
-            for deck in sources.iter_mut().map(|s| &mut s.deck) {
+            let silent = movers.iter_mut().map(|m| &mut m.deck);
+            for deck in sources.iter_mut().map(|s| &mut s.deck).chain(silent) {
                 let there = match slot {
                     Some(j) => deck.mode(j).is_some(),
                     None => deck.launched(),

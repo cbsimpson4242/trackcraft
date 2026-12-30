@@ -405,7 +405,10 @@ impl Studio {
                     "point {} of {}, {}, {}",
                     i + 1,
                     p.points.len(),
-                    say::frame(own, *t),
+                    match &p.whole {
+                        Some(w) => say::place(w.map.spell(*t)),
+                        None => say::frame(own, *t),
+                    },
                     say::value(&p.show(p.points[i].value))
                 ),
                 Err(_) => String::new(),

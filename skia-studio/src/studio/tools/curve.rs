@@ -33,7 +33,7 @@ impl Studio {
         self.envelope.focus = Some(Control::Graph);
         self.curve_param()
             .context("Add a curve first. Press A to choose a parameter")?;
-        self.finish_write();
+        self.curve_hands_off();
         let spot = self.curve_spot(hit, x, y);
         let all = self.curve_points();
         let mut s = Stroke {
@@ -127,7 +127,7 @@ impl Studio {
         match s.second && a < b {
             true => {
                 let around = (a.saturating_sub(1), b + 1);
-                self.now.session.step_lines(around, self.snap_step())
+                self.curve_lines(around)
             }
             false => vec![s.to.0],
         }
@@ -169,6 +169,10 @@ impl Studio {
         };
         let (a, b) = (s.from.0.min(s.to.0), s.from.0.max(s.to.0));
         self.curve_let_go(s);
+        if tool == Tool::Time && self.curve_slot().is_some() {
+            // The arrangement has another time.
+            return Ok(());
+        }
         if tool == Tool::Time {
             let song = self.curve_owner() == Owner::PROJECT;
             self.arrange.range = (a < b).then_some((a, b));
@@ -185,7 +189,7 @@ impl Studio {
         Ok(())
     }
     pub(in crate::studio) fn curve_use(&mut self, tool: Tool, second: bool) -> Result<()> {
-        let at = self.cursor.min(self.now.session.end());
+        let at = self.curve_cursor().min(self.curve_end());
         self.curve_param()
             .context("Add a curve first. Press A to choose a parameter")?;
         match tool {
@@ -212,6 +216,10 @@ impl Studio {
                 let (a, b) = (from.min(at), from.max(at));
                 let inside = self.curve_points().into_iter().map(|p| p.at);
                 self.envelope.selected = inside.filter(|t| (a..=b).contains(t)).collect();
+                if self.curve_slot().is_some() {
+                    self.curve_says();
+                    return Ok(());
+                }
                 self.arrange.range = Some((a, b));
                 let song = self.curve_owner() == Owner::PROJECT;
                 self.arrange.mark_on((!song).then(|| vec![self.now.track]));
@@ -225,15 +233,18 @@ impl Studio {
                 let range = self
                     .arrange
                     .range
+                    .filter(|_| self.curve_slot().is_none())
                     .or(ends)
                     .context("Mark some time first")?;
                 let mut next = points;
-                for at in self.now.session.step_lines(range, self.snap_step()) {
+                for at in self.curve_lines(range) {
                     auto::cut(&mut next, at);
                 }
                 self.curve_edit(None, next).map(|_| ())
             }
-            Tool::Eraser if second && self.arrange.range.is_some() => {
+            Tool::Eraser
+                if second && self.arrange.range.is_some() && self.curve_slot().is_none() =>
+            {
                 let (a, b) = self.arrange.range.unwrap_or_default();
                 let mut next = self.curve_points();
                 next.retain(|p| !(a..=b).contains(&p.at));

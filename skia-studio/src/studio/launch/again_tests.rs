@@ -42,7 +42,7 @@ fn keys() -> Result<Rig> {
 #[test]
 fn a_clip_starts_again_from_the_cursor_of_the_editor_that_shows_it() -> Result<()> {
     let mut r = keys()?;
-    let at = r.app.live.heard[2].frame;
+    let at = r.app.live.heard[&2].frame;
     r.run(at + 30_000)?;
     assert_eq!(why(&r, "launcher.again"), None);
     assert!(why(&r, "launcher.again-cursor").is_some(), "no editor is open");
@@ -53,13 +53,13 @@ fn a_clip_starts_again_from_the_cursor_of_the_editor_that_shows_it() -> Result<(
     r.app.midi.roll.cursor.0 = 2 * session::PPQ;
     run(&mut r, "launcher.again-cursor")?;
     r.run(at + 60_000)?;
-    let e = r.app.live.heard[2].clone();
+    let e = r.app.live.heard[&2].clone();
     assert_eq!((e.frame, e.from), (at + 48_000, 48_000));
     // At once, and from the beginning.
     run(&mut r, "launcher.again-now")?;
     let asked = r.played;
     r.run(at + 90_000)?;
-    let e = r.app.live.heard[2].clone();
+    let e = r.app.live.heard[&2].clone();
     assert_eq!(e.from, 0);
     assert!(e.frame >= asked && e.frame < asked + 12_000, "{}", e.frame);
     assert_eq!(r.app.live.count(2).unwrap().round, 1);
@@ -88,7 +88,7 @@ fn the_audio_editor_has_a_cursor_to_start_from_too() -> Result<()> {
     r.app.wave.cursor = 31_000.;
     run(&mut r, "launcher.again-cursor")?;
     r.run(100_000)?;
-    let e = r.app.live.heard[0].clone();
+    let e = r.app.live.heard[&0].clone();
     assert_eq!((e.frame % 24_000, e.from), (0, 31_000));
     let n = e.frame + 5_000;
     assert_eq!(r.at(n), mark(36_000));
@@ -106,7 +106,7 @@ fn edits_wait_for_the_next_round_where_that_is_set() -> Result<()> {
     let mut r = Rig::new(app)?;
     r.key(Key::Enter(false))?;
     r.run(80_000)?;
-    let at = r.app.live.heard[0].frame;
+    let at = r.app.live.heard[&0].frame;
     let chip = |r: &Rig| {
         let all = r.app.grid_chips();
         let c = all.into_iter().find(|c| c.knob == Knob::Edits).unwrap();

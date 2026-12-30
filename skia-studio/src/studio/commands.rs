@@ -1010,7 +1010,7 @@ fn bounces(r: &mut Rows) {
         .when(Studio::stems_refusal);
     r.add("stems.cancel", &[], "Cancel splitting", "Stop the split that is under way, and those that wait for it. Nothing changes", Call(Studio::split_cancel))
         .when(|a| (!a.splitting()).then_some("Nothing is being split"));
-    r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Write what leaves the master to a file while the transport runs, or stop doing it", Call(Studio::master_toggle));
+    r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Begin or end a recording of what leaves the master, whether or not the transport runs", Call(Studio::master_toggle));
     r.add("master.add", &["Ctrl+Alt+Shift+A"], "Add recording of the master", "Put the last recording of the master on a new muted track", Call(Studio::master_add))
         .when(Studio::master_add_refusal);
     r.add("master.begin", &[], "Recordings of the master begin", "With the transport, or with the first sound that is heard", Call(Studio::master_begin));
@@ -1697,8 +1697,8 @@ fn launcher(r: &mut Rows) {
     r.section("Clip launcher: move", here, 0);
     r.add("launcher.previous", &["Left"], "Previous scene", "Choose the scene to the left, or the setting if one has the focus", G(Clips::Move(-1, 0))).loose(SHIFT);
     r.add("launcher.next", &["Right"], "Next scene", "Choose the scene to the right, or the setting if one has the focus", G(Clips::Move(1, 0))).loose(SHIFT);
-    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the row above, which is a track or a folder. Whole scenes come before the first one", G(Clips::Move(0, -1))).loose(SHIFT);
-    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the row below, which is a track or a folder", G(Clips::Move(0, 1))).loose(SHIFT);
+    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the row above, which is a track, a folder or a bus. Whole scenes come before the first one", G(Clips::Move(0, -1))).loose(SHIFT);
+    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the row below, which is a track, a folder or a bus", G(Clips::Move(0, 1))).loose(SHIFT);
     r.add("launcher.page-up", &["Page Up"], "Launcher tracks up", "Move up by as many tracks as are in view", G(Clips::Page(0, -1)));
     r.add("launcher.page-down", &["Page Down"], "Launcher tracks down", "Move down by as many tracks as are in view", G(Clips::Page(0, 1)));
     r.add("launcher.page-left", &["Shift+Page Up"], "Scenes left", "Move left by as many scenes as are in view", G(Clips::Page(-1, 0)));
@@ -1720,11 +1720,12 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.arm", &["A"], "Arm track for slots", "Let empty slots of this track record", G(Clips::Arm)).loose(SHIFT);
     r.add("launcher.record", &["T"], "Record into slots", "Record into this scene, or the next free slot, on every armed track. Again to finish", G(Clips::Record(false)));
     r.add("launcher.record-take", &["Shift+T"], "Record another take", "Record over the clips of this scene on every armed track. The old takes stay", G(Clips::Record(true)));
-    r.add("launcher.mark", &["J"], "Mark round or take", "Say how good the round is that is being recorded, or the take that plays in this slot. After three marks there is none", Run::Call(|a| a.take_mark(1)))
+    r.add("launcher.mark", &["J"], "Mark round or take", "Say how good the round being recorded is, or the take that plays here. After three marks there is none", Run::Call(|a| a.take_mark(1)))
         .when(|a| a.mark_refusal());
     r.add("launcher.best", &[], "Use best take in slot", "Let the take with the most marks play in this slot", Run::Call(Studio::take_best))
         .when(|a| a.slot_lanes_refusal());
-    r.add("launcher.takes", &["V"], "Takes of this slot", "Show the takes of this slot in lanes below the grid and give them the keys, or hide them", Run::Call(Studio::slot_lanes_toggle));
+    r.add("launcher.takes", &["V"], "Takes of this slot", "Show the takes of this slot in lanes below the grid and give them the keys, or hide them", Run::Call(Studio::slot_lanes_toggle))
+        .when(|a| a.knob_refusal(launch::Knob::Comp));
     r.add("launcher.overdub", &["O"], "Overdub notes", "Add the notes you play to the note clip that is playing, or stop adding", G(Clips::Overdub)).loose(SHIFT);
 
     r.section("Clip launcher: edit", here, 0);
@@ -1737,6 +1738,10 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.carry-right", &["Alt+Right"], "Move slot or scene right", "Move the clip or the scene one place to the right", G(Clips::Carry(1, 0))).loose(SHIFT);
     r.add("launcher.carry-up", &["Alt+Up"], "Move slot up", "Move the clip to the track above", G(Clips::Carry(0, -1))).loose(SHIFT);
     r.add("launcher.carry-down", &["Alt+Down"], "Move slot down", "Move the clip to the track below", G(Clips::Carry(0, 1))).loose(SHIFT);
+    r.add("launcher.automation", &[], "Automation of this slot", "Show the automation clip of this slot, or put a new one into an empty slot of a track, folder or bus", Run::Call(Studio::sweep_open))
+        .when(|a| a.sweep_refusal());
+    r.add("launcher.alone", &[], "Launch a folder's automation alone", "Launch the automation clip in this scene of a folder without the clips of its tracks", Run::Call(Studio::sweep_alone))
+        .when(|a| a.alone_refusal());
     r.add("launcher.insert", &["Insert"], "Insert scene here", "Add an empty scene before the chosen one", G(Clips::Insert(false)));
     r.add("launcher.append", &["Shift+Insert"], "Add scene at the end", "Add an empty scene after the last one", G(Clips::Insert(true)));
     r.add("launcher.name", &["N"], "Name clip or scene", "Type a name for the clip in this slot, or for the scene", G(Clips::Name)).loose(SHIFT);
@@ -1768,7 +1773,7 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 24] = [
+const KNOBS: [Setting; 25] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
@@ -1787,6 +1792,7 @@ const KNOBS: [Setting; 24] = [
     ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene follow action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
     ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene follow action", "How many bars this scene plays before what follows"),
     ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
+    ("launcher.set.ending", Some("launcher.set.ending.lower"), Knob::Ending, "After an automation clip", "What an automation clip leaves behind: its settings on their lanes, at the last value, or as they were before"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),
     ("launcher.set.record-for", Some("launcher.set.record-for.lower"), Knob::TakeBars, "Slot recording length", "Length of a recording. An open end stops on the next launch"),
     ("launcher.set.rounds", Some("launcher.set.rounds.lower"), Knob::Rounds, "Rounds of a slot recording", "How often a recording goes round. Every round is kept as a take"),
@@ -1809,7 +1815,7 @@ fn curve(r: &mut Rows) {
     r.add("automation.none", &["Esc"], "Select no points", "Clear the selection, close the key list and leave the controls", C(Curves::Escape)).loose(ANY);
     r.add("automation.next", &["Page Down"], "Next curve", "Show the next curve of this track, clip or bus", C(Curves::Lane(1))).loose(SHIFT_ALT);
     r.add("automation.previous", &["Page Up"], "Previous curve", "Show the curve before", C(Curves::Lane(-1))).loose(SHIFT_ALT);
-    r.add("automation.owner-next", &["Ctrl+Page Down"], "Curves of the next owner", "Go from the track to its selected clip, and on to the buses", C(Curves::Owner(1))).loose(SHIFT_ALT);
+    r.add("automation.owner-next", &["Ctrl+Page Down"], "Curves of the next owner", "Go from the track to its selected clip, to the slot of the launcher and on to the buses", C(Curves::Owner(1))).loose(SHIFT_ALT);
     r.add("automation.owner-previous", &["Ctrl+Page Up"], "Curves of the previous owner", "Go through the track, its selected clip and the buses the other way", C(Curves::Owner(-1))).loose(SHIFT_ALT);
     r.add("automation.focus-next", &["Tab"], "Next automation control", "Go through the controls of this page. Enter raises, Shift+Enter lowers", C(Curves::Focus(1)));
     r.add("automation.focus-previous", &["Shift+Tab"], "Previous automation control", "Go through the controls of this page the other way", C(Curves::Focus(-1)));
@@ -3302,6 +3308,8 @@ fn action_of(a: Action) -> Option<usize> {
         Grid(Spot::Stop(_)) => Some(Clips::Stop(false)),
         Grid(Spot::GroupStop(_)) => Some(Clips::Stop(false)),
         Grid(Spot::GroupBack(_)) => Some(Clips::Back(false)),
+        Grid(Spot::RailStop(_)) => Some(Clips::Stop(false)),
+        Grid(Spot::RailBack(_)) => Some(Clips::Back(false)),
         Grid(Spot::GroupFold(_)) => return registry().find("track.fold"),
         Grid(Spot::StopAll) => Some(Clips::Stop(true)),
         Grid(Spot::Back(_)) => Some(Clips::Back(false)),
@@ -3394,6 +3402,10 @@ fn knob_action(knob: Knob) -> Option<usize> {
         Knob::Overdub => Some(Clips::Overdub),
         Knob::Again => return registry().find("launcher.again"),
         Knob::Mark => return registry().find("launcher.mark"),
+        Knob::Automate | Knob::Curves => return registry().find("launcher.automation"),
+        Knob::Alone => return registry().find("launcher.alone"),
+        Knob::Pattern => return registry().find("launcher.pattern"),
+        Knob::Equal => return registry().find("launcher.same"),
         Knob::Comp => return registry().find("launcher.takes"),
         _ => None,
     };

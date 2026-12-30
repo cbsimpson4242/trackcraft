@@ -263,7 +263,7 @@ impl Studio {
                 let mut all = self.now.session.routing.buses.iter();
                 format!("bus/{}", all.position(|b| b.id == id)? + 1)
             }
-            Owner::Clip(..) => return None,
+            Owner::Clip(..) | Owner::Slot(..) => return None,
         };
         let all = self.addresses(owner);
         let found = all.iter().find(|x| x.1 == *param)?;
@@ -897,7 +897,7 @@ impl<'a> Reach<'a> {
             return;
         }
         let a = &mut *self.a;
-        let filled = a.now.session.tracks[i].lane.slot(j).is_some();
+        let filled = !a.now.session.slot_free(i, j);
         let done = match what {
             Cell::Launch if filled => a.launch(Some(i), Some(j)),
             Cell::Launch => Ok(()),
@@ -1133,13 +1133,12 @@ impl World for Reach<'_> {
             }
             Spot::CellName | Spot::CellColor => {
                 let (i, j) = self.cell(at)?;
-                let t = s.tracks.get(i);
-                let Some((t, c)) = t.and_then(|t| Some((t, t.lane.slot(j)?))) else {
+                let Some((t, cue)) = s.tracks.get(i).zip(a.cue_at(i, j)) else {
                     return Ok(Value::None);
                 };
                 match p.spot {
                     Spot::CellName => a.slot_name(i, j).into(),
-                    _ => show_color(match c.cue().color {
+                    _ => show_color(match cue.color {
                         0 => interchange::hue_rgb(t.lane.look.color, i),
                         n => interchange::hue_rgb(n, 0),
                     }),
@@ -1168,7 +1167,7 @@ impl World for Reach<'_> {
                 let rank = |p: &Pad| STATES.iter().position(|s| s == p);
                 all.max_by_key(rank).unwrap_or(Pad::Empty).name().into()
             }
-            Spot::ColumnBusy => a.live.owns(self.c.grid.0 + Self::nth(at, 0)?).into(),
+            Spot::ColumnBusy => a.live.holds(self.c.grid.0 + Self::nth(at, 0)?).into(),
             Spot::Drums => self.drum().is_some().into(),
             Spot::DrumFirst => (self.c.drums + 1).into(),
             Spot::DrumName => {
@@ -1628,7 +1627,7 @@ impl World for Reach<'_> {
                 self.c.settle(self.a);
             }
             Spot::GridStop => {
-                if (0..self.a.now.session.tracks.len()).any(|i| self.a.live.owns(i)) {
+                if self.a.live.owns_any() {
                     let done = self.a.halt(None);
                     self.say(done);
                 }
@@ -1639,7 +1638,7 @@ impl World for Reach<'_> {
             }
             Spot::ColumnStop => {
                 let i = self.c.grid.0 + Self::nth(at, 0)?;
-                if self.a.live.owns(i) {
+                if self.a.live.holds(i) {
                     let done = self.a.halt(Some(i));
                     self.say(done);
                 }

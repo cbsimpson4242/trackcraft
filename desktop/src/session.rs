@@ -349,6 +349,9 @@ pub struct Lane {
     /// What part of the music it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stem: Option<stemtypes::Type>,
+    /// Automation clips in its slots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sweeps: Vec<Option<launcher::Sweep>>,
 }
 
 pub struct Media {
@@ -514,6 +517,7 @@ impl Lane {
             strands: Default::default(),
             rig: None,
             stem: None,
+            sweeps: vec![],
         }
     }
 }
@@ -987,6 +991,7 @@ impl Session {
                         .iter()
                         .all(|&(x, y)| x <= MAX_FRAMES && (0.0..=2.).contains(&y))
                     && crate::audio::automation::valid(&lane.curves)
+                    && launcher::sweeps::valid(&lane.sweeps)
                     && lane.modulation.valid()
                     && lane.rig.as_ref().is_none_or(|r| r.valid())
                     && lane.strands.valid()

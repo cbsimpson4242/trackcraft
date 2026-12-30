@@ -2090,7 +2090,7 @@ impl Studio {
     fn carries(&self) -> bool {
         let clip = |d: &Drag| matches!(d.hit.action, Clip(..));
         let cell = self.live.grab.is_some_and(|g| {
-            g.moved && matches!(g.part, launch::Part::Cell(..) | launch::Part::Scene(_))
+            g.moved && matches!(g.part, launch::Part::Cell(..) | launch::Part::Rail(..) | launch::Part::Scene(_))
         });
         let inside = self.browser.inside.as_ref();
         let found = self.browser.carry.as_ref().is_some_and(|c| c.begun)

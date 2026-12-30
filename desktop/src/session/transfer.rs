@@ -363,6 +363,8 @@ impl Session {
                 lose(x);
             }
             b.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
+            let swept = launcher::sweeps::lists(&mut b.sweeps);
+            swept.for_each(|all| all.retain_mut(|c| follow_bus(&mut c.param, bus)));
         }
         // Tracks that others listen to need an identity nobody has.
         let mut ids: Vec<(u16, u16)> = vec![];
@@ -458,6 +460,8 @@ impl Session {
             // Patches and note effects listen to tracks, too.
             let there = |x| track(x).unwrap_or(if home { x } else { 0 });
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
+            let swept = launcher::sweeps::lists(&mut l.sweeps);
+            swept.for_each(|all| all.retain_mut(|c| follow_bus(&mut c.param, bus)));
             l.strands.rename(|p| follow_bus(p, bus));
             l.rename_carried(|p| follow_bus(p, bus));
             l.lanes_mut(&mut |l| {

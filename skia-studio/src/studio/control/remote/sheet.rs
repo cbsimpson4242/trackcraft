@@ -29,7 +29,8 @@ pub(in crate::studio) const SECTION: &str = "Remote controls";
 
 /// "Track: Bass, Volume" for a setting among those of many owners.
 fn full(s: &Session, owner: Owner, name: &str) -> String {
-    match owner {
+    match owner.host() {
+        Owner::Slot(..) => name.into(),
         Owner::Track(i) | Owner::Clip(i, _) => {
             let track = s.tracks.get(i).map_or("", |t| &t.lane.name);
             format!("{track}: {name}")

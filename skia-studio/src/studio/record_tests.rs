@@ -1511,7 +1511,7 @@ fn a_song_with_everything_is_recorded_saved_reopened_and_exported() -> Result<()
     r.cursor = 0;
     r.app.launch(None, Some(0))?;
     r.until(at(4.) + 4_096)?;
-    assert_eq!(r.live.heard[3].slot, Some(1), "{:?}", r.live.heard);
+    assert_eq!(r.live.heard[&3].slot, Some(1), "{:?}", r.live.heard);
     r.pause()?;
 
     // The metronome alone, on the lines of the map.

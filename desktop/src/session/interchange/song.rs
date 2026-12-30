@@ -2021,6 +2021,7 @@ impl Builder<'_> {
                 swing,
                 strands,
                 stem,
+                sweeps,
             } = &x.lane;
             if clean(name) == l.name {
                 l.name.clone_from(name);
@@ -2040,6 +2041,9 @@ impl Builder<'_> {
             l.record = *record;
             if strands.valid() {
                 l.strands.clone_from(strands);
+            }
+            if launcher::sweeps::valid(sweeps) {
+                l.sweeps.clone_from(sweeps);
             }
             l.feed = *feed;
             (l.group, l.follow, l.comp_group) = (*group, *follow, *comp_group);
@@ -2323,7 +2327,7 @@ impl Builder<'_> {
                 }
                 return Ok(());
             }
-            Owner::Clip(..) => return Ok(()),
+            Owner::Clip(..) | Owner::Slot(..) => return Ok(()),
         };
         // Curves of devices inside clips can be named now.
         let named = |c: &Curve| -> Option<Param> {
@@ -2628,6 +2632,9 @@ impl Builder<'_> {
                     let b = s.routing.buses.iter_mut().find(|b| b.id == *id);
                     if let (Some(own), Some(b)) = (own, b) {
                         b.stem = own.stem.clone().filter(|t| t.valid());
+                        if launcher::sweeps::valid(&own.sweeps) {
+                            b.sweeps.clone_from(&own.sweeps);
+                        }
                         if (b.pan - own.pan).abs() < 1e-6 {
                             b.pan = own.pan;
                         }

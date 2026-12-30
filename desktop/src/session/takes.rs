@@ -1303,6 +1303,8 @@ impl Session {
             let k = (t.takes.len() + k).checked_sub(ranges.len());
             t.choose(0, t.len, Some(k.context("Choose one of the takes")?))?;
         }
+        let swept = self.sweep(launcher::Rail::Track(track), slot).is_some();
+        ensure!(!swept, "This slot has an automation clip");
         let all: Vec<Option<Clip>> = {
             let lane = &t.lane;
             let old = |j: usize| lane.slot(j).cloned();

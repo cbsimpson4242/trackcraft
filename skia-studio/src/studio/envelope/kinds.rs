@@ -9,11 +9,23 @@ const PLACED: &str = "Everything is placed by the tempo's own curve, so nothing 
 const ON_TRACK: &str = "Curves are put together on the track. Choose it with Ctrl+Page Up";
 
 impl Studio {
-    /// A clip's curve becomes one of another kind. On a track, where all three
+    /// The curve of a clip becomes one of another kind. On a track, where all three
     /// have their place, another one is shown.
     pub(super) fn curve_kind_step(&mut self, d: i32) -> Result<()> {
         let owner = self.curve_owner();
         let param = self.curve_param().context("Add a curve first")?;
+        if let Owner::Slot(rail, j) = owner {
+            let next = self.now.session.next_sweep_kind((rail, j), &param, d)?;
+            self.curve_lane(|s| s.turn_sweep_kind((rail, j), &param, next).map(drop))?;
+            self.envelope.param = param.kind(next);
+            self.status = match next {
+                None => "While the clip plays, the curve takes the place of the lane's",
+                Some(Layer::Add) => "The curve moves the setting up and down while the clip plays",
+                Some(Layer::Scale) => "The curve takes the setting towards zero while the clip plays",
+            }
+            .into();
+            return Ok(());
+        }
         let Owner::Clip(i, j) = owner else {
             let next = self.curve_kind_near(owner, &param, d);
             let next = next.context("This setting has only one kind of curve")?;
@@ -54,6 +66,11 @@ impl Studio {
                 let why = "The clip has a curve of every kind that this setting takes";
                 next.err().map(|_| why)
             }
+            Owner::Slot(rail, j) => {
+                let next = self.now.session.next_sweep_kind((rail, j), &param, d);
+                let why = "The clip has a curve of every kind that this setting takes";
+                next.err().map(|_| why)
+            }
             owner => {
                 let near = self.curve_kind_near(owner, &param, d);
                 near.is_none()
@@ -64,14 +81,14 @@ impl Studio {
     pub(super) fn curve_flatten(&mut self, d: i32) -> Result<()> {
         let owner = self.curve_owner();
         let param = self.curve_param().context("Add a curve first")?;
-        ensure!(!matches!(owner, Owner::Clip(..)), ON_TRACK);
+        ensure!(owner.host() == owner, ON_TRACK);
         self.strand_flatten(owner, &param, d < 0)?;
         self.curve_select(param.kind(None));
         Ok(())
     }
     pub(super) fn curve_flatten_refusal(&self, d: i32) -> Option<&'static str> {
         let owner = self.curve_owner();
-        if matches!(owner, Owner::Clip(..)) {
+        if owner.host() != owner {
             return Some(ON_TRACK);
         }
         self.strand_flatten_refusal(owner, &self.curve_param()?, d < 0)

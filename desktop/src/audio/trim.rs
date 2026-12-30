@@ -118,7 +118,7 @@ impl Parts {
         let at = |owner: Owner| match owner {
             Owner::Track(i) => Some(i).filter(|i| *i < tracks),
             Owner::Bus(id) => s.routing.index(id).map(|k| tracks + k),
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         };
         if let Some(lent) = &s.routing.master.trims.lent {
             let mut types: Vec<Type> = lent.iter().map(|x| x.1.clone()).collect();

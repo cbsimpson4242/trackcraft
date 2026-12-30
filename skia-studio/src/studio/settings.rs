@@ -204,6 +204,8 @@ pub struct Settings {
     pub on_clip: OnClip,
     pub on_track: OnTrack,
     pub edits: Edits,
+    /// New clips get a name from their track, their kind and a count.
+    pub names: bool,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -276,6 +278,7 @@ impl Default for Settings {
             on_clip: Default::default(),
             on_track: Default::default(),
             edits: Default::default(),
+            names: true,
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -668,6 +671,7 @@ impl Studio {
             tool("Editing", "Double-click clip", s.on_clip.name(), false),
             tool("Editing", "Double-click track", s.on_track.name(), false),
             tool("Editing", "Playing slots", s.edits.name(), s.edits == Edits::Round),
+            tool("Editing", "Name new clips", on(s.names), s.names),
             tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
             tool("Editing", "Note length", ticks(&LENGTHS, s.length), false),
             tool("Editing", "Note velocity", s.velocity, false),
@@ -761,6 +765,7 @@ impl Studio {
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),
             (_, "Double-click track") => self.prefer(|s| s.on_track.step(d)),
             (_, "Playing slots") => self.prefer(|s| s.edits.step(d)),
+            (_, "Name new clips") => self.prefer(|s| s.names = !s.names),
             (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
             (_, "Note length") => {
                 self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))

@@ -1012,7 +1012,7 @@ impl<'a> Export<'a> {
                     Some(i) => &self.buses[i],
                     None => continue,
                 },
-                Owner::Clip(..) => continue,
+                Owner::Clip(..) | Owner::Slot(..) => continue,
             };
             let Some(target) = names.param(&param).map(String::from) else {
                 self.report.lost(format!(

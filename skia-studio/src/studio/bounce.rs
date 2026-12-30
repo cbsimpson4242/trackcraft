@@ -200,7 +200,8 @@ impl Studio {
         let slots = matches!(self.tab, Tab::Tools(4 | 9)) && panel;
         let filled = |t: &Track| t.lane.slot(self.live.slot).is_some();
         let here = self.now.session.tracks.get(self.now.track);
-        if slots && (self.live.head || here.is_some_and(filled)) {
+        let whole = self.live.head && self.live.bus.is_none();
+        if slots && (whole || !self.live.head && here.is_some_and(filled)) {
             From::Slots
         } else if self.arrange.on == On::Time && self.arrange.range.is_some() {
             From::Time
@@ -223,6 +224,9 @@ impl Studio {
     fn bounce_bus(&self) -> Option<Spot> {
         if let Some((_, bus)) = self.bounce_about() {
             return bus;
+        }
+        if self.tab == Tab::Tools(9) && self.live.head && !self.arrange.focus {
+            return self.live.bus.map(Spot::Bus);
         }
         if self.tab != Tab::Mixer || self.arrange.focus {
             return None;

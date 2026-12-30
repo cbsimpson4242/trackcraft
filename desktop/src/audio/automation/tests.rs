@@ -309,6 +309,7 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
             let keyed = match owner {
                 Owner::Track(i) | Owner::Clip(i, _) => i == 0,
                 Owner::Bus(id) => id == 1,
+                Owner::Slot(..) => false,
             };
             let idle = matches!(param, Param::Sidechain(_)) && !keyed;
             // So short a render only gets to the first steps of a sequence.

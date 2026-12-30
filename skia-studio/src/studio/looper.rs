@@ -165,8 +165,8 @@ impl Studio {
     }
     /// Record into a slot from the next launch point on.
     pub(super) fn take_begin(&mut self, i: usize, j: usize) -> Result<()> {
-        let t = self.now.session.tracks.get(i).context("Choose a track")?;
-        ensure!(t.lane.slot(j).is_none(), "Choose an empty slot");
+        ensure!(i < self.now.session.tracks.len(), "Choose a track");
+        ensure!(self.now.session.slot_free(i, j), "Choose an empty slot");
         ensure!(self.live.armed(i), "Arm this track first with A");
         self.take_start(vec![(i, j)])
     }
@@ -188,7 +188,7 @@ impl Studio {
         let mut all = vec![];
         for i in armed {
             let lane = &s.tracks[i].lane;
-            let free = (j..count).find(|&k| lane.slot(k).is_none());
+            let free = (j..count).find(|&k| s.slot_free(i, k));
             let slot = if over { Some(j) } else { free };
             let full = || format!("{} has no free slot after scene {j}", lane.name);
             all.push((i, slot.with_context(full)?));
@@ -213,6 +213,11 @@ impl Studio {
         let mut tracks = slots.iter().map(|x| x.0);
         tracks.try_for_each(|i| self.recordable(i))?;
         let s = &self.now.session;
+        let swept = |x: &(usize, usize)| s.sweep(session::launcher::Rail::Track(x.0), x.1).is_some();
+        ensure!(
+            !slots.iter().any(swept),
+            "This slot has an automation clip. Choose another one"
+        );
         let input = |i: usize| {
             let t = &s.tracks[i];
             (!t.takes_notes()).then_some(t.lane.record.input)
@@ -469,12 +474,12 @@ impl Studio {
     }
     /// Its slot, or the next free one if another clip was put there since.
     fn take_place(&self, item: &Item) -> usize {
-        let lane = &self.now.session.tracks[item.track].lane;
         if item.over {
             return item.slot;
         }
+        let s = &self.now.session;
         (item.slot..session::launcher::MAX_SCENES)
-            .find(|&j| lane.slot(j).is_none())
+            .find(|&j| s.slot_free(item.track, j))
             .unwrap_or(item.slot)
     }
     /// Where in its file each take begins.
@@ -672,6 +677,7 @@ impl Studio {
         let mut jobs = vec![];
         let mut keys = vec![];
         let mut count = 0;
+        let named = self.names_clips();
         let long = end - take.start;
         let cuts = take.round.cuts(long);
         // The one that is heard already, if the engine has one.
@@ -692,7 +698,7 @@ impl Studio {
             if item.file.is_none() && notes > 0 {
                 keys.push((item.track, self.take_place(item)));
             }
-            jobs.push((item.track, self.take_place(item), shots, tape));
+            jobs.push((item.track, self.take_place(item), shots, tape, !item.over && named));
         }
         let status = match (cuts.len(), take.items.len()) {
             (1, 1) => "Take kept in its slot".into(),
@@ -700,7 +706,7 @@ impl Studio {
             (n, _) => format!("{n} takes kept   •   Number {} of them plays on", plays + 1),
         };
         self.grid_change(&status, |s| {
-            for (i, slot, mut shots, tape) in jobs {
+            for (i, slot, mut shots, tape, named) in jobs {
                 if let Some((tape, skip)) = tape {
                     let t = s.tracks.get_mut(i).context("Track removed")?;
                     for (shot, cut) in shots.iter_mut().zip(&cuts) {
@@ -709,6 +715,9 @@ impl Studio {
                     }
                 }
                 s.lay_rounds(i, slot, &shots, Some(plays), false)?;
+                if named {
+                    s.name_new(&[(i, session::takes::Place::Slot(slot))]);
+                }
             }
             Ok(())
         })?;
@@ -804,7 +813,7 @@ impl Studio {
             recorder: Recorder::default(),
             bent: vec![],
             since: self.moment(),
-            played: vec![self.live.heard[i].clone()],
+            played: self.live.heard.get(&i).cloned().into_iter().collect(),
             merged: None,
         });
         self.status = format!(

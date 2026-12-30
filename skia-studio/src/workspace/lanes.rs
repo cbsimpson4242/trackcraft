@@ -106,8 +106,9 @@ fn action(p: Part) -> Action {
 /// Colour of the curves of an owner.
 fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
     let folder = |id: u16| v.session.folders.iter().position(|f| f.bus == id);
-    match owner {
+    match owner.host() {
         Owner::Track(i) | Owner::Clip(i, _) => hue(v, i),
+        Owner::Slot(..) => COOL_BLUE,
         Owner::PROJECT => COOL_BLUE,
         Owner::Bus(id) => folder(id)
             .map(|k| rows::folder_hue(v, k))

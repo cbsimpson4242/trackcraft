@@ -52,7 +52,8 @@ impl Lane {
     fn curve_lists(&mut self) -> impl Iterator<Item = &mut Vec<Curve>> {
         let slots = self.slots.iter_mut().flatten().flatten();
         let clips = self.clips.iter_mut().chain(slots).map(|c| &mut c.curves);
-        clips.chain([&mut self.curves])
+        let sweeps = launcher::sweeps::lists(&mut self.sweeps);
+        clips.chain(sweeps).chain([&mut self.curves])
     }
     /// Give everything that is named by curves and modulators another address.
     /// What gets none goes. Returns how many were lost.
@@ -139,6 +140,12 @@ impl Track {
         }
         let slots = lane.slots.take().into_iter().flatten();
         for (to, from) in new.lane.slots.iter_mut().flatten().zip(slots) {
+            if let (Some(to), Some(from)) = (to, from) {
+                unlead(&mut to.curves, id, from.curves);
+            }
+        }
+        let own = std::mem::take(&mut lane.sweeps);
+        for (to, from) in new.lane.sweeps.iter_mut().zip(own) {
             if let (Some(to), Some(from)) = (to, from) {
                 unlead(&mut to.curves, id, from.curves);
             }
