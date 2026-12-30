@@ -1293,6 +1293,14 @@ impl<'a> Read<'a> {
                 );
                 let points = e.children().filter(|w| w.name() == "Warp");
                 let points = points.filter_map(|w| w.number("time").zip(w.number("contentTime")));
+                let mut warp: Vec<_> = points.take(elastic::MAX_ANCHORS + 1).collect();
+                if warp.len() > elastic::MAX_ANCHORS {
+                    warp.pop();
+                    self.report.lost(format!(
+                        "Warp markers of {file:?} after the first {}",
+                        elastic::MAX_ANCHORS
+                    ));
+                }
                 let algorithm = audio.attr("algorithm").unwrap_or_default().to_lowercase();
                 let has = |words: &[&str]| words.iter().any(|w| algorithm.contains(w));
                 let mode = match () {
@@ -1304,7 +1312,7 @@ impl<'a> Read<'a> {
                 let sound = Sound {
                     file,
                     beats: own,
-                    warp: points.take(elastic::MAX_ANCHORS).collect(),
+                    warp,
                     style: Some(Style {
                         mode,
                         ..Style::fresh()
@@ -1391,11 +1399,18 @@ impl<'a> Read<'a> {
     /// Level, place and pitch of audio inside its clip.
     fn shade(&mut self, e: Element<'a>, what: &str, a: &mut Sound) {
         let unit = e.attr("unit").unwrap_or_default();
-        let points: Vec<(f64, f64)> = e
+        let mut points: Vec<(f64, f64)> = e
             .children()
             .filter_map(|p| p.number("time").zip(p.number("value")))
-            .take(level::MAX_POINTS)
+            .take(level::MAX_POINTS + 1)
             .collect();
+        if points.len() > level::MAX_POINTS {
+            points.pop();
+            self.report.lost(format!(
+                "Points of a line of {what} after the first {}",
+                level::MAX_POINTS
+            ));
+        }
         let one = points.len() == 1 || points.windows(2).all(|w| w[0].1 == w[1].1);
         let Some(first) = points.first().map(|p| p.1) else {
             return;

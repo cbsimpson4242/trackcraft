@@ -71,6 +71,16 @@ impl<'a> Path<'a> {
             _ => (at, 0),
         }
     }
+    /// How often it goes through what it repeats, begun rounds with it.
+    pub(super) fn rounds(&self) -> f64 {
+        match self.turn {
+            Some((from, len)) => {
+                let begun = ((self.first - from) / len).floor().max(0.);
+                ((self.last - from) / len).ceil() - begun
+            }
+            None => 1.,
+        }
+    }
     pub fn runs(&self) -> impl Iterator<Item = Run> + '_ {
         self.runs_from(self.first)
     }
