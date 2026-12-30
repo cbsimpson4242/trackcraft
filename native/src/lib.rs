@@ -4,6 +4,7 @@
 
 pub mod audio_io;
 pub mod dsp;
+pub mod ear;
 mod jack;
 pub use jack::list_ports as list_jack_ports;
 pub mod media;

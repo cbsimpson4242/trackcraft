@@ -314,9 +314,36 @@ pub fn pan_matrix(pan: f64, input_channels: usize) -> [f64; 4] {
 // ------------------------------------------------------------ loudness
 
 #[derive(Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
+}
+impl Biquad {
+    #[inline]
+    pub(crate) fn step(&self, y: f64, s: &mut [f64; 2]) -> f64 {
+        let o = self.b[0] * y + s[0];
+        s[0] = rest(self.b[1] * y - self.a[0] * o + s[1], 1e-25);
+        s[1] = rest(self.b[2] * y - self.a[1] * o, 1e-25);
+        o
+    }
+}
+/// The two filters that loudness is weighted by.
+pub(crate) fn weighting(rate: u32) -> [Biquad; 2] {
+    let fs = rate as f64;
+    let (f0, g, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
+    let k = (PI * f0 / fs).tan();
+    let vh = 10f64.powf(g / 20.0);
+    let vb = vh.powf(0.4996667741545416);
+    let a0 = 1.0 + k / q + k * k;
+    let pre = Biquad {
+        b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+        a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
+    };
+    let (f0, q) = (38.13547087602444, 0.5003270373238773);
+    let k = (PI * f0 / fs).tan();
+    let d = 1.0 + k / q + k * k;
+    let rlb = Biquad { b: [1.0, -2.0, 1.0], a: [2.0 * (k * k - 1.0) / d, (1.0 - k / q + k * k) / d] };
+    [pre, rlb]
 }
 
 /// ITU-R BS.1770-4 / EBU R128 loudness meter with gating, loudness range,
@@ -346,7 +373,7 @@ pub struct Loudness {
     pub clipped: u64,
 }
 
-fn energy_to_lufs(e: f64) -> f64 {
+pub(crate) fn energy_to_lufs(e: f64) -> f64 {
     if e <= 0.0 {
         f64::NEG_INFINITY
     } else {
@@ -356,24 +383,10 @@ fn energy_to_lufs(e: f64) -> f64 {
 
 impl Meter {
     pub fn new(rate: u32, ch: usize, true_peak: bool) -> Meter {
-        let fs = rate as f64;
-        let (f0, g, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
-        let k = (PI * f0 / fs).tan();
-        let vh = 10f64.powf(g / 20.0);
-        let vb = vh.powf(0.4996667741545416);
-        let a0 = 1.0 + k / q + k * k;
-        let pre = Biquad {
-            b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
-            a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
-        };
-        let (f0, q) = (38.13547087602444, 0.5003270373238773);
-        let k = (PI * f0 / fs).tan();
-        let d = 1.0 + k / q + k * k;
-        let rlb = Biquad { b: [1.0, -2.0, 1.0], a: [2.0 * (k * k - 1.0) / d, (1.0 - k / q + k * k) / d] };
         let weights = (0..ch).map(|c| if ch == 6 && c == 3 { 0.0 } else if ch == 6 && c >= 4 { 1.41 } else { 1.0 }).collect();
         Meter {
             ch,
-            k: [pre, rlb],
+            k: weighting(rate),
             z: vec![[[0.0; 2]; 2]; ch],
             weights,
             sub_len: ((rate as f64) / 10.0).round() as usize,
@@ -402,10 +415,7 @@ impl Meter {
                 }
                 let mut y = v;
                 for (s, bq) in self.z[c].iter_mut().zip(self.k.iter()) {
-                    let o = bq.b[0] * y + s[0];
-                    s[0] = rest(bq.b[1] * y - bq.a[0] * o + s[1], 1e-25);
-                    s[1] = rest(bq.b[2] * y - bq.a[1] * o, 1e-25);
-                    y = o;
+                    y = bq.step(y, s);
                 }
                 e += self.weights[c] * y * y;
             }
@@ -477,34 +487,34 @@ impl Meter {
     }
 }
 
+/// What the interpolation multiplies the last twelve samples by, latest first,
+/// for each of four places between two samples.
+pub(crate) fn phases() -> [[f64; 12]; 4] {
+    let taps = 48;
+    let beta = 7.0;
+    let i0b = bessel_i0(beta);
+    let mut phases = [[0.0; 12]; 4];
+    for n in 0..taps {
+        let t = n as f64 - (taps as f64 - 1.0) / 2.0;
+        let x = t / 4.0;
+        let s = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
+        let r = 2.0 * n as f64 / (taps as f64 - 1.0) - 1.0;
+        phases[n % 4][n / 4] = s * bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0b;
+    }
+    phases
+}
+
 /// 4x polyphase interpolation (48-tap Kaiser windowed sinc) for dBTP.
 struct TruePeak {
     ch: usize,
-    phases: Vec<[f64; 12]>,
+    phases: [[f64; 12]; 4],
     hist: Vec<[f64; 12]>,
     peak: f64,
 }
 
 impl TruePeak {
     fn new(ch: usize) -> TruePeak {
-        let taps = 48;
-        let beta = 7.0;
-        let i0b = bessel_i0(beta);
-        let mut h = vec![0.0; taps];
-        for (n, v) in h.iter_mut().enumerate() {
-            let t = n as f64 - (taps as f64 - 1.0) / 2.0;
-            let x = t / 4.0;
-            let s = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
-            let r = 2.0 * n as f64 / (taps as f64 - 1.0) - 1.0;
-            *v = s * bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0b;
-        }
-        let mut phases = vec![[0.0; 12]; 4];
-        for p in 0..4 {
-            for k in 0..12 {
-                phases[p][k] = h[k * 4 + p];
-            }
-        }
-        TruePeak { ch, phases, hist: vec![[0.0; 12]; ch], peak: 0.0 }
+        TruePeak { ch, phases: phases(), hist: vec![[0.0; 12]; ch], peak: 0.0 }
     }
 
     fn push(&mut self, x: &[f32]) {

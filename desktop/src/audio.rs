@@ -103,6 +103,8 @@ pub mod instruments;
 #[allow(unused_imports)] // Classic does not show it.
 pub mod io;
 pub mod levels;
+#[allow(dead_code)] // Classic has no tall meters.
+pub mod ears;
 #[allow(dead_code)] // Classic does not show it.
 pub mod load;
 #[allow(dead_code)] // Classic plays these controls but does not show them.

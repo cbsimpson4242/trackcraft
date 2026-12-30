@@ -446,6 +446,14 @@ impl Fx {
     }
 
     /// Update everything that follows parameters `p` once per tick.
+    /// How far a gate is closed, for the screen.
+    pub fn show(&self, tap: &super::tap::Tap, p: &[f32]) {
+        if let State::Gate { gain, .. } = &self.state {
+            let floor = amp(p[3]);
+            let now = floor + (1. - floor) * gain;
+            tap.level(0, 20. * now.max(1e-6).log10());
+        }
+    }
     pub fn tick(&mut self, p: &[f32], t: &Tick) {
         if let Some(deep) = &mut self.deep {
             if deep.tick(p, t) {
