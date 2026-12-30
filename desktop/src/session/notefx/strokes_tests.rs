@@ -86,10 +86,10 @@ fn strokes_have_a_way_a_speed_and_strings() {
 fn the_pattern_keeps_to_the_song_or_to_the_first_key() {
     let d = blank(&[Stroke::default(); 4]);
     // In the middle of a stroke it waits for the next one.
-    let out = play(&[d.clone()], &chord(100, 900), 960);
+    let out = play(std::slice::from_ref(&d), &chord(100, 900), 960);
     assert_eq!(starts(&out, 60), [240, 480, 720]);
     // A hand that is a little late still gets the one it was meant for.
-    let out = play(&[d.clone()], &chord(250, 900), 960);
+    let out = play(std::slice::from_ref(&d), &chord(250, 900), 960);
     assert_eq!(starts(&out, 60), [250, 480, 720]);
     let first = d.clone().with(START, 1);
     let out = play(&[first], &chord(100, 900), 960);
@@ -103,7 +103,7 @@ fn the_pattern_keeps_to_the_song_or_to_the_first_key() {
 fn strings_come_and_go_while_it_plays() {
     let d = blank(&[Stroke::default(); 2]);
     let notes = [(0, 700, 60, 100), (0, 300, 64, 100), (300, 700, 72, 90)];
-    let out = play(&[d.clone()], &notes, 960);
+    let out = play(std::slice::from_ref(&d), &notes, 960);
     // A new key waits for the next stroke. One that is let go ends at once.
     let of = |key| -> Vec<(i64, i64)> {
         let own = out.iter().filter(|n| n.2 == key);
@@ -169,7 +169,10 @@ fn without_a_pattern_it_is_the_effect_that_it_was() -> Result<()> {
     let old = Device::new(Kind::Strum);
     let json = r#"[{"kind":"Strum","on":true,"values":[20,0]}]"#;
     assert_eq!(serde_json::to_string(&Chain(vec![old.clone()]))?, json);
-    assert_eq!(serde_json::from_str::<Chain>(json)?.0, [old.clone()]);
+    assert_eq!(
+        serde_json::from_str::<Chain>(json)?.0,
+        std::slice::from_ref(&old)
+    );
     // What a pattern would be does not matter as long as it is off.
     let busy = old.clone().strummed(2).with(PATTERN, 0).with(SWING, 30);
     for order in 0..4 {

@@ -94,6 +94,7 @@ fn shown(a: &Studio, v: Value) -> Vec<f64> {
 fn every_value_of_notes_takes_a_centre_a_spread_and_a_chaos() -> Result<()> {
     // Old values, then with the centre a step up, with half the spread, and
     // with none.
+    #[allow(clippy::type_complexity)]
     #[rustfmt::skip]
     let all: [(Value, [f64; 4], [f64; 4], [f64; 4], f64); 8] = [
         (Value::Velocity, [60., 70., 80., 90.], [61., 71., 81., 91.], [68., 73., 78., 83.], 75.),

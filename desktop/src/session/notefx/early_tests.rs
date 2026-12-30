@@ -84,14 +84,14 @@ fn without_it_nothing_waits_and_nothing_is_written() -> Result<()> {
     d.trim();
     assert_eq!(d, old);
     let read: Chain = serde_json::from_str(json)?;
-    assert_eq!(read.0, [old.clone()]);
+    assert_eq!(read.0, std::slice::from_ref(&old));
     for chain in [read, Chain(vec![old.clone().with(EARLY, 0)])] {
         assert_eq!(chain.wait_ms(120), 0.);
         assert!(chain.valid());
         let notes = beats(32);
         assert_eq!(
             play(&chain.0, &notes, 32 * 480),
-            play(&[old.clone()], &notes, 32 * 480)
+            play(std::slice::from_ref(&old), &notes, 32 * 480)
         );
     }
     let plan = |d: Device| {
