@@ -220,12 +220,12 @@ impl Device for Space {
         let mask = LINE - 1;
         for (i, f) in buf.chunks_exact_mut(2).enumerate() {
             self.size += (q[2] - self.size) * slow;
-            self.delay += (q[1] - self.delay) * slow;
+            self.delay = flush(self.delay + (q[1] - self.delay) * slow);
             self.feed += (self.aim - self.feed) * glide;
-            self.input += (f32::from(!frozen) - self.input) * glide;
+            self.input = flush(self.input + (f32::from(!frozen) - self.input) * glide);
             for (now, aim) in self.gains.iter_mut().zip(&self.aims) {
                 for (now, aim) in now.iter_mut().zip(aim) {
-                    *now += (aim - *now) * glide;
+                    *now = flush(*now + (aim - *now) * glide);
                 }
             }
             let x = [0, 1].map(|ch| {

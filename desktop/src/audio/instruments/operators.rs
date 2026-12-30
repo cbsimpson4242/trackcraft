@@ -391,6 +391,9 @@ impl Voice for Sound {
         self.frame = 0;
         let fall = (-6.9 * TICK as f32 / set.noise_decay).exp();
         self.noise_env = set.noise_hold + (self.noise_env - set.noise_hold) * fall;
+        if self.noise_env < 1e-18 {
+            self.noise_env = 0.;
+        }
     }
     fn rush(&mut self, set: &Set, _: &Program, out: &mut [[f32; 2]], rush: Rushes) {
         let sine = &tables().sine;

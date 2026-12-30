@@ -8,6 +8,7 @@ use crate::audio::{
         bay::{Bay, Loop},
         ports::MOST,
     },
+    modular::dsp::flush,
     sound::Unit,
     BLOCK, RATE,
 };
@@ -35,10 +36,7 @@ pub(super) fn follow(p: &[f32], held: &mut f32, heard: &[f32]) -> f32 {
     for x in heard {
         let x = if level { x.abs() } else { *x };
         let x = if x.is_finite() { x } else { 0. };
-        *held += (x - *held) * if x > *held { up } else { down };
-    }
-    if held.abs() < 1e-12 {
-        *held = 0.;
+        *held = flush(*held + (x - *held) * if x > *held { up } else { down });
     }
     let low = if level { 0. } else { -1. };
     (*held * p[2] + p[3]).clamp(low, 1.)

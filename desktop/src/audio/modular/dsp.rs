@@ -84,7 +84,10 @@ pub fn tanh(x: f32) -> f32 {
 #[inline(always)]
 pub fn soft(x: f32) -> f32 {
     let x = x.clamp(-1.5, 1.5);
-    x - x * x * x * (4. / 27.)
+    // Below this the bend is less than the last digit of `x` and changes no
+    // bit of it, but the cube falls below the normal range on its way to 0.
+    let bent = if x.abs() < 1e-4 { -0. } else { x };
+    x - bent * bent * bent * (4. / 27.)
 }
 /// A damping coefficient chosen for 48 kHz, at several times that rate.
 pub fn dull(k: f32, times: f64) -> f32 {

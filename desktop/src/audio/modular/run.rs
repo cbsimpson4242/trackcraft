@@ -1203,7 +1203,7 @@ impl Work<'_> {
                     let to = self.p[STEP_HEAD + n] / 12.;
                     let c = &mut self.cells[io.slot];
                     c.level = if c.attack && self.p[2] > 6. {
-                        c.level + (to - c.level) * reach(self.p[2])
+                        flush(c.level + (to - c.level) * reach(self.p[2]))
                     } else {
                         to
                     };
@@ -2683,7 +2683,8 @@ impl Work<'_> {
                         let wet = a[ch] + (b[ch] - a[ch]) * part;
                         c.hold[ch] = flush(c.hold[ch] + (wet - c.hold[ch]) * damp);
                         // Bounded, as a patched loop may have any gain.
-                        e.data[e.at][ch] = (x + c.hold[ch] * p[3]).clamp(-4., 4.);
+                        let y = (x + c.hold[ch] * p[3]).clamp(-4., 4.);
+                        e.data[e.at][ch] = if y.abs() < 1e-30 { 0. } else { y };
                         out[ch][i] = x + (wet - x) * p[5];
                     }
                     e.at = (e.at + 1) % n;
