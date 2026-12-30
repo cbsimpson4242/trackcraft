@@ -345,7 +345,7 @@ pub(super) fn song(seed: u64) -> Result<Session> {
         l.pan = d.real() as f64 * 2. - 1.;
         l.mute = d.one(9);
         l.solo = d.one(40);
-        l.group = d.of(3) as u8;
+        l.group = d.of(3) as u16;
         (l.bus, l.duck) = (d.one(5), d.one(5));
         if d.one(3) {
             l.send = d.real() as f64;
@@ -813,7 +813,7 @@ fn play(s: &Session, seed: u64, crews: &[usize], frames: usize) -> Result<Take> 
     let board = performance::Board::default();
     let mut click = click::Click::new(s, cycle);
     click.on = d.one(2);
-    let heard = Arc::new(levels::Levels::default());
+    let heard = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len()));
     let mut tap = levels::Tap::new(heard.clone());
     let mut out = [[0.; 2]; BLOCK];
     // Parts of the mix are recorded on the way, as resampling does it.

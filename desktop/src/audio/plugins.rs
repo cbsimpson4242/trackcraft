@@ -126,7 +126,7 @@ const MAX_STATE: usize = 1 << 30;
 const MAX_MESSAGE: usize = MAX_STATE + (64 << 20);
 /// Curves on the parameters of one instance.
 const MAX_DIALS: usize = 4096;
-const MAX_CLASSES: usize = 64;
+const MAX_CLASSES: usize = 4096;
 /// Note events in one block.
 pub const MAX_NOTES: usize = 4096;
 /// Movements of notes in one block.

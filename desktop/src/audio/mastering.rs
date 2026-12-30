@@ -388,7 +388,7 @@ pub fn bounce(s: &Session, i: usize) -> Result<session::Track> {
     ensure!(s.tracks.len() < session::MAX_TRACKS, "Track limit reached");
     ensure!(
         s.end() <= session::MAX_MEDIA,
-        "A bounce holds up to three hours"
+        "A bounce holds up to 24 hours"
     );
     let src = s.tracks.get(i).context("Select a track")?;
     let l = &src.lane;

@@ -615,7 +615,7 @@ impl Session {
                 .max()
                 .unwrap_or(0);
         }
-        ensure!(keep + len <= MAX_MEDIA, "Track audio exceeds three hours");
+        ensure!(keep + len <= MAX_MEDIA, media::LONG);
         let mut out = media::Build::new(&t.media, keep);
         let slot = out.reserve(len)?;
         let mut media = t.media.reader()?;

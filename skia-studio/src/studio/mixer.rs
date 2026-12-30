@@ -15,6 +15,7 @@ use crate::audio::{
     routing::{self, Bus, Master, Output, Send, Side, MAX_SENDS},
 };
 use session::{folders::Row, rig::Way as Path, stemtypes::Type};
+use std::collections::{HashMap, HashSet};
 
 /// What a strip is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,11 +45,14 @@ pub enum Part {
     Output(u16),
     Group(u16),
     /// A send by its place, and the row that adds one.
-    Send(u16, u8),
+    Send(u16, u16),
     AddSend(u16),
     /// An insert: its name opens it, its lamp switches it.
-    Insert(u16, u8),
-    Power(u16, u8),
+    Insert(u16, u16),
+    Power(u16, u16),
+    /// The row that says how many are out of sight, of the sends or else of the
+    /// inserts, and the one that a click there goes to.
+    More(u16, bool, u16),
     Fold(u16),
     /// The clip mark of a strip. The master is one past the last.
     Clip(u16),
@@ -218,7 +222,7 @@ struct Grab {
     base: Revision,
     changed: bool,
     /// An insert on its way to another place, and where that is.
-    over: Option<u8>,
+    over: Option<u16>,
     /// When the engine may get another graph.
     next: Option<Instant>,
 }
@@ -239,7 +243,7 @@ impl Mixer {
         g.is_some_and(|g| matches!(g.part, Part::Pan(_) | Part::Send(..) | Part::Desk(_)))
     }
     /// The insert that is dragged, and the place it would take.
-    pub fn carried(&self) -> Option<(u16, u8, u8)> {
+    pub fn carried(&self) -> Option<(u16, u16, u16)> {
         let g = self.grab.as_ref()?;
         match (g.part, g.over) {
             (Part::Insert(n, k), Some(to)) => Some((n, k, to)),
@@ -311,10 +315,13 @@ impl Studio {
     /// Put the list of strips together again.
     pub(super) fn mixer_refresh(&mut self) {
         let s = &self.now.session;
+        // Thousands of sends look for their buses here.
+        let names = s.routing.buses.iter().map(|b| (b.id, &b.name));
+        let names: HashMap<u16, &String> = names.collect();
         let sends = |list: &[Send]| -> Vec<(u16, String, f32, bool)> {
             let one = |x: &Send| {
-                let b = s.routing.bus(x.bus)?;
-                Some((x.bus, b.name.clone(), x.level, x.pre))
+                let name = *names.get(&x.bus)?;
+                Some((x.bus, name.clone(), x.level, x.pre))
             };
             list.iter().filter_map(one).collect()
         };
@@ -401,8 +408,8 @@ impl Studio {
                         comment: l_.comment.clone(),
                         output: self.output_name(l_.routing.output),
                         group: match (l_.bus, l_.duck) {
-                            (true, _) => format!("Group {}", l_.group as u16 + 1),
-                            (_, true) => format!("Ducks {}", l_.group as u16 + 1),
+                            (true, _) => format!("Group {}", l_.group + 1),
+                            (_, true) => format!("Ducks {}", l_.group + 1),
                             _ => String::new(),
                         },
                         sends: sends(&l_.routing.sends),
@@ -420,8 +427,9 @@ impl Studio {
                 }
             }
         }
+        let folders: HashSet<u16> = s.folders.iter().map(|f| f.bus).collect();
         for b in &s.routing.buses {
-            if !s.folders.iter().any(|f| f.bus == b.id) {
+            if !folders.contains(&b.id) {
                 strips.push(bus(b, Lane::Bus(b.id), 0, None, &b.name));
             }
         }
@@ -500,10 +508,10 @@ impl Studio {
         }
         let old = std::mem::take(&mut self.mixer.buses);
         for (i, b) in s.routing.buses.iter().enumerate() {
-            let mut l = old
-                .iter()
-                .find(|x| x.0 == b.id)
-                .map_or(Level::default(), |x| x.1);
+            // Nearly always it is still in its place.
+            let there = old.get(i).filter(|x| x.0 == b.id);
+            let was = there.or_else(|| old.iter().find(|x| x.0 == b.id));
+            let mut l = was.map_or(Level::default(), |x| x.1);
             let peak = play.map_or(0., |p| {
                 let [a, b, _] = p.routing().bus(i);
                 a.max(b)
@@ -604,7 +612,7 @@ impl Studio {
         self.mixer_param(match self.mixer.spot {
             Spot::Volume => Part::Volume(n),
             Spot::Pan => Part::Pan(n),
-            Spot::Send(k) => Part::Send(n, k as u8),
+            Spot::Send(k) => Part::Send(n, k as u16),
             Spot::Desk(k) if self.mixer.at == self.mixer.strips.len() => Part::Desk(k as u8),
             _ => return None,
         })
@@ -650,6 +658,7 @@ impl Studio {
             | Part::AddSend(n)
             | Part::Insert(n, _)
             | Part::Power(n, _)
+            | Part::More(n, ..)
             | Part::Fold(n) => Some(n),
             _ => None,
         };
@@ -665,8 +674,10 @@ impl Studio {
             Part::Pan(_) => Some(Spot::Pan),
             Part::Output(_) => Some(Spot::Output),
             Part::Group(_) => Some(Spot::Group),
-            Part::Send(_, k) => Some(Spot::Send(k as usize)),
-            Part::Insert(_, k) | Part::Power(_, k) => Some(Spot::Insert(k as usize)),
+            Part::Send(_, k) | Part::More(_, true, k) => Some(Spot::Send(k as usize)),
+            Part::Insert(_, k) | Part::Power(_, k) | Part::More(_, _, k) => {
+                Some(Spot::Insert(k as usize))
+            }
             Part::Desk(k) => Some(Spot::Desk(k as usize)),
             Part::Law => Some(Spot::Law),
             _ => None,
@@ -676,6 +687,7 @@ impl Studio {
         match part {
             Part::Select(n) if twice => return self.mixer_name(n as usize),
             Part::Select(_) => {}
+            Part::More(..) => self.mixer_say(),
             Part::Volume(_) | Part::Pan(_) | Part::Send(..) | Part::Desk(_) if twice => {
                 return self.mixer_reset()
             }
@@ -1524,17 +1536,16 @@ fn add_send(s: &mut Session, lane: Lane) -> Result<()> {
         if old.contains(&bus) || bus == own || folders.contains(&bus) {
             continue;
         }
-        let mut trial = s.clone();
         let send = Send {
             bus,
             level: 0.5,
             pre: false,
         };
-        sends_mut(&mut trial, lane)?.push(send);
-        if routing::check(&trial).is_ok() {
-            *s = trial;
+        sends_mut(s, lane)?.push(send);
+        if routing::check(s).is_ok() {
             return Ok(());
         }
+        sends_mut(s, lane)?.pop();
     }
     let n = s.routing.buses.len() + 1;
     let bus = s.routing.add(&format!("Return {n}"))?;
@@ -1577,3 +1588,6 @@ fn rack_of(s: &mut Session, lane: Lane) -> Result<Rack<'_>> {
 #[cfg(test)]
 #[path = "mixer_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "size_tests.rs"]
+mod size_tests;

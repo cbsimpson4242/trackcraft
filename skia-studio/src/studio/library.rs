@@ -14,12 +14,12 @@ use std::{
 };
 
 const RESULTS: usize = 8;
-const MAX_FILES: usize = 50_000;
+pub(super) const MAX_FILES: usize = 50_000;
 const MAX_DEPTH: usize = 32;
-const MAX_FOLDERS: usize = 32;
+pub(super) const MAX_FOLDERS: usize = 32;
 const MAX_NAME: usize = 80;
 const MAX_PATH: usize = 1024;
-const PREVIEW: u64 = 30;
+pub(super) const PREVIEW: u64 = 30;
 const PREVIEW_BARS: u32 = 16;
 const PREVIEW_PROJECT: u64 = 1 << 30;
 

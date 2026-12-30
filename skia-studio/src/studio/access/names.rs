@@ -169,6 +169,7 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::AddSend(_) => "Sends some of it to another bus",
             M::Insert(..) => "Opens this device",
             M::Power(..) => "Turns this device on or off",
+            M::More(..) => "There is no room to show all of them at once",
             M::Loud => "Begins to measure the loudness of the mix again",
             M::Clip(_) => "The marks say that the level went over 0 decibels",
             M::Select(_) => "Chooses it, for the pages and the inspector",
@@ -949,6 +950,14 @@ impl Studio {
                 let (s, r) = own(n)?;
                 let i = s.inserts.get(k as usize)?;
                 Card::new(Role::Toggle, format!("{} power", i.name), r).on(i.on)
+            }
+            M::More(n, sends, k) => {
+                let (s, r) = own(n)?;
+                let all = match sends {
+                    true => say::count(s.sends.len(), "send"),
+                    false => say::count(s.inserts.len(), "insert"),
+                };
+                Card::new(Role::Button, format!("Show those from {} on, of {all}", k + 1), r)
             }
             M::Fold(n) => {
                 let (s, r) = own(n)?;

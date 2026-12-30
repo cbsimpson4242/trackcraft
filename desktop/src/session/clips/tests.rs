@@ -525,3 +525,27 @@ fn slots_keep_their_links_when_they_move_and_not_when_they_are_copied() -> Resul
     }
     Ok(())
 }
+/// Rounds beyond the limit would be silent, so a clip does not get them.
+#[test]
+fn a_clip_repeats_as_often_as_it_is_heard_or_is_not_changed() -> Result<()> {
+    let mut s = song(vec![track(1)?]);
+    s.loop_clips(&[(0, 0)], Looping::Ticks(0, LEAST))?;
+    let round = FULL / 64;
+    let len = |s: &Session| s.tracks[0].lane.clips[0].len;
+    let edge = |s: &mut Session, to: u64| {
+        let by = to as i64 - len(s) as i64;
+        s.resize_clips(&[(0, 0)], false, by)
+    };
+    edge(&mut s, round * MAX_ROUNDS)?;
+    let c = &s.tracks[0].lane.clips[0];
+    let seq = s.tracks[0].sequence()?;
+    assert_eq!(laid::Path::of(&seq, 0, c).runs().count() as u64, MAX_ROUNDS);
+    let mut more = s.clone();
+    let e = edge(&mut more, round * MAX_ROUNDS + 100).unwrap_err();
+    assert!(e.to_string().starts_with("A clip can repeat up to 65536"), "{e}");
+    s.loop_clips(&[(0, 0)], Looping::Ticks(0, BAR))?;
+    edge(&mut s, round * MAX_ROUNDS + 100)?;
+    let e = s.loop_clips(&[(0, 0)], Looping::Ticks(0, LEAST)).unwrap_err();
+    assert!(e.to_string().starts_with("A clip can repeat up to 65536"), "{e}");
+    Ok(())
+}

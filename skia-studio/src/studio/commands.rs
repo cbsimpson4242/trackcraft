@@ -3183,6 +3183,7 @@ fn action_of(a: Action) -> Option<usize> {
         Strip(M::Side(_)) => Some(Desk_::Side(1)),
         Strip(M::Fold(_)) => Some(Desk_::Fold),
         Strip(M::AddSend(_)) => Some(Desk_::AddSend),
+        Strip(M::More(..)) => Some(Desk_::Spot(1)),
         Strip(M::Insert(..)) => Some(Desk_::Open),
         Strip(M::Power(..)) => Some(Desk_::Bypass),
         _ => None,

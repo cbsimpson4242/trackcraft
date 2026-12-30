@@ -40,6 +40,8 @@ const LEAST: u64 = RATE as u64 / 20;
 const EARLY: u32 = PPQ / 8;
 /// Played notes that are remembered, and for how long.
 const HEARD: usize = 32_768;
+/// Messages, and moves of controls, that one recording keeps.
+const KEPT: usize = 1 << 20;
 const LONG: Duration = Duration::from_secs(600);
 /// A rest this long ends a phrase.
 const REST: Duration = Duration::from_secs(3);
@@ -124,6 +126,8 @@ pub(super) struct Pass {
     /// What plug-ins have sent, if a track records that.
     sent: Vec<audio::Sent>,
     moves: Vec<Move>,
+    /// It was said that there is room for no more of them.
+    full: bool,
     /// Playback was there before the recording and goes on after it.
     joined: bool,
     /// End of the song that playback goes by.
@@ -586,6 +590,7 @@ impl Studio {
             events: vec![],
             sent: vec![],
             moves: vec![],
+            full: false,
             joined,
             song,
             journal,
@@ -862,8 +867,11 @@ impl Studio {
     pub(super) fn tape_midi(&mut self, at: Instant, message: LiveMidi, slot: usize) {
         let pull = self.midi.roll.tools.correct;
         if let Some(pass) = &mut self.tape.pass {
-            if pass.events.len() < HEARD * 8 && pass.end.is_none() {
-                pass.events.push((at, message, slot, pull));
+            if pass.end.is_none() {
+                match pass.events.len() < KEPT {
+                    true => pass.events.push((at, message, slot, pull)),
+                    false => self.tape_full(),
+                }
             }
             return;
         }
@@ -897,7 +905,11 @@ impl Studio {
             return false;
         };
         let mine = |t: &Target| t.track == Some(i) && t.input.is_none();
-        if !pass.targets.iter().any(mine) || pass.moves.len() >= HEARD {
+        if !pass.targets.iter().any(mine) {
+            return false;
+        }
+        if pass.moves.len() >= KEPT {
+            self.tape_full();
             return false;
         }
         pass.moves.push(Move {
@@ -910,6 +922,15 @@ impl Studio {
             p.touch(owner, param, Some(value));
         }
         true
+    }
+    /// Said once, as what is played is heard all the same.
+    fn tape_full(&mut self) {
+        let pass = self.tape.pass.as_mut();
+        if pass.is_some_and(|p| !std::mem::replace(&mut p.full, true)) {
+            self.status = format!(
+                "This recording has {KEPT} notes or moves of controls and keeps no more • R or Space to finish"
+            );
+        }
     }
     /// The notes of a track, as passes over the timeline.
     fn note_shots(&self, i: usize, end: u64) -> Result<Vec<Shot>> {

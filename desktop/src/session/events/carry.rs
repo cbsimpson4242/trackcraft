@@ -176,7 +176,7 @@ impl Track {
         let len: u64 = wanted.iter().map(|w| w.1 - w.0).sum();
         ensure!(
             self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let mut out = media::Build::new(&self.media, self.media.frames);
         let mut reader = from.media.reader()?;

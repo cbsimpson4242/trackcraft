@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Presets listed for one plugin, and files looked at for them.
-const MOST: usize = 4096;
+pub const MOST: usize = 65_536;
 /// Largest preset file.
 const MAX_FILE: u64 = MAX_STATE as u64;
 

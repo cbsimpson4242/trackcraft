@@ -461,7 +461,7 @@ pub fn cuts(media: &Media, z: &Zone, how: Cuts) -> Result<Vec<u64>> {
     let even = |step: f64| -> Vec<u64> {
         let all = (1..).map(|i| z.start + (i as f64 * step).round() as u64);
         all.take_while(|at| *at + 64 < z.end)
-            .take(MAX_MARKS)
+            .take(MAX_MARKS + 1)
             .collect()
     };
     let mut out = match how {
@@ -485,7 +485,11 @@ pub fn cuts(media: &Media, z: &Zone, how: Cuts) -> Result<Vec<u64>> {
         }
     };
     out.dedup();
-    out.truncate(MAX_MARKS);
+    ensure!(
+        out.len() <= MAX_MARKS,
+        "This gives more than {} slices. Choose longer ones or a lower sensitivity",
+        MAX_MARKS + 1
+    );
     ensure!(!out.is_empty(), "There is nothing to cut here");
     Ok(out)
 }

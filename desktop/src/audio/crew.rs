@@ -16,6 +16,7 @@ use std::{
 /// The window's end.
 pub(super) struct Crew {
     load: Arc<Load>,
+    costs: Arc<Costs>,
     /// Threads that were traded in, to be ended here.
     old: RefCell<Consumer<Pool>>,
     threads: Cell<usize>,
@@ -31,14 +32,17 @@ pub(super) struct Meter {
 impl Crew {
     /// Threads as they are set for a mix that is about to start.
     pub fn hire(graph: &mut Graph) -> (Self, Meter) {
-        let load = Arc::new(Load::default());
+        let tracks = graph.sources.len();
+        let buses = graph.router.as_ref().map_or(0, |r| r.len() - tracks);
+        let load = Arc::new(Load::new(tracks, buses));
+        let costs = Arc::new(Costs::new(tracks, buses));
         let (tx, rx) = RingBuffer::new(8);
         graph.pool = Pool::live(pool::threads());
-        // Another graph for the same playback can have more buses.
-        graph.costs = Some(Costs::new(graph.sources.len() + routing::MAX_BUSES));
+        graph.costs = Some(costs.clone());
         graph.mixer.time();
         let crew = Self {
             load: load.clone(),
+            costs,
             old: rx.into(),
             threads: graph.threads().into(),
             ahead: false.into(),
@@ -57,6 +61,11 @@ impl Crew {
             pool::prefer(audio, ahead);
         }
     }
+    /// Another graph for the same playback can have more buses.
+    pub fn grow(&self, tracks: usize, buses: usize) {
+        self.load.grow(buses);
+        self.costs.grow(tracks + buses);
+    }
     /// End the threads that were traded in.
     fn sweep(&self) {
         while self.old.borrow_mut().pop().is_ok() {}
@@ -70,7 +79,7 @@ impl Meter {
         let n = g.block(out)?;
         if on {
             let (tracks, threads) = (g.sources.len(), g.threads());
-            let costs = g.costs.as_ref();
+            let costs = g.costs.as_deref();
             if let Some(costs) = costs.filter(|_| threads == 1) {
                 // One thread takes these times apart from the rest.
                 (0..tracks).for_each(|i| costs.count(i, g.mixer.spent(i)));

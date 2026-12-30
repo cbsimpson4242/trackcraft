@@ -97,13 +97,8 @@ impl Media {
         }
         let mut wave = None;
         if !copied(self.frames) {
-            let mut wav = WavReader::open(&self.path)?;
-            wav.seek(0)?;
-            let mut inner = wav.into_inner();
-            // The samples start here, whatever has been read ahead.
-            let skip = io::Seek::stream_position(&mut inner)?;
-            let file = inner.into_inner();
-            let mapped = Mapped::new(&file, skip, self.frames as usize * 2);
+            let found = wave::open(&self.path)?;
+            let mapped = Mapped::new(&found.file, found.data, self.frames as usize * 2);
             wave = mapped.map(|m| Wave::File(Arc::new(m)));
         }
         let wave = match wave {

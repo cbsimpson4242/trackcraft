@@ -31,7 +31,7 @@ title: Session page
 see: page.files, page.export, page.engine, page.audio, page.settings, page.project
 The first of the pages: opening, saving and exporting, the audio devices, and the way to everything that concerns the whole program.
 Choose the output device first, then the buffer. The [page.audio|audio page] has the rest, such as names for connectors and more speakers. A small buffer reacts faster when you play notes; if you hear crackles or “Late blocks” counts up, choose a larger one. Monitoring lets you hear the input while it is recorded. Use headphones for it, or the microphone picks up its own sound.
-Saving writes the whole project into one file, with all of its audio. The version before stays beside it as a backup.
+Saving writes the whole project into one file, with all of its audio. The version before stays beside it as a backup. A project can have up to 4096 tracks and last up to 24 hours. Older versions of the program refuse a project that is too large for them, and leave it as it is.
 ! go.session go.engine
 ! file.new file.save file.save-as file.save-copy file.open-backup file.rename-project
 

@@ -58,6 +58,8 @@ pub mod simulated;
 #[cfg(test)]
 mod repeat_tests;
 #[cfg(test)]
+pub(crate) mod size_tests;
+#[cfg(test)]
 pub(crate) mod stage_tests;
 #[cfg(test)]
 mod tempo_tests;
@@ -70,6 +72,7 @@ pub mod audition;
 pub mod automation;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+mod cells;
 mod click;
 mod crew;
 #[allow(dead_code)] // Classic plays drawn curves but has no page for them.
@@ -504,7 +507,7 @@ pub struct Graph {
     /// Threads that share the work, how they do, and what each part costs.
     pool: Option<pool::Pool>,
     plan: graph::Plan,
-    costs: Option<load::Costs>,
+    costs: Option<Arc<load::Costs>>,
     /// Frames that plug-ins may ring on for past the end.
     tail: u64,
     /// The crossfader and the levels of the cue.
@@ -653,7 +656,7 @@ fn allow_open_files() {
             fn setrlimit(resource: i32, limit: *const Limit) -> i32;
         }
         const NOFILE: i32 = 7;
-        const WANTED: u64 = 8192;
+        const WANTED: u64 = 1 << 16;
         let mut limit = Limit { soft: 0, hard: 0 };
         // SAFETY: both calls take a pointer to a live value of the C layout.
         unsafe {
@@ -943,7 +946,7 @@ impl Graph {
         hosted::pass_outs(&mut self.sources);
         let mut laps = performance::Laps::new(self.now);
         let now = self.now;
-        let costs = self.costs.as_ref();
+        let costs = self.costs.as_deref();
         let sources = &mut self.sources;
         // Past the end the sources and buses run on until nothing is under way.
         let mut beyond = self.ahead.run_on(&mut self.cursor);
@@ -1632,9 +1635,9 @@ impl Playback {
         let (ready, primed) = mpsc::sync_channel(1);
         let peaks: Arc<[AtomicU32]> = (0..s.tracks.len()).map(|_| AtomicU32::new(0)).collect();
         let meters = peaks.clone();
-        let routing = Arc::new(routing::Meters::default());
+        let routing = Arc::new(routing::Meters::new(s.tracks.len(), s.routing.buses.len()));
         let routes = routing.clone();
-        let levels = Arc::new(levels::Levels::default());
+        let levels = Arc::new(levels::Levels::new(s.tracks.len(), s.routing.buses.len()));
         let mut tap = levels::Tap::new(levels.clone());
         let scope = Arc::new(modulation::Scope::default());
         let shown = scope.clone();
@@ -1906,6 +1909,11 @@ impl Playback {
             return Ok(false);
         }
         self.lead.set(next.lead());
+        // Room for more buses is there before the graph that needs it.
+        let buses = s.routing.buses.len();
+        self.routing.grow(buses);
+        self.levels.grow(buses);
+        self.crew.grow(s.tracks.len(), buses);
         let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
         *self.slots.borrow_mut() = filled.collect();
         Ok(self
@@ -2147,28 +2155,28 @@ impl Capture {
 }
 
 /// Frames of a take between moments when all of it can be read.
-const FLUSH: u32 = 2048;
+const FLUSH: u64 = 2048;
 struct TakeFile<'a> {
     file: &'a File,
-    wav: WavWriter<BufWriter<&'a File>>,
+    wav: session::wave::Writer,
     /// Most frames to keep.
     limit: u64,
     stats: &'a Stats,
 }
 impl TakeFile<'_> {
     fn put(&mut self, [l, r]: Frame) -> Result<()> {
-        if u64::from(self.wav.duration()) >= self.limit {
+        if self.wav.frames() >= self.limit {
             // Keep what fits. The queue still drains, so the take ends whole.
             self.stats.full.store(true, Relaxed);
             return Ok(());
         }
         self.wav.write_sample(l)?;
         self.wav.write_sample(r)?;
-        if self.wav.duration().is_multiple_of(FLUSH) {
+        if self.wav.frames().is_multiple_of(FLUSH) {
             // The launcher may already be playing the start of this take.
             self.wav.flush()?;
         }
-        if self.wav.duration().is_multiple_of(RATE) {
+        if self.wav.frames().is_multiple_of(RATE.into()) {
             self.wav.flush()?;
             self.file.sync_data()?;
         }
@@ -2186,7 +2194,7 @@ fn write_take(
 ) -> Result<()> {
     let mut out = TakeFile {
         limit,
-        wav: WavWriter::new(BufWriter::new(&file), session::spec())?,
+        wav: session::wave::Writer::steady(file.try_clone()?)?,
         file: &file,
         stats,
     };

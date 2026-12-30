@@ -1368,7 +1368,7 @@ impl Session {
         }
         ensure!(
             !render || end + pad <= MAX_MEDIA,
-            "Track audio exceeds three hours"
+            "A track holds up to 24 hours of audio"
         );
 
         let mut rendered = 0;

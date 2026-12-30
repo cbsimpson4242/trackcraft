@@ -719,8 +719,8 @@ impl Studio {
             let out = agree(all().map(|l| l.routing.output), |o| self.output_name(*o));
             row(T, Field::Output, "Output", out, false);
             let group = |l: &&session::Lane| match (l.bus, l.duck) {
-                (true, _) => format!("{} fader", l.group as u16 + 1),
-                (_, true) => format!("{} ducks it", l.group as u16 + 1),
+                (true, _) => format!("{} fader", l.group + 1),
+                (_, true) => format!("{} ducks it", l.group + 1),
                 _ => "None".to_string(),
             };
             row(
@@ -1661,8 +1661,10 @@ impl Studio {
                 }
                 (Field::Group, Change::Set(t)) => match number(t) {
                     Ok((n, _)) => {
-                        ensure!((1. ..=256.).contains(&n), "Groups go from 1 to 256");
-                        l.group = (n as u16 - 1) as u8;
+                        let most = session::MAX_GROUPS;
+                        let known = (1. ..=most as f64).contains(&n);
+                        ensure!(known, "Groups go from 1 to {most}");
+                        l.group = n as u16 - 1;
                         l.bus |= !l.duck;
                     }
                     Err(_) => (l.bus, l.duck) = (false, false),
@@ -1673,11 +1675,11 @@ impl Studio {
                     } else {
                         0
                     };
-                    let next = (now + d).rem_euclid(257);
+                    let next = (now + d).rem_euclid(session::MAX_GROUPS as i32 + 1);
                     if next == 0 {
                         (l.bus, l.duck) = (false, false);
                     } else {
-                        l.group = (next - 1) as u8;
+                        l.group = (next - 1) as u16;
                         l.bus |= !l.duck;
                     }
                 }

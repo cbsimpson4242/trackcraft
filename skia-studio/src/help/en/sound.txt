@@ -9,6 +9,7 @@ Drag a fader up and down, and right-click it for 0 dB. The number above the mete
 On the keyboard, <mixer.left> and <mixer.right> choose a strip, <mixer.next-part> goes through its controls, and Up and Down change them.
 Leave some room below 0 dB on the master. A track that is too loud is better turned down before its devices, because a fader comes after them.
 - “Stems” at the top of the master strip shows [guide.stems-view|one strip for each stem type] in place of all these, and goes back again.
+- When a strip has more inserts or sends than there is room for, its last line counts those that are out of sight. Click it to see the next ones, or go through all of them with <mixer.next-part>.
 - The loudness of the mix is measured from the start of playback. It is what listeners notice, more than peaks.
 ! go.mixer
 ! mixer.*
@@ -17,7 +18,7 @@ Leave some room below 0 dB on the master. A track that is too loud is better tur
 title: Mix page
 see: page.mixer, page.buses, page.plugins, panel.plugin-approval
 Two sheets for the selected track. The first has the numbered groups, a send to the room reverb, tremolo and auto pan, and simple curves for gain and pan. The second lists the inserts and finds plug-in files.
-The groups are the quick way to give several tracks one fader: choose the same number on each of them. For more than that, use a [page.folders|folder] or a [page.buses|bus].
+The groups are the quick way to give several tracks one fader: choose the same number on each of them. The numbers go up to 4096. For more than that, use a [page.folders|folder] or a [page.buses|bus].
 The curves here are the same as those on the [page.automation|automation page], which shows them as a graph.
 ! go.mix
 
@@ -26,7 +27,7 @@ title: Buses and sends
 see: page.mixer, page.folders, page.devices, page.export
 A bus collects the sound of several tracks or other buses, treats it once, and passes it on. Use one to compress all drums together, or for a reverb that many tracks share.
 “New group” adds a bus and sends the output of the track there. “New return” adds a bus and gives the track a send to it, so that the track itself still goes to the master. A send before the fader keeps its level when the fader moves; one behind it follows the fader.
-“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. There can be up to 32 buses, and every channel can have up to 16 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
+“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. There can be up to 1024 buses, and every channel can have up to 64 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
 A track or a bus can also play straight to an [panel.track-ports|output of the audio device]. It is then no longer part of the master.
 ! go.routing
 
@@ -43,7 +44,7 @@ title: Sound page
 see: page.device, page.devices, page.modulation, page.buses, page.plugins
 Where devices are added, ordered and set by the numbers. Its sheets are Modules, Modulation, Sources, Library and Device.
 “Add or remove” adds a device behind the chosen one. “Family” and “Type” then choose which it is. “Sound of” switches between the track and the buses. The Library sheet loads finished sounds and keeps your own.
-A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and splits can lie inside each other four deep.
+A split sends the sound through up to four chains side by side: all of it, the middle and the sides, left and right, or bands of frequencies. Devices can stand inside each chain, and up to 16 containers can lie inside each other, or eight with layers.
 The older modulation sheets with two LFOs, a follower and macros still work. The [page.modulation|modulators] can do more and are easier to assign.
 ! go.sound
 

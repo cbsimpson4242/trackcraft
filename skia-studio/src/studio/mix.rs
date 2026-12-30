@@ -246,7 +246,7 @@ impl Studio {
             let bent = points.iter().any(bends);
             debug_assert!(param.envelope());
             out.extend([
-                tool("Mix", "Group", l.group as u16 + 1, false),
+                tool("Mix", "Group", l.group + 1, false),
                 tool(
                     "Mix",
                     "Route",
@@ -457,7 +457,7 @@ impl Studio {
                                 .push(Device::new([Fx::Filter, Fx::Drive, Fx::Delay][k - 12]));
                         }
                         (false, 1) => {
-                            l.group = index(l.group as usize, d, session::MAX_GROUPS) as u8
+                            l.group = index(l.group as usize, d, session::MAX_GROUPS) as u16
                         }
                         (false, 2) => {
                             let next = index(

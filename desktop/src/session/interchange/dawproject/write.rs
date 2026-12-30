@@ -43,7 +43,7 @@ enum Node {
     /// A bus without a folder. It stands on its own, and what feeds it says so.
     Bus(usize),
     /// One of the older numbered groups.
-    Group(u8),
+    Group(u16),
 }
 
 struct Export<'a> {
@@ -58,7 +58,7 @@ struct Export<'a> {
     buses: Vec<Names>,
     /// Those of folders without a bus. The others go by that of their bus.
     folders: Vec<Names>,
-    groups: Vec<(u8, Names)>,
+    groups: Vec<(u16, Names)>,
     /// Gain and pan curves that stand on the fader.
     on_fader: Vec<(bool, bool)>,
     whole: bool,
@@ -367,7 +367,7 @@ impl<'a> Export<'a> {
         };
         let group = match n {
             Node::Track(i) if output == Output::Master && s.tracks[i].lane.bus => {
-                let mine = |x: &&(u8, Names)| x.0 == s.tracks[i].lane.group;
+                let mine = |x: &&(u16, Names)| x.0 == s.tracks[i].lane.group;
                 self.groups.iter().find(mine).map(|g| g.1.channel.clone())
             }
             _ => None,

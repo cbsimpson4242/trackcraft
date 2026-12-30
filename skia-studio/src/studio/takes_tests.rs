@@ -10,6 +10,9 @@ use session::{
 /// Two seconds of one level for each take, on an audio track that lies below
 /// another one.
 fn studio(takes: usize) -> Result<Studio> {
+    lasting(takes, 96_000)
+}
+fn lasting(takes: usize, len: u64) -> Result<Studio> {
     let level = |x: f32| {
         session::create("Level".into(), |w| {
             (0..96_000 * 2).try_for_each(|_| Ok(w.write_sample(x)?))
@@ -25,7 +28,7 @@ fn studio(takes: usize) -> Result<Studio> {
         ..Session::default()
     };
     for k in 0..takes {
-        let from = s.tracks[1].append_audio(96_000, |_, out| {
+        let from = s.tracks[1].append_audio(len, |_, out| {
             out.fill(0.1 * (k + 1) as f32);
             Ok(())
         })?;
@@ -36,7 +39,7 @@ fn studio(takes: usize) -> Result<Studio> {
         };
         let pass = Pass {
             start: 0,
-            len: 96_000,
+            len,
             take,
             over: false,
         };
@@ -289,5 +292,30 @@ fn open_lanes_and_armed_tracks_follow_their_tracks() -> Result<()> {
     assert!(a.lanes_toggle().is_err());
     a.live.running = true;
     assert!(a.lanes_refusal().is_some());
+    Ok(())
+}
+/// A comp has room for so many regions. Splitting more says so and does nothing.
+#[test]
+fn a_comp_that_is_full_is_not_split() -> Result<()> {
+    use session::takes::{Region, LEAST, MAX_REGIONS};
+    let mut a = lasting(1, 480_000)?;
+    press(&mut a, "V")?;
+    let fill = |t: &mut session::takes::Takes| {
+        let one = |i: usize| Region {
+            from: i as u64 * LEAST,
+            take: i.is_multiple_of(2).then_some(0),
+        };
+        t.comp = (0..MAX_REGIONS - 1).map(one).collect();
+        Ok(vec![])
+    };
+    a.now.session.edit_takes(1, session::takes::Place::Clip(0), fill)?;
+    a.cursor = 460_000;
+    a.lanes_split()?;
+    assert_eq!(a.comp()?.1.comp.len(), MAX_REGIONS);
+    let (undo, full) = (a.undo.len(), a.comp()?.1.comp.clone());
+    a.cursor = 470_000;
+    let e = a.lanes_split().unwrap_err().to_string();
+    assert_eq!(e, "A comp has up to 8192 regions. Join some first");
+    assert!(a.comp()?.1.comp == full && a.undo.len() == undo);
     Ok(())
 }

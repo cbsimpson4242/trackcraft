@@ -296,7 +296,7 @@ fn buses_in_buses_are_shared_as_far_as_they_have_to_be() -> Result<()> {
     assert_eq!(files.len(), 5);
     assert!(told.adds_up() && off < 4e-6, "{} {off}", told.apart);
     // Too much of that does not fit.
-    for i in 0..26 {
+    for i in 0..MAX_BUSES - 6 {
         let id = s.routing.add(&format!("More {i}"))?;
         s.routing.buses.last_mut().unwrap().output = Output::Bus(sum);
         s.tracks[3].lane.routing.output = Output::Bus(id);

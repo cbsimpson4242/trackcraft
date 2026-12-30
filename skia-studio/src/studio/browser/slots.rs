@@ -361,14 +361,23 @@ impl Studio {
                 .filter(|f| f.is_absolute())
                 .collect();
             if !folders.is_empty() {
+                let mut left = 0;
                 self.prefer(|s| {
                     for f in folders {
                         let mine = &mut s.browser.folders;
-                        if mine.len() < MAX_FOLDERS && !mine.contains(&f) {
-                            mine.push(f);
+                        if mine.contains(&f) {
+                            continue;
+                        }
+                        match mine.len() < MAX_FOLDERS {
+                            true => mine.push(f),
+                            false => left += 1,
                         }
                     }
                 });
+                if left > 0 {
+                    self.status =
+                        format!("Up to {MAX_FOLDERS} folders. {left} more were left out");
+                }
                 self.browser_moved();
             }
             let own = self.library_folder();

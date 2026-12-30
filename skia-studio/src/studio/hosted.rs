@@ -1406,8 +1406,12 @@ impl Studio {
             None => n as usize - 1,
         };
         let preset = list[at].clone();
+        let more = match list.len() < plugins::presets::MOST {
+            true => "",
+            false => " and more that are not listed",
+        };
         self.hosted.chosen.insert(uid, at);
-        self.status = format!("{} of {n}   •   {}", at + 1, preset.name);
+        self.status = format!("{} of {n}{more}   •   {}", at + 1, preset.name);
         self.plugin_preset_load(uid, preset)
     }
     pub(super) fn plugin_preset_now(&mut self, d: i32) -> Result<()> {

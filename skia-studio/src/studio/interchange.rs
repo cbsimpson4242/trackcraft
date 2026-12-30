@@ -28,7 +28,7 @@ use std::sync::{
 };
 
 /// Files taken from one drop or folder.
-const MAX_FILES: usize = 512;
+const MAX_FILES: usize = session::MAX_TRACKS;
 const CLOSED: &str = "The project these files were for is closed. Nothing was added";
 
 /// Which tempo map a MIDI file brings.
@@ -343,7 +343,6 @@ fn unfold(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         list.sort();
         out.extend(list);
     }
-    out.truncate(MAX_FILES);
     out
 }
 
@@ -401,6 +400,11 @@ impl Studio {
         ensure!(
             !paths.is_empty(),
             "This folder holds no audio or MIDI files"
+        );
+        ensure!(
+            paths.len() <= MAX_FILES,
+            "Up to {MAX_FILES} files can be imported at once. These are {}",
+            paths.len()
         );
         if paths.iter().any(|p| project(p)) {
             ensure!(paths.len() == 1, "Open projects one at a time");

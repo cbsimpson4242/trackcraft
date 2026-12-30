@@ -235,7 +235,11 @@ pub fn line(media: &Media, (start, end): (u64, u64), sense: u8) -> Result<Vec<(u
         out.iter().any(|n| n.1 > 0),
         "No notes were found in it. Noise and chords have no single pitch"
     );
-    out.truncate(MAX_MARKS + 1);
+    ensure!(
+        out.len() <= MAX_MARKS + 1,
+        "This has more than {} notes. Choose a shorter part of it",
+        MAX_MARKS + 1
+    );
     Ok(out)
 }
 /// Frames of a slice that are too few to be one.

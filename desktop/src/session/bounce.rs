@@ -970,7 +970,7 @@ impl Session {
         ensure!(self.tracks.len() < MAX_TRACKS, "Track limit reached");
         ensure!(
             frames <= MAX_MEDIA,
-            "A track holds up to three hours of audio. The file has all of it"
+            "A track holds up to 24 hours of audio. The file has all of it"
         );
         let mut t = import_rest()?;
         let mut build = Build::new(&t.media, 0);
@@ -1203,7 +1203,7 @@ impl Session {
         }
         ensure!(
             keep + count <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let mut build = Build::new(&t.media, keep);
         let mut clips = vec![];

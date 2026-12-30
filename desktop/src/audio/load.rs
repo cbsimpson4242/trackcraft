@@ -2,8 +2,8 @@
 //! How hard the engine works: the time a block takes against the time it
 //! lasts, and which tracks and buses it goes to. The threads that mix only
 //! read a clock and add to atomics. The window reads others whenever it likes.
-use super::{routing::MAX_BUSES, BLOCK};
-use crate::session::{MAX_TRACKS, RATE};
+use super::{cells::Row, routing::MAX_BUSES, BLOCK};
+use crate::session::RATE;
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -22,10 +22,14 @@ const HOLD: Duration = Duration::from_secs(3);
 const EASE: f32 = 0.3;
 
 /// Nanoseconds spent on each track, then on each bus, since the last reading.
-pub struct Costs(Box<[AtomicU64]>);
+pub struct Costs(Row<AtomicU64>);
 impl Costs {
-    pub fn new(nodes: usize) -> Self {
-        Self((0..nodes).map(|_| AtomicU64::new(0)).collect())
+    pub fn new(tracks: usize, buses: usize) -> Self {
+        Self(Row::new(tracks + buses, tracks + MAX_BUSES))
+    }
+    /// Another graph is about to have this many of both.
+    pub fn grow(&self, nodes: usize) {
+        self.0.grow(nodes);
     }
     pub fn add(&self, node: usize, began: Instant) {
         self.count(node, began.elapsed());
@@ -48,20 +52,23 @@ pub struct Load {
     /// The window has asked to forget the peak and the count.
     forget: AtomicBool,
     threads: AtomicU32,
-    tracks: [AtomicU32; MAX_TRACKS],
-    buses: [AtomicU32; MAX_BUSES],
+    tracks: Row<AtomicU32>,
+    buses: Row<AtomicU32>,
 }
-impl Default for Load {
-    fn default() -> Self {
+impl Load {
+    pub fn new(tracks: usize, buses: usize) -> Self {
         Self {
             now: AtomicU32::new(0),
             peak: AtomicU32::new(0),
             late: AtomicU64::new(0),
             forget: AtomicBool::new(false),
             threads: AtomicU32::new(1),
-            tracks: std::array::from_fn(|_| AtomicU32::new(0)),
-            buses: std::array::from_fn(|_| AtomicU32::new(0)),
+            tracks: Row::new(tracks, tracks),
+            buses: Row::new(buses, MAX_BUSES),
         }
+    }
+    pub fn grow(&self, buses: usize) {
+        self.buses.grow(buses);
     }
 }
 /// What the engine as a whole does.
@@ -106,7 +113,6 @@ pub(super) struct Gauge {
     /// Audio rendered since the peak was reached.
     age: Duration,
     late: u64,
-    shares: Box<[f32]>,
 }
 impl Gauge {
     pub fn new(load: Arc<Load>) -> Self {
@@ -116,7 +122,6 @@ impl Gauge {
             peak: 0.,
             age: Duration::ZERO,
             late: 0,
-            shares: vec![0.; MAX_TRACKS + MAX_BUSES].into(),
         }
     }
     /// One block is done. `tracks` says where the buses begin in the costs.
@@ -142,11 +147,12 @@ impl Gauge {
         l.late.store(self.late, Relaxed);
         l.threads.store(threads as u32, Relaxed);
         let Some(costs) = costs else { return };
-        let cells = l.tracks.iter().take(tracks).chain(&l.buses);
-        for (i, (cell, share)) in cells.zip(&mut self.shares).enumerate() {
-            *share += (costs.take(i) / nanos - *share) * ease;
+        let cells = l.tracks.iter().take(tracks).chain(l.buses.iter());
+        for (i, cell) in cells.enumerate() {
+            let share = get(cell);
+            let share = share + (costs.take(i) / nanos - share) * ease;
             // Never ends in denormals.
-            *share = if *share < 1e-6 { 0. } else { *share };
+            let share = if share < 1e-6 { 0f32 } else { share };
             cell.store(share.to_bits(), Relaxed);
         }
     }
@@ -157,10 +163,10 @@ mod tests {
     use super::*;
     #[test]
     fn the_peak_is_held_and_late_blocks_are_counted() {
-        let load = Arc::new(Load::default());
+        let load = Arc::new(Load::new(2, 1));
         let mut g = Gauge::new(load.clone());
         let lasts = block();
-        let costs = Costs::new(3);
+        let costs = Costs::new(2, 1);
         let second = RATE as usize / BLOCK;
         for _ in 0..second * 3 {
             costs.count(0, lasts / 4);

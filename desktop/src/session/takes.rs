@@ -294,14 +294,15 @@ impl Takes {
         );
         Ok(())
     }
-    /// Cut the regions at some frames without changing what sounds.
+    /// Cut the regions at some frames without changing what sounds. Whoever asks
+    /// for it sees to it that there are not too many of them.
     pub fn cut(&mut self, at: impl IntoIterator<Item = u64>) -> usize {
         let before = self.comp.len();
         for at in at {
             let k = self.region_at(at);
             let (from, take) = (self.comp[k].from, self.comp[k].take);
             let end = self.comp.get(k + 1).map_or(self.len, |r| r.from);
-            if at >= from + LEAST && at + LEAST <= end && self.comp.len() < MAX_REGIONS {
+            if at >= from + LEAST && at + LEAST <= end {
                 self.comp.insert(k + 1, Region { from: at, take });
             }
         }
@@ -909,7 +910,7 @@ impl Track {
         ensure!(!self.takes_notes(), "This track records notes");
         ensure!(
             self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let at = self.media.frames;
         let mut out = Build::new(&self.media, at);
@@ -930,7 +931,7 @@ impl Track {
         ensure!(!self.takes_notes(), "This track records notes");
         ensure!(
             len > 0 && self.media.frames + len <= MAX_MEDIA,
-            "A track holds up to three hours of audio"
+            "A track holds up to 24 hours of audio"
         );
         let lead = (-skip).clamp(0, len as i64) as u64;
         let first = skip.max(0) as u64;

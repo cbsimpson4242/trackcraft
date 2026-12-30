@@ -33,6 +33,9 @@ use std::collections::{BTreeMap, HashMap};
 mod notes;
 #[path = "song/events.rs"]
 pub mod events;
+#[cfg(test)]
+#[path = "song/limits.rs"]
+mod limits;
 
 const FRAMES: f64 = RATE as f64;
 /// Pieces one looped clip may be repeated in.
@@ -363,7 +366,7 @@ pub struct Exact {
     pub buses: BTreeMap<String, routing::Bus>,
     /// Groups that are numbered groups here.
     #[serde(default)]
-    pub groups: BTreeMap<String, u8>,
+    pub groups: BTreeMap<String, u16>,
     #[serde(default)]
     pub retired: u16,
     /// The bus that everything passes on its way to the master.
@@ -612,6 +615,15 @@ fn signature(n: u32, d: u32, report: &mut Report) -> (u8, u8) {
 /// that everything in the song is placed with.
 pub fn settle(s: &mut Session, song: &Song, report: &mut Report) -> Result<Clock> {
     let tempo = steps(&song.tempo, report);
+    for (what, count) in [
+        ("Time signatures", song.meter.len()),
+        ("Bar lines", song.breaks.len()),
+        ("Key changes", song.keys.len()),
+    ] {
+        if count > MAX_EVENTS {
+            report.lost(format!("{what} after the first {MAX_EVENTS}"));
+        }
+    }
     let mut meter: Vec<(f64, u8, u8)> = vec![];
     for &(beat, n, d) in song.meter.iter().take(MAX_EVENTS) {
         if beat.is_finite() {
@@ -1035,7 +1047,11 @@ impl Builder<'_> {
             && own[song.scenes.len()..].iter().all(plain);
         if !known && !song.scenes.iter().all(plain) {
             let mut scenes = song.scenes.clone();
-            scenes.truncate(launcher::MAX_SCENES);
+            if scenes.len() > launcher::MAX_SCENES {
+                scenes.truncate(launcher::MAX_SCENES);
+                self.report
+                    .lost(format!("Scenes after the first {}", launcher::MAX_SCENES));
+            }
             for (x, own) in scenes.iter_mut().zip(own) {
                 if like(own, x) {
                     x.clone_from(own);
@@ -1122,7 +1138,10 @@ impl Builder<'_> {
             Role::Folder { bus: false } => return Ok(Place::Gone),
             _ => {}
         }
-        if let Some(&n) = exact.and_then(|x| x.groups.get(&strip.key)) {
+        if let Some(&n) = exact
+            .and_then(|x| x.groups.get(&strip.key))
+            .filter(|n| usize::from(**n) < MAX_GROUPS)
+        {
             let gain = strip.volume.clamp(0., 2.) as f32;
             match n {
                 0 => s.bus_gain = gain,
@@ -1810,6 +1829,15 @@ impl Builder<'_> {
         dress(c, job, media, clock, whole);
         c.level.gain = a.gain.clamp(0., level::MAX_GAIN as f64) as f32;
         c.level.pan = a.pan.clamp(-1., 1.) as f32;
+        for (what, count, most) in [
+            ("Gain points", a.swell.len(), level::MAX_POINTS),
+            ("Pitch points", a.bend.len(), elastic::MAX_BENDS),
+        ] {
+            if count > most {
+                self.report
+                    .lost(format!("{what} of clip {:?} after the first {most}", p.name));
+            }
+        }
         if a.swell.iter().any(|p| p.1 > f64::from(MAX_POINT)) {
             self.report
                 .rough("Gain curves inside clips reach +12 dB at most");
@@ -2258,7 +2286,14 @@ impl Builder<'_> {
                 points,
             });
         }
-        out.truncate(automation::MAX_CURVES);
+        if out.len() > automation::MAX_CURVES {
+            out.truncate(automation::MAX_CURVES);
+            self.report.lost(format!(
+                "Automation curves of {:?} after the first {}",
+                strip.name,
+                automation::MAX_CURVES
+            ));
+        }
         for c in &mut out {
             c.label = automation::info(s, owner, &c.param).map_or_else(String::new, |i| i.label());
         }
@@ -2369,7 +2404,7 @@ impl Builder<'_> {
             _ => None,
         };
         // A group that did not get a bus passes its tracks on.
-        let resolve = |mut out: Out| -> (Output, Option<u8>) {
+        let resolve = |mut out: Out| -> (Output, Option<u16>) {
             for _ in 0..song.strips.len() + 1 {
                 match out {
                     Out::Master => return (Output::Master, None),
@@ -2622,7 +2657,7 @@ enum Place {
     Tracks(Vec<usize>),
     Bus(u16),
     /// One of the older numbered groups.
-    Group(u8),
+    Group(u16),
     Gone,
 }
 /// The tempo that most of these clips play at. Their notes keep its grid.

@@ -93,7 +93,7 @@ impl Fate {
 /// What became of the parts of a project, as lines to read. The same thing said
 /// of several tracks or files is kept apart until it becomes one line.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Report(pub Vec<(Fate, String)>, Vec<Group>);
+pub struct Report(pub Vec<(Fate, String)>, Vec<Group>, usize);
 #[derive(Clone, Debug, PartialEq)]
 struct Group {
     fate: Fate,
@@ -105,8 +105,12 @@ impl Report {
     /// Lines beyond this are only counted.
     const MOST: usize = 200;
     fn add(&mut self, fate: Fate, text: String) {
-        if self.0.len() < Self::MOST && !self.0.iter().any(|l| l.1 == text) {
-            self.0.push((fate, text));
+        if self.0.iter().any(|l| l.1 == text) {
+            return;
+        }
+        match self.0.len() < Self::MOST {
+            true => self.0.push((fate, text)),
+            false => self.2 += 1,
         }
     }
     pub fn kept(&mut self, text: impl Into<String>) {
@@ -127,7 +131,9 @@ impl Report {
         let (what, name) = (what.into(), name.into());
         let known = |g: &&mut Group| g.fate == fate && g.what == what;
         let Some(g) = self.1.iter_mut().find(known) else {
-            if self.1.len() < Self::MOST {
+            if self.1.len() == Self::MOST {
+                self.2 += 1;
+            } else {
                 let names = vec![name];
                 self.1.push(Group {
                     fate,
@@ -156,6 +162,11 @@ impl Report {
             self.add(g.fate, text);
         }
         self.0.sort_by_key(|l| l.0);
+        let more = std::mem::take(&mut self.2);
+        if more > 0 {
+            let text = format!("{more} more things that this report has no room for");
+            self.0.push((Fate::Dropped, text));
+        }
     }
     /// What a finished project holds.
     fn contents(&mut self, s: &Session) {

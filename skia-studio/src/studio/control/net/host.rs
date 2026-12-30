@@ -825,7 +825,17 @@ impl Studio {
             ];
             out.push(Message::new("/list", args.map(Arg::Text).to_vec()));
         }
-        let count = Arg::Int(out.len() as i32);
+        if all.len() > out.len() {
+            out.pop();
+        }
+        let count = out.len();
+        if all.len() > count {
+            out.push(trouble(format!(
+                "{whose} has {} settings, and a list holds {count}",
+                all.len()
+            )));
+        }
+        let count = Arg::Int(count as i32);
         out.push(Message::new("/list", vec![count]));
         out
     }

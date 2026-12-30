@@ -621,6 +621,42 @@ fn scripts_find_their_devices_by_name_and_by_what_they_answer() -> Result<()> {
     Ok(())
 }
 
+/// Those beyond the 200 that are read do not vanish without a word.
+#[test]
+fn a_folder_with_too_many_scripts_says_so() -> Result<()> {
+    let mut r = own(Studio::new(None)?, "light l note 1")?;
+    let own = |r: &Rig| -> Vec<(String, Option<String>)> {
+        let all = r.control.stations.library.all.iter().filter(|e| e.own());
+        let mut all: Vec<_> = all
+            .map(|e| {
+                let wrong = e.program.as_ref().err().map(|f| f.to_string());
+                (e.name().to_string(), wrong)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    for n in 0..200 {
+        let text = format!("name \"N{n:03}\"\nlight l note 1");
+        write(&r, &format!("n{n:03}.script"), &text)?;
+    }
+    r.stations_reload()?;
+    let all = own(&r);
+    assert_eq!(all.len(), 201);
+    let wrong: Vec<_> = all.iter().filter_map(|e| e.1.as_ref()).collect();
+    assert_eq!(wrong.len(), 1);
+    assert!(wrong[0].contains("Up to 200 scripts are read"), "{wrong:?}");
+    // One less, and all of them are there.
+    let dir = r.control.folder.as_ref().unwrap().join("controllers");
+    std::fs::remove_file(dir.join("n000.script"))?;
+    r.stations_reload()?;
+    let all = own(&r);
+    assert_eq!(all.len(), 200);
+    assert!(all.iter().all(|e| e.1.is_none()), "{all:?}");
+    fine(&r);
+    Ok(())
+}
+
 #[test]
 fn a_script_is_read_again_when_its_file_changes() -> Result<()> {
     let text = |n: u8| {

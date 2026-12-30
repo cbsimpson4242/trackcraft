@@ -28,7 +28,7 @@ const RECENT: usize = 20;
 /// Recent projects that have a row on the project page.
 const SHOWN: usize = 5;
 /// Snapshots kept of one project, and the room they may take together.
-const VERSIONS: usize = 24;
+pub(super) const VERSIONS: usize = 24;
 const VERSION_BYTES: u64 = 4 << 30;
 /// The latest snapshots are kept as they come. Older ones lie this far apart.
 const LATEST: usize = 4;

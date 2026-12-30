@@ -17,7 +17,7 @@
 //! description changes. Nothing in it says where or by whom it was made, unless
 //! someone writes that into the description.
 #![allow(dead_code)] // Classic has no library.
-use super::*;
+use super::{head::MAX_HEADER, *};
 use crate::audio::plugins::{self, Plugin, Store};
 use serde_json::{Map, Value};
 use std::io::BufRead;
@@ -374,6 +374,7 @@ impl std::fmt::Display for Refusal {
 }
 impl std::error::Error for Refusal {}
 
+const LARGE: &str = "This preset is too large";
 /// The first line of a file, and how long it is.
 fn head(input: &mut impl BufRead) -> std::result::Result<Head, Refusal> {
     let refuse = |name, why: &str| Refusal {
@@ -567,6 +568,7 @@ impl Preset {
     pub fn write_to(&self, out: &mut impl Write) -> Result<()> {
         let mut body = serde_json::to_vec(&self.body)?;
         body.push(b'\n');
+        ensure!(body.len() as u64 <= MAX_HEADER, LARGE);
         let head = Head {
             body: body.len() as u64,
             media: self.media.iter().map(|m| m.bytes).collect(),
@@ -586,7 +588,7 @@ impl Preset {
     }
     pub fn read_from(input: &mut impl BufRead) -> Result<Self> {
         let head = head(input)?;
-        ensure!(head.body <= MAX_HEADER, "This preset is too large");
+        ensure!(head.body <= MAX_HEADER, LARGE);
         let mut body = vec![];
         input.take(head.body).read_to_end(&mut body)?;
         ensure!(body.len() as u64 == head.body, "This preset is cut short");
