@@ -22,7 +22,7 @@ The program can have up to three windows, one for each screen or several on a la
 - So can the [page.cue|crossfader and cue] and the [page.bounce|Bounce page]. A window beside the mixer with the crossfader in it is handy when you play live.
 - A [panel.comment|comment] is written in the window where you began it. You can look something up in another one, and the text waits.
 - Windows of plug-ins open beside the window that asked for them.
-Clips and tracks can be dragged from one window to another as well.
+Clips and tracks can be dragged from one window to another as well, except on [page.display-system|Wayland], where what is dragged stays in its window. Copy and paste work there.
 
 # page.windows
 title: Windows and their panels
@@ -42,7 +42,7 @@ Drag the line between two panels to share the height, or use <view.dock-taller> 
 
 # page.displays
 title: Display profiles
-see: guide.screens, page.windows, panel.touch, page.settings
+see: guide.screens, page.windows, panel.touch, page.settings, page.display-system
 A profile says which windows there are, where they stand and which panels they show. <display.choose> lists them all, and <display.next> and <display.previous> go through the list. Seven are built in.
 - “Single display, large” is one window with the arrangement or the mixer above a page.
 - “Single display, small” gives all of one window to one panel at a time. The usual keys for pages and layouts change it. The window can be smaller than usual.
@@ -52,7 +52,7 @@ A profile says which windows there are, where they stand and which panels they s
 Changes to a profile are kept with it: places, sizes, pages, and where the browser and the help are. The audio page, the cue, the Bounce page, and the pages for ports, mappings, controllers and network control count as pages. <display.reset> puts a built-in profile back. With one window, the project decides which page is on show.
 <display.save> keeps the windows as an arrangement of your own. It can get another name later, or be deleted.
 ## When a display is missing
-Windows whose display is gone move to one that is there. “Fewer displays” on the [page.settings|settings page] can fold them into the main window instead. They come back with the display.
+Windows whose display is gone move to one that is there. “Fewer displays” on the [page.display-system|display system page] can fold them into the main window instead. They come back with the display.
 Profiles belong to the program. A project does not change with them and never brings its own.
 ! display.*
 

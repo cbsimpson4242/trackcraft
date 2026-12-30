@@ -766,7 +766,7 @@ pub(super) fn chooser(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32, h:
         false => d.text(x + 18., cy, 12., &typed, TEXT),
     }
     let caret = x + 19. + d.measure(&typed, 12.);
-    d.rect(d.px(caret), y + 13., 1., 14., 0., HOT);
+    d.caret(d.px(caret), y + 13., 14.);
     let count = list.len();
     let page = rows * columns;
     let at = f.at.min(count.saturating_sub(1));

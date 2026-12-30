@@ -255,6 +255,12 @@ table! {
     SWAY_6         c 0x4DD0B1 0x1D705C 0x4DD0B1
     SWAY_7         c 0xE6D35A 0x6F6210 0xE6D35A
     SWAY_8         c 0xFF8A65 0xAF3D19 0xFFA588
+    // The picture of the program, which is the same everywhere.
+    MARK_HIGH      x 0x2E333A 0x2E333A 0x2E333A
+    MARK_LOW       x 0x15171A 0x15171A 0x15171A
+    MARK_RIM       x 0x4A515A 0x4A515A 0x4A515A
+    MARK_BARS      x 0x56D6C9 0x56D6C9 0x56D6C9
+    MARK_WAVE      x 0xFFAE52 0xFFAE52 0xFFAE52
 }
 const COUNT: usize = TABLE.len();
 

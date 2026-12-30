@@ -144,6 +144,11 @@ impl Studio {
     pub(super) fn window_plain(&self, p: &Plugin) -> bool {
         no_window(p) || self.habits().prefers_plain(p)
     }
+    /// Why its own window cannot be shown, if it would be.
+    pub(super) fn window_refusal(&self, p: &Plugin) -> Option<&'static str> {
+        let own = !self.window_plain(p);
+        own.then(|| self.plugin_window_refusal(p.path())).flatten()
+    }
     /// Whether that is so because somebody wanted it.
     pub(super) fn habits_want(&self, uid: u64) -> bool {
         let p = self.now.session.seat_of(uid);
@@ -196,10 +201,10 @@ impl Studio {
             tool(
                 "Window",
                 "In front",
-                if habits.above {
-                    "Of TrackCraft"
-                } else {
-                    "As the desktop does"
+                match habits.above {
+                    true if self.plugin_beside_x() => "Of TrackCraft, on X11",
+                    true => "Of TrackCraft",
+                    false => "As the desktop does",
                 },
                 habits.above,
             ),
@@ -239,8 +244,8 @@ impl Studio {
                 format!("{} shows its parameters on this page", p.name())
             }
             0 | 1 => format!("{} opens a window of its own, if it has one", p.name()),
-            2 if self.hosted.windows.main.is_none() => {
-                "On Wayland, only the desktop decides what is in front".into()
+            2 if self.plugin_beside_x() => {
+                "This is for X11. On Wayland see Plug-in windows on the Display system page".into()
             }
             2 if now.above => "Windows of plug-ins stay in front of TrackCraft".into(),
             2 => "Windows of plug-ins can go behind TrackCraft".into(),

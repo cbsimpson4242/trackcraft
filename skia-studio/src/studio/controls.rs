@@ -31,6 +31,7 @@ pub enum Sheet {
     Project,
     /// How the program looks, saves and behaves.
     Settings,
+    Display,
     /// The crossfader and the cue.
     Cue,
     /// Shared sessions, and clocks from outside.
@@ -84,6 +85,7 @@ impl Sheet {
             | Self::Master
             | Self::Project
             | Self::Settings
+            | Self::Display
             | Self::Cue
             | Self::Sync
             | Self::SyncMidi
@@ -115,6 +117,7 @@ impl Sheet {
             Self::Master => "Export page",
             Self::Project => "Project page",
             Self::Settings => "Settings page",
+            Self::Display => "Display system page",
             Self::Cue => "Cue page",
             Self::Sync => "Sync page",
             Self::SyncMidi => "Sync page, MIDI",
@@ -158,6 +161,7 @@ impl Sheet {
             Self::Master => "export",
             Self::Project => "project-page",
             Self::Settings => "settings",
+            Self::Display => "display-page",
             Self::Cue => "cue-page",
             Self::Sync => "sync-page",
             Self::SyncMidi => "sync-midi-page",
@@ -539,13 +543,32 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Playing notes", "Controllers", "=", "@go.controllers"),
             ("Playing notes", "Network control", "=", "@go.network"),
             ("Displays", "Profile", "goes back one", "Which windows there are and what each shows"),
-            ("Displays", "Fewer displays", "=", "What becomes of windows that have no display of their own"),
+            ("Displays", "Display system", "=", "@go.display"),
             ("Help", "Hints", "goes back one", "How soon a note about the control under the pointer or focus appears"),
             ("Help", "Help panel", "goes back one", "Where the help panel opens: opposite the focus, or always on one side"),
             ("Help", "Language", "goes back one", "Language of the help. Others are folders of text files beside the settings"),
             ("Help", "Manual", "=", "@help.manual"),
             ("Help", "Shortcuts", "=", "@help.shortcuts"),
             ("Help", "Tour", "=", "@help.tour"),
+        ],
+    ),
+    (
+        Sheet::Display,
+        &[
+            ("Display system", "Use", "goes back one", "Wayland or X11 from the next start on. Automatic follows the session"),
+            ("Display system", "In use", "=", "The system that the windows are on now. Click to read why"),
+            ("Display system", "Why", "=", "What decided. Click to read all of it"),
+            ("Display system", "SDL library", "=", "Version of the library that opens the windows"),
+            ("Display system", "Back to settings", "=", "@go.settings"),
+            ("Behaviour", "Interface scale", "goes back one", "Size of everything on top of the scale of the display. Automatic follows both"),
+            ("Behaviour", "Pointer on knobs", "goes back one", "Keep the pointer in place while a knob is turned. Automatic does so on Wayland"),
+            ("Behaviour", "Desktop shortcuts", "=", "Whether keys that the desktop uses go to TrackCraft while it has the focus"),
+            ("Behaviour", "Plug-in windows", "=", "On Wayland, keep them above the other windows or treat them like others"),
+            ("Behaviour", "Fewer displays", "=", "What becomes of windows that have no display of their own"),
+            ("Each display", "*", "=", "Size in pixels and scale of this display"),
+            ("Each window", "*", "=", "Interface scale of this window, as far as there is room, and the display it is on"),
+            ("Works here", "*", "=", "What this display system can do. Click to read more"),
+            ("Limited here", "*", "=", "What this display system cannot do, or not fully. Click to read why"),
         ],
     ),
     (

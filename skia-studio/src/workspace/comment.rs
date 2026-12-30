@@ -75,8 +75,7 @@ fn field(d: &mut Draw<'_>, t: &Writing, x: f32, y: f32, w: f32, shown: usize) {
         d.text(tx, ly + LINE / 2., SIZE, text, TEXT);
         if n == here {
             let cx = d.px(tx + at(t.at));
-            let ux = d.unit().0.max(1.);
-            d.rect(cx, ly + 1., ux, LINE - 2., 0., HOT);
+            d.caret(cx, ly + 1., LINE - 2.);
         }
     }
     if lines.len() > shown {

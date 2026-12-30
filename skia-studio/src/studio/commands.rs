@@ -1013,6 +1013,7 @@ fn pages(r: &mut Rows) {
     r.add("go.notes", &["3"], "Go to Notes", "Piano roll of the selected track, or the editor of its audio clip", Do(Tab(Page::Notes)));
     r.add("go.session", &["F1"], "Go to Session page", "Files, audio devices, tempo and export", tools(0));
     r.add("go.settings", &["Ctrl+F12"], "Go to Settings", "Appearance, scale, autosave, playhead, mouse and new notes", Call(Studio::open_settings));
+    r.add("go.display", &[], "Go to display system", "Wayland or X11, the scale of every display and window, and what does not work here", Call(Studio::open_display));
     r.add("go.takes", &["F2"], "Go to Takes page", "Recording, punch points, inputs and warp anchors", tools(1));
     r.add("go.clip", &["F3"], "Go to Clip page", "Slip, fades, comping, stretch and track edits", tools(2));
     r.add("go.stretch", &[], "Go to stretch markers", "Warp markers, pitch and tempo of the selected audio clip", Call(|a| a.open_sheet(Sheet::Stretch)));
@@ -2322,6 +2323,7 @@ impl Studio {
             0 if self.shelf.page => Sheet::Project,
             0 if self.engine.open => Sheet::Engine,
             0 if self.wires.open => Sheet::Wires,
+            0 if self.prefs.display.open => Sheet::Display,
             0 if self.prefs.page => Sheet::Settings,
             0 if self.phones.open => Sheet::Cue,
             0 if self.sync.open && self.sync.midi => Sheet::SyncMidi,
@@ -2921,6 +2923,7 @@ impl Studio {
             Sheet::Hosted => self.open_plugins()?,
             Sheet::Project => self.open_project_page()?,
             Sheet::Settings => self.open_settings()?,
+            Sheet::Display => self.open_display()?,
             Sheet::Cue => self.open_cue()?,
             Sheet::Sync => self.open_sync()?,
             Sheet::SyncMidi => self.open_sync_midi()?,

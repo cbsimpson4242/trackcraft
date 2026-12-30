@@ -431,7 +431,7 @@ fn chooser(d: &mut Draw<'_>, v: &View<'_>, p: &Page, c: &Chooser, x: f32, y: f32
         d.text(x + 10., cy, 12., &typed, TEXT);
     }
     let caret = x + 11. + d.measure(&typed, 12.);
-    d.rect(d.px(caret), y + 12., 1., 14., 0., HOT);
+    d.caret(d.px(caret), y + 12., 14.);
     let count = c.items.len();
     let text = format!("{count} parameters of {}", p.owner);
     let room = w - field - 14. - 92.;
@@ -607,8 +607,10 @@ fn graph(
     };
     if own.w > 0. {
         let line = e.trace(&own, d.sx);
-        d.path(&line, 4.5, INK);
-        d.path(&line, 2., ink);
+        let (line, wide) = d.level(line, 2.);
+        let rim = if d.sx == 1. { 1.25 } else { d.unit().0 };
+        d.path(&line, wide + 2. * rim, INK);
+        d.path(&line, wide, ink);
     }
     // Dense writes read as a plain line. Handles return on zooming in.
     let seen = e.seen(axis);

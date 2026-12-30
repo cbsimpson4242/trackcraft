@@ -163,6 +163,13 @@ pub(in crate::studio) struct Grab {
     event: usize,
 }
 
+impl super::Events {
+    /// A value or the level of an event is held.
+    pub(in crate::studio) fn turns(&self) -> bool {
+        let g = self.grab.as_ref();
+        g.is_some_and(|g| matches!(g.hold, Hold::Knob(_) | Hold::Gain))
+    }
+}
 impl Studio {
     /// The part of the window that shows the events of the editor.
     pub fn events_stage(&self) -> Option<Stage> {

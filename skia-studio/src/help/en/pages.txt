@@ -124,12 +124,36 @@ Undo reaches back up to 1000 steps, and the history lists them with their names.
 
 # page.settings
 title: Settings page
-see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays
+see: panel.shortcuts, panel.piano, page.audio, page.settings-library, guide.help, page.project, page.displays, page.display-system
 How the program looks, saves and behaves. These settings belong to the program and not to a project; they are the same in every tab and are kept when the program ends.
-The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the window. The high contrast theme has the clearest lines and text.
-Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program].
+The scale and the contrast help on small or bright screens. “Automatic” lets the size follow the display and the window. The high contrast theme has the clearest lines and text.
+Under Audio are the ways to the [page.audio|audio page] and to its [page.audio-monitors|monitors]; under Help, those to the manual, the shortcuts and the tour. Under Library is what concerns the [page.settings-library|browser], and under Displays the [page.displays|windows of the program] and the [page.display-system|display system].
 Autosave writes recovery copies of unsaved work at the interval that you choose. It never writes over the project’s own file.
 ! go.settings view.theme
+
+# page.display-system
+title: Display system
+see: page.settings, page.displays, page.windows, guide.screens, page.plugins
+Which system the windows are on, how large everything is drawn, and what is not possible here. <go.display> opens the page. Click any line to read all of it in the status line.
+## Wayland or X11
+“Automatic” takes Wayland in a Wayland session and X11 otherwise. “Use” asks for one of the two, from the next start on. If it cannot open a window, the program takes the other one and says so. “Why” tells what decided.
+For a single start, set TRACKCRAFT_DISPLAY to wayland, x11 or auto before you start the program. It comes before the setting.
+## Scale
+Every display has a scale of its own, and everything is drawn with all of its pixels. The interface scale comes on top of that. A window that goes to another display takes that one’s scale at once. On X11 the desktop states one density for all displays. Where it states none, a small display with very many pixels counts as 200%, and any other as 100%.
+“Each window” shows what comes of both. It is less than you chose where the window has no room for more.
+## What is different on Wayland
+- A program does not learn where its windows are and cannot move them. Their sizes come back, and full screen comes back on its display.
+- Nothing can be dragged from one window to another. Copy it, or bring both panels into one window.
+- The desktop decides whether a window comes to the front.
+- Most plug-ins need X11 for their windows. With XWayland these open beside the program. They can be resized as far as the plug-in allows, open with the size that they had, and leave the program the keys that they leave it elsewhere. Without XWayland the [page.plugins|parameters] still work.
+- A plug-in that can open a window on Wayland itself does that instead. Such a window is all its own: the program does not know its size and gets no keys from it.
+- The window of a plug-in cannot belong to one of the program. It does not move, hide or come to the front with it.
+## Behaviour
+“Pointer on knobs” decides whether the pointer stays in place while you turn a knob, so that no edge of the screen ends the turn. It is back where it was as soon as you let go. The arrow keys turn the control with the focus in either case.
+“Desktop shortcuts” sends the keys that the desktop uses to the program while one of its windows has the focus. The desktop may keep some.
+“Plug-in windows” asks the desktop to keep them above all other windows. This is only for Wayland, and for those that need X11. On X11, “In front” on the [page.plugins|plug-in pages] keeps them in front of the program alone.
+“Fewer displays” decides whether windows [page.displays|whose display is gone] move to one that is there or fold into the main window.
+! go.display
 
 # page.exchange
 title: Import and export page

@@ -80,6 +80,13 @@ pub struct Place {
     pub at: Option<(i32, i32)>,
     /// None follows the screen.
     pub scale: Option<f64>,
+    /// The program itself is on Wayland, where an editor may have a window of
+    /// its own, and where the others need XWayland.
+    #[serde(default)]
+    pub wayland: bool,
+    /// The window should stay above all others.
+    #[serde(default)]
+    pub above: bool,
 }
 #[derive(Clone, Copy)]
 struct Watch {
@@ -677,7 +684,7 @@ impl Editor {
             valid(size.0, size.1),
             "The plugin's editor has an invalid size"
         );
-        self.create(&title, size, place.at, give(effect));
+        self.create(&title, size, place, give(effect));
         self.stay_above();
         self.grab(true);
         effect.embed(self.window)?;
@@ -699,8 +706,8 @@ impl Editor {
         Ok(())
     }
 
-    fn create(&mut self, title: &CStr, size: (u32, u32), at: Option<(i32, i32)>, give: Give) {
-        let (x, d) = (&self.x, self.display);
+    fn create(&mut self, title: &CStr, size: (u32, u32), place: Place, give: Give) {
+        let (x, d, at) = (&self.x, self.display, place.at);
         self.size = size;
         unsafe {
             let root = (x.XDefaultRootWindow)(d);
@@ -750,6 +757,19 @@ impl Editor {
                 (&raw const pid).cast(),
                 1,
             );
+            if place.above {
+                let state = atom(c"_NET_WM_STATE_ABOVE") as c_long;
+                (x.XChangeProperty)(
+                    d,
+                    w,
+                    atom(c"_NET_WM_STATE"),
+                    atom(c"ATOM"),
+                    32,
+                    0,
+                    (&raw const state).cast(),
+                    1,
+                );
+            }
             let mut protocols = [self.atoms.delete, self.atoms.ping];
             (x.XSetWMProtocols)(d, w, protocols.as_mut_ptr(), 2);
             (x.XMapRaised)(d, w);

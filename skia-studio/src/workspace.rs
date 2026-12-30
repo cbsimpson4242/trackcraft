@@ -1868,6 +1868,10 @@ fn tools(d: &mut Draw<'_>, v: &View<'_>, page: usize, w: f32, y: f32, h: f32) {
         empty(d, w, y, h, &format!("{name} has no controls here"), body);
         return;
     }
+    if page == 0 && v.tools[0].group == "Display system" {
+        // Its cards say more than others, and share columns early.
+        return tiles(d, v, w, y, h, 210., 4);
+    }
     tiles(d, v, w, y, h, NARROW, MANY);
 }
 /// Height of a control and of the cards that hold them.

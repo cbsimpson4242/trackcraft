@@ -214,7 +214,7 @@ fn field(d: &mut Draw<'_>, x: f32, y: f32, w: f32, h: f32, text: &str, empty: &s
     }
     if on {
         let end = d.px(left + d.measure(shown, 12.) + 1.);
-        d.rect(end, cy - 8., 1., 16., 0., HOT);
+        d.caret(end, cy - 8., 16.);
     }
 }
 #[allow(clippy::too_many_arguments)]

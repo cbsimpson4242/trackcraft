@@ -97,7 +97,7 @@ pub enum Show {
 struct Page {
     tab: Tab,
     /// Open pages in place of the usual one, see `Studio::sheet`.
-    open: [bool; 18],
+    open: [bool; 19],
     back: Option<Tab>,
     /// What the Bounce page is about, if not what is selected.
     bounced: bounce::Meant,
@@ -126,6 +126,7 @@ const PLUGINS: usize = 10;
 const SYNC: usize = 15;
 const SYNC_MIDI: usize = 16;
 const EVENTS: usize = 17;
+const DISPLAY: usize = 18;
 /// Pages in place of a usual one that are worth a screen of their own, and are
 /// kept with the windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,6 +139,8 @@ pub(super) enum Inset {
     Sync,
     /// The part of the Sync page that is about MIDI ports.
     Clock,
+    /// Which display system is in use, and every display and window.
+    Display,
     Plugins,
     /// Clips of audio are shown as events in the editor.
     Events,
@@ -154,7 +157,9 @@ impl Inset {
     pub fn tab(self) -> Option<Tab> {
         match self {
             Self::None | Self::Curve | Self::Pictures => None,
-            Self::Audio | Self::Cue | Self::Sync | Self::Clock => Some(Tab::Tools(0)),
+            Self::Audio | Self::Cue | Self::Sync | Self::Clock | Self::Display => {
+                Some(Tab::Tools(0))
+            }
             Self::Plugins => Some(Tab::Tools(6)),
             Self::Events => Some(Tab::Notes),
             Self::Bounce => Some(Tab::Tools(2)),
@@ -169,6 +174,7 @@ impl Inset {
             Self::Bounce => Some("Bounce"),
             Self::Sync => Some("Sync"),
             Self::Clock => Some("MIDI clock"),
+            Self::Display => Some("Display system"),
             Self::Plugins => Some("Plug-ins"),
             Self::Events => Some("Events"),
             Self::Control(kind) => Some(kind.title()),
@@ -185,6 +191,7 @@ impl Inset {
             Self::Bounce,
             Self::Sync,
             Self::Clock,
+            Self::Display,
             Self::Plugins,
             Self::Events,
         ];
@@ -196,6 +203,7 @@ impl Inset {
         match tab {
             Tab::Tools(3) => control.map_or(Self::None, Self::Control),
             Tab::Tools(0) if open(AUDIO) => Self::Audio,
+            Tab::Tools(0) if open(DISPLAY) => Self::Display,
             Tab::Tools(0) if open(SETTINGS) => Self::None,
             Tab::Tools(0) if open(CUE) => Self::Cue,
             Tab::Tools(0) if open(SYNC) && open(SYNC_MIDI) => Self::Clock,
@@ -223,6 +231,7 @@ impl Inset {
             Self::Bounce => &[BOUNCE],
             Self::Sync => &[SYNC],
             Self::Clock => &[SYNC, SYNC_MIDI],
+            Self::Display => &[DISPLAY],
             Self::Plugins => &[PLUGINS],
             Self::Events => &[EVENTS],
         }
@@ -242,7 +251,7 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             tab: NOWHERE,
-            open: [false; 18],
+            open: [false; 19],
             bounced: None,
             back: None,
             note: None,
@@ -688,6 +697,7 @@ impl Studio {
             &mut self.sync.open,
             &mut self.sync.midi,
             &mut self.events.open,
+            &mut self.prefs.display.open,
         ]
         .into_iter()
         .zip(&mut o.open)
@@ -889,6 +899,7 @@ impl Studio {
         Inset::of(self.tab, self.control.page.open, |k| match k {
             AUDIO => self.wires.open,
             SETTINGS => self.prefs.page,
+            DISPLAY => self.prefs.display.open,
             CUE => self.phones.open,
             BOUNCE => self.printer.page,
             SYNC => self.sync.open,
@@ -953,6 +964,7 @@ impl Studio {
                 self.printer.page = inset == Inset::Bounce;
                 self.sync.open = matches!(inset, Inset::Sync | Inset::Clock);
                 self.sync.midi = inset == Inset::Clock;
+                self.prefs.display.open = inset == Inset::Display;
                 *self.hosted.opened() = inset == Inset::Plugins;
                 self.events.open = inset == Inset::Events;
                 self.control.page.open = match inset {
@@ -1861,13 +1873,20 @@ impl Studio {
     }
     /// A point of one window as another one counts it.
     fn across(&self, from: usize, to: usize, x: f32, y: f32) -> Option<(f32, f32)> {
+        if !self.display_positions() {
+            // Nobody knows where the windows are, so the pointer stays in one.
+            return None;
+        }
         let place = |w: usize| self.windows.list[w].place.map(|p| (p.x as f32, p.y as f32));
         let ((ax, ay), (bx, by)) = (place(from)?, place(to)?);
         let (a, b) = (self.scale_of(from), self.scale_of(to));
         Some(((ax + x * a - bx) / b, (ay + y * a - by) / b))
     }
+    /// Units in which windows are placed, for one of the interface.
     fn scale_of(&self, w: usize) -> f32 {
+        let drawn = self.units_of(self.windows.list[w].id);
         match self.windows.here().0 == w {
+            _ if drawn.is_some() => drawn.unwrap_or(1.),
             true => self.prefs.shown,
             false => self.windows.list[w].shell.scale,
         }
@@ -1887,6 +1906,19 @@ impl Studio {
         self.settle_down();
         self.windows_settle();
         done
+    }
+    /// Ask about what is under the pointer in a window.
+    pub(super) fn window_look<R: Default>(
+        &mut self,
+        id: u32,
+        (x, y): (f32, f32),
+        f: impl FnOnce(&mut Self, f32, f32) -> R,
+    ) -> R {
+        let Some(w) = self.windows.at(id) else {
+            return R::default();
+        };
+        let area = self.area(w, x, y);
+        self.within(w, area, (x, y), f)
     }
     pub fn window_wheel(
         &mut self,
@@ -2506,7 +2538,8 @@ impl Studio {
     /// asked, unless it was somewhere that can still be seen.
     pub(super) fn window_corner(&self, kept: Option<(i32, i32)>) -> Option<(i32, i32)> {
         let screens = &self.windows.screens;
-        if screens.len() < 2 && self.windows.list.len() < 2 {
+        let alone = screens.len() < 2 && self.windows.list.len() < 2;
+        if alone || !self.display_positions() {
             return kept;
         }
         let seen = |s: &Screen, (x, y): (i32, i32)| {
@@ -2619,8 +2652,9 @@ impl Studio {
         room: usize,
         new: bool,
     ) {
-        // The settings page stays with whoever is choosing there.
-        let settings = self.prefs.page && self.tab == Tab::Tools(0) && !self.arrange.focus;
+        // The settings and the display system stay with whoever is choosing there.
+        let choosing = self.prefs.page || self.prefs.display.open;
+        let settings = choosing && self.tab == Tab::Tools(0) && !self.arrange.focus;
         let mut page = Page::default();
         if settings {
             self.trade_page(&mut page);

@@ -345,6 +345,13 @@ impl Session {
 fn inset(name: &str, depth: usize) -> String {
     "  ".repeat(depth.min(8)) + name
 }
+impl Inspector {
+    /// A value is held.
+    pub(super) fn turns(&self) -> bool {
+        let g = self.grab.as_ref();
+        g.is_some_and(|g| g.edge.is_none() && Studio::drags(g.field))
+    }
+}
 impl Studio {
     /// Which rows there are now, and what they say.
     pub(super) fn inspect_refresh(&mut self) {

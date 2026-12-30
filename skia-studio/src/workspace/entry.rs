@@ -77,7 +77,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
         }
         d.text(fx + 10., cy, 13., &shown, TEXT);
         let end = d.px(fx + 11. + tw);
-        d.rect(end, cy - 8., 1., 16., 0., HOT);
+        d.caret(end, cy - 8., 16.);
         if !e.note.is_empty() {
             let note = fit(d, &e.note, 11., pw - 32.);
             d.text(x + 16., y + 82., 11., &note, MID);

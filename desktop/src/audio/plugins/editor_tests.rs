@@ -347,6 +347,7 @@ fn an_editor_says_how_it_may_be_resized() -> Result<()> {
     let place = Place {
         at: Some((30, 40)),
         scale: Some(1.5),
+        ..Place::default()
     };
     i.order(Job::Editor(place, "Hints".into()));
     until(&i, |w| w.contains(&Word::Editor(Ok(()))));

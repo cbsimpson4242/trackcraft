@@ -55,6 +55,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// those of the project the next time.
 const RELAPSE: Duration = Duration::from_secs(30);
 pub(super) const NONE: &str = "Add a plug-in to this channel first";
+const NO_X11: &str = "This plug-in needs XWayland for its window, and that is not running. Its parameters are on the next pages here";
 /// Controllers that the page offers, the common ones first.
 const CONTROLLERS: [u8; 12] = [1, 129, 128, 11, 7, 10, 64, 74, 71, 2, 5, 130];
 
@@ -506,7 +507,11 @@ impl Studio {
                     tool(
                         G,
                         "Own window",
-                        if editing { "Open" } else { "Show" },
+                        match self.window_refusal(p) {
+                            _ if editing => "Open",
+                            Some(why) => why,
+                            None => "Show",
+                        },
                         editing,
                     ),
                     tool("State", "Health", text, bad),
@@ -1023,10 +1028,14 @@ impl Studio {
             }
             return Ok(());
         }
+        let wayland = self.plugin_beside_x();
+        ensure!(self.window_refusal(p).is_none(), NO_X11);
         i.order(Job::Tell(plugins::offers::Tell::Desk(self.window_desk(p))));
         let place = plugins::Place {
             at: self.window_corner(p.window),
             scale: p.scale.map(|s| f64::from(s) / 100.),
+            wayland,
+            above: wayland && self.prefs.set.plugins_above,
         };
         let name = p.name();
         i.order(Job::Editor(place, name.clone()));
