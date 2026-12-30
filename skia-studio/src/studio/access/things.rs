@@ -1,0 +1,1067 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What is on the pages besides controls: lists, texts, clips, notes, points
+//! and modules, and which of all that has the keys. These are told from the
+//! model and not from what was drawn, so what is scrolled out of view is there
+//! too.
+use super::{
+    model::{Focus, Row, Sheet, Way},
+    names::room,
+    tree::{Act, Role, State},
+    *,
+};
+use crate::{
+    bridge::Spot,
+    studio::{
+        commands::Context as Layer,
+        help::article::{plain, Article, Piece},
+        help::book::Entry as Chapter,
+        patch::At,
+    },
+};
+
+/// A list that is searched by typing while the keys go up and down in it. Its
+/// field has the focus until a row is gone to, and has it again after typing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Search {
+    which: &'static str,
+    text: String,
+    at: usize,
+    rows: bool,
+    /// It is on the screen, as of the last tree.
+    seen: bool,
+}
+impl Search {
+    /// Another tree comes. One that was not in this one starts anew.
+    pub fn again(&mut self) -> bool {
+        std::mem::take(&mut self.seen)
+    }
+}
+
+impl Studio {
+    /// Whether the rows of a list have the keys, or the field above it.
+    fn on_rows(&self, which: &'static str, text: &str, at: usize) -> bool {
+        let mut all = self.access.search.borrow_mut();
+        let i = all
+            .iter()
+            .position(|s| s.which == which)
+            .unwrap_or_else(|| {
+                all.push(Search {
+                    which,
+                    text: text.into(),
+                    at,
+                    ..Search::default()
+                });
+                all.len() - 1
+            });
+        let kept = &mut all[i];
+        match kept.text == text {
+            true => kept.rows |= kept.at != at,
+            false => (kept.text, kept.rows) = (text.into(), false),
+        }
+        (kept.at, kept.seen) = (at, true);
+        kept.rows
+    }
+    fn searched(&self, which: &'static str, text: &str, at: usize, count: usize) -> Focus {
+        match count > 0 && self.on_rows(which, text, at) {
+            true => Focus::Key(format!("{which} {at}")),
+            false => Focus::Key(format!("{which} search")),
+        }
+    }
+
+    // ------------------------------------------------------- the arrangement
+
+    pub(super) fn clip_name(&self, i: usize, j: usize) -> String {
+        let s = &self.now.session;
+        let Some(c) = s.tracks.get(i).and_then(|t| t.lane.clips.get(j)) else {
+            return String::new();
+        };
+        let own = c.cue().name.clone();
+        let name = match own.is_empty() {
+            true => format!("{} {}", self.track_name(i), j + 1),
+            false => own,
+        };
+        let place = format!("{} to {}", say::frame(s, c.start), say::frame(s, c.end()));
+        let takes = match &c.takes {
+            Some(t) if !t.flat => say::count(t.takes.len(), "take"),
+            _ => String::new(),
+        };
+        let word = |on: bool, word: &'static str| if on { word } else { "" };
+        say::list([
+            &*format!("Clip {name}"),
+            &place,
+            word(c.silent, "muted"),
+            word(c.off, "deactivated"),
+            &takes,
+            word(!c.comment.is_empty(), "with a comment"),
+        ])
+    }
+    /// The tracks with their folders, and the clips of the selected one.
+    pub(super) fn tell_tracks(&self, s: &mut Sheet) {
+        use session::folders::Row as Line;
+        let (own, a) = (&self.now.session, &self.arrange);
+        let word = |on: bool, word: &'static str| if on { word } else { "" };
+        let deep = |n: u8| match n {
+            0 => String::new(),
+            n => format!("level {}", n + 1),
+        };
+        let chosen = |l: &session::folders::Line| match l.row {
+            Line::Track(i) => a.folder.is_none() && i == self.now.track,
+            Line::Folder(k) => own.folders.get(k).is_some_and(|f| Some(f.id) == a.folder),
+        };
+        let at = a.rows.iter().position(chosen);
+        let all = room("tracks", Role::List, "Tracks");
+        s.list(s.frame, &all, a.rows.len(), at, |n| match a.rows[n].row {
+            Line::Track(i) => {
+                let l = &own.tracks[i].lane;
+                let clips = l.clips.iter().filter(|c| !c.is_blank()).count();
+                let name = say::list([
+                    l.name.as_str(),
+                    word(l.mute, "muted"),
+                    word(l.solo, "soloed"),
+                    word(self.live.armed(i), "armed"),
+                    word(l.rest.track, "deactivated"),
+                    &say::count(clips, "clip"),
+                    &deep(a.rows[n].depth),
+                ]);
+                let mut r = Row::new(format!("track {i}"), name, Way::Track(i));
+                r.chosen = a.tracks.contains(&i);
+                r
+            }
+            Line::Folder(k) => {
+                let f = &own.folders[k];
+                let name = say::list([&*format!("{}, folder", f.name), &deep(a.rows[n].depth)]);
+                let mut r = Row::new(format!("folder {}", f.id), name, Way::Folder(f.id));
+                r.folded = Some(f.folded);
+                r
+            }
+        });
+        let i = self.now.track;
+        let Some(t) = own.tracks.get(i) else { return };
+        let name = format!("Clips of {}", t.lane.name);
+        let shown = |j: &usize| !t.lane.clips[*j].is_blank();
+        let clips: Vec<usize> = (0..t.lane.clips.len()).filter(shown).collect();
+        let at = clips.iter().position(|j| *j == self.now.clip);
+        let all = room("clips", Role::List, name);
+        s.list(s.frame, &all, clips.len(), at, |n| {
+            let j = clips[n];
+            let key = format!("clip {i} {j}");
+            let mut r = Row::new(key, self.clip_name(i, j), Way::Clip(i, j));
+            r.chosen = a.clips.contains(&(i, j));
+            r
+        });
+        if let Some(c) = t.lane.clips.get(self.now.clip) {
+            if let Some(k) = c.takes.as_ref().filter(|_| a.lanes_of.is_open(i)) {
+                let j = self.now.clip;
+                let all = room(format!("takes {i} {j}"), Role::List, "Takes");
+                let at = a.lanes_of.focus.then_some(a.lanes_of.take);
+                s.list(s.frame, &all, k.takes.len(), at, |n| {
+                    let used = k.comp.iter().filter(|r| r.take == Some(n as u16)).count();
+                    let part = k.comp.get(a.lanes_of.region).map(|r| r.take);
+                    let here = match part {
+                        Some(Some(x)) if x == n as u16 => {
+                            format!(
+                                "heard in part {} of {}",
+                                a.lanes_of.region + 1,
+                                k.comp.len()
+                            )
+                        }
+                        _ if used > 0 => format!("used {}", say::count(used, "time")),
+                        _ => "not used".into(),
+                    };
+                    let name = say::list([k.takes[n].name.as_str(), &here]);
+                    Row::new(
+                        format!("take {i} {j} {n}"),
+                        name,
+                        Way::Hit(Action::Arrange(arrange::Part::Takes(takes::Part::Take(
+                            i, j, n,
+                        )))),
+                    )
+                });
+            }
+        }
+    }
+    /// The time that is marked, with what it is about.
+    fn tell_time(&self, s: &mut Sheet, (from, to): (u64, u64)) -> Focus {
+        let own = &self.now.session;
+        let of = match &self.arrange.lanes {
+            None => "all tracks".to_string(),
+            Some(all) if all.len() == 1 => self.track_name(all[0]),
+            Some(all) => say::count(all.len(), "track"),
+        };
+        let name = format!(
+            "Marked time, {} to {}, {of}",
+            say::frame(own, from),
+            say::frame(own, to)
+        );
+        self.tell_spot_of(s, "marked time", name, &help::Place::topic("page.arranger"))
+    }
+    /// A thing on a page that is no control, and has the keys.
+    fn tell_spot_of(&self, s: &mut Sheet, key: &str, name: String, place: &help::Place) -> Focus {
+        let page = s.rooms(&[self.page_room()]);
+        let mut n = s.node(key, Role::Panel, name);
+        n.about = self.about(place);
+        s.put(page, n, Way::None);
+        Focus::Key(key.into())
+    }
+    /// The automation lane that has the keys, with the point that is chosen.
+    fn tell_lane(&self, s: &mut Sheet) -> Option<Focus> {
+        let l = &self.arrange.strands;
+        let p = l.at.as_ref()?;
+        let own = &self.now.session;
+        let (group, name) = self.strand_name(p.owner, &p.param);
+        let points = self.strand_points(p.owner, &p.param);
+        let times = l.times(p.owner, &p.param);
+        let point = match times {
+            [] => format!(
+                "{}, now {}",
+                say::count(points.len(), "point"),
+                say::value(&self.strand_value(
+                    p.owner,
+                    &p.param,
+                    self.strand_now(p.owner, &p.param)
+                ))
+            ),
+            [t] => match points.binary_search_by_key(t, |q| q.at) {
+                Ok(i) => format!(
+                    "point {} of {}, {}, {}",
+                    i + 1,
+                    points.len(),
+                    say::frame(own, *t),
+                    say::value(&self.strand_value(p.owner, &p.param, points[i].value))
+                ),
+                Err(_) => String::new(),
+            },
+            all => format!("{} chosen", say::count(all.len(), "point")),
+        };
+        let mark = l.mark.map_or(String::new(), |(a, b)| {
+            format!("marked {} to {}", say::frame(own, a), say::frame(own, b))
+        });
+        let pen = l.pen.map_or(String::new(), |(at, v)| {
+            let v = say::value(&self.strand_value(p.owner, &p.param, v));
+            format!("pencil at {}, {v}", say::frame(own, at))
+        });
+        let text = say::list([
+            name.as_str(),
+            &group,
+            &format!("automation lane of {}", self.strand_owner(p.owner)),
+            &point,
+            &mark,
+            &pen,
+        ]);
+        let place = help::Place::topic("page.lanes");
+        Some(self.tell_spot_of(s, "lane", text, &place))
+    }
+
+    // --------------------------------------------------------- the clip page
+
+    fn tell_events(&self, s: &mut Sheet) -> Option<Focus> {
+        let scene = self.events_scene().ok()?;
+        let page = s.rooms(&[self.page_room()]);
+        let all = room("events", Role::List, "Audio events");
+        let secs = |f: i64| say::value(&format!("{:.3} s", f as f64 / RATE as f64));
+        let first = self.events.picks.first().copied();
+        s.list(page, &all, scene.events().len(), first, |k| {
+            let e = &scene.events()[k];
+            let from = scene.zero() + e.start as i64;
+            let own = e.tag.as_ref().map_or("", |t| t.name.as_str());
+            let name = match own {
+                "" => format!("Event {}", k + 1),
+                name => format!("Event {name}"),
+            };
+            let place = format!("{} to {}", secs(from), secs(from + e.len as i64));
+            let gain = say::value(&clip::decibels(e.level.gain));
+            let mute = if e.silent { "muted" } else { "" };
+            let mut r = Row::new(
+                format!("event {k}"),
+                say::list([&*name, &place, &gain, mute]),
+                Way::Event(k),
+            );
+            r.chosen = self.events.is_picked(k);
+            r
+        });
+        Some(match first {
+            Some(k) => Focus::Key(format!("event {k}")),
+            None => Focus::Key("events".into()),
+        })
+    }
+    /// The cursor in an audio clip, and the marker or point that is chosen.
+    fn tell_wave(&self, s: &mut Sheet) -> Option<Focus> {
+        let c = self.wave_clip()?;
+        let w = &self.wave;
+        let secs = |f: f64| say::value(&format!("{:.3} s", f / RATE as f64));
+        let map = w.settled(c).ok()?;
+        let what = match w.lane {
+            clip::Lane::Warp => "warp",
+            clip::Lane::Gain => "gain",
+            clip::Lane::Pitch => "pitch",
+        };
+        let points = w.points(c, &map);
+        let point = w.point.and_then(|k| Some((k, points.get(k)?)));
+        let point = point.map_or(String::new(), |(k, (at, v))| {
+            let v = match w.lane {
+                clip::Lane::Gain => clip::decibels(*v),
+                _ => format!("{v:+.2} st"),
+            };
+            let of = points.len();
+            format!(
+                "{what} point {} of {of}, {}, {}",
+                k + 1,
+                secs(*at),
+                say::value(&v)
+            )
+        });
+        let marker = match w.marker {
+            Some(_) => "warp marker chosen",
+            None => "",
+        };
+        let clip = self.clip_name(self.now.track, self.now.clip);
+        let page = s.rooms(&[self.page_room(), room("wave clip", Role::Panel, clip)]);
+        let name = say::list([
+            &*format!("Cursor at {}", secs(w.cursor)),
+            &format!("{what} lane"),
+            marker,
+            &point,
+        ]);
+        let mut n = s.node("wave", Role::Panel, name);
+        n.about = self.about(&help::Place::topic("page.audio-clip"));
+        s.put(page, n, Way::None);
+        Some(Focus::Key("wave".into()))
+    }
+    fn note_name(&self, key: u8) -> String {
+        let t = self.now.session.tracks.get(self.now.track);
+        let hit = t.and_then(|t| crate::workspace::hit_name(t, key));
+        let name = say::key(&crate::workspace::key_name(key));
+        match hit {
+            Some(hit) => format!("{hit}, {name}"),
+            None => name,
+        }
+    }
+    /// Notes of the piano roll, and the note cursor.
+    fn tell_notes(&self, s: &mut Sheet) -> Option<Focus> {
+        let r = &self.midi.roll;
+        let page = s.rooms(&[self.page_room()]);
+        let place = |tick: u32| {
+            let (bar, beat, rest) = r.meters.count(tick);
+            let beat_len = r.meters.sizes(tick).1;
+            let at = say::place((bar.into(), beat.into(), 1));
+            match rest * 4 % beat_len {
+                _ if rest == 0 => at,
+                0 => say::place((bar.into(), beat.into(), u64::from(rest * 4 / beat_len) + 1)),
+                _ => {
+                    let part = f64::from(rest) / f64::from(beat_len) * 4. + 1.;
+                    format!("bar {bar} beat {beat} part {part:.2}")
+                }
+            }
+        };
+        let long = |len: u32| {
+            let n = (f64::from(len) / f64::from(session::sequence::BAR) * 400.).round() / 100.;
+            format!("{n} {}", if n == 1. { "beat" } else { "beats" })
+        };
+        let notes = r.notes();
+        let word = |i: usize| {
+            let n = r.shown(i);
+            say::list([
+                &*self.note_name(n.key),
+                &place(n.tick),
+                &long(n.len),
+                &format!("velocity {}", n.velocity),
+                if n.ops.mute { "muted" } else { "" },
+            ])
+        };
+        let first = r.first();
+        let all = room("notes", Role::List, "Notes");
+        let near = r.beneath().or(first);
+        let list = s.list(page, &all, notes.len(), near, |i| {
+            let mut row = Row::new(format!("note {i}"), word(i), Way::Note(i));
+            row.chosen = r.picked(i);
+            row
+        });
+        // Only what is selected, not what the cursor is on.
+        for k in s.tree.nodes[list].children.clone() {
+            let i = s.tree.place(k).unwrap_or(0);
+            s.tree.nodes[k].state.put(State::SELECTED, r.picked(i));
+        }
+        let (tick, key) = r.cursor;
+        let under = r.beneath();
+        // On the start of a note, that note. Elsewhere, where that is.
+        if let Some(i) = under.filter(|i| notes[*i].tick == tick) {
+            return Some(Focus::Key(format!("note {i}")));
+        }
+        let more = match (under, r.count()) {
+            (Some(i), _) => format!("inside of note {}", i + 1),
+            (None, 0) => "no note".into(),
+            (None, n) => format!("no note, {} selected", say::count(n, "note")),
+        };
+        let name = say::list(["Note cursor", &*self.note_name(key), &place(tick), &more]);
+        Some(self.tell_spot_of(s, "note cursor", name, &help::Place::topic("page.piano")))
+    }
+
+    // ---------------------------------------------------------------- curves
+
+    /// The graph of the automation page, or the point that is chosen there.
+    fn tell_graph(&self, s: &mut Sheet) -> Option<Focus> {
+        let p = self.curve_page();
+        if let Some(c) = &p.chooser {
+            self.tell_settings(s, "curve choice", &c.filter, &c.items, c.at);
+            return Some(self.searched("setting", &c.filter, c.at, c.items.len()));
+        }
+        let own = &self.now.session;
+        let name = match p.name.is_empty() {
+            true => "No automation curve".to_string(),
+            false => format!("Automation curve {}", say::line(&p.name)),
+        };
+        let point = match p.selected.as_slice() {
+            [t] => match p.points.binary_search_by_key(t, |q| q.at) {
+                Ok(i) => format!(
+                    "point {} of {}, {}, {}",
+                    i + 1,
+                    p.points.len(),
+                    say::frame(own, *t),
+                    say::value(&p.show(p.points[i].value))
+                ),
+                Err(_) => String::new(),
+            },
+            [] => say::count(p.points.len(), "point"),
+            all => format!("{} chosen", say::count(all.len(), "point")),
+        };
+        let name = say::list([name.as_str(), &format!("of {}", p.owner), &point]);
+        let place = help::Place::topic("page.automation");
+        Some(self.tell_spot_of(s, "graph", name, &place))
+    }
+    /// The list to find a setting in, which should get an automation curve.
+    fn tell_settings(
+        &self,
+        s: &mut Sheet,
+        key: &'static str,
+        filter: &str,
+        items: &[envelope::Item],
+        at: usize,
+    ) {
+        let page = s.rooms(&[self.page_room()]);
+        s.entry(page, "setting search", "Find a setting", filter);
+        let all = room(key, Role::List, "Settings");
+        s.list(page, &all, items.len(), Some(at), |i| {
+            let r = &items[i];
+            let used = if r.used {
+                "has an automation curve"
+            } else {
+                ""
+            };
+            let name = say::list([r.name.as_str(), &r.group, &say::value(&r.value), used]);
+            let way = match key {
+                "curve choice" => Way::Hit(Auto(envelope::Part::Pick(i))),
+                _ => Way::Hit(Action::Arrange(arrange::Part::Strand(strands::Part::Pick(
+                    i as u16,
+                )))),
+            };
+            let mut row = Row::new(format!("setting {i}"), name, way);
+            row.off = r.fixed;
+            row
+        });
+    }
+
+    // ----------------------------------------------------------- the patch
+
+    fn tell_patch(&self, s: &mut Sheet) -> Option<Focus> {
+        let p = self.patch_shown()?;
+        let c = &self.patch;
+        let page = s.rooms(&[self.page_room()]);
+        if let Some(popup) = &c.popup {
+            let r = room("patch list", Role::Dialog, popup.title);
+            let list = s.room(page, &r);
+            s.entry(list, "popup search", popup.hint(), &popup.text);
+            let all = room("popup rows", Role::List, popup.title);
+            s.list(list, &all, popup.rows.len(), Some(popup.pick), |i| {
+                let row = popup.row(i);
+                let name = row.map_or(String::new(), |r| {
+                    say::list([r.label.as_str(), &say::line(&r.side)])
+                });
+                Row::new(format!("popup {i}"), name, Way::Popup(i))
+            });
+            return Some(self.searched("popup", &popup.text, popup.pick, popup.rows.len()));
+        }
+        let all = room("modules", Role::List, "Modules");
+        let here = p.nodes.iter().position(|n| Some(n.id) == c.focus);
+        s.list(page, &all, p.nodes.len(), here, |i| {
+            let n = &p.nodes[i];
+            let kind = n.kind.name();
+            let kind = if n.name.is_empty() { "" } else { kind };
+            let off = if n.on { "" } else { "off" };
+            let place = help::Place::topic(help::things::Thing::Module(n.kind).id());
+            let key = format!("module {}", n.id);
+            let name = say::list([n.title(), kind, off]);
+            let mut r = Row::new(key, name, Way::Module(n.id, At::Body));
+            r.about = self.about(&place);
+            r.chosen = c.chosen.contains(&n.id);
+            r
+        });
+        if let Some(k) = c.panel {
+            let part = match k.checked_sub(patch::SETTINGS.len()) {
+                None => patch::Part::Setting(k),
+                Some(k) => patch::Part::Macro(k),
+            };
+            return Some(Focus::Hit(Action::Patch(part)));
+        }
+        if let Some(m) = c.mark {
+            let name = say::line(&patch::mark_text(p, m));
+            let place = help::Place::topic("page.modular");
+            return Some(self.tell_spot_of(s, "patch mark", name, &place));
+        }
+        let Some(n) = c.focus.and_then(|id| p.node(id)) else {
+            let name = match p.nodes.len() {
+                0 => "Patch canvas, no modules yet".to_string(),
+                k => format!("Patch canvas, {}", say::count(k, "module")),
+            };
+            let place = help::Place::topic("page.modular");
+            return Some(self.tell_spot_of(s, "patch", name, &place));
+        };
+        let wire = match c.wire {
+            Some(_) => ", a cable waits for its other end",
+            None => "",
+        };
+        if c.at == At::Body {
+            let key = format!("module {}", n.id);
+            if let (Some(i), false) = (s.known(&key), wire.is_empty()) {
+                s.tree.nodes[i].name += wire;
+            }
+            return Some(Focus::Key(key));
+        }
+        // One of its sockets or knobs.
+        let text = say::line(&patch::describe(p, n, c.at));
+        // The module is what it is in.
+        let own = format!("{}, ", n.title());
+        let text = text.strip_prefix(&own).unwrap_or(&text);
+        let own = room(format!("parts {}", n.id), Role::Panel, n.title());
+        let own = s.room(page, &own);
+        let key = format!("part {} {:?}", n.id, c.at);
+        let param = match c.at {
+            At::Knob(i) | At::Param(i) => Some(i as usize),
+            At::Step(i) => Some(crate::audio::modular::STEP_HEAD + i as usize),
+            _ => None,
+        };
+        let mut node = match param {
+            Some(i) => {
+                let mut k = s.node(&key, Role::Slider, n.kind.info().params[i].name);
+                k.value = say::value(&patch::knob_text(n, i));
+                let known = self.patch_address(n.id, i as u8);
+                if let Some((g, smooth)) = known.and_then(|(o, p)| self.gauge(o, &p)) {
+                    k.number = Some(g);
+                    if !smooth {
+                        k.role = Role::Spin;
+                    }
+                }
+                k.acts = vec![Act::Press, Act::Up, Act::Down];
+                k
+            }
+            None => s.node(&key, Role::Button, format!("{text}{wire}")),
+        };
+        node.about = self.about(&self.help_node(true));
+        s.put(own, node, Way::Module(n.id, c.at));
+        Some(Focus::Key(key))
+    }
+
+    // ----------------------------------------------------- over the workspace
+
+    /// Everything that lies over the pages of the window with the keys. What is
+    /// returned has the keys, if any of it does.
+    pub(super) fn tell_over(&self, s: &mut Sheet) -> Option<Focus> {
+        let d = &self.desk;
+        let mut focus = None;
+        if let Some(b) = &d.board {
+            focus = self.tell_board(s, b);
+        }
+        if self.browser.shown.is_some() || self.browser.form.is_some() {
+            let at = self.tell_browser(s);
+            focus = focus.or(at.filter(|_| self.browsing()));
+        }
+        if let Some(p) = &d.help.panel {
+            let at = self.tell_article(s, "help", Role::Panel, &p.reader);
+            focus = if p.focus { at } else { focus };
+        }
+        if let Some(m) = &d.help.manual {
+            focus = self.tell_manual(s, m);
+        }
+        if let Some(w) = &d.comment {
+            let r = room("comment", Role::Dialog, w.title.clone());
+            let at = s.room(s.frame, &r);
+            s.tree.nodes[at].state |= State::MODAL;
+            let caret = w.text[..w.at].chars().count();
+            s.caret(at, "comment text", "Comment", &w.text, caret, false);
+            focus = Some(Focus::Key("comment text".into()));
+        }
+        if let Some(e) = &d.entry {
+            let r = room("entry", Role::Dialog, e.title.clone());
+            let at = s.room(s.frame, &r);
+            s.tree.nodes[at].state |= State::MODAL;
+            s.tree.nodes[at].about = say::line(&e.note);
+            let caret = e.text.chars().count();
+            s.caret(at, "entry text", &e.title, &e.text, caret, e.fresh);
+            for (n, name) in ["Accept", "Cancel"].into_iter().enumerate() {
+                let b = s.node(&format!("choice {n}"), Role::Button, name);
+                s.put(at, b, Way::Choice(n));
+            }
+            focus = Some(Focus::Key("entry text".into()));
+        }
+        if let Some(e) = &d.editor {
+            focus = self.tell_shortcuts(s, e);
+        }
+        if let Some(p) = &d.palette {
+            focus = self.tell_palette(s, p);
+        }
+        if let Some(a) = &d.ask {
+            let r = room("question", Role::Dialog, a.title.clone());
+            let at = s.room(s.frame, &r);
+            s.tree.nodes[at].state |= State::MODAL;
+            s.tree.nodes[at].about = say::line(&a.lines.join(" "));
+            for (n, name) in a.choices.iter().enumerate() {
+                let b = s.node(&format!("choice {n}"), Role::Button, *name);
+                s.put(at, b, Way::Choice(n));
+            }
+            focus = Some(Focus::Key(format!("choice {}", a.at)));
+        }
+        if let Some(t) = &d.help.tour {
+            let r = room("tour", Role::Panel, "Tour");
+            let at = s.room(s.frame, &r);
+            let text = self.tour_words(t);
+            s.label(at, "tour text", &text);
+        }
+        focus
+    }
+    /// What the card of the tour says.
+    pub(super) fn tour_words(&self, t: &help::tour::Tour) -> String {
+        let g = &self.desk.help;
+        let said = g.texts.article(&help::Place::topic(t.id()));
+        let end = match t.is_done() {
+            true => g.texts.word("done"),
+            false => t.note.clone(),
+        };
+        let text = self.words_of(&said, true).join(" ");
+        say::list([text.as_str(), &end])
+    }
+    fn tell_palette(&self, s: &mut Sheet, p: &palette::Palette) -> Option<Focus> {
+        let hint = say::line(p.scope.hint());
+        let r = room("palette", Role::Dialog, "Find");
+        let at = s.room(s.frame, &r);
+        s.tree.nodes[at].state |= State::MODAL;
+        s.entry(at, "palette search", &hint, &p.query);
+        let all = room("palette rows", Role::List, "Found");
+        s.list(at, &all, p.rows.len(), Some(p.at), |i| {
+            let e = &p.rows[i];
+            let keys = match e.keys.as_str() {
+                "" => String::new(),
+                k => format!("keys {k}"),
+            };
+            let why = e.why.unwrap_or_default();
+            let name = say::list([&*say::line(&e.name), &say::line(&e.category), &keys, why]);
+            let mut row = Row::new(format!("palette {i}"), name, Way::Palette(i));
+            row.about = say::line(&e.about);
+            row.off = e.why.is_some();
+            row
+        });
+        Some(self.searched("palette", &p.query, p.at, p.rows.len()))
+    }
+    fn tell_shortcuts(&self, s: &mut Sheet, e: &palette::Editor) -> Option<Focus> {
+        let (map, all) = (&self.desk.map, commands::registry());
+        let r = room("shortcuts", Role::Dialog, "Keyboard shortcuts");
+        let at = s.room(s.frame, &r);
+        s.tree.nodes[at].state |= State::MODAL;
+        s.tree.nodes[at].about = say::line(&e.note);
+        let choices = e.choices(map);
+        let mine = match &e.mode {
+            palette::Mode::Ask { at, .. } | palette::Mode::ResetAll { at } => Some(*at),
+            _ => None,
+        };
+        if let Some(mine) = mine {
+            let r = room("shortcut question", Role::Dialog, say::line(&e.note));
+            let at = s.room(at, &r);
+            for (n, name) in choices.iter().enumerate() {
+                let b = s.node(&format!("choice {n}"), Role::Button, *name);
+                s.put(at, b, Way::Choice(n));
+            }
+            return Some(Focus::Key(format!("choice {mine}")));
+        }
+        s.entry(at, "shortcut search", "Find an action", &e.query);
+        let names = all.categories();
+        let of = match e.category.checked_sub(1).and_then(|i| names.get(i)) {
+            Some(name) => format!("Actions, {name}"),
+            None => "Actions".into(),
+        };
+        let list = room("shortcut rows", Role::List, of);
+        s.list(at, &list, e.rows.len(), Some(e.at), |i| {
+            let c = &all.list[e.rows[i]];
+            let keys = match help::article::keys(map, e.rows[i]) {
+                k if k.is_empty() => "no key".to_string(),
+                k => format!("keys {k}"),
+            };
+            let name = say::list([&*c.name, &keys, c.context.name()]);
+            let mut row = Row::new(format!("shortcut {i}"), name, Way::Shortcut(i));
+            row.about = c.about.to_string();
+            row
+        });
+        for (n, name) in palette::BUTTONS.iter().enumerate() {
+            let b = s.node(&format!("shortcut button {n}"), Role::Button, *name);
+            s.put(at, b, Way::Hit(Overlay(Spot::Button(n as u8))));
+        }
+        if !e.typing() {
+            // It waits for a key.
+            let text = say::line(&e.note);
+            let text = if text.is_empty() {
+                "Press a key".into()
+            } else {
+                text
+            };
+            let n = s.node("shortcut wait", Role::Panel, text);
+            s.put(at, n, Way::None);
+            return Some(Focus::Key("shortcut wait".into()));
+        }
+        let found = self.searched("shortcut", &e.query, e.at, e.rows.len());
+        Some(match e.focus.checked_sub(1) {
+            Some(n) => Focus::Key(format!("shortcut button {n}")),
+            None => found,
+        })
+    }
+    /// Paragraphs of an article. `short` leaves its lists of settings out.
+    fn words_of(&self, a: &Article, short: bool) -> Vec<String> {
+        let (texts, map) = (&self.desk.help.texts, &self.desk.map);
+        let list = commands::registry();
+        let mut out = vec![];
+        for (_, piece) in &a.pieces {
+            let text = match piece {
+                Piece::Text(t) | Piece::Item(t) => plain(texts, map, t),
+                _ if short => continue,
+                Piece::Heading(t) => format!("{t}."),
+                Piece::Setting { name, range, about } => {
+                    say::list([name.as_str(), &plain(texts, map, about), range])
+                }
+                Piece::Command { at, about } => {
+                    let keys = help::article::keys(map, *at);
+                    say::list([&*list.list[*at].name, &keys, about])
+                }
+                Piece::Control { control, .. } => say::list([control.label, control.about()]),
+                Piece::Link(id) => texts.title(id),
+            };
+            out.push(text);
+        }
+        out
+    }
+    /// A text of the help: the panel, or the right side of the manual.
+    fn tell_article(
+        &self,
+        s: &mut Sheet,
+        key: &str,
+        role: Role,
+        r: &help::Reader,
+    ) -> Option<Focus> {
+        let a = r.article.as_ref()?;
+        let title = format!("Help, {}", a.title);
+        let all = s.room(s.frame, &room(key, role, title));
+        let words = self.words_of(a, false);
+        let mut n = s.node("article", Role::Panel, a.title.clone());
+        n.about = words.join(" ");
+        let text = s.put(all, n, Way::None);
+        s.tree.nodes[text].state |= State::FOCUSABLE;
+        for (i, t) in words.iter().enumerate() {
+            s.label(text, &format!("article {i}"), t);
+        }
+        let links = r.links();
+        let list = room("links", Role::List, "Links");
+        s.list(all, &list, links.len(), r.link, |i| {
+            let name = self.desk.help.texts.title(&links[i]);
+            Row::new(format!("link {i}"), name, Way::Link(i))
+        });
+        Some(match r.link {
+            Some(i) => Focus::Key(format!("link {i}")),
+            None => Focus::Key("article".into()),
+        })
+    }
+    fn tell_manual(&self, s: &mut Sheet, m: &help::Manual) -> Option<Focus> {
+        let name = if m.keys { "Key reference" } else { "Manual" };
+        let at = s.room(s.frame, &room("manual", Role::Dialog, name));
+        s.tree.nodes[at].state |= State::MODAL;
+        s.entry(at, "chapter search", "Find in the help", &m.query);
+        let (map, reg) = (&self.desk.map, commands::registry());
+        let list = room("chapters", Role::List, name);
+        let title = &m.reader.place;
+        s.list(at, &list, m.rows.len(), Some(m.at), |i| {
+            let key = format!("chapter {i}");
+            let own = |name: String| Row::new(key.clone(), name, Way::Chapter(i));
+            match &m.rows[i] {
+                Chapter::Area(a) => {
+                    let mut r = own(a.clone());
+                    r.folded = Some(m.open.as_ref() != Some(a));
+                    r
+                }
+                Chapter::Group(g) => {
+                    let mut r = own(say::line(g));
+                    (r.role, r.way) = (Role::Label, Way::None);
+                    r
+                }
+                Chapter::Found(f) => {
+                    let mut r = own(say::list([&*say::line(&f.title), &say::line(&f.side)]));
+                    // The text beside it, which is that of the chosen row.
+                    let a = m
+                        .reader
+                        .article
+                        .as_ref()
+                        .filter(|_| i == m.at && f.place == *title);
+                    r.about = a.map_or(String::new(), |a| self.words_of(a, false).join(" "));
+                    r
+                }
+                Chapter::Command(n) => {
+                    let keys = help::article::keys(map, *n);
+                    let keys = if keys.is_empty() {
+                        "no key".into()
+                    } else {
+                        keys
+                    };
+                    let c = &reg.list[*n];
+                    let mut r = own(say::list([&*c.name, &keys]));
+                    r.about = c.about.to_string();
+                    r
+                }
+            }
+        });
+        let found = self.searched("chapter", &m.query, m.at, m.rows.len());
+        if !m.keys {
+            let own = self.tell_article(s, "manual text", Role::Panel, &m.reader);
+            if m.reader.link.is_some() {
+                return own;
+            }
+        }
+        Some(found)
+    }
+    fn tell_board(&self, s: &mut Sheet, b: &curves::Board) -> Option<Focus> {
+        let (d, limits) = self.curves_shown()?;
+        let r = room("board", Role::Dialog, format!("Drawn curve, {}", b.title));
+        let at = s.room(s.frame, &r);
+        s.tree.nodes[at].state |= State::MODAL;
+        let what = if limits.steps { "Step" } else { "Point" };
+        let points = room("board points", Role::List, format!("{what}s"));
+        let all = d.points.len();
+        s.list(at, &points, all, Some(b.at), |i| {
+            let p = &d.points[i];
+            let line = match limits.even || i + 1 == all {
+                true => String::new(),
+                false => p.line.name().to_lowercase(),
+            };
+            let part = |x: f64| say::value(&format!("{:.1}", x * 100.));
+            let name = say::list([
+                &*format!("{what} at {}%", part(p.at)),
+                &format!("level {}%", part(p.level)),
+                &line,
+            ]);
+            Row::new(format!("shape {i}"), name, Way::Shape(i))
+        });
+        let list = self.curves_list();
+        let shapes = room("board shapes", Role::List, "Shapes");
+        s.list(at, &shapes, list.len(), Some(b.pick), |i| {
+            let a = &list[i].about;
+            let name = say::list([a.name.as_str(), &a.category]);
+            let way = Way::Hit(Action::Curves(curves::Part::Row(i as u16)));
+            Row::new(format!("picture {i}"), name, way)
+        });
+        Some(Focus::Key(match b.listing {
+            true => format!("picture {}", b.pick),
+            false => format!("shape {}", b.at),
+        }))
+    }
+    fn tell_browser(&self, s: &mut Sheet) -> Option<Focus> {
+        use crate::session::library::query::Facet;
+        let b = &self.browser;
+        let at = s.room(s.frame, &self.browser_room());
+        s.tree.nodes[at]
+            .state
+            .put(State::MODAL, self.browser_over());
+        s.entry(at, "found search", "Search the browser", &b.filter.text);
+        let list = room("results", Role::List, "Results");
+        s.list(at, &list, b.count(), Some(b.at), |i| {
+            let item = b.found.as_ref().and_then(|f| f.item(i));
+            let name = item.map_or(String::new(), |x| {
+                let kind = x.what.name();
+                let star = if x.favourite { "favorite" } else { "" };
+                let marked = if b.marked.contains(&x.id) {
+                    "marked"
+                } else {
+                    ""
+                };
+                let a = &x.about;
+                say::list([a.name.as_str(), &a.category, kind, star, marked])
+            });
+            let mut r = Row::new(format!("found {i}"), name, Way::Found(i));
+            r.about = item.map_or(String::new(), |x| x.about.comment.clone());
+            if let Some(why) = item.and_then(|x| x.trouble.as_ref()) {
+                (r.about, r.off) = (why.clone(), true);
+            }
+            r
+        });
+        if let Some(f) = Facet::ALL.get(b.focus) {
+            let (k, values) = (b.focus, b.column(b.focus));
+            let chosen = b.filter.chosen(*f);
+            let list = room("column", Role::List, format!("Only with this {}", f.name()));
+            s.list(at, &list, values.len(), Some(b.values[k].0), |i| {
+                let (name, n) = &values[i];
+                let on = if chosen.contains(name) { "chosen" } else { "" };
+                let name = say::list([name.as_str(), &say::count(*n as usize, "result"), on]);
+                Row::new(format!("value {k} {i}"), name, Way::Value(k, i))
+            });
+        }
+        if let Some(f) = &b.form {
+            let at = s.room(s.frame, &room("form", Role::Dialog, f.title.clone()));
+            s.tree.nodes[at].state |= State::MODAL;
+            s.tree.nodes[at].about = say::line(&f.note);
+            for (i, x) in f.fields.iter().enumerate() {
+                let k = s.entry(at, &format!("input {i}"), x.name, &x.text);
+                s.tree.nodes[k].about = say::line(&x.hint);
+                let id = s.tree.nodes[k].id;
+                if let Some(spot) = s.ways.get_mut(&id).filter(|_| i != f.at) {
+                    spot.way = Way::Input(i);
+                }
+            }
+            return Some(Focus::Key(format!("input {}", f.at)));
+        }
+        let found = self.searched("found", &b.filter.text, b.at, b.count());
+        if b.focus < Facet::ALL.len() {
+            let i = b.values[b.focus].0;
+            return Some(match b.column(b.focus).is_empty() {
+                true => Focus::Key("column".into()),
+                false => Focus::Key(format!("value {} {i}", b.focus)),
+            });
+        }
+        Some(found)
+    }
+
+    // ------------------------------------------------------------- the focus
+
+    /// What has the keys on the pages. Things that are no controls are made on
+    /// the way.
+    pub(super) fn tell_focus(&self, s: &mut Sheet) -> Option<Focus> {
+        let first = self.layers_below().first().copied();
+        match first {
+            Some(Layer::Strands) => {
+                if self.arrange.strands.finder.is_some() {
+                    let all = self.strand_list();
+                    let items = self.strand_items(&all);
+                    let f = self.arrange.strands.finder.as_ref()?;
+                    self.tell_settings(s, "lane choice", &f.filter, &items, f.at);
+                    return Some(self.searched("setting", &f.filter, f.at, items.len()));
+                }
+                return self.tell_lane(s);
+            }
+            Some(Layer::Events) => return self.tell_events(s),
+            Some(Layer::Takes) => {
+                let (i, j) = (self.now.track, self.now.clip);
+                return Some(Focus::Key(format!(
+                    "take {i} {j} {}",
+                    self.arrange.lanes_of.take
+                )));
+            }
+            _ => {}
+        }
+        let away = self.arrange.focus || self.inspector.focus;
+        if self.events_shown() {
+            let own = self.tell_events(s);
+            if !away {
+                return own;
+            }
+        } else if self.wave_ready() {
+            let own = self.tell_wave(s);
+            if !away {
+                return own;
+            }
+        } else if self.roll_ready() {
+            let own = self.tell_notes(s);
+            if !away {
+                let t = &self.midi.roll.tools;
+                if t.focus {
+                    let item = roll::tools::desk::rows(t.page).nth(t.row)?;
+                    let k = roll::Key::Desk(item.act, item.way);
+                    return Some(Focus::Hit(Roll(roll::Part::Do(k))));
+                }
+                return own;
+            }
+        } else if self.patch_ready() {
+            let own = self.tell_patch(s);
+            if !away {
+                return own;
+            }
+        }
+        if self.arrange.focus && !self.inspector.focus {
+            if let (arrange::On::Time, Some(range)) = (self.arrange.on, self.arrange.range) {
+                return Some(self.tell_time(s, range));
+            }
+            if let Some(id) = self.arrange.folder {
+                return Some(Focus::Key(format!("folder {id}")));
+            }
+            if self.arrange.on == arrange::On::Tracks {
+                return Some(Focus::Hit(Select(self.now.track)));
+            }
+        }
+        match self.help_focus() {
+            Some(Curve | Auto(envelope::Part::Do(envelope::Control::Graph))) => self.tell_graph(s),
+            Some(a) => {
+                if self.curve_page().chooser.is_some() && self.curve_ready() {
+                    return self.tell_graph(s);
+                }
+                Some(Focus::Hit(a))
+            }
+            None => {
+                let i = self.device_point().filter(|_| !away)?;
+                self.device_focus()?;
+                Some(Focus::Hit(Action::Device(device::Part::Handle(i))))
+            }
+        }
+    }
+    /// A place in a list that lies over the pages, or a field there.
+    pub(super) fn tell_place(&self, spot: Spot) -> Option<String> {
+        let d = &self.desk;
+        Some(match spot {
+            Spot::Row(n) => match (&d.palette, &d.editor) {
+                (Some(p), _) => format!("palette {}", p.top + n as usize),
+                (_, Some(e)) => format!("shortcut {}", e.top + n as usize),
+                _ => return None,
+            },
+            Spot::Field => match (&d.palette, &d.editor) {
+                (Some(_), _) => "palette search".into(),
+                (_, Some(_)) => "shortcut search".into(),
+                _ => "entry text".into(),
+            },
+            Spot::Button(n) => format!("shortcut button {n}"),
+            Spot::Choice(n) => format!("choice {n}"),
+            Spot::Panel => match () {
+                _ if d.ask.is_some() => "question",
+                _ if d.palette.is_some() => "palette",
+                _ if d.editor.is_some() => "shortcuts",
+                _ => "entry",
+            }
+            .into(),
+            Spot::Backdrop | Spot::Category(_) | Spot::Shelf => return None,
+        })
+    }
+    /// What the help says about something, in a sentence or two: about the
+    /// setting or command itself, or else about the topic it is in.
+    pub(super) fn help_words(&self, place: &help::Place) -> String {
+        let (texts, map) = (&self.desk.help.texts, &self.desk.map);
+        let a = texts.article(place);
+        let is = |p: &&(Option<String>, Piece)| p.0.is_some() && p.0 == place.row;
+        let own = a.pieces.iter().find(is).map(|(_, p)| match p {
+            Piece::Setting { about, .. } => plain(texts, map, about),
+            Piece::Command { at, about } => match help::article::keys(map, *at) {
+                k if k.is_empty() => about.clone(),
+                k => format!("{about} Keys: {k}"),
+            },
+            Piece::Control { control, at } => match (control.about(), at) {
+                ("", Some(at)) => commands::registry().list[*at].about.to_string(),
+                (about, _) => about.to_string(),
+            },
+            _ => String::new(),
+        });
+        let first = || {
+            a.pieces.iter().find_map(|(_, p)| match p {
+                Piece::Text(t) => Some(plain(texts, map, t)),
+                _ => None,
+            })
+        };
+        let own = own.filter(|t| !t.is_empty());
+        own.or_else(first).unwrap_or_default()
+    }
+}

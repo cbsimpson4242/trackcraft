@@ -1372,7 +1372,7 @@ impl Studio {
         Ok(())
     }
     /// The point of the graph that the keys move.
-    fn device_point(&self) -> Option<usize> {
+    pub(in crate::studio) fn device_point(&self) -> Option<usize> {
         let s = self
             .viewer
             .shown

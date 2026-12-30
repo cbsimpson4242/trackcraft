@@ -1275,7 +1275,7 @@ impl Studio {
         );
     }
     /// Choose one event and show it.
-    fn events_choose(&mut self, picks: Vec<usize>, shown: usize) {
+    pub(super) fn events_choose(&mut self, picks: Vec<usize>, shown: usize) {
         self.events.picks = picks;
         self.events.point = None;
         self.events.mark = None;

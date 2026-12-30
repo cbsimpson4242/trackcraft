@@ -425,7 +425,7 @@ impl Wave {
         Some(tempo)
     }
     /// The map once all edits under way are done.
-    fn settled(&self, c: &Audio) -> Result<Warp> {
+    pub(super) fn settled(&self, c: &Audio) -> Result<Warp> {
         match self.pending(c) {
             Some(w) => Ok(w.clone()),
             None => Warp::of(c),

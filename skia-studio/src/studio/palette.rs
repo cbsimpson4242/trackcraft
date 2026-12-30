@@ -681,7 +681,7 @@ impl Editor {
             _ => vec![],
         }
     }
-    fn answer(&mut self) -> Option<&mut usize> {
+    pub fn answer(&mut self) -> Option<&mut usize> {
         match &mut self.mode {
             Mode::Ask { at, .. } | Mode::ResetAll { at } => Some(at),
             _ => None,

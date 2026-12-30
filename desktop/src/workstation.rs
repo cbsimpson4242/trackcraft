@@ -154,6 +154,7 @@ fn report(app: &mut Studio, r: Result<()>) {
     if let Err(e) = r {
         eprintln!("{e:#}");
         app.status = format!("{e:#}");
+        app.access_fail(&format!("{e:#}"));
     }
 }
 /// Open the windows on the display system that suits, or on the other one if
@@ -217,6 +218,8 @@ fn run() -> Result<()> {
     let sdl = sdl2::init().map_err(|e| anyhow!(e))?;
     let (video, mut screens) = open_display(&sdl, &mut app)?;
     app.look_for_plugins();
+    let wake = screens::waker(&sdl)?;
+    app.access_start(studio::access::bus::session(), wake);
     let fonts = paint::Fonts::new()?;
     let cursors = [
         SystemCursor::Arrow,
@@ -521,9 +524,11 @@ fn run() -> Result<()> {
             current = cursor;
         }
         redraw |= app.animating() || app.busy() || app.in_session();
+        redraw |= app.access_tick();
         let r = app.tick();
         report(&mut app, r);
         if !redraw {
+            app.access_show(screens.active(), false);
             continue;
         }
         let remaining = Duration::from_millis(16).saturating_sub(last.elapsed());
@@ -532,6 +537,7 @@ fn run() -> Result<()> {
         }
         last = Instant::now();
         screens.draw(&mut app, &fonts)?;
+        app.access_show(screens.active(), true);
         redraw = false;
     }
     Ok(())

@@ -134,6 +134,17 @@ pub struct Row {
     /// Colour to show beside the value.
     pub color: Option<Tint>,
 }
+impl Row {
+    /// It is on or off, and not a value that can be off.
+    pub fn switch(&self) -> bool {
+        use Field::*;
+        let value = matches!(
+            self.field,
+            Volume | Pan | Gain | FadeIn | FadeOut | Stretch | Amount | Desk(_) | Knob(..)
+        );
+        !value && matches!(self.value.as_str(), "On" | "Off")
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tint {
     /// Colour of a track or folder, and the place it falls back to.
@@ -702,8 +713,8 @@ impl Studio {
             let out = agree(all().map(|l| l.routing.output), |o| self.output_name(*o));
             row(T, Field::Output, "Output", out, false);
             let group = |l: &&session::Lane| match (l.bus, l.duck) {
-                (true, _) => format!("{} fader", l.group + 1),
-                (_, true) => format!("{} ducks it", l.group + 1),
+                (true, _) => format!("{} fader", l.group as u16 + 1),
+                (_, true) => format!("{} ducks it", l.group as u16 + 1),
                 _ => "None".to_string(),
             };
             row(

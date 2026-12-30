@@ -145,7 +145,7 @@ pub(super) struct MidiState {
     pub(super) reading: usize,
     pub(super) map: Vec<(u8, Target)>,
     // One undo step per continuous controller move.
-    gesture: Option<(u64, Target)>,
+    pub(super) gesture: Option<(u64, Target)>,
     busy: bool,
     rebuild_at: Option<Instant>,
 }

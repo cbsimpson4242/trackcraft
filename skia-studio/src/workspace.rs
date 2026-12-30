@@ -21,7 +21,7 @@ use crate::{
 use std::borrow::Cow;
 
 #[path = "workspace/clip.rs"]
-mod audio;
+pub mod audio;
 #[path = "workspace/browser.rs"]
 pub mod browser;
 #[path = "workspace/clips.rs"]
@@ -325,7 +325,7 @@ fn current<'a>(v: &View<'a>) -> Option<(usize, &'a Track)> {
     let i = v.selected.min(tracks.len().checked_sub(1)?);
     Some((i, &tracks[i]))
 }
-fn key_name(key: u8) -> String {
+pub fn key_name(key: u8) -> String {
     format!("{}{}", NAMES[key as usize % 12], key as i32 / 12 - 1)
 }
 /// General MIDI percussion name, where the drum kit has one.
@@ -2037,7 +2037,7 @@ fn empty(d: &mut Draw<'_>, w: f32, y: f32, h: f32, title: &str, body: &str) {
     d.center(w / 2., y + h / 2. - 9., 14., title, TEXT);
     d.center(w / 2., y + h / 2. + 12., 11., body, MID);
 }
-fn fx_name(fx: Fx) -> &'static str {
+pub fn fx_name(fx: Fx) -> &'static str {
     match fx {
         Fx::Filter => "Filter",
         Fx::Drive => "Drive",
@@ -2420,6 +2420,10 @@ fn hint(a: Action) -> &'static str {
         Action::Inspect(part) => inspector::describe(part),
         _ => "Use this control",
     }
+}
+/// The same for the ears, see `studio/access/names.rs`.
+pub fn said(v: &View<'_>, a: Action) -> String {
+    spoken(v, a)
 }
 /// What a spot does, in one line. Tool text is spelled out in full, since a
 /// narrow key may shorten it.

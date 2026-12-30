@@ -146,9 +146,39 @@ A wavetable is a row of single cycles. An oscillator repeats one of them at the 
 Every table is made ready for low and high notes, so bright cycles stay clean up to the top of the keyboard.
 ! audio.waves
 
+# guide.screen-reader
+title: Using a screen reader
+see: guide.keyboard, panel.palette, guide.help, page.settings
+The program tells a screen reader what has the focus: the name, what kind of control it is, its value in words such as 1.2 kilohertz, whether it is on, and what the help says about it. Lists say how many rows they have and which one you are on. Error messages interrupt. The line at the bottom, playing, recording and stopping are said when nothing else is.
+Nothing has to be set up. “Support” under “Screen reader” on the [page.settings|settings page] is automatic: it waits for a screen reader, also for one that you start later. Set it to On for a reader or another program that does not say that it is there. Off answers nobody. “Listening” beside it says whether anything listens now.
+## Keys that matter most
+- <help.palette> opens the [panel.palette|command palette]. Type part of what you want, listen to how much was found, go through it with Up and Down, and press Enter. Everything that the program can do is in it, and it tells the keys as well.
+- <help.focus> opens the help about whatever has the focus, with the whole text. <panel.close> closes it. <help.manual> opens the manual.
+- <view.switch> takes the keys to the arrangement and back to the panel below. <view.inspect> takes them to the [panel.inspector|inspector], which has the properties of a track, clip or note in a list. <nest.focus> takes them to the [page.devices|list of devices].
+- <focus.next> and <focus.previous> go through the controls of a page. <focus.raise> raises one or presses it, and <focus.lower> lowers it.
+- <go.devices>, <go.mixer>, <go.notes> and <go.settings> open pages, and each says its name when it opens.
+## What works
+- Pages with rows of controls, the mixer, the inspector, the chain of devices, menus and questions, text fields, the command palette, the shortcuts, the browser, the manual and the tour.
+- The arrangement: tracks, folders and clips with their names and places in bars. Takes, marked time, and the point that is chosen in an [page.lanes|automation lane].
+- The events of an audio clip, with their place, gain and whether they are muted, and the points of a [panel.curves|drawn curve] in its large window.
+- The [page.piano|piano roll]: the note under the cursor with pitch, place, length and velocity, or what is there if there is none.
+- The [page.modular|patch canvas]: the module, socket or knob with the focus, and all modules in a list.
+- Through the reader you can press, raise and lower controls, set a value, choose rows and change the text of a field. It does what the key or a click does, and one undo step takes it back.
+## What does not work yet
+- Pictures say nothing: waveforms, level meters, spectra, and the shape of an automation curve or a drawn curve, except for the point that is chosen.
+- Which cables join the modules of a patch is told only for the socket with the focus.
+- Zones and pads that are drawn on a map, the waveform of the sampler and the graphs of devices are told in part. Their pages have rows of controls for most of it.
+- Windows of [page.plugins|plug-ins] belong to the plug-ins. Their settings are in rows on the page, and those are told.
+- The knobs of the plain filter, drive and delay on the [page.devices|Devices page] do not take the focus. The inspector has the main one of the chosen device. The reader's own way to look around the window finds all of them, and can set them.
+- What only the pointer rests on is not told. Go there with the keys, or use the reader's own way to look around the window.
+- All of it is in English, whatever language the help is in.
+## Without a screen reader
+<help.speak> says the name, the value and the help of whatever has the focus, if the desktop has a speech service. It is on the [guide.help|Help page] too, and has no key at first; give it one on the [panel.shortcuts|shortcuts page].
+! help.speak
+
 # guide.help
 title: Using the help
-see: guide.window, guide.keyboard, panel.shortcuts, page.settings
+see: guide.window, guide.keyboard, guide.screen-reader, panel.shortcuts, page.settings
 <help.focus> opens the help panel for whatever has the focus or is under the pointer: a page, a device, a setting, a clip or an action in the palette. The same key closes it.
 “Follow the focus” keeps the panel open while you work and shows the topic of whatever you go to next. “Show me” opens the page that a topic is about and marks the control. Drag the inner edge of the panel to change its width.
 <help.manual> opens the manual with all topics and a search. <help.keys> opens the key reference, which always has the keys as they are now. The Help page, <go.help>, starts the tour again.

@@ -10,6 +10,8 @@ use std::{
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "studio/access.rs"]
+pub mod access;
 #[path = "studio/arrange.rs"]
 pub mod arrange;
 #[path = "studio/bounce.rs"]
@@ -315,6 +317,7 @@ pub struct Studio {
     live: launch::Live,
     wave: clip::Wave,
     events: events::Events,
+    access: access::Access,
     now: Revision,
     serial: u64,
     saved: u64,
@@ -441,6 +444,7 @@ impl Studio {
             live: Default::default(),
             wave: Default::default(),
             events: Default::default(),
+            access: Default::default(),
             now: Revision {
                 session,
                 track: 0,

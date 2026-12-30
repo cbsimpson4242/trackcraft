@@ -1234,6 +1234,7 @@ fn help_pages(r: &mut Rows) {
         .typing();
     r.add("help.write-manual", &[], "Write manual", "Save the manual and the key reference as text and web pages in a folder you choose", Call(Studio::help_ask_folder));
     r.add("help.hints", &[], "Hints on or off", "Show a short note when the pointer rests on a control or the focus stays there", Call(Studio::hints_toggle));
+    r.add("help.speak", &[], "Say what has the focus", "Say the name, value and help of what has the focus aloud, through the speech service of the desktop", Call(Studio::access_speak)).when(Studio::access_mute);
     r.add("help.language", &[], "Next help language", "Read the help in the next language that is in the folder languages beside the settings", Call(|a| a.language_step(1)));
     r.add("help.tour", &[], "Start the tour", "Go through the main parts of the program step by step", Call(Studio::tour_start));
     r.add("help.tour-next", &["Ctrl+Alt+Space"], "Next step of the tour", "Go on without doing what the card says", H(Pages::Step(1))).typing().when(touring);
@@ -2243,7 +2244,7 @@ fn writable(a: &Studio) -> Option<&'static str> {
 }
 
 /// Actions on the F8 page, in cards by category.
-pub(super) const QUICK: [&str; 42] = [
+pub(super) const QUICK: [&str; 43] = [
     "help.palette",
     "help.shortcuts",
     "help.explain",
@@ -2262,6 +2263,7 @@ pub(super) const QUICK: [&str; 42] = [
     "transport.record",
     "transport.loop",
     "focus.next",
+    "help.speak",
     "file.new",
     "file.browse",
     "file.library",
@@ -3052,7 +3054,12 @@ impl Studio {
                 }
                 None => c.name.to_string(),
             };
-            tool(quick_card(c.category), &name, self.key_text(id), on)
+            let card = match *id {
+                // Beside the keys that move the focus. The card of the help is full.
+                "help.speak" => "Transport",
+                _ => quick_card(c.category),
+            };
+            tool(card, &name, self.key_text(id), on)
         };
         QUICK.iter().map(row).collect()
     }

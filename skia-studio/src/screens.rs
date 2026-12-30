@@ -27,6 +27,25 @@ use sdl2::{
 use skia_safe::{gpu, Surface};
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr};
 
+/// Lets another thread end the wait of the main loop for the next event.
+pub fn waker(sdl: &sdl2::Sdl) -> Result<std::sync::Arc<dyn Fn() + Send + Sync>> {
+    let events = sdl.event().map_err(|e| anyhow!(e))?;
+    // SAFETY: only takes a number that nothing else uses.
+    let type_ = unsafe { events.register_event() }.map_err(|e| anyhow!(e))?;
+    let sender = events.event_sender();
+    Ok(std::sync::Arc::new(move || {
+        // With a full queue the loop is awake.
+        let _ = sender.push_event(Event::User {
+            timestamp: 0,
+            window_id: 0,
+            type_,
+            code: 0,
+            data1: std::ptr::null_mut(),
+            data2: std::ptr::null_mut(),
+        });
+    }))
+}
+
 struct Glass {
     /// As `Studio` knows it.
     id: u32,
@@ -618,6 +637,11 @@ impl Screens {
         // Skia thinks that it still has the framebuffer of the other one.
         self.ctx.reset(None);
         true
+    }
+    /// One of the windows has the keyboard.
+    pub fn active(&self) -> bool {
+        let flag = sys::SDL_WindowFlags::SDL_WINDOW_INPUT_FOCUS;
+        self.list.iter().any(|g| g.flags(flag))
     }
     /// Draw every window that can be seen.
     pub fn draw(&mut self, app: &mut Studio, fonts: &paint::Fonts) -> Result<()> {

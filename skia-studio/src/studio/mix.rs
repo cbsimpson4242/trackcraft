@@ -246,7 +246,7 @@ impl Studio {
             let bent = points.iter().any(bends);
             debug_assert!(param.envelope());
             out.extend([
-                tool("Mix", "Group", l.group + 1, false),
+                tool("Mix", "Group", l.group as u16 + 1, false),
                 tool(
                     "Mix",
                     "Route",

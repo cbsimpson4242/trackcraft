@@ -763,8 +763,9 @@ pub(super) fn working(d: &mut Draw<'_>, v: &View<'_>, a: Area) {
     );
 }
 
-/// Values and commands. Two columns share the height there is.
-fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32, f32, f32, f32)) {
+/// Values and commands: what they do, what they are called, what is said beside
+/// that, and whether they are lit.
+pub fn rows(v: &View<'_>, c: &Clip, map: &Warp) -> [(Part, &'static str, String, bool); 18] {
     let style = map.style();
     let raw = style.mode == Mode::Raw;
     let pitch = if raw {
@@ -808,7 +809,7 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
     };
     let go = |k: Key| Part::Do(k);
     let at = |k: Key| key_of(v, Action::Wave(Part::Do(k)));
-    let rows: [(Part, &str, String, bool); 18] = [
+    [
         (
             go(Key::Lane(1)),
             "Edit",
@@ -877,7 +878,11 @@ fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32
         ),
         (go(Key::Loop), "Loop region", at(Key::Loop), v.wave.looping),
         (go(Key::Help), "Keys", at(Key::Help), false),
-    ];
+    ]
+}
+/// Two columns share the height there is.
+fn pane(d: &mut Draw<'_>, v: &View<'_>, c: &Clip, map: &Warp, (x, y, w, h): (f32, f32, f32, f32)) {
+    let rows = rows(v, c, map);
     let gap = 4.;
     let count = rows.len().div_ceil(2) as f32;
     let row = ((h - 10.) / count).min(30.);
