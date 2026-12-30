@@ -43,12 +43,13 @@ rust=$(sed -n 's/^ *RUST_VERSION: *\([0-9.]*\) *$/\1/p' .github/workflows/checks
 rust=${rust:-stable}
 if ! command -v rustup >/dev/null 2>&1; then
   echo "Installing rustup"
-  installer=$(mktemp)
-  curl --proto '=https' --tlsv1.2 -sSfL --retry 3 -o "$installer" \
+  # The program looks at its own name, so it has to be called rustup-init.
+  folder=$(mktemp -d)
+  curl --proto '=https' --tlsv1.2 -sSfL --retry 3 -o "$folder/rustup-init" \
     "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" 2>/dev/null &&
-    chmod +x "$installer" &&
-    "$installer" -y --profile minimal --default-toolchain none --no-modify-path >/dev/null 2>&1
-  rm -f "$installer"
+    chmod +x "$folder/rustup-init" &&
+    "$folder/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path >/dev/null 2>&1
+  rm -rf "$folder"
 fi
 if command -v rustup >/dev/null 2>&1; then
   case "$(rustc --version 2>/dev/null)" in
@@ -69,5 +70,6 @@ fi
 # Say what the session has, so that nobody has to look.
 echo "Commits: $(git config user.name) <$(git config user.email)>"
 echo "Tools: $(rustc --version 2>/dev/null || echo 'NO RUST'); $(cargo clippy --version 2>/dev/null || echo 'NO CLIPPY')"
-[ -n "$missing" ] && echo "WARNING: could not install:$missing (install them yourself; see CLAUDE.md)"
+command -v cargo-clippy >/dev/null 2>&1 || missing="$missing Rust-$rust-with-clippy"
+[ -n "$missing" ] && echo "WARNING: could not install:$missing (install it yourself; see CLAUDE.md)"
 exit 0
