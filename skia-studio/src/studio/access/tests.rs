@@ -871,7 +871,7 @@ fn a_picture_takes_no_longer_while_nobody_listens() {
     let round = |a: &mut Studio, k: usize| {
         let begin = Instant::now();
         a.access_tick();
-        let _ = keys(a, if k % 2 == 0 { "Tab" } else { "Shift+Tab" });
+        let _ = keys(a, if k.is_multiple_of(2) { "Tab" } else { "Shift+Tab" });
         a.access_show(true, true);
         begin.elapsed()
     };

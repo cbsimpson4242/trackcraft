@@ -702,8 +702,8 @@ impl Studio {
             let out = agree(all().map(|l| l.routing.output), |o| self.output_name(*o));
             row(T, Field::Output, "Output", out, false);
             let group = |l: &&session::Lane| match (l.bus, l.duck) {
-                (true, _) => format!("{} fader", l.group + 1),
-                (_, true) => format!("{} ducks it", l.group + 1),
+                (true, _) => format!("{} fader", l.group as u16 + 1),
+                (_, true) => format!("{} ducks it", l.group as u16 + 1),
                 _ => "None".to_string(),
             };
             row(

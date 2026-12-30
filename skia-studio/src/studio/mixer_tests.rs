@@ -326,3 +326,25 @@ fn hundreds_of_strips_scroll() -> Result<()> {
     assert_eq!(a.now.track, 4);
     Ok(())
 }
+
+/// One step down from no group is the last of 256.
+#[test]
+fn the_last_group_has_the_same_number_everywhere() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    a.action(Tab(Tab::Mixer))?;
+    see(&mut a);
+    a.mixer.spot = Spot::Group;
+    keys(&mut a, "Down")?;
+    see(&mut a);
+    assert_eq!(a.now.session.tracks[a.now.track].lane.group, 255);
+    assert!(a.status.contains("Group 256"), "{}", a.status);
+    a.perform(commands::index("view.inspect"))?;
+    see(&mut a);
+    let row = a.inspector.rows.iter().find(|r| r.label == "Group");
+    assert_eq!(row.context("No row")?.value, "256 fader");
+    a.action(Tab(Tab::Tools(5)))?;
+    see(&mut a);
+    let tool = a.panel.tools.iter().find(|t| t.label == "Group");
+    assert_eq!(tool.context("No tool")?.value, "256");
+    Ok(())
+}
