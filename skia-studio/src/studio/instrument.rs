@@ -26,7 +26,6 @@ use std::sync::Arc;
 pub mod sampler;
 #[path = "variants.rs"]
 pub mod variants;
-use variants::SEVERAL;
 #[path = "waves.rs"]
 pub(in crate::studio) mod waves;
 
