@@ -150,6 +150,62 @@ fn curves_of_clips_move_voltages_and_controllers() -> Result<()> {
     Ok(())
 }
 
+/// Programs, with their bank, and songs are called up by the curve of a clip in
+/// every round of its loop, and by the lane above it where no clip is. The same
+/// one is not called up twice.
+#[test]
+fn curves_of_clips_and_lanes_choose_programs_and_songs() -> Result<()> {
+    let mut s = readers::clips(false)?;
+    s.tracks[0].lane.sound = chain(vec![
+        made(Kind::MidiProgram, 5, &[("Bank", 1.), ("Bank high", 3.)]),
+        made(Kind::MidiSong, 6, &[]),
+    ]);
+    let of = |n: u8| f32::from(n) / 127.;
+    let both = [value(Kind::MidiProgram, 5), value(Kind::MidiSong, 6)];
+    for param in &both {
+        let line = vec![Point::new(0, of(70), Shape::Hold)];
+        auto::store(&mut s, Owner::Track(0), param, line)?;
+    }
+    let l = &mut s.tracks[0].lane;
+    l.clips.truncate(1);
+    l.clips[0].curves = both
+        .into_iter()
+        .map(|param| Curve {
+            param,
+            label: String::new(),
+            points: vec![
+                Point::new(0, of(9), Shape::Hold),
+                Point::new(FULL / 2, of(39), Shape::Hold),
+            ],
+        })
+        .collect();
+    s.tidy_phrases()?;
+    s.check_whole()?;
+    let ends = s.tracks[0].clip_ends()[0];
+    // The song goes on behind the clip.
+    let rest = readers::plain(false)?.tracks.remove(0);
+    s.tracks.push(rest);
+    s.tracks[1].lane.clips[0].start = ends + FULL;
+    let got = letters(&s, 0, false, ends as i64 + FULL as i64)?;
+    let mut want = vec![];
+    for round in 0..ends.div_ceil(FULL) {
+        want.push((round * FULL, 9));
+        want.push((round * FULL + FULL / 2, 39));
+    }
+    want.retain(|w| w.0 < ends);
+    want.push((ends, 70));
+    let program = |n: u8| vec![0xb0, 0, 3, 0xc0, n];
+    let song = |n: u8| vec![0xf3, n];
+    for (kind, make) in [(0xb0, &program as &dyn Fn(u8) -> Vec<u8>), (0xf3, &song)] {
+        let own: Vec<_> = got.iter().filter(|x| x.1[0] == kind).collect();
+        assert_eq!(own.len(), want.len(), "{got:?}");
+        for (g, w) in own.iter().zip(&want) {
+            assert!((g.0 as u64).abs_diff(w.0) <= 64 && g.1 == make(w.1), "{g:?} {w:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Where a clip is moved with the automation above it, what the gear is sent
 /// moves by as much.
 #[test]
