@@ -71,6 +71,9 @@ mod interchange;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
 #[cfg(test)]
+#[path = "studio/gear_lanes_tests.rs"]
+mod gear_lanes_tests;
+#[cfg(test)]
 #[path = "studio/joint_tests.rs"]
 mod joint_tests;
 #[path = "studio/launch.rs"]

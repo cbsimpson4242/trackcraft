@@ -158,9 +158,14 @@ fn everything(n: usize) -> Result<Session> {
     // Only an instrument goes into one of these.
     let of_notes = (0..s.tracks.len()).filter(|i| s.tracks[*i].takes_notes());
     let of_notes: Vec<usize> = of_notes.collect();
-    for (i, kind) in of_notes.into_iter().zip(kinds) {
+    for (&i, kind) in of_notes.iter().zip(kinds) {
         s.tracks[i].enclose(kind)?;
     }
+    // Nor one inside of a container.
+    let first = &mut s.tracks[*of_notes.first().context("no notes")?].lane;
+    let cell = first.rig.as_mut().and_then(|r| r.cells.first_mut());
+    let sound = &mut cell.context("no container")?.lane.sound;
+    sound.insert(None, Module::new(Kind::HardwareSynth))?;
     // Curves of the project's own knobs are kept with the knobs. The song puts
     // some with the master, where the program never does.
     let master = &mut s.routing.master.curves;
