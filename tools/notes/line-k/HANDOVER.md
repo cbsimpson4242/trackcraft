@@ -1,6 +1,6 @@
 # Hand-over: touch and pen support merged into the line with lanes, clips and operators
 
-This branch is `fleet/tc-line-k`. Paths are relative to the repository. Both files in `tools/notes`
+This branch is published as `work/tools-touch-line`. Paths are relative to the repository. Both files in `tools/notes`
 are for the people who continue; whoever writes the help texts removes them.
 
 - `tools/notes/line-commands.md` lists every command, control, gesture, setting, page and key of the
@@ -13,7 +13,7 @@ are for the people who continue; whoever writes the help texts removes them.
 
 | Commit | What |
 |---|---|
-| ac51b17 | Merge of `fleet/tc-r24-touch` (3a84137). One conflict, in `skia-studio/src/studio/events.rs` |
+| ac51b17 | Merge of `tc-r24-touch` (3a84137). One conflict, in `skia-studio/src/studio/events.rs` |
 | aab73b2 | The program draws only for recorded contacts, not all the time |
 | 9753b76 | It ends when a signal asks for it, and keeps unsaved work |
 | f07f6b1 | Automation clips, lanes, frames, event curves, operators and the stretch page with fingers and pens; four new rings |

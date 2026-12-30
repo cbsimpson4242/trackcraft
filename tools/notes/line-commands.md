@@ -23,7 +23,7 @@ While a lane that shows automation clips has the keys, these keys of the song me
 there, and the key list says so: `G` (snapping) makes a clip or points, `P` (loop marked time) turns
 the lane to points or clips, `F` (fit the arrangement) flattens, `R` (record) loops a clip.
 
-## 1. Stretching (branch fleet/tc-r22-stretch)
+## 1. Stretching (branch tc-r22-stretch)
 
 
 ### What it is
@@ -116,7 +116,7 @@ for single events in it, and for whatever is selected.
 - **Next stretch mode for new clips** — no key (command list). The mode of clips in this project that were never stretched.
 - **Previous stretch mode for new clips** — no key (command list). The mode of clips in this project that were never stretched.
 
-## 2. Operators and event curves (branch fleet/tc-r22-eventops)
+## 2. Operators and event curves (branch tc-r22-eventops)
 
 
 ### What it is
@@ -243,7 +243,7 @@ for single events in it, and for whatever is selected.
 - **Operators for slices** — `Ctrl+Shift+I`. Choose a chance or a number of repeats that slices get when they are cut.
 - **Fills of the project** — `Ctrl+Shift+Y`. Choose when the project plays fills, for conditions of notes and events.
 
-## 3. Relative curves and automation clips (branch fleet/tc-r22-relauto)
+## 3. Relative curves and automation clips (branch tc-r22-relauto)
 
 
 ### What it is
@@ -688,7 +688,7 @@ for single events in it, and for whatever is selected.
 | `Enter`, `Keypad Enter` | Use marked row |
 | `Esc` | Close stretch page |
 
-## 5. Touch and pen (branch fleet/tc-r24-touch, and what the merge added)
+## 5. Touch and pen (branch tc-r24-touch, and what the merge added)
 
 No key of the parts above moved when touch and pen came in. One key is new: `Menu`.
 
