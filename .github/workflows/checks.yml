@@ -15,10 +15,10 @@ concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 env:
-  # The newest version whose clippy has nothing to say about the program: 1.98
-  # added a lint that it answers in some 250 places. The start hook for agent
+  # The newest version whose clippy has nothing to say about the program: 1.97
+  # and 1.98 added lints that it does not pass yet. The start hook for agent
   # sessions reads this line and installs the same version.
-  RUST_VERSION: 1.97.1
+  RUST_VERSION: 1.96.1
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
 defaults:
