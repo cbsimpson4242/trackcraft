@@ -642,6 +642,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "events.quantize",
         "spread.up",
         "spread.reseed",
+        "rows.toggle",
+        "rows.write",
     ] {
         assert!(allowed(id), "{id}");
     }

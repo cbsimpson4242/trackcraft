@@ -63,6 +63,14 @@ impl Device {
         let Some(k) = param.checked_sub(PATTERN) else {
             return Some((self.kind.specs().get(param as usize)?, None));
         };
+        if let Some((_, step, field)) = rows::named(param) {
+            let known = self.kind == Kind::Rows;
+            return known.then_some((&rows::CELL[field], Some(step)));
+        }
+        if let Some((stroke, field)) = strokes::named(param) {
+            let known = self.kind == Kind::Strum;
+            return known.then_some((&strokes::STROKE[field], Some(stroke)));
+        }
         if let Some(step) = param.checked_sub(SKIP) {
             let known = self.kind == Kind::Arpeggiator && usize::from(step) < STEPS;
             return known.then_some((&SKIPPED, Some(step.into())));
@@ -74,6 +82,12 @@ impl Device {
     }
     pub fn setting_name(&self, param: u16) -> Option<String> {
         let (spec, step) = self.setting(param)?;
+        if let Some((row, step, _)) = rows::named(param) {
+            return Some(format!("Row {} step {} {}", row + 1, step + 1, spec.name));
+        }
+        if let Some((stroke, _)) = strokes::named(param) {
+            return Some(format!("Stroke {} {}", stroke + 1, spec.name));
+        }
         Some(match step {
             Some(n) => format!("Step {} {}", n + 1, spec.name),
             None => spec.name.into(),
@@ -84,6 +98,18 @@ impl Device {
         let own = 0..self.kind.specs().len() as u16;
         let steps = PATTERN..PATTERN + (self.kind.pattern() * FIELDS) as u16;
         let all = own.chain(steps).chain(SKIP..SKIP + STEPS as u16);
+        // As many steps as each row has now.
+        let rows = 0..if self.kind == Kind::Rows { rows::ROWS } else { 0 };
+        let cells = rows.flat_map(|r| (0..self.row_steps(r)).map(move |s| (r, s)));
+        let cells =
+            cells.flat_map(|(r, s)| (0..rows::CELL.len()).map(move |f| rows::address(r, s, f)));
+        let strokes = 0..match self.kind {
+            Kind::Strum if self.get(strokes::strum::PATTERN) != 0 => self.stroke_count(),
+            _ => 0,
+        };
+        let strokes = strokes
+            .flat_map(|s| (0..strokes::STROKE.len()).map(move |f| strokes::address(s, f)));
+        let all = all.chain(cells).chain(strokes);
         all.filter(|p| self.setting(*p).is_some())
     }
     pub fn at(&self, param: u16) -> Option<i16> {
@@ -91,6 +117,12 @@ impl Device {
         let Some(n) = step else {
             return Some(self.get(param as usize));
         };
+        if let Some((row, step, field)) = rows::named(param) {
+            return Some(self.cell(row, step).get(field));
+        }
+        if let Some((stroke, field)) = strokes::named(param) {
+            return Some(self.stroke(stroke).get(field));
+        }
         let s = self.step(n);
         if param >= SKIP {
             return Some(s.skip.into());
@@ -116,6 +148,12 @@ impl Device {
             self.values[param as usize] = value;
             return;
         };
+        if let Some((row, step, field)) = rows::named(param) {
+            return self.cell_mut(row, step).set(field, value);
+        }
+        if let Some((stroke, field)) = strokes::named(param) {
+            return self.stroke_mut(stroke).set(field, value);
+        }
         let s = &mut self.pattern()[n];
         if param >= SKIP {
             s.skip = value != 0;
@@ -209,14 +247,20 @@ impl Moving {
     }
 }
 impl Chain {
-    /// How long notes are held back at most while settings move.
+    /// How long notes are held back at most while settings move, at 120 BPM.
+    #[cfg(test)]
     pub(crate) fn wait_with(&self, moving: &Moving) -> Time {
-        self.wait_at(0, moving)
+        self.wait_at(0, moving, unit(120.into()))
+    }
+    /// The same at a tempo of its own, up to which a millisecond takes no more
+    /// than `unit`.
+    pub(crate) fn wait_until(&self, moving: &Moving, fastest: Bpm) -> Time {
+        self.wait_at(0, moving, unit(fastest))
     }
     /// The same for a chain in another device, whose first one has this place.
-    pub(super) fn wait_at(&self, first: usize, moving: &Moving) -> Time {
+    pub(super) fn wait_at(&self, first: usize, moving: &Moving, unit: f64) -> Time {
         let on = self.placed(first).filter(|(_, d)| d.plays());
-        on.map(|(i, d)| nest::wait(d, i, moving)).sum()
+        on.map(|(i, d)| nest::wait(d, i, moving, unit)).sum()
     }
     /// Whether a device takes the key of the project, or may come to do so.
     pub(super) fn follows_with(&self, moving: &Moving) -> bool {
@@ -268,6 +312,12 @@ impl Dials {
         let mut device = d.clone();
         // Room for every setting, so that turning one takes no memory.
         device.pattern();
+        if d.kind == Kind::Rows {
+            device.fill_rows();
+        }
+        if d.kind == Kind::Strum {
+            device.stroke_mut(strokes::MOST - 1);
+        }
         while device.values.len() < d.kind.specs().len() {
             device.values.push(device.get(device.values.len()));
         }

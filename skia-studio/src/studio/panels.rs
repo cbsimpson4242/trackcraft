@@ -235,6 +235,9 @@ impl Studio {
             self.panel.focus = Some(0);
             return;
         }
+        if self.rows_tab(step) {
+            return;
+        }
         let len = self.panel.tools.len().max(1) as i32;
         self.panel.focus = Some(
             (self
@@ -307,6 +310,7 @@ impl Studio {
         self.arrange_refresh();
         self.mixer_refresh();
         self.inspect_refresh();
+        self.rows_refresh();
         if let Some(p) = &self.play {
             self.panel.output_rate = Some(p.rate());
         }

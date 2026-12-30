@@ -21,6 +21,7 @@ use std::{
 
 mod again;
 mod chords;
+mod early;
 mod grid;
 mod hits;
 mod keep;
@@ -33,9 +34,12 @@ mod orders;
 mod pass;
 mod patch;
 mod receive;
+pub mod rows;
 mod shade;
 mod shift;
+pub mod strokes;
 mod tuning;
+mod written;
 pub use chords::{source, Chords};
 pub use grid::steps;
 pub use more::Board;
@@ -51,6 +55,8 @@ pub use receive::LOOP;
 pub use receive::{Post, Told};
 pub use shade::Shade;
 pub use tuning::{pitch_of, ScaleFile, FILE, NOTES, OWN, TUNINGS};
+#[allow(unused_imports)] // Classic has no pages for these.
+pub use {early::SHAPES, written::Probe};
 // Classic has no pages for these.
 #[allow(unused_imports)]
 pub use {
@@ -445,6 +451,8 @@ pub enum Kind {
     Group,
     /// One of them, which only stands in one of these.
     Layer,
+    /// Rows of steps that make notes by themselves.
+    Rows,
     /// Lets through what one instrument in a container is meant to play. Never
     /// part of a project.
     #[serde(skip)]
@@ -561,7 +569,7 @@ pub mod arp {
 
 impl Kind {
     /// All that a chain may begin with.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Arpeggiator,
         Self::Chord,
         Self::Echo,
@@ -591,6 +599,7 @@ impl Kind {
         Self::Layers,
         Self::Selector,
         Self::Group,
+        Self::Rows,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -624,6 +633,7 @@ impl Kind {
             Self::Selector => "Note select",
             Self::Group => "Note chain",
             Self::Layer => "Layer",
+            Self::Rows => "Step rows",
             Self::Gate => "Gate",
         }
     }
@@ -674,24 +684,8 @@ impl Kind {
                     ]
                 }
             }
-            Self::Humanize => {
-                const {
-                    &[
-                        spec("Timing", (0, 200), 10, 2, Show::Milliseconds),
-                        spec("Velocity", (0, 100), 10, 2, Show::Number),
-                        percent("Chance", (0, 100), 100),
-                        spec("Seed", (0, 999), 0, 1, Show::Number),
-                    ]
-                }
-            }
-            Self::Strum => {
-                const {
-                    &[
-                        spec("Time per note", (0, 200), 20, 5, Show::Milliseconds),
-                        choice("Direction", &["Up", "Down", "Alternate", "As played"]),
-                    ]
-                }
-            }
+            Self::Humanize => early::SPECS,
+            Self::Strum => strokes::SPECS,
             Self::Filter => {
                 const {
                     &[
@@ -704,6 +698,15 @@ impl Kind {
                 }
             }
             kind => more::specs(kind),
+        }
+    }
+    /// Settings that every device has written down. Those behind them came
+    /// later and are left out as long as they are at rest.
+    fn first(self) -> usize {
+        match self {
+            Self::Humanize => early::FIRST,
+            Self::Strum => strokes::FIRST,
+            _ => self.specs().len(),
         }
     }
     /// Steps in the longest pattern of a device that has one.
@@ -762,6 +765,12 @@ pub struct Device {
     pub values: Vec<i16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Steps of a generator, row by row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Vec<rows::Cell>>,
+    /// The pattern of a strum.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<strokes::Stroke>,
     /// The scale of a file, for a tuning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<ScaleFile>,
@@ -789,8 +798,16 @@ impl Device {
             id: 0,
             kind,
             on: true,
-            values: kind.specs().iter().map(|s| s.default).collect(),
+            values: {
+                let all = kind.specs()[..kind.first()].iter();
+                all.map(|s| s.default).collect()
+            },
             steps: vec![],
+            rows: match kind {
+                Kind::Rows => rows::fresh(),
+                _ => vec![],
+            },
+            strokes: vec![],
             scale: None,
             patch: (kind == Kind::Patch).then(Program::default),
             remotes: Book::default(),
@@ -804,8 +821,21 @@ impl Device {
         self.on && !self.off
     }
     pub fn with(mut self, i: usize, value: i16) -> Self {
+        while self.values.len() <= i {
+            self.values.push(self.get(self.values.len()));
+        }
         self.values[i] = value;
         self
+    }
+    /// Leave out settings that came later and are at rest.
+    pub fn trim(&mut self) {
+        let specs = self.kind.specs();
+        while let Some(k) = self.values.len().checked_sub(1) {
+            if k < self.kind.first() || self.values[k] != specs[k].default {
+                break;
+            }
+            self.values.pop();
+        }
     }
     pub fn get(&self, i: usize) -> i16 {
         let default = || self.kind.specs().get(i).map_or(0, |s| s.default);
@@ -827,6 +857,8 @@ impl Device {
                 .zip(self.kind.specs())
                 .all(|(v, s)| (s.min..=s.max).contains(v))
             && self.steps.len() <= self.kind.pattern()
+            && rows::valid(self)
+            && strokes::valid(self)
             && (self.scale.is_none() || self.kind == Kind::Retune)
             && self.scale.iter().all(ScaleFile::valid)
             && self.patch.is_some() == (self.kind == Kind::Patch)
@@ -855,9 +887,8 @@ impl Device {
     /// Longest time by which this device can outlast what it was given.
     fn tail(&self, longest: Time, unit: f64) -> Time {
         match self.kind {
-            Kind::Humanize => (self.get(0) as f64 * unit) as Time,
-            // A strummed chord has at most one note for each key.
-            Kind::Strum => (self.get(0) as f64 * unit) as Time * 128,
+            Kind::Humanize => early::tail(self, unit),
+            Kind::Strum => strokes::tail(self, unit),
             Kind::Length => keep::tail(self, longest),
             Kind::Patch => patch::TAIL,
             _ => more::tail(self, unit),
@@ -952,8 +983,10 @@ impl Chain {
     /// Milliseconds that live keys wait, so that some notes can be moved to an
     /// earlier place. In a song every note is made that much ahead of time.
     pub fn wait_ms(&self, bpm: impl Into<Bpm>) -> f64 {
-        self.wait() as f64 / unit(bpm.into())
+        let unit = unit(bpm.into());
+        self.wait_at(0, &Moving::default(), unit) as f64 / unit
     }
+    #[cfg(test)]
     fn wait(&self) -> Time {
         self.wait_with(&Moving::default())
     }
@@ -1127,7 +1160,7 @@ impl Stage {
     fn new(d: &Device, at: usize, seed: u64, bpm: Bpm, clock: Clock, moving: &Moving) -> Self {
         use Kind::*;
         let place = at as u64 + 1;
-        let wait = nest::wait(d, at, moving);
+        let wait = nest::wait(d, at, moving, clock.most());
         let holds = d.kind.holds();
         let dials = Dials::new(d, at, moving).filter(|_| !holds);
         let mut v = [0; VALUES];
@@ -1141,6 +1174,7 @@ impl Stage {
             clock: &clock,
             wait,
             moves: dials.is_some(),
+            strums: strokes::may(d, &moving.of(at)),
             at: 0,
         });
         let waits = matches!(d.kind, Arpeggiator | Humanize | Strum);
@@ -1198,6 +1232,12 @@ impl Stage {
         let inside = self.nest.iter_mut().flat_map(|n| n.stages());
         inside.for_each(|s| s.chords(track, list));
     }
+    /// A clip begins `at` a time, which is later here.
+    fn open(&mut self, at: Time) -> bool {
+        let own = self.extra.as_mut().is_some_and(|x| x.open(at + self.late));
+        let inside = self.nest.iter_mut().flat_map(|n| n.stages());
+        inside.fold(own, |any, s| s.open(at) | any)
+    }
     fn hears(&self) -> bool {
         self.patch.is_some()
             || self.kind == Kind::Selector
@@ -1250,6 +1290,7 @@ impl Stage {
                 clock: &self.clock,
                 wait: self.wait,
                 moves: true,
+                strums: false,
                 at: t,
             });
         }
@@ -1377,11 +1418,18 @@ impl Stage {
 
     fn take(&mut self, e: Event, out: &mut Vec<Event>, now: &more::Now) {
         if matches!(e.act, Act::Control | Act::Shape) {
-            return out.push(e);
+            return match self.wait {
+                0 => out.push(e),
+                _ => self.beside(e),
+            };
         }
         let v = self.v;
         if e.act == Act::Close {
             self.closed = true;
+            if self.wait > 0 {
+                // Notes still wait here, and the end waits with them.
+                return self.beside(e);
+            }
             if self.kind == Kind::Arpeggiator {
                 self.held.retain(|h| h.down);
                 self.arrange();
@@ -1419,6 +1467,9 @@ impl Stage {
                 let swing = v[1] as i32;
                 let louder = below(hash(h, 3), 2 * swing as u64 + 1) as i32 - swing;
                 let velocity = loud((e.velocity as i32 + louder) as f32);
+                if self.wait > 0 {
+                    return self.hasten(Event { velocity, ..e }, late);
+                }
                 let late = (late * v[0] as f64 * self.clock.unit(e.at)) as Time;
                 self.shift(Event { velocity, ..e }, late, out);
             }
@@ -1431,6 +1482,7 @@ impl Stage {
                     self.next = Some(e.at);
                 }
             }
+            Kind::Humanize if self.wait > 0 => self.hastened(e),
             Kind::Humanize | Kind::Strum => match self.drop_held(e.id) {
                 Some(h) if h.n > 0 => self.follow(e.at + h.n, e.id),
                 _ => out.push(e),
@@ -1730,6 +1782,11 @@ impl Clock {
         let flow = self.flow.as_ref();
         flow.map_or(self.unit, |f| unit(f.range().0.into()).min(self.unit))
     }
+    /// The most that a millisecond takes anywhere, as far as that is known.
+    pub fn most(&self) -> f64 {
+        let flow = self.flow.as_ref();
+        flow.map_or(self.unit, |f| unit(f.range().1.into()).max(self.unit))
+    }
     /// How long so many milliseconds from `at` on are.
     pub fn span(&self, at: Time, ms: f64) -> Time {
         match &self.flow {
@@ -1765,6 +1822,10 @@ pub struct Engine {
     moves: bool,
     /// The keys of the project, for the devices that follow them.
     keys: Keys,
+    /// Where in the song it is. See `Now::songs`.
+    songs: Arc<[(Time, Time)]>,
+    /// Notes may come without any of the clip.
+    opens: bool,
     /// What milliseconds are under live keys, for all stages.
     live: Option<Arc<AtomicU64>>,
 }
@@ -1809,13 +1870,15 @@ impl Engine {
             late: 0,
         };
         Self {
-            wait: chain.wait_with(moving),
+            wait: chain.wait_at(0, moving, clock.most()),
             moves: !moving.0.is_empty(),
             board: None,
             keys: Arc::from([]),
+            songs: Arc::from([]),
+            opens: false,
             stages: nest::stages(chain, 0, seed, bpm, clock, moving),
-            from: Vec::with_capacity(QUEUE),
-            to: Vec::with_capacity(QUEUE),
+            from: Vec::with_capacity(rows::room(chain)),
+            to: Vec::with_capacity(rows::room(chain)),
             live,
         }
     }
@@ -1849,6 +1912,11 @@ impl Engine {
         self.patches(|p| p.dial(e));
         self.stages.iter_mut().for_each(|s| s.control(e));
     }
+    /// A clip begins. True if notes may come without any of its own.
+    fn open(&mut self, at: Time) -> bool {
+        let all = self.stages.iter_mut();
+        all.fold(false, |any, s| s.open(at) | any)
+    }
     /// Whether an effect listens to controllers.
     pub fn hears(&self) -> bool {
         self.stages.iter().any(Stage::hears)
@@ -1872,6 +1940,7 @@ impl Engine {
             grid: self.board.as_ref().map_or(0, |b| b.shift()),
             board: self.board.as_deref(),
             keys: &self.keys,
+            songs: &self.songs,
             turn: turn.filter(|_| self.moves),
         };
         self.to.clear();
@@ -2268,7 +2337,8 @@ impl Plan {
         self.early
     }
     fn look_ahead(&self) -> u64 {
-        match self.fx.wait_with(&self.moving) {
+        let fast = self.range.map_or(self.bpm.f64(), |r| r.1.max(self.bpm.f64()));
+        match self.fx.wait_at(0, &self.moving, unit(fast.into())) {
             0 => 0,
             wait => self.longest(wait + 2 * PPQ as Time * SUB),
         }
@@ -2311,7 +2381,13 @@ impl Plan {
     /// Whether it matters where in the song a pass lies.
     pub fn fills(&self) -> bool {
         let fill = |n: &Note| matches!(n.ops.occurrence, Occurrence::Fill | Occurrence::NotFill);
-        self.play.fill >= 2 && self.notes.iter().any(fill)
+        self.play.fill >= 2 && self.notes.iter().any(fill) || self.counts()
+    }
+    /// Whether one of its effects counts from the beginning of the song.
+    fn counts(&self) -> bool {
+        let all = self.fx.all();
+        let mut all = all.iter().enumerate();
+        all.any(|(i, d)| d.kind == Kind::Rows || strokes::may(d, &self.moving.of(i)))
     }
     /// Frames a pass can go on after its last source frame.
     pub fn tail(&self) -> u64 {
@@ -2559,6 +2635,8 @@ impl Plan {
             flow: flow.cloned(),
             chords: chords.collect(),
             keys: self.keys(&span, &timing),
+            songs: self.songs(&span, &timing),
+            opens: true,
             first,
             skip: None,
         };

@@ -382,7 +382,7 @@ fn every_note_effect_comes_back_with_every_setting() {
         let mut d = notefx::Device::new(kind);
         for (k, s) in kind.specs().iter().enumerate() {
             let x = f32::from(s.min) + f32::from(s.max - s.min) * chance(n * 50 + k);
-            d.values[k] = x.round() as i16;
+            d = d.with(k, x.round() as i16);
         }
         for (k, s) in d.pattern().iter_mut().enumerate() {
             s.velocity = 20 + k as u8;

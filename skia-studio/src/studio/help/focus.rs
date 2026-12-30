@@ -178,6 +178,10 @@ impl Studio {
             let rows = self.tree();
             return (!rows.is_empty()).then(|| Action::Nest(Nested::Row(self.tree_at(&rows))));
         }
+        if self.rows_ready() {
+            let r = &self.midi.fx.rows;
+            return Some(Action::Rows(rows::Part::Cell(r.row as u8, r.step as u8)));
+        }
         if self.grid_ready() {
             use launch::Part as G;
             return Some(Grid(match self.live.chip {
@@ -380,6 +384,7 @@ impl Studio {
             },
             Action::Sampler(sampler::Part::Strip(..)) => page("page.pads".into()),
             Action::Sampler(_) => page("page.sampler".into()),
+            Action::Rows(_) => page("page.step-rows".into()),
             Roll(roll::Part::Velocity | roll::Part::Release) => page("page.velocity".into()),
             Roll(roll::Part::Feel) => page("page.expression".into()),
             Roll(roll::Part::Panel | roll::Part::Tools(_)) => page("page.note-tools".into()),

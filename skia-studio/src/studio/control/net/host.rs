@@ -165,6 +165,8 @@ const KINDS: &[&str] = &[
     "Tool pages",
     "Inspector",
     "Histograms",
+    "Step rows",
+    "Step rows of the track",
     "Mixer",
     "Recording",
     "Take lanes",

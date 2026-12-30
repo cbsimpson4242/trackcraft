@@ -1141,6 +1141,10 @@ impl Studio {
                 self.release()?;
                 return self.more_secondary(part);
             }
+            Some(Action::Rows(part)) => {
+                self.release()?;
+                return self.rows_secondary(part);
+            }
             Some(Action::Help(_)) => return Ok(()),
             _ => return self.adjust_at(x, y, -1),
         };

@@ -95,6 +95,7 @@ pub fn of_context(context: Context) -> &'static str {
         Context::Inspector => "panel.inspector",
         Context::Spread => "panel.histograms",
         Context::Mixer => "page.mixer",
+        Context::Rows => "page.step-rows",
         Context::Modulators => "panel.modulators",
         Context::Drawn => "page.modulation",
         Context::Assigning => "panel.assigning",
@@ -154,6 +155,8 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         ) => "page.sampler",
         (Sheet::Instrument, ..) => return None,
         (Sheet::Wires, group, label) => face_of(group, label).map_or("page.audio", of_face),
+        (Sheet::NoteFx, "This row" | "All rows" | "Clip" | "Pattern" | "Strings", _)
+        | (Sheet::NoteFx, "Note effects", "Row" | "Value" | "Mute row" | "Pattern" | "Use pattern" | "Randomize row" | "Shift row" | "Row channel") => "page.step-rows",
         (Sheet::NoteFx, "Play when" | "Repeats" | "In loops 1-4" | "In loops 5-8", _)
         | (Sheet::NoteFx, "Note effects", "Selected" | "Mute" | "Clear all") => "page.operators",
         (Sheet::NoteFx, "Shuffle" | "Accent" | "Random choices", _)
@@ -208,6 +211,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.note-tools", "go.notes notes.tools"),
     ("page.midi", "go.midi"),
     ("page.notefx", "go.note-effects"),
+    ("page.step-rows", "rows.open"),
     ("page.instruments", "go.instrument"),
     ("page.sampler", "go.instrument"),
     ("page.pads", "go.instrument"),

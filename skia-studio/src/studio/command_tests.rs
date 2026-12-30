@@ -1105,6 +1105,7 @@ fn no_page_takes_a_key_of_its_modulators() {
         Context::ZoneMap,
         Context::Sample,
         Context::Drawn,
+        Context::Rows,
         Context::Sheet(Sheet::NoteFx),
         Context::Sheet(Sheet::Instrument),
         Context::Sheet(Sheet::Container),
@@ -1705,6 +1706,17 @@ fn every_control_is_described_and_every_description_is_used() -> Result<()> {
         a.refresh_tools(740.);
         look(&a);
     }
+    // And a generator has a page of its own there. A row plays keys of its own
+    // or those that are held.
+    a.midi_effects_for_test([session::notefx::Kind::Rows])?;
+    for _ in 0..2 {
+        a.refresh_tools(740.);
+        look(&a);
+        a.adjust(7, 1)?;
+    }
+    a.midi_effects_for_test([session::notefx::Kind::Strum])?;
+    a.refresh_tools(740.);
+    look(&a);
     // Every device has settings of its own, and buses have devices as well.
     for kind in Kinds::ALL {
         let mut a = graph()?;

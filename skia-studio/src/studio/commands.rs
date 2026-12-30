@@ -77,6 +77,8 @@ pub enum Context {
     /// A histogram in it.
     Spread,
     Mixer,
+    /// The steps of a generator on its page.
+    Rows,
     /// The row of modulators under a page.
     Modulators,
     /// The page of one modulator, where its curve can be drawn.
@@ -125,6 +127,7 @@ impl Context {
             Self::Inspector => "Inspector",
             Self::Spread => "Histograms",
             Self::Mixer => "Mixer",
+            Self::Rows => "Step rows",
             Self::Modulators => "Pages with modulators",
             Self::Drawn => "Page of a modulator",
             Self::Assigning => "Assigning a modulator",
@@ -163,6 +166,7 @@ impl Context {
             Self::Inspector => "Give the inspector the keys first",
             Self::Spread => "Choose a histogram in the inspector first",
             Self::Mixer => "Open the mixer first",
+            Self::Rows => "Give the steps of a Step rows or Strum effect the keys first",
             Self::Modulators => "Open a page of a device or track first",
             Self::Drawn => "Open the page of a modulator first",
             Self::Assigning => "Assign a modulator first",
@@ -404,6 +408,7 @@ fn build(r: &mut Rows) {
     lanes::register(r);
     inspector(r);
     spread::register(r);
+    rows::register(r);
     mixer(r);
     notes(r);
     note_tools(r);
@@ -2402,6 +2407,7 @@ impl Studio {
             _ if self.arrange.focus => Some(Context::Arrange),
             _ if self.mixer_ready() => Some(Context::Mixer),
             _ if self.tree_ready() => Some(Context::Tree),
+            _ if self.rows_ready() => Some(Context::Rows),
             _ if self.library_active() => Some(Context::Library),
             Page::Notes if self.roll_ready() => Some(Context::Notes),
             Page::Notes if self.events_shown() => Some(Context::Events),
@@ -3191,6 +3197,8 @@ mod contents;
 mod inside;
 #[path = "commands/lanes.rs"]
 mod lanes;
+#[path = "commands/rows.rs"]
+mod rows;
 #[path = "commands/spread.rs"]
 mod spread;
 #[path = "command_sync.rs"]

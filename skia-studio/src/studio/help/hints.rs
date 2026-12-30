@@ -55,6 +55,7 @@ impl Studio {
                     | Action::Device(device::Part::Row | device::Part::Plot)
                     | Action::Nest(nest::Part::List | nest::Part::Pad)
                     | Action::Curve
+                    | Action::Rows(rows::Part::Cell(..))
                     | Action::Seek
                     | Action::Clip(..)
                     | Action::Resize
