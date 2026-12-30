@@ -1033,6 +1033,8 @@ pub(super) struct Router {
     silence: [f32; BLOCK * 2],
     /// Frames the mix is behind the cursor.
     pub lead: usize,
+    /// Frames of that which nothing needs yet.
+    pub spare: usize,
     desk: Desk,
 }
 /// Room to work on one node.
@@ -1185,6 +1187,7 @@ impl Router {
             tracks,
             silence: [0.; BLOCK * 2],
             lead: 0,
+            spare: 0,
             desk: Desk::new(),
         };
         router.solo();
@@ -1240,7 +1243,11 @@ impl Router {
     pub fn finish(&mut self, new: &mut Self, more: usize) -> bool {
         let mut any = false;
         for (i, j) in new.known(self) {
-            any |= self.nodes[j].waits.finish(&mut new.nodes[i].waits, more);
+            let (old, new) = (&mut self.nodes[j], &mut new.nodes[i]);
+            any |= old.waits.finish(&mut new.waits, more);
+            if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
+                any |= a.0 != b.0 && b.1.finish_pads(&mut a.1);
+            }
         }
         any
     }
@@ -1266,7 +1273,9 @@ impl Router {
                 a.visit(&mut |l| follow(l, &mut lines));
             }
             if let (Some(a), Some(b)) = (&mut new.rack, &mut old.rack) {
-                if a.0 == b.0 {
+                if a.0 != b.0 {
+                    a.1.follow_pads(&mut b.1);
+                } else {
                     a.1.resume(&mut b.1);
                     // The rack that goes on still speaks to the old followers.
                     for (id, ear) in new.modulation.iter().flat_map(|m| m.modules()) {
@@ -1547,12 +1556,24 @@ impl Router {
             _ => None,
         }
     }
+    /// Go to the devices of every bus.
+    pub(super) fn racks(&mut self, f: &mut dyn FnMut(Owner, &mut super::sound::Rack)) {
+        for n in &mut self.nodes {
+            let owner = Owner::Bus(n.id);
+            n.rack.iter_mut().for_each(|r| f(owner, &mut r.1));
+        }
+    }
     /// Connect hardware on buses.
-    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay) {
+    pub(super) fn plug(&mut self, bay: &super::io::bay::Bay, lead: usize) {
         for n in &mut self.nodes {
             let owner = Owner::Bus(n.id);
             let way = crate::session::rig::Way::default();
-            n.rack.iter_mut().for_each(|r| r.1.plug(owner, way, bay));
+            n.rack
+                .iter_mut()
+                .for_each(|r| r.1.plug(owner, way, bay, lead));
+            if let Some(m) = &mut n.modulation {
+                m.plug(owner, way, bay);
+            }
         }
     }
     /// What the node passes to its output: silence when soloed away.

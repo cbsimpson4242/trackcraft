@@ -7,7 +7,10 @@
 //! user has set for this device: where the master goes, a second pair of
 //! speakers, headphones, their levels, dim and mono. All of it is applied here,
 //! behind everything that an export, a stem or a recording of the master hears.
-use super::ports::{Jack, MOST};
+use super::{
+    ports::{Jack, MOST},
+    volts,
+};
 use serde::{Deserialize, Serialize};
 
 /// What a strand carries.
@@ -27,6 +30,9 @@ pub enum Feed {
     Port(Jack),
     /// What hardware devices send there. Never heard anywhere else.
     Send(Jack),
+    /// A voltage for gear. It only goes where nothing else plays, as it could
+    /// harm ears and loudspeakers.
+    Volts(Jack),
 }
 
 /// One place where the master is heard.
@@ -187,6 +193,25 @@ impl Section {
         let first = there.clone().next();
         there.find(|m| m.on).or(first)
     }
+    /// Whether the mix or the cue is heard on any channel of a connector: always
+    /// where the main speakers are, and on the others while they are on.
+    pub fn heard(&self, jack: Jack, channels: usize) -> bool {
+        self.listener(jack, channels).is_some()
+    }
+    /// What is heard there.
+    pub fn listener(&self, jack: Jack, channels: usize) -> Option<&'static str> {
+        let on = |m: &Monitor| m.on && volts::meet(m.jack, jack);
+        if volts::meet(self.master(channels), jack) || volts::meet(self.main.jack, jack) {
+            Some(Place::Main.name())
+        } else if on(&self.second) {
+            Some(Place::Second.name())
+        } else if on(&self.phones) {
+            Some(Place::Phones.name())
+        } else {
+            let cue = self.cue.filter(|j| volts::meet(*j, jack));
+            cue.map(|_| "The cue")
+        }
+    }
     /// Whether the cue is heard in the same place as the mix, so that the two
     /// are blended.
     pub fn blends(&self, channels: usize) -> bool {
@@ -258,6 +283,16 @@ pub fn ways(section: &Section, feeds: &[Feed], channels: usize) -> Vec<Way> {
             Feed::Port(_) => {}
             Feed::Send(jack) if jack.there(channels) => add(i, jack, 1., false, 30),
             Feed::Send(_) => {}
+            Feed::Volts(jack) => {
+                let free = !section.heard(jack, channels)
+                    && !feeds.iter().any(|f| match f {
+                        Feed::Port(other) | Feed::Send(other) => volts::meet(jack, *other),
+                        _ => false,
+                    });
+                if free && jack.there(channels) {
+                    add(i, jack, 1., false, 40);
+                }
+            }
         }
     }
     all
@@ -301,6 +336,34 @@ mod tests {
         s.lost = Lost::Silence;
         assert_eq!(heard(&s, 2), [(0, [0, 1])]);
         assert!(ways(&s, &feeds, 0).is_empty());
+    }
+
+    #[test]
+    fn a_voltage_never_goes_where_somebody_listens() {
+        let gone = |s: &Section, other: &[Feed], jack| {
+            let feeds = [&[Feed::Master, Feed::Volts(jack)], other].concat();
+            ways(s, &feeds, 12).iter().all(|w| w.strand != 1)
+        };
+        let mut s = Section::default();
+        assert!(gone(&s, &[], Mono(0)) && gone(&s, &[], Mono(1)));
+        // Second speakers and headphones that are off play nothing.
+        assert!(!gone(&s, &[], Mono(3)) && !gone(&s, &[], Mono(4)));
+        s.second.on = true;
+        s.phones.on = true;
+        s.cue = Some(Pair(6));
+        for n in 0..12 {
+            assert_eq!(gone(&s, &[], Mono(n)), n < 8, "{n}");
+        }
+        // Silent speakers can be turned up at any time.
+        s.main.on = false;
+        assert!(gone(&s, &[], Mono(0)));
+        assert!(gone(&s, &[Feed::Port(Pair(8))], Mono(9)));
+        assert!(gone(&s, &[Feed::Send(Mono(9))], Mono(9)));
+        assert!(!gone(&s, &[Feed::Send(Mono(10))], Mono(9)));
+        assert!(gone(&s, &[], Mono(12)));
+        // The master falls back to the first pair, where its own is missing.
+        s.main.jack = Pair(20);
+        assert!(gone(&s, &[], Mono(0)));
     }
 
     #[test]

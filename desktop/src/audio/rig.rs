@@ -727,8 +727,10 @@ impl Source {
         self.rack.ears().next().is_some() || cells.any(|c| c.source.eared())
     }
     /// Any device in here stands for hardware.
-    fn outboards(&self) -> bool {
-        self.rack.outboard() || cells_of(self.rig.iter()).any(|c| c.source.outboards())
+    pub(super) fn outboards(&self) -> bool {
+        self.rack.outboard()
+            || self.synth.wired()
+            || cells_of(self.rig.iter()).any(|c| c.source.outboards())
     }
     /// A replacer in here plays hardware, so the track cannot be read ahead.
     pub(super) fn prompts(&self) -> bool {
@@ -927,6 +929,10 @@ impl Source {
         }
         if !self.rack.take_over(&mut old.rack) {
             self.soft.begin(self.rack.delay() + BLOCK);
+        }
+        // A rack that goes on still speaks to the old followers.
+        for (id, ear) in self.modulation.iter().flat_map(|m| m.modules()) {
+            self.rack.overhear(*id, ear);
         }
         // Curves go on from where they are, on the same parameters.
         self.synth.adopt(&mut old.synth);

@@ -1004,3 +1004,6 @@ fn pages_steps_and_clips_are_reached_from_the_network() -> Result<()> {
     assert!(troubles(&c.take()));
     Ok(())
 }
+
+#[path = "gear_tests.rs"]
+mod gear;

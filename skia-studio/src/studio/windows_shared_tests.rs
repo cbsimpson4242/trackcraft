@@ -225,7 +225,7 @@ fn the_audio_page_and_containers_stay_on_a_screen_of_their_own() -> Result<()> {
     seen(&mut a);
     assert_eq!(titles(&a), ["Arrangement, Notes", "Mixer, Audio"]);
     assert!(!a.wires.open);
-    assert!(a.windows.others().any(|o| o.listens()));
+    assert!(a.windows.others().any(|o| o.listens().is_some()));
 
     // The page of a container in one window, the list of devices in the other.
     let mut a = with_windows(2)?;
@@ -1164,5 +1164,73 @@ fn a_profile_remembers_how_curves_are_drawn() -> Result<()> {
     assert!(!curves(&mut b).contains(&true));
     curve(&mut b, 1, 1, 0)?;
     assert_eq!(of(&b), kept);
+    Ok(())
+}
+
+/// One window shows what is in use, another one the device, and both stay that
+/// way: beside each other, in every profile, and in the next run.
+#[test]
+fn every_window_remembers_its_part_of_the_audio_page() -> Result<()> {
+    use wires::Face;
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        begin(&mut a, dir.path());
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    let mut a = start()?;
+    a.windows_use("dual-edit")?;
+    side_by_side(&mut a);
+    seen(&mut a);
+    a.window_pane(1, 1);
+    run(&mut a, "go.audio-used")?;
+    seen(&mut a);
+    assert!(titles(&a)[1].ends_with("Audio in use"), "{:?}", titles(&a));
+    // The other pane shows another part, which does not turn the first one.
+    a.window_pane(1, 0);
+    run(&mut a, "go.audio-device")?;
+    seen(&mut a);
+    assert_eq!(a.wires_face(), Face::Device);
+    let parts: Vec<_> = a.windows.others().filter_map(|o| o.listens()).collect();
+    assert_eq!(parts, [(Face::Used, 0)]);
+    a.window_pane(1, 1);
+    assert_eq!(a.wires_face(), Face::Used);
+    a.refresh_tools(740.);
+    assert!(a.panel.tools.iter().any(|t| t.group == "Outputs in use"));
+    a.windows_keep();
+    drop(a);
+    let mut b = start()?;
+    b.window_pane(1, 1);
+    seen(&mut b);
+    assert_eq!(b.wires_face(), Face::Used);
+    assert!(titles(&b)[1].ends_with("Audio in use"), "{:?}", titles(&b));
+
+    // It is drawn in every layout there is.
+    for profile in PROFILES {
+        let mut a = wide(4)?;
+        a.windows_start(TWO.to_vec());
+        a.windows_use(profile)?;
+        side_by_side(&mut a);
+        seen(&mut a);
+        run(&mut a, "go.audio-used")?;
+        seen(&mut a);
+        seen(&mut a);
+        let told = titles(&a).join(", ");
+        assert!(told.contains("Audio in use"), "{profile}: {told}");
+        let rows = having(&mut a, |x| matches!(x, Tool(_)));
+        assert!(rows.contains(&true), "{profile}");
+    }
+    // Every part has a name that is found again, and the first one that of old.
+    for face in Face::ALL {
+        let page = (Tab::Tools(0), Inset::Audio(face));
+        let name = displays::page_name(page.0, page.1);
+        assert_eq!(displays::page_of(&name), Some(page), "{name}");
+    }
+    assert_eq!(displays::page_of("audio"), Some((Tab::Tools(0), Inset::Audio(Face::Device))));
     Ok(())
 }

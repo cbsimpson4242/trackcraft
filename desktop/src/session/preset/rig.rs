@@ -16,6 +16,7 @@ use crate::{
     audio::{
         automation::{self, Curve, Owner, Param, Point},
         io::Jack,
+        modular,
         modulation::Home,
         plugins::Plugin,
         sound::{self, Module},
@@ -331,11 +332,33 @@ pub(super) fn wired(rack: &mut Rack, f: &mut dyn FnMut(&[u16], &mut Module)) {
         lanes(&mut c.lane, &mut vec![c.id], f);
     }
 }
+/// Every patch of a rack that sounds, by the same paths.
+pub(super) fn patched(rack: &mut Rack, f: &mut dyn FnMut(&[u16], &mut modular::Patch)) {
+    fn lanes(l: &mut Lane, path: &mut Vec<u16>, f: &mut dyn FnMut(&[u16], &mut modular::Patch)) {
+        f(path, &mut l.modular);
+        for c in l.rig.iter_mut().flat_map(|r| &mut r.cells) {
+            path.push(c.id);
+            lanes(&mut c.lane, path, f);
+            path.pop();
+        }
+    }
+    f(&[], &mut rack.modular);
+    for c in rack.rig.iter_mut().flat_map(|r| &mut r.0.cells) {
+        lanes(&mut c.lane, &mut vec![c.id], f);
+    }
+}
 /// No device knows where it is connected.
 pub(super) fn unplug(m: &mut Module) {
     m.port = None;
+    // The gear that a table was measured on is not in the preset, but its name
+    // finds the table again where the user has one of that name.
+    if let Some(t) = &mut m.tuning {
+        t.points.clear();
+    }
+    m.tuning = m.tuning.take().filter(|t| !t.name.is_empty());
     let (send, back) = ports::places(m.kind);
-    for at in [send, back].into_iter().flatten() {
+    let volts = ports::outlets(m.kind);
+    for at in [send, back].into_iter().flatten().chain(volts) {
         m.params[at] = Jack::code(None);
     }
 }

@@ -234,6 +234,10 @@ struct Source {
     given: Vec<session::notefx::Told>,
     base: usize,
     prompt: bool,
+    /// Where its voltages wait for the mix.
+    hubs: Vec<std::sync::Arc<io::volts::Hub>>,
+    /// The inputs that it reads voltages from.
+    gauges: Vec<std::sync::Arc<io::bay::Loop>>,
     /// Another pad has choked it.
     cut: rig::Cut,
     /// Without any length: how it begins where it goes on at another moment.
@@ -334,6 +338,9 @@ impl Source {
         if let Some(notes) = notes.as_mut().filter(|_| outside) {
             notes.whole = true;
         }
+        if let Some(notes) = notes.as_mut() {
+            notes.ends = sound::volts::score::asked(&lane.sound).then(|| Vec::with_capacity(1024));
+        }
         let envelope = automation::Envelope::new(s, i, &mut lines);
         let mut synth = modular::Engine::wide(&lane.modular, s.bpm, patching::pans(t))?;
         let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
@@ -381,6 +388,8 @@ impl Source {
             given: Vec::with_capacity(BLOCK),
             base: 0,
             prompt: false,
+            hubs: vec![],
+            gauges: vec![],
             cut: rig::Cut::default(),
             soft: sound::Wait::default(),
         }))
@@ -431,7 +440,7 @@ impl Source {
     }
     /// Something on this track listens to another one.
     fn tied(&self) -> bool {
-        self.rack.outboard()
+        self.outboards()
             || self.prompts()
             || self.key.is_some()
             || self.modulation.as_ref().is_some_and(|m| m.tied())
@@ -721,11 +730,17 @@ impl Graph {
         stem.iter().fold(0f32, |max, v| max.max(v.abs()))
     }
     pub fn new(s: &Session, start: u64, cycle: bool) -> Result<Self> {
-        Self::leading(s, start, cycle, 0)
+        Self::leading(s, start, cycle, (0, 0))
     }
     /// The same with a mix at least `lead` frames behind the cursor, for taking
-    /// over from a graph that has already run so far ahead.
-    fn leading(s: &Session, start: u64, cycle: bool, lead: usize) -> Result<Self> {
+    /// over from a graph that has already run so far ahead. With `spare` it is
+    /// that much further behind than it has to be.
+    fn leading(
+        s: &Session,
+        start: u64,
+        cycle: bool,
+        (lead, spare): (usize, usize),
+    ) -> Result<Self> {
         hosted::neighbours(s);
         let mut marks = rest::Marks::of(s);
         let s = &*s.awake();
@@ -854,11 +869,12 @@ impl Graph {
         let tied = |s: &Source| s.tied() && s.rack.latency() > 0 || s.tardy().1 > 0 || s.prompts();
         let fed = |s: &Source| s.feed.is_some();
         // So is a strip with a stem type, for the trim of that type.
-        let wanted = lead > 0 || s.typed() || sources.iter().any(|s| tied(s) || fed(s));
+        let wanted = lead + spare > 0 || s.typed() || sources.iter().any(|s| tied(s) || fed(s));
         let mut router = routing::Router::wanted(s, s.bpm, wanted)?;
         let mut ahead = Default::default();
         if let Some(router) = &mut router {
             router.prepare(&mut mixer);
+            router.spare = spare;
             ahead = router.line_up(&mut sources, lead);
         }
         sources.iter_mut().for_each(Source::settle);
@@ -1584,7 +1600,11 @@ impl Playback {
         // Whatever takes longer joins in when it is ready.
         let _loaded = hosted::load(&s.awake());
         let bay = desk.enter();
-        let mut graph = Graph::new(s, start, cycle)?;
+        // Gear cannot be asked to play sooner once it plays, so a plug-in that
+        // gets later under it needs time that is there already.
+        let shifts = desk.bound() && !s.awake().seats().is_empty();
+        let spare = if shifts { io::bay::SPARE } else { 0 };
+        let mut graph = Graph::leading(s, start, cycle, (0, spare))?;
         drop((on_stage, bay));
         let lead = graph.lead();
         graph.seed(s.launcher.seed);
@@ -1879,7 +1899,7 @@ impl Playback {
         }
         let on_stage = plugins::live::Stage::enter(self.tenant);
         let bay = self.desk.enter();
-        let next = Graph::leading(s, 0, cycle, self.lead.get())?;
+        let next = Graph::leading(s, 0, cycle, (self.lead.get(), 0))?;
         drop((on_stage, bay));
         if self.desk.bound() && next.lead() != self.lead.get() {
             // The hardware is that far ahead already.

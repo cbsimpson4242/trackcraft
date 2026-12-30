@@ -389,13 +389,24 @@ fn what_is_inside_of_a_shared_device_is_told_as_well() -> Result<()> {
     (inside.on, inside.off) = (true, true);
     wet(&mut s, inside.clone());
     assert!(uneven(&s).is_empty());
-    let mut hardware = Module::new(Kind::HardwareFx);
-    hardware.id = 9;
-    wet(&mut s, hardware);
-    let dir = tempfile::tempdir()?;
-    let e = render(&s, &dir.path().join("a.stems"), float(), &Progress::default());
-    let e = e.unwrap_err().to_string();
-    assert!(e.contains("hardware effect"), "{e}");
+    // What is outside cannot play each of them.
+    let refused = |s: &Session| -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let e = render(s, &dir.path().join("a.stems"), float(), &Progress::default());
+        let e = e.unwrap_err().to_string();
+        ensure!(e.contains("has hardware"), "{e}");
+        Ok(())
+    };
+    for kind in [Kind::HardwareFx, Kind::VoltSynth] {
+        let mut hardware = Module::new(kind);
+        hardware.id = 9;
+        wet(&mut s, hardware);
+        refused(&s)?;
+    }
+    let mut s = song(&[Kind::Gain])?;
+    let gauge = modulation::Modulator::new(Follow::VoltIn, modulation::Home::Track);
+    s.routing.buses[main].modulation.add(gauge)?;
+    refused(&s)?;
     // A phaser is fine until it bends what goes round in it, or could.
     let mut s = song(&[Kind::Phaser])?;
     assert!(uneven(&s).is_empty());

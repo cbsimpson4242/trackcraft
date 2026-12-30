@@ -146,16 +146,14 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         let area = (left + 8., top + 24., gw - 16., high - 31.);
         return nest::mixer(d, v, area, hue(v, v.selected));
     }
-    graph(
-        d,
-        v,
-        shown,
-        left + 8.,
-        top + 24.,
-        gw - 16.,
-        high - 31.,
-        false,
-    );
+    let mut deep = high - 31.;
+    if let Some((note, wrong)) = shown.note.as_ref().filter(|_| deep > 80.) {
+        deep -= 20.;
+        let text = fit(d, note, 11., gw - 24.);
+        let c = if *wrong { HOT } else { MID };
+        d.text(left + 12., top + 24. + deep + 11., 11., &text, c);
+    }
+    graph(d, v, shown, left + 8., top + 24., gw - 16., deep, false);
 }
 /// A plug-in has a name of its own.
 fn device_name(m: &Module) -> String {
@@ -318,6 +316,7 @@ pub(super) fn graph(
             tuning::hits(d, &p, parts, s, accent, small)
         }
         Picture::Parts(parts) => part_list(d, &p, parts, &s.module, accent, small),
+        Picture::Bars(all) => bars(d, &p, all, accent, small),
         Picture::Live => match s.module.kind {
             Kind::Scope => scope(d, s, &p, accent, labels),
             Kind::Vector => vector(d, s, &p, accent, labels),
@@ -902,6 +901,26 @@ fn part_list(
         let size = if small { 9. } else { 11. };
         if d.measure(&text, size) < room {
             d.right(p.r - 4., y, size, &text, if lit { MID } else { DIM });
+        }
+    }
+}
+
+/// Knobs side by side, each as high as it stands.
+fn bars(d: &mut Draw<'_>, p: &Plot, all: &[Option<f32>], accent: u32, small: bool) {
+    let foot = if small { 0. } else { 14. };
+    let step = (p.r - p.l) / all.len().max(1) as f32;
+    let (top, bottom) = (d.py(p.t), d.py(p.b - foot));
+    for (i, x) in all.iter().enumerate() {
+        let middle = p.l + (i as f32 + 0.5) * step;
+        let (left, wide) = (d.px(middle - step * 0.3), d.px(step * 0.6).max(2.));
+        d.rect(left, top, wide, bottom - top, 2., WELL);
+        if let Some(x) = x {
+            let high = ((bottom - top) * x.clamp(0., 1.)).max(1.);
+            d.rect(left, bottom - high, wide, high, 2., accent);
+        }
+        if !small {
+            let ink = if x.is_some() { TEXT } else { DIM };
+            d.center(middle, p.b - 5., 10., &(i + 1).to_string(), ink);
         }
     }
 }

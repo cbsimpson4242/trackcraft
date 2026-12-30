@@ -905,7 +905,7 @@ fn knob(
         d.rect(x + 1.5, y + 1.5, w - 3., h - 4., 3., INK);
     }
     let on = if n.on { RED } else { FAINT };
-    if matches!(spec.unit, Unit::Choice(_)) || n.kind == Kind::Sidechain && k == 0 {
+    if matches!(spec.unit, Unit::Choice(_) | Unit::Port) || n.kind == Kind::Sidechain && k == 0 {
         // A choice shows its name on a key.
         let face = if lit { CHOICE_HOT } else { CHOICE };
         d.bezel(

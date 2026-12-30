@@ -94,6 +94,8 @@ pub(super) struct Listener {
     sift: Sift,
     /// What it heard last goes on where nothing is known, as a held key does.
     keeps: Option<f32>,
+    /// It hears an input of the audio device instead.
+    gauge: Option<super::volts::Gauge>,
 }
 impl Listener {
     pub fn new(ear: std::sync::Arc<Ear>, key: Option<usize>, waves: bool) -> Self {
@@ -102,6 +104,7 @@ impl Listener {
             keeps: None,
             pairs: vec![[0.; 2]; if ear.sides.is_empty() { 0 } else { BLOCK }].into(),
             sift: Sift::default(),
+            gauge: None,
             ear,
             key,
             at: 0usize.wrapping_sub(BLOCK),
@@ -120,6 +123,16 @@ impl Listener {
             ..Self::new(std::sync::Arc::new(Ear::new(false)), key, false)
         }
     }
+    /// For what gear sends to the modulator `id`.
+    pub fn of_gear(id: u16) -> Self {
+        Self {
+            gauge: Some(super::volts::Gauge::new(id)),
+            ..Self::new(std::sync::Arc::new(Ear::new(false)), None, false)
+        }
+    }
+    pub fn gauge(&mut self) -> Option<&mut super::volts::Gauge> {
+        self.gauge.as_mut()
+    }
     pub fn hears_notes(&self) -> bool {
         self.keeps.is_some()
     }
@@ -130,6 +143,9 @@ impl Listener {
     }
     /// Peaks for the next frames. Of a sound close by they are a block old.
     pub fn listen(&mut self, frames: usize) {
+        if let Some(gauge) = &mut self.gauge {
+            return gauge.read(&mut self.now[..frames]);
+        }
         let head = self.ear.head.load(Relaxed);
         for (i, x) in self.now[..frames].iter_mut().enumerate() {
             // Of another track there is no more than the last block.

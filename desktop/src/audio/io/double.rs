@@ -9,6 +9,9 @@ use super::{
 };
 use std::sync::{Mutex, MutexGuard};
 
+/// What stands between the outputs and the inputs.
+pub type Outside = dyn FnMut(&[f32], &mut [f32]) + Send;
+
 pub struct Bench {
     pub outs: usize,
     pub ins: usize,
@@ -24,6 +27,9 @@ pub struct Bench {
     pub gone: bool,
     /// What the inputs hear on top, by frame and channel.
     pub air: Option<Box<dyn Fn(u64, usize) -> f32 + Send>>,
+    /// Gear between the outputs and the inputs, given a frame of the one and
+    /// adding to a frame of the other.
+    pub gear: Option<Box<Outside>>,
     /// Everything that was played, interleaved, if a test wants it.
     pub tape: Option<Vec<f32>>,
     pub opened: usize,
@@ -62,6 +68,7 @@ impl Double {
             cable: None,
             gone: false,
             air: None,
+            gear: None,
             tape: None,
             opened: 0,
             transport: None,
@@ -115,6 +122,9 @@ impl Double {
                         x += from.and_then(|f| b.wire.get(f)).copied().unwrap_or(0.);
                     }
                     heard[i * ins + c] = x;
+                }
+                if let Some(gear) = &mut b.gear {
+                    gear(&out[i * outs..][..outs], &mut heard[i * ins..][..ins]);
                 }
             }
             let late = Some(b.late_in);

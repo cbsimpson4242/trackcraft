@@ -199,6 +199,13 @@ pub fn linear(kind: Kind) -> bool {
             | Kind::Tilt
             | Kind::Nudge
             | Kind::Convolver
+            // What they send leaves the computer. The sound passes as it is.
+            | Kind::VoltOut
+            | Kind::VoltClock
+            | Kind::MidiControl
+            | Kind::MidiProgram
+            | Kind::MidiSong
+            | Kind::MidiClock
     )
 }
 /// The setting that decides whether a device of those is one after all, and the
@@ -226,11 +233,6 @@ fn bent<'a>(m: &'a Module, moves: &dyn Fn(&Param) -> bool) -> Option<&'a Module>
         return Some(m);
     }
     m.chains.iter().flatten().find_map(|m| bent(m, moves))
-}
-/// Whether a device is hardware, or has some inside of it.
-fn wired(m: &Module) -> bool {
-    let inside = || m.chains.iter().flatten().any(wired);
-    m.on && !m.off && (m.kind == Kind::HardwareFx || inside())
 }
 /// Shared buses with something on them that may treat a part in another way
 /// than the whole, with what that is. While there are none, the files of all
@@ -328,11 +330,14 @@ fn apart(s: &Session) -> Result<Apart> {
         count <= MAX_BUSES,
         "Too many buses are shared by several stem types: {count} would be needed, and up to {MAX_BUSES} fit. Export stems of tracks, or give a folder one type"
     );
+    // Hardware is there once, and a pass in real time kept what came back from
+    // it once: devices, and modulators that read a voltage.
+    let wired = io::bay::spots(&s);
     for &i in &divided {
         let old = s.routing.buses[i - tracks].clone();
         ensure!(
-            !old.effects.modules.iter().any(wired),
-            "{} has a hardware effect that several stem types share. It can play all of them, but not each",
+            wired.iter().all(|w| w.owner != Owner::Bus(old.id)),
+            "{} has hardware that several stem types share. It can play all of them, but not each",
             old.name
         );
         for order in &ways.through[i] {

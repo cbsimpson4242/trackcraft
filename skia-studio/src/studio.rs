@@ -75,6 +75,9 @@ mod interchange;
 #[path = "studio/keymap.rs"]
 pub mod keymap;
 #[cfg(test)]
+#[path = "studio/gear_lanes_tests.rs"]
+mod gear_lanes_tests;
+#[cfg(test)]
 #[path = "studio/joint_tests.rs"]
 mod joint_tests;
 #[path = "studio/launch.rs"]
@@ -133,6 +136,8 @@ pub mod roll;
 mod routing;
 #[path = "studio/saving.rs"]
 mod saving;
+#[path = "studio/senders.rs"]
+mod senders;
 #[path = "studio/settings.rs"]
 pub mod settings;
 #[cfg(test)]
@@ -161,6 +166,10 @@ mod timeline;
 mod tracks;
 #[path = "studio/plug_windows.rs"]
 pub mod plug_windows;
+#[path = "studio/clocks.rs"]
+mod clocks;
+#[path = "studio/volts.rs"]
+mod volts;
 #[path = "studio/windows.rs"]
 pub mod windows;
 #[path = "studio/wires.rs"]
@@ -673,6 +682,7 @@ impl Studio {
         Ok(())
     }
     fn rebuild(&mut self) -> Result<()> {
+        self.net_guarded()?;
         if !self.live.running {
             // A performance keeps the loop that it began with.
             self.now.session.cycle = self.arrange.cycle.or(self.wave_cycle());

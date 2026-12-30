@@ -238,6 +238,9 @@ impl Studio {
     pub(in crate::studio) fn sync_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let what = self.panel.tools.get(k).map(|t| t.label.clone());
         if self.sync.midi {
+            if self.panel.tools.get(k).is_some_and(|t| t.group == midi::DEVICES) {
+                return self.sync_device(k);
+            }
             return self.sync_midi_tool(&what.context("Control changed")?, d);
         }
         let v = self.sync.meet.view;

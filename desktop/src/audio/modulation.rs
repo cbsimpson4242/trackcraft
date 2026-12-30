@@ -37,6 +37,7 @@ pub mod shapes;
 pub mod shaping;
 pub mod spreads;
 pub mod voices;
+pub mod volts;
 pub use cues::Mouth;
 pub use follow::Ear;
 pub use run::Scope;
@@ -124,6 +125,8 @@ pub enum Kind {
     Formula,
     /// The free values of the slice that a sampler plays.
     Slice,
+    /// A voltage from gear.
+    VoltIn,
 }
 
 /// The numbers as text, for settings that count something.
@@ -369,7 +372,7 @@ const MATHS: &[Spec] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::Lfo,
         Self::Adsr,
         Self::Ahdsr,
@@ -417,6 +420,7 @@ impl Kind {
         Self::Fader,
         Self::Formula,
         Self::Slice,
+        Self::VoltIn,
     ];
     pub fn name(self) -> &'static str {
         match self {

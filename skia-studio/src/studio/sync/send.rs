@@ -63,6 +63,21 @@ pub(super) enum Order {
     Tempo(f64),
     /// Other choices for the same ports.
     Ways(Vec<Way>, Tape),
+    /// Tell when all orders before this one are carried out.
+    Settle(mpsc::Sender<()>),
+}
+
+/// Where in the song a frame of a performance is.
+fn place(c: &Clock, count: f64) -> f64 {
+    let whole = count.max(0.) as u64;
+    c.timeline(whole) as f64 + count.max(0.).fract()
+}
+/// Whether a playback that takes over goes on where the one before it is, as
+/// near as a clock can tell. `was` and `at` are performance frames of both by
+/// then.
+pub(super) fn stays(old: &Clock, was: f64, new: &Clock, at: f64) -> bool {
+    let beat = |c: &Clock, count| beats(&c.sections, place(c, count));
+    (beat(new, at) - beat(old, was)).abs() < 0.9 / PPQN
 }
 
 /// Everything one port has still to be sent for a playback.
@@ -80,15 +95,11 @@ impl Part {
     /// The same for a playback that takes over at a moment. `was` and `new`
     /// are the performance frames of both by then.
     fn follow(&self, old: &Clock, was: f64, new: &Clock, at: f64) -> Self {
-        let place = |c: &Clock, count: f64| {
-            let whole = count.max(0.) as u64;
-            c.timeline(whole) as f64 + count.max(0.).fract()
-        };
+        let near = stays(old, was, new, at);
         let (was, to) = (place(old, was), place(new, at));
         let mut next = Self::new(new, at, self.reel.as_ref().map(|r| r.tape));
         let score = &mut next.score;
         let beat = beats(&new.sections, to);
-        let near = (beat - beats(&old.sections, was)).abs() < 0.9 / PPQN;
         if near && self.score.located {
             // Nothing happened to the beat. The ticks go on counting.
             let on = (beat * PPQN - 0.5).ceil().max(0.) as u64;
@@ -273,7 +284,10 @@ impl Sender {
             Order::Locate(beat, place) if self.now.is_none() => self.locate(beat, place, now)?,
             Order::Locate(..) => {}
             Order::Tempo(bpm) => self.tempo = bpm / 60.,
-            Order::Ways(ways, tape) => self.ways(ways, tape),
+            Order::Ways(ways, tape) => self.ways(ways, tape, now)?,
+            Order::Settle(done) => {
+                let _ = done.send(());
+            }
         }
         Ok(())
     }
@@ -311,10 +325,18 @@ impl Sender {
         }
         Ok(())
     }
-    fn ways(&mut self, ways: Vec<Way>, tape: Tape) {
+    fn ways(&mut self, ways: Vec<Way>, tape: Tape, now: Instant) -> Result<()> {
         let other = std::mem::replace(&mut self.tape, tape) != tape;
         let run = self.now.as_ref();
         let run = run.and_then(|r| Some((r.clock.lap, r.glide.as_ref()?.frame)));
+        // Whoever is no longer told when to stop does so now.
+        for (k, way) in ways.iter().enumerate().take(self.lines.len()) {
+            let line = &self.lines[k];
+            let runs = line.part.as_ref().is_some_and(|p| p.score.located);
+            if runs && line.way.transport && !way.transport {
+                self.put(k, now, now, &[0xfc])?;
+            }
+        }
         for (line, way) in self.lines.iter_mut().zip(ways) {
             let old = std::mem::replace(&mut line.way, way);
             let (Some(part), Some((lap, frame))) = (&mut line.part, run) else {
@@ -328,6 +350,7 @@ impl Sender {
             // Someone who has not heard so far has to be told where it is.
             part.score.tell |= way.transport && !old.transport;
         }
+        Ok(())
     }
     /// Send everything that is due by now. Tells how long nothing more is.
     pub fn step(&mut self, now: Instant) -> Result<Option<Duration>> {

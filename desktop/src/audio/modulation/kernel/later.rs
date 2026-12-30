@@ -650,6 +650,9 @@ impl State {
                 let low = if p[1] < 0.5 { -1. } else { 0. };
                 self.trail(self.more.aux[0].clamp(low, 1.), p[2], dt);
             }
+            Kind::VoltIn => {
+                self.level = super::super::volts::follow(p, &mut self.more.aux[0], heard);
+            }
             _ => {}
         }
     }
@@ -1054,6 +1057,7 @@ impl State {
             Kind::Signal | Kind::Reshape | Kind::Global | Kind::Hold | Kind::Offered => {
                 each(self.level, &none)
             }
+            Kind::VoltIn => each(self.level, &none),
             Kind::Select | Kind::Mix | Kind::Compare | Kind::Toggle => each(self.level, &none),
             _ => return false,
         }

@@ -76,6 +76,8 @@ enum Want {
 struct Load {
     item: Arc<Item>,
     want: Want,
+    /// Asked for from the network, so it connects nothing: see `net::gear`.
+    far: bool,
     work: JoinHandle<Result<Cargo>>,
 }
 /// A device that is being tried in place of another one.
@@ -88,6 +90,8 @@ struct Trial {
 #[derive(Default)]
 pub struct Taking {
     load: Option<Load>,
+    /// What is being put somewhere finds none of its connectors.
+    pub(in crate::studio) apart: bool,
     trial: Option<Trial>,
     /// The device and the result that stepping through presets chose last.
     step: Option<(Site, Which, String)>,
@@ -744,11 +748,13 @@ impl Studio {
         let fit = self.prefs.set.browser.fit && item.what == What::Sample;
         let timed = fit.then(|| (frame_of(&self.now.session), at));
         let of = item.clone();
+        let far = self.browser.far || self.control.net.guard.is_some();
         #[cfg(test)]
         let config = crate::audio::plugins::same_config();
         self.browser.take.load = Some(Load {
             item,
             want,
+            far,
             work: std::thread::spawn(move || {
                 #[cfg(test)]
                 config();
@@ -783,10 +789,13 @@ impl Studio {
         let read = read.unwrap_or_else(|_| Err(anyhow::anyhow!("The reader stopped")));
         let name = l.item.about.name.clone();
         let cargo = read.with_context(|| format!("{name} cannot be used"))?;
-        match l.want {
+        self.browser.take.apart = l.far;
+        let done = match l.want {
             Want::Use(target) => self.put(&l.item, cargo, target),
             Want::Try => self.trial_put(l.item, cargo),
-        }
+        };
+        self.browser.take.apart = false;
+        done
     }
     fn put(&mut self, item: &Arc<Item>, cargo: Cargo, target: Target) -> Result<()> {
         let from_window = self.browser.shown == Some(Place::Popup);

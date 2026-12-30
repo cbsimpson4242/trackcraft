@@ -31,6 +31,11 @@ pub fn ports(s: &Session) -> Vec<Jack> {
     all
 }
 
+/// Whether any device of a project reaches out of the computer.
+fn wired(s: &Session) -> bool {
+    !bay::spots(s).is_empty() || !volts::leads(s).is_empty()
+}
+
 pub(in crate::audio) struct Desk {
     pub feeds: Vec<Feed>,
     pub stats: Arc<Stats>,
@@ -82,7 +87,7 @@ impl Desk {
             desk.part_cue();
             desk.feeds.extend(desk.ports.iter().map(|j| Feed::Port(*j)));
         }
-        if !bay::spots(s).is_empty() {
+        if wired(s) {
             let (crane, holes) = bay::connect(s, rig, rate, &desk.stats, print)?;
             desk.feeds.extend(crane.bay.feeds());
             desk.bay = Some(crane.bay.clone());
@@ -102,11 +107,15 @@ impl Desk {
     pub fn bound(&self) -> bool {
         self.bay.is_some()
     }
+    /// Something has to come back in time.
+    fn returns(&self) -> bool {
+        self.bay.as_ref().is_some_and(|b| b.sounds())
+    }
     /// Whether another version of the project can go on with the same strands.
     pub fn fits(&self, s: &Session) -> bool {
         let hardware = match &self.bay {
             Some(bay) => bay.fits(s),
-            None => self.fold || bay::spots(s).is_empty(),
+            None => self.fold || !wired(s),
         };
         self.ports == ports(s) && hardware
     }
@@ -119,7 +128,10 @@ impl Desk {
         let lead = graph.lead() as u64;
         // A note at the very start has to get to its port before it is due.
         let early = if crane.bay.plays() { NOTICE } else { 0 };
-        let whole = intro.max(lead + early);
+        // Nor is a voltage lost that a late plug-in has made ahead of it.
+        let wired = graph.sources.iter().filter(|s| !s.hubs.is_empty());
+        let ahead = wired.map(|s| s.ahead()).max().unwrap_or(0);
+        let whole = intro.max(lead + early.max(ahead));
         crane.bay.begin(whole - lead);
         graph.crane = Some(crane);
         (lead, whole)
@@ -127,10 +139,10 @@ impl Desk {
     /// Frames of the device that the queue holds.
     pub fn room(&self, rate: u32, buffer: usize) -> usize {
         let least = bay::QUEUE * speed(rate);
-        match self.bay {
-            // Returns have to come back while the queue plays.
-            Some(_) => least,
-            None => least.max(buffer * 4),
+        match self.returns() {
+            // They have to do so while the queue plays.
+            true => least,
+            false => least.max(buffer * 4),
         }
     }
     pub fn strands(&self, rate: u32) -> Strands {
@@ -187,6 +199,11 @@ impl Strands {
                         crane.sent(jack, stepped, buf);
                     }
                 }
+                Feed::Volts(jack) => {
+                    if let Some(crane) = graph.crane.as_ref().filter(|_| stepped > 0) {
+                        crane.volts(jack, stepped, buf);
+                    }
+                }
                 _ => {}
             }
         }
@@ -228,10 +245,24 @@ impl Graph {
         let Some(bay) = bay::current() else { return };
         for (i, s) in self.sources.iter_mut().enumerate() {
             let owner = automation::Owner::Track(i);
-            s.each(Way::default(), &mut |way, s| s.rack.plug(owner, way, &bay));
+            // A plug-in with a latency has its whole track read ahead.
+            let lead = lead + s.ahead() as i64;
+            s.hubs = bay.volts.of(owner);
+            s.gauges = bay.ears(owner);
+            s.each(Way::default(), &mut |way, s| {
+                s.synth
+                    .plug(owner, way, &bay, lead as usize, s.rack.lateness());
+                s.rack.plug(owner, way, &bay, lead as usize);
+                if let Some(m) = &mut s.modulation {
+                    m.plug(owner, way, &bay);
+                }
+            });
         }
         if let Some(router) = &mut self.router {
-            router.plug(&bay);
+            router.plug(&bay, lead as usize);
+        }
+        if let Some(m) = &mut self.desk.engine {
+            m.plug(automation::Owner::PROJECT, Way::default(), &bay);
         }
     }
     /// The next block cannot be made yet, because its returns are on their way.
@@ -270,7 +301,7 @@ impl Playback {
         let shape = rig.output()?;
         let desk = Desk::shared(s, rig, shape.rate, &roll)?;
         ensure!(
-            !desk.bound() || shape.block as usize <= bay::BLOCKS * speed(shape.rate),
+            !desk.returns() || shape.block as usize <= bay::BLOCKS * speed(shape.rate),
             "Hardware devices need a smaller buffer: {} samples at most",
             bay::BLOCKS * speed(shape.rate)
         );

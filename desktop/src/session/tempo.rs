@@ -274,22 +274,24 @@ pub struct Section {
 }
 impl Default for Section {
     fn default() -> Self {
-        Self {
-            beats: 0.,
-            frame: 0,
-            end: MAX_FRAMES + 1,
-            bpm: Bpm::whole(120),
-            meter: 4,
-            bar: 1,
-            to: Bpm::whole(120),
-            under: 4,
-            exact: 0.,
-            span: f64::INFINITY,
-            lead: 0.,
-        }
+        Self::START
     }
 }
 impl Section {
+    /// An endless one from the start, as a new project has it.
+    pub const START: Self = Self {
+        beats: 0.,
+        frame: 0,
+        end: MAX_FRAMES + 1,
+        bpm: Bpm::whole(120),
+        meter: 4,
+        bar: 1,
+        to: Bpm::whole(120),
+        under: 4,
+        exact: 0.,
+        span: f64::INFINITY,
+        lead: 0.,
+    };
     /// One tempo from start to end.
     pub fn steady(&self) -> bool {
         self.bpm == self.to

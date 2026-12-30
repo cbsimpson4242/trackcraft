@@ -77,7 +77,7 @@ mod tests {
 
     /// The layers of the notes that begin, for keys that go down and up.
     fn given(way: usize, room: usize, open: u32, keys: &[(u8, bool)]) -> Vec<usize> {
-        let (mut log, mut turns, mut out) = (NoteLog::new(), Turns::new(), vec![]);
+        let (mut log, mut turns, mut out) = (NoteLog::new(None), Turns::new(), vec![]);
         for &(key, down) in keys {
             log.play(&[(3, key, if down { 90 } else { 0 })]);
             // Nothing has reached this place yet.
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(given(2, 1, 0b100, &run), [2; 6]);
         // The same key struck again, and two events on one frame.
         assert_eq!(given(1, 1, 0b11, &[(60, d), (60, d), (61, d)]), [0, 0, 1]);
-        let (mut log, mut turns) = (NoteLog::new(), Turns::new());
+        let (mut log, mut turns) = (NoteLog::new(None), Turns::new());
         log.play(&[(0, 60, 90), (0, 64, 90), (0, 67, 90)]);
         turns.look(&log, 0, 2, 1, 0b1111);
         assert_eq!(turns.layer, Some(2));

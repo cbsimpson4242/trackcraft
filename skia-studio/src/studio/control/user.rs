@@ -122,12 +122,26 @@ impl Studio {
         for spot in spots {
             let refused = self.mapping(&spot).is_none_or(|x| match &x.to {
                 Goal::Command(id) => far && !net::host::allowed(id),
-                _ => false,
+                goal => far && self.connects(goal),
             });
             if !refused {
                 self.control_mapped(spot, &m, ago);
             }
         }
+    }
+    /// It would choose what a device is connected to.
+    fn connects(&self, goal: &Goal) -> bool {
+        let goal = self.control_goal(goal);
+        matches!(goal, Some((Aim::Param(_, p), ..)) if net::connector(&p))
+    }
+    /// The commands that a knob gives.
+    pub(super) fn user_commands(&self, n: usize) -> Vec<String> {
+        let all = self.user_spots(n).into_iter();
+        all.filter_map(|spot| match &self.mapping(&spot)?.to {
+            Goal::Command(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
     }
     /// It is what the learning waited for.
     fn user_learn(&mut self, n: usize) {

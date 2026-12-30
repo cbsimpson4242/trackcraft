@@ -34,6 +34,7 @@ use super::{
     wire::{Flags, Stamp, Timeline, BEAT},
     *,
 };
+use crate::studio::control::external::Turn;
 use crate::{audio::Begin, session::launcher::Quantum};
 use serde::{Deserialize, Serialize};
 
@@ -93,7 +94,7 @@ pub(crate) struct Meet {
     /// The song has another tempo than the session here.
     pub apart: bool,
     /// Instruments outside of the program still play what was before.
-    turning: bool,
+    turning: Option<Turn>,
     /// Playback before the one that is heard, until it has faded out.
     pub fading: Vec<Playback>,
     /// The song has changed once more since. That is heard once they are gone.
@@ -358,18 +359,18 @@ impl Studio {
     /// Let instruments outside of the program go on with the playback that is
     /// about to be heard.
     fn meet_turn(&mut self, now: Instant) {
-        if !self.sync.meet.turning {
+        let Some(turn) = self.sync.meet.turning else {
             return;
-        }
+        };
         let count = |p: &Playback| {
             let c = p.clock();
             c.count_at(now)
                 .is_none_or(|n| n > c.start as f64 - 0.02 * RATE as f64)
         };
         if self.play.as_ref().is_none_or(count) {
-            self.sync.meet.turning = false;
+            self.sync.meet.turning = None;
             if let Some(p) = &self.play {
-                self.control.external.play(p.clock());
+                self.control.external.go_on(p.clock(), turn);
             }
         }
     }
@@ -822,9 +823,24 @@ impl Studio {
         }
         let old = std::mem::replace(p, next);
         self.sync.go_on(p.clock());
+        // Devices in the chains and the clock of this page agree about whether
+        // that is another place.
+        let first = p.clock().start as i64;
+        let turn = Turn {
+            shift: first - (count - lead).round() as i64,
+            start: first,
+            same: stays(&clock, count, &p.clock(), frame),
+        };
         let meet = &mut self.sync.meet;
         meet.fading.push(old);
-        (meet.turning, meet.again) = (true, false);
+        // One that never came to be heard adds to it.
+        let before = meet.turning.take();
+        let turn = before.map_or(turn, |b| Turn {
+            shift: b.shift + turn.shift,
+            same: b.same && turn.same,
+            ..turn
+        });
+        (meet.turning, meet.again) = (Some(turn), false);
         meet.prepare = took.max(meet.prepare * 0.8).min(2.);
         // It is the same device, so what is known about that stays true.
         (meet.before, meet.off, meet.looked) = (meet.glide.take(), None, Some(now));
