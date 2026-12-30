@@ -23,8 +23,7 @@ fn plugins_that_hear_and_give_more_are_listed_with_where() -> Result<()> {
     let _dir = setup();
     let mut a = project(&["listen"])?;
     a.open_face(Face::Used)?;
-    assert_eq!(rows(&a, PLUGINS), [("None".to_string(), "–".to_string())]);
-    press(&mut a, PLUGINS, "None", 1)?;
+    assert!(rows(&a, PLUGINS).is_empty());
     // An instrument with further outputs on the second track, which the
     // effect on the first one listens to.
     let own = auto::Owner::Track(1);
@@ -80,7 +79,7 @@ fn the_ports_of_the_clock_are_listed_and_lead_to_the_sync_page() -> Result<()> {
     r.tick()?;
     r.tick()?;
     r.a.open_face(Face::Used)?;
-    assert_eq!(rows(&r.a, PORTS), [("None".to_string(), "–".to_string())]);
+    assert!(rows(&r.a, PORTS).is_empty());
     r.control.ports.setup_mut("drums").roles.clock_out = true;
     r.control.ports.setup_mut("tape").roles.clock_in = true;
     let ways = r.sync.prefs.ports.entry("drums".into()).or_default();

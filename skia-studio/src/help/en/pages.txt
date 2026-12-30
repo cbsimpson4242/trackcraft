@@ -101,7 +101,7 @@ Click a row to go to what it is about. A right click, or <focus.lower>, takes th
 ## Offsets of clocks
 Every device that sends a clock is listed with its port and its offset, in steps of a millisecond. More than zero is later. Less than zero is earlier, and for that the sound is held back a little. So gear that reacts slowly gets a clock of its own that is ahead.
 ## Plug-ins and MIDI ports
-Under “Plug-ins” is what plug-ins hear and give besides the signal of their chain: every side input that listens to a track or bus, and every further output with the track that it is heard on. Under “Ports of the clock” are the MIDI ports that are sent the clock of the program or that the program follows, with what goes there. Click a row to go to it. A right click takes a side input away.
+Under “Plug-ins” is what plug-ins hear and give besides the signal of their chain: every side input that listens to a track or bus, and every further output with the track that it is heard on. Under “Ports of the clock” are the MIDI ports that are sent the clock of the program or that the program follows, with what goes there. Either part is only shown while there is something in it. Click a row to go to it. A right click takes a side input away.
 Each window remembers which of the parts of this page it shows.
 ! go.audio-used
 

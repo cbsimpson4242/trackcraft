@@ -152,10 +152,8 @@ impl Studio {
             let value = format!("{:+.1} ms • {}", b.ms, b.port);
             all.push(tool(CLOCKS, &b.name, value, b.ms != 0.));
         }
+        // Either one is only there with something in it. The others need the room.
         for (group, list) in ties {
-            if list.is_empty() {
-                all.push(tool(group, "None", "–", false));
-            }
             let shown = list.into_iter().skip(leaf * ROWS).take(ROWS);
             all.extend(shown.map(|t| tool(group, &t.name, t.value, false)));
         }
