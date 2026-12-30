@@ -66,19 +66,21 @@ def read(text, code):
     """Read a run's output and its exit code. Anything unexplained is a problem."""
     out = Outcome()
     lines = COLOUR.sub('', text).splitlines()
-    program, results = None, 0
+    programs = []
     for n, line in enumerate(lines):
         if PROGRAM.match(line):
-            if program is not None and not results:
-                out.problems.append('no result from: ' + program)
-            program, results = line.strip(), 0
-            continue
-        if 'process didn\'t exit successfully' in line:
+            programs.append([line.strip(), None])
+        elif 'process didn\'t exit successfully' in line:
             out.problems.append(line.strip())
-        match = RESULT.match(line)
-        if not match:
+        elif programs and RESULT.match(line):
+            # Some tests start the test program again as a helper, which prints a
+            # result of its own. The program's own result is the last one.
+            programs[-1][1] = n
+    for program, n in programs:
+        if n is None:
+            out.problems.append('no result from: ' + program)
             continue
-        results += 1
+        match = RESULT.match(lines[n])
         passed, failed, ignored, _, filtered = map(int, match.groups()[1:])
         out.passed += passed
         out.failed += failed
@@ -91,10 +93,8 @@ def read(text, code):
             out.failures += [name for name in names if name not in out.failures]
         elif failed:
             out.problems.append('a result says ok and counts failures')
-    if program is None:
+    if not programs:
         out.problems.append('no test program was started')
-    elif not results:
-        out.problems.append('no result from: ' + program)
     if code and not out.failures:
         out.problems.append(f'the command ended with code {code} and named no failed test')
     if not code and out.failures:

@@ -158,6 +158,15 @@ class RetryAloneTest(unittest.TestCase):
         self.assertTrue(retry_alone.passes_alone(0, text.replace('0 passed', '1 passed')))
         self.assertFalse(retry_alone.passes_alone(101, text.replace('0 passed', '1 passed')))
 
+    def test_the_result_of_a_helper_process_is_not_counted(self):
+        text = ('     Running unittests src/a.rs (target/debug/deps/a-0)\n\nrunning 3 tests\n'
+                'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1.00s\n'
+                '\nfailures:\n    slow\n\n'
+                'test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s\n')
+        out = retry_alone.read(text, 101)
+        self.assertEqual((out.passed, out.failed, out.filtered), (2, 1, 0))
+        self.assertEqual((out.failures, out.problems), (['slow'], []))
+
     def test_a_rerun_that_hangs_is_stopped_and_fails(self):
         with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), write_through=True)):
             code, text = retry_alone.execute([sys.executable, '-c', 'import time; time.sleep(60)'], .5)
