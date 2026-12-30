@@ -120,14 +120,24 @@ pub(in crate::studio) fn every_face(a: &mut Studio, look: &mut impl FnMut(&Studi
         first: false,
     });
     a.control.ports.setup_mut("drums").roles.clock_out = true;
-    for face in Face::ALL {
-        (a.wires.face, a.wires.leaf) = (face, 0);
-        for input in [false, true] {
-            a.wires.input = input;
-            a.refresh_tools(740.);
-            look(a);
+    let parts = std::mem::take(&mut a.panel.io.parts);
+    let before = a.panel.io.system;
+    for system in [before, audio::io::Kind::Joint] {
+        // A set has parts of its own on the page.
+        if system == audio::io::Kind::Joint {
+            a.panel.io.parts = vec![audio::io::joint::Part::default()];
+        }
+        a.panel.io.system = system;
+        for face in Face::ALL {
+            (a.wires.face, a.wires.leaf) = (face, 0);
+            for input in [false, true] {
+                a.wires.input = input;
+                a.refresh_tools(740.);
+                look(a);
+            }
         }
     }
+    (a.panel.io.parts, a.panel.io.system) = (parts, before);
     Ok(())
 }
 /// Nothing but silence before `x`, and then `x`.
@@ -226,8 +236,8 @@ fn connectors_have_names_and_widths_for_each_device() -> Result<()> {
     // Without a name it is called by its numbers, once.
     assert_eq!(a.output_name(Output::Port(Jack::Pair(2))), "Phones");
     assert_eq!(a.output_name(Output::Port(Jack::Pair(4))), "Out 5-6");
-    let pairs = a.input_pairs(6);
-    assert_eq!(pairs, [Input::Pair(2), Input::Pair(4)]);
+    let inputs = a.input_choice(6);
+    assert_eq!(inputs[..2], [Input::Pair(2), Input::Pair(4)]);
 
     // Another device has names of its own, and the first still has its.
     a.panel.io.input = Some("Another".into());
@@ -242,7 +252,7 @@ fn connectors_have_names_and_widths_for_each_device() -> Result<()> {
     b.panel.io = io;
     assert_eq!(b.jack_name(true, Jack::Mono(1)), "Bass");
     assert_eq!(b.jack_name(false, Jack::Pair(2)), "Phones");
-    assert_eq!(b.input_pairs(6), pairs);
+    assert_eq!(b.input_choice(6), inputs);
     // None of it is in the project, and nothing to undo came of it.
     assert_eq!(a.now.session.tracks[0].lane, b.now.session.tracks[0].lane);
     // A file that cannot be read is set aside.

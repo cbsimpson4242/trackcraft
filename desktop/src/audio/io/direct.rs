@@ -9,6 +9,10 @@
 //! The library tells of at most 32 channels, however many there are, so the
 //! system is asked for the real number.
 use super::{
+    joint::{
+        deck::{Hears, Speaks},
+        Card, Cards, Wish, Work,
+    },
     rig::{Home, Intake, Open, Outlet, Parts, Shape, System, To, CHUNK},
     *,
 };
@@ -188,41 +192,79 @@ impl Drop for Keeper {
 
 /// Tell that a stream has stopped. The library calls this over and over then,
 /// so it takes a rest each time.
-fn trouble(on: Ears) -> impl FnMut(cpal::StreamError) + Send + 'static {
-    move |_| {
-        if on.live.load(Relaxed) {
-            on.health.stumble(on.side);
+fn trouble(live: Arc<AtomicBool>, tell: impl Fn() + Send + 'static) -> Error {
+    Box::new(move |_| {
+        if live.load(Relaxed) {
+            tell();
         }
         thread::sleep(Duration::from_millis(5));
+    })
+}
+type Error = Box<dyn FnMut(cpal::StreamError) + Send>;
+
+/// Whoever fills an output. `late` is how many frames it takes until the first
+/// one is heard.
+trait Pour: Send + 'static {
+    fn pour(&mut self, out: &mut [f32], late: Option<u32>);
+}
+/// Whoever hears an input. `late` is how many frames before the end of the block
+/// its last one was heard.
+trait Drink: Send + 'static {
+    fn drink(&mut self, data: &[f32], late: Option<u64>);
+}
+/// A half of the rig, on a device of its own.
+struct Alone<T>(Home<T>, Arc<rig::Health>);
+impl Pour for Alone<Outlet> {
+    fn pour(&mut self, out: &mut [f32], late: Option<u32>) {
+        if let Some(late) = late {
+            self.1.late_out.store(late, Relaxed);
+        }
+        self.0.fill(out);
     }
 }
-/// Who hears about a stream.
-#[derive(Clone)]
-struct Ears {
-    health: Arc<rig::Health>,
-    live: Arc<AtomicBool>,
-    side: To,
+impl Drink for Alone<Intake> {
+    fn drink(&mut self, data: &[f32], late: Option<u64>) {
+        self.0.take(data, late);
+    }
 }
-fn play<T: SizedSample + FromSample<f32>>(
+/// One card of a set.
+impl Pour for Speaks {
+    fn pour(&mut self, out: &mut [f32], late: Option<u32>) {
+        self.fill(out, late.unwrap_or(0).into(), joint::now());
+    }
+}
+impl Drink for Hears {
+    fn drink(&mut self, data: &[f32], late: Option<u64>) {
+        self.take(data, late.map(|l| l as f64), joint::now());
+    }
+}
+
+fn play(plan: &Plan, half: impl Pour, error: Error) -> Result<Stream> {
+    match plan.format {
+        SampleFormat::F32 => play_as::<f32>(plan, half, error),
+        SampleFormat::I16 => play_as::<i16>(plan, half, error),
+        _ => play_as::<i32>(plan, half, error),
+    }
+}
+fn play_as<T: SizedSample + FromSample<f32>>(
     plan: &Plan,
-    mut half: Home<Outlet>,
-    on: Ears,
+    mut half: impl Pour,
+    error: Error,
 ) -> Result<Stream> {
     let rate = plan.config.sample_rate.0 as f64;
     let ch = plan.config.channels as usize;
-    let error = trouble(on.clone());
     let mut room = vec![0f32; CHUNK * 8 * ch];
     Ok(plan.device.build_output_stream(
         &plan.config,
         move |data: &mut [T], info| {
             let t = info.timestamp();
-            if let Some(late) = t.playback.duration_since(&t.callback) {
-                let late = (late.as_secs_f64() * rate).round() as u32;
-                on.health.late_out.store(late, Relaxed);
-            }
+            let late = t.playback.duration_since(&t.callback);
+            let late = late.map(|d| (d.as_secs_f64() * rate).round() as u32);
+            let mut sent = 0;
             for part in data.chunks_mut(room.len()) {
                 let room = &mut room[..part.len()];
-                half.fill(room);
+                half.pour(room, late.map(|l| l + sent));
+                sent += (part.len() / ch) as u32;
                 for (y, x) in part.iter_mut().zip(room) {
                     *y = T::from_sample(*x);
                 }
@@ -232,7 +274,14 @@ fn play<T: SizedSample + FromSample<f32>>(
         None,
     )?)
 }
-fn hear<T: SizedSample>(plan: &Plan, mut half: Home<Intake>, on: Ears) -> Result<Stream>
+fn hear(plan: &Plan, half: impl Drink, error: Error) -> Result<Stream> {
+    match plan.format {
+        SampleFormat::F32 => hear_as::<f32>(plan, half, error),
+        SampleFormat::I16 => hear_as::<i16>(plan, half, error),
+        _ => hear_as::<i32>(plan, half, error),
+    }
+}
+fn hear_as<T: SizedSample>(plan: &Plan, mut half: impl Drink, error: Error) -> Result<Stream>
 where
     f32: FromSample<T>,
 {
@@ -254,12 +303,59 @@ where
                     *y = f32::from_sample(*x);
                 }
                 left -= part.len() / ch;
-                half.take(room, late.filter(|_| left == 0));
+                half.drink(room, late.filter(|_| left == 0));
             }
         },
-        trouble(on),
+        error,
         None,
     )?)
+}
+
+/// What a plan turns out to be.
+fn shape(plan: &Plan) -> Shape {
+    let rate = plan.config.sample_rate.0;
+    Shape {
+        channels: plan.config.channels as usize,
+        rate,
+        // The library asks for a quarter of the buffer at a time.
+        block: match plan.config.buffer_size {
+            cpal::BufferSize::Fixed(n) => n / 4,
+            cpal::BufferSize::Default => rate / 40,
+        },
+    }
+}
+
+/// Single cards of a set, opened in the same way.
+impl Cards for Direct {
+    fn open(&mut self, wish: Wish, make: Box<dyn FnOnce(Shape) -> Work + Send>) -> Result<Card> {
+        let input = wish.side == To::In;
+        let name = (wish.device != "default").then(|| wish.device.to_string());
+        let config = AudioConfig {
+            input: name.clone(),
+            output: name,
+            ins: wish.channels as u16,
+            outs: wish.channels as u16,
+            rate: wish.rate,
+            buffer: wish.buffer,
+            ..AudioConfig::default()
+        };
+        let plan = plans(input, &config)?.into_iter().next();
+        let plan = plan.context("The device has no usable channels")?;
+        let shape = shape(&plan);
+        let live = Arc::new(AtomicBool::new(true));
+        let error = trouble(live.clone(), wish.broken);
+        let hold = Keeper::new(live, move || match make(shape) {
+            Work::Out(half) => play(&plan, half, error),
+            Work::In(half) => hear(&plan, half, error),
+        })?;
+        Ok(Card {
+            shape,
+            hold: Box::new(hold),
+        })
+    }
+    fn there(&self, device: &str) -> Option<bool> {
+        identity::there(device)
+    }
 }
 
 pub struct Direct;
@@ -274,39 +370,20 @@ impl System for Direct {
         let input = side == To::In;
         let mut last = None;
         for plan in plans(input, config)? {
-            let rate = plan.config.sample_rate.0;
-            let channels = plan.config.channels as usize;
-            // The library asks for a quarter of the buffer at a time.
-            let block = match plan.config.buffer_size {
-                cpal::BufferSize::Fixed(n) => n / 4,
-                cpal::BufferSize::Default => rate / 40,
-            };
-            let shape = Shape {
-                channels,
-                rate,
-                block,
-            };
+            let shape = shape(&plan);
             let live = Arc::new(AtomicBool::new(true));
-            let on = Ears {
-                health: parts.health.clone(),
-                live: live.clone(),
-                side,
-            };
+            let health = parts.health.clone();
+            let tell = health.clone();
+            let error = trouble(live.clone(), move || tell.stumble(side));
             let opened = if input {
-                let half = parts.intake(channels, rate);
-                Keeper::new(live, move || match plan.format {
-                    SampleFormat::F32 => hear::<f32>(&plan, half, on),
-                    SampleFormat::I16 => hear::<i16>(&plan, half, on),
-                    _ => hear::<i32>(&plan, half, on),
-                })
+                let half = Alone(parts.intake(shape.channels, shape.rate), health);
+                Keeper::new(live, move || hear(&plan, half, error))
             } else {
-                let bridge = Duration::from_secs_f64(block as f64 * 4. / rate as f64);
-                let half = parts.outlet(channels, rate, block, Some(bridge));
-                Keeper::new(live, move || match plan.format {
-                    SampleFormat::F32 => play::<f32>(&plan, half, on),
-                    SampleFormat::I16 => play::<i16>(&plan, half, on),
-                    _ => play::<i32>(&plan, half, on),
-                })
+                let rate = shape.rate;
+                let bridge = Duration::from_secs_f64(shape.block as f64 * 4. / rate as f64);
+                let half = parts.outlet(shape.channels, rate, shape.block, Some(bridge));
+                let half = Alone(half, health);
+                Keeper::new(live, move || play(&plan, half, error))
             };
             match opened {
                 Ok(keeper) => {

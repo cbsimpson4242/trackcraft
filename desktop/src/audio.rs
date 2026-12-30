@@ -1129,6 +1129,9 @@ pub struct AudioConfig {
     pub outs: u16,
     #[serde(default, skip_serializing_if = "io::whole")]
     pub ins: u16,
+    /// The devices that make one together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<io::joint::Part>,
 }
 impl AudioConfig {
     pub fn valid_rate(&self) -> bool {

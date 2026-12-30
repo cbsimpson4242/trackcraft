@@ -59,7 +59,7 @@ impl Studio {
     /// go through ports.
     pub(in crate::studio) fn source_step(&mut self, i: usize, d: i32) -> Result<()> {
         ensure!(!self.capturing(), commands::TAKING);
-        let count = self.input_count() as u8;
+        let count = self.input_count();
         let t = self.now.session.tracks.get(i).context("Choose a track")?;
         if t.takes_notes() {
             return self.source_notes(i, d);
@@ -72,9 +72,13 @@ impl Studio {
         }
         let s = &self.now.session;
         let mut all: Vec<Choice> = vec![];
-        // Pairs first, as the user has put them together, then single channels.
-        all.extend(self.input_pairs(count).into_iter().map(Choice::Input));
-        all.extend((0..count).map(|n| Choice::Input(Input::Mono(n))));
+        let mut inputs = self.input_choice(count);
+        // One that is hidden stays where it is chosen already.
+        let outside = matches!(now, Input::Mono(_) | Input::Pair(_));
+        if outside && !inputs.contains(&now) && self.input_there(now) {
+            inputs.push(now);
+        }
+        all.extend(inputs.into_iter().map(Choice::Input));
         all.push(Choice::Input(Input::Master));
         let buses = s.routing.buses.iter().map(|b| Input::Bus(b.id));
         all.extend(buses.map(Choice::Input));

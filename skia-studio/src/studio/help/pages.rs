@@ -58,6 +58,7 @@ pub fn of_sheet(sheet: Sheet) -> &'static str {
 pub(in crate::studio) fn of_face(face: Face) -> &'static str {
     match face {
         Face::Device => "page.audio-device",
+        Face::Set => "page.audio-set",
         Face::Monitors => "page.audio-monitors",
         Face::Connectors => "page.audio-connectors",
         Face::Hardware => "page.audio-hardware",
@@ -72,6 +73,7 @@ fn face_of(group: &str, label: &str) -> Option<Face> {
         ("Audio", "State") | ("Device" | "Channels" | "Now" | "Server transport", _) => {
             Face::Device
         }
+        ("The set" | "Devices of the set" | "Chosen device" | "How it runs", _) => Face::Set,
         ("Audio", "Clashes" | "More in use")
         | (
             "Outputs in use" | "Inputs in use" | "Clock offsets" | "Plug-ins"
@@ -204,6 +206,7 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.audio-monitors", "go.audio-monitors"),
     ("page.audio-connectors", "go.audio-connectors"),
     ("page.audio-hardware", "go.audio-hardware"),
+    ("page.audio-set", "go.audio-set"),
     ("page.audio-used", "go.audio-used"),
     ("page.audio-missing", "go.audio-missing"),
     ("page.export", "file.export-options"),
