@@ -899,6 +899,91 @@ fn sync_plugins_and_events_are_pages_of_their_window() -> Result<()> {
     Ok(())
 }
 
+/// So is the display system, in every profile, and changing where the windows
+/// are does not take it away.
+#[test]
+fn the_display_system_is_a_page_of_its_window() -> Result<()> {
+    let mut a = with_windows(3)?;
+    a.window_pane(1, 1);
+    run(&mut a, "go.display")?;
+    seen(&mut a);
+    let named = titles(&a);
+    assert!(named[1].ends_with("Display system"), "{named:?}");
+    enter(&mut a, 0);
+    run(&mut a, "go.settings")?;
+    seen(&mut a);
+    let now = titles(&a);
+    assert!(now[0].ends_with("Settings") && !a.prefs.display.open, "{now:?}");
+    assert_eq!(now[1], named[1]);
+    enter(&mut a, 1);
+    assert!(a.prefs.display.open);
+    assert_eq!(a.sheet(), Some(controls::Sheet::Display));
+    // Another page there puts it away, there alone.
+    run(&mut a, "go.sync")?;
+    seen(&mut a);
+    assert!(titles(&a)[1].ends_with("Sync") && !a.prefs.display.open);
+
+    // A profile remembers it, also over the end of the program.
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let start = || -> Result<Studio> {
+        let mut a = wide(4)?;
+        a.load_settings(Some(file.clone()));
+        a.windows_start(TWO.to_vec());
+        side_by_side(&mut a);
+        seen(&mut a);
+        Ok(a)
+    };
+    // As it does with the page about sync. A single window begins with its
+    // devices, whatever was there.
+    let mut back = 0;
+    for profile in PROFILES {
+        let mut again = |id: &str| -> Result<(Studio, Vec<String>, Vec<String>)> {
+            let _ = std::fs::remove_file(&file);
+            let mut a = start()?;
+            a.windows_use(profile)?;
+            side_by_side(&mut a);
+            seen(&mut a);
+            let w = a.window_ids().len() - 1;
+            enter(&mut a, w);
+            run(&mut a, id)?;
+            seen(&mut a);
+            let kept = titles(&a);
+            a.windows_keep();
+            let b = start()?;
+            let now = titles(&b);
+            Ok((b, kept, now))
+        };
+        let (_, was, now) = again("go.sync")?;
+        let other = was == now;
+        let (mut a, kept, now) = again("go.display")?;
+        assert!(kept.iter().any(|t| t.contains("Display system")), "{profile}: {kept:?}");
+        assert_eq!(now == kept, other, "{profile}: {now:?}");
+        back += usize::from(other);
+        if !other {
+            run(&mut a, "go.display")?;
+            seen(&mut a);
+        }
+        // The choice about fewer displays builds the windows again. Whoever
+        // makes it there sees the page and what it says now.
+        let at = |a: &Studio| {
+            let n = a.window_ids().len();
+            (0..n).find(|w| titles(a)[*w].contains("Display system"))
+        };
+        let w = at(&a).context("no page")?;
+        enter(&mut a, w);
+        a.refresh_tools(900.);
+        let row = |a: &Studio| a.panel.tools.iter().position(|t| t.label == "Fewer displays");
+        let k = row(&a).with_context(|| format!("{profile}: not on show"))?;
+        a.adjust(k, 1)?;
+        a.windows_settle();
+        seen(&mut a);
+        assert!(at(&a).is_some(), "{profile}: {:?}", titles(&a));
+    }
+    assert!(back >= 4, "{back} profiles remember it");
+    Ok(())
+}
+
 /// A modulator that draws a curve, on this track.
 fn mover(a: &mut Studio, track: usize) -> Result<()> {
     use crate::audio::modulation::{Home, Kind, Modulator};

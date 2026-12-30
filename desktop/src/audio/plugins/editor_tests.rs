@@ -377,6 +377,133 @@ fn an_editor_says_how_it_may_be_resized() -> Result<()> {
     Ok(())
 }
 
+/// With the program on Wayland and an X server beside it, an editor has the same
+/// window as ever: its rules for sizes, its scale, its place, the keys of the
+/// program and the size of the last time. It is in front of nothing, as the
+/// program has no window there, and stays above all others if that is asked for.
+#[test]
+fn an_editor_beside_wayland_keeps_its_rules() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    let Some(hand) = Hand::new() else {
+        return Ok(());
+    };
+    let _dir = setup();
+    let (clap, vst3) = with_views();
+    let atom = |name: &CStr| unsafe { (hand.x.XInternAtom)(hand.display, name.as_ptr(), 0) };
+    let space = Chord { key: 0x20, mods: 0 };
+    for guest in [
+        studio_of(&clap, "org.trackcraft.guest.purpose"),
+        studio_of(&vst3, "545241434B4755455354000000000004"),
+    ] {
+        let name = guest.name();
+        let mut s = song(1, 2_000_000)?;
+        let seat = put(&mut s, track(0), &guest)?;
+        let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let i = running(&s, seat);
+        hear(&mut out, 2);
+        for above in [true, false] {
+            i.order(Job::Tell(Tell::Desk(Desk {
+                above: None,
+                chords: vec![space],
+                typing: Typing::Shared,
+                size: Some((640, 480)),
+            })));
+            let place = Place {
+                at: Some((30, 40)),
+                wayland: true,
+                above,
+                ..Place::default()
+            };
+            i.order(Job::Editor(place, name.clone()));
+            until(&i, |w| w.contains(&Word::Editor(Ok(()))));
+            let window = hand.editor();
+            assert_eq!(hand.size(window), (640, 480), "{name}");
+            assert!(hand.property(window, c"WM_TRANSIENT_FOR").is_empty());
+            let state = hand.property(window, c"_NET_WM_STATE");
+            let want = above.then(|| atom(c"_NET_WM_STATE_ABOVE") as c_long);
+            assert_eq!(state, Vec::from_iter(want), "{name}");
+            // The program gets its key from there.
+            hand.point(1200, 900);
+            hand.focus(window);
+            done(&i);
+            hand.press(space);
+            assert_eq!(keys(&done(&i)), [0], "{name}");
+            // It follows the hand that makes it larger, by what it can do.
+            unsafe { (hand.x.XResizeWindow)(hand.display, window, 803, 612) };
+            hand.sync();
+            let child = hand.children(window)[0];
+            let end = Instant::now() + Duration::from_secs(20);
+            while hand.size(child) != (800, 610) {
+                assert!(Instant::now() < end, "{name}: {:?}", hand.size(child));
+                thread::sleep(Duration::from_millis(5));
+            }
+            i.order(Job::CloseEditor);
+            let closed = |w: &[Word]| w.iter().any(|w| matches!(w, Word::News(News::Closed(_))));
+            let all = until(&i, closed);
+            assert!(all.contains(&Word::News(News::Sized(803, 612))), "{all:?}");
+            assert!(all.contains(&Word::News(News::Closed(Some((30, 40))))), "{all:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A plug-in that dies with its window open takes that along and nothing else,
+/// on either display system. The one beside it plays on and opens its own.
+#[test]
+fn a_crash_with_a_window_open_takes_only_that() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    let Some(hand) = Hand::new() else {
+        return Ok(());
+    };
+    let _dir = setup();
+    let (clap, vst3) = with_views();
+    for wayland in [false, true] {
+        let place = || Place {
+            wayland,
+            above: wayland,
+            ..Place::default()
+        };
+        let mut s = song(2, 2_000_000)?;
+        let bad = studio_of(&clap, "org.trackcraft.guest.purpose");
+        let good = studio_of(&vst3, "545241434B4755455354000000000004");
+        let bad = put(&mut s, track(0), &bad)?;
+        let good = put(&mut s, track(1), &good)?;
+        let (play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let (bad, good) = (running(&s, bad), running(&s, good));
+        hear(&mut out, 2);
+        bad.order(Job::Editor(place(), "Dies".into()));
+        until(&bad, |w| w.contains(&Word::Editor(Ok(()))));
+        let pid = hand.property(hand.editor(), c"_NET_WM_PID")[0].to_string();
+        assert_ne!(pid, std::process::id().to_string());
+        let killed = std::process::Command::new("kill").args(["-9", &pid]).status()?;
+        assert!(killed.success());
+        let end = Instant::now() + Duration::from_secs(20);
+        while !matches!(bad.status(), super::super::live::Status::Failed(_)) {
+            assert_eq!(hear(&mut out, 1).len(), 512);
+            assert!(Instant::now() < end, "{:?}", bad.status());
+        }
+        assert!(!play.done());
+        assert_eq!(good.status(), super::super::live::Status::Running);
+        // Its window is gone, so the next one is the only one.
+        let root = unsafe { (hand.x.XDefaultRootWindow)(hand.display) };
+        while hand.children(root).iter().any(|w| !hand.property(*w, c"_NET_WM_PID").is_empty()) {
+            assert!(Instant::now() < end, "its window is still there");
+            thread::sleep(Duration::from_millis(5));
+        }
+        good.order(Job::Editor(place(), "Lives".into()));
+        until(&good, |w| w.contains(&Word::Editor(Ok(()))));
+        assert_ne!(hand.property(hand.editor(), c"_NET_WM_PID")[0].to_string(), pid);
+        good.order(Job::CloseEditor);
+        until(&good, |w| w.iter().any(|w| matches!(w, Word::News(News::Closed(_)))));
+        hear(&mut out, 2);
+    }
+    Ok(())
+}
+
 /// One with a window of its own is told what to stay in front of. Without an X
 /// server it opens on Wayland, and one that cannot says what it needs.
 #[test]
@@ -418,6 +545,25 @@ fn an_editor_brings_its_own_window_along() -> Result<()> {
             "destroyed",
         ];
         assert_eq!(said, want);
+    }
+    if screen.is_some() {
+        // Next to a program on Wayland its window is there, not on X11.
+        let mut s = song(1, 2_000_000)?;
+        let seat = put(&mut s, track(0), &own)?;
+        let (_play, mut out) = Playback::simulated(&s, 0, false, RATE)?;
+        let i = running(&s, seat);
+        hear(&mut out, 2);
+        let place = Place {
+            wayland: true,
+            ..Place::default()
+        };
+        i.order(Job::Editor(place, "Own".into()));
+        until(&i, |w| w.contains(&Word::Editor(Ok(()))));
+        i.order(Job::CloseEditor);
+        until(&i, |w| w.contains(&Word::News(News::Closed(None))));
+        done(&i);
+        let want = ["own window on wayland", "called Own - TrackCraft", "shown", "destroyed"];
+        assert_eq!(said(&i), want);
     }
     drop(screen);
     DISPLAY.with(|d| *d.borrow_mut() = Some("wayland-of-a-test".into()));

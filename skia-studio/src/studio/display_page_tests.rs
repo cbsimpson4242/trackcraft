@@ -268,6 +268,90 @@ fn two_fingers_scroll_what_is_smooth_and_step_through_lists() -> Result<()> {
     Ok(())
 }
 
+/// The same for the events of a clip and for lanes, also in a further window.
+#[test]
+fn events_and_lanes_scroll_and_turn_like_the_rest() -> Result<()> {
+    use crate::audio::automation::{Owner, Param};
+    let mut a = wide(3)?;
+    a.strand_show(Owner::Track(0), Param::Pan)?;
+    a.action(Action::Tab(Tab::Notes))?;
+    a.arrange.focus = false;
+    a.perform(commands::index("audio.events"))?;
+    see(&mut a);
+    see(&mut a);
+    let id = a.window_ids()[0];
+    let of = |a: &Studio, what: fn(&Action) -> bool| {
+        let found = a.hits.iter().rfind(|h| what(&h.action));
+        middle(*found.expect("not on show"))
+    };
+    let area = of(&a, |x| matches!(x, Action::Event(events::Part::Area)));
+    let knob = of(&a, |x| matches!(x, Action::Event(events::Part::Knob(_))));
+    let graph = |x: &Action| matches!(x, Action::Arrange(arrange::Part::Strand(strands::Part::Graph(_))));
+    let graph = of(&a, graph);
+    assert!(a.wheel_smooth(id, area) && a.wheel_smooth(id, graph));
+    assert!(!a.wheel_smooth(id, knob), "Values go by steps");
+    hold(&mut a, "Alt");
+    assert!(!a.wheel_smooth(id, graph), "Row heights go by steps");
+    hold(&mut a, "");
+    a.press(knob.0, knob.1)?;
+    assert!(a.turning());
+    a.release()?;
+    assert!(!a.turning());
+    // Points and events go where the pointer is.
+    a.press(graph.0, graph.1)?;
+    assert!(!a.turning());
+    a.release()
+}
+
+/// The page and its settings came later. A file from before opens with what it
+/// says and is left as it is until something is changed, and then keeps all of
+/// it. A project knows nothing of displays.
+#[test]
+fn settings_and_projects_from_before_stay_as_they_are() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("settings.json");
+    let mut old = serde_json::to_value(Settings::default())?;
+    let map = old.as_object_mut().context("no settings")?;
+    for later in ["display", "pointer", "desktop_keys", "plugins_above"] {
+        assert!(map.remove(later).is_some(), "{later}");
+    }
+    map.insert("scale".into(), 125.into());
+    map.insert("autosave".into(), 10.into());
+    map.insert("of a later version".into(), "kept".into());
+    let text = serde_json::to_string_pretty(&old)?;
+    std::fs::write(&file, &text)?;
+    let mut a = wide(3)?;
+    a.load_settings(Some(file.clone()));
+    assert!(!a.status.contains("not understood"), "{}", a.status);
+    let s = &a.prefs.set;
+    assert_eq!((s.scale, s.autosave, s.display), (125, 10, Wish::Auto));
+    assert_eq!((s.pointer, s.desktop_keys, s.plugins_above), (Pointer::Auto, false, true));
+    known(&mut a, true);
+    a.open_display()?;
+    see(&mut a);
+    assert_eq!(std::fs::read_to_string(&file)?, text);
+
+    let bytes = |a: &Studio| -> Result<Vec<u8>> {
+        let file = dir.path().join("a.tcs");
+        a.now.session.save(&file, true)?;
+        Ok(std::fs::read(file)?)
+    };
+    let (before, steps) = (bytes(&a)?, steps(&a));
+    for k in 0..a.panel.tools.len() {
+        if a.panel.tools[k].label != "Back to settings" {
+            a.adjust(k, 1)?;
+            see(&mut a);
+        }
+    }
+    assert!(bytes(&a)? == before, "the project has changed");
+    assert_eq!((a.undo.len(), a.dirty()), (steps, false));
+    let new: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    assert_eq!(new["autosave"], 10);
+    assert_eq!(new["of a later version"], "kept");
+    assert_eq!(new["display"], "wayland");
+    Ok(())
+}
+
 #[test]
 fn words_from_the_middle_button_fit_the_field() -> Result<()> {
     let mut a = Studio::new(None)?;

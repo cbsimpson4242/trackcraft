@@ -5,7 +5,8 @@ use crate::{
     audio::{
         automation::Owner,
         plugins::{
-            guest_tests::{guest, guest_with_view},
+            guest_tests::{guest, guest_with_view, with_views},
+            studio_tests::studio_of,
             tests::{setup, Screen},
         },
     },
@@ -124,6 +125,52 @@ fn a_window_is_shown_as_somebody_wants_it() -> Result<()> {
     command(&mut a, "plugin.controls")?;
     assert_eq!(value(&a, "Page"), "Parameters");
     assert!(a.status.contains("parameter"), "{}", a.status);
+    Ok(())
+}
+
+/// On Wayland the windows of plug-ins are asked for in another way, and the page
+/// says what is different there. What was wanted on X11 stays as it was.
+#[test]
+fn windows_beside_wayland_say_what_they_can() -> Result<()> {
+    let Some(_screen) = Screen::open() else {
+        return Ok(());
+    };
+    let _dir = setup();
+    let mut a = with(guest_with_view("purpose"))?;
+    let mut out = play(&mut a)?;
+    page(&mut a, "Hosting")?;
+    assert_eq!(value(&a, "In front"), "Of TrackCraft");
+    display_page::tests::known(&mut a, true);
+    // No window of the program has a number there.
+    a.main_window(None);
+    a.refresh_tools(900.);
+    assert_eq!(value(&a, "In front"), "Of TrackCraft, on X11");
+    let p = a.now.session.seats()[0].2.clone();
+    assert_eq!(a.window_desk(&p).above, None);
+    assert!(!a.window_desk(&p).chords.is_empty(), "its keys still come back");
+    click(&mut a, "In front", 1)?;
+    assert!(a.status.contains("Display system page"), "{}", a.status);
+    click(&mut a, "In front", 1)?;
+    assert!(Habits::load().above);
+
+    // It opens through the X server beside it, and closes.
+    a.plugin_window_now()?;
+    until(&mut a, &mut Some(&mut out), "a window", |a| {
+        a.status.contains("in its own window")
+    })?;
+    assert!(editing(&a));
+    a.plugin_window_now()?;
+    until(&mut a, &mut Some(&mut out), "no window", |a| !editing(a))?;
+
+    // Without one, this format may still have a window. The other has none,
+    // unless its controls are wanted anyway.
+    a.prefs.display.known.x_server = false;
+    assert_eq!(a.window_refusal(&p), None);
+    let other = studio_of(&with_views().1, "545241434B4755455354000000000004");
+    assert_eq!(a.window_refusal(&other), Some("Needs XWayland"));
+    Habits::change(|h| h.plain = true)?;
+    a.hosted.windows.habits = Default::default();
+    assert_eq!(a.window_refusal(&other), None);
     Ok(())
 }
 
