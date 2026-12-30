@@ -25,6 +25,10 @@ pub(super) fn tools(r: &mut Rows) {
         .when(elsewhere);
     r.add("tool.eraser", &["8"], "Eraser", "Delete what you drag over, or only that part of it with Alt", Call(|a| a.tool_choose(Tool::Eraser)))
         .when(elsewhere);
+    r.add("tool.audition", &[], "Audition tool", "Hear a clip, a slot, a result of the browser or notes for as long as the button is held on them", Call(|a| a.tool_choose(Tool::Audition)))
+        .when(elsewhere);
+    r.add("tool.spray", &[], "Spray tool", "Scatter notes, or copies of the selected clips, along the way of the pointer", Call(|a| a.tool_choose(Tool::Spray)))
+        .when(elsewhere);
     r.add("tool.use", &["9"], "Use tool at cursor", "Do what the tool does at the playhead and the selected tracks, or at the note cursor", Call(|a| a.tool_use(false)))
         .when(taking);
     r.add("tool.use-second", &["Shift+9"], "Use tool its second way", "The same as with Alt: all grid lines, only a part, or time on all tracks", Call(|a| a.tool_use(true)))

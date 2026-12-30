@@ -190,16 +190,8 @@ impl Stage {
         s.conform()?;
         Ok(s.tracks[0].lane.clips[0].len)
     }
-    pub(super) fn show(mut s: Session, from: u64, frames: u64) -> Show {
-        // Nothing outside the program plays along.
-        for t in &mut s.tracks {
-            t.lane.midi.output = None;
-        }
-        Show {
-            session: s,
-            from,
-            frames: frames.min(MOST),
-        }
+    pub(super) fn show(s: Session, from: u64, frames: u64) -> Show {
+        shown(s, from, frames)
     }
     /// Devices as they would sound on the chosen track, or with a few notes.
     fn devices(&self, kind: Kind, rack: &Rack, bass: bool) -> Result<Show> {
@@ -307,6 +299,18 @@ impl Stage {
         }
     }
 }
+/// So much of a song, for a preview.
+pub(in crate::studio) fn shown(mut s: Session, from: u64, frames: u64) -> Show {
+    // Nothing outside the program plays along.
+    for t in &mut s.tracks {
+        t.lane.midi.output = None;
+    }
+    Show {
+        session: s,
+        from,
+        frames: frames.min(MOST),
+    }
+}
 impl Studio {
     fn stage(&self) -> Stage {
         let map = self.now.session.sections();
@@ -362,6 +366,22 @@ impl Studio {
         name: String,
         make: impl FnOnce() -> Result<Show> + Send + 'static,
     ) -> Result<()> {
+        self.hear_from(name, true, make)
+    }
+    /// The same without waiting for a beat of the song.
+    pub(in crate::studio) fn hear_now(
+        &mut self,
+        name: String,
+        make: impl FnOnce() -> Result<Show> + Send + 'static,
+    ) -> Result<()> {
+        self.hear_from(name, false, make)
+    }
+    fn hear_from(
+        &mut self,
+        name: String,
+        beat: bool,
+        make: impl FnOnce() -> Result<Show> + Send + 'static,
+    ) -> Result<()> {
         self.hear_stop();
         // What hardware gives back is being kept, and it may hear all of this.
         ensure!(!self.passing(), "Wait for the real-time pass to end");
@@ -371,9 +391,9 @@ impl Studio {
         h.since = None;
         if let Some(p) = &mut self.play {
             h.in_song = true;
-            let clock = p.clock();
+            let clock = beat.then(|| p.clock());
             p.preview.level(level);
-            p.preview.hear(make, Some(clock));
+            p.preview.hear(make, clock);
             h.phase = Phase::Preparing;
             return Ok(());
         }

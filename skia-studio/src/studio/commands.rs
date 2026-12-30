@@ -2766,6 +2766,13 @@ impl Studio {
         if repeat && !c.repeats && !own {
             return Ok(());
         }
+        if tools::lent::lends(c) {
+            let by = tools::lent::By::Key(chord.key);
+            return self.tool_borrow(by, |a| match c.run {
+                Run::Note(k) => a.roll_key(k, repeat),
+                _ => a.perform(i),
+            });
+        }
         match c.run {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
@@ -2783,11 +2790,20 @@ impl Studio {
             Run::Text(entry::ADD) => self.library_text("\n"),
             Run::Text(t) => self.library_text(t),
             Run::List(step) => self.overlay_step(step),
-            _ => self.perform(i),
+            _ => {
+                let done = self.perform(i);
+                if c.id.starts_with("tool.use") {
+                    self.tool_sounds(chord.key);
+                }
+                done
+            }
         }
     }
     /// A key was let go, whatever it had done.
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
+        if let Some(key) = key {
+            self.tool_let_go(tools::lent::By::Key(key), None);
+        }
         let notes = self.wave_key_up().and(self.roll_key_up());
         let notes = self.events_key_up().and(notes);
         let notes = self.carried_key_up().and(notes);

@@ -62,7 +62,7 @@ impl Studio {
             (s.last.0 + dx * t, s.last.1 + dy * t)
         });
         match s.tool {
-            Tool::Pointer => {}
+            Tool::Pointer | Tool::Audition | Tool::Spray => {}
             Tool::Time => {
                 let (low, high) = self.curve_range();
                 let inside = s.all.iter().filter(|p| (a..=b).contains(&p.at));
@@ -242,6 +242,7 @@ impl Studio {
                 Ok(())
             }
             Tool::Pencil | Tool::Eraser => self.curve_key(Key::Delete, false),
+            Tool::Audition | Tool::Spray => Ok(()),
         }
     }
 }

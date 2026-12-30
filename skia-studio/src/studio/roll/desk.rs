@@ -169,6 +169,15 @@ pub static ITEMS: &[Item] = &[
     item(6, A::VibratoDepth, 1, Value, "tools.vibrato-depth", &[], "Vibrato depth", "Vibrato depth", "How far a drawn vibrato goes to either side, in cents"),
     item(6, A::Vibrato, 1, Do, "tools.vibrato", &[], "Write vibrato", "Write vibrato", "Add a vibrato to the selected notes, from the chosen point on or all along"),
     item(6, A::Vibrato, -1, Do, "tools.vibrato-clear", &[], "Straighten pitch", "Straighten pitch", "Draw a straight line of pitch in the selected notes, from the chosen point on or all along"),
+    item(6, A::Pick(Tool::Audition), 1, Switch, "tools.audition-tool", &[], "Audition", "Audition tool on the roll", "Sweep a line over notes to hear them for as long as the button is held"),
+    item(6, A::InTime, 1, Switch, "tools.audition-time", &[], "Plays on in time", "Audition in time", "Let the audition tool play the clip on from where it is, instead of all notes under it at once"),
+    item(6, A::Pick(Tool::Spray), 1, Switch, "tools.spray-tool", &[], "Spray", "Spray tool on the roll", "Drag to scatter notes along the way of the pointer, or with Alt to erase"),
+    item(6, A::SprayDensity, 1, Value, "tools.spray-density", &[], "Spray density", "Spray density", "Notes that the spray tool writes in a beat, or copies of clips in a bar"),
+    item(6, A::SprayScatter, 1, Value, "tools.spray-time", &[], "Spread in time", "Spray spread in time", "How far sprayed notes and clips stray from their places in time"),
+    item(6, A::SpraySpread, 1, Value, "tools.spray-pitch", &[], "Spread in pitch", "Spray spread in pitch", "How far sprayed notes and clips stray up and down, in notes of the key or semitones"),
+    item(6, A::SprayLow, 1, Value, "tools.spray-low", &[], "Softest", "Softest sprayed note", "Lowest velocity that the spray tool gives"),
+    item(6, A::SprayHigh, 1, Value, "tools.spray-high", &[], "Loudest", "Loudest sprayed note", "Highest velocity that the spray tool gives"),
+    item(6, A::SpraySeed, 1, Value, "tools.spray-seed", &[], "Spray seed", "Spray seed", "The same seed and the same stroke always write the same notes"),
 ];
 /// Keys while step input is on: id, keys, the tool, name and description.
 #[allow(clippy::type_complexity)]
@@ -279,6 +288,13 @@ impl Roll {
             A::GlideLength => format!("{}% of the note", t.pen.glide),
             A::VibratoRate => format!("{}.{} Hz", t.pen.rate / 10, t.pen.rate % 10),
             A::VibratoDepth => format!("{} cents", t.pen.depth),
+            A::InTime => on(t.in_time),
+            A::SprayDensity => format!("{} in a beat", t.spray.density),
+            A::SprayScatter => format!("{}%", t.spray.scatter),
+            A::SpraySpread => format!("±{}", t.spray.spread),
+            A::SprayLow => t.spray.low.to_string(),
+            A::SprayHigh => t.spray.high.to_string(),
+            A::SpraySeed => t.spray.seed.to_string(),
             _ => String::new(),
         }
     }

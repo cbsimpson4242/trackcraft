@@ -141,6 +141,16 @@ impl Studio {
     /// How a finger works what it means.
     pub(super) fn touch_what(&self, hit: &Hit) -> What {
         use arrange::Part as A;
+        // With the audition tool a finger lets slots and results be heard.
+        match hit.action {
+            Grid(launch::Part::Cell(..) | launch::Part::Play(..)) if self.listening() => {
+                return What::Tool(View::Grid);
+            }
+            Action::Library(browser::Part::Row(_)) if self.listening() => {
+                return What::Tool(View::Browser);
+            }
+            _ => {}
+        }
         if self.touch_grips(hit) {
             return What::Grip;
         }

@@ -2260,6 +2260,11 @@ impl Studio {
         if let Some(w) = self.windows.list.iter().position(held) {
             self.sit(w, self.windows.list[w].pane);
         }
+        // So may one that lent a tool to the editors of that window.
+        let lent = key.and_then(|k| self.hands.loans.window(k));
+        if let Some(w) = lent.and_then(|id| self.windows.list.iter().position(|w| w.id == id)) {
+            self.sit(w, self.windows.list[w].pane);
+        }
         let done = self.key_up(key);
         self.settle_down();
         done

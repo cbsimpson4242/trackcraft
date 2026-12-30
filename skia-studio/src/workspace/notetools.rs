@@ -386,6 +386,8 @@ pub(super) fn state(roll: &Roll) -> Option<&'static str> {
         Pick::Stamp => "Chord stamp",
         Pick::Pitch => "Pitch pen",
         Pick::Vibrato => "Vibrato pen",
+        Pick::Audition => "Audition",
+        Pick::Spray => "Spray",
         Pick::Plain if t.brush => "Brush",
         Pick::Plain if t.in_key => "In key",
         Pick::Plain => return None,

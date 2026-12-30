@@ -305,6 +305,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     overlay(d, roll, &f);
     playhead(d, roll, &f, grid, v.playing);
+    hands::swept(d, v, |t| f.x(t), [grid.x, grid.y, grid.w, grid.h]);
     if named {
         legend::draw(d, v, words, c);
     }

@@ -76,6 +76,41 @@ pub(super) fn glyph(d: &mut Draw<'_>, tool: Hand, x: f32, y: f32, c: u32) {
             );
             d.rect(x - 6., y + 6., 12., 1., 0., c);
         }
+        Hand::Audition => {
+            // A loudspeaker and what comes out of it.
+            d.rect(x - 7., y - 2.5, 3., 5., 0., c);
+            d.poly(
+                &[
+                    (x - 4.5, y - 2.5),
+                    (x, y - 6.5),
+                    (x, y + 6.5),
+                    (x - 4.5, y + 2.5),
+                ],
+                c,
+            );
+            for (at, h) in [(2.5, 3.), (5.5, 5.5)] {
+                d.path(
+                    &[(x + at - 1., y - h), (x + at, y), (x + at - 1., y + h)],
+                    1.5,
+                    c,
+                );
+            }
+        }
+        Hand::Spray => {
+            // A can, and dots that get farther apart.
+            d.rect(x - 7., y - 2., 6., 9., 1., c);
+            d.rect(x - 5.5, y - 5., 3., 2., 0., c);
+            for (dx, dy) in [
+                (1., -5.),
+                (3.5, -7.),
+                (3.5, -3.),
+                (6., -5.),
+                (6., -1.),
+                (6., -8.),
+            ] {
+                d.rect(x + dx - 0.5, y + dy, 1.5, 1.5, 0., c);
+            }
+        }
     }
 }
 pub(super) fn small(
@@ -93,10 +128,11 @@ pub(super) fn small(
         TEXT
     }
 }
-/// The five tools of an editor. Returns the right edge.
+/// The tools of an editor. Returns the right edge.
 fn picks(d: &mut Draw<'_>, v: &View<'_>, editor: Editor, x: f32, y: f32, h: f32) -> f32 {
     let own = v.studio.tool_of(editor);
-    for (n, tool) in Hand::ALL.into_iter().enumerate() {
+    let all = Hand::of(editor);
+    for (n, &tool) in all.iter().enumerate() {
         let at = x + n as f32 * (small_w() + 1.);
         let a = Action::Hand(Part::Pick(editor, tool));
         let on = own == Some(tool);
@@ -107,7 +143,7 @@ fn picks(d: &mut Draw<'_>, v: &View<'_>, editor: Editor, x: f32, y: f32, h: f32)
             d.rect(at + 5., y + h - 3., small_w() - 10., 2., 0., HOT);
         }
     }
-    x + 5. * (small_w() + 1.) - 1.
+    x + all.len() as f32 * (small_w() + 1.) - 1.
 }
 /// The grid that all editors share. Returns the right edge.
 fn grid_keys(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) -> f32 {
@@ -484,6 +520,33 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
             }
         }
     }
+    let place = |track: usize| {
+        let row = |p: &&(usize, f32, f32)| v.arrange.rows[p.0].row == Row::Track(track);
+        let &(n, ry, rh) = places.iter().find(row)?;
+        Some((ry, v.arrange.own.get(n).map_or(rh, |h| h.min(rh))))
+    };
+    // What the audition tool plays, and copies that are on their way.
+    if let Some((track, at)) = v.studio.listen_clip_line() {
+        let x = axis.at(at as f64);
+        if let Some((ry, rh)) = place(track).filter(|_| x >= axis.x && x < end) {
+            line(d, x, (ry + 1., rh - 3.));
+        }
+    }
+    for p in v.studio.spray_drops() {
+        let Some((ry, rh)) = place(p.track) else {
+            continue;
+        };
+        let l = axis.at(p.start as f64).max(axis.x);
+        let r = axis.at((p.start + p.len) as f64).min(end);
+        if r > l {
+            let (x, y) = (d.px(l), d.py(ry + 2.));
+            let (w, h) = ((r - l).max(2. * ux), rh - 5.);
+            d.wash(x, y, w, h, LIFT, 60);
+            d.rect(x, y, ux, h, 0., HOT);
+            d.rect(x, y, w, ux, 0., TEXT);
+            d.rect(x, y + h - ux, w, ux, 0., TEXT);
+        }
+    }
     let Some(s) = v.studio.lanes_shown().filter(|s| s.tool == Hand::Eraser) else {
         return;
     };
@@ -503,6 +566,20 @@ pub(super) fn lanes(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usiz
         if r > l {
             gone(d, (l, ry + 2., r - l, rh - 5.));
         }
+    }
+}
+/// Where the audition tool is: a line with a dark edge to either side.
+fn line(d: &mut Draw<'_>, x: f32, (y, h): (f32, f32)) {
+    let ux = d.unit().0;
+    let x = d.px(x);
+    d.rect(x - ux, y, 3. * ux, h, 0., INK);
+    d.rect(x, y, ux, h, 0., HOT);
+}
+/// Its line over the notes, in ticks of the roll.
+pub(super) fn swept(d: &mut Draw<'_>, v: &View<'_>, at: impl Fn(f64) -> f32, a: [f32; 4]) {
+    let x = v.studio.listen_roll_line().map(at);
+    if let Some(x) = x.filter(|x| (a[0]..a[0] + a[2]).contains(x)) {
+        line(d, x, (a[1], a[3]));
     }
 }
 /// Something that is about to go: darker, and struck through.

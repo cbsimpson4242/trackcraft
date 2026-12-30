@@ -5,7 +5,13 @@ use super::super::host::allowed;
 use crate::studio::commands;
 
 /// A message may run these: they change what is seen, and nothing else.
-const FREE: &[&str] = &["view.note-colors", "view.note-colors-back"];
+const FREE: &[&str] = &[
+    "view.note-colors",
+    "view.note-colors-back",
+    // To take a tool in hand is nothing. To use it was never allowed.
+    "tool.audition",
+    "tool.spray",
+];
 /// The pages of the note tools are for whoever sits here, as they were.
 const PAGES: &[&str] = &[
     "tools.colors",
@@ -19,6 +25,15 @@ const PAGES: &[&str] = &[
     "tools.vibrato-depth",
     "tools.vibrato",
     "tools.vibrato-clear",
+    "tools.audition-tool",
+    "tools.audition-time",
+    "tools.spray-tool",
+    "tools.spray-density",
+    "tools.spray-time",
+    "tools.spray-pitch",
+    "tools.spray-low",
+    "tools.spray-high",
+    "tools.spray-seed",
 ];
 
 #[test]

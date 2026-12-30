@@ -1205,11 +1205,16 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         (Action::Duplicate, "Duplicate", 92., has),
         (Action::Delete, "Delete", 72., has),
     ];
+    let help = help::begins(v, x + w);
     for (a, label, bw, on) in own.into_iter().filter(|_| range.is_none()) {
         let (label, bw) = if named { (label, bw) } else { ("", wide) };
         // Beside the browser on a small screen the last ones have no room.
         // They have their keys.
         if at + bw > rx - 6. {
+            break;
+        }
+        // Nor is there half of one beside the help.
+        if help.is_some_and(|x| at < x && x < at + bw) {
             break;
         }
         button(d, v, a, at, cy, bw, h, label, false, on);

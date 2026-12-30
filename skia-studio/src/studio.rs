@@ -848,6 +848,7 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        self.tools_used();
         self.touch_loose(true);
         if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
             if self.commenting() && !self.overlay() {
@@ -861,6 +862,9 @@ impl Studio {
             }
             if let Action::Help(part) = hit.action {
                 return self.help_press(part, x);
+            }
+            if let Some(done) = self.listen_try(hit, x, y) {
+                return done;
             }
             if let Action::Library(part) = hit.action {
                 return self.browser_press(part, hit, x, y);

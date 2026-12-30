@@ -58,6 +58,8 @@ pub fn drag(a: &mut Studio, from: (f32, f32), to: (f32, f32)) -> Result<()> {
     for k in 1..=4 {
         let t = k as f32 / 4.;
         a.motion(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        // The program goes on between two moves of the pointer.
+        a.tick()?;
     }
     a.release()
 }

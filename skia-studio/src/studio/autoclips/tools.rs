@@ -263,7 +263,7 @@ impl Studio {
         };
         let mark = self.arrange.strands.mark;
         match hand {
-            Hand::Time => return Ok(false),
+            Hand::Time | Hand::Audition | Hand::Spray => return Ok(false),
             Hand::Pointer => {
                 let me = at_of(place, here(self).context(ABSENT)?.at);
                 let mut all = self.arrange.strands.blocks.picked.clone();

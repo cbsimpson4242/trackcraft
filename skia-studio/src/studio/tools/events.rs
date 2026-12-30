@@ -114,7 +114,7 @@ impl Studio {
         });
         let (a, b) = (st.from.min(st.to), st.from.max(st.to));
         match st.tool {
-            Tool::Pointer => {}
+            Tool::Pointer | Tool::Audition | Tool::Spray => {}
             Tool::Time => {
                 self.events.picks = between(&s, a, b);
                 self.events.band = Some((a as f64, b as f64));
@@ -249,7 +249,7 @@ impl Studio {
         self.now = st.base.clone();
         let s = self.events_scene()?;
         match st.tool {
-            Tool::Pointer => Ok(()),
+            Tool::Pointer | Tool::Audition | Tool::Spray => Ok(()),
             Tool::Time => {
                 self.status = status;
                 self.events_marked(&s, st.from.min(st.to), st.from.max(st.to))
@@ -415,6 +415,7 @@ impl Studio {
                 self.events.picks = between(&s, from.min(at), from.max(at));
                 self.events_marked(&s, from.min(at), from.max(at))
             }
+            Tool::Audition | Tool::Spray => Ok(()),
             Tool::Pencil if second => self.events_use(Tool::Eraser, false),
             Tool::Pencil if self.events.lane.curved() => self.events_command(Key::Add),
             Tool::Pencil => {

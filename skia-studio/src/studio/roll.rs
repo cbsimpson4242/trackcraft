@@ -1078,6 +1078,7 @@ impl Roll {
             Gesture::Move { at, .. } => Some(self.shown(*at).key),
             Gesture::Keys { key } => Some(*key),
             Gesture::Tool(Drag::Stamp { notes, .. }) => notes.first().map(|n| n.key),
+            Gesture::Tool(Drag::Spray { notes, .. }) => notes.last().map(|n| n.key),
             _ => None,
         }
     }
