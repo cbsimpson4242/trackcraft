@@ -768,6 +768,103 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
     Ok(())
 }
 
+/// All of the start page, templates, defaults, other projects and exports, down
+/// to the last command, so that one that is added there is asked about here.
+#[test]
+fn every_command_about_projects_templates_and_exports_is_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let (mut r, mut c) = listen(wide()?)?;
+    r.shelf.root = Some(root.clone());
+    let kinds = [
+        "Files",
+        "Projects",
+        "Library",
+        "Start page",
+        "Templates page",
+        "Browser",
+        "Presets",
+        "Bounce",
+    ];
+    let starts = [
+        "file.",
+        "project.",
+        "start.",
+        "stock.",
+        "browse.",
+        "preset.",
+        "bounce.",
+        "master.",
+        "track.new",
+        "track.save",
+        "go.start",
+        "go.templates",
+    ];
+    let all = commands::registry().list.iter().filter(|x| {
+        kinds.contains(&x.category) || starts.iter().any(|s| x.id.starts_with(s))
+    });
+    let all: Vec<_> = all.collect();
+    // Each of these beginnings stands for something.
+    for s in starts {
+        assert!(all.iter().any(|x| x.id.starts_with(s)), "{s}");
+    }
+    let files = || -> Result<Vec<PathBuf>> {
+        let mut out = vec![];
+        let mut open = vec![root.clone()];
+        while let Some(d) = open.pop() {
+            for e in std::fs::read_dir(d)? {
+                let path = e?.path();
+                if path.is_dir() {
+                    open.push(path.clone());
+                }
+                out.push(path);
+            }
+        }
+        out.sort();
+        Ok(out)
+    };
+    let before = (files()?, r.now.id, r.tab_count(), r.undo.len());
+    let pages = (r.front.open, r.stock.open, r.mastering_busy());
+    for x in &all {
+        assert!(!allowed(&x.id), "{}", x.id);
+        c.take();
+        c.send(&mut r, &format!("/command/{}", x.id), &[])?;
+        let told = c.take();
+        let refused = |m: &Message| {
+            matches!(&m.args[0], Arg::Text(t) if t.contains("cannot be run from the network"))
+        };
+        assert!(told.len() == 1 && refused(&told[0]), "{}: {told:?}", x.id);
+        assert!(r.a.desk.dialog.is_none() && r.a.desk.entry.is_none(), "{}", x.id);
+    }
+    assert_eq!(before, (files()?, r.now.id, r.tab_count(), r.undo.len()));
+    assert_eq!(pages, (r.front.open, r.stock.open, r.mastering_busy()));
+    Ok(())
+}
+/// Tracks can be put into a folder from the network, but the default for new
+/// folders is a file of the user, which is not read for that.
+#[test]
+fn defaults_are_not_loaded_for_the_network() -> Result<()> {
+    use crate::session::catalog::{shelf::keep_usual, usual::Kind};
+    let dir = tempfile::tempdir()?;
+    let (mut r, c) = listen(wide()?)?;
+    r.shelf.root = Some(dir.path().canonicalize()?);
+    let templates = r.template_dir().context("No folder for templates")?;
+    let mut like = r.now.session.clone();
+    like.tracks.truncate(1);
+    like.fold_tracks(&[0], "Mine")?;
+    keep_usual(&templates, Kind::Folder, &like, &Default::default())?;
+    assert!(r.usual_piece(Kind::Folder)?.is_some());
+    let tracks = r.now.session.tracks.len();
+    c.send(&mut r, "/command/track.group", &[])?;
+    assert_eq!(r.now.session.folders.len(), 1);
+    assert_eq!(r.now.session.tracks.len(), tracks);
+    // Whoever sits here has it as before.
+    r.action(Undo)?;
+    r.group_tracks()?;
+    assert_eq!(r.now.session.tracks.len(), tracks + 1);
+    Ok(())
+}
+
 #[test]
 fn a_script_talks_to_the_addresses_it_may() -> Result<()> {
     let far = UdpSocket::bind(("127.0.0.1", 0))?;

@@ -119,6 +119,9 @@ pub struct Shelf {
     config: Option<PathBuf>,
     /// Folder for templates and snapshots, in place of the music folder.
     pub(super) root: Option<PathBuf>,
+    /// While somebody on the network has something done. Defaults of the user
+    /// are files, and may have plug-ins in them, so they are left alone.
+    pub(super) guest: bool,
     /// Files of closed tabs, latest last.
     closed: Vec<PathBuf>,
     /// A tab that is dragged, and where the pointer went down.
@@ -143,6 +146,7 @@ impl Default for Shelf {
             settings: Settings::default(),
             config: None,
             root: None,
+            guest: false,
             closed: vec![],
             grab: None,
             lifted: 0,

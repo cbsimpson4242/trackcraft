@@ -35,7 +35,8 @@ impl Studio {
     }
     /// What new ones of a kind begin like, if the user chose something.
     pub(super) fn usual_piece(&self, kind: Kind) -> Result<Option<Session>> {
-        let Some(path) = self.template_dir().map(|d| kind.file(&d)) else {
+        let dir = self.template_dir().filter(|_| !self.shelf.guest);
+        let Some(path) = dir.map(|d| kind.file(&d)) else {
             return Ok(None);
         };
         if !path.is_file() {
