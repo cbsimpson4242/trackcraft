@@ -473,6 +473,8 @@ const TABLE: &[(Sheet, &[Row])] = &[
             ("Range", "Whole song", "=", "Export from start to end"),
             ("Range", "Effect tail", "", "Seconds kept after the end for echoes and reverb"),
             ("Results", "*", "=", "Measured by the last export or analysis"),
+            ("By stem type", "One file per type", "=", "@file.export-types"),
+            ("By stem type", "Adds up to the mix", "=", "Whether all of these files together are the mix. Click for the reason if they are not"),
         ],
     ),
     (

@@ -121,6 +121,8 @@ mod stems;
 pub mod takes;
 #[allow(dead_code)] // Classic plays the trims of stem types, and shows none.
 pub mod trim;
+#[allow(dead_code)] // Classic writes stems of tracks only.
+pub mod typed;
 pub mod wavetable;
 pub use deck::Launch;
 #[allow(unused_imports)]

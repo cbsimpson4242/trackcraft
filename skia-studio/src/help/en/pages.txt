@@ -107,10 +107,15 @@ Choose the format, such as WAV, AIFF or FLAC, the sample rate and the bit depth,
 With “Normalize” on, the file gets the target loudness, but never more level than the true peak ceiling allows. It is a plain change of level; nothing is compressed. After an export or analysis the results show the loudness, its range and the highest peak.
 - Files go to the folder Music/TrackCraft/Skia. A file that is there is never overwritten.
 - Stems are one file for every track, all of the same length, so that they line up in another program.
+- “One file per type”, or <file.export-types>, writes a file for each [guide.stem-types|stem type] and one for everything without a type.
+## Files of stem types
+Each file has the tracks of its type as they leave their faders, through the effects of the buses on their way to the master. A reverb or echo on a bus that others send to is not divided. It goes whole into the file of the type that its bus has, or into the one without a type.
+Where several types play through one bus, such as that of the whole mix, its effects work on each of them alone. That makes no difference to an equalizer or a reverb, and all files together are the mix. A limiter, a compressor or distortion treats a part in another way than the whole. The files do not add up exactly then. “Adds up to the mix” says so before the export, and names the device; afterwards the program tells how far off they are.
+## Good to know
 - Dither belongs to 16-bit and 24-bit files. Use it once, at the very end.
 - A track with an [panel.track-ports|output of its own] is not part of the master. Stems put it into a folder of its own, named Direct outputs.
 - With hardware effects or instruments the song has to be [page.audio-hardware|played once in real time] first.
-! file.export file.export-options
+! file.export file.export-options file.export-types
 
 # page.project
 title: Project page

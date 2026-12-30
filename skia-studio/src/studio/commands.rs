@@ -574,6 +574,8 @@ fn files(r: &mut Rows) {
         .when(recording_or_live);
     r.add("file.exchange", &["Ctrl+Shift+F1"], "Import and export page", "Options for imported files, projects of other programs and MIDI", Call(Studio::open_exchange))
         .when(recording_or_live);
+    r.add("file.export-types", &[], "Export by stem type", "Write one file for each stem type to a new folder, through the effects on their way to the master", Call(Studio::export_types))
+        .when(Studio::types_refusal);
     r.add("file.export-dawproject", &[], "Export DAWproject", "Write the project in the format that many other DAWs open", Call(Studio::export_dawproject))
         .when(writable);
     r.add("file.export-folder", &[], "Export project folder", "Unpack the project into audio files and a readable description", Call(Studio::export_folder))
