@@ -25,21 +25,21 @@ impl Session {
             bpm: self.bpm,
             to: self.bpm,
             meter: self.meter,
-            ..Section::begin(self.rate)
+            ..Section::START
         };
         for m in &self.markers {
             prev.end = m.frame;
-            let whole = self.rate.u64() as u128 * 60 * 1_000_000 * prev.meter as u128;
+            let whole = RATE as u128 * 60 * 1_000_000 * prev.meter as u128;
             let speed = prev.bpm.micros() as u128;
             let ticks = (m.frame - prev.frame) as u128 * speed;
             // A partial bar closes at the marker. Allow half a sample of rounding.
             let bars = ticks.saturating_sub(speed / 2).div_ceil(whole).max(1);
-            prev.span = (m.frame - prev.frame) as f64 * prev.bpm.f64() / (self.rate.f64() * 60.);
+            prev.span = (m.frame - prev.frame) as f64 * prev.bpm.f64() / (RATE as f64 * 60.);
             out.push(prev);
             prev = Section {
                 beats: prev.beats + prev.span,
                 frame: m.frame,
-                end: self.rate.most() + 1,
+                end: MAX_FRAMES + 1,
                 bpm: m.bpm,
                 to: m.bpm,
                 meter: m.meter,

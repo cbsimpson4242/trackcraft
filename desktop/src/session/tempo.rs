@@ -306,6 +306,17 @@ impl Section {
             ..Self::START
         }
     }
+    /// Count its frames as the engine does. Nothing about its beats changes.
+    pub(super) fn recount(&mut self, grid: Grid) {
+        let most = grid.rate().most() + 1;
+        self.end = match self.end > MAX_FRAMES {
+            true => most,
+            false => grid.to(self.end),
+        };
+        self.frame = grid.to(self.frame);
+        self.exact = grid.place(self.exact);
+        self.rate = grid.rate();
+    }
     /// Frames a quarter note takes, times the tempo.
     fn minute(&self) -> f64 {
         self.rate.f64() * 60.
@@ -632,10 +643,16 @@ pub fn snapped(map: &[Section], frame: i64) -> f64 {
 impl Session {
     /// The tempo map, compiled for everything that turns beats into frames.
     pub fn sections(&self) -> Vec<Section> {
-        match self.tempo.is_default() {
+        let mut out = match self.tempo.is_default() {
             true => self.classic_sections(),
-            false => compile(&self.points(), &self.meters(), self.rate),
+            false => compile(&self.points(), &self.meters()),
+        };
+        // The engine has the sections of the project at its own rate, so that a
+        // beat is at the same moment at each.
+        if self.rate != Rate::FILE {
+            out.iter_mut().for_each(|s| s.recount(self.rate.into()));
         }
+        out
     }
     /// The section at a frame, with the number of the bar that it starts in.
     pub fn section(&self, frame: u64) -> Section {
@@ -824,14 +841,13 @@ fn tidy(points: &[Point]) -> Vec<Point> {
 }
 
 /// Sections from points and meters. Both start at zero.
-fn compile(points: &[Point], meters: &[Meter], rate: Rate) -> Vec<Section> {
+fn compile(points: &[Point], meters: &[Meter]) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::with_capacity(points.len() + meters.len());
     let mut turns: Vec<u64> = points.iter().map(|p| p.at).collect();
     turns.extend(meters.iter().map(|m| m.at));
     turns.sort_unstable();
     turns.dedup();
     let (mut p, mut m) = (0, 0);
-    let last = rate.most();
     let mut bar = 1;
     let mut exact = 0f64;
     for (i, &at) in turns.iter().enumerate() {
@@ -859,7 +875,7 @@ fn compile(points: &[Point], meters: &[Meter], rate: Rate) -> Vec<Section> {
         let s = Section {
             beats: beat_of(at),
             frame: exact.round() as u64,
-            end: last + 1,
+            end: MAX_FRAMES + 1,
             bpm: Bpm::from(speed(at)),
             meter: meter.over,
             bar,
@@ -868,14 +884,14 @@ fn compile(points: &[Point], meters: &[Meter], rate: Rate) -> Vec<Section> {
             exact,
             span,
             lead: beat_of(at - meter.at),
-            rate,
+            rate: Rate::FILE,
         };
         if let Some(old) = out.last_mut() {
             old.end = s.frame;
         }
-        if s.frame > last {
+        if s.frame > MAX_FRAMES {
             if let Some(old) = out.last_mut() {
-                old.end = last + 1;
+                old.end = MAX_FRAMES + 1;
             }
             break;
         }

@@ -173,7 +173,7 @@ fn rows_take_no_memory_while_they_run() -> Result<()> {
     let s = song(false)?;
     for (i, t) in s.tracks.iter().enumerate() {
         let plan = session::notefx::Plan::always(&s, t, sections.clone())?;
-        let part = &session::notefx::Plan::parts(&t.laid(), Rate::FILE)[0];
+        let part = &session::notefx::Plan::parts(&t.laid())[0];
         let mut pass = plan.pass_over(part.span(0), part.flow(), part.rings());
         let mut count = 0;
         for block in 1..800u64 {

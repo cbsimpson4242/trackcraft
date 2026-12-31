@@ -38,7 +38,9 @@ impl Spot {
 #[derive(Clone, Debug)]
 struct Moved {
     lines: Arc<Lilt>,
+    /// Frames in a tick at the rate of files, and how the engine counts them.
     scale: f64,
+    grid: Grid,
     flow: Option<Flow>,
     spot: Spot,
     /// First tape frame of the pass.
@@ -46,7 +48,7 @@ struct Moved {
 }
 impl Moved {
     fn look(&self, b: Beat, frame: u64) -> Option<f64> {
-        let after = (frame + Groove::NEAR) as i64 - self.from as i64;
+        let after = (frame + Groove::near(self.grid.rate())) as i64 - self.from as i64;
         let at = self.spot.song.frame(after);
         let round = (self.spot.song.at + after - at as i64).max(0) as u64;
         self.lines.at(b, at, Throws::time(self.spot.ahead + round))
@@ -56,7 +58,7 @@ impl Moved {
         let tick = tick.max(0.);
         let frame = match &self.flow {
             Some(f) => f.frame(tick),
-            None => (tick * self.scale).round() as u64,
+            None => self.grid.to((tick * self.scale).round() as u64),
         };
         self.look(b, frame)
     }
@@ -70,12 +72,17 @@ pub struct Lean {
 impl Groove {
     /// Whoever changes something this shortly after a beat means the beat, as
     /// places are rounded in more than one way.
-    pub(crate) const NEAR: u64 = 8;
+    const NEAR: u64 = 8;
+    /// The same in frames of an engine.
+    pub(crate) fn near(rate: Rate) -> u64 {
+        rate.long(Self::NEAR)
+    }
     /// A pair of the largest steps.
     const PAIR: f64 = 960.;
 }
 impl Lean {
-    /// None if nothing of it would be heard. `scale` is frames in one tick.
+    /// None if nothing of it would be heard. `scale` is frames in one tick,
+    /// at the rate of files.
     pub(super) fn new(groove: Groove, lines: Option<&Arc<Lilt>>, scale: f64) -> Option<Self> {
         let moves = |b| lines.is_some_and(|l| l.moves(b));
         let some = groove.shuffle > 0 || groove.accent > 0;
@@ -85,6 +92,7 @@ impl Lean {
         let moved = lines.map(|l| Moved {
             lines: l.clone(),
             scale,
+            grid: Grid::default(),
             flow: None,
             spot: Spot::default(),
             from: 0,
@@ -108,9 +116,9 @@ impl Lean {
         out
     }
     /// For a pass whose tape frame `from` lies there.
-    pub fn on(mut self, from: u64, spot: Spot) -> Self {
+    pub fn on(mut self, from: u64, spot: Spot, grid: Grid) -> Self {
         if let Some(m) = &mut self.moved {
-            (m.from, m.spot) = (from, spot);
+            (m.from, m.spot, m.grid) = (from, spot, grid);
         }
         self
     }
@@ -167,9 +175,9 @@ impl Session {
             return None;
         }
         let bpm = t.lane.sequence.as_ref().map_or(self.bpm, |s| s.bpm);
-        let scale = Timing::pace(bpm, self.rate);
+        let scale = Timing::pace(bpm);
         let lean = Lean::new(self.play.groove, Lilt::of(self).as_ref(), scale)?;
         let from = Spot::at(c.start as i64);
-        Some(lean.along(c.flow.as_ref()).on(c.offset, from))
+        Some(lean.along(c.flow.as_ref()).on(c.offset, from, c.grid))
     }
 }

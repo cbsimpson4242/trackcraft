@@ -216,7 +216,7 @@ impl Clip {
         let Some((seq, p)) = seq.and_then(|s| Some((s, s.phrase(v.phrase)?))) else {
             return false;
         };
-        let first = Axis::of(seq.bpm, self.flow.as_ref()).whole(self.offset, swing);
+        let first = Axis::on(seq.bpm, self).whole(self.offset, swing);
         let repeats = v.repeat.is_none_or(|r| {
             r.len >= LEAST
                 && r.from

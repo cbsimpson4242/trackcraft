@@ -52,10 +52,15 @@ pub struct Flow {
     /// Frame of the first tick.
     #[serde(skip)]
     origin: i64,
+    /// How the engine counts the frames of the source at a rate of its own. The
+    /// map and the first tick stay as the project has them, so that every place
+    /// is first the same frame of the project at each rate.
+    #[serde(skip)]
+    grid: Grid,
 }
 impl PartialEq for Flow {
     fn eq(&self, x: &Self) -> bool {
-        (self.beat, self.pace) == (x.beat, x.pace)
+        (self.beat, self.pace, self.grid) == (x.beat, x.pace, x.grid)
             && (Arc::ptr_eq(&self.map, &x.map) || self.map == x.map)
     }
 }
@@ -70,18 +75,29 @@ impl Flow {
             pace,
             map,
             origin: 0,
+            grid: Grid::default(),
         };
         out.settle();
         out
+    }
+    /// The same for the engine at a rate.
+    pub(super) fn cast(&self, rate: Rate) -> Self {
+        Self {
+            grid: Grid::new(rate, self.origin),
+            ..self.clone()
+        }
     }
     /// That of notes that come at any time, from the start of the project on.
     /// None at one tempo all along.
     pub(super) fn whole(map: &Arc<[Section]>) -> Option<Self> {
         (!even_map(map)).then(|| Self::new(0., EVEN, map.clone()))
     }
-    /// Of the frames of its map.
+    /// The rate that it counts frames at.
     pub(super) fn rate(&self) -> Rate {
-        self.map.first().map_or(Rate::FILE, |s| s.rate)
+        match self.grid.rate() {
+            Rate::FILE => self.map.first().map_or(Rate::FILE, |s| s.rate),
+            rate => rate,
+        }
     }
     fn settle(&mut self) {
         self.origin = place(&self.map, self.zero()).round() as i64;
@@ -95,24 +111,26 @@ impl Flow {
     }
     /// The same notes so many of their ticks later in the project.
     pub(super) fn later(&self, ticks: f64) -> Self {
-        Self::new(
-            self.zero() + ticks * self.step(),
-            self.pace,
-            self.map.clone(),
-        )
+        let zero = self.zero() + ticks * self.step();
+        let new = Self::new(zero, self.pace, self.map.clone());
+        match self.grid.rate() {
+            Rate::FILE => new,
+            rate => new.cast(rate),
+        }
     }
     /// Timeline frame of the first tick, which may lie before the start.
     pub(super) fn origin(&self) -> i64 {
-        self.origin
+        self.grid.rate().signed(self.origin)
     }
     /// The source frame of a tick.
     pub fn frame(&self, tick: f64) -> u64 {
         let at = place(&self.map, self.zero() + tick * self.step());
-        (at.round() as i64 - self.origin).max(0) as u64
+        self.grid.to((at.round() as i64 - self.origin).max(0) as u64)
     }
     /// The same between frames, and before the first tick, too.
     pub(super) fn place(&self, tick: f64) -> f64 {
-        place(&self.map, self.zero() + tick * self.step()) - self.origin as f64
+        let at = place(&self.map, self.zero() + tick * self.step()) - self.origin as f64;
+        self.grid.place(at)
     }
     /// The tempo map as the notes have it: in source frames from the first tick
     /// on, in their own quarter notes, and with bars of four of them.
@@ -150,11 +168,14 @@ impl Flow {
         };
         let mut out: Vec<_> = self.map[first..].iter().map(cut).collect();
         out[0].frame = 0;
+        if self.grid.rate() != Rate::FILE {
+            out.iter_mut().for_each(|s| s.recount(self.grid));
+        }
         out
     }
     /// Quarter notes of the project from the first tick to a source frame.
     pub fn beats(&self, frame: f64) -> f64 {
-        beat(&self.map, self.origin as f64 + frame) - self.zero()
+        beat(&self.map, self.origin as f64 + self.grid.back(frame)) - self.zero()
     }
     /// The same to one of its ticks, with the swing of the notes.
     pub fn beats_to(&self, tick: u32, swing: u8) -> f64 {
@@ -167,7 +188,7 @@ impl Flow {
     }
     /// The tick at a source frame, between ticks.
     pub fn tick(&self, frame: f64) -> f64 {
-        (beat(&self.map, self.origin as f64 + frame) - self.zero()) / self.step()
+        self.beats(frame) / self.step()
     }
     /// Tempo of the notes at one of their ticks.
     pub fn speed(&self, tick: f64) -> f64 {
@@ -190,24 +211,33 @@ impl Flow {
 pub(super) struct Axis<'a> {
     pub(super) scale: f64,
     pub(super) flow: Option<&'a Flow>,
+    pub(super) grid: Grid,
 }
 impl Axis<'_> {
     pub fn of<'a>(seq: Bpm, flow: Option<&'a Flow>) -> Axis<'a> {
         Axis {
             scale: seq.beat() / PPQ,
             flow,
+            grid: Grid::default(),
+        }
+    }
+    /// Those of one clip, which may be the engine's.
+    pub fn on(seq: Bpm, c: &Clip) -> Axis<'_> {
+        Axis {
+            grid: c.grid,
+            ..Axis::of(seq, c.flow.as_ref())
         }
     }
     pub fn frame(&self, tick: f64) -> u64 {
         match self.flow {
             Some(f) => f.frame(tick),
-            None => (tick * self.scale).round().max(0.) as u64,
+            None => self.grid.to((tick * self.scale).round().max(0.) as u64),
         }
     }
     fn tick(&self, frame: u64) -> f64 {
         match self.flow {
             Some(f) => f.tick(frame as f64),
-            None => frame as f64 / self.scale,
+            None => self.grid.back(frame as f64) / self.scale,
         }
     }
     /// The tick that a source frame stands for: a whole one if that falls on the
@@ -310,7 +340,7 @@ impl Clip {
     /// The same notes from beat `b` of a map on. `was` and `now` are the tempos
     /// that they are kept at, before and after.
     fn laid(&self, b: f64, pace: u64, was: Bpm, now: Bpm, swing: u8, map: &Arc<[Section]>) -> Self {
-        let old = Axis::of(was, self.flow.as_ref());
+        let old = Axis::on(was, self);
         let first = old.whole(self.offset, swing);
         let last = old.whole(self.offset + self.len, swing);
         let quarter = pace as f64 / EVEN as f64 / PPQ;
@@ -382,13 +412,13 @@ impl Clip {
     /// The place of a tick in a comp that begins at source frame `at`, counted
     /// in frames from there.
     pub fn comp_frame(&self, seq: Bpm, swing: u8, at: u64, tick: u32) -> u64 {
-        let axis = Axis::of(seq, self.flow.as_ref());
+        let axis = Axis::on(seq, self);
         axis.frame(axis.whole(at, swing) + tick as f64)
             .saturating_sub(at)
     }
     /// Frames of the source at one tempo for frames of it as it lies.
     fn loosely(&self, seq: Bpm, swing: u8) -> impl Fn(u64) -> u64 + '_ {
-        let (old, new) = (Axis::of(seq, self.flow.as_ref()), Axis::of(seq, None));
+        let (old, new) = (Axis::on(seq, self), Axis::of(seq, None));
         move |x| new.frame(old.whole(x, swing))
     }
     /// The same notes at one tempo, for a place outside of the arrangement or a
