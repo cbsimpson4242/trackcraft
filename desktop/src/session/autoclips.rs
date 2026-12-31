@@ -87,6 +87,10 @@ pub struct Block {
     /// The same number in blocks with the same content. 0 for one of its own.
     #[serde(default, skip_serializing_if = "alone")]
     pub link: u32,
+    /// The round that it begins in, if it is the later part of one that was cut
+    /// in two. Only dice ask.
+    #[serde(default, skip_serializing_if = "alone")]
+    pub turn: u32,
     /// The content. Places are in parts of a quarter note.
     pub points: Vec<Point>,
 }
@@ -237,7 +241,7 @@ impl Session {
         }
         Ok(out)
     }
-    fn put_held(&mut self, owner: Owner, held: Held) {
+    pub(super) fn put_held(&mut self, owner: Owner, held: Held) {
         self.with_shelf(owner, |f| {
             f.clips.retain(|h| h.param != held.param);
             if !held.blocks.is_empty() {

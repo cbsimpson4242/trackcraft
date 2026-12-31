@@ -21,7 +21,7 @@ use audio::{
 use session::{
     launcher::{Motion, Quantum},
     mixed::Kind as Holds,
-    notefx::{Play, Timing},
+    notefx::{Song, Spot, Timing},
     takes::{Input, Pass as Shot, Place},
     Clip as Region, Track,
 };
@@ -36,7 +36,7 @@ const AHEAD: u64 = RATE as u64 / 10;
 const TRAIL: u64 = RATE as u64 / 8;
 
 /// A track, a slot and what is recorded into it.
-type Spot = (usize, usize, Holds);
+type Aim = (usize, usize, Holds);
 
 /// One slot that is recorded into.
 struct Item {
@@ -90,21 +90,22 @@ impl Take {
     }
 }
 /// When the notes of a launched clip sound.
-fn timing(t: &Track, clip: &Region, play: &Play) -> Result<Timing> {
+fn timing(s: &Session, t: &Track, clip: &Region, (from, spot): (u64, Spot)) -> Result<Timing> {
     let bpm = t.sequence()?.bpm;
-    Ok(Timing::new(bpm, t.lane.swing, play.groove_of(t, clip)))
+    let lean = s.lean(t, clip).map(|g| g.on(from, spot));
+    Ok(Timing::new(bpm, t.lane.swing, lean))
 }
 /// Swing and groove delay offbeats when notes are played. Move recorded ones
 /// the other way first, so they sound where they were played.
-fn unswing(notes: &mut [Note], t: &Track, play: &Play) -> Result<()> {
+fn unswing(notes: &mut [Note], t: &Track, s: &Session, spot: Spot) -> Result<()> {
     if t.sequence().is_err() {
         // It has no notes yet, so there is nothing that they would swing with.
         return Ok(());
     }
     let per = 60. * RATE as f64 / (t.sequence()?.bpm.f64() * PPQ as f64);
     let clip = Region::default();
-    if t.lane.swing > 0 || play.groove_of(t, &clip).is_some() {
-        let timing = timing(t, &clip, play)?;
+    if t.lane.swing > 0 || s.lean(t, &clip).is_some() {
+        let timing = timing(s, t, &clip, (0, spot))?;
         let at = |tick: u32| timing.tick((tick as f64 * per).round() as u64);
         for n in notes {
             let end = at(n.tick + n.len).round() as u32;
@@ -156,7 +157,10 @@ impl Studio {
         let count = self.now.session.counter(t.sequence()?.bpm, line);
         let phase = count.ticks((start - line) as f64).round() as u32 % (session::STEP * 2);
         notes.iter_mut().for_each(|n| n.tick += phase);
-        unswing(notes, t, &self.now.session.play)?;
+        // Where tick zero lies now, for a groove that moves along curves.
+        let before = -f64::from(phase) / f64::from(PPQ);
+        let zero = self.now.session.ahead(start, before) as i64;
+        unswing(notes, t, &self.now.session, Spot::at(zero))?;
         notes
             .iter_mut()
             .for_each(|n| n.tick = n.tick.saturating_sub(phase));
@@ -178,7 +182,7 @@ impl Studio {
     /// holds one clip, so the audio goes into the next free one if notes are
     /// recorded at the same time. A track without an input has none for audio.
     /// `over` puts another take on what is there, whatever kind that is.
-    fn take_slots(&self, i: usize, j: usize, over: bool) -> Result<Vec<Spot>> {
+    fn take_slots(&self, i: usize, j: usize, over: bool) -> Result<Vec<Aim>> {
         let s = &self.now.session;
         let lane = &s.tracks.get(i).context("Choose a track")?.lane;
         let mut kinds: Vec<Holds> = Holds::ALL.into();
@@ -229,7 +233,7 @@ impl Studio {
         );
         self.take_start(all)
     }
-    fn take_start(&mut self, slots: Vec<Spot>) -> Result<()> {
+    fn take_start(&mut self, slots: Vec<Aim>) -> Result<()> {
         ensure!(
             self.live.take.is_none(),
             "Slots are being recorded. Finish them first"
@@ -237,7 +241,7 @@ impl Studio {
         let mut tracks = slots.iter().map(|x| x.0);
         tracks.try_for_each(|i| self.recordable(i))?;
         let s = &self.now.session;
-        let input = |x: &Spot| {
+        let input = |x: &Aim| {
             let input = s.tracks[x.0].lane.record.input;
             (x.2 == Holds::Audio).then_some(input)
         };
@@ -459,7 +463,12 @@ impl Studio {
                 bend,
                 true,
             )?;
-            unswing(&mut made.notes, t, &self.now.session.play)?;
+            let lap = self.play.as_ref().and_then(|p| p.lap());
+            let spot = Spot {
+                song: Song::new(take.start as i64, lap),
+                ahead: 0,
+            };
+            unswing(&mut made.notes, t, &self.now.session, spot)?;
         }
         Ok(Shot {
             start: 0,
@@ -836,7 +845,8 @@ impl Studio {
         let played = std::mem::take(&mut dub.recorder).finish(end);
         let (i, since) = (dub.track, dub.since);
         let t = &self.now.session.tracks[i];
-        let (seq, play) = (t.sequence()?, self.now.session.play);
+        let seq = t.sequence()?;
+        let lap = self.play.as_ref().and_then(|p| p.lap());
         let mut added: Vec<(usize, Vec<Note>)> = vec![];
         for (_, n) in played {
             let time = |tick: u32| since + Duration::from_secs_f64(tick as f64 / Dub::RATE);
@@ -855,7 +865,13 @@ impl Studio {
             let source = clip.offset + step.pos;
             let len = (n.len as f64 / Dub::RATE * RATE as f64).round() as u64;
             // Effects are not in the way: they play what is written.
-            let timing = timing(t, clip, &play)?;
+            let round = motion.turn((e.from, e.from, 0), from - e.frame);
+            let spot = Spot {
+                song: Song::new(from as i64 - round.since as i64, lap),
+                ahead: 0,
+            };
+            let place = (clip.offset + round.from, spot);
+            let timing = timing(&self.now.session, t, clip, place)?;
             let tick = timing.tick(source).round() as u32;
             let stop = timing.tick((source + len).min(last)).round() as u32;
             if tick < seq.ticks() {

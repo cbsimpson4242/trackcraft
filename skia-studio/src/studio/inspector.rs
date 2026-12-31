@@ -97,6 +97,9 @@ pub enum Field {
     Repeats,
     When,
     NoteMute,
+    /// Of the chosen points of a curve, wherever that is.
+    Range,
+    Dice,
     /// Operators of the chosen events: a value, or the condition. The passes
     /// that they play in are one row.
     Event(Option<super::events::Act>),
@@ -227,6 +230,7 @@ impl Field {
                 | Self::For
                 | Self::Chance
                 | Self::Repeats
+                | Self::Range
         ) || match self {
             Self::Event(a) => a.is_some_and(|a| a != super::events::Act::Rate),
             Self::Shape(s) => s.typed(),
@@ -532,6 +536,9 @@ impl Studio {
                 agree(all().map(|n| n.ops.mute), |m| on_off(*m)),
                 true,
             );
+        }
+        for (field, label, value, typed) in self.range_rows() {
+            row("Points", field, label, value, typed);
         }
         while let Some((of, field, label, value)) = spreads.next_if(|r| r.0 != spread::Of::Clips) {
             row(of.section(), field, label, (value, false), true);
@@ -1266,6 +1273,7 @@ impl Studio {
             Field::For => "Ticks. A beat has 480",
             Field::EventTurn => "The passes that play, such as 1 3 4",
             Field::Shape(s) => s.unit(),
+            Field::Range => "How far to both sides, such as 10. 0 takes it away",
             _ if r.mixed => "Every selected one gets this value",
             _ => "",
         };
@@ -1379,6 +1387,8 @@ impl Studio {
                 | Field::Repeats
                 | Field::When
                 | Field::NoteMute
+                | Field::Range
+                | Field::Dice
                 | Field::Event(_)
                 | Field::EventTurn
                 | Field::Shape(_)
@@ -1535,6 +1545,16 @@ impl Studio {
                     Change::Set(t) => self.spread_typed((of, v), None, t),
                     Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                 };
+            }
+            (Field::Range | Field::Dice, _) => {
+                return self.range_edit(
+                    f,
+                    match &change {
+                        Change::Step(d, fine) => Ok((*d, *fine)),
+                        Change::Set(t) => Err((t, false)),
+                        Change::Add(t) => Err((t, true)),
+                    },
+                );
             }
             (Field::Histograms, _) => {
                 let shown = !self.inspector.spread.hidden;

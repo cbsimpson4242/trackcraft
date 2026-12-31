@@ -147,7 +147,7 @@ pub struct Pass {
     /// Only a pass that looks ahead has one.
     trail: Option<Trail>,
     pub(super) timing: Timing,
-    accent: Option<Groove>,
+    pub(super) accent: Option<Lean>,
     pub(super) span: Span,
     /// When the clip ends and only effects still sound.
     end: Time,
@@ -186,7 +186,7 @@ impl Pass {
         input: Vec<Event>,
         setup: Setup,
         timing: Timing,
-        accent: Option<Groove>,
+        accent: Option<Lean>,
         span: Span,
         (end, limit): (Time, u64),
     ) -> Self {
@@ -361,6 +361,7 @@ impl Pass {
                 }
                 let (expression, glide) = self.drawn.of(&e);
                 let tick = e.at as f64 / SUB as f64;
+                let own = frame - span.start + span.from;
                 sink(Cue {
                     frame,
                     id: e.id,
@@ -368,7 +369,8 @@ impl Pass {
                     key: e.key,
                     velocity: self
                         .accent
-                        .map_or(e.velocity, |g| g.velocity(tick, e.velocity)),
+                        .as_ref()
+                        .map_or(e.velocity, |g| g.velocity(tick, own, e.velocity)),
                     channel: e.channel,
                     expression,
                     until: (e.len > 0).then(|| place(e.at + e.len as Time)),

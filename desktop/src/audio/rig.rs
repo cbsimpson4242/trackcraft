@@ -100,6 +100,7 @@ pub fn reaches(param: &Param) -> bool {
             | Param::Sidechain(_)
             | Param::Insert { .. }
             | Param::Global(_)
+            | Param::Groove(_)
     )
 }
 

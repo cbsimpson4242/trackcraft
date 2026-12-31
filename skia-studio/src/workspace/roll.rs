@@ -399,21 +399,25 @@ pub(super) fn each_line(roll: &Roll, f: &Frame, mut draw: impl FnMut(u32, f32)) 
 }
 /// Where the groove puts every second step, as dashed lines.
 fn guides(d: &mut Draw<'_>, roll: &Roll, f: &Frame) {
-    let Some(g) = roll.groove.filter(|g| g.shuffle > 0) else {
+    let Some(g) = &roll.groove else {
         return;
     };
-    let (a, step) = (f.area, g.rate as f64);
+    let a = f.area;
     let (ux, uy) = d.unit();
-    if step * a.w as f64 / f.span < CLOSE {
+    let ink = mix(WELL, HOT, 0.62);
+    let end = (f.start + f.span).min(roll.ticks() as f64);
+    // The size of the steps can change with every pair of the largest ones.
+    let far = |step: f64| step * a.w as f64 / f.span < CLOSE;
+    if far(480.) {
         return;
     }
-    let ink = mix(WELL, HOT, 0.62);
-    let first = (f.start.max(0.) / step) as u32 / 2 * 2 + 1;
-    for k in (first..).step_by(2) {
-        let tick = k * g.rate;
-        let late = g.shift(tick as f64);
-        if tick >= roll.ticks() || late > f.start + f.span {
-            break;
+    let mut base = (f.start.max(0.) / 960.).floor() * 960.;
+    while base < end {
+        let (step, share) = g.pair(base);
+        let (late, own) = (base + step * (1. + share), base);
+        base += if far(step) { 960. } else { step * 2. };
+        if share <= 0. || far(step) || late < f.start || late > end || own + step >= end {
+            continue;
         }
         let x = d.px(f.x(late));
         let (mut y, dash) = (d.py(a.y), 6. * uy);
@@ -661,6 +665,7 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         };
         let place = |p: (u16, i16)| (f.x(roll.feel_tick(i, p.0)), roll.feel_y(&a, p.1));
         let ends = [(0, first.1), (u16::MAX, last.1)].map(place);
+        spread(d, roll, f, a, (i, &points), c);
         let mut from = ends[0];
         let way = points.iter().map(|p| place(*p)).chain([ends[1]]);
         for to in way {
@@ -712,6 +717,52 @@ fn expression(d: &mut Draw<'_>, roll: &Roll, f: &Frame, a: Area, c: u32, playing
         }
     }
     d.restore();
+}
+/// The random ranges of the points of a note, as a band around its curve.
+fn spread(
+    d: &mut Draw<'_>,
+    roll: &Roll,
+    f: &Frame,
+    a: Area,
+    (i, points): (usize, &[(u16, i16)]),
+    c: u32,
+) {
+    let lane = roll.feel.lane.unwrap_or(Lane::Pitch);
+    let (low, high) = lane.range();
+    let wide: Vec<i16> = points.iter().map(|p| roll.feel_wide(i, p.0)).collect();
+    if wide.iter().all(|w| *w == 0) {
+        return;
+    }
+    let edge = |up: bool| {
+        let at = |(p, w): (&(u16, i16), &i16)| {
+            let to = p.1.saturating_add(if up { *w } else { -*w });
+            (p.0, to.clamp(low, high))
+        };
+        let mut all: Vec<(u16, i16)> = points.iter().zip(&wide).map(at).collect();
+        // Before the first point and after the last one it stays level.
+        let (first, last) = (all[0].1, all[all.len() - 1].1);
+        all.insert(0, (0, first));
+        all.push((u16::MAX, last));
+        let place = |p: &(u16, i16)| (f.x(roll.feel_tick(i, p.0)), roll.feel_y(&a, p.1));
+        all.iter().map(place).collect::<Vec<_>>()
+    };
+    let mut area = edge(true);
+    let mut under = edge(false);
+    let ink = mix(c, LIFT, 0.45);
+    let ends: Vec<_> = area.iter().zip(&under).map(|(t, b)| (t.0, t.1, b.1)).collect();
+    under.reverse();
+    area.extend(under);
+    d.glaze(&area, ink, 0.26);
+    let unit = d.unit();
+    let ends = &ends[1..ends.len() - 1];
+    for ((x, t, b), p) in ends.iter().zip(points) {
+        if roll.feel_wide(i, p.0) == 0 {
+            continue;
+        }
+        let on = roll.feel_chosen((i, p.0));
+        let at = (d.px(*x), d.py(*t), d.py(*b));
+        curve::whisker(d, at, if on { HOT } else { mix(LANE, ink, 0.7) }, on, unit);
+    }
 }
 #[allow(clippy::too_many_arguments)]
 fn note(
@@ -1212,8 +1263,10 @@ fn pane(
             lines.push(("Root key", key_name(root)));
         }
         lines.push(("Swing", format!("{} %", t.lane.swing)));
-        if let Some(g) = roll.groove {
-            lines.push(("Groove", format!("{} %", g.shuffle)));
+        if let Some(g) = &roll.groove {
+            // Where it stands at the playhead, if it moves.
+            let (_, share) = g.pair(roll.playhead.unwrap_or(0.).max(0.));
+            lines.push(("Groove", format!("{:.0} %", share * 100.)));
         }
         if let Some(s) = t.lane.sequence.as_ref().filter(|s| s.fx.active()) {
             let on = s.fx.0.iter().filter(|d| d.on);
@@ -1448,7 +1501,9 @@ mod tests {
             let shown = KEYS.iter().any(|k| k.0.contains(&c.id.as_ref()));
             // Octave steps of an area and the list itself go without a line.
             let minor = c.id.starts_with("notes.extend-octave") || c.id == "notes.help";
-            assert!(!here || shown || minor, "{}", c.id);
+            // It is a list of keys. The palette has the others.
+            let keyless = map.label(&c.id).is_empty();
+            assert!(!here || shown || minor || keyless, "{}", c.id);
         }
     }
 }

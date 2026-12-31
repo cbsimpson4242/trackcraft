@@ -160,7 +160,8 @@ impl Studio {
         let (a, b) = l.mark.context(NO_TIME)?;
         // Automation clips go along as clips, whatever their lane shows.
         let known = |c: &(Owner, Param)| self.now.session.held(c.0, &c.1).is_some();
-        let (clips, curves): (Vec<_>, Vec<_>) = l.marked.iter().cloned().partition(known);
+        let (marked, locked) = self.strand_unlocked(l.marked.clone())?;
+        let (clips, curves): (Vec<_>, Vec<_>) = marked.into_iter().partition(known);
         let edits: Vec<(Owner, Param, Vec<Point>)> = curves
             .into_iter()
             .map(|(o, p)| {
@@ -186,6 +187,7 @@ impl Studio {
             _ => {}
         }
         self.status = format!("{label}   •   Ctrl+Z to undo");
+        self.arrange.strands.kept = locked;
         Ok(())
     }
     /// Curves that are marked together with tracks.
@@ -194,10 +196,22 @@ impl Studio {
         let known = |c: &&(Owner, Param)| auto::points(s, c.0, &c.1).is_some();
         self.arrange.curves.iter().filter(known).cloned().collect()
     }
+    /// These, and lanes that go along with the clips of a folder all of whose
+    /// tracks are marked.
+    pub(in crate::studio) fn curves_around(&self) -> Vec<(Owner, Param)> {
+        let mut all = self.curves_beside();
+        let lanes = self.arrange.lanes.as_deref();
+        for c in lanes.map_or(vec![], |l| self.now.session.folder_lanes(l)) {
+            if !all.contains(&c) {
+                all.push(c);
+            }
+        }
+        all
+    }
     /// Those whose track is not marked. Edits that move time take every curve
     /// of a marked track along as it is.
     pub(in crate::studio) fn curves_apart(&self) -> Vec<(Owner, Param)> {
-        let mut all = self.curves_beside();
+        let mut all = self.curves_around();
         let lanes = self.arrange.lanes.as_ref();
         all.retain(|c| match c.0 {
             Owner::Track(i) => lanes.is_some_and(|l| !l.contains(&i)),

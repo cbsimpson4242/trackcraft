@@ -5,6 +5,7 @@
 use super::{curve::Envelope, *};
 use crate::{
     audio::automation::{self as auto, Owner, Param},
+    session::lanes::rules::Rule,
     studio::{
         arrange::Part as Spot,
         strands::{
@@ -37,8 +38,17 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Do(Do::Reverse) => "Turn the marked time or the selected points around",
         Part::Do(Do::Mirror) => "Turn values upside down",
         Part::Do(Do::Thin) => "Remove points that hardly matter",
+        Part::Do(Do::Range) => {
+            "How far the selected points may land from their values, anew each time. Right-click makes it less"
+        }
+        Part::Do(Do::Dice) => "Other places for the points inside their random ranges",
         Part::Do(Do::Again) => "Repeat the marked time after itself, right-click asks how often",
-        Part::Do(Do::Follow) => "Take curves along when clips are moved, copied, split or deleted",
+        Part::Do(Do::Follow) => {
+            "Take the curves of lanes without a rule of their own along when clips are moved, copied, split or deleted"
+        }
+        Part::Rule(_) | Part::Do(Do::Rule) => {
+            "What this lane does when clips or time are moved: as the project has it, follow, stay or locked. Right-click goes back"
+        }
         Part::Name(_) => {
             "Click gives this lane the keys, drag moves it among the others, double-click folds it, right-click changes its height"
         }
@@ -87,6 +97,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
         | Part::Device(n)
         | Part::Kind(n)
         | Part::Into(n)
+        | Part::Rule(n)
         | Part::Blocks(n) => {
             let Some(s) = l.seen.get(usize::from(n)) else {
                 return String::new();
@@ -312,6 +323,10 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
     }
     let follow = v.session.strands.follow;
     put(d, Part::Do(Do::Follow), "With clips", follow);
+    if let Some(p) = l.at.as_ref().filter(|p| p.param != Param::Tempo) {
+        let (name, own) = v.studio.strand_rule_name(p.owner, &p.param);
+        put(d, Part::Do(Do::Rule), name, own);
+    }
     let mut what: Vec<(Do, String)> = vec![];
     match hand {
         Tool::Point => {
@@ -319,6 +334,8 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             let way = place.map(|p| v.studio.strand_way_name(p));
             what.push((Do::Way, way.unwrap_or("Straight").into()));
             what.push((Do::Thin, "Thin".into()));
+            what.push((Do::Range, "Random".into()));
+            what.push((Do::Dice, "New dice".into()));
         }
         Tool::Range => {
             what.push((
@@ -475,6 +492,7 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     d.rect(ax - 4., ay - 3., ux, 6., 0., MID);
     d.rect(ax + 4., ay - 3., ux, 6., 0., MID);
     let off = shelf.off.contains(param);
+    let own_rule = shelf.rule(param).is_some();
     let (w, word) = match (held, off) {
         (true, _) => (32., "Back"),
         (_, true) => (24., "Off"),
@@ -500,6 +518,8 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
         for x in [at - 5., at + 1.] {
             d.rect(x, q - 2.5, 4., 5., 1., ink);
         }
+        let at = small(d, Part::Rule(id), 16., own_rule, LIT);
+        rule_mark(d, at, q, v.session.clip_rule(owner, param), if own_rule { HOT } else { MID });
         if v.studio.strand_several(owner, param) {
             let on = v.studio.strand_written(owner, param);
             let at = small(d, Part::Into(id), 14., false, LIT);
@@ -525,6 +545,28 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     // For fingers with all the room below the keys.
     let above = crate::touch::room::or(3., (y + h - ky - kh - 2.).clamp(3., 10.));
     d.hit(edge, x, y + h - above, HEAD, above + 2.);
+}
+/// The sign of what a lane does when clips move: an arrow, a pin or a lock.
+fn rule_mark(d: &mut Draw<'_>, x: f32, y: f32, rule: Rule, ink: u32) {
+    let (x, y) = (d.px(x), d.py(y));
+    let (ux, uy) = d.unit();
+    match rule {
+        Rule::Follows => {
+            d.rect(x - 4., y, 7., uy, 0., ink);
+            d.poly(&[(x + 1., y - 3.), (x + 4.5, y + uy / 2.), (x + 1., y + 3. + uy)], ink);
+        }
+        Rule::Stays => {
+            d.rect(x - 3., y - 4., 6. + ux, uy, 0., ink);
+            d.rect(x, y - 4., ux, 8., 0., ink);
+            d.rect(x - 3., y + 4., 6. + ux, uy, 0., ink);
+        }
+        Rule::Locked => {
+            d.rect(x - 4., y - 0.5, 8., 5., 1., ink);
+            d.rect(x - 2.5, y - 4., 5., ux, 0., ink);
+            d.rect(x - 2.5, y - 4., ux, 4., 0., ink);
+            d.rect(x + 2.5 - ux, y - 4., ux, 4., 0., ink);
+        }
+    }
 }
 /// The curve over the clips of a row.
 pub(super) fn cover(
@@ -629,9 +671,15 @@ fn curve_in(
         }
     }
     if s.folded {
+        curve::band(d, &e, axis, ink, 0.26);
         let (line, wide) = d.level(line, 1.2);
         d.path(&line, wide, ink);
         return;
+    }
+    let chosen = v.arrange.strands.times(owner, param);
+    match v.studio.blocky(&s.place) {
+        true => drop(curve::band(d, &e, axis, ink, 0.26)),
+        false => curve::ranges(d, &e, axis, chosen, ink),
     }
     d.rimmed(line, 1.8, 1.1, ink);
     if !on_air && !points.is_empty() {
@@ -647,7 +695,6 @@ fn curve_in(
         let ink = mix(ink, LIFT, 0.35);
         own_curves(d, v, axis, &e, (i, param), (y, s.h), ink);
     }
-    let chosen = v.arrange.strands.times(owner, param);
     if !v.studio.blocky(&s.place) {
         handles(d, axis, &e, chosen, ink);
         frame(d, v, axis, &e, (n, s), y);
@@ -701,7 +748,9 @@ fn own_curves(
         }
         match &all.points {
             Some(points) => {
-                let line = Envelope { points, ..*e }.trace(&part, d.sx);
+                let own = Envelope { points, ..*e };
+                curve::band(d, &own, &part, ink, 0.26);
+                let line = own.trace(&part, d.sx);
                 d.rimmed(line, 1.5, 1., ink);
             }
             None => {

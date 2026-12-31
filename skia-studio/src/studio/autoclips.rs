@@ -350,9 +350,10 @@ impl Studio {
             Deed::Make => {
                 let span = self.blocks_span();
                 let (owner, param) = (place.owner, place.param.clone());
+                let rule = self.lane_new_rule(owner, &param);
                 let made = self.blocks_change(d, false, |s| {
                     // The lane shows it, also if the curve lies over the clips.
-                    s.with_shelf(owner, |f| f.open(&param));
+                    s.with_shelf(owner, |f| f.open_with(&param, rule));
                     s.make_block(owner, &param, span)
                 })?;
                 self.strand_give(Place::new(owner, param));
@@ -657,9 +658,10 @@ impl Studio {
             lanes_of(all).len() == 1,
             "Select automation clips of one lane"
         );
+        let rule = self.lane_new_rule(to.owner, &to.param);
         let now = self.blocks_change(d, false, |s| {
             s.with_shelf(to.owner, |f| {
-                let i = f.open(&to.param);
+                let i = f.open_with(&to.param, rule);
                 f.rows[i].blocks = true;
             });
             auto::settle(s, to.owner, &to.param);

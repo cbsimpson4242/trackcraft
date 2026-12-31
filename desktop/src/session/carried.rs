@@ -156,6 +156,8 @@ impl Trace {
             && (1..=MAX_POINTS).contains(&self.points.len())
             && automation::valid(&curve)
             && automation::valid_points(self.len, &self.points)
+            // Many voices read it at once, each at a time of its own.
+            && !automation::dice::diced(&self.points)
     }
 }
 

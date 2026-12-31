@@ -11,6 +11,10 @@
 //!
 //! The older end points in `sequence::Expression` go on working. A curve takes
 //! the place of the end points of its own lane.
+//!
+//! A point can have a random range: every play of the note lands somewhere
+//! inside of it. Whoever plans the notes of a pass throws the dice, and what
+//! sounds has plain points.
 use crate::audio::exact::Exact;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -62,6 +66,11 @@ impl Lane {
             Self::Timbre | Self::Pan => (-1000, 1000),
             Self::Gain => (0, 4000),
         }
+    }
+    /// The most that a point may land from its value.
+    pub fn widest(self) -> i16 {
+        let (low, high) = self.range();
+        high.max(-low)
     }
     /// The value of a note without a curve.
     pub fn rest(self) -> i16 {
@@ -119,10 +128,18 @@ pub struct Line {
     /// For pitch, what `gained` has added up by each point, where the life of
     /// the note is one.
     areas: &'static [f64],
+    /// How far each point may land from its value, or nothing at all.
+    spreads: &'static [i16],
+    /// Which dice they are thrown with. 0 without any ranges.
+    dice: u32,
 }
+/// The points of a lane, their ranges and the number of their dice.
+type Own<'a> = (&'a [Point], &'a [i16], u32);
+/// The same while it is being changed.
+type Loose = (Vec<Point>, Vec<i16>, u32);
 impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
-        self.points == other.points
+        self.own() == other.own()
     }
 }
 impl Eq for Line {}
@@ -133,7 +150,7 @@ impl PartialOrd for Line {
 }
 impl Ord for Line {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.points.cmp(other.points)
+        self.own().cmp(&other.own())
     }
 }
 /// Cents to a factor of frequency.
@@ -150,7 +167,11 @@ fn mean(from: f64, to: f64) -> f64 {
 }
 impl Line {
     /// Points, and room for as many areas.
-    fn new(points: &'static [Point], areas: &'static mut [f64]) -> Self {
+    fn new(
+        points: &'static [Point],
+        areas: &'static mut [f64],
+        (spreads, dice): (&'static [i16], u32),
+    ) -> Self {
         let (mut sum, mut from) = (0., (0, points[0].1));
         for (area, &p) in areas.iter_mut().zip(points) {
             let width = (p.0 - from.0) as f64 / LIFE as f64;
@@ -158,7 +179,23 @@ impl Line {
             from = p;
             *area = sum;
         }
-        Self { points, areas }
+        Self {
+            points,
+            areas,
+            spreads,
+            dice,
+        }
+    }
+    fn own(&self) -> Own<'static> {
+        (self.points, self.spreads, self.dice)
+    }
+    /// How far each point may land from its value. Empty if none has a range.
+    pub fn spreads(&self) -> &'static [i16] {
+        self.spreads
+    }
+    /// How far a point may land from its value.
+    pub fn spread(&self, i: usize) -> i16 {
+        self.spreads.get(i).copied().unwrap_or(0)
     }
     /// What an oscillator has gained after `at` frames of a note of so many,
     /// and the factor of its frequency there. It is worked out from the attack
@@ -183,6 +220,17 @@ impl Line {
     }
     pub fn points(&self) -> &[Point] {
         self.points
+    }
+    /// How far from the line it may be at a time from 0 to 1.
+    pub fn wide(&self, t: f64) -> f32 {
+        let t = t.clamp(0., 1.) * LIFE as f64;
+        let i = self.points.partition_point(|p| p.0 as f64 <= t);
+        let one = |i: usize| (self.points[i].0, self.spread(i));
+        match (i.checked_sub(1).map(one), (i < self.points.len()).then(|| one(i))) {
+            (Some(a), Some(b)) => value(&[a, b], 1, t),
+            (Some(a), None) => a.1 as f32,
+            (None, b) => b.map_or(0., |b| b.1 as f32),
+        }
     }
     pub fn lowest(&self) -> i16 {
         self.points.iter().map(|p| p.1).min().unwrap_or(0)
@@ -214,12 +262,12 @@ struct Shapes {
     lines: [Option<Line>; 5],
 }
 impl Shapes {
-    fn has(&self, lines: &[&[Point]; 5]) -> bool {
-        let own = self
-            .lines
-            .iter()
-            .map(|l| l.as_ref().map_or(&[][..], Line::points));
-        own.eq(lines.iter().copied())
+    fn own(&self) -> [Own<'static>; 5] {
+        let own = self.lines.each_ref();
+        own.map(|l| l.as_ref().map_or((&[][..], &[][..], 0), Line::own))
+    }
+    fn has(&self, lines: &[Own; 5]) -> bool {
+        self.own() == *lines
     }
 }
 
@@ -244,13 +292,15 @@ fn cut<T>(from: &mut &'static mut [T], n: usize) -> Option<&'static mut [T]> {
     *from = b;
     Some(a)
 }
-fn hash(lines: &[&[Point]; 5]) -> usize {
+fn hash(lines: &[Own; 5]) -> usize {
     let mut h = 0xCBF2_9CE4_8422_2325u64;
     let mut add = |x: u64| h = (h ^ x).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(23);
-    for l in lines {
+    for (l, spreads, dice) in lines {
         add(l.len() as u64);
         l.iter()
             .for_each(|p| add((p.0 as u64) << 16 | p.1 as u16 as u64));
+        spreads.iter().for_each(|s| add(1 << 32 | *s as u16 as u64));
+        add(*dice as u64);
     }
     (h ^ h >> 32) as usize
 }
@@ -267,7 +317,7 @@ impl Store {
             live,
         }
     }
-    fn place(&self, lines: &[&[Point]; 5]) -> usize {
+    fn place(&self, lines: &[Own; 5]) -> usize {
         let mask = self.table.len() - 1;
         let mut at = hash(lines) & mask;
         while self.table[at].is_some_and(|s| !s.has(lines)) {
@@ -281,7 +331,7 @@ impl Store {
             || half(self.areas.len(), Self::POINTS)
             || half(self.shapes.len(), Self::SHAPES)
     }
-    fn keep(&mut self, lines: [&[Point]; 5]) -> &'static Shapes {
+    fn keep(&mut self, lines: [Own; 5]) -> &'static Shapes {
         let mut at = self.place(&lines);
         if let Some(old) = self.table[at] {
             return old;
@@ -296,14 +346,13 @@ impl Store {
                     .into_iter()
                     .flatten()
                 {
-                    let own = old.lines.each_ref();
-                    let at = self.place(&own.map(|l| l.as_ref().map_or(&[][..], Line::points)));
+                    let at = self.place(&old.own());
                     self.table[at] = Some(old);
                 }
             }
             at = self.place(&lines);
         }
-        let lines = lines.map(|l| {
+        let lines = lines.map(|(l, spreads, dice)| {
             if l.is_empty() {
                 return None;
             }
@@ -314,7 +363,12 @@ impl Store {
             points.copy_from_slice(l);
             let areas = cut(&mut self.areas, l.len());
             let areas = areas.unwrap_or_else(|| vec![0.; l.len()].leak());
-            Some(Line::new(points, areas))
+            // Nothing that is drawn while the song plays has any.
+            let spreads = match spreads.is_empty() {
+                true => &[][..],
+                false => spreads.to_vec().leak(),
+            };
+            Some(Line::new(points, areas, (spreads, dice)))
         });
         let new = Shapes { lines };
         let new: &'static Shapes = match cut(&mut self.shapes, 1) {
@@ -378,8 +432,18 @@ static USED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(try_from = "Stored", into = "Stored")]
 pub struct Curves(Option<&'static Shapes>);
-/// Times and values in turn, by lane.
-type Stored = BTreeMap<Lane, Vec<i32>>;
+/// Lanes as they are stored.
+type Stored = BTreeMap<Lane, Row>;
+/// Times and values in turn, and how far each point may land from its value if
+/// one of them has a range. Then the number of their dice, once they were given
+/// new ones.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Row {
+    Plain(Vec<i32>),
+    Random(Vec<i32>, Vec<i32>),
+    Again(Vec<i32>, Vec<i32>, u32),
+}
 
 impl std::fmt::Debug for Curves {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -413,21 +477,41 @@ impl Ord for Curves {
 }
 impl From<Curves> for Stored {
     fn from(c: Curves) -> Self {
-        let flat = |points: &[Point]| {
-            let pairs = points.iter().flat_map(|p| [p.0 as i32, p.1 as i32]);
-            pairs.collect()
+        let flat = |line: &Line| {
+            let pairs = line.points.iter().flat_map(|p| [p.0 as i32, p.1 as i32]);
+            let wide = line.spreads.iter().map(|s| *s as i32);
+            match (line.spreads, line.dice) {
+                ([], _) => Row::Plain(pairs.collect()),
+                (_, 0) => Row::Random(pairs.collect(), wide.collect()),
+                (_, n) => Row::Again(pairs.collect(), wide.collect(), n),
+            }
         };
         let lanes = Lane::ALL.iter();
         lanes
-            .filter_map(|&l| Some((l, flat(c.points(l)?))))
+            .filter_map(|&l| Some((l, flat(c.line(l)?))))
             .collect()
     }
 }
 impl TryFrom<Stored> for Curves {
     type Error = anyhow::Error;
     fn try_from(all: Stored) -> Result<Self> {
-        let mut lines = [const { vec![] }; 5];
-        for (lane, flat) in all {
+        let mut lines = [const { (vec![], vec![], 0) }; 5];
+        for (lane, row) in all {
+            let (flat, spreads, dice) = match row {
+                Row::Plain(flat) => (flat, None, 0),
+                Row::Random(flat, spreads) => (flat, Some(spreads), 0),
+                Row::Again(flat, spreads, dice) => (flat, Some(spreads), dice),
+            };
+            if let Some(all) = &spreads {
+                let most = lane.widest() as i32;
+                ensure!(
+                    all.len() * 2 == flat.len()
+                        && all.iter().all(|s| (0..=most).contains(s))
+                        && all.iter().any(|s| *s > 0),
+                    "Bad ranges of a note curve"
+                );
+            }
+            let spreads = spreads.unwrap_or_default();
             ensure!(
                 flat.len().is_multiple_of(2) && (2..=MAX_POINTS * 2).contains(&flat.len()),
                 "Bad note curve"
@@ -438,9 +522,11 @@ impl TryFrom<Stored> for Curves {
                     (0..=LIFE as i32).contains(&p[0]) && (low as i32..=high as i32).contains(&p[1]),
                     "Note curve out of range"
                 );
-                lines[lane as usize].push((p[0] as u16, p[1] as i16));
+                lines[lane as usize].0.push((p[0] as u16, p[1] as i16));
             }
-            let points = &lines[lane as usize];
+            lines[lane as usize].1 = spreads.iter().map(|s| *s as i16).collect();
+            lines[lane as usize].2 = dice;
+            let points = &lines[lane as usize].0;
             ensure!(
                 points.windows(2).all(|w| w[0].0 < w[1].0),
                 "Note curve out of order"
@@ -453,11 +539,17 @@ impl TryFrom<Stored> for Curves {
 impl Curves {
     /// Keep these points, in order of time and one at a time, for good. Empty
     /// lanes have no curve.
-    fn of(lines: [Vec<Point>; 5]) -> Self {
-        if lines.iter().all(Vec::is_empty) {
+    fn of(lines: [Loose; 5]) -> Self {
+        if lines.iter().all(|l| l.0.is_empty()) {
             return Self(None);
         }
-        Self(Some(drawn().keep(lines.each_ref().map(Vec::as_slice))))
+        let own = lines.each_ref().map(|(points, spreads, dice)| {
+            match spreads.iter().any(|s| *s > 0) {
+                true => (&points[..], &spreads[..], *dice),
+                false => (&points[..], &[][..], 0),
+            }
+        });
+        Self(Some(drawn().keep(own)))
     }
     /// The same with other points in some lanes, for the audio thread. They are
     /// in order of time already, one at a time and in range.
@@ -468,13 +560,13 @@ impl Curves {
                 .filter(|n| n.len > MAX_POINTS)
                 .map(|n| n.thin(lane.close()));
         }
-        let mut lines = Lane::ALL.map(|l| self.points(l).unwrap_or_default());
+        let mut lines = Lane::ALL.map(|l| (self.points(l).unwrap_or_default(), &[][..], 0));
         for (i, line) in lines.iter_mut().enumerate() {
             if let Some(n) = short[i].as_ref().or(new[i]) {
-                *line = n.points();
+                line.0 = n.points();
             }
         }
-        if lines.iter().all(|l| l.is_empty()) {
+        if lines.iter().all(|l| l.0.is_empty()) {
             return Self(None);
         }
         USED.store(true, Relaxed);
@@ -494,23 +586,86 @@ impl Curves {
     pub fn points(&self, lane: Lane) -> Option<&'static [Point]> {
         self.line(lane).map(Line::points)
     }
-    fn lines(&self) -> [Vec<Point>; 5] {
-        Lane::ALL.map(|l| self.points(l).unwrap_or_default().to_vec())
+    fn lines(&self) -> [Loose; 5] {
+        Lane::ALL.map(|l| match self.line(l) {
+            Some(l) => (l.points.to_vec(), l.spreads.to_vec(), l.dice),
+            None => Default::default(),
+        })
     }
     /// The same with other points in one lane, or none. Values and times are
-    /// put in order and range, and the last of several at one time counts.
-    pub fn with(&self, lane: Lane, mut points: Vec<Point>) -> Self {
+    /// put in order and range, and the last of several at one time counts. A
+    /// point at a time that had one with a range before keeps that range.
+    pub fn with(&self, lane: Lane, points: Vec<Point>) -> Self {
+        let line = self.line(lane);
+        let old = |at: u16| {
+            let line = line.filter(|l| !l.spreads.is_empty())?;
+            let i = line.points.binary_search_by_key(&at, |p| p.0).ok()?;
+            Some(line.spread(i))
+        };
+        let all = points.into_iter();
+        self.with_ranges(lane, all.map(|p| (p, old(p.0).unwrap_or(0))).collect())
+    }
+    /// The same where each point says how far from its value it may land.
+    pub fn with_ranges(&self, lane: Lane, mut points: Vec<(Point, i16)>) -> Self {
         let (low, high) = lane.range();
-        points.iter_mut().for_each(|p| p.1 = p.1.clamp(low, high));
-        points.sort_by_key(|p| p.0);
+        for (p, spread) in &mut points {
+            p.1 = p.1.clamp(low, high);
+            *spread = (*spread).clamp(0, lane.widest());
+        }
+        points.sort_by_key(|p| p.0 .0);
         points.reverse();
-        points.dedup_by_key(|p| p.0);
+        points.dedup_by_key(|p| p.0 .0);
         points.reverse();
+        let (mut points, mut spreads): (Vec<Point>, Vec<i16>) = points.into_iter().unzip();
         if points.len() > MAX_POINTS {
-            points = thin(&points, lane.close(), MAX_POINTS);
+            let old = std::mem::take(&mut points);
+            points = thin(&old, lane.close(), MAX_POINTS);
+            let own = |p: &Point| old.binary_search_by_key(&p.0, |o| o.0).map_or(0, |i| spreads[i]);
+            spreads = points.iter().map(own).collect();
         }
         let mut lines = self.lines();
-        lines[lane as usize] = points;
+        let own = &mut lines[lane as usize];
+        (own.0, own.1) = (points, spreads);
+        Self::of(lines)
+    }
+    /// The number that the dice of a lane are thrown with.
+    pub fn dice(&self, lane: Lane) -> u32 {
+        self.line(lane).map_or(0, |l| l.dice)
+    }
+    /// The same with other dice for its ranges.
+    pub fn with_dice(&self, lane: Lane, dice: u32) -> Self {
+        let mut lines = self.lines();
+        lines[lane as usize].2 = dice;
+        Self::of(lines)
+    }
+    /// Some point has a range.
+    pub fn random(&self) -> bool {
+        let line = |l: Lane| self.line(l).is_some_and(|l| !l.spreads.is_empty());
+        self.0.is_some() && Lane::ALL.into_iter().any(line)
+    }
+    /// The curves of one play of the note, where everything with a range has
+    /// landed somewhere. The numbers `play` and time of a point decide. Curves
+    /// are kept for good, so a loop that runs all night may not make new ones
+    /// for ever: there are 1,024 ways that a curve can fall.
+    pub fn thrown(&self, play: u64) -> Self {
+        if !self.random() {
+            return *self;
+        }
+        use super::notefx::hash;
+        let mut lines = self.lines();
+        for (lane, (points, spreads, dice)) in Lane::ALL.into_iter().zip(&mut lines) {
+            let play = match std::mem::take(dice) {
+                0 => play >> 54,
+                n => hash(play, n as u64) >> 54,
+            };
+            let (least, most) = lane.range();
+            for (p, spread) in points.iter_mut().zip(spreads.drain(..)) {
+                let low = (p.1 as i64 - spread as i64).max(least as i64);
+                let high = (p.1 as i64 + spread as i64).min(most as i64);
+                let h = hash(hash(play, lane as u64), p.0 as u64);
+                p.1 = (low + (((h >> 32) * (high - low + 1) as u64) >> 32) as i64) as i16;
+            }
+        }
         Self::of(lines)
     }
     /// What is left of the curves between two shares of the note's life, as
@@ -519,9 +674,9 @@ impl Curves {
         if self.is_empty() || (from <= 0. && to >= 1.) || to <= from {
             return *self;
         }
-        let cut = |l: Lane| -> Vec<Point> {
+        let cut = |l: Lane| -> Loose {
             let Some(line) = self.line(l) else {
-                return vec![];
+                return Default::default();
             };
             let place = |t: f64| ((t - from) / (to - from) * LIFE as f64).round() as u16;
             let inside = |p: &&Point| {
@@ -534,10 +689,20 @@ impl Curves {
             out.extend(kept);
             out.push((LIFE, l.fit(line.at(to))));
             out.dedup_by_key(|p| p.0);
-            if out.iter().all(|p| p.1 == out[0].1) {
+            let still = line.spreads.is_empty() && out.iter().all(|p| p.1 == out[0].1);
+            if still {
                 out.truncate(1);
             }
-            out
+            // The ends may land as far as the way there does.
+            let wide = |p: &Point| {
+                let t = from + (to - from) * p.0 as f64 / LIFE as f64;
+                line.wide(t).round() as i16
+            };
+            let spreads = match line.spreads.is_empty() {
+                true => vec![],
+                false => out.iter().map(wide).collect(),
+            };
+            (out, spreads, line.dice)
         };
         Self::of(Lane::ALL.map(cut))
     }
@@ -713,7 +878,7 @@ impl Trail {
 mod tests {
     fn line(points: Vec<Point>) -> Line {
         let areas = vec![0.; points.len()].leak();
-        Line::new(points.leak(), areas)
+        Line::new(points.leak(), areas, (&[], 0))
     }
     use super::*;
 
@@ -844,5 +1009,79 @@ mod tests {
         let mut still = Trail::default();
         still.push(0, 0);
         assert!(still.curve(Lane::Pitch, 480).is_empty());
+    }
+    #[test]
+    fn ranges_stay_with_their_points_and_every_play_lands_inside() -> Result<()> {
+        let pairs = |c: &Curves, l: Lane| -> Vec<(Point, i16)> {
+            let line = c.line(l).unwrap();
+            let all = line.points().iter().enumerate();
+            all.map(|(i, p)| (*p, line.spread(i))).collect()
+        };
+        let own = vec![((0, 900), 200), ((30_000, 3900), 400), ((LIFE, 500), 0)];
+        let c = Curves::default()
+            .with_ranges(Lane::Gain, own.clone())
+            .with(Lane::Pan, vec![(0, -300)]);
+        assert!(c.random() && pairs(&c, Lane::Gain) == own);
+        // As text, and nothing but what makes sense.
+        let text = serde_json::to_string(&c)?;
+        assert_eq!(
+            text,
+            r#"{"gain":[[0,900,30000,3900,65535,500],[200,400,0]],"pan":[0,-300]}"#
+        );
+        assert_eq!(serde_json::from_str::<Curves>(&text)?, c);
+        for bad in [
+            r#"{"gain":[[0,900],[200,1]]}"#,
+            r#"{"gain":[[0,900],[0]]}"#,
+            r#"{"gain":[[0,900],[-1]]}"#,
+            r#"{"gain":[[0,900],[4001]]}"#,
+            r#"{"gain":[[0,900],[]]}"#,
+            r#"{"gain":[[],[]]}"#,
+        ] {
+            assert!(serde_json::from_str::<Curves>(bad).is_err(), "{bad}");
+        }
+        // A plain curve is stored as it always was, and equal to itself only.
+        let plain = c.with_ranges(Lane::Gain, own.iter().map(|p| (p.0, 0)).collect());
+        assert!(!plain.random() && plain != c);
+        assert!(serde_json::to_string(&plain)?.starts_with(r#"{"gain":[0,900,"#));
+        // Points that stay where they are keep their ranges as others move.
+        let moved = c.with(Lane::Gain, vec![(0, 100), (31_000, 3900), (LIFE, 500)]);
+        assert_eq!(
+            pairs(&moved, Lane::Gain),
+            [((0, 100), 200), ((31_000, 3900), 0), ((LIFE, 500), 0)]
+        );
+        // Every play lands inside, also at the ends of the lane, and all of it
+        // is used.
+        let mut seen = [(i16::MAX, i16::MIN); 3];
+        for play in 0..2_000u64 {
+            let t = c.thrown(crate::session::notefx::hash(play, 3));
+            assert!(!t.random() && t.points(Lane::Pan) == c.points(Lane::Pan));
+            assert_eq!(t, c.thrown(crate::session::notefx::hash(play, 3)));
+            for (s, p) in seen.iter_mut().zip(t.points(Lane::Gain).unwrap()) {
+                *s = (s.0.min(p.1), s.1.max(p.1));
+            }
+        }
+        assert!((700..720).contains(&seen[0].0) && (1080..=1100).contains(&seen[0].1));
+        assert!((3500..3520).contains(&seen[1].0) && (3980..=4000).contains(&seen[1].1));
+        assert_eq!(seen[2], (500, 500));
+        assert_eq!(plain.thrown(5), plain);
+        // Other dice are a number more, which goes along with every edit.
+        let again = c.with_dice(Lane::Gain, 7);
+        let text = serde_json::to_string(&again)?;
+        assert!(text.contains("[200,400,0],7]"), "{text}");
+        assert_eq!(serde_json::from_str::<Curves>(&text)?, again);
+        assert!(again != c && again.dice(Lane::Gain) == 7 && again.dice(Lane::Pan) == 0);
+        assert!((0..20).any(|k| again.thrown(k << 54) != c.thrown(k << 54)));
+        assert_eq!(again.cut(0.25, 1.).dice(Lane::Gain), 7);
+        assert_eq!(again.with(Lane::Gain, vec![(0, 1)]).dice(Lane::Gain), 7);
+        assert_eq!(plain.with_dice(Lane::Gain, 7), plain);
+        // A part of a note has the ranges of that part.
+        let part = c.cut(0.25, 1.);
+        let first = pairs(&part, Lane::Gain)[0];
+        let share = 0.25 * LIFE as f64 / 30_000.;
+        assert_eq!(first.1, (200. + 200. * share).round() as i16);
+        // One that stands still does not lose its range.
+        let still = Curves::default().with_ranges(Lane::Pitch, vec![((0, 0), 100)]);
+        assert_eq!(pairs(&still.cut(0.5, 1.), Lane::Pitch)[0], ((0, 0), 100));
+        Ok(())
     }
 }

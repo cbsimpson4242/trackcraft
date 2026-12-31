@@ -41,7 +41,7 @@ pub mod voices;
 pub mod volts;
 pub use cues::Mouth;
 pub use follow::Ear;
-pub use run::Scope;
+pub use run::{follows_groove, Scope};
 #[cfg(test)]
 mod later_tests;
 #[cfg(test)]
@@ -1661,6 +1661,9 @@ pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
         Param::Global(_) => {
             Some("Modulators read the knobs of the project. A curve or a controller moves them")
         }
+        Param::Groove(_) => Some(
+            "Where notes land has to be known before a modulator has run. A curve moves the groove",
+        ),
         _ => automation::fixed(s, owner, to),
     }
 }

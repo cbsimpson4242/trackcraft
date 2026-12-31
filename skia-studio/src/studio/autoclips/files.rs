@@ -52,9 +52,10 @@ impl Studio {
             anyhow::bail!(why);
         }
         let at = at_of(&to, self.cursor);
+        let rule = self.lane_new_rule(to.owner, &to.param);
         self.blocks_change(Deed::Load, false, |s| {
             s.with_shelf(to.owner, |f| {
-                let i = f.open(&to.param);
+                let i = f.open_with(&to.param, rule);
                 f.rows[i].blocks = true;
             });
             auto::settle(s, to.owner, &to.param);

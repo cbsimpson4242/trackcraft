@@ -18,6 +18,8 @@ pub struct Turned {
     range: (u64, u64),
     /// Curves that turn around without a track of theirs.
     curves: Vec<(Owner, Param)>,
+    /// Those of tracks that are locked and do not.
+    locked: Vec<usize>,
 }
 
 impl Session {
@@ -43,9 +45,9 @@ impl Session {
 
     /// Play a stretch of time backwards on some tracks. Clips are cut at both
     /// ends of it. Each one changes places and direction, and notes that were
-    /// shared with clips elsewhere stay as they are there. Where curves go along
-    /// with clips, all curves of these tracks turn around over the same time,
-    /// and those of buses and the project with everything.
+    /// shared with clips elsewhere stay as they are there. Curves of these
+    /// tracks that follow clips turn around over the same time, and so do those
+    /// of buses and the project with everything.
     pub fn turned_range(
         &self,
         range: (u64, u64),
@@ -76,8 +78,8 @@ impl Session {
                 s.turn_track(i, (a, b), progress)?;
             }
             let mut curves = false;
-            if self.strands.follow {
-                let all = s.drawn(Owner::Track(i)).into_iter();
+            if self.goes_along(Owner::Track(i)) {
+                let all = s.go_along(Owner::Track(i)).into_iter();
                 let all: Vec<_> = all.map(|p| (Owner::Track(i), p)).collect();
                 curves = s.time_curves((a, b), Time::Reverse, &all)?;
             }
@@ -86,19 +88,19 @@ impl Session {
             }
         }
         // Those of the tracks have turned with them.
-        let known = |o: Owner| match o.host() {
-            Owner::Track(i) => scope.is_none_or(|s| s.contains(&i)) && self.strands.follow,
+        let known = |o: Owner, p: &Param| match o.host() {
+            Owner::Track(i) => scope.is_none_or(|s| s.contains(&i)) && self.follows(o, p),
             _ => false,
         };
         let mut curves = beside.to_vec();
-        if scope.is_none() && self.strands.follow {
+        if scope.is_none() {
             let all = self.owners().into_iter();
             let all = all.filter(|o| !matches!(o, Owner::Track(_)));
-            curves.extend(all.flat_map(|o| self.drawn(o).into_iter().map(move |p| (o, p))));
+            curves.extend(all.flat_map(|o| self.go_along(o).into_iter().map(move |p| (o, p))));
         }
         curves.retain(|(o, p)| {
             let points = auto::points(self, *o, p).unwrap_or_default();
-            *p != Param::Tempo && !known(*o) && timed(&points, (a, b), Time::Reverse) != points
+            *p != Param::Tempo && !known(*o, p) && timed(&points, (a, b), Time::Reverse) != points
         });
         let mut one = vec![];
         curves.retain(|c| {
@@ -115,6 +117,10 @@ impl Session {
             tracks: out,
             range: (a, b),
             curves,
+            locked: match scope {
+                Some(all) => all.to_vec(),
+                None => (0..self.tracks.len()).collect(),
+            },
         })
     }
     /// Put tracks that were turned around in place.
@@ -122,6 +128,9 @@ impl Session {
         for (i, before, after) in done.tracks {
             let t = self.tracks.get_mut(i).filter(|t| t.lane == before.lane);
             *t.context("The track changed meanwhile. Repeat the edit")? = after;
+        }
+        for i in done.locked {
+            self.kept_over(Owner::Track(i), (done.range.0, done.range.1 - 1));
         }
         self.time_curves(done.range, Time::Reverse, &done.curves)?;
         Ok(())

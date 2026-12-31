@@ -177,6 +177,7 @@ pub fn write_note_clips(
             continue;
         }
         if start > 0 {
+            one.unruled();
             one.delete_range((0, start), None)?;
             one.conform()?;
         }

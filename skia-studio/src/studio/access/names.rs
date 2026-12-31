@@ -1194,7 +1194,8 @@ impl Studio {
                     C::Mode => envelope::MODES[p.mode].to_string(),
                     C::Learn => p.learn.clone(),
                     C::Kind => p.kind.map_or(String::new(), |k| k.name().into()),
-                    C::Add | C::Remove | C::Scale | C::Flatten | C::Graph => String::new(),
+                    C::Range => p.random.clone(),
+                    C::Add | C::Remove | C::Scale | C::Flatten | C::Dice | C::Graph => String::new(),
                 };
                 let lowers = row.is_some_and(|r| r.turns());
                 let rooms = self.group("Automation curve");
@@ -1299,6 +1300,11 @@ impl Studio {
             P::Kind(n) => own("Kind of curve", lane(n)?),
             P::Into(n) => own("Let the control write into this curve", lane(n)?),
             P::Blocks(n) => own("Automation clips", lane(n)?),
+            P::Rule(n) => {
+                let p = &l.seen.get(n as usize)?.place;
+                let rule = self.strand_rule_name(p.owner, &p.param).0;
+                own(&format!("When clips move: {rule}"), lane(n)?)
+            }
             P::Tool(t) => {
                 let rooms = vec![room("lane tools", Role::Panel, "Lane tools")];
                 own(t.name(), rooms).on(self.strand_hand_tool() == t)

@@ -999,6 +999,12 @@ fn every_command_for_tools_curves_and_fingers_was_decided_on() {
         "lanes.kind-scale",
         "lanes.relative",
         "lanes.write-here",
+        "lanes.rule",
+        "lanes.rule-back",
+        "lanes.rule-project",
+        "lanes.rule-follow",
+        "lanes.rule-stay",
+        "lanes.rule-lock",
         "lanes.tool-knife",
     ];
     let new = |c: &&commands::Command| {

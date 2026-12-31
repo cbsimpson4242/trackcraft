@@ -6,6 +6,7 @@
 //! together, the one that was put there last wins. Muted clips win nothing, and
 //! neither do the ends of printed hand-overs, which fade away over the next.
 use super::*;
+use crate::audio::automation::dice::Pass;
 use crate::session::notefx::{stretch, unstretch};
 use std::borrow::Cow;
 
@@ -285,8 +286,10 @@ impl Track {
                             x.called_like(c);
                             // Its curves as this round has them.
                             let at = path.axis.whole(c.offset + x.start - c.start, path.swing);
-                            let back = at - path.fold(at).0;
+                            let (first, round) = path.fold(at);
+                            let back = at - first;
                             x.curves = path.curves(c, back, x.flow.as_ref());
+                            auto::dice::curves_on(&mut x.curves, Pass::round(round));
                         }
                     }
                 }

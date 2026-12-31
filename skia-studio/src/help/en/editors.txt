@@ -66,7 +66,7 @@ While a lane has the keys, the arrows go from point to point and change values, 
 <lanes.cover> draws one curve over the clips instead of below them. Below the title of a clip the pointer then takes hold of the curve; the title still moves the clip.
 A clip can have curves of its own besides those of its track. They move and repeat with the clip, and are edited on the [page.automation|automation page] or under the clip.
 ## When clips move
-<lanes.carry> decides whether curves of the track go along when clips are moved, copied, split or deleted. Without it they stay where they are in the song. A clip that goes to the launcher takes its stretch of the curves along as curves of its own, because a slot has no place in the song.
+<lanes.carry> decides whether curves of the track go along when clips are moved, copied, split or deleted. Without it they stay where they are in the song. Each lane can have a [page.lane-rules|rule of its own] instead. A clip that goes to the launcher takes its stretch of the curves along as curves of its own, because a slot has no place in the song.
 Devices keep their curves when you move them to another place in their track, into a container or out of it. A copy of a device, and a preset, begin without curves.
 ## Moved by hand
 If you move a setting that has a curve, it stays where you put it, and its lane says so. <lanes.back> hands this one back to its curve, <lanes.back-track> those of the track, and <lanes.back-all> all of them.
@@ -82,8 +82,49 @@ A lane of a [page.rest|deactivated] device or track is drawn as resting. Its cur
 ! lanes.mark lanes.mark-* lanes.earlier* lanes.later* lanes.copy lanes.cut lanes.paste lanes.duplicate lanes.repeat lanes.grow lanes.shrink lanes.anchor lanes.tilt-* lanes.longer lanes.shorter lanes.reverse lanes.mirror lanes.thin
 ## Tools
 ! lanes.tool lanes.tool-* lanes.use lanes.wave lanes.wave-back lanes.period-* lanes.depth-* lanes.seed lanes.seed-back lanes.looser lanes.closer
+A point can have a [page.random-ranges|random range], and land somewhere else each time.
 ## The lane itself
 ! lanes.up lanes.lower-lane lanes.leave lanes.help lanes.device lanes.taller lanes.down lanes.fold lanes.move-* lanes.remove
+
+# page.lane-rules
+title: Lanes when clips move
+see: page.lanes, page.automation-clips, page.clips, page.tools
+What the automation curve of a lane does when clips or time are moved. The button with an arrow, a pin or a lock at the head of a lane shows it, and changes it; so does <lanes.rule>. The button is bright if the lane has a rule of its own. Without one the lane does what <lanes.carry> says for the whole project.
+- <lanes.rule-follow>: the curve belongs to the clips above it. It is moved, copied, deleted, cropped, turned around, stretched and split with them.
+- <lanes.rule-stay>: the curve belongs to the song. It stays when clips are moved, and goes along only when time is put in, deleted, repeated or pasted.
+- <lanes.rule-lock>: no edit of clips and none of time changes the curve. When such an edit would have, the line at the bottom names the lane as locked.
+- <lanes.rule-project>: the lane has no rule of its own any more.
+Drawing, recording and erasing in the lane itself works with every rule. A change of tempo leaves every curve on its beats, and the tempo itself always goes with time.
+## Clips that go to another track
+A curve lands in the lane of the same setting there. If that lane has a rule of its own, it takes the curve only if it follows clips. If it has none, it takes the curve if the project wants that, or if the lane that the curve comes from follows clips by its own rule. What does not land stays where it was, and the line at the bottom says so.
+## Lanes of a folder
+A folder has no clips, but its row shows blocks: stretches of time that clips of its tracks fill. If its lane follows clips, a block carries what the lane has over it. That is an automation curve or [page.automation-clips|automation clips] for the fader, the pan or a device of the folder’s bus. It goes along when every clip of the block is moved, copied, deleted, cropped or split, and lands at the bus of the folder that the clips go to. One clip out of several leaves it where it is.
+Turning clips around, sliding what is in them, stretching them and giving them more rounds counts for the folder as well if all clips of the block begin and end together. For stretching it is enough that they begin together.
+<lanes.carry> is about tracks alone, so a lane of a folder follows clips only by a rule of its own.
+The lanes of a folder and those of its tracks do not get in each other’s way. The tracks come first, each with its own lanes, and the folder’s bus then changes the sum of them: two faders at half make a quarter.
+## New lanes
+“New lanes” under Playing in the settings chooses the rule that a lane begins with when you open it for a setting without a curve.
+! lanes.rule lanes.rule-*
+
+# page.random-ranges
+title: Random ranges of points
+see: page.lanes, page.automation, page.expression, page.groove, panel.inspector
+A point of an automation curve can have a range. Each time the song passes it, the point lands somewhere inside that range, and the lines to both sides follow. A band around the curve shows where it may be. The points of [page.expression|curves in notes] can have ranges as well: every note that plays throws them once, when it begins.
+What comes out is decided by numbers that the project keeps. So an export sounds like playback, and so does the next export. Going back to a place in the song plays the same values again.
+## Setting one
+- <lanes.range-wider> and <lanes.range-narrower> change the range of the selected points, or of all points in marked time. <lanes.range-type> takes a number, in percent of the whole setting. “Random” above the lane does the same: a click makes the range wider, a right-click narrower.
+- Hold Ctrl and Alt and drag up or down from a point. The ends of the range of a selected point can be dragged without them.
+- Under “Points” the [panel.inspector|inspector] has the range of all selected points. A number there is for each of them.
+- On the [page.automation|automation page] “Range” does it, or <automation.range-wider> and <automation.range-narrower>.
+- In the piano roll it works in the same way on the chosen points of the expression lane, with <notes.range-wider> and <notes.range-narrower>.
+A range never leads out of the setting: a value beyond its ends stops there. For a setting with steps, one step is the least that makes a difference.
+## New dice
+<lanes.range-dice>, <automation.range-dice> and <notes.range-dice> throw the points again: the ranges stay, and other values come out from then on. <lanes.dice-song> does it for every range in the song. Each of them can be undone.
+## What counts as another pass
+Every round of a clip that loops, of an automation clip that repeats, of a loop in the arrangement and of a clip in the launcher has values of its own. So has every launch. When playback starts or jumps, counting starts over. A copy of a point sounds like the first one until it gets new dice.
+## Where there are none
+The tempo has no ranges, because the length of the song would change with it. Drawn curves in modulators and modules have none either: they are a shape that many notes read at their own speeds, and random modulators do this better. Event curves have none.
+! lanes.range-* lanes.dice-song automation.range-* notes.range-*
 
 # page.events
 title: Events in an audio clip
@@ -128,6 +169,7 @@ title: Folders of tracks
 see: panel.track-head, page.buses, page.mixer
 A folder holds tracks, or other folders, and shows them as one row when it is folded. It keeps a large project in order, and it can have a bus of its own.
 With a bus, every track in the folder plays through it. The folder then has a fader, a pan, mute, solo and devices of its own, which act on all of its tracks at once. Without a bus it is only a heading.
+The bus has [page.lanes|automation lanes] below the row of the folder. They can hold [page.automation-clips|automation clips], and go along with the clips of the folder if their [page.lane-rules|rule] is to follow them.
 Select some tracks and press <track.group> to put them into a new folder. Drag a track into a folder or out of it. Double-click a folder to fold it. Removing a folder keeps its tracks; deleting it deletes them too. A project can have up to 128 folders.
 ! track.group track.ungroup track.folder-bus track.fold track.fold-all
 
@@ -205,6 +247,7 @@ Drag a bar up or down. Drag across several bars to draw a ramp, or by hand with 
 title: Expression lanes
 see: page.piano, page.note-detail, page.track-midi, page.modulation
 Curves for single notes: pitch, pressure, timbre, gain and pan, from the beginning of a note to its end. Two notes of a chord can bend in different directions.
+A point can have a [page.random-ranges|random range], so that no two notes are quite alike.
 Select notes, then choose a lane with <notes.lane-next>. Draw in the lane, drag its points, Ctrl+drag to choose several, and right-click to remove one. Keyboards that send expression for every note record these curves by themselves.
 Pressure and timbre do nothing until the instrument or a modulator uses them.
 ! notes.lane-* notes.point-* notes.curve-* notes.pitch-*
@@ -276,9 +319,13 @@ The loop length is the number of passes after which the pattern of played and sk
 
 # page.groove
 title: Groove
-see: page.operators, page.note-tools, page.time
+see: page.operators, page.note-tools, page.time, page.automation, page.random-ranges
 Shuffle and accents for the whole project. Notes are played later or louder than they are written, and the notes in the piano roll stay straight.
 The amount says how late every second step lands, and “Step” how large the steps are. Accents raise single steps in regular distances. A track or a clip can stay out of the groove.
+## Along the song
+The two amounts, both step sizes and the phase of the accents are settings of the song with automation lanes. Give one of them the focus and press <go.automate>, or choose it among the lanes of the master. While an automation curve moves one, the page shows where it is now, and the guide lines in the piano roll follow.
+Notes move in pairs of steps, so a new amount counts from the next pair on and a new size from the next half bar on. A change that lies on a beat is heard with the note on that beat. Accents change at once.
+Everything that follows the groove follows its automation curves: clips, launched clips, note effects, exported notes, and a [page.modulation|swing LFO] that goes along with the song. Tracks and clips that stay out still do. Modulators cannot move these settings, because where a note lies has to be known before they run.
 
 # page.takes
 title: Takes page
@@ -334,6 +381,7 @@ One automation curve on a large graph. A track, a clip and a bus can each have c
 A curve inside a clip moves, repeats and splits with the clip. If the clip loops, the curve is drawn in every round and has its points in the first.
 Click the graph to add a point, and drag it. Shift+drag selects several points, Alt+drag between two points bends the line, and a right click removes a point. To begin from a knob, Alt+click it, or press <go.automate> while it has the focus.
 “Mode” decides what happens when you turn a control during playback. Read only plays the curve. Touch writes while you hold the control. Latch goes on writing until playback stops. Write replaces the curve from the moment playback starts. “Shape” sets how a line goes from one point to the next.
+“Range” lets the selected points land somewhere else each time, and “New dice” throws them again. More is under [page.random-ranges|random ranges].
 “Kind” goes between the curve of the value itself and the [page.relative|relative ones], and “Flatten” makes one curve of them. A curve of a clip has a kind as well.
 ! go.automation go.automate
 ! automation.*

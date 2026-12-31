@@ -37,6 +37,10 @@ pub enum Way {
     Scale(i8),
     /// Show a larger or smaller range of pitch.
     Span(i8),
+    /// Wider or narrower random ranges for the chosen points, none with 0, and
+    /// new dice for them.
+    Range(i8),
+    Dice,
 }
 impl Way {
     pub fn held(self) -> bool {
@@ -52,17 +56,25 @@ impl Way {
 }
 
 /// A point by its note and time. Points of a draft go by their new time.
-type Spot = (usize, u16);
+pub(super) type Spot = (usize, u16);
 /// The curve of one note while it is being changed.
 struct Draft {
     note: usize,
     points: Vec<Point>,
+    /// Random ranges by the time of their points.
+    wide: Vec<(u16, i16)>,
+}
+fn wide_before(d: Option<&Draft>) -> bool {
+    d.is_some_and(|d| !d.wide.is_empty())
 }
 enum Hold {
     /// Points carried by the one at the pointer.
     Move { at: Spot, value: i16 },
     /// A line drawn by hand, up to the last place.
     Draw { last: (f64, i16) },
+    /// The random range of the chosen points, by its upper end or its lower
+    /// one, from this value on.
+    Range { up: bool, value: i32 },
     /// A frame around points, from one corner to the other, added to these.
     Frame {
         from: (f32, f32),
@@ -93,6 +105,10 @@ pub struct Feel {
 impl Feel {
     pub fn holding(&self) -> bool {
         self.hold.is_some()
+    }
+    pub(super) fn drafted(&self, note: usize) -> Option<&[(u16, i16)]> {
+        let d = self.draft.iter().find(|d| d.note == note);
+        d.map(|d| &d.wide[..])
     }
     /// Corners of the frame that is being drawn, in pixels.
     pub fn frame(&self) -> Option<[(f32, f32); 2]> {
@@ -225,11 +241,18 @@ impl Roll {
         for i in notes {
             if !self.feel.draft.iter().any(|d| d.note == i) {
                 let points = self.feel_curve(i);
+                let wide = points.iter().map(|p| (p.0, self.feel_wide(i, p.0)));
+                let wide: Vec<_> = wide.filter(|w| w.1 > 0).collect();
                 self.feel.before.push(Draft {
                     note: i,
                     points: points.clone(),
+                    wide: wide.clone(),
                 });
-                self.feel.draft.push(Draft { note: i, points });
+                self.feel.draft.push(Draft {
+                    note: i,
+                    points,
+                    wide,
+                });
             }
         }
     }
@@ -249,7 +272,23 @@ impl Roll {
             };
             self.only(i);
         }
-        if let Some(spot) = self.feel_near(&area, grid, x, y) {
+        let near = self.feel_near(&area, grid, x, y);
+        let both = self.mods.ctrl && self.mods.alt;
+        let cap = self.feel_cap(&area, grid, x, y);
+        let cap = cap.filter(|_| !self.mods.add() && !self.mods.alt);
+        if let Some(up) = cap.or(near.filter(|_| both).map(|_| true)) {
+            if let (None, Some(spot)) = (cap, near) {
+                if !self.feel.chosen.contains(&spot) {
+                    self.feel.chosen = vec![spot];
+                }
+            }
+            let value = self.feel_level(&area, y);
+            let notes: Vec<_> = self.feel.chosen.iter().map(|s| s.0).collect();
+            self.feel_take(notes);
+            self.feel.hold = Some(Hold::Range { up, value });
+            return;
+        }
+        if let Some(spot) = near {
             let on = self.feel.chosen.contains(&spot);
             if self.mods.add() && on {
                 self.feel.chosen.retain(|s| *s != spot);
@@ -377,6 +416,22 @@ impl Roll {
                 self.feel_move(tick - start, value as i32 - from as i32);
                 self.feel.hold = Some(Hold::Move { at, value: from });
             }
+            Some(Hold::Range { up, value }) => {
+                let by = self.feel_level(&area, y) - value;
+                let by = if up { by } else { -by };
+                let most = self.feel.lane.map_or(0, |l| i32::from(l.widest()));
+                let chosen = &self.feel.chosen;
+                for (d, old) in self.feel.draft.iter_mut().zip(&self.feel.before) {
+                    d.wide = old.points.iter().map(|p| {
+                        let had = old.wide.iter().find(|w| w.0 == p.0).map_or(0, |w| w.1);
+                        let to = (i32::from(had) + by).clamp(0, most) as i16;
+                        let on = chosen.contains(&(d.note, p.0));
+                        (p.0, if on { to } else { had })
+                    }).collect();
+                }
+                self.feel.moved = true;
+                self.feel.hold = Some(Hold::Range { up, value });
+            }
             Some(Hold::Frame { from, keep, .. }) => {
                 let f = self.frame(grid);
                 let (l, r) = (from.0.min(x), from.0.max(x));
@@ -432,6 +487,11 @@ impl Roll {
                 most = most.min(high.saturating_sub(p.0 as i32));
             }
             let shift = shift.clamp(least.min(0), most.max(0));
+            let along = |w: &(u16, i16)| match mine(w.0) {
+                true => ((w.0 as i32 + shift) as u16, w.1),
+                false => *w,
+            };
+            d.wide = old.wide.iter().map(along).collect();
             d.points = old
                 .points
                 .iter()
@@ -460,7 +520,9 @@ impl Roll {
         let mut notes = self.notes.clone();
         for d in &self.feel.draft {
             let old = self.notes[d.note].expression.points(lane);
-            if old == d.points {
+            let before = self.feel.before.iter().find(|b| b.note == d.note);
+            let wide = before.is_some_and(|b| b.wide != d.wide);
+            if old == d.points && !wide {
                 continue;
             }
             let points = match hold {
@@ -470,10 +532,19 @@ impl Roll {
                 }
                 _ => d.points.clone(),
             };
-            notes[d.note].expression.draw(lane, points);
+            let wide = |t: u16| d.wide.iter().find(|w| w.0 == t).map_or(0, |w| w.1);
+            let ranged = points.iter().map(|p| (*p, wide(p.0))).collect();
+            let e = &mut notes[d.note].expression;
+            e.draw(lane, points);
+            if d.wide.iter().any(|w| w.1 > 0) || wide_before(before) {
+                e.curves = e.curves.with_ranges(lane, ranged);
+            }
         }
         let changed = notes.iter().zip(&self.notes).filter(|(a, b)| a != b);
-        let label = format!("{} drawn for {}", lane.name(), plural(changed.count()));
+        let label = match hold {
+            Hold::Range { .. } => "Random range".into(),
+            _ => format!("{} drawn for {}", lane.name(), plural(changed.count())),
+        };
         let kept = |s: &Spot| {
             let points = notes[s.0].expression.curves.points(lane);
             points.is_some_and(|p| p.iter().any(|p| p.0 == s.1))
@@ -495,6 +566,41 @@ impl Roll {
             self.feel.forget();
         }
         was
+    }
+    /// The value at a height of the lane, without the grid.
+    fn feel_level(&self, area: &Area, y: f32) -> i32 {
+        let (low, high) = self.feel_range();
+        let share = (area.y + area.h - 3. - y) / (area.h - 6.).max(1.);
+        (low as f32 + share * (high - low) as f32).round() as i32
+    }
+    /// Whether the end of a range of a chosen point is there, and which.
+    fn feel_cap(&self, area: &Area, grid: Area, x: f32, y: f32) -> Option<bool> {
+        let f = self.frame(grid);
+        let mut best: Option<(f32, bool)> = None;
+        for (i, t) in self.feel_picks() {
+            let (wide, points) = (self.feel_wide(i, t), self.feel_curve(i));
+            let Some(p) = points.iter().find(|p| p.0 == t).filter(|_| wide > 0) else {
+                continue;
+            };
+            let own = (self.feel_y(area, p.1) - y).abs();
+            for up in [true, false] {
+                let to = if up { wide } else { -wide };
+                let dx = (f.x(self.feel_tick(i, t)) - x).abs();
+                let dy = (self.feel_y(area, p.1.saturating_add(to)) - y).abs();
+                if dx.max(dy) <= NEAR && dy < own && best.is_none_or(|b| dy < b.0) {
+                    best = Some((dy, up));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+    /// The chosen points of the shown notes that are still there.
+    pub(super) fn feel_picks(&self) -> Vec<Spot> {
+        let shown = self.feel_notes();
+        let there = |s: &&Spot| {
+            shown.contains(&s.0) && self.feel_curve(s.0).iter().any(|p| p.0 == s.1)
+        };
+        self.feel.chosen.iter().filter(there).copied().collect()
     }
     /// Remove the point under the pointer.
     pub fn feel_erase(&mut self, area: Area, grid: Area, x: f32, y: f32) -> Option<Edit> {
@@ -533,6 +639,8 @@ impl Roll {
         let points = || shown.iter().any(|&i| !self.feel_curve(i).is_empty());
         match way {
             Way::Add | Way::Clear => None,
+            Way::Range(_) => self.feel_range_refusal(false),
+            Way::Dice => self.feel_range_refusal(true),
             Way::Remove => {
                 let chosen = self.feel.chosen.iter().any(|s| shown.contains(&s.0));
                 (!chosen).then_some("Choose a point first")
@@ -678,6 +786,7 @@ impl Roll {
                 self.feel.moved = true;
                 Ok(None)
             }
+            Way::Range(_) | Way::Dice => self.feel_range_key(way),
             Way::Lane(_) | Way::Span(_) => Ok(None),
         }
     }
@@ -722,8 +831,12 @@ impl Roll {
         let points = self.feel_curve(i);
         let p = points.iter().find(|p| p.0 == t)?;
         let share = t as f32 / LIFE as f32 * 100.;
+        let wide = match self.feel_wide(i, t) {
+            0 => String::new(),
+            s => format!(" {}", super::super::dice::show_note(lane, s)),
+        };
         Some(format!(
-            "{} {} at {share:.0}%   •   {} chosen",
+            "{} {}{wide} at {share:.0}%   •   {} chosen",
             lane.name(),
             lane.show(p.1),
             self.feel.chosen.len()

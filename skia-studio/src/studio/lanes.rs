@@ -30,6 +30,8 @@ mod clips_tests;
 #[cfg(test)]
 #[path = "lanes/draw_tests.rs"]
 mod draw_tests;
+#[path = "lanes/dice.rs"]
+pub mod dice;
 #[path = "lanes/edit.rs"]
 mod edit;
 #[path = "lanes/fingers.rs"]
@@ -42,6 +44,8 @@ mod kinds;
 mod pointer;
 #[path = "lanes/points.rs"]
 mod points;
+#[path = "lanes/rules.rs"]
+mod rules;
 #[cfg(test)]
 #[path = "lanes/tests.rs"]
 mod tests;
@@ -133,7 +137,11 @@ pub enum Do {
     Mirror,
     Thin,
     Again,
+    /// Random ranges of the selected points, and new dice for them.
+    Range,
+    Dice,
     Follow,
+    Rule,
     /// Something about automation clips.
     Block(blocks::Deed),
 }
@@ -162,6 +170,8 @@ pub enum Part {
     Into(u16),
     /// The lane is about automation clips, or about points.
     Blocks(u16),
+    /// What the lane does when clips or time are moved.
+    Rule(u16),
     Edge(u16),
     Graph(u16),
     /// The list of settings.
@@ -288,6 +298,8 @@ pub struct Lanes {
     quiet: Vec<(Owner, Param)>,
     /// Curves that could not go along with clips in the last edit.
     left: Vec<String>,
+    /// Those that are locked and stayed for that.
+    pub(super) kept: Vec<String>,
     /// A typed value that only the plug-in of its lane understands.
     asked: Option<typed::Asked>,
 }
@@ -328,6 +340,7 @@ impl Default for Lanes {
             step: None,
             quiet: vec![],
             left: vec![],
+            kept: vec![],
             asked: None,
         }
     }
@@ -872,6 +885,7 @@ impl Studio {
                 Some(())
             })?;
         } else {
+            let rule = self.lane_new_rule(owner, &param);
             self.strand_mark("Show an automation lane", |s| {
                 if let Owner::Track(i) = owner {
                     // What it is in has to be open too.
@@ -881,7 +895,7 @@ impl Studio {
                     }
                 }
                 auto::settle(s, owner, &param);
-                s.with_shelf(owner, |f| f.open(&param))
+                s.with_shelf(owner, |f| f.open_with(&param, rule))
             })?;
             if let Owner::Track(i) = owner {
                 let hidden = |l: &Line| l.row != Row::Track(i);
@@ -951,7 +965,13 @@ impl Studio {
             None if now.is_some() => None,
             None => drawn().or(Some(Param::Volume)),
         };
-        self.strand_shelf("Curve over the clips", owner, |f| f.cover = want.clone())?;
+        let rule = want.as_ref().and_then(|p| self.lane_new_rule(owner, p));
+        self.strand_shelf("Curve over the clips", owner, |f| {
+            if let (Some(p), Some(rule)) = (&want, rule) {
+                f.set_rule(p, Some(rule));
+            }
+            f.cover = want.clone();
+        })?;
         match want {
             Some(param) => {
                 let name = self.strand_name(owner, &param);
@@ -988,46 +1008,61 @@ impl Studio {
         if !left.is_empty() {
             self.arrange.strands.left = left;
         }
+        let kept = std::mem::take(&mut self.now.session.strands.kept);
+        if !kept.is_empty() {
+            self.arrange.strands.kept = kept;
+        }
     }
     /// Say so, behind what the edit has to say itself.
     pub(super) fn strand_say_left(&mut self) {
         let left = std::mem::take(&mut self.arrange.strands.left);
-        let more = match &left[..] {
-            [] => return,
-            [one] => one.clone(),
-            [one, two] => format!("{one} and {two}"),
-            [one, rest @ ..] => format!("{one} and {} more curves", rest.len()),
-        };
-        self.status = format!("{}   •   Stayed in its lane: {more}", self.status);
+        let kept = std::mem::take(&mut self.arrange.strands.kept);
+        for (what, names) in [("Stayed in its lane", left), ("Locked", kept)] {
+            if !names.is_empty() {
+                let names = rules::some_names(&names);
+                self.status = format!("{}   •   {what}: {names}", self.status);
+            }
+        }
     }
-    fn strand_went(&mut self, (i, from, to): (usize, u64, u64), now: Option<u64>, copy: bool) {
-        let went = session::lanes::Went {
-            track: i,
-            from,
-            to,
-            now: now.map(|at| (i, at)),
-            copy,
-        };
-        if let Err(e) = self.now.session.carry_curves(&[went]) {
+    fn strand_went(&mut self, all: &[session::lanes::Went]) {
+        if let Err(e) = self.now.session.carry_curves(all) {
             self.status = format!("{e:#}");
         }
     }
     /// The one selected clip was split, duplicated or deleted.
     pub(super) fn strand_clip(&mut self, a: Action, (i, j): (usize, usize), base: &Revision) {
-        if !self.now.session.strands.follow {
+        if !self.now.session.any_along() {
             return;
         }
         let clip = base.session.tracks.get(i).and_then(|t| t.lane.clips.get(j));
         let (Some(c), Some(time)) = (clip, base.session.heard_time((i, j))) else {
             return;
         };
+        // A clip may be all that a folder has there.
+        let blocks = base.session.whole_blocks(&[(i, j)]);
+        let (owner, from, to) = (Owner::Track(i), time.1, time.2);
+        let went = |now: Option<u64>, copy| -> Vec<_> {
+            let own = session::lanes::Went {
+                owner,
+                from,
+                to,
+                now: now.map(|at| (owner, at)),
+                copy,
+            };
+            let folders = blocks.iter().map(|b| b.went(now, copy));
+            [own].into_iter().chain(folders).collect()
+        };
         match a {
-            Action::Duplicate => self.strand_went(time, Some(c.end()), true),
-            Action::Delete => self.strand_went(time, None, false),
+            Action::Duplicate => self.strand_went(&went(Some(c.end()), true)),
+            Action::Delete => self.strand_went(&went(None, false)),
             Action::Split => {
                 let at = self.cursor;
-                if let Err(e) = self.now.session.cut_curves(i, at) {
-                    self.status = format!("{e:#}");
+                let cut = blocks.iter().filter(|b| b.span.0 < at && at < b.span.1);
+                let owners: Vec<_> = cut.map(|b| b.owner()).chain([owner]).collect();
+                for owner in owners {
+                    if let Err(e) = self.now.session.cut_curves(owner, at) {
+                        self.status = format!("{e:#}");
+                    }
                 }
             }
             _ => {}
@@ -1205,8 +1240,14 @@ impl Studio {
             let now = &self.arrange.strands.quiet;
             let gone = old.iter().filter(|x| !now.contains(x));
             let new = now.iter().filter(|x| !old.contains(x));
+            let mut notes = false;
             for (owner, param) in gone.chain(new) {
                 play.curve(&self.now.session, *owner, param);
+                notes |= matches!(param.base(), Param::Groove(_));
+            }
+            if notes {
+                // Notes have to be made anew before they lie elsewhere.
+                self.rebuild_soon();
             }
         }
     }
@@ -1277,6 +1318,7 @@ impl Studio {
             (Owner::PROJECT, Param::Tempo) => self.action(Action::Tab(Tab::Tools(8)))?,
             (_, Param::Crossfade | Param::CueLevel | Param::CueMix) => self.open_cue()?,
             (_, Param::Trim(_)) => self.stems_show(true)?,
+            (Owner::PROJECT, Param::Groove(b)) => self.groove_show(*b)?,
             (Owner::PROJECT, Param::Global(_)) => self.perform(commands::index("go.modulators"))?,
             _ => self.action(Action::Tab(Tab::Mixer))?,
         }

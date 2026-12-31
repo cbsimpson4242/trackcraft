@@ -193,14 +193,19 @@ fn every_control_takes_focus_and_both_directions() -> Result<()> {
         ..graph()
     };
     for (c, d) in CONTROLS.into_iter().flat_map(|c| [(c, 1), (c, -1)]) {
+        if matches!(c, Control::Range | Control::Dice) {
+            // A range belongs to the selected points.
+            keys(&mut a, &[Key::All])?;
+        }
         a.hits = vec![part(c)];
         let r = if d > 0 {
             a.press(5., 5.)
         } else {
             a.adjust_at(5., 5., d)
         };
-        // Only learning needs something that is not here.
-        assert!(r.is_ok() || c == Control::Learn, "{c:?} {d}: {r:?}");
+        // Only learning and new dice need something that is not here.
+        let lacks = matches!(c, Control::Learn | Control::Dice);
+        assert!(r.is_ok() || lacks, "{c:?} {d}: {r:?}");
         a.release()?;
         a.curve_refresh();
         a.envelope.finder = None;
@@ -377,7 +382,14 @@ fn note_effect_pages_do_not_pass_for_instrument_settings() -> Result<()> {
     let mut a = app()?;
     a.midi_tool(0, 1)?;
     a.tab = Tab::Tools(3);
-    let tones = |a: &Studio| (0..20).filter(|i| a.parameter(Tool(*i)).is_some()).count();
+    let tones = |a: &Studio| {
+        let all = (0..20).filter_map(|i| a.parameter(Tool(i)));
+        // The groove page has settings of the song.
+        let song = |x: &(Owner, Param)| matches!(x, (Owner::PROJECT, Param::Groove(_)));
+        let (own, others): (Vec<_>, Vec<_>) = all.partition(song);
+        assert_eq!(own.len(), 5 * usize::from(a.groove_param(4).is_some()));
+        others.len()
+    };
     assert_eq!(tones(&a), 2);
     // These pages have controls of their own in the same places.
     for i in 16..20 {
@@ -521,6 +533,64 @@ fn latch_takes_controls_of_any_page_and_is_heard_at_once() -> Result<()> {
         .tracks
         .iter()
         .all(|t| t.lane.curves.is_empty()));
+    Ok(())
+}
+
+#[test]
+fn the_groove_of_the_song_is_written_shown_and_found() -> Result<()> {
+    use crate::audio::automation::lilt::Beat;
+    let shuffle = Param::Groove(Beat::Shuffle);
+    let (mut a, mut l) = playing(false)?;
+    // The first edit of a song also moves its notes into clips.
+    a.now.session.use_phrases_everywhere()?;
+    a.now.session.play.groove.on = true;
+    a.rebuild()?;
+    a.envelope.mode = 2;
+    a.open_notefx(crate::studio::midi::notefx::Page::Groove)?;
+    run(&mut a, &mut l, 8000)?;
+    a.refresh_tools(900.);
+    // Every setting that has a lane is found from its control, and leads back.
+    for (i, b) in [(4, Beat::Shuffle), (5, Beat::Step), (8, Beat::Accent), (9, Beat::Every), (10, Beat::Phase)] {
+        assert_eq!(a.parameter(Tool(i)), Some((Owner::PROJECT, Param::Groove(b))));
+        assert!(auto::list(&a.now.session, Owner::PROJECT).contains(&Param::Groove(b)));
+    }
+    let rest = a.now.session.play.groove;
+    for _ in 0..3 {
+        a.adjust(4, 1)?;
+        run(&mut a, &mut l, 2400)?;
+    }
+    assert_eq!(a.now.session.play.groove, rest, "the knob stays, its curve moves");
+    let curve = lane(&a, Owner::PROJECT, &shuffle);
+    // Three clicks, and behind them the value that was there before.
+    let top = curve.iter().rev().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
+    assert!(top.value > curve[0].value && curve.last().unwrap().value == curve[0].value, "{curve:?}");
+    assert_eq!(a.undo.len(), 1);
+    drop(l);
+    a.pause()?;
+    // The page shows where the curve has it, and the piano roll leans on that.
+    a.cursor = top.at;
+    let shown = a.midi_tools()[4].value.clone();
+    assert!(shown.ends_with("% now"), "{shown}");
+    a.roll_sync();
+    assert!(a.midi.roll.groove.is_some());
+    a.strand_show(Owner::PROJECT, shuffle.clone())?;
+    a.strand_device(Owner::PROJECT, &shuffle)?;
+    assert_eq!((a.tab, a.panel.focus), (Tab::Tools(3), Some(4)));
+    // The lane that was opened, and then what was written.
+    a.action(Undo)?;
+    a.action(Undo)?;
+    assert!(auto::points(&a.now.session, Owner::PROJECT, &shuffle).is_none_or(|p| p.is_empty()));
+    assert!(!a.midi_tools()[4].value.contains("now"));
+    // By hand, with nothing written, each move is one step.
+    a.envelope.mode = 0;
+    a.refresh_tools(900.);
+    for i in [4, 5, 8, 9, 10] {
+        let (was, steps) = (a.now.session.play.groove, a.undo.len());
+        a.adjust(i, 1)?;
+        assert_ne!(a.now.session.play.groove, was, "{i}");
+        a.action(Undo)?;
+        assert_eq!((a.now.session.play.groove, a.undo.len()), (was, steps));
+    }
     Ok(())
 }
 
@@ -885,3 +955,6 @@ fn an_s_is_one_of_the_shapes_to_choose() -> Result<()> {
     assert_eq!(first, Shape::Smooth(0.5, 0., 1.));
     Ok(())
 }
+
+#[path = "dice_tests.rs"]
+mod dice_tests;

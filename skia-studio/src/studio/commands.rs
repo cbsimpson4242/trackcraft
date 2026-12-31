@@ -1596,6 +1596,11 @@ fn notes(r: &mut Rows) {
     r.add("notes.pitch-wider", &["Y"], "Wider pitch lane", "Show a larger range of pitch in the expression lane", w(Way::Span(1)));
     r.add("notes.pitch-closer", &["Shift+Y"], "Closer pitch lane", "Show a smaller range of pitch in the expression lane", w(Way::Span(-1)));
 
+    r.add("notes.range-wider", &[], "Wider random range of points", "Let the chosen points of the expression lane land further from their values, anew for every note that plays", w(Way::Range(1)));
+    r.add("notes.range-narrower", &[], "Narrower random range of points", "Keep the chosen points closer to their values", w(Way::Range(-1)));
+    r.add("notes.range-none", &[], "No random range for points", "Let the chosen points land on their values again", w(Way::Range(0)));
+    r.add("notes.range-dice", &[], "New dice for the points of notes", "Throw the ranges in this expression lane anew for the selected notes", w(Way::Dice));
+
     r.section("Notes: tools and view", here, 0);
     r.add("notes.grid-coarser", &["["], "Coarser note grid", "Use longer grid steps", N(Note::Grid(-1))).loose(SHIFT);
     r.add("notes.grid-finer", &["]"], "Finer note grid", "Use shorter grid steps", N(Note::Grid(1))).loose(SHIFT);
@@ -1832,6 +1837,9 @@ fn curve(r: &mut Rows) {
     r.add("automation.shorter", &["Alt+Left"], "Squeeze points in time", "Move the selected points together, towards the first one", C(Curves::Stretch(-1))).loose(SHIFT);
     r.add("automation.bend-up", &["Alt+Up"], "Bend curve one way", "Bend the lines after the selected points", C(Curves::Bend(1))).loose(SHIFT);
     r.add("automation.bend-down", &["Alt+Down"], "Bend curve the other way", "Bend the lines after the selected points the other way", C(Curves::Bend(-1))).loose(SHIFT);
+    r.add("automation.range-wider", &["Y"], "Wider random ranges", "Let the selected points land further from their values, each time they are played", C(Curves::Range(1)));
+    r.add("automation.range-narrower", &["Shift+Y"], "Narrower random ranges", "Keep the selected points closer to their values, down to no range at all", C(Curves::Range(-1)));
+    r.add("automation.range-dice", &["E"], "New dice for points", "Throw the selected points anew inside their ranges, or the whole curve", C(Curves::Dice));
     r.add("automation.copy", &["Ctrl+C"], "Copy points", "Copy the selected points", C(Curves::Copy));
     r.add("automation.cut", &["Ctrl+X"], "Cut points", "Copy the selected points and delete them", C(Curves::Cut));
     r.add("automation.paste", &["Ctrl+V"], "Paste points", "Put the copied points at the playhead", C(Curves::Paste));

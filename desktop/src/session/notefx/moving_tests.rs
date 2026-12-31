@@ -46,6 +46,15 @@ const SPAN: Span = Span {
         lap: 0,
         from: 0,
     },
+    pass: 0,
+    spot: Spot {
+        song: Song {
+            at: 0,
+            lap: 0,
+            from: 0,
+        },
+        ahead: 0,
+    },
 };
 /// All that is heard in steps of so many frames, told to stop at `close`.
 fn heard(plan: &Plan, step: u64, close: Option<u64>, look: Option<Look>) -> Vec<Cue> {

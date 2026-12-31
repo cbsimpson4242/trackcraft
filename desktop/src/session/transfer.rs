@@ -20,6 +20,8 @@ pub struct Clips {
     pub len: u64,
     /// The curves above each of them, in the same order, if they go along.
     pub along: Vec<super::lanes::Bundle>,
+    /// The lanes of folders over blocks that are here whole.
+    pub blocks: Vec<super::lanes::groups::Lifted>,
 }
 /// Whole tracks, with their folders and what they are routed to.
 #[derive(Clone)]
@@ -97,6 +99,11 @@ impl Session {
         let mut sorted = clips.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
+        sorted.retain(|&(i, j)| {
+            let clip = self.tracks[i].lane.clips.get(j);
+            clip.is_some_and(|c| !c.is_blank())
+        });
+        let blocks = self.lift_blocks(&sorted, from);
         let first = sorted.first().map_or(0, |c| c.0);
         let mut lanes: Vec<(usize, Track, Vec<Clip>)> = vec![];
         let mut along = vec![];
@@ -106,10 +113,10 @@ impl Session {
                 continue;
             };
             let mut c = c.clone();
-            if self.strands.follow {
+            if self.any_along() {
                 // As long as it is heard, of which there is always some.
                 let end = self.heard_end(i, j).max(c.start + 1);
-                along.push(self.bundle(i, (c.start, end)));
+                along.push(self.bundle(Owner::Track(i), (c.start, end)));
             }
             c.start -= from;
             match lanes.last_mut().filter(|l| l.0 == i - first) {
@@ -121,6 +128,7 @@ impl Session {
             lanes,
             len: to - from,
             along,
+            blocks,
         })
     }
     /// Put clips at a frame, on `track` and the ones below it, whatever those
@@ -196,9 +204,10 @@ impl Session {
                 out.push((to, lane.clips.len() - 1));
             }
         }
-        if self.strands.follow {
+        if self.strands.follow || clips.along.iter().any(|b| b.insists()) {
             self.unpack_clips(&out, &clips.along)?;
         }
+        self.lay_blocks(&clips.blocks, &out, at)?;
         self.settle_kinds();
         Ok(out)
     }

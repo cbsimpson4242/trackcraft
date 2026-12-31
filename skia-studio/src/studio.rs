@@ -37,6 +37,8 @@ pub mod controls;
 pub mod cue;
 #[path = "studio/curves.rs"]
 pub mod curves;
+#[path = "studio/dice.rs"]
+pub mod dice;
 #[path = "studio/display_page.rs"]
 pub mod display_page;
 #[path = "studio/displays.rs"]

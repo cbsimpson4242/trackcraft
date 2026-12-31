@@ -996,5 +996,9 @@ fn a_hand_on_a_trim_writes_into_the_lane_of_the_trim_alone() -> Result<()> {
 mod blocks;
 #[path = "frame_tests.rs"]
 mod frames;
+#[path = "dice_tests.rs"]
+mod dice_tests;
+#[path = "rules_tests.rs"]
+mod rules_tests;
 #[path = "kinds_tests.rs"]
 mod kinds;

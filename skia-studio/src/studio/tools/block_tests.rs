@@ -306,6 +306,96 @@ fn lanes_of_the_tracks_go_along_with_their_blocks() -> Result<()> {
 }
 
 #[test]
+fn lanes_of_the_folder_hold_automation_clips_that_go_along() -> Result<()> {
+    use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+    use crate::session::lanes::rules::Rule;
+    let level = Param::Volume;
+    let mut a = stage()?;
+    let id = a.now.session.folders[0].id;
+    a.now.session.give_bus(id).ok();
+    let bus = Owner::Bus(a.now.session.folders[0].bus);
+    a.rebuild()?;
+    a.undo.clear();
+    // The lane of the folder is opened, made to follow, and gets an automation
+    // clip over the first block, all from the keyboard.
+    a.strand_show(bus, level.clone())?;
+    see(&mut a);
+    let place = || strands::Place::new(bus, level.clone());
+    a.strand_give(place());
+    a.strand_rule_here(Some(Rule::Follows))?;
+    assert!(a.status.contains("whole blocks"), "{}", a.status);
+    a.arrange.strands.mark = Some((0, BAR));
+    a.arrange.strands.marked = vec![(bus, level.clone())];
+    once(&mut a, "make", |a| a.perform(commands::index("blocks.make")))?;
+    let made = |a: &Studio| -> Vec<_> {
+        let all = a.now.session.blocks(bus, &level).iter();
+        all.map(|b| (b.at, b.end())).collect()
+    };
+    assert_eq!(made(&a), [(0, BAR)]);
+    let line = vec![Point::new(0, 0.2, Shape::Linear), Point::new(BAR - 1, 0.8, Shape::Linear)];
+    auto::store(&mut a.now.session, bus, &level, line)?;
+    a.arrange.strands.mark = None;
+    a.arrange.strands.focus = false;
+    a.arrange.focus = true;
+    a.rebuild()?;
+    let ready = a;
+    let open = || Studio::from_session(ready.now.session.clone(), "Blocks".into());
+    let fresh = || {
+        let mut a = open();
+        a.arrange.focus = true;
+        (a.start, a.span) = (0, 8 * BAR);
+        see(&mut a);
+        a
+    };
+    let mut a = fresh();
+    click(&mut a, block(0))?;
+    assert!(a.status.contains("with 1 lane of the folder"), "{}", a.status);
+    // By pointer and by keys, each as one step with the clips.
+    type Edit = fn(&mut Studio) -> Result<()>;
+    type Row<'a> = (&'a str, Edit, &'a [(u64, u64)]);
+    let edits: [Row; 6] = [
+        ("move", |a| pull(a, 0, 4 * BAR, ""), &[(4 * BAR, 5 * BAR)]),
+        ("copy", |a| pull(a, 0, 4 * BAR, "Ctrl"), &[(0, BAR), (4 * BAR, 5 * BAR)]),
+        ("cut", |a| {
+            a.tool_choose(Tool::Knife)?;
+            tap(a, "", 2 * BEAT, 0)
+        }, &[(0, BAR)]),
+        ("rub out", |a| {
+            a.tool_choose(Tool::Eraser)?;
+            tap(a, "", 1_000, 0)
+        }, &[]),
+        ("duplicate", |a| {
+            click(a, block(0))?;
+            a.perform(commands::index("edit.duplicate"))
+        }, &[(0, BAR), (BAR, 2 * BAR)]),
+        ("delete", |a| {
+            click(a, block(0))?;
+            a.perform(commands::index("edit.delete"))
+        }, &[]),
+    ];
+    for (what, edit, want) in edits {
+        let mut a = fresh();
+        once(&mut a, what, edit)?;
+        assert_eq!(made(&a), want, "{what}");
+        for size in SIZES {
+            look(&mut a, size);
+        }
+    }
+    // Marked time on both tracks means the lane as well, on one it does not.
+    for (lanes, want) in [(vec![KEYS, BASS], 1), (vec![KEYS], 0)] {
+        let mut a = fresh();
+        a.arrange.on = On::Time;
+        a.arrange.range = Some((0, BAR));
+        a.arrange.lanes = Some(lanes);
+        assert_eq!(a.curves_around().len(), want);
+        a.perform(commands::index("arrange.duplicate-time"))?;
+        let two = [(0, BAR), (BAR, 2 * BAR)];
+        assert_eq!(made(&a), two[..=want]);
+    }
+    Ok(())
+}
+
+#[test]
 fn time_that_is_marked_shows_on_the_row_of_a_folder_with_all_its_tracks() -> Result<()> {
     let mut a = stage()?;
     let h = find(&a, block(0));

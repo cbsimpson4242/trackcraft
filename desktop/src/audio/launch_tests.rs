@@ -870,6 +870,7 @@ mod latent;
 mod nodes;
 mod notes;
 mod patches;
+mod ranges;
 
 /// Along a tempo that changes a clip of the arrangement is bent, and it stands
 /// in for a slot until the track has its own. Slots are at the tempo of the

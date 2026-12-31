@@ -232,6 +232,8 @@ fn a_song_makes_up_for_notes_that_wait() {
             cycle: 0,
             straight: false,
             song: Song::default(),
+            pass: 0,
+            spot: Default::default(),
         });
         let mut out = vec![];
         let mut now = 0;

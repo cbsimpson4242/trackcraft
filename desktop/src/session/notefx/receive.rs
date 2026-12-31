@@ -235,6 +235,8 @@ impl Plan {
             cycle: 0,
             straight: true,
             song: Song::default(),
+            pass: 0,
+            spot: Spot::default(),
         };
         let first = timing.time(now.saturating_sub(zero));
         let chords = self.chords.iter();

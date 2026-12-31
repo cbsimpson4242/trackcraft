@@ -27,6 +27,7 @@ pub mod clips;
 #[allow(dead_code)] // Classic keeps these but has no controllers.
 pub mod control;
 pub mod decode;
+pub mod dice;
 pub mod edits;
 pub mod elastic;
 pub mod events;

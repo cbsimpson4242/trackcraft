@@ -206,6 +206,8 @@ fn span(song: Song, frames: u64) -> Span {
         cycle: 0,
         straight: false,
         song,
+        pass: 0,
+        spot: Default::default(),
     }
 }
 fn cues(mut pass: Pass, step: u64) -> Vec<Cue> {

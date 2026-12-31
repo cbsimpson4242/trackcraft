@@ -219,6 +219,7 @@ pub fn allowed(id: &str) -> bool {
         "spread.type",
         "lanes.device",
         "lanes.type",
+        "lanes.range-type",
         "events.name",
         "blocks.name",
         "range.repeat",

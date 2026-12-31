@@ -9,6 +9,7 @@ use std::path::Path;
 use tempfile::tempdir;
 
 mod depth;
+mod dice;
 mod blocks;
 mod carried;
 mod together;
@@ -16,6 +17,7 @@ mod devices;
 mod effects;
 mod joined;
 mod later;
+mod lilt;
 mod modulated;
 mod newer;
 mod offers;
@@ -265,7 +267,9 @@ fn turn(s: &mut Session, owner: Owner, p: &Param, v: f32) -> Result<()> {
 
 #[test]
 fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
-    let base = rich()?;
+    let mut base = rich()?;
+    // Shuffle and accents are heard only while they are on.
+    (base.play.groove.on, base.play.groove.accent) = (true, 60);
     let plain = render(&base)?;
     let mut silent = vec![];
     let mut count = 0;
@@ -303,7 +307,14 @@ fn a_flat_curve_sounds_like_the_control_it_stands_for() -> Result<()> {
             let v = read(&fixed, owner, &param).unwrap();
             let mut moving = base.clone();
             store(&mut moving, owner, &param, pts(&[(0, v, LINE)]))?;
-            let (a, b) = (render(&fixed)?, render(&moving)?);
+            // Another tempo leaves notes to be rendered anew, as every edit does.
+            for s in [&mut fixed, &mut moving] {
+                if s.stale_frames() > 0 {
+                    s.refit_audio()?;
+                }
+            }
+            let a = render(&fixed).with_context(|| format!("{what} set"))?;
+            let b = render(&moving).with_context(|| format!("{what} by a curve"))?;
             let error = apart(&a, &b);
             assert!(error < 2e-3, "{what}: {error}");
             let keyed = match owner {

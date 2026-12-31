@@ -2,7 +2,7 @@
 //! What a lane with blocks sounds like, and how a change of that finds its way
 //! back into them.
 use super::*;
-use auto::{cut, join};
+use auto::{cut, dice::Pass, join};
 
 /// The beats of the timeline from the left edge of a block on, in parts of a
 /// quarter note.
@@ -36,6 +36,9 @@ pub(super) struct Round {
     pub(super) content: f64,
     time: f64,
     pace: f64,
+    /// Which one it is, for the dice of its points.
+    pub number: u32,
+    pass: Pass,
 }
 impl Round {
     /// The content at a frame.
@@ -60,23 +63,25 @@ impl Block {
     /// Its content from left to right.
     pub(super) fn rounds(&self, rule: &Rule<'_>) -> Vec<Round> {
         let pace = self.speed();
-        let one = |content: f64, time: f64, end: Option<f64>| Round {
+        let one = |number: u32, content: f64, time: f64, end: Option<f64>| Round {
             from: rule.frame(time).max(self.at),
             to: end.map_or(self.end(), |t| rule.frame(t).min(self.end())),
             content,
             time,
             pace,
+            number: self.turn.saturating_add(number),
+            pass: Pass::round(self.turn.saturating_add(number) as u64),
         };
         let begin = self.offset as f64;
         let Some((a, b)) = self.cycle.filter(|c| self.offset < c.1) else {
-            return vec![one(begin, 0., None)];
+            return vec![one(0, begin, 0., None)];
         };
         let (first, long) = ((b as f64 - begin) / pace, (b - a) as f64 / pace);
-        let mut out = vec![one(begin, 0., Some(first))];
+        let mut out = vec![one(0, begin, 0., Some(first))];
         // Counted from the first one, so that no error adds up.
         for k in 0..MOST_POINTS {
             let time = first + k as f64 * long;
-            let next = one(a as f64, time, Some(time + long));
+            let next = one(k as u32 + 1, a as f64, time, Some(time + long));
             if next.from >= self.end() {
                 break;
             }
@@ -114,11 +119,14 @@ impl Block {
                 p.at -= BEFORE;
             }
             if let Some(p) = inner.first().copied().filter(|p| p.at > r.from) {
-                inner.insert(0, Point::new(r.from, p.value, Shape::Linear));
+                let (at, shape) = (r.from, Shape::Linear);
+                inner.insert(0, Point { at, shape, ..p });
             }
             if let Some(p) = inner.last().copied().filter(|p| p.at + 1 < r.to) {
-                inner.push(Point::new(r.to - 1, p.value, Shape::Linear));
+                let (at, shape) = (r.to - 1, Shape::Linear);
+                inner.push(Point { at, shape, ..p });
             }
+            auto::dice::on_pass(&mut inner, r.pass);
             join(&mut out, &inner);
             out.extend(inner);
         }
@@ -135,7 +143,7 @@ impl Block {
             let near = old.partition_point(|q| q.at < r.place(rule, p.at.max(r.from + 1) - 1));
             let known = old[near..].iter().take(3).find(same);
             let at = known.map_or_else(|| r.place(rule, p.at), |q| q.at);
-            inner.push(Point { at, ..*p });
+            inner.push(Point { at, ..p.on(r.pass.less()) });
         }
         auto::keep_last(&mut inner);
         let ends = (inner.first().map(|p| p.at), inner.last().map(|p| p.at));

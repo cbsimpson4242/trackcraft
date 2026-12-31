@@ -734,6 +734,7 @@ impl Pass<'_> {
             cycle: self.cycle,
             song: None,
             hush: None,
+            pass: 0,
         }
     }
 }

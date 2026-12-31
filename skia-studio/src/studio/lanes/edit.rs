@@ -54,9 +54,13 @@ pub enum Key {
     Escape,
     /// Something about automation clips.
     Block(blocks::Deed),
+    /// Random ranges: wider or narrower, none, and new dice.
+    Range(i32),
+    NoRange,
+    Dice,
 }
 /// What an edit is about.
-enum Aim {
+pub(super) enum Aim {
     Time((u64, u64), Vec<(Owner, Param)>),
     Points(Vec<Chosen>),
 }
@@ -162,6 +166,7 @@ impl Studio {
                 _ => {}
             }
             if *param == Param::Tempo {
+                *p = p.plain();
                 let bpm = auto::song::plain(p.value).clamp(20., 666.);
                 let near = (bpm * 100.).round() / 100.;
                 if (bpm - near).abs() > 1e-4 {
@@ -270,7 +275,7 @@ impl Studio {
         let mine = |s: &Seen| s.place.is(owner, param);
         seen.iter().position(mine).unwrap_or(usize::MAX)
     }
-    fn strand_goal(&self) -> Result<Aim> {
+    pub(super) fn strand_goal(&self) -> Result<Aim> {
         let l = &self.arrange.strands;
         if let Some(span) = l.mark {
             let mut all = l.marked.clone();
@@ -593,6 +598,9 @@ impl Studio {
                 return self.strand_alter("Reverse automation", None, |_| Edit::Reverse)
             }
             Key::Mirror => return self.strand_alter("Mirror automation", None, |_| Edit::Mirror),
+            Key::Range(d) => return self.strand_range_step(d),
+            Key::NoRange => return self.strand_range_clear(),
+            Key::Dice => return self.strand_dice(),
             Key::Thin => {
                 let count = |a: &Self| -> usize {
                     let l = &a.arrange.strands;
@@ -1301,9 +1309,12 @@ impl Studio {
             Do::Reverse => return self.strand_key(Key::Reverse),
             Do::Mirror => return self.strand_key(Key::Mirror),
             Do::Thin => return self.strand_key(Key::Thin),
+            Do::Range => return self.strand_key(Key::Range(d)),
+            Do::Dice => return self.strand_key(Key::Dice),
             Do::Again if d < 0 => return self.strand_ask(Ask::Times),
             Do::Again => return self.strand_key(Key::Duplicate),
             Do::Follow => return self.strand_carry(),
+            Do::Rule => return self.strand_rule_next(d),
             Do::Block(deed) => {
                 let deed = if d < 0 { deed.back() } else { deed };
                 return self.strand_key(Key::Block(deed));
@@ -1347,8 +1358,12 @@ impl Studio {
                 let point = points.get(i);
                 let value = point.map_or(0., |q| q.value);
                 let shape = point.map_or("", |q| shape_name(q.shape));
+                let wide = match point.map_or(0., |q| q.spread()) {
+                    0. => String::new(),
+                    s => format!(" {}", super::super::dice::show(s)),
+                };
                 format!(
-                    "{name}   •   Point {} of {}   •   {}   •   {}   •   {shape}",
+                    "{name}   •   Point {} of {}   •   {}{wide}   •   {}   •   {shape}",
                     i + 1,
                     points.len(),
                     self.strand_value(p.owner, &p.param, value),
@@ -1449,6 +1464,8 @@ impl Studio {
             }
         }
         match k {
+            Range(_) => self.strand_range_refusal(false),
+            NoRange | Dice => self.strand_range_refusal(true),
             Step(_) | Extend(_) if l.mark.is_none() && !pen && points.is_empty() => Some(NO_POINTS),
             All if points.is_empty() => Some(NO_POINTS),
             Raise(_) | RaiseFine(_) if pen => None,

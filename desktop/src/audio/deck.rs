@@ -40,6 +40,9 @@ pub struct Launch {
     /// before that one. A launch starts to count from nothing.
     pub open: u64,
     pub cycle: u32,
+    /// Where the first of all launches was that this one goes on with. The
+    /// notes throw their dice by it.
+    pub first: u64,
     /// Takes the place of the clip before it, as if it had been playing in its
     /// stead. That one's notes and their tails are not heard any more.
     pub joins: bool,
@@ -58,6 +61,7 @@ impl Launch {
         self.from = motion.adopt(at.pos);
         self.open = motion.open(self.from, at.cycle);
         (self.cycle, self.joins) = (at.cycle, true);
+        self.first = at.first;
     }
 }
 /// How far a clip has got: the position in it, and how often it had played.
@@ -66,6 +70,8 @@ struct At {
     pos: u64,
     cycle: u32,
     open: u64,
+    /// See `Launch`.
+    first: u64,
 }
 fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
     let step = motion.at(turn.0, age)?;
@@ -74,6 +80,7 @@ fn reached(motion: &Motion, turn: (u64, u64, u32), age: u64) -> Option<At> {
         pos: step.pos,
         cycle: round.cycle,
         open: round.from,
+        first: 0,
     })
 }
 
@@ -278,6 +285,7 @@ struct Voice {
     cycle: u32,
     bpm: Bpm,
     joined: bool,
+    first: u64,
     /// When its next action comes, if it has one.
     due: Option<u64>,
     /// How often one has come and let it go on, and when it last did.
@@ -289,7 +297,9 @@ impl Voice {
         (self.from, self.open, self.cycle)
     }
     fn position(&self, frame: u64) -> Option<At> {
-        reached(&self.motion, self.turn(), frame.saturating_sub(self.at))
+        let at = reached(&self.motion, self.turn(), frame.saturating_sub(self.at))?;
+        let first = self.first;
+        Some(At { first, ..at })
     }
     /// The play of its notes that sounds at `frame`, with the frame where it
     /// started, and those before it back to the launch.
@@ -509,6 +519,7 @@ impl Deck {
             track: self.track,
             slot,
             frame,
+            first: frame,
             stop,
             bpm,
             hard: frame <= self.begin,
@@ -603,7 +614,7 @@ impl Deck {
         if same(&self.state) {
             return false;
         }
-        let was = (e.turn(), e.frame);
+        let was = (e.turn(), e.frame, e.first);
         if let Some(c) = e.clip.clone().filter(|_| e.slot.is_some()) {
             let motion = Motion::new(&c, e.bpm);
             let entry = motion.entry();
@@ -614,6 +625,7 @@ impl Deck {
                         Some(at) => e.join(&motion, at),
                         None => {
                             (e.from, e.open, e.cycle, e.joins) = (entry, entry, 0, false);
+                            e.first = e.frame;
                         }
                     }
                 }
@@ -625,7 +637,7 @@ impl Deck {
             }
         }
         e.frame = e.frame.max(frame);
-        if was != (e.turn(), e.frame) {
+        if was != (e.turn(), e.frame, e.first) {
             if was.1 != e.frame {
                 self.tell(&Launch {
                     void: true,
@@ -657,6 +669,7 @@ impl Deck {
                     cycle: e.cycle,
                     bpm: e.bpm,
                     joined: e.joins,
+                    first: e.first,
                     due: None,
                     passed: 0,
                     since: e.frame,
@@ -850,7 +863,7 @@ impl Deck {
         }
         v.rounds(at)
             .next()
-            .map_or(Next::New, |r| Next::Joins(&v.clip, r))
+            .map_or(Next::New, |r| Next::Joins(&v.clip, r, v.first))
     }
     /// Go through the transitions of frames that were not rendered.
     pub fn catch_up(&mut self, end: u64) {
@@ -1054,6 +1067,7 @@ impl Deck {
             // For the notes nothing begins here: it is still the same play.
             (v.at, v.slot, v.joined) = (at, home, false);
             (e.from, e.open, e.cycle, e.hard) = (v.from, v.open, v.cycle, true);
+            e.first = v.first;
             self.tell(&e);
         }
         let Some(clip) = self.slot(v.slot).cloned() else {
@@ -1194,7 +1208,8 @@ impl Span<'_> {
                     if let Some(notes) = notes.as_deref_mut().filter(|_| !step.held && !v.clip.audio)
                     {
                         if notes.live() {
-                            notes.play(&v.clip, v.rounds(at.max(v.at)), at, self.lap);
+                            let since = (v.first, self.lap);
+                            notes.play(&v.clip, v.rounds(at.max(v.at)), at, since);
                             at = end;
                             continue;
                         }

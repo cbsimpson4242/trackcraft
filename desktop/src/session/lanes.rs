@@ -14,9 +14,15 @@ use std::borrow::Cow;
 mod along;
 mod carry;
 pub mod draw;
+pub mod groups;
+pub mod rules;
 pub mod stretch;
 #[cfg(test)]
 mod along_tests;
+#[cfg(test)]
+mod groups_tests;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod tests;
 #[allow(unused_imports)]
@@ -94,6 +100,10 @@ pub struct Shelf {
     /// Lanes with automation clips, and what else their curves are made of.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<autoclips::Held>,
+    /// What curves do when clips or time move, where that is not what the
+    /// project wants for all of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<(Param, rules::Rule)>,
 }
 static BARE: Shelf = Shelf {
     rows: vec![],
@@ -105,6 +115,7 @@ static BARE: Shelf = Shelf {
     remotes: control::Book(vec![]),
     guests: vec![],
     clips: vec![],
+    rules: vec![],
 };
 fn once(all: &[Param]) -> bool {
     all.iter().enumerate().all(|(i, p)| !all[..i].contains(p))
@@ -113,7 +124,8 @@ impl Shelf {
     /// There is nothing to save.
     pub fn is_default(&self) -> bool {
         let states = self.shut || self.deaf || self.cover.is_some() || !self.off.is_empty();
-        self.rows.is_empty() && self.clips.is_empty() && !states && self.remotes.is_empty()
+        let bare = self.rows.is_empty() && self.clips.is_empty() && self.rules.is_empty();
+        bare && !states && self.remotes.is_empty()
     }
     pub fn valid(&self) -> bool {
         let rows = &self.rows;
@@ -121,6 +133,9 @@ impl Shelf {
             && self.off.len() <= auto::MAX_CURVES
             && once(&self.off)
             && self.remotes.valid()
+            && self.rules.len() <= auto::MAX_CURVES
+            && (self.rules.iter().enumerate())
+                .all(|(i, r)| self.rules[..i].iter().all(|x| x.0 != r.0))
             && self.clips.iter().all(autoclips::Held::valid)
             && self.clips.iter().enumerate().all(|(i, c)| {
                 self.clips[..i].iter().all(|x| x.param != c.param)
@@ -190,6 +205,7 @@ impl Shelf {
         self.off.retain_mut(&mut f);
         self.held.retain_mut(&mut f);
         self.clips.retain_mut(|c| f(&mut c.param));
+        self.rules.retain_mut(|r| f(&mut r.0));
         if self.cover.as_mut().is_some_and(|p| !f(p)) {
             self.cover = None;
         }
@@ -226,6 +242,10 @@ impl Shelf {
         put(&mut self.clips, clips.collect(), |x, n| {
             n.map_or(mine(&x.param), |n| n.param == x.param)
         });
+        let rules = inner.rules.into_iter().map(|r| (r.0.under(way), r.1));
+        put(&mut self.rules, rules.collect(), |x, n| {
+            n.map_or(mine(&x.0), |n| n.0 == x.0)
+        });
         put(&mut self.off, under(inner.off), same);
         put(&mut self.held, under(inner.held), same);
         match inner.cover {
@@ -239,9 +259,11 @@ impl Shelf {
     pub fn params(&self) -> impl Iterator<Item = &Param> {
         let rows = self.rows.iter().map(|r| &r.param);
         let clips = self.clips.iter().map(|c| &c.param);
+        let rules = self.rules.iter().map(|r| &r.0);
         rows.chain(&self.off)
             .chain(&self.cover)
             .chain(clips)
+            .chain(rules)
             .chain(self.slots())
     }
     fn hush<'a>(&self, curves: impl Iterator<Item = &'a mut Curve>) {
@@ -255,7 +277,8 @@ impl Shelf {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shared {
-    /// Curves go along with the clips above them.
+    /// Curves go along with the clips above them, but for those with a rule of
+    /// their own, see `rules`.
     #[serde(skip_serializing_if = "sequence::is_false")]
     pub follow: bool,
     /// The lane of tempo and meter, shown or hidden by hand.
@@ -272,6 +295,9 @@ pub struct Shared {
     /// the last edit. Whoever made it says so and takes them.
     #[serde(skip)]
     pub left: Vec<String>,
+    /// Settings whose lanes are locked and would have been changed by it.
+    #[serde(skip)]
+    pub kept: Vec<String>,
 }
 impl Shared {
     pub fn is_default(&self) -> bool {
