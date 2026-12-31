@@ -1062,7 +1062,7 @@ impl Host {
     pub(super) fn bind(&mut self, lines: impl IntoIterator<Item = Line>, plugin: &Plugin) {
         self.params.clone_from(&plugin.params);
         self.stack = plugin.stack;
-        self.guests = Guests::new(None, &self.has, &self.params, self.stack);
+        self.guests = Guests::new(None, &self.has, &self.params, self.stack, crate::session::Rate::FILE);
         self.numbered();
         lines.into_iter().for_each(|l| self.bind_line(l));
     }
@@ -1074,7 +1074,7 @@ impl Host {
             None => voiced.as_ref().is_none_or(|v| !v.0.hosts()),
         };
         if !same {
-            self.guests = Guests::new(voiced, &self.has, &self.params, self.stack);
+            self.guests = Guests::new(voiced, &self.has, &self.params, self.stack, crate::session::Rate::FILE);
             self.numbered();
         }
     }

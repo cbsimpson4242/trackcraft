@@ -115,7 +115,7 @@ impl Own {
         }
     }
     fn reset(&mut self) {
-        self.cells.states.fill(Default::default());
+        self.cells.begin();
         self.age = 0;
     }
     /// Take what the track has worked out for this moment.

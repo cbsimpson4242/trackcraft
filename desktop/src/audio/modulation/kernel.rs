@@ -8,14 +8,12 @@ use super::{kinds::OUTS, Kind, STAGE_EACH, STAGE_HEAD, STEP_HEAD};
 use crate::audio::exact::Exact;
 use crate::{
     audio::{automation::ease, modular::dsp::Table},
-    session::{carried::Carry, notefx, RATE},
+    session::{carried::Carry, notefx, rate::Rate},
 };
 
 mod later;
 #[allow(unused_imports)] // Classic draws no pictures of them.
 pub use later::{chance, corner, curve, lined, scan, Tag};
-
-const FS: f64 = RATE as f64;
 
 /// Beats of the lengths a modulator can follow.
 pub struct Lengths;
@@ -71,6 +69,8 @@ enum Stage {
 /// Everything a modulator remembers.
 #[derive(Clone, Copy, Debug)]
 pub struct State {
+    /// The rate that its frames are counted at.
+    own: Rate,
     stage: Stage,
     /// Share of the stage that has passed, and the level it began at.
     t: f32,
@@ -98,7 +98,14 @@ pub struct State {
 }
 impl Default for State {
     fn default() -> Self {
+        Self::at(Rate::default())
+    }
+}
+impl State {
+    /// One whose frames are counted at this rate.
+    pub fn at(own: Rate) -> Self {
         Self {
+            own,
             stage: Stage::Idle,
             t: 0.,
             from: 0.,
@@ -114,7 +121,7 @@ impl Default for State {
             touch: [0.; 2],
             gate: false,
             seed: 0,
-            more: Default::default(),
+            more: later::More::at(own),
         }
     }
 }
@@ -132,11 +139,11 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 /// Frames of a time setting. The shortest one counts as none.
-fn frames(ms: f32) -> f32 {
+fn frames(ms: f32, rate: Rate) -> f32 {
     if ms <= super::LEAST {
         0.
     } else {
-        ms * RATE as f32 / 1000.
+        rate.ms(ms)
     }
 }
 /// A shape at a place in its cycle, from -1 to 1. Random ones count cycles.
@@ -192,7 +199,8 @@ struct Hill {
     down: f32,
 }
 impl Hill {
-    fn new(kind: Kind, p: &[f32]) -> Self {
+    fn new(kind: Kind, p: &[f32], rate: Rate) -> Self {
+        let frames = |ms: f32| frames(ms, rate);
         match kind {
             Kind::Adsr => Self {
                 wait: frames(p[6]),
@@ -249,7 +257,7 @@ impl Hill {
     }
 }
 /// The long envelope.
-struct Path<'a>(&'a [f32]);
+struct Path<'a>(&'a [f32], Rate);
 impl Path<'_> {
     fn count(&self) -> usize {
         self.0[0] as usize + 1
@@ -290,8 +298,8 @@ impl Path<'_> {
     fn len(&self, stage: Stage) -> Option<f32> {
         match stage {
             // A loop of stages without any length must still get on.
-            Stage::Run(i) => Some(frames(self.each(i)[0]).max(1.)),
-            Stage::Release => Some(frames(self.0[6])),
+            Stage::Run(i) => Some(frames(self.each(i)[0], self.1).max(1.)),
+            Stage::Release => Some(frames(self.0[6], self.1)),
             _ => None,
         }
     }
@@ -301,7 +309,7 @@ impl State {
     /// Cycles of a setting in hertz or in beats, by the place in the song. A
     /// rate that changes goes on from where it is.
     fn song(&mut self, now: &Moment, beats: bool, rate: f64) {
-        let at = |beats: bool| if beats { now.beat } else { now.frame / FS };
+        let at = |beats: bool| if beats { now.beat } else { now.frame / self.own.f64() };
         if self.rate.is_nan() || self.beats != beats {
             self.phase = 0.;
         } else if self.rate != rate {
@@ -313,7 +321,7 @@ impl State {
         if noted {
             return self.phase;
         }
-        let at = if self.beats { now.beat } else { now.frame / FS };
+        let at = if self.beats { now.beat } else { now.frame / self.own.f64() };
         at * self.rate + self.phase
     }
     /// Move the clock of a repeating kind.
@@ -322,12 +330,15 @@ impl State {
             self.phase += match beats {
                 true if now.bend != 0. => now.gone(dt as f64) * rate,
                 true => dt as f64 * now.tempo * rate,
-                false => dt as f64 * (1. / FS) * rate,
+                false => dt as f64 * (1. / self.own.f64()) * rate,
             };
             (self.rate, self.beats) = (rate, beats);
         } else {
             self.song(now, beats, rate);
         }
+    }
+    fn frames(&self, ms: f32) -> f32 {
+        frames(ms, self.own)
     }
     /// Move on by `dt` frames, up to `now`. `heard` has the peaks of these
     /// frames for a follower.
@@ -368,11 +379,11 @@ impl State {
                 self.turn(now, dt, p[5] >= 0.5, beats, rate);
             }
             Kind::Adsr | Kind::Ahdsr => {
-                let hill = Hill::new(kind, p);
+                let hill = Hill::new(kind, p, self.own);
                 self.run(dt, |s| hill.len(s.stage), |s| hill.next(s.stage));
             }
             Kind::Stages => {
-                let path = Path(p);
+                let path = Path(p, self.own);
                 let mut left = dt;
                 while let Some(len) = path.len(self.stage).filter(|_| left > 0.) {
                     let need = (1. - self.t) * len;
@@ -391,12 +402,12 @@ impl State {
             Kind::Follower if p[6] >= 0.5 => self.averaged(p, heard),
             Kind::Follower => {
                 self.more.meter(heard);
-                if let Some(ways) = super::shapes::Ways::new(p) {
+                if let Some(ways) = super::shapes::Ways::new(p, self.own) {
                     let all = heard.iter();
                     self.level = all.fold(self.level, |level, x| ways.follow(level, *x));
                     return;
                 }
-                let pole = |ms: f32| 1. - (-1000. / (ms * RATE as f32)).xexp();
+                let pole = |ms: f32| 1. - (-1000. / (ms * self.own.f32())).xexp();
                 let rates = [pole(p[1]), pole(p[2])];
                 for x in heard {
                     let rate = rates[usize::from(*x <= self.level)];
@@ -412,9 +423,9 @@ impl State {
                     _ => (p[0] >= 0.5, p[1], p[2]),
                 };
                 let (to, len) = if on {
-                    (1., frames(rise))
+                    (1., self.frames(rise))
                 } else {
-                    (0., frames(fall))
+                    (0., self.frames(fall))
                 };
                 // A button stood where it is before anything was heard.
                 let first = kind == Kind::Button && self.rate.is_nan();
@@ -433,7 +444,7 @@ impl State {
     }
     /// Move towards a value, two thirds of the way in `ms`.
     fn glide(&mut self, to: f32, ms: f32, dt: f32) {
-        let len = frames(ms);
+        let len = self.frames(ms);
         if len <= 0. || self.rate.is_nan() {
             // It stood there before anything was heard.
             (self.level, self.rate) = (to, 0.);
@@ -508,14 +519,14 @@ impl State {
                 let noted = p[7] >= 0.5;
                 let cycles = self.cycles(now, noted) + p[4] as f64;
                 let x = shape(p[0] as usize, cycles, p[5], seed(noted));
-                let fade = match frames(p[8]) {
+                let fade = match self.frames(p[8]) {
                     n if n > 0. => (self.age as f32 / n).min(1.),
                     _ => 1.,
                 };
                 one(ranged(x, p[6]) * fade)
             }
-            Kind::Adsr | Kind::Ahdsr => one(Hill::new(kind, p).level(self)),
-            Kind::Stages => one(Path(p).level(self)),
+            Kind::Adsr | Kind::Ahdsr => one(Hill::new(kind, p, self.own).level(self)),
+            Kind::Stages => one(Path(p, self.own).level(self)),
             Kind::Steps => {
                 let noted = p[5] >= 0.5;
                 let cycles = self.cycles(now, noted);
@@ -579,13 +590,13 @@ impl State {
                 let on = p[if kind == Kind::Adsr { 7 } else { 8 }] >= 0.5;
                 if !(on && self.gate) {
                     // From wherever it is, so that nothing jumps.
-                    let hill = Hill::new(kind, p);
+                    let hill = Hill::new(kind, p, self.own);
                     self.from = hill.level(self);
                     (self.stage, self.t) = (hill.first(), 0.);
                 }
             }
             Kind::Stages => {
-                let now = Path(p).level(self);
+                let now = Path(p, self.own).level(self);
                 let idle = self.stage == Stage::Idle;
                 self.from = if idle { p[1] } else { now };
                 (self.stage, self.t) = (Stage::Run(0), 0.);
@@ -625,11 +636,11 @@ impl State {
         (self.gate, self.lift) = (false, speed.or(self.known));
         match kind {
             Kind::Adsr | Kind::Ahdsr if !matches!(self.stage, Stage::Idle | Stage::Release) => {
-                self.from = Hill::new(kind, p).level(self);
+                self.from = Hill::new(kind, p, self.own).level(self);
                 (self.stage, self.t) = (Stage::Release, 0.);
             }
             Kind::Stages if p[5] < 0.5 && !matches!(self.stage, Stage::Idle | Stage::Release) => {
-                self.from = Path(p).level(self);
+                self.from = Path(p, self.own).level(self);
                 (self.stage, self.t) = (Stage::Release, 0.);
             }
             _ => self.lift_later(kind, p),

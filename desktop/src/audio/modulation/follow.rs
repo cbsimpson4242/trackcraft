@@ -8,6 +8,7 @@ use crate::audio::{
     io::Jack,
     BLOCK,
 };
+use crate::session::rate::Rate;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 /// Peaks of the latest frames, from whoever plays them, and the sound itself
@@ -185,10 +186,10 @@ impl Listener {
         }
     }
     /// Frames at hand with only what lies between two cutoffs.
-    pub fn between(&mut self, cuts: [f32; 2], from: usize, to: usize) {
+    pub fn between(&mut self, cuts: [f32; 2], rate: Rate, from: usize, to: usize) {
         if !Sift::idle(cuts) && !self.pairs.is_empty() {
             let (sound, out) = (&self.pairs[from..to], &mut self.now[from..to]);
-            self.sift.run(cuts, sound, out);
+            self.sift.run((cuts, rate), sound, out);
         }
     }
     /// Nothing was heard before this.

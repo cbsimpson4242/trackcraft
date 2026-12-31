@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a follower hears of a sound: only what lies between two cutoffs.
 use crate::audio::exact::Exact;
-use crate::session::RATE;
+use crate::session::rate::Rate;
 use std::f32::consts::{PI, SQRT_2};
 
 /// Two poles without a peak, which stay calm however their cutoff moves.
@@ -12,10 +12,10 @@ struct Cut {
     s: [[f32; 2]; 2],
 }
 impl Cut {
-    fn tune(&mut self, hz: f32) {
+    fn tune(&mut self, hz: f32, rate: Rate) {
         if self.hz != hz {
             self.hz = hz;
-            let rate = RATE as f32;
+            let rate = rate.f32();
             let g = (PI * hz.min(0.49 * rate) / rate).xtan();
             let a = 1. / (1. + g * (g + SQRT_2));
             self.a = [a, g * a, g * g * a];
@@ -50,9 +50,9 @@ impl Sift {
         low <= 20. && high >= 20_000.
     }
     /// The size of what is left on the louder side, for each frame.
-    pub fn run(&mut self, [low, high]: [f32; 2], sound: &[[f32; 2]], out: &mut [f32]) {
-        self.low.tune(low);
-        self.high.tune(high);
+    pub fn run(&mut self, ([low, high], rate): ([f32; 2], Rate), sound: &[[f32; 2]], out: &mut [f32]) {
+        self.low.tune(low, rate);
+        self.high.tune(high, rate);
         for (y, x) in out.iter_mut().zip(sound) {
             let side = |i: usize| {
                 let mut v = x[i];

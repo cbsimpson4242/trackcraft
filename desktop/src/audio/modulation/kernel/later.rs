@@ -10,7 +10,7 @@ use super::{
     },
     super::{shapes, shaping, spreads},
     draw, frames, lerp, order, ranged, shape, soft, Hill, Kind, Lengths, Moment, Stage, State,
-    Struck, FS, STAGE_EACH,
+    Struck, STAGE_EACH,
 };
 use crate::{
     audio::{
@@ -19,7 +19,10 @@ use crate::{
         exact::Exact,
         modular::dsp::{Blend, Table},
     },
-    session::carried::{Carry, Place, Trace},
+    session::{
+        carried::{Carry, Place, Trace},
+        rate::Rate,
+    },
 };
 
 /// What a track knows about a note besides its key and velocity.
@@ -54,6 +57,8 @@ const REARM: f32 = 0.45;
 /// Everything the later kinds remember besides.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct More {
+    /// What the meter keeps of a peak from frame to frame.
+    keep: f32,
     /// The last tempo that was known.
     tempo: f64,
     /// Frames that have passed since the inputs were looked at.
@@ -82,12 +87,13 @@ pub(super) struct More {
 impl More {
     /// Keep what a follower heard for its meter.
     pub fn meter(&mut self, heard: &[f32]) {
-        self.aux[1] = shapes::peak(self.aux[1], heard);
+        self.aux[1] = shapes::peak(self.aux[1], heard, self.keep);
     }
 }
-impl Default for More {
-    fn default() -> Self {
+impl More {
+    pub fn at(own: Rate) -> Self {
         Self {
+            keep: own.keep(shapes::KEEP),
             tempo: 0.,
             wait: 0.,
             place: 0.,
@@ -222,18 +228,20 @@ struct Long<'a> {
     p: &'a [f32],
     /// Frames for each frame that is written.
     slow: f32,
+    rate: Rate,
 }
 impl<'a> Long<'a> {
-    fn new(p: &'a [f32], tempo: f64) -> Self {
+    fn new(p: &'a [f32], tempo: f64, rate: Rate) -> Self {
         // Written for 120 beats a minute.
         let slow = if p[2] >= 0.5 && tempo > 0. {
-            (2. / FS / tempo) as f32
+            (2. / rate.f64() / tempo) as f32
         } else {
             1.
         };
         Self {
             p,
             slow: slow / p[3].max(1e-3),
+            rate,
         }
     }
     /// How many more than the first settings say: segments, and those that the
@@ -266,7 +274,7 @@ impl<'a> Long<'a> {
     }
     fn length(&self, i: usize) -> f64 {
         // A loop of segments without any length must still get on.
-        (frames(self.each(i)[0]) * self.slow).max(1.) as f64
+        (frames(self.each(i)[0], self.rate) * self.slow).max(1.) as f64
     }
     fn ends(&self) -> (usize, usize) {
         let [from, to] = [1, 2].map(|i| self.p[5 + i] as usize + self.more(i));
@@ -303,7 +311,7 @@ impl<'a> Long<'a> {
     fn len(&self, stage: Stage) -> Option<f64> {
         match stage {
             Stage::Run(i) => Some(self.length(i as usize)),
-            Stage::Release => Some((frames(self.p[9]) * self.slow) as f64),
+            Stage::Release => Some((frames(self.p[9], self.rate) * self.slow) as f64),
             _ => None,
         }
     }
@@ -370,10 +378,10 @@ impl<'a> Long<'a> {
     }
 }
 /// The envelope of a key that has come up.
-fn after(p: &[f32]) -> Hill {
+fn after(p: &[f32], rate: Rate) -> Hill {
     Hill {
         wait: 0.,
-        lens: [frames(p[0]), frames(p[1]), frames(p[2])],
+        lens: [0, 1, 2].map(|i| frames(p[i], rate)),
         sustain: 0.,
         release: 0.,
         up: p[3],
@@ -458,7 +466,7 @@ impl State {
     }
     /// Move towards a value, starting on it.
     fn trail(&mut self, to: f32, ms: f32, dt: f32) {
-        let len = frames(ms);
+        let len = self.frames(ms);
         if len <= 0. || !self.more.begun {
             (self.level, self.more.begun) = (to, true);
         } else {
@@ -468,9 +476,9 @@ impl State {
     /// On or off, with a time for the way there.
     fn switch(&mut self, on: bool, rise: f32, fall: f32, dt: f32) {
         let (to, len) = if on {
-            (1., frames(rise))
+            (1., self.frames(rise))
         } else {
-            (0., frames(fall))
+            (0., self.frames(fall))
         };
         let first = !std::mem::replace(&mut self.more.begun, true);
         let step = if len > 0. && !first { dt / len } else { 1. };
@@ -486,7 +494,7 @@ impl State {
             self.more.pick = [now, self.more.pick[0]];
             self.t = 0.;
         }
-        let len = frames(ms);
+        let len = self.frames(ms);
         self.t = if len > 0. {
             (self.t + dt / len).min(1.)
         } else {
@@ -581,12 +589,12 @@ impl State {
             Kind::Vibrato => {
                 let (beats, rate) = Self::hertz(p[2], p[3], p[4]);
                 // It begins at the root of its shape when the delay is over.
-                let on = (self.age as f32 - frames(p[5])).clamp(0., dt);
+                let on = (self.age as f32 - self.frames(p[5])).clamp(0., dt);
                 self.turn(now, on, true, beats, rate);
                 self.trail(self.touch[0].clamp(0., 1.), 5., dt);
             }
             Kind::Path => {
-                let long = Long::new(p, now.tempo);
+                let long = Long::new(p, now.tempo, self.own);
                 let beats = p[2] >= 0.5 && !blind;
                 let step = match beats {
                     true => now.even(dt as f64),
@@ -616,11 +624,11 @@ impl State {
                 (self.more.begun, self.more.place) = (true, now.frame);
             }
             Kind::After => {
-                let hill = after(p);
+                let hill = after(p, self.own);
                 self.run(dt, |s| hill.len(s.stage), |s| hill.next(s.stage));
             }
             Kind::Cue => {
-                let hill = Hill::new(Kind::Adsr, p);
+                let hill = Hill::new(Kind::Adsr, p, self.own);
                 let on = |s: &mut Self, n: usize| {
                     s.run(n as f32, |s| hill.len(s.stage), |s| hill.next(s.stage));
                 };
@@ -683,7 +691,7 @@ impl State {
                 self.trail(self.more.aux[0].clamp(low, 1.), p[2], dt);
             }
             Kind::VoltIn => {
-                self.level = super::super::volts::follow(p, &mut self.more.aux[0], heard);
+                self.level = super::super::volts::follow(p, &mut self.more.aux[0], heard, self.own);
             }
             _ => {}
         }
@@ -691,13 +699,13 @@ impl State {
     /// A follower that takes the mean of what it hears, or of its power, before
     /// it goes up or down with that.
     pub(super) fn averaged(&mut self, p: &[f32], heard: &[f32]) {
-        let pole = |ms: f32| match frames(ms) {
+        let pole = |ms: f32| match self.frames(ms) {
             n if n > 0. => 1. - (-1. / n).xexp(),
             _ => 1.,
         };
         let rates = [pole(p[1]), pole(p[2])];
         let (over, power) = (pole(p[7]), p[6] >= 1.5);
-        let ways = shapes::Ways::new(p);
+        let ways = shapes::Ways::new(p, self.own);
         self.more.meter(heard);
         for x in heard {
             let x = if power { x * x } else { *x };
@@ -725,7 +733,7 @@ impl State {
     pub fn wave(&mut self, p: &[f32], heard: &[f32], mut each: impl FnMut(usize, f32)) {
         let gain = 10f32.xpowf(p[1] / 20.);
         let low = p[2] >= 0.5;
-        let pole = 1. - (-std::f32::consts::TAU * p[3] / FS as f32).xexp();
+        let pole = 1. - (-std::f32::consts::TAU * p[3] / self.own.f32()).xexp();
         let size = p[4] >= 0.5;
         for (i, x) in heard.iter().enumerate() {
             let mut x = x * gain;
@@ -795,12 +803,12 @@ impl State {
                 } else {
                     p[2] as f64 / 1000.
                 };
-                let delay = frames(p[5]);
+                let delay = self.frames(p[5]);
                 if p[0] >= 2. {
                     self.turn(now, 0., false, beats, 1. / len);
                     let late = match beats {
                         true => now.gone(delay as f64),
-                        false => delay as f64 * (1. / FS),
+                        false => delay as f64 * (1. / self.own.f64()),
                     };
                     self.more.place = self.cycles(now, false) - late / len;
                     return;
@@ -954,8 +962,8 @@ impl State {
             }
             Kind::Vibrato => {
                 let x = shape([0, 1, 4][p[1] as usize % 3], self.phase, 0.5, 0);
-                let since = self.age as f32 - frames(p[5]);
-                let fade = match frames(p[6]) {
+                let since = self.age as f32 - self.frames(p[5]);
+                let fade = match self.frames(p[6]) {
                     n if n > 0. => (since / n).clamp(0., 1.),
                     _ => f32::from(since >= 0.),
                 };
@@ -965,12 +973,12 @@ impl State {
                 each(x * depth, &none);
             }
             Kind::Path => {
-                let v = Long::new(p, self.more.tempo).level(self);
+                let v = Long::new(p, self.more.tempo, self.own).level(self);
                 each(ranged(2. * v - 1., p[12]), &none);
             }
-            Kind::After => each(after(p).level(self), &none),
+            Kind::After => each(after(p, self.own).level(self), &none),
             Kind::Cue => {
-                let level = Hill::new(Kind::Adsr, p).level(self);
+                let level = Hill::new(Kind::Adsr, p, self.own).level(self);
                 each(level * lerp(1., self.more.aux[1], p[7]), &none);
             }
             Kind::Ramp => {
@@ -1105,7 +1113,7 @@ impl State {
             Kind::Swung if p[9] >= 0.5 => self.phase = 0.,
             Kind::Vibrato => self.phase = 0.,
             Kind::Path if p[11] < 2. && !(p[11] >= 1. && self.gate) => {
-                let long = Long::new(p, self.more.tempo);
+                let long = Long::new(p, self.more.tempo, self.own);
                 let from = match self.stage {
                     Stage::Idle => p[1],
                     _ => long.level(self),
@@ -1123,7 +1131,7 @@ impl State {
     pub(super) fn lift_later(&mut self, kind: Kind, p: &[f32]) {
         match kind {
             Kind::After => {
-                self.from = after(p).level(self);
+                self.from = after(p, self.own).level(self);
                 (self.stage, self.t) = (Stage::Run(0), 0.);
             }
             Kind::Path
@@ -1131,7 +1139,7 @@ impl State {
                     && p[8] < 0.5
                     && !matches!(self.stage, Stage::Idle | Stage::Release) =>
             {
-                self.from = Long::new(p, self.more.tempo).level(self);
+                self.from = Long::new(p, self.more.tempo, self.own).level(self);
                 (self.stage, self.t) = (Stage::Release, 0.);
                 self.more.back = false;
             }

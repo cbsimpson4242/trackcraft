@@ -11,8 +11,9 @@ use crate::audio::{
     },
     modular::dsp::flush,
     sound::Unit,
-    BLOCK, RATE,
+    BLOCK,
 };
+use crate::session::rate::Rate;
 use std::sync::Arc;
 
 pub(super) const SPECS: &[Spec] = &[
@@ -27,10 +28,10 @@ pub(super) const SPECS: &[Spec] = &[
 pub const INPUT: usize = 0;
 
 /// Go on by the frames that were heard. `held` is where it stands.
-pub(super) fn follow(p: &[f32], held: &mut f32, heard: &[f32]) -> f32 {
+pub(super) fn follow(p: &[f32], held: &mut f32, heard: &[f32], rate: Rate) -> f32 {
     let pole = |ms: f32| match ms < 0.0525 {
         true => 1.,
-        false => 1. - (-1000. / (ms * RATE as f32)).xexp(),
+        false => 1. - (-1000. / (ms * rate.f32())).xexp(),
     };
     let (up, level) = (pole(p[4]), p[1] >= 0.5);
     let down = if level { pole(p[5]) } else { up };

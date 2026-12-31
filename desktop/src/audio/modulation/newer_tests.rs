@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     audio::{modular, BLOCK},
-    session::RATE,
+    session::{Rate, RATE},
 };
 use std::{f32::consts::TAU, sync::Arc};
 
@@ -38,7 +38,7 @@ fn follows(set: &[(&str, f32)], frames: usize, f: impl Fn(usize) -> [f32; 2]) ->
         l.listen(BLOCK);
         ear.write(&pcm);
         for at in (0..BLOCK).step_by(16) {
-            l.between([p[4], p[5]], at, at + 16);
+            l.between([p[4], p[5]], Rate::FILE, at, at + 16);
             s.advance(m.kind, p, &Moment::default(), 0., &l.now[at..at + 16]);
         }
         out.push(s.read(m.kind, p, &Moment::default(), 7)[0]);
@@ -122,7 +122,7 @@ fn the_meter_of_a_follower_shows_what_it_hears() {
             let pcm = (from..from + BLOCK).flat_map(|i| [0.5 * sine(hz, i); 2]);
             l.listen(BLOCK);
             ear.write(&pcm.collect::<Vec<_>>());
-            l.between([m.params[4], m.params[5]], 0, BLOCK);
+            l.between([m.params[4], m.params[5]], Rate::FILE, 0, BLOCK);
             s.advance(m.kind, &m.params, &Moment::default(), 0., &l.now[..BLOCK]);
         }
         s.hears(&m.params)

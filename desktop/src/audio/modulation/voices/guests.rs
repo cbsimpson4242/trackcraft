@@ -19,7 +19,7 @@ use crate::{
         notes::Touch,
         plugins::{Midi, Nudge, Opened, Param, MAX_NOTES},
     },
-    session::{carried::Carry, notefx::hash, RATE},
+    session::{carried::Carry, notefx::hash, rate::Rate},
 };
 use std::sync::Arc;
 
@@ -27,8 +27,9 @@ use std::sync::Arc;
 const POOL: usize = MAX_VOICES * 2;
 /// Notes that are known by their number.
 const KNOWN: usize = 1024;
-/// How long a note is taken to ring on, unless the plug-in says that it ended.
-const RINGS: i64 = RATE as i64 * 10;
+/// Seconds that a note is taken to ring on, unless the plug-in says that it
+/// ended.
+const RINGS: i64 = 10;
 /// Most movements in one block.
 pub const MOST: usize = 1 << 15;
 /// For notes that have no number.
@@ -89,6 +90,8 @@ struct On {
 }
 /// The notes of one hosted instrument.
 pub struct Guests {
+    /// `RINGS` in frames.
+    rings: i64,
     stack: u8,
     guide: Option<Guide>,
     notes: Vec<Guest>,
@@ -119,6 +122,7 @@ impl Guests {
         has: &Opened,
         params: &[Param],
         stack: u8,
+        rate: Rate,
     ) -> Option<Box<Self>> {
         let stack = if has.voices > 0 { stack.max(1) } else { 1 };
         let stack = stack.min(MAX_STACK as u8);
@@ -155,6 +159,7 @@ impl Guests {
         }
         let moves = guide.as_ref().map_or(0, |g| g.seats.len());
         Some(Box::new(Self {
+            rings: rate.u64() as i64 * RINGS,
             stack,
             guide,
             notes: Vec::with_capacity(KNOWN),
@@ -288,7 +293,8 @@ impl Guests {
         self.events.clear();
         self.ids.clear();
         self.nudges.clear();
-        let long = |n: &Guest| n.up.is_some_and(|up| fed.now - up > RINGS);
+        let rings = self.rings;
+        let long = |n: &Guest| n.up.is_some_and(|up| fed.now - up > rings);
         while let Some(i) = self.notes.iter().position(long) {
             let n = self.notes.swap_remove(i);
             self.release(n.voice);

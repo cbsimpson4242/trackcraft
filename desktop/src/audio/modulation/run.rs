@@ -33,7 +33,7 @@ use crate::{
         routing::Key,
         BLOCK,
     },
-    session::{self, notefx::hash, rig::Way, Section, Session, RATE},
+    session::{self, notefx::hash, rate::Rate, rig::Way, Section, Session},
 };
 use std::sync::{
     atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -42,7 +42,8 @@ use std::sync::{
 
 /// The way of a line, as a setting that nobody sees.
 static WAY: Spec = super::pick("Way", &["Own", "Hold", "Smooth", "Other"], 0);
-/// Ticks over which a setting that is moved by hand gets there.
+/// Ticks over which a setting that is moved by hand gets there, at the rate of
+/// files.
 const GLIDE: u32 = 30;
 /// Most modulators whose outputs are shown.
 pub const SHOWN: usize = super::MAX_MODULATORS + crate::session::carried::MAX_SETTINGS;
@@ -113,6 +114,7 @@ pub(super) struct Target {
 }
 /// Modulators ready to be worked out, for a track and for each of its voices.
 pub struct Plan {
+    pub(super) rate: Rate,
     pub(super) units: Vec<Unit>,
     pub(super) settings: Vec<Setting>,
     pub(super) wires: Vec<Wire>,
@@ -184,6 +186,10 @@ pub fn follows_groove(s: &Session) -> bool {
     all.chain([&s.routing.master.modulation]).any(along)
 }
 impl Plan {
+    /// `GLIDE` at the rate of its frames.
+    fn glide(&self) -> u32 {
+        self.rate.of(GLIDE as usize) as u32
+    }
     /// None if nothing is switched on. `alone` has every setting of an
     /// instrument moved by its voices, for where nothing else reads them.
     pub(super) fn new(s: &Session, owner: Owner, all: &Modulators, alone: bool) -> Option<Self> {
@@ -210,6 +216,7 @@ impl Plan {
             automation::info(s, owner, to).is_some() && super::refusal(s, owner, to).is_none()
         };
         let mut out = Self {
+            rate: s.rate,
             units: vec![],
             settings: vec![],
             wires: vec![],
@@ -604,6 +611,7 @@ impl Plan {
 /// Everything that changes while a plan is worked out.
 #[derive(Clone)]
 pub(super) struct Cells {
+    rate: Rate,
     pub states: Vec<State>,
     /// Of all units one behind the other.
     pub outs: Vec<f32>,
@@ -619,7 +627,8 @@ pub(super) struct Cells {
 impl Cells {
     pub fn new(plan: &Plan) -> Self {
         Self {
-            states: vec![State::default(); plan.units.len()],
+            states: vec![State::at(plan.rate); plan.units.len()],
+            rate: plan.rate,
             outs: vec![0.; plan.values],
             gives: vec![0.; plan.wires.len()],
             bases: plan.rest.clone(),
@@ -627,6 +636,10 @@ impl Cells {
             plain: vec![0.; plan.settings.len()],
             still: vec![false; plan.units.len()],
         }
+    }
+    /// Nothing has happened yet.
+    pub fn begin(&mut self) {
+        self.states.fill(State::at(self.rate));
     }
     /// Some knob or curve has moved.
     pub fn stir(&mut self) {
@@ -945,7 +958,7 @@ fn moment(section: &Section, frame: u64) -> Moment {
     let frame = frame as i64;
     let bend = section.bend();
     let section = section.here(frame.max(0) as u64);
-    let tempo = section.bpm.f64() / (60. * RATE as f64);
+    let tempo = section.bpm.f64() / (60. * section.rate.f64());
     let frame = frame as f64;
     Moment {
         frame,
@@ -1279,12 +1292,16 @@ impl Engine {
             self.cells.bases[at] = norm;
             self.cells.stir();
         } else {
-            self.glides.push((at, norm, GLIDE));
+            self.glides.push((at, norm, self.plan.glide()));
         }
     }
     /// Go on from the state of an earlier engine for the same track or bus.
     pub fn adopt(&mut self, old: &mut Self) {
         let (plan, was) = (self.plan.clone(), old.plan.clone());
+        if plan.rate != was.rate {
+            // Nothing that was counted in frames is right any more.
+            return;
+        }
         for (n, u) in plan.units.iter().enumerate() {
             let same = |o: &Unit| (o.id, o.kind) == (u.id, u.kind);
             let Some(m) = was.units.iter().position(same) else {
@@ -1368,11 +1385,11 @@ impl Engine {
             .is_some_and(|s| s.spec.steps() > 0);
         if from != to && !steps {
             self.cells.bases[at] = from;
-            self.glides.push((at, to, GLIDE));
+            self.glides.push((at, to, self.plan.glide()));
         }
     }
     fn reset(&mut self) {
-        self.cells.states.fill(State::default());
+        self.cells.begin();
         self.ears.iter_mut().for_each(|e| e.1.forget());
         self.held = 0;
         self.since = 0.;
@@ -1485,7 +1502,7 @@ impl Engine {
             self.cells.settle(&self.plan, *n as usize);
             let p = &self.cells.plain[u.first..u.first + u.count];
             if u.kind == Kind::Follower {
-                l.between([p[4], p[5]], from, to);
+                l.between([p[4], p[5]], self.plan.rate, from, to);
             }
             let heard = &l.now[from..to];
             let state = &mut self.cells.states[*n as usize];
@@ -1547,7 +1564,7 @@ impl Engine {
             };
             let state = &mut self.cells.states[*n as usize];
             let on = [!self.counted, fill];
-            let bpm = now.tempo * 60. * RATE as f64;
+            let bpm = now.tempo * 60. * section.rate.f64();
             state.place(share, bars, beats, bpm as f32, on);
         }
     }

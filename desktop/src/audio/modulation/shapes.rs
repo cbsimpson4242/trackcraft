@@ -3,7 +3,7 @@
 //! shapes for each way. A shape looks only at where the level is and where it
 //! has to go, so it does not matter when it began.
 use crate::audio::exact::Exact;
-use crate::audio::RATE;
+use crate::session::rate::Rate;
 
 pub const SHAPES: [&str; 3] = ["Rounded", "Straight", "Late"];
 /// Settings of a follower for the way up and the way down.
@@ -12,8 +12,8 @@ pub const FALL: usize = 9;
 /// How far from its end a late one begins. The less, the longer it waits.
 const EDGE: f32 = 0.05;
 /// What the meter keeps of a peak from frame to frame: a tenth is left after
-/// about 0.4 seconds.
-const KEEP: f32 = 0.99988;
+/// about 0.4 seconds, at the rate of files.
+pub(super) const KEEP: f32 = 0.99988;
 
 /// One way, ready for every frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,8 +26,8 @@ enum Step {
     Behind(f32),
 }
 impl Step {
-    fn new(shape: f32, ms: f32) -> Self {
-        let frames = ms * RATE as f32 / 1000.;
+    fn new(shape: f32, ms: f32, rate: Rate) -> Self {
+        let frames = rate.ms(ms);
         match shape as usize {
             0 => Self::Share(1. - (-1. / frames).xexp()),
             1 => Self::Fixed(1. / frames),
@@ -54,11 +54,11 @@ pub struct Ways {
 }
 impl Ways {
     /// By its settings, or none if it goes as it always did.
-    pub fn new(p: &[f32]) -> Option<Self> {
+    pub fn new(p: &[f32], rate: Rate) -> Option<Self> {
         let used = p[RISE] >= 0.5 || p[FALL] >= 0.5;
         used.then(|| Self {
-            up: Step::new(p[RISE], p[1]),
-            down: Step::new(p[FALL], p[2]),
+            up: Step::new(p[RISE], p[1], rate),
+            down: Step::new(p[FALL], p[2], rate),
             gain: 10f32.xpowf(p[3] / 20.),
         })
     }
@@ -74,9 +74,10 @@ impl Ways {
         now / self.gain
     }
 }
-/// What the meter shows after it heard these frames.
-pub fn peak(last: f32, heard: &[f32]) -> f32 {
-    let last = heard.iter().fold(last, |a, x| (a * KEEP).max(*x));
+/// What the meter shows after it heard these frames, if it keeps so much from
+/// one to the next.
+pub fn peak(last: f32, heard: &[f32], keep: f32) -> f32 {
+    let last = heard.iter().fold(last, |a, x| (a * keep).max(*x));
     if last < 1e-6 {
         0.
     } else {
