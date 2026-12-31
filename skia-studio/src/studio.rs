@@ -106,6 +106,8 @@ mod manners;
 pub mod carried;
 #[path = "studio/mastering.rs"]
 mod mastering;
+#[path = "studio/metronome.rs"]
+mod metronome;
 #[path = "studio/midi.rs"]
 mod midi;
 #[path = "studio/mix.rs"]
@@ -547,7 +549,7 @@ impl Studio {
             piano: &self.playing,
             settings: &self.prefs.set,
             tabs: self.tabs(),
-            devices: [&self.panel.io.output, &self.panel.io.input].map(|d| d.as_deref()),
+            devices: [false, true].map(|input| Some(self.device_title(input))),
             sheet: self.sheet(),
             live: &self.live,
             auto: self.curve_page(),

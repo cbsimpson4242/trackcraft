@@ -100,6 +100,11 @@ python3 -m unittest discover -s tools/tests
 - An effect that can strike many notes in one block counts in `Plan::crowd()`, which sizes the lists that the audio thread fills. A control that is there only for some effects gets its reason in `notefx_missing`, or the command palette leads nowhere.
 - A note effect that plays early reports it as latency. No note begins before its clip does, nor before the round of a loop that it belongs to.
 - What a page remembers (its chosen row, a drag) belongs to its window: trade it in `windows.rs` with the page. A gesture that shows a preview also keeps hints away (`busy` in `help/hints.rs`).
+- The rate of the engine is `session::RATE`, and every other constant for it is defined by that one. `session/rate_tests.rs` fails where the number is written out again. A new list of rates of files or devices gets a line in its `KNOWN`.
+- Several devices as one: `desktop/src/audio/io/joint.rs` has the parts, `joint/line.rs` follows the clock of each and `joint/deck.rs` turns them into one stream. The first part gives the clock, the others are resampled. The error that is promised, what happens when a part runs dry or goes away, and the latency of each are held by `joint/tests.rs`, which plays stand-in devices that drift.
+- What the user says about a port (its name, hidden, favourite, carries voltage) is kept under the identity of the device (`io/identity.rs`), never under its number or its place. Every chooser of an input or output takes its list from `port_choice`, `port_singles` or `input_choice` in `studio/wires.rs`. A hidden port that is in use stays in the list of what uses it.
+- The check of the system (`io/checkup.rs`, `studio/wires/check.rs`) only reads. What it reads comes through the trait `Look`, so each line has a test in both states. It finds the audio threads by their names: `playback` and `mix N`. Give a new audio thread a name and tell `mixes` in `check.rs` about it.
+- The sound of the metronome belongs to the program and is kept with how one listens, not in a project. It is worked out from the frames since the beat alone. No mix, stem or take has it; `file.export-click` writes a file of the beats alone.
 - Do not stub or fake behaviour. If something cannot be finished, leave the code working and say exactly what is open.
 
 ## Commits, branches and privacy

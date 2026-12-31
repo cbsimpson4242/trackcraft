@@ -62,12 +62,12 @@ impl Studio {
     }
     /// The next output for such a setting. A voltage goes to one channel only.
     pub(super) fn output_step(&mut self, m: &Module, param: usize, d: i32) -> Option<Jack> {
-        let count = self.ask_channels(false).unwrap_or(2);
+        self.ask_channels(false);
         let volts = volts::sends(m.kind);
         let mut all = vec![None];
         match volts {
-            true => all.extend((0..count as u8).map(|n| Some(Jack::Mono(n)))),
-            false => all.extend(self.ports(false).iter().map(|p| Some(p.jack))),
+            true => all.extend(self.port_singles(false).into_iter().map(Some)),
+            false => all.extend(self.port_choice(false).into_iter().map(Some)),
         }
         let now = Jack::of_code(m.params[param]);
         if now.is_some() && !all.contains(&now) {
@@ -137,10 +137,16 @@ impl Studio {
     }
     /// The next one. A voltage comes from one channel.
     pub(super) fn gauge_step(&mut self, code: f32, d: i32) -> f32 {
-        let count = self.ask_channels(true).unwrap_or(2) as i32;
-        // Where it stands on a larger device is not one of them.
-        let now = (code as i32).min(count + 1);
-        let next = (now + d.signum()).rem_euclid(count + 1) as f32;
+        self.ask_channels(true);
+        let mut all = vec![None];
+        all.extend(self.port_singles(true).into_iter().map(Some));
+        // Where it stands on a larger device, or on a port that is hidden.
+        let now = Jack::of_code(code);
+        if !all.contains(&now) {
+            all.push(now);
+        }
+        let at = all.iter().position(|j| *j == now).unwrap_or(0) as i32;
+        let next = Jack::code(all[(at + d.signum()).rem_euclid(all.len() as i32) as usize]);
         let marked = Jack::of_code(next).is_some_and(|jack| self.port_dc(true, jack));
         let note = match marked {
             true => "This input is DC-coupled. It moves things a sixth of a second later",

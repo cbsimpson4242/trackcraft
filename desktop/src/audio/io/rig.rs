@@ -385,6 +385,8 @@ pub struct Intake {
     meet: Option<Meet>,
     /// The stream before this one has stopped a moment ago.
     resumed: bool,
+    /// Nothing was heard since the device was opened.
+    fresh: bool,
 }
 /// Longest silence that stands for what a broken stream has missed.
 const MISSED: Duration = Duration::from_secs(5);
@@ -417,6 +419,10 @@ impl Intake {
             let n = (left as usize).min(NOTHING.len() / self.channels);
             for seat in self.seats.iter_mut().flatten() {
                 if let Listener::Ear(ear) = &mut **seat {
+                    // Whoever came since then has missed nothing.
+                    if ear.stats.born().is_none() {
+                        continue;
+                    }
                     ear.hear(&NOTHING[..n * self.channels], None);
                 }
             }
@@ -437,6 +443,13 @@ impl Intake {
         }
         if std::mem::take(&mut self.resumed) {
             self.skip(now, frames);
+        }
+        if std::mem::take(&mut self.fresh) && self.meet.is_none() {
+            // Both halves may have counted on from streams before this one, but
+            // not equally far.
+            if let Some((played, _)) = h.played.read() {
+                h.gap.store(played as i64 - self.at as i64, Relaxed);
+            }
         }
         let end = self.at + frames as u64;
         if let Some(meet) = &mut self.meet {
@@ -510,6 +523,14 @@ pub trait System: Send {
     /// to know, such as a new buffer size.
     fn news(&mut self) -> Option<String> {
         None
+    }
+    /// Whether its news have to be told even while something is recorded.
+    fn loud(&self) -> bool {
+        false
+    }
+    /// The devices that it is made of, if there are several.
+    fn parts(&self) -> Vec<joint::Told> {
+        vec![]
     }
 }
 
@@ -647,6 +668,7 @@ impl Parts<'_> {
             Some(old) => Intake {
                 meet,
                 resumed: true,
+                fresh: true,
                 ..old
             },
             None => {
@@ -664,6 +686,7 @@ impl Parts<'_> {
                     health: self.health.clone(),
                     meet,
                     resumed: false,
+                    fresh: true,
                 }
             }
         };
@@ -695,6 +718,8 @@ pub struct Report {
     pub lost: Option<String>,
     /// Both ways are counted by one callback.
     pub duplex: bool,
+    /// Each device of a set.
+    pub parts: Vec<joint::Told>,
 }
 impl Report {
     /// Milliseconds from an input through the program's buffers to an output.
@@ -713,6 +738,8 @@ pub enum News {
     /// It is there again.
     Back(String),
     Told(String),
+    /// One device of a set is gone or back, and the others play on.
+    Part(String),
 }
 
 struct Inner {
@@ -1048,7 +1075,10 @@ impl Rig {
             }
         }
         if let Some(text) = rig.system.news() {
-            return Some(News::Told(text));
+            return Some(match rig.system.loud() {
+                true => News::Part(text),
+                false => News::Told(text),
+            });
         }
         let closed = rig.opened.iter().all(Option::is_none);
         if rig.system.stays() && closed && rig.lost.iter().all(Option::is_none) {
@@ -1100,6 +1130,7 @@ impl Rig {
                 .map(|l| l.0.clone())
                 .find(|l| !l.is_empty()),
             duplex: rig.system.duplex(),
+            parts: rig.system.parts(),
         }
     }
     pub fn forget_worst(&self) {

@@ -123,7 +123,7 @@ pub(super) struct Dub {
 }
 impl Dub {
     /// Ticks here are fine enough to stand in for time.
-    const RATE: f64 = 48_000.;
+    const RATE: f64 = session::RATE as f64;
     fn tick(&self, at: Instant) -> u32 {
         (at.saturating_duration_since(self.since).as_secs_f64() * Self::RATE) as u32
     }

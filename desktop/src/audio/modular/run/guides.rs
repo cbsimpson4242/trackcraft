@@ -17,7 +17,7 @@ fn cycles(c: &mut Cell, io: &Io, i: usize, p: &[f32]) -> f64 {
         let rate = if tempo {
             io.now.tempo / p[2] as f64
         } else {
-            p[1] as f64 / 48000.
+            p[1] as f64 / f64::from(RATE)
         };
         let at = c.phase;
         let bend = if io.on & 2 != 0 {
@@ -30,7 +30,7 @@ fn cycles(c: &mut Cell, io: &Io, i: usize, p: &[f32]) -> f64 {
     } else if tempo {
         io.now.beat(i) / p[2] as f64
     } else {
-        io.now.at(i) * (p[1] as f64 / 48000.)
+        io.now.at(i) * (p[1] as f64 / f64::from(RATE))
     }
 }
 /// Position in a cycle: the patched phase, or so many beats of the song.
