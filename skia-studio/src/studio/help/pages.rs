@@ -240,6 +240,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.takes", "go.takes"),
     ("page.recording", "record.page"),
     ("panel.take-lanes", "view.arrange arrange.takes"),
+    ("panel.slot-automation", "go.launcher"),
+    ("panel.patterns", "view.arrange clips.pattern"),
     ("page.clip", "go.clip"),
     ("page.stretch", "go.stretch"),
     ("page.audio-clip", "go.notes"),

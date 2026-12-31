@@ -206,6 +206,17 @@ impl Studio {
             use launch::Part as G;
             return Some(Grid(match self.live.chip {
                 Some(k) => G::Chip(k),
+                None if self.slot_lanes_ready() => G::Comp(takes::Part::Take(
+                    self.now.track,
+                    self.live.slot,
+                    self.live.lanes.take,
+                )),
+                None if self.live.bus.is_some() => {
+                    G::Rail(self.live.bus.unwrap_or(0), self.live.slot)
+                }
+                None if self.live.folder.is_some() => {
+                    G::Group(self.live.folder.unwrap_or(0), self.live.slot)
+                }
                 None if self.live.head => G::Scene(self.live.slot),
                 None => G::Cell(self.now.track, self.live.slot),
             }));
@@ -455,6 +466,10 @@ impl Studio {
             Action::Curves(_) => page("panel.curves".into()),
             Action::Hand(_) | Action::Carried(_) | Action::Touch(_) => self.help_line(a),
             Action::Event(_) => self.help_line(a),
+            Grid(launch::Part::Comp(_) | launch::Part::Lanes) => page("panel.take-lanes".into()),
+            Grid(launch::Part::Rail(..) | launch::Part::RailLabel(_)) => {
+                page("panel.slot-automation".into())
+            }
             Grid(launch::Part::Help) | Grid(launch::Part::Area) => page("page.launcher".into()),
             Action::Tempo(_) => page("page.tempo".into()),
             Strip(mixer::Part::Desk(_) | mixer::Part::Law) => page("page.cue".into()),

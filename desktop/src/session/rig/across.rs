@@ -32,7 +32,7 @@ impl Session {
                 let b = b.context("This strip has no place for devices")?;
                 Ok((&mut b.effects, &mut b.modulation))
             }
-            Owner::Clip(..) => bail!("Devices are on tracks and buses"),
+            Owner::Clip(..) | Owner::Slot(..) => bail!("Devices are on tracks and buses"),
         }
     }
     /// Who pages and mappings say it is.
@@ -40,7 +40,7 @@ impl Session {
         Ok(match owner {
             Owner::Track(i) => Whose::Track(self.track_id(i)?),
             Owner::Bus(id) => Whose::Bus(id),
-            Owner::Clip(..) => bail!("Devices are on tracks and buses"),
+            Owner::Clip(..) | Owner::Slot(..) => bail!("Devices are on tracks and buses"),
         })
     }
     /// Take a device there. Returns its address and how many routes and curves
@@ -187,7 +187,7 @@ impl Session {
                 let b = self.routing.buses.iter_mut().find(|b| b.id == id);
                 Ok(&mut b.context("This bus is gone")?.curves)
             }
-            Owner::Clip(..) => bail!("Devices are on tracks and buses"),
+            Owner::Clip(..) | Owner::Slot(..) => bail!("Devices are on tracks and buses"),
         }
     }
 }

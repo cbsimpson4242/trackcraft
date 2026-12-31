@@ -37,7 +37,14 @@ pub(super) fn ground(a: Action) -> bool {
             events::Part::Area | events::Part::Ruler | events::Part::Marks | events::Part::Clip(..)
         ),
         Action::Carried(part) => matches!(part, carried::Part::Area | carried::Part::List),
-        Grid(part) => matches!(part, launch::Part::Area | launch::Part::Cell(..)),
+        Grid(part) => matches!(
+            part,
+            launch::Part::Area
+                | launch::Part::Cell(..)
+                | launch::Part::Rail(..)
+                | launch::Part::Lanes
+                | launch::Part::Comp(takes::Part::Take(..))
+        ),
         Action::Patch(part) => matches!(part, patch::Part::Canvas | patch::Part::Popup),
         Device(part) => matches!(part, device::Part::Plot | device::Part::Row),
         Strip(part) => matches!(part, mixer::Part::Select(_)),
@@ -213,9 +220,14 @@ impl Studio {
                 What::List(View::Curves)
             }
             Action::Patch(patch::Part::Canvas) => What::Tool(View::Patch),
-            Grid(launch::Part::Area | launch::Part::Label(_) | launch::Part::GroupLabel(_)) => {
-                What::List(View::Grid)
-            }
+            // A swipe over them chooses what is heard.
+            Grid(launch::Part::Comp(takes::Part::Take(..))) => What::Tool(View::None),
+            Grid(
+                launch::Part::Area
+                | launch::Part::Label(_)
+                | launch::Part::GroupLabel(_)
+                | launch::Part::RailLabel(_),
+            ) => What::List(View::Grid),
             a if button(a) => What::Button,
             _ => What::Tool(View::None),
         }
@@ -240,7 +252,13 @@ fn button(a: Action) -> bool {
         }
         Action::Hand(part) => !matches!(part, tools::Part::Strip),
         Action::Patch(patch::Part::Do(_)) => true,
-        Grid(part) => !matches!(part, launch::Part::Across | launch::Part::Down),
+        Grid(part) => !matches!(
+            part,
+            launch::Part::Across
+                | launch::Part::Down
+                | launch::Part::Lanes
+                | launch::Part::Comp(takes::Part::Take(..))
+        ),
         Action::Project(part) => !matches!(part, projects::Part::Tab(_)),
         Action::Start(_) | Action::Stock(_) => true,
         Action::Rows(part) => !matches!(part, rows::Part::Cell(..)),
@@ -258,7 +276,12 @@ fn button(a: Action) -> bool {
                 part,
                 A::Fold(_)
                     | A::Clear
-                    | A::Takes(takes::Part::Open(..) | takes::Part::Arm(_) | takes::Part::Alone(..))
+                    | A::Takes(
+                        takes::Part::Open(..)
+                            | takes::Part::Arm(_)
+                            | takes::Part::Alone(..)
+                            | takes::Part::Mark(..)
+                    )
             ) || matches!(part, A::Strand(s) if !matches!(s, S::Edge(_) | S::Bar(_)))
         }
         Action::Inspect(inspector::Part::Fold) => true,

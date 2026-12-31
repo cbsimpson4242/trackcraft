@@ -4,17 +4,19 @@
 //! It is recorded like a take: the render thread only fills a queue, and a
 //! writer keeps a WAV file that can be opened even if the program dies. Clicks
 //! and whatever is only listened to in advance come behind that point. Once the
-//! transport stops, the file is cut to what was heard and written in the format
-//! that was chosen.
+//! recording ends, it is cut to what was heard and written in the format that was
+//! chosen: one run of the transport, or several behind each other.
 use super::*;
 use crate::audio::mastering::{self, Progress, Spec};
 use std::fs;
 
+mod joined;
+pub use joined::{join, Name, Run};
+
 pub struct Mix {
     reel: Reel,
-    title: String,
-    /// Leave out the silence ahead of the first sound. The tape keeps it.
-    pub from_sound: bool,
+    /// The folder with room for scratch files.
+    scratch: PathBuf,
 }
 /// Quieter than this is no sound yet. It is 100 dB below full scale.
 const FAINT: f32 = 1e-5;
@@ -26,6 +28,8 @@ pub struct Done {
     pub frames: u64,
     /// Silence at the start that the file does not have.
     pub skipped: u64,
+    /// How many runs of the transport are in it.
+    pub runs: usize,
     /// The same sound for the project, which holds up to 24 hours.
     pub tape: session::takes::Tape,
     /// Where silence stands in for what the disk was too slow for, counted
@@ -36,19 +40,16 @@ pub struct Done {
 impl Mix {
     /// Get ready to record what the master of a playback gives to a file in
     /// `dir`, with scratch space in another folder.
-    pub fn new(s: &Session, dir: &Path, scratch: &Path, title: &str) -> Result<(Tap, Self)> {
+    pub fn new(s: &Session, dir: &Path, scratch: &Path) -> Result<(Tap, Self)> {
         let keep = Keep {
             dir: dir.into(),
             depth: Depth::Float,
             scratch: Some(scratch.into()),
         };
         let (tap, reel) = Tap::new(s, Input::Master, &keep, "Master")?;
-        let title = title.into();
-        let from_sound = false;
         let mix = Self {
             reel,
-            title,
-            from_sound,
+            scratch: scratch.into(),
         };
         Ok((tap, mix))
     }
@@ -73,75 +74,10 @@ impl Mix {
     pub fn failed(&self) -> bool {
         self.reel.failed()
     }
-    /// Close the file and give it its form. `end` is the performance frame
-    /// where the transport stopped: what was rendered ahead of that was never
-    /// heard. None if nothing was, or only silence where the file is to begin
-    /// with a sound. The file as it was recorded stays there if
-    /// this fails or is cancelled.
-    pub fn finish(mut self, end: u64, spec: Spec, progress: &Progress) -> Result<Option<Done>> {
-        let kept = self.path().to_owned();
-        self.reel
-            .stop()
-            .with_context(|| format!("Check {}", kept.display()))?;
-        let start = self.reel.began().unwrap_or(end);
-        let heard = end.saturating_sub(start).min(self.reel.received());
-        let skipped = match self.from_sound {
-            true => silence(&kept, heard)?,
-            false => 0,
-        };
-        if heard == skipped {
-            fs::remove_file(&kept)?;
-            return Ok(None);
-        }
-        let dir = kept.parent().unwrap_or(Path::new("."));
-        let path = unused(dir, &self.title, spec.format.extension())?;
-        let report = mastering::write(&path, spec, heard - skipped, progress, |out| {
-            let mut file = session::decode::open(&kept)?.context("The recording is unreadable")?;
-            let mut left = heard as usize * 2;
-            let mut skip = skipped as usize * 2;
-            let mut pcm = vec![];
-            while left > 0 {
-                pcm.clear();
-                ensure!(file.read(&mut pcm)? > 0, "The recording ends too early");
-                let n = pcm.len().min(left);
-                let from = skip.min(n);
-                if from < n {
-                    out(&pcm[from..n])?;
-                }
-                skip -= from;
-                left -= n;
-            }
-            Ok(())
-        })
-        .with_context(|| format!("The recording is in {}", kept.display()))?;
-        fs::remove_file(&kept)?;
-        let holes = self.reel.holes().into_iter();
-        let holes = holes.filter(|h| h.0 < heard);
-        Ok(Some(Done {
-            path,
-            start,
-            frames: heard,
-            skipped,
-            tape: self.reel.files[0].tape.clone(),
-            holes: holes.map(|(a, n)| (a, n.min(heard - a))).collect(),
-            report,
-        }))
+    /// Nothing more will come. The writer ends by itself, once it has what came.
+    pub fn close(&self) {
+        self.reel.health.done.store(true, Release);
     }
-}
-/// Frames ahead of the first sound, or all of them.
-fn silence(path: &Path, frames: u64) -> Result<u64> {
-    let mut file = session::decode::open(path)?.context("The recording is unreadable")?;
-    let (mut at, mut pcm) = (0, vec![]);
-    while at < frames {
-        pcm.clear();
-        ensure!(file.read(&mut pcm)? > 0, "The recording ends too early");
-        let loud = |f: &[f32]| f.iter().any(|x| x.abs() > FAINT);
-        if let Some(n) = pcm.chunks(2).position(loud) {
-            return Ok(frames.min(at + n as u64));
-        }
-        at += pcm.len() as u64 / 2;
-    }
-    Ok(frames)
 }
 /// A name in this folder that no file has yet.
 pub fn unused(dir: &Path, title: &str, ext: &str) -> Result<PathBuf> {
@@ -172,12 +108,26 @@ mod tests {
         Ok(pcm)
     }
     fn roll(s: &Session, dir: &Path) -> Result<(Roll, Mix)> {
-        let (tap, mix) = Mix::new(s, dir, &std::env::temp_dir(), "My song")?;
+        let (tap, mix) = Mix::new(s, dir, &std::env::temp_dir())?;
         let roll = Roll {
             mix: Some(tap),
             ..Roll::default()
         };
         Ok((roll, mix))
+    }
+    /// The file of one run.
+    fn finish(mix: Mix, end: u64, spec: Spec, stop: &Progress) -> Result<Option<Done>> {
+        finish_from(mix, end, false, spec, stop)
+    }
+    fn finish_from(
+        mix: Mix,
+        end: u64,
+        from_sound: bool,
+        spec: Spec,
+        stop: &Progress,
+    ) -> Result<Option<Done>> {
+        let run = Run { mix, end, wait: 0 };
+        join(vec![run], &Name::Title("My song".into()), from_sound, spec, stop)
     }
     /// Play a song on a device that is not there, recording its master.
     fn record(s: &Session, dir: &Path, frames: usize, spec: Spec) -> Result<(Done, Vec<f32>)> {
@@ -200,7 +150,7 @@ mod tests {
         drop(out);
         p.stop()?;
         drop(p);
-        let done = mix.finish(end, spec, &Progress::default())?;
+        let done = finish(mix, end, spec, &Progress::default())?;
         Ok((done.context("Nothing was recorded")?, all))
     }
 
@@ -293,7 +243,7 @@ mod tests {
             }
             let end = p.performed();
             p.stop()?;
-            let done = mix.finish(end, Spec::default(), &Progress::default())?;
+            let done = finish(mix, end, Spec::default(), &Progress::default())?;
             let got = heard(&done.context("Nothing was recorded")?.path)?;
             assert!(got == want, "at {blend}, {apart}");
             // Where it shares the output, it is there.
@@ -313,15 +263,14 @@ mod tests {
         };
         s.tracks[0].lane.clips[0].start = quiet;
         let take = |s: &Session, from_sound| -> Result<Option<Done>> {
-            let (roll, mut mix) = roll(s, dir.path())?;
-            mix.from_sound = from_sound;
+            let (roll, mix) = roll(s, dir.path())?;
             let (mut p, mut out) = Playback::simulated_roll(s, 0, false, RATE, None, roll)?;
             while !p.done() {
                 out.play(512, Instant::now());
             }
             let end = p.performed();
             p.stop()?;
-            mix.finish(end, Spec::default(), &Progress::default())
+            finish_from(mix, end, from_sound, Spec::default(), &Progress::default())
         };
         let all = take(&s, false)?.context("Nothing was recorded")?;
         let cut = take(&s, true)?.context("Nothing was recorded")?;
@@ -379,7 +328,7 @@ mod tests {
         let underruns = p.meter().1;
         let end = p.performed();
         p.stop()?;
-        let done = mix.finish(end, Spec::default(), &Progress::default())?;
+        let done = finish(mix, end, Spec::default(), &Progress::default())?;
         let done = done.context("Nothing was recorded")?;
         // Nothing that was played suffered from it.
         assert_eq!(underruns, 0, "{worst:?}");
@@ -435,7 +384,7 @@ mod tests {
         let stop = Progress::default();
         stop.cancel();
         let kept = mix.path().to_owned();
-        assert!(mix.finish(40_000, Spec::default(), &stop).is_err());
+        assert!(finish(mix, 40_000, Spec::default(), &stop).is_err());
         assert_eq!(session::import(&kept)?.media.frames, 40_000);
         Ok(())
     }

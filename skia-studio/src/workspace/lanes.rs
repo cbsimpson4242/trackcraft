@@ -117,8 +117,9 @@ pub(super) fn action(p: Part) -> Action {
 /// Colour of the curves of an owner.
 pub(super) fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
     let folder = |id: u16| v.session.folders.iter().position(|f| f.bus == id);
-    match owner {
+    match owner.host() {
         Owner::Track(i) | Owner::Clip(i, _) => hue(v, i),
+        Owner::Slot(..) => COOL_BLUE,
         Owner::PROJECT => COOL_BLUE,
         Owner::Bus(id) => folder(id)
             .map(|k| rows::folder_hue(v, k))
@@ -710,7 +711,8 @@ fn curve_in(
         false => curve::ranges(d, &e, axis, chosen, ink),
     }
     d.rimmed(line, 1.8, 1.1, ink);
-    if !on_air && !points.is_empty() {
+    let by_slot = v.live.covered_by(owner, param).is_some();
+    if by_slot || !on_air && !points.is_empty() {
         // Where the setting really is.
         let here = e.at(v.studio.strand_now(owner, param));
         let mut x = axis.x;

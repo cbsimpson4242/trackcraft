@@ -3,7 +3,8 @@
 //! launched, stopped, copied, cleared or written into the arrangement.
 use super::super::shell_tests::{find, middle, SIZES};
 use super::*;
-use crate::session::folders::{Place, Row};
+use crate::session::folders::Place;
+use crate::studio::launch::groups::Row;
 
 const BAR: u64 = 96_000;
 
@@ -61,7 +62,7 @@ fn bytes(a: &Studio) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 fn rows(a: &Studio) -> Vec<Row> {
-    a.grid_rows().iter().map(|l| l.row).collect()
+    a.grid_rows()
 }
 
 #[test]

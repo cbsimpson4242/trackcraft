@@ -593,7 +593,7 @@ impl Session {
     }
     /// A clip repeats up to `MAX_ROUNDS` times, and what is beyond would be
     /// silent. Refuse a change that would leave some of it out.
-    fn rounds_fit(&self, clips: Picks) -> Result<()> {
+    pub(super) fn rounds_fit(&self, clips: Picks) -> Result<()> {
         for &(i, j) in clips {
             let Some(t) = self.tracks.get(i) else {
                 continue;

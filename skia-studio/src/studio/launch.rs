@@ -4,21 +4,33 @@
 //!
 //! The grid may be edited while clips play. Such edits reach the engine track
 //! by track, and the transport never restarts for them.
+use super::clips::patterns::Aim;
 use super::looper::{Dub, Take};
 use super::*;
 use crate::{audio::automation as auto, bridge::Tool};
 use audio::Launch;
 use session::{
     follow::{Follow, Then, MAX_BARS, MAX_BEATS},
-    launcher::{After, Cue, Mode, Motion, Quantum, Scene as Info, MAX_COLOR},
+    launcher::{After, Cue, Mode, Motion, Quantum, Rail, Scene as Info, Sweep, MAX_COLOR},
     Clip as Region,
 };
+use std::collections::BTreeMap;
 
+#[path = "launch/again.rs"]
+mod again;
+#[path = "launch/comp.rs"]
+pub mod comp;
+#[path = "launch/counts.rs"]
+mod counts;
 #[path = "launch/groups.rs"]
-mod groups;
+pub mod groups;
+#[path = "launch/sweeps.rs"]
+pub mod sweeps;
 
 pub const INTRO: &str =
     "Arrows move • Enter launches • Tab goes to the settings • H lists all keys";
+
+const ONE_ROUND: &str = "A recording goes round once. Choose more rounds first";
 
 /// Everything in the grid that can be pointed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,12 +53,20 @@ pub enum Part {
     GroupFold(u16),
     GroupStop(u16),
     GroupBack(u16),
+    /// The same for a bus without a folder, whose slots hold automation.
+    Rail(u16, usize),
+    RailLabel(u16),
+    RailStop(u16),
+    RailBack(u16),
     StopAll,
     BackAll,
     AddScene,
     Chip(usize),
     /// Goes to this page of the settings, where they are too many for one.
     More(usize),
+    /// The takes of the chosen slot, and the field that they lie in.
+    Comp(takes::Part),
+    Lanes,
     /// The key list, while it covers the grid.
     Help,
     /// Scroll bars, and the keys beside the scene names.
@@ -219,7 +239,27 @@ pub enum Knob {
     Which,
     Global,
     TakeBars,
+    /// How often a recording goes round, and which round plays on.
+    Rounds,
+    Keeps,
+    /// How good the round or the take is.
+    Mark,
+    /// The lanes with the takes of the slot.
+    Comp,
     Overdub,
+    /// When edits of a clip that plays are heard.
+    Edits,
+    /// Start the clip that plays once more.
+    Again,
+    /// What an automation clip leaves behind, its curves, and a new one.
+    Ending,
+    /// Choose another pattern, and link clips that are equal.
+    Pattern,
+    Equal,
+    Curves,
+    Automate,
+    /// The automation of a folder's bus without its tracks.
+    Alone,
     Print,
 }
 /// One setting under the grid.
@@ -235,7 +275,9 @@ pub struct Chip {
 #[derive(Clone)]
 pub enum Clipboard {
     Slot(Box<session::Track>, Box<Region>),
-    Scene(Info, Vec<(usize, session::Track, Region)>),
+    /// Automation, and the name of the row that it is from.
+    Sweep(Box<Sweep>),
+    Scene(Info, Vec<(usize, session::Track, Region)>, Vec<(Rail, Sweep)>),
 }
 /// A pointer press that may become a drag.
 #[derive(Clone, Copy)]
@@ -249,12 +291,17 @@ pub struct Grab {
 
 #[derive(Default)]
 pub struct Live {
+    /// The takes of the chosen slot are on show below the grid, and their lanes.
+    pub comp: bool,
+    pub lanes: takes::Lanes,
     /// Focused scene. The focused track is the selected one, unless the scene
     /// key above the slots or a setting below them has the focus.
     pub slot: usize,
     pub head: bool,
     /// Whole scenes have the focus, but only for the tracks of this folder.
     pub folder: Option<u16>,
+    /// The same for the slots of a bus that has no folder.
+    pub bus: Option<u16>,
     pub chip: Option<usize>,
     /// Page of the settings.
     pub leaf: usize,
@@ -264,15 +311,22 @@ pub struct Live {
     /// First row and scene in view.
     pub top: usize,
     pub left: usize,
+    /// Rows that had room when the grid was last drawn.
+    room: usize,
     pub armed: Vec<bool>,
     pub chips: Vec<Chip>,
     pub help: bool,
     pub grab: Option<Grab>,
     /// Performance frame of the last refresh.
     pub now: u64,
-    /// The last transition heard on every track, and those announced.
-    pub(super) heard: Vec<Launch>,
+    /// The last transition heard on every track, and in every row with
+    /// automation by its number, and those announced.
+    pub(super) heard: BTreeMap<usize, Launch>,
     pub(super) announced: Vec<Launch>,
+    turns: BTreeMap<usize, counts::Turn>,
+    /// Settings that automation clips have left somewhere.
+    left_at: Vec<sweeps::Left>,
+    ground: counts::Ground,
     pub(super) events: Vec<Launch>,
     /// What was written to curves since the clips were launched.
     pub(super) written: Vec<auto::Written>,
@@ -287,7 +341,7 @@ pub struct Live {
     /// The present, where a test sets it.
     pub(super) moment: Option<Instant>,
     /// The tracks that open with the transport, if that is a folder's.
-    among: Option<(usize, usize)>,
+    among: Option<((usize, usize), Option<u16>)>,
     /// Stands in for devices in tests: every output opened so far.
     #[cfg(test)]
     pub(super) desk: Option<Vec<audio::simulated::Output>>,
@@ -295,18 +349,14 @@ pub struct Live {
 impl Live {
     pub fn listen(&mut self, play: &Playback) {
         self.now = play.performed();
+        self.ground_on(play);
         for e in play.drain_launches() {
-            if self.heard.len() <= e.track {
-                let track = self.heard.len();
-                self.heard.extend((track..=e.track).map(|track| Launch {
-                    track,
-                    ..Launch::default()
-                }));
-            }
+            self.leave_to(&e);
+            self.turn_to(&e);
             if let Some(dub) = &mut self.dub {
                 dub.follow(&e);
             }
-            self.heard[e.track] = e.clone();
+            self.heard.insert(e.track, e.clone());
             if self.capture {
                 if self.events.len() < 60_000 {
                     self.events.push(e)
@@ -316,6 +366,9 @@ impl Live {
             }
         }
         self.announced = play.queued();
+        let (tracks, from) = play.drain_banked();
+        self.turn_with(tracks, from);
+        self.turn_on();
     }
     /// Remember what a hand has done, for the print. More of the same movement
     /// takes the place of what is known of it.
@@ -338,18 +391,26 @@ impl Live {
     }
     /// The slot heard on a track.
     pub fn sounding(&self, track: usize) -> Option<usize> {
-        self.heard.get(track)?.slot
+        self.heard.get(&track)?.slot
     }
     /// Whether the launcher rather than the arrangement has this track.
     pub fn owns(&self, track: usize) -> bool {
         self.heard
-            .get(track)
+            .get(&track)
             .is_some_and(|e| e.slot.is_some() || e.stop)
+    }
+    /// The same for any track or row.
+    pub fn owns_any(&self) -> bool {
+        self.heard.values().any(|e| e.slot.is_some() || e.stop)
     }
     fn waiting(&self, track: usize) -> Option<&Launch> {
         self.announced.iter().rev().find(|e| e.track == track)
     }
     pub fn state(&self, track: usize, slot: usize) -> Now {
+        self.seated(self.seat(track, slot), slot)
+    }
+    /// The same for exactly this number.
+    fn seated(&self, track: usize, slot: usize) -> Now {
         if let Some(t) = self.take.as_ref().filter(|t| t.is(track, slot)) {
             return if self.now < t.start {
                 Now::Armed
@@ -370,7 +431,7 @@ impl Live {
     }
     /// Frames from the clip's start to where it plays. None once it is over.
     pub fn progress(&self, track: usize) -> Option<u64> {
-        let e = self.heard.get(track)?;
+        let e = self.heard.get(&track)?;
         let clip = e.clip.as_ref()?;
         let age = self.now.saturating_sub(e.frame);
         Motion::new(clip, e.bpm).at(e.from, age).map(|s| s.pos)
@@ -410,6 +471,7 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
             b.curves = bare(&b.curves);
             // Comments never reach the engine, and the cue has its own way.
             (b.comment, b.cue) = (String::new(), false);
+            b.sweeps = vec![];
         }
         r.master = audio::routing::Master {
             curves: bare(&r.master.curves),
@@ -435,6 +497,7 @@ pub(super) fn launcher_only(a: &Session, b: &Session) -> bool {
         stepped: false,
         curves: bare(&l.curves),
         slots: None,
+        sweeps: vec![],
         sequence: None,
         notes: vec![],
         has_appended_audio: false,
@@ -479,7 +542,7 @@ fn stepped(frames: u64, bpm: Bpm, d: i32) -> u64 {
     (at.max(0) as f64 * RATE as f64 * 15. / bpm.f64()).round() as u64
 }
 /// A length in bars and sixteenths of them.
-fn span_text(frames: u64, bpm: Bpm, bar: f64) -> String {
+pub(super) fn span_text(frames: u64, bpm: Bpm, bar: f64) -> String {
     let bar = 4. * bar;
     let n = sixteenths(frames, bpm);
     if (n / bar - (n / bar).round()).abs() < 1e-3 && n >= bar {
@@ -513,7 +576,7 @@ impl Studio {
     pub fn grid_ready(&self) -> bool {
         self.tab == Tab::Tools(9) && !self.now.session.tracks.is_empty()
     }
-    fn grid_layout(&self) -> Layout {
+    pub(super) fn grid_layout(&self) -> Layout {
         let area = self.hits.iter().find(|h| h.action == Grid(Part::Area));
         let (tracks, scenes) = (self.grid_rows().len(), self.now.session.scene_count());
         area.map_or(Layout::default(), |h| {
@@ -532,10 +595,19 @@ impl Studio {
         }
         self.grid_settle();
         let (l, rows) = (self.grid_layout(), self.grid_rows().len());
+        let row = self.grid_row();
         let live = &mut self.live;
         live.slot = live.slot.min(scenes - 1);
         live.left = live.left.min(scenes.saturating_sub(l.cols));
+        // Takes below the grid and a smaller window leave less room. Then the
+        // chosen row stays in view, if it was.
+        let had = std::mem::replace(&mut live.room, l.rows);
+        let seen = |i: &usize| (live.top..live.top + had).contains(i);
+        if let Some(i) = row.filter(|i| (1..had).contains(&l.rows) && seen(i)) {
+            live.top = live.top.max((i + 1).saturating_sub(l.rows));
+        }
         live.top = live.top.min(rows.saturating_sub(l.rows));
+        self.slot_lanes_follow();
     }
     /// Scroll as little as possible to show the focused slot.
     fn grid_reveal(&mut self) {
@@ -572,7 +644,7 @@ impl Studio {
         }
         self.live.slot = slot;
         self.live.head = false;
-        self.live.folder = None;
+        (self.live.folder, self.live.bus) = (None, None);
         self.live.chip = None;
         self.grid_reveal();
     }
@@ -585,7 +657,8 @@ impl Studio {
         let (Some(p), Some(base)) = (&self.play, &self.live.base) else {
             return Ok(false);
         };
-        let s = &self.now.session;
+        let view = self.slot_heard()?;
+        let s = view.as_ref().unwrap_or(&self.now.session);
         if !p.carries(s) || !launcher_only(base, s) {
             return Ok(false);
         }
@@ -613,6 +686,19 @@ impl Studio {
         if other.any(differ) || !alike && !taken.is_empty() {
             return Ok(false);
         }
+        // Rows with other automation clips. The engine needs a line for each
+        // setting that they move.
+        let rails: Vec<Rail> = s
+            .rails()
+            .filter(|r| {
+                let follow = |s| sweeps::follow_of(s, r.number());
+                let none = s.sweeps(*r).is_empty() && base.sweeps(*r).is_empty();
+                !none && (s.sweeps(*r) != base.sweeps(*r) || follow(s) != follow(base))
+            })
+            .collect();
+        if !rails.is_empty() && !p.takes_sweeps(s) {
+            return Ok(false);
+        }
         // Tracks whose chords others listen to say them anew.
         let anew: Vec<u16> = pairs()
             .filter(|(a, b)| auto::notes_differ(a, b))
@@ -632,8 +718,14 @@ impl Studio {
                 && old.lane.sequence == new.lane.sequence
                 && (alike || !new.takes_notes() && !new.lane.acting());
             if !kept {
-                p.bank(i, old, new, s)?;
+                match self.edits_wait() {
+                    true => p.bank_later(i, old, new, s)?,
+                    false => p.bank(i, old, new, s)?,
+                }
             }
+        }
+        for rail in rails {
+            p.sweep(s, rail, self.edits_wait())?;
         }
         for (owner, param) in auto::changed(base, s) {
             p.curve(s, owner, &param);
@@ -755,6 +847,9 @@ impl Studio {
     }
     /// Press or let go of a filled slot, as its launch mode has it.
     pub(super) fn slot_press(&mut self, i: usize, j: usize, down: bool) -> Result<()> {
+        // Automation is launched beside the music of its track, and no
+        // recording ends for it.
+        let i = self.slot_number(i, j);
         let mut begun = false;
         if down {
             begun = self.live_start(Some((Some(i), j)))?;
@@ -774,11 +869,11 @@ impl Studio {
     /// Launch raw, whatever the mode: scenes, pads and the tool page.
     pub(super) fn launch(&mut self, track: Option<usize>, slot: Option<usize>) -> Result<()> {
         if let Some(j) = slot {
-            let mut tracks = self.now.session.tracks.iter().enumerate();
-            ensure!(
-                tracks.any(|(i, t)| track.is_none_or(|n| n == i) && t.lane.slot(j).is_some()),
-                "Empty slot or scene"
-            );
+            let any = match track {
+                Some(i) => self.cue_at(i, j).is_some(),
+                None => self.scene_filled(j),
+            };
+            ensure!(any, "Empty slot or scene");
         }
         let begun = self.live_start(slot.map(|j| (track, j)))?;
         self.take_make_way(track, slot)?;
@@ -790,6 +885,7 @@ impl Studio {
         let what = match (track, slot) {
             (None, Some(j)) => format!("Launching scene {}", j + 1),
             (Some(_), Some(j)) => format!("Launching slot {}", j + 1),
+            (Some(i), None) if i >= self.now.session.tracks.len() => "Returning this bus".into(),
             (Some(_), None) => "Returning this track".into(),
             _ => "Returning every track".into(),
         };
@@ -797,26 +893,32 @@ impl Studio {
         Ok(())
     }
     pub(super) fn halt(&mut self, track: Option<usize>) -> Result<()> {
-        let busy = |i| self.live.owns(i) || self.live.waiting(i).is_some() || self.taking(i);
         let any = match track {
-            Some(i) => busy(i),
-            None => (0..self.now.session.tracks.len()).any(busy),
+            Some(i) => self.launched(i),
+            None => self.launched_any(),
         };
         ensure!(any && self.play.is_some(), "No launched clip to stop");
         self.take_make_way(track, None)?;
         self.player()?.halt(track)?;
-        self.live_status(if track.is_some() {
-            "Stopping this track"
-        } else {
-            "Stopping every launched track"
+        self.live_status(match track.map(Rail::numbered) {
+            Some(Some(Rail::Bus(_))) => "Stopping the automation of this bus",
+            Some(_) => "Stopping this track",
+            None => "Stopping every launched track",
         });
         Ok(())
     }
+    /// Whether something of a track or row is launched, waits or is recorded.
+    fn launched(&self, i: usize) -> bool {
+        self.live.holds(i) || self.live.waits(i) || self.taking(i)
+    }
+    fn launched_any(&self) -> bool {
+        let all = groups::numbers(&self.now.session, None);
+        all.into_iter().any(|i| self.launched(i))
+    }
     pub(super) fn slot_name(&self, i: usize, j: usize) -> String {
-        let t = &self.now.session.tracks[i];
-        match t.lane.slot(j).map(|c| c.cue().name.as_str()) {
+        match self.cue_at(i, j).map(|c| c.name.as_str()) {
             Some(name) if !name.is_empty() => name.into(),
-            _ => format!("{} {}", t.lane.name, j + 1),
+            _ => format!("{} {}", self.rail_name(sweeps::rail_of(i)), j + 1),
         }
     }
     /// What Enter or a click does to a slot.
@@ -825,7 +927,7 @@ impl Studio {
         if self.live.take.as_ref().is_some_and(|t| t.is(i, j)) {
             return self.take_finish(true);
         }
-        if self.now.session.tracks[i].lane.slot(j).is_some() {
+        if self.cue_at(i, j).is_some() {
             return self.slot_press(i, j, true);
         }
         if self.live.armed(i) {
@@ -861,6 +963,10 @@ impl Studio {
 
     fn copy(&mut self) -> Result<()> {
         let (s, j) = (&self.now.session, self.live.slot);
+        if self.live.folder.is_none() && self.sweep_here().is_some() {
+            return self.sweep_copy();
+        }
+        ensure!(self.live.bus.is_none(), "This slot is empty");
         if self.live.head {
             let filled = |(i, t): (usize, &session::Track)| {
                 t.lane.slot(j).map(|c| (i, t.clone(), c.clone()))
@@ -871,10 +977,15 @@ impl Studio {
                 .filter(|t| own.contains(&t.0))
                 .filter_map(filled)
                 .collect();
-            let any = self.live.folder.is_none() || !slots.is_empty();
-            ensure!(any, groups::NONE);
-            self.status = format!("Scene {} copied, {} clips", j + 1, slots.len());
-            self.live.clipboard = Some(Clipboard::Scene(s.scene(j), slots));
+            let rails = groups::numbers(s, self.live.folder).into_iter();
+            let sweeps: Vec<(Rail, Sweep)> = rails
+                .map(sweeps::rail_of)
+                .filter_map(|r| Some((r, s.sweep(r, j)?.clone())))
+                .collect();
+            let n = slots.len() + sweeps.len();
+            ensure!(self.live.folder.is_none() || n > 0, groups::NONE);
+            self.status = format!("Scene {} copied, {n} clips", j + 1);
+            self.live.clipboard = Some(Clipboard::Scene(s.scene(j), slots, sweeps));
             return Ok(());
         }
         let t = &s.tracks[self.now.track];
@@ -887,11 +998,13 @@ impl Studio {
         let (i, j) = (self.now.track, self.live.slot);
         match self.live.clipboard.clone() {
             None => anyhow::bail!("Copy a slot or scene first"),
+            Some(Clipboard::Sweep(x)) => self.sweep_paste(&x),
+            Some(Clipboard::Slot(..)) if self.live.bus.is_some() => anyhow::bail!(sweeps::TRACK),
             Some(Clipboard::Slot(from, clip)) => {
                 ensure!(!self.live.head, "Choose a slot for this clip");
                 self.grid_change("Slot pasted", |s| s.paste_slot(&from, &clip, i, j))
             }
-            Some(Clipboard::Scene(info, slots)) => {
+            Some(Clipboard::Scene(info, slots, sweeps)) => {
                 self.scenes_free()?;
                 self.grid_change("Scene pasted", |s| {
                     s.insert_scene(j + 1)?;
@@ -912,7 +1025,7 @@ impl Studio {
                         }
                         s.paste_slot(from, clip, i, j + 1)?;
                     }
-                    Ok(())
+                    Self::sweeps_paste(s, &sweeps, j + 1)
                 })?;
                 self.live.slot = j + 1;
                 self.grid_reveal();
@@ -923,6 +1036,10 @@ impl Studio {
     fn duplicate(&mut self) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
         ensure!(self.live.folder.is_none(), groups::WHOLE);
+        if let Some((rail, j)) = self.sweep_here() {
+            return self.sweep_duplicate(rail, j);
+        }
+        ensure!(self.live.bus.is_none(), "This slot is empty");
         if self.live.head {
             self.scenes_free()?;
             self.grid_change("Scene duplicated", |s| s.duplicate_scene(j))?;
@@ -931,7 +1048,7 @@ impl Studio {
             let t = self.now.session.tracks[i].clone();
             let clip = t.lane.slot(j).context("This slot is empty")?.clone();
             let count = self.now.session.scene_count();
-            let free = (j + 1..count).find(|&k| t.lane.slot(k).is_none());
+            let free = (j + 1..count).find(|&k| self.now.session.slot_free(i, k));
             let to = free.unwrap_or(count);
             self.grid_change("Slot duplicated", |s| {
                 if to == count {
@@ -949,6 +1066,10 @@ impl Studio {
         if let Some(id) = self.live.folder {
             return self.group_clear(id, j);
         }
+        if let Some((rail, j)) = self.sweep_here() {
+            return self.grid_change("Slot cleared", |s| s.put_sweep(rail, j, None));
+        }
+        ensure!(self.live.bus.is_none(), "This slot is empty");
         if self.live.head {
             self.scenes_free()?;
             return self.grid_change("Scene removed", |s| s.remove_scene(j));
@@ -967,9 +1088,14 @@ impl Studio {
         let t = self.now.session.tracks[from.0].clone();
         let clip = t.lane.slot(from.1).context("This slot is empty")?.clone();
         let there = self.now.session.tracks[to.0].lane.slot(to.1).cloned();
-        let status = match (copy, from.0 == to.0, &there) {
+        // Automation in the other slot changes places with it as well.
+        let row = Rail::Track(from.0);
+        let swept = self.now.session.sweep(row, to.1);
+        let swept = swept.filter(|_| from.0 == to.0).cloned();
+        let taken = there.is_some() || swept.is_some();
+        let status = match (copy, from.0 == to.0, taken) {
             (true, ..) => "Slot copied",
-            (_, true, Some(_)) => "Slots exchanged",
+            (_, true, true) => "Slots exchanged",
             _ => "Slot moved",
         };
         self.grid_change(status, |s| {
@@ -977,6 +1103,7 @@ impl Studio {
             if !copy {
                 match there.as_ref().filter(|_| from.0 == to.0) {
                     Some(back) => s.bring_slot(&t, back, from.0, from.1, true)?,
+                    None if swept.is_some() => s.put_sweep(row, from.1, swept)?,
                     None => s.put_slot(from.0, from.1, None)?,
                 }
             }
@@ -991,6 +1118,19 @@ impl Studio {
         let next = j as i64 + dx as i64;
         let to = usize::try_from(next).ok().filter(|k| *k < s.scene_count());
         ensure!(self.live.folder.is_none(), groups::WHOLE);
+        if let Some((rail, j)) = self.sweep_here() {
+            let row = self.rail_beside(rail, dy);
+            let (Some(row), Some(to)) = (row, to) else {
+                anyhow::bail!("No room that way");
+            };
+            let free = match row {
+                Rail::Track(i) => s.slot_free(i, to),
+                row => s.sweep(row, to).is_none(),
+            };
+            ensure!(row == rail || free, "The slot on that track is taken");
+            return self.sweep_move((rail, j), (row, to), false);
+        }
+        ensure!(self.live.bus.is_none(), "This slot is empty");
         if self.live.head {
             let to = to.filter(|_| dy == 0).context("No room that way")?;
             self.scenes_free()?;
@@ -1004,13 +1144,16 @@ impl Studio {
             anyhow::bail!("No room that way");
         };
         ensure!(
-            row == i || s.tracks[row].lane.slot(to).is_none(),
+            row == i || s.slot_free(row, to),
             "The slot on that track is taken"
         );
         self.move_slot((i, j), (row, to), false)
     }
     /// Put the focused slot into the arrangement at a frame.
     fn arrange(&mut self, i: usize, j: usize, at: u64) -> Result<()> {
+        if let Some((rail, _)) = self.sweep_at(i, j) {
+            return self.sweep_arrange(rail, j, at);
+        }
         ensure!(
             !self.live.running,
             "Stop the performance before changing the arrangement"
@@ -1028,9 +1171,10 @@ impl Studio {
         Ok(())
     }
     fn grid_color(&mut self, d: i32) -> Result<()> {
-        let (i, j) = (self.now.track, self.live.slot);
+        let (i, j) = (self.grid_number(), self.live.slot);
         let turn = |c: u8| (c as i32 + d).rem_euclid(MAX_COLOR as i32 + 1) as u8;
-        if self.live.head {
+        ensure!(self.live.bus.is_none() || self.cue_on().is_some(), "This slot is empty");
+        if self.live.head && self.cue_on().is_none() {
             return self.grid_change("Scene colour changed", |s| {
                 let scene = &mut s.scenes_mut()[j];
                 scene.color = turn(scene.color);
@@ -1046,24 +1190,26 @@ impl Studio {
         j: usize,
         change: impl FnOnce(&mut Cue),
     ) -> Result<()> {
-        self.grid_change(status, |s| s.edit_slot(i, j, |c| c.set_cue(change)))
+        match self.sweep_at(i, j).map(|x| x.0) {
+            Some(rail) => {
+                self.grid_change(status, |s| s.edit_sweep(rail, j, |x| x.set_cue(change)))
+            }
+            None => self.grid_change(status, |s| s.edit_slot(i, j, |c| c.set_cue(change))),
+        }
     }
     fn grid_name(&mut self) -> Result<()> {
-        if !self.live.head {
-            let lane = &self.now.session.tracks[self.now.track].lane;
-            ensure!(lane.slot(self.live.slot).is_some(), "This slot is empty");
-        }
+        let slot = !self.live.head || self.live.bus.is_some();
+        ensure!(!slot || self.cue_on().is_some(), "This slot is empty");
         self.library_open(4)
     }
     /// The name being edited: of the focused scene, or of the clip in a slot.
     pub(super) fn grid_label(&self) -> (Option<usize>, usize, String) {
-        let (i, j) = (self.now.track, self.live.slot);
-        if self.live.head {
-            return (None, j, self.now.session.scene(j).name);
+        let j = self.live.slot;
+        match self.cue_on() {
+            Some(cue) => (Some(self.grid_number()), j, cue.name.clone()),
+            None if self.live.head => (None, j, self.now.session.scene(j).name),
+            None => (Some(self.now.track), j, String::new()),
         }
-        let lane = &self.now.session.tracks[i].lane;
-        let name = lane.slot(j).map_or(String::new(), |c| c.cue().name.clone());
-        (Some(i), j, name)
     }
     pub(super) fn grid_rename(&mut self, track: Option<usize>, j: usize, name: &str) -> Result<()> {
         let name: String = name.trim().chars().take(80).collect();
@@ -1101,10 +1247,16 @@ impl Studio {
             }
         };
         let named = |n: &str| if n.is_empty() { "-".into() } else { n.into() };
-        let clip = s.tracks.get(i).and_then(|t| t.lane.launched(j));
+        let swept = self.sweep_shown();
+        let clip = match swept {
+            Some((_, x)) => Some(std::borrow::Cow::Owned(x.clip(s.bpm))),
+            None if live.head => None,
+            None => s.tracks.get(i).and_then(|t| t.lane.launched(j)),
+        };
+        let free = clip.is_none();
         // One for the whole project. It stands with whatever draws by it.
         let seed = s.launcher.seed;
-        if live.head {
+        if clip.is_none() && live.head && live.bus.is_none() {
             let scene = s.scene(j);
             add(Knob::SceneName, "Name", named(&scene.name), false, false);
             let hue = match scene.color {
@@ -1125,11 +1277,20 @@ impl Studio {
             add(Knob::SceneAdd, "Insert", "Before".into(), false, false);
             add(Knob::SceneCopy, "Duplicate", "After".into(), false, false);
             add(Knob::SceneRemove, "Delete", "Scene".into(), false, false);
+            if self.sweep_refusal().is_none() {
+                add(Knob::Automate, "Automation", "New".into(), false, false);
+            }
         } else if let Some(c) = clip {
             let (cue, at) = (c.cue(), s.section(c.start));
             let len = |x| span_text(x, at.bpm, at.measure());
             let (a, b) = c.loop_range();
-            add(Knob::Length, "Length", len(c.len), false, false);
+            // Automation knows its places better than in frames.
+            let spans = match swept {
+                Some((_, x)) => self.sweep_spans(x),
+                None => [len(c.len), len(a), len(b - a), len(cue.entry)],
+            };
+            let [long, from, round, entry] = spans;
+            add(Knob::Length, "Length", long, false, false);
             let q = cue.quantum.map_or("Default", Quantum::name);
             add(
                 Knob::Quantum,
@@ -1142,24 +1303,24 @@ impl Studio {
             add(Knob::Mode, "Mode", mode, cue.mode != Mode::Trigger, false);
             let on = if cue.looped { "On" } else { "Off" };
             add(Knob::Loop, "Loop", on.into(), false, false);
-            add(Knob::LoopFrom, "Loop from", len(a), a > 0, false);
+            add(Knob::LoopFrom, "Loop from", from, a > 0, false);
             add(
                 Knob::LoopFor,
                 "Loop for",
-                len(b - a),
+                round,
                 cue.loop_len > 0,
                 false,
             );
             add(
                 Knob::Entry,
                 "Start at",
-                len(cue.entry),
+                entry,
                 cue.entry > 0,
                 false,
             );
             let on = if cue.legato { "On" } else { "Off" };
             add(Knob::Legato, "Legato", on.into(), cue.legato, false);
-            let follow = s.tracks[i].lane.follow;
+            let follow = sweeps::follow_of(s, self.grid_number());
             let next = match (cue.next, follow) {
                 (Some(n), _) => n.name(),
                 (_, 1) => "(Arrange)",
@@ -1189,17 +1350,39 @@ impl Studio {
                     add(Knob::Seed, "Seed", seed.to_string(), seed > 0, false);
                 }
             }
+            if swept.is_none() {
+                let text = self.link_text((i, session::takes::Place::Slot(j)));
+                add(Knob::Pattern, "Pattern", text, false, false);
+                add(Knob::Equal, "Equal clips", "Link".into(), false, false);
+            }
+            for (knob, label, text, on) in self.sweep_chips() {
+                add(knob, label, text, on, false);
+            }
             add(Knob::Name, "Name", named(&cue.name), false, false);
             add(Knob::Color, "Color", color(cue.color), false, false);
             if let Some(t) = &c.takes {
                 let now = t.whole().map_or("Comp".into(), |k| format!("{}", k + 1));
                 let text = format!("{now} of {}", t.takes.len());
                 add(Knob::Which, "Take", text, true, false);
+                let on = if live.comp { "On" } else { "Off" };
+                add(Knob::Comp, "Lanes", on.into(), live.comp, false);
+                if let Some(k) = t.whole() {
+                    let mark = t.takes[k].mark;
+                    let text = looper::rounds::marks_short(mark);
+                    add(Knob::Mark, "Mark", text, mark > 0, false);
+                }
             }
+        } else if live.bus.is_some() {
+            add(Knob::Automate, "Automation", "New".into(), false, false);
         } else if live.armed(i) {
             add(Knob::Take, "Record", "Into slot".into(), true, false);
         } else {
             add(Knob::PinClip, "Pin clip", "Selected".into(), false, false);
+        }
+        let empty = free && !live.head;
+        if empty {
+            add(Knob::Pattern, "Pattern", "Choose".into(), false, false);
+            add(Knob::Automate, "Automation", "New".into(), false, false);
         }
         let q = s.launch_quantum().name();
         add(Knob::Global, "Default", q.into(), false, true);
@@ -1214,9 +1397,25 @@ impl Studio {
             s.launcher.take_bars > 0,
             true,
         );
+        let many = !s.launcher.rounds.is_one();
+        add(Knob::Rounds, "Rounds", s.launcher.rounds.name(), many, true);
+        if many {
+            let text = s.launcher.plays.name().into();
+            add(Knob::Keeps, "Then play", text, !s.launcher.plays.is_last(), true);
+        }
+        if let Some(mark) = live.take.as_ref().and_then(|t| t.mark_at(live.now)) {
+            let text = looper::rounds::marks_short(mark);
+            add(Knob::Mark, "Mark", text, mark > 0, true);
+        }
         let on = live.overdubbing();
         let text = if on { "On" } else { "Off" };
         add(Knob::Overdub, "Overdub", text.into(), on, true);
+        if self.again_refusal(false).is_none() {
+            add(Knob::Again, "Again", "On grid".into(), false, true);
+        }
+        let later = self.edits_wait();
+        let text = self.prefs.set.edits.name();
+        add(Knob::Edits, "Edits", text.into(), later, true);
         let text = if live.capture { "On stop" } else { "Off" };
         add(Knob::Print, "Print", text.into(), live.capture, true);
         out
@@ -1224,6 +1423,7 @@ impl Studio {
     /// Raise or lower a setting. `coarse` moves lengths by whole bars.
     fn knob(&mut self, knob: Knob, d: i32, coarse: bool) -> Result<()> {
         let (i, j) = (self.now.track, self.live.slot);
+        let own = self.grid_number();
         if let Some(why) = self.follow_refusal(knob) {
             anyhow::bail!(why);
         }
@@ -1242,7 +1442,14 @@ impl Studio {
             let at = at.map_or(0, |k| k as i32 + 1);
             usize::try_from((at + d).rem_euclid(count as i32 + 1) - 1).ok()
         };
+        use Knob::{Alone, Curves, Ending, Entry, Length, LoopFor, LoopFrom};
+        if self.sweep_here().is_some() || matches!(knob, Ending | Curves | Alone) {
+            if let Length | LoopFrom | LoopFor | Entry | Ending | Curves | Alone = knob {
+                return self.sweep_knob(knob, d, steps);
+            }
+        }
         match knob {
+            Knob::Automate => self.sweep_open(),
             Knob::Name | Knob::SceneName => self.grid_name(),
             Knob::Color | Knob::SceneColor => self.grid_color(d),
             Knob::SceneAdd => self.scene_insert(false),
@@ -1251,6 +1458,8 @@ impl Studio {
             Knob::PinClip => self.pin(i, j),
             Knob::Take => self.take_begin(i, j),
             Knob::Which => self.slot_take(i, j, d),
+            Knob::Pattern => self.pattern_choose(Aim::Slot),
+            Knob::Equal => self.equal_link(Aim::Slot),
             Knob::Global => {
                 let q = s.launch_quantum().step(d);
                 self.grid_change(&format!("Launches wait for {}", q.name()), |s| {
@@ -1294,12 +1503,39 @@ impl Studio {
                 }
                 Ok(())
             }),
+            Knob::Rounds => {
+                let rounds = s.launcher.rounds.step(d);
+                self.grid_change(&format!("Recordings go round: {}", rounds.name()), |s| {
+                    s.launcher.rounds = rounds;
+                    Ok(())
+                })
+            }
+            Knob::Keeps => {
+                use session::takes::rounds::Plays;
+                ensure!(!s.launcher.rounds.is_one(), ONE_ROUND);
+                let plays = match s.launcher.plays {
+                    Plays::Last => Plays::Best,
+                    Plays::Best => Plays::Last,
+                };
+                self.grid_change("Another round plays on after a recording", |s| {
+                    s.launcher.plays = plays;
+                    Ok(())
+                })
+            }
+            Knob::Mark => self.take_mark(d),
+            Knob::Comp => self.slot_lanes_toggle(),
             Knob::Overdub => self.dub_toggle(),
+            // Lowered, it waits for nothing.
+            Knob::Again => self.again(false, d < 0),
+            Knob::Edits => {
+                self.edits_turn(d);
+                Ok(())
+            }
             Knob::Print => {
                 self.live.capture = !self.live.capture;
                 if self.live.capture && self.live.running {
                     // What plays already belongs to the performance.
-                    self.live.events = self.live.heard.clone();
+                    self.live.events = self.live.heard.values().cloned().collect();
                     self.live.events.sort_by_key(|e| e.frame);
                 }
                 self.status = if self.live.capture {
@@ -1342,8 +1578,8 @@ impl Studio {
                 })
             }
             _ => {
-                clip.context("This slot is empty")?;
-                self.slot_cue("Launch settings changed", i, j, |c| match knob {
+                self.cue_on().context("This slot is empty")?;
+                self.slot_cue("Launch settings changed", own, j, |c| match knob {
                     Knob::Quantum => {
                         let at = c.quantum.map(|q| {
                             let same = |x: &Quantum| *x == q;
@@ -1413,7 +1649,7 @@ impl Studio {
         let s = &self.now.session;
         let (tracks, scenes) = (s.tracks.len(), s.scene_count());
         // Events may arrive in one batch with a change of the project.
-        if let Some(done) = self.group_do(part) {
+        if let Some(done) = self.group_do(part).or_else(|| self.rail_do(part)) {
             return done;
         }
         let gone = match part {
@@ -1429,8 +1665,7 @@ impl Studio {
             Part::Cell(i, j) | Part::Play(i, j) => self.slot_act(i, j)?,
             Part::Scene(j) => {
                 self.live.slot = j;
-                self.live.head = true;
-                self.live.folder = None;
+                self.live.look(None, None);
                 self.live.chip = None;
                 self.grid_reveal();
                 self.launch(None, Some(j))?;
@@ -1465,14 +1700,19 @@ impl Studio {
         self.grid_tidy();
     }
     pub(super) fn grid_press(&mut self, part: Part, x: f32, y: f32) -> Result<()> {
-        let s = &self.now.session;
-        let filled = |i: usize, j: usize| s.tracks.get(i).and_then(|t| t.lane.slot(j));
-        let mode = match part {
-            Part::Cell(i, j) | Part::Play(i, j) => filled(i, j).map(|c| c.cue().mode),
+        if let Part::Comp(p) = part {
+            return self.comp_press(p, x);
+        }
+        // Everything else belongs to the grid again.
+        self.live.lanes.focus &= matches!(part, Part::Lanes | Part::Chip(_) | Part::More(_));
+        let slot = match part {
+            Part::Cell(i, j) | Part::Play(i, j) => Some((i, j)),
+            Part::Rail(id, j) => Some((Rail::Bus(id).number(), j)),
             _ => None,
         };
+        let mode = slot.and_then(|(i, j)| self.cue_at(i, j)).map(|c| c.mode);
         let drags = match part {
-            Part::Cell(..) => mode.is_some_and(|m| m != Mode::Gate),
+            Part::Cell(..) | Part::Rail(..) => mode.is_some_and(|m| m != Mode::Gate),
             Part::Scene(_) | Part::Group(..) | Part::Across | Part::Down => true,
             _ => false,
         };
@@ -1489,7 +1729,7 @@ impl Studio {
             }
             return Ok(());
         }
-        if let (Part::Cell(i, j) | Part::Play(i, j), Some(Mode::Gate)) = (part, mode) {
+        if let (Some((i, j)), Some(Mode::Gate)) = (slot, mode) {
             self.live.gate = Some((i, j, true));
         }
         self.grid_do(part)
@@ -1515,6 +1755,9 @@ impl Studio {
         self.grid_tidy();
     }
     pub(super) fn grid_motion(&mut self, x: f32, y: f32) -> bool {
+        if self.live.lanes.focus && self.lanes_motion(x) {
+            return true;
+        }
         let Some(g) = &mut self.live.grab else {
             return false;
         };
@@ -1537,7 +1780,7 @@ impl Studio {
         }
         let l = self.grid_layout();
         let Some(g) = &mut self.live.grab else { return };
-        let held = g.moved && matches!(g.part, Part::Cell(..) | Part::Scene(_));
+        let held = g.moved && matches!(g.part, Part::Cell(..) | Part::Rail(..) | Part::Scene(_));
         if !held || g.scrolled.elapsed().as_millis() < 120 {
             return;
         }
@@ -1552,6 +1795,9 @@ impl Studio {
         self.grid_scroll(dx, if scene { 0 } else { dy });
     }
     pub(super) fn grid_release(&mut self) -> Result<()> {
+        if self.live.lanes.focus && self.lanes_release()? {
+            return Ok(());
+        }
         if let Some((i, j, true)) = self.live.gate {
             self.live.gate = None;
             self.slot_press(i, j, false)?;
@@ -1568,19 +1814,39 @@ impl Studio {
         }
         let target = self.hit(x, y).map(|h| h.action);
         let copy = self.midi.roll.mods.ctrl;
+        let from = match g.part {
+            Part::Cell(i, j) => self.sweep_at(i, j).map(|x| (x.0, j)),
+            Part::Rail(id, j) => Some((Rail::Bus(id), j)),
+            _ => None,
+        };
+        let to = match target {
+            Some(Grid(Part::Cell(i, j) | Part::Play(i, j))) => Some((Some(Rail::Track(i)), j)),
+            Some(Grid(Part::Rail(id, j))) => Some((Some(Rail::Bus(id)), j)),
+            Some(Grid(Part::Group(id, j))) => Some((self.group_bus(id).map(Rail::Bus), j)),
+            _ => None,
+        };
+        if let (Some(from), Some((to, j))) = (from, to) {
+            let to = to.context("This folder has no bus. Choose one of its tracks")?;
+            return self.sweep_move(from, (to, j), copy);
+        }
         match (g.part, target) {
+            (Part::Cell(..), Some(Grid(Part::Rail(..) | Part::Group(..)))) => {
+                anyhow::bail!(sweeps::TRACK)
+            }
             (Part::Cell(i, j), Some(Grid(Part::Cell(k, l) | Part::Play(k, l)))) => {
                 self.move_slot((i, j), (k, l), copy)
             }
             (Part::Scene(j), Some(Grid(part))) => {
-                let (Part::Scene(to) | Part::Cell(_, to) | Part::Play(_, to)) = part else {
+                let (Part::Scene(to) | Part::Cell(_, to) | Part::Play(_, to) | Part::Rail(_, to)) =
+                    part
+                else {
                     return Ok(());
                 };
                 if to == j {
                     return Ok(());
                 }
                 self.scenes_free()?;
-                (self.live.head, self.live.folder) = (true, None);
+                self.live.look(None, None);
                 if copy {
                     self.grid_change("Scene copied", |s| {
                         s.duplicate_scene(j)?;
@@ -1596,7 +1862,7 @@ impl Studio {
                 Ok(())
             }
             (
-                part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..)),
+                part @ (Part::Cell(..) | Part::Scene(_) | Part::Group(..) | Part::Rail(..)),
                 Some(
                     Seek
                     | Clip(..)
@@ -1610,6 +1876,7 @@ impl Studio {
                     Part::Cell(i, j) => self.arrange(i, j, at),
                     Part::Scene(j) => self.scene_arrange(j, at),
                     Part::Group(id, j) => self.group_arrange(id, j, at),
+                    Part::Rail(id, j) => self.sweep_arrange(Rail::Bus(id), j, at),
                     _ => Ok(()),
                 }
             }
@@ -1629,13 +1896,17 @@ impl Studio {
     /// clears the slot. Settings step down.
     pub(super) fn grid_secondary(&mut self, part: Part) -> Result<()> {
         match part {
+            Part::Comp(p) => {
+                self.live.lanes.focus = true;
+                self.lanes_secondary(p)
+            }
             Part::Chip(k) => self.chip(k, -1, self.midi.roll.mods.shift),
             Part::Cell(i, j) | Part::Play(i, j) => {
                 let s = &self.now.session;
                 if i >= s.tracks.len() || j >= s.scene_count() {
                     return Ok(());
                 }
-                let filled = s.tracks[i].lane.slot(j).is_some();
+                let filled = !s.slot_free(i, j);
                 let on = !self.live.head && (self.now.track, self.live.slot) == (i, j);
                 if on && filled && self.live.chip.is_none() {
                     return self.remove();
@@ -1656,10 +1927,23 @@ impl Studio {
                 self.grid_say();
                 Ok(())
             }
+            Part::Rail(id, j) => {
+                let s = &self.now.session;
+                if s.routing.bus(id).is_none() || j >= s.scene_count() {
+                    return Ok(());
+                }
+                let on = self.live.bus == Some(id) && self.live.slot == j;
+                let filled = s.sweep(Rail::Bus(id), j).is_some();
+                if on && filled && self.live.chip.is_none() {
+                    return self.remove();
+                }
+                self.bus_focus(id, j);
+                self.grid_say();
+                Ok(())
+            }
             Part::Scene(j) if j < self.now.session.scene_count() => {
                 self.live.slot = j;
-                self.live.head = true;
-                self.live.folder = None;
+                self.live.look(None, None);
                 self.live.chip = None;
                 self.status = format!("Scene {} • settings below", j + 1);
                 Ok(())
@@ -1678,6 +1962,9 @@ impl Studio {
                 0 => Ok(()),
                 d => self.chip(k, d.signum(), self.midi.roll.mods.shift),
             };
+        }
+        if matches!(part, Part::Lanes | Part::Comp(_)) {
+            return self.lanes_scroll(-step(up));
         }
         let sideways = self.midi.roll.mods.shift || matches!(part, Part::Across | Part::Scene(_));
         if sideways {
@@ -1713,6 +2000,11 @@ impl Studio {
         let (tracks, scenes) = (s.tracks.len(), s.scene_count());
         let (i, j) = (self.now.track.min(tracks - 1), self.live.slot);
         let folder = self.live.folder;
+        // Stopping a track stops its music and its automation.
+        let one = match self.live.bus {
+            Some(id) => Rail::Bus(id).number(),
+            None => i,
+        };
         let l = self.grid_layout();
         let add = |at: usize, d: i32, count: usize| {
             (at as i64 + d as i64).clamp(0, count as i64 - 1) as usize
@@ -1763,13 +2055,15 @@ impl Studio {
             Key::Enter(shift) => match self.live.chip {
                 Some(k) => self.chip(k, if shift { -1 } else { 1 }, false)?,
                 None if folder.is_some() && !shift => self.group_launch(folder, Some(j))?,
-                None if shift || self.live.head => self.launch(None, Some(j))?,
+                None if shift || self.live.whole() => self.launch(None, Some(j))?,
                 None => {
-                    let clip = s.tracks[i].lane.slot(j);
-                    if clip.is_some_and(|c| c.cue().mode == Mode::Gate) {
-                        self.live.gate = Some((i, j, false));
+                    if self.cue_on().is_some_and(|c| c.mode == Mode::Gate) {
+                        self.live.gate = Some((self.grid_number(), j, false));
                     }
-                    self.slot_act(i, j)?
+                    match self.live.bus {
+                        Some(_) => self.bus_act()?,
+                        None => self.slot_act(i, j)?,
+                    }
                 }
             },
             Key::Copy => self.copy()?,
@@ -1787,14 +2081,15 @@ impl Studio {
             Key::Stop(false) if folder.is_some() => self.group_halt(folder)?,
             Key::Back(false) if folder.is_some() => self.group_launch(folder, None)?,
             Key::Arm | Key::Pin if folder.is_some() => anyhow::bail!(groups::ONE),
-            Key::Stop(all) => self.halt((!all).then_some(i))?,
-            Key::Back(all) => self.launch((!all).then_some(i), None)?,
+            Key::Arm | Key::Pin if self.live.bus.is_some() => anyhow::bail!(sweeps::TRACK),
+            Key::Stop(all) => self.halt((!all).then_some(one))?,
+            Key::Back(all) => self.launch((!all).then_some(one), None)?,
             Key::Arm => self.arm(i)?,
             Key::Arrange if folder.is_some() => {
                 self.group_arrange(folder.unwrap_or(0), j, self.cursor)?
             }
-            Key::Arrange if self.live.head => self.scene_arrange(j, self.cursor)?,
-            Key::Arrange => self.arrange(i, j, self.cursor)?,
+            Key::Arrange if self.live.whole() => self.scene_arrange(j, self.cursor)?,
+            Key::Arrange => self.arrange(self.grid_number(), j, self.cursor)?,
             Key::Pin => self.pin(i, j)?,
             Key::Overdub => self.dub_toggle()?,
             Key::Record(over) => self.take_all(over)?,
@@ -1807,11 +2102,9 @@ impl Studio {
     pub(super) fn grid_command(&mut self, k: Key) -> Result<()> {
         if let Key::Enter(_) = k {
             self.live.chip = None;
-            let (i, j) = (self.now.track, self.live.slot);
-            let t = self.now.session.tracks.get(i);
-            let clip = t.and_then(|t| t.lane.slot(j));
-            let gate = clip.is_some_and(|c| c.cue().mode == Mode::Gate);
-            if gate && !self.live.head && k == Key::Enter(false) {
+            let (i, j) = (self.grid_number(), self.live.slot);
+            let gate = self.cue_on().is_some_and(|c| c.mode == Mode::Gate);
+            if gate && self.live.folder.is_none() && k == Key::Enter(false) {
                 self.release()?;
                 return self.launch(Some(i), Some(j));
             }
@@ -1826,28 +2119,33 @@ impl Studio {
             "Stop recording first"
         );
         self.grid_tidy();
+        // A scene has no clip of its own that such a setting could be of.
+        let whole = self.knob_refusal(knob).filter(|why| *why == sweeps::WHOLE);
+        whole.map_or(Ok(()), |why| Err(anyhow::anyhow!(why)))?;
         self.knob(knob, d, false)
     }
     /// Why a key of the grid would do nothing now.
     pub(super) fn grid_refusal(&self, k: Key) -> Option<&'static str> {
         let s = &self.now.session;
-        let (i, j, head) = (self.now.track, self.live.slot, self.live.head);
+        let (i, j) = (self.now.track, self.live.slot);
+        let bus = self.live.bus.is_some();
+        let head = self.live.head && !bus;
         if let Some(id) = self.live.folder {
             if let Some(answer) = self.group_refusal(id, k) {
                 return answer;
             }
         }
-        let slot = |i: usize, j: usize| s.tracks.get(i).and_then(|t| t.lane.slot(j));
-        let empty = !head && slot(i, j).is_none();
+        let empty = !head && self.cue_on().is_none();
         let empty = empty.then_some("This slot is empty");
         let taken = self.scenes_free().is_err();
         let taken = taken.then_some("Finish the take first");
         let scenes = taken.filter(|_| head);
         match k {
             Key::Enter(whole) if whole || head => {
-                let any = (0..s.tracks.len()).any(|i| slot(i, j).is_some());
-                (!any).then_some("This scene is empty")
+                (!self.scene_filled(j)).then_some("This scene is empty")
             }
+            Key::Enter(_) if bus => empty,
+            Key::Arm | Key::Pin if bus => Some(sweeps::TRACK),
             Key::Copy | Key::Name | Key::Color(_) => empty,
             Key::Duplicate => empty.or(scenes),
             Key::Cut | Key::Delete => empty.or(scenes).or_else(|| {
@@ -1857,6 +2155,11 @@ impl Studio {
             Key::Paste => match &self.live.clipboard {
                 None => Some("Copy a slot or scene first"),
                 Some(Clipboard::Slot(..)) if head => Some("Choose a slot for this clip"),
+                Some(Clipboard::Slot(..)) if bus => Some(sweeps::TRACK),
+                Some(Clipboard::Sweep(_)) => {
+                    let none = self.grid_rail().is_none();
+                    none.then_some("Choose a slot for this clip")
+                }
                 Some(Clipboard::Slot(..)) => None,
                 Some(Clipboard::Scene(..)) => taken,
             },
@@ -1865,11 +2168,23 @@ impl Studio {
                 let at = |x: usize, d: i32, n: usize| {
                     usize::try_from(x as i64 + d as i64).ok().filter(|k| *k < n)
                 };
-                let (row, to) = (self.grid_beside(i, dy), at(j, dx, s.scene_count()));
+                let to = at(j, dx, s.scene_count());
+                if let Some((rail, _)) = self.sweep_here() {
+                    let taken = |row: Rail, to: usize| match row {
+                        Rail::Track(i) => !s.slot_free(i, to),
+                        row => s.sweep(row, to).is_some(),
+                    };
+                    return match (self.rail_beside(rail, dy), to) {
+                        (Some(row), Some(to)) => (row != rail && taken(row, to))
+                            .then_some("The slot on that track is taken"),
+                        _ => Some("No room that way"),
+                    };
+                }
+                let row = self.grid_beside(i, dy);
                 match (row, to) {
                     _ if head && dy != 0 => Some("No room that way"),
                     (_, Some(_)) if head => None,
-                    (Some(row), Some(to)) => (row != i && slot(row, to).is_some())
+                    (Some(row), Some(to)) => (row != i && !s.slot_free(row, to))
                         .then_some("The slot on that track is taken"),
                     _ => Some("No room that way"),
                 }
@@ -1877,17 +2192,18 @@ impl Studio {
             Key::Arrange => {
                 let live = self.live.running;
                 let live = live.then_some("Stop the performance first");
-                let any = || (0..s.tracks.len()).any(|i| slot(i, j).is_some());
+                let bare = self.sweep_shown().is_some_and(|x| x.1.curves.is_empty());
+                let bare = bare.then_some("This automation clip is empty");
                 live.or_else(|| match head {
-                    true => (!any()).then_some("This scene is empty"),
-                    false => empty,
+                    true => (!self.scene_filled(j)).then_some("This scene is empty"),
+                    false => empty.or(bare),
                 })
             }
             Key::Stop(all) => {
-                let busy = |i: usize| self.live.owns(i) || self.live.queued(i) || self.taking(i);
-                let any = match all {
-                    true => (0..s.tracks.len()).any(busy),
-                    false => busy(i),
+                let any = match (all, self.live.bus) {
+                    (true, _) => self.launched_any(),
+                    (_, Some(id)) => self.launched(Rail::Bus(id).number()),
+                    _ => self.launched(i),
                 };
                 (!any || self.play.is_none()).then_some("No launched clip to stop")
             }
@@ -1897,8 +2213,9 @@ impl Studio {
             }
             Key::Overdub if !self.live.overdubbing() => {
                 let ready = |i: usize| {
-                    let notes = s.tracks.get(i).is_some_and(session::Track::takes_notes);
-                    notes && self.live.sounding(i).is_some()
+                    let lane = s.tracks.get(i).map(|t| &t.lane);
+                    let slot = self.live.sounding(i).map(session::takes::Place::Slot);
+                    lane.zip(slot).is_some_and(|(l, p)| l.keys_at(p))
                 };
                 let mut all = (0..s.tracks.len()).filter(|&k| k == i || self.live.armed(k));
                 (!all.any(ready)).then_some("Launch a note clip on this track first")
@@ -1908,12 +2225,39 @@ impl Studio {
     }
     /// The same for a setting under the grid.
     pub(super) fn knob_refusal(&self, knob: Knob) -> Option<&'static str> {
-        use Knob::{Global, Print, SceneBars, SceneThen, Seed, TakeBars};
+        use Knob::{Global, Keeps, Print, Rounds, SceneBars, SceneThen, Seed, TakeBars};
+        match knob {
+            Knob::Mark => return self.mark_refusal(),
+            Knob::Comp if self.live.comp => return None,
+            Knob::Comp => return self.slot_lanes_refusal(),
+            Knob::Automate => {
+                let full = self.sweep_here().is_some();
+                return full.then_some("This slot has one").or(self.sweep_refusal());
+            }
+            Knob::Pattern => return self.pattern_refusal(Aim::Slot),
+            Knob::Equal => return self.equal_refusal(Aim::Slot),
+            Knob::Alone if self.live.folder.is_none() => return Some("Choose a folder first"),
+            Knob::Alone | Knob::Curves | Knob::Ending => {
+                let none = self.sweep_here().is_none();
+                return none.then_some("There is no automation clip in this slot");
+            }
+            Keeps if self.now.session.launcher.rounds.is_one() => {
+                return Some(ONE_ROUND);
+            }
+            _ => {}
+        }
         if matches!(
             knob,
-            Global | TakeBars | Print | Seed | SceneThen | SceneBars
+            Global | TakeBars | Rounds | Keeps | Print | Seed | SceneThen | SceneBars
         ) {
             return self.follow_refusal(knob);
+        }
+        if self.sweep_here().is_some() {
+            let none = (knob == Knob::Which).then_some("Automation has no takes");
+            return none.or_else(|| self.follow_refusal(knob));
+        }
+        if self.live.head {
+            return Some(sweeps::WHOLE);
         }
         let t = self.now.session.tracks.get(self.now.track);
         let clip = t.and_then(|t| t.lane.slot(self.live.slot));
@@ -1927,15 +2271,15 @@ impl Studio {
     /// Why a setting of what follows a clip or a scene has no meaning now.
     fn follow_refusal(&self, knob: Knob) -> Option<&'static str> {
         let s = &self.now.session;
-        let clip = || s.tracks.get(self.now.track)?.lane.slot(self.live.slot);
+        let cue = || self.cue_on();
         match knob {
             Knob::SceneBars => {
                 let none = s.scene(self.live.slot).follow.is_none();
                 none.then_some("Choose what follows this scene first")
             }
             Knob::Bars | Knob::Beats | Knob::Chance | Knob::Second => {
-                let none = clip().is_some_and(|c| c.cue().next.is_none());
-                let whole = clip().is_some_and(|c| c.cue().chance == 100);
+                let none = cue().is_some_and(|c| c.next.is_none());
+                let whole = cue().is_some_and(|c| c.chance == 100);
                 let none = none.then_some("Choose a next action for this clip first");
                 let whole = whole && knob == Knob::Second;
                 none.or(whole.then_some("Lower the chance of the next action first"))
@@ -1958,8 +2302,10 @@ impl Studio {
         let s = &self.now.session;
         self.status = if let Some(id) = self.live.folder {
             self.group_say(id, j)
+        } else if self.live.bus.is_some() || self.sweep_here().is_some() {
+            self.bus_say()
         } else if self.live.head {
-            let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some());
+            let n = (0..s.tracks.len()).filter(|i| !s.slot_free(*i, j));
             let n = n.count();
             let name = s.scene(j).name;
             let gap = if name.is_empty() { "" } else { " " };
@@ -1986,7 +2332,9 @@ impl Studio {
     pub(super) fn finish_launch(&mut self, end: u64, cycle: bool) -> Result<()> {
         self.live.running = false;
         self.live.heard.clear();
+        self.live.left_at.clear();
         self.live.announced.clear();
+        self.live.turns_end();
         self.live.gate = None;
         self.live.base = None;
         self.dub_end();
@@ -1999,7 +2347,7 @@ impl Studio {
         if events.iter().any(|x| x.slot.is_some()) {
             events.sort_by_key(|x| x.frame);
             // A take that could not be kept leaves silence.
-            for e in &mut events {
+            for e in events.iter_mut().filter(|e| Rail::numbered(e.track).is_none()) {
                 let held = self.now.session.tracks.get(e.track);
                 let whole = |c: &Region| {
                     let ends = |c: &Region, t: &session::Track| c.offset + c.len <= t.media_of(c).frames;
@@ -2085,12 +2433,12 @@ impl Studio {
         ];
         let first = a.slot / 4 * 4;
         for j in first..(first + 4).min(s.scene_count()) {
-            let n = s.tracks.iter().filter(|t| t.lane.slot(j).is_some()).count();
+            let n = (0..s.tracks.len()).filter(|i| !s.slot_free(*i, j)).count();
             tools.push(tool(
                 "Scenes",
                 &format!("Scene {}", j + 1),
                 format!("{n} tracks"),
-                a.heard.iter().any(|e| e.slot == Some(j)),
+                a.heard.values().any(|e| e.slot == Some(j)),
             ));
         }
         let key = |id: &str| self.key_text(id);

@@ -145,11 +145,15 @@ impl Session {
                 .iter_mut()
                 .chain(slots)
                 .for_each(|c| c.curves.clear());
+            l.sweeps.clear();
             // Those that notes and events carry, too.
             l.rename_carried(|_| false);
         }
         if !keep.automation {
-            self.routing.buses.iter_mut().for_each(|b| b.curves.clear());
+            for b in &mut self.routing.buses {
+                b.curves.clear();
+                b.sweeps.clear();
+            }
             self.routing.master.curves.clear();
             self.strands.buses.iter_mut().for_each(|b| b.1 = bare(&b.1));
             self.strands.buses.retain(|b| !b.1.is_default());
@@ -266,7 +270,8 @@ impl Tracks {
                 .lane
                 .curves
                 .iter()
-                .chain(t.lane.clips.iter().flat_map(|c| &c.curves));
+                .chain(t.lane.clips.iter().flat_map(|c| &c.curves))
+                .chain(launcher::sweeps::curves(&t.lane.sweeps));
             let curves = curves.map(|c| &c.param).chain(t.lane.carried());
             fed.extend(curves.filter_map(Param::sends_to));
         }

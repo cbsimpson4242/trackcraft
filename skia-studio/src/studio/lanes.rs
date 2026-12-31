@@ -614,7 +614,8 @@ impl Studio {
     }
     /// Where a setting is at the playhead, by its curve or by hand.
     pub fn strand_now(&self, owner: Owner, param: &Param) -> f32 {
-        self.curve_at(owner, param, self.cursor)
+        self.curve_now(owner, param)
+            .unwrap_or_else(|| self.curve_at(owner, param, self.cursor))
     }
     /// Where the line of a curve rests while it has no points.
     pub fn strand_rest(&self, owner: Owner, param: &Param) -> f32 {
@@ -642,7 +643,7 @@ impl Studio {
             Owner::Track(i) => s.tracks.get(i).map_or("", |t| &t.lane.name).into(),
             Owner::PROJECT => "Master".into(),
             Owner::Bus(id) => s.routing.bus(id).map_or("Bus", |b| &b.name).into(),
-            Owner::Clip(..) => String::new(),
+            Owner::Clip(..) | Owner::Slot(..) => String::new(),
         }
     }
     /// Keys go to a lane.
@@ -661,7 +662,7 @@ impl Studio {
         let known = |o: Owner| match o {
             Owner::Track(i) => i < s.tracks.len(),
             Owner::Bus(id) => id == 0 || s.routing.index(id).is_some(),
-            Owner::Clip(..) => false,
+            Owner::Clip(..) | Owner::Slot(..) => false,
         };
         let l = &mut self.arrange.strands;
         l.modes.retain(|m| m.1 > 0 && known(m.0));

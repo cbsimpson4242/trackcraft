@@ -50,7 +50,9 @@ fn weigh(t: &Track) -> u64 {
     let clips: usize = clips
         .map(|c| std::mem::size_of::<Region>() + points(c) * 16)
         .sum();
-    let curves: usize = l.curves.iter().map(|c| c.points.len()).sum();
+    let swept = session::launcher::sweeps::curves(&l.sweeps);
+    let curves = l.curves.iter().chain(swept);
+    let curves: usize = curves.map(|c| c.points.len()).sum();
     let notes = l.sequence.as_ref().map_or(0, |s| s.notes.len());
     // Settings and names of a node or a sound device, roughly.
     let devices = (l.modular.nodes.len() + l.sound.len()) * 256;
@@ -319,7 +321,10 @@ fn kind(a: &Track, b: &Track) -> &'static str {
         ),
         (l.look.color != m.look.color, "Track color"),
         (l.look != m.look, "Track height"),
-        (l.slots != m.slots, "Launcher slots"),
+        (
+            l.slots != m.slots || l.sweeps != m.sweeps,
+            "Launcher slots",
+        ),
         (
             l.sequence.as_ref().map(|s| &s.patch) != m.sequence.as_ref().map(|s| &s.patch),
             "Instrument",

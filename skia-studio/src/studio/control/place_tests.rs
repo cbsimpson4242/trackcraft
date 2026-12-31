@@ -26,6 +26,14 @@ pub(super) struct Hand {
     pub(super) c: Cursor,
     pub(super) far: bool,
 }
+/// What a script reads at a place of a running program.
+pub(in crate::studio) fn read_at(a: &mut Studio, path: &str) -> String {
+    let empty = Studio::from_session(Default::default(), "Test".into());
+    let mut hand = Hand::new(std::mem::replace(a, empty));
+    let text = hand.text(path);
+    *a = hand.a;
+    text
+}
 impl Hand {
     pub(super) fn new(a: Studio) -> Self {
         Self {

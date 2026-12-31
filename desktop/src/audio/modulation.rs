@@ -1298,6 +1298,7 @@ pub fn all(s: &Session, owner: Owner) -> Option<&Modulators> {
     match owner.host() {
         Owner::PROJECT => Some(&s.routing.master.modulation),
         Owner::Bus(id) => s.routing.bus(id).map(|b| &b.modulation),
+        Owner::Slot(..) => None,
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get(i).map(|t| &t.lane.modulation),
     }
 }
@@ -1330,6 +1331,7 @@ pub fn all_mut(s: &mut Session, owner: Owner) -> Option<&mut Modulators> {
             let at = s.routing.index(id)?;
             Some(&mut s.routing.buses[at].modulation)
         }
+        Owner::Slot(..) => None,
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get_mut(i).map(|t| &mut t.lane.modulation),
     }
 }
@@ -1414,7 +1416,7 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
             out.push((Home::Track, name.into()));
             out.extend(modules("Effect", &b.effects));
         }
-        Owner::Track(_) | Owner::Clip(..) => {
+        Owner::Track(_) | Owner::Clip(..) | Owner::Slot(..) => {
             let Some(l) = lane_in(s, owner, way) else {
                 return out;
             };

@@ -349,7 +349,7 @@ impl Studio {
                 stage.track = i;
                 self.now.session.rack(Owner::Track(i), Which::All)?
             }
-            Owner::Bus(_) => self.now.session.rack(owner, Which::All)?,
+            _ => self.now.session.rack(owner, Which::All)?,
         };
         let bus = matches!(owner, Owner::Bus(_));
         self.hear(name, move || {

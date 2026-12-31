@@ -712,6 +712,7 @@ pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner
                 && trial.play == new.play
         }
         Owner::Bus(_) => trial.routing == new.routing,
+        Owner::Slot(..) => false,
     };
     same.then_some((owner, param))
 }

@@ -333,6 +333,7 @@ impl Lane {
         for c in self.clips.iter_mut().chain(slots) {
             shelf.hush(c.curves.iter_mut());
         }
+        shelf.hush(launcher::sweeps::curves_mut(&mut self.sweeps));
         self.strands = shelf;
     }
 }
@@ -365,7 +366,11 @@ impl Session {
                     let own = s.routing.master.curves.iter_mut();
                     shelf.hush(own.chain(&mut s.globals.curves));
                 }
-                Some(i) => shelf.hush(s.routing.buses[i].curves.iter_mut()),
+                Some(i) => {
+                    let b = &mut s.routing.buses[i];
+                    shelf.hush(b.curves.iter_mut());
+                    shelf.hush(launcher::sweeps::curves_mut(&mut b.sweeps));
+                }
                 None => {}
             }
         }
@@ -376,7 +381,7 @@ impl Session {
         match owner.host() {
             Owner::Track(i) => self.tracks.get(i).map_or(&BARE, |t| &t.lane.strands),
             Owner::Bus(id) => self.strands.of(id),
-            Owner::Clip(..) => &BARE,
+            Owner::Clip(..) | Owner::Slot(..) => &BARE,
         }
     }
     /// Change them. What says nothing any more is not kept.
@@ -397,7 +402,7 @@ impl Session {
                 self.strands.buses.retain(|b| b.1 != BARE && known(b.0));
                 Some(out)
             }
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         }
     }
     /// The curve of a setting is on: it is listened to wherever it has points.

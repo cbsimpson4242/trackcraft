@@ -210,6 +210,7 @@ pub fn of_lane(t: &Track, envelope: bool) -> Vec<(Unit, bool)> {
         .curves
         .iter()
         .chain(clips.flat_map(|c| &c.curves))
+        .chain(launcher::sweeps::curves(&l.sweeps))
         .collect();
     let has = |f: fn(&Param) -> bool| curves.iter().any(|c| f(c.param.base()));
     if l.depth != 0. || l.pan_depth != 0. || has(|p| matches!(p, Param::Tremolo | Param::AutoPan)) {
@@ -235,7 +236,11 @@ pub fn of_bus(b: &routing::Bus) -> Vec<(Unit, bool)> {
         out.push((Unit::Sound, b.effects.enabled));
     }
     let moves = |c: &automation::Curve| matches!(c.param.base(), Param::Sidechain(_));
-    if b.dynamics != Default::default() || b.curves.iter().any(moves) {
+    if b.dynamics != Default::default() || b.curves
+        .iter()
+        .chain(launcher::sweeps::curves(&b.sweeps))
+        .any(moves)
+    {
         out.push((Unit::Sidechain, b.dynamics.key != routing::Key::None));
     }
     if !b.modulation.is_empty() {

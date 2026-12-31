@@ -187,6 +187,9 @@ impl Report {
         say(s.tracks.len(), "track", "tracks");
         say(lanes().map(|l| l.clips.len()).sum(), "clip", "clips");
         say(slots.count(), "launcher clip", "launcher clips");
+        let swept = s.swept().map(|r| launcher::sweeps::filled(s.sweeps(r)).count());
+        let (one, many) = ("automation clip in a slot", "automation clips in slots");
+        say(swept.sum(), one, many);
         say(s.folders.len(), "folder", "folders");
         say(s.routing.buses.len(), "bus", "buses");
         say(curves.sum(), "automation curve", "automation curves");

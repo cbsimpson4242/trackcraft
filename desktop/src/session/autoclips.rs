@@ -168,7 +168,7 @@ pub struct Ground {
 }
 impl Session {
     pub fn held(&self, owner: Owner, param: &Param) -> Option<&Held> {
-        if matches!(owner, Owner::Clip(..)) {
+        if owner != owner.host() {
             return None;
         }
         self.shelf(owner).clips.iter().find(|h| h.param == *param)
@@ -210,7 +210,7 @@ impl Session {
         edit: impl FnOnce(&mut Held, &Ground) -> Result<T>,
     ) -> Result<T> {
         ensure!(
-            !matches!(owner, Owner::Clip(..)),
+            owner == owner.host(),
             "Automation clips lie in the lanes of a track, a bus or the project"
         );
         ensure!(*param != Param::Tempo, "The tempo has one free-form curve");

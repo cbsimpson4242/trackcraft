@@ -177,7 +177,7 @@ impl Session {
                 let mut all = own.flat_map(|f| self.folder_tracks(f.id));
                 all.any(|i| notes(&self.tracks[i]))
             }
-            Owner::Clip(..) => false,
+            Owner::Clip(..) | Owner::Slot(..) => false,
         }
     }
     /// The end of what so many frames from `at` on have room for, of a stretch

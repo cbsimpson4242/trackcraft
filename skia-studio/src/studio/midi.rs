@@ -48,8 +48,8 @@ pub(super) const LENGTHS: [(u32, &str); 8] = [
 impl Target {
     fn of(owner: Owner, param: Param) -> Self {
         let bus = match owner {
-            Owner::Track(_) | Owner::Clip(..) => None,
-            Owner::Bus(id) => Some(id),
+            Owner::Bus(id) | Owner::Slot(session::launcher::sweeps::Rail::Bus(id), _) => Some(id),
+            Owner::Track(_) | Owner::Clip(..) | Owner::Slot(..) => None,
         };
         Target::Param { bus, param }
     }

@@ -1156,6 +1156,7 @@ fn spot(list: &mut Vec<sound::Module>, id: u16) -> Option<(&mut Vec<sound::Modul
 /// sound devices and modulators.
 fn on_lane<T>(s: &mut Session, owner: Owner, f: impl FnOnce(&mut Lane) -> Result<T>) -> Result<T> {
     match owner.host() {
+        Owner::Slot(..) => anyhow::bail!("Choose a track"),
         Owner::Track(i) | Owner::Clip(i, _) => {
             f(&mut s.tracks.get_mut(i).context("Choose a track")?.lane)
         }
@@ -1165,8 +1166,10 @@ fn on_lane<T>(s: &mut Session, owner: Owner, f: impl FnOnce(&mut Lane) -> Result
             let b = &mut s.routing.buses[at];
             std::mem::swap(&mut l.sound, &mut b.effects);
             std::mem::swap(&mut l.modulation, &mut b.modulation);
+            std::mem::swap(&mut l.sweeps, &mut b.sweeps);
             let out = f(&mut l);
             (b.effects, b.modulation) = (l.sound, l.modulation);
+            b.sweeps = l.sweeps;
             out
         }
     }
@@ -1184,6 +1187,7 @@ fn addresses(l: &mut Lane, f: &mut dyn FnMut(&mut Param)) {
         let takes = c.takes.iter_mut().flat_map(|t| &mut t.takes);
         curves.extend(takes.flat_map(|t| &mut t.lines));
     }
+    curves.extend(crate::session::launcher::sweeps::curves_mut(&mut l.sweeps));
     curves.into_iter().for_each(|c| f(&mut c.param));
     let routes = l.modulation.list.iter_mut().flat_map(|m| &mut m.routes);
     routes.for_each(|r| f(&mut r.to));
@@ -1198,6 +1202,8 @@ fn stills(l: &mut Lane, of: &dyn Fn(&Param) -> bool) {
             t.lines.retain(|c| !of(&c.param));
         }
     }
+    let sweeps = crate::session::launcher::sweeps::lists(&mut l.sweeps);
+    sweeps.for_each(|all| all.retain(|c| !of(&c.param)));
 }
 /// The address of the setting that is called the same on another device in the
 /// same place, or none.
@@ -2107,7 +2113,8 @@ impl Rack {
                 .iter()
                 .flat_map(|m| &m.routes)
                 .map(|r| &r.to);
-            let named = named.chain(l.curves.iter().map(|c| &c.param));
+            let swept = crate::session::launcher::sweeps::curves(&l.sweeps);
+            let named = named.chain(l.curves.iter().chain(swept).map(|c| &c.param));
             for p in named {
                 if let Param::Insert { device, .. } = p {
                     next = next.max(*device);

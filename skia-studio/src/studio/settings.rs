@@ -86,6 +86,13 @@ choices! {
     }
 }
 choices! {
+    /// When a clip that plays from a slot is heard as it was edited.
+    Edits {
+        #[default] Now "At once",
+        Round "Next round",
+    }
+}
+choices! {
     /// Height of the rows of the arrangement.
     Rows {
         Small "Small",
@@ -238,6 +245,9 @@ pub struct Settings {
     pub on_track: OnTrack,
     pub new_lanes: NewLanes,
     pub solos: Solos,
+    pub edits: Edits,
+    /// New clips get a name from their track, their kind and a count.
+    pub names: bool,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -313,6 +323,8 @@ impl Default for Settings {
             on_track: Default::default(),
             new_lanes: Default::default(),
             solos: Default::default(),
+            edits: Default::default(),
+            names: true,
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -700,6 +712,12 @@ impl Studio {
             tool("Playing", "Loop at first", on(s.looping), s.looping),
             tool(
                 "Playing",
+                "Playing slots",
+                s.edits.name(),
+                s.edits == Edits::Round,
+            ),
+            tool(
+                "Playing",
                 "Sync",
                 self.sync_mark().map_or("Off", |m| m.name),
                 self.sync_mark().is_some(),
@@ -712,6 +730,7 @@ impl Studio {
                 s.new_lanes.name(),
                 s.new_lanes != NewLanes::Project,
             ),
+            tool("Editing", "Name new clips", on(s.names), s.names),
             tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
             tool("Editing", "Note length", ticks(&LENGTHS, s.length), false),
             tool("Editing", "Note velocity", s.velocity, false),
@@ -721,7 +740,6 @@ impl Studio {
                 arrange::count(s.bars as usize, "bar"),
                 false,
             ),
-            tool("Editing", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Screen reader",
                 "Support",
@@ -753,6 +771,7 @@ impl Studio {
             tool("Help", "Manual", key("help.manual"), false),
             tool("Help", "Shortcuts", key("help.shortcuts"), false),
             tool("Help", "Tour", key("help.tour"), false),
+            tool("Displays", "Touch, pen", s.fingers.name(), false),
         ]
         .into_iter()
         .chain(self.display_tools())
@@ -778,7 +797,7 @@ impl Studio {
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),
-            (_, "Touch and pen") => return self.open_touch(),
+            (_, "Touch, pen") => return self.open_touch(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();
@@ -808,6 +827,8 @@ impl Studio {
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),
             (_, "Double-click track") => self.prefer(|s| s.on_track.step(d)),
             (_, "New lanes") => self.prefer(|s| s.new_lanes.step(d)),
+            (_, "Playing slots") => self.prefer(|s| s.edits.step(d)),
+            (_, "Name new clips") => self.prefer(|s| s.names = !s.names),
             (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
             (_, "Note length") => {
                 self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))

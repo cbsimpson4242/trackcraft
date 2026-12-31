@@ -353,6 +353,11 @@ fn cell(
         if left + d.measure(&text, 10.) <= right {
             d.text(left, cy, 10., &text, DIM);
         }
+    } else if let Some(slot) = v.live.covered_by(owner, param) {
+        // Why it is not where the curve is.
+        if left + d.measure(&slot, 10.) <= right {
+            d.text(left, cy, 10., &slot, AMBER_INK);
+        }
     }
     strands::field(d, v, &axis, sections, (k, s), top);
     let at = axis.at(v.cursor as f64);

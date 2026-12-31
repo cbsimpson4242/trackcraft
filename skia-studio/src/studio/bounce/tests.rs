@@ -329,6 +329,8 @@ fn selected_clips_of_any_kind_are_joined() -> Result<()> {
 #[test]
 fn a_recording_of_the_master_becomes_a_track() -> Result<()> {
     let mut a = Rig::new()?;
+    // A file for each run of the transport.
+    a.master_holds(-1)?;
     assert!(a.master_add().is_err());
     a.master_toggle()?;
     assert!(!a.master_rolling());
@@ -436,7 +438,7 @@ fn the_page_keeps_its_settings_and_explains_itself() -> Result<()> {
         a.refresh_tools(740.);
         a.panel.tools[k].value.clone()
     };
-    assert_eq!(a.panel.tools.len(), 24);
+    assert_eq!(a.panel.tools.len(), 25);
     assert_eq!(value(&mut a, 5), "Before fader");
     a.bounce_tool(5, 1)?;
     assert_eq!(value(&mut a, 5), "After fader");
@@ -460,6 +462,8 @@ fn the_page_keeps_its_settings_and_explains_itself() -> Result<()> {
     assert_eq!(a.sheet(), Some(controls::Sheet::Clip));
     Ok(())
 }
+#[path = "master_tests.rs"]
+mod master;
 /// One of two clips of notes becomes audio, and the notes stay for the other.
 #[test]
 fn a_selected_clip_is_bounced_beside_the_others() -> Result<()> {

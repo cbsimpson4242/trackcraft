@@ -394,8 +394,10 @@ A track with [guide.devices-inside|containers] is bounced with every chain in th
 What a [device.Receiver|receiver] or a [notefx.Receiver|note receiver] brings is part of the bounce, also where the track has no clip of its own. Whoever takes the sound of a bounced track hears the audio instead, which is the same.
 Notes cannot be taken from audio. If other tracks follow the notes of a track, it is not replaced; the program says so. Bounce it to a new track, and the old one goes on giving its notes.
 ## Recording the master
-While “Record master” is on, every run of the transport writes what leaves the master to a file, with all that you do by hand. This also works while you launch clips. “Add recording” puts the last one on a new muted track, at the place where it began.
-“Files begin” with Play, or with the first sound: then the silence ahead of it is left out, so you can switch the recording on, start the transport and take your time. Silence alone makes no file. “Add recording” puts the whole run into the project either way, so that it is in its place.
+“Record master” begins and ends a recording of what leaves the master, with all that you do by hand. The transport does not have to run for either: switch it on, play and stop as often as you like, launch clips in between, and switch it off when you are done. “Add recording” puts the last one on a new muted track, at the place where it began.
+“One file holds” says what becomes of several runs of the transport. “All until it is off” makes one file with the pauses in it, as long as they were. “All without pauses” puts the runs directly behind each other. With “One run”, each run becomes a file as soon as it stops. While the transport stands, nothing leaves the master: keys that you play then are heard, but are not in the file, and a pause is silence.
+“Files begin” with Play, or with the first sound: then the silence ahead of it is left out, so you can start the transport and take your time. Silence alone makes no file. “Add recording” puts the whole recording into the project either way, so that it is in its place.
+The file is called as “File names” on the [page.export|Export page] says, with the marker that it began behind. Without such names it is called after the project, with a number. A recording never replaces a file.
 Only the master is recorded. The cue, previews, the metronome and tracks with an output of their own are not in it.
 The files have the format that is chosen here: WAV, AIFF or one of the others.
 ! bounce.*

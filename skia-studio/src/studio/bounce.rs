@@ -63,6 +63,8 @@ pub struct Settings {
     keep: bool,
     /// The file of a recorded master leaves out the silence ahead of it.
     pub(super) from_sound: bool,
+    /// What one file of a recorded master holds.
+    holds: master::Holds,
     /// For files and recordings. None is a folder with the other music.
     pub folder: Option<PathBuf>,
 }
@@ -200,7 +202,8 @@ impl Studio {
         let slots = matches!(self.tab, Tab::Tools(4 | 9)) && panel;
         let filled = |t: &Track| t.lane.slot(self.live.slot).is_some();
         let here = self.now.session.tracks.get(self.now.track);
-        if slots && (self.live.head || here.is_some_and(filled)) {
+        let whole = self.live.head && self.live.bus.is_none();
+        if slots && (whole || !self.live.head && here.is_some_and(filled)) {
             From::Slots
         } else if self.arrange.on == On::Time && self.arrange.range.is_some() {
             From::Time
@@ -230,6 +233,9 @@ impl Studio {
     fn bounce_bus(&self) -> Option<Spot> {
         if let Some((_, bus)) = self.bounce_about() {
             return bus;
+        }
+        if self.tab == Tab::Tools(9) && self.live.head && !self.arrange.focus {
+            return self.live.bus.map(Spot::Bus);
         }
         if self.tab != Tab::Mixer || self.arrange.focus {
             return None;
@@ -1037,8 +1043,8 @@ impl Studio {
             }
             12..=14 => self.mastering_tool(k - 8, d)?,
             15 => self.bounce_folder_ask(),
-            16..=18 => self.master_tool(k - 16)?,
-            k => self.split_row(k - 19, d)?,
+            16..=19 => self.master_tool(k - 16, d)?,
+            k => self.split_row(k - 20, d)?,
         }
         Ok(())
     }

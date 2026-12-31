@@ -956,6 +956,7 @@ fn moment(section: &Section, frame: u64) -> Moment {
 fn mark(owner: Owner) -> i64 {
     match owner.host() {
         Owner::Track(i) | Owner::Clip(i, _) => i as i64,
+        Owner::Slot(..) => i64::MIN,
         Owner::Bus(id) => -1 - id as i64,
     }
 }

@@ -371,6 +371,10 @@ impl Studio {
                 self.live.head = true;
                 (Under::Slot, None)
             }
+            Grid(launch::Part::Rail(id, j)) => {
+                self.rail_focus(session::launcher::sweeps::Rail::Bus(id), j);
+                (Under::Slot, None)
+            }
             Device(device::Part::Open(i) | device::Part::Power(i)) => (Under::Device, Some(i)),
             Action::Curves(curves::Part::Canvas) => {
                 self.curves_near(x, y);

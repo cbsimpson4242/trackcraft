@@ -176,6 +176,7 @@ impl Graph {
     pub(super) fn spread(&mut self, out: &mut [Frame; BLOCK]) -> Result<usize> {
         self.open_end();
         self.turn_scenes();
+        self.turn_movers();
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
         self.overhear();
         hosted::pass_outs(&mut self.sources);

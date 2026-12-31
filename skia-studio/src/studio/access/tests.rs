@@ -258,6 +258,15 @@ fn every_page_tells_all_of_its_controls() {
     l.at(&mut a, "the stems view");
     a.stems_show(false).unwrap();
     a.layout_show(layout::Kind::Arrange).unwrap();
+    a.slot_with_takes().unwrap();
+    a.slot_lanes_toggle().unwrap();
+    l.at(&mut a, "the takes of a slot");
+    a.slot_lanes_toggle().unwrap();
+    a.slots_with_automation().unwrap();
+    l.at(&mut a, "automation in slots");
+    a.sweep_open().unwrap();
+    l.at(&mut a, "the curves of an automation clip");
+    a.action(Select(0)).unwrap();
     let mut sheets: Vec<_> = controls::all().map(|c| c.sheet).collect();
     sheets.dedup();
     plays(&mut a, Instrument::ALL[0]);
@@ -985,6 +994,39 @@ fn automation_lanes_and_points_are_told() {
         said,
         ["Automation curve: Owner, spin button, Track 1 Prism Arp"]
     );
+}
+#[test]
+fn automation_in_slots_is_told() {
+    let mut a = song();
+    a.slots_with_automation().unwrap();
+    a.action(Tab(Tab::Tools(9))).unwrap();
+    let mut s = Stage::new(a);
+    let t = s.find("list item", "Scene 1, Rise, automation of Volume");
+    s.does(&t, "activate");
+    assert_eq!(s.a.live.bus.map(|_| s.a.live.slot), Some(0));
+}
+#[test]
+fn takes_of_a_slot_are_told_and_marked() {
+    let mut a = song();
+    a.slot_with_takes().unwrap();
+    let mut s = Stage::new(a);
+    let said = s.press("V");
+    assert_eq!(said, ["Take 2, heard in part 1 of 1, 2 of 3"]);
+    assert_eq!(s.press("Down"), ["Take 3, not used, 3 of 3"]);
+    let n = steps(&s.a);
+    assert_eq!(s.press("K"), ["Take 3, not used, 1 mark"]);
+    let m = s.find("spin button", "Marks of Take 3");
+    s.does(&m, "increment");
+    s.does(&m, "increment");
+    s.does(&m, "decrement");
+    assert_eq!(steps(&s.a), n + 4);
+    let (i, p) = (s.a.now.track, crate::session::takes::Place::Slot(0));
+    let marks = |a: &Studio| a.now.session.takes(i, p).unwrap().takes[2].mark;
+    assert_eq!(marks(&s.a), 2);
+    // The reader chooses another one.
+    let t = s.find("list item", "Take 1");
+    s.does(&t, "activate");
+    assert_eq!(s.a.live.lanes.take, 0);
 }
 #[test]
 fn audio_events_are_told() {

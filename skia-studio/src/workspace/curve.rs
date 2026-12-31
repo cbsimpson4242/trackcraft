@@ -77,7 +77,7 @@ const KEYS: [roll::Line; 27] = [
     ),
     (
         &["automation.owner-previous", "automation.owner-next"],
-        "Track, clip, bus or song",
+        "Track, clip, slot, bus or song",
     ),
     (
         &["automation.focus-next", "automation.focus-previous"],
@@ -206,15 +206,19 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     if p.name.is_empty() {
         let body = "Click Add curve to choose a parameter.";
-        let title = if p.bus {
-            "This bus has no curves yet"
-        } else {
-            "This clip has no curves of its own yet"
+        let title = match (&p.whole, p.bus) {
+            (Some(_), _) => "This automation clip has no curves yet",
+            (_, true) => "This bus has no curves yet",
+            _ => "This clip has no curves of its own yet",
         };
         empty_at(d, x, w - x, y, h, title, body);
         return;
     }
-    let sections = v.session.sections();
+    // A clip in a slot has a time of its own, and is always seen whole.
+    let sections = match &p.whole {
+        Some(w) => vec![w.map],
+        None => v.session.sections(),
+    };
     let e = Envelope {
         points: &p.points,
         rest: p.rest,
@@ -226,8 +230,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let axis = Axis {
         x,
         w: w - x,
-        start: v.start as f64,
-        span: v.span.max(1) as f64,
+        start: p.whole.map_or(v.start as f64, |_| 0.),
+        span: p.whole.map_or(v.span, |w| w.len).max(1) as f64,
     };
     graph(d, v, p, &e, &axis, (i, t), y, h);
 }
@@ -550,7 +554,7 @@ fn graph(
 
     // The lane's own clips sit behind the curve for timing.
     d.clip(x, top, w, tall);
-    for (c, end) in t.lane.clips.iter().zip(t.clip_ends()).filter(|_| !p.bus) {
+    for (c, end) in t.lane.clips.iter().zip(t.clip_ends()).filter(|_| !p.bus && p.whole.is_none()) {
         let (l, r) = (axis.at(c.start as f64), axis.at(c.end() as f64));
         let (l, r) = (l.max(x), r.min(x + w));
         if r <= l {
@@ -561,8 +565,24 @@ fn graph(
         let ink = mix(body, hue, 0.13);
         clips::ghost(d, axis, t, (c, end), (l, r), (e.y, e.h), ink);
     }
-    let sections = v.session.sections();
-    grid(d, axis, &sections, top, tall);
+    let own;
+    let sections: &[Section] = match &p.whole {
+        Some(w) => std::slice::from_ref(&w.map),
+        None => {
+            own = v.session.sections();
+            &own
+        }
+    };
+    grid(d, axis, sections, top, tall);
+    if let Some((a, b)) = p.whole.and_then(|w| w.round) {
+        // Only what goes round is on the full ground.
+        let (l, r) = (axis.at(a as f64), axis.at(b as f64));
+        for (from, to) in [(x, l), (r, x + w)] {
+            if to > from {
+                d.wash(from, top, to - from, tall, BASE, 150);
+            }
+        }
+    }
     d.restore();
 
     let steps = p.scale.map_or(0, |s| s.steps());
@@ -597,11 +617,15 @@ fn graph(
         }
         last = text;
     }
-    heading(d, axis, &sections, y);
+    heading(d, axis, sections, y);
+    if let Some(w) = &p.whole {
+        marks_of(d, axis, w, y);
+    }
     d.rect(x - 1., y, 1., h, 0., INK);
 
     d.clip(x, top, w, tall);
-    let at = axis.at(v.cursor as f64);
+    let cursor = p.whole.map_or(v.cursor, |w| w.at);
+    let at = axis.at(cursor as f64);
     if at >= x && at <= x + w {
         d.rect(d.px(at), top, 1., tall, 0., HOT);
     }
@@ -641,7 +665,7 @@ fn graph(
     let seen = e.seen(axis);
     let near = |a: usize, b: usize| axis.px((seen[b].at - seen[a].at) as f64) < 8.;
     for (n, q) in seen.iter().enumerate() {
-        let (px, here) = (axis.at(q.at as f64), q.at == v.cursor);
+        let (px, here) = (axis.at(q.at as f64), q.at == cursor);
         let chosen = p.selected.contains(&q.at);
         let crowded = n > 0 && near(n - 1, n) && (n + 1 == seen.len() || near(n, n + 1));
         if crowded && !here && !chosen {
@@ -830,6 +854,16 @@ fn repeats(
         let y = top + tall;
         d.poly(&[(x - 4., y), (x + 4. + ux, y), (x + ux / 2., y - 4.)], ink);
     }
+}
+/// Where a launch starts in a clip of the launcher, and what goes round.
+fn marks_of(d: &mut Draw<'_>, axis: &Axis, w: &crate::studio::envelope::Whole, y: f32) {
+    let foot = y + HEADING;
+    if let Some((a, b)) = w.round {
+        let (l, r) = (axis.at(a as f64), axis.at(b as f64));
+        d.rect(l, foot - 3., r - l, 2., 0., HOT);
+    }
+    let at = d.px(axis.at(w.entry as f64));
+    d.poly(&[(at, foot - 10.), (at + 6., foot - 6.5), (at, foot - 3.)], TEXT);
 }
 /// Bar numbers, clear of each other and of the next section.
 fn heading(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32) {

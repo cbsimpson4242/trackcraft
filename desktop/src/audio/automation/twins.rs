@@ -240,10 +240,10 @@ pub fn twins(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Twin>> {
         }),
         _ => None,
     };
-    if let Owner::Bus(id) = owner {
+    if let Owner::Bus(id) = owner.host() {
         return named(in_sound(&s.routing.bus(id)?.effects, param)?);
     }
-    let (Owner::Track(i) | Owner::Clip(i, _)) = owner else {
+    let Owner::Track(i) = owner.host() else {
         return None;
     };
     let top = &s.tracks.get(i).filter(|_| !param.project())?.lane;
@@ -299,7 +299,8 @@ pub fn copy(s: &mut Session, owner: Owner, from: &Param, to: &Param) -> bool {
     let before = read(s, owner, to);
     settle(s, owner, from);
     settle(s, owner, to);
-    match owner {
+    match owner.host() {
+        Owner::Slot(..) => return false,
         Owner::Track(i) | Owner::Clip(i, _) => {
             let Some(t) = s.tracks.get_mut(i) else {
                 return false;

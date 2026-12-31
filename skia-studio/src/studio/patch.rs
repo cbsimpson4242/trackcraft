@@ -3043,14 +3043,18 @@ impl Studio {
     fn patch_heard(&self) -> Option<Patch> {
         let owner = Owner::Track(self.now.track);
         let curves = auto::curves(&self.now.session, owner).iter();
+        let curves = curves.filter(|c| !c.points.is_empty()).map(|c| &c.param);
+        // Clips of the launcher move settings that have no lane as well.
+        let covered = self.live.all_covered(owner);
+        let covered = covered.iter().map(|(p, _)| p);
         let (l, way) = (self.lane()?, self.way());
         let effect = match self.patch_home() {
             Home::Track => None,
             Home::Notes(k) => Some(*auto::note_ids(l).get(k)?),
         };
         let mut out: Option<Patch> = None;
-        for c in curves.filter(|c| !c.points.is_empty()) {
-            let Some(own) = c.param.past(way) else {
+        for heard in curves.chain(covered) {
+            let Some(own) = heard.past(way) else {
                 continue;
             };
             let (node, param) = match *own {
@@ -3063,7 +3067,7 @@ impl Studio {
                 } if effect == Some(id) => (node, param),
                 _ => continue,
             };
-            let Some(v) = self.curve_now(owner, &c.param) else {
+            let Some(v) = self.curve_now(owner, heard) else {
                 continue;
             };
             let p = match &mut out {

@@ -29,7 +29,8 @@ pub(in crate::studio) const SECTION: &str = "Remote controls";
 
 /// "Track: Bass, Volume" for a setting among those of many owners.
 fn full(s: &Session, owner: Owner, name: &str) -> String {
-    match owner {
+    match owner.host() {
+        Owner::Slot(..) => name.into(),
         Owner::Track(i) | Owner::Clip(i, _) => {
             let track = s.tracks.get(i).map_or("", |t| &t.lane.name);
             format!("{track}: {name}")
@@ -49,7 +50,12 @@ impl Studio {
         all.push(tool(g, "Pages of", level.name(), level != Level::Device));
         let device = self.remote_place().map_or("None".into(), |p| p.1);
         all.push(tool(g, "Device", device, false));
-        let strip = self.now.session.strip_name(self.remote_strip());
+        let mut strip = self.now.session.strip_name(self.remote_strip());
+        if let Strip::Track(i) = self.remote_strip() {
+            // With the round of its clip in the launcher, or how long that waits.
+            let told = self.live.column(i).and_then(|j| self.live.told(i, j));
+            strip.extend(told.map(|[text, _]| format!(", {text}")));
+        }
         all.push(tool(g, "Track", strip, false));
         let page = self.view_page();
         let name = page.as_ref().map_or("None".into(), |(p, i, n)| {

@@ -16,6 +16,7 @@
 #![allow(dead_code)] // Classic plays comps but does not edit them.
 pub use super::media::Tape;
 mod comp;
+pub mod rounds;
 use super::{edits::Cut, media::Build, mixed::Kind, sequence::Expression, stretch::Progress, *};
 use crate::audio::{
     automation::{self, Curve, Point},
@@ -63,6 +64,9 @@ pub struct Take {
     pub file: String,
     #[serde(skip_serializing_if = "plain")]
     pub rate: u32,
+    /// How good it is, from one to `rounds::MARKS`. Zero says nothing.
+    #[serde(skip_serializing_if = "plain")]
+    pub mark: u8,
 }
 impl Take {
     pub fn end(&self) -> u64 {
@@ -237,6 +241,7 @@ impl Takes {
                         .is_none_or(|f| f.checked_add(t.len).is_some_and(|e| e <= media))
                     && t.name.chars().count() <= 80
                     && t.file.len() <= 400
+                    && t.mark <= rounds::MARKS
                     && t.notes.len() <= MAX_NOTES
                     && t.notes.iter().all(|n| {
                         n.expression.valid()
@@ -1310,6 +1315,18 @@ impl Session {
         passes: &[Pass],
         tidy: bool,
     ) -> Result<()> {
+        self.lay_rounds(track, slot, passes, None, tidy)
+    }
+    /// The same for the rounds of one recording. None of them joins the others,
+    /// and the one at `plays` sounds throughout, in place of the last.
+    pub fn lay_rounds(
+        &mut self,
+        track: usize,
+        slot: usize,
+        passes: &[Pass],
+        plays: Option<usize>,
+        tidy: bool,
+    ) -> Result<()> {
         let kind = passes.first().context("Nothing was recorded")?.kind();
         ensure!(
             passes.iter().all(|p| p.kind() == kind),
@@ -1318,11 +1335,11 @@ impl Session {
         let t = self.tracks.get(track).context("Choose a track")?;
         if !t.only(kind) {
             let at = (kind, Place::Slot(slot));
-            return self.at_half(track, at, |s, _| s.lay_in_slot(track, slot, passes, tidy));
+            return self.at_half(track, at, |s, _| s.lay_rounds(track, slot, passes, plays, tidy));
         }
         if self.winds(track) {
             // Slots are at one tempo, but the notes are shared with the clips.
-            return self.straight(track, |s, _| s.lay_in_slot(0, slot, passes, tidy));
+            return self.straight(track, |s, _| s.lay_rounds(0, slot, passes, plays, tidy));
         }
         let count = self.scene_count().max(slot + 1);
         ensure!(count <= launcher::MAX_SCENES, "Choose a slot");
@@ -1344,7 +1361,13 @@ impl Session {
                 }
             });
         }
-        let clip = now.context("Nothing was recorded")?;
+        let mut clip = now.context("Nothing was recorded")?;
+        if let (Some(k), Some(t)) = (plays, &mut clip.takes) {
+            let k = (t.takes.len() + k).checked_sub(ranges.len());
+            t.choose(0, t.len, Some(k.context("Choose one of the takes")?))?;
+        }
+        let swept = self.sweep(launcher::Rail::Track(track), slot).is_some();
+        ensure!(!swept, "This slot has an automation clip");
         let all: Vec<Option<Clip>> = {
             let lane = &t.lane;
             let old = |j: usize| lane.slot(j).cloned();
@@ -1521,13 +1544,17 @@ impl Session {
     /// Move the notes of the last take to a grid, in the take and where it is
     /// heard. Their lengths stay.
     pub fn quantize_take(&mut self, track: usize, p: Place, grid: u32) -> Result<()> {
+        self.quantize_last(track, p, grid, 1)
+    }
+    /// The same for the last few takes.
+    pub fn quantize_last(&mut self, track: usize, p: Place, grid: u32, n: usize) -> Result<()> {
         if let Some(at) = self.halved(track, p) {
-            return self.at_half(track, at, |s, p| s.quantize_take(track, p, grid));
+            return self.at_half(track, at, |s, p| s.quantize_last(track, p, grid, n));
         }
         let t = self.tracks.get(track).context("Choose a track")?;
         ensure!(t.takes_notes(), "Select takes of notes");
         if self.winds(track) {
-            return self.straight(track, |s, _| s.quantize_take(0, p, grid));
+            return self.straight(track, |s, _| s.quantize_last(0, p, grid, n));
         }
         let seq = t.sequence()?;
         let c = t.lane.at_place(p).context("Select a clip")?;
@@ -1540,19 +1567,20 @@ impl Session {
         let phase = (rest * bpm.0 / bpm.1 * PPQ as f64).round() as u32;
         self.edit_takes(track, p, |t| {
             let end = ticks(t.len, seq.bpm);
-            let take = t.takes.last_mut().context("No take")?;
-            for n in &mut take.notes {
-                let at = n.tick + phase;
-                let line = (at + grid / 2) / grid * grid;
-                let to = line.saturating_sub(phase);
-                n.tick = if to < end { to } else { n.tick };
-                clip_note(n, end);
+            let first = t.takes.len().saturating_sub(n);
+            for take in &mut t.takes[first..] {
+                for n in &mut take.notes {
+                    let at = n.tick + phase;
+                    let line = (at + grid / 2) / grid * grid;
+                    let to = line.saturating_sub(phase);
+                    n.tick = if to < end { to } else { n.tick };
+                    clip_note(n, end);
+                }
+                take.notes.sort_unstable();
+                take.notes
+                    .dedup_by(|b, a| (a.tick, a.key) == (b.tick, b.key));
             }
-            take.notes.sort_unstable();
-            take.notes
-                .dedup_by(|b, a| (a.tick, a.key) == (b.tick, b.key));
-            let last = t.takes.len() - 1;
-            let heard = t.regions().filter(|r| r.2 == Some(last));
+            let heard = t.regions().filter(|r| r.2 >= Some(first));
             Ok(heard.map(|r| (r.0, r.1)).collect())
         })
     }

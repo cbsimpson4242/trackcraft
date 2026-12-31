@@ -22,7 +22,7 @@ impl Studio {
             let mut all = points.iter().filter(|p| !some || chosen(p));
             return (!all.any(|p| p.dice.some())).then_some(NONE);
         }
-        let here = auto::home(&self.now.session, self.curve_owner(), self.cursor);
+        let here = auto::home(&self.now.session, self.curve_owner(), self.curve_cursor());
         let aimed = some || points.iter().any(|p| p.at == here);
         (!aimed).then_some("Select points first")
     }
@@ -91,14 +91,15 @@ impl Studio {
     /// upper one.
     pub(super) fn curve_cap(&self, h: Hit, points: &[Point], x: f32, y: f32) -> Option<bool> {
         let (low, high) = self.curve_range();
-        let x = x + (self.envelope.away as f64 / self.span.max(1) as f64) as f32 * h.w;
+        let (start, span) = self.curve_view();
+        let x = x + (self.envelope.away as f64 / span as f64) as f32 * h.w;
         let up = |v: f32| h.y + h.h * (1. - (v - low) / (high - low));
         let chosen = &self.envelope.selected;
         points
             .iter()
             .filter(|p| p.dice.some() && chosen.contains(&p.at))
             .flat_map(|p| {
-                let t = (p.at as f64 - self.start as f64) / self.span.max(1) as f64;
+                let t = (p.at as f64 - start as f64) / span as f64;
                 let dx = (h.x + h.w * t as f32 - x).abs();
                 let own = (up(p.value) - y).abs();
                 let (a, b) = p.reach();

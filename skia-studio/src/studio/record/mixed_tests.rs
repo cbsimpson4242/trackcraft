@@ -136,6 +136,8 @@ fn audio_is_recorded_beside_the_notes_of_an_instrument() -> Result<()> {
     assert_eq!(t.lane.clips[notes[0]].len, 192_000);
     let c = &t.lane.clips[audio[0]];
     assert_eq!(sound(t, c)[1_000], sung(c.start as i64 + 1_000));
+    // The notes beneath it do not keep it from being a new clip with a name.
+    assert_eq!(c.name(), format!("{} audio 1", t.lane.name));
     Ok(())
 }
 /// A slot holds one clip, so the audio goes into the next free one.

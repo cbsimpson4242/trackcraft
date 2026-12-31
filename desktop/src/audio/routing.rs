@@ -226,6 +226,9 @@ pub struct Bus {
     /// What part of the music it carries.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stem: Option<crate::session::stemtypes::Type>,
+    /// Automation clips in its slots.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sweeps: Vec<Option<crate::session::launcher::Sweep>>,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -248,6 +251,7 @@ impl Default for Bus {
             off: false,
             comment: String::new(),
             stem: None,
+            sweeps: vec![],
         }
     }
 }
@@ -298,6 +302,7 @@ impl Routing {
                     && b.dynamics.valid()
                     && b.effects.valid()
                     && automation::valid(&b.curves)
+                    && crate::session::launcher::sweeps::valid(&b.sweeps)
                     && b.modulation.valid()
                     && (0. ..=MAX_GAIN).contains(&b.gain)
                     && (-1. ..=1.).contains(&b.pan)
@@ -1462,7 +1467,7 @@ impl Router {
     pub fn visit(&mut self, owner: Owner, f: Visit) {
         let node = match owner {
             Owner::Track(i) if i < self.tracks => &mut self.nodes[i],
-            Owner::Track(_) | Owner::Clip(..) => return,
+            Owner::Track(_) | Owner::Clip(..) | Owner::Slot(..) => return,
             Owner::Bus(id) => match self.bus(id) {
                 Some(i) => &mut self.nodes[i],
                 None => return,

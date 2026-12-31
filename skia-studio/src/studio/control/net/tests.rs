@@ -312,6 +312,18 @@ fn a_launcher_and_drum_pads_are_reached() -> Result<()> {
     r.run(4_800)?;
     assert_eq!(r.live.state(0, 1), launch::Now::Playing);
     assert_eq!(c.value(&mut r, "/grid/cell/1/2/state")?, text("playing"));
+    // How far it is can be read, and cannot be moved.
+    assert_eq!(c.value(&mut r, "/grid/cell/1/2/turn")?, text("Round 1"));
+    assert_eq!(c.value(&mut r, "/grid/column/1/turn")?, text("Round 1"));
+    assert_eq!(c.value(&mut r, "/remote/turn")?, text("Round 1"));
+    let name = c.value(&mut r, "/grid/cell/1/2/name")?;
+    let long = c.value(&mut r, "/remote/clip")?;
+    assert_eq!(c.value(&mut r, "/grid/column/1/clip")?, long);
+    assert_ne!((name, long), (text(""), text("")));
+    let before = r.live.part(0);
+    c.send(&mut r, "/grid/cell/1/2/progress", &[float(0.9)])?;
+    c.send(&mut r, "/remote/progress", &[float(0.9)])?;
+    assert!(r.live.part(0).unwrap() < 0.5 && before.unwrap() < 0.5);
     c.send(&mut r, "/grid/stop", &[])?;
     r.run(200_000)?;
     assert_ne!(r.live.state(0, 1), launch::Now::Playing);
@@ -632,6 +644,19 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "clips.loop",
         "clips.link",
         "launcher.link",
+        "launcher.mark",
+        "launcher.best",
+        "launcher.takes",
+        "launcher.set.rounds",
+        "launcher.set.then-play",
+        "launcher.automation",
+        "launcher.alone",
+        "launcher.pattern",
+        "launcher.same",
+        "clips.pattern",
+        "clips.same",
+        "notes.pattern",
+        "notes.same",
         "notes.next-clip",
         "lanes.back-all",
         "lanes.write",
@@ -703,6 +728,7 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "display.save",
         "bounce.in-place",
         "master.record",
+        "master.holds",
         "patch.load",
         "patch.save",
         "audio.waves",

@@ -1623,7 +1623,7 @@ fn an_audio_take_keeps_what_a_hand_wrote_meanwhile() -> Result<()> {
 /// focus is always on show.
 #[test]
 fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()> {
-    use super::shell_tests::{click, keys, look, steps};
+    use super::shell_tests::{click, find, keys, look, middle, steps};
     use session::follow::Then;
     let mut app = studio()?;
     app.now
@@ -1684,6 +1684,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
     app.now.session = before;
     let size = (1160, 740);
     let count = app.grid_chips().len();
+    let last = app.grid_chips().iter().rposition(|c| !c.global).unwrap();
     app.live.chip = None;
     let mut pages = 0;
     for k in 0..count {
@@ -1692,7 +1693,7 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
         let chip = |a: &Studio, k| a.hits.iter().any(|h| h.action == Grid(Part::Chip(k)));
         assert_eq!(app.live.chip, Some(k));
         assert!(chip(&app, k), "setting {k} is not drawn");
-        pages += (k == 0 && !chip(&app, count - 6)) as usize;
+        pages += (k == 0 && !chip(&app, last)) as usize;
     }
     assert_eq!(pages, 1);
     // The pointer turns the pages, all the way round.
@@ -1709,7 +1710,11 @@ fn follow_actions_are_set_by_keys_and_no_setting_is_out_of_reach() -> Result<()>
             Grid(Part::Chip(k)) => Some(k),
             _ => None,
         }));
-        click(&mut app, Grid(more.context("no key for more")?))?;
+        // As it is drawn at this size: a larger window has fewer pages.
+        let more = Grid(more.context("no key for more")?);
+        let (x, y) = middle(find(&app, more));
+        app.press(x, y)?;
+        app.release()?;
         look(&mut app, size);
     }
     assert_eq!((seen.len(), steps(&app)), (count, n));
@@ -1805,3 +1810,11 @@ fn settings_of_a_slot_are_as_long_as_what_it_plays() -> Result<()> {
 
 #[path = "launch/group_tests.rs"]
 mod groups;
+#[path = "launch/count_tests.rs"]
+mod counts;
+#[path = "launch/again_tests.rs"]
+mod again;
+#[path = "launch/take_tests.rs"]
+mod taking;
+#[path = "launch/sweep_tests.rs"]
+mod sweeps;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Random ranges of points, as far as a whole project knows of them. What they
 //! are is written in `audio/automation/dice.rs`.
-use super::*;
+use super::{launcher::sweeps, *};
 use crate::audio::automation::{
     dice::{self, Pass, Throw},
     Curve,
@@ -11,9 +11,11 @@ impl Session {
     /// Every curve on the timeline and in the slots.
     fn all_curves(&self) -> impl Iterator<Item = &Curve> {
         let lanes = self.tracks.iter().map(|t| &t.lane);
+        let swept = self.rails().flat_map(|r| sweeps::curves(self.sweeps(r)));
         lanes
             .flat_map(|l| l.curves.iter().chain(l.all_clips().flat_map(|c| &c.curves)))
             .chain(self.routing.buses.iter().flat_map(|b| &b.curves))
+            .chain(swept)
             .chain(&self.routing.master.curves)
             .chain(&self.globals.curves)
     }
@@ -42,10 +44,13 @@ impl Session {
             let l = &mut t.lane;
             let slots = l.slots.iter_mut().flatten().flatten();
             let clips = l.clips.iter_mut().chain(slots);
-            l.curves.iter_mut().chain(clips.flat_map(|c| &mut c.curves))
+            let own = l.curves.iter_mut().chain(clips.flat_map(|c| &mut c.curves));
+            own.chain(sweeps::curves_mut(&mut l.sweeps))
         });
+        let buses = s.routing.buses.iter_mut();
+        let buses = buses.flat_map(|b| b.curves.iter_mut().chain(sweeps::curves_mut(&mut b.sweeps)));
         let all = lanes
-            .chain(s.routing.buses.iter_mut().flat_map(|b| &mut b.curves))
+            .chain(buses)
             .chain(&mut s.routing.master.curves)
             .chain(&mut s.globals.curves);
         for c in all.filter(|c| dice::diced(&c.points)) {

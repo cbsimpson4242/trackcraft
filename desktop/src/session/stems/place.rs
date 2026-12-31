@@ -543,7 +543,8 @@ fn folds(l: &Lane, clips: &[Clip]) -> bool {
     let events = clips.iter().flat_map(|c| c.carrying());
     let mut along = events.flat_map(|e| e.carry().traces());
     let moved = moved.any(|c| follows(&c.param)) || along.any(|t| follows(&t.to));
-    let room = l.curves.iter().any(|c| *c.param.base() == Param::Room);
+    let swept = launcher::sweeps::curves(&l.sweeps);
+    let room = l.curves.iter().chain(swept).any(|c| *c.param.base() == Param::Room);
     !older && !moved && !room && l.modulation.list.is_empty()
 }
 /// Whether a curve belongs to what the folder takes over.
@@ -652,6 +653,7 @@ impl Session {
         b.effects = l.sound.clone();
         let own = l.curves.iter().filter(|c| follows(&c.param));
         b.curves = own.cloned().collect();
+        b.sweeps = launcher::sweeps::only(&l.sweeps, follows);
         let mut shelf = shelf_of(l, true);
         // Nothing lies over the clips of a folder, so that has a lane instead.
         if let Some(p) = shelf.cover.take() {
@@ -708,6 +710,7 @@ fn stem_track(
         l.routing.output = s.folder_output(source.folder);
         (l.volume, l.pan, l.mute) = (1., 0., false);
         l.curves.retain(|c| !follows(&c.param));
+        l.sweeps = launcher::sweeps::only(&l.sweeps, |p| !follows(p));
     }
     t.lane = l;
     t

@@ -623,7 +623,7 @@ impl Studio {
         curves.retain_mut(|c| match &mut c.0 {
             Owner::Track(i) => track(*i).map(|k| *i = k).is_some(),
             Owner::Bus(id) => *id == 0 || s.routing.index(*id).is_some(),
-            Owner::Clip(..) => false,
+            Owner::Clip(..) | Owner::Slot(..) => false,
         });
         if !still {
             let to: Vec<_> = (0..old.tracks.len()).map(track).collect();

@@ -258,7 +258,7 @@ impl Session {
                 _ => None,
             },
             Owner::Bus(id) => Some(Whose::Bus(id)),
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         };
         auto::settle(self, owner, param);
         Ok(Slot {
@@ -290,7 +290,7 @@ impl Session {
         let whose = match owner.host() {
             Owner::Track(i) => self.tracks.get(i).map(|t| Whose::Track(t.lane.routing.id)),
             Owner::Bus(id) => Some(Whose::Bus(id)),
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         };
         let turn = |p: &mut Param| to(p).map(|new| *p = new).is_some();
         // Its own, without making a shelf where there is none.
@@ -318,7 +318,7 @@ impl Session {
                     }
                 }
             }
-            Owner::Clip(..) => {}
+            Owner::Clip(..) | Owner::Slot(..) => {}
         }
         // Those that are lent have been seen to.
         let lent = matches!(owner.host(), Owner::Track(i)

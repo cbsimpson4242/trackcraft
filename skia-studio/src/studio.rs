@@ -680,6 +680,7 @@ impl Studio {
             }
             self.follow_playhead();
         }
+        self.left_on();
         self.mixer_tick(decay);
         self.arrange_tick();
         self.write_tick();

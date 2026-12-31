@@ -679,6 +679,8 @@ fn later(id: &str) -> bool {
         "master.",
         "record.",
         "launcher.record",
+        "launcher.mark",
+        "launcher.takes",
         "plugin.",
         "tempo.",
         "meter.",

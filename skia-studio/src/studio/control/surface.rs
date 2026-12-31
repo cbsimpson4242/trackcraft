@@ -188,7 +188,7 @@ impl Studio {
         unit.down.push((signal, i, j));
         self.pad_press(i, j, true);
     }
-    pub(super) fn pad_press(&mut self, i: usize, j: usize, down: bool) {
+    pub(in crate::studio) fn pad_press(&mut self, i: usize, j: usize, down: bool) {
         let s = &self.now.session;
         if i >= s.tracks.len() || j >= s.scene_count() {
             return;
@@ -199,13 +199,13 @@ impl Studio {
             }
             return;
         }
-        let done = if self.now.session.tracks[i].lane.slot(j).is_some() {
+        let done = if !self.now.session.slot_free(i, j) {
             self.slot_press(i, j, down)
         } else if !down {
             Ok(())
         } else if self.live.armed(i) {
             self.slot_act(i, j)
-        } else if self.live.owns(i) {
+        } else if self.live.holds(i) {
             // An empty slot stops its track.
             self.halt(Some(i))
         } else {
@@ -320,7 +320,7 @@ impl Studio {
             }
             Deed::StopTrack(i) => {
                 let i = self.control.units[u].grid.0 + *i as usize;
-                if self.live.owns(i) {
+                if self.live.holds(i) {
                     self.halt(Some(i))?;
                 }
                 Ok(())
@@ -471,7 +471,7 @@ impl Studio {
             self.now.session.tracks.get(i).map(|t| (i, &t.lane))
         };
         let scene = |j: usize| {
-            let tracks = 0..self.now.session.tracks.len();
+            let tracks = launch::groups::numbers(&self.now.session, None);
             let mut out = 0;
             for i in tracks {
                 match self.live.state(i, j) {
@@ -498,8 +498,8 @@ impl Studio {
             Deed::Track(Strip::Select, i) => lane(*i).is_some_and(|l| l.0 == self.now.track),
             Deed::SceneAt(j) => return scene(*j as usize),
             Deed::Scene(j) => return scene(unit.grid.1 + *j as usize),
-            Deed::StopTrack(i) => self.live.owns(unit.grid.0 + *i as usize),
-            Deed::StopAll => (0..s.tracks.len()).any(|i| self.live.owns(i)),
+            Deed::StopTrack(i) => self.live.holds(unit.grid.0 + *i as usize),
+            Deed::StopAll => self.live.owns_any(),
             // Lights where there is more to see.
             Deed::Grid(x, y) => match (*x, *y) {
                 (..=-1, _) => unit.grid.0 > 0,
@@ -513,17 +513,17 @@ impl Studio {
         };
         on.into()
     }
-    pub(super) fn pad_state(&self, i: usize, j: usize) -> Pad {
+    pub(in crate::studio) fn pad_state(&self, i: usize, j: usize) -> Pad {
         let s = &self.now.session;
-        let Some(t) = s.tracks.get(i).filter(|_| j < s.scene_count()) else {
+        if i >= s.tracks.len() || j >= s.scene_count() {
             return Pad::Empty;
-        };
+        }
         match self.live.state(i, j) {
             Now::Queued | Now::Armed => Pad::Queued,
             Now::Playing => Pad::Playing,
             Now::Recording => Pad::Recording,
             Now::Stopping => Pad::Stopping,
-            Now::Idle if t.lane.slot(j).is_some() => Pad::Loaded,
+            Now::Idle if !s.slot_free(i, j) => Pad::Loaded,
             Now::Idle if self.live.armed(i) => Pad::Armed,
             Now::Idle => Pad::Empty,
         }

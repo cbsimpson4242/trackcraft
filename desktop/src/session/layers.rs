@@ -14,11 +14,15 @@ impl Session {
         let buses = self.routing.buses.iter();
         let mut curves = (tracks.clone().flat_map(|l| &l.curves))
             .chain(clips.flat_map(|c| &c.curves))
-            .chain(buses.flat_map(|b| &b.curves))
+            .chain(buses.clone().flat_map(|b| &b.curves))
             .chain(&self.routing.master.curves)
             .chain(&self.globals.curves);
         let shelves = tracks.map(|l| &l.strands);
         let mut shelves = shelves.chain(self.strands.buses.iter().map(|b| &b.1));
+        let mut swept = self.tracks.iter().map(|t| &t.lane.sweeps);
+        if swept.any(|s| !s.is_empty()) || buses.clone().any(|b| !b.sweeps.is_empty()) {
+            return true;
+        }
         let blocks = shelves.clone().any(lanes::Shelf::blocky);
         blocks || curves.any(news) || shelves.any(|s| s.params().any(|p| p.layer().is_some()))
     }

@@ -3,6 +3,7 @@
 //! own track, so its audio or notes live in that track's media like any other
 //! clip. Everything here is plain data and arithmetic: the engine, the editor
 //! and the printed arrangement share it, so they agree on every frame.
+use super::takes::rounds::{Plays, Rounds};
 use super::{
     mixed::Kind,
     notefx::{Part, Plan, Song, Turn},
@@ -15,6 +16,12 @@ use crate::audio::{
 use std::{
     borrow::Cow,
 };
+
+#[allow(dead_code)] // Classic shows no rounds.
+pub mod rounds;
+#[allow(dead_code)] // Classic plays them and changes none.
+pub mod sweeps;
+pub use sweeps::{Ending, Rail, Sweep};
 
 /// Scenes a project shows until some are added or removed.
 pub const SCENES: usize = 16;
@@ -211,6 +218,10 @@ pub struct Cue {
     /// it did in earlier projects.
     #[serde(skip_serializing_if = "sequence::is_false")]
     pub grid: bool,
+    /// What the settings do that an automation clip has moved. It is kept with
+    /// that clip and only stands here for whoever plays it.
+    #[serde(skip)]
+    pub end: Ending,
 }
 impl Cue {
     const PLAIN: Self = Self {
@@ -230,6 +241,7 @@ impl Cue {
         second: None,
         chance: 100,
         grid: false,
+        end: Ending::Lane,
     };
     fn valid(&self) -> bool {
         self.name.chars().count() <= MAX_NAME
@@ -296,6 +308,11 @@ pub struct Launcher {
     pub quantum: Option<Quantum>,
     /// Bars a slot records. Zero records until the next launch.
     pub take_bars: u8,
+    /// How often it goes round, and which round plays on.
+    #[serde(skip_serializing_if = "Rounds::is_one")]
+    pub rounds: Rounds,
+    #[serde(skip_serializing_if = "Plays::is_last")]
+    pub plays: Plays,
     /// What every random choice follows from, so that it comes out the same
     /// each time.
     #[serde(skip_serializing_if = "follow::unseeded")]
@@ -308,6 +325,7 @@ impl Launcher {
     pub(super) fn valid(&self) -> bool {
         self.scenes.len() <= MAX_SCENES
             && self.take_bars <= 64
+            && self.rounds.valid()
             && self.scenes.iter().all(|s| {
                 s.name.chars().count() <= MAX_NAME
                     && s.color <= MAX_COLOR
@@ -927,7 +945,8 @@ impl Session {
             0 => SCENES,
             n => n,
         };
-        banks.map(Vec::len).max().unwrap_or(0).max(named)
+        let swept = self.rails().map(|r| self.sweeps(r).len());
+        banks.map(Vec::len).chain(swept).max().unwrap_or(0).max(named)
     }
     pub fn scene(&self, i: usize) -> Scene {
         self.launcher.scenes.get(i).cloned().unwrap_or_default()
@@ -960,6 +979,9 @@ impl Session {
     pub fn put_slot(&mut self, track: usize, slot: usize, clip: Option<Clip>) -> Result<()> {
         let count = self.scene_count();
         ensure!(slot < count, "Choose a slot from 1 to {count}");
+        if clip.is_some() && self.sweep(Rail::Track(track), slot).is_some() {
+            self.put_sweep(Rail::Track(track), slot, None)?;
+        }
         self.bank(track)?[slot] = clip.map(Clip::unprinted);
         Ok(())
     }
@@ -1017,6 +1039,7 @@ impl Session {
             for bank in self.freeze() {
                 bank.insert(at, None);
             }
+            self.sweeps_scene_added(at);
         }
         self.launcher.scenes.insert(at, Scene::default());
         Ok(())
@@ -1028,6 +1051,7 @@ impl Session {
         for bank in self.freeze() {
             bank[at + 1] = bank[at].clone().map(Clip::unlinked);
         }
+        self.sweeps_scene_copied(at);
         Ok(())
     }
     pub fn remove_scene(&mut self, at: usize) -> Result<()> {
@@ -1038,6 +1062,7 @@ impl Session {
         for bank in self.freeze() {
             bank.remove(at);
         }
+        self.sweeps_scene_gone(at);
         self.launcher.scenes.remove(at);
         Ok(())
     }
@@ -1051,6 +1076,7 @@ impl Session {
             let slot = bank.remove(from);
             bank.insert(to, slot);
         }
+        self.sweeps_scene_moved(from, to);
         Ok(())
     }
     /// Write one pass of a slot into the arrangement, over what is there.
@@ -1652,6 +1678,7 @@ impl Session {
             }
             t.lane.clips = clips;
         }
+        automation::cover::printed(&mut next, events, end, written)?;
         *self = next;
         Ok(())
     }

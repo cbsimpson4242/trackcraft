@@ -313,6 +313,58 @@ fn clips() -> Result<Studio> {
     Ok(a)
 }
 
+/// What a waiting clip does is told by its pad, and the round of one that plays
+/// by the display of the faders.
+#[test]
+fn pads_and_displays_tell_how_far_the_clips_are() -> Result<()> {
+    let mut a = clips()?;
+    a.now.session.set_launch_quantum(session::launcher::Quantum::Bar);
+    let mut r = shipped(a, ":grid")?;
+    r.station_set(0, "count_down", &true.into());
+    r.a.live.desk = Some(vec![]);
+    r.send(&[0x90, 81, 100, 0x80, 81, 0])?;
+    r.run(4_800)?;
+    assert_eq!(r.live.state(0, 0), Now::Playing);
+    // A scene below waits for the bar.
+    r.back();
+    r.send(&[0x90, 61, 100, 0x80, 61, 0])?;
+    r.run(480)?;
+    assert_eq!(r.live.state(0, 2), Now::Queued);
+    let beat = r.now.session.bpm.beat() as usize;
+    let colour = |bytes: &[u8]| {
+        let of = |ch| last(bytes, ch, 61);
+        of(0x92).or(of(0x91)).or(of(0x90))
+    };
+    let far = colour(&r.back());
+    let mut near = None;
+    for _ in 0..16 {
+        r.run(beat / 4)?;
+        if r.live.state(0, 2) != Now::Queued {
+            break;
+        }
+        near = colour(&r.back()).or(near);
+    }
+    assert!(near.is_some() && near != far, "{near:?} after {far:?}");
+    r.pause()?;
+    fine(&r);
+
+    let mut r = shipped(clips()?, ":faders")?;
+    r.a.live.desk = Some(vec![]);
+    r.back();
+    r.a.slot_act(0, 0)?;
+    r.run(4_800)?;
+    assert!(!has(&r.back(), b"R 1 "), "only where it is asked for");
+    r.station_set(0, "show_clips", &true.into());
+    r.tick()?;
+    r.tick()?;
+    let back = r.back();
+    assert!(has(&back, b"R 1 "), "{back:x?}");
+    r.pause()?;
+    r.tick()?;
+    fine(&r);
+    Ok(())
+}
+
 #[test]
 fn a_grid_launches_clips_and_plays_in_a_scale() -> Result<()> {
     let mut r = shipped(clips()?, ":grid")?;

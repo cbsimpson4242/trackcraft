@@ -123,6 +123,8 @@ pub mod mastering;
 pub mod midiout;
 pub mod modular;
 pub mod modulation;
+/// Automation clips in the slots of the launcher.
+pub mod movers;
 mod notes;
 mod order;
 mod patching;
@@ -238,6 +240,7 @@ struct Source {
     /// What automation was told last: what plays, and how far the performance
     /// is ahead of the timeline.
     told: Option<(u64, u64)>,
+    held: Option<performance::again::Held>,
     bus: bool,
     duck: bool,
     reel: deck::Reel,
@@ -409,6 +412,7 @@ impl Source {
             bus: false,
             duck: false,
             told: None,
+            held: None,
             reel: deck::Reel::new(media, live).with(tape),
             clips: s.spelled(t).laid().into_owned(),
             aside: (!inner).then(|| Box::new(aside::Aside::new())),
@@ -570,6 +574,8 @@ pub struct Graph {
     cue: Box<[Frame; BLOCK]>,
     /// The scene that plays and what follows it.
     scenes: scenes::Scenes,
+    /// What plays automation clips from slots.
+    movers: Vec<movers::Mover>,
     /// What of each track and bus is deactivated.
     marks: rest::Marks,
     /// Hardware among the devices, if it can be reached.
@@ -825,6 +831,7 @@ impl Graph {
         let mut tracks = vec![];
         let mut sources = vec![];
         let map: Arc<[session::Section]> = s.sections().into();
+        let movers = movers::all(s, start, cycle, &map);
         for (i, t) in s.tracks.iter().enumerate() {
             let lane = &t.lane;
             let owner = automation::Owner::Track(i);
@@ -960,6 +967,7 @@ impl Graph {
             desk: master::Desk::new(s, late),
             cue: Box::new([[0.; 2]; BLOCK]),
             scenes: scenes::Scenes::new(s),
+            movers,
             marks,
             pool: None,
             plan: graph::Plan::new(&sources, router.as_ref())?,
@@ -996,6 +1004,7 @@ impl Graph {
         }
         self.open_end();
         self.turn_scenes();
+        self.turn_movers();
         // The mixer still has what every track played in the last block.
         patching::feed(&mut self.sources, &self.mixer, self.router.as_ref());
         self.overhear();
@@ -1555,6 +1564,8 @@ pub struct Playback {
     feedback: performance::Feedback,
     board: Arc<performance::Board>,
     slots: std::cell::RefCell<Vec<Vec<bool>>>,
+    /// The rows with automation clips.
+    rows: std::cell::RefCell<Vec<movers::Row>>,
     sections: Vec<session::Section>,
     peaks: Arc<[AtomicU32]>,
     routing: Arc<routing::Meters>,
@@ -1698,7 +1709,7 @@ impl Playback {
         board.recording.store(notes, Relaxed);
         let shared = board.clone();
         match among.zip(opening) {
-            Some((tracks, (_, slot))) => graph.open_among(tracks, slot, &events),
+            Some((rows, (_, slot))) => graph.open_among(rows, slot, &events),
             None => graph.open_with(opening, &events),
         }
         let patches = patching::Bench::default();
@@ -1806,7 +1817,7 @@ impl Playback {
                             };
                             let frame = graph.cursor.position();
                             // The last moments of a song are left as they are.
-                            let busy = graph.sources.iter().any(|s| s.deck.busy());
+                            let busy = graph.busy();
                             let on = busy || frame < replacement.end as i64;
                             if on
                                 && (replacement.adopt(&mut graph) || frame < replacement.end as i64)
@@ -1936,6 +1947,7 @@ impl Playback {
                 .map(|t| performance::filled_slots(&t.lane))
                 .collect::<Vec<_>>()
                 .into(),
+            rows: movers::rows(s).into(),
             bpm: s.bpm,
             stream: None,
             plug: None,
@@ -1994,6 +2006,8 @@ impl Playback {
         self.crew.grow(s.tracks.len(), buses);
         let filled = s.tracks.iter().map(|t| performance::filled_slots(&t.lane));
         *self.slots.borrow_mut() = filled.collect();
+        *self.rows.borrow_mut() = movers::rows(s);
+        *self.feedback.banked.borrow_mut() = (0..s.tracks.len()).collect();
         Ok(self
             .changes
             .send(Update::Replace(Box::new(next), Box::new(s.clone()), None))
@@ -2007,7 +2021,7 @@ impl Playback {
         // a copy of the project that leaves them out.
         let data = match s.reads(owner, param) {
             true => automation::Data::of(&s.woken(), owner, param),
-            false => automation::Data::default(),
+            false => automation::Data::off(s, owner, param),
         };
         let _ = self.changes.send(Update::Line(owner, param.clone(), data));
     }

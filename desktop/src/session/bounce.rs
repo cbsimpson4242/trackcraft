@@ -308,6 +308,7 @@ impl Session {
                 || l.depth != 0.
                 || l.pan_depth != 0.
                 || l.curves.iter().any(|c| drawn(c.param.base()))
+                || launcher::sweeps::curves(&l.sweeps).any(|c| drawn(c.param.base()))
                 || !l.modulation.list.is_empty()
                 || l.routing.dynamics.key != Key::None
         };
@@ -596,6 +597,7 @@ impl Session {
         let room = |p: &Param| matches!(p, Param::Room);
         let room = l.send != 0.
             || l.curves.iter().any(|c| room(c.param.base()))
+            || launcher::sweeps::curves(&l.sweeps).any(|c| room(c.param.base()))
             || l.carried().into_iter().any(room)
             || !bounce::needed(&l.modulation, room).list.is_empty();
         ensure!(
@@ -667,7 +669,7 @@ impl Session {
                 let l = &self.tracks[i].lane;
                 let neutral = l.volume == 1. && l.pan == 0. && l.group == 0;
                 carried = l.carried();
-                (&l.routing.sends, neutral, &l.curves, &l.modulation)
+                (&l.routing.sends, neutral, (&l.curves, &l.sweeps), &l.modulation)
             }
             _ => {
                 let own = match spot {
@@ -677,11 +679,12 @@ impl Session {
                 };
                 let Some(b) = own else { return Ok(()) };
                 let neutral = b.gain == 1. && b.pan == 0.;
-                (&b.sends, neutral, &b.curves, &b.modulation)
+                (&b.sends, neutral, (&b.curves, &b.sweeps), &b.modulation)
             }
         };
         let fader = |p: &Param| matches!(p, Param::Volume | Param::Balance | Param::Mute);
-        let moves = curves.iter().any(|c| fader(c.param.base()))
+        let swept = launcher::sweeps::curves(curves.1);
+        let moves = curves.0.iter().chain(swept).any(|c| fader(c.param.base()))
             || carried.into_iter().any(fader)
             || !bounce::needed(modulation, fader).list.is_empty();
         ensure!(
@@ -1193,6 +1196,7 @@ impl Session {
                 } else {
                     (new.volume, new.pan, new.send) = (l.volume, l.pan, l.send);
                     (new.group, new.bus, new.duck) = (l.group, l.bus, l.duck);
+                    new.sweeps = launcher::sweeps::only(&l.sweeps, behind);
                     let own = bounce::carried(&l.modulation, &l.curves);
                     new.modulation = own.0;
                     new.curves.extend(own.1);
@@ -1249,6 +1253,7 @@ impl Session {
                     .collect();
                 if !after {
                     (new.volume, new.pan) = (b.gain as f64, b.pan as f64);
+                    new.sweeps = launcher::sweeps::only(&b.sweeps, behind);
                     let own = bounce::carried(&b.modulation, &b.curves);
                     new.modulation = own.0;
                     new.curves.extend(own.1);
@@ -1524,6 +1529,7 @@ impl Lane {
         };
         if point != Point::Raw {
             self.curves.retain(|c| !through(c.param.base()));
+            self.sweeps = launcher::sweeps::only(&self.sweeps, |p| !through(p.base()));
             for m in &mut self.modulation.list {
                 m.routes.retain(|r| !through(&r.to));
             }

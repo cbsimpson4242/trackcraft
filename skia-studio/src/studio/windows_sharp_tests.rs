@@ -103,7 +103,7 @@ fn mixing(a: &mut Studio) -> Result<()> {
     Ok(())
 }
 /// What the pages and lists of later days have to show.
-const SHOWN: [(&str, Way); 41] = [
+const SHOWN: [(&str, Way); 45] = [
     ("display system", |a| run(a, "go.display")),
     ("files out", |a| run(a, "go.files-out")),
     ("sync", |a| run(a, "go.sync")),
@@ -147,6 +147,23 @@ const SHOWN: [(&str, Way); 41] = [
         auto::store(&mut a.now.session, own, &p, vec![at(0, 0.2), at(192_000, 0.7)])?;
         a.now.session.make_block(own, &p, (48_000, 96_000))?;
         a.strand_show(own, p)
+    }),
+    ("takes of a slot", |a| {
+        a.slot_with_takes()?;
+        run(a, "launcher.takes")
+    }),
+    ("automation in slots", |a| {
+        a.slots_with_automation()?;
+        run(a, "go.launcher")
+    }),
+    ("automation of a slot", |a| {
+        a.slots_with_automation()?;
+        run(a, "go.launcher")?;
+        run(a, "launcher.automation")
+    }),
+    ("pal of patterns", |a| {
+        (a.now.track, a.now.clip) = (0, 0);
+        run(a, "clips.pattern")
     }),
     ("keys", |a| run(a, "go.keys")),
     ("touch and pen", |a| run(a, "go.touch")),

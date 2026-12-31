@@ -2,6 +2,7 @@
 //! Lists that open like the command palette and are searched the same way:
 //! undo history, recent projects, templates, snapshots, tracks and markers.
 use super::*;
+use crate::studio::clips::patterns::Aim;
 use crate::studio::palette::{Entry, Pick};
 use session::folders::Row;
 
@@ -42,6 +43,8 @@ pub enum Scope {
     RemoteSettings,
     /// Automation clips in the library.
     Curves,
+    /// What clips play, for one or more of them.
+    Patterns(Aim),
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -70,6 +73,7 @@ impl Scope {
             Self::Remotes => "Remote pages by name or tag   •   Enter puts the knobs on one",
             Self::RemoteSettings => "Settings for this knob   •   Enter puts it on one",
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
+            Self::Patterns(_) => "Patterns of the project   •   Enter puts one into the clip",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
         }
     }
@@ -79,6 +83,7 @@ impl Scope {
             Self::Templates => "Save a project as a template first",
             Self::Versions => "Snapshots appear while there are unsaved changes",
             Self::Flags => "Add a marker at the playhead first",
+            Self::Patterns(_) => "A pattern is there as soon as a clip has notes or audio",
             _ => "Try fewer letters, or part of another word",
         }
     }
@@ -201,6 +206,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere | Scope::Ghosts | Scope::Behind => {
                 self.note_entries(scope, why)
             }
+            Scope::Patterns(to) => self.pattern_entries(to),
             Scope::Devices => self.nest_entries(why),
             Scope::Panels | Scope::Displays => self.window_entries(scope),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {
@@ -224,6 +230,7 @@ impl Studio {
                 here.unwrap_or(0)
             }
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
+            Scope::Patterns(to) => self.pattern_start(to),
             Scope::Devices => self.nest_start(),
             Scope::Displays => self.window_entry_start(),
             Scope::Remotes | Scope::RemoteSettings => self.remote_entry_start(scope),
@@ -282,6 +289,7 @@ impl Studio {
             Scope::Keys | Scope::KeyHere | Scope::Ghosts | Scope::Behind => {
                 self.note_entry_run(scope, n)
             }
+            Scope::Patterns(to) => self.pattern_run(to, n, name),
             Scope::Devices => self.nest_run(n),
             Scope::Panels | Scope::Displays => self.window_entry_run(scope, n),
             Scope::Plugins | Scope::PluginTroubles | Scope::PluginFolders => {

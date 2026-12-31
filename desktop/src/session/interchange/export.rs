@@ -50,6 +50,7 @@ pub(super) fn only(s: &Session, track: usize, mut c: Clip) -> Result<Session> {
     let l = &mut t.lane;
     l.clips = vec![c];
     l.slots = Some(vec![]);
+    l.sweeps.clear();
     (l.volume, l.pan, l.mute, l.solo) = (1., 0., false, false);
     (l.send, l.depth, l.pan_depth) = (0., 0., 0.);
     (l.bus, l.duck, l.group) = (false, false, 0);

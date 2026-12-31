@@ -187,6 +187,7 @@ impl Cell {
             && l.clips.is_empty()
             && l.slots.is_none()
             && l.curves.is_empty()
+            && l.sweeps.is_empty()
             && l.automation.is_empty()
             && l.pan_curve.is_empty()
             && l.notes.is_empty()
@@ -454,6 +455,12 @@ pub(crate) fn cell(outer: &Track, id: u16, way: &dyn Fn(&Param) -> Option<Param>
     lane.clips = outer.lane.clips.iter().map(clip).collect();
     let slots = outer.lane.slots.as_ref();
     lane.slots = slots.map(|all| all.iter().map(|c| c.as_ref().map(clip)).collect());
+    let sweep = |s: &launcher::Sweep| launcher::Sweep {
+        curves: led(&s.curves, way),
+        ..s.clone()
+    };
+    let sweeps = outer.lane.sweeps.iter();
+    lane.sweeps = sweeps.map(|s| s.as_ref().map(sweep)).collect();
     // The curves of its events lead in here like any other.
     lane.rename_carried(turn);
     automation::settle_notes(&mut lane);

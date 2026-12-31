@@ -36,6 +36,7 @@ Linked clips follow, as they do for every edit of their content. To type an exac
 ## Copies and linked copies
 Every clip has notes of its own. A copy begins with the same notes, and an edit of one leaves the other alone.
 To repeat a part that should stay the same everywhere, make a linked copy with <clips.link>, or by dragging with Ctrl and Shift held. An edit of the notes in one shows in all linked clips. This also works for the [page.events|events] of an audio clip. <clips.unlink> gives a clip its own content again.
+<clips.pattern> lists every [panel.patterns|pattern] of the project and puts another one into the selected clips. <clips.same> finds clips that are equal without being linked, and links them.
 ## Loops inside a clip
 <clips.loop> repeats what a clip shows until the clip ends. Drag its right edge with Ctrl held to draw it out. The notes, the events and the clip’s own curves exist once and are heard in every round, so an edit in one round is an edit in all of them.
 ## Notes at the end of a clip
@@ -43,11 +44,22 @@ A note that is still held when its clip ends stops there. With <clips.ring> it g
 ! edit.split edit.duplicate edit.delete edit.snap edit.next-clip edit.previous-clip
 ! arrange.copy arrange.cut arrange.paste arrange.nudge-* arrange.fine-* arrange.carry-* arrange.mute arrange.name arrange.color-*
 ## Link, loop and trim
-! clips.draw clips.link clips.unlink clips.join clips.loop clips.repeat-* clips.fill clips.end-* clips.start-* clips.slide-* clips.fit clips.crop clips.ring
+! clips.draw clips.link clips.unlink clips.pattern clips.same clips.join clips.loop clips.repeat-* clips.fill clips.end-* clips.start-* clips.slide-* clips.fit clips.crop clips.ring
 ## Change the content
 ! clips.reverse clips.faster clips.slower clips.quantize clips.transpose-* clips.octave-*
 ## Take it elsewhere
 ! clips.to-slots clips.to-scene clips.export clips.export-track
+
+# panel.patterns
+title: Patterns
+see: page.clips, page.launcher, page.piano, page.events
+What a clip plays is its pattern: its notes, or the events of its audio. Clips that play the same are one row in this list, wherever they are, in the arrangement or in a slot. It shows the length of each pattern, how many notes it has, and where it is played. The patterns of the clip’s own track come first.
+Type part of a name, or of the name of its track, and press <choose.accept>. The clip then plays that pattern. Its place, its length in the arrangement, its fades, its level, its launch settings and its automation stay as they are, and it takes the name and the color of the pattern. A pattern that is shorter than the clip goes round until the clip is over. A slot takes the pattern with its own length, and an empty slot can take one, too.
+On the same track the clips are linked afterwards, so an edit in one is an edit in both. A clip on another track gets a copy, or, if it is one of notes, is linked with a clip there that is equal already. A clip takes a pattern of its own kind, notes or audio. An empty slot takes either, on every track. Notes on a track with nothing to play them are silent until it gets an instrument. A clip with takes has to be flattened first.
+## Equal clips
+“Equal clips” in the inspector and below the grid of the launcher, <clips.same>, <launcher.same> and <notes.same> make clips that are equal note for note one linked clip. With several clips selected, those among them that are equal are linked. With one, all others on its track are compared with it, in the arrangement and in slots. Nothing changes for the ear. What a clip hides beyond its edges does not count, and is gone in those that take the content of another one.
+## Names of new clips
+A clip that you draw, record or make with a note effect is called after its track, its kind and a count, such as Bass notes 2. A new automation clip in a slot is called Bass automation 1. Clips that were there before keep the name that they have. “Name new clips” on the [page.settings|Settings page] turns this off.
 
 # page.lanes
 title: Automation lanes
@@ -240,7 +252,7 @@ On the keyboard there is a note cursor. The arrows move it, <notes.insert> write
 ! notes.duplicate notes.copy notes.cut notes.paste notes.quantize notes.quantize-* notes.mute
 ## View and tools
 ! notes.grid-* notes.tool notes.listen notes.preview notes.locate notes.zoom-* notes.taller notes.shorter notes.scroll-* notes.fit notes.help
-! notes.next-clip notes.previous-clip notes.all-clips
+! notes.next-clip notes.previous-clip notes.all-clips notes.pattern notes.same
 
 # page.velocity
 title: Velocities of notes
@@ -386,21 +398,43 @@ see: page.recording, page.takes, page.clips
 All takes of a clip, each in a lane below its track, and the comp that is made of them. The comp is what the clip plays: a row of regions, each from one take.
 Drag across a lane to use that take there. The arrows choose a take and a region, and <takes.use> puts them together. <takes.alone> plays one take alone. Drag a boundary to move it. Joins get a short crossfade whose length can be changed; notes are joined without one.
 The takes stay with the clip, so the comp can be changed at any time. “Flatten” turns it into an ordinary clip.
+A take can have one, two or three marks for how good it is. A click on the dots beside its name adds one, a right click takes one away, and <takes.mark> does it with the keys. <takes.best> lets the take with the most marks play all through the clip.
+The takes of a slot lie in the same lanes, below the grid of the [page.launcher|launcher]. They show the whole clip, counted from its first bar, and boundaries go along sixteenths. The slot can play meanwhile: the comp is cut where it plays, and a take that is heard alone takes the place of the comp in the slot. The takes of one recording never join each other, whatever is set for the arrangement, and at most 512 of them fit into one clip.
 ! arrange.takes
 ! takes.*
 
 # page.launcher
 title: Clip launcher
-see: page.follow, page.launch, page.bounce, page.cue, page.arranger
+see: page.follow, page.launch, panel.slot-automation, page.bounce, page.cue, page.arranger
 A grid of clips: a row for every track and a column for every scene. Clips are started by hand, in any order, and wait for the next bar or another point of the grid, so they stay in time.
 Click a full slot to launch it, and the head of a column to launch the scene on every track. A track plays one clip at a time; a launched clip takes the place of the arrangement on its track until you return it. A clip in a slot is the same thing as one in the [page.clips|arrangement]: it has notes or events of its own, can be linked, and can go from one to the other. Drag a clip to another slot, and right-click it for its settings below the grid.
+A slot can hold [panel.slot-automation|automation] in place of music, and folders and buses have slots for it as well.
 An empty slot on an armed track records. The recording ends at a launch point and loops at once.
+“Rounds” below the grid lets a recording go round, and every round becomes a take of the slot. How long a round is, “Record for” says, and it has that many whole bars wherever it begins. With “Open end” there, a press of the slot ends the first round at the next launch point and the others get the same length. The slot then records as many rounds as were asked for, or until you press it again, and ends with the round that runs. One press more ends it at the next launch point, and what was begun by then is kept as a shorter take.
+“Then play” says which round loops when the recording is over: the last one, or the best one. <launcher.mark> gives the round that is being recorded a mark, three times at most, and right after a round it still counts for the one before. The most marks win, among equals the later round, and without any mark the last one plays. <launcher.takes> shows the takes in lanes below the grid, where a [panel.take-lanes|comp] is made of them as in the arrangement. <launcher.best> goes back to the best one, and <launcher.arrange> writes the slot into the arrangement together with its takes and its comp.
+At the right end of its first line, a clip that plays shows which round of its loop it is in. Where something [page.follow|follows] after so many plays, it also says how many rounds there will be, for example 3 of 4. If that waits for the launch grid, those rounds count as well. A clip that waits shows how many beats or bars it will take to begin, and one that is about to stop how many are left.
+You can edit a clip while it plays from its slot. <launcher.again> starts it once more at its next launch point, <launcher.again-now> at once, and “Again” below the grid does the first, or the second with a right click. While the piano roll or the audio editor shows the clip that plays, they have “Again” too, and “Here”: <launcher.again-cursor> starts it from the cursor of the editor, <launcher.again-cursor-now> without a wait. Each of them counts the rounds from one again.
+“Edits” says when such an edit is heard: at once, or whole with the next round, so that nobody hears half of it. A launch or a stop before that brings the newest version. What asks for more than other notes or another piece of audio, such as another instrument, is always heard at once. This is a setting of yours and not of the project.
 - Trigger starts the clip, Gate plays it while it is held, Toggle starts and stops it.
 - “Then” says what [page.follow|follows] after some plays or bars, for example the next clip or a random one.
 - With “Print on stop”, the performance is written into the arrangement when playback stops.
 ! go.launcher
 - <bounce.in-place> turns the slot with the focus into audio, as a loop of the same length.
 ! launcher.*
+
+# panel.slot-automation
+title: Automation in slots
+see: page.launcher, page.automation, page.relative, page.automation-clips, page.follow
+A slot of the [page.launcher|launcher] can hold a clip that has nothing but automation curves, for any settings of its track, folder or bus. Use it for movements that you start by hand: a filter that opens over eight bars, or a pumping level that comes and goes with a scene.
+<launcher.automation> puts one into an empty slot, four bars long, and opens the list of settings to choose from. On a slot that has one it shows its curves on the [page.automation|automation page], where the graph then has the whole clip on it, from its beginning to its end. <launcher.edit> opens it, too. Tracks, scenes of folders that have a bus, and buses can have them. A bus gets a row below all tracks.
+It is launched, stopped, looped and followed by others like any clip, and plays beside the music of its track, which goes on. A scene starts both. The scene of a folder starts the clips of its tracks together with its own automation; <launcher.alone> starts the automation without them. A stop on the row ends both.
+- While it plays, a curve of it takes the place of the lane of the same kind. The curve of the value itself comes before the one of a clip with music, too. A [page.relative|relative] one takes the place of the relative lane only.
+- Your hand comes first: a control that you hold does what you do. When you let go, the clip has it again. What touch and latch write goes into the lane and never into the slot.
+- Modulators move the setting on top of what the clip says.
+- A point can have a [page.random-ranges|random range]. It lands anew in every round of the clip and after every launch, and the launch of the same slot at the same place of the song lands the same way.
+- “At the end” says where a setting stands once the clip is over, stopped, or replaced by one that does not move it. “Lane” gives it back to its lane, or to its knob if it has no curve there. “Keep” leaves it at the last value. “Go back” returns it to where it was before the clip, or before the first of several that followed each other. A value that only stays like this ends when you move the control, or with <launcher.return>.
+<launcher.arrange> writes one pass into the lanes as [page.automation-clips|automation clips], and so does “Print on stop” with all that was played. From then on [page.lane-rules|the rule of each lane] says what they do when clips are moved. Copied to another row, a clip keeps the curves for settings that are there as well. The length of these clips goes by the first tempo of the project, as that of notes in slots does. The tempo and the settings of the master cannot be in them.
+! launcher.automation launcher.alone launcher.set.ending*
 
 # page.launch
 title: Launch page
@@ -413,6 +447,7 @@ Choose a scene, put the selected clip into its slot, and launch the clip or the 
 title: Automation page
 see: page.lanes, page.relative, page.automation-clips, panel.parameters, page.modulation, page.mixer, page.mappings
 One automation curve on a large graph. A track, a clip and a bus can each have curves for any of their parameters. The curves of tracks and buses are the ones that the [page.lanes|lanes in the arrangement] show, so an edit in one place is seen in the other.
+An [panel.slot-automation|automation clip in a slot] of the launcher is shown here as well, whole and on a time of its own.
 A curve inside a clip moves, repeats and splits with the clip. If the clip loops, the curve is drawn in every round and has its points in the first.
 Click the graph to add a point, and drag it. Shift+drag selects several points, Alt+drag between two points bends the line, and a right click removes a point. To begin from a knob, Alt+click it, or press <go.automate> while it has the focus.
 “Mode” decides what happens when you turn a control during playback. Read only plays the curve. Touch writes while you hold the control. Latch goes on writing until playback stops. Write replaces the curve from the moment playback starts. “Shape” sets how a line goes from one point to the next.
