@@ -421,6 +421,7 @@ fn build(r: &mut Rows) {
     tracks(r);
     newtracks::tracks(r);
     ahead::cue(r);
+    ahead::metronome(r);
     ahead::rest(r);
     ahead::comments(r);
     glass::touch(r);
@@ -581,14 +582,18 @@ fn device(r: &mut Rows) {
         .when(|a| a.capturing().then_some(TAKING));
     for (id, name, about, face) in [
         ("go.audio-device", "Audio page: device", "Sound system, device, rate, buffer, channels, latency and dropouts", Face::Device),
+        ("go.audio-set", "Audio page: several devices", "Use several sound cards as one, with the clock of one of them", Face::Set),
         ("go.audio-monitors", "Audio page: monitors", "Two pairs of speakers, headphones and the outputs for previews", Face::Monitors),
         ("go.audio-connectors", "Audio page: connectors", "Name the inputs and outputs of the device and put them together", Face::Connectors),
         ("go.audio-hardware", "Audio page: hardware", "Measure a round trip, and play a song with hardware once in real time", Face::Hardware),
         ("go.audio-used", "Audio page: in use", "Which speakers, tracks, devices and modules use a connector, where two clash, and the offsets of clocks", Face::Used),
         ("go.audio-missing", "Audio page: missing routes", "What the project asks for and this device does not have", Face::Missing),
+        ("go.audio-check", "Audio page: system check", "What the computer has for sound without gaps, and a silent test of the device", Face::Check),
     ] {
         r.add(id, &[], name, about, Call(match face {
             Face::Device => |a| a.open_face(Face::Device),
+            Face::Set => |a| a.open_face(Face::Set),
+            Face::Check => |a| a.open_face(Face::Check),
             Face::Monitors => |a| a.open_face(Face::Monitors),
             Face::Connectors => |a| a.open_face(Face::Connectors),
             Face::Hardware => |a| a.open_face(Face::Hardware),
@@ -3026,6 +3031,7 @@ impl Studio {
                 };
             }
             (Sheet::Sound, ..) => return self.sound_missing(group, label),
+            (Sheet::Wires, ..) => return self.set_missing(group, label),
             (Sheet::Exchange, "Results", _) => {
                 let none = self.exchange.last.is_none();
                 return none.then_some("Nothing was imported or exported yet");

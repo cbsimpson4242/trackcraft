@@ -37,7 +37,7 @@ pub const HEAD: usize = 8192;
 /// plug-ins, so that these can take so much longer while it plays.
 pub const SPARE: usize = 4096;
 /// Longest delay that can be made up for, in frames of the timeline.
-pub const LATEST: usize = 48_000;
+pub const LATEST: usize = RATE as usize;
 /// Frames of the timeline that the queue to the speakers may hold.
 pub const QUEUE: usize = 4096;
 /// Most frames of one callback that this leaves room for.

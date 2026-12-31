@@ -357,7 +357,7 @@ impl Ports {
     pub fn refresh(&mut self) {
         self.known = self.backend.list();
     }
-    fn setup(&self, id: &str) -> Setup {
+    pub fn setup(&self, id: &str) -> Setup {
         self.setups.get(id).cloned().unwrap_or_default()
     }
     pub fn setup_mut(&mut self, id: &str) -> &mut Setup {
