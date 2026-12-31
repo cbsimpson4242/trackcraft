@@ -88,7 +88,7 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 
 pub type Way = fn(&mut Studio) -> Result<()>;
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 36] = [
+pub const SHOWN: [(&str, Way); 38] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -104,6 +104,8 @@ pub const SHOWN: [(&str, Way); 36] = [
     ("audio connectors", |a| run(a, "go.audio-connectors")),
     ("audio hardware", |a| run(a, "go.audio-hardware")),
     ("audio in use", |a| run(a, "go.audio-used")),
+    ("several audio devices", |a| run(a, "go.audio-set")),
+    ("audio system check", |a| run(a, "go.audio-check")),
     ("stem types", |a| {
         a.now.track = 0;
         run(a, "stem.drums")?;

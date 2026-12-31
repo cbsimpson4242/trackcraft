@@ -232,7 +232,7 @@ pub(super) fn picture(
             continue;
         }
         let bins = spectrum(points);
-        let per = 24000. / bins.len() as f32;
+        let per = crate::session::RATE as f32 / 2. / bins.len() as f32;
         let mut line: Vec<(f32, f32)> = vec![];
         let mut last = f32::MIN;
         for (k, level) in bins.iter().enumerate().skip(1) {

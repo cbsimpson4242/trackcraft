@@ -9,7 +9,7 @@ use crate::{
         ranges::Which, render_stems_as, Codecs, Dither, Format,
         Options, Progress, Quality, Report, Spec, Stems,
     },
-    audio::typed,
+    audio::{click, typed},
     bridge::Tool,
 };
 use std::sync::Arc;
@@ -181,6 +181,8 @@ pub(super) enum Work {
     /// One file for each stem type.
     Types,
     Analyze,
+    /// The beats of the metronome alone.
+    Click,
 }
 enum Done {
     Report(Report),
@@ -651,13 +653,18 @@ impl Studio {
             },
             _ => Default::default(),
         };
-        let print = self.printed()?;
+        // The beats have no hardware in them.
+        let print = match work {
+            Work::Click => None,
+            _ => self.printed()?,
+        };
         ensure!(
             print.is_none() || options.tail <= self.printed_tail(),
             "The hardware was not heard for so long behind the end   •   {} plays the song again",
             self.key_text("file.export-live")
         );
         let session = self.now.session.clone();
+        let style = self.phones.style;
         let progress = Arc::new(Progress::default());
         let (out, shared) = (path.clone(), progress.clone());
         let export = move || {
@@ -680,6 +687,11 @@ impl Studio {
                 Work::Analyze => {
                     let scratch = out.parent().unwrap_or(Path::new("."));
                     Done::Report(analyze(&session, scratch, options, &shared)?)
+                }
+                Work::Click => {
+                    let part = options.range.unwrap_or((0, session.end()));
+                    let spec = options.spec;
+                    Done::Report(click::render(&session, &out, spec, part, style, &shared)?)
                 }
             })
         };
@@ -712,6 +724,7 @@ impl Studio {
                     Work::Stems => "Stems",
                     Work::Types => "Stem types",
                     Work::Analyze => "Analysis",
+                    Work::Click => "Click track",
                 },
                 w.settings.spec(),
                 w.progress
@@ -755,6 +768,7 @@ impl Studio {
             Work::Master => "Export failed",
             Work::Stems | Work::Types => "Stem export failed",
             Work::Analyze => "Analysis failed",
+            Work::Click => "Click track failed",
         })?;
         self.out_made(w.files);
         let name = w.path.as_ref().and_then(|p| p.file_name());
@@ -762,6 +776,7 @@ impl Studio {
         let spec = w.settings.spec();
         self.status = match &done {
             Done::Report(r) if w.work == Work::Analyze => format!("Analyzed • {}", summary(r)),
+            Done::Report(r) if w.work == Work::Click => exported("click track • ", spec, r.clipped, &name),
             Done::Report(r) => {
                 format!("{} • {}", exported("", spec, r.clipped, &name), summary(r))
             }
@@ -800,6 +815,10 @@ impl Studio {
                 clock_at(s.frames, s.rate),
             ),
         };
+        // The beats say nothing about the song.
+        if w.work == Work::Click {
+            return Ok(());
+        }
         if let Done::Report(report) = done {
             self.mastering.last = Some(Measured {
                 report,

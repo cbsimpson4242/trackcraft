@@ -55,6 +55,11 @@ pub(super) fn said() -> Vec<(&'static str, &'static str, usize)> {
     let four = kinds::FEEDS;
     let mut all = vec![
         (
+            "page.audio-set",
+            "or use up to # of them together",
+            crate::audio::io::joint::MOST,
+        ),
+        (
             "page.tabs",
             "Up to # projects can be open",
             projects::MOST_TABS,

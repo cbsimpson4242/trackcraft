@@ -28,6 +28,8 @@ use super::{
 };
 use crate::{
     audio::{
+        click,
+        io::{self, joint::deck},
         instruments::{percussion, Way, KNOBS, MAX_VOICES, PADS},
         modular,
         modulation::kinds,
@@ -259,7 +261,11 @@ fn counted() -> Vec<Counted> {
         ),
         ("notefx.Layer", "four limits", vec![4]),
         ("page.container", "four limits", vec![4]),
-        ("page.audio", "six parts", vec![wires::Face::ALL.len()]),
+        ("page.audio", "eight parts", vec![wires::Face::ALL.len()]),
+        ("page.audio-device", "between three ways", vec![io::Kind::ALL.len()]),
+        ("page.audio-set", "Ten seconds after the start", vec![deck::SETTLED as usize]),
+        ("page.audio-check", "for five seconds", vec![io::silent::SECONDS as usize]),
+        ("page.cue", "between five sounds", vec![click::Sound::ALL.len()]),
         (
             "page.bounce",
             "30 seconds at most",
@@ -362,6 +368,8 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
                 ("guide.wavetables", "other. Most have 2048 or 256 samples"),
                 ("guide.wavetables", "Most have 2048 or 256 samples in"),
                 ("guide.screens", "For three screens"),
+                ("page.cue", "1 for the first sound"),
+                ("page.cue", "In a bar of six, 1.+.+. makes three pairs"),
             ],
         ),
         (
@@ -501,6 +509,8 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
         (
             "How a design is built, compared with its code when this was written.",
             &[
+                // The next test compares this one.
+                ("page.audio-set", "within 0.1 milliseconds"),
                 ("page.stations", "The script for eight knobs turns"),
                 ("guide.controller", "“Script”. The eight knobs are"),
                 ("guide.controller", "follow, so the same eight work at any"),
@@ -765,4 +775,8 @@ fn what_the_help_counts_is_what_the_program_has() {
         }
     }
     assert!(bad.is_empty(), "\n  {}", bad.join("\n  "));
+    // The only one that is no whole number.
+    let near = format!("within {} milliseconds", deck::LIMIT * 1e3);
+    let mut set = all.iter().filter(|t| t.0.id == "page.audio-set");
+    assert!(set.any(|t| t.2.contains(&near)), "{near}");
 }

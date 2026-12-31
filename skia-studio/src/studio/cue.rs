@@ -8,6 +8,7 @@ use super::*;
 use crate::{
     audio::{
         automation::{self as auto, Owner, Param},
+        click::Style,
         io::Jack,
         phones::Beat,
         routing::{Law, Master, Side},
@@ -26,6 +27,9 @@ pub(super) struct Listening {
     pub beat: Beat,
     /// Solo buttons put a track on the cue and leave the mix alone.
     pub solo: bool,
+    /// How the metronome sounds, and which bar the page is about.
+    pub style: Style,
+    pub bar: metronome::Bar,
     path: Option<PathBuf>,
     /// The page is on show in place of the Session page.
     pub open: bool,
@@ -33,6 +37,7 @@ pub(super) struct Listening {
 impl Listening {
     pub fn pass_on(&mut self, next: &mut Self) {
         next.beat = self.beat;
+        next.style = self.style;
         next.solo = self.solo;
         next.path = self.path.take();
     }
@@ -78,6 +83,9 @@ impl Studio {
         let beat = value.get("metronome").cloned();
         let beat = beat.and_then(|b| serde_json::from_value(b).ok());
         self.phones.beat = beat.unwrap_or_default();
+        let style = value.get("click").cloned();
+        let style = style.and_then(|s| serde_json::from_value::<Style>(s).ok());
+        self.phones.style = style.unwrap_or_default().sane();
         self.phones.solo = value.get("solo").and_then(|v| v.as_bool()).unwrap_or(false);
         self.phones.path = Some(path);
         if old.is_some() {
@@ -85,17 +93,20 @@ impl Studio {
             let _ = self.listening_store();
         }
     }
-    fn listening_store(&self) -> Result<()> {
+    pub(super) fn listening_store(&self) -> Result<()> {
         let Some(path) = &self.phones.path else {
             return Ok(());
         };
         let write = || -> Result<()> {
             std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
-            let data = json!({
+            let mut data = json!({
                 "version": 1,
                 "metronome": self.phones.beat,
                 "solo": self.phones.solo,
             });
+            if self.phones.style != Style::default() {
+                data["click"] = json!(self.phones.style);
+            }
             session::swap_file(path, |f| Ok(serde_json::to_writer_pretty(f, &data)?))
         };
         write().with_context(|| {
@@ -106,6 +117,7 @@ impl Studio {
     /// A playback has just been opened.
     pub(super) fn listening_play(&self, p: &Playback) {
         p.click_to(self.phones.beat);
+        p.click_dress(self.phones.style);
     }
     pub(super) fn beat_step(&mut self, d: i32) -> Result<()> {
         self.phones.beat = self.phones.beat.step(d);
@@ -427,7 +439,7 @@ impl Studio {
         };
         let on = |on: bool| if on { "On" } else { "Off" };
         let listens = |label: &str, value: String, active| tool("Listening", label, value, active);
-        vec![
+        let mut all = vec![
             fader("Position", place(m.fade), m.fade),
             tool("Crossfader", "Curve", m.law.name(), m.law != Law::Power),
             tool(
@@ -454,7 +466,9 @@ impl Studio {
             ),
             listens("Solo cues", on(self.phones.solo).into(), self.phones.solo),
             listens("Back to session", self.key_text("go.session"), false),
-        ]
+        ];
+        all.extend(self.click_rows());
+        all
     }
     /// The parameter behind a row of the page.
     pub(super) fn cue_param(&self, i: usize) -> Option<(Owner, Param)> {
@@ -480,6 +494,7 @@ impl Studio {
             8 => self.outputs_step(d),
             9 => self.beat_step(d),
             10 => self.solo_cues(),
+            metronome::FIRST.. => self.click_tool(i - metronome::FIRST, d),
             _ => self.action(Tab(Tab::Tools(0))),
         }
     }

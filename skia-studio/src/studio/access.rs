@@ -69,6 +69,9 @@ pub struct Access {
     /// What was done, and how it went. Told after the tree that shows it.
     done: Vec<(u64, Result<(), String>)>,
     news: news::News,
+    /// The time by which news are told, where a test keeps it.
+    #[cfg(test)]
+    clock: Option<Instant>,
     /// Steps that could be undone then.
     edits: usize,
     /// Where the speech service is, whether it may be started, and what comes
@@ -229,7 +232,10 @@ impl Studio {
         }
         let a = &mut self.access;
         let Some(bus) = &a.bus else { return };
-        while let Some((text, hard)) = a.news.next(Instant::now()) {
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = a.clock.unwrap_or(now);
+        while let Some((text, hard)) = a.news.next(now) {
             bus.say(text, hard);
         }
         for (ticket, how) in a.done.drain(..) {

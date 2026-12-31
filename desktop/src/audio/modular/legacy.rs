@@ -20,7 +20,7 @@ use crate::session::Bpm;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-const RATE: f32 = 48000.;
+const RATE: f32 = crate::session::RATE as f32;
 /// About +48 dBFS. Keeps extreme gain stages finite.
 const RAIL: f32 = 256.;
 const MIDDLE_C: f32 = 261.625_58;

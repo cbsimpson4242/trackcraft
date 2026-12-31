@@ -25,6 +25,7 @@ pub(super) fn usable(io: &audio::AudioConfig) -> bool {
         && matches!(io.buffer, 0 | 64 | 128 | 256 | 512 | 1024 | 2048)
         && io.valid_rate()
         && io.outs.max(io.ins) as usize <= audio::io::ports::MOST
+        && audio::io::joint::is_sane(&io.parts)
 }
 impl Studio {
     fn profile(&self) -> Result<PathBuf> {

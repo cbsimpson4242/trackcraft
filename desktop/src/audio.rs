@@ -88,7 +88,7 @@ pub mod audition;
 pub mod automation;
 pub mod bounce;
 mod cells;
-mod click;
+pub mod click;
 mod crew;
 pub mod curves;
 mod deck;
@@ -1113,6 +1113,9 @@ pub struct AudioConfig {
     pub outs: u16,
     #[serde(default, skip_serializing_if = "io::whole")]
     pub ins: u16,
+    /// The devices that make one together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<io::joint::Part>,
 }
 impl AudioConfig {
     pub fn valid_rate(&self) -> bool {
@@ -1463,6 +1466,8 @@ enum Update {
     Click(bool),
     /// Where the metronome is heard.
     Beat(phones::Beat),
+    /// How it sounds.
+    Dress(click::Style),
     /// Hear these tracks and buses on the cue.
     Cue(Vec<bool>, Vec<(u16, bool)>),
     /// The controls of the whole mix.
@@ -1601,6 +1606,7 @@ impl Playback {
             phones: mut setup,
             click: beating,
             beat,
+            style,
             begin,
             among,
             ..
@@ -1657,7 +1663,10 @@ impl Playback {
         let mut heard = phones::Phones::new(setup);
         // What is told later is too late for all that is made beforehand.
         (click.on, heard.beat) = (beating, beat);
-        let worker = thread::spawn(move || -> Result<()> {
+        click.dress(style);
+        // The name is what the check of the system looks for.
+        let named = thread::Builder::new().name("playback".into());
+        let worker = named.spawn(move || -> Result<()> {
             let mut _media = Box::new(snapshot);
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
@@ -1716,6 +1725,7 @@ impl Playback {
                         }
                         Update::Click(on) => click.on = on,
                         Update::Beat(beat) => heard.beat = beat,
+                        Update::Dress(style) => click.dress(style),
                         Update::Cue(tracks, buses) => graph.listen_to(&tracks, &buses),
                         Update::Desk(rests) => graph.desk.rest(rests),
                         Update::Trims(rests) => graph.desk.trims.rest(&rests),
@@ -1846,7 +1856,7 @@ impl Playback {
                 }
             }
             Ok(())
-        });
+        })?;
         crew.raise(&worker);
         let (cue, keys) = audition::Cue::pair(rate);
         let (preview, port) = preview::Booth::pair(rate);
@@ -1956,6 +1966,10 @@ impl Playback {
     /// Where the beats are heard.
     pub fn click_to(&self, beat: phones::Beat) {
         let _ = self.changes.send(Update::Beat(beat));
+    }
+    /// How the beats sound.
+    pub fn click_dress(&self, style: click::Style) {
+        let _ = self.changes.send(Update::Dress(style));
     }
     /// What is heard on the cue, and the crossfader with the levels of the cue.
     pub fn update_desk(&self, s: &Session) {
