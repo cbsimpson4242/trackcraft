@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Split the Classic suite into shards by test-name filters.
+"""Split a suite into shards by test-name filters. SUITE is classic or skia.
 
-    TEST_PROGRAM --list | python3 tools/ci/shards.py check
-    python3 tools/ci/shards.py names
-    python3 tools/ci/shards.py arguments NAME
-    TEST_PROGRAM --list | python3 tools/ci/shards.py total REPORT.json ...
+    TEST_PROGRAM --list | python3 tools/ci/shards.py SUITE check
+    python3 tools/ci/shards.py SUITE names
+    python3 tools/ci/shards.py SUITE arguments NAME
+    TEST_PROGRAM --list | python3 tools/ci/shards.py SUITE total REPORT.json ...
 
-The shards stand in classic_shards.json next to this file. The last one has no
-filters: it takes what no other shard takes, so a new test always runs. `check`
-applies the filters as the test program does and fails unless every test falls
-into exactly one shard. `total` takes the reports that retry_alone.py wrote,
-one for each shard, and fails unless they add up to the unsplit suite.
+The shards stand in classic_shards.json and skia_shards.json next to this file.
+The last one has no filters: it takes what no other shard takes, so a new test
+always runs. `check` applies the filters as the test program does and fails
+unless every test falls into exactly one shard. `total` takes the reports that
+retry_alone.py wrote, one for each shard, and fails unless they add up to the
+unsplit suite. The gate runs the ignored tests of the Skia suite as well, so
+there a shard that left one out has failed.
 """
 import json
 from pathlib import Path
 import sys
 
-FILE = Path(__file__).with_name('classic_shards.json')
+FOLDER = Path(__file__).parent
+# The suites, and whether their ignored tests have to run too.
+SUITES = {'classic': False, 'skia': True}
 
 
-def load(path=FILE):
+def load(path):
     """Name, filters and exceptions of every shard."""
     shards, taken = [], []
     given = json.loads(Path(path).read_text())
@@ -73,14 +77,17 @@ def check(shards, tests):
     return counts, wrong
 
 
-def total(shards, tests, reports):
-    """Compare what the shards ran with the unsplit suite."""
+def total(shards, tests, reports, every=False):
+    """Compare what the shards ran with the unsplit suite. With `every` no test
+    may have been ignored."""
     counts, wrong = check(shards, tests)
     ran = {}
     for report in reports:
         if report['name'] in ran:
             wrong.append(f'{report["name"]} reported twice')
         c = report['counts'] or {}
+        if every and c.get('ignored'):
+            wrong.append(f'{report["name"]} left out {c["ignored"]} ignored tests')
         ran[report['name']] = sum(c.get(k, 0) for k in ('passed', 'failed', 'ignored', 'measured'))
     for name, n in counts.items():
         if ran.get(name) != n:
@@ -101,7 +108,10 @@ def show(counts, wrong, whole):
 
 
 def main(argv):
-    shards = load()
+    if not argv or argv[0] not in SUITES:
+        sys.exit(__doc__)
+    suite, argv = argv[0], argv[1:]
+    shards = load(FOLDER / f'{suite}_shards.json')
     if argv == ['names']:
         print(json.dumps([s[0] for s in shards]))
         return 0
@@ -111,7 +121,7 @@ def main(argv):
     if argv[:1] == ['total']:
         tests = listed(sys.stdin.read())
         reports = [json.loads(Path(p).read_text()) for p in argv[1:]]
-        return show(*total(shards, tests, reports), len(tests))
+        return show(*total(shards, tests, reports, SUITES[suite]), len(tests))
     if argv[:1] == ['arguments'] and len(argv) == 2:
         for shard in shards:
             if shard[0] == argv[1]:
