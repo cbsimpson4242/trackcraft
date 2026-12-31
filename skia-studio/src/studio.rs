@@ -132,6 +132,8 @@ pub mod notelook;
 mod pages_tests;
 #[path = "studio/palette.rs"]
 pub mod palette;
+#[path = "studio/outgoing.rs"]
+pub mod outgoing;
 #[path = "studio/panels.rs"]
 mod panels;
 #[path = "studio/patch.rs"]
@@ -310,6 +312,7 @@ pub struct Studio {
     prefs: settings::Prefs,
     playing: piano::Piano,
     phones: cue::Listening,
+    out: outgoing::Out,
     manners: manners::Manners,
     shelf: projects::Shelf,
     pub(crate) front: start::Start,
@@ -448,6 +451,7 @@ impl Studio {
             prefs: Default::default(),
             playing: Default::default(),
             phones: Default::default(),
+            out: Default::default(),
             manners: Default::default(),
             shelf: Default::default(),
             front: Default::default(),
@@ -612,6 +616,7 @@ impl Studio {
             || self.events_active()
             || self.patch_settles()
             || self.recording()
+            || self.out.busy()
             || self.tape.is_open()
             || self.arrange_active()
             || self.mixer_active()
@@ -627,6 +632,7 @@ impl Studio {
         self.panel_tick()?;
         self.snap_tick();
         self.bounce_tick()?;
+        self.out_tick()?;
         self.split_tick()?;
         self.tree_tick();
         self.mix_tick()?;
@@ -977,6 +983,9 @@ impl Studio {
                 self.focus_panel();
                 return self.more_press(part, x, y);
             }
+            if self.out_press(hit.action, x, y) {
+                return Ok(());
+            }
             if let Action::Rows(part) = hit.action {
                 self.focus_panel();
                 return self.rows_press(part, x, y);
@@ -1100,6 +1109,7 @@ impl Studio {
             || self.more_motion(x, y)
             || self.nest_motion(x, y)
             || self.rows_motion(x, y)
+            || self.out_motion(x, y)
             || self.tab_motion(x, y)
             || self.tool_motion(x, y)
             || self.inspect_motion(x, y)
@@ -1229,6 +1239,7 @@ impl Studio {
         self.more_release()?;
         self.nest_release()?;
         self.rows_release()?;
+        self.out_release()?;
         self.patch_release()?;
         if self.tool_release()? {
             return Ok(());
@@ -1477,6 +1488,7 @@ impl Studio {
                 self.prefs.display.open = false;
                 self.touch.page = false;
                 self.phones.open = false;
+                self.out.page = false;
                 self.sync.open = false;
                 self.tape.page = false;
                 self.printer.page = false;
