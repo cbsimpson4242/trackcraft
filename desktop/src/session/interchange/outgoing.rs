@@ -14,6 +14,7 @@
 use super::{
     super::{
         events::Pass,
+        mixed::Kind,
         preset::{About, Content, Preset, SUFFIX},
         takes::Place,
         *,
@@ -36,10 +37,11 @@ pub enum Piece {
         part: (u64, u64),
         name: String,
     },
-    /// All that a track plays, from its first clip to the end of the last.
-    Track(usize),
-    /// What a track plays between two frames. The file is exactly so long.
-    Span(usize, (u64, u64)),
+    /// All clips of one kind that a track plays, from its first clip of any kind
+    /// to the end of the last, so that both kinds of a track fit together.
+    Track(usize, Kind),
+    /// The same between two frames. The file is exactly so long.
+    Span(usize, (u64, u64), Kind),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
@@ -186,7 +188,7 @@ impl Session {
     pub fn goods(&self, piece: &Piece, shape: Shape) -> Result<Goods> {
         const GONE: &str = "This is no longer there";
         let index = match *piece {
-            Piece::Clip(t, _) | Piece::Take(t, ..) | Piece::Track(t) | Piece::Span(t, _) => t,
+            Piece::Clip(t, _) | Piece::Take(t, ..) | Piece::Track(t, _) | Piece::Span(t, ..) => t,
             Piece::Slice { track, .. } => track,
         };
         let t = self.tracks.get(index).context(GONE)?;
@@ -195,9 +197,9 @@ impl Session {
                 let c = t.lane.at_place(*p).filter(|c| !c.is_blank());
                 let name = c.context("Select a clip first")?.name().into();
                 let c = self.settled(index, *p)?;
-                let (sort, body) = match t.takes_notes() {
-                    true => (Sort::Notes, self.sung(index, c, shape)?),
-                    false => (Sort::Sound, self.sound(index, c, shape)),
+                let (sort, body) = match t.kind(&c) {
+                    Kind::Notes => (Sort::Notes, self.sung(index, c, shape)?),
+                    Kind::Audio => (Sort::Sound, self.sound(index, c, shape)),
                 };
                 (name, sort, body)
             }
@@ -212,7 +214,7 @@ impl Session {
                 let (sort, body) = match take.from {
                     Some(from) => {
                         let part = (from, from + take.len);
-                        (Sort::Sound, Body::Plain(t.media.clone(), part))
+                        (Sort::Sound, Body::Plain(t.media_of(c).clone(), part))
                     }
                     None => (Sort::Notes, self.sung_take(index, c, all, *k, shape)?),
                 };
@@ -226,18 +228,18 @@ impl Session {
                 ensure!(part.0 < part.1, "There is no audio in this slice");
                 (name.clone(), Sort::Sound, Body::Plain(media.clone(), part))
             }
-            Piece::Track(_) => {
+            Piece::Track(_, kind) => {
                 let clips = || t.lane.clips.iter().filter(|c| c.heard() && !c.is_blank());
                 let from = clips().map(|c| c.start).min();
                 let to = clips().map(Clip::end).max();
                 let span = from
                     .zip(to)
                     .context("This track has no clips to be heard")?;
-                let (sort, body) = self.between(index, span, shape)?;
+                let (sort, body) = self.between(index, *kind, span, shape)?;
                 (String::new(), sort, body)
             }
-            Piece::Span(_, span) => {
-                let (sort, body) = self.between(index, *span, shape)?;
+            Piece::Span(_, span, kind) => {
+                let (sort, body) = self.between(index, *kind, *span, shape)?;
                 ("Loop".into(), sort, body)
             }
         };
@@ -266,7 +268,7 @@ impl Session {
         Ok(new)
     }
     fn sound(&self, track: usize, c: Clip, shape: Shape) -> Body {
-        let media = self.tracks[track].media.clone();
+        let media = self.tracks[track].media_of(&c).clone();
         match c.shown().filter(|_| !shape.printed) {
             Some(part) => Body::Plain(media, part),
             None => {
@@ -275,16 +277,23 @@ impl Session {
             }
         }
     }
-    /// All clips of a track between two frames.
-    fn between(&self, track: usize, (from, to): (u64, u64), shape: Shape) -> Result<(Sort, Body)> {
+    /// All clips of one kind on a track between two frames.
+    fn between(
+        &self,
+        track: usize,
+        kind: Kind,
+        (from, to): (u64, u64),
+        shape: Shape,
+    ) -> Result<(Sort, Body)> {
         ensure!(
             from < to && to <= MAX_FRAMES,
             "Set the ends of the loop first"
         );
         let t = &self.tracks[track];
-        if !t.takes_notes() {
+        if kind == Kind::Audio {
             let heard = self.spelled(t);
-            let all = heard.lane.clips.iter().filter(|c| c.heard());
+            let all = heard.lane.clips.iter();
+            let all = all.filter(|c| c.heard() && t.kind(c) == kind);
             let inside: Vec<Clip> = all.filter_map(|c| c.slice(from, to)).collect();
             ensure!(
                 !inside.is_empty(),
@@ -292,12 +301,13 @@ impl Session {
             );
             return Ok((
                 Sort::Sound,
-                Body::Mixed(t.media.clone(), inside, (from, to)),
+                Body::Mixed(t.media_for(kind).clone(), inside, (from, to)),
             ));
         }
-        let first = t.lane.clips.first().context("This track has no clips")?;
+        let notes: Vec<Clip> = t.lane.clips.iter().filter(|c| t.keys(c)).cloned().collect();
+        let first = notes.first().context("This track has no clips of notes")?;
         let mut one = only(self, track, first.clone())?;
-        one.tracks[0].lane.clips.clone_from(&t.lane.clips);
+        one.tracks[0].lane.clips = notes;
         Ok((Sort::Notes, self.midi(one, (from, to), shape)?))
     }
     fn sung(&self, track: usize, c: Clip, shape: Shape) -> Result<Body> {

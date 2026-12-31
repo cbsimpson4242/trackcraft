@@ -76,6 +76,8 @@ mod house;
 mod joint_tests;
 #[cfg(test)]
 mod latency_tests;
+#[cfg(test)]
+mod mixed_tests;
 pub mod live;
 #[cfg(test)]
 mod live_tests;

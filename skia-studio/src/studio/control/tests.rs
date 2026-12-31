@@ -2224,3 +2224,27 @@ fn a_keyboard_sends_a_plugin_exclusive_messages() -> Result<()> {
     assert_eq!(heard, [[0xf0, 0x7f, 6, 10, 0xf7]]);
     Ok(())
 }
+
+/// A track of audio gets a place for notes when it is told to send them, and
+/// an instrument outside is one as good as any.
+#[test]
+fn a_track_of_audio_can_send_notes_as_well() -> Result<()> {
+    let mut r = Rig::new(Studio::new(None)?, &[("synth", "Synth")])?;
+    let voice = session::create("Voice".into(), |w| {
+        (0..96_000).try_for_each(|_| Ok(w.write_sample(0.1)?))
+    })?;
+    r.now.session.tracks = vec![voice];
+    (r.now.track, r.now.clip) = (0, 0);
+    r.a.tidy();
+    let count = r.undo.len();
+    r.open_control(Kind::Track)?;
+    r.track_tool(4, 1)?;
+    let l = &r.now.session.tracks[0].lane;
+    assert!(l.midi.output.is_some() && l.takes_notes() && !l.rest.instrument);
+    assert!(l.clips.iter().any(|c| c.audio) && !l.mute_keys());
+    r.now.session.check_whole()?;
+    assert_eq!(r.undo.len(), count + 1);
+    r.action(Undo)?;
+    assert!(!r.now.session.tracks[0].takes_notes());
+    Ok(())
+}

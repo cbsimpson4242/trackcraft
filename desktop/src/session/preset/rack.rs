@@ -1330,8 +1330,10 @@ impl Session {
         };
         let t = track.and_then(|i| self.tracks.get(i));
         ensure!(t.is_some() || track.is_none(), "Choose a track");
-        let keys = t.is_some_and(|t| t.takes_notes());
+        let mut keys = t.is_some_and(|t| t.takes_notes());
         if rack.wants_notes() && !keys {
+            // Sound devices go to clips of audio without what works on notes.
+            // Anything else makes room for notes beside them.
             let rest = !rack.sound.is_empty()
                 || track.is_some()
                     && (!rack.chain.is_empty()
@@ -1340,13 +1342,22 @@ impl Session {
                             .rig
                             .as_ref()
                             .is_some_and(|r| r.0.kind == Kind::Replacer));
-            ensure!(rest, "This belongs on a track with notes");
-            done.lost.push("what works on notes".into());
-            (rack.voice, rack.pad) = (None, None);
-            rack.rig = rack.rig.filter(|r| r.0.kind == Kind::Replacer);
-            rack.notes.0.clear();
-            rack.players.clear();
-            rack.plugin = rack.plugin.filter(|p| !p.0.instrument());
+            match track.filter(|_| !rest) {
+                Some(i) => {
+                    let bpm = self.pace();
+                    self.tracks[i].make_room(crate::session::mixed::Kind::Notes, bpm)?;
+                    keys = true;
+                }
+                None => {
+                    ensure!(rest, "This belongs on a track");
+                    done.lost.push("what works on notes".into());
+                    (rack.voice, rack.pad) = (None, None);
+                    rack.rig = rack.rig.filter(|r| r.0.kind == Kind::Replacer);
+                    rack.notes.0.clear();
+                    rack.players.clear();
+                    rack.plugin = rack.plugin.filter(|p| !p.0.instrument());
+                }
+            }
         }
         let more = !(rack.chain.is_empty() && rack.modular.nodes.is_empty());
         if track.is_none() && (more || rack.rig.is_some()) {

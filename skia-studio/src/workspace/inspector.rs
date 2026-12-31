@@ -154,6 +154,7 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
         (f.name.clone(), kind, c, level)
     } else if let Some((i, t)) = current(v) {
         let mut kind = match instrument(t) {
+            _ if t.lane.mute_keys() => "no instrument".into(),
             _ if collected(t).is_some() => {
                 let name = collected(t).unwrap_or_default();
                 // Abbreviations and names of the user stay as they are.

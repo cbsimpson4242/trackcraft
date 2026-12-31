@@ -138,12 +138,13 @@ impl Walk<'_> {
             }
             (Some(q), _) if own => {
                 let name = match &q.patch {
+                    _ if l.mute_keys() => "No instrument".into(),
                     Some(p) => p.kind.name().into(),
                     None if q.sample.is_some() => "Sampler".into(),
                     None => format!("{:?}", q.instrument),
                 };
                 let r = self.row(way, Item::Instrument, depth, name, true);
-                (r.power, r.off) = (false, l.rest.instrument);
+                (r.power, r.off) = (false, l.rest.instrument && !l.mute_keys());
                 r.note = "Instrument".into();
             }
             _ => {}

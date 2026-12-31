@@ -19,6 +19,7 @@ use crate::{
         events::{List, Reel},
         lanes::Shelf,
         media::Build,
+        mixed::Kind,
         preset::content,
         stretch::Progress,
         takes::Tape,
@@ -86,7 +87,7 @@ fn taken(t: &Track, at: &[usize], range: Option<(u64, u64)>) -> Result<(Lane, Ve
         Some((from, to)) => {
             let mut clips = vec![];
             for c in &lane.clips {
-                let cut = c.slice(from, to).filter(|_| c.heard());
+                let cut = c.slice(from, to).filter(|_| c.heard() && !t.keys(c));
                 let Some(cut) = cut else {
                     clips.push(c.clone());
                     continue;
@@ -104,6 +105,10 @@ fn taken(t: &Track, at: &[usize], range: Option<(u64, u64)>) -> Result<(Lane, Ve
         None => {
             for &j in at {
                 let c = lane.clips.get_mut(j).context("Select a clip")?;
+                ensure!(
+                    t.lane.clips.get(j).is_some_and(|c| !t.keys(c)),
+                    "This clip has notes. Bounce it first, and split what that gives"
+                );
                 ensure!(c.heard(), "Select clips that are not silenced");
                 heard.push(c.clone());
                 c.silent = true;
@@ -130,7 +135,7 @@ impl Session {
     fn splits(&self, track: usize) -> Result<&Track> {
         let t = self.tracks.get(track).context("Select a clip of audio")?;
         ensure!(
-            !t.takes_notes(),
+            t.sounds().is_some(),
             "{} plays notes. Bounce it first, and split what that gives",
             t.lane.name
         );
@@ -151,7 +156,7 @@ impl Session {
             if !heard.is_empty() {
                 parts.push(Part {
                     track,
-                    media: t.media.clone(),
+                    media: t.media_for(Kind::Audio).clone(),
                     name: t.lane.name.clone(),
                     clips: at.iter().map(|&j| t.lane.clips[j].clone()).collect(),
                     range,
@@ -221,7 +226,8 @@ impl Session {
     fn find(&self, p: &Part) -> Result<(usize, Vec<usize>)> {
         let here = |i: usize| -> Option<Vec<usize>> {
             let t = self.tracks.get(i)?;
-            if t.takes_notes() || t.media.origin() != p.media.origin() {
+            let media = t.sounds()?;
+            if media.origin() != p.media.origin() {
                 return None;
             }
             // Audio that was added behind it does not matter.
@@ -231,7 +237,7 @@ impl Session {
                     .iter()
                     .for_each(|e| content::wanted(e, &mut used));
                 used.iter()
-                    .all(|&(a, b)| t.media.places(a, b) == p.media.places(a, b))
+                    .all(|&(a, b)| media.places(a, b) == p.media.places(a, b))
             };
             if p.range.is_some() {
                 let (_, heard) = taken(t, &[], p.range).ok()?;
@@ -269,7 +275,7 @@ impl Plan {
     /// The clips it is about, by the audio that they play, for a mark on them.
     pub fn about(&self, t: &Track, c: &Clip) -> bool {
         self.parts.iter().any(|p| {
-            t.media.origin() == p.media.origin()
+            t.media_of(c).origin() == p.media.origin()
                 && match p.range {
                     Some((a, b)) => c.heard() && c.start < b && c.end() > a,
                     None => p.clips.iter().any(|x| x == c || same(x, c)),
@@ -382,6 +388,7 @@ impl Part {
         let mut clips = vec![];
         for c in &self.heard {
             let mut c = Clip {
+                audio: false,
                 takes: None,
                 turn: None,
                 launch: None,
@@ -508,7 +515,11 @@ fn stretched(warp: &elastic::Warp, media: &Arc<Media>, progress: &Progress) -> R
 /// Whether a folder can take over all that a track does to its sound, so that
 /// it acts on the stems together as it did on their source.
 fn folds(l: &Lane, clips: &[Clip]) -> bool {
-    let older = l.fx != Fx::Dry
+    // A folder has its devices behind all of its tracks, so clips could not go
+    // past them there.
+    let past = !l.sound.modules.is_empty() && clips.iter().any(|c| c.past);
+    let older = past
+        || l.fx != Fx::Dry
         || !l.chain.is_empty()
         || l.modular.active()
         || l.plugin.is_some()
@@ -567,7 +578,10 @@ impl Session {
         let mut out: Vec<(u16, Vec<usize>)> = vec![];
         for (i, at, d, range) in places {
             let (lane, heard) = taken(&next.tracks[i], &at, range)?;
-            let source = std::mem::replace(&mut next.tracks[i].lane, lane);
+            let pace = next.pace();
+            // The stems have nothing to do with notes that lie beside it.
+            let source = next.tracks[i].heard_alone(pace)?.lane;
+            next.tracks[i].lane = lane;
             // They may have moved along the song.
             let heard: Vec<u64> = heard
                 .iter()

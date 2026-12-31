@@ -304,9 +304,15 @@ fn an_empty_lane_takes_a_drawn_clip() -> Result<()> {
         Ok(())
     })?;
     assert_eq!(heard(&a, 1).last(), Some(&(4., 50)));
-    // Sound has no empty clips.
+    // Beside sound it is a clip of notes as well, and nothing plays it yet.
     pick(&mut a, &[(2, 0)]);
-    assert!(a.clip_do(Key::Draw).is_err());
+    let sounds = a.now.session.tracks[2].lane.clips.len();
+    assert!(!a.now.session.tracks[2].takes_notes());
+    a.clip_do(Key::Draw)?;
+    let t = &a.now.session.tracks[2];
+    assert_eq!(t.lane.clips.iter().filter(|c| !t.keys(c)).count(), sounds);
+    assert_eq!(t.lane.clips.iter().filter(|c| t.keys(c)).count(), 1);
+    assert!(t.lane.mute_keys());
     Ok(())
 }
 

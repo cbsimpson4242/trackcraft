@@ -107,11 +107,8 @@ pub(super) fn ghosts(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, places: &[(usi
             if r <= l {
                 continue;
             }
-            let (ink, wash) = match g.fits {
-                true => (TEXT, LIFT),
-                false => (RED, RED),
-            };
-            d.wash(l, y + 2., r - l, h - 5., wash, 40);
+            let ink = TEXT;
+            d.wash(l, y + 2., r - l, h - 5., LIFT, 40);
             rows::frame(d, l, y + 2., r - l, h - 5., ink);
             if g.copy && r - l > 16. {
                 let ((cx, cy), (ux, uy)) = ((d.px(l + 9.), d.py(y + 11.)), d.unit());

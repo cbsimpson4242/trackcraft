@@ -670,6 +670,10 @@ impl Session {
     /// was. A clip in a slot gets as many rounds as its longest recurrence
     /// takes, and repeats those. Returns where the clip is then.
     pub fn write_out(&mut self, track: usize, p: Place, range: Option<(u64, u64)>) -> Result<Place> {
+        if let Some(at) = self.halved(track, p) {
+            let done = self.at_half(track, at, |s, p| s.write_out(track, p, range))?;
+            return self.whole_place(track, (at.0, done));
+        }
         let mut next = self.clone();
         if let Place::Slot(_) = p {
             next.bank(track)?;

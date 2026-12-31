@@ -9,7 +9,7 @@ use super::{
     room::fill,
     *,
 };
-use crate::session::takes::Place;
+use crate::session::{mixed::Kind, takes::Place};
 
 /// Clips of the arrangement by track and position.
 pub type Picks<'a> = &'a [(usize, usize)];
@@ -479,7 +479,7 @@ impl Session {
     // -------------------------------------------------------------- shapes
 
     /// A new clip without notes between two frames of the timeline. Returns
-    /// where it is.
+    /// where it is. A track that had only audio gets room for notes.
     pub fn draw_clip(&mut self, track: usize, from: u64, to: u64) -> Result<usize> {
         ensure!(from < to && to <= MAX_FRAMES, "Choose where the clip goes");
         self.lay_notes(track, from, to, vec![])
@@ -493,10 +493,11 @@ impl Session {
         notes: Vec<Note>,
     ) -> Result<usize> {
         self.use_phrases(track)?;
+        let pace = self.pace();
         let map = self.sections();
         let plain = self.tempo.is_default();
         let t = &mut self.tracks[track];
-        ensure!(t.takes_notes(), "This track plays audio");
+        t.make_room(Kind::Notes, pace)?;
         let mut seq = t.sequence()?;
         let axis = Axis::of(seq.bpm, None);
         let ticks = match plain {

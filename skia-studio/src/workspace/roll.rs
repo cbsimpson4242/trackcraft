@@ -195,8 +195,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     };
     let roll = v.roll;
     let Some(kind) = instrument(t) else {
-        let body = "Select a synth, drum or sampler track, or press F4 for MIDI tools.";
-        empty(d, w, y, h, "This track plays audio", body);
+        let body = "Draw a clip on this track to write some, or press F4 for MIDI tools.";
+        empty(d, w, y, h, "There are no notes on this track", body);
         return;
     };
     if !roll.ready() {

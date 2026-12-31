@@ -89,7 +89,7 @@ Open the audio page with <go.audio>. Choose the “Output device” and the “I
 ## Name the ports
 Go on to the [page.audio-connectors|connectors] with “Page”. Play or speak into an input and watch which row moves. Right-click that row and type a name, such as Voice. Do the same on the other “Side” for the outputs. The names appear wherever a port can be chosen.
 ## Record from an input
-Select a track that holds no notes and choose the port under “Records” in the [panel.inspector|inspector]. Arm the track with <record.arm> and press <transport.record>. Set “Heard” to hear yourself, and use headphones, so that the microphone does not pick up the speakers.
+Select a track, set “Kind” in the [panel.inspector|inspector] to Audio if it has an instrument, and choose the port under “Records”. Arm the track with <record.arm> and press <transport.record>. Set “Heard” to hear yourself, and use headphones, so that the microphone does not pick up the speakers.
 ## Send a track to an output
 Choose a port under “Output” in the inspector or on the strip in the mixer. The track then leaves the mix and plays there only, for example to a mixing desk or to somebody else’s headphones.
 ## Measure the round trip
@@ -121,19 +121,43 @@ Put the playhead in the bar that is different and press <meter.add>. Type 7/8, f
 
 # guide.bounce
 title: Bouncing and freeing the computer
-see: page.bounce, page.rest, page.engine, page.export, page.audio-hardware
+see: page.bounce, guide.mixed-tracks, page.rest, page.engine, page.export, page.audio-hardware
 When a song gets too heavy for the processor, turn finished parts into audio. You can go back to the notes and devices at any time.
 ## Find out what is heavy
 Open the [page.engine|engine page] with <go.engine>, play the busiest part of the song and look for the tracks at the top. A track with large plug-ins or many voices gives most back.
 ## Bounce in place
 Select the track and press <bounce.in-place>. Its clips are audio now, and the instrument and the devices that they went through are deactivated. Volume, pan and what comes behind the tap point still work.
-A track holds notes or audio, not both. So all clips of a track with notes are printed, also if you selected only one. Each becomes an audio clip of its own at the same place, with every repeat of its loop, and linked clips are separate from then on. Muted clips are not printed. If you still need them, unmute them first.
+With the track selected, all its clips are printed. Each becomes an audio clip of its own at the same place, with every repeat of its loop, and linked clips are separate from then on. Muted clips are not printed. If you still need them, unmute them first.
+With clips selected, only those become audio, and the instrument stays for the others. “Old clip” on the [page.bounce|Bounce page] keeps what they were made of beside them, switched off. See [guide.mixed-tracks|notes and audio on one track].
 ## Bounce beside it
 If you want to keep the notes on show, use <bounce.new-track>. The new track is below the old one, which is muted. Then press <rest.track> on the old one, as a muted track still works in the background.
 ## Go back
 Undo takes the bounce back. If that is long ago, bring the devices back with <rest.device>, one after the other. After a bounce to a new track, delete that one, press <rest.track> on the old one and take its mute away.
 ## Free the computer without bouncing
 Anything that is only a try-out, such as a second instrument or an old idea, can be deactivated as it is. It stays in the project and uses nothing.
+
+# guide.mixed-tracks
+title: Notes and audio on one track
+see: page.arranger, page.clips, page.recording, page.bounce, page.devices, page.launch
+A clip holds notes or audio, and a track takes clips of both kinds, side by side in the arrangement and in the slots of the launcher. Nothing has to be converted: drag, paste, draw or record what you want where you want it.
+## What plays what
+- The instrument of the track plays its clips of notes. Note effects and whatever moves single voices act on them alone.
+- Clips of audio come in behind the instrument and ahead of the audio devices. Both are added up there, and one chain, one fader and one set of sends treat the sum.
+- A patch that listens to the sound of its track, and a container that replaces hits, get the audio as well as the notes.
+- If the instrument takes its time, the audio waits for it, so that both stay together.
+- Clips of notes that overlap cut each other off as ever, clips of audio add up, and neither kind cuts the other.
+- In the launcher a slot holds one clip of either kind. A launched slot takes the whole track over, whatever kind it is.
+## Without an instrument
+Notes on a track that has no instrument make no sound. They are kept, and are heard as soon as you choose an instrument on the [page.devices|Devices page] or from the browser. The inspector says “No instrument” until then. Note effects and receivers on other tracks hear them anyway.
+## Record both
+“Kind” in the [panel.inspector|inspector] and on the [page.takes|Takes page] says what an armed track records: notes, audio, or both at once, each into a clip of its own. Each kind has its own takes, and they are put together one by one.
+## Turn one clip into audio
+Select a clip and press <bounce.in-place>. It becomes audio in its place, and all others stay as they are. “Tap point” on the [page.bounce|Bounce page] says how much is in it: the instrument alone, so that the devices still treat it, or everything up to the fader. Then it comes in behind the devices, and “Through devices” in the inspector is off. Switch it on to send any clip of audio through them, or off to lead it past them.
+“Old clip” keeps the notes beside the new clip, switched off. They lie beneath it: <arrange.next-clip> and <arrange.previous-clip> go from one to the other. To go back later, switch them on and the audio off with “Active”. Undo does the same at once.
+## What still needs one kind
+- Joining makes one clip out of clips of one kind. Notes and audio are joined each for themselves.
+- Slicing into events, warping by hand and splitting into stems work on audio. The program offers to bounce a clip of notes first.
+- Older versions of the program refuse a project with such a track, instead of opening it without a part of it. A project without one is stored as before.
 
 # guide.stems
 title: Splitting a recording into stems

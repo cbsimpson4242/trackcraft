@@ -400,9 +400,23 @@ impl Session {
                 }
                 _ => {
                     let old = t.lane.clips.clone();
-                    let joined = self.join(i, &join::Pieces::Range(a, b), progress)?;
-                    let k = joined.clip;
-                    self.place_joined(joined)?;
+                    let both = heard.iter().any(|c| t.keys(c) != t.keys(&heard[0]));
+                    let k = match both {
+                        // A slot holds one clip, which plays what both do.
+                        true => {
+                            let printed = self.consolidate(i, (a, b), progress)?;
+                            let k = printed.clip;
+                            self.place(printed)?;
+                            k
+                        }
+                        false => {
+                            let what = join::Pieces::Range(a, b);
+                            let joined = self.join(i, &what, progress)?;
+                            let k = joined.clip;
+                            self.place_joined(joined)?;
+                            k
+                        }
+                    };
                     let c = self.tracks[i].lane.clips[k].clone();
                     let c = self.clad(i, &c, i);
                     let t = &mut self.tracks[i];
@@ -437,7 +451,7 @@ impl Session {
         let t = self.tracks.get_mut(track).context("Choose a track")?;
         let mut c = t.lane.for_lane(c).unlinked();
         c.start = at;
-        if let (Ok(seq), false) = (t.sequence(), plain) {
+        if let (Ok(seq), false) = (t.sequence(), plain || !t.keys(&c)) {
             // On the beats from the start, so that it is as long as it will be.
             c.settle(seq.bpm, 1., t.lane.swing, &map);
         }

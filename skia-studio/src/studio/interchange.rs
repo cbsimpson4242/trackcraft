@@ -883,13 +883,21 @@ impl Studio {
             Ok(Done::Written(path, report))
         })
     }
+    /// Whether a clip of the arrangement holds notes.
+    pub(super) fn notes_at(&self, (i, j): (usize, usize)) -> bool {
+        let t = self.now.session.tracks.get(i);
+        t.is_some_and(|t| t.takes_notes() && t.lane.clips.get(j).is_some_and(|c| t.keys(c)))
+    }
     /// Why neither can be written now. True asks about clips.
     pub(super) fn export_refusal(&self, clips: bool) -> Option<&'static str> {
         let t = self.now.session.tracks.get(self.now.track);
         match t {
             None => Some(commands::NO_TRACKS),
             Some(_) if clips && self.picked().is_empty() => Some("Select a clip first"),
-            Some(t) if !t.takes_notes() => Some("This track plays audio"),
+            Some(t) if !t.takes_notes() => Some("There are no notes on this track"),
+            Some(_) if clips && !self.picked().iter().any(|c| self.notes_at(*c)) => {
+                Some("The selected clips hold audio")
+            }
             _ => self.busy().then_some(commands::BUSY),
         }
     }

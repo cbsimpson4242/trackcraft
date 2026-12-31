@@ -141,7 +141,7 @@ fn clips_are_framed_clicked_moved_and_copied_together() -> Result<()> {
     a.press(start.0, start.1)?;
     a.motion(end.0, end.1);
     let ghost = a.arrange.ghost.clone().expect("copies on their way");
-    assert!(ghost.copy && ghost.fits && ghost.dt == BAR as i64);
+    assert!(ghost.copy && ghost.dt == BAR as i64);
     see(&mut a);
     assert_eq!(clips(&a, 0).len(), 4);
     a.release()?;
@@ -158,12 +158,17 @@ fn clips_are_framed_clicked_moved_and_copied_together() -> Result<()> {
     let id = a.now.id;
     a.action(Undo)?;
     assert_eq!(clips(&a, 1).len(), 4);
-    // Audio does not go on a track of notes. Nothing changes.
+    assert!(a.now.id != id);
+    // Audio goes on a track of notes as well, and stays audio.
     see(&mut a);
     let end = at(&a, BAR / 2, 2);
-    assert!(drag(&mut a, start, end).is_err());
+    let moved = a.picked().len();
+    drag(&mut a, start, end)?;
+    assert_eq!((clips(&a, 0).len(), clips(&a, 2).len()), (4 - moved, 4 + moved));
+    let t = &a.now.session.tracks[2];
+    assert_eq!(t.lane.clips.iter().filter(|c| c.audio).count(), moved);
+    a.action(Undo)?;
     assert_eq!((clips(&a, 0).len(), clips(&a, 2).len()), (4, 4));
-    assert!(a.now.id != id);
     // Escape drops a drag.
     see(&mut a);
     a.press(start.0, start.1)?;
@@ -199,11 +204,11 @@ fn every_pointer_edit_has_keys() -> Result<()> {
     a.cursor = 9 * BAR;
     a.now.track = 2;
     keys(&mut a, "Ctrl+V")?;
-    // The note track cannot take audio, so the clips bring a track along.
-    assert_eq!((a.now.session.tracks.len(), a.now.track), (4, 3));
-    assert_eq!(clips(&a, 3), [(9 * BAR, 10 * BAR), (11 * BAR, 12 * BAR)]);
+    // Beside the notes of that track.
+    assert_eq!((a.now.session.tracks.len(), a.now.track), (3, 2));
+    assert_eq!(clips(&a, 2)[4..], [(9 * BAR, 10 * BAR), (11 * BAR, 12 * BAR)]);
     a.action(Undo)?;
-    assert_eq!(a.now.session.tracks.len(), 3);
+    assert_eq!(clips(&a, 2).len(), 4);
     keys(&mut a, "Ctrl+A")?;
     assert_eq!(a.picked().len(), 12);
     a.cursor = BAR / 2;

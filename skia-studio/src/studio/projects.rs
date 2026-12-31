@@ -1392,7 +1392,7 @@ fn verify(s: &Session, path: &Path) -> Result<String> {
         );
         ensure!(a.bank.len() == b.bank.len(), "The copy lacks samples");
         let samples = a.bank.iter().zip(&b.bank);
-        for (x, y) in samples.chain([(&a.media, &b.media)]) {
+        for (x, y) in samples.chain([(&a.media, &b.media)]).chain(a.tape.iter().zip(&b.tape)) {
             equal(x, y).with_context(|| a.lane.name.clone())?;
             files += 1;
             seconds += x.frames as f64 / RATE as f64;

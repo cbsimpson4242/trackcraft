@@ -152,7 +152,7 @@ impl Track {
         let c = self.lane.clips.get(clip).context("Select a clip")?;
         ensure!(!c.silent, "Select a clip that is not silenced");
         const PART: u64 = 1 << 16;
-        let mut media = self.media.reader()?;
+        let mut media = self.media_of(c).reader()?;
         let (mut block, mut scratch) =
             (vec![0f32; PART as usize * 2], vec![0f32; PART as usize * 2]);
         let t = create(String::new(), |out| {

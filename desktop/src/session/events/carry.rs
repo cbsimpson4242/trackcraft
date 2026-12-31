@@ -122,11 +122,6 @@ impl Track {
         c: &Clip,
         (to, carry): (usize, &mut Carry),
     ) -> Result<Clip> {
-        ensure!(
-            !self.takes_notes(),
-            "{} plays notes. Choose an audio track for this clip",
-            self.lane.name
-        );
         let mut clip = c.clone().unprinted();
         let link = c.link();
         let list = c.reel.as_ref().map(|r| r.shared()).unwrap_or_default();

@@ -544,6 +544,8 @@ impl Clip {
                 len: p.len,
                 silent: e.silent || self.silent,
                 off: self.off,
+                audio: self.audio,
+                past: self.past,
                 over: host.as_ref().map(|host| Over {
                     host: host.clone(),
                     by: p.at as i64 - p.offset as i64,

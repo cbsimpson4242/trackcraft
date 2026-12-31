@@ -681,10 +681,7 @@ impl Studio {
     /// The selected clip, if it plays audio rather than editable notes.
     pub(super) fn wave_clip(&self) -> Option<&Audio> {
         let t = self.now.session.tracks.get(self.now.track)?;
-        if t.sequence().is_ok() {
-            return None;
-        }
-        t.lane.clips.get(self.now.clip)
+        t.lane.clips.get(self.now.clip).filter(|c| !t.keys(c))
     }
     fn any_clip(&self) -> Result<&Audio> {
         let t = self.now.session.tracks.get(self.now.track);
@@ -698,7 +695,7 @@ impl Studio {
         let c = self.wave_clip().context("Select an audio clip")?.clone();
         let w = self.wave.settled(&c)?;
         let t = &self.now.session.tracks[self.now.track];
-        let limits = Wave::limits(&c, &w, t.source_frames());
+        let limits = Wave::limits(&c, &w, t.frames_of(&c));
         let of = |f: u64| f as f64 - c.offset as f64;
         let region = c.brace.map(|(a, b)| (of(a), of(b)));
         Ok(Scene {
@@ -970,9 +967,10 @@ impl Studio {
             let bar = self.now.session.section(c.start).measure();
             let meter = bar.round().clamp(1., 16.) as u8;
             // Printed audio may replace what a place in the media held.
-            let places = t.media.places(region.0, region.1);
-            let key = (t.media.origin().to_owned(), places, region, meter);
-            Some((key, t.media.clone(), meter as usize))
+            let media = t.media_of(c);
+            let places = media.places(region.0, region.1);
+            let key = (media.origin().to_owned(), places, region, meter);
+            Some((key, media.clone(), meter as usize))
         }) else {
             self.wave.heard = None;
             return;
@@ -1264,7 +1262,7 @@ impl Studio {
     }
     fn wave_trim(&mut self, base: &Audio, start: bool, t: f64) -> Result<()> {
         let track = &self.now.session.tracks[self.now.track];
-        let (lo, hi) = base.elastic_bounds().unwrap_or((0, track.source_frames()));
+        let (lo, hi) = base.elastic_bounds().unwrap_or((0, track.frames_of(base)));
         let (a, len) = (base.offset as f64, base.len as f64);
         let new = if start {
             let least = (lo as f64 - a).max(-(base.start as f64));
@@ -1917,12 +1915,10 @@ impl Studio {
                 Ok(Box::new(move |r: &mut Revision| {
                     let now = r.session.tracks.get_mut(track);
                     let now = now.filter(|t| {
-                        t.lane.clips == base.lane.clips && Arc::ptr_eq(&t.media, &base.media)
+                        t.lane.clips == base.lane.clips && t.same_audio(&base)
                     });
                     let now = now.context("The clip changed meanwhile")?;
-                    now.media = next.media;
-                    now.lane.clips = next.lane.clips;
-                    now.lane.has_appended_audio = true;
+                    now.take_sound(next);
                     Ok(())
                 }))
             }),

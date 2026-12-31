@@ -14,9 +14,10 @@ use crate::{
 use session::{
     folders::Row,
     interchange::outgoing::{Piece, Shape},
+    mixed::Kind,
     preset::{content::Content, rack::Which},
     takes::Place,
-    Session,
+    Clip, Session, Track,
 };
 use std::{collections::VecDeque, sync::Arc};
 
@@ -191,10 +192,28 @@ impl Freight {
         Self::new(vec![Item::File(path)], name, sort)
     }
 }
-fn sort_of(s: &Session, track: usize) -> Sort {
-    match s.tracks.get(track).is_some_and(|t| t.takes_notes()) {
-        true => Sort::Notes,
-        false => Sort::Sound,
+fn sort_of(kind: Kind) -> Sort {
+    match kind {
+        Kind::Notes => Sort::Notes,
+        Kind::Audio => Sort::Sound,
+    }
+}
+/// What a clip holds, wherever it is.
+fn held(s: &Session, (i, p): (usize, Place)) -> Option<Kind> {
+    let t = s.tracks.get(i)?;
+    Some(t.kind(t.lane.at_place(p)?))
+}
+/// The kinds of clips of a track that are heard between two frames. Each gets a
+/// file of its own.
+fn kinds(t: &Track, (from, to): (u64, u64)) -> Vec<Kind> {
+    let mut all = t.lane.clips.iter();
+    let there = |c: &Clip| c.heard() && !c.is_blank() && c.start < to && c.end() > from;
+    let has = |k| all.clone().any(|c| there(c) && t.kind(c) == k);
+    let found: Vec<Kind> = Kind::ALL.into_iter().filter(|k| has(*k)).collect();
+    match found.is_empty() {
+        // Whoever asks for its file hears why there is none.
+        true => vec![all.next().map_or(Kind::Audio, |c| t.kind(c))],
+        false => found,
     }
 }
 
@@ -234,7 +253,7 @@ impl Studio {
             all => count(all.len(), "clip"),
         };
         let items = clips.iter().map(|(i, p)| Item::Piece(Piece::Clip(*i, *p)));
-        let sort = sort_of(s, first.0);
+        let sort = sort_of(held(s, *first)?);
         Some(Freight::new(items.collect(), name, sort))
     }
     /// The clips of tracks, one file for each track.
@@ -251,8 +270,12 @@ impl Studio {
             [i] => s.tracks[i].lane.name.clone(),
             _ => count(tracks.len(), "track"),
         };
-        let items = tracks.iter().map(|i| Item::Piece(Piece::Track(*i)));
-        let sort = sort_of(s, first);
+        let all = |i: usize| kinds(&s.tracks[i], (0, u64::MAX));
+        let sort = sort_of(all(first)[0]);
+        let items = tracks.iter().flat_map(|&i| {
+            let own = all(i).into_iter();
+            own.map(move |k| Item::Piece(Piece::Track(i, k)))
+        });
         Ok(Freight::new(items.collect(), name, sort))
     }
     /// Where the loop begins and ends.
@@ -270,8 +293,12 @@ impl Studio {
             [i] => format!("Loop of {}", s.tracks[i].lane.name),
             _ => format!("Loop of {}", count(tracks.len(), "track")),
         };
-        let items = tracks.iter().map(|i| Item::Piece(Piece::Span(*i, span)));
-        let sort = sort_of(s, first);
+        let all = |i: usize| kinds(&s.tracks[i], span);
+        let sort = sort_of(all(first)[0]);
+        let items = tracks.iter().flat_map(|&i| {
+            let own = all(i).into_iter();
+            own.map(move |k| Item::Piece(Piece::Span(i, span, k)))
+        });
         Ok(Freight::new(items.collect(), name, sort))
     }
     /// The slot with the focus in the launcher, or the selected clips.
@@ -304,7 +331,7 @@ impl Studio {
             .min(takes.takes.len().saturating_sub(1));
         let take = takes.takes.get(k).context("This clip has no takes")?;
         let item = Item::Piece(Piece::Take(at.0, place, k));
-        let sort = sort_of(s, at.0);
+        let sort = sort_of(held(s, (at.0, place)).context("Select a clip first")?);
         Ok(Freight::new(vec![item], take.name.clone(), sort))
     }
     /// The slice with the mark in the sampler, or the sample of the pad.

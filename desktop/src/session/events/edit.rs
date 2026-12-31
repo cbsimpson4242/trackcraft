@@ -309,11 +309,11 @@ fn joined(a: &Clip, b: &Clip, i: usize) -> Vec<Point> {
 impl Track {
     /// A clip with its events, which it gets now if it has none.
     pub(super) fn open_clip(&self, p: Place) -> Result<Clip> {
-        ensure!(
-            !self.takes_notes(),
-            "This track plays notes. Bounce it to audio first"
-        );
         let c = self.lane.at_place(p).filter(|c| !c.is_blank());
+        ensure!(
+            c.is_none_or(|c| !self.keys(c)),
+            "This clip has notes. Bounce it to audio first"
+        );
         Ok(c.context("Select a clip first")?.opened())
     }
     /// Put a clip back with other events, and give them to those linked to it.
@@ -389,6 +389,10 @@ impl Session {
         op: &Op,
         progress: &Progress,
     ) -> Result<Vec<usize>> {
+        if let Some(at) = self.halved(track, p) {
+            let work = |s: &mut Self, p| s.edit_events(track, p, picks, op, progress);
+            return self.at_half(track, at, work);
+        }
         let mut next = self.clone();
         if let Place::Slot(_) = p {
             next.bank(track)?;
