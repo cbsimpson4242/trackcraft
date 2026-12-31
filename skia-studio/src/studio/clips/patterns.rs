@@ -35,6 +35,9 @@ impl Studio {
             }
             Aim::Slot if self.sweep_here().is_some() => return Err("This slot holds automation"),
             Aim::Slot => vec![(i, Place::Slot(self.live.slot))],
+            Aim::Roll if !self.roll_ready() => {
+                return Err(commands::Context::Notes.how())
+            }
             Aim::Roll => {
                 let place = self.sheet_place().ok_or("There is no clip here")?;
                 vec![(i, place)]

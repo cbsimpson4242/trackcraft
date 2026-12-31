@@ -577,7 +577,7 @@ fn the_settings_for_fingers_are_kept_and_change_at_once() -> Result<()> {
     a.open_settings()?;
     a.refresh_tools(740.);
     let row = |a: &Studio, name: &str| a.panel.tools.iter().position(|t| t.label == name);
-    let k = row(&a, "Touch and pen").context("a way there")?;
+    let k = row(&a, "Touch, pen").context("a way there")?;
     a.adjust(k, 1)?;
     a.refresh_tools(740.);
     assert_eq!(a.sheet(), Some(controls::Sheet::Touch));

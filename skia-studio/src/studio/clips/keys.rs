@@ -79,11 +79,14 @@ pub(super) fn slots(r: &mut Rows) {
     r.add("launcher.again-cursor-now", &[], "Start playing clip at the cursor at once", "The same without waiting for the launch point", Run::Call(|a| a.again(true, true)))
         .when(|a| a.again_refusal(true));
 
-    r.section("Notes: clips", Context::Notes, 0);
+    // Without keys, so that they work wherever the roll is on show.
+    r.section("Notes: patterns", Context::Global, 0);
     r.add("notes.pattern", &[], "Choose pattern of open clip", "List every pattern of the project, and put another one into the clip in the piano roll", Run::Call(|a| a.pattern_choose(Aim::Roll)))
         .when(|a| a.pattern_refusal(Aim::Roll));
     r.add("notes.same", &[], "Link open clip with equal clips", "Link the clip in the piano roll with all clips of its track that are equal to it note for note", Run::Call(|a| a.equal_link(Aim::Roll)))
         .when(|a| a.equal_refusal(Aim::Roll));
+
+    r.section("Notes: clips", Context::Notes, 0);
     r.add("notes.next-clip", &["Ctrl+Alt+Page Down"], "Next clip in piano roll", "Open the clip that comes next on this track, or the next slot", Run::Call(|a| a.roll_clip_step(1)))
         .when(|a| a.roll_clip_refusal(1));
     r.add("notes.previous-clip", &["Ctrl+Alt+Page Up"], "Previous clip in piano roll", "Open the clip before this one on this track, or the slot before", Run::Call(|a| a.roll_clip_step(-1)))

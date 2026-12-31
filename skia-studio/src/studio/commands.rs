@@ -164,7 +164,7 @@ impl Context {
         }
     }
     /// How to get there, shown beside actions that need it.
-    fn how(self) -> &'static str {
+    pub(super) fn how(self) -> &'static str {
         match self {
             Self::Global => "Not available now",
             Self::Notes | Self::NoteTools | Self::NoteSteps => {

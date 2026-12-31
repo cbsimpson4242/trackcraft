@@ -686,7 +686,6 @@ impl Studio {
                 arrange::count(s.bars as usize, "bar"),
                 false,
             ),
-            tool("Editing", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Screen reader",
                 "Support",
@@ -718,6 +717,7 @@ impl Studio {
             tool("Help", "Manual", key("help.manual"), false),
             tool("Help", "Shortcuts", key("help.shortcuts"), false),
             tool("Help", "Tour", key("help.tour"), false),
+            tool("Displays", "Touch, pen", s.fingers.name(), false),
         ]
         .into_iter()
         .chain(self.display_tools())
@@ -742,7 +742,7 @@ impl Studio {
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),
-            (_, "Touch and pen") => return self.open_touch(),
+            (_, "Touch, pen") => return self.open_touch(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();

@@ -124,6 +124,10 @@ fn equal_clips_become_one_from_the_arrangement_and_the_roll() -> Result<()> {
         a.now.session.lay_notes(0, 4 * BAR, 5 * BAR, beats(&[60, 62, 64, 65]))?;
         pick(&mut a, &[(0, 0)]);
         if id == "notes.same" {
+            // What nobody sees is not changed.
+            for id in ["notes.same", "notes.pattern"] {
+                assert!(why(&a, id).is_some() && run(&mut a, id).is_err());
+            }
             run(&mut a, "go.notes")?;
             a.arrange.focus = false;
             see(&mut a);
