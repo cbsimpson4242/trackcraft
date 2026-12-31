@@ -2306,6 +2306,9 @@ impl Studio {
     }
     /// Scroll while something is held at the edge of the lanes.
     pub(super) fn arrange_tick(&mut self) {
+        if self.out.away() {
+            return;
+        }
         let clip = |d: &Drag| matches!(d.hit.action, Clip(..)) && d.changed;
         let drag = self.drag.as_ref().is_some_and(clip);
         let moving = |h: &Held| {

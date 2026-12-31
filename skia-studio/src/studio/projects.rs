@@ -72,6 +72,8 @@ pub struct Settings {
     pub(super) record: record::Settings,
     /// How bounces are made, and where files and recordings go.
     pub(super) bounce: bounce::Settings,
+    /// Files for other programs.
+    pub(super) outgoing: outgoing::Wishes,
     /// How clips are split into stems.
     pub(super) stems: stems::Settings,
     /// Names and tags of exported files.
@@ -359,6 +361,8 @@ impl Studio {
         next.desk.comment = None;
         next.desk.board = None;
         self.phones.pass_on(&mut next.phones);
+        next.out = std::mem::take(&mut self.out);
+        next.out.page = false;
         next.desk.help.manual = None;
         next.panel.io = self.panel.io.clone();
         next.panel.output_rate = self.panel.output_rate;

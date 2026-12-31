@@ -338,6 +338,7 @@ impl Studio {
             saving::short(&done.path),
             self.key_text("master.add")
         );
+        self.out_made([done.path.clone()]);
         self.printer.master.last = Some(Recording {
             done,
             start: e.start,

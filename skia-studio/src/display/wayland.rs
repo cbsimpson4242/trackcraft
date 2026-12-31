@@ -79,6 +79,10 @@ impl Found {
     pub fn primary(&self) -> bool {
         self.has("zwp_primary_selection_device_manager_v1")
     }
+    /// Files can be handed to other programs.
+    pub fn hands_out(&self) -> bool {
+        self.has("wl_data_device_manager")
+    }
     pub fn gives_keys(&self) -> bool {
         self.has("zwp_keyboard_shortcuts_inhibit_manager_v1")
     }
