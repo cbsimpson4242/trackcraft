@@ -399,7 +399,7 @@ fn sends_of_layers_find_their_bus_in_another_project() -> Result<()> {
     // Where there is none of that name nothing is left of it.
     let mut new = of(vec![keys(SOME, Voice::Sine)?]);
     let (at, lost) = new.drop_tracks(&lifted, to, false)?;
-    assert_eq!((at, lost), (1, vec!["Echo".to_string()]));
+    assert_eq!((at, lost), (1, vec!["the send to Echo".to_string()]));
     assert_eq!(named(&new, 1), (vec![], vec![]));
     new.check_whole()?;
     mix(&new, 5_000)?;
