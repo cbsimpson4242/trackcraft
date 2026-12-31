@@ -135,7 +135,7 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::aside::Heard;
+    use crate::audio::before::Heard;
     use std::time::Instant;
 
     fn song() -> Result<Session> {

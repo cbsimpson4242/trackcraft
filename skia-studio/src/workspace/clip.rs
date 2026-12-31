@@ -132,7 +132,7 @@ fn put(d: &mut Draw<'_>, part: Part, a: Area) {
 }
 /// Whether the Notes tab shows this editor for the selected track.
 pub(super) fn shown(v: &View<'_>) -> bool {
-    current(v).is_some_and(|(_, t)| t.sequence().is_err() && t.lane.clips.get(v.clip).is_some())
+    current(v).is_some_and(|(_, t)| t.sound_at(v.clip))
 }
 
 pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
@@ -230,7 +230,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
         h: THUMB,
         ..ruler
     };
-    let limits = Wave::limits(c, &map, t.source_frames());
+    let limits = Wave::limits(c, &map, t.frames_of(c));
     thumb(d, v, v.wave.thumb(limits), bar, Action::Wave(Part::Bar));
     put(d, Part::Bar, bar);
     let side = (w - 14. - pane_w, y, pane_w, h);
@@ -346,11 +346,11 @@ fn wave(
     let time = |i: usize| f.start + i as f64 / n as f64 * f.span;
     let columns = if draft {
         v.wave
-            .columns(&t.media, n, |i| map.media_frame(map.source_at(time(i))))
+            .columns(t.media_of(c), n, |i| map.media_frame(map.source_at(time(i))))
     } else {
-        v.wave.columns(&t.media, n, |i| time(i) + c.offset as f64)
+        v.wave.columns(t.media_of(c), n, |i| time(i) + c.offset as f64)
     };
-    let limits = Wave::limits(c, map, t.source_frames());
+    let limits = Wave::limits(c, map, t.frames_of(c));
     let split = a.h >= 84.;
     let half = if split { a.h / 2. } else { a.h };
     let lit = !c.silent && !c.off;

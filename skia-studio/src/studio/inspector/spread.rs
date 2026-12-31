@@ -382,7 +382,7 @@ impl Studio {
             return vec![];
         }
         let mut all = self.picked();
-        let sounds = |c: &(usize, usize)| self.now.session.tracks[c.0].sequence().is_err();
+        let sounds = |c: &(usize, usize)| self.now.session.tracks[c.0].sound_at(c.1);
         all.retain(|c| !slow(v) || sounds(c));
         all
     }

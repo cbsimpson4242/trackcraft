@@ -860,10 +860,15 @@ fn a_clip_of_notes_brings_its_notes_curves_and_devices() {
     assert_eq!(track, 0);
     let c = slow.tracks[0].lane.slot(3).unwrap();
     assert!(c.len.abs_diff(old.len * 2) < 4, "{} {}", c.len, old.len);
-    // Not onto audio.
-    let mut audio = with(tone(0.2));
-    assert!(audio.clone().put_clip(&clip, Spot::Slot(0, 0)).is_err());
-    let (track, ..) = audio.put_clip(&clip, Spot::Song(Some(0), 0)).unwrap();
+    // Onto audio, beside which it stays a clip of notes.
+    let audio = with(tone(0.2));
+    let mut slot = audio.clone();
+    assert_eq!(slot.put_clip(&clip, Spot::Slot(0, 3)).unwrap().0, 0);
+    let l = &slot.tracks[0].lane;
+    assert!(l.keys(l.slot(3).unwrap()) && !l.keys(&l.clips[0]));
+    // In the song it brings its instrument on a track of its own.
+    let mut song = audio.clone();
+    let (track, ..) = song.put_clip(&clip, Spot::Song(Some(0), 0)).unwrap();
     assert_eq!(track, 1);
 }
 #[test]

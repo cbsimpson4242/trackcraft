@@ -345,7 +345,13 @@ mod tests {
             }
         }
         a.elastic_tool(1, 1)?;
-        assert_eq!(clip(&a), original);
+        // The notes became audio, which is as it was before any of this.
+        let plain = session::Clip {
+            audio: true,
+            offset: clip(&a).offset,
+            ..original.clone()
+        };
+        assert_eq!(clip(&a), plain);
         while !a.undo.is_empty() {
             a.action(Undo)?;
         }

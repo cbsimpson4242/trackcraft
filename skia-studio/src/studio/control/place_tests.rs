@@ -515,3 +515,31 @@ fn clips_lanes_and_the_session_are_within_reach() -> Result<()> {
     assert!(!h.a.sync.prefs.session);
     Ok(())
 }
+
+/// What a clip holds, and which clips a recording makes.
+#[test]
+fn kinds_of_clips_are_within_reach() -> Result<()> {
+    let mut a = Studio::new(None)?;
+    a.now.session.tracks = vec![session::create("Voice".into(), |w| {
+        (0..96_000).try_for_each(|_| Ok(w.write_sample(0.1)?))
+    })?];
+    (a.now.track, a.now.clip) = (0, 0);
+    a.now.session.use_phrases_everywhere()?;
+    a.tidy();
+    let mut h = Hand::new(a);
+    assert!(h.yes("clip.audio") && h.yes("clip.devices"));
+    let steps = h.a.undo.len();
+    h.put("clip.devices", false);
+    h.put("clip.devices", false);
+    assert!(!h.yes("clip.devices") && h.a.now.session.tracks[0].lane.clips[0].past);
+    assert_eq!(h.a.undo.len(), steps + 1);
+    // Nobody turns audio into notes from outside.
+    let sent = h.on("clip.audio", |r, p, at| r.write(p, at, Default::default(), &false.into()));
+    assert!(sent.is_err() && h.yes("clip.audio") && h.a.undo.len() == steps + 1);
+    assert_eq!(h.num("tracks.1.records"), 0.);
+    h.put("tracks.1.records", 3.);
+    let wanted = h.a.now.session.tracks[0].lane.record.takes;
+    assert_eq!(wanted, session::takes::Wanted::Both);
+    assert_eq!(h.num("tracks.1.records"), 3.);
+    Ok(())
+}

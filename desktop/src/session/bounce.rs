@@ -9,6 +9,7 @@ use super::{
     launcher::{self, Quantum},
     media::Build,
     stemtypes::Type,
+    takes::Place,
     *,
 };
 pub use crate::audio::bounce::{Point, Printed, Spot};
@@ -22,6 +23,9 @@ use crate::audio::{
     trim,
 };
 use std::borrow::Cow;
+
+#[path = "bounce/alone.rs"]
+mod alone;
 
 /// What follows the end of the chosen material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -71,6 +75,8 @@ pub struct Take {
     clips: Vec<usize>,
     slot: Option<usize>,
     range: Option<(u64, u64)>,
+    /// Goes back to its track by itself, see `alone`.
+    alone: bool,
     pub printed: Printed,
 }
 /// The same before it is.
@@ -129,9 +135,12 @@ fn stretches(t: &Track, clips: &[usize]) -> Vec<(u64, u64)> {
     }
     out
 }
-fn heard(t: &Track) -> Vec<usize> {
+/// Clips that a bounce of the whole track in place takes at a point. One that
+/// has been through the devices is no part of what is ahead of them.
+fn heard(t: &Track, point: Point) -> Vec<usize> {
     let clips = t.lane.clips.iter().enumerate();
-    clips.filter(|c| c.1.heard()).map(|c| c.0).collect()
+    let mine = |c: &Clip| c.heard() && !(point == Point::Raw && c.past);
+    clips.filter(|c| mine(c.1)).map(|c| c.0).collect()
 }
 
 impl Session {
@@ -239,17 +248,9 @@ impl Session {
         );
         if let Spot::Track(i) = spot {
             let t = self.tracks.get(i).context("Choose a track")?;
-            let lane = &t.awake().lane;
-            ensure!(
-                t.sequence().is_err() || !lane.hollow() || lane.modular.active(),
-                "The instrument of {} is deactivated. Reactivate it before bouncing it",
-                t.lane.name
-            );
-            ensure!(
-                t.lane.midi.output.is_none() || t.sequence().is_err(),
-                "An instrument outside of the computer plays {}. Record its sound instead",
-                t.lane.name
-            );
+            // Clips of audio beside notes that nobody hears go on as they are.
+            let notes = |c: &Clip| c.heard() && t.keys(c);
+            self.playable(i, t.tape.is_none() || t.lane.all_clips().any(notes))?;
         } else {
             let there = match spot {
                 Spot::Bus(id) => self.routing.bus(id).is_some(),
@@ -258,6 +259,36 @@ impl Session {
             };
             ensure!(there, "Choose a folder with tracks in it");
         }
+        Ok(())
+    }
+    /// Whether the program can hear what a track plays, `notes` if it is about
+    /// clips of those.
+    fn playable(&self, i: usize, notes: bool) -> Result<()> {
+        ensure!(
+            !self.rests(Spot::Track(i)),
+            "{} is deactivated. Reactivate it before bouncing it",
+            self.tracks[i].lane.name
+        );
+        let t = &self.tracks[i];
+        if !notes || t.sequence().is_err() {
+            return Ok(());
+        }
+        let lane = &t.awake().lane;
+        ensure!(
+            !t.lane.mute_keys() || lane.modular.active(),
+            "Nothing plays the notes of {} yet. Choose an instrument first",
+            t.lane.name
+        );
+        ensure!(
+            !lane.hollow() || lane.modular.active(),
+            "The instrument of {} is deactivated. Reactivate it before bouncing it",
+            t.lane.name
+        );
+        ensure!(
+            t.lane.midi.output.is_none(),
+            "An instrument outside of the computer plays {}. Record its sound instead",
+            t.lane.name
+        );
         Ok(())
     }
     /// Whether anything between the clips of a track and this point is at work,
@@ -289,6 +320,11 @@ impl Session {
     }
     fn jobs(&self, order: &Order, inside: bool) -> Result<Vec<Job>> {
         let Order { point, tail, .. } = *order;
+        if inside && order.alone() {
+            let out = self.alone_jobs(order)?;
+            self.wired(&out)?;
+            return Ok(out);
+        }
         let mut out: Vec<Job> = vec![];
         match &order.what {
             What::Clips(clips) => {
@@ -320,6 +356,7 @@ impl Session {
                         spot: Spot::Track(i),
                         point,
                         returns: false,
+                        alone: false,
                         cuts: self.cuts_of(&parts, tail),
                     };
                     out.push(Job::Song(s.into(), vec![(tap, own)]));
@@ -377,6 +414,7 @@ impl Session {
                         spot,
                         point,
                         returns: order.returns && !sound && point == Point::Strip,
+                        alone: false,
                         cuts: self.cuts_of(&[(from, to)], tail),
                     };
                     // With a tail, nothing new may begin behind the range.
@@ -433,6 +471,7 @@ impl Session {
                         spot: Spot::Track(*i),
                         point: *point,
                         returns: false,
+                        alone: false,
                         cuts: vec![],
                     };
                     let names = bounce::hardware(self, self, &[tap])?;
@@ -474,7 +513,7 @@ impl Session {
                 } else if !done.contains(&i) {
                     done.push(i);
                     let lane = &self.tracks[i].lane;
-                    let mut all = stretches(&self.tracks[i], &heard(&self.tracks[i]));
+                    let mut all = stretches(&self.tracks[i], &heard(&self.tracks[i], point));
                     if self.fed(i) {
                         // It may sound anywhere.
                         all = vec![(0, self.end())];
@@ -505,12 +544,14 @@ impl Session {
                             spot: Spot::Track(i),
                             point,
                             returns: false,
+                            alone: false,
                             cuts,
                         };
                         out.push(Job::Song(self.clone().into(), vec![(tap, vec![])]));
                     }
                     for (j, c) in lane.slots.iter().flatten().enumerate() {
-                        if c.as_ref().is_some_and(Clip::heard) {
+                        let skips = |c: &Clip| point == Point::Raw && c.past;
+                        if c.as_ref().is_some_and(|c| c.heard() && !skips(c)) {
                             out.push(Job::Slot(i, j, point, tail));
                         }
                     }
@@ -524,7 +565,7 @@ impl Session {
                         for (tap, _) in &mut taps {
                             let Spot::Track(i) = tap.spot else { continue };
                             let t = &self.tracks[i];
-                            let parts = stretches(t, &heard(t));
+                            let parts = stretches(t, &heard(t, point));
                             tap.cuts = self.cuts_of(&parts, tail);
                         }
                     }
@@ -534,6 +575,14 @@ impl Session {
                 }
                 Job::Slot(i, ..) if kept.contains(&i) => out.push(job),
                 Job::Slot(..) => {}
+            }
+        }
+        if point == Point::Raw {
+            // They stay where they are.
+            for job in &mut out {
+                let Job::Song(s, _) = job else { continue };
+                let all = s.tracks.iter_mut().flat_map(|t| &mut t.lane.clips);
+                all.filter(|c| c.past).for_each(|c| c.silent = true);
             }
         }
         Ok(out)
@@ -847,7 +896,7 @@ impl Session {
             keys.extend(tap.filter(|t| !t.pre && !t.first).map(|t| t.key));
         });
         // Followers and patches that go by the number of a track alone.
-        let loose = crate::audio::aside::all(self).into_iter();
+        let loose = crate::audio::before::all(self).into_iter();
         keys.extend(loose.filter_map(|(t, _)| t.plain()).map(Key::Track));
         let tracks = self.tracks.iter().map(|t| &t.lane.routing.dynamics);
         let buses = self.routing.buses.iter().map(|b| &b.dynamics);
@@ -944,6 +993,7 @@ impl Session {
                             clips,
                             slot: None,
                             range,
+                            alone: tap.alone,
                             printed,
                         });
                     }
@@ -956,7 +1006,9 @@ impl Session {
                     };
                     let seat = (track, slot);
                     let own = self.untrimmed(&[Spot::Track(track)]);
-                    let printed = bounce::take_slot(&own, seat, point, tail, dir, share, progress)?;
+                    let alone = inside && order.alone();
+                    let at = (point, alone);
+                    let printed = bounce::take_slot(&own, seat, at, tail, dir, share, progress)?;
                     out.push(Take {
                         side: self.tracks[track].lane.routing.side,
                         spot: Spot::Track(track),
@@ -965,6 +1017,7 @@ impl Session {
                         clips: vec![],
                         slot: Some(slot),
                         range: None,
+                        alone,
                         printed,
                     });
                 }
@@ -1062,44 +1115,6 @@ impl Session {
         // Cues are for what one listens to now.
         t.lane.routing.cue = false;
         Ok(t)
-    }
-    /// The sound of a clip that notes play live, for tracks that take audio: an
-    /// audio track with the clip in its first slot, and that clip.
-    pub fn lend(
-        &self,
-        from: &Track,
-        c: &Clip,
-        dir: &Path,
-        progress: &Progress,
-    ) -> Result<(Track, Clip)> {
-        let mut s = self.clone();
-        let mut t = from.clone();
-        let mut bank = vec![None; s.scene_count().max(1)];
-        bank[0] = Some(Clip {
-            silent: false,
-            off: false,
-            ..c.clone()
-        });
-        t.lane.slots = Some(bank);
-        t.lane.clips = vec![Clip::blank()];
-        (t.lane.folder, t.lane.mute, t.lane.solo) = (0, false, false);
-        t.lane.routing = Default::default();
-        s.tracks = vec![t];
-        s.folders.clear();
-        s.routing.buses.clear();
-        let order = Order {
-            what: What::Slots(vec![(0, 0)]),
-            point: Point::Raw,
-            tail: Tail::None,
-            returns: false,
-        };
-        let takes = s.print(&order, false, dir, progress)?;
-        let takes: Vec<&Take> = takes.iter().collect();
-        let mut t = s.printed_track(Spot::Track(0), &takes, Source::Keep)?;
-        t.lane.name = from.lane.name.clone();
-        let mut new = t.lane.slot(0).context("Nothing was bounced")?.clone();
-        (new.silent, new.off) = (c.silent, c.off);
-        Ok((t, new))
     }
     /// Put a recording of the master on a new track at the end, silent so that
     /// it is not heard on top of what it is of. Markers show where frames are
@@ -1311,6 +1326,12 @@ impl Session {
     /// Put rendered audio in the place of what it was made of, and switch off
     /// what it has been through. The older state of the project has all of it.
     pub fn in_place(&mut self, takes: &[Take]) -> Result<()> {
+        self.take_place(takes, false).map(|_| ())
+    }
+    /// The same, and where the new clips are if they came back by themselves.
+    /// With `keep` the clips that those were made of stay, switched off.
+    pub fn take_place(&mut self, takes: &[Take], keep: bool) -> Result<Vec<(usize, Place)>> {
+        let mut made = vec![];
         let mut tracks = vec![];
         for take in takes {
             let Spot::Track(i) = take.spot else {
@@ -1324,7 +1345,13 @@ impl Session {
         let end = self.end();
         for i in tracks {
             let own: Vec<&Take> = takes.iter().filter(|t| t.spot == Spot::Track(i)).collect();
-            self.replace(i, &own)?;
+            match own[0].alone {
+                true => {
+                    let places = self.put_alone(i, &own, keep)?;
+                    made.extend(places.into_iter().map(|p| (i, p)));
+                }
+                false => self.replace(i, &own)?,
+            }
         }
         // What rings on past the end is part of the song from here on.
         if let Some(name) = (self.end() > end).then(|| modulation::spans(self)).flatten() {
@@ -1333,12 +1360,15 @@ impl Session {
                  Bounce it without a tail, or to a file"
             );
         }
-        Ok(())
+        Ok(made)
     }
     fn replace(&mut self, i: usize, own: &[&Take]) -> Result<()> {
         let point = own[0].point;
         let all = self.works(i, point);
-        let t = self.tracks.get(i).context("Choose a track")?;
+        let bpm = self.pace();
+        let t = self.tracks.get_mut(i).context("Choose a track")?;
+        t.pour(bpm)?;
+        let t = &self.tracks[i];
         let l = &t.lane;
         let count: u64 = own
             .iter()
@@ -1348,7 +1378,7 @@ impl Session {
         // Audio that clips still play stays where it is.
         let mut keep = t.media.frames;
         if keep + count > MAX_MEDIA {
-            let kept = |c: &&Clip| !c.heard() || !all;
+            let kept = |c: &&Clip| !c.heard() || !all || point == Point::Raw && c.past;
             let slots = l.slots.iter().flatten().flatten();
             let used = l.clips.iter().chain(slots).filter(kept).map(elastic::used);
             keep = used.max().unwrap_or(0);
@@ -1370,40 +1400,12 @@ impl Session {
             for print in &take.printed.prints {
                 let offset = build.frames();
                 attach(&mut build, &take.printed, print)?;
-                let mut c = Clip {
-                    start: print.from,
-                    offset,
-                    len: print.len(),
-                    ..Clip::default()
-                };
+                let mut c = self.printed_clip(i, take, print, offset)?;
+                c.curves.retain(|x| left(&x.param));
                 if let Some(slot) = take.slot {
-                    let old = &*l.launched(slot).context("This slot is empty")?;
-                    c.start = old.start;
-                    let place = |at: u64| offset + (at - old.offset).min(c.len - 1);
-                    c.curves = automation::remap(old, place);
-                    launch_like(&mut c, old);
-                    c.curves.retain(|x| left(&x.param));
                     slots.push((slot, c));
                     continue;
                 }
-                let inside = |x: &&Clip| x.heard() && x.start >= c.start && x.start < c.end();
-                let mut old = l.clips.iter().filter(inside);
-                if let (Some(x), None) = (old.next(), old.next()) {
-                    if x.start == c.start + print.lead {
-                        launch_like(&mut c, x);
-                        if print.lead > 0 {
-                            // What came before it is no part of the loop, nor of
-                            // where it begins.
-                            let (a, b) = x.loop_range();
-                            c.set_cue(|q| {
-                                (q.loop_start, q.loop_len) = (a + print.lead, b - a);
-                                q.entry += print.lead;
-                            });
-                        }
-                    }
-                }
-                c.curves = automation::gathered(self, i, (c.start, c.end()), offset);
-                c.curves.retain(|x| left(&x.param));
                 clips.push(c);
             }
         }
@@ -1413,7 +1415,7 @@ impl Session {
             let whole = own
                 .iter()
                 .any(|t| t.slot.is_none() && t.clips.is_empty() && t.range.is_none());
-            c.heard() && (all || chosen || whole)
+            c.heard() && (all || chosen || whole) && !(point == Point::Raw && c.past)
         };
         let range = own.iter().find_map(|t| t.range).filter(|_| !all);
         // Notes along a changing tempo have their audio at one tempo. Only
@@ -1423,7 +1425,7 @@ impl Session {
             if gone(j, c) || c.is_blank() {
                 continue;
             }
-            if let Some(bpm) = bpm {
+            if let Some(bpm) = bpm.filter(|_| !c.audio) {
                 // It has to be audio as well now, every round of it.
                 clips.extend(t.written_out(&c.loose(bpm, l.swing)));
                 continue;
@@ -1443,6 +1445,7 @@ impl Session {
         let notes = bpm.is_some();
         t.lane.has_appended_audio = true;
         t.lane.clips = clips;
+        t.lane.all_clips_mut().for_each(|c| c.audio = false);
         t.lane.settle_clips();
         for (slot, c) in slots {
             self.put_slot(i, slot, Some(c))?;

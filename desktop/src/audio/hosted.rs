@@ -7,7 +7,7 @@
 //! same way that side-chains take, and everything else waits for it. So the
 //! tracks of a block can still be worked out in any order.
 use super::{
-    aside::Asides,
+    before::Asides,
     automation::{Line, Param, Visit},
     notes::Notes,
     plugins::{live, long::Long, Host, Midi, Wanted},

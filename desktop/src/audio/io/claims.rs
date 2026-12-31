@@ -193,7 +193,7 @@ pub fn inputs(s: &Session) -> Vec<Claim> {
             _ => continue,
         };
         // The first pair is only what a new track starts with.
-        if !t.takes_notes() && t.lane.record.input != Input::default() {
+        if t.lane.records(session::mixed::Kind::Audio) && t.lane.record.input != Input::default() {
             all.push(Claim {
                 jack,
                 who: Who::Track(i),

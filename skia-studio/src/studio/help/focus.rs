@@ -731,7 +731,7 @@ impl Studio {
             }
             F::Sound => Place::topic("page.devices"),
             F::Ear(_) | F::Listener(_) => Place::topic("guide.listening"),
-            F::Input | F::Output | F::Source | F::Heard | F::Monitor => {
+            F::Input | F::Output | F::Source | F::Kind | F::Heard | F::Monitor => {
                 Place::topic("panel.track-ports")
             }
             _ => panel,

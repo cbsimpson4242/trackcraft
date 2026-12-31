@@ -709,6 +709,27 @@ fn the_arrangement_tells_tracks_clips_and_folders() {
     assert!(s.thing(&f.path).is("collapsed"));
 }
 
+/// On a track with both kinds of clips each says which it is, and on any other
+/// nobody has to hear it.
+#[test]
+fn clips_of_a_mixed_track_say_what_they_hold() {
+    let mut a = song();
+    a.now.session.tracks = vec![session::create("Voice".into(), |w| {
+        (0..96_000).try_for_each(|_| Ok(w.write_sample(0.1)?))
+    })
+    .unwrap()];
+    (a.now.track, a.now.clip) = (0, 0);
+    a.tidy();
+    assert!(!a.clip_name(0, 0).contains("audio"), "{}", a.clip_name(0, 0));
+    a.cursor = 192_000;
+    a.clip_draw(&[0], 192_000, 288_000).unwrap();
+    let t = &a.now.session.tracks[0];
+    assert!(t.lane.mixed());
+    for (j, c) in t.lane.clips.iter().enumerate() {
+        let word = if t.keys(c) { ", notes, " } else { ", audio, " };
+        assert!(a.clip_name(0, j).contains(word), "{}", a.clip_name(0, j));
+    }
+}
 #[test]
 fn the_piano_roll_tells_the_note_and_the_cursor() {
     let mut s = stage();

@@ -62,36 +62,36 @@ impl Studio {
         let g = "Track";
         let i = self.now.track;
         let t = self.now.session.tracks.get(i);
-        let keys = t.is_some_and(Track::takes_notes);
+        let of = |k| t.is_some_and(|t| t.lane.records(k));
         let armed = self.live.armed(i);
         let mut all = vec![
             tool(g, "More settings", "Open", false),
             tool(g, "Armed", if armed { "On" } else { "Off" }, armed),
             tool(g, "Records", self.source_name(i), false),
         ];
-        all.push(if keys {
+        let kinds = t.is_some_and(|t| t.lane.record.takes != Default::default());
+        all.push(tool(g, "Kind", self.kinds_name(i), kinds));
+        if of(Holds::Notes) {
             let c = t.and_then(|t| t.lane.midi.input.channel);
             let text = c.map_or("All".into(), |c| (c + 1).to_string());
-            tool(g, "Channel", text, c.is_some())
-        } else {
+            all.push(tool(g, "Channel", text, c.is_some()));
+        }
+        if !of(Holds::Notes) || of(Holds::Audio) {
             let m = t.map_or(Monitor::Auto, |t| t.lane.record.monitor);
-            tool(g, "Heard", m.name(), m == Monitor::On)
-        });
+            all.push(tool(g, "Heard", m.name(), m == Monitor::On));
+        }
         all
     }
     pub(in crate::studio) fn track_record_tool(&mut self, k: usize, d: i32) -> Result<()> {
         let i = self.now.track;
-        let keys = self
-            .now
-            .session
-            .tracks
-            .get(i)
-            .is_some_and(Track::takes_notes);
+        let t = self.now.session.tracks.get(i);
+        let notes = t.is_some_and(|t| t.lane.records(Holds::Notes));
         match k {
             0 => self.open_recording(),
             1 => self.arm_chosen(),
             2 => self.source_step(i, d),
-            _ if keys => self.channel_step(i, d),
+            3 => self.kinds_step(i, d),
+            4 if notes => self.channel_step(i, d),
             _ => self.monitor_step(i, d),
         }
     }

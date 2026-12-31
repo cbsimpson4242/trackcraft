@@ -17,6 +17,7 @@ use crate::{
 use std::io::Cursor;
 
 mod clips;
+mod mixed;
 mod curves;
 #[path = "tests/nest.rs"]
 mod nest;

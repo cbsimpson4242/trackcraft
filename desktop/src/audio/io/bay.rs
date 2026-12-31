@@ -256,7 +256,7 @@ pub fn spots(s: &Session) -> Vec<Spot> {
     for (i, t) in tracks.filter(|(_, t)| !t.lane.rest.track) {
         chains(&t.lane, &mut |way, l| {
             gauges(&mut all, Owner::Track(i), way, &l.modulation);
-            keys(&mut all, (Owner::Track(i), way), &l.sound, aside::chain(l));
+            keys(&mut all, (Owner::Track(i), way), &l.sound, before::chain(l));
         });
     }
     nodes(s, &mut |owner, way, n, jack| {
@@ -276,12 +276,12 @@ pub fn spots(s: &Session) -> Vec<Spot> {
     for b in buses {
         gauges(&mut all, Owner::Bus(b.id), Way::default(), &b.modulation);
         let own = (Owner::Bus(b.id), Way::default());
-        keys(&mut all, own, &b.effects, aside::list(&b.modulation));
+        keys(&mut all, own, &b.effects, before::list(&b.modulation));
     }
     let master = &s.routing.master.modulation;
     gauges(&mut all, Owner::PROJECT, Way::default(), master);
     let own = (Owner::PROJECT, Way::default());
-    keys(&mut all, own, &Default::default(), aside::list(master));
+    keys(&mut all, own, &Default::default(), before::list(master));
     all
 }
 /// What the user calls a track or a bus.

@@ -7,7 +7,7 @@
 //! into the rack itself, and an input of the audio device.
 use super::{link::KeyRing, *};
 use crate::audio::{
-    aside::Inlet,
+    before::Inlet,
     automation::Owner,
     io::{bay::Bay, Jack},
     plugins::Tap as Ear,

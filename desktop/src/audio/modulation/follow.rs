@@ -4,7 +4,7 @@
 //! into blocks therefore makes no difference, and nobody waits for anybody.
 use super::sift::Sift;
 use crate::audio::{
-    aside::{Heard, Inlet},
+    before::{Heard, Inlet},
     io::Jack,
     BLOCK,
 };

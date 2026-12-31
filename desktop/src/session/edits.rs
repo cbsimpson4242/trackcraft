@@ -5,6 +5,7 @@ use super::{
     onsets::analyze,
     sequence::{instrument_track, MAX_KIT, SEAM},
     stretch::Progress,
+    takes::Place,
     *,
 };
 use crate::audio::{
@@ -60,7 +61,6 @@ impl Track {
 impl Session {
     /// Render both sides independently. The original media remains intact for undo.
     pub fn warp(&mut self, track: usize, index: usize, from: u64, to: u64) -> Result<()> {
-        self.flat(track)?;
         let mut next = self.clone();
         let t = next.tracks.get_mut(track).context("Select a track")?;
         let c = t.lane.clips.get(index).context("Select a clip")?.clone();
@@ -141,7 +141,7 @@ impl Session {
                     .iter()
                     .enumerate()
                     .filter(|(_, n)| {
-                        n.start > c.start && n.start + 1 < c.end() && n.end() >= c.end()
+                        n.audio == c.audio && n.start > c.start && n.start + 1 < c.end() && n.end() >= c.end()
                     })
                     .min_by_key(|(_, n)| n.start)
                     .context("Overlap the end with a later clip on this lane")?;
@@ -228,7 +228,7 @@ fn event_cuts(t: &Track, c: &Clip, cut: Cut, progress: &Progress) -> Result<Vec<
 pub struct Printed {
     track: usize,
     base: Vec<Clip>,
-    from: Arc<Media>,
+    from: Track,
     media: Arc<Media>,
     clips: Vec<Clip>,
     /// The new clip.
@@ -248,6 +248,9 @@ impl Session {
         cut: Cut,
         progress: &Progress,
     ) -> Result<Vec<u64>> {
+        if let Some((s, Place::Clip(clip))) = self.aside(track, Place::Clip(clip))? {
+            return s.cuts(track, clip, cut, progress);
+        }
         let (t, c) = self.clip(track, clip)?;
         if cut == Cut::Onsets {
             // They are looked for in the stored audio.
@@ -429,6 +432,9 @@ impl Session {
     }
     /// A wavetable from what a clip sounds like, and the pitch it was cut at.
     pub fn clip_waves(&self, track: usize, clip: usize, count: usize) -> Result<(Own, f64)> {
+        if let Some((s, Place::Clip(clip))) = self.aside(track, Place::Clip(clip))? {
+            return s.clip_waves(track, clip, count);
+        }
         self.written(track)?;
         let t = self.tracks.get(track).context("Select a clip")?;
         let c = self.marked(track, clip)?;
@@ -495,6 +501,9 @@ impl Session {
     /// What a clip sounds like, where it is cut, and notes that play the parts
     /// one after the other.
     fn slices(&self, track: usize, clip: usize, cuts: &[u64]) -> Result<Slices> {
+        if let Some((s, Place::Clip(clip))) = self.aside(track, Place::Clip(clip))? {
+            return s.slices(track, clip, cuts);
+        }
         self.flat(track)?;
         let (t, c) = self.clip(track, clip)?;
         ensure!(!c.silent, "Select a clip that is not silenced");
@@ -581,6 +590,9 @@ impl Session {
         target: f64,
         progress: &Progress,
     ) -> Result<f32> {
+        if let Some((s, Place::Clip(clip))) = self.aside(track, Place::Clip(clip))? {
+            return s.normal_gain(track, clip, loudness, target, progress);
+        }
         self.flat(track)?;
         let (t, _) = self.clip(track, clip)?;
         let heard = self.spelled(t);
@@ -598,33 +610,54 @@ impl Session {
         progress: &Progress,
     ) -> Result<Printed> {
         let t = self.tracks.get(track).context("Select a track")?;
-        self.flat(track)?;
-        let heard = self.spelled(t);
         ensure!(from < to && to <= MAX_FRAMES, "Select a range");
-        let inside = heard.lane.clips.iter().filter_map(|c| c.slice(from, to));
-        let inside: Vec<Clip> = inside.collect();
-        ensure!(!inside.is_empty(), "No clips in this range");
+        let part = |t: &Track| -> Vec<Clip> {
+            let heard = self.spelled(t);
+            let inside = heard.lane.clips.iter().filter_map(|c| c.slice(from, to));
+            inside.collect()
+        };
+        // Notes first, as the audio beside them joins in behind the instrument.
+        let halves: Vec<Track> = match t.takes_notes() {
+            true => {
+                let half = |kind| t.half(kind, self.pace());
+                mixed::Kind::ALL.into_iter().map(half).collect::<Result<_>>()?
+            }
+            false => vec![t.clone()],
+        };
+        let mut heard = vec![];
+        for h in &halves {
+            let mut own = part(h);
+            own.retain(|c| !c.is_blank());
+            if !own.is_empty() {
+                if h.takes_notes() {
+                    self.flat(track)?;
+                }
+                heard.push((own, h.media.reader()?));
+            }
+        }
+        ensure!(!heard.is_empty(), "No clips in this range");
         let plays = |c: &Clip, e: &Clip| e.start < c.offset + c.len && c.offset < e.end();
         let carries = |c: &Clip| c.carrying().iter().any(|e| !e.carry().is_empty() && plays(c, e));
-        ensure!(!inside.iter().any(carries), "{}", carried::STUCK);
+        let mut inside = heard.iter().flat_map(|h| &h.0);
+        ensure!(!inside.any(carries), "{}", carried::STUCK);
+        // One clip goes one way through the channel.
+        let mut past = heard.iter().flat_map(|h| &h.0).map(|c| c.past);
+        let first = past.next().unwrap_or_default();
+        ensure!(
+            past.all(|p| p == first),
+            "Some of these clips go through the devices of the track and others do not. Join each sort by itself, or bounce them in place"
+        );
         let len = to - from;
-        let mut keep = t.media.frames;
+        // The audio of the track, behind which it goes.
+        let sound = halves.last().unwrap_or(t);
+        let mut keep = if t.sounds().is_some() { sound.media.frames } else { 0 };
         if keep + len > MAX_MEDIA {
             // Give up what no clip plays any more.
-            let slots = t.lane.slots.iter().flatten().flatten();
-            keep = t
-                .lane
-                .clips
-                .iter()
-                .chain(slots)
-                .map(used)
-                .max()
-                .unwrap_or(0);
+            keep = sound.lane.all_clips().map(used).max().unwrap_or(0);
         }
         ensure!(keep + len <= MAX_MEDIA, media::LONG);
-        let mut out = media::Build::new(&t.media, keep);
+        let mut out = media::Build::new(&sound.media, keep);
         let slot = out.reserve(len)?;
-        let mut media = t.media.reader()?;
         let mut block = vec![0f32; 1 << 15];
         let mut scratch = block.clone();
         progress.begin(len);
@@ -633,11 +666,13 @@ impl Session {
             let block = &mut block[..n as usize * 2];
             block.fill(0.);
             let (a, b) = (from + at, from + at + n);
-            for c in &inside {
-                let (p, q) = (a.max(c.start), b.min(c.end()));
-                if p < q {
-                    let part = &mut block[(p - a) as usize * 2..(q - a) as usize * 2];
-                    c.mix(&mut media, c.offset + p - c.start, part, &mut scratch)?;
+            for (own, media) in &mut heard {
+                for c in own.iter() {
+                    let (p, q) = (a.max(c.start), b.min(c.end()));
+                    if p < q {
+                        let part = &mut block[(p - a) as usize * 2..(q - a) as usize * 2];
+                        c.mix(media, c.offset + p - c.start, part, &mut scratch)?;
+                    }
                 }
             }
             slot.write(at, block)?;
@@ -647,6 +682,8 @@ impl Session {
             start: from,
             offset: keep,
             len,
+            audio: t.takes_notes(),
+            past: first,
             curves: automation::gathered(self, track, (from, to), keep),
             ..Clip::default()
         };
@@ -661,7 +698,7 @@ impl Session {
         Ok(Printed {
             track,
             base: t.lane.clips.clone(),
-            from: t.media.clone(),
+            from: t.clone(),
             media: Arc::new(out.finish()?),
             clips,
             clip,
@@ -670,10 +707,14 @@ impl Session {
     pub fn place(&mut self, printed: Printed) -> Result<()> {
         let t = self.tracks.get_mut(printed.track);
         let t = t
-            .filter(|t| t.lane.clips == printed.base && Arc::ptr_eq(&t.media, &printed.from))
+            .filter(|t| t.lane.clips == printed.base && t.same_audio(&printed.from))
             .context("The track changed meanwhile. Repeat the edit")?;
-        t.media = printed.media;
         t.lane.clips = printed.clips;
+        if t.takes_notes() {
+            t.tape = Some(printed.media);
+            return t.tidy_phrases();
+        }
+        t.media = printed.media;
         t.lane.has_appended_audio = true;
         Ok(())
     }
@@ -705,6 +746,10 @@ impl Session {
         use std::time::{Duration, Instant};
         self.flat(track)?;
         let t = self.tracks.get_mut(track).context("Select a lane")?;
+        ensure!(
+            t.tape.is_none(),
+            "This prints a whole track. Bounce the clips of notes on it first"
+        );
         for name in [library, label] {
             ensure!(
                 !name.is_empty()

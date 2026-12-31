@@ -3305,7 +3305,7 @@ impl Studio {
                 let len = c.len.min(most);
                 let pcm = match c.reel {
                     Some(_) => t.sample(clip)?.samples(0, len)?,
-                    None => t.media.samples(c.offset, len)?,
+                    None => t.media_of(c).samples(c.offset, len)?,
                 };
                 let sample = Sample::new(&pcm, RATE)?;
                 let seconds = sample.seconds();

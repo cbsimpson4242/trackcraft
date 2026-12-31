@@ -532,3 +532,65 @@ fn newer_pages_fit_every_layout_with_and_without_the_inspector() -> Result<()> {
     }
     Ok(())
 }
+/// Every clip looks like what it holds, whatever else is on its track, and
+/// one that is switched off does not hide the one that plays in its place.
+#[test]
+fn notes_and_audio_on_one_track_are_drawn_as_what_they_are() -> Result<()> {
+    let size = (1440, 900);
+    let mut a = Studio::new(None)?;
+    // Bar 6 is free on the track with notes.
+    let mut all = a.now.session.tracks[1].lane.clips.iter();
+    let from = all.position(|c| c.start == 4 * 96_000);
+    let from = from.context("nothing to move")?;
+    a.carry_clips(&[(1, from)], 96_000, |_| Some(0), None)?;
+    let t = &a.now.session.tracks[0];
+    let find = |keys: bool| {
+        let mut all = t.lane.clips.iter().enumerate();
+        all.find(|(_, c)| t.keys(c) == keys).map(|(k, _)| k)
+    };
+    let (audio, notes) = (find(false), find(true));
+    let (audio, notes) = (audio.context("no audio")?, notes.context("no notes")?);
+    let end = a.now.session.end();
+    (a.start, a.span) = (0, end);
+    let b = look(&mut a, size);
+    let hit = |a: &Studio, k: usize| {
+        let mut all = a.hits.iter().filter(|h| h.action == Action::Clip(0, k));
+        all.next().copied().context("not in the picture")
+    };
+    // The line in the middle of a wave is there from end to end. Behind notes
+    // it is faint.
+    let bright = |h: Hit| {
+        let y = h.y + 19. + (h.h - 22.) / 2.;
+        let row = (h.x as i32 + 12..(h.x + h.w) as i32 - 12).map(|x| at(&b, x as f32, y));
+        let mut all: Vec<u32> = row
+            .map(|c| c.r() as u32 + c.g() as u32 + c.b() as u32)
+            .collect();
+        all.sort_unstable();
+        all[all.len() / 2]
+    };
+    let (one, two) = (bright(hit(&a, audio)?), bright(hit(&a, notes)?));
+    assert!(one > two * 3 / 2, "audio {one}, notes {two}");
+
+    let old = a.now.session.tracks[0].lane.clips[audio].clone();
+    let off = session::Clip { off: true, ..old };
+    a.now.session.tracks[0].lane.clips.push(off);
+    let last = a.now.session.tracks[0].lane.clips.len() - 1;
+    let top = |a: &mut Studio| -> Result<Action> {
+        look(a, size);
+        let h = hit(a, audio)?;
+        let (x, y) = (h.x + h.w / 2., h.y + h.h / 2.);
+        let over = a.hits.iter().rev().filter(|h| {
+            let clip = matches!(h.action, Action::Clip(..));
+            clip && x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h
+        });
+        over.map(|h| h.action).next().context("nothing there")
+    };
+    (a.now.track, a.now.clip) = (0, audio);
+    assert_eq!(top(&mut a)?, Action::Clip(0, audio));
+    a.step_clip(1)?;
+    assert_eq!(a.now.clip, last);
+    assert_eq!(top(&mut a)?, Action::Clip(0, last));
+    a.step_clip(-1)?;
+    assert_eq!(top(&mut a)?, Action::Clip(0, audio));
+    Ok(())
+}

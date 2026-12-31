@@ -238,7 +238,10 @@ fn a_side_input_is_heard_in_the_place_of_its_plugin() -> Result<()> {
             }
             let on = match plugin.instrument() {
                 true => {
-                    s.tracks.push(notes(&[(0, 60, 1, 1)])?);
+                    // The audio of its track is not what is listened to.
+                    let audio = s.tracks[0].clone();
+                    let keys = notes(&[(0, 60, 1, 1)])?;
+                    s.tracks.push(crate::audio::mixed_tests::joined(keys, audio)?);
                     s.tracks[0].lane.routing.output = routing::Output::Off;
                     3
                 }

@@ -168,7 +168,7 @@ impl Context {
         match self {
             Self::Global => "Not available now",
             Self::Notes | Self::NoteTools | Self::NoteSteps => {
-                "Open Notes on a track with an instrument first"
+                "Open Notes on a clip of notes first"
             }
             Self::Launcher => "Open the clip launcher first",
             Self::Curve => "Open the automation page first",
@@ -3030,9 +3030,10 @@ impl Studio {
             (Sheet::Modulators, ..) => return self.sway_missing(group, label),
             (Sheet::Takes, "Track", "Channel" | "Heard") => {
                 let t = self.now.session.tracks.get(self.now.track)?;
-                return match (label, t.takes_notes()) {
-                    ("Channel", false) => Some("Only tracks of notes record a MIDI channel"),
-                    ("Heard", true) => Some("Notes are heard through MIDI cue on F4"),
+                let [notes, audio] = session::mixed::Kind::ALL.map(|k| t.lane.records(k));
+                return match label {
+                    "Channel" if !notes => Some("This track records audio. Choose notes under Kind"),
+                    "Heard" if !audio => Some("Notes are heard through MIDI cue on F4"),
                     _ => None,
                 };
             }

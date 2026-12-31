@@ -1722,7 +1722,7 @@ impl Studio {
         self.now.track = w.track;
         let label = format!("Insert {}", plugin.name());
         let placed = self.hosted.placed;
-        self.nest_change(&label, |t, _| {
+        self.nest_change(&label, |t, around| {
             if let Some(seat) = same {
                 // Another one from the same file.
                 let mut plugin = Some(plugin);
@@ -1737,7 +1737,8 @@ impl Studio {
             if let Some(seat) = old {
                 super::nest::edits::remove(t, seat.way, seat_item(seat))?;
             }
-            t.put_plugin(w.way, w.item, w.to, plugin).map(Some)
+            t.put_plugin(w.way, w.item, w.to, plugin, around.pace())
+                .map(Some)
         })?;
         self.hosted.placed = Some(uid);
         self.hosted.uid = uid;

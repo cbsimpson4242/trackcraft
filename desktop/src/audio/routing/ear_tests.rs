@@ -131,6 +131,39 @@ fn a_key_is_taken_ahead_of_a_fader_and_of_devices() -> Result<()> {
     }
     Ok(())
 }
+/// Clips of audio on a track that takes notes as well are heard like those of a
+/// track without. One that has been through the devices comes in behind them.
+#[test]
+fn a_key_from_a_track_of_both_kinds_has_its_audio_in_place() -> Result<()> {
+    use crate::session::mixed::Kind as Holds;
+    let mut s = two()?;
+    let own = press_by(from(Key::Track(1)), -40.);
+    put(&mut s.tracks[0].lane.sound, own);
+    s.tracks[1].lane.sound = sound(Kind::Tool, &[("Gain", -20.)]);
+    let mut both = s.clone();
+    let bpm = both.pace();
+    both.tracks[1].make_room(Holds::Notes, bpm)?;
+    assert!(both.tracks[1].takes_notes());
+    let mut past = both.clone();
+    for c in past.tracks[1].lane.clips.iter_mut().filter(|c| c.audio) {
+        c.past = true;
+    }
+    for (pre, first) in [(false, false), (true, false), (false, true)] {
+        for s in [&mut s, &mut both, &mut past] {
+            let tap = s.tracks[0].lane.sound.modules[0].tap.as_mut();
+            let tap = tap.unwrap();
+            (tap.pre, tap.first) = (pre, first);
+        }
+        let want = render(&s)?;
+        same(&render(&both)?, &want);
+        let got = down(&render(&past)?, 2_450);
+        match first {
+            true => assert!(got.abs() < 0.1, "{got}"),
+            false => assert!(got < down(&want, 2_450) - 10., "{got}"),
+        }
+    }
+    Ok(())
+}
 #[test]
 fn the_sound_of_the_chain_is_a_key_wherever_the_device_stands() -> Result<()> {
     // Behind a gain of 40 dB down, only the sound ahead of it is loud.

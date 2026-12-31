@@ -14,7 +14,7 @@
 //! silences what is not needed to hear the soloed channels, but never a key.
 #![allow(dead_code)] // Classic loads and plays routings but has no editor.
 use super::{
-    aside::{self, Heard},
+    before::{self, Heard},
     automation::{self, follow, Curve, Line, Owner, Param, Visit, SOFT, TICK},
     load::Costs,
     master,
@@ -1098,7 +1098,7 @@ impl Router {
             .collect();
         let strips = |l: &Vec<Line>| l.iter().any(|l| l.param.strip());
         // Those who hear the block before have no say in the order.
-        let loose = aside::all(s);
+        let loose = before::all(s);
         if !always
             && s.routing.buses.is_empty()
             && !channels.iter().any(|c| c.safe || c.side.is_some())

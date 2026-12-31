@@ -6,7 +6,7 @@
 //! stays so for those without a source of their own.
 use super::{
     super::{
-        aside::{Heard, Inlet},
+        before::{Heard, Inlet},
         plugins::Tap as Ear,
         routing::Key,
         BLOCK,

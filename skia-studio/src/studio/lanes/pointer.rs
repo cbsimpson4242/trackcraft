@@ -668,9 +668,11 @@ impl Studio {
     fn strand_draft(&mut self, mut edits: Edits) {
         let held = self.arrange.strands.held.as_ref();
         let new = held.is_some_and(|h| h.new);
-        // Blocks have to begin from what they were before the drag.
-        let from = held.map(|h| h.base.session.clone());
+        // Blocks have to begin from what they were before the drag. Only then is
+        // the project copied, since this runs with every step of the pointer.
+        let from = held.map(|h| &h.base.session);
         let from = from.filter(|s| edits.iter().any(|e| s.held(e.0, &e.1).is_some()));
+        let from = from.cloned();
         for (owner, param, points) in &mut edits {
             self.strand_fit(*owner, param, points);
             if *param == Param::Tempo {

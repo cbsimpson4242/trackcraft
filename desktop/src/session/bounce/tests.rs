@@ -279,14 +279,13 @@ fn single_clips_and_ranges_leave_the_rest_alone() -> Result<()> {
     assert_eq!((l.clips[1].start, l.clips[1].len), (30_000, 15_000));
     assert!(l.clips[1].fade_in.is_none());
     near(&render(&new)?, &was, 1e-6, "one clip");
-    // Through the devices, all clips of the track have to go along.
+    // Through the devices as well. The new clip skips them from now on, and
+    // the others still go through.
     let one = order(What::Clips(vec![(0, 1)]), Point::Devices, Tail::Silent);
-    near(
-        &render(&inside(&s, &one)?)?,
-        &was,
-        1e-5,
-        "one clip and devices",
-    );
+    let new = inside(&s, &one)?;
+    let l = &new.tracks[0].lane;
+    assert!(l.clips.len() == 3 && l.clips[1].past && l.sound == s.tracks[0].lane.sound);
+    near(&render(&new)?, &was, 1e-5, "one clip and devices");
     // Clips on a new track, and the source silent there.
     let two = order(What::Clips(vec![(0, 0), (0, 2)]), Point::Raw, Tail::None);
     let new = beside(&s, &two)?;
@@ -361,7 +360,10 @@ fn slots_keep_their_loop_and_how_they_are_launched() -> Result<()> {
         let (a, b) = c.loop_range();
         assert_eq!((b - a, c.cue().looped), (len, true));
         assert_eq!((&*c.cue().name, c.cue().color), ("Riff", 3));
-        assert!(t.sequence().is_err(), "the clips went along");
+        assert!(c.audio && c.past && t.sequence().is_ok(), "the clips went along");
+        let place = |c: &Clip| (c.start, c.offset, c.len, c.audio);
+        let of = |t: &Track| t.lane.clips.iter().map(place).collect::<Vec<_>>();
+        assert_eq!(of(t), of(&s.phrased()?.tracks[1]));
         near(&render(&new)?, &render(&s)?, 1e-5, "arrangement");
         let new = beside(&s, &o)?;
         assert!(new.tracks[1].lane.slot(0).is_some() && new.tracks[2].lane.slot(0).is_some());
@@ -370,15 +372,12 @@ fn slots_keep_their_loop_and_how_they_are_launched() -> Result<()> {
             "Riff"
         );
     }
-    // A clip that notes play live, for a track that takes audio.
-    let (t, c) = s.lend(
-        &s.tracks[1].clone(),
-        s.tracks[1].lane.slot(0).context("slot")?,
-        Path::new("."),
-        &Progress::default(),
-    )?;
-    s.paste_slot(&t, &c, 0, 1)?;
-    assert!(s.tracks[0].lane.slot(1).is_some());
+    // On a track of audio it stays what it is.
+    let from = s.tracks[1].clone();
+    let c = from.lane.slot(0).context("slot")?;
+    s.paste_slot(&from, c, 0, 1)?;
+    let l = &s.tracks[0].lane;
+    assert!(l.slot(1).is_some_and(|c| l.keys(c)));
     Ok(())
 }
 #[test]
@@ -1203,3 +1202,6 @@ fn a_tail_does_not_make_the_song_longer_for_who_follows_it() -> Result<()> {
     inside(&s, &lead(Tail::Silent))?;
     Ok(())
 }
+
+#[path = "alone_tests.rs"]
+mod alone_tests;
