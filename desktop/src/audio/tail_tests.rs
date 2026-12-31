@@ -68,6 +68,10 @@ mod below {
         static LEARNS: Cell<bool> = const { Cell::new(false) };
         static NUMBERS: Cell<[u32; KEPT]> = const { Cell::new([0; KEPT]) };
         static PLACES: Cell<[u64; KEPT]> = const { Cell::new([0; KEPT]) };
+        /// The last one that was found: its instruction, how far that is from
+        /// `stopped`, and what is in the registers that it names.
+        static LAST: Cell<([u8; 12], i64, [[u32; 4]; 2])> =
+            const { Cell::new(([0; 12], 0, [[0; 4]; 2])) };
     }
 
     type Handler = unsafe extern "C" fn(i32, *mut c_void, *mut u8);
@@ -173,8 +177,21 @@ mod below {
             } else {
                 // One is enough, the rest may run.
                 FOUND.set(true);
+                let mut held = [[0; 4]; 2];
+                for (to, r) in held.iter_mut().zip(named(place as *const u8)) {
+                    if let Some(r) = r {
+                        to.copy_from_slice(&floats[r * 4..r * 4 + 4]);
+                    }
+                }
+                let far = (place as i64).wrapping_sub(stopped as *const () as i64);
+                LAST.set((*(place as *const [u8; 12]), far, held));
             }
         }
+    }
+    /// Where the last of them was, for whoever looks for it.
+    pub fn last() -> String {
+        let (code, far, held) = LAST.get();
+        format!("{code:02x?} at {far:#x} with {held:08x?}")
     }
     /// Remembers what is there from the start, in place of what was before.
     pub fn learn(work: impl FnOnce()) {
@@ -260,6 +277,9 @@ mod below {
 /// Elsewhere only what comes out and how long it takes can be judged.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
 mod below {
+    pub fn last() -> String {
+        String::new()
+    }
     pub fn learn(_: impl FnOnce()) {}
     pub fn learn_more(_: impl FnOnce()) {}
     pub fn meets(work: impl FnOnce()) -> bool {
@@ -342,7 +362,8 @@ impl Course {
             if met + given > 0 {
                 return Some(format!(
                     "works with numbers below the normal range in {met} of {SECOND} blocks, \
-                     and gives {given}"
+                     and gives {given}. The last: {}",
+                    below::last()
                 ));
             }
             slow = slow.min(worst / loud);
