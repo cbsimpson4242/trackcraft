@@ -961,6 +961,29 @@ impl Studio {
         let media = s.bank.get(z.sample as usize).context("Missing sample")?;
         Ok((z.clone(), media.clone()))
     }
+    /// The part of a sample that the page is about: its place in the bank of the
+    /// track, its frames and a name. The slice with the mark, or the sample of
+    /// the pad on show.
+    pub(in crate::studio) fn slice_here(&self) -> Result<(usize, (u64, u64), String)> {
+        let s = self.inst().context("Open the pages of a sampler or drum machine first")?;
+        if s.patch.kind == audio::instruments::Kind::Drums {
+            let pad = s.patch.pads.get(s.pad).context("Choose a pad first")?;
+            let k = pad.sample.context("This pad has no sample")? as usize;
+            let media = s.bank.get(k).context("Missing sample")?;
+            let name = s.patch.pad_name(s.pad).unwrap_or_default();
+            return Ok((k, (0, media.frames), name));
+        }
+        let (z, _) = self.zone_now()?;
+        let slices = z.slices();
+        let at = s.sight.mark.at(&z).unwrap_or(z.start);
+        let k = slices.iter().rposition(|p| p.0 <= at).unwrap_or(0);
+        let part = slices[k];
+        let name = match slices.len() {
+            1 => z.name.clone(),
+            _ => format!("{} {:02}", z.name, k + 1),
+        };
+        Ok((z.sample as usize, part, name.trim().into()))
+    }
     fn zone_normal(&mut self, zone: usize) -> Result<()> {
         let (z, media) = self.zone_now()?;
         let mut peak = 0f32;

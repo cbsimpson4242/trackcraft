@@ -1236,3 +1236,57 @@ fn files_that_are_dropped_together_become_variants() -> Result<()> {
     assert_eq!(patch(&a).zones.last().unwrap().turn, 0);
     Ok(())
 }
+
+/// Copies what the page is about as a file, and reads the left side of it.
+fn taken_out(a: &mut Studio) -> Result<(String, Vec<f32>)> {
+    use outgoing::{page::Row, Order};
+    a.out_copy(a.row_freight(Row::Slice))?;
+    loop {
+        a.out_tick()?;
+        if let Some(order) = a.out_order() {
+            let Order::Copy(files) = order else {
+                anyhow::bail!("{order:?}");
+            };
+            let name = files[0].file_stem().unwrap().to_string_lossy();
+            let mut wav = hound::WavReader::open(&files[0])?;
+            let all = wav.samples::<f32>().step_by(2).collect::<Result<_, _>>()?;
+            return Ok((name.rsplit(" - ").next().unwrap().into(), all));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+#[test]
+fn a_slice_and_the_sample_of_a_pad_go_out_as_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let hits = loop_of_hits();
+    let left: Vec<f32> = hits.iter().step_by(2).copied().collect();
+    let path = file(dir.path(), "beat.wav", &hits)?;
+    let mut a = studio(Kind::Sampler)?;
+    a.load_outgoing(Some(dir.path().into()));
+    assert!(a.slice_here().is_err(), "nothing is loaded");
+    a.offer(&path)?;
+    finish(&mut a)?;
+    open(&mut a, Page::Slices);
+    // Without cuts it is the whole of it.
+    assert_eq!(taken_out(&mut a)?, ("beat".into(), left.clone()));
+    control(&mut a, "Find slices", 1)?;
+    let slices = patch(&a).zones[0].slices();
+    assert_eq!(slices.len(), 4);
+    for (k, (from, to)) in slices.into_iter().enumerate() {
+        a.midi.inst.more.mark = match k {
+            0 => Mark::Start,
+            k => Mark::Slice(k as u16 - 1),
+        };
+        let (name, got) = taken_out(&mut a)?;
+        assert_eq!(name, format!("beat {:02}", k + 1));
+        assert!(got == left[from as usize..to as usize], "slice {k}");
+    }
+    let mut a = studio(Kind::Drums)?;
+    a.load_outgoing(Some(dir.path().into()));
+    assert!(a.slice_here().is_err());
+    a.offer(&path)?;
+    finish(&mut a)?;
+    let (_, got) = taken_out(&mut a)?;
+    assert!(got == left);
+    Ok(())
+}

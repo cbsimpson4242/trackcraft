@@ -49,6 +49,8 @@ pub enum What {
     Meter(u64, bool),
     /// Folder that bounces and recordings go to.
     Bounces,
+    /// Names of files for other programs.
+    OutNames,
     /// The program that splits audio.
     Splitter,
     /// Stem type of what is selected.
@@ -142,6 +144,7 @@ impl Studio {
             | What::MoreFolder
             | What::ProjectFolder => 1024,
             What::Allowed(_) => 400,
+            What::OutNames => 160,
             _ => 80,
         };
         let adds = matches!(what, What::Field(f) if f.adds());
@@ -249,6 +252,7 @@ impl Studio {
             What::Meter(at, new) => self.meter_typed(*at, *new, text),
             What::CodeStart => self.code_start_typed(text),
             What::Bounces => self.bounce_folder_set(text),
+            What::OutNames => self.out_names_set(text),
             What::Splitter => self.split_program_set(text),
             What::StemType => self.stem_typed(text),
             What::Port(input, jack) => self.port_named(*input, *jack, text),

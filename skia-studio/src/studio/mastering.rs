@@ -197,6 +197,8 @@ struct Worker {
     work: Work,
     /// The new file or folder. None while only analyzing.
     path: Option<PathBuf>,
+    /// All files, if the export has several parts.
+    files: Vec<PathBuf>,
     id: u64,
     settings: Settings,
     range: Option<(u64, u64)>,
@@ -630,6 +632,10 @@ impl Studio {
             _ => self.mastering_options()?,
         };
         let path = paths.first().context("There is nothing to export")?.clone();
+        let files = match work {
+            Work::Analyze => vec![],
+            _ => paths.clone(),
+        };
         let parts = match work {
             Work::Master => self.export_parts_to(paths)?,
             _ => vec![],
@@ -695,6 +701,7 @@ impl Studio {
             progress,
             work,
             path: (work != Work::Analyze).then_some(path),
+            files,
             id: self.now.id,
             settings,
             range,
@@ -763,6 +770,7 @@ impl Studio {
             Work::Analyze => "Analysis failed",
             Work::Click => "Click track failed",
         })?;
+        self.out_made(w.files);
         let name = w.path.as_ref().and_then(|p| p.file_name());
         let name = name.unwrap_or_default().to_string_lossy();
         let spec = w.settings.spec();
