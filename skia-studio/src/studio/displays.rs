@@ -114,6 +114,7 @@ pub struct Glass {
     pub tools: Option<InHand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins: Option<pins::Kept>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<NoteLook>,
     pub panels: Vec<Panel>,
 }
