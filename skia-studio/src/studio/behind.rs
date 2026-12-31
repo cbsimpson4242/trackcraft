@@ -267,11 +267,10 @@ pub type Spans = Vec<Option<(u64, u64)>>;
 
 /// Clips of audio on a track, which one with notes may have as well.
 fn sounds(t: &Track) -> impl Iterator<Item = &Clip> {
-    let some = !t.takes_notes() || t.lane.phrased();
-    t.lane.clips.iter().filter(move |c| some && is_sound(c))
+    t.lane.clips.iter().filter(|c| is_sound(t, c))
 }
-fn is_sound(c: &Clip) -> bool {
-    c.notes.is_none() && !c.is_blank() && !c.silent && !c.off
+fn is_sound(t: &Track, c: &Clip) -> bool {
+    !t.keys(c) && !c.is_blank() && !c.silent && !c.off
 }
 /// A slot from the moment that it starts, with its rounds one after the other.
 fn rounds(c: &Clip, until: u64) -> Vec<Clip> {
@@ -444,15 +443,14 @@ impl Studio {
             None => sounds(other).map(Cow::Borrowed).collect(),
             Some(j) => {
                 let end = time.frame(self.midi.roll.ticks().into());
-                let c = other.lane.slot(j).filter(|c| is_sound(c));
-                let c = c.filter(|_| !other.takes_notes() || other.lane.phrased());
+                let c = other.lane.slot(j).filter(|c| is_sound(other, c));
                 let all = c.map_or(vec![], |c| rounds(c, end));
                 all.into_iter().map(Cow::Owned).collect()
             }
         };
         Some(Scene {
             kind,
-            media: &other.media,
+            media: other.media_for(session::mixed::Kind::Audio),
             clips,
             own,
             zero: if slot.is_some() { 0 } else { own.start },
@@ -503,9 +501,8 @@ impl Studio {
         [None].into_iter().chain(others).collect()
     }
     fn behind_has(&self, t: &Track) -> bool {
-        let slots = t.lane.slots.iter().flatten().flatten();
-        let bank = !t.takes_notes() && slots.into_iter().any(is_sound);
-        bank || sounds(t).next().is_some()
+        let mut slots = t.lane.slots.iter().flatten().flatten();
+        slots.any(|c| is_sound(t, c)) || sounds(t).next().is_some()
     }
     pub(in crate::studio) fn behind_name(&self) -> String {
         let name = self.note_look().behind.track_name();

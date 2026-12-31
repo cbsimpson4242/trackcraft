@@ -131,7 +131,9 @@ impl Studio {
             .tracks
             .get(track)
             .context("Choose a track")?;
-        if t.takes_notes() {
+        // On audio it draws fades, everywhere else clips of notes.
+        let audio = clip.filter(|c| t.sound_at(c.1));
+        let Some((i, j)) = audio else {
             let row = row.context("Draw on the row of a track")?;
             // A new clip may lie behind the end of the song.
             let at = self.grid(self.spot(x, y).0);
@@ -145,9 +147,7 @@ impl Studio {
             }
             self.hands.drawing = Some((track, clip));
             return Ok(());
-        }
-        let (i, j) =
-            clip.context("The pencil draws clips on tracks of notes, and fades on audio")?;
+        };
         let c = t.lane.clips.get(j).context("Select a clip")?;
         let at = self.spot(x, y).0;
         let rising = at < c.start as f64 + c.len as f64 / 2.;
@@ -420,14 +420,13 @@ impl Studio {
             Tool::Audition | Tool::Spray => Ok(()),
             Tool::Pencil if second => self.arrange_use(Tool::Eraser, false),
             Tool::Pencil => {
-                let t = &self.now.session.tracks[self.now.track];
-                if t.takes_notes() {
+                // A fade from the nearer end up to the playhead on audio, and a
+                // clip of notes everywhere else.
+                let on = seen(self);
+                let audio = |c: &&(usize, usize)| self.now.session.tracks[c.0].sound_at(c.1);
+                let Some(&(i, j)) = on.iter().find(audio) else {
                     return self.clip_do(clips::Key::Draw);
-                }
-                // A fade from the nearer end up to the playhead.
-                let (i, j) = *seen(self)
-                    .first()
-                    .context("No audio clip at the playhead")?;
+                };
                 self.arrange_change("Draw fade", |s| {
                     let c = &mut s.tracks[i].lane.clips[j];
                     let rising = at - c.start < c.end() - at;

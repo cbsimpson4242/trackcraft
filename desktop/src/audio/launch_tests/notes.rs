@@ -798,17 +798,23 @@ fn note_effects_leave_launch_points_and_the_clock_alone() -> Result<()> {
 }
 
 #[test]
-fn notes_with_effects_are_bounced_before_they_become_audio() -> Result<()> {
+fn notes_with_effects_stay_notes_on_any_track() -> Result<()> {
     let mut s = full_stage()?;
     s.tracks.push(track(5_000, mark)?);
     let from = s.tracks[0].clone();
     let c = clip(0, 1_000);
-    let error = s.paste_slot(&from, &c, 3, 0).unwrap_err().to_string();
-    assert!(error.contains("Bounce"), "{error}");
-    // Onto another track of notes they go as they are written.
+    // Onto a track of audio they go as they are written, and wait there for
+    // something that plays them.
+    s.paste_slot(&from, &c, 3, 0)?;
+    // So they do onto another track of notes.
     s.paste_slot(&from, &c, 1, 5)?;
     let from = s.tracks[2].clone();
-    s.paste_slot(&from, &c, 3, 0)?;
+    s.paste_slot(&from, &c, 3, 1)?;
+    for (i, j) in [(3, 0), (1, 5), (3, 1)] {
+        let t = &s.tracks[i];
+        assert!(t.keys(t.lane.slot(j).context("not there")?), "{i} {j}");
+    }
+    assert!(s.tracks[3].lane.mute_keys() && !s.tracks[1].lane.mute_keys());
     Ok(())
 }
 

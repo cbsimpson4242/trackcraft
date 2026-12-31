@@ -80,18 +80,21 @@ fn copies_stay_in_the_key_and_loud_as_asked() -> Result<()> {
 }
 
 #[test]
-fn copies_go_to_tracks_that_can_hold_them() -> Result<()> {
+fn copies_of_both_kinds_go_to_any_track() -> Result<()> {
     let mut a = ready()?;
     a.midi.roll.tools.spray.density = 1;
-    // Notes from their own track over the other one with notes, and not on sound.
     once(&mut a, "another track", |a| stroke(a, (4 * BAR, KEYS), (5 * BAR, KEYS)))?;
     assert!(spans(&a, KEYS).iter().any(|s| s.0 >= 4 * BAR));
     a.pick_clips(vec![(BASS, 0)]);
     see(&mut a);
     let sound = spans(&a, SOUND);
     once(&mut a, "over sound", |a| stroke(a, (5 * BAR, SOUND), (6 * BAR - BEAT, SOUND)))?;
-    assert_eq!(spans(&a, SOUND), sound);
-    assert!(spans(&a, BASS).iter().any(|s| s.0 >= 5 * BAR));
+    // Notes lie beside the sound there, which is as it was.
+    let t = &a.now.session.tracks[SOUND];
+    assert!(t.lane.mixed() && spans(&a, SOUND).len() > sound.len());
+    assert!(!heard(&a, SOUND).is_empty() && heard(&a, SOUND).iter().all(|n| n.0 >= 20.));
+    let whole = |c: &&session::Clip| !t.keys(c) && c.level.gain == 1.;
+    assert_eq!(t.lane.clips.iter().filter(whole).count(), sound.len());
     // Sound keeps its pitch and gets quieter.
     a.pick_clips(vec![(HITS, 0)]);
     let s = &mut a.midi.roll.tools.spray;
@@ -100,7 +103,28 @@ fn copies_go_to_tracks_that_can_hold_them() -> Result<()> {
     let clips = &a.now.session.tracks[HITS].lane.clips;
     let new = clips.iter().filter(|c| c.start >= 4 * BAR);
     let gains: Vec<f32> = new.map(|c| c.level.gain).collect();
-    assert!(!gains.is_empty() && gains.iter().all(|g| (g - 64. / 127.).abs() < 1e-6));
+    let quieter = |gains: &[f32]| gains.iter().all(|g| (g - 64. / 127.).abs() < 1e-6);
+    assert!(!gains.is_empty() && quieter(&gains));
+    // The same on a track of notes, whose own notes stay as they are.
+    a.pick_clips(vec![(HITS, 0)]);
+    (a.start, a.span) = (0, 8 * BAR);
+    see(&mut a);
+    let notes = heard(&a, BASS);
+    once(&mut a, "sound among notes", |a| stroke(a, (6 * BAR, BASS), (7 * BAR, BASS)))?;
+    let t = &a.now.session.tracks[BASS];
+    let new = t.lane.clips.iter().filter(|c| !t.keys(c) && !c.is_blank());
+    let gains: Vec<f32> = new.map(|c| c.level.gain).collect();
+    assert!(!gains.is_empty() && quieter(&gains));
+    assert_eq!(heard(&a, BASS), notes);
+    // What was made is selected, and nothing that lies under it.
+    a.action(Undo)?;
+    settle(&mut a);
+    a.pick_clips(vec![(HITS, 0)]);
+    (a.start, a.span) = (0, 8 * BAR);
+    see(&mut a);
+    stroke(&mut a, (6 * BAR, BASS), (7 * BAR, BASS))?;
+    let (chosen, t) = (a.picked(), &a.now.session.tracks[BASS]);
+    assert!(chosen.len() == gains.len() && chosen.iter().all(|c| c.0 == BASS && t.sound_at(c.1)));
     Ok(())
 }
 

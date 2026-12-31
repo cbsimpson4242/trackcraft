@@ -1269,7 +1269,7 @@ impl Studio {
         self.roll_sync();
         ensure!(
             self.midi.roll.ready(),
-            "Select a synth, drum or sampler track"
+            crate::studio::clips::NO_NOTES
         );
         if k == Key::Escape && self.midi.roll.cancel() {
             self.drag = None;

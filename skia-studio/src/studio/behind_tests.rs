@@ -102,6 +102,47 @@ fn a_wave_lies_where_the_sound_is_heard() -> Result<()> {
 }
 
 #[test]
+fn a_track_with_notes_shows_the_sound_that_it_has_as_well() -> Result<()> {
+    for kind in [Kind::Wave, Kind::Spectrum] {
+        let mut a = ready(kind)?;
+        let keys: Vec<u8> = (55..76).collect();
+        let picture = |a: &Studio| match kind {
+            Kind::Wave => (heights(a), vec![]),
+            _ => (vec![], colors(a, &keys)),
+        };
+        let own = picture(&a);
+        // The same sound beside the notes themselves.
+        let from = a.now.session.tracks.len() - 1;
+        a.now.session.copy_clips_along(&[(from, 0)], 0, |_| Some(KEYS), false)?;
+        assert!(a.now.session.tracks[KEYS].lane.mixed());
+        a.now.id += 1;
+        a.midi.roll.tools.look.behind.track = None;
+        done(&mut a)?;
+        assert!(a.behind_has(&a.now.session.tracks[KEYS]));
+        // The copy may begin a frame later in its file, which only shows where
+        // the sound begins and ends.
+        let now = picture(&a);
+        let wide = columns(&a).1;
+        for beat in [0.5, 1.5, 2.5, 3.5] {
+            let i = column(&a, beat);
+            match kind {
+                Kind::Wave => {
+                    let [p, q] = [&now, &own].map(|x| x.0[i].unwrap());
+                    assert!((p - q).abs() < 1e-3, "{beat}: {p} {q}");
+                }
+                _ => {
+                    let row = |x: &[u8]| x.iter().skip(i).step_by(wide).copied().collect::<Vec<_>>();
+                    let (p, q) = (row(&now.1), row(&own.1));
+                    let far = p.iter().zip(&q).map(|(p, q)| p.abs_diff(*q)).max();
+                    assert!(p.len() == keys.len() && far <= Some(2), "{beat}: {p:?} {q:?}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_spectrum_is_bright_on_the_rows_of_its_keys() -> Result<()> {
     let a = ready(Kind::Spectrum)?;
     let keys: Vec<u8> = (55..76).collect();

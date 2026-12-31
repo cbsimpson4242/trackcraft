@@ -147,7 +147,7 @@ impl Bank {
         s: &Session,
     ) -> Result<Self> {
         let (s, new) = (&*s.awake(), &*new.awake());
-        let kept = old.is_some_and(|t| Arc::ptr_eq(&t.media, &new.media));
+        let kept = old.is_some_and(|t| t.same_audio(new));
         let plugin = new.lane.plugin.as_ref().filter(|_| !new.lane.bypass);
         let outside = !midiout::Tap::outboard(track, new).is_empty();
         let external = new.lane.midi.output.is_some() || outside;
@@ -179,7 +179,9 @@ impl Bank {
         let was = old.is_some_and(|t| automation::moves(&t.lane));
         let fresh = !kept || live.is_some() || was;
         let reel = fresh.then(|| new.media.reader()).transpose()?;
-        let reel = reel.map(|media| Reel::new(media, live));
+        let tape = new.tape.as_ref().filter(|_| fresh);
+        let tape = tape.map(|m| m.reader()).transpose()?;
+        let reel = reel.map(|media| Reel::new(media, live).with(tape));
         let wider =
             new.lane.modular.active() && patching::pans(new) && !old.is_some_and(patching::pans);
         let patch = wider.then(|| patching::Change::of(s, track)).transpose()?;
@@ -1003,10 +1005,30 @@ impl Source {
             if !self.instrument {
                 self.effect(at as u64, buf, jump && first, lapped)?;
             }
-            self.hear(Tap::Whole, buf);
+            self.whole(buf);
             at = end;
         }
         Ok(())
+    }
+    /// Add the clips of audio that come in behind what plays the notes.
+    fn come_in(&mut self, dst: &mut [f32]) {
+        if let Some(aside) = &mut self.aside {
+            aside.join(dst);
+        }
+    }
+    /// What followers hear of the track is all of it, also what comes in
+    /// behind the devices.
+    fn whole(&mut self, buf: &[f32]) {
+        let own = self.aside.as_mut().and_then(|a| a.keep(buf.len()));
+        let Some(own) = own else {
+            return self.hear(Tap::Whole, buf);
+        };
+        let mut all = [0.; BLOCK * 2];
+        let all = &mut all[..buf.len()];
+        for ((y, a), b) in all.iter_mut().zip(buf).zip(own) {
+            *y = a + b;
+        }
+        self.hear(Tap::Whole, all);
     }
     /// Run a hosted effect on frames read from `at` on. Behind devices with a
     /// latency they are some way into the past, and so is the song for it.
@@ -1054,19 +1076,24 @@ impl Source {
         let audio = !self.instrument && !live && self.external.is_none() && !self.hollow;
         let audio = audio && self.rig.as_ref().is_none_or(|r| r.beside);
         let mut at = start;
+        if let Some(aside) = &mut self.aside {
+            aside.begin(dst.len());
+        }
         while at < end {
             let range = (at + shift, end + shift);
             let until = self.deck.advance(range.0, range.1, self.notes.as_mut());
             self.tell(range.0);
             self.reel.begin((range.0, until), shift);
             let to = until - shift;
-            let dst = &mut dst[(at - start) as usize * 2..(to - start) as usize * 2];
+            let first = (at - start) as usize * 2;
+            let dst = &mut dst[first..(to - start) as usize * 2];
             self.deck.mix(
                 (range.0, until),
                 &self.clips,
                 &mut self.reel,
                 self.notes.as_mut(),
-                audio,
+                (audio, first),
+                self.aside.as_deref_mut(),
                 dst,
             )?;
             at = to;
@@ -1117,11 +1144,20 @@ impl Source {
                 notes.render(dst);
             }
         }
+        // A container that hears what the track plays is an effect to that.
+        let patched = self.patched();
+        let effect = self.rig.as_ref().is_some_and(|r| r.beside);
+        if effect && !patched {
+            self.come_in(dst);
+        }
         if let Some(rig) = &mut self.rig {
             rig.play(span.clone(), shift, dst, self.notes.as_ref())?;
         }
         if let Some(notes) = &self.notes {
             self.cut.run(&notes.cuts, dst);
+        }
+        if !effect && !patched {
+            self.come_in(dst);
         }
         self.hear(Tap::Played, dst);
         if let Some(ear) = &mut self.ear {
@@ -1142,6 +1178,9 @@ impl Source {
             self.notes.as_ref().map_or(&[], |n| n.events.as_slice()),
             span.start as u64,
         );
+        if patched {
+            self.come_in(dst);
+        }
         self.hear(Tap::Patched, dst);
         if let Some(ear) = &mut self.ear {
             ear.hear(true, start + shift, dst);

@@ -123,8 +123,8 @@ impl Session {
             along,
         })
     }
-    /// Put clips at a frame, on `track` and the ones below it. A track that
-    /// cannot play them, or is not there, is passed over for a new one with the
+    /// Put clips at a frame, on `track` and the ones below it, whatever those
+    /// hold. Where there is no track for them any more they bring one with the
     /// instrument and devices of the old. Returns where the clips are.
     pub fn drop_clips(
         &mut self,
@@ -140,14 +140,16 @@ impl Session {
         let mut last = None;
         let mut carry = super::clips::Carry::default();
         for (below, from, list) in &clips.lanes {
-            // As far below as it was, or else on the next track that will do.
-            let mut to = track + below;
-            if !self.fits(to, from) || last.is_some_and(|l| to <= l) {
-                let next = last.map_or(track, |l: usize| l + 1);
-                let found = (next..self.tracks.len()).find(|i| self.fits(*i, from));
-                to = found.unwrap_or(usize::MAX);
+            // As far below as it was, but never two of them on one track. Where
+            // the tracks end sooner, on the next one that is like its own.
+            let next = last.map_or(track, |l: usize| l + 1);
+            let mut to = (track + below).max(next);
+            if to >= self.tracks.len() {
+                let like = |t: &Track| t.takes_notes() == from.takes_notes();
+                let near = (next..self.tracks.len()).find(|&i| like(&self.tracks[i]));
+                to = near.unwrap_or(to);
             }
-            if to == usize::MAX {
+            if to >= self.tracks.len() {
                 ensure!(self.tracks.len() < MAX_TRACKS, "Track limit reached");
                 let mut t = from.clone();
                 let keep = std::mem::take(&mut t.lane.sound);
@@ -185,6 +187,7 @@ impl Session {
             }
             last = Some(to);
             for c in list {
+                // Clips keep their kind, and one of either finds its place.
                 let mut c = self.graft_with(to, from, c, &mut carry)?;
                 c.start += at;
                 let lane = &mut self.tracks[to].lane;
@@ -196,6 +199,7 @@ impl Session {
         if self.strands.follow {
             self.unpack_clips(&out, &clips.along)?;
         }
+        self.settle_kinds();
         Ok(out)
     }
 
@@ -684,29 +688,37 @@ mod tests {
             (2, 20_000)
         );
 
-        // Onto an audio track with other audio. The notes find no place there.
+        // Onto audio tracks. What each clip holds goes along with it.
         let mut b = Session {
             tracks: vec![tone("Own", 80.), tone("Other", 90.)],
             ..Session::default()
         };
         b.delete_clips(&[(0, 0), (1, 0)])?;
         let at = b.drop_clips(&lifted, 10_000, 0)?;
-        assert_eq!(at, [(0, 0), (0, 1), (2, 0)]);
-        assert_eq!(b.tracks[2].lane.name, "Keys");
-        assert!(b.tracks[2].takes_notes());
+        assert_eq!(at, [(0, 0), (0, 1), (1, 0)]);
+        assert_eq!(b.tracks.len(), 2);
+        assert!(b.tracks[1].lane.keys(&b.tracks[1].lane.clips[0]));
+        // Nothing plays them there until the track has an instrument.
+        assert!(b.tracks[1].lane.mute_keys() && !b.tracks[0].takes_notes());
+        b.tracks[1].lane.rest.instrument = false;
+        let seq = b.tracks[1].sequence()?;
+        b.resequence(1, seq, Voice::Saw, 0)?;
         let (x, y) = (wave(&b), wave(&a));
         near(&x, &y);
         let c = &b.tracks[0].lane.clips[0];
         assert_eq!(c.curves[0].points[0].at, c.offset);
-        // Onto a track of notes, the notes are added to its own.
+        // Onto a track of notes the audio goes beside those, and the notes, which
+        // come from the track below, onto a new one.
         let mut c = Session {
             tracks: vec![keys()],
             ..Session::default()
         };
         let at = c.drop_clips(&lifted, 200_000, 0)?;
-        assert_eq!(at, [(1, 0), (1, 1), (2, 0)]);
+        assert_eq!(at, [(0, 1), (0, 2), (1, 0)]);
+        assert!(c.tracks[0].lane.mixed() && c.tracks[1].tape.is_none());
         let at = c.drop_clips(&a.lift_clips(&[(1, 0)])?, 300_000, 0)?;
-        assert_eq!(at, [(0, 1)]);
+        assert_eq!(at, [(0, 3)]);
+        assert!(c.tracks[0].lane.keys(&c.tracks[0].lane.clips[3]));
         Ok(())
     }
 }

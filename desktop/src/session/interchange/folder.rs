@@ -20,6 +20,9 @@ struct Folder {
     /// Files of the tracks and of the samples, in the order of the project.
     audio: Vec<String>,
     samples: Vec<String>,
+    /// Clips of audio on tracks that have notes as well.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tapes: Vec<String>,
     /// Files with the longer states of plug-ins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     states: Vec<String>,
@@ -36,6 +39,11 @@ fn file_name(name: &str) -> String {
         .take(48)
         .collect();
     name.trim().into()
+}
+/// The name of the audio beside the notes of a track, whose own is `name`.
+fn second(name: &str) -> String {
+    let stem = name.strip_suffix(".wav").unwrap_or(name);
+    format!("{stem} (audio clips).wav")
 }
 /// Write a new folder. Nothing that exists is changed.
 pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Result<()> {
@@ -60,13 +68,16 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
     let samples: Vec<String> = (1..=banked.len())
         .map(|i| format!("samples/{i:04}.wav"))
         .collect();
+    let tapes: Vec<(usize, &Arc<Media>)> = mixed::tapes(&s.tracks).collect();
+    let beside: Vec<String> = tapes.iter().map(|t| second(&audio[t.0])).collect();
     let media = s.tracks.iter().map(|t| &t.media).chain(&banked);
+    let media = media.chain(tapes.iter().map(|t| t.1));
     progress.begin(media.clone().map(|m| m.frames * 8).sum());
     fs::create_dir(stage.path().join("audio"))?;
     if !samples.is_empty() {
         fs::create_dir(stage.path().join("samples"))?;
     }
-    for (m, name) in media.zip(audio.iter().chain(&samples)) {
+    for (m, name) in media.zip(audio.iter().chain(&samples).chain(&beside)) {
         let mut out = BufWriter::with_capacity(1 << 18, File::create(stage.path().join(name))?);
         out.write_all(&media::header(m.frames)?)?;
         frames(m, 0, m.frames, progress, &mut |b| Ok(out.write_all(b)?))?;
@@ -91,6 +102,7 @@ pub fn write(s: &Session, title: &str, path: &Path, progress: &Progress) -> Resu
         title: title.into(),
         audio,
         samples,
+        tapes: beside,
         states,
         project,
     };
@@ -241,6 +253,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     ensure!(
         folder.audio.len() == m.tracks.len()
             && folder.samples.len() == old.len()
+            && folder.tapes.len() == m.tapes.len()
             && folder.states.len() == m.states.len(),
         "The project description does not fit its files"
     );
@@ -251,6 +264,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
         .iter()
         .zip(m.tracks.iter().map(|t| t.1))
         .chain(folder.samples.iter().zip(old))
+        .chain(folder.tapes.iter().zip(m.tapes.iter().map(|t| t.1)))
     {
         let file = fs::canonicalize(dir.join(inside(name)?))
             .with_context(|| format!("{name} is missing"))?;
@@ -286,6 +300,9 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     for (t, name) in m.tracks.iter_mut().zip(&folder.audio) {
         t.1 = find(name)?.bytes;
     }
+    for (t, name) in m.tapes.iter_mut().zip(&folder.tapes) {
+        t.1 = find(name)?.bytes;
+    }
     let sizes = folder.samples.iter().map(|n| Ok(find(n)?.bytes));
     m.samples.resize(sizes.collect::<Result<_>>()?);
     // From here on it is a project file like any other, with all its checks.
@@ -296,7 +313,7 @@ pub fn read(path: &Path, progress: &Progress, report: &mut Report) -> Result<(Se
     out.write_all(if phrased { PHRASED } else { MAGIC })?;
     out.write_all(&(head.len() as u64).to_le_bytes())?;
     out.write_all(&head)?;
-    for name in folder.audio.iter().chain(&folder.samples) {
+    for name in folder.audio.iter().chain(&folder.tapes).chain(&folder.samples) {
         find(name)?.store(&mut out)?;
         progress.step(0)?;
     }

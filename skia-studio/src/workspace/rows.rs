@@ -114,7 +114,11 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
                 d.clip(axis.x, ry, axis.w, rh);
                 let score = score(t, v.studio.note_look().tint);
                 let ends = t.clip_ends();
-                for k in clips::order(t) {
+                let picked = |k| match v.arrange.clips.is_empty() {
+                    true => (i, k) == (v.selected, v.clip),
+                    false => v.arrange.picked(i, k),
+                };
+                for k in clips::order(t, picked) {
                     let c = (&t.lane.clips[k], ends[k]);
                     clip(d, v, &axis, (i, k), t, c, score.as_ref(), ry + 2., own - 5.);
                     let c = c.0;
@@ -327,14 +331,13 @@ fn over(
             if r <= l {
                 continue;
             }
-            let ink = if g.fits { TEXT } else { RED };
-            let c = clip_hue(v, i, c);
+            let (ink, c) = (TEXT, clip_hue(v, i, c));
             d.wash(
                 l,
                 ry + 2.,
                 r - l,
                 rh - 5.,
-                if g.fits { c } else { RED },
+                c,
                 120,
             );
             frame(d, l, ry + 2., r - l, rh - 5., ink);

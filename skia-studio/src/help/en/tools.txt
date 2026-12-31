@@ -52,7 +52,7 @@ Drag <tool.spray> over the piano roll to scatter notes, or over the arrangement 
 - Spread in pitch: how far they stray up and down. In a project with a [page.key|key] they stay in it.
 - Softest and Loudest: between them lies the velocity of each. For a copy of a clip that is its loudest note. Copies of audio become quieter by as much, and keep their pitch.
 - Spray seed: another seed throws the dice again. The same stroke with the same seed always gives the same.
-A copy goes to the track under the pointer if clips of its kind can lie there, and covers what is there already. One stroke makes up to 256 copies and is one step to undo. Drums keep their pads.
+A copy goes to the track under the pointer. Copies of notes cover the notes that are there already, and copies of audio sound along with what is there. One stroke makes up to 256 copies and is one step to undo. Drums keep their pads.
 With the keys, <tool.use> sprays a bar from the cursor on, or the marked time.
 
 # guide.grid

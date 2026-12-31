@@ -58,6 +58,8 @@ mod launch_tests;
 #[allow(dead_code)] // Classic has no tests of its editor.
 pub mod simulated;
 #[cfg(test)]
+pub(crate) mod mixed_tests;
+#[cfg(test)]
 mod note_tools_tests;
 #[cfg(test)]
 mod repeat_tests;
@@ -88,6 +90,7 @@ pub mod audition;
 pub mod automation;
 #[allow(dead_code)] // Classic bounces whole tracks only.
 pub mod bounce;
+mod aside;
 mod cells;
 #[allow(dead_code)] // Classic has no page for how it sounds.
 pub mod click;
@@ -235,6 +238,9 @@ struct Source {
     duck: bool,
     reel: deck::Reel,
     clips: Vec<session::Clip>,
+    /// Clips of audio that come in behind its instrument or its devices. The
+    /// chains of a container have none.
+    aside: Option<Box<aside::Aside>>,
     /// Sound from outside that is heard in place of clips, for the monitor.
     outside: Option<Box<[Frame; BLOCK]>>,
     /// Deactivated, and never read.
@@ -301,6 +307,8 @@ impl Source {
             .media
             .reader()
             .with_context(|| format!("Source changed: {}", lane.name))?;
+        let tape = t.tape.as_ref().filter(|_| !inner).map(|m| m.reader());
+        let tape = tape.transpose().context("The audio of a track with notes has changed")?;
         // Only the track's own instrument has outputs for other tracks.
         let further = if inner { 0 } else { s.outs_of(i) };
         let rigged = lane.rig_played().is_some_and(|r| !r.kind.beside());
@@ -397,8 +405,9 @@ impl Source {
             bus: false,
             duck: false,
             told: None,
-            reel: deck::Reel::new(media, live),
+            reel: deck::Reel::new(media, live).with(tape),
             clips: s.spelled(t).laid().into_owned(),
+            aside: (!inner).then(|| Box::new(aside::Aside::new())),
             outside: None,
             asleep: lane.rest.track,
             hollow,
@@ -419,6 +428,7 @@ impl Source {
     /// behind an instrument or a device with a latency it comes later.
     fn settle(&mut self) {
         self.inner().for_each(|c| c.source.settle());
+        self.line_aside();
         let rig = self.rig.as_ref().map_or(0, |r| r.late) + self.base;
         if rig > 0 {
             self.envelope.behind(rig);
@@ -446,15 +456,36 @@ impl Source {
             host.visit(&mut |l| l.behind(late));
         }
     }
+    /// Have clips of audio wait for as long as what they are added to.
+    fn line_aside(&mut self) {
+        let host = self.host.as_ref().map_or(0, |h| h.latency() as usize);
+        let rig = self.rig.as_ref().map_or((0, true), |r| (r.late, r.beside));
+        let played = match self.instrument {
+            true => host,
+            false if !rig.1 => rig.0,
+            false => 0,
+        };
+        let whole = host + rig.0 + self.rack.delay();
+        self.aside.iter_mut().for_each(|a| a.late(played, whole));
+    }
+    /// Whether the patch plays the notes. One that listens to the sound of the
+    /// track is there for that, like the devices behind it.
+    fn patched(&self) -> bool {
+        !self.instrument && self.notes.is_some() && self.synth.plays()
+    }
     /// A track's signal as the mixer takes it.
     fn pull(&mut self, span: std::ops::Range<i64>, dst: &mut [f32]) -> Result<()> {
         let start = span.start as u64;
         self.outs.iter_mut().for_each(hosted::Outs::begin);
         self.raw.iter_mut().for_each(|r| r.begin(dst.len()));
+        self.aside.iter_mut().for_each(|a| a.ask(dst.len()));
         self.read(span, dst)?;
         self.outs.iter_mut().for_each(|o| o.finish(dst.len()));
         if let Some(inserts) = &mut self.inserts {
             inserts.process(dst, start);
+        }
+        if let Some(aside) = &mut self.aside {
+            aside.finish(dst);
         }
         self.soft.run(dst);
         Ok(())

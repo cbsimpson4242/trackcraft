@@ -330,8 +330,12 @@ impl<'a> Export<'a> {
             names.map_or(Default::default(), |n| (n.track.clone(), n.channel.clone()));
         let (name, hue, kind, role) = match n {
             Node::Track(i) => {
-                let notes = s.tracks[i].sequence().is_ok();
-                let kind = if notes { "notes" } else { "audio" };
+                let t = &s.tracks[i];
+                let kind = match (t.sequence().is_ok(), t.tape.is_some()) {
+                    (true, true) => "notes audio",
+                    (true, false) => "notes",
+                    _ => "audio",
+                };
                 let l = &s.tracks[i].lane;
                 let hue = hue_rgb(l.look.color, i);
                 (l.name.clone(), Some(hue), kind, "regular")
@@ -540,6 +544,7 @@ impl<'a> Export<'a> {
             .partition(|c| !c.is_blank());
         let slots = lane.slots.take();
         let mut samples = vec![];
+        self.tell_past(t);
         let tape = self.tape(t);
         if t.sequence().is_ok() {
             lane.sequence = None;
@@ -625,6 +630,15 @@ impl<'a> Export<'a> {
     }
 
     /// How the clips of a track share its notes.
+    /// What clips behind the devices of their track are to other programs.
+    fn tell_past(&mut self, t: &Track) {
+        if t.lane.all_clips().any(|c| c.past) {
+            let name = &t.lane.name;
+            self.report.rough(format!(
+                "Clips on {name:?} come in behind its devices. In other programs they go through them"
+            ));
+        }
+    }
     fn tape(&mut self, t: &Track) -> Option<Box<Tape>> {
         let seq = t.lane.sequence.as_ref().filter(|_| t.lane.phrased())?;
         let name = &t.lane.name;
@@ -1100,6 +1114,10 @@ impl<'a> Export<'a> {
     fn stretch(&mut self, i: usize, c: &Clip, inner: Option<u64>, slot: bool) -> Result<()> {
         let s = self.s;
         let t = &s.tracks[i];
+        // The kind of the clip counts, whatever else is on its track.
+        let keys = inner.is_none() && t.keys(c);
+        let score = || t.sequence().ok().filter(|_| keys);
+        let media = t.media_for(if keys { mixed::Kind::Notes } else { mixed::Kind::Audio });
         // A clip with notes of its own says nothing about those of others.
         let own = t.apart(c);
         let c = own.as_ref().map_or(c, |own| &own.1);
@@ -1114,9 +1132,9 @@ impl<'a> Export<'a> {
             None if slot => -(entry as i64),
             None => c.start as i64,
         };
-        let clock = match t.sequence() {
+        let clock = match score() {
             // Under a tempo curve launched notes keep to the tempo of the track.
-            Ok(seq) if slot => self.clock.launched(seq.bpm),
+            Some(seq) if slot => self.clock.launched(seq.bpm),
             _ => self.clock.clone(),
         };
         let beats =
@@ -1124,7 +1142,7 @@ impl<'a> Export<'a> {
         let seq = own
             .as_ref()
             .map(|own| own.0.clone())
-            .or_else(|| t.sequence().ok());
+            .or_else(score);
         let warp = c
             .elastic
             .as_ref()
@@ -1275,7 +1293,7 @@ impl<'a> Export<'a> {
             (_, warp) => {
                 let known = self.media[i].clone();
                 let file =
-                    known.unwrap_or_else(|| self.audio("audio/track", &t.media, 0, t.media.frames));
+                    known.unwrap_or_else(|| self.audio("audio/track", media, 0, media.frames));
                 self.media[i] = Some(file.clone());
                 if let Some(w) = warp {
                     let id = self.id();
@@ -1284,7 +1302,7 @@ impl<'a> Export<'a> {
                         .attr("id", id)
                         .attr("timeUnit", "beats")
                         .attr("contentTimeUnit", "seconds");
-                    self.source(&t.media, &file, Some(w.style().mode));
+                    self.source(media, &file, Some(w.style().mode));
                     for (source, at) in w.anchors() {
                         self.xml
                             .start("Warp")
@@ -1294,7 +1312,7 @@ impl<'a> Export<'a> {
                     }
                     self.xml.end();
                 } else {
-                    self.source(&t.media, &file, None);
+                    self.source(media, &file, None);
                 }
             }
         }

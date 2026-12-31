@@ -251,6 +251,41 @@ fn commands_move_an_edge_by_a_grid_step() -> Result<()> {
 }
 
 #[test]
+fn both_kinds_on_one_track_are_stretched_as_on_their_own() -> Result<()> {
+    for mode in Mode::ALL {
+        let mut a = alone(SOUND)?;
+        a.now.session.stretching = Some(mode);
+        // Its clip also goes on a track of notes, behind those.
+        let there = |s: &mut Session| s.copy_clips_along(&[(SOUND, 0)], 4 * BAR as i64, |_| Some(BASS), false);
+        a.arrange_change("Copy", |s| there(s).map(|_| ()))?;
+        let j = (0..9).find(|j| a.now.session.tracks[BASS].sound_at(*j)).context("no sound there")?;
+        let notes = heard(&a, BASS);
+        for (track, clip, by) in [(SOUND, 0, 0), (BASS, j, 4 * BAR)] {
+            a.pick_clips(vec![(track, clip)]);
+            once(&mut a, "sound", |a| pull(a, "Alt", track, (2 * BAR + by, 3 * BAR + by)))?;
+        }
+        assert_eq!(heard(&a, BASS), notes, "the notes stay");
+        let sound = |a: &Studio, i: usize| {
+            let t = &a.now.session.tracks[i];
+            let c = t.lane.clips.iter().find(|c| !t.keys(c) && !c.is_blank()).unwrap();
+            let mut r = t.media_of(c).reader().unwrap();
+            let mut all = vec![0f32; 2 * c.len as usize];
+            r.read(c.offset, &mut all).unwrap();
+            (c.len, all)
+        };
+        assert_eq!(sound(&a, BASS).0, 3 * BAR);
+        assert!(sound(&a, BASS) == sound(&a, SOUND), "{mode:?}");
+        // And the notes beside it, which leave the sound alone.
+        let before = sound(&a, BASS);
+        a.pick_clips(vec![(BASS, 0)]);
+        once(&mut a, "notes", |a| pull(a, "Alt", BASS, (BAR, 2 * BAR)))?;
+        assert!(sound(&a, BASS) == before);
+        let keys: Vec<_> = notes.iter().map(|n| (n.0 * 2., n.1)).collect();
+        assert_eq!(heard(&a, BASS), keys);
+    }
+    Ok(())
+}
+#[test]
 fn with_alt_the_handle_of_a_fade_at_the_edge_is_the_edge() -> Result<()> {
     for left in [false, true] {
         let mut a = alone(SOUND)?;

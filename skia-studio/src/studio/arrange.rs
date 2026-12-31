@@ -94,8 +94,6 @@ pub struct Ghost {
     pub copy: bool,
     /// The copies share their notes with the originals.
     pub linked: bool,
-    /// Every clip can be played where it would go.
-    pub fits: bool,
 }
 /// A frame on the timeline and a height below the first row.
 type Spot = (f64, f32);
@@ -543,15 +541,14 @@ impl Studio {
         use crate::audio::automation::Owner;
         self.remote_keep(old);
         self.time_follow(old);
-        use std::sync::Arc;
         let s = &self.now.session;
         let same = |i: usize, k: usize| {
             let (a, b) = (&old.tracks[i], &s.tracks[k]);
-            Arc::ptr_eq(&a.media, &b.media) && a.lane.name == b.lane.name
+            a.same_audio(b) && a.lane.name == b.lane.name
         };
         let still = old.tracks.len() == s.tracks.len()
             && (0..s.tracks.len()).all(|i| {
-                Arc::ptr_eq(&old.tracks[i].media, &s.tracks[i].media)
+                old.tracks[i].same_audio(&s.tracks[i])
                     || old.tracks[i].lane.name == s.tracks[i].lane.name
             });
         let track = |i: usize| -> Option<usize> {
@@ -1356,7 +1353,7 @@ impl Studio {
         }
     }
     /// Move or copy clips to other tracks, with their audio.
-    fn carry_clips(
+    pub(super) fn carry_clips(
         &mut self,
         clips: &[(usize, usize)],
         dt: i64,
@@ -1424,11 +1421,11 @@ impl Studio {
                     "Paste time"
                 };
                 self.arrange_change(label, |s| {
-                    // Tracks that are missing here, or play something else, are
-                    // added with their instruments.
+                    // Tracks that are missing here are added with their
+                    // instruments.
                     let mut to = to;
                     for (l, i) in piece.lanes.iter().zip(&mut to) {
-                        if !s.fits(*i, &l.track) {
+                        if *i >= s.tracks.len() {
                             let one = l.track.clone();
                             let empty = Clips {
                                 lanes: vec![(0, one, vec![])],
@@ -1702,7 +1699,6 @@ impl Studio {
         let copy = self.midi.roll.mods.ctrl;
         let linked = copy && self.midi.roll.mods.shift;
         let ghost = (copy || dy != 0).then(|| {
-            let s = &base.session;
             let to = |i: usize| {
                 // Tracks in a folded folder keep what is theirs.
                 let k = at(i).map(|p| (p as i64 + dy).max(0) as usize);
@@ -1712,7 +1708,6 @@ impl Studio {
                 dt,
                 copy,
                 linked,
-                fits: clips.iter().all(|c| s.fits(to(c.0), &s.tracks[c.0])),
                 clips: clips.iter().map(|&(i, j)| (i, j, to(i))).collect(),
             }
         });
@@ -1747,10 +1742,6 @@ impl Studio {
         }
         if let Some(g) = ghost {
             self.now = d.base.clone();
-            ensure!(
-                g.fits,
-                "This track cannot play these clips. Notes go on instrument tracks, audio on audio tracks"
-            );
             let clips: Vec<_> = g.clips.iter().map(|c| (c.0, c.1)).collect();
             let to = |i: usize| g.clips.iter().find(|c| c.0 == i).map(|c| c.2);
             self.carry_clips(&clips, g.dt, to, g.copy.then_some(g.linked))?;
@@ -1862,10 +1853,7 @@ impl Studio {
             }
             Part::Field if mods.ctrl || held.twice => {
                 let row = self.arrange.row_at(spot.1);
-                let own = row.filter(|r| {
-                    matches!(self.arrange.rows[*r].row, Row::Track(i)
-                        if self.now.session.tracks[i].takes_notes())
-                });
+                let own = row.filter(|r| matches!(self.arrange.rows[*r].row, Row::Track(_)));
                 let Some(row) = own else { return Ok(()) };
                 self.editable()?;
                 if mods.ctrl {

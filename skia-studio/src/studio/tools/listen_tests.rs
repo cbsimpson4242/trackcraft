@@ -99,6 +99,38 @@ fn a_clip_is_heard_from_the_place_under_the_pointer() -> Result<()> {
     Ok(())
 }
 
+/// What a clip of either kind gives alone does not depend on what else its
+/// track has.
+#[test]
+fn clips_of_both_kinds_on_one_track_are_heard_alone() -> Result<()> {
+    let mut a = studio()?;
+    a.tool_pick(Editor::Arrange, Tool::Audition)?;
+    let song = &mut a.now.session;
+    song.copy_clips_along(&[(SOUND, 0)], 4 * BAR as i64, |_| Some(BASS), false)?;
+    song.copy_clips_along(&[(BASS, 0)], 6 * BAR as i64, |_| Some(SOUND), false)?;
+    a.now.id += 1;
+    see(&mut a);
+    let mut played = |track: usize, frame: u64| -> Result<Vec<f32>> {
+        let (x, y) = at(&a, frame, track);
+        hold(&mut a, "Alt");
+        a.press(x, y)?;
+        let show = made(&mut a)?;
+        a.release()?;
+        let all = render(&show.session)?;
+        Ok(all[show.from as usize..(show.from + show.frames) as usize].to_vec())
+    };
+    let (sound, notes) = (played(SOUND, BEAT)?, played(BASS, BEAT)?);
+    let (among_notes, among_sound) = (played(BASS, 5 * BAR)?, played(SOUND, 6 * BAR + BEAT)?);
+    let top = |x: &[f32]| x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(top(&sound) > 0.05 && top(&notes) > 0.05);
+    assert_eq!(among_notes.len(), sound.len());
+    let far = sound.iter().zip(&among_notes).fold(0f32, |m, (p, q)| m.max((p - q).abs()));
+    assert!(far < 1e-6, "{far}");
+    // No instrument was chosen there, so nothing plays them.
+    assert_eq!((among_sound.len(), top(&among_sound)), (notes.len(), 0.));
+    Ok(())
+}
+
 #[test]
 fn it_ends_with_the_button_the_escape_key_and_the_focus() -> Result<()> {
     let mut a = studio()?;

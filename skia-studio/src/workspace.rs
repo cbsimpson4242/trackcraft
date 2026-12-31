@@ -1609,6 +1609,7 @@ fn clip(
     if c.is_blank() {
         return;
     }
+    let score = score.filter(|_| t.keys(c));
     let several = !v.arrange.clips.is_empty();
     let first = i == v.selected && k == v.clip;
     let on = if several {
@@ -1693,6 +1694,7 @@ fn clip(
         };
         let size = if bar >= 14. { 11. } else { 10. };
         let tag = match score.map(|s| s.kind) {
+            Some(_) if t.lane.mute_keys() => "Notes",
             Some(_) if t.lane.rigged().is_some() => collected(t).unwrap_or(""),
             Some(Instrument::Drums) => "Drums",
             Some(Instrument::Sampler) => "Sampler",
@@ -1790,7 +1792,8 @@ fn waveform(
     ink: u32,
     ghost: bool,
 ) {
-    let peaks = &t.media.peaks;
+    let media = t.media_of(c);
+    let peaks = &media.peaks;
     if peaks.is_empty() || r - l < 1. || h < 3. {
         return;
     }
@@ -1818,7 +1821,7 @@ fn waveform(
     for i in 0..=n {
         let x = ((from + i as f32) * step).clamp(l, r);
         let p = if c.reel.is_some() {
-            c.crest(&t.media, (src(x) as u64, src(x + step) as u64))
+            c.crest(media, (src(x) as u64, src(x + step) as u64))
         } else if bin > step {
             // Zoomed past the peak resolution: join bin centres.
             let f = (src(x) / PEAK as f64 - 0.5).max(0.);

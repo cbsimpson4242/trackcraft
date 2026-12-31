@@ -144,6 +144,7 @@ fn manifest(path: &Path) -> Result<(Manifest, BufReader<File>)> {
     use std::io::Seek;
     let first = input.stream_position()?;
     let audio = m.tracks.iter().map(|t| t.1);
+    let audio = audio.chain(m.tapes.iter().map(|t| t.1));
     let rest = audio.chain(m.samples.sizes().iter().copied());
     let rest = rest.chain(m.states.iter().copied());
     let whole = rest.fold(first, |a, b| a.saturating_add(b));

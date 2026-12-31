@@ -95,7 +95,11 @@ impl Studio {
             let line = self.grid(tempo::place(&map, at * s.gap));
             let beat = tempo::beat(&map, line as f64) + dab.late * s.gap;
             let start = tempo::place(&map, beat.max(0.)).round() as u64;
-            let track = self.spray_track(of.0, (row / 4.) as usize);
+            let row = self.arrange.rows.get((row / 4.) as usize).map(|r| r.row);
+            let track = match row {
+                Some(session::folders::Row::Track(i)) => i,
+                _ => of.0,
+            };
             let len = self.now.session.tracks[of.0].lane.clips[of.1].len;
             if start + len > MAX_FRAMES {
                 continue;
@@ -115,15 +119,6 @@ impl Studio {
             MOST => format!("{MOST} copies   •   One stroke makes no more"),
             n => count(n, "copy").replace("copys", "copies"),
         };
-    }
-    /// The track of a row, if a clip of this one can lie there.
-    fn spray_track(&self, from: usize, row: usize) -> usize {
-        let all = &self.now.session.tracks;
-        let kind = |i: usize| all[i].takes_notes();
-        match self.arrange.rows.get(row).map(|r| r.row) {
-            Some(session::folders::Row::Track(i)) if kind(i) == kind(from) => i,
-            _ => from,
-        }
     }
     pub(super) fn spray_done(&mut self, s: Stroke) -> Result<()> {
         if s.drops.is_empty() {
@@ -174,23 +169,27 @@ fn spray(song: &mut Session, drops: &[Drop]) -> Result<Vec<(usize, usize)>> {
         let dt = d.start as i64 - from as i64;
         let new = song.copy_clips_along(&[d.of], dt, |_| Some(d.track), false)?;
         let &(i, j) = new.first().context("There is no room for this copy")?;
-        starts.push((i, song.tracks[i].lane.clips[j].start));
+        let t = &song.tracks[i];
+        starts.push((i, t.lane.clips[j].start, t.sound_at(j)));
         vary(song, (i, j), &d.dab)?;
     }
     let mut out = vec![];
-    for (i, start) in starts {
-        // What is on top there is the copy that came last.
-        let clips = &song.tracks[i].lane.clips;
-        out.extend(clips.iter().rposition(|c| c.start == start).map(|j| (i, j)));
+    for (i, start, sound) in starts {
+        // What is on top there is the copy that came last. A clip of the other
+        // kind may begin there as well.
+        let t = &song.tracks[i];
+        let same = |j: &usize| t.lane.clips[*j].start == start && t.sound_at(*j) == sound;
+        out.extend((0..t.lane.clips.len()).rev().find(same).map(|j| (i, j)));
     }
     Ok(out)
 }
 fn vary(song: &mut Session, (i, j): (usize, usize), dab: &Dab) -> Result<()> {
-    let Ok(seq) = song.tracks[i].sequence() else {
+    if song.tracks[i].sound_at(j) {
         let c = &mut song.tracks[i].lane.clips[j];
         c.level.gain *= f32::from(dab.velocity) / FULL;
         return Ok(());
-    };
+    }
+    let seq = song.tracks[i].sequence()?;
     let start = song.tracks[i].lane.clips[j].start;
     let key = song.tonal.at(start);
     let up = if seq.percussive() { 0 } else { dab.up };

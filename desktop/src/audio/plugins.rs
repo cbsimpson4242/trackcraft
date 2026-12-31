@@ -77,6 +77,8 @@ mod house;
 mod joint_tests;
 #[cfg(test)]
 mod latency_tests;
+#[cfg(test)]
+mod mixed_tests;
 #[allow(dead_code)] // Classic plays instances but shows nothing of them.
 pub mod live;
 #[cfg(test)]

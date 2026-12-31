@@ -5,6 +5,7 @@
 //! Only parts an edit changed are rendered. See `stretch` for how they sound.
 #![allow(dead_code)]
 use super::{
+    mixed::Kind,
     onsets::{analyze, Analysis, Tempo},
     stretch::{
         at, tracker::listen, Feed, Knob, Mode, Part, Progress, Recipe, Renderer, Style, Tail,
@@ -1099,6 +1100,7 @@ fn used_by(c: &Clip) -> u64 {
 /// Where this clip's own render begins, if nothing else on the track sits in
 /// or after it. Originals always precede it.
 fn spare(t: &Track, clip: usize) -> u64 {
+    let kind = t.kind(&t.lane.clips[clip]);
     let siblings = || {
         t.lane
             .clips
@@ -1107,6 +1109,7 @@ fn spare(t: &Track, clip: usize) -> u64 {
             .filter(|(i, _)| *i != clip)
             .map(|(_, c)| c)
             .chain(t.lane.slots.iter().flatten().flatten())
+            .filter(|c| t.kind(c) == kind)
     };
     t.lane.clips[clip]
         .elastic
@@ -1120,7 +1123,7 @@ fn spare(t: &Track, clip: usize) -> u64 {
                 .as_ref()
                 .is_none_or(|t| t.reach() <= cache)
         })
-        .unwrap_or(t.media.frames)
+        .unwrap_or(t.media_for(kind).frames)
 }
 
 #[cfg(test)]
@@ -1137,6 +1140,8 @@ pub struct Done {
     /// What it was made from.
     base: Clip,
     from: Arc<Media>,
+    /// The track then, for a clip of notes that becomes one of audio.
+    beside: Option<Track>,
     keep: u64,
     media: Option<Arc<Media>>,
     next: Clip,
@@ -1170,51 +1175,60 @@ impl Session {
     }
     pub(super) fn refit_followers(&mut self, progress: &Progress) -> Result<()> {
         for i in 0..self.tracks.len() {
-            self.refit_events(i, progress)?;
-            // Slots mostly hold copies of clips, which share their render.
-            let mut fitted: Vec<(Clip, Clip)> = vec![];
-            for j in 0..self.tracks[i].lane.clips.len() {
-                let old = self.tracks[i].lane.clips[j].clone();
-                if self.refit_clip(i, j, progress)? {
-                    fitted.push((old, self.tracks[i].lane.clips[j].clone()));
-                }
+            if self.tracks[i].tape.is_some() {
+                self.on_half(i, Kind::Audio, |s| s.refit_track(i, progress))?;
+            } else {
+                self.refit_track(i, progress)?;
             }
-            // Without slots of their own, the clips stand in for them.
-            let count = self.tracks[i].lane.slots.as_ref().map_or(0, Vec::len);
-            for j in 0..count {
-                let follows = |c: &&Clip| c.elastic.as_ref().and_then(Warp::beats).is_some();
-                let Some(c) = self.tracks[i].lane.slot(j).filter(follows).cloned() else {
-                    continue;
-                };
-                let same = |x: &&(Clip, Clip)| {
-                    let old = Clip {
-                        start: c.start,
-                        launch: c.launch.clone(),
-                        ..x.0.clone().unprinted()
-                    };
-                    x.0.launch == c.launch && old == c
-                };
-                let new = match fitted.iter().find(same) {
-                    Some((_, new)) => new.clone(),
-                    None => {
-                        // It is worked on as if it lay in the arrangement.
-                        let lane = &mut self.tracks[i].lane;
-                        let mut c = c.clone();
-                        c.start = 0;
-                        lane.clips.push(c);
-                        let last = lane.clips.len() - 1;
-                        let done = self.refit_clip(i, last, progress);
-                        let new = self.tracks[i].lane.clips.pop();
-                        done?;
-                        new.context("Missing clip")?
-                    }
-                };
-                let slots = self.tracks[i].lane.slots.as_mut();
-                slots.context("Missing slots")?[j] = Some(Clip {
+        }
+        Ok(())
+    }
+    /// Clips of audio alone.
+    fn refit_track(&mut self, i: usize, progress: &Progress) -> Result<()> {
+        self.refit_events(i, progress)?;
+        // Slots mostly hold copies of clips, which share their render.
+        let mut fitted: Vec<(Clip, Clip)> = vec![];
+        for j in 0..self.tracks[i].lane.clips.len() {
+            let old = self.tracks[i].lane.clips[j].clone();
+            if self.refit_clip(i, j, progress)? {
+                fitted.push((old, self.tracks[i].lane.clips[j].clone()));
+            }
+        }
+        // Without slots of their own, the clips stand in for them.
+        let count = self.tracks[i].lane.slots.as_ref().map_or(0, Vec::len);
+        for j in 0..count {
+            let follows = |c: &&Clip| c.elastic.as_ref().and_then(Warp::beats).is_some();
+            let Some(c) = self.tracks[i].lane.slot(j).filter(follows).cloned() else {
+                continue;
+            };
+            let same = |x: &&(Clip, Clip)| {
+                let old = Clip {
                     start: c.start,
-                    ..new.unprinted()
-                });
-            }
+                    launch: c.launch.clone(),
+                    ..x.0.clone().unprinted()
+                };
+                x.0.launch == c.launch && old == c
+            };
+            let new = match fitted.iter().find(same) {
+                Some((_, new)) => new.clone(),
+                None => {
+                    // It is worked on as if it lay in the arrangement.
+                    let lane = &mut self.tracks[i].lane;
+                    let mut c = c.clone();
+                    c.start = 0;
+                    lane.clips.push(c);
+                    let last = lane.clips.len() - 1;
+                    let done = self.refit_clip(i, last, progress);
+                    let new = self.tracks[i].lane.clips.pop();
+                    done?;
+                    new.context("Missing clip")?
+                }
+            };
+            let slots = self.tracks[i].lane.slots.as_mut();
+            slots.context("Missing slots")?[j] = Some(Clip {
+                start: c.start,
+                ..new.unprinted()
+            });
         }
         Ok(())
     }
@@ -1260,16 +1274,76 @@ impl Session {
         self.adopt(done)
     }
 
+    /// `warped` on a track with notes, among its clips of audio alone. A clip of
+    /// notes becomes one of them, unless nothing about its sound changes.
+    fn warped_beside(
+        &self,
+        (t, track): (&Track, usize),
+        (c, clip): (&Clip, usize),
+        edits: &[Edit],
+        progress: &Progress,
+    ) -> Result<Done> {
+        let mut desk = self.clone();
+        let turns = t.keys(c);
+        let at = match turns {
+            false => {
+                desk.tracks[track] = t.half(Kind::Audio, self.pace())?;
+                t.lane.rank(clip)
+            }
+            true => {
+                self.flat(track)?;
+                let (half, at) = self.heard_as_audio(track, takes::Place::Clip(clip))?;
+                desk.tracks[track] = half;
+                at
+            }
+        };
+        if t.lane.slots.is_none() {
+            // What stands in for slots is no other use of its audio.
+            desk.tracks[track].lane.slots = None;
+        }
+        let mut done = desk.warped(track, at, edits, progress)?;
+        if turns {
+            if !done.printed {
+                (done.next, done.media) = (c.clone(), None);
+            } else if done.media.is_none() {
+                done.media = Some(desk.tracks[track].media.clone());
+            }
+            done.beside = Some(t.clone());
+            done.from = t.media.clone();
+        }
+        done.next.audio = !turns || done.printed;
+        (done.clip, done.base) = (clip, c.clone());
+        Ok(done)
+    }
     /// Put a finished edit in place, unless what it was made from has changed.
     pub fn adopt(&mut self, done: Done) -> Result<()> {
         let t = self.tracks.get_mut(done.track);
         let t = t
             .filter(|t| {
                 t.lane.clips.get(done.clip) == Some(&done.base)
-                    && Arc::ptr_eq(&t.media, &done.from)
-                    && spare(t, done.clip) == done.keep
+                    && Arc::ptr_eq(t.media_of(&done.base), &done.from)
+                    && match &done.beside {
+                        Some(old) => t.same_audio(old),
+                        None => spare(t, done.clip) == done.keep,
+                    }
             })
             .context("The clip changed meanwhile. Repeat the edit")?;
+        if t.takes_notes() {
+            // Its audio lies beside the notes of the track, which stay.
+            if let Some(media) = done.media {
+                t.tape = Some(media);
+            }
+            let events = done.base.events().map(events::renders);
+            t.lane.clips[done.clip] = done.next;
+            if let Some(old) = events {
+                self.on_half(done.track, Kind::Audio, |s| {
+                    let t = &mut s.tracks[done.track];
+                    t.relink(takes::Place::Clip(done.clip));
+                    t.forget(old)
+                })?;
+            }
+            return Ok(());
+        }
         if let Some(media) = done.media {
             t.media = media;
         }
@@ -1294,10 +1368,10 @@ impl Session {
         progress: &Progress,
     ) -> Result<Done> {
         let t = self.tracks.get(track).context("Select a track")?;
-        if edits != [Edit::Reset] {
-            self.flat(track)?;
-        }
         let c = t.lane.clips.get(clip).context("Select a clip")?;
+        if t.takes_notes() {
+            return self.warped_beside((t, track), (c, clip), edits, progress);
+        }
         if c.reel.is_some() {
             let (next, clip_now) = self.warped_whole(t, c, edits, progress)?;
             return Ok(Done {
@@ -1305,6 +1379,7 @@ impl Session {
                 clip,
                 base: c.clone(),
                 from: t.media.clone(),
+                beside: None,
                 keep: spare(t, clip),
                 media: Some(next.media),
                 next: clip_now,
@@ -1431,6 +1506,8 @@ impl Session {
             silent: c.silent,
             straight: c.straight,
             curves,
+            audio: c.audio,
+            past: c.past,
             elastic: (!plain).then(|| new.clone()),
             level,
             brace,
@@ -1471,6 +1548,7 @@ impl Session {
             clip,
             base: c.clone(),
             from: t.media.clone(),
+            beside: None,
             keep,
             media,
             next,

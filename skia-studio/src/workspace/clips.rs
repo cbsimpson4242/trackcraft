@@ -4,12 +4,13 @@
 use super::*;
 
 /// Clips from the bottom to the top. Later ones cover those that began before,
-/// in the picture as in the sound.
-pub(super) fn order(t: &Track) -> Vec<usize> {
+/// in the picture as in the sound. One that is switched off lies beneath the
+/// others that begin where it does, unless it is `picked`.
+pub(super) fn order(t: &Track, picked: impl Fn(usize) -> bool) -> Vec<usize> {
     let clips = &t.lane.clips;
     let mut all: Vec<usize> = (0..clips.len()).collect();
-    if !clips.windows(2).all(|w| w[0].start <= w[1].start) {
-        all.sort_by_key(|&i| (clips[i].start, i));
+    if clips.windows(2).any(|w| w[0].start >= w[1].start) {
+        all.sort_by_key(|&i| (clips[i].start, !clips[i].off || picked(i), i));
     }
     all
 }

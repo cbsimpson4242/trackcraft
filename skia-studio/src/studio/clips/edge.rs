@@ -64,14 +64,14 @@ pub struct Stretching {
 
 /// What an edge that goes to another place means for the clip that it is of.
 fn factor(s: &Session, at: (usize, usize), left: bool, by: i64) -> Result<Factor> {
-    let c = s.tracks.get(at.0).and_then(|t| t.lane.clips.get(at.1));
-    let c = c.context("Select a clip first")?;
+    let t = s.tracks.get(at.0).context("Select a clip first")?;
+    let c = t.lane.clips.get(at.1).context("Select a clip first")?;
     let (a, b) = match left {
         true => (c.start.saturating_add_signed(by), c.end()),
         false => (c.start, c.end().saturating_add_signed(by)),
     };
     ensure!(a < b, "This clip would be too short");
-    if c.notes.is_none() {
+    if !t.keys(c) {
         return Ok(Factor::new(b - a, c.len));
     }
     let map = s.sections();
@@ -135,7 +135,7 @@ impl Pull {
     }
 }
 fn kinds_of(s: &Session, clips: &[(usize, usize)]) -> (Picked, Picked) {
-    let notes = |c: &(usize, usize)| s.tracks[c.0].lane.clips[c.1].notes.is_some();
+    let notes = |c: &(usize, usize)| !s.tracks[c.0].sound_at(c.1);
     clips.iter().copied().partition(notes)
 }
 
