@@ -31,6 +31,9 @@ const SECOND: usize = RATE as usize / BLOCK;
 const FIRST: usize = 4;
 /// How much longer a second of silence may take than one of the sound.
 const SLOWER: f64 = 3.;
+/// What stands in memory before a device is made and played. Read as a number
+/// it is below the normal range.
+const LITTER: u32 = 0x0005_dcba;
 
 /// Finds out whether any work is done with numbers below the normal range. The
 /// processor stops at the first such instruction, as at a division by zero.
@@ -115,9 +118,11 @@ mod below {
         let second = (which >> 6 == 3).then_some(which & 7 | (high & 1) << 3);
         [Some(which >> 3 & 7 | (high & 4) << 1), second]
     }
-    /// Some flags, a count or half of an address, read as a number.
+    /// Some flags, a count or half of an address, read as a number. Or a place
+    /// that nobody ever wrote to, but for its first byte: what fills up the
+    /// room behind a choice, or belongs to a choice that was not taken.
     fn small(x: u32) -> bool {
-        x < 0x1_0000 || x & !0x0101_0101 == 0
+        x < 0x1_0000 || x & !0x0101_0101 == 0 || x >> 8 == super::LITTER >> 8
     }
     /// Compilers take registers for four numbers where they need two, and load
     /// what stands behind those along with them. They also begin to work with a
@@ -273,6 +278,33 @@ mod below {
         learn(|| ());
         assert!(meets(square(6)));
     }
+    #[test]
+    fn gets_over_what_was_never_written() {
+        use super::LITTER;
+        let add = |bits: [u32; 4]| {
+            move || {
+                let x = bits.map(f32::from_bits);
+                // SAFETY: loads these four, adds nothing to them and forgets
+                // them again.
+                unsafe {
+                    asm!("movups {0}, [{1}]", "xorps {2}, {2}", "addps {0}, {2}",
+                        out(xmm_reg) _, in(reg) &raw const x, out(xmm_reg) _);
+                }
+            }
+        };
+        learn(|| ());
+        // Behind the two that are needed, with a choice in its first byte.
+        assert!(!meets(add([0, 0, 0, LITTER])));
+        assert!(!meets(add([0, 0, LITTER, LITTER & !0xff | 5])));
+        // Not in place of a number that is needed, unless it was there from
+        // the start, and nothing else of that size.
+        assert!(meets(add([LITTER, 0, 0, 0])) && meets(add([0, LITTER, 0, 0])));
+        assert!(meets(add([0, 0, 0, LITTER ^ 0x100])));
+        assert!(meets(add([0, 0, 0, LITTER | 0x8000_0000])));
+        learn(add([LITTER, 0, 0, 0]));
+        assert!(!meets(add([LITTER, 0, 0, 0])));
+        assert!(meets(add([LITTER ^ 0x100, 0, 0, 0])));
+    }
 }
 /// Elsewhere only what comes out and how long it takes can be judged.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
@@ -310,6 +342,17 @@ fn hiss(at: usize, y: &mut [f32]) {
     }
 }
 
+/// Fills the memory that comes next, on the stack and off it. What a device
+/// never writes holds whatever was there before, and is loaded along with what
+/// stands beside it: without this, what is found would go by the tests that ran
+/// earlier.
+#[inline(never)]
+fn littered() {
+    std::hint::black_box(&mut [LITTER; 1 << 17]);
+    let some: Vec<_> = (4..18).map(|n| vec![LITTER; 1 << n]).collect();
+    std::hint::black_box(some);
+}
+
 /// What to do with a device: how many blocks there is something to hear, for
 /// how many seconds it rings out, and whether the first tells how long the
 /// second may take. Some settings may move shortly before the first is over.
@@ -327,6 +370,7 @@ impl Course {
             y.fill(0.);
             play(i, &mut y);
         };
+        littered();
         below::learn(|| (0..FIRST).for_each(&mut one));
         if self.moved {
             (FIRST..self.loud - FIRST).for_each(&mut one);
@@ -335,10 +379,12 @@ impl Course {
     }
     /// What is wrong with the device that `make` gives, if anything.
     fn judge<P: FnMut(usize, &mut [f32])>(&self, make: impl Fn() -> P) -> Option<String> {
+        littered();
         self.learn(make());
         let mut slow = f64::MAX;
         // What only this machine was slow with is not slow each time.
         for _ in 0..3 {
+            littered();
             let mut play = make();
             let mut y = [0f32; BLOCK * 2];
             let mut at = 0;
@@ -351,6 +397,7 @@ impl Course {
                 }
                 (busy_seconds() - begun) / blocks as f64
             };
+            littered();
             let loud = run(self.loud);
             let worst = (1..self.tail).map(|_| run(SECOND)).fold(0., f64::max);
             let (mut met, mut given) = (0, 0);
