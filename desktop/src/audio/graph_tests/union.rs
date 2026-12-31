@@ -234,6 +234,7 @@ pub(crate) fn whole(n: usize) -> Result<Session> {
     marks::circles(&mut Dice::new(13_000 + n as u64), &mut s)?;
     marks::lilts(&mut Dice::new(16_000 + n as u64), &mut s)?;
     marks::ranges(&mut Dice::new(15_000 + n as u64), &mut s)?;
+    marks::keys(&mut Dice::new(17_000 + n as u64), &mut s)?;
     if n > 0 {
         winds(d, &mut s)?;
     }

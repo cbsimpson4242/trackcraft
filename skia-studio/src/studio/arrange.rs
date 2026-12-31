@@ -163,6 +163,15 @@ pub struct Carried {
     pub modulation: Modulators,
     /// Routes that lead to something else on the track, by name.
     pub left: Vec<String>,
+    /// What they listen to, by name.
+    heard: session::heard::Names,
+}
+impl session::heard::Listens for Carried {
+    fn keys_mut(&mut self, f: &mut dyn FnMut(audio::routing::Key) -> Option<audio::routing::Key>) {
+        self.sound.keys_mut(f);
+        self.modular.keys_mut(f);
+        self.modulation.keys_mut(f);
+    }
 }
 impl Carried {
     pub fn of(l: &session::Lane) -> Self {
@@ -191,11 +200,25 @@ impl Carried {
             modular: l.modular.clone(),
             modulation,
             left,
+            heard: Default::default(),
         }
     }
+    /// Take the names of what they listen to along.
+    pub fn named(mut self, s: &Session) -> Self {
+        self.heard = session::heard::Names::of(s, &mut self);
+        self
+    }
+    /// The same in another project, where what they listened to is looked for
+    /// by name.
+    pub fn abroad(&self, s: &mut Session) -> Result<Self> {
+        use session::heard::Listens;
+        let mut new = self.clone();
+        let found = self.heard.find(s, &mut new.left)?;
+        new.keys_mut(&mut |key| found.key(key));
+        Ok(new)
+    }
     /// Add all of it to a track. Returns what modulators lost on the way.
-    /// `home` if this is the project it was copied in, which has these buses.
-    pub fn put(&self, l: &mut session::Lane, home: bool, buses: &[u16]) -> Result<Vec<String>> {
+    pub fn put(&self, l: &mut session::Lane) -> Result<Vec<String>> {
         if let Some(why) = self.refusal(l) {
             anyhow::bail!(why);
         }
@@ -211,27 +234,16 @@ impl Carried {
         }
         let old = self.ids.iter().copied();
         let devices: Vec<(u16, u16)> = old.zip(all[from..].iter().copied()).collect();
-        let mut sound = self.sound.clone();
-        session::hosted::Renamed {
-            track: &|_| None,
-            bus: &|id| buses.contains(&id).then_some(id),
-            home,
-        }
-        .sound(&mut sound);
-        let modules = l.sound.append(&sound)?;
+        let modules = l.sound.append(&self.sound)?;
         if !self.modular.nodes.is_empty() {
             let retired = l.modular.retired.max(self.modular.retired);
             l.modular = self.modular.clone();
             l.modular.retired = retired;
-            if !home {
-                // The track that it listens to is not here.
-                l.modular.relisten(|_| 0);
-            }
         }
         let new = |all: &[(u16, u16)], id: u16| all.iter().find(|x| x.0 == id).map(|x| x.1);
         let mut all = self.modulation.clone();
         let mut lost = self.left.clone();
-        lost.extend(all.repoint(|_| None, |id| home.then_some(id)));
+        lost.extend(all.repoint(|_| None, Some));
         l.modulation.graft(
             &all,
             |h| match h {

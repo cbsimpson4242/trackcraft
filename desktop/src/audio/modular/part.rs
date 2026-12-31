@@ -129,7 +129,7 @@ pub fn play(r: &Recipe, state: State, span: Span, x: &Ins, out: &mut [Buf]) {
         lane: &LANE,
         now: &Now::alone(span.at),
         audio: &NOTHING,
-        key: &NOTHING,
+        key: None,
         board: &BOARD,
         rate: RATE,
     };

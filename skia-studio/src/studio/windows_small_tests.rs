@@ -386,14 +386,14 @@ fn lists() -> Vec<Scope> {
         All, History, Recent, Templates, Versions, Tracks, Flags, Keys, KeyHere, Ghosts, Devices,
         Panels, Displays, PluginMenu, PluginPrograms, PluginPresets, PluginWords, Plugins,
         PluginTroubles, PluginFolders, Remotes, RemoteSettings, Curves, KeySets, Pins, PinMenu,
-        Behind, Patterns(Aim::Clips), Patterns(Aim::Slot), Patterns(Aim::Roll),
+        Behind, Patterns(Aim::Clips), Patterns(Aim::Slot), Patterns(Aim::Roll), Sources,
     ];
     let known = |s: &Scope| match s {
         All | History | Recent | Templates | Versions | Tracks | Flags | Keys | KeyHere => true,
         Ghosts | Devices | Panels | Displays | PluginMenu | PluginPrograms => true,
         PluginPresets | PluginWords | Plugins | PluginTroubles | PluginFolders => true,
         Remotes | RemoteSettings | Curves | KeySets | Pins | PinMenu => true,
-        Behind | Patterns(_) => true,
+        Behind | Patterns(_) | Sources => true,
     };
     assert!(all.iter().all(known));
     all

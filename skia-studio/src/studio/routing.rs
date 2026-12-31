@@ -11,7 +11,9 @@ use crate::{
     bridge::Tool,
 };
 
-const PAGES: [&str; 5] = ["Track", "Bus", "Dynamics", "Effects", "Meters"];
+const PAGES: [&str; 6] = ["Track", "Bus", "Dynamics", "Effects", "Meters", "Listening"];
+/// The page of who listens to whom.
+pub(super) const LISTENERS: usize = 5;
 const NAMES: [&str; 12] = [
     "Group", "Return", "Drums", "Bass", "Music", "Vocals", "Effects", "Reverb", "Delay",
     "Parallel", "Key", "Bus",
@@ -33,6 +35,20 @@ pub(super) struct Editor {
 impl Editor {
     pub(super) fn bus(&self, r: &Routing) -> Option<usize> {
         r.buses.len().checked_sub(1).map(|n| self.bus.min(n))
+    }
+    /// Whether the pages that know both are about the bus.
+    pub fn about_bus(&self) -> bool {
+        self.on_bus
+    }
+    pub fn about_other(&mut self, r: &Routing) -> Result<()> {
+        ensure!(self.on_bus || !r.buses.is_empty(), "Add a bus first");
+        self.on_bus = !self.on_bus;
+        Ok(())
+    }
+    /// Show a page for a bus, or for the track.
+    pub fn about(&mut self, bus: Option<usize>, page: usize) {
+        (self.on_bus, self.page) = (bus.is_some(), page);
+        self.bus = bus.unwrap_or(self.bus);
     }
     fn module(&self, p: &Patch) -> Option<(usize, usize)> {
         let at = p.len().checked_sub(1).map(|n| self.module.min(n))?;
@@ -86,6 +102,9 @@ fn decibels(v: f32) -> String {
 fn show_key(s: &Session, key: Key) -> String {
     match key {
         Key::None => "None".into(),
+        // Only what has a source of its own has these.
+        Key::Input(jack) => format!("Input {}", jack.label()),
+        Key::Own => "Own chain".into(),
         Key::Bus(id) => s
             .routing
             .bus(id)
@@ -131,36 +150,6 @@ fn choose_output(s: &mut Session, owner: Owner, ports: &[Output], d: i32) -> Res
     let now = *owner.parts(s)?.0;
     choose(s, &all, now, d, |s, v| {
         *owner.parts(s)?.0 = v;
-        Ok(())
-    })
-}
-fn choose_key(s: &mut Session, owner: Owner, d: i32) -> Result<()> {
-    // Tracks by position here; choosing one gives it an identity.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Pick {
-        None,
-        Track(usize),
-        Bus(u16),
-    }
-    let mut all = vec![Pick::None];
-    all.extend((0..s.tracks.len()).map(Pick::Track));
-    all.extend(s.routing.buses.iter().map(|b| Pick::Bus(b.id)));
-    let now = match owner.parts(s)?.2.key {
-        Key::None => Pick::None,
-        Key::Bus(id) => Pick::Bus(id),
-        Key::Track(id) => s
-            .tracks
-            .iter()
-            .position(|t| t.lane.routing.id == id)
-            .map_or(Pick::None, Pick::Track),
-    };
-    choose(s, &all, now, d, |s, v| {
-        let key = match v {
-            Pick::None => Key::None,
-            Pick::Bus(id) => Key::Bus(id),
-            Pick::Track(i) => routing::track_key(s, i)?,
-        };
-        owner.parts(s)?.2.key = key;
         Ok(())
     })
 }
@@ -505,6 +494,7 @@ impl Studio {
                     tool("Chain", "Copy track sound", "", false),
                 ]);
             }
+            LISTENERS => out.extend(self.listeners_page()),
             _ => {
                 for i in 0..12 {
                     let b = r.buses.get(self.first_meter() + i);
@@ -675,6 +665,13 @@ impl Studio {
                 ensure!(e.on_bus || buses > 0, "Add a bus first");
                 e.on_bus = !e.on_bus;
             }
+            (2, 5) => {
+                let owner = match (e.on_bus, at) {
+                    (true, at) => auto::Owner::Bus(s.routing.buses[at.context("Add a bus first")?].id),
+                    _ => auto::Owner::Track(i),
+                };
+                return self.source_tool(session::listening::Who::Channel(owner), d);
+            }
             (2, 14) => self.status = "Reduction shows while playing".into(),
             (2, _) => {
                 let owner = if e.on_bus {
@@ -683,9 +680,6 @@ impl Studio {
                     Owner::Track(i)
                 };
                 self.change(|s, _, _| {
-                    if k == 5 {
-                        return choose_key(s, owner, d);
-                    }
                     let v = owner.parts(s)?.2;
                     let db = |x: f32, min: f32, max: f32| (x + d as f32 * 3.).clamp(min, max);
                     match k {
@@ -715,6 +709,7 @@ impl Studio {
                 })?;
             }
             (3, _) => return self.bus_effects(bus?, k, d),
+            (LISTENERS, _) => return self.listeners_tool(k - 4, d),
             _ => {
                 let to = self.first_meter() + k - 4;
                 ensure!(to < buses, "No bus here");
@@ -858,10 +853,13 @@ mod tests {
         let steps = a.undo.len();
         assert!(a.routing_tool(9, 1).is_err());
         assert_eq!(a.undo.len(), steps);
-        // The first key offered is the first track, which gains an identity.
+        // The key comes from a list, where the first track gains an identity.
         page(&mut a, 2);
         a.routing_tool(4, 1)?;
         a.routing_tool(5, 1)?;
+        let name = a.now.session.tracks[0].lane.name.clone();
+        a.type_text(&name)?;
+        a.key(keymap::Chord::parse("Enter").unwrap(), false)?;
         check(&a);
         let key = a.now.session.routing.buses[0].dynamics.key;
         assert_eq!(key, Key::Track(a.now.session.tracks[0].lane.routing.id));

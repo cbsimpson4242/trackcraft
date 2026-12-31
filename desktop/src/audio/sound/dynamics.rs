@@ -192,8 +192,11 @@ pub(super) const LIMIT: &[Spec] = &[
 
 /// Whether the parameter for the key asks for the sidechain.
 pub(super) fn listens(specs: &[Spec], p: &[f32]) -> bool {
-    let i = specs.iter().position(|s| s.unit == Choice(KEYS));
-    i.is_some_and(|i| choice(p[i]) == 1)
+    outside(specs).is_some_and(|i| choice(p[i]) == 1)
+}
+/// Which one that is, for a device that has it.
+pub(super) fn outside(specs: &[Spec]) -> Option<usize> {
+    specs.iter().position(|s| s.unit == Choice(KEYS))
 }
 pub(super) fn latency(kind: Kind, p: &[f32]) -> usize {
     match kind {

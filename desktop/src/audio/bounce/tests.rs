@@ -132,6 +132,27 @@ fn heard_at(s: &Session, spot: Spot, point: Point) -> Result<Session> {
     }
     Ok(s)
 }
+/// The same song with a clip that nobody hears behind its end, up to where a
+/// block of the engine ends.
+fn running_on(s: &Session) -> Result<Session> {
+    let mut s = s.clone();
+    let start = s.end();
+    let len = start.next_multiple_of(BLOCK as u64) - start;
+    if len > 0 {
+        let mut lanes = s.tracks.iter_mut().map(|t| &mut t.lane.clips);
+        let long = |c: &&Clip| c.len >= len;
+        let (clips, c) = lanes
+            .find_map(|l| l.iter().find(long).cloned().map(|c| (l, c)))
+            .context("No clip is long enough")?;
+        clips.push(Clip {
+            start,
+            len,
+            silent: true,
+            ..c
+        });
+    }
+    Ok(s)
+}
 /// So low that nothing is cut off on its way to a device, and without a loss.
 const QUIET: f32 = 1. / 64.;
 fn live(s: &Session, frames: u64) -> Result<Vec<f32>> {
@@ -139,20 +160,6 @@ fn live(s: &Session, frames: u64) -> Result<Vec<f32>> {
     let mut out = ear.hear(frames as usize);
     out.resize(frames as usize, [0.; 2]);
     Ok(out.as_flattened().to_vec())
-}
-/// The same song, which ends with a whole block of the engine. Otherwise its
-/// last frames would come in a short one, while a bounce runs on for what is
-/// late, and a patch rounds otherwise in blocks of another length.
-fn whole_blocks(s: &Session) -> Result<Session> {
-    let mut s = s.clone();
-    let end = s.end().next_multiple_of(BLOCK as u64);
-    let mut t = session::synth(120, vec![(0, 60, 90)], session::Voice::Saw, 0)?;
-    t.lane.clips = vec![Clip {
-        len: end,
-        ..Clip::blank()
-    }];
-    s.tracks.push(t);
-    Ok(s)
 }
 /// The same samples. The way that live play takes from here to the output has a
 /// pan in the middle, whose far side is a cosine that misses zero by 6e-17. It
@@ -249,23 +256,41 @@ fn as_live(
         got.iter_mut()
             .for_each(|x| *x = x.clamp(-1. / QUIET, 1. / QUIET));
         let there = heard_at(&s, spot, point)?;
-        let mut want = live(&whole_blocks(&there)?, s.end())?;
+        let mut want = live(&there, s.end())?;
         want.iter_mut().for_each(|x| *x /= QUIET);
         loud += u64::from(want.iter().any(|x| x.abs() > 1e-3));
+        // A song that ends within a block of the engine has its last frames in a
+        // short one, while a bounce runs on for what is late.
+        let last = got.len().min(s.end() as usize / BLOCK * BLOCK * 2);
         let near = |(a, b): (&f32, &f32)| (a - b).abs() < 1e-6;
-        if let Some(why) = differs(&got, &want) {
+        if let Some(why) = differs(&got[..last], &want[..last]) {
             // One more bus may change the order in which others are summed up,
             // and with it the last bit of what a track listens to. The bounce of
             // that very song still has to be exact.
             let mut same = one(&there, tap(spot, point, vec![whole(&s)]))?;
             same.iter_mut()
                 .for_each(|x| *x = x.clamp(-1. / QUIET, 1. / QUIET));
-            let exact = differs(&same, &want).is_none();
+            let exact = differs(&same[..last], &want[..last]).is_none();
             if exact && got.iter().zip(&want).all(near) {
                 sums += 1;
                 continue;
             }
             wrong.push(format!("song {seed}, {spot:?}: {why}"));
+            continue;
+        }
+        // The room of a track takes a block as a whole, so its last bit in front
+        // of the end goes by what comes behind it: nothing in live play, and what
+        // is late in a bounce. How far that is off grows with the loudest sound.
+        let top = want.iter().fold(1f32, |a, x| a.max(x.abs()));
+        let mut end = got[last..].iter().zip(&want[last..]);
+        if !end.all(|(a, b)| (a - b).abs() < 1e-6 * top) {
+            wrong.push(format!("song {seed}, {spot:?}: the last block"));
+        }
+        // Where live play runs on as well, there is nothing to allow for.
+        let mut on = live(&running_on(&there)?, s.end().next_multiple_of(BLOCK as u64))?;
+        on.iter_mut().for_each(|x| *x /= QUIET);
+        if let Some(why) = differs(&got[last..], &on[last..got.len()]) {
+            wrong.push(format!("song {seed}, {spot:?}: the last block, whole: {why}"));
         }
     }
     println!("{loud} of {count} songs were heard there, {sums} summed up otherwise");

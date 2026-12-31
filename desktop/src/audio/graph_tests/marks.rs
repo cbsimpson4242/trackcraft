@@ -199,3 +199,80 @@ fn hills(d: &mut Dice) -> Drawing {
     });
     Drawing::new(false, dots.collect())
 }
+
+/// Sources of their own for devices, modules of patches and modulators, and
+/// for keys of channels: tracks and buses behind and ahead of their faders,
+/// and the chain of the device. What would feed back stays as it was. A song
+/// that hears an input plays in real time only, see `io/tests/keys.rs`.
+/// Tells how many devices of the song listen to something of their own.
+pub(super) fn keys(d: &mut Dice, s: &mut Session) -> Result<usize> {
+    use crate::audio::{modular, plugins::Tap, routing::Key, sound};
+    use session::listening::Who;
+    let mut owners: Vec<Owner> = (0..s.tracks.len()).map(Owner::Track).collect();
+    owners.extend(s.routing.buses.iter().map(|b| Owner::Bus(b.id)));
+    // Two compressors in a row on one channel, each to go by another key.
+    let on = d.pick(&owners);
+    let rack = match on {
+        Owner::Track(i) => &mut s.tracks[i].lane.sound,
+        Owner::Bus(id) => {
+            let at = s.routing.index(id).context("no bus")?;
+            &mut s.routing.buses[at].effects
+        }
+        _ => unreachable!(),
+    };
+    rack.enabled = true;
+    for kind in [sound::Kind::CompPlus, sound::Kind::Gate] {
+        rack.insert(rack.len().checked_sub(1), sound::Module::new(kind))?;
+    }
+    let mut all: Vec<Who> = vec![];
+    for owner in &owners {
+        all.push(Who::Channel(*owner));
+        let (rack, movers, track) = match *owner {
+            Owner::Track(i) => (&s.tracks[i].lane.sound, &s.tracks[i].lane.modulation, Some(i)),
+            Owner::Bus(id) => {
+                let b = s.routing.bus(id).context("no bus")?;
+                (&b.effects, &b.modulation, None)
+            }
+            _ => unreachable!(),
+        };
+        let way = Default::default();
+        let devices = (0..rack.len()).filter_map(|i| rack.module(i));
+        let keyed = devices.filter(|m| m.kind.takes_key());
+        all.extend(keyed.map(|m| Who::Device(*owner, way, m.id)));
+        let hears = movers.list.iter().filter(|m| m.kind.hears_sound());
+        all.extend(hears.map(|m| Who::Modulator(*owner, way, m.id)));
+        if let Some(i) = track {
+            let nodes = s.tracks[i].lane.modular.nodes.iter();
+            let nodes = nodes.filter(|n| n.kind == modular::Kind::Sidechain);
+            all.extend(nodes.map(|n| Who::Module(i, way, n.id)));
+        }
+    }
+    for who in all {
+        let new = matches!(who, Who::Device(owner, ..) if owner == on);
+        if !new && !d.one(3) {
+            continue;
+        }
+        let tap = match d.of(8) {
+            0 if who.takes_own() => Tap::OWN,
+            _ => {
+                let from = d.pick(&owners);
+                let tap = s.source_of(from)?;
+                let pre = d.one(2);
+                let ahead = pre && who.takes_all() && matches!(tap.key, Key::Track(_));
+                Tap {
+                    pre,
+                    first: ahead && d.one(3),
+                    ..tap
+                }
+            }
+        };
+        let old = s.clone();
+        s.listen(who, Some(tap))?;
+        if routing::check(s).is_err() {
+            *s = old;
+        }
+    }
+    let own = s.listeners();
+    let own = own.iter().filter(|l| !l.shared);
+    Ok(own.filter(|l| matches!(l.who, Who::Device(..))).count())
+}

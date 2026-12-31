@@ -12,7 +12,7 @@ order: 50
 = Link: How far both sides share one gain. Fully linked, the stereo picture stands still; at zero each side is treated for itself.
 = SC low cut: Takes bass out of what the detector hears, not out of the sound. Raise it so that a bass drum does not set off the whole mix.
 = SC high cut: Takes treble out of what the detector hears, not out of the sound.
-= Key: Whose level the detector follows: this signal, or the sidechain input that the channel receives from another track.
+= Key: Whose level the detector follows: this signal, or the key from another track.
 = SC listen: Plays what the detector hears, with its filters, instead of the sound. Use it to set the filters, then switch it off.
 = Look-ahead: Lets the device see a peak before it arrives, so a fast attack stays clean. It delays the signal by this time, which the program makes up for.
 = Window: Length of the spectrum the device works on, in samples. A longer window separates tones better but smears hits and adds more delay, which the program makes up for.
@@ -299,7 +299,7 @@ Drag a point in the curve to set frequency and gain. The number of a point is th
 # device.CompPlus
 see: device.Compressor, device.Multiband, device.UpDown
 The full compressor: five characters, a filtered detector, a sidechain input and look-ahead. It turns loud passages down and shows how much on its page.
-Set the threshold and the ratio first, then the attack and release by ear. To duck a pad under a bass drum, set Key to Sidechain and send the drum to this channel's sidechain.
+Set the threshold and the ratio first, then the attack and release by ear. To duck a pad under a bass drum, choose the drum under [guide.listening|“Key from”].
 - Clean follows the settings exactly.
 - Punch lets the first moment of each peak through.
 - Opto lets go more slowly the longer it has been working.

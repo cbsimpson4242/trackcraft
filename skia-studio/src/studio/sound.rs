@@ -225,18 +225,24 @@ impl Studio {
         let volts = m.is_some_and(|m| m.kind == Kind::VoltSynth);
         let sends = m.is_some_and(|m| crate::audio::sound::midi_out::sends(m.kind));
         let bus = self.tab == Tab::Tools(6) && self.sound_place() != Place::Track(self.now.track);
+        let keyed = |label| m.is_some_and(|m| device::keyed(m, label));
         let wrong = match (group, label) {
             ("Sound", "Track sound") => bus,
             ("Sound", "Bus sound") => !bus,
-            ("Chain", "Takes from" | "Taken") => !receives,
+            ("Chain", "Takes from") => !receives,
+            (_, "Taken") => !receives && !keyed(label),
+            (_, "Key from" | sources::HEAR) => !keyed(label),
             ("Chain", "Edit chain" | "Add inside") if self.sound.page % PAGES.len() == DEVICE => {
-                receives || volts
+                receives || volts || keyed("Key from")
             }
             ("Chain", "Tuned by" | "Calibrate") | ("Slots", "Name tuning") => !volts,
             ("Slots", "Split routing") => !split,
             ("Slots", "Notes to port") => !synth,
             ("Slots", "To port") => !sends,
-            ("Slots", "Impulse file") => split || synth || curve || volts || sends,
+            ("Slots", "Impulse file") => {
+                let own = m.is_some_and(device::last_is_key);
+                split || synth || curve || volts || sends || own
+            }
             ("Slots", "Reference") => !curve,
             (device::GROUP, _) => {
                 return match m {
@@ -255,13 +261,16 @@ impl Studio {
             "Split routing" => "Only a split has a routing",
             "Notes to port" => "Only a hardware instrument sends notes",
             "To port" => "Only a device that sends MIDI messages has a port for them",
-            "Takes from" | "Taken" => "Only a receiver takes the sound of another channel",
+            "Takes from" => "Only a receiver takes the sound of another channel",
+            "Taken" | "Key from" | sources::HEAR => "The chosen device has no such control",
+            "Edit chain" | "Add inside" if keyed("Key from") => "This device holds no devices",
             "Edit chain" | "Add inside" if volts => "A voltage instrument holds no devices",
             "Edit chain" | "Add inside" => "A receiver holds no devices",
             "Tuned by" | "Calibrate" | "Name tuning" => "Only a voltage instrument is calibrated",
             "Reference" => "Only the equalizer shows another track behind its curve",
             _ if sends => "A device that sends messages takes no impulse file",
             _ if synth || volts => "A hardware instrument takes no impulse file",
+            _ if m.is_some_and(device::last_is_key) => "This device takes no impulse file",
             _ if curve => "An equalizer takes no impulse file",
             _ => "A split takes no impulse file",
         })
@@ -552,6 +561,11 @@ impl Studio {
         let compared = compared.is_some_and(|m| m.kind == Kind::EqPlus);
         if self.sound.page % PAGES.len() == DEVICE {
             if let Some(done) = self.tuner_tool(i) {
+                return done;
+            }
+        }
+        if self.sound.page % PAGES.len() == DEVICE {
+            if let Some(done) = self.key_tool(i, d) {
                 return done;
             }
         }

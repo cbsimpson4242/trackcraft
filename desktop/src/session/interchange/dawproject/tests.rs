@@ -2022,3 +2022,32 @@ fn comments_sides_and_what_is_deactivated_return_exactly() -> Result<()> {
     assert_eq!(b.scene(0).comment, s.scene(0).comment);
     Ok(())
 }
+
+/// What devices listen to is known by numbers that only this program writes.
+#[test]
+fn sources_of_devices_come_back_and_are_said_to_be_gone_without_their_numbers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let s = crate::session::heard::tests::busy()?;
+    let back = round(&s, dir.path(), |_| {})?;
+    // The plug-in waits to be approved, with its sources.
+    let taps = |s: &Session| {
+        let mut all = vec![];
+        s.clone().taps_mut(&mut |t| all.extend(*t));
+        all
+    };
+    assert_eq!(taps(&s).len(), 8);
+    assert_eq!(taps(&back.session), taps(&s));
+    let report = back.report.to_string();
+    let line = "Kept: What devices listen to, which only TrackCraft can store: ";
+    assert!(report.contains(line), "{report}");
+    // Another program has written it, and left out what it does not know.
+    let own = |e: &Entry| e.0 != EXTRA;
+    let back = round(&s, dir.path(), |all| all.retain(own))?;
+    let report = back.report.to_string();
+    let line = "What devices listened to, as its other end is not known";
+    assert!(report.contains(line), "{report}");
+    let far = |k: routing::Key| matches!(k, routing::Key::Track(_) | routing::Key::Bus(_));
+    let left = taps(&back.session);
+    assert!(!left.is_empty() && !left.iter().any(|t| far(t.key)), "{left:?}");
+    Ok(())
+}

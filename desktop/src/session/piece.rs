@@ -5,7 +5,7 @@
 //!
 //! What is kept for other projects says nothing about the machine that it was
 //! made on, see `uproot`.
-use super::{folders::Place, mixed::Kind, transfer::Tracks, *};
+use super::{folders::Place, heard::Listens, mixed::Kind, transfer::Tracks, *};
 use crate::audio::{
     automation::Param,
     io::{Jack, Side},
@@ -165,6 +165,11 @@ impl Session {
     pub fn piece(&self, tracks: &[usize], folders: &[u16], buses: &[u16]) -> Result<Self> {
         let what = self.lift_with(tracks, folders, buses)?;
         let mut out = self.frame();
+        for (id, name) in &what.strangers {
+            if !out.outside.iter().any(|x| x.1 == *name) {
+                out.outside.push((*id, name.clone()));
+            }
+        }
         for (_, name) in what.wanted() {
             let same = |b: &Bus| b.name.eq_ignore_ascii_case(&name);
             if !out.routing.buses.iter().any(same) {
@@ -187,6 +192,7 @@ impl Session {
     pub fn lift_with(&self, tracks: &[usize], folders: &[u16], buses: &[u16]) -> Result<Tracks> {
         let mut what = match tracks.is_empty() && folders.is_empty() {
             true => Tracks {
+                strangers: vec![],
                 tracks: vec![],
                 folders: vec![],
                 own: vec![],
@@ -196,6 +202,7 @@ impl Session {
             false => self.lift_tracks(tracks, folders)?,
         };
         what.along(self, buses);
+        what.meet(self);
         Ok(what)
     }
     fn bus_names(&self) -> Vec<(u16, String)> {
@@ -279,7 +286,7 @@ impl Tracks {
             let mut b = b.clone();
             fed.extend(out(b.output, &b.sends));
             key(b.dynamics.key);
-            hosted::taps_mut(&mut b.effects, &mut |t| key(t.map_or(Key::None, |t| t.key)));
+            hosted::bus_taps_mut(&mut b, &mut |t| key(t.map_or(Key::None, |t| t.key)));
             fed.extend(b.modulation.sends());
         }
         used.extend(fed);
@@ -363,6 +370,16 @@ impl Session {
     /// of devices, MIDI ports, and where plug-ins are. The names that the user
     /// gave to inputs and outputs are returned, to find the same ones again.
     pub fn uproot(&mut self, inputs: &Side, outputs: &Side) -> Vec<String> {
+        let mut names = self.uproot_ports(inputs, outputs);
+        // Behind all others, as older programs have none of these.
+        names.append(&mut self.uproot_keys(inputs));
+        while names.last().is_some_and(String::is_empty) {
+            names.pop();
+        }
+        names
+    }
+    /// All of it but for inputs that devices listen to.
+    pub(super) fn uproot_ports(&mut self, inputs: &Side, outputs: &Side) -> Vec<String> {
         let mut names = vec![];
         let name =
             |side: &Side, jack: Option<Jack>| jack.and_then(|j| side.named(j)).unwrap_or_default();
@@ -429,14 +446,23 @@ impl Session {
         self.mappings = seen;
         self.hosted_mut(&mut |p: &mut Plugin| {
             let file = p.path().file_name().unwrap_or_default().into();
-            let key = p.key;
-            p.uproot(file);
             // It goes on listening to what comes along.
-            p.key = key;
+            p.uproot(file);
         });
-        while names.last().is_some_and(String::is_empty) {
-            names.pop();
-        }
+        names
+    }
+    /// The same for inputs that devices listen to. One without a name is given
+    /// up.
+    pub(super) fn uproot_keys(&mut self, inputs: &Side) -> Vec<String> {
+        let mut names = vec![];
+        self.keys_mut(&mut |key| match key {
+            Key::Input(jack) => {
+                let name = inputs.named(jack).filter(|n| !n.is_empty())?;
+                names.push(name);
+                Some(Key::Input(Jack::Mono(0)))
+            }
+            key => Some(key),
+        });
         names
     }
     /// Connect what has these names here, and find the plug-ins among the files
@@ -448,10 +474,10 @@ impl Session {
         (inputs, outputs): (&Side, &Side),
         (trusted, there): (&[PathBuf], &[PathBuf]),
     ) -> Vec<String> {
-        let mut names = names.iter();
+        let mut rest = names.iter();
         let mut lost = vec![];
         let mut search = |look: &dyn Fn(&str) -> Option<Jack>| {
-            let name = names.next().filter(|n| !n.is_empty())?;
+            let name = rest.next().filter(|n| !n.is_empty())?;
             let jack = look(name);
             if jack.is_none() && !lost.contains(name) {
                 lost.push(name.clone());
@@ -497,6 +523,15 @@ impl Session {
                 }
             }
         });
+        if !names.is_empty() {
+            self.keys_mut(&mut |key| match key {
+                Key::Input(_) => {
+                    let jack = search(&|n| preset::ports::node_jack(inputs, n, f32::MAX));
+                    jack.map(Key::Input)
+                }
+                key => Some(key),
+            });
+        }
         self.hosted_mut(&mut |p| {
             // One that says where it is was never uprooted.
             if p.path().is_absolute() {

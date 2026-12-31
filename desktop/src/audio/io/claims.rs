@@ -41,6 +41,12 @@ pub enum Who {
         way: Way,
         id: u16,
     },
+    /// Devices of a chain that have the input as their key.
+    Key {
+        owner: Owner,
+        way: Way,
+        jack: Jack,
+    },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Claim {
@@ -82,8 +88,15 @@ fn devices(s: &Session, input: bool, all: &mut Vec<Claim>) {
         }
     });
     for spot in bay::spots(s).into_iter().filter(|_| input) {
+        let key = spot.seat == bay::Seat::Key;
+        let Some(jack) = spot.from else { continue };
         let who = match spot.seat {
             bay::Seat::Device | bay::Seat::Node => continue,
+            bay::Seat::Key => Who::Key {
+                owner: spot.owner,
+                way: spot.way,
+                jack,
+            },
             bay::Seat::Modulator => Who::Modulator {
                 owner: spot.owner,
                 way: spot.way,
@@ -91,12 +104,12 @@ fn devices(s: &Session, input: bool, all: &mut Vec<Claim>) {
             },
         };
         let name = bay::name(s, spot.owner).unwrap_or_default();
-        all.extend(spot.from.map(|jack| Claim {
+        all.push(Claim {
             jack,
             who,
-            name: format!("{name}, voltage in"),
-            volts: true,
-        }));
+            name: format!("{name}, {}", if key { "key input" } else { "voltage in" }),
+            volts: !key,
+        });
     }
     bay::nodes(s, &mut |owner, way, n, jack| {
         if n.kind.hears_gear() != input {

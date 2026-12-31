@@ -122,3 +122,67 @@ fn a_reload_brings_back_the_sound_from_before_the_crash() -> Result<()> {
     until(&mut a, &mut Some(&mut out), "peace", healthy)?;
     Ok(())
 }
+
+/// The same plug-in in the two formats that both test files have.
+#[test]
+fn the_other_format_takes_the_place_of_one_that_is_missing() -> Result<()> {
+    use crate::audio::plugins::{
+        census::{Census, Found},
+        tests::compile_with,
+    };
+    let dir = setup();
+    let folder = std::fs::canonicalize(dir.path())?;
+    let there = compile_with(&folder, "studio_vst3.c", "Studio.vst3", "-DPLAIN");
+    let twin = Plugin::approve_all(&there)?;
+    let twin = twin.iter().find(|p| p.name() == "Sides").context("no Sides")?;
+    let mut a = project(&["sides"])?;
+    let entry = |path: &std::path::Path, id: &str| -> Result<_> {
+        let found = Found {
+            id: id.into(),
+            name: "Sides".into(),
+            maker: "TrackCraft tests".into(),
+            ..Found::default()
+        };
+        let mark = serde_json::json!({
+            "path": path, "binary": path, "inode": 1, "size": 1,
+            "modified": [1, 0], "changed": [1, 0],
+        });
+        Ok(serde_json::from_value(serde_json::json!({ "mark": mark, "found": [found] }))?)
+    };
+    let command = |a: &mut Studio| a.perform(commands::index("plugin.exchange"));
+    while value(&a, "Page") != "Hosting" {
+        click(&mut a, "Page", 1)?;
+    }
+    // Nothing is known of another one.
+    assert_eq!(value(&a, "Other format"), "Not here");
+    assert!(a.twin_refusal().is_some() && click(&mut a, "Other format", 1).is_err());
+    let known = Census {
+        files: vec![entry(&there, twin.id())?],
+        ..Census::default()
+    };
+    a.hosted.census.list = known.into();
+    a.refresh_tools(900.);
+    assert_eq!(value(&a, "Other format"), "VST3 is here, too");
+    let first = a.now.session.seats()[0].2.clone();
+    let steps = a.undo.labels().len();
+    let is = |a: &Studio, id: &str| a.now.session.seats()[0].2.id() == id;
+    // By command, with one step to undo.
+    command(&mut a)?;
+    until(&mut a, &mut None, "the check", |a| is(a, twin.id()))?;
+    assert!(a.status.contains("is the VST3 one now"), "{}", a.status);
+    assert_eq!(a.undo.labels().len(), steps + 1);
+    a.action(Undo)?;
+    assert!(is(&a, first.id()));
+    // Its own file is not there. The project keeps it until somebody asks.
+    a.change(|s, _, _| {
+        s.hosted_mut(&mut |p| p.relocate(folder.join("Gone.clap")));
+        Ok(())
+    })?;
+    a.refresh_tools(900.);
+    assert_eq!(value(&a, "Other format"), "Use VST3, as this one is missing");
+    assert!(is(&a, first.id()));
+    click(&mut a, "Other format", 1)?;
+    until(&mut a, &mut None, "the check", |a| is(a, twin.id()))?;
+    until(&mut a, &mut None, "the plug-in", healthy)?;
+    Ok(())
+}

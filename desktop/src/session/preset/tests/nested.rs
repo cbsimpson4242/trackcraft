@@ -302,6 +302,8 @@ fn what_a_receiver_listens_to_stays_in_the_project() {
     let mut s = full(Box_::Layers, 3);
     s.tracks.push(tone(0.2));
     s.tracks[1].lane.routing.id = 2;
+    // Nobody is called so where it goes.
+    s.tracks[1].lane.name = "Far away".into();
     let ear = || {
         let mut m = Module::new(Dev::Receiver);
         m.tap = Some(Tap {
@@ -328,15 +330,18 @@ fn what_a_receiver_listens_to_stays_in_the_project() {
     let content = s.rack(T, Which::All).unwrap();
     let rack = rack_of(through(&Content::Rack(Kind::Chain, Box::new(content))));
     let mut new = other(&s);
-    new.put_rack(
-        T,
-        &rack,
-        Put::Instead {
-            old: Which::All,
-            keep: false,
-        },
-    )
-    .unwrap();
+    new.tracks.iter_mut().skip(1).for_each(|t| t.lane.name = "Near".into());
+    let done = new
+        .put_rack(
+            T,
+            &rack,
+            Put::Instead {
+                old: Which::All,
+                keep: false,
+            },
+        )
+        .unwrap();
+    assert!(done.lost.contains(&"the source Far away".to_string()));
     let (mut ears, mut notes) = (0, 0);
     new.tracks[0].lane.lanes_mut(&mut |l| {
         for m in (0..l.sound.len()).filter_map(|i| l.sound.module(i)) {

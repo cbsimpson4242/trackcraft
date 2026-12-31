@@ -45,6 +45,9 @@ pub mod launcher;
 pub mod layers;
 pub mod level;
 pub mod library;
+pub mod exchange;
+pub mod heard;
+pub mod listening;
 mod media;
 mod midi;
 pub mod mixed;
@@ -402,6 +405,9 @@ pub struct Session {
     pub stems: Box<stems::Shared>,
     /// How clips are stretched that have not been before, unless as usual.
     pub stretching: Option<stretch::Mode>,
+    /// In a part of a project: tracks outside of it that something in it
+    /// listens to, which are there by name only.
+    pub outside: Vec<(u16, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -460,6 +466,8 @@ struct Manifest {
     stems: Box<stems::Shared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stretching: Option<stretch::Mode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outside: Vec<(u16, String)>,
 }
 
 impl Lane {
@@ -706,6 +714,7 @@ impl Default for Session {
             strands: Default::default(),
             stems: Default::default(),
             stretching: None,
+            outside: vec![],
         }
     }
 }
@@ -809,6 +818,7 @@ impl Session {
             strands,
             stems,
             stretching,
+            outside,
         } = self;
         let (samples, banked) = bank::Listing::new(tracks);
         let mut plain: Vec<Lane> = tracks.iter().map(|t| t.lane.clone()).collect();
@@ -841,6 +851,7 @@ impl Session {
             strands,
             stems: stems.clone(),
             stretching: *stretching,
+            outside: outside.clone(),
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -962,6 +973,7 @@ impl Session {
             strands,
             stems: m.stems,
             stretching: m.stretching,
+            outside: m.outside,
         };
         mixed::check(&m.tapes, &m.tracks)?;
         for (mut lane, bytes) in m.tracks {

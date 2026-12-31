@@ -914,12 +914,15 @@ impl Session {
         self.clone().taps_mut(&mut |tap| {
             keys.extend(tap.filter(|t| !t.pre && !t.first).map(|t| t.key));
         });
+        // Followers and patches that go by the number of a track alone.
+        let loose = crate::audio::before::all(self).into_iter();
+        keys.extend(loose.filter_map(|(t, _)| t.plain()).map(Key::Track));
         let tracks = self.tracks.iter().map(|t| &t.lane.routing.dynamics);
         let buses = self.routing.buses.iter().map(|b| &b.dynamics);
         keys.extend(tracks.chain(buses).filter(|d| !d.pre).map(|d| d.key));
         keys.into_iter().any(|key| {
             let at = match key {
-                Key::None | Key::Track(0) => None,
+                Key::None | Key::Track(0) | Key::Input(_) | Key::Own => None,
                 Key::Track(id) => {
                     let mut all = self.tracks.iter();
                     all.position(|t| t.lane.routing.id == id)

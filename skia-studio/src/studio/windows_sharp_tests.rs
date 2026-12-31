@@ -102,8 +102,15 @@ fn mixing(a: &mut Studio) -> Result<()> {
     a.layout.strips.lanes = 132;
     Ok(())
 }
+/// Somebody to list: a track that goes by the key of another one.
+fn listening(a: &mut Studio) -> Result<()> {
+    use crate::{audio::automation::Owner, session::listening::Who};
+    let tap = a.now.session.source_of(Owner::Track(0))?;
+    a.now.track = 0;
+    a.now.session.listen(Who::Channel(Owner::Track(1)), Some(tap))
+}
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 48] = [
+pub const SHOWN: [(&str, Way); 50] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -115,6 +122,15 @@ pub const SHOWN: [(&str, Way); 48] = [
     ("sync", |a| run(a, "go.sync")),
     ("sync to midi", |a| run(a, "go.sync-midi")),
     ("plug-ins", |a| run(a, "plugin.page")),
+    ("listening", |a| {
+        listening(a)?;
+        run(a, "source.listeners")
+    }),
+    ("palette of sources", |a| {
+        use crate::{audio::automation::Owner, session::listening::Who};
+        listening(a)?;
+        a.source_ask(Who::Channel(Owner::Track(1)))
+    }),
     ("audio", |a| run(a, "go.audio-device")),
     ("audio connectors", |a| run(a, "go.audio-connectors")),
     ("audio hardware", |a| run(a, "go.audio-hardware")),

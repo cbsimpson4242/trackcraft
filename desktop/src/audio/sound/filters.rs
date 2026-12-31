@@ -145,7 +145,11 @@ pub(super) fn follows(kind: Kind, p: &[f32]) -> bool {
     }
 }
 pub(super) fn listens(kind: Kind, p: &[f32]) -> bool {
-    choice(p[kind.first() - MOVES + 2]) == 1
+    choice(p[outside(kind)]) == 1
+}
+/// The setting that says what the envelope hears.
+pub(super) fn outside(kind: Kind) -> usize {
+    kind.first() - MOVES + 2
 }
 
 /// The envelope of a signal and a slow wave, for every cutoff of a device.

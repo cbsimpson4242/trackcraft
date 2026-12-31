@@ -41,7 +41,7 @@ see: page.mixer, page.settings, page.audio-monitors, guide.stems-view
 What the meters say, how to make them take most of a strip, and the laws that they can follow.
 Beside every fader are the peak and, thinner, the average of the last third of a second. A line stays at the highest peak for a moment. The number above turns red once a peak went over 0 dB, until you click it.
 ## Tall meters
-<mixer.tall> or “Tall meters” in the list behind “Show” gives most of each strip to its meter. The inserts and sends are hidden meanwhile. Four columns stand beside the fader, with the marks of the scale at their left:
+<mixer.tall> or “Tall meters” in the list behind “Show” gives most of each strip to its meter. The inserts and sends are hidden meanwhile. Strips that are too low for them, as in a low panel with lanes below, keep their usual meters. Four columns stand beside the fader, with the marks of the scale at their left:
 - P is the peak. The line across it is the highest peak of the last moments, and the one that reaches over its edge is the true peak.
 - A is the average.
 - S is the loudness of the last three seconds in LUFS, which is also the number after “Short”. It begins after three seconds of playback.
@@ -59,9 +59,10 @@ Loudness and true peak are measured only of strips that a window shows this way,
 
 # page.mixer-devices
 title: Devices on the strips
-see: page.mixer, page.devices, page.device-list, page.mixer-meters
+see: page.mixer, page.devices, page.device-list, page.mixer-meters, guide.listening
 Every strip lists its devices in the order in which the sound passes them. They can be opened, switched, moved and drawn there.
 Click a device to open it, and right-click it, or press <mixer.bypass>, to switch it on or off. Drag it to another place of its strip. <mixer.carry-up> and <mixer.carry-down> do the same.
+A device that [guide.listening|listens to something else] has a mark at the end of its line, with the name of the track, bus or input as far as there is room. The line at the bottom names it in full once the device has the focus. It is the same on the strips of [page.mixer-layers|layers and pads].
 ## Pictures of what they do
 <mixer.pictures> or “Pictures of devices” in the list behind “Show” draws a small picture below the name of each device:
 - A filter or an equaliser shows its response, and a device that listens to the sound has the spectrum behind it.
@@ -111,12 +112,34 @@ The curves here are the same as those on the [page.automation|automation page], 
 
 # page.buses
 title: Buses and sends
-see: page.mixer, page.folders, page.devices, page.export
+see: page.mixer, page.folders, page.devices, page.export, guide.listening
 A bus collects the sound of several tracks or other buses, treats it once, and passes it on. Use one to compress all drums together, or for a reverb that many tracks share.
 “New group” adds a bus and sends the output of the track there. “New return” adds a bus and gives the track a send to it, so that the track itself still goes to the master. A send before the fader keeps its level when the fader moves; one behind it follows the fader.
-“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. There can be up to 1024 buses, and every channel can have up to 64 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
+“Key” under Sidechain lets another track drive the dynamics of this one, for example a bass drum that turns the bass down. It is also what every device on this channel hears that has [guide.listening|no source of its own]. The sheet “Listening” shows who listens to whom. There can be up to 1024 buses, and every channel can have up to 64 sends. A bus cannot feed itself, not even by way of others, so such choices are left out.
 A track or a bus can also play straight to an [panel.track-ports|output of the audio device]. It is then no longer part of the master.
 ! go.routing
+
+# guide.listening
+title: Devices that listen to something else
+see: page.buses, page.device, page.plugins, page.modulation, device.CompPlus, device.Receiver, module.Sidechain
+A compressor that turns the bass down whenever the bass drum plays listens to a key. Every device that can listen has a source of its own: compressors and gates, filters and the vocoder, side inputs of plug-ins, modulators that follow a sound, and the Sidechain module of a patch.
+## Choose a source
+“Key from” on the page of the device, or <source.choose> anywhere, opens a list of everything that can be heard. Type a part of a name to find it. A right click on “Key from” goes back one without the list.
+- A track or a bus, after its fader, before its fader or before its devices. <source.place> goes through these places. A bus has the first two.
+- An input of the audio device. It comes as late as the device needs to record and play, which nothing can make up for.
+- This chain ahead of its devices: what comes in here before anything has changed it.
+- The key of the channel. That is what a device hears that has no choice of its own, and it is chosen on the [page.buses|routing page].
+- Its own signal, as if there was no key at all.
+Sources that would feed back into themselves are in the list, but cannot be chosen. That goes for ways through buses, sends and folders as well.
+## Hear the key
+“Hear key” shows the level of the key while the song plays. Click it, or use <source.hear>, to hear the key in the place of the device. It ends when you leave the page, is never saved and never gets into an export. Many compressors and gates have filters for the key, “SC low cut” and “SC high cut”, and “SC listen” lets you hear the key behind them.
+## Who listens to whom
+<source.listeners> opens the sheet “Listening” of the routing page: everything that hears this channel, everything on it that listens, or all of the project. A click goes to the device, a right click takes its source away. The [panel.inspector|inspector] lists the same for the selected track, and the [page.mixer-devices|strips of the mixer] name the source behind each device.
+## In time
+Whatever listens waits until its source is ready, also when a plug-in over there is late, so a key is in step to the sample. Modulators, modules of a patch, plug-in instruments and note effects are ahead of the sound and cannot wait. They hear the block before, which is a few milliseconds, and may even listen to their own track.
+## In another project
+Presets, templates and devices or tracks that you copy to another project keep their sources by name. There, a track or bus of the same name is the source again. An input is found by the name that you gave it on the [page.audio-connectors|connectors page]. What is missing is named when you load it, and so is a source that would feed back there; the device then goes by the key of its channel, or a module of a patch by nothing.
+! source.*
 
 # page.devices
 title: Devices of a track
@@ -150,7 +173,8 @@ title: Plug-in pages
 see: panel.plugin-approval, page.sound, page.mix, page.automation, page.remotes
 Hosted CLAP and VST3 plug-ins on a track or bus: their parameters, presets, latency and connections, and the way to their own windows.
 Plug-ins run outside of this program, at first each in a process of its own. If one crashes, the song goes on without it, “Health” says why, and “Reload” starts it again with the sound it had. One that does not answer in time is left out until it does, and stopped after about two seconds. <plugin.bring-back> does this for all that have stopped. Under “This plug-in” several can share a process, which saves memory; a crash then takes all of them along. They can share it with all others, with those of the same track, or with those of the same maker.
-“Page” steps through what there is about a plug-in: the plug-in as a whole, its parameters by eights, its connections, its process and window, its ports, its programs and its messages.
+“Page” steps through what there is about a plug-in: the plug-in as a whole, its parameters by eights, its connections, its process and window, its ports, its programs, its messages and its side inputs.
+A plug-in can have several side inputs. Each of them has its own name, as the plug-in tells it, and [guide.listening|its own source]. An input of one channel gets both sides of the source together. If the plug-in adds an input later, that is there without a click.
 On Wayland most plug-ins need XWayland for their window. Where that is missing, the button says so, and the parameters here still work.
 Turn a knob in the plug-in’s own window, and “Last touched” finds the same parameter here, so that you can automate or learn it. “Parameter menu” has more for it, such as its [page.lanes|lane] in the arrangement. Lanes and learned controls work for every parameter, also in a container. A plug-in that makes notes can be recorded to a new track.
 The delay of a plug-in is made up for on all other tracks.
@@ -158,7 +182,8 @@ Some CLAP instruments let a setting move for one note alone. Modulators that fol
 “Stacked voices” starts several voices for each note, where the plug-in can play one key more than once.
 ## Finding plug-ins
 <plugin.list> shows the plug-ins of this computer. New ones are looked for with <plugin.look>, and at every start if you turn that on. To learn about a plug-in it is run once, with your permissions, so only keep plug-ins that you trust in those folders. What does not work is listed under <plugin.troubles> and is left alone until its file changes.
-Many plug-ins are installed twice, as CLAP and as VST3. <plugin.format> steps through three choices: list both, only the CLAP one, or only the VST3 one. Once there is such a plug-in, the same is at the end of the list as “Plug-ins in two formats”. They count as the same plug-in if name, maker and kind agree. A plug-in that has one format alone always stays on the list, and so does the other format if the preferred one does not work. Projects keep the format that they were made with.
+Many plug-ins are installed twice, as CLAP and as VST3. <plugin.format> steps through three choices: list both, only the CLAP one, or only the VST3 one. Once there is such a plug-in, the same is at the end of the list as “Plug-ins in two formats”. They count as the same plug-in if name, maker and kind agree. A plug-in that has one format alone always stays on the list, and so does the other format if the preferred one does not work. Projects keep the format that they were made with, whatever you choose here, and also if only the other one is on this computer. Then the plug-in is silent, and “Other format” on its page says that the other one is here.
+<plugin.exchange> puts the other format in the place of the one on show. The two cannot read each other’s settings. So it takes over every parameter that both call by the same name, with its automation curve, modulation and controllers, and names those that stay behind. Sounds that a plug-in keeps by other means, such as samples, have to be loaded again. One undo brings the old one back.
 ## Presets and programs
 “All presets” lists the presets that the plug-in brings along, where it tells of them. Once they have been listed here, the [page.browser|browser] has them as well and can load the plug-in with one of them. “All programs” does the same for plug-ins with lists of programs.
 ## Exclusive messages
@@ -166,7 +191,7 @@ Some plug-ins that stand for a hardware device speak with exclusive MIDI message
 ## Its window
 “Opens as” chooses between the plug-in’s own window and the parameters on this page. “Keys” says who gets play, stop, record and loop while the window of a plug-in has the keyboard. “In front” keeps such windows in front of the program on X11. On Wayland that is not possible; see [page.display-system|what can be done there].
 ! plugin.page plugin.window plugin.controls plugin.reload plugin.bypass plugin.next-preset plugin.previous-preset plugin.outputs plugin.record plugin.mix
-! plugin.list plugin.look plugin.look-at-start plugin.format plugin.troubles plugin.folders plugin.add-folder plugin.bring-back
+! plugin.list plugin.look plugin.look-at-start plugin.format plugin.exchange plugin.troubles plugin.folders plugin.add-folder plugin.bring-back
 ! plugin.presets plugin.programs plugin.menu plugin.parameter-menu plugin.send-message
 
 # panel.plugin-approval

@@ -4,7 +4,11 @@
 //! tail is cut.
 use crate::{
     audio::{
-        sound::{tap::Tap, Patch, Rack},
+        sound::{
+            overheard::{Keyhole, Over, INSTRUMENT, PLAYER},
+            tap::Tap,
+            Patch, Rack,
+        },
         Graph, Playback, Update,
     },
     session::rig::Way,
@@ -19,6 +23,9 @@ pub enum Place {
 }
 /// The modules on screen, by address, and the way to the chain they are in.
 pub type Watched = Vec<(Place, Way, u16, Arc<Tap>)>;
+/// Devices whose key is on screen or heard. Instruments and note effects have
+/// numbers of their own.
+pub type Looked = Vec<(Place, Way, u16, Arc<Keyhole>)>;
 
 impl Graph {
     fn sound(&mut self, place: Place, way: Way) -> Option<(&mut Rack, Option<&mut Patch>)> {
@@ -69,8 +76,34 @@ impl Graph {
             }
         }
     }
+    pub(in crate::audio) fn look(&mut self, all: &Looked) {
+        for (i, s) in self.sources.iter_mut().enumerate() {
+            s.each(Way::default(), &mut |way, s| {
+                let own = all.iter().filter(|w| (w.0, w.1) == (Place::Track(i), way));
+                let own = own.map(|w| (w.2, &w.3));
+                let find = |id: u16| own.clone().find(|w| w.0 == id).map(|w| w.1);
+                Over::look(&mut s.over, find(INSTRUMENT));
+                for p in &mut s.players {
+                    Over::look(&mut p.over, find(PLAYER - p.at as u16));
+                }
+                s.rack.look(own);
+            });
+        }
+        let buses = self.router.as_ref().map_or(0, |r| r.len() - r.tracks);
+        for place in (0..buses).map(Place::Bus) {
+            if let Some((rack, _)) = self.sound(place, Way::default()) {
+                rack.look(all.iter().filter(|w| w.0 == place).map(|w| (w.2, &w.3)));
+            }
+        }
+    }
 }
 impl Playback {
+    /// Look at the keys of these devices from the next block on, and at no
+    /// others.
+    #[allow(dead_code)] // Classic does not show them.
+    pub fn look(&self, all: Looked) {
+        let _ = self.changes.send(Update::Look(all));
+    }
     /// Move parameters of a running sound, as `Patch::changes` lists them.
     pub fn set_sound(&self, place: Place, way: Way, changes: Vec<(u16, usize, f32)>) {
         let _ = self.changes.send(Update::Sound(place, way, changes));

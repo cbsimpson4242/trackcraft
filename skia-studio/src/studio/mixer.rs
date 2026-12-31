@@ -101,6 +101,8 @@ pub struct Insert {
     pub depth: u8,
     /// What a strip with pictures shows of it.
     pub pic: Option<pictures::Pic>,
+    /// What it listens to, if that is not its own sound.
+    pub key: String,
 }
 #[derive(Clone, Debug)]
 pub struct Strip {
@@ -314,6 +316,7 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
         off: m.off,
         depth: 0,
         pic: None,
+        key: String::new(),
     });
     let chain = chain.iter().enumerate().map(|(k, d)| Insert {
         slot: Slot::Device(k),
@@ -322,6 +325,7 @@ fn inserts_of(chain: &[Device], sound: &audio::sound::Patch) -> Vec<Insert> {
         off: d.off,
         depth: 0,
         pic: None,
+        key: String::new(),
     });
     modules.chain(chain).collect()
 }
@@ -362,6 +366,7 @@ fn nested(all: &mut Vec<Insert>, sound: &audio::sound::Patch, rows: Vec<tree::Ro
             off: r.off,
             depth: r.depth.min(255) as u8,
             pic: None,
+            key: String::new(),
         };
         all.insert(*i, new);
         *i += 1;
@@ -424,6 +429,7 @@ impl Studio {
                                 off: l_.rest.patch,
                                 depth: 0,
                                 pic: None,
+                                key: String::new(),
                             },
                         );
                     }
@@ -437,6 +443,7 @@ impl Studio {
                                 off: l_.rest.plugin,
                                 depth: 0,
                                 pic: None,
+                                key: String::new(),
                             },
                         );
                     }
@@ -447,6 +454,7 @@ impl Studio {
                         off: p.off,
                         depth: 0,
                         pic: None,
+                        key: String::new(),
                     });
                     inserts.splice(0..0, players);
                     if l_.rig.is_some() || l_.sound.modules.iter().any(|m| m.contains()) {
@@ -511,6 +519,7 @@ impl Studio {
             }
         }
         self.strips_pictured(&mut strips);
+        self.strips_heed(&mut strips);
         self.mixer_keep(&strips);
         self.stem_strips(&mut strips);
         let built = self.strips_built();
@@ -1189,7 +1198,11 @@ impl Studio {
                     (_, true) => "on",
                     _ => "off",
                 };
-                format!("{} {on}", x.name)
+                let key = match x.key.as_str() {
+                    "" => String::new(),
+                    key => format!(", listens to {key}"),
+                };
+                format!("{} {on}{key}", x.name)
             }),
             Spot::Knob(k) => match self.strip_knob(s.lane, k) {
                 Some(x) => format!("{} {}", x.name, x.text),

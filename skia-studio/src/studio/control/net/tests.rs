@@ -688,6 +688,9 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "spread.reseed",
         "rows.toggle",
         "rows.write",
+        "source.choose",
+        "source.place",
+        "source.listeners",
     ] {
         assert!(allowed(id), "{id}");
     }
@@ -776,6 +779,8 @@ fn nothing_that_comes_in_touches_files_or_starts_programs() -> Result<()> {
         "plugin.look",
         "plugin.look-at-start",
         "plugin.format",
+        "plugin.exchange",
+        "source.hear",
         "plugin.add-folder",
         "plugin.bring-back",
         "plugin.presets",

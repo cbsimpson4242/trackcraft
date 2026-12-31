@@ -520,3 +520,35 @@ fn a_lane_below_a_strip_tells_where_the_pointer_is() -> Result<()> {
     }
     Ok(())
 }
+
+/// Lanes below take height from the strips. What is written there is less then,
+/// and never lies on something else.
+#[test]
+fn a_low_strip_writes_only_what_it_has_room_for() -> Result<()> {
+    use crate::paint::audit;
+    let mut a = Studio::new(None)?;
+    a.now.session.tracks.push(session::synth(120, vec![(0, 60, 90)], Voice::Saw, 0)?);
+    a.action(Action::Tab(Tab::Mixer))?;
+    let told = |a: &mut Studio, size| {
+        look(a, size);
+        audit::begin();
+        look(a, size);
+        let seen: Vec<String> = audit::end().into_iter().map(|s| s.0).collect();
+        move |text: &str| seen.iter().filter(|s| *s == text).count()
+    };
+    let high = told(&mut a, (1440, 900));
+    assert_eq!(["Short LUFS", "Integrated", "True peak"].map(&high), [1; 3]);
+    assert_eq!(["Short", "Int.", "Peak"].map(&high), [0; 3]);
+    let marks = high("-12");
+    assert!(marks > 1);
+    a.arrange.focus = false;
+    key(&mut a, "V")?;
+    assert!(a.row_shown());
+    let low = told(&mut a, (1160, 740));
+    assert_eq!(["Short LUFS", "Integrated", "True peak"].map(&low), [0; 3]);
+    assert_eq!(low("Short"), 1);
+    // The ends of the scale stay, and what would lie on them goes.
+    assert!(low("-12") < marks, "{}", low("-12"));
+    assert!(low("+6") > 0 && low("0") > 1);
+    Ok(())
+}

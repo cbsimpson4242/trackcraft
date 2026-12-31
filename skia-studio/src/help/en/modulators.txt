@@ -102,7 +102,7 @@ Draws a new value at a steady speed, or one for each note. The same place in the
 # modulator.Follower
 see: modulator.Signal, device.CompPlus, modulator.Compare
 Follows how loud something is: the device it belongs to, or another track. Let the bass drum push the pad down, or open a filter with the voice.
-= Listen to: Its own sound, or the track chosen beside it.
+= Listen to: Its own sound, or the source chosen beside it: any track or bus, or an input. See [guide.listening|devices that listen].
 = Attack: How fast it follows a rising level.
 = Release: How fast it follows a falling one.
 = Gain: Level before it is measured. Raise it for quiet sources until the movement uses its whole range.
@@ -346,7 +346,7 @@ Up to sixteen steps, each with routes of its own. While a step plays, its settin
 # modulator.Signal
 see: modulator.Follower, page.modulation
 Uses the wave of the sound itself, or of another track, as movement. Where a setting can follow that fast, this gives new tones; elsewhere it gives a rough tremble.
-= Listen to: Its own sound, or the track chosen beside it.
+= Listen to: Its own sound, or the source chosen beside it: any track or bus, or an input. See [guide.listening|devices that listen].
 = Gain: Level of the wave.
 = Filter: Puts a low-pass in front, so that only slow movement is left.
 = Cutoff: Where that low-pass begins.

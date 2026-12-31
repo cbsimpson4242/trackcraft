@@ -248,6 +248,7 @@ impl Graph {
                 s.synth
                     .plug(owner, way, &bay, lead as usize, s.rack.lateness());
                 s.rack.plug(owner, way, &bay, lead as usize);
+                s.asides_mut().for_each(|a| a.plug(owner, way, &bay));
                 if let Some(m) = &mut s.modulation {
                     m.plug(owner, way, &bay);
                 }

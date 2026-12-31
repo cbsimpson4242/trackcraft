@@ -14,6 +14,8 @@ use crate::audio::{
 };
 use crate::session::rig::Way;
 
+#[path = "strips/heeds.rs"]
+mod heeds;
 #[path = "strips/knobs.rs"]
 pub mod knobs;
 #[path = "strips/law.rs"]

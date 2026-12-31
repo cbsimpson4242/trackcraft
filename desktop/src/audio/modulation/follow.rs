@@ -3,7 +3,11 @@
 //! and the follower reads them a fixed time later. How the song is divided
 //! into blocks therefore makes no difference, and nobody waits for anybody.
 use super::sift::Sift;
-use crate::audio::BLOCK;
+use crate::audio::{
+    before::{Heard, Inlet},
+    io::Jack,
+    BLOCK,
+};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 /// Peaks of the latest frames, from whoever plays them, and the sound itself
@@ -82,7 +86,9 @@ impl Ear {
 /// One follower's place in what it hears.
 pub(super) struct Listener {
     pub ear: std::sync::Arc<Ear>,
-    /// The track that plays it, if it is another one's sound.
+    /// Where it comes from, if it is another one's sound.
+    pub heard: Option<Heard>,
+    /// The track whose notes it follows.
     pub key: Option<usize>,
     /// Next frame to read.
     at: usize,
@@ -96,17 +102,21 @@ pub(super) struct Listener {
     keeps: Option<f32>,
     /// It hears an input of the audio device instead.
     gauge: Option<super::volts::Gauge>,
+    /// Or the sound of one.
+    pub inlet: Option<(Jack, Inlet)>,
 }
 impl Listener {
-    pub fn new(ear: std::sync::Arc<Ear>, key: Option<usize>, waves: bool) -> Self {
+    pub fn new(ear: std::sync::Arc<Ear>, heard: Option<Heard>, waves: bool) -> Self {
         Self {
+            inlet: None,
+            key: None,
+            heard,
             waves,
             keeps: None,
             pairs: vec![[0.; 2]; if ear.sides.is_empty() { 0 } else { BLOCK }].into(),
             sift: Sift::default(),
             gauge: None,
             ear,
-            key,
             at: 0usize.wrapping_sub(BLOCK),
             now: Box::new([0.; BLOCK]),
         }
@@ -119,8 +129,9 @@ impl Listener {
     /// For the notes of another track.
     pub fn of_notes(key: Option<usize>) -> Self {
         Self {
+            key,
             keeps: Some(0.),
-            ..Self::new(std::sync::Arc::new(Ear::new(false)), key, false)
+            ..Self::new(std::sync::Arc::new(Ear::new(false)), None, false)
         }
     }
     /// For what gear sends to the modulator `id`.
@@ -145,6 +156,11 @@ impl Listener {
     pub fn listen(&mut self, frames: usize) {
         if let Some(gauge) = &mut self.gauge {
             return gauge.read(&mut self.now[..frames]);
+        }
+        if let Some((_, inlet)) = &mut self.inlet {
+            self.at = self.ear.head.load(Relaxed);
+            let ear = &self.ear;
+            inlet.read(frames, |_, x| ear.write(&x));
         }
         let head = self.ear.head.load(Relaxed);
         for (i, x) in self.now[..frames].iter_mut().enumerate() {

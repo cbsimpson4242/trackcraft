@@ -118,6 +118,12 @@ pub struct Veil {
     gone: AtomicU32,
     /// When the last block came, in milliseconds.
     last: AtomicU64,
+    /// How much of the plugin was heard at the end of the last block, and of what
+    /// dies away. A break that comes right behind another one goes on from here.
+    level: AtomicU32,
+    left: AtomicU32,
+    /// It started again, and no block has come since.
+    fresh: AtomicBool,
     /// The last frame that was heard, and the one before the plugin started
     /// again: where no block came in time to fade out, it dies away from there.
     /// Both belong to the thread for audio.
@@ -131,6 +137,9 @@ impl Default for Veil {
             hold: AtomicU32::default(),
             gone: AtomicU32::default(),
             last: AtomicU64::default(),
+            level: AtomicU32::new(1f32.to_bits()),
+            left: AtomicU32::default(),
+            fresh: AtomicBool::default(),
             end: [const { AtomicU32::new(0) }; WIDTH],
             rest: [const { AtomicU32::new(0) }; WIDTH],
         }
@@ -147,28 +156,37 @@ impl Veil {
         let state = self.state.load(SeqCst);
         let gone = self.gone.load(SeqCst);
         let hold = self.hold.load(SeqCst);
-        if state == OPENING && gone == 0 {
+        if self.fresh.swap(false, SeqCst) {
             for (rest, end) in self.rest.iter().zip(&self.end) {
                 rest.store(end.load(Relaxed), Relaxed);
             }
         }
+        let from = [&self.level, &self.left].map(|x| f32::from_bits(x.load(Relaxed)));
+        // How much there is of both on a frame of this block.
+        let part = |i: usize| match state {
+            OPEN => (1., 0.),
+            CLOSING => {
+                let rest = 1. - (i + 1) as f32 / frames as f32;
+                (from[0] * rest, from[1] * rest)
+            }
+            CLOSED => (0., 0.),
+            _ => {
+                let past = gone.saturating_add(i as u32);
+                let part = |n: u32| (n as f32 / FADE as f32).min(1.);
+                let gain = past.checked_sub(hold).map_or(0., part);
+                (gain, 1. - part(past.saturating_add(1)))
+            }
+        };
         let buses = buses.into_iter();
         let buses = buses.flat_map(|b| b.chunks_exact_mut(frames * 2));
         let places = self.rest.chunks_exact(2).zip(self.end.chunks_exact(2));
         for (bus, (rest, end)) in buses.zip(places) {
             let rest = [0, 1].map(|c| f32::from_bits(rest[c].load(Relaxed)));
             for (i, frame) in bus.chunks_exact_mut(2).enumerate() {
-                let (gain, left) = match state {
-                    OPEN => break,
-                    CLOSING => (1. - (i + 1) as f32 / frames as f32, 0.),
-                    CLOSED => (0., 0.),
-                    _ => {
-                        let past = gone.saturating_add(i as u32);
-                        let part = |n: u32| (n as f32 / FADE as f32).min(1.);
-                        let gain = past.checked_sub(hold).map_or(0., part);
-                        (gain, 1. - part(past.saturating_add(1)))
-                    }
-                };
+                if state == OPEN {
+                    break;
+                }
+                let (gain, left) = part(i);
                 for (x, rest) in frame.iter_mut().zip(rest) {
                     *x = *x * gain + rest * left;
                 }
@@ -177,6 +195,7 @@ impl Veil {
                 end.store(x.to_bits(), Relaxed);
             }
         }
+        self.stand(part(frames - 1));
         if state == CLOSING {
             let _ = self.state.compare_exchange(CLOSING, CLOSED, SeqCst, SeqCst);
         } else if state == OPENING {
@@ -186,6 +205,16 @@ impl Veil {
                 let _ = self.state.compare_exchange(OPENING, OPEN, SeqCst, SeqCst);
             }
         }
+    }
+    fn stand(&self, (level, left): (f32, f32)) {
+        self.level.store(level.to_bits(), Relaxed);
+        self.left.store(left.to_bits(), Relaxed);
+    }
+    /// All of what was heard last dies away from here on.
+    fn renew(&self) {
+        self.gone.store(0, SeqCst);
+        self.stand((0., 1.));
+        self.fresh.store(true, SeqCst);
     }
     /// Waits for the fade while blocks come.
     fn close(&self) {
@@ -206,7 +235,7 @@ impl Veil {
             return;
         }
         self.hold.store(latency, SeqCst);
-        self.gone.store(0, SeqCst);
+        self.renew();
         self.state.store(OPENING, SeqCst);
     }
     /// What the plugin holds is forgotten. Where that is the beginning of a
@@ -214,9 +243,11 @@ impl Veil {
     pub fn anew(&self) {
         if now().saturating_sub(self.last.load(SeqCst)) > PAUSE {
             self.state.store(OPEN, SeqCst);
+            self.stand((1., 0.));
+            self.fresh.store(false, SeqCst);
             self.end.iter().for_each(|x| x.store(0, Relaxed));
-        } else {
-            self.gone.store(0, SeqCst);
+        } else if self.state.load(SeqCst) == OPENING {
+            self.renew();
         }
     }
 }
@@ -314,5 +345,52 @@ impl Room {
         }
         // The list itself stays, with its room.
         all.drain(..).collect()
+    }
+}
+
+#[cfg(test)]
+mod veil_tests {
+    use super::*;
+
+    /// A steady sound through the veil, block by block, with something done
+    /// ahead of some of them.
+    fn drawn(v: &Veil, blocks: usize, mut ahead: impl FnMut(&Veil, usize)) -> Vec<f32> {
+        let mut all = vec![];
+        for n in 0..blocks {
+            ahead(v, n);
+            let mut pcm = [0.5; 512];
+            v.draw([&mut pcm, &mut []], 256);
+            all.extend(pcm.iter().step_by(2));
+        }
+        all
+    }
+    fn step(x: &[f32]) -> f32 {
+        let all = x.windows(2).map(|w| (w[1] - w[0]).abs());
+        all.fold(0., f32::max)
+    }
+    /// One break behind the other, at any distance, is no louder in between than
+    /// it can be without a leap.
+    #[test]
+    fn a_break_right_behind_another_one_does_not_leap() {
+        for apart in 0..4 {
+            for latency in [0, 100, 700] {
+                let v = Veil::default();
+                let all = drawn(&v, 16, |v, n| {
+                    // As `close` leaves it for the next block, and `open`.
+                    if n == 3 || n == 4 + apart {
+                        if n > 3 && apart == 0 {
+                            v.open(latency);
+                        }
+                        v.state.store(CLOSING, SeqCst);
+                    }
+                    if n == 4 && apart > 0 || n == 5 + apart {
+                        v.open(latency);
+                    }
+                });
+                assert!(step(&all) < 0.0041, "{apart} {latency}: {}", step(&all));
+                assert_eq!(all[all.len() - 1], 0.5);
+                assert_eq!(all[256 * 4 - 1], 0.);
+            }
+        }
     }
 }

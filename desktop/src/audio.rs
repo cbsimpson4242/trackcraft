@@ -86,6 +86,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod warp_tests;
 
+pub(crate) mod before;
 pub mod audition;
 pub mod automation;
 pub mod bounce;
@@ -181,8 +182,6 @@ impl Raw {
 }
 struct Source {
     synth: modular::Engine,
-    /// The track that the patch's sidechain hears.
-    key: Option<usize>,
     instrument: bool,
     /// An instrument outside of the computer plays the notes instead.
     external: Option<midiout::Tap>,
@@ -191,6 +190,10 @@ struct Source {
     notes: Option<notes::Notes>,
     rack: sound::Rack,
     host: Option<plugins::Host>,
+    /// What the side inputs of that one hear, if it is an instrument.
+    sides: Option<before::Asides>,
+    /// Whoever looks at one of them.
+    over: Option<sound::overheard::Over>,
     /// Plug-ins between the notes and the instrument, and further outputs of it.
     players: Vec<hosted::Player>,
     outs: Option<hosted::Outs>,
@@ -301,7 +304,7 @@ impl Source {
             .filter(|_| !lane.bypass)
             .map(|p| plugins::Host::for_mix(p, further))
             .transpose()?;
-        let players = hosted::Player::all(lane, &mut lines)?;
+        let players = hosted::Player::all(s, lane, &mut lines)?;
         let heard = hosted::Heard::new(i, lane, &mut lines);
         if let (Some(host), Some(plugin)) = (&mut host, &lane.plugin) {
             use automation::Param::Plugin;
@@ -310,6 +313,9 @@ impl Source {
                 plugin,
             );
         }
+        let sides = host.as_ref().zip(lane.plugin.as_ref());
+        let sides = sides.filter(|(_, p)| p.instrument());
+        let sides = sides.map(|(host, p)| before::Asides::new(s, p, host));
         ensure!(
             host.as_ref().is_none_or(|p| p.latency() <= RATE * 2),
             "Plugin latency exceeds two seconds"
@@ -358,6 +364,7 @@ impl Source {
         let node = |p: &automation::Param| matches!(p, automation::Param::Node { .. });
         synth.bind(automation::take(&mut lines, node));
         synth.keyed(s.tonal.line());
+        synth.seek_sides(s);
         let mut rack = sound::Rack::new(&lane.sound, s.bpm)?;
         rack.bind(lines);
         Ok(Box::new(Source {
@@ -369,7 +376,6 @@ impl Source {
             external,
             outboard,
             synth,
-            key: patching::key(s, &lane.modular),
             envelope,
             inserts: None,
             modulation,
@@ -377,6 +383,8 @@ impl Source {
             notes,
             rack,
             host,
+            sides,
+            over: None,
             next: None,
             played: None,
             lapped: false,
@@ -475,11 +483,20 @@ impl Source {
         self.soft.run(dst);
         Ok(())
     }
+    /// What its plug-ins ahead of the sound hear.
+    fn asides(&self) -> impl Iterator<Item = &before::Asides> {
+        self.players.iter().map(|p| &p.sides).chain(&self.sides)
+    }
+    fn asides_mut(&mut self) -> impl Iterator<Item = &mut before::Asides> {
+        let players = self.players.iter_mut().map(|p| &mut p.sides);
+        players.chain(&mut self.sides)
+    }
     /// Something on this track listens to another one.
     fn tied(&self) -> bool {
         self.outboards()
             || self.prompts()
-            || self.key.is_some()
+            || self.synth.apart()
+            || self.asides().any(|a| a.apart())
             || self.modulation.as_ref().is_some_and(|m| m.tied())
     }
     fn visit(&mut self, f: automation::Visit) {
@@ -784,6 +801,7 @@ impl Graph {
     ) -> Result<Self> {
         hosted::neighbours(s);
         let mut marks = rest::Marks::of(s);
+        before::mark(s, &mut marks);
         let s = &*s.awake();
         let end = s.end();
         ensure!(start < end, "Move the cursor inside the arrangement");
@@ -1513,6 +1531,7 @@ enum Update {
     Master(f32),
     Sound(routing::Place, Way, Vec<(u16, usize, f32)>),
     Watch(routing::Watched),
+    Look(routing::Looked),
     Click(bool),
     /// Where the metronome is heard.
     Beat(phones::Beat),
@@ -1723,6 +1742,7 @@ impl Playback {
             let mut buf = [[0.; 2]; BLOCK];
             let mut startup = Some(ready);
             let mut watched = routing::Watched::new();
+            let mut looked = routing::Looked::new();
             // Performance frame of the next one that is handed on, and what is
             // left of the count-in.
             let (mut made, mut counting) = (first, whole);
@@ -1775,6 +1795,10 @@ impl Playback {
                             graph.watch(&all);
                             watched = all;
                         }
+                        Update::Look(all) => {
+                            graph.look(&all);
+                            looked = all;
+                        }
                         Update::Click(on) => click.on = on,
                         Update::Beat(beat) => heard.beat = beat,
                         Update::Dress(style) => click.dress(style),
@@ -1813,6 +1837,7 @@ impl Playback {
                                 replacement.adopt_router(&mut graph);
                                 replacement.inherit(&graph);
                                 replacement.watch(&watched);
+                                replacement.look(&looked);
                                 replacement.crew_from(&mut graph);
                                 replacement.show(&shown);
                                 replacement.mixer.follow(&graph.mixer);

@@ -688,15 +688,15 @@ fn newer_devices_patches_and_note_curves_are_carried_along() -> Result<()> {
     let song = render(&a.now.session)?;
     assert!(song.iter().any(|x| x.abs() > 0.01));
 
-    // The one with the patch alone hears nothing here, rather than whoever
-    // has the same number.
+    // The one with the patch alone finds the track by its name, which came
+    // here before, and not whoever has the same number.
     a.tab_step(-1)?;
     a.pick_tracks(vec![keys_at]);
     a.copy_tracks()?;
     a.tab_step(1)?;
     a.paste_copied_tracks()?;
     let at = a.now.track;
-    assert_eq!(ear_of(&a.now.session.tracks[at].lane), Some(0));
+    assert_eq!(ear_of(&a.now.session.tracks[at].lane), Some(id));
 
     // Devices go behind those that are there, under addresses of their own.
     a.tab_step(-1)?;

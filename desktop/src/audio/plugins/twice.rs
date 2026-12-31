@@ -37,6 +37,60 @@ impl Prefer {
         }
     }
 }
+/// The same plugin in its other format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Twin {
+    pub path: PathBuf,
+    pub id: String,
+    /// The name of that format.
+    pub format: &'static str,
+}
+#[allow(dead_code)] // Only one of the editors has a page for it.
+impl census::Census {
+    /// The other format of a plugin in a project, if it works here. That one may
+    /// be missing on this computer. Then nobody knows its maker, and it is only
+    /// found if a single one here has its name and is of its kind.
+    pub fn twin(&self, p: &Plugin) -> Option<Twin> {
+        let known = self.files.iter().filter(|e| e.path() == p.path());
+        let known = known.flat_map(|e| &e.found).find(|f| f.id == p.id);
+        let missing = Found {
+            name: p.label.clone(),
+            ..Found::default()
+        };
+        let like = |f: &Found| match known {
+            Some(k) => same(f) == same(k),
+            None => {
+                let instrument = f.kind == census::Kind::Instrument;
+                same(f).0 == same(&missing).0 && instrument == (p.instrument && !p.plays_notes())
+            }
+        };
+        let mut all = self
+            .usable()
+            .filter(|(e, f)| kind(e.path()) != kind(&p.path) && like(f));
+        let (e, f) = all.next()?;
+        // Of two that are called the same, nobody knows which it was.
+        all.all(|x| x.1 == f && x.0.path() == e.path())
+            .then(|| Twin {
+                path: e.path().into(),
+                id: f.id.clone(),
+                format: e.format(),
+            })
+    }
+}
+impl Plugin {
+    /// Take the place of another plugin: what its side inputs listen to, by
+    /// their names where both have them, and what the user has set around it.
+    pub fn follow(&mut self, old: &Self) {
+        self.key = old.key;
+        self.further.clone_from(&old.further);
+        self.refind_sides();
+        self.controls.clone_from(&old.controls);
+        self.ring = old.ring;
+        self.stack = old.stack;
+        self.held = false;
+        self.renew();
+    }
+}
 /// What two formats of one plugin have in common.
 type Same = (String, String, census::Kind);
 fn same(f: &Found) -> Same {

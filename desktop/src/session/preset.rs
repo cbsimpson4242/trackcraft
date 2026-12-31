@@ -40,9 +40,10 @@ pub use rig::Site;
 pub const SUFFIX: &str = "tcpreset";
 /// Files of a later version than this one cannot be used. More settings, kinds
 /// and fields do not need a new version. The second one has clips that loop their
-/// notes or have events, the third one tracks with what is on their timeline.
-/// Only presets of those say so.
-pub const FORMAT: u32 = 3;
+/// notes or have events, the third one tracks with what is on their timeline,
+/// and the fourth one the names of what devices listen to. Only
+/// presets of those say so.
+pub const FORMAT: u32 = 4;
 /// The longest description. Whoever reads a library stops here.
 const MAX_HEAD: u64 = 1 << 20;
 const MAX_PARTS: usize = 1 << 13;

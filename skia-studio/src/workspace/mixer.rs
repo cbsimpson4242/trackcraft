@@ -14,6 +14,11 @@ fn strip_w(v: &View<'_>) -> f32 {
         false => room::or(96., 160.),
     }
 }
+/// Whether strips of this height have room for tall meters. In lower ones, as
+/// in a low panel with lanes below, the usual meters take their place.
+fn tall_in(v: &View<'_>, h: f32) -> bool {
+    v.studio.strips_look().tall && h >= 181. + 2. * line_h()
+}
 const GAP: f32 = 4.;
 const MASTER: f32 = 168.;
 pub(super) fn line_h() -> f32 {
@@ -139,7 +144,7 @@ struct Plan {
 }
 impl Plan {
     fn new(v: &View<'_>, y: f32, h: f32, strips: &[&Strip]) -> Self {
-        let (w, tall) = (strip_w(v), v.studio.strips_look().tall);
+        let (w, tall) = (strip_w(v), tall_in(v, h));
         if tall {
             let (inserts, sends, routes, autos) = (0, 0, false, false);
             return Self {
@@ -334,6 +339,36 @@ fn line(
     d.text(x + 4., y + (line_h() - 2.) / 2., 10., &text, ink);
     d.hit(a, x, y - 1., w, line_h());
 }
+/// The name of a container for instruments, without that word where the whole
+/// name has no room.
+fn brief(d: &Draw<'_>, name: &str, room: f32) -> String {
+    match name.strip_prefix("Instrument ") {
+        Some(rest) if d.measure(name, 10.) > room => {
+            let (first, rest) = rest.split_at(1);
+            first.to_uppercase() + rest
+        }
+        _ => name.into(),
+    }
+}
+/// What a device listens to stands at the end of its line, as far as the name
+/// leaves room, and a dot there in any case.
+fn heeds(
+    d: &mut Draw<'_>,
+    i: &crate::studio::mixer::Insert,
+    (x, y, w): (f32, f32, f32),
+    faded: bool,
+) {
+    let ink = if faded { FAINT } else { AMBER_INK };
+    let (end, mid) = (x + w - 6., y + (line_h() - 2.) / 2.);
+    let name = d.measure(&i.name, 10.).min(w - 18.);
+    let room = end - 5. - (x + 4. + name + 8.);
+    d.circle(end, mid, 2., ink);
+    if room > 14. {
+        let text = fit(d, &i.key, 10., room);
+        let long = d.measure(&text, 10.);
+        d.text(end - 5. - long, mid, 10., &text, ink);
+    }
+}
 /// Peak and average side by side, with the held peak as a line.
 fn bars(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32, l: Level, accent: u32) {
     let (x, y, _, h) = d.snap(x, y, 16., h);
@@ -498,16 +533,24 @@ fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Strip, x: f32) 
         let carried = m.carried().filter(|c| c.0 == id);
         let faded = carried.is_some_and(|c| c.1 as usize == k);
         let ink = if faded { FAINT } else { ink };
+        // A mark at the end says that it listens to something.
+        let name = match i.key.is_empty() {
+            true => brief(d, &i.name, iw - 22. - step),
+            false => fit(d, &i.name, 10., iw - 32. - step),
+        };
         line(
             d,
             v,
             a,
             (ix + 14. + step, ly, iw - 14. - step),
-            &i.name,
+            &name,
             None,
             focus(Spot::Insert(k)),
             ink,
         );
+        if !i.key.is_empty() {
+            heeds(d, i, (ix + 14. + step, ly, iw - 14. - step), faded);
+        }
         if let Some(pic) = i.pic.filter(|_| lines[k] > 1) {
             // The name and the picture are one thing to click.
             if let Some(h) = d.hits.last_mut() {
@@ -813,6 +856,8 @@ fn desk(d: &mut Draw<'_>, v: &View<'_>, (x, foot, w): (f32, f32, f32), h: f32, k
     }
     tall + 4.
 }
+/// The least height of a line with one loudness.
+const LOUD_LINE: f32 = 15.;
 fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let m = v.mixer;
     let n = m.strips.len();
@@ -838,7 +883,7 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
             line(d, v, a, (x + 8., ly, MASTER - 16.), &text, None, false, MID);
         }
     }
-    let tall = v.studio.strips_look().tall;
+    let tall = tall_in(v, h);
     let (fy, fh) = match tall {
         true => {
             // The loudness of the whole mix has a line of its own.
@@ -881,24 +926,36 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, h: f32) {
     let hot = heat(v, a);
     // Larger rows leave less height, which not all of them have room in.
     let fits = ((fh + 12.) / room::LEAST).floor().clamp(1., 3.);
-    let rows = if room::on() { fits } else { 3. };
+    let lines = ((fh + 12.) / LOUD_LINE).floor().clamp(1., 3.);
+    let rows = if room::on() { fits } else { lines };
     let each = (fh / rows).min(46.);
-    for (k, (label, value, bad)) in [
-        ("Short LUFS", l.short, false),
-        ("Integrated", l.integrated, false),
-        ("True peak", l.peak, l.peak > 0.),
+    // In a low strip a name and its number share a line.
+    let low = each < 31.;
+    let each = if low { ((fh + 12.) / rows).floor().min(20.) } else { each };
+    for (k, (label, short, value, bad)) in [
+        ("Short LUFS", "Short", l.short, false),
+        ("Integrated", "Int.", l.integrated, false),
+        ("True peak", "Peak", l.peak, l.peak > 0.),
     ]
     .into_iter()
     .take(rows as usize)
     .enumerate()
     {
         let ly = fy - 6. + k as f32 * each;
+        let ink = if bad { RED } else { TEXT };
+        if low {
+            let ly = d.py(ly);
+            let (lh, cy) = (each - 1., ly + (each - 1.) / 2.);
+            d.bezel(lx, ly, lw, lh, 3., mix(RULE, TEXT, hot * 0.4), WELL);
+            d.text(lx + 4., cy, 10., short, DIM);
+            d.right(lx + lw - 4., cy, 10., &show(value), ink);
+            continue;
+        }
         let label = fit(d, label, 10., lw);
         d.text(lx, ly + 5., 10., &label, DIM);
         // As high as the next name leaves room for.
         let box_h = (each - 13.).clamp(13., 20.);
         d.bezel(lx, ly + 12., lw, box_h, 3., mix(RULE, TEXT, hot * 0.4), WELL);
-        let ink = if bad { RED } else { TEXT };
         d.center(lx + lw / 2., ly + 12. + box_h / 2., 12., &show(value), ink);
     }
     d.hit(a, lx, fy - 8., lw, each * rows);

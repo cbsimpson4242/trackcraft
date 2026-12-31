@@ -24,6 +24,7 @@ use crate::{
         self,
         bank::Bank,
         control::Goal,
+        heard,
         hosted::{self, Player},
         notefx,
         rest::Rest,
@@ -101,6 +102,10 @@ pub struct Rack {
     pub left: Vec<String>,
     /// Ports by the names that the user gave them.
     pub ports: Ports,
+    /// What its devices listen to, by name.
+    pub heard: heard::Names,
+    /// It comes from a file, and its sources have to be looked for.
+    pub away: bool,
 }
 
 /// Which device of a track or bus is meant.
@@ -261,6 +266,8 @@ impl Rack {
             buses: vec![],
             left: vec![],
             ports: Ports::default(),
+            heard: Default::default(),
+            away: false,
         })
     }
     /// The effects of a bus.
@@ -467,15 +474,15 @@ impl Rack {
             let file = p.path().file_name().map(std::path::PathBuf::from);
             p.uproot(file.unwrap_or_default());
         });
-        self.modular.relisten(|_| 0);
-        self.notes.relisten(|_| 0);
-        hosted::taps_mut(&mut self.sound, &mut |t| *t = None);
+        // Whatever they listen to has a name, or stays behind.
+        let heard = std::mem::take(&mut self.heard);
+        heard.uproot(self);
+        self.heard = heard;
         rig::wired(self, &mut |_, m| rig::unplug(m));
         rig::patched(self, &mut |_, p| ports::loosen(p));
         let still = |all: &mut Modulators| {
             for m in &mut all.list {
                 m.port.clear();
-                m.key = 0;
                 if m.kind == crate::audio::modulation::Kind::VoltIn {
                     // Which input it is says nothing on another computer.
                     m.params[crate::audio::modulation::volts::INPUT] = 0.;
@@ -483,8 +490,6 @@ impl Rack {
             }
         };
         still(&mut self.modulation);
-        let cells = self.rig.iter_mut().flat_map(|r| &mut r.0.cells);
-        cells.for_each(|c| c.lane.forget_others());
         self.lanes_mut(&mut |l| still(&mut l.modulation));
     }
     /// What its devices are called, each once.
@@ -867,6 +872,9 @@ impl Rack {
         if !self.ports.is_empty() {
             out.insert("ports".into(), serde_json::to_value(&self.ports)?);
         }
+        if !self.heard.is_empty() {
+            out.insert("heard".into(), serde_json::to_value(&self.heard)?);
+        }
         Ok(out)
     }
     /// The rack of a file. Names of settings that this version does not know
@@ -984,6 +992,13 @@ impl Rack {
         if let Some(v) = map.remove("ports") {
             out.ports = wire::read(v, unknown)?;
         }
+        if let Some(v) = map.remove("heard") {
+            out.heard = wire::read(v, unknown)?;
+        }
+        // Without its name, a number means nothing here.
+        let heard = std::mem::take(&mut out.heard);
+        heard.uproot(&mut out);
+        (out.heard, out.away) = (heard, true);
         Ok(out)
     }
     fn check(&self) -> Result<()> {

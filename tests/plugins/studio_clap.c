@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum kind { LATE, LISTEN, MULTI, OCTAVE, MANY, BIG, HAND, BREAK, RING, PLACE, MONO, WIDE, MIDI, PRESETS, FLOAT, CHOIR, KEYED, KINDS };
+enum kind { LATE, LISTEN, MULTI, OCTAVE, MANY, BIG, HAND, BREAK, RING, PLACE, MONO, WIDE, MIDI, PRESETS, FLOAT, CHOIR, KEYED, SIDES, SPEAK, KINDS };
 static const char *const effect[] = {"audio-effect", NULL}, *const synth[] = {"instrument", NULL}, *const notes[] = {"note-effect", NULL};
 #ifndef MAKER
 #define MAKER "TrackCraft"
@@ -23,6 +23,7 @@ static const clap_plugin_descriptor_t classes[KINDS] = {
     CLASS("ring", "Ring", effect), CLASS("place", "Place", effect), CLASS("mono", "Mono", effect), CLASS("wide", "Wide", effect),
     CLASS("midi", "Midi", synth), CLASS("presets", "Presets", effect), CLASS("float", "Float", effect),
     CLASS("choir", "Choir", synth), CLASS("keyed", "Keyed", synth),
+    CLASS("sides", "Sides", effect), CLASS("speak", "Speak", synth),
 };
 /* What the parameters of each class are, but for the one with thousands. */
 struct param { const char *name; double max, normal; uint32_t flags; };
@@ -49,6 +50,8 @@ static const struct param params_of[KINDS][3] = {
     [FLOAT] = {{"Level", 4, 1, 0}},
     [CHOIR] = {{"Level", 4, 1, MOVES | BY_NOTE}, {"Step", 4, 0, STEPPED | MOVES | BY_NOTE | BY_KEY}, {"Gain", 4, 1, 0}},
     [KEYED] = {{"Level", 4, 1, MOVES | BY_KEY}, {"Step", 4, 0, STEPPED}, {"Gain", 4, 1, MOVES}},
+    [SPEAK] = {{"Level", 4, 1, 0}},
+    [SIDES] = {{"Amount", 4, 1, 0}, {"Order", 2, 0, STEPPED}},
 };
 #define THOUSANDS 2000
 /* One note of the two that move parameters for each of them. */
@@ -61,7 +64,7 @@ struct studio {
     const clap_host_t *host;
     enum kind kind;
     double values[THOUSANDS + 1];
-    uint32_t count, delay, tail_left, turned, at;
+    uint32_t count, delay, tail_left, turned, at, order;
     bool active, running, side, created, shown;
     float ring[2][4097], held[128];
     double cc, bend, pressure, program;
@@ -78,9 +81,14 @@ static void on_audio(struct studio *s, bool audio) {
 }
 
 /* ---- Ports ---- */
+/* Three side inputs, the same the other way round, or none for now. */
+static const char *const side_names[] = {"Duck", "Voice", "Key"};
+static uint32_t side_at(const struct studio *s, uint32_t i) { return s->order ? 3 - i : i - 1; }
 static uint32_t port_count(const clap_plugin_t *p, bool input) {
     switch (self(p)->kind) {
         case LISTEN: return input ? 2 : 1;
+        case SPEAK: return input ? 2 : 1;
+        case SIDES: return input && self(p)->order < 2 ? 4 : 1;
         case MULTI: return input ? 0 : 4;
         case OCTAVE: return 0;
         case MIDI: case CHOIR: case KEYED: return input ? 0 : 1;
@@ -97,6 +105,9 @@ static bool port_get(const clap_plugin_t *p, uint32_t i, bool input, clap_audio_
     static const char *const names[] = {"Main", "Bass", "", "Surround"};
     static const uint32_t widths[] = {2, 1, 2, 6};
     if (self(p)->kind == MULTI) { strcpy(o->name, names[i]); o->channel_count = widths[i]; }
+    /* An instrument without a main input. */
+    if (self(p)->kind == SPEAK && input) { strcpy(o->name, i ? "Breath" : "Carrier"); o->channel_count = i ? 1 : 2; o->flags = 0; }
+    if (self(p)->kind == SIDES && i) { strcpy(o->name, side_names[side_at(self(p), i)]); o->channel_count = side_at(self(p), i) == 1 ? 1 : 2; }
     if (self(p)->kind == MONO || (self(p)->kind == WIDE && input)) o->channel_count = 1;
     return true;
 }
@@ -160,6 +171,10 @@ static void put(struct studio *s, const clap_event_param_value_t *e) {
     uint32_t i = e->param_id - 1000;
     s->values[i] = e->value;
     if (s->kind == LATE && (uint32_t)e->value != s->delay) s->host->request_restart(s->host);
+    if (s->kind == SIDES && i == 1 && (uint32_t)e->value != s->order) {
+        if (!s->active) s->order = (uint32_t)e->value;
+        s->host->request_restart(s->host);
+    }
     if (s->kind == MANY && i == 5 && e->value > .5 && s->count == THOUSANDS) s->host->request_callback(s->host);
 }
 static void flush(const clap_plugin_t *p, const clap_input_events_t *in, const clap_output_events_t *out) {
@@ -210,6 +225,10 @@ static bool load(const clap_plugin_t *p, const clap_istream_t *s) {
     uint32_t n = k->kind == MANY ? THOUSANDS : param_count(p);
     if (!take_all(s, k->values, sizeof(double) * n)) return false;
     if (k->kind == LATE) k->host->request_restart(k->host);
+    if (k->kind == SIDES) {
+        if (!k->active) k->order = (uint32_t)k->values[1];
+        k->host->request_restart(k->host);
+    }
     if (k->kind != BIG) return true;
     unsigned char *data = malloc(BIG_STATE);
     bool ok = take_all(s, data, BIG_STATE);
@@ -241,7 +260,7 @@ static bool activate(const clap_plugin_t *p, double rate, uint32_t lo, uint32_t 
     memset(s->ring, 0, sizeof s->ring);
     return s->active = rate == 48000;
 }
-static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; }
+static void deactivate(const clap_plugin_t *p) { need(self(p)->active && !self(p)->running); self(p)->active = false; if (self(p)->kind == SIDES) self(p)->order = (uint32_t)self(p)->values[1]; }
 static bool start(const clap_plugin_t *p) { on_audio(self(p), true); return self(p)->running = self(p)->active; }
 static void stop(const clap_plugin_t *p) { on_audio(self(p), true); self(p)->running = false; }
 static void reset(const clap_plugin_t *p) { on_audio(self(p), true); memset(self(p)->ring, 0, sizeof self(p)->ring); memset(self(p)->held, 0, sizeof self(p)->held); memset(self(p)->voices, 0, sizeof self(p)->voices); self(p)->tail_left = 0; }
@@ -398,6 +417,17 @@ static int32_t process(const clap_plugin_t *p, const clap_process_t *d) {
             case LISTEN:
                 for (int c = 0; c < 2; c++) out[c][i] = in[c][i] + d->audio_inputs[1].data32[c][i] * (float)v;
                 break;
+            case SPEAK: for (int c = 0; c < 2; c++) out[c][i] = s->held[60] + (d->audio_inputs[0].data32[c][i] + 2 * d->audio_inputs[1].data32[0][i]) * (float)v; break;
+            case SIDES: {
+                static const float weights[] = {1, 2, 4};
+                for (int c = 0; c < 2; c++) out[c][i] = in[c][i];
+                for (uint32_t k = 1; k < d->audio_inputs_count; k++) {
+                    const clap_audio_buffer_t *b = &d->audio_inputs[k];
+                    need(b->channel_count == (side_at(s, k) == 1 ? 1 : 2));
+                    for (uint32_t c = 0; c < 2; c++) out[c][i] += b->data32[c % b->channel_count][i] * weights[side_at(s, k)] * (float)v;
+                }
+                break;
+            }
             case MULTI:
                 /* One key for each output, and each channel at its own level. */
                 for (uint32_t o = 0; o < 4; o++)
@@ -545,7 +575,7 @@ static const clap_plugin_voice_info_t voicing = {voice_info};
 static const void *extension(const clap_plugin_t *p, const char *id) {
     enum kind k = self(p)->kind;
     if (!strcmp(id, "clap.audio-ports")) return k == OCTAVE ? NULL : &ports;
-    if (!strcmp(id, "clap.note-ports")) return k == MULTI || k == OCTAVE || k == MIDI || k == CHOIR || k == KEYED ? &note_ports : NULL;
+    if (!strcmp(id, "clap.note-ports")) return k == MULTI || k == OCTAVE || k == MIDI || k == CHOIR || k == KEYED || k == SPEAK ? &note_ports : NULL;
     if (!strcmp(id, "clap.voice-info")) return k == CHOIR ? &voicing : NULL;
     if (!strcmp(id, "clap.params")) return &params;
     if (!strcmp(id, "clap.state")) return &state;

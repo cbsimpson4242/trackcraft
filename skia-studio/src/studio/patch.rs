@@ -495,13 +495,12 @@ pub enum Pick {
     Clip(usize, usize),
     /// Every zone of the sampler on a track.
     Zones(usize),
-    Track(usize),
     /// A table of the project, and one that a file has.
     Table(usize),
     File,
     /// A connector of the audio device.
     Port(Jack),
-    /// Take the recording, table, track or connector away again.
+    /// Take the recording, table or connector away again.
     Nothing,
 }
 pub struct Row {
@@ -518,7 +517,6 @@ enum Ask {
     Rename(u16),
     Record(u16),
     Waves(u16),
-    Listen(u16),
     /// A connector of the audio device, and a calibration of what is there.
     Connect(u16),
     Tune(u16),
@@ -571,7 +569,7 @@ impl Popup {
     fn waits(&self) -> bool {
         matches!(
             self.ask,
-            Ask::Record(_) | Ask::Waves(_) | Ask::Listen(_) | Ask::Connect(_) | Ask::Tune(_)
+            Ask::Record(_) | Ask::Waves(_) | Ask::Connect(_) | Ask::Tune(_)
         ) && self.all.is_empty()
     }
     /// The marked module, if this is a list of modules.
@@ -664,7 +662,7 @@ pub enum Outcome {
     Record(u16, usize, usize),
     /// The same with all zones of a sampler.
     Zones(u16, usize),
-    Listen(u16, usize),
+    Listen(u16),
     Connect(u16, Option<Jack>),
     /// A calibration for a module, by its row in the list.
     Tune(u16, Pick),
@@ -1114,7 +1112,7 @@ impl Canvas {
                 (Some(id), Some(i)) if k != Key::Reset && listens(p, id, i) => {
                     Some(match kind.is_some_and(Kind::gear) {
                         true => "Enter lists the connectors of the audio device",
-                        false => "Enter lists the tracks to listen to",
+                        false => "Enter lists what it can listen to",
                     })
                 }
                 (Some(_), Some(_)) => None,
@@ -1492,7 +1490,7 @@ impl Canvas {
                 }
                 if listens(p, id, i) {
                     self.begin(p, Grab::Done, x, y);
-                    self.ask_source(p, id);
+                    return self.ask_source(p, id);
                 } else {
                     self.turn_from(p, id, i, x, y);
                 }
@@ -2323,8 +2321,7 @@ impl Canvas {
                     return Ok(Outcome::Nothing);
                 };
                 if listens(p, id, param) {
-                    self.ask_source(p, id);
-                    return Ok(Outcome::Nothing);
+                    return Ok(self.ask_source(p, id));
                 }
                 let n = p.node(id).context("Missing node")?;
                 let s = &n.kind.info().params[param as usize];
@@ -2400,7 +2397,7 @@ impl Canvas {
         if let (Some(id), Some(param)) = self.setting_at(p) {
             ensure!(
                 !listens(p, id, param),
-                "Enter lists the tracks to listen to"
+                "Enter lists what it can listen to"
             );
             let n = p.node(id).context("Missing node")?;
             let s = &n.kind.info().params[param as usize];
@@ -2560,14 +2557,15 @@ impl Canvas {
             popup.pick = popup.rows.len().min(2) - 1;
         }
     }
-    fn ask_source(&mut self, p: &Patch, id: u16) {
+    fn ask_source(&mut self, p: &Patch, id: u16) -> Outcome {
         let kind = p.node(id).map(|n| n.kind);
         let (ask, title) = match kind.filter(|k| k.gear()) {
             Some(k) if k.hears_gear() => (Ask::Connect(id), "Input of the audio device"),
             Some(_) => (Ask::Connect(id), "Output of the audio device"),
-            None => (Ask::Listen(id), "Track to listen to"),
+            None => return Outcome::Listen(id),
         };
         self.ask(ask, title, vec![]);
+        Outcome::Nothing
     }
     pub fn text(&mut self, text: &str) {
         let Some(popup) = &mut self.popup else { return };
@@ -2714,15 +2712,9 @@ impl Canvas {
             (Ask::Record(id), Pick::Clip(track, clip)) => Outcome::Record(id, track, clip),
             (Ask::Record(id), Pick::Zones(track)) => Outcome::Zones(id, track),
             (Ask::Waves(id), pick) => Outcome::Waves(id, pick),
-            (Ask::Listen(id), Pick::Track(track)) => Outcome::Listen(id, track),
             (Ask::Connect(id), Pick::Port(jack)) => Outcome::Connect(id, Some(jack)),
             (Ask::Connect(id), _) => Outcome::Connect(id, None),
             (Ask::Tune(id), pick) => Outcome::Tune(id, pick),
-            (Ask::Listen(id), _) => {
-                let mut next = p.clone();
-                put(&mut next, id, 0, 0.);
-                self.unless_same("Sidechain disconnected", p, next)
-            }
             (Ask::Record(id), _) => {
                 let mut next = p.clone();
                 next.node_mut(id).context("Missing node")?.sample = None;
@@ -2830,10 +2822,12 @@ pub fn knob_text(n: &Node, i: usize) -> String {
         return format!("{way} {}", s.show(n.params[0]));
     }
     if n.kind == Kind::Sidechain && i == 0 {
-        return if n.params[0] == 0. {
-            "None".into()
-        } else {
-            format!("Key {}", n.params[0])
+        use audio::routing::Key as From;
+        return match n.ear().map(|t| t.key) {
+            Some(From::Track(id)) => format!("Track, {id}"),
+            Some(From::Bus(id)) => format!("Bus, {id}"),
+            Some(From::Input(jack)) => format!("In {}", jack.label()),
+            _ => "None".into(),
         };
     }
     s.show(n.params[i])
@@ -3081,6 +3075,13 @@ impl Studio {
         }
         out
     }
+    /// The module with the focus, if it listens to something else.
+    pub(super) fn patch_listener(&self) -> Option<u16> {
+        let own = self.patch_home() == Home::Track;
+        let id = self.patch.focus.filter(|_| own)?;
+        let n = self.patch_now().ok()?.node(id)?;
+        (n.kind == Kind::Sidechain).then_some(id)
+    }
     fn patch_now(&self) -> Result<&Patch> {
         let lane = self.lane().context("Select a track first")?;
         Ok(shown_of(lane, self.patch.home))
@@ -3255,31 +3256,13 @@ impl Studio {
                 self.status = format!("Saved as {} • P lists your patches", name_of(&path));
                 self.library_look(vec![path]);
             }
-            Outcome::Listen(node, track) => {
+            Outcome::Listen(node) => {
                 ensure!(
                     self.patch_home() == Home::Track,
                     "Only the track's own patch can listen to other tracks"
                 );
-                ensure!(
-                    !self.recording() && !self.midi_recording(),
-                    "Stop recording first"
-                );
-                let way = self.way();
-                let base = self.now.clone();
-                let name = self.now.session.tracks.get(track);
-                let name = name.context("Missing track")?.lane.name.clone();
-                // The track gets an identity that survives reordering.
-                let key = audio::routing::track_key(&mut self.now.session, track);
-                let Ok(audio::routing::Key::Track(id)) = key else {
-                    self.now = base;
-                    anyhow::bail!("This track cannot be listened to");
-                };
-                let own = &mut self.now.session.tracks[self.now.track].lane;
-                let own = own.within_mut(way.path()).context("This layer is gone")?;
-                put(&mut own.modular, node, 0, id as f32);
-                self.commit(base);
-                self.rebuild()?;
-                self.status = format!("Listening to {name}, one block late • Ctrl+Z to undo");
+                let who = session::listening::Who::Module(self.now.track, self.way(), node);
+                self.source_ask(who)?;
             }
             Outcome::Connect(node, jack) => self.patch_connect(node, jack)?,
             Outcome::Tune(node, pick) => self.patch_tune(node, pick)?,
@@ -3454,15 +3437,6 @@ impl Studio {
             self.connectors(id)
         } else if matches!(ask, Ask::Tune(_)) {
             self.calibrations()
-        } else if matches!(ask, Ask::Listen(_)) {
-            let others = tracks.filter(|(i, _)| *i != self.now.track);
-            let row = |(i, t): (usize, &session::Track)| Row {
-                label: t.lane.name.clone(),
-                side: format!("Track {}", i + 1),
-                pick: Pick::Track(i),
-            };
-            let none = std::iter::once(none("No track"));
-            none.chain(others.map(row)).collect()
         } else {
             let mut rows = vec![none("No recording")];
             let mut own = vec![];

@@ -29,6 +29,8 @@ use crate::{
         notes::Touch,
         plugins::Opened,
         sound::Spec,
+        before::{Heard, Inlet},
+        routing::Key,
         BLOCK,
     },
     session::{self, notefx::hash, rig::Way, Section, Session, RATE},
@@ -975,8 +977,10 @@ pub enum Tap {
     Hosted,
     /// The track or bus, ahead of its fader.
     Whole,
+    /// What comes into the devices of a chain or a bus.
+    Came,
 }
-const TAPS: usize = 4;
+const TAPS: usize = 5;
 
 /// The modulators of one track or bus while it plays.
 pub struct Engine {
@@ -1080,18 +1084,24 @@ impl Engine {
             if !u.kind.listens() {
                 continue;
             }
-            let listener = |ear, key| Listener::new(ear, key, u.kind == Kind::Signal);
+            let listener = |ear, heard| Listener::new(ear, heard, u.kind == Kind::Signal);
             let track = |t: &crate::session::Track| m.key != 0 && t.lane.routing.id == m.key;
-            let key = s.tracks.iter().position(track);
             if u.kind == Kind::Cue {
+                let key = s.tracks.iter().position(track);
                 ears.push((n as u16, Listener::of_notes(key)));
                 continue;
             }
-            if m.param(0) >= 0.5 {
-                ears.push((n as u16, listener(ear(), key)));
-                continue;
-            }
             let tap = match m.home {
+                _ if m.param(0) >= 0.5 => match m.ear() {
+                    Some(ear) if ear.key == Key::Own => Tap::Came,
+                    from => {
+                        let heard = from.and_then(|e| Heard::find(s, e));
+                        let mut l = listener(ear(), heard);
+                        l.inlet = from.and_then(|e| e.jack()).map(|j| (j, Inlet::default()));
+                        ears.push((n as u16, l));
+                        continue;
+                    }
+                },
                 Home::Instrument | Home::Rig | Home::Notes(_) | Home::Player(_) => Tap::Played,
                 Home::Patch => Tap::Patched,
                 Home::Plugin => Tap::Hosted,
@@ -1160,10 +1170,13 @@ impl Engine {
         for g in self.ears.iter_mut().filter_map(|e| e.1.gauge()) {
             g.plug(owner, way, bay);
         }
+        for (jack, inlet) in self.ears.iter_mut().filter_map(|e| e.1.inlet.as_mut()) {
+            inlet.plug(owner, way, *jack, bay);
+        }
     }
     /// Whether another track is listened to.
     pub fn tied(&self) -> bool {
-        self.ears.iter().any(|e| e.1.key.is_some())
+        self.ears.iter().any(|e| e.1.key.is_some() || e.1.heard.is_some())
     }
     pub(in crate::audio) fn visit(&mut self, f: Visit) {
         self.lines.iter_mut().for_each(|(_, l)| f(l));
@@ -1213,11 +1226,11 @@ impl Engine {
             ear.write(pcm);
         }
     }
-    /// What the track of a listener played in the last block.
-    pub fn feed<'a>(&mut self, stem: impl Fn(usize) -> &'a [f32]) {
-        for (_, l) in self.ears.iter_mut().filter(|e| !e.1.hears_notes()) {
-            if let Some(k) = l.key {
-                l.hear(stem(k));
+    /// What the source of a listener played in the last block.
+    pub(in crate::audio) fn feed<'a>(&mut self, stem: impl Fn(Heard) -> &'a [f32]) {
+        for (_, l) in &mut self.ears {
+            if let Some(h) = l.heard {
+                l.hear(stem(h));
             }
         }
     }

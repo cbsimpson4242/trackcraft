@@ -2,7 +2,7 @@
 //! What the two processes tell each other around a block, and how large pieces
 //! of data travel. Numbers have the byte order of the computer, since both ends
 //! are on the same one.
-use super::{helper::Moment, *};
+use super::{helper::Moment, sides::Sides, *};
 use serde::de::DeserializeOwned;
 
 /// A MIDI message of up to three bytes, at a frame of a block.
@@ -21,6 +21,27 @@ pub struct Output {
     pub name: String,
     pub channels: u8,
 }
+/// What is known only while a plugin runs. It is not saved, so it makes no
+/// difference between two that are the same but for it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Known(pub Vec<Output>);
+impl Known {
+    fn none(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+impl PartialEq for Known {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl std::ops::Deref for Known {
+    type Target = Vec<Output>;
+    fn deref(&self) -> &Vec<Output> {
+        &self.0
+    }
+}
 /// What an opened plugin is and has.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
@@ -34,6 +55,9 @@ pub struct Opened {
     /// Has another input to listen to.
     #[serde(default, skip_serializing_if = "super::plain")]
     pub side: bool,
+    /// All of those inputs by name, for as long as it runs.
+    #[serde(default, skip_serializing_if = "Known::none")]
+    pub sides: Known,
     /// Takes notes, sends notes, and has no sound of its own.
     #[serde(default, skip_serializing_if = "super::plain")]
     pub hears: bool,
@@ -82,7 +106,8 @@ const MOST_NUDGES: usize = 1 << 16;
 /// The buses beyond the main ones that are connected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wanted {
-    pub side: bool,
+    /// Side inputs, as bits from the first one on.
+    pub sides: u32,
     /// Further outputs, from the first one on.
     pub outs: u8,
     /// Nobody waits for the sound, as in an export.
@@ -104,8 +129,17 @@ pub struct Also<'a> {
 pub struct Lists {
     pub sets: Vec<(u32, f64)>,
     pub midi: Vec<Midi>,
-    /// Empty where nothing is listened to.
+    /// The side inputs that something is heard on, as bits, and their audio.
+    pub which: u32,
     pub side: Vec<f32>,
+}
+impl Lists {
+    pub fn sides(&self) -> Sides<'_> {
+        Sides {
+            which: self.which,
+            pcm: &self.side,
+        }
+    }
 }
 const BAD: &str = "Invalid plugin block";
 struct Reader<'a>(&'a [u8]);
@@ -204,6 +238,7 @@ impl<'a> Also<'a> {
         let mut r = Reader(data);
         lists.sets.clear();
         lists.side.clear();
+        lists.which = 0;
         let mut also = Self::default();
         let size = r.byte()? as usize;
         if size > 0 {
@@ -229,9 +264,11 @@ impl<'a> Also<'a> {
         r.midi(&mut lists.midi)?;
         also.outs = r.byte()? as usize;
         ensure!(also.outs < helper::MAX_BUSES, BAD);
-        let frames = r.count(MAX_FRAMES)?;
-        if frames > 0 {
-            lists.side.extend(floats(r.take(frames * 8)?));
+        lists.which = u32::from_ne_bytes(r.take(4)?.try_into()?);
+        if lists.which != 0 {
+            let frames = r.count(MAX_FRAMES)?;
+            let count = lists.which.count_ones() as usize;
+            lists.side.extend(floats(r.take(count * frames * 8)?));
             ensure!(lists.side.iter().all(|x| x.is_finite()), BAD);
         }
         let op = r.byte()?;
@@ -239,7 +276,7 @@ impl<'a> Also<'a> {
         Ok((also, op, r.0))
     }
     /// The lists come separately.
-    pub fn write(&self, out: &mut Vec<u8>, sets: &[(u32, f64)], midi: &[Midi], side: &[f32]) {
+    pub fn write(&self, out: &mut Vec<u8>, sets: &[(u32, f64)], midi: &[Midi], sides: Sides) {
         let locate = self.locate.unwrap_or(&[]);
         out.push(locate.len() as u8);
         out.extend(locate);
@@ -260,8 +297,12 @@ impl<'a> Also<'a> {
         }
         put_midi(out, midi);
         out.push(self.outs as u8);
-        out.extend((side.len() as u32 / 2).to_ne_bytes());
-        out.extend(side.iter().flat_map(|x| x.to_ne_bytes()));
+        out.extend(sides.which.to_ne_bytes());
+        if sides.which != 0 {
+            let frames = sides.pcm.len() as u32 / 2 / sides.which.count_ones();
+            out.extend(frames.to_ne_bytes());
+            out.extend(sides.pcm.iter().flat_map(|x| x.to_ne_bytes()));
+        }
     }
 }
 
