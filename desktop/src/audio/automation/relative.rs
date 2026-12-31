@@ -287,7 +287,8 @@ impl Overlay {
                 continue;
             }
             let over = param.kind(Some(layer));
-            let mut data = Data::over(s, owner, &over);
+            // Together with the seed that its ranges are thrown with.
+            let mut data = Data::of(s, owner, &over);
             let above = data.clips.take();
             let line = |data| Line::new(over.clone(), data, layer.neutral());
             if track {

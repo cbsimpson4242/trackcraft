@@ -287,6 +287,43 @@ fn every_round_of_the_loop_throws_anew_and_a_jump_begins_with_the_first() -> Res
 }
 
 #[test]
+fn a_relative_curve_is_thrown_with_the_seed_of_the_project() -> Result<()> {
+    let mut s = steady(LEN)?;
+    s.tracks[0].lane.volume = 0.8;
+    s.play.seed = 21;
+    let scale = Param::Volume.kind(Some(Layer::Scale));
+    let points = vec![Point::new(0, 0.5, HOLD).ranged(0.4, 77)];
+    let own = Curve {
+        param: scale.clone(),
+        label: String::new(),
+        points: vec![Point::new(0, 0.6, HOLD).ranged(0.3, 5)],
+    };
+    let first = |p: &[Point], seed| {
+        let pass = Pass::FIRST;
+        value_on(p, 0, Throw { seed, pass }).unwrap()
+    };
+    // The curve of the track, and that of a clip.
+    let mut lane = s.clone();
+    store(&mut lane, TRACK, &scale, points.clone())?;
+    let mut clip = s.clone();
+    clip.tracks[0].lane.clips[0].curves = vec![own.clone()];
+    for (mut s, points) in [(lane, points), (clip, own.points)] {
+        let flat = read(&s, TRACK, &Param::Volume).unwrap();
+        for seed in [21, 22] {
+            s.play.seed = seed;
+            let mut line = Line::of(&s, TRACK, Param::Volume);
+            let want = flat * first(&points, seed);
+            assert!((line.aim(100) - want).abs() < 1e-5, "{} for {want}", line.aim(100));
+            // One that is told of the curve while it plays has the same.
+            line.set_for(&scale, Data::of(&s, TRACK, &scale));
+            assert!((line.aim(100) - want).abs() < 1e-5, "{} for {want}", line.aim(100));
+        }
+        assert_ne!(first(&points, 21), first(&points, 22));
+    }
+    Ok(())
+}
+
+#[test]
 fn everything_that_plays_a_song_hears_the_same_dice() -> Result<()> {
     let mut s = busy()?;
     let still = render(&s)?;
