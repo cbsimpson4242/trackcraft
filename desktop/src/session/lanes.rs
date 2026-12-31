@@ -22,6 +22,8 @@ mod along_tests;
 #[cfg(test)]
 mod groups_tests;
 #[cfg(test)]
+mod mixed_tests;
+#[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
 mod tests;

@@ -21,7 +21,7 @@ const FIRST: Owner = Owner::Track(0);
 const SECOND: Owner = Owner::Track(1);
 const LINE: Shape = Shape::Linear;
 /// One setting for each rule, in the order of `Rule::ALL`.
-const THREE: [Param; 3] = [Param::Pan, Param::Volume, Param::Balance];
+pub(super) const THREE: [Param; 3] = [Param::Pan, Param::Volume, Param::Balance];
 
 /// Two tracks with notes, each with a clip of two bars and one of one bar
 /// behind a gap, and three curves that move all the time.
@@ -157,7 +157,7 @@ const SOUNDS: [(&str, Edit); 5] = [
 ];
 
 /// Do an edit with a lane under each rule, and compare with the old switch.
-fn compare(what: &str, base: &Session, edit: impl Fn(&mut Session) -> Result<()>) -> Result<()> {
+pub(super) fn compare(what: &str, base: &Session, edit: impl Fn(&mut Session) -> Result<()>) -> Result<()> {
     let with = |follow: bool, rules: bool| -> Result<Session> {
         let mut s = base.clone();
         s.strands.follow = follow;
