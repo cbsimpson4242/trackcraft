@@ -19,6 +19,7 @@ pub mod bank;
 pub mod bounce;
 pub mod catalog;
 pub mod carried;
+mod cast;
 pub mod clips;
 pub mod control;
 pub mod decode;
@@ -409,6 +410,9 @@ pub struct Session {
     /// Named places, in order of time.
     pub cues: Vec<range::Flag>,
     pub info: Box<range::Info>,
+    /// The rate that it is played and exported at. All of its frames count at
+    /// that of files all the same, see `session/cast.rs`.
+    pub chosen: Rate,
     /// What its frames are counted at. Belongs to the running program: files and
     /// the editor count at the rate of files, the engine at its own.
     pub rate: Rate,
@@ -490,6 +494,13 @@ struct Manifest {
     stretching: Option<stretch::Mode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outside: Vec<(u16, String)>,
+    /// The rate that it plays at, if that is not the one of files. An earlier
+    /// version would play it at another one, and does not open it.
+    #[serde(default, skip_serializing_if = "is_file")]
+    rate: Rate,
+}
+fn is_file(rate: &Rate) -> bool {
+    *rate == Rate::FILE
 }
 
 impl Lane {
@@ -731,6 +742,7 @@ impl Default for Session {
             folders: vec![],
             cues: vec![],
             info: Default::default(),
+            chosen: Rate::FILE,
             rate: Rate::FILE,
             cycle: None,
             mappings: vec![],
@@ -823,6 +835,7 @@ impl Session {
         let Self {
             // What is edited and saved counts at the rate of files.
             rate: _,
+            chosen,
             play,
             launcher,
             routing,
@@ -879,6 +892,7 @@ impl Session {
             stems: stems.clone(),
             stretching: *stretching,
             outside: outside.clone(),
+            rate: *chosen,
             tracks: plain
                 .into_iter()
                 .zip(tracks.iter().map(|t| t.media.bytes))
@@ -993,6 +1007,7 @@ impl Session {
             folders: m.folders,
             cues: m.cues,
             info: m.info,
+            chosen: m.rate,
             rate: Rate::FILE,
             cycle: None,
             mappings: m.mappings,
