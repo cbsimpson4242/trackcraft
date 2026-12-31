@@ -14,6 +14,8 @@ use crate::audio::{automation as auto, plugins::Tap as Tapped, routing::Key as S
 use envelope::Hold;
 use std::sync::Arc;
 
+#[path = "device/pool.rs"]
+pub mod pool;
 #[path = "device/fingers.rs"]
 mod fingers;
 pub(in crate::studio) use fingers::Point;
@@ -939,6 +941,7 @@ impl Studio {
         // It hears everything that some window shows.
         let mut all: Vec<_> = v.heard().collect();
         all.extend(self.windows.others().flat_map(|o| o.viewer().heard()));
+        self.mixer.pool.join(&mut all);
         all.sort_by_key(|x| Arc::as_ptr(&x.3));
         let list: Vec<_> = all.iter().map(|x| (x.2, Arc::as_ptr(&x.3))).collect();
         let sent = (std::ptr::from_ref(play.routing()) as usize, way, list);
@@ -957,10 +960,12 @@ impl Studio {
 
     /// Put the settings of a module where their curves have them now.
     fn device_follow(&self, p: &mut Patch, index: usize) {
-        let (owner, way) = (self.sound_owner(), self.sound_way());
-        let Some(m) = p.module_mut(index) else {
-            return;
-        };
+        if let Some(m) = p.module_mut(index) {
+            self.device_moved(self.sound_owner(), self.sound_way(), m);
+        }
+    }
+    /// The same for a module of any track or bus.
+    fn device_moved(&self, owner: auto::Owner, way: Way, m: &mut Module) {
         for n in 0..m.params.len() {
             let param = address(m, n).under(way);
             if let Some(v) = self.curve_now(owner, &param) {

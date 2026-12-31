@@ -49,6 +49,15 @@ impl Reach<'_> {
     }
     pub(super) fn read_remote(&mut self, what: R) -> Value {
         let seat = self.seat();
+        if let R::Clip | R::ClipTurn(_) = what {
+            let session::control::Strip::Track(i) = self.a.seat_strip(&seat) else {
+                return Value::None;
+            };
+            return match what {
+                R::ClipTurn(what) => self.column_turn(i, what),
+                _ => self.column_clip(i),
+            };
+        }
         let s = self.sight();
         let level = s.level;
         match what {

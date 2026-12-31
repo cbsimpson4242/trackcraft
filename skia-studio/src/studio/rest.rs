@@ -302,7 +302,11 @@ impl Studio {
         let (owner, sound) = match lane {
             Lane::Track(i) => (Owner::Track(i), &s.tracks.get(i)?.lane.sound),
             Lane::Folder(_, id) | Lane::Bus(id) => (Owner::Bus(id), &s.routing.bus(id)?.effects),
-            Lane::Stem(_) => return None,
+            Lane::Layer(i, way) => (
+                Owner::Track(i),
+                &s.tracks.get(i)?.lane.within(way.path())?.sound,
+            ),
+            Lane::Stem(_) | Lane::Pad(..) => return None,
         };
         let part = match slot {
             Slot::Plugin => Part::Plugin,
@@ -407,6 +411,9 @@ impl Studio {
     pub(super) fn clips_turn_here(&mut self) -> Result<()> {
         if self.slot_first() {
             let (i, j) = (self.now.track, self.live.slot);
+            if let Some((_, x)) = self.sweep_shown() {
+                return self.slot_off(i, j, !x.off);
+            }
             let t = self.now.session.tracks.get(i);
             let c = t
                 .and_then(|t| t.lane.slot(j))
@@ -435,11 +442,15 @@ impl Studio {
             true => "Slot deactivated",
             false => "Slot active again",
         };
-        self.grid_change(says, |s| s.edit_slot(i, j, |c| c.off = off))
+        match self.sweep_here() {
+            Some((rail, j)) => self.grid_change(says, |s| s.edit_sweep(rail, j, |x| x.off = off)),
+            None => self.grid_change(says, |s| s.edit_slot(i, j, |c| c.off = off)),
+        }
     }
     /// Keys of the launcher go to its slots.
     pub(super) fn slot_first(&self) -> bool {
-        self.grid_ready() && !self.arrange.focus && !self.inspector.focus && !self.live.head
+        let slot = !self.live.head || self.sweep_here().is_some();
+        self.grid_ready() && !self.arrange.focus && !self.inspector.focus && slot
     }
     pub(super) fn clips_turn_refusal(&self) -> Option<&'static str> {
         if let Some(why) = self.rest_refusal() {
@@ -448,7 +459,8 @@ impl Studio {
         if self.slot_first() {
             let t = self.now.session.tracks.get(self.now.track);
             let c = t.and_then(|t| t.lane.slot(self.live.slot));
-            return c.is_none().then_some("This slot is empty");
+            let empty = c.is_none() && self.sweep_here().is_none();
+            return empty.then_some("This slot is empty");
         }
         let none = self.picked().is_empty();
         none.then_some("Select a clip first")

@@ -119,6 +119,8 @@ struct Page {
     patch: patch::Sight,
     nest: nest::Sight,
     grid: (usize, usize),
+    /// The takes of a slot are on show below the grid, and their lanes.
+    comp: (bool, takes::Lanes),
 }
 /// Places in `Page::open` that a window is named after.
 const SETTINGS: usize = 6;
@@ -352,6 +354,7 @@ impl Default for Page {
             patch: Default::default(),
             nest: Default::default(),
             grid: (0, 0),
+            comp: Default::default(),
         }
     }
 }
@@ -374,6 +377,8 @@ pub(super) struct State {
     first: usize,
     inspector: inspector::Inspector,
     strips: (usize, usize),
+    /// What its mixer looks at beside the strips.
+    beside: strips::Own,
     height: f32,
     hits: Vec<Hit>,
     hover: Option<Action>,
@@ -401,6 +406,7 @@ impl Default for State {
             first: 0,
             inspector: Default::default(),
             strips: (0, 0),
+            beside: Default::default(),
             height: 0.,
             hits: vec![],
             hover: None,
@@ -422,6 +428,9 @@ impl State {
     pub fn patch(&self) -> (bool, bool) {
         let on = self.page.tab == patch::PAGE;
         (on, on && self.page.patch.settles())
+    }
+    pub fn beside(&self) -> &strips::Own {
+        &self.beside
     }
     pub fn viewer(&self) -> &device::Viewer {
         &self.page.viewer
@@ -491,6 +500,7 @@ struct Shell {
     sketch: displays::Sketch,
     tools: displays::InHand,
     pins: pins::Bar,
+    look: notelook::NoteLook,
     held: Option<sdl2::keyboard::Keycode>,
     piano: bool,
     scale: f32,
@@ -812,6 +822,10 @@ impl Studio {
         self.nest.trade(&mut o.nest);
         swap(&mut self.live.left, &mut o.grid.0);
         swap(&mut self.live.top, &mut o.grid.1);
+        swap(&mut self.live.comp, &mut o.comp.0);
+        swap(&mut self.live.lanes, &mut o.comp.1);
+        // All windows hear the same.
+        swap(&mut self.live.lanes.alone, &mut o.comp.1.alone);
     }
     fn trade(&mut self, o: &mut State) {
         self.trade_page(&mut o.page);
@@ -832,6 +846,7 @@ impl Studio {
         swap(&mut self.inspector, &mut o.inspector);
         swap(&mut self.mixer.left, &mut o.strips.0);
         swap(&mut self.mixer.shown, &mut o.strips.1);
+        swap(&mut self.mixer.own, &mut o.beside);
         swap(&mut self.desk.height, &mut o.height);
         swap(&mut self.hits, &mut o.hits);
         swap(&mut self.hover, &mut o.hover);
@@ -848,6 +863,7 @@ impl Studio {
         swap(&mut self.desk.sketch, &mut o.sketch);
         swap(&mut self.desk.pins, &mut o.pins);
         self.trade_tools(&mut o.tools);
+        swap(&mut self.midi.roll.tools.look, &mut o.look);
         swap(self.desk.holds(), &mut o.held);
         swap(&mut self.playing.panel, &mut o.piano);
         swap(&mut self.prefs.shown, &mut o.scale);
@@ -883,7 +899,7 @@ impl Studio {
         self.trade_shell(&mut shell);
         self.windows.seat = Some((w, p));
         // Its mixer may have other strips.
-        if self.mixer.stems.on != self.layout.stems {
+        if self.mixer.stems.on != self.layout.stems || self.mixer.built != self.strips_built() {
             self.mixer_refresh();
         }
     }
@@ -932,6 +948,7 @@ impl Studio {
                 p.own.page.bounced = None;
                 p.own.page.viewer.rest();
                 p.own.page.nest = Default::default();
+                p.own.beside = Default::default();
                 p.own.mark = None;
             }
         }
@@ -2041,7 +2058,7 @@ impl Studio {
     fn carries(&self) -> bool {
         let clip = |d: &Drag| matches!(d.hit.action, Clip(..));
         let cell = self.live.grab.is_some_and(|g| {
-            g.moved && matches!(g.part, launch::Part::Cell(..) | launch::Part::Scene(_))
+            g.moved && matches!(g.part, launch::Part::Cell(..) | launch::Part::Rail(..) | launch::Part::Scene(_))
         });
         let inside = self.browser.inside.as_ref();
         let found = self.browser.carry.as_ref().is_some_and(|c| c.begun)
@@ -2050,6 +2067,7 @@ impl Studio {
             || self.drag.as_ref().is_some_and(clip)
             || self.drag.is_none() && self.arrange.carries_row()
             || self.mixer.carried().is_some()
+            || self.mixer.borne().is_some()
     }
     /// The pane of this program under a point of window `w`, in the same
     /// window or in another, if what is dragged can be let go there.
@@ -2066,7 +2084,7 @@ impl Studio {
                 false => &self.windows.list[w].panes[p].own.hits,
             };
             let slot = self.live.grab.is_some();
-            let strip = self.mixer.carried().is_some();
+            let strip = self.mixer.carried().is_some() || self.mixer.borne().is_some();
             hits.iter().any(|h| match h.action {
                 Action::Arrange(arrange::Part::Field) => !strip,
                 Grid(launch::Part::Area) => slot,
@@ -2242,6 +2260,11 @@ impl Studio {
         if let Some(w) = self.windows.list.iter().position(held) {
             self.sit(w, self.windows.list[w].pane);
         }
+        // So may one that lent a tool to the editors of that window.
+        let lent = key.and_then(|k| self.hands.loans.window(k));
+        if let Some(w) = lent.and_then(|id| self.windows.list.iter().position(|w| w.id == id)) {
+            self.sit(w, self.windows.list[w].pane);
+        }
         let done = self.key_up(key);
         self.settle_down();
         done
@@ -2415,6 +2438,7 @@ impl Studio {
             out.last = Some(Tab::Mixer);
             out.own.layout = from.own.layout.clone();
             out.own.strips = from.own.strips;
+            out.own.beside = take(&mut from.own.beside);
             from.own.layout.kind = layout::Kind::Arrange;
         } else if from.own.focus || from.own.inspector.focus {
             out.show = Show::Upper;
@@ -2786,6 +2810,11 @@ impl Studio {
     pub(super) fn windows_each(&mut self, f: impl FnMut(&mut Window)) {
         self.windows.list.iter_mut().for_each(f);
     }
+    /// How every window shows notes.
+    pub(super) fn looks_each(&mut self, mut f: impl FnMut(&mut notelook::NoteLook)) {
+        let all = self.windows.list.iter_mut();
+        all.for_each(|w| f(&mut w.shell.look));
+    }
     pub(super) fn window_count(&self) -> usize {
         self.windows.list.len()
     }
@@ -2900,6 +2929,9 @@ impl Studio {
                 .cloned(),
             tools: Some(w.shell.tools).filter(|t| *t != displays::InHand::default()),
             pins: Some(&w.shell.pins.kept).filter(|p| **p != pins::Kept::default()).cloned(),
+            look: Some(&w.shell.look)
+                .filter(|l| **l != notelook::NoteLook::default())
+                .cloned(),
             panels: w.panes.iter().map(Pane::plan).collect(),
         });
         let out = all.collect();
@@ -2937,6 +2969,7 @@ impl Studio {
         let sketch = main.shell.sketch.clone();
         let tools = main.shell.tools;
         let mut pins = Some(main.shell.pins.kept.clone());
+        let look = main.shell.look.clone();
         let mut reads = main.shell.help.take().filter(|_| new);
         let scale = main.shell.scale;
         let others = self.windows.list.iter_mut();
@@ -2965,6 +2998,7 @@ impl Studio {
             // The main window keeps its bar where these windows had none.
             let mine = pins.take().unwrap_or_default();
             w.shell.pins = pins::Bar::again(g.pins.as_ref().unwrap_or(&mine));
+            w.shell.look = g.look.clone().unwrap_or_else(|| look.clone());
             w.shell.help = g.help.as_ref().map(help::Panel::again).or(reads.take());
             if let Some((_, size, place)) = &was {
                 (w.size, w.place) = (*size, *place);

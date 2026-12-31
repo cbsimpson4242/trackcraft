@@ -356,10 +356,19 @@ impl Session {
             let all = self.tracks.iter().enumerate();
             all.filter(|(_, t)| filled(t)).map(|(i, _)| i).collect()
         };
-        ensure!(!tracks.is_empty(), "This scene is empty");
+        let moves = |r: &launcher::Rail| {
+            let sweep = self.sweep(*r, scene);
+            sweep.is_some_and(|x| !x.curves.is_empty())
+        };
+        let rails: Vec<_> = self.rails().filter(moves).collect();
+        let none = tracks.is_empty() && rails.is_empty();
+        ensure!(!none, "This scene is empty");
         let mut end = at;
         for i in tracks {
             end = end.max(self.arrange_slot(i, scene, at)?);
+        }
+        for rail in rails {
+            end = end.max(self.arrange_sweep(rail, scene, at)?);
         }
         Ok(end)
     }
@@ -490,5 +499,9 @@ impl Session {
     pub fn unlink_slot(&mut self, track: usize, slot: usize) -> Result<bool> {
         self.bank(track)?;
         self.tracks[track].unlink(Place::Slot(slot))
+    }
+    /// The clip a place on a track names.
+    pub fn clip_at(&self, track: usize, p: Place) -> Option<&Clip> {
+        self.tracks.get(track)?.lane.at_place(p)
     }
 }

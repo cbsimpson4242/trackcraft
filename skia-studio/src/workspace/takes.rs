@@ -4,12 +4,12 @@
 use super::*;
 use crate::session::{
     level::Level,
-    takes::{Take, Takes},
+    takes::{rounds::MARKS, Take, Takes},
     PPQ,
 };
 use crate::studio::{
     arrange::Part as Row,
-    takes::{zero, Part, LANE, SHOWN},
+    takes::{zero, Lanes, Part, LANE, SHOWN},
 };
 
 pub(super) fn describe(part: Part) -> &'static str {
@@ -21,6 +21,7 @@ pub(super) fn describe(part: Part) -> &'static str {
              right-click to hear it alone"
         }
         Part::Alone(..) => "Hear this take alone, or the comp again",
+        Part::Mark(..) => "How good this take is. A click adds a mark, a right click takes one away",
     }
 }
 fn action(p: Part) -> Action {
@@ -94,44 +95,23 @@ pub(super) fn lanes(
     let first = if here { s.top } else { 0 };
     let count = (h / LANE).round() as usize;
     let ours = here && s.focus && v.arrange.focus;
+    let of = |j: usize, c: &Clip, t: &Takes| Stage {
+        lanes: s,
+        action,
+        at: (i, j),
+        zero: zero(c, t),
+        ends: (c.start, c.end()),
+        focus: (i, j) == (v.selected, v.clip) && s.focus && v.arrange.focus,
+    };
     let ux = d.unit().0;
     for n in 0..count.min(SHOWN) {
         let (k, y) = (first + n, top + n as f32 * LANE);
         let on = here && k == s.take;
         let c = hue(v, i);
         // The name of the take, beside its lane.
-        let base = if on {
-            mix(PANEL, c, 0.22)
-        } else {
-            mix(PANEL, INK, 0.25)
-        };
-        d.rect(x0, y, HEAD, LANE - 1., 0., base);
-        d.rect(x0, y + LANE - 1., HEAD, 1., 0., INK);
-        if on && ours {
-            d.rect(x0, y, 4., LANE - 1., 0., TEXT);
-        }
-        let mid = y + (LANE - 1.) / 2.;
-        let take = named.and_then(|j| Some((j, some(j)?.takes.get(k)?)));
-        if let Some((j, take)) = take {
-            let name = fit(d, &take.name, 11., HEAD - 70.);
-            let playing = some(j).is_some_and(|t| t.regions().any(|r| r.2 == Some(k)));
-            d.text(x0 + 20., mid, 11., &name, if playing { TEXT } else { MID });
-            let a = action(Part::Alone(i, j, k));
-            let lit = s.alone == Some((i, j, k));
-            key(
-                d,
-                x0 + HEAD - 42.,
-                mid - 8.,
-                30.,
-                16.,
-                lit,
-                AMBER,
-                heat(v, a),
-            );
-            let ink = if lit { ON_AMBER } else { MID };
-            d.center(x0 + HEAD - 27., mid, 10., "Hear", ink);
-            d.hit(a, x0 + HEAD - 42., mid - 8., 30., 16.);
-        }
+        let one = named.and_then(|j| Some((j, some(j)?)));
+        let one = one.map(|(j, t)| (of(j, &clips[j], t), &**t));
+        name(d, v, one.as_ref(), k, c, (on, ours), (x0, y, HEAD));
         d.rect(axis.x, y, axis.w, LANE - 1., 0., mix(WELL, INK, 0.45));
         d.rect(axis.x, y + LANE - 1., axis.w, 1., 0., INK);
         d.clip(axis.x, y, axis.w, LANE);
@@ -140,7 +120,7 @@ pub(super) fn lanes(
                 continue;
             };
             if let Some(one) = t.takes.get(k) {
-                lane(d, v, axis, (i, j, k), track, c, t, one, y);
+                lane(d, v, axis, &of(j, c, t), k, (track, c, t, one), y);
             }
         }
         d.restore();
@@ -164,31 +144,84 @@ pub(super) fn lanes(
     }
     d.restore();
 }
+/// The clip or slot whose takes are drawn, and where its comp begins and ends
+/// on the axis.
+pub(super) struct Stage<'a> {
+    pub lanes: &'a Lanes,
+    pub action: fn(Part) -> Action,
+    pub at: (usize, usize),
+    pub zero: i64,
+    pub ends: (u64, u64),
+    /// It has the keys.
+    pub focus: bool,
+}
+/// The head of a lane: name of the take, its marks, and a key to hear it.
+pub(super) fn name(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    of: Option<&(Stage<'_>, &Takes)>,
+    k: usize,
+    c: u32,
+    (on, ours): (bool, bool),
+    (x0, y, w): (f32, f32, f32),
+) {
+    let base = if on {
+        mix(PANEL, c, 0.22)
+    } else {
+        mix(PANEL, INK, 0.25)
+    };
+    d.rect(x0, y, w, LANE - 1., 0., base);
+    d.rect(x0, y + LANE - 1., w, 1., 0., INK);
+    if on && ours {
+        d.rect(x0, y, 4., LANE - 1., 0., TEXT);
+    }
+    let Some((of, t)) = of else { return };
+    let Some(take) = t.takes.get(k) else { return };
+    let mid = y + (LANE - 1.) / 2.;
+    let (i, j) = of.at;
+    let name = fit(d, &take.name, 11., w - 106.);
+    let playing = t.regions().any(|r| r.2 == Some(k));
+    d.text(x0 + 20., mid, 11., &name, if playing { TEXT } else { MID });
+    let a = (of.action)(Part::Mark(i, j, k));
+    let x = x0 + w - 80.;
+    let hot = heat(v, a);
+    for n in 0..MARKS {
+        let (cx, cy) = (d.px(x + 7. + n as f32 * 10.), d.py(mid));
+        match n < take.mark {
+            true => d.circle(cx, cy, 3.5, mix(YELLOW, LIFT, hot * 0.4)),
+            false => d.circle(cx, cy, 1.5, mix(FAINT, TEXT, hot * 0.6)),
+        }
+    }
+    d.hit(a, x, mid - 8., 34., 16.);
+    let a = (of.action)(Part::Alone(i, j, k));
+    let lit = of.lanes.alone == Some((i, j, k));
+    let x = x0 + w - 42.;
+    key(d, x, mid - 8., 30., 16., lit, AMBER, heat(v, a));
+    let ink = if lit { ON_AMBER } else { MID };
+    d.center(x + 15., mid, 10., "Hear", ink);
+    d.hit(a, x, mid - 8., 30., 16.);
+}
 /// One take of one clip.
-#[allow(clippy::too_many_arguments)]
-fn lane(
+pub(super) fn lane(
     d: &mut Draw<'_>,
     v: &View<'_>,
     axis: &Axis,
-    (i, j, k): (usize, usize, usize),
-    track: &Track,
-    c: &Clip,
-    t: &Takes,
-    take: &Take,
+    of: &Stage<'_>,
+    k: usize,
+    (track, c, t, take): (&Track, &Clip, &Takes, &Take),
     y: f32,
 ) {
-    let s = &v.arrange.lanes_of;
-    let zero = zero(c, t);
+    let ((i, j), s, zero) = (of.at, of.lanes, of.zero);
     let at = |f: u64| axis.at((zero + f as i64) as f64);
     // No more than the clip shows of its comp.
-    let (cl, cr) = (axis.at(c.start as f64), axis.at(c.end() as f64));
+    let (cl, cr) = (axis.at(of.ends.0 as f64), axis.at(of.ends.1 as f64));
     let (cl, cr) = (cl.max(axis.x), cr.min(axis.x + axis.w));
     let (l, r) = (at(take.start).max(cl), at(take.end()).min(cr));
     if r <= l {
         return;
     }
     let hue = clip_hue(v, i, c);
-    let a = action(Part::Take(i, j, k));
+    let a = (of.action)(Part::Take(i, j, k));
     let hot = heat(v, a);
     let h = LANE - 3.;
     let dim = mix(WELL, hue, 0.1 + hot * 0.05);
@@ -203,6 +236,7 @@ fn lane(
         (l, r),
         (y + 3., h - 4.),
         mix(dim, hue, 0.4),
+        (v.studio.note_look().tint, dim, 0.4),
     );
     let alone = s.alone == Some((i, j, k));
     for (n, (from, to, used)) in t.regions().enumerate() {
@@ -213,12 +247,13 @@ fn lane(
             d.clip(a, y, b - a, LANE);
             d.rect(l, y + 1., r - l, h, 2., face);
             let ink = mix(hue, LIFT, 0.45);
-            picture(d, axis, track, c, take, zero, (a, b), (y + 3., h - 4.), ink);
+            let by = (v.studio.note_look().tint, face, 0.9);
+            let high = (y + 3., h - 4.);
+            picture(d, axis, track, c, take, zero, (a, b), high, ink, by);
             d.restore();
         }
         // The region that keys are about.
-        let here = (i, j) == (v.selected, v.clip) && s.focus && v.arrange.focus;
-        if here && n == s.region && k == s.take {
+        if of.focus && n == s.region && k == s.take {
             let (a, b) = (at(from).max(cl), at(to).min(cr));
             if b > a {
                 let ((x, y, w, h), (ux, uy)) = (d.snap(a, y + 1., b - a, h), d.unit());
@@ -249,6 +284,8 @@ fn picture(
     (l, r): (f32, f32),
     (y, h): (f32, f32),
     ink: u32,
+    // What colours notes, the ground, and how far they stand out from it.
+    (tint, ground, share): (Tint, u32, f32),
 ) {
     if let Some(from) = take.from {
         // The take as if it were a clip of its own.
@@ -284,6 +321,7 @@ fn picture(
         Some(_) => c.comp_frame(seq.bpm, 0, first, tick) as f64,
         None => tick as f64 * 60. * RATE as f64 / (seq.bpm.f64() * PPQ as f64),
     };
+    let by = Ink::new(tint, Some(track), ink);
     // A pixel shows one note, however many there are.
     let mut last = f32::MIN;
     for n in &take.notes {
@@ -295,6 +333,10 @@ fn picture(
         last = end;
         let ny = y + (h - 2.) * (1. - (n.key - low) as f32 / span);
         let x = x.max(l);
+        let ink = match by.plain() {
+            true => ink,
+            false => mix(ground, by.of(n), share),
+        };
         d.rect(x, ny, (end.min(r) - x).max(1.), 2., 0., ink);
     }
 }

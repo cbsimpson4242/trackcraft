@@ -29,7 +29,7 @@ use super::{
 };
 use crate::audio::exact::Exact;
 use crate::session::{
-    launcher::{Lap, Motion},
+    launcher::{Lap, Motion, Rail},
     notefx::{self, Dial as NoteDial, Moving, What as Moves},
     tempo, Clip, Fx, Instrument, Lane, Section, Session, MAX_FRAMES, RATE,
 };
@@ -40,12 +40,20 @@ use trackcraft_native::dsp::{lowpass, Effect};
 
 #[path = "automation/twins.rs"]
 pub mod twins;
+#[path = "automation/dice.rs"]
+pub mod dice;
+pub mod lilt;
 #[path = "automation/merge.rs"]
 mod merge;
 #[path = "automation/relative.rs"]
 pub mod relative;
+/// What automation clips of the launcher do to a line.
+pub(crate) mod cover;
 #[path = "automation/tempo.rs"]
 pub mod song;
+pub use dice::Dice;
+use dice::{Pass, Throw};
+use lilt::Beat;
 pub use merge::{merged, merged_clip, soft};
 pub use relative::Layer;
 
@@ -135,10 +143,18 @@ pub struct Point {
     pub value: f32,
     /// The way to the next point.
     pub shape: Shape,
+    /// How far from its value it may land on each pass.
+    pub dice: Dice,
 }
 impl Point {
     pub fn new(at: u64, value: f32, shape: Shape) -> Self {
-        Self { at, value, shape }
+        let dice = Dice::None;
+        Self {
+            at,
+            value,
+            shape,
+            dice,
+        }
     }
 }
 /// Straight lines are by far the most common, and are stored without a shape.
@@ -147,20 +163,28 @@ impl Point {
 enum Wire {
     Line(u64, f32),
     Bent(u64, f32, Shape),
+    Random(u64, f32, Shape, Dice),
 }
 impl From<Wire> for Point {
     fn from(w: Wire) -> Self {
         match w {
             Wire::Line(at, value) => Self::new(at, value, Shape::Linear),
             Wire::Bent(at, value, shape) => Self::new(at, value, shape),
+            Wire::Random(at, value, shape, dice) => Self {
+                at,
+                value,
+                shape,
+                dice,
+            },
         }
     }
 }
 impl From<Point> for Wire {
     fn from(p: Point) -> Self {
-        match p.shape {
-            Shape::Linear => Wire::Line(p.at, p.value),
-            shape => Wire::Bent(p.at, p.value, shape),
+        match (p.shape, p.dice) {
+            (Shape::Linear, Dice::None) => Wire::Line(p.at, p.value),
+            (shape, Dice::None) => Wire::Bent(p.at, p.value, shape),
+            (shape, dice) => Wire::Random(p.at, p.value, shape, dice),
         }
     }
 }
@@ -197,6 +221,7 @@ pub fn valid_points(end: u64, points: &[Point]) -> bool {
             // Range checks also reject NaN.
             p.at <= end
                 && (0. ..=1.).contains(&p.value)
+                && p.dice.valid()
                 && match p.shape {
                     Shape::Curve(c) => (-1. ..=1.).contains(&c),
                     Shape::Smooth(c, from, to) => {
@@ -211,6 +236,7 @@ fn between(a: &Point, b: &Point, frame: u64) -> f32 {
     along(a, b, || (frame - a.at) as f32 / (b.at - a.at) as f32)
 }
 /// The value at a share of the way from one point to the next.
+#[inline]
 fn along(a: &Point, b: &Point, t: impl Fn() -> f32) -> f32 {
     match a.shape {
         Shape::Hold => a.value,
@@ -263,6 +289,15 @@ pub fn around(points: &[Point], (from, to): (u64, u64)) -> &[Point] {
     let last = points.partition_point(|p| p.at < to);
     &points[first.saturating_sub(1)..(last + 1).min(points.len())]
 }
+/// Whether a curve moves between two frames, both included.
+pub(crate) fn stirs(points: &[Point], (from, to): (u64, u64)) -> bool {
+    let first = points.partition_point(|p| p.at <= from).saturating_sub(1);
+    let last = points.partition_point(|p| p.at <= to);
+    // What comes behind has no say where the last one before it holds.
+    let held = last > first && points[last - 1].shape == Shape::Hold;
+    let near = &points[first..(last + usize::from(!held)).min(points.len())];
+    near.iter().any(|p| !p.level(&near[0]) || p.dice.some())
+}
 /// Add a point on the curve without changing it. Returns its position.
 pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
     let i = match points.binary_search_by_key(&at, |p| p.at) {
@@ -271,8 +306,13 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
     };
     let here = value(points, at)?;
     let mut shape = Shape::Linear;
+    let mut dice = Dice::None;
     if let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| points[j]), points.get(i).copied()) {
         shape = a.shape;
+        if a.dice.some() || b.dice.some() {
+            let one = |p: Point, value| Point { value, ..p }.plain();
+            dice = Dice::between(&a, &b, between(&one(a, 0.), &one(b, 1.), at));
+        }
         if let Shape::Curve(c) = a.shape {
             // Both parts of the curve are curves of the same family.
             let t = (at - a.at) as f32 / (b.at - a.at) as f32;
@@ -292,16 +332,19 @@ pub fn cut(points: &mut Vec<Point>, at: u64) -> Option<usize> {
             shape = part(middle, to);
         }
     } else if let Some(last) = points.last().filter(|_| i > 0) {
-        shape = last.shape;
+        (shape, dice) = (last.shape, last.dice);
+    } else if let Some(first) = points.first() {
+        dice = first.dice;
     }
-    points.insert(i, Point::new(at, here, shape));
+    let here = Point::new(at, here, shape);
+    points.insert(i, Point { dice, ..here });
     Some(i)
 }
 
 // --------------------------------------------------------------- parameters
 
 /// What `Param` is relative to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Owner {
     /// By position.
     Track(usize),
@@ -312,6 +355,10 @@ pub enum Owner {
     /// the place of the track's own curves there. A copy in a slot does the
     /// same while it is launched.
     Clip(usize, usize),
+    /// An automation clip in a slot of a track or bus. Its curves move their
+    /// settings, those of the strip as well, while it is launched. For whoever
+    /// edits them, their times are frames of the clip.
+    Slot(Rail, usize),
 }
 impl Owner {
     /// The project itself, under the number that no bus has: its tempo, the
@@ -321,6 +368,7 @@ impl Owner {
     pub fn host(self) -> Self {
         match self {
             Owner::Clip(i, _) => Owner::Track(i),
+            Owner::Slot(rail, _) => rail.owner(),
             owner => owner,
         }
     }
@@ -479,6 +527,8 @@ pub enum Param {
         cell: u16,
         edge: u8,
     },
+    /// One setting of the project's groove.
+    Groove(Beat),
     /// What is laid over the value of another setting, also of one in a chain:
     /// this is always the outside of an address. See `relative`.
     Over(Layer, Box<Param>),
@@ -486,10 +536,10 @@ pub enum Param {
 impl Param {
     /// Belongs to the project itself.
     pub fn project(&self) -> bool {
-        use Param::{Crossfade, CueLevel, CueMix, Global, Tempo, Trim};
+        use Param::{Crossfade, CueLevel, CueMix, Global, Groove, Tempo, Trim};
         matches!(
             self.base(),
-            Global(_) | Tempo | Crossfade | CueLevel | CueMix | Trim(_)
+            Global(_) | Groove(_) | Tempo | Crossfade | CueLevel | CueMix | Trim(_)
         )
     }
     /// Belongs to the mixer strip, after a bounce's tap.
@@ -585,6 +635,8 @@ enum Unit {
     /// Up or down by a part of the whole range, or by so many steps.
     Offset,
     Paces,
+    /// One of a few note lengths, by position.
+    Named(&'static [(u32, &'static str)]),
     /// Whatever the plug-in calls it: its instance and parameter.
     Hosted(u64, u32),
 }
@@ -726,6 +778,7 @@ impl Scale {
             Unit::Tempo => format!("{v:.2} BPM"),
             Unit::Offset => relative::offset(v),
             Unit::Paces => relative::paces(v),
+            Unit::Named(all) => all.get(v as usize).map_or("", |x| x.1).into(),
             Unit::Hosted(uid, id) => match plugins::live::text(uid, id, v) {
                 Some(text) => text,
                 None if r.steps == 1 => if norm >= 0.5 { "On" } else { "Off" }.into(),
@@ -1126,7 +1179,11 @@ fn played(l: &Lane) -> impl Iterator<Item = &Clip> {
 }
 /// Every curve stored with a lane and its clips.
 fn stored(l: &Lane) -> impl Iterator<Item = &Curve> {
-    l.curves.iter().chain(played(l).flat_map(|c| &c.curves))
+    let swept = crate::session::launcher::sweeps::curves(&l.sweeps);
+    l.curves
+        .iter()
+        .chain(played(l).flat_map(|c| &c.curves))
+        .chain(swept)
 }
 /// Every address that a curve or a modulator of a lane names, so that nothing
 /// new takes the place of what one of them was meant for.
@@ -1251,6 +1308,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
         })
     };
     let l = match owner {
+        Owner::Slot(..) => return None,
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::PROJECT => {
             return match param {
@@ -1262,6 +1320,7 @@ pub fn info(s: &Session, owner: Owner, param: &Param) -> Option<Info> {
                 Param::Global(k) if (*k as usize) < modulation::kinds::KNOBS => {
                     of("Project", &s.globals.name(*k as usize), PART)
                 }
+                Param::Groove(b) => Some(b.info()),
                 _ => None,
             }
         }
@@ -1429,7 +1488,7 @@ fn lane_info(s: &Session, l: &Lane, param: &Param) -> Option<Info> {
             of("Voices", name, scale)
         }
         Param::Modulator { .. } | Param::Route { .. } => modulation::info(&l.modulation, param),
-        Param::Global(_) | Param::Over(..) => None,
+        Param::Global(_) | Param::Groove(_) | Param::Over(..) => None,
         Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => None,
         Param::Within { cell, param } => {
             let r = l.rig.as_ref().filter(|_| rig::reaches(param))?;
@@ -1463,6 +1522,7 @@ pub fn fixed(s: &Session, owner: Owner, param: &Param) -> Option<&'static str> {
         return relative::refusal(s, owner, *layer, of);
     }
     let lane = match owner.host() {
+        Owner::Slot(..) => return None,
         Owner::Track(i) | Owner::Clip(i, _) => &s.tracks.get(i)?.lane,
         Owner::Bus(id) => {
             let effects = || s.routing.bus(id).map(|b| &b.effects);
@@ -1517,6 +1577,9 @@ fn built(patch: &sound::Patch, param: &Param) -> Option<&'static str> {
 
 /// Every parameter of a track or bus in signal order.
 pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
+    if let Owner::Slot(rail, _) = owner {
+        return list(s, rail.owner());
+    }
     if let Owner::Clip(..) = owner {
         let mut out = list(s, owner.host());
         out.retain(|p| !p.strip());
@@ -1549,6 +1612,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             out.extend(Master::PARAMS);
             out.extend(super::trim::types(s).into_iter().map(Param::Trim));
             out.extend((0..modulation::kinds::KNOBS as u8).map(Param::Global));
+            out.extend(Beat::ALL.map(Param::Groove));
         }
         Owner::Bus(id) => {
             let Some(b) = s.routing.bus(id) else {
@@ -1559,6 +1623,7 @@ pub fn list(s: &Session, owner: Owner) -> Vec<Param> {
             out.extend(RESPONSES.map(Param::Sidechain));
             modules(&mut out, &b.effects);
         }
+        Owner::Slot(..) => {}
         Owner::Track(i) | Owner::Clip(i, _) => {
             let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
                 return out;
@@ -1719,9 +1784,10 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
         let s = sends.iter().find(|s| s.bus == bus)?;
         Some(s.level as f64)
     };
-    let plain = match owner {
+    let plain = match owner.host() {
         Owner::PROJECT => match param {
             Param::Global(k) => s.globals.value(*k as usize) as f64,
+            Param::Groove(b) => s.play.groove.setting(*b),
             param => s.routing.master.value(param)? as f64,
         },
         Owner::Bus(id) => {
@@ -1738,6 +1804,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                 _ => return None,
             }
         }
+        Owner::Slot(..) => return None,
         Owner::Track(i) | Owner::Clip(i, _) => {
             let mut l = &s.tracks.get(i)?.lane;
             let mut param = param;
@@ -1819,7 +1886,7 @@ pub fn read(s: &Session, owner: Owner, param: &Param) -> Option<f32> {
                     (*cell.bounds.get(*edge as usize)?).into()
                 }
                 Param::Within { .. } | Param::Over(..) => return None,
-                Param::Global(_) | Param::Tempo => return None,
+                Param::Global(_) | Param::Groove(_) | Param::Tempo => return None,
                 Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => {
                     return None
                 }
@@ -1846,6 +1913,7 @@ enum Slot<'a> {
     Notes(&'a mut notefx::Device, u16),
     /// A node by position, and its setting.
     Program(&'a mut notefx::Program, usize, usize),
+    Groove(&'a mut notefx::Groove, Beat),
 }
 impl Slot<'_> {
     fn put(self, v: f64) -> Result<()> {
@@ -1865,6 +1933,7 @@ impl Slot<'_> {
             Slot::Program(p, at, k) => {
                 p.set(at, k, v as f32);
             }
+            Slot::Groove(g, b) => g.put(b, v),
         }
         Ok(())
     }
@@ -1880,6 +1949,7 @@ impl Slot<'_> {
             (Slot::Signed(a), Slot::Signed(b)) => *a = *b,
             (Slot::Cents(a), Slot::Cents(b)) => *a = *b,
             (Slot::Data(a), Slot::Data(b)) => *a = *b,
+            (Slot::Groove(a, k), Slot::Groove(b, _)) => a.put(k, b.setting(k)),
             (Slot::Patch(a, i), Slot::Patch(b, _)) => a.put(i, b.at(i)),
             (Slot::Notes(a, i), Slot::Notes(b, _)) => {
                 if let Some(v) = b.at(i) {
@@ -1938,7 +2008,8 @@ fn master_slot<'a>(m: &'a mut Master, param: &Param) -> Option<Slot<'a>> {
 fn lane_slot<'a>(l: &'a mut Lane, param: &Param) -> Option<Slot<'a>> {
     Some(match param {
         Param::Gain | Param::Pan | Param::Voice(_) => return None,
-        Param::Global(_) | Param::Tempo | Param::Over(..) => return None,
+        Param::Global(_) | Param::Groove(_) => return None,
+        Param::Tempo | Param::Over(..) => return None,
         Param::Crossfade | Param::CueLevel | Param::CueMix | Param::Trim(_) => return None,
         Param::Modulator { .. } | Param::Route { .. } => {
             return modulation::value_mut(&mut l.modulation, param).map(Slot::Single);
@@ -2043,11 +2114,14 @@ fn controls(l: &Lane) -> &[(u8, u8)] {
     }
 }
 fn project_slot<'a>(s: &'a mut Session, param: &Param) -> Option<Slot<'a>> {
-    let Param::Global(k) = param else {
-        return master_slot(&mut s.routing.master, param);
-    };
-    let knob = s.globals.knob_mut(*k as usize)?;
-    Some(Slot::Single(&mut knob.value))
+    match param {
+        Param::Global(k) => {
+            let knob = s.globals.knob_mut(*k as usize)?;
+            Some(Slot::Single(&mut knob.value))
+        }
+        Param::Groove(b) => Some(Slot::Groove(&mut s.play.groove, *b)),
+        param => master_slot(&mut s.routing.master, param),
+    }
 }
 fn external(l: &Lane, cc: u8) -> Option<&(u8, u8)> {
     controls(l).iter().find(|c| c.0 == cc)
@@ -2083,8 +2157,9 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
         return song::write(s, norm);
     }
     settle(s, owner, param);
-    let slot = match owner {
+    let slot = match owner.host() {
         Owner::Track(i) | Owner::Clip(i, _) => lane_slot(&mut s.tracks[i].lane, param),
+        Owner::Slot(..) => None,
         Owner::PROJECT => project_slot(s, param),
         Owner::Bus(id) => {
             let at = s.routing.index(id).context("Choose a bus")?;
@@ -2095,7 +2170,8 @@ pub fn write(s: &mut Session, owner: Owner, param: &Param, norm: f32) -> Result<
 }
 /// Give one control the exact setting it has in another session.
 pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
-    match owner {
+    match owner.host() {
+        Owner::Slot(..) => {}
         Owner::Track(i) | Owner::Clip(i, _) => {
             let (Some(to), Some(t)) = (s.tracks.get_mut(i), from.tracks.get(i)) else {
                 return;
@@ -2113,6 +2189,10 @@ pub fn restore(s: &mut Session, from: &Session, owner: Owner, param: &Param) {
                     knob.value = value;
                 }
                 return;
+            }
+            if let Param::Groove(b) = param {
+                let value = from.play.groove.setting(*b);
+                return s.play.groove.put(*b, value);
             }
             let mut old = from.routing.master.clone();
             let to = master_slot(&mut s.routing.master, param);
@@ -2182,6 +2262,7 @@ pub fn curves(s: &Session, owner: Owner) -> Curves<'_> {
             let clip = s.tracks.get(i).and_then(|t| t.lane.clips.get(j));
             clip.map_or(&[], |c| &c.curves)
         }
+        Owner::Slot(rail, j) => s.sweep(rail, j).map_or(&[], |x| &x.curves),
     };
     Curves(list, &[])
 }
@@ -2194,7 +2275,7 @@ pub(crate) fn curves_mut<'a>(
     match owner {
         Owner::Track(i) => s.tracks.get_mut(i).map(|t| &mut t.lane.curves),
         Owner::PROJECT => Some(match param.base() {
-            Param::Global(_) => &mut s.globals.curves,
+            Param::Global(_) | Param::Groove(_) => &mut s.globals.curves,
             _ => &mut s.routing.master.curves,
         }),
         Owner::Bus(id) => {
@@ -2202,6 +2283,7 @@ pub(crate) fn curves_mut<'a>(
             Some(&mut s.routing.buses[at].curves)
         }
         Owner::Clip(i, j) => Some(&mut s.tracks.get_mut(i)?.lane.clips.get_mut(j)?.curves),
+        Owner::Slot(rail, j) => Some(&mut s.sweep_mut(rail, j)?.curves),
     }
 }
 /// The older envelope fields as points.
@@ -2313,11 +2395,11 @@ pub(crate) fn turned(points: &[Point], f: impl Fn(u64) -> u64) -> Vec<Point> {
             Shape::Smooth(c, from, to) => Shape::Smooth(c, 1. - to, 1. - from),
             shape => shape,
         };
-        out.push(Point::new(at, p.value, shape));
+        out.push(Point { at, shape, ..*p });
         // A held value stood before its step and now follows it.
-        let stands = |b: &Point| b.shape == Shape::Hold && b.value != p.value;
+        let stands = |b: &Point| b.shape == Shape::Hold && !b.level(p);
         if let Some(b) = before.filter(|b| stands(b) && f(b.at) > at + 1) {
-            out.push(Point::new(at + 1, b.value, Shape::Hold));
+            out.push(Point { at: at + 1, ..b });
         }
     }
     out.dedup_by_key(|p| p.at);
@@ -2372,7 +2454,9 @@ pub fn gathered(s: &Session, track: usize, (from, to): (u64, u64), at: u64) -> V
 /// step between them is a held one, so it is crossed softly.
 pub(crate) fn join(points: &mut [Point], next: &[Point]) {
     if let (Some(a), Some(b)) = (points.last_mut(), next.first()) {
-        let step = (a.value - b.value).abs() > STEP;
+        // Dice may make a step of anything.
+        let thrown = a.dice.some() || b.dice.some();
+        let step = (a.value - b.value).abs() > STEP || thrown && !a.level(b);
         a.shape = if step { Shape::Hold } else { Shape::Linear };
     }
 }
@@ -2432,6 +2516,9 @@ pub fn home(s: &Session, owner: Owner, at: u64) -> u64 {
 }
 /// The first and the last place for points of a clip that repeats.
 pub fn bounds(s: &Session, owner: Owner) -> Option<(u64, u64)> {
+    if let Owner::Slot(rail, j) = owner {
+        return Some((0, s.sweep(rail, j)?.frames(s.bpm)));
+    }
     let Owner::Clip(i, j) = owner else {
         return None;
     };
@@ -2503,6 +2590,9 @@ fn laid(s: &Session, track: usize, param: &Param) -> Option<Vec<Point>> {
 /// The points of a curve, or None if there is no such curve. A track always
 /// has its gain and pan envelopes. Times are on the timeline, whoever has it.
 pub fn points(s: &Session, owner: Owner, param: &Param) -> Option<Vec<Point>> {
+    if let Owner::Slot(rail, j) = owner {
+        return s.sweep(rail, j)?.points(param, s.bpm);
+    }
     if let Owner::Clip(i, j) = owner {
         let l = &s.tracks.get(i)?.lane;
         let c = l.clips.get(j)?;
@@ -2554,6 +2644,10 @@ pub(crate) fn store_whole(
 ) -> Result<()> {
     if (owner, param) == (Owner::PROJECT, &Param::Tempo) {
         return song::store(s, &points);
+    }
+    if let Owner::Slot(rail, j) = owner {
+        let sweep = s.sweep(rail, j).context("Select an automation clip")?;
+        points = sweep.kept(param, points, s.bpm);
     }
     if let Owner::Clip(i, j) = owner {
         ensure!(!param.strip(), "The mixer's curves belong to the track");
@@ -2618,6 +2712,9 @@ fn store_older(l: &mut Lane, param: &Param, points: &[Point]) -> bool {
         Param::Gain => l.pan_curve.len(),
         _ => l.automation.len(),
     };
+    if dice::diced(points) {
+        return false;
+    }
     // The last point leads nowhere, so its shape only matters on its own.
     let (Some(last), lead) = (points.last(), &points[..points.len().saturating_sub(1)]) else {
         match param {
@@ -2752,6 +2849,7 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
         cut(&mut out, to - 1);
         out.retain(|p| (from..to).contains(&p.at));
         out.iter_mut().for_each(|p| p.at += shift);
+        dice::on_pass(&mut out, Pass::time(shift));
         out
     };
     for owner in owners {
@@ -2768,7 +2866,8 @@ pub fn unroll(s: &mut Session, lap: Lap, laps: u64, end: u64, written: &[Written
             let mine = |w: &&Written| w.owner == owner && w.param == param;
             let hands: Vec<_> = written.iter().filter(mine).collect();
             // One value all the way is the same in every round.
-            if hands.is_empty() && old.iter().all(|p| p.value == old[0].value) {
+            let still = |p: &Point| p.value == old[0].value && !p.dice.some();
+            if hands.is_empty() && old.iter().all(still) {
                 continue;
             }
             let round = |shift: u64| match hands.iter().rev().find(|w| w.shift <= shift) {
@@ -2821,9 +2920,29 @@ pub struct Data {
     own: Option<Vec<Point>>,
     /// The same of what the clips of a track lay over a setting themselves.
     clips: Option<Box<Data>>,
+    /// The seed of the project, if anything here has dice.
+    seed: Option<u32>,
 }
 impl Data {
+    /// For a curve that is switched off, below what clips of the launcher do.
+    pub fn off(s: &Session, owner: Owner, param: &Param) -> Self {
+        Self {
+            seed: cover::swept(s, owner, param).then(|| s.play.throws()),
+            ..Self::default()
+        }
+    }
     pub fn of(s: &Session, owner: Owner, param: &Param) -> Self {
+        let mut out = Self::bare(s, owner, param);
+        // What clips of the launcher do to it may come to have some later.
+        if random(s, owner, param) || cover::swept(s, owner, param) {
+            out.seed = Some(s.play.throws());
+            if let Some(c) = &mut out.clips {
+                c.seed = out.seed;
+            }
+        }
+        out
+    }
+    fn bare(s: &Session, owner: Owner, param: &Param) -> Self {
         let owner = owner.host();
         if let Param::Over(..) = param {
             return Self::over(s, owner, param);
@@ -2851,6 +2970,13 @@ impl Data {
         let (Owner::Track(i), true) = (owner, param.envelope()) else {
             return Self::default();
         };
+        if cover::swept(s, owner, param) {
+            // The clips of the launcher count from 0 to 1.
+            return Self {
+                points: points(s, owner, param).unwrap_or_default(),
+                ..Self::default()
+            };
+        }
         let Some(l) = s.tracks.get(i).map(|t| &t.lane) else {
             return Self::default();
         };
@@ -2872,6 +2998,16 @@ impl Data {
             ..Self::default()
         }
     }
+}
+
+/// Whether a curve of a setting has points with a range, that of its owner or
+/// one of the owner's clips, also of those with automation alone.
+pub fn random(s: &Session, owner: Owner, param: &Param) -> bool {
+    let mine = |c: &Curve| c.param == *param && dice::diced(&c.points);
+    let owner = owner.host();
+    curves(s, owner).iter().any(mine)
+        || crate::session::launcher::sweeps::curves(s.sweeps(Rail::of(owner))).any(mine)
+        || track_of(s, owner).is_some_and(|l| played(l).any(|c| c.curves.iter().any(mine)))
 }
 
 /// What a track plays from some moment on, as its lines see it.
@@ -2919,6 +3055,7 @@ struct Stretch {
     over: bool,
     /// Frame of the curve, minus performance frame.
     off: i64,
+    pass: Pass,
 }
 impl Stretch {
     fn frame(&self, at: u64) -> u64 {
@@ -2962,6 +3099,8 @@ pub struct Line {
     pub(super) sway: Option<Sway>,
     /// What is laid over the value, ahead of that.
     over: relative::Overlay,
+    /// What automation clips of the launcher do to it, if there are any.
+    cover: Option<Box<cover::Cover>>,
 }
 impl Line {
     pub fn new(param: Param, data: Data, rest: f32) -> Self {
@@ -2983,6 +3122,7 @@ impl Line {
             here: None,
             sway: None,
             over: Default::default(),
+            cover: None,
         }
         .ready()
     }
@@ -3005,6 +3145,7 @@ impl Line {
     pub(super) fn of(s: &Session, owner: Owner, param: Param) -> Self {
         let data = Data::of(s, owner, &param);
         let over = relative::Overlay::of(s, owner, &param);
+        let swept = cover::swept(s, owner, &param);
         let rest = match (&param, data.plain) {
             (Param::Gain, true) => 1.,
             (Param::Pan, true) => 0.,
@@ -3012,7 +3153,7 @@ impl Line {
         };
         Self {
             over,
-            ..Self::new(param, data, rest)
+            ..Self::new(param, data, rest).covered(swept.then(|| s.play.throws()))
         }
     }
     /// Neither moving nor able to move by itself.
@@ -3024,6 +3165,7 @@ impl Line {
             && !self.moved
             && self.sway.is_none()
             && self.over.is_empty()
+            && self.cover.is_none()
     }
     pub fn rest(&self) -> f32 {
         self.rest
@@ -3074,6 +3216,9 @@ impl Line {
         }
         if data.own.is_none() {
             self.settle();
+        }
+        if let (Some(cover), Some(seed)) = (&mut self.cover, data.seed) {
+            cover.reseed(seed);
         }
         self.data = data;
         self.seat = 0;
@@ -3186,6 +3331,7 @@ impl Line {
             run,
             over,
             off: -(shift as i64),
+            pass: Pass::time(shift),
         };
         let What::Clip {
             clip,
@@ -3225,6 +3371,7 @@ impl Line {
             run,
             over: false,
             off: at as i64 - first as i64,
+            pass: Pass::time(*began).and(Pass::turn(round.cycle as u64)),
         }
     }
     fn read(&self, s: &Stretch) -> &[Point] {
@@ -3236,7 +3383,7 @@ impl Line {
     }
     /// The value in a stretch, as `exact`.
     fn plainly(&self, s: &Stretch, at: u64) -> f32 {
-        value(self.read(s), s.frame(at)).unwrap_or(self.rest)
+        dice::value_on(self.read(s), s.frame(at), self.throw(s.pass)).unwrap_or(self.rest)
     }
     /// As `soft`, for a performance frame: every step within the curves and
     /// between them is crossed as it will be once they are printed.
@@ -3249,6 +3396,7 @@ impl Line {
         let mut rest = 0.;
         loop {
             let p = self.read(&s);
+            let t = self.throw(s.pass);
             let first = s.frame(s.from);
             let i = p.partition_point(|p| p.at <= s.frame(at.min(s.to - 1)));
             for j in (1..i).rev() {
@@ -3257,7 +3405,7 @@ impl Line {
                     break;
                 }
                 if p[j - 1].shape == Shape::Hold {
-                    rest += (p[j - 1].value - p[j].value) * left(since);
+                    rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * left(since);
                 }
             }
             let since = at - s.from;
@@ -3272,6 +3420,20 @@ impl Line {
             s = before;
         }
     }
+    /// Whoever reads points on some pass.
+    #[inline]
+    fn throw(&self, pass: Pass) -> Throw {
+        let seed = self.data.seed.unwrap_or(0);
+        Throw { seed, pass }
+    }
+    /// The same for a frame of the performance that is read on the timeline.
+    #[inline]
+    fn at_lap(&self, at: i64) -> Throw {
+        match self.data.seed {
+            Some(_) => self.throw(Pass::time(self.ahead(at))),
+            None => Throw::default(),
+        }
+    }
     /// Performance frame of a timeline frame, once something was launched.
     fn moment(&self, frame: i64) -> Option<u64> {
         let on = !self.runs.is_empty();
@@ -3283,11 +3445,14 @@ impl Line {
     }
     /// Timeline frame of a performance frame, in the lap it belongs to.
     fn timeline(&self, at: i64) -> u64 {
-        let shift = match self.wrap {
+        at.wrapping_sub(self.ahead(at) as i64).max(0) as u64
+    }
+    /// How far the performance was ahead of the timeline there.
+    fn ahead(&self, at: i64) -> u64 {
+        match self.wrap {
             Some((wrap, before)) if at < wrap as i64 => before,
             _ => self.shift,
-        };
-        at.wrapping_sub(shift as i64).max(0) as u64
+        }
     }
     /// Hold this value, 0 to 1, until released with None.
     pub fn touch(&mut self, value: Option<f32>) {
@@ -3297,6 +3462,9 @@ impl Line {
             _ => v,
         });
         if self.touch != value {
+            if value.is_none() {
+                self.let_go();
+            }
             self.touch = value;
             self.moved = true;
         }
@@ -3304,6 +3472,7 @@ impl Line {
     /// The control itself was moved.
     pub fn move_rest(&mut self, rest: f32) {
         if self.rest != rest {
+            self.let_go();
             self.rest = rest;
             self.moved = true;
         }
@@ -3328,6 +3497,10 @@ impl Line {
             self.total = old.total;
             self.touch = old.touch;
             self.moved = true;
+            self.follow_cover(old);
+            if self.rest != old.rest {
+                self.let_go();
+            }
         }
     }
     fn seat(&mut self, frame: u64) -> usize {
@@ -3346,19 +3519,23 @@ impl Line {
         self.seat
     }
     /// The curve alone at a frame, whose last point passed is `i - 1`.
-    fn exact(&self, i: usize, frame: u64) -> f32 {
+    fn exact(&self, i: usize, frame: u64, t: Throw) -> f32 {
         let p = &self.data.points;
         match (i.checked_sub(1).map(|j| &p[j]), p.get(i)) {
-            (Some(a), Some(b)) => between(a, b, frame),
-            (Some(a), None) => a.value,
-            (None, Some(b)) => b.value,
+            (Some(a), Some(b)) => match a.dice.some() || b.dice.some() {
+                true => between(&a.cast(t), &b.cast(t), frame),
+                false => between(a, b, frame),
+            },
+            (Some(a), None) => a.thrown(t),
+            (None, Some(b)) => b.thrown(t),
             (None, None) => self.rest,
         }
     }
     /// As `exact`, crossing held steps over `SOFT` frames. `at` is the frame in
     /// the performance.
     fn soft(&self, i: usize, frame: u64, at: i64) -> f32 {
-        let now = self.exact(i, frame);
+        let t = self.at_lap(at);
+        let now = self.exact(i, frame, t);
         let p = &self.data.points;
         if self.data.plain {
             return now;
@@ -3372,7 +3549,7 @@ impl Line {
             }
             if p[j - 1].shape == Shape::Hold {
                 let left = (SOFT - 1 - since) as f32 / SOFT as f32;
-                rest += (p[j - 1].value - p[j].value) * left;
+                rest += (p[j - 1].thrown(t) - p[j].thrown(t)) * left;
             }
         }
         now + rest
@@ -3386,8 +3563,11 @@ impl Line {
         if since >= SOFT || self.data.points.is_empty() {
             return 0.;
         }
-        let read = |frame| value(&self.data.points, frame).unwrap_or(self.rest);
-        let step = read((at - 1).saturating_sub(old)) - read(at - self.shift);
+        let read = |frame, shift| {
+            let t = self.throw(Pass::time(shift));
+            dice::value_on(&self.data.points, frame, t).unwrap_or(self.rest)
+        };
+        let step = read((at - 1).saturating_sub(old), old) - read(at - self.shift, self.shift);
         if step.abs() > STEP {
             step * (SOFT - 1 - since) as f32 / SOFT as f32
         } else {
@@ -3417,7 +3597,8 @@ impl Line {
     /// soon: modulation is that of `late` frames before, and none from ahead of
     /// where it began.
     pub(super) fn aim_at(&self, at: i64, late: u64) -> f32 {
-        let base = self.touch.unwrap_or_else(|| {
+        let led = || self.lead_at(at, false);
+        let base = self.touch.or_else(led).unwrap_or_else(|| {
             let now = at.max(0) as u64;
             if self.runs.is_empty() {
                 let frame = self.timeline(at);
@@ -3437,7 +3618,9 @@ impl Line {
         }
     }
     fn base(&self, frame: i64) -> f32 {
-        let v = self.touch.unwrap_or_else(|| match self.moment(frame) {
+        let led = || self.lead_at(frame.wrapping_add(self.shift as i64), false);
+        let v = self.touch.or_else(led);
+        let v = v.unwrap_or_else(|| match self.moment(frame) {
             Some(at) => self.roam(self.stretch(at), at, false),
             None => self.alone(frame.max(0) as u64),
         });
@@ -3445,6 +3628,9 @@ impl Line {
     }
     fn goal(&mut self, now: i64, hard: bool) -> f32 {
         if let Some(v) = self.touch {
+            return v;
+        }
+        if let Some(v) = self.lead_at(now, hard) {
             return v;
         }
         if !self.runs.is_empty() {
@@ -3457,7 +3643,7 @@ impl Line {
         let frame = self.timeline(now);
         let i = self.seat(frame);
         if hard {
-            self.exact(i, frame)
+            self.exact(i, frame, self.at_lap(now))
         } else {
             self.soft(i, frame, now)
         }
@@ -3475,6 +3661,7 @@ impl Line {
     fn idle(&self) -> bool {
         self.data.points.is_empty()
             && self.runs.is_empty()
+            && self.cover.as_ref().is_none_or(|c| c.is_empty())
             && self.touch.is_none()
             && !self.moved
             && self.left == 0
@@ -3560,6 +3747,9 @@ impl Line {
             return false;
         }
         let now = self.heard(frame);
+        if let Some(found) = self.lead_corner(now) {
+            return found;
+        }
         if !self.runs.is_empty() {
             let at = now.max(0) as u64;
             let s = self.stretch(at);
@@ -3610,6 +3800,12 @@ pub(super) fn lines(s: &Session, owner: Owner) -> Vec<Line> {
             }
         }
     }
+    let swept = s.sweeps(Rail::of(owner));
+    for c in crate::session::launcher::sweeps::curves(swept) {
+        if !params.contains(&c.param.base()) {
+            params.push(c.param.base());
+        }
+    }
     params
         .into_iter()
         .filter(|p| !p.envelope() && info(s, owner, p).is_some())
@@ -3642,8 +3838,26 @@ pub fn changed(old: &Session, new: &Session) -> Vec<(Owner, Param)> {
         if matches!(owner, Owner::Track(_)) {
             all.extend([Param::Gain, Param::Pan]);
         }
-        all.retain(|p| points(old, owner, p) != points(new, owner, p));
+        // With other dice every range lands elsewhere.
+        let again = |now: &Option<Vec<Point>>| {
+            old.play.throws() != new.play.throws() && now.as_ref().is_some_and(|p| dice::diced(p))
+        };
+        all.retain(|p| {
+            let now = points(new, owner, p);
+            points(old, owner, p) != now || again(&now)
+        });
         out.extend(all.into_iter().map(|p| (owner, p)));
+    }
+    if old.play.throws() != new.play.throws() {
+        // So do those of clips in slots, which the lines hear of like this.
+        for rail in new.swept() {
+            for c in crate::session::launcher::sweeps::curves(new.sweeps(rail)) {
+                let one = (rail.owner(), c.param.clone());
+                if !out.contains(&one) {
+                    out.push(one);
+                }
+            }
+        }
     }
     out
 }

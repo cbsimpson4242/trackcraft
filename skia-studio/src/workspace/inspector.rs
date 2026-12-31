@@ -198,7 +198,7 @@ fn title(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32) {
     d.rect(
         mx,
         y + 47.,
-        mw * meter_at(level),
+        mw * v.studio.law().gain(level),
         4.,
         1.,
         mix(c, LIFT, 0.15),

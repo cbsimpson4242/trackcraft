@@ -3,7 +3,7 @@
 //! be stepped, dragged and typed into. With several clips, notes or tracks
 //! selected, a row says whether they agree, and an edit reaches all of them.
 //! Stepping keeps the differences between them, typing makes them equal.
-use super::{arrange::On, comment::brief, launch::Knob, Change as Operate, *};
+use super::{arrange::On, clips::patterns::Aim, comment::brief, launch::Knob, Change as Operate, *};
 #[path = "inspector/spread.rs"]
 pub mod spread;
 use crate::audio::{
@@ -74,6 +74,9 @@ pub enum Field {
     // Clip
     ClipName,
     ClipColor,
+    /// What it plays, and clips that are equal to it.
+    Pattern,
+    Equal,
     Start,
     Length,
     Offset,
@@ -97,6 +100,9 @@ pub enum Field {
     Repeats,
     When,
     NoteMute,
+    /// Of the chosen points of a curve, wherever that is.
+    Range,
+    Dice,
     /// Operators of the chosen events: a value, or the condition. The passes
     /// that they play in are one row.
     Event(Option<super::events::Act>),
@@ -227,6 +233,7 @@ impl Field {
                 | Self::For
                 | Self::Chance
                 | Self::Repeats
+                | Self::Range
         ) || match self {
             Self::Event(a) => a.is_some_and(|a| a != super::events::Act::Rate),
             Self::Shape(s) => s.typed(),
@@ -533,6 +540,9 @@ impl Studio {
                 true,
             );
         }
+        for (field, label, value, typed) in self.range_rows() {
+            row("Points", field, label, value, typed);
+        }
         while let Some((of, field, label, value)) = spreads.next_if(|r| r.0 != spread::Of::Clips) {
             row(of.section(), field, label, (value, false), true);
         }
@@ -551,8 +561,23 @@ impl Studio {
         if self.grid_ready() {
             let (i, j) = (self.now.track, self.live.slot);
             let slot = s.tracks[i].lane.slot(j).filter(|_| !self.live.head);
-            let on = if self.live.head { SCENE } else { SLOT };
-            if let Some(c) = slot {
+            let sweep = self.sweep_shown();
+            let on = match self.live.head && sweep.is_none() && self.live.bus.is_none() {
+                true => SCENE,
+                false => SLOT,
+            };
+            if let Some((rail, x)) = sweep {
+                let active = (on_off(!x.off), false);
+                row(on, Field::SlotActive, "Active", active, true);
+                let text = (note(&x.comment), false);
+                row(on, Field::Comment, "Comment", text, true);
+                for (k, c) in x.curves.iter().enumerate() {
+                    let kind = kind_name(c.param.layer()).to_string();
+                    let info = audio::automation::info(s, rail.owner(), c.param.base());
+                    let name = info.map_or(c.label.clone(), |i| i.name);
+                    row(on, Field::SlotCurve(k), &name, (kind, false), false);
+                }
+            } else if let Some(c) = slot {
                 row(
                     on,
                     Field::SlotActive,
@@ -572,7 +597,7 @@ impl Studio {
                     let name = curve_name(s, i, x);
                     row(on, Field::SlotCurve(k), &name, (kind, false), false);
                 }
-            } else if self.live.head {
+            } else if self.live.head && self.live.bus.is_none() {
                 let text = s.scene(j).comment;
                 row(on, Field::Comment, "Comment", (note(&text), false), true);
             }
@@ -611,6 +636,12 @@ impl Studio {
                 agree(all().map(|c| c.cue().color), |c| color_name(*c)),
                 true,
             );
+            if clips.iter().any(|&(i, j)| !s.tracks[i].lane.clips[j].is_blank()) {
+                let links = clips.iter().map(|&(i, j)| (i, session::takes::Place::Clip(j)));
+                let links = agree(links.map(|x| self.link_text(x)), String::clone);
+                row(C, Field::Pattern, "Pattern", links, false);
+                row(C, Field::Equal, "Equal clips", ("Link".into(), false), false);
+            }
             row(
                 C,
                 Field::Start,
@@ -1266,6 +1297,7 @@ impl Studio {
             Field::For => "Ticks. A beat has 480",
             Field::EventTurn => "The passes that play, such as 1 3 4",
             Field::Shape(s) => s.unit(),
+            Field::Range => "How far to both sides, such as 10. 0 takes it away",
             _ if r.mixed => "Every selected one gets this value",
             _ => "",
         };
@@ -1364,6 +1396,8 @@ impl Studio {
                 | Field::SlotActive
                 | Field::ClipCurve(_)
                 | Field::SlotCurve(_)
+                | Field::Pattern
+                | Field::Equal
                 | Field::Comment
                 | Field::Spread(..)
                 | Field::Histograms
@@ -1379,6 +1413,8 @@ impl Studio {
                 | Field::Repeats
                 | Field::When
                 | Field::NoteMute
+                | Field::Range
+                | Field::Dice
                 | Field::Event(_)
                 | Field::EventTurn
                 | Field::Shape(_)
@@ -1536,6 +1572,16 @@ impl Studio {
                     Change::Add(_) => anyhow::bail!(NO_AMOUNT),
                 };
             }
+            (Field::Range | Field::Dice, _) => {
+                return self.range_edit(
+                    f,
+                    match &change {
+                        Change::Step(d, fine) => Ok((*d, *fine)),
+                        Change::Set(t) => Err((t, false)),
+                        Change::Add(t) => Err((t, true)),
+                    },
+                );
+            }
             (Field::Histograms, _) => {
                 let shown = !self.inspector.spread.hidden;
                 return match &change {
@@ -1559,14 +1605,30 @@ impl Studio {
             (Field::SlotActive, _) => {
                 let (i, j) = (self.now.track, self.live.slot);
                 let t = self.now.session.tracks.get(i);
-                let c = t
-                    .and_then(|t| t.lane.slot(j))
-                    .context("This slot is empty")?;
+                let was = match self.sweep_shown() {
+                    Some((_, x)) => x.off,
+                    None => {
+                        let c = t.and_then(|t| t.lane.slot(j));
+                        c.context("This slot is empty")?.off
+                    }
+                };
                 let off = match &change {
                     Change::Set(t) => !switch(t)?,
-                    _ => !c.off,
+                    _ => !was,
                 };
                 return self.slot_off(i, j, off);
+            }
+            (Field::Pattern, Some(_)) => return self.pattern_choose(Aim::Clips),
+            (Field::Equal, Some(_)) => return self.equal_link(Aim::Clips),
+            (Field::SlotCurve(k), Some(d)) if self.sweep_here().is_some() => {
+                let at = self.sweep_here().context("This slot is empty")?;
+                let s = &self.now.session;
+                let curve = s.sweep(at.0, at.1).and_then(|x| x.curves.get(k));
+                let param = curve.context("The curves changed")?.param.clone();
+                let next = s.next_sweep_kind(at, &param, d)?;
+                return self.grid_change("Kind of automation curve", |s| {
+                    s.turn_sweep_kind(at, &param, next).map(drop)
+                });
             }
             (Field::ClipCurve(k) | Field::SlotCurve(k), Some(d)) => {
                 let at = match f {
@@ -1778,6 +1840,26 @@ impl Studio {
             let m = m.context("This modulator is gone")?;
             m.on = flip(m.on)?;
             return Ok(());
+        }
+        if f == Field::Solo && self.solo_ends() {
+            let folder = self.arrange.folder;
+            let bus = folder.and_then(|id| s.folder(id)).map(|f| f.bus);
+            let tracks = match folder {
+                Some(_) => vec![],
+                None => self.chosen().0,
+            };
+            ensure!(bus != Some(0), "This folder has no bus");
+            // Off is what it always was, and so is on where it is on alone.
+            let turned = match change {
+                Change::Set(t) => switch(t)?,
+                _ => flip(false)?,
+            };
+            if turned && !solos::only(s, &tracks, bus) && matches!(change, Change::Set(_)) {
+                solos::only(s, &tracks, bus);
+            }
+            if turned || !matches!(change, Change::Set(_)) {
+                return Ok(());
+            }
         }
         if let Some(id) = self.arrange.folder {
             let folder = s.folder_mut(id).context("This folder is gone")?;

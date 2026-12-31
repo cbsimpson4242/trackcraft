@@ -40,7 +40,7 @@ pub mod voices;
 pub mod volts;
 pub use cues::Mouth;
 pub use follow::Ear;
-pub use run::Scope;
+pub use run::{follows_groove, Scope};
 #[cfg(test)]
 mod later_tests;
 #[cfg(test)]
@@ -1163,7 +1163,7 @@ impl Modulators {
         let names: Vec<_> = self.list.iter().map(|m| self.title(m.id)).collect();
         for (m, name) in self.list.iter_mut().zip(names) {
             m.routes.retain_mut(|r| {
-                let Param::Send(id) = &mut r.to else {
+                let Some(id) = r.to.sends_to_mut() else {
                     return true;
                 };
                 match bus(*id) {
@@ -1190,10 +1190,7 @@ impl Modulators {
     /// The buses whose sends are moved.
     pub fn sends(&self) -> impl Iterator<Item = u16> + '_ {
         let routes = self.list.iter().flat_map(|m| &m.routes);
-        routes.filter_map(|r| match r.to {
-            Param::Send(id) => Some(id),
-            _ => None,
-        })
+        routes.filter_map(|r| r.to.sends_to())
     }
     /// What copies of some devices need of these: every modulator that is at
     /// home on one of them or moves a setting of one. `target` tells which
@@ -1301,6 +1298,7 @@ pub fn all(s: &Session, owner: Owner) -> Option<&Modulators> {
     match owner.host() {
         Owner::PROJECT => Some(&s.routing.master.modulation),
         Owner::Bus(id) => s.routing.bus(id).map(|b| &b.modulation),
+        Owner::Slot(..) => None,
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get(i).map(|t| &t.lane.modulation),
     }
 }
@@ -1333,6 +1331,7 @@ pub fn all_mut(s: &mut Session, owner: Owner) -> Option<&mut Modulators> {
             let at = s.routing.index(id)?;
             Some(&mut s.routing.buses[at].modulation)
         }
+        Owner::Slot(..) => None,
         Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get_mut(i).map(|t| &mut t.lane.modulation),
     }
 }
@@ -1418,7 +1417,7 @@ pub fn homes_in(s: &Session, owner: Owner, way: Way) -> Vec<(Home, String)> {
             out.push((Home::Track, name.into()));
             out.extend(modules("Effect", &b.effects));
         }
-        Owner::Track(_) | Owner::Clip(..) => {
+        Owner::Track(_) | Owner::Clip(..) | Owner::Slot(..) => {
             let Some(l) = lane_in(s, owner, way) else {
                 return out;
             };
@@ -1649,6 +1648,9 @@ pub fn refusal(s: &Session, owner: Owner, to: &Param) -> Option<&'static str> {
         Param::Global(_) => {
             Some("Modulators read the knobs of the project. A curve or a controller moves them")
         }
+        Param::Groove(_) => Some(
+            "Where notes land has to be known before a modulator has run. A curve moves the groove",
+        ),
         _ => automation::fixed(s, owner, to),
     }
 }

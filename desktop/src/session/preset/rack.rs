@@ -1112,13 +1112,15 @@ impl Moved {
                     p = Param::Hosted { module, id: *id };
                 }
             }
-            Param::Send(bus) => *bus = new_of(&self.buses, *bus)?,
             Param::Modulator { modulator, .. } | Param::Route { modulator, .. } => {
                 if let Some(all) = &self.modulators {
                     *modulator = new_of(all, *modulator)?;
                 }
             }
             _ => {}
+        }
+        if let Some(bus) = p.sends_to_mut() {
+            *bus = new_of(&self.buses, *bus)?;
         }
         Some(p)
     }
@@ -1135,6 +1137,7 @@ fn spot(list: &mut Vec<sound::Module>, id: u16) -> Option<(&mut Vec<sound::Modul
 /// sound devices and modulators.
 fn on_lane<T>(s: &mut Session, owner: Owner, f: impl FnOnce(&mut Lane) -> Result<T>) -> Result<T> {
     match owner.host() {
+        Owner::Slot(..) => anyhow::bail!("Choose a track"),
         Owner::Track(i) | Owner::Clip(i, _) => {
             f(&mut s.tracks.get_mut(i).context("Choose a track")?.lane)
         }
@@ -1144,8 +1147,10 @@ fn on_lane<T>(s: &mut Session, owner: Owner, f: impl FnOnce(&mut Lane) -> Result
             let b = &mut s.routing.buses[at];
             std::mem::swap(&mut l.sound, &mut b.effects);
             std::mem::swap(&mut l.modulation, &mut b.modulation);
+            std::mem::swap(&mut l.sweeps, &mut b.sweeps);
             let out = f(&mut l);
             (b.effects, b.modulation) = (l.sound, l.modulation);
+            b.sweeps = l.sweeps;
             out
         }
     }
@@ -1163,6 +1168,7 @@ fn addresses(l: &mut Lane, f: &mut dyn FnMut(&mut Param)) {
         let takes = c.takes.iter_mut().flat_map(|t| &mut t.takes);
         curves.extend(takes.flat_map(|t| &mut t.lines));
     }
+    curves.extend(crate::session::launcher::sweeps::curves_mut(&mut l.sweeps));
     curves.into_iter().for_each(|c| f(&mut c.param));
     let routes = l.modulation.list.iter_mut().flat_map(|m| &mut m.routes);
     routes.for_each(|r| f(&mut r.to));
@@ -1177,6 +1183,8 @@ fn stills(l: &mut Lane, of: &dyn Fn(&Param) -> bool) {
             t.lines.retain(|c| !of(&c.param));
         }
     }
+    let sweeps = crate::session::launcher::sweeps::lists(&mut l.sweeps);
+    sweeps.for_each(|all| all.retain(|c| !of(&c.param)));
 }
 /// The address of the setting that is called the same on another device in the
 /// same place, or none.
@@ -1393,11 +1401,15 @@ impl Session {
         });
         let mut moved = Moved::default();
         for (id, name) in &rack.buses {
-            let mut all = self.routing.buses.iter();
-            if let Some(b) = all.find(|b| b.name.eq_ignore_ascii_case(name)) {
+            let all = self.routing.buses.iter();
+            let mut all = all.filter(|b| b.name.eq_ignore_ascii_case(name));
+            // Of several with that name the very same one, if it is here.
+            let first = all.clone().find(|b| b.id == *id).or_else(|| all.next());
+            if let Some(b) = first {
                 moved.buses.push((*id, b.id));
             }
         }
+        done.lost.extend(rack.lead_sends(&moved.buses));
         // An effect goes among the sound devices, unless the track has one in
         // its own place already.
         if old != Some(Which::Plugin) && old != Some(Which::All) {
@@ -1538,7 +1550,7 @@ impl Session {
                     let between =
                         |p: &Param| matches!(p, Param::Modulator { .. } | Param::Route { .. });
                     list.filter(|r| !between(&r.to) && m.param(&r.to).is_none())
-                        .filter(|r| !matches!(r.to, Param::Send(_)))
+                        .filter(|r| r.to.sends_to().is_none())
                         .map(|r| r.label.clone())
                         .collect::<Vec<_>>()
                 };
@@ -1549,6 +1561,9 @@ impl Session {
                     |p| match p {
                         // These have their names here already.
                         Param::Send(_) => Some(p.clone()),
+                        Param::Within { .. } if p.sends_to().is_some() => {
+                            moved.rig.then(|| p.clone())
+                        }
                         p => moved.param(p),
                     },
                 )
@@ -2079,7 +2094,8 @@ impl Rack {
                 .iter()
                 .flat_map(|m| &m.routes)
                 .map(|r| &r.to);
-            let named = named.chain(l.curves.iter().map(|c| &c.param));
+            let swept = crate::session::launcher::sweeps::curves(&l.sweeps);
+            let named = named.chain(l.curves.iter().chain(swept).map(|c| &c.param));
             for p in named {
                 if let Param::Insert { device, .. } = p {
                     next = next.max(*device);

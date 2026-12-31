@@ -444,7 +444,10 @@ impl Studio {
                     ""
                 }
             }
-            About::Slot(i, j) => &s.tracks.get(*i)?.lane.slot(*j)?.comment,
+            About::Slot(i, j) => match self.sweep_at(*i, *j) {
+                Some((_, x)) => &x.comment,
+                None => &s.tracks.get(*i)?.lane.slot(*j)?.comment,
+            },
             About::Scene(j) if *j < s.scene_count() => {
                 s.launcher.scenes.get(*j).map_or("", |x| &x.comment)
             }
@@ -516,11 +519,13 @@ impl Studio {
             match self.mixer.strips.get(self.mixer.at).map(|x| x.lane) {
                 Some(Lane::Track(_)) => strip(),
                 Some(Lane::Folder(_, id) | Lane::Bus(id)) => Some(About::Bus(id)),
-                Some(Lane::Stem(_)) | None => None,
+                Some(Lane::Stem(_) | Lane::Layer(..) | Lane::Pad(..)) | None => None,
             }
         } else if self.grid_ready() {
             let (i, j) = (self.now.track, self.live.slot);
             match self.live.head {
+                _ if self.sweep_here().is_some() => Some(About::Slot(self.grid_number(), j)),
+                true if self.live.bus.is_some() => self.live.bus.map(About::Bus),
                 true => Some(About::Scene(j)),
                 false if s.tracks[i].lane.slot(j).is_some() => Some(About::Slot(i, j)),
                 false => strip(),
@@ -540,7 +545,7 @@ impl Studio {
         };
         match section {
             "Clip" | "In the launcher" => About::Clips(self.picked()),
-            inspector::SLOT => About::Slot(self.now.track, self.live.slot),
+            inspector::SLOT => About::Slot(self.grid_number(), self.live.slot),
             inspector::SCENE => About::Scene(self.live.slot),
             inspector::MARKER => self.marker_here().unwrap_or(About::Project),
             inspector::MASTER | inspector::PROJECT => About::Project,
@@ -609,7 +614,14 @@ impl Studio {
         let gone = "It is gone";
         match *about {
             About::Slot(i, j) => {
-                self.grid_change("Comment kept", |s| s.edit_slot(i, j, |c| c.comment = text))
+                match self.sweep_at(i, j).map(|(rail, _)| rail) {
+                    Some(rail) => self.grid_change("Comment kept", |s| {
+                        s.edit_sweep(rail, j, |x| x.comment = text)
+                    }),
+                    None => self.grid_change("Comment kept", |s| {
+                        s.edit_slot(i, j, |c| c.comment = text)
+                    }),
+                }
             }
             About::Scene(j) => self.grid_change("Comment kept", |s| {
                 s.scenes_mut().get_mut(j).context(gone)?.comment = text;

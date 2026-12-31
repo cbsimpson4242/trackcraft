@@ -639,6 +639,10 @@ fn drawn() -> String {
         include_str!("../modulation.rs"),
         include_str!("../inspector.rs"),
         include_str!("../launch.rs"),
+        include_str!("../launch/sweeps.rs"),
+        include_str!("../bounce/master.rs"),
+        include_str!("../../../../desktop/src/session/launcher/sweeps.rs"),
+        include_str!("../../workspace/again.rs"),
         include_str!("../help.rs"),
         include_str!("../wires.rs"),
         include_str!("../browser/keep.rs"),
@@ -659,6 +663,8 @@ fn drawn() -> String {
         include_str!("../displays.rs"),
         include_str!("../../../../desktop/src/session/library/query.rs"),
         include_str!("../roll/desk.rs"),
+        include_str!("../strips.rs"),
+        include_str!("../../workspace/strips/tall.rs"),
         include_str!("../../../../desktop/src/session/notefx.rs"),
     ]
     .concat()

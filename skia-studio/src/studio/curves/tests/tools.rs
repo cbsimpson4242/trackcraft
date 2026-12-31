@@ -24,7 +24,7 @@ fn tools_do_not_apply_in_the_curve_window_and_say_so() -> Result<()> {
     let (before, id) = (kept(&a), a.now.id);
     let all = commands::registry().list.iter().enumerate();
     let tools: Vec<_> = all.filter(|(_, c)| c.id.starts_with("tool.")).collect();
-    assert_eq!(tools.len(), 7);
+    assert_eq!(tools.len(), 9);
     for (i, c) in &tools {
         assert!(a.blocked_in(*i, &a.layers()).is_some_and(|w| w.contains("curve window")), "{}", c.id);
         a.status.clear();

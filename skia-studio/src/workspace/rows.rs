@@ -112,7 +112,7 @@ pub(super) fn arrangement(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32
                 let t = &v.session.tracks[i];
                 head(d, v, (r, i), line.depth, t, (x, ry, own));
                 d.clip(axis.x, ry, axis.w, rh);
-                let score = score(t);
+                let score = score(t, v.studio.note_look().tint);
                 let ends = t.clip_ends();
                 let picked = |k| match v.arrange.clips.is_empty() {
                     true => (i, k) == (v.selected, v.clip),
@@ -283,6 +283,7 @@ fn over(
             }
             // Lanes that are meant as well: those that were marked, and all of
             // these tracks where curves go along with clips.
+            let folders = a.lanes.as_deref().map_or(vec![], |l| v.session.folder_lanes(l));
             for s in a.strands.seen.iter().filter(|s| !s.place.cover) {
                 let row = s.row.and_then(|r| places.iter().find(|p| p.0 == r));
                 let Some(&(_, ry, _)) = row else { continue };
@@ -291,8 +292,9 @@ fn over(
                     auto::Owner::Track(i) => a.lanes.as_ref().is_none_or(|x| x.contains(&i)),
                     _ => a.lanes.is_none(),
                 };
-                let marked = a.curves.iter().any(|c| c.0 == owner && c.1 == *param);
-                if marked || track && v.session.strands.follow {
+                let mut meant = a.curves.iter().chain(&folders);
+                let marked = meant.any(|c| c.0 == owner && c.1 == *param);
+                if marked || track && v.session.follows(owner, param) {
                     d.wash(l, ry + s.top, r - l, s.h - 1., LIFT, 26);
                 }
             }
@@ -677,7 +679,7 @@ fn head(
         latch(d, v, Action::Solo(i), right - 31., p - kh / 2., 22., kh);
     }
     // Loudness beside the name, as a thin bar.
-    let level = meter_at(peak(v, i)) * (h - 5.);
+    let level = v.studio.law().gain(peak(v, i)) * (h - 5.);
     d.rect(right - 5., y + 2., 3., h - 5., 0., INK);
     d.rect(
         right - 5.,
@@ -812,7 +814,7 @@ fn folder(
             d.hit(a, right - bx, p - kh / 2., 22., kh);
         }
         let l = v.mixer.level(s.lane);
-        let level = meter_at(l.peak) * (h - 5.);
+        let level = v.studio.law().gain(l.peak) * (h - 5.);
         d.rect(right - 5., y + 2., 3., h - 5., 0., INK);
         d.rect(
             right - 5.,

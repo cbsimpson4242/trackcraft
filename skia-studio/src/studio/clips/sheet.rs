@@ -207,6 +207,12 @@ impl Studio {
         t.content(place).ok()
     }
 
+    /// The source frame of a clip at the note cursor.
+    pub(in crate::studio) fn roll_cursor_in(&self, t: &Track, c: &Clip) -> u64 {
+        let groove = self.now.session.lean(t, c);
+        let time = Clock::new(t, u32::MAX).with(groove, c);
+        time.frame(f64::from(self.midi.roll.cursor.0))
+    }
     /// Bring the roll up to date with the selected track, clip and playhead.
     pub(in crate::studio) fn roll_sync(&mut self) {
         self.sheet_ready();
@@ -249,9 +255,8 @@ impl Studio {
             return;
         };
         let ticks = self.midi.roll.ticks();
-        let play = &self.now.session.play;
-        let groove = play.groove_of(t, c);
-        let time = Clock::new(t, u32::MAX).with(groove, c);
+        let groove = self.now.session.lean(t, c);
+        let time = Clock::new(t, u32::MAX).with(groove.clone(), c);
         let arranged = !matches!(look, Look::Clip(Place::Slot(_)));
         let fold = |tick: f64| match c.repeat() {
             Some(r) if tick >= r.end() as f64 => {
@@ -614,6 +619,7 @@ impl Studio {
             .map_or(self.cursor, |c| c.start);
         let mut front = 0;
         let mut laid = None;
+        let named = self.names_clips();
         let map = self.now.session.sections();
         self.midi_apply(status, |s, i| match place {
             Some(p) => {
@@ -634,7 +640,11 @@ impl Studio {
                 if !notes.is_empty() {
                     let beat = session::tempo::beat(&map, start as f64);
                     let end = session::tempo::frame(&map, beat + f64::from(bars) * 4.);
-                    laid = Some(s.lay_notes(i, start, end, notes)?);
+                    let clip = s.lay_notes(i, start, end, notes)?;
+                    if named {
+                        s.name_new(&[(i, Place::Clip(clip))]);
+                    }
+                    laid = Some(clip);
                 }
                 Ok(())
             }
@@ -679,6 +689,7 @@ impl Studio {
         let seed = self.fresh_seed();
         let frame = |tick: f64| session::tempo::frame(&map, tick / session::PPQ as f64);
         let mut selected = self.now.clip;
+        let named = self.names_clips();
         self.midi_apply(&edit.label.clone(), |s, i| {
             for ((track, clip), (gone, new)) in linked_once(s, jobs)? {
                 let place = Place::Clip(clip);
@@ -694,7 +705,15 @@ impl Studio {
                 let to = from + size;
                 let (here, rest) = open.into_iter().partition(|n| (from..to).contains(&n.tick));
                 open = rest;
+                let count = |s: &Session| {
+                    let clips = s.tracks[i].lane.clips.iter();
+                    clips.filter(|c| !c.is_blank()).count()
+                };
+                let before = count(s);
                 selected = fill_gap(s, i, here, (from, to), &frame)?;
+                if named && count(s) > before {
+                    s.name_new(&[(i, Place::Clip(selected))]);
+                }
             }
             Ok(())
         })?;

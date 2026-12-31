@@ -55,12 +55,15 @@ pub struct Layout {
     /// The mixer shows a strip for each stem type.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stems: bool,
+    /// What else the mixer shows.
+    #[serde(skip_serializing_if = "strips::Look::plain")]
+    pub strips: strips::Look,
 }
 impl Layout {
     pub fn valid(&self) -> bool {
-        self.sizes
-            .iter()
-            .all(|s| (NARROW..=WIDE).contains(&s.width) && (0. ..=8192.).contains(&s.dock))
+        let sizes = self.sizes.iter();
+        self.strips.valid()
+            && { sizes }.all(|s| (NARROW..=WIDE).contains(&s.width) && (0. ..=8192.).contains(&s.dock))
     }
     fn now(&self) -> &Sizes {
         &self.sizes[self.kind as usize]
@@ -195,7 +198,9 @@ impl Studio {
             return true;
         }
         if mixing || y >= split && self.tab == Tab::Mixer {
-            self.mixer_wheel(across, up);
+            if !self.row_wheel(x, y, across, up) {
+                self.mixer_wheel(across, up);
+            }
             return true;
         }
         y < split

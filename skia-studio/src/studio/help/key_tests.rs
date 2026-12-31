@@ -12,8 +12,13 @@ use super::{
         inspector::{self, Field},
         keymap::Chord,
         shell_tests::*,
-        tools::tests::in_roll,
-        touch::{ring, ring_tests},
+        tools::tests::{heard, in_roll, settle, studio},
+        touch::{
+            held::Mod,
+            ring, ring_tests,
+            tests::{slide, tap},
+            Part,
+        },
         *,
     },
     figure_tests::{on, texts},
@@ -36,6 +41,7 @@ const OUT: Why = Done(
 );
 const HERE: &str = "help/key_tests.rs";
 const TOOLS: &str = "tools/tests.rs";
+const EDGES: &str = "clips/edge_tests.rs";
 const LINES: &str = "lanes/tests.rs";
 const BLOCKS: &str = "autoclips/tests.rs";
 const FRAME: Why = Done(
@@ -84,6 +90,12 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("page.clips", "with Ctrl held to copy it", Done("arrange_tests.rs", "clips_are_framed_clicked_moved_and_copied_together")),
     ("page.clips", "dragging with Ctrl and Shift held", Done("clips/tests.rs", "with_ctrl_and_shift_a_dragged_copy_is_linked")),
     ("page.clips", "right edge with Ctrl held", Done("clips/tests.rs", "a_drag_at_the_right_edge_with_ctrl_repeats_and_plays")),
+    ("page.clips", "Drag an edge with Alt held", Done(EDGES, "an_edge_does_what_the_clip_page_does_in_every_mode")),
+    ("page.clips", "under the pointer with Shift held", Done(EDGES, "an_edge_lands_on_the_grid_or_without_it_under_the_pointer")),
+    ("page.clips", "Esc leaves everything as it was, also with Alt still held", Done(EDGES, "with_alt_the_handle_of_a_fade_at_the_edge_is_the_edge")),
+    ("page.clips", "belongs to the edge while Alt is held", Done(EDGES, "with_alt_the_handle_of_a_fade_at_the_edge_is_the_edge")),
+    ("guide.fingers", "Drag the edge of a clip with Alt held on the strip", Done(HERE, "a_finger_stretches_a_clip_with_alt_on_the_strip")),
+    ("page.random-ranges", "Hold Ctrl and Alt and drag up or down", Done("lanes/dice_tests.rs", "a_range_is_dragged_and_typed_for_several_points")),
     ("page.lanes", "Alt+drag between two points", Done(LINES, "points_are_added_moved_bent_and_removed_by_the_pointer")),
     ("page.lanes", "Shift+drag on an empty place", Done(LINES, "points_are_added_moved_bent_and_removed_by_the_pointer")),
     ("page.lanes", "Ctrl+drag moves it in time", Done("lanes/frame_tests.rs", "handles_change_selected_points_of_all_lanes")),
@@ -93,6 +105,7 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("page.events", "drag an edge with Ctrl held", Done("events/tests.rs", "the_pointer_does_what_keys_do_in_the_editor")),
     ("panel.track-head", "Ctrl+click or Shift+click selects", Done(HERE, "ctrl_and_shift_select_several_tracks")),
     ("panel.track-head", "Shift+click plays this one alone", Done("manners_tests.rs", "one_strip_alone_by_pointer_and_keys_and_everything_cleared")),
+    ("panel.track-head", "Ctrl+click then adds a strip to the solos", Done("solo_tests.rs", "each_solo_ends_the_others_if_the_setting_says_so")),
     ("page.audio-clip", "with Shift it scrolls", Done("clip.rs", "wheel_scroll_bar_and_playhead")),
     ("page.piano", "Ctrl switches between the two", Done("notetools_tests.rs", "tools_are_used_with_the_pointer_over_what_is_drawn")),
     ("page.piano", "The arrows move it", Keys(&[("Left", "notes.left"), ("Right", "notes.right"), ("Up", "notes.up"), ("Down", "notes.down")])),
@@ -101,6 +114,9 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("page.piano", "Shift makes a selection or finer steps", Keys(&[("Shift+Left", "notes.extend-left"), ("Shift+Up", "notes.extend-up"), ("Ctrl+Shift+Right", "notes.fine-right"), ("Alt+Shift+Up", "notes.louder-fine")])),
     ("page.piano", "with Shift the time, with Ctrl it zooms and with Alt it changes the height", WHEEL),
     ("page.expression", "Ctrl+drag to choose several", Done("roll/feel.rs", "a_frame_chooses_points_and_a_right_click_removes_one")),
+    ("page.expression", "Alt+drag from a note to a later one", Done("roll/pitch_tests.rs", "a_glide_ends_on_the_next_note")),
+    ("page.expression", "With Alt the pitch becomes a straight line", Done("roll/pitch_tests.rs", "a_vibrato_has_its_rate_and_depth_and_goes_away_again")),
+    ("page.expression", "Shift leaves the steps", Done("roll/pitch_tests.rs", "points_on_a_note_are_added_moved_and_removed")),
     ("page.note-tools", "Up and Down choose a row, Left and Right change it", Keys(&[("Up", "tools.previous"), ("Down", "tools.next"), ("Left", "tools.lower"), ("Right", "tools.raise")])),
     ("page.step-rows", "Shift makes that finer", Done("notefx/rows_tests.rs", "shift_makes_a_drag_finer")),
     ("page.step-rows", "Tab goes on from the last control to the steps", Done("notefx/rows_tests.rs", "steps_are_reached_and_changed_with_keys_alone")),
@@ -125,6 +141,11 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("panel.histograms", "hold Shift for small steps", Done("inspector/spread_tests.rs", "shift_turns_a_histogram_in_small_steps")),
     ("panel.histograms", "the arrows turn the centre, with Shift the spread and with Ctrl the chaos", Keys(&[("Right", "spread.up"), ("Left", "spread.down"), ("Shift+Right", "spread.wider"), ("Shift+Left", "spread.closer"), ("Ctrl+Right", "spread.wilder"), ("Ctrl+Left", "spread.calmer")])),
     ("page.mixer", "Up and Down change them", Keys(&[("Up", "mixer.up"), ("Down", "mixer.down")])),
+    ("page.mixer-remotes", "and use Up and Down", Keys(&[("Up", "mixer.up"), ("Down", "mixer.down")])),
+    ("page.mixer-remotes", "The arrows beside it", Word("drawn beside the name of the page")),
+    ("page.mixer-lanes", "Shift with the wheel goes along in time", Done(HERE, "the_wheel_goes_along_or_nearer_over_lanes_in_the_mixer")),
+    ("page.mixer-lanes", "The arrows for the lane above and below", Keys(&[("Page Up", "lanes.up"), ("Page Down", "lanes.down")])),
+    ("page.mixer-lanes", "Escape gives the keys back", Done("strips/tests.rs", "a_lane_in_the_mixer_is_edited_as_in_the_arrangement")),
     ("page.device", "moved with the arrows", Keys(&[("Left", "device.left"), ("Right", "device.right"), ("Up", "device.up"), ("Down", "device.down")])),
     ("page.device", "Alt+click a knob", AUTOMATE),
     ("page.plugins", "numbers from F0 to F7", Word("bytes of MIDI")),
@@ -148,7 +169,9 @@ const NAMED: &[(&str, &str, Why)] = &[
     ("guide.screen-reader", "with Up and Down, and press Enter", PALETTE),
     ("page.tools", "Shift extends what is marked", Done("arrange_tests.rs", "marked_time_is_cut_pasted_rippled_and_looped")),
     ("page.tools", "Hold Ctrl for the pointer", LENT),
-    ("page.tools", "With the pencil Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time", LENT),
+    ("page.tools", "With the pencil and the spray tool Ctrl is the pointer and Alt the eraser, and with the pointer Alt marks time", LENT),
+    ("guide.audition", "With Alt it plays from its start", Done("tools/listen_tests.rs", "a_clip_is_heard_from_the_place_under_the_pointer")),
+    ("guide.audition", "Alt does the other of the two", Done("tools/listen_tests.rs", "a_clip_plays_on_from_the_line_in_time")),
     ("page.tools", "Ctrl+Alt is the knife", LENT),
     ("page.tools", "Alt gives the other tools their second way", Done(TOOLS, "the_knife_cuts_at_every_grid_line_of_a_range")),
     ("page.tools", "Shift lets go of the grid", NO_GRID),
@@ -467,5 +490,42 @@ fn shift_makes_small_steps_in_the_inspector() -> Result<()> {
     };
     let (whole, small) = (turned(&mut a, "")?, turned(&mut a, "Shift")?);
     assert!(small > 0. && small * 4. < whole, "{small} of {whole}");
+    Ok(())
+}
+#[test]
+fn the_wheel_goes_along_or_nearer_over_lanes_in_the_mixer() -> Result<()> {
+    let mut a = strips::tests::rowed()?;
+    a.span /= 8;
+    see(&mut a);
+    let part = Action::Arrange(arrange::Part::Strand(strands::Part::Graph(0)));
+    let (x, y) = middle(find(&a, part));
+    let (from, span, left) = (a.start, a.span, a.mixer.left);
+    hold(&mut a, "Shift");
+    assert!(a.shell_wheel(x, y, 0., -1.));
+    assert!(a.start > from && (a.span, a.mixer.left) == (span, left));
+    hold(&mut a, "");
+    see(&mut a);
+    assert!(a.shell_wheel(x, y, 0., 1.));
+    assert!(a.span < span && a.mixer.left == left, "{} of {span}", a.span);
+    Ok(())
+}
+#[test]
+fn a_finger_stretches_a_clip_with_alt_on_the_strip() -> Result<()> {
+    let mut a = ring_tests::fingers(studio()?);
+    a.pick_clips(vec![(1, 0)]);
+    see(&mut a);
+    let c = a.now.session.tracks[1].lane.clips[0].clone();
+    let was = heard(&a, 1);
+    let alt = middle(find(&a, Action::Touch(Part::Mod(Mod::Alt))));
+    tap(&mut a, 5_000, alt)?;
+    see(&mut a);
+    let (x, y) = middle(find(&a, Action::Right(1, 0)));
+    let by = at(&a, c.end() + c.len, 1).0 - at(&a, c.end(), 1).0;
+    slide(&mut a, 8_000, 30, &[((x, y), (x + by, y))])?;
+    settle(&mut a);
+    let now = &a.now.session.tracks[1].lane.clips[0];
+    assert_eq!((now.start, now.len), (c.start, 2 * c.len), "{}", a.status);
+    let twice: Vec<_> = was.iter().map(|n| (2. * n.0, n.1)).collect();
+    assert_eq!(heard(&a, 1), twice, "the notes go along");
     Ok(())
 }

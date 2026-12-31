@@ -169,20 +169,7 @@ impl Studio {
                 let all = room(format!("takes {i} {j}"), Role::List, "Takes");
                 let at = a.lanes_of.focus.then_some(a.lanes_of.take);
                 s.list(s.frame, &all, k.takes.len(), at, |n| {
-                    let used = k.comp.iter().filter(|r| r.take == Some(n as u16)).count();
-                    let part = k.comp.get(a.lanes_of.region).map(|r| r.take);
-                    let here = match part {
-                        Some(Some(x)) if x == n as u16 => {
-                            format!(
-                                "heard in part {} of {}",
-                                a.lanes_of.region + 1,
-                                k.comp.len()
-                            )
-                        }
-                        _ if used > 0 => format!("used {}", say::count(used, "time")),
-                        _ => "not used".into(),
-                    };
-                    let name = say::list([k.takes[n].name.as_str(), &here]);
+                    let name = take_name(&a.lanes_of, k, n);
                     Row::new(
                         format!("take {i} {j} {n}"),
                         name,
@@ -254,11 +241,14 @@ impl Studio {
             let v = say::value(&self.strand_value(p.owner, &p.param, v));
             format!("pencil at {}, {v}", say::frame(own, at))
         });
+        let slot = self.live.covered_by(p.owner, &p.param);
+        let slot = slot.map_or(String::new(), |s| format!("moved by the launcher, {s}"));
         let text = say::list([
             name.as_str(),
             &group,
             &format!("automation lane of {}", self.strand_owner(p.owner)),
             &point,
+            &slot,
             &mark,
             &pen,
         ]);
@@ -430,7 +420,10 @@ impl Studio {
                     "point {} of {}, {}, {}",
                     i + 1,
                     p.points.len(),
-                    say::frame(own, *t),
+                    match &p.whole {
+                        Some(w) => say::place(w.map.spell(*t)),
+                        None => say::frame(own, *t),
+                    },
                     say::value(&p.show(p.points[i].value))
                 ),
                 Err(_) => String::new(),
@@ -983,6 +976,11 @@ impl Studio {
             Some(Layer::Events) => return self.tell_events(s),
             Some(Layer::Stretch) => return Some(self.tell_stretch(s)),
             Some(Layer::Carried) => return self.tell_carried(s),
+            Some(Layer::Takes) if self.slot_lanes_ready() => {
+                let (i, j) = (self.now.track, self.live.slot);
+                let n = self.live.lanes.take;
+                return Some(Focus::Hit(Grid(launch::Part::Comp(takes::Part::Take(i, j, n)))));
+            }
             Some(Layer::Takes) => {
                 let (i, j) = (self.now.track, self.now.clip);
                 return Some(Focus::Key(format!(
@@ -1126,4 +1124,21 @@ impl Studio {
         let own = own.filter(|t| !t.is_empty());
         own.or_else(first).unwrap_or_default()
     }
+}
+/// A take in a list, with what the comp makes of it.
+pub(super) fn take_name(l: &takes::Lanes, t: &session::takes::Takes, n: usize) -> String {
+    let used = t.comp.iter().filter(|r| r.take == Some(n as u16)).count();
+    let here = match t.comp.get(l.region).map(|r| r.take) {
+        Some(Some(x)) if x == n as u16 => {
+            format!("heard in part {} of {}", l.region + 1, t.comp.len())
+        }
+        _ if used > 0 => format!("used {}", say::count(used, "time")),
+        _ => "not used".into(),
+    };
+    let Some(take) = t.takes.get(n) else { return here };
+    let marks = match take.mark {
+        0 => String::new(),
+        n => looper::rounds::marks_text(n),
+    };
+    say::list([take.name.as_str(), &here, &marks])
 }

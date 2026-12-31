@@ -17,7 +17,7 @@ use super::{
         displays,
         inspector::spread::Dial,
         midi, strands, sync, timeline,
-        tools::Tool,
+        roll::feel::Grain,
         touch, wires,
     },
     article::english,
@@ -36,7 +36,15 @@ use crate::{
         plugins::{live::HANG, twice::Prefer},
         sound::{nest, tools::SWEEP, contour, eq, midi_out::control},
     },
-    session::{library::Facet, sequence::PPQ, stems, stretch, tempo::Bpm, RATE},
+    session::{
+        control::SLOTS,
+        library::Facet,
+        sequence::PPQ,
+        stems, stretch,
+        takes::{rounds, MAX_TAKES},
+        tempo::Bpm,
+        RATE,
+    },
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -78,6 +86,12 @@ fn grouped(id: &str, name: &str) -> usize {
     let facts = facts(id);
     let groups: HashSet<_> = facts.iter().filter_map(|f| f.group.as_deref()).collect();
     groups.into_iter().filter(|g| text::fits(name, g)).count()
+}
+/// Cents of the steps that drawn pitch goes to, by their name.
+fn grain(name: &str) -> usize {
+    let all = Grain::ALL.into_iter();
+    let one = all.filter(|g| g.name() == name).map(|g| g.step() as usize).next();
+    one.unwrap_or_else(|| panic!("no steps of {name}"))
 }
 type Counted = (&'static str, &'static str, Vec<usize>);
 
@@ -280,15 +294,27 @@ fn counted() -> Vec<Counted> {
         ("page.sampler", "three values of its own, “Value 1” to “Value 3”", vec![3, 1, 3]),
         ("page.pads", "banks of sixteen", vec![16]),
         ("panel.curves", "at its 32 places", vec![point]),
-        ("page.remotes", "Eight knobs", vec![crate::session::control::SLOTS]),
-        ("page.remotes", "to eight knobs", vec![crate::session::control::SLOTS]),
+        ("page.remotes", "Eight knobs", vec![SLOTS]),
+        ("page.remotes", "to eight knobs", vec![SLOTS]),
         ("page.remotes", "four sorts", vec![remote::levels::Level::ALL.len()]),
         ("page.plugins", "about two seconds", vec![HANG.as_secs() as usize]),
         ("page.plugins", "three choices", vec![Prefer::ALL.len()]),
         ("page.instruments", "and 64 voices of its own", vec![voices]),
         ("page.sync", "36420 to 36427", vec![ports.start.into(), usize::from(ports.end) - 1]),
         ("page.sync-midi", "next four", vec![sync::page::midi::ROWS]),
-        ("page.tools", "five buttons", vec![Tool::ALL.len()]),
+        (
+            "page.expression",
+            "steps of 50, 10 or 1 cent",
+            vec![grain("50 cents"), grain("10 cents"), grain("1 cent")],
+        ),
+        ("page.launcher", "three times at most", vec![rounds::MARKS.into()]),
+        ("panel.take-lanes", "one, two or three marks", vec![1, 2, rounds::MARKS.into()]),
+        ("panel.take-lanes", "at most 512 of them", vec![MAX_TAKES]),
+        ("page.mixer-remotes", "Eight controls", vec![SLOTS]),
+        ("page.mixer-remotes", "with eight knobs", vec![SLOTS]),
+        ("page.mixer-remotes", "the eight knobs of the program", vec![SLOTS]),
+        ("page.mixer-remotes", "the eight knobs go", vec![SLOTS]),
+        ("page.mixer-remotes", "room for all eight", vec![SLOTS]),
         ("page.stretch-modes", "nine ways", vec![stretch::Mode::ALL.len()]),
         ("page.relative", "three automation curves", vec![3]),
         ("tour.welcome", "twelve steps", vec![tour::count() - 1]),
@@ -355,6 +381,10 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
                 ("guide.screen-reader", "1.2 kilohertz"),
                 ("page.automation-clips", "under four bars"),
                 ("module.DrawnPhase", "over eight bars"),
+                ("panel.slot-automation", "over eight bars"),
+                ("panel.patterns", "such as Bass notes 2"),
+                ("panel.patterns", "called Bass automation 1"),
+                ("page.launcher", "for example 3 of 4"),
                 ("module.PhaseRate", "Three over four gives three cycles for every four"),
                 ("module.Turns", "Four envelopes on four outputs"),
                 ("page.event-operators", "every thirty-second note"),
@@ -504,11 +534,26 @@ fn plain() -> Vec<(&'static str, &'static [(&'static str, &'static str)])> {
                 ("guide.stem-types", "sets it to 0 dB"),
                 ("guide.stems-view", "stays as well. At 0 dB it does"),
                 ("tour.mixer", "click sets it to 0 dB"),
+                ("page.mixer-meters", "a peak went over 0 dB"),
+                ("page.mixer-meters", "with 0 where the level is 20 dB below full scale, and +20 at"),
+                ("page.mixer-meters", "of the last three seconds in LUFS"),
+                ("page.mixer-meters", "begins after three seconds of"),
             ],
         ),
         (
             "How a design is built, compared with its code when this was written.",
             &[
+                // The tests of the laws and of the true peak hold these.
+                ("page.mixer-meters", "from -54 dB to +6 dB"),
+                ("page.mixer-meters", "Even, down to -90"),
+                ("page.mixer-meters", "half of the height for the 26 dB from -20 to +6"),
+                ("page.mixer-meters", "Zero at -20 dB: from -60 dB up"),
+                ("page.mixer-meters", "worked out four times as densely"),
+                ("page.mixer-meters", "a steady tone below 20 kHz"),
+                ("page.mixer-meters", "Four columns stand beside"),
+                ("page.mixer-meters", "every 6 dB down to 24 dB"),
+                ("page.mixer-devices", "a line for every 6 dB"),
+                ("panel.slot-automation", "four bars long"),
                 // The next test compares this one.
                 ("page.audio-set", "within 0.1 milliseconds"),
                 ("page.stations", "The script for eight knobs turns"),

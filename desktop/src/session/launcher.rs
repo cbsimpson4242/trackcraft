@@ -3,15 +3,23 @@
 //! own track, so its audio or notes live in that track's media like any other
 //! clip. Everything here is plain data and arithmetic: the engine, the editor
 //! and the printed arrangement share it, so they agree on every frame.
+use super::takes::rounds::{Plays, Rounds};
 use super::{
     mixed::Kind,
     notefx::{Part, Plan, Song, Turn},
     *,
 };
-use crate::audio::{automation, Launch};
+use crate::audio::{
+    automation::{self, dice, dice::Pass},
+    Launch,
+};
 use std::{
     borrow::Cow,
 };
+
+pub mod rounds;
+pub mod sweeps;
+pub use sweeps::{Ending, Rail, Sweep};
 
 /// Scenes a project shows until some are added or removed.
 pub const SCENES: usize = 16;
@@ -208,6 +216,10 @@ pub struct Cue {
     /// it did in earlier projects.
     #[serde(skip_serializing_if = "sequence::is_false")]
     pub grid: bool,
+    /// What the settings do that an automation clip has moved. It is kept with
+    /// that clip and only stands here for whoever plays it.
+    #[serde(skip)]
+    pub end: Ending,
 }
 impl Cue {
     const PLAIN: Self = Self {
@@ -227,6 +239,7 @@ impl Cue {
         second: None,
         chance: 100,
         grid: false,
+        end: Ending::Lane,
     };
     fn valid(&self) -> bool {
         self.name.chars().count() <= MAX_NAME
@@ -293,6 +306,11 @@ pub struct Launcher {
     pub quantum: Option<Quantum>,
     /// Bars a slot records. Zero records until the next launch.
     pub take_bars: u8,
+    /// How often it goes round, and which round plays on.
+    #[serde(skip_serializing_if = "Rounds::is_one")]
+    pub rounds: Rounds,
+    #[serde(skip_serializing_if = "Plays::is_last")]
+    pub plays: Plays,
     /// What every random choice follows from, so that it comes out the same
     /// each time.
     #[serde(skip_serializing_if = "follow::unseeded")]
@@ -305,6 +323,7 @@ impl Launcher {
     pub(super) fn valid(&self) -> bool {
         self.scenes.len() <= MAX_SCENES
             && self.take_bars <= 64
+            && self.rounds.valid()
             && self.scenes.iter().all(|s| {
                 s.name.chars().count() <= MAX_NAME
                     && s.color <= MAX_COLOR
@@ -925,7 +944,8 @@ impl Session {
             0 => SCENES,
             n => n,
         };
-        banks.map(Vec::len).max().unwrap_or(0).max(named)
+        let swept = self.rails().map(|r| self.sweeps(r).len());
+        banks.map(Vec::len).chain(swept).max().unwrap_or(0).max(named)
     }
     pub fn scene(&self, i: usize) -> Scene {
         self.launcher.scenes.get(i).cloned().unwrap_or_default()
@@ -958,6 +978,9 @@ impl Session {
     pub fn put_slot(&mut self, track: usize, slot: usize, clip: Option<Clip>) -> Result<()> {
         let count = self.scene_count();
         ensure!(slot < count, "Choose a slot from 1 to {count}");
+        if clip.is_some() && self.sweep(Rail::Track(track), slot).is_some() {
+            self.put_sweep(Rail::Track(track), slot, None)?;
+        }
         self.bank(track)?[slot] = clip.map(Clip::unprinted);
         Ok(())
     }
@@ -1016,6 +1039,7 @@ impl Session {
             for bank in self.freeze() {
                 bank.insert(at, None);
             }
+            self.sweeps_scene_added(at);
         }
         self.launcher.scenes.insert(at, Scene::default());
         Ok(())
@@ -1027,6 +1051,7 @@ impl Session {
         for bank in self.freeze() {
             bank[at + 1] = bank[at].clone().map(Clip::unlinked);
         }
+        self.sweeps_scene_copied(at);
         Ok(())
     }
     pub fn remove_scene(&mut self, at: usize) -> Result<()> {
@@ -1037,6 +1062,7 @@ impl Session {
         for bank in self.freeze() {
             bank.remove(at);
         }
+        self.sweeps_scene_gone(at);
         self.launcher.scenes.remove(at);
         Ok(())
     }
@@ -1050,6 +1076,7 @@ impl Session {
             let slot = bank.remove(from);
             bank.insert(to, slot);
         }
+        self.sweeps_scene_moved(from, to);
         Ok(())
     }
     /// Write one pass of a slot into the arrangement, over what is there.
@@ -1230,15 +1257,21 @@ impl Place {
                 cycle: round.cycle,
                 song: None,
                 hush: None,
+                pass: 0,
             },
             straight: c.straight,
         }
     }
+    /// The same in a launch that began there, or in that lap.
+    fn on(mut self, pass: Pass) -> Self {
+        self.turn.pass = Pass::of(self.turn.pass).and(pass).key();
+        self
+    }
     fn same_play(&self, other: &Self) -> bool {
         self.start.abs_diff(other.start) <= 1
             && self.turn.to.abs_diff(other.turn.to) <= 1
-            && (self.turn.from, self.turn.cycle, self.straight)
-                == (other.turn.from, other.turn.cycle, other.straight)
+            && (self.turn.from, self.turn.cycle, self.straight, self.turn.pass)
+                == (other.turn.from, other.turn.cycle, other.straight, other.turn.pass)
     }
     /// Everything of it is silent from performance frame `at` on.
     fn hush(&mut self, at: u64) {
@@ -1253,6 +1286,8 @@ struct Score {
     /// The loop the timeline ran in, if some notes ask where in the song they
     /// are. Later laps must not count as later bars.
     lap: Option<Lap>,
+    /// Whether ranges of its notes are thrown anew on every pass.
+    random: bool,
     /// One for each clip.
     heard: Vec<Option<Place>>,
     /// Clips before this one were already cut off by a loop wrap.
@@ -1281,12 +1316,20 @@ impl Score {
                 plan.tail() + ring
             },
             lap: lap.filter(|_| plan.fills()),
+            random: plan.random(),
             heard: vec![],
             settled: 0,
         }))
     }
+    /// A pass matters to nobody without ranges.
+    fn own(&self, mut place: Place) -> Place {
+        if !self.random {
+            place.turn.pass = 0;
+        }
+        place
+    }
     fn add(&mut self, place: Option<Place>) {
-        let mut place = place;
+        let mut place = place.map(|p| self.own(p));
         if let (Some(p), Some(lap)) = (&mut place, self.lap) {
             let end = p.start + (p.turn.to - p.turn.from) as i64;
             if end > lap.to as i64 {
@@ -1302,6 +1345,7 @@ impl Score {
         let Some(last) = self.heard.iter().rev().flatten().next().copied() else {
             return;
         };
+        let by = &self.own(*by);
         if ends(&last) > at as i64 + 1 && !last.same_play(by) {
             let all = self.heard.iter_mut().rev().flatten();
             all.take_while(|p| p.same_play(&last))
@@ -1347,8 +1391,8 @@ fn mark(clips: &mut [Clip], heard: &[Option<Place>]) {
 enum Heard {
     Arrangement,
     Silence,
-    /// The last one is the tempo it keeps.
-    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm),
+    /// The last ones are the tempo it keeps, and where it was launched first.
+    Clip(Box<Clip>, Motion, (u64, u64, u32), Bpm, u64),
 }
 impl Heard {
     fn of(e: &Launch, lane: &Lane) -> Result<Self> {
@@ -1365,7 +1409,7 @@ impl Heard {
         };
         let motion = Motion::new(clip, e.bpm);
         let from = (e.from, e.open, e.cycle);
-        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm))
+        Ok(Self::Clip(Box::new(clip.clone()), motion, from, e.bpm, e.first))
     }
     /// Clips that play frames `a..b`. `since` is when this began to sound.
     /// `places` tell for each original clip which play of its notes it is.
@@ -1389,14 +1433,18 @@ impl Heard {
                 Ok(())
             }
             Self::Silence => Ok(()),
-            Self::Clip(c, motion, from, bpm) => {
-                let mut add = |part: Clip, place| {
+            Self::Clip(c, motion, from, bpm, first) => {
+                let mut add = |part: Clip, place: Option<Place>| {
                     // Copies of the clip in the slot, which goes on without them.
                     let mut part = part.unlinked();
                     if c.notes.is_some() {
                         part.called_like(c);
                     }
-                    add(part, place)
+                    // Its dice fall as they did in that round of that launch.
+                    let round = motion.turn((from.0, from.0, 0), part.start - since);
+                    let pass = Pass::time(since).and(Pass::turn(round.cycle as u64));
+                    dice::curves_on(&mut part.curves, pass);
+                    add(part, place.map(|p| p.on(Pass::time(*first))))
                 };
                 let keys = keys && !c.audio;
                 pieces(c, motion, *from, a, a - since, b - a, keys, Some((ground, *bpm)), &mut add)
@@ -1515,9 +1563,10 @@ impl Session {
                             let begin = if k == 0 { 0 } else { lap.from };
                             let mut c = c.slice(begin, lap.to)?;
                             c.start += k * lap.len();
+                            dice::curves_on(&mut c.curves, Pass::time(k * lap.len()));
                             let place = place.map(|p| Place {
                                 start: p.start + (k * lap.len()) as i64,
-                                ..p
+                                ..p.on(Pass::time(k * lap.len()))
                             });
                             Some((c.slice(0, end)?, place))
                         })
@@ -1580,10 +1629,11 @@ impl Session {
                 }
                 changed |= !matches!(after, Heard::Arrangement);
                 let before = std::mem::replace(&mut state, after);
-                if let (Heard::Clip(c, motion, from, _), Some(score), true) =
+                if let (Heard::Clip(c, motion, from, ..), Some(score), true) =
                     (&state, &mut score, e.joins && !matches!(&state, Heard::Clip(c, ..) if c.audio))
                 {
                     let by = Place::of_round(c, motion.turn(*from, 0), e.frame);
+                    let by = by.on(Pass::time(e.first));
                     score.replaced(e.frame, &by);
                 }
                 let hard = e.hard || e.frame == 0;
@@ -1630,6 +1680,7 @@ impl Session {
             }
             t.lane.clips = clips;
         }
+        automation::cover::printed(&mut next, events, end, written)?;
         *self = next;
         Ok(())
     }

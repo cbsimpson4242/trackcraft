@@ -23,6 +23,7 @@ use crate::audio::{
     rig as engine,
 };
 
+pub mod across;
 mod edits;
 mod moves;
 mod parcel;
@@ -176,9 +177,11 @@ impl Cell {
     fn valid(&self) -> bool {
         let l = &self.lane;
         let [low, high, soft, loud] = self.bounds;
-        let bare = l.clips.is_empty()
+        let bare = l.routing.valid()
+            && l.clips.is_empty()
             && l.slots.is_none()
             && l.curves.is_empty()
+            && l.sweeps.is_empty()
             && l.automation.is_empty()
             && l.pan_curve.is_empty()
             && l.notes.is_empty()
@@ -327,6 +330,13 @@ impl Lane {
         walk(self, &mut out);
         out
     }
+    /// The layers of the track's instrument alone, on every level.
+    pub fn layers(&self) -> Vec<&Lane> {
+        match self.rig {
+            Some(_) => self.lanes().split_off(1),
+            None => vec![],
+        }
+    }
     /// The same with the way to each, and whether everything around it is on.
     pub fn walk(&self) -> Vec<(Way, bool, &Lane)> {
         fn walk<'a>(l: &'a Lane, way: Way, on: bool, out: &mut Vec<(Way, bool, &'a Lane)>) {
@@ -439,6 +449,12 @@ pub(crate) fn cell(outer: &Track, id: u16, way: &dyn Fn(&Param) -> Option<Param>
     lane.clips = outer.lane.clips.iter().map(clip).collect();
     let slots = outer.lane.slots.as_ref();
     lane.slots = slots.map(|all| all.iter().map(|c| c.as_ref().map(clip)).collect());
+    let sweep = |s: &launcher::Sweep| launcher::Sweep {
+        curves: led(&s.curves, way),
+        ..s.clone()
+    };
+    let sweeps = outer.lane.sweeps.iter();
+    lane.sweeps = sweeps.map(|s| s.as_ref().map(sweep)).collect();
     // The curves of its events lead in here like any other.
     lane.rename_carried(turn);
     automation::settle_notes(&mut lane);
@@ -459,8 +475,8 @@ pub(crate) fn chained(l: &Lane) -> u64 {
         .fold(0, |all, p| all | 1 << p)
 }
 impl Lane {
-    /// Nothing in here listens to other tracks any more, on any level, as they
-    /// are not known.
+    /// Nothing in here listens to other tracks or sends to buses any more, on
+    /// any level, as they are not known.
     pub fn forget_others(&mut self) {
         self.taps_mut(&mut |t| *t = None);
         self.lanes_mut(&mut |l| {
@@ -468,6 +484,7 @@ impl Lane {
             if let Some(q) = &mut l.sequence {
                 q.fx.relisten(|_| 0);
             }
+            l.routing.sends.clear();
             l.modulation.repoint(|_| None, |_| None);
         });
     }

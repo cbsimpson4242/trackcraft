@@ -79,6 +79,20 @@ choices! {
     }
 }
 choices! {
+    /// What becomes of other solos with a new one.
+    Solos {
+        #[default] Add "Join others",
+        Alone "One at a time",
+    }
+}
+choices! {
+    /// When a clip that plays from a slot is heard as it was edited.
+    Edits {
+        #[default] Now "At once",
+        Round "Next round",
+    }
+}
+choices! {
     /// Height of the rows of the arrangement.
     Rows {
         Small "Small",
@@ -94,6 +108,26 @@ choices! {
         Soon "At once",
         #[default] Rest "After a moment",
         Late "After a while",
+    }
+}
+choices! {
+    /// What lanes that are new do when clips or time are moved.
+    NewLanes {
+        #[default] Project "As the project",
+        Follows "Follow clips",
+        Stays "Stay",
+        Locked "Locked",
+    }
+}
+impl NewLanes {
+    pub fn rule(self) -> Option<session::lanes::rules::Rule> {
+        use session::lanes::rules::Rule;
+        match self {
+            Self::Project => None,
+            Self::Follows => Some(Rule::Follows),
+            Self::Stays => Some(Rule::Stays),
+            Self::Locked => Some(Rule::Locked),
+        }
     }
 }
 choices! {
@@ -175,6 +209,19 @@ choices! {
         Pan "Moves the view",
     }
 }
+choices! {
+    /// How the height of a meter goes with the level, see `strips/law.rs`.
+    Law {
+        /// The same height for each decibel, from -54 up.
+        #[default] Even "Even steps",
+        /// The same from -90 up, for quiet music.
+        Deep "Even, down to -90",
+        /// Half of the height for the upper twenty decibels.
+        Upper "Wide at the top",
+        /// Zero stands twenty decibels below full scale.
+        Twenty "Zero at -20 dB",
+    }
+}
 /// The entry before or after one of a list whose ends meet.
 pub(super) fn turn<T: Copy + PartialEq>(all: &[T], now: T, d: i32) -> T {
     let at = all.iter().position(|x| *x == now).unwrap_or(0) as i32;
@@ -196,6 +243,11 @@ pub struct Settings {
     pub follow: Follow,
     pub on_clip: OnClip,
     pub on_track: OnTrack,
+    pub new_lanes: NewLanes,
+    pub solos: Solos,
+    pub edits: Edits,
+    /// New clips get a name from their track, their kind and a count.
+    pub names: bool,
     /// Piano roll: grid, length and velocity of new notes, in ticks.
     pub grid: u32,
     pub length: u32,
@@ -250,6 +302,8 @@ pub struct Settings {
     pub feel: crate::touch::pen::Feel,
     pub barrel: Barrel,
     pub tilt: bool,
+    /// The mixer: the law of the meters.
+    pub law: Law,
     /// Written by a later version, and kept.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -267,6 +321,10 @@ impl Default for Settings {
             follow: Default::default(),
             on_clip: Default::default(),
             on_track: Default::default(),
+            new_lanes: Default::default(),
+            solos: Default::default(),
+            edits: Default::default(),
+            names: true,
             grid: session::STEP,
             length: session::STEP,
             velocity: 96,
@@ -301,6 +359,7 @@ impl Default for Settings {
             feel: Default::default(),
             barrel: Default::default(),
             tilt: false,
+            law: Default::default(),
             other: Map::new(),
         }
     }
@@ -645,8 +704,15 @@ impl Studio {
                 s.follow.name(),
                 s.follow != Follow::Off,
             ),
+            tool("Playing", "Solos", s.solos.name(), s.solos != Solos::Add),
             tool("Playing", "Snap at first", on(s.snap), s.snap),
             tool("Playing", "Loop at first", on(s.looping), s.looping),
+            tool(
+                "Playing",
+                "Playing slots",
+                s.edits.name(),
+                s.edits == Edits::Round,
+            ),
             tool(
                 "Playing",
                 "Sync",
@@ -655,6 +721,13 @@ impl Studio {
             ),
             tool("Editing", "Double-click clip", s.on_clip.name(), false),
             tool("Editing", "Double-click track", s.on_track.name(), false),
+            tool(
+                "Editing",
+                "New lanes",
+                s.new_lanes.name(),
+                s.new_lanes != NewLanes::Project,
+            ),
+            tool("Editing", "Name new clips", on(s.names), s.names),
             tool("Editing", "Note grid", ticks(&GRIDS, s.grid), false),
             tool("Editing", "Note length", ticks(&LENGTHS, s.length), false),
             tool("Editing", "Note velocity", s.velocity, false),
@@ -664,7 +737,6 @@ impl Studio {
                 arrange::count(s.bars as usize, "bar"),
                 false,
             ),
-            tool("Editing", "Touch and pen", s.fingers.name(), false),
             tool(
                 "Screen reader",
                 "Support",
@@ -696,9 +768,11 @@ impl Studio {
             tool("Help", "Manual", key("help.manual"), false),
             tool("Help", "Shortcuts", key("help.shortcuts"), false),
             tool("Help", "Tour", key("help.tour"), false),
+            tool("Displays", "Touch, pen", s.fingers.name(), false),
         ]
         .into_iter()
         .chain(self.display_tools())
+        .chain([tool("Displays", "Meter law", s.law.name(), false)])
         .collect()
     }
     pub(super) fn settings_tool(&mut self, k: usize, d: i32) -> Result<()> {
@@ -720,7 +794,7 @@ impl Studio {
             (_, "Back to session") => self.prefs.page = false,
             (_, "Profile") => return self.profile_step(d),
             (_, "Display system") => return self.open_display(),
-            (_, "Touch and pen") => return self.open_touch(),
+            (_, "Touch, pen") => return self.open_touch(),
             (_, "Autosave") => {
                 self.prefer(|s| s.autosave = turn(&AUTOSAVE, s.autosave, d));
                 self.panel.restart();
@@ -743,10 +817,15 @@ impl Studio {
             (_, "Space") => self.prefer(|s| s.pause.step(d)),
             (_, "Stop") => self.prefer(|s| s.stop.step(d)),
             (_, "Follow playhead") => self.prefer(|s| s.follow.step(d)),
+            (_, "Meter law") => self.prefer(|s| s.law.step(d)),
+            (_, "Solos") => self.prefer(|s| s.solos.step(d)),
             (_, "Snap at first") => self.prefer(|s| s.snap = !s.snap),
             (_, "Loop at first") => self.prefer(|s| s.looping = !s.looping),
             (_, "Double-click clip") => self.prefer(|s| s.on_clip.step(d)),
             (_, "Double-click track") => self.prefer(|s| s.on_track.step(d)),
+            (_, "New lanes") => self.prefer(|s| s.new_lanes.step(d)),
+            (_, "Playing slots") => self.prefer(|s| s.edits.step(d)),
+            (_, "Name new clips") => self.prefer(|s| s.names = !s.names),
             (_, "Note grid") => self.prefer(|s| s.grid = turn(&GRIDS.map(|g| g.0), s.grid, d)),
             (_, "Note length") => {
                 self.prefer(|s| s.length = turn(&LENGTHS.map(|g| g.0), s.length, d))

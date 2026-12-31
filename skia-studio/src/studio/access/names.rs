@@ -69,7 +69,7 @@ impl Card {
         self.value = say::value(text);
         self
     }
-    fn chosen(mut self, yes: bool) -> Self {
+    pub(super) fn chosen(mut self, yes: bool) -> Self {
         self.chosen = yes;
         self
     }
@@ -121,6 +121,8 @@ pub(super) fn field(f: inspector::Field) -> Option<&'static str> {
         F::Desk(1) => "Level of the cue",
         F::Desk(_) => "From the mix alone to the cue alone, where they share an output",
         F::Law => "How the two sides are mixed on the way",
+        F::Pattern => "Choose what it plays among all patterns of the project",
+        F::Equal => "Link it with the clips of its track that are equal note for note",
         F::Start => "Where it begins in the song",
         F::Length => "How long it is",
         F::Offset => "Where in its recording it begins",
@@ -171,6 +173,8 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Output(_) => "Where it plays to: the master, a bus or an output of the audio device",
             M::Group(_) => "Tracks with the same number share a fader",
             M::Send(..) => "How much of it goes there",
+            M::Knob(..) => "A setting of the page of remote controls that this strip shows",
+            M::Page(..) => "Which remote controls the strip shows",
             M::AddSend(_) => "Sends some of it to another bus",
             M::Insert(..) => "Opens this device",
             M::Power(..) => "Turns this device on or off",
@@ -178,9 +182,10 @@ pub(super) fn brief(a: Action) -> Option<&'static str> {
             M::Loud => "Begins to measure the loudness of the mix again",
             M::Clip(_) => "The marks say that the level went over 0 decibels",
             M::Select(_) => "Chooses it, for the pages and the inspector",
-            M::Fold(_) => "Hides or shows the tracks in it",
+            M::Fold(_) => "Hides or shows the strips in it",
             M::Device(_) => "Takes the next one",
             M::Stems => "Shows one strip for each stem type, or for each track again",
+            M::Auto(..) | M::View(_) => return None,
             _ => return None,
         },
         Grid(part) => match part {
@@ -250,6 +255,14 @@ impl Studio {
                 c.steps = true;
             }
             c.number = Some(n);
+        }
+        c
+    }
+    /// The same on a strip, with how it stands to its curve.
+    fn strip_gauge(&self, a: Action, c: Card) -> Card {
+        let mut c = self.gauged(a, c);
+        if let Some(told) = self.strip_told(a) {
+            c.value = format!("{}, {told}", c.value);
         }
         c
     }
@@ -325,6 +338,10 @@ impl Studio {
                 mixer::Lane::Folder(..) => format!("{}, folder", s.name),
                 mixer::Lane::Bus(_) => format!("{}, bus", s.name),
                 mixer::Lane::Stem(_) => format!("{}, stem type", s.name),
+                mixer::Lane::Layer(i, _) => {
+                    format!("{}, layer of {}", s.name, self.track_name(i))
+                }
+                mixer::Lane::Pad(i, ..) => format!("{}, pad of {}", s.name, self.track_name(i)),
             },
             None => "Master".into(),
         };
@@ -427,8 +444,8 @@ impl Studio {
                 let on = self.now.session.tracks.get(i)?.lane.solo;
                 Card::new(Role::Toggle, "Solo", self.track_room(i)).on(on)
             }
-            Volume(i) => self.gauged(a, Card::new(Role::Slider, "Volume", self.track_room(i))),
-            Pan(i) => self.gauged(a, Card::new(Role::Slider, "Pan", self.track_room(i))),
+            Volume(i) => self.strip_gauge(a, Card::new(Role::Slider, "Volume", self.track_room(i))),
+            Pan(i) => self.strip_gauge(a, Card::new(Role::Slider, "Pan", self.track_room(i))),
             Master => self.master_card("Master volume", bar()),
             Strip(part) => self.strip_card(v, a, part)?,
 
@@ -913,8 +930,8 @@ impl Studio {
         let said = || say::name(&crate::workspace::said(v, a));
         Some(match part {
             M::Select(n) => Card::new(Role::Button, "Select this strip", own(n)?.1),
-            M::Volume(n) => self.gauged(a, Card::new(Role::Slider, "Volume", own(n)?.1)),
-            M::Pan(n) => self.gauged(a, Card::new(Role::Slider, "Pan", own(n)?.1)),
+            M::Volume(n) => self.strip_gauge(a, Card::new(Role::Slider, "Volume", own(n)?.1)),
+            M::Pan(n) => self.strip_gauge(a, Card::new(Role::Slider, "Pan", own(n)?.1)),
             M::Mute(n) => {
                 let (s, r) = own(n)?;
                 Card::new(Role::Toggle, "Mute", r).on(s.mute)
@@ -968,10 +985,35 @@ impl Studio {
                 let (s, r) = own(n)?;
                 let (_, name, _, early) = s.sends.get(k as usize)?;
                 let early = if *early { ", before the fader" } else { "" };
-                self.gauged(
+                self.strip_gauge(
                     a,
                     Card::new(Role::Slider, format!("Send to {name}{early}"), r),
                 )
+            }
+            M::Knob(n, k) => {
+                let (s, r) = own(n)?;
+                let knob = self.strip_knob(s.lane, k.into())?;
+                self.strip_gauge(a, Card::new(Role::Slider, knob.name, r))
+            }
+            M::Page(n, leaf) => {
+                use strips::knobs::Leaf as L;
+                let (s, r) = own(n)?;
+                let h = self.knobs_head(s.lane)?;
+                match leaf {
+                    L::Back => Card::new(Role::Button, "Previous page of remote controls", r),
+                    L::On => Card::new(Role::Button, "Next page of remote controls", r),
+                    L::Name => {
+                        let name = format!("Remote controls: {}, {}", h.of, h.name);
+                        let mut c = Card::new(Role::Spin, name, r);
+                        c.value = format!("{} of {}", h.at + 1, h.count);
+                        c.steps = true;
+                        c
+                    }
+                    L::Rest(k) => {
+                        let name = format!("Show the remote controls from {} on", k + 1);
+                        Card::new(Role::Button, name, r)
+                    }
+                }
             }
             M::AddSend(n) => Card::new(Role::Button, "Add a send", own(n)?.1),
             M::Insert(n, k) => {
@@ -984,7 +1026,17 @@ impl Studio {
                 };
                 let place = say::count(s.inserts.len(), "insert");
                 let name = format!("{}{state}, {} of {place}", i.name, k + 1);
-                Card::new(Role::Button, name, r)
+                let mut c = Card::new(Role::Button, name, r);
+                // What its picture is about, if that is a number.
+                let which = i.pic.and_then(|p| self.strip_device(n.into(), p));
+                let seen = which.and_then(|w| self.mixer.pool.find(w));
+                let told = |s: &&device::pool::Seen| {
+                    i.on && device::pool::reports(s.shown.module.kind).is_some()
+                };
+                if let Some(s) = seen.filter(told) {
+                    c.value = format!("{:.1} decibels turned down", s.cut());
+                }
+                c
             }
             M::Power(n, k) => {
                 let (s, r) = own(n)?;
@@ -1003,7 +1055,8 @@ impl Studio {
                 let (s, r) = own(n)?;
                 let what = match s.lane {
                     mixer::Lane::Stem(_) => "Strips of this stem type",
-                    _ => "Fold this folder",
+                    mixer::Lane::Folder(..) => "Fold this folder",
+                    _ => "Layers or pads of this instrument",
                 };
                 let mut c = Card::new(Role::Button, what, r);
                 c.folded = s.folded;
@@ -1021,6 +1074,47 @@ impl Studio {
                 Card::new(Role::Toggle, "One strip for each stem type", master())
                     .on(self.mixer.stems.on)
             }
+            M::Auto(n, piece) => {
+                let room = own(n)?.1;
+                let owner = self.strip_owner(n as usize)?;
+                let mode = self.strand_own_mode(owner);
+                match piece {
+                    strips::Piece::Mode => {
+                        let mut c = Card::new(Role::Spin, "Write mode", room);
+                        c.value = if mode == 0 { "Off" } else { envelope::MODES[mode] }.into();
+                        c.steps = true;
+                        c
+                    }
+                    strips::Piece::Read => {
+                        let on = !self.now.session.shelf(owner).deaf;
+                        Card::new(Role::Toggle, "Follow automation", room).on(on)
+                    }
+                    strips::Piece::Back => {
+                        Card::new(Role::Button, "Hand back to automation", room)
+                    }
+                }
+            }
+            M::View(part) => {
+                use strips::View as W;
+                let rooms = vec![room("mixer", Role::Panel, "Mixer")];
+                let list = self.strips_list();
+                if let Some((_, name, on)) = list.into_iter().find(|x| x.0 == part) {
+                    return Some(Card::new(Role::Toggle, name, rooms).on(on));
+                }
+                match part {
+                    W::Menu => {
+                        let mut c = Card::new(Role::Button, "What the mixer shows", rooms);
+                        c.folded = Some(!self.mixer.own.menu);
+                        c
+                    }
+                    W::Row(of) => {
+                        let on = of.is(&self.mixer.own.row.0);
+                        let name = format!("Lanes: {}", of.name());
+                        Card::new(Role::Toggle, name, rooms).on(on)
+                    }
+                    _ => return None,
+                }
+            }
             M::Bar => return None,
         })
     }
@@ -1036,6 +1130,9 @@ impl Studio {
         };
         Some(match part {
             G::Cell(i, j) => {
+                if self.sweep_at(i, j).is_some() {
+                    return self.rail_card(v, part);
+                }
                 let name = self.track_name(i);
                 let list = room(format!("slots {i}"), Role::List, format!("Slots of {name}"));
                 let own = self.slot_name(i, j);
@@ -1052,7 +1149,9 @@ impl Studio {
                 };
                 let here = (self.now.track, self.live.slot) == (i, j) && !self.live.head;
                 let name = say::list([text.as_str(), state.as_str()]);
-                Card::new(Role::ListItem, name, vec![self.page_room(), list]).chosen(here)
+                let mut card = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+                card.about = self.live.read_out(i, j).unwrap_or_default();
+                card.chosen(here)
             }
             G::Play(i, j) => {
                 let name = format!("Launch scene {} here", j + 1);
@@ -1063,9 +1162,11 @@ impl Studio {
                 let own = self.now.session.scene(j).name;
                 let text = format!("Scene {}", j + 1);
                 let name = say::list([text.as_str(), &own]);
-                let whole = self.live.head && self.live.folder.is_none();
-                let here = whole && self.live.slot == j;
-                Card::new(Role::ListItem, name, vec![self.page_room(), list]).chosen(here)
+                let here = self.live.whole() && self.live.slot == j;
+                let mut card = Card::new(Role::ListItem, name, vec![self.page_room(), list]);
+                let all = launch::groups::numbers(&self.now.session, None);
+                card.about = self.live.read_first(all, j).unwrap_or_default();
+                card.chosen(here)
             }
             G::Label(i) => Card::new(Role::Button, "Select this track", head(i)),
             G::Arm(i) => Card::new(Role::Toggle, "Arm", head(i)).on(self.live.armed(i)),
@@ -1095,7 +1196,34 @@ impl Studio {
             G::Group(..) | G::GroupLabel(_) | G::GroupFold(_) | G::GroupStop(_) | G::GroupBack(_) => {
                 self.group_card(v, part)?
             }
-            G::Area | G::Across | G::Down => return None,
+            G::Rail(..) | G::RailLabel(_) | G::RailStop(_) | G::RailBack(_) => {
+                self.rail_card(v, part)?
+            }
+            G::Comp(part) => {
+                let (takes::Part::Take(i, j, k) | takes::Part::Alone(i, j, k) | takes::Part::Mark(i, j, k)) = part
+                else {
+                    return None;
+                };
+                let t = self.now.session.tracks.get(i)?.lane.slot(j)?.takes.as_ref()?;
+                let list = room(format!("slot takes {i} {j}"), Role::List, "Takes of the slot");
+                match part {
+                    takes::Part::Mark(..) => {
+                        mark_card(t, k, vec![self.page_room(), beside(t, k)?])?
+                    }
+                    takes::Part::Alone(..) => {
+                        let on = self.live.lanes.alone == Some((i, j, k));
+                        let name = format!("Hear take {} alone", k + 1);
+                        Card::new(Role::Toggle, name, vec![self.page_room(), beside(t, k)?]).on(on)
+                    }
+                    _ => {
+                        let l = &self.live.lanes;
+                        let name = things::take_name(l, t, k);
+                        let rooms = vec![self.page_room(), list];
+                        Card::new(Role::ListItem, name, rooms).chosen(l.focus && l.take == k)
+                    }
+                }
+            }
+            G::Area | G::Lanes | G::Across | G::Down => return None,
         })
     }
     fn sway_card_of(&self, v: &View<'_>, a: Action, part: modulation::Part) -> Option<Card> {
@@ -1211,7 +1339,8 @@ impl Studio {
                     C::Mode => envelope::MODES[p.mode].to_string(),
                     C::Learn => p.learn.clone(),
                     C::Kind => p.kind.map_or(String::new(), |k| k.name().into()),
-                    C::Add | C::Remove | C::Scale | C::Flatten | C::Graph => String::new(),
+                    C::Range => p.random.clone(),
+                    C::Add | C::Remove | C::Scale | C::Flatten | C::Dice | C::Graph => String::new(),
                 };
                 let lowers = row.is_some_and(|r| r.turns());
                 let rooms = self.group("Automation curve");
@@ -1273,11 +1402,15 @@ impl Studio {
                     let here = self.arrange.lanes_of.focus && self.arrange.lanes_of.take == k;
                     Card::new(Role::ListItem, t.name.clone(), vec![list]).chosen(here)
                 }
+                takes::Part::Mark(i, j, k) => {
+                    let t = s.tracks.get(i)?.lane.clips.get(j)?.takes.as_ref()?;
+                    mark_card(t, k, vec![beside(t, k)?])?
+                }
                 takes::Part::Alone(i, j, k) => {
-                    let list = room(format!("takes {i} {j}"), Role::List, "Takes");
+                    let t = s.tracks.get(i)?.lane.clips.get(j)?.takes.as_ref()?;
                     let on = self.arrange.lanes_of.alone == Some((i, j, k));
                     let name = format!("Hear take {} alone", k + 1);
-                    Card::new(Role::Toggle, name, vec![list]).on(on)
+                    Card::new(Role::Toggle, name, vec![beside(t, k)?]).on(on)
                 }
             },
             A::Strand(p) => self.strand_card(p, said())?,
@@ -1316,6 +1449,11 @@ impl Studio {
             P::Kind(n) => own("Kind of curve", lane(n)?),
             P::Into(n) => own("Let the control write into this curve", lane(n)?),
             P::Blocks(n) => own("Automation clips", lane(n)?),
+            P::Rule(n) => {
+                let p = &l.seen.get(n as usize)?.place;
+                let rule = self.strand_rule_name(p.owner, &p.param).0;
+                own(&format!("When clips move: {rule}"), lane(n)?)
+            }
             P::Tool(t) => {
                 let rooms = vec![room("lane tools", Role::Panel, "Lane tools")];
                 own(t.name(), rooms).on(self.strand_hand_tool() == t)
@@ -1359,6 +1497,22 @@ fn help_key(k: help::Key) -> Option<&'static str> {
         | K::Last
         | K::Fold(_) => return None,
     })
+}
+
+/// Where the marks and the key of a take are, so that its lane is one item of
+/// the list and not three.
+fn beside(t: &session::takes::Takes, k: usize) -> Option<Room> {
+    let name = format!("Controls of {}", t.takes.get(k)?.name);
+    Some(room(format!("take head {k}"), Role::Panel, name))
+}
+/// The marks of a take, as a value that goes up and down.
+fn mark_card(t: &session::takes::Takes, k: usize, rooms: Vec<Room>) -> Option<Card> {
+    let take = t.takes.get(k)?;
+    let text = looper::rounds::marks_text(take.mark);
+    let mut c = Card::new(Role::Spin, format!("Marks of {}", take.name), rooms);
+    c = c.value(&text);
+    c.steps = true;
+    Some(c)
 }
 
 #[cfg(test)]

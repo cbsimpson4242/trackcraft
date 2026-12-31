@@ -455,6 +455,12 @@ pub(super) fn beside_panel(v: &View<'_>, w: f32) -> (f32, f32) {
         (_, false) => (wide, w - wide),
     }
 }
+/// Where a panel at the right begins, over work that ends at `end`.
+pub(super) fn begins(v: &View<'_>, end: f32) -> Option<f32> {
+    let open = v.desk.help.panel.as_ref().is_some_and(|p| p.right);
+    let w = end + v.studio.browser_side();
+    open.then(|| (end - width(v, w)).max(0.))
+}
 fn panel(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let g = &v.desk.help;
     let Some(p) = &g.panel else { return };
@@ -764,7 +770,10 @@ fn hint(d: &mut Draw<'_>, v: &View<'_>, w: f32, h: f32) {
     let title = match &help {
         Some(h) => h.title.clone(),
         // A knob is called what its curve is called.
-        None => v.studio.name_of(a).unwrap_or_else(|| spoken(v, a)),
+        None => {
+            let about = || hands::use_of(v, a).map_or_else(|| spoken(v, a), Into::into);
+            v.studio.name_of(a).unwrap_or_else(about)
+        }
     };
     if title.is_empty() {
         return;

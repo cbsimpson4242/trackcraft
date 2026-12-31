@@ -60,6 +60,9 @@ pub struct Pattern {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drawn {
     pub points: Vec<(f64, f32, Shape)>,
+    /// Which of them have a random range, by place in the list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dice: Vec<(u32, automation::Dice)>,
     /// How long it was, in beats.
     #[serde(default)]
     pub beats: f64,
@@ -307,7 +310,8 @@ impl TrackSound {
         };
         lane.routing.id = 0;
         let r = &lane.routing;
-        let mut used: Vec<u16> = r.sends.iter().map(|x| x.bus).collect();
+        let sends = lane.lanes().into_iter().flat_map(|l| &l.routing.sends);
+        let mut used: Vec<u16> = sends.map(|x| x.bus).collect();
         used.extend(match r.output {
             Output::Bus(id) => Some(id),
             _ => None,
@@ -399,7 +403,9 @@ impl Drawn {
         automation::cut(&mut all, to);
         all.retain(|p| (from..=to).contains(&p.at));
         let share = |at: u64| (at - from) as f64 / (to - from) as f64;
+        let random = all.iter().enumerate().filter(|(_, p)| p.dice.some());
         Ok(Self {
+            dice: random.map(|(i, p)| (i as u32, p.dice)).collect(),
             points: all
                 .iter()
                 .map(|p| (share(p.at), p.value, p.shape))
@@ -413,6 +419,11 @@ impl Drawn {
         let place = |x: f64| from + (x * len).round() as u64;
         let all = self.points.iter();
         let mut out: Vec<Point> = all.map(|(x, v, s)| Point::new(place(*x), *v, *s)).collect();
+        for (i, dice) in &self.dice {
+            if let Some(p) = out.get_mut(*i as usize) {
+                p.dice = *dice;
+            }
+        }
         out.sort_by_key(|p| p.at);
         out.dedup_by_key(|p| p.at);
         out
@@ -421,6 +432,7 @@ impl Drawn {
         let p = &self.points;
         !p.is_empty()
             && p.len() <= 1 << 16
+            && self.dice.iter().all(|d| (d.0 as usize) < p.len() && d.1.valid())
             && p.windows(2).all(|w| w[0].0 < w[1].0)
             && p.iter().all(|(x, v, shape)| {
                 (0. ..=1.).contains(x)

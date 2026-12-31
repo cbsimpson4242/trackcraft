@@ -20,6 +20,8 @@ pub struct Clips {
     pub len: u64,
     /// The curves above each of them, in the same order, if they go along.
     pub along: Vec<super::lanes::Bundle>,
+    /// The lanes of folders over blocks that are here whole.
+    pub blocks: Vec<super::lanes::groups::Lifted>,
 }
 /// Whole tracks, with their folders and what they are routed to.
 #[derive(Clone)]
@@ -58,7 +60,7 @@ pub(super) fn equal(a: &Media, b: &Media, from: u64, len: u64) -> bool {
 
 /// Let the address of a send follow its bus. False if there is none.
 fn follow_bus(param: &mut Param, bus: impl Fn(u16) -> Option<u16>) -> bool {
-    if let Param::Send(x) = param.base_mut() {
+    if let Some(x) = param.sends_to_mut() {
         match bus(*x) {
             Some(new) => *x = new,
             None => return false,
@@ -97,6 +99,11 @@ impl Session {
         let mut sorted = clips.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
+        sorted.retain(|&(i, j)| {
+            let clip = self.tracks[i].lane.clips.get(j);
+            clip.is_some_and(|c| !c.is_blank())
+        });
+        let blocks = self.lift_blocks(&sorted, from);
         let first = sorted.first().map_or(0, |c| c.0);
         let mut lanes: Vec<(usize, Track, Vec<Clip>)> = vec![];
         let mut along = vec![];
@@ -106,10 +113,10 @@ impl Session {
                 continue;
             };
             let mut c = c.clone();
-            if self.strands.follow {
+            if self.any_along() {
                 // As long as it is heard, of which there is always some.
                 let end = self.heard_end(i, j).max(c.start + 1);
-                along.push(self.bundle(i, (c.start, end)));
+                along.push(self.bundle(Owner::Track(i), (c.start, end)));
             }
             c.start -= from;
             match lanes.last_mut().filter(|l| l.0 == i - first) {
@@ -121,6 +128,7 @@ impl Session {
             lanes,
             len: to - from,
             along,
+            blocks,
         })
     }
     /// Put clips at a frame, on `track` and the ones below it, whatever those
@@ -179,9 +187,10 @@ impl Session {
                     if let Some(q) = &mut l.sequence {
                         q.fx.relisten(|_| 0);
                     }
+                    l.routing.sends.clear();
                     l.modulation.repoint(|_| None, |_| None);
                 });
-                t.lane.rename_carried(|p| !matches!(p, Param::Send(_)));
+                t.lane.rename_carried(|p| p.sends_to().is_none());
                 self.tracks.push(t);
                 to = self.tracks.len() - 1;
             }
@@ -196,9 +205,10 @@ impl Session {
                 out.push((to, lane.clips.len() - 1));
             }
         }
-        if self.strands.follow {
+        if self.strands.follow || clips.along.iter().any(|b| b.insists()) {
             self.unpack_clips(&out, &clips.along)?;
         }
+        self.lay_blocks(&clips.blocks, &out, at)?;
         self.settle_kinds();
         Ok(out)
     }
@@ -367,6 +377,8 @@ impl Session {
                 lose(x);
             }
             b.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
+            let swept = launcher::sweeps::lists(&mut b.sweeps);
+            swept.for_each(|all| all.retain_mut(|c| follow_bus(&mut c.param, bus)));
         }
         // Tracks that others listen to need an identity nobody has.
         let mut ids: Vec<(u16, u16)> = vec![];
@@ -432,16 +444,6 @@ impl Session {
                 Output::Master if !inside => outer,
                 o => o,
             };
-            r.sends.retain_mut(|s| match bus(s.bus) {
-                Some(x) => {
-                    s.bus = x;
-                    true
-                }
-                None => {
-                    lose(s.bus);
-                    false
-                }
-            });
             r.dynamics.key = match r.dynamics.key {
                 Key::Bus(x) => bus(x).map_or(Key::None, Key::Bus),
                 Key::Track(x) => match track(x) {
@@ -462,9 +464,27 @@ impl Session {
             // Patches and note effects listen to tracks, too.
             let there = |x| track(x).unwrap_or(if home { x } else { 0 });
             l.curves.retain_mut(|c| follow_bus(&mut c.param, bus));
+            let swept = launcher::sweeps::lists(&mut l.sweeps);
+            swept.for_each(|all| all.retain_mut(|c| follow_bus(&mut c.param, bus)));
             l.strands.rename(|p| follow_bus(p, bus));
             l.rename_carried(|p| follow_bus(p, bus));
             l.lanes_mut(&mut |l| {
+                // Layers of an instrument have sends as well. Several old buses
+                // may have led to one of the same name.
+                let mut seen = vec![];
+                l.routing.sends.retain_mut(|s| match bus(s.bus) {
+                    Some(x) => {
+                        s.bus = x;
+                        !seen.contains(&x) && {
+                            seen.push(x);
+                            true
+                        }
+                    }
+                    None => {
+                        lose(s.bus);
+                        false
+                    }
+                });
                 l.modular.relisten(there);
                 if let Some(q) = &mut l.sequence {
                     q.fx.relisten(there);
@@ -475,16 +495,6 @@ impl Session {
                 l.modulation.repoint(bus, heard);
             });
             fresh.push(t);
-        }
-        // Several old buses may have led to one of the same name.
-        for t in &mut fresh {
-            let sends = &mut t.lane.routing.sends;
-            let mut seen = vec![];
-            sends.retain(|s| {
-                let new = !seen.contains(&s.bus);
-                seen.push(s.bus);
-                new
-            });
         }
         self.tracks.splice(at..at, fresh);
         self.settle_folders();

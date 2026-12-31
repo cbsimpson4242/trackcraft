@@ -500,6 +500,7 @@ impl Studio {
         a.heights = a
             .strands
             .arrange(s, &a.rows, self.tempo.height(), &a.own, &a.heights);
+        self.row_cells();
         self.first = self.first.min(self.arrange.last());
     }
     pub(super) fn last_row(&self) -> usize {
@@ -622,7 +623,7 @@ impl Studio {
         curves.retain_mut(|c| match &mut c.0 {
             Owner::Track(i) => track(*i).map(|k| *i = k).is_some(),
             Owner::Bus(id) => *id == 0 || s.routing.index(*id).is_some(),
-            Owner::Clip(..) => false,
+            Owner::Clip(..) | Owner::Slot(..) => false,
         });
         if !still {
             let to: Vec<_> = (0..old.tracks.len()).map(track).collect();
@@ -1431,6 +1432,7 @@ impl Studio {
                                 lanes: vec![(0, one, vec![])],
                                 len: 0,
                                 along: vec![],
+                                blocks: vec![],
                             };
                             s.drop_clips(&empty, 0, usize::MAX)?;
                             *i = s.tracks.len() - 1;
@@ -1809,10 +1811,10 @@ impl Studio {
         if let Part::Block(row, n) = part {
             return self.block_press(row, n, x, y);
         }
-        self.arrange.focus = true;
         if let Part::Strand(p) = part {
             return self.strand_press(p, x, y);
         }
+        self.arrange.focus = true;
         self.arrange.strands.focus = false;
         if let Part::Takes(p) = part {
             return self.lanes_press(p, x);

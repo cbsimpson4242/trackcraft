@@ -5,6 +5,7 @@
 use super::{curve::Envelope, *};
 use crate::{
     audio::automation::{self as auto, Owner, Param},
+    session::lanes::rules::Rule,
     studio::{
         arrange::Part as Spot,
         strands::{
@@ -37,8 +38,17 @@ pub(super) fn describe(part: Part) -> &'static str {
         Part::Do(Do::Reverse) => "Turn the marked time or the selected points around",
         Part::Do(Do::Mirror) => "Turn values upside down",
         Part::Do(Do::Thin) => "Remove points that hardly matter",
+        Part::Do(Do::Range) => {
+            "How far the selected points may land from their values, anew each time. Right-click makes it less"
+        }
+        Part::Do(Do::Dice) => "Other places for the points inside their random ranges",
         Part::Do(Do::Again) => "Repeat the marked time after itself, right-click asks how often",
-        Part::Do(Do::Follow) => "Take curves along when clips are moved, copied, split or deleted",
+        Part::Do(Do::Follow) => {
+            "Take the curves of lanes without a rule of their own along when clips are moved, copied, split or deleted"
+        }
+        Part::Rule(_) | Part::Do(Do::Rule) => {
+            "What this lane does when clips or time are moved: as the project has it, follow, stay or locked. Right-click goes back"
+        }
         Part::Name(_) => {
             "Click gives this lane the keys, drag moves it among the others, double-click folds it, right-click changes its height"
         }
@@ -87,6 +97,7 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
         | Part::Device(n)
         | Part::Kind(n)
         | Part::Into(n)
+        | Part::Rule(n)
         | Part::Blocks(n) => {
             let Some(s) = l.seen.get(usize::from(n)) else {
                 return String::new();
@@ -100,14 +111,15 @@ pub(super) fn spoken(v: &View<'_>, part: Part) -> String {
         _ => about.into(),
     }
 }
-fn action(p: Part) -> Action {
+pub(super) fn action(p: Part) -> Action {
     Action::Arrange(Spot::Strand(p))
 }
 /// Colour of the curves of an owner.
-fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
+pub(super) fn ink_of(v: &View<'_>, owner: Owner) -> u32 {
     let folder = |id: u16| v.session.folders.iter().position(|f| f.bus == id);
-    match owner {
+    match owner.host() {
         Owner::Track(i) | Owner::Clip(i, _) => hue(v, i),
+        Owner::Slot(..) => COOL_BLUE,
         Owner::PROJECT => COOL_BLUE,
         Owner::Bus(id) => folder(id)
             .map(|k| rows::folder_hue(v, k))
@@ -210,7 +222,8 @@ pub(super) fn below(
     let l = &v.arrange.strands;
     for (n, s) in l.seen.iter().enumerate() {
         let at = y + s.top;
-        let here = s.row == row && !s.place.cover && s.place.param != Param::Tempo;
+        let cell = s.place.cell;
+        let here = s.row == row && !s.place.cover && !cell && s.place.param != Param::Tempo;
         if here && at < bottom && at + s.h > edge {
             lane(d, v, axis, sections, (n, s), at);
         }
@@ -218,7 +231,7 @@ pub(super) fn below(
     for b in l.bars.iter().filter(|b| b.row == row) {
         // The bar stays for as long as one of its lanes is in view.
         let mine = l.seen.iter().rev();
-        let mine = mine.filter(|s| s.row == row && !s.place.cover);
+        let mine = mine.filter(|s| s.row == row && !s.place.cover && !s.place.cell);
         let last = { mine }.find(|s| s.place.owner == b.owner);
         let end = last.map_or(b.top + STRIP_H, |s| s.top + s.h);
         let at = (y + b.top).max(edge.min(y + end - STRIP_H));
@@ -233,7 +246,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
     let shelf = v.session.shelf(owner);
     let x = axis.x - HEAD;
     let a = action(Part::Bar(owner));
-    let ours = l.at.as_ref().is_some_and(|p| p.owner == owner);
+    let ours = l.at.as_ref().is_some_and(|p| p.owner == owner && !p.cell);
     let base = mix(BAR_LOW, LIFT, heat(v, a) * 0.05);
     d.rect(x, y, HEAD + axis.w, STRIP_H - 1., 0., base);
     d.rect(x, y + STRIP_H - 1., HEAD + axis.w, 1., 0., INK);
@@ -267,7 +280,7 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         press(d, v, Part::Back(owner), at, ky, 36., "Back", true, AMBER);
     }
     let end = axis.x + axis.w - 6.;
-    let mut at = axis.x + 8.;
+    let at = axis.x + 8.;
     if !ours {
         let n = shelf
             .shown()
@@ -290,6 +303,12 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
         d.text(at, y + 10.5, 10., &text, DIM);
         return;
     }
+    tools(d, v, owner, (at, end, ky));
+}
+/// What can be done to the lane with the focus, in a bar from `at` to `end`.
+pub(super) fn tools(d: &mut Draw<'_>, v: &View<'_>, owner: Owner, (at, end, ky): (f32, f32, f32)) {
+    let l = &v.arrange.strands;
+    let mut at = at;
     let room = end - at;
     // A key takes the room of its word, for as long as there is some.
     let mut put = |d: &mut Draw<'_>, p: Part, label: &str, lit: bool| {
@@ -312,6 +331,10 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
     }
     let follow = v.session.strands.follow;
     put(d, Part::Do(Do::Follow), "With clips", follow);
+    if let Some(p) = l.at.as_ref().filter(|p| p.param != Param::Tempo) {
+        let (name, own) = v.studio.strand_rule_name(p.owner, &p.param);
+        put(d, Part::Do(Do::Rule), name, own);
+    }
     let mut what: Vec<(Do, String)> = vec![];
     match hand {
         Tool::Point => {
@@ -319,6 +342,8 @@ fn bar(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, owner: Owner, y: f32) {
             let way = place.map(|p| v.studio.strand_way_name(p));
             what.push((Do::Way, way.unwrap_or("Straight").into()));
             what.push((Do::Thin, "Thin".into()));
+            what.push((Do::Range, "Random".into()));
+            what.push((Do::Dice, "New dice".into()));
         }
         Tool::Range => {
             what.push((
@@ -369,8 +394,29 @@ fn lane(
 ) {
     name(d, v, (n, s), axis.x - HEAD, y);
     let h = s.h - 1.;
-    d.rect(axis.x, y, axis.w, h, 0., mix(WELL, INK, 0.3));
     d.rect(axis.x, y + h, axis.w, 1., 0., INK);
+    ground(d, v, axis, sections, (n, s), (y, h));
+}
+/// The same below a strip of the mixer, which has its name above it.
+pub(super) fn field(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    sections: &[Section],
+    (n, s): (usize, &Seen),
+    y: f32,
+) {
+    ground(d, v, axis, sections, (n, s), (y, s.h));
+}
+fn ground(
+    d: &mut Draw<'_>,
+    v: &View<'_>,
+    axis: &Axis,
+    sections: &[Section],
+    (n, s): (usize, &Seen),
+    (y, h): (f32, f32),
+) {
+    d.rect(axis.x, y, axis.w, h, 0., mix(WELL, INK, 0.3));
     d.clip(axis.x, y, axis.w, h);
     // The clips behind it, for what happens when.
     if let Owner::Track(i) = s.place.owner {
@@ -475,6 +521,7 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     d.rect(ax - 4., ay - 3., ux, 6., 0., MID);
     d.rect(ax + 4., ay - 3., ux, 6., 0., MID);
     let off = shelf.off.contains(param);
+    let own_rule = shelf.rule(param).is_some();
     let (w, word) = match (held, off) {
         (true, _) => (32., "Back"),
         (_, true) => (24., "Off"),
@@ -500,6 +547,8 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
         for x in [at - 5., at + 1.] {
             d.rect(x, q - 2.5, 4., 5., 1., ink);
         }
+        let at = small(d, Part::Rule(id), 16., own_rule, LIT);
+        rule_mark(d, at, q, v.session.clip_rule(owner, param), if own_rule { HOT } else { MID });
         if v.studio.strand_several(owner, param) {
             let on = v.studio.strand_written(owner, param);
             let at = small(d, Part::Into(id), 14., false, LIT);
@@ -530,6 +579,28 @@ fn name(d: &mut Draw<'_>, v: &View<'_>, (n, s): (usize, &Seen), x: f32, y: f32) 
     // For fingers with all the room below the keys.
     let above = crate::touch::room::or(3., (y + h - ky - kh - 2.).clamp(3., 10.));
     d.hit(edge, x, y + h - above, HEAD, above + 2.);
+}
+/// The sign of what a lane does when clips move: an arrow, a pin or a lock.
+fn rule_mark(d: &mut Draw<'_>, x: f32, y: f32, rule: Rule, ink: u32) {
+    let (x, y) = (d.px(x), d.py(y));
+    let (ux, uy) = d.unit();
+    match rule {
+        Rule::Follows => {
+            d.rect(x - 4., y, 7., uy, 0., ink);
+            d.poly(&[(x + 1., y - 3.), (x + 4.5, y + uy / 2.), (x + 1., y + 3. + uy)], ink);
+        }
+        Rule::Stays => {
+            d.rect(x - 3., y - 4., 6. + ux, uy, 0., ink);
+            d.rect(x, y - 4., ux, 8., 0., ink);
+            d.rect(x - 3., y + 4., 6. + ux, uy, 0., ink);
+        }
+        Rule::Locked => {
+            d.rect(x - 4., y - 0.5, 8., 5., 1., ink);
+            d.rect(x - 2.5, y - 4., 5., ux, 0., ink);
+            d.rect(x - 2.5, y - 4., ux, 4., 0., ink);
+            d.rect(x + 2.5 - ux, y - 4., ux, 4., 0., ink);
+        }
+    }
 }
 /// The curve over the clips of a row.
 pub(super) fn cover(
@@ -634,12 +705,19 @@ fn curve_in(
         }
     }
     if s.folded {
+        curve::band(d, &e, axis, ink, 0.26);
         let (line, wide) = d.level(line, 1.2);
         d.path(&line, wide, ink);
         return;
     }
+    let chosen = v.arrange.strands.times(owner, param);
+    match v.studio.blocky(&s.place) {
+        true => drop(curve::band(d, &e, axis, ink, 0.26)),
+        false => curve::ranges(d, &e, axis, chosen, ink),
+    }
     d.rimmed(line, 1.8, 1.1, ink);
-    if !on_air && !points.is_empty() {
+    let by_slot = v.live.covered_by(owner, param).is_some();
+    if by_slot || !on_air && !points.is_empty() {
         // Where the setting really is.
         let here = e.at(v.studio.strand_now(owner, param));
         let mut x = axis.x;
@@ -652,7 +730,6 @@ fn curve_in(
         let ink = mix(ink, LIFT, 0.35);
         own_curves(d, v, axis, &e, (i, param), (y, s.h), ink);
     }
-    let chosen = v.arrange.strands.times(owner, param);
     if !v.studio.blocky(&s.place) {
         handles(d, axis, &e, chosen, ink);
         frame(d, v, axis, &e, (n, s), y);
@@ -706,7 +783,9 @@ fn own_curves(
         }
         match &all.points {
             Some(points) => {
-                let line = Envelope { points, ..*e }.trace(&part, d.sx);
+                let own = Envelope { points, ..*e };
+                curve::band(d, &own, &part, ink, 0.26);
+                let line = own.trace(&part, d.sx);
                 d.rimmed(line, 1.5, 1., ink);
             }
             None => {
@@ -859,20 +938,29 @@ pub(super) fn working(
         d.circle(x, py, 2.5, TEXT);
     }
     let text = v.studio.strand_value(owner, param, value);
-    let text = format!("{text}   {}", bars(v, at));
+    let mut text = format!("{text}   {}", bars(v, at));
+    // A lane below a strip may have no room for the place in time.
+    if s.place.cell && d.measure(&text, 10.) + 14. > axis.w {
+        text = v.studio.strand_value(owner, param, value);
+    }
     let w = d.measure(&text, 10.) + 12.;
     let x = match x + 12. + w > axis.x + axis.w {
         true => x - 12. - w,
         false => x + 12.,
     };
-    let ty = (py - 20.).clamp(y + 1., (y + s.h - 17.).max(y + 1.));
+    // Nor for any of it beside the pointer. Then it is above or below.
+    let tight = x < axis.x;
+    let x = x.max(axis.x + 1.);
+    let up = if tight && py - 20. < y + 1. { py + 8. } else { py - 20. };
+    let ty = up.clamp(y + 1., (y + s.h - 17.).max(y + 1.));
     d.bezel(x, ty, w, 15., 3., EDGE, PANEL);
     d.text(x + 6., ty + 7.5, 10., &text, TEXT);
 }
 /// The frame around points, and the place of a lane that is being moved.
 pub(super) fn over(d: &mut Draw<'_>, v: &View<'_>, axis: &Axis, tops: impl Fn(usize) -> f32) {
     let l = &v.arrange.strands;
-    if let Some((a, b)) = l.band() {
+    let ours = l.at.as_ref().is_some_and(|p| !p.cell);
+    if let Some((a, b)) = l.band().filter(|_| ours) {
         let (x, r) = (axis.at(a.0).max(axis.x), axis.at(b.0).min(axis.x + axis.w));
         if r > x {
             d.wash(x, a.1, r - x, b.1 - a.1, LIFT, 22);

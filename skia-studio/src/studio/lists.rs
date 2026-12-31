@@ -2,6 +2,7 @@
 //! Lists that open like the command palette and are searched the same way:
 //! undo history, recent projects, templates, snapshots, tracks and markers.
 use super::*;
+use crate::studio::clips::patterns::Aim;
 use crate::studio::palette::{Entry, Pick};
 use session::folders::Row;
 
@@ -21,6 +22,8 @@ pub enum Scope {
     KeyHere,
     /// Tracks whose notes lie behind those of the piano roll.
     Ghosts,
+    /// Tracks whose sound can lie there.
+    Behind,
     /// Devices and containers that can be put into a chain.
     Devices,
     /// Where a panel can go, and the display profiles.
@@ -45,6 +48,8 @@ pub enum Scope {
     /// Every command, for the bar of pinned ones, and what one button can do.
     Pins,
     PinMenu,
+    /// What clips play, for one or more of them.
+    Patterns(Aim),
 }
 impl Scope {
     /// Shown in the empty search field.
@@ -63,6 +68,7 @@ impl Scope {
             Self::Panels => "Windows   •   Enter moves the panel with the keys",
             Self::Displays => "Display profiles   •   Enter shows one",
             Self::Ghosts => "Tracks behind the notes   •   Enter shows or hides one",
+            Self::Behind => "Sound behind the notes   •   Enter shows that of a track",
             Self::PluginMenu => "Menu   •   Enter does what it says",
             Self::PluginPrograms => "Programs of the plug-in   •   Enter chooses one",
             Self::PluginPresets => "Presets of the plug-in   •   Enter loads one",
@@ -72,6 +78,7 @@ impl Scope {
             Self::Remotes => "Remote pages by name or tag   •   Enter puts the knobs on one",
             Self::RemoteSettings => "Settings for this knob   •   Enter puts it on one",
             Self::PluginFolders => "Folders with plug-ins   •   Enter takes one off the list",
+            Self::Patterns(_) => "Patterns of the project   •   Enter puts one into the clip",
             Self::Curves => "Automation clips in the library   •   Enter puts one at the playhead",
             Self::KeySets => "Sets of shortcuts   •   Enter uses one",
             Self::Pins => "Pin a command   •   Enter puts one on the bar or takes it off",
@@ -84,6 +91,7 @@ impl Scope {
             Self::Templates => "Save a project as a template first",
             Self::Versions => "Snapshots appear while there are unsaved changes",
             Self::Flags => "Add a marker at the playhead first",
+            Self::Patterns(_) => "A pattern is there as soon as a clip has notes or audio",
             _ => "Try fewer letters, or part of another word",
         }
     }
@@ -203,7 +211,10 @@ impl Studio {
                     .map(line)
                     .collect()
             }
-            Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entries(scope, why),
+            Scope::Keys | Scope::KeyHere | Scope::Ghosts | Scope::Behind => {
+                self.note_entries(scope, why)
+            }
+            Scope::Patterns(to) => self.pattern_entries(to),
             Scope::Devices => self.nest_entries(why),
             Scope::KeySets => self.keysets_entries(),
             Scope::Pins | Scope::PinMenu => self.pins_entries(scope),
@@ -229,6 +240,7 @@ impl Studio {
                 here.unwrap_or(0)
             }
             Scope::Keys | Scope::KeyHere => self.note_entry_start(),
+            Scope::Patterns(to) => self.pattern_start(to),
             Scope::Devices => self.nest_start(),
             Scope::Displays => self.window_entry_start(),
             Scope::KeySets => self.keysets_start(),
@@ -285,7 +297,10 @@ impl Studio {
                 self.flag_go(&f)
             }
             Scope::Curves => self.blocks_load(name),
-            Scope::Keys | Scope::KeyHere | Scope::Ghosts => self.note_entry_run(scope, n),
+            Scope::Keys | Scope::KeyHere | Scope::Ghosts | Scope::Behind => {
+                self.note_entry_run(scope, n)
+            }
+            Scope::Patterns(to) => self.pattern_run(to, n, name),
             Scope::Devices => self.nest_run(n),
             Scope::KeySets => self.keysets_run(n, name),
             Scope::Pins | Scope::PinMenu => self.pins_picked(scope, n),

@@ -36,6 +36,7 @@ mod adopt;
 mod carry;
 mod edit;
 mod laid;
+mod patterns;
 mod room;
 mod rounds;
 pub use carry::Carry;
@@ -43,6 +44,7 @@ pub use edit::*;
 pub(super) use laid::apart;
 #[cfg(test)]
 pub use laid::Struck;
+pub use patterns::{Pattern, Spot};
 pub use room::OWN_BARS;
 pub(crate) use rounds::Cycle;
 

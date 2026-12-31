@@ -87,8 +87,23 @@ fn every_window_layout_has_sharp_edges_between_whole_scales() -> Result<()> {
 }
 
 pub type Way = fn(&mut Studio) -> Result<()>;
+const PAN: crate::audio::automation::Param = crate::audio::automation::Param::Balance;
+/// The mixer with curves that its strips follow, or do not.
+fn mixing(a: &mut Studio) -> Result<()> {
+    use crate::audio::automation::{self as auto, Owner, Param, Point, Shape};
+    let at = |t, v| Point::new(t, v, Shape::Linear);
+    let line = vec![at(0, 0.2), at(48_000, 0.2), at(96_000, 0.7), at(192_000, 0.7)];
+    for (i, p) in [(0, Param::Volume), (1, PAN), (1, Param::Volume)] {
+        auto::store(&mut a.now.session, Owner::Track(i), &p, line.clone())?;
+    }
+    a.strand_touch(Owner::Track(1), &Param::Volume);
+    run(a, "go.mixer")?;
+    a.arrange.focus = false;
+    a.layout.strips.lanes = 132;
+    Ok(())
+}
 /// What the pages and lists of later days have to show.
-pub const SHOWN: [(&str, Way); 38] = [
+pub const SHOWN: [(&str, Way); 48] = [
     ("pinned commands", |a| pinned(a, 4)),
     ("pinned commands in need of room", |a| {
         pinned(a, 30)?;
@@ -139,6 +154,23 @@ pub const SHOWN: [(&str, Way); 38] = [
         a.now.session.make_block(own, &p, (48_000, 96_000))?;
         a.strand_show(own, p)
     }),
+    ("takes of a slot", |a| {
+        a.slot_with_takes()?;
+        run(a, "launcher.takes")
+    }),
+    ("automation in slots", |a| {
+        a.slots_with_automation()?;
+        run(a, "go.launcher")
+    }),
+    ("automation of a slot", |a| {
+        a.slots_with_automation()?;
+        run(a, "go.launcher")?;
+        run(a, "launcher.automation")
+    }),
+    ("pal of patterns", |a| {
+        (a.now.track, a.now.clip) = (0, 0);
+        run(a, "clips.pattern")
+    }),
     ("keys", |a| run(a, "go.keys")),
     ("touch and pen", |a| run(a, "go.touch")),
     ("ring", |a| run(a, "touch.ring")),
@@ -148,6 +180,44 @@ pub const SHOWN: [(&str, Way); 38] = [
         let line = vec![at(0, 0.2), at(48_000, 0.2), at(96_000, 0.7), at(192_000, 0.7)];
         auto::store(&mut a.now.session, Owner::Track(0), &Param::Pan, line)?;
         a.strand_show(Owner::Track(0), Param::Pan)
+    }),
+    ("mixer lanes", |a| {
+        mixing(a)?;
+        a.strand_show(crate::audio::automation::Owner::Track(1), PAN)
+    }),
+    ("tall meters", |a| {
+        mixing(a)?;
+        run(a, "mixer.tall")?;
+        for (k, l) in a.mixer.tracks.iter_mut().enumerate() {
+            let level = 0.9 / (k + 1) as f32;
+            (l.top, l.clip) = (Some(level * 1.3), k == 0);
+        }
+        Ok(())
+    }),
+    ("pictures of devices", |a| {
+        mixing(a)?;
+        run(a, "mixer.pictures")
+    }),
+    ("layers unfolded", |a| {
+        mixing(a)?;
+        let i = 1;
+        let notes = session::sequence::Sequence::new(120, 1);
+        a.now.session.tracks[i].lane.sequence.get_or_insert(notes);
+        let (top, kind) = (Default::default(), crate::session::rig::Kind::Layers);
+        a.now.session.tracks[i].add_rig(top, kind, 0)?;
+        a.mixer_refresh();
+        let own = |s: &mixer::Strip| s.lane == mixer::Lane::Track(i);
+        let n = a.mixer.strips.iter().position(own).unwrap();
+        a.mixer_select(n)?;
+        run(a, "mixer.fold")
+    }),
+    ("remote controls on strips", |a| {
+        mixing(a)?;
+        run(a, "mixer.knobs")
+    }),
+    ("mixer list", |a| {
+        mixing(a)?;
+        run(a, "mixer.show")
     }),
     ("curve window", |a| drawn_curve(a)),
     ("pictures of curves", |a| {

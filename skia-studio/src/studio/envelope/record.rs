@@ -293,8 +293,14 @@ impl Studio {
             });
         }
         let missing = auto::points(&self.now.session, owner, &param).is_none();
-        if missing && auto::store(&mut self.now.session, owner, &param, vec![]).is_err() {
-            return;
+        if missing {
+            let rule = self.lane_new_rule(owner, &param);
+            if auto::store(&mut self.now.session, owner, &param, vec![]).is_err() {
+                return;
+            }
+            if rule.is_some() {
+                self.now.session.with_shelf(owner, |f| f.set_rule(&param, rule));
+            }
         }
         let original = auto::points(&self.now.session, owner, &param).unwrap_or_default();
         let before = blocks_in(&self.now.session, owner, &param);
@@ -650,6 +656,14 @@ impl Studio {
     }
 }
 
+/// What notes play by, but for the settings that have a lane.
+fn beside(s: &Session) -> (session::notefx::Play, bool) {
+    let play = session::notefx::Play {
+        groove: Default::default(),
+        ..s.play
+    };
+    (play, s.play.groove.on)
+}
 /// The only difference between two sessions, if that is one parameter.
 pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner, Param)> {
     if old.tracks.len() != new.tracks.len()
@@ -658,7 +672,7 @@ pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner
         || old.quantum != new.quantum
         || (old.master, old.bus_gain) != (new.master, new.bus_gain)
         || old.extra_groups != new.extra_groups
-        || old.play != new.play
+        || beside(old) != beside(new)
     {
         return None;
     }
@@ -668,7 +682,8 @@ pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner
         .map(|(i, _)| Owner::Track(i));
     let buses = old.routing.buses.iter().zip(&new.routing.buses);
     let buses = buses.filter(|(a, b)| a != b).map(|(a, _)| Owner::Bus(a.id));
-    let project = (&old.globals, &old.routing.master) != (&new.globals, &new.routing.master);
+    let project = (&old.globals, &old.routing.master) != (&new.globals, &new.routing.master)
+        || old.play != new.play;
     let mut owners = tracks.chain(buses).chain(project.then_some(Owner::PROJECT));
     let owner = owners.next()?;
     if owners.next().is_some() {
@@ -692,9 +707,12 @@ pub(in crate::studio) fn one_move(old: &Session, new: &Session) -> Option<(Owner
             a.lane == b.lane && (media || param.played())
         }
         Owner::PROJECT => {
-            trial.globals == new.globals && trial.routing.master == new.routing.master
+            trial.globals == new.globals
+                && trial.routing.master == new.routing.master
+                && trial.play == new.play
         }
         Owner::Bus(_) => trial.routing == new.routing,
+        Owner::Slot(..) => false,
     };
     same.then_some((owner, param))
 }

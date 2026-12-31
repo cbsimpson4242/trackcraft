@@ -380,17 +380,20 @@ arrangements! {
 }
 /// Every list. A new one does not compile until it is here, too.
 fn lists() -> Vec<Scope> {
+    use crate::studio::clips::patterns::Aim;
     use Scope::*;
     let all = vec![
         All, History, Recent, Templates, Versions, Tracks, Flags, Keys, KeyHere, Ghosts, Devices,
         Panels, Displays, PluginMenu, PluginPrograms, PluginPresets, PluginWords, Plugins,
         PluginTroubles, PluginFolders, Remotes, RemoteSettings, Curves, KeySets, Pins, PinMenu,
+        Behind, Patterns(Aim::Clips), Patterns(Aim::Slot), Patterns(Aim::Roll),
     ];
     let known = |s: &Scope| match s {
         All | History | Recent | Templates | Versions | Tracks | Flags | Keys | KeyHere => true,
         Ghosts | Devices | Panels | Displays | PluginMenu | PluginPrograms => true,
         PluginPresets | PluginWords | Plugins | PluginTroubles | PluginFolders => true,
         Remotes | RemoteSettings | Curves | KeySets | Pins | PinMenu => true,
+        Behind | Patterns(_) => true,
     };
     assert!(all.iter().all(known));
     all

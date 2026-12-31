@@ -26,6 +26,14 @@ pub(super) struct Hand {
     pub(super) c: Cursor,
     pub(super) far: bool,
 }
+/// What a script reads at a place of a running program.
+pub(in crate::studio) fn read_at(a: &mut Studio, path: &str) -> String {
+    let empty = Studio::from_session(Default::default(), "Test".into());
+    let mut hand = Hand::new(std::mem::replace(a, empty));
+    let text = hand.text(path);
+    *a = hand.a;
+    text
+}
 impl Hand {
     pub(super) fn new(a: Studio) -> Self {
         Self {
@@ -541,5 +549,48 @@ fn kinds_of_clips_are_within_reach() -> Result<()> {
     let wanted = h.a.now.session.tracks[0].lane.record.takes;
     assert_eq!(wanted, session::takes::Wanted::Both);
     assert_eq!(h.num("tracks.1.records"), 3.);
+    Ok(())
+}
+/// Layers and pads are counted from left to right with all of them unfolded.
+#[test]
+fn layers_and_pads_of_the_track_are_reached() -> Result<()> {
+    use crate::session::{rig::Kind as Rig, Lane};
+    let mut a = Studio::new(None)?;
+    let (top, own) = (crate::session::rig::Way::default(), 0);
+    let seq = a.now.session.tracks[own].sequence()?;
+    a.now.session.reinstrument(own, seq, vec![])?;
+    let t = &mut a.now.session.tracks[own];
+    t.add_rig(top, Rig::Layers, 0)?;
+    for name in ["Low", "High"] {
+        t.add_cell(top, None, Lane::cell(name.into()))?;
+    }
+    a.now.track = own;
+    a.rebuild()?;
+    let mut h = Hand::new(a);
+    let before = h.stored();
+    let steps = h.a.undo.len();
+    assert_eq!(h.num("layers.count"), 3.);
+    assert!(h.yes("layer.3.exists") && !h.yes("layer.4.exists"));
+    assert_eq!(h.text("layer.2.name"), "Low");
+    assert!(matches!(h.get("layer.4.mute"), Value::None));
+    assert!((h.num("layer.2.level") - 0.5).abs() < 1e-3);
+    // The same again changes nothing, and is no step.
+    for _ in 0..2 {
+        h.put("layer.2.mute", true);
+        h.put("layer.3.solo", true);
+        h.put("layer.1.active", false);
+    }
+    let cell = |h: &Hand, i: usize| h.a.now.session.tracks[0].lane.rig.as_ref().unwrap().cells[i].clone();
+    assert!(cell(&h, 1).lane.mute && cell(&h, 2).lane.solo && cell(&h, 0).off);
+    assert!(!h.a.now.session.tracks[0].lane.solo);
+    assert_eq!(h.a.undo.len(), steps + 3);
+    h.put("layer.2.level", 0.25);
+    h.put("layer.2.pan", 0.75);
+    let l = cell(&h, 1).lane;
+    assert!((l.volume - 0.5).abs() < 1e-3 && (l.pan - 0.5).abs() < 1e-3);
+    while h.a.undo.len() > steps {
+        h.act("history.undo", &[]);
+    }
+    assert!(h.stored() == before);
     Ok(())
 }

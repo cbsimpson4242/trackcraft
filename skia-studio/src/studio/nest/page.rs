@@ -319,9 +319,7 @@ impl Studio {
             Do::LayerOn => self.layer_change(way, layer.context(gone)?, "Switch layer", |c| {
                 c.on = !c.on;
             }),
-            Do::Solo => self.layer_change(way, layer.context(gone)?, "Solo layer", |c| {
-                c.lane.solo = !c.lane.solo;
-            }),
+            Do::Solo => self.solo_layer(way, layer.context(gone)?),
             Do::Pad => {
                 let id = layer.context(gone)?;
                 let used: Vec<u8> = r.cells.iter().filter_map(|c| c.pad).collect();
@@ -397,7 +395,7 @@ impl Studio {
         now.or_else(plain).unwrap_or(0.)
     }
     /// Whose devices the pages show. A bus has them as well.
-    pub(super) fn nest_owner(&self) -> Owner {
+    pub(in crate::studio) fn nest_owner(&self) -> Owner {
         match self.tab {
             Tab::Tools(6) => self.sound_owner(),
             _ => Owner::Track(self.now.track),
@@ -626,10 +624,12 @@ impl Studio {
                     let (way, Item::Cell(id)) = s.item else {
                         return Ok(());
                     };
-                    return self.layer_change(way, id, "Solo layer", |c| {
-                        c.lane.solo = !c.lane.solo;
-                    });
+                    return self.solo_layer(way, id);
                 };
+                if k == Knob::Solo && self.solo_ends() {
+                    let all: Vec<Param> = self.strips().into_iter().filter_map(|s| s.solo).collect();
+                    return self.solo_beside(&p, &all);
+                }
                 self.nest_step(p, 1, false)
             }
             Knob::Level | Knob::Pan => {

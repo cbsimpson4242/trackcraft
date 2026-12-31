@@ -20,6 +20,8 @@ pub(super) struct Waits {
     pub early: [Wait; 2],
     /// For what is taken ahead of the devices, which is that much earlier.
     pub raw: Wait,
+    /// The same for each signal that layers of its instrument send.
+    pub spouts: Vec<Wait>,
     /// Towards the output and each send.
     pub out: Wait,
     pub sends: Vec<Wait>,
@@ -59,6 +61,7 @@ impl Waits {
         let within = within.into_iter();
         let within = within.chain(self.sends.iter_mut().zip(&mut old.sends));
         let within = within.chain(self.ears.iter_mut().zip(&mut old.ears));
+        let within = within.chain(self.spouts.iter_mut().zip(&mut old.spouts));
         within.for_each(|(new, old)| f(new, old, 0));
         f(&mut self.stem, &mut old.stem, more);
         f(&mut self.cue, &mut old.cue, more);
@@ -137,6 +140,7 @@ impl Router {
                 s.raw = Some(Raw::new(s.rack.delay() + s.behind()));
                 n.waits.raw = Wait::new(n.waits.early[0].frames());
             }
+            s.open_spouts();
         }
         Ahead {
             blocks: vec![None; self.lead / BLOCK],
@@ -260,6 +264,7 @@ impl Router {
             n.waits = Waits {
                 early: [Wait::new(early), Wait::new(early)],
                 raw: Wait::default(),
+                spouts: n.spouts.iter().map(|_| Wait::new(early)).collect(),
                 out: Wait::new(to),
                 sends,
                 key: Wait::new(own - late),
@@ -334,8 +339,7 @@ impl Node {
         if open {
             let tap = match (s, early) {
                 (0, _) => n.given(),
-                (_, true) => &n.pre,
-                _ => &n.post,
+                (s, early) => n.tap(s - 1, early),
             };
             buf.copy_from_slice(&tap[..buf.len()]);
         } else {

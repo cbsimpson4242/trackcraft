@@ -125,7 +125,10 @@ impl Ways {
         let mut whole = vec![true; tracks];
         for (k, b) in buses.iter().enumerate() {
             let sent = |all: &[Send]| all.iter().any(|x| x.bus == b.id);
-            let sent = s.tracks.iter().any(|t| sent(&t.lane.routing.sends))
+            let sent = s
+                .tracks
+                .iter()
+                .any(|t| t.lane.lanes().iter().any(|l| sent(&l.routing.sends)))
                 || buses.iter().any(|x| sent(&x.sends));
             whole.push(sent || !to.contains(&Way::Bus(tracks + k)));
         }
@@ -249,7 +252,9 @@ pub fn uneven(s: &Session) -> Vec<(String, String)> {
         let on = b.effects.modules.iter().filter(|_| b.effects.enabled);
         let moves = |p: &Param| {
             let mut routes = b.modulation.list.iter().flat_map(|m| &m.routes);
-            b.curves.iter().any(|c| c.param.base() == p && !c.points.is_empty())
+            let swept = crate::session::launcher::sweeps::curves(&b.sweeps);
+            let mut own = b.curves.iter().chain(swept);
+            own.any(|c| c.param.base() == p && !c.points.is_empty())
                 || routes.any(|r| r.to.base() == p)
         };
         // One that follows the sound of the bus moves with each part instead.

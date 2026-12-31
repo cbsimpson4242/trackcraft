@@ -18,7 +18,7 @@ const LINE: f32 = 20.;
 const COLUMN: f32 = 250.;
 
 /// Key list, shown over the graph. Keys come from the registry.
-const KEYS: [roll::Line; 24] = [
+const KEYS: [roll::Line; 27] = [
     (
         &["automation.previous-point", "automation.next-point"],
         "Previous or next point",
@@ -62,6 +62,11 @@ const KEYS: [roll::Line; 24] = [
         "Bend the line",
     ),
     (
+        &["automation.range-wider", "automation.range-narrower"],
+        "Wider or narrower random range",
+    ),
+    (&["automation.range-dice"], "New dice for random ranges"),
+    (
         &["automation.copy", "automation.cut", "automation.paste"],
         "Copy, cut, paste at the playhead",
     ),
@@ -72,7 +77,7 @@ const KEYS: [roll::Line; 24] = [
     ),
     (
         &["automation.owner-previous", "automation.owner-next"],
-        "Track, clip, bus or song",
+        "Track, clip, slot, bus or song",
     ),
     (
         &["automation.focus-next", "automation.focus-previous"],
@@ -89,6 +94,7 @@ const KEYS: [roll::Line; 24] = [
     (&["edit.snap"], "Snap to grid"),
     (&[], "Click adds a point, drag moves it"),
     (&[], "Shift+drag selects, Alt+drag bends"),
+    (&[], "Ctrl+Alt+drag sets a random range"),
     (&[], "Right-click removes a point"),
     (&[], "Ctrl or Alt+click a knob anywhere"),
 ];
@@ -200,15 +206,19 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     }
     if p.name.is_empty() {
         let body = "Click Add curve to choose a parameter.";
-        let title = if p.bus {
-            "This bus has no curves yet"
-        } else {
-            "This clip has no curves of its own yet"
+        let title = match (&p.whole, p.bus) {
+            (Some(_), _) => "This automation clip has no curves yet",
+            (_, true) => "This bus has no curves yet",
+            _ => "This clip has no curves of its own yet",
         };
         empty_at(d, x, w - x, y, h, title, body);
         return;
     }
-    let sections = v.session.sections();
+    // A clip in a slot has a time of its own, and is always seen whole.
+    let sections = match &p.whole {
+        Some(w) => vec![w.map],
+        None => v.session.sections(),
+    };
     let e = Envelope {
         points: &p.points,
         rest: p.rest,
@@ -220,8 +230,8 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     let axis = Axis {
         x,
         w: w - x,
-        start: v.start as f64,
-        span: v.span.max(1) as f64,
+        start: p.whole.map_or(v.start as f64, |_| 0.),
+        span: p.whole.map_or(v.span, |w| w.len).max(1) as f64,
     };
     graph(d, v, p, &e, &axis, (i, t), y, h);
 }
@@ -284,7 +294,7 @@ fn cap(
 
 fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
     let (x, w) = (12., right - 12.);
-    let kh = ((h - 60.) / 7.4).clamp(19., 25.);
+    let kh = ((h - 65.) / 8.4).clamp(19., 25.);
     let half = (w - 6.) / 2.;
     let top = y + 7.;
     let rows = [
@@ -328,6 +338,14 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             "Flatten",
             String::new(),
         ),
+        (
+            Control::Range,
+            "Range",
+            p.random.clone(),
+            Control::Dice,
+            "New dice",
+            String::new(),
+        ),
     ];
     let step = kh + 5.;
     let keys = y + h - 4. - rows.len() as f32 * step;
@@ -346,6 +364,8 @@ fn panel(d: &mut Draw<'_>, v: &View<'_>, p: &Page, y: f32, right: f32, h: f32) {
             Control::Add | Control::Mode => true,
             Control::Shape | Control::Bend => points && !steps,
             Control::Scale => points,
+            Control::Range => points && p.range.is_none(),
+            Control::Dice => p.points.iter().any(|p| p.dice.some()),
             _ => some,
         };
         let lit = |c: Control| match c {
@@ -534,7 +554,7 @@ fn graph(
 
     // The lane's own clips sit behind the curve for timing.
     d.clip(x, top, w, tall);
-    for (c, end) in t.lane.clips.iter().zip(t.clip_ends()).filter(|_| !p.bus) {
+    for (c, end) in t.lane.clips.iter().zip(t.clip_ends()).filter(|_| !p.bus && p.whole.is_none()) {
         let (l, r) = (axis.at(c.start as f64), axis.at(c.end() as f64));
         let (l, r) = (l.max(x), r.min(x + w));
         if r <= l {
@@ -545,8 +565,24 @@ fn graph(
         let ink = mix(body, hue, 0.13);
         clips::ghost(d, axis, t, (c, end), (l, r), (e.y, e.h), ink);
     }
-    let sections = v.session.sections();
-    grid(d, axis, &sections, top, tall);
+    let own;
+    let sections: &[Section] = match &p.whole {
+        Some(w) => std::slice::from_ref(&w.map),
+        None => {
+            own = v.session.sections();
+            &own
+        }
+    };
+    grid(d, axis, sections, top, tall);
+    if let Some((a, b)) = p.whole.and_then(|w| w.round) {
+        // Only what goes round is on the full ground.
+        let (l, r) = (axis.at(a as f64), axis.at(b as f64));
+        for (from, to) in [(x, l), (r, x + w)] {
+            if to > from {
+                d.wash(from, top, to - from, tall, BASE, 150);
+            }
+        }
+    }
     d.restore();
 
     let steps = p.scale.map_or(0, |s| s.steps());
@@ -581,11 +617,15 @@ fn graph(
         }
         last = text;
     }
-    heading(d, axis, &sections, y);
+    heading(d, axis, sections, y);
+    if let Some(w) = &p.whole {
+        marks_of(d, axis, w, y);
+    }
     d.rect(x - 1., y, 1., h, 0., INK);
 
     d.clip(x, top, w, tall);
-    let at = axis.at(v.cursor as f64);
+    let cursor = p.whole.map_or(v.cursor, |w| w.at);
+    let at = axis.at(cursor as f64);
     if at >= x && at <= x + w {
         d.rect(d.px(at), top, 1., tall, 0., HOT);
     }
@@ -617,6 +657,7 @@ fn graph(
         (None, _) => axis.clone(),
     };
     if own.w > 0. {
+        ranges(d, e, &own, &p.selected, ink);
         let line = e.trace(&own, d.sx);
         d.rimmed(line, 2., 1.25, ink);
     }
@@ -624,7 +665,7 @@ fn graph(
     let seen = e.seen(axis);
     let near = |a: usize, b: usize| axis.px((seen[b].at - seen[a].at) as f64) < 8.;
     for (n, q) in seen.iter().enumerate() {
-        let (px, here) = (axis.at(q.at as f64), q.at == v.cursor);
+        let (px, here) = (axis.at(q.at as f64), q.at == cursor);
         let chosen = p.selected.contains(&q.at);
         let crowded = n > 0 && near(n - 1, n) && (n + 1 == seen.len() || near(n, n + 1));
         if crowded && !here && !chosen {
@@ -683,6 +724,81 @@ fn graph(
     }
     d.hit(Action::Curve, x, e.y, w, e.h);
 }
+/// Where a curve may be, as a band around it, and how far each point may land.
+/// The ends of the selected ones are handles.
+pub(super) fn ranges(d: &mut Draw<'_>, e: &Envelope<'_>, axis: &Axis, chosen: &[u64], ink: u32) {
+    if !band(d, e, axis, ink, 0.26) {
+        return;
+    }
+    let (ux, uy) = d.unit();
+    let mut last = f32::MIN;
+    for p in e.seen(axis).iter().filter(|p| p.dice.some()) {
+        let x = d.px(axis.at(p.at as f64));
+        let on = chosen.contains(&p.at);
+        // Dense ones are a band and nothing more.
+        if !on && x - last < 9. {
+            continue;
+        }
+        last = x;
+        let (low, high) = p.reach();
+        let (top, foot) = (d.py(e.at(high)), d.py(e.at(low)));
+        whisker(d, (x, top, foot), if on { TEXT } else { mix(WELL, ink, 0.7) }, on, (ux, uy));
+    }
+}
+/// A line from the highest to the lowest place, with a bar at both ends.
+pub(super) fn whisker(
+    d: &mut Draw<'_>,
+    (x, top, foot): (f32, f32, f32),
+    ink: u32,
+    on: bool,
+    (ux, uy): (f32, f32),
+) {
+    let half = if on { crate::studio::strands::dice::CAP } else { 3. };
+    let wide = d.px(x + half) - d.px(x - half);
+    let thick = if on { 2. * uy } else { uy };
+    d.rect(x, top, ux, foot - top, 0., ink);
+    for y in [top, foot - thick] {
+        if on {
+            d.rect(d.px(x - half) - ux, y - uy, wide + 2. * ux, thick + 2. * uy, 0., INK);
+        }
+        d.rect(d.px(x - half), y, wide, thick, 0., ink);
+    }
+}
+/// The band alone. False if there is none.
+pub(super) fn band(
+    d: &mut Draw<'_>,
+    e: &Envelope<'_>,
+    axis: &Axis,
+    ink: u32,
+    strength: f32,
+) -> bool {
+    // Those beside the view reach into it.
+    let end = axis.start + axis.span;
+    let a = e.points.partition_point(|p| (p.at as f64) < axis.start);
+    let b = e.points.partition_point(|p| p.at as f64 <= end);
+    let near = &e.points[a.saturating_sub(1)..(b + 1).min(e.points.len())];
+    if !near.iter().any(|p| p.dice.some()) {
+        return false;
+    }
+    let edge = |up: bool| {
+        let to = |p: &Point| {
+            let (low, high) = p.reach();
+            Point::new(p.at, if up { high } else { low }, p.shape)
+        };
+        let points: Vec<Point> = near.iter().map(to).collect();
+        Envelope {
+            points: &points,
+            ..*e
+        }
+        .trace(axis, d.sx)
+    };
+    let mut area = edge(true);
+    let mut lower = edge(false);
+    lower.reverse();
+    area.extend(lower);
+    d.glaze(&area, ink, strength);
+    true
+}
 /// The part of a clip that is not a repeat of something before it.
 pub(super) fn until_again(part: &Axis, all: &auto::Heard) -> Axis {
     let end = all.again.map_or(part.x + part.w, |at| part.at(at as f64));
@@ -738,6 +854,16 @@ fn repeats(
         let y = top + tall;
         d.poly(&[(x - 4., y), (x + 4. + ux, y), (x + ux / 2., y - 4.)], ink);
     }
+}
+/// Where a launch starts in a clip of the launcher, and what goes round.
+fn marks_of(d: &mut Draw<'_>, axis: &Axis, w: &crate::studio::envelope::Whole, y: f32) {
+    let foot = y + HEADING;
+    if let Some((a, b)) = w.round {
+        let (l, r) = (axis.at(a as f64), axis.at(b as f64));
+        d.rect(l, foot - 3., r - l, 2., 0., HOT);
+    }
+    let at = d.px(axis.at(w.entry as f64));
+    d.poly(&[(at, foot - 10.), (at + 6., foot - 6.5), (at, foot - 3.)], TEXT);
 }
 /// Bar numbers, clear of each other and of the next section.
 fn heading(d: &mut Draw<'_>, axis: &Axis, sections: &[Section], y: f32) {

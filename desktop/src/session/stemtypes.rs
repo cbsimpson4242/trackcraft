@@ -112,7 +112,7 @@ impl Types {
         match owner {
             Owner::Track(i) => self.tracks.get(i)?.as_ref(),
             Owner::Bus(id) => self.buses.get(s.routing.index(id)?)?.as_ref(),
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         }
     }
 }
@@ -158,6 +158,9 @@ impl Session {
         for &i in &tracks {
             let r = &self.tracks[i].lane.routing;
             into(r.output, &r.sends, &mut next);
+            for l in self.tracks[i].lane.layers() {
+                into(Output::Off, &l.routing.sends, &mut next);
+            }
         }
         for b in self
             .routing
@@ -250,7 +253,7 @@ impl Session {
                 Some(f) => f.stem.as_ref(),
                 None => self.routing.bus(id)?.stem.as_ref(),
             },
-            Owner::Clip(..) => None,
+            Owner::Clip(..) | Owner::Slot(..) => None,
         }
     }
     /// Mark a track or a folder.

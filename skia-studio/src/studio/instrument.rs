@@ -839,7 +839,7 @@ impl Studio {
         self.midi_arm();
         Ok(())
     }
-    fn patch_edit(
+    pub(in crate::studio) fn patch_edit(
         &mut self,
         status: &str,
         change: impl FnOnce(&mut Patch, &mut Bank) -> Result<()>,

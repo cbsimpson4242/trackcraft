@@ -136,6 +136,32 @@ impl Rack {
         let cells = self.rig.iter_mut().flat_map(|r| &mut r.0.cells);
         cells.for_each(|c| c.lane.lanes_mut(f));
     }
+    /// Let its layers send to the buses as they are called here. Returns what
+    /// has none.
+    pub(super) fn lead_sends(&mut self, buses: &[(u16, u16)]) -> Vec<String> {
+        let here = |id: u16| buses.iter().find(|x| x.0 == id).map(|x| x.1);
+        let (names, mut lost) = (self.buses.clone(), vec![]);
+        self.lanes_mut(&mut |l| {
+            let mut seen = vec![];
+            l.routing.sends.retain_mut(|s| match here(s.bus) {
+                Some(new) => {
+                    s.bus = new;
+                    let first = !seen.contains(&new);
+                    seen.push(new);
+                    first
+                }
+                None => {
+                    let name = names.iter().find(|x| x.0 == s.bus);
+                    let name = name.map_or("a bus", |x| &x.1);
+                    lost.push(format!("the send of a layer to {name}"));
+                    false
+                }
+            });
+            lost.extend(l.modulation.repoint(here, Some));
+        });
+        lost.dedup();
+        lost
+    }
     /// Devices in the container, itself counted.
     pub fn held(&self) -> usize {
         fn count(r: &Rig) -> usize {
@@ -263,7 +289,10 @@ pub(super) fn rig_node((rig, bank): &Rigged, freight: &mut Freight) -> Result<No
                 rest: Default::default(),
                 // These come from around it.
                 swing: 0,
-                routing: Default::default(),
+                routing: crate::audio::routing::Channel {
+                    sends: l.routing.sends.clone(),
+                    ..Default::default()
+                },
                 ..l
             },
             ..c.clone()
@@ -374,6 +403,7 @@ impl Session {
     pub fn rack(&self, site: impl Into<Site>, what: Which) -> Result<Rack> {
         let Site { owner, way } = site.into();
         let all = match owner.host() {
+            Owner::Slot(..) => anyhow::bail!("Select a track first"),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let t = self.tracks.get(i).context("Select a track first")?;
                 match way.path() {
@@ -384,7 +414,12 @@ impl Session {
             Owner::Bus(id) => Rack::of_bus(self.routing.bus(id).context("Choose a bus")?),
         };
         let mut out = all.only(what)?;
-        let sends: Vec<u16> = out.modulation.sends().collect();
+        let mut sends: Vec<u16> = out.modulation.sends().collect();
+        let layers = out.rig.iter().flat_map(|r| &r.0.cells);
+        for l in layers.flat_map(|c| c.lane.lanes()) {
+            sends.extend(l.routing.sends.iter().map(|s| s.bus));
+            sends.extend(l.modulation.sends());
+        }
         let known = self.routing.buses.iter();
         let known = known.filter(|b| sends.contains(&b.id));
         out.buses = known.map(|b| (b.id, b.name.clone())).collect();
@@ -437,11 +472,7 @@ impl Session {
         let stand = |(n, p): (usize, &Param)| Curve {
             param: p.clone(),
             label: String::new(),
-            points: vec![Point {
-                at: FAR + n as u64,
-                value: 0.,
-                shape: Default::default(),
-            }],
+            points: vec![Point::new(FAR + n as u64, 0., Default::default())],
         };
         let stands: Vec<_> = around.iter().enumerate().map(stand).collect();
         inner.lane.curves.extend(stands);

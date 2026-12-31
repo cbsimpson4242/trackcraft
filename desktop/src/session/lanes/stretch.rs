@@ -174,8 +174,8 @@ pub fn pull(points: &[Point], (from, to): Span, new_to: u64) -> Vec<Point> {
         if let Some(p) = inner.last_mut() {
             p.shape = Shape::Hold;
         }
-        if let Some(v) = inner.last().map(|p| p.value) {
-            inner.push(Point::new(to, v, Shape::Linear));
+        if let Some(p) = inner.last().copied() {
+            inner.push(rest(p, to));
         }
     }
     lay(points, (from, to.max(new_to)), inner)
@@ -195,8 +195,8 @@ pub fn push(points: &[Point], (from, to): Span, new_from: u64) -> Vec<Point> {
     unmet(&mut inner);
     inner.retain(|p| p.at >= new_from);
     if new_from > from {
-        if let Some(v) = inner.first().map(|p| p.value) {
-            inner.insert(0, Point::new(from, v, Shape::Linear));
+        if let Some(p) = inner.first().copied() {
+            inner.insert(0, rest(p, from));
         }
     }
     lay(points, (from.min(new_from), to), inner)
@@ -209,9 +209,9 @@ pub fn again(points: &[Point], (from, to): Span, times: u32) -> Vec<Point> {
     let len = to - from;
     let mut round = lift(points, (from, to));
     // Its last frame is the first one of the next round.
-    let ends = |p: Option<&Point>| p.map_or(0., |p| p.value);
-    let last = ends(round.last());
-    if (ends(round.first()) - last).abs() > 1e-4 {
+    let ends = |p: Option<&Point>| p.copied().unwrap_or(Point::new(0, 0., Shape::Linear));
+    let (first, last) = (ends(round.first()), ends(round.last()));
+    if (first.value - last.value).abs() > 1e-4 || first.dice != last.dice {
         cut(&mut round, len - 1);
         round.pop();
         if let Some(p) = round.last_mut() {
@@ -231,6 +231,11 @@ pub fn again(points: &[Point], (from, to): Span, times: u32) -> Vec<Point> {
         }));
     }
     let end = from + rounds * len;
-    row.push(Point::new(end, last, Shape::Linear));
+    row.push(rest(last, end));
     lay(points, (from, end), row)
+}
+/// The value and the dice of a point at another place.
+fn rest(p: Point, at: u64) -> Point {
+    let shape = Shape::Linear;
+    Point { at, shape, ..p }
 }

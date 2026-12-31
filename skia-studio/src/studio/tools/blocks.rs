@@ -65,8 +65,17 @@ impl Studio {
         }
         self.pick_clips(clips);
         self.arrange.group = Some(id);
+        let s = &self.now.session;
+        let tracks: Vec<usize> = s.folder_tracks(id).collect();
+        let bus = s.folder(id).map_or(0, |f| f.bus);
+        let mut lanes = s.folder_lanes(&tracks);
+        lanes.retain(|l| l.0 == crate::audio::automation::Owner::Bus(bus));
+        let along = match lanes.len() {
+            0 => String::new(),
+            n => format!(", with {} of the folder", count(n, "lane")),
+        };
         self.status = format!(
-            "{} in {} selected",
+            "{} in {} selected{along}",
             count(self.picked().len().max(n), "clip"),
             self.block_name(id)
         );

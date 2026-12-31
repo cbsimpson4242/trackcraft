@@ -257,6 +257,7 @@ impl Studio {
                 self.walk_to(seat.way);
             }
             Owner::Bus(id) => self.sound_of_bus(Some(id)),
+            Owner::Slot(..) => {}
         }
         self.hosted.open = true;
         self.hosted.uid = uid;
@@ -1686,6 +1687,7 @@ impl Studio {
                                 &mut s.routing.buses[at].effects
                             }
                             Owner::Track(i) | Owner::Clip(i, _) => &mut s.tracks[i].lane.sound,
+                            Owner::Slot(..) => anyhow::bail!("This plug-in is gone"),
                         };
                         let at = sound.index_of(id).context("This plug-in is gone")?;
                         let before = at.checked_sub(1).and_then(|i| sound.module(i));
@@ -1702,6 +1704,7 @@ impl Studio {
             let sound = match owner {
                 Owner::Bus(b) => s.routing.bus(b).map(|b| &b.effects),
                 Owner::Track(i) | Owner::Clip(i, _) => s.tracks.get(i).map(|t| &t.lane.sound),
+                Owner::Slot(..) => None,
             };
             let at = after.and_then(|id| sound?.index_of(id));
             let seat = hosted::insert(s, owner, plugin, at)?;
@@ -2618,6 +2621,7 @@ fn sound_of(s: &mut Session, seat: Seat) -> Result<&mut audio::sound::Patch> {
             let l = s.tracks[i].lane.within_mut(seat.way.path());
             &mut l.context("This plug-in is gone")?.sound
         }
+        Owner::Slot(..) => anyhow::bail!("This plug-in is gone"),
     })
 }
 

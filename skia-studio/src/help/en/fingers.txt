@@ -18,6 +18,7 @@ A screen that takes fingers works the whole program. One finger does what the po
 A tap between two controls that are too close to each other opens a glass that shows the place enlarged. The next tap in it picks one. It goes away by itself after a moment.
 ## Automation and events
 - Drag an [page.automation-clips|automation clip] to move it, its edges to trim it, and over an empty place of its lane to make one. The [guide.modifiers|keys on the screen] make it a copy, a linked copy, a loop or a stretch, as the real ones do.
+- Drag the edge of a clip with Alt held on the strip to stretch what is in it.
 - Tap in an event curve that has no point there to add one, and drag a point to move it. Mute, remove and what else needs the right mouse button is in the ring.
 - Drag a value on the pages of notes and events up or down to turn it.
 ## If something gets in between

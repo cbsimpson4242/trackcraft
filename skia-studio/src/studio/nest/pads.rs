@@ -9,6 +9,22 @@ use crate::{audio::instruments, session::rig::Kind};
 
 const NO_KIT: &str = "Open a drum machine and choose a pad first";
 
+impl crate::session::Track {
+    /// Give a pad a chain that begins with a drum machine for its own sound.
+    pub(in crate::studio) fn pad_with(
+        &mut self,
+        way: Way,
+        pad: usize,
+        own: instruments::Patch,
+    ) -> Result<u16> {
+        let id = self.add_pad(way, pad)?;
+        let l = self.lane.within_mut(way.then(id).path());
+        let l = l.context("This chain is gone")?;
+        let q = l.sequence.as_mut().context(NO_KIT)?;
+        q.play_with(own);
+        Ok(id)
+    }
+}
 impl Studio {
     /// The chain that plays instead of a pad on show, by its address.
     pub fn pad_cell(&self, pad: usize) -> Option<u16> {
@@ -88,12 +104,7 @@ impl Studio {
             let own = s.patch.lone_pad(pad);
             let own = own.with_context(|| format!("Pad {n} has no sound yet"))?;
             self.nest_change(&format!("Effects on pad {n}"), |t, _| {
-                let id = t.add_pad(way, pad)?;
-                let home = way.then(id);
-                let l = t.lane.within_mut(home.path());
-                let l = l.context("This chain is gone")?;
-                let q = l.sequence.as_mut().context(NO_KIT)?;
-                q.play_with(own);
+                t.pad_with(way, pad, own)?;
                 Ok(None)
             })?;
         }

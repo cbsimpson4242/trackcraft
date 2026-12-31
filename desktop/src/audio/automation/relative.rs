@@ -66,10 +66,18 @@ impl Param {
             other => other,
         }
     }
-    pub fn base_mut(&mut self) -> &mut Param {
+    /// The bus of a send, of the strip itself or of a layer in its instrument.
+    pub fn sends_to(&self) -> Option<u16> {
+        match self.inmost() {
+            Param::Send(id) => Some(*id),
+            _ => None,
+        }
+    }
+    pub fn sends_to_mut(&mut self) -> Option<&mut u16> {
         match self {
-            Param::Over(_, of) => of.base_mut(),
-            other => other,
+            Param::Send(id) => Some(id),
+            Param::Within { param, .. } | Param::Over(_, param) => param.sends_to_mut(),
+            _ => None,
         }
     }
     /// The same setting's curve of another kind, None being the absolute one.
@@ -284,18 +292,20 @@ impl Overlay {
             let own = |c: &Curve| c.param.layer() == Some(layer) && c.param.base() == param;
             let track = list.iter().any(own);
             let clips = lane.is_some_and(|l| played(l).any(|c| c.curves.iter().any(own)));
-            if !(track || clips) || !takes(s, owner, layer, param) {
+            let swept = cover::swept(s, owner, &param.kind(Some(layer)));
+            if !(track || clips || swept) || !takes(s, owner, layer, param) {
                 continue;
             }
             let over = param.kind(Some(layer));
-            let mut data = Data::over(s, owner, &over);
+            // Together with the seed that its ranges are thrown with.
+            let mut data = Data::of(s, owner, &over);
             let above = data.clips.take();
             let line = |data| Line::new(over.clone(), data, layer.neutral());
-            if track {
+            if track || swept {
                 out.parts.push(Part {
                     layer,
                     clips: false,
-                    line: line(data),
+                    line: line(data).covered(swept.then(|| s.play.throws())),
                 });
             }
             if clips {
@@ -313,6 +323,14 @@ impl Overlay {
     }
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
+    }
+    /// Both lay the same over a line.
+    pub fn same(&self, other: &Self, line: impl Fn(&Line, &Line) -> bool) -> bool {
+        let pairs = || self.parts.iter().zip(&other.parts);
+        let like = |(a, b): (&Part, &Part)| {
+            (a.layer, a.clips) == (b.layer, b.clips) && line(&a.line, &b.line)
+        };
+        self.parts.len() == other.parts.len() && pairs().all(like)
     }
     pub fn each(&mut self, mut f: impl FnMut(&mut Line)) {
         self.parts.iter_mut().for_each(|p| f(&mut p.line));
@@ -372,7 +390,7 @@ impl Overlay {
             }
         }
     }
-    fn part(&mut self, layer: Layer, clips: bool) -> Option<&mut Line> {
+    pub(super) fn part(&mut self, layer: Layer, clips: bool) -> Option<&mut Line> {
         let mut all = self.parts.iter_mut();
         let found = all.find(|p| (p.layer, p.clips) == (layer, clips))?;
         Some(&mut found.line)

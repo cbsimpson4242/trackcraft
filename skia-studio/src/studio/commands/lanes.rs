@@ -8,6 +8,7 @@
 use super::*;
 use crate::{
     audio::automation::{Layer, Owner},
+    session::lanes::rules::Rule,
     studio::strands::{Ask, Do, Key, Place, Tool},
 };
 
@@ -61,6 +62,8 @@ pub(super) fn register(r: &mut Rows) {
     r.add("lanes.kind-own", &[], "Lane of the setting's own curve", "Open the lane with the value itself, for this lane or the control that was moved last", Call(|a| a.strand_kind_here(None))).when(|a| a.strand_kind_refusal(None));
     r.add("lanes.kind-offset", &[], "Lane that moves the value up and down", "Open a relative lane for this setting. Its middle changes nothing", Call(|a| a.strand_kind_here(Some(Layer::Add)))).when(|a| a.strand_kind_refusal(Some(Layer::Add)));
     r.add("lanes.kind-scale", &[], "Lane that scales the value", "Open a relative lane for this setting that takes its value towards zero. Its top changes nothing", Call(|a| a.strand_kind_here(Some(Layer::Scale)))).when(|a| a.strand_kind_refusal(Some(Layer::Scale)));
+
+    r.add("lanes.dice-song", &[], "New dice for the whole song", "Throw every random range of points in the song anew, in curves and in notes", Call(Studio::dice_song)).when(|a| a.dice_song_refusal());
 
     r.section("Arrangement: automation", Context::Arrange, 0);
     r.add("lanes.open", &["Alt+1"], "Automation lanes", "Open the lanes of this track, give them the keys, or hide them", Call(Studio::strand_open_here)).when(some_host);
@@ -134,6 +137,11 @@ pub(super) fn register(r: &mut Rows) {
     r.add("lanes.repeat", &["Ctrl+Shift+D"], "Repeat automation", "Type how often to repeat it", Call(|a| a.strand_ask(Ask::Times))).when(|a| a.strand_refusal(Key::Duplicate));
     key!("lanes.reverse", ["X"], "Reverse automation in time", "Turn marked time or the selected points around", Key::Reverse);
     key!("lanes.mirror", ["I"], "Mirror automation values", "Turn values upside down", Key::Mirror);
+    key!("lanes.range-wider", ["Y"], "Wider random range", "Let the selected points land further from their values, each time they are played", Key::Range(1)).repeats();
+    key!("lanes.range-narrower", ["Shift+Y"], "Narrower random range", "Keep the selected points closer to their values, down to no range at all", Key::Range(-1)).repeats();
+    r.add("lanes.range-type", &["Alt+Shift+Enter", "Alt+Shift+Keypad Enter"], "Type a random range", "Type how far the selected points may land from their values", Call(|a| a.strand_ask(Ask::Range))).when(|a| a.strand_refusal(Key::Range(1)));
+    key!("lanes.range-dice", ["E"], "New dice for random ranges", "Throw the selected points anew, those in marked time, or all of the lane", Key::Dice);
+    key!("lanes.range-none", ["Shift+E"], "Remove random ranges", "Let the selected points land on their values again, or all of the lane", Key::NoRange);
     key!("lanes.thin", ["K"], "Thin automation", "Remove points as long as the curve stays within the tolerance", Key::Thin);
 
     r.section("Automation lanes: tools", ctx, 0);
@@ -195,6 +203,17 @@ pub(super) fn register(r: &mut Rows) {
         .when(|a| some_lane(a).or_else(|| { let p = a.arrange.strands.at.as_ref()?; a.strand_flatten_refusal(p.owner, &p.param, false) }));
     r.add("lanes.relative", &["Shift+F"], "Make this curve relative", "Split it into a flat curve and an offset with the way it goes. It sounds the same", Call(|a| a.strand_flatten_here(true)))
         .when(|a| some_lane(a).or_else(|| { let p = a.arrange.strands.at.as_ref()?; a.strand_flatten_refusal(p.owner, &p.param, true) }));
+    macro_rules! rule {
+        ($id:literal, $name:literal, $about:literal, $rule:expr) => {
+            r.add($id, &[], $name, $about, Call(|a| a.strand_rule_here($rule))).when(|a| some_lane(a).or_else(|| a.strand_rule_refusal()))
+        };
+    }
+    r.add("lanes.rule", &["L"], "Next rule for clips and time", "What this lane does when clips or time are moved: as the project has it, follow, stay or locked", Call(|a| a.strand_rule_next(1))).when(|a| some_lane(a).or_else(|| a.strand_rule_refusal()));
+    r.add("lanes.rule-back", &["Shift+L"], "Previous rule for clips and time", "The rule before", Call(|a| a.strand_rule_next(-1))).when(|a| some_lane(a).or_else(|| a.strand_rule_refusal()));
+    rule!("lanes.rule-project", "Lane as the project has it", "This lane does what “Move automation with clips” says", None);
+    rule!("lanes.rule-follow", "Lane follows clips", "The curve of this lane is moved, copied, deleted, stretched and split with the clips above it", Some(Rule::Follows));
+    rule!("lanes.rule-stay", "Lane stays", "The curve of this lane stays when clips are moved, and goes along only with time that is put in or taken out", Some(Rule::Stays));
+    rule!("lanes.rule-lock", "Lock the lane", "No edit of clips or of time changes the curve of this lane. Drawing in it still does", Some(Rule::Locked));
     key!("lanes.taller", ["Z"], "Next lane height", "Small, usual or high", Key::Size(1));
     key!("lanes.lower-lane", ["Shift+Z"], "Previous lane height", "The height before", Key::Size(-1));
     key!("lanes.fold", ["V"], "Fold the lane", "Leave only the name of this lane and a thin line, or unfold it", Key::Fold);

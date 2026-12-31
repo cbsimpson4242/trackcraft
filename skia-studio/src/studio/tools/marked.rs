@@ -41,9 +41,12 @@ impl Studio {
         let on = |i| lanes.is_none_or(|l| l.contains(&i));
         let clips = !self.clips_within(range, on).is_empty();
         let s = &self.now.session;
-        let turns = |i: usize| !s.drawn(Owner::Track(i)).is_empty();
-        let along = s.strands.follow && (0..s.tracks.len()).any(|i| on(i) && turns(i));
-        let some = clips || along || !self.curves_beside().is_empty();
+        let turns = |i: usize| {
+            let owner = Owner::Track(i);
+            s.goes_along(owner) && s.drawn(owner).iter().any(|p| s.follows(owner, p))
+        };
+        let along = (0..s.tracks.len()).any(|i| on(i) && turns(i));
+        let some = clips || along || !self.curves_around().is_empty();
         (!some).then_some("Nothing in the marked time")
     }
     /// Whether a command does something with the marked time now.
@@ -112,7 +115,7 @@ impl Studio {
             return self.lane_time("Reverse time in lanes", Time::Reverse);
         }
         let (range, lanes) = self.marked_time()?;
-        let beside = self.curves_beside();
+        let beside = self.curves_around();
         // Every clip that is being turned around says so.
         let on = |i: usize| lanes.as_ref().is_none_or(|l| l.contains(&i));
         let tracks = &self.now.session.tracks;

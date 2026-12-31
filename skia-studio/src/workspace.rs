@@ -14,6 +14,7 @@ use crate::{
         commands::{self, key_of},
         mixer as strips,
         modulation::{PAGE as MODULATORS, STRIP},
+        notelook::{Ink, Tint},
         piano::Part as Keys,
     },
     theme::*,
@@ -25,6 +26,8 @@ use std::borrow::Cow;
 pub mod audio;
 #[path = "workspace/browser.rs"]
 pub mod browser;
+#[path = "workspace/again.rs"]
+mod again;
 #[path = "workspace/autoclips.rs"]
 mod autoclips;
 #[path = "workspace/blocks.rs"]
@@ -67,6 +70,10 @@ mod inspector;
 mod instrument;
 #[path = "workspace/launcher.rs"]
 mod launcher;
+#[path = "workspace/behind.rs"]
+mod behind;
+#[path = "workspace/legend.rs"]
+mod legend;
 #[path = "workspace/layers.rs"]
 mod layers;
 #[path = "workspace/mixer.rs"]
@@ -91,10 +98,14 @@ mod patch;
 mod pins;
 #[path = "workspace/piano.rs"]
 mod piano;
+#[path = "workspace/pitch.rs"]
+mod pitch;
 #[path = "workspace/radial.rs"]
 mod radial;
 #[path = "workspace/roll.rs"]
 mod roll;
+#[cfg(test)]
+pub(crate) use roll::note_face;
 #[path = "workspace/rows.rs"]
 mod rows;
 #[path = "workspace/sampler.rs"]
@@ -105,6 +116,8 @@ mod slices;
 mod strands;
 #[path = "workspace/start.rs"]
 mod start;
+#[path = "workspace/strips.rs"]
+mod strips_more;
 #[path = "workspace/templates.rs"]
 pub mod templates;
 #[path = "workspace/stretch.rs"]
@@ -277,8 +290,14 @@ pub fn dock(h: f32, want: f32, least: f32) -> f32 {
     if want == f32::NEG_INFINITY {
         return 0.;
     }
-    // Pages that ask for more get a row of it.
-    let least = if want < 0. { least - LENT } else { least };
+    // Pages that ask for more get a row of it. The settings are not worked with
+    // for long, and get two.
+    let lent = match want {
+        w if w == -SETTINGS => LENT,
+        w if w < 0. => LENT / 2.,
+        _ => 0.,
+    };
+    let least = least - lent;
     let most = (h - FOOT - TOP - least).max(DOCK_MIN);
     let want = if want > 0. {
         want
@@ -878,6 +897,7 @@ fn fader(
     d.hit(a, x - 40., y - 12., 58., h + 24.);
     let x = d.px(x);
     for (label, gain) in [
+        ("+12", 3.981),
         ("+6", 2.),
         ("+3", 1.4125),
         ("0", 1.),
@@ -893,7 +913,7 @@ fn fader(
         d.rect(x - 16., ty, 32., 1., 0., c);
         // A low fader has no room for every number of its scale.
         let near = |g: f32| (gain - g).abs() * h / max < 10.;
-        if room::on() && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
+        if (room::on() || max > 2.) && ![0., 1.].contains(&gain) && [0., 0.5012, 1.].iter().any(|g| *g != gain && near(*g)) {
             continue;
         }
         d.right(
@@ -1053,7 +1073,7 @@ fn header(d: &mut Draw<'_>, v: &View<'_>, w: f32) {
         let c = if v.input_peak > 1. { HOT } else { TEXT };
         d.right(ix + 68., 17., 10., &db(v.input_peak as f64), c);
     }
-    level(d, ix, 26., 16, v.input_peak);
+    level(d, ix, 26., 16, v.input_peak, v.studio.law().gain(v.input_peak));
     let left = x;
     let x = x + 286.;
     d.rect(x, 7., 262., 38., 5., BAR_EDGE);
@@ -1127,18 +1147,19 @@ fn master(d: &mut Draw<'_>, v: &View<'_>, x: f32) {
     let peak = v.master_peak;
     let c = if peak > 1. { HOT } else { TEXT };
     d.right(x + 148., 13., 10., &db(peak as f64), c);
-    level(d, x + 33., 20., 28, peak);
-    for (label, g) in [("-36", -36f32), ("-18", -18.), ("-6", -6.), ("0", 0.)] {
-        let tx = x + 35. + (g + 54.) / 60. * 112.;
+    let law = v.studio.law();
+    level(d, x + 33., 20., 28, peak, law.gain(peak));
+    for (g, label) in law.few() {
+        let tx = x + 35. + law.at(*g) * 112.;
         d.rect(tx, 32., 1., 3., 0., FAINT);
         d.center(tx, 40., 9., label, DIM);
     }
     d.hit(Action::Master, x - 2., 8., 34., 36.);
 }
 /// Horizontal meter in a well, `4 * n + 4` wide.
-fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32) {
+fn level(d: &mut Draw<'_>, x: f32, y: f32, n: usize, peak: f32, at: f32) {
     d.rect(x, y, n as f32 * 4. + 4., 11., 2., INK);
-    let (at, gap) = (meter_at(peak), d.unit().0);
+    let gap = d.unit().0;
     for i in 0..n {
         let t = (i + 1) as f32 / n as f32;
         let on = peak > 0.002 && at >= t - 0.5 / n as f32;
@@ -1247,11 +1268,16 @@ fn toolbar(d: &mut Draw<'_>, v: &View<'_>, x: f32, y: f32, w: f32) {
         (Action::Duplicate, "Duplicate", 92., has),
         (Action::Delete, "Delete", 72., has),
     ];
+    let help = help::begins(v, x + w);
     for (a, label, bw, on) in own.into_iter().filter(|_| range.is_none()) {
         let (label, bw) = if named { (label, bw) } else { ("", wide) };
         // Beside the browser on a small screen the last ones have no room.
         // They have their keys.
         if at + bw > rx - 6. {
+            break;
+        }
+        // Nor is there half of one beside the help.
+        if help.is_some_and(|x| at < x && x < at + bw) {
             break;
         }
         button(d, v, a, at, cy, bw, h, label, false, on);
@@ -1511,11 +1537,12 @@ struct Score<'a> {
     scale: f64,
     swing: f64,
     kind: Instrument,
+    ink: Ink<'a>,
 }
 /// Longest note a clip finds by looking back from its first visible tick.
 const REACH: u32 = BAR * 4;
 
-fn score(t: &Track) -> Option<Score<'_>> {
+fn score(t: &Track, tint: Tint) -> Option<Score<'_>> {
     let kind = instrument(t)?;
     if t.lane.has_appended_audio || t.media.frames == 0 {
         return None;
@@ -1558,6 +1585,7 @@ fn score(t: &Track) -> Option<Score<'_>> {
         scale,
         swing: t.lane.swing as f64 / 100.,
         kind,
+        ink: Ink::new(tint, Some(t), 0),
     })
 }
 impl Score<'_> {
@@ -1604,6 +1632,24 @@ impl Score<'_> {
     }
 }
 
+/// How far something steps back because it is not heard.
+#[derive(Clone, Copy, PartialEq)]
+enum Still {
+    Heard,
+    Muted,
+    Off,
+}
+impl Still {
+    fn shade(self, c: u32) -> u32 {
+        match self {
+            Self::Heard => c,
+            Self::Muted => mix(c, ASH, 0.72),
+            // What is deactivated is further away than what is only muted.
+            Self::Off => mix(mix(c, ASH, 0.72), WELL, 0.45),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn clip(
     d: &mut Draw<'_>,
@@ -1634,14 +1680,12 @@ fn clip(
     };
     let live = audible(v, t) && !c.silent;
     let off = c.off || t.lane.rest.track;
-    let hue = clip_hue(v, i, c);
-    let hue = if live && !off {
-        hue
-    } else {
-        mix(hue, ASH, 0.72)
+    let still = match (live, off) {
+        (_, true) => Still::Off,
+        (false, _) => Still::Muted,
+        _ => Still::Heard,
     };
-    // What is deactivated is further away than what is only muted.
-    let hue = if off { mix(hue, WELL, 0.45) } else { hue };
+    let hue = still.shade(clip_hue(v, i, c));
     let hot = heat(v, Action::Clip(i, k));
     // Keep rounded corners off-screen only as far as needed for huge clips.
     let (sl, sr) = (l.max(axis.x - 8.), (r - 1.).min(axis.x + axis.w + 8.));
@@ -1672,6 +1716,7 @@ fn clip(
         h: wh,
         body,
         hue,
+        still,
     };
     clips::content(d, axis, t, (c, end), score, &area);
     let inner = clips::Body {
@@ -2181,10 +2226,10 @@ const LOW: f32 = 23.;
 const FLAT: f32 = 18.5;
 /// What the settings need above the usual height, so that short cards can
 /// share a column.
-pub const SETTINGS: f32 = 61.;
-/// What pages may take from the least height of the arrangement for more than
-/// the usual one.
-const LENT: f32 = 22.;
+pub const SETTINGS: f32 = 84.;
+/// What they may take from the least height of the arrangement for that. Other
+/// pages that ask for more than the usual height get half of it.
+const LENT: f32 = 45.;
 #[allow(clippy::too_many_arguments)]
 fn tool(d: &mut Draw<'_>, v: &View<'_>, i: usize, t: &Tool, x: f32, y: f32, w: f32, h: f32) {
     let a = Action::Tool(i);
@@ -2617,7 +2662,7 @@ fn hint(a: Action) -> &'static str {
         }
         Action::Mute(_) => "Mute this track",
         Action::Solo(_) => {
-            "Solo this track, Shift+click it alone, right-click keeps it from being silenced"
+            "Solo this track, Shift+click it alone, Ctrl+click beside others, right-click keeps it from being silenced"
         }
         Action::Volume(_) => {
             "Drag up or down to set track volume. In the mixer, right-click sets 0 dB"
@@ -2632,8 +2677,8 @@ fn hint(a: Action) -> &'static str {
         }
         Action::FadeIn(..) => "Drag to fade in, right-click for another curve",
         Action::FadeOut(..) => "Drag to fade out, right-click for another curve",
-        Action::Left(..) => "Drag to trim the start",
-        Action::Right(..) => "Drag to trim the end",
+        Action::Left(..) => "Drag to trim the start, with Alt to stretch",
+        Action::Right(..) => "Drag to trim the end, with Alt to stretch",
         Action::ScrollUp => "Show earlier tracks",
         Action::ScrollDown => "Show later tracks",
         Action::Previous => "Scroll the timeline left",

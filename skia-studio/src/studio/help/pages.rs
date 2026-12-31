@@ -186,6 +186,8 @@ pub fn of_control(c: &Control) -> Option<&'static str> {
         (Sheet::NoteFx, "Shuffle" | "Accent" | "Random choices", _)
         | (Sheet::NoteFx, "Note effects", "Groove" | "This track" | "This clip") => "page.groove",
         (Sheet::Settings, "Library", _) => "page.settings-library",
+        (Sheet::Settings, "Playing", "Solos") => "panel.track-head",
+        (Sheet::Settings, "Displays", "Meter law") => "page.mixer-meters",
         _ => of_sheet(c.sheet),
     })
 }
@@ -238,6 +240,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.takes", "go.takes"),
     ("page.recording", "record.page"),
     ("panel.take-lanes", "view.arrange arrange.takes"),
+    ("panel.slot-automation", "go.launcher"),
+    ("panel.patterns", "view.arrange clips.pattern"),
     ("page.clip", "go.clip"),
     ("page.stretch", "go.stretch"),
     ("page.audio-clip", "go.notes"),
@@ -265,6 +269,8 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.event-operators", "go.notes"),
     ("page.event-curves", "go.notes"),
     ("page.relative", "view.arrange lanes.open"),
+    ("page.lane-rules", "view.arrange lanes.open"),
+    ("page.random-ranges", "view.arrange lanes.open"),
     ("page.automation-clips", "view.arrange lanes.open"),
     ("page.touch", "go.touch"),
     ("page.keys", "go.keys"),
@@ -275,6 +281,11 @@ pub const WAYS: &[(&str, &str)] = &[
     ("page.mix", "go.mix"),
     ("page.buses", "go.routing"),
     ("page.mixer", "view.mix"),
+    ("page.mixer-lanes", "view.mix mixer.lanes"),
+    ("page.mixer-meters", "view.mix mixer.tall"),
+    ("page.mixer-devices", "view.mix mixer.pictures"),
+    ("page.mixer-layers", "view.mix"),
+    ("page.mixer-remotes", "view.mix mixer.knobs"),
     ("page.devices", "go.devices"),
     ("page.sound", "go.sound"),
     ("page.device", "go.device"),

@@ -167,6 +167,7 @@ impl Session {
     pub fn plugin(&self, seat: Seat) -> Option<&Plugin> {
         let sound = match seat.owner.host() {
             Owner::Bus(id) => &self.routing.bus(id)?.effects,
+            Owner::Slot(..) => return None,
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let l = self.tracks.get(i)?.lane.within(seat.way.path())?;
                 match seat.spot {
@@ -187,6 +188,7 @@ impl Session {
                 let at = self.routing.index(id)?;
                 &mut self.routing.buses[at].effects
             }
+            Owner::Slot(..) => return None,
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let l = self.tracks.get_mut(i)?.lane.within_mut(seat.way.path())?;
                 match seat.spot {
@@ -285,6 +287,7 @@ impl Session {
                 let at = self.routing.index(id).context(GONE)?;
                 &mut self.routing.buses[at].effects
             }
+            Owner::Slot(..) => anyhow::bail!(GONE),
             Owner::Track(i) | Owner::Clip(i, _) => {
                 let l = self.tracks[i].lane.within_mut(seat.way.path());
                 let l = l.context(GONE)?;
@@ -516,6 +519,7 @@ pub fn insert(
             let at = s.routing.index(id).context("Choose a bus")?;
             &mut s.routing.buses[at].effects
         }
+        Owner::Slot(..) => anyhow::bail!("Choose a track"),
         Owner::Track(i) | Owner::Clip(i, _) => {
             let t = s.tracks.get_mut(i).context("Choose a track")?;
             let midi = t.sequence().is_ok();

@@ -4,6 +4,7 @@
 //! program, as are arrangements that were given a name of their own. None of it
 //! is part of a project.
 use super::{
+    notelook::NoteLook,
     windows::{Inset, Show, MOST, PANES},
     *,
 };
@@ -96,6 +97,7 @@ pub struct InHand {
     pub notes: super::roll::tools::Tool,
     pub select: bool,
 }
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Glass {
     #[serde(default)]
@@ -112,6 +114,7 @@ pub struct Glass {
     pub tools: Option<InHand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins: Option<pins::Kept>,
+    pub look: Option<NoteLook>,
     pub panels: Vec<Panel>,
 }
 /// What is kept with the settings.
@@ -254,6 +257,7 @@ fn built_in(id: &str) -> Option<Vec<Glass>> {
         sketch: None,
         tools: None,
         pins: None,
+        look: None,
         panels,
     };
     Some(all.into_iter().map(glass).collect())

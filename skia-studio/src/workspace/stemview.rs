@@ -51,8 +51,8 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     let Some(g) = v.mixer.group(n) else { return };
     let (id, part, m) = (n as u16, Action::Strip, v.mixer);
     let on = m.at == n;
-    let keys = on && !v.arrange.focus && !v.inspector.focus;
-    let (y, w, h, c) = (p.y, strip_w(), p.h, accent(g));
+    let keys = on && v.studio.strips_keys();
+    let (y, w, h, c) = (p.y, p.w, p.h, accent(g));
     plate(d, x, y, w, h, on, keys, c);
     d.hit(part(Part::Select(id)), x, y, w, h);
     let fold = part(Part::Fold(id));
@@ -68,9 +68,10 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     cost(d, ix, y + 24., iw, m.level(s.lane).load);
     let mut at = y + 27.;
     // The members, as many as fit. All of it opens the type.
-    let lines = p.inserts + p.sends + if p.routes { 2 } else { 0 };
-    let tall =
-        lines as f32 * line_h() + if p.sends > 0 { 3. } else { 0. } + if p.routes { 4. } else { 0. };
+    let lines = p.inserts + p.sends + p.knobs + if p.routes { 2 } else { 0 } + usize::from(p.autos);
+    let more = [(p.sends > 0, 3.), (p.knobs > 0, 3.), (p.routes, 4.), (p.autos, 1.)];
+    let more: f32 = more.iter().filter(|m| m.0).map(|m| m.1).sum();
+    let tall = lines as f32 * line_h() + more;
     let count = g.strips.len();
     if lines > 0 {
         let hidden = (count + 1).saturating_sub(lines);
@@ -111,14 +112,24 @@ pub(super) fn strip(d: &mut Draw<'_>, v: &View<'_>, p: &Plan, n: usize, s: &Stri
     d.right(x + w - 8., py, 10., &told(gain), TEXT);
     at += pan_h();
     let keys_y = y + h - key_h() - 7.;
-    let (fy, fh) = (at + 29., (keys_y - at - 43.).max(24.));
     let level = m.level(s.lane);
-    held(d, v, n, (x + w - 34., at, 28.), level);
+    let (fy, fh) = match p.tall {
+        true => more_of::tall::draw(d, v, n, &level, c, (x, at, w, keys_y - 4.)),
+        false => {
+            held(d, v, n, (x + w - 34., at, 28.), level);
+            let (fy, fh) = (at + 29., (keys_y - at - 43.).max(24.));
+            bars(d, v, x + w - 26., at + 18., fh + 22., level, c);
+            (fy, fh)
+        }
+    };
     if keys {
         d.bezel(x + 27., fy - 12., 34., fh + 26., 4., TEXT, PANEL);
     }
     fader(d, v, a, x + 44., fy, fh, gain, 2., c);
-    bars(d, x + w - 26., at + 18., fh + 22., level, c);
+    if let Some((sign, wants)) = v.studio.strip_sign(a) {
+        more_of::fader_mark(d, x + 61., fy, fh, wants);
+        more_of::lamp(d, x + 55., at + 8., sign);
+    }
     let kw = (iw - 6.) / 3.;
     let solo = v.studio.solo_lit(s.solo, s.cue);
     for (k, (a, label, lit, accent)) in [

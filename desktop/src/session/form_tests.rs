@@ -32,7 +32,7 @@ fn stage(name: &str) -> Result<Session> {
 }
 type Step = (&'static str, fn(&mut Session) -> Result<()>);
 /// Everything that needs the fifth form, one thing at a time.
-const LATER: [Step; 8] = [
+const LATER: [Step; 9] = [
     ("a mode for new clips", |s| {
         s.stretching = Some(Mode::Light);
         Ok(())
@@ -70,6 +70,9 @@ const LATER: [Step; 8] = [
     ("an automation clip", |s| {
         s.make_block(Owner::Track(1), &Param::Volume, (0, 24_000))?;
         Ok(())
+    }),
+    ("an automation clip in a slot", |s| {
+        s.put_sweep(launcher::Rail::Track(1), 3, Some(launcher::Sweep::new(4)))
     }),
 ];
 

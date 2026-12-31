@@ -219,6 +219,7 @@ pub fn allowed(id: &str) -> bool {
         "spread.type",
         "lanes.device",
         "lanes.type",
+        "lanes.range-type",
         "events.name",
         "blocks.name",
         "range.repeat",
@@ -230,6 +231,7 @@ pub fn allowed(id: &str) -> bool {
         "go.templates",
         "track.new",
         "track.save-default",
+        "launcher.set.edits",
     ];
     // The pictures in the curve window are files of the library, chosen as in
     // the browser. Enter uses the one with the focus.

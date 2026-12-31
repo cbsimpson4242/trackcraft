@@ -216,6 +216,7 @@ impl Lane {
             || sleeps(&self.sound)
             || self.clips.iter().any(|c| c.off)
             || self.slots.iter().flatten().flatten().any(|c| c.off)
+            || launcher::sweeps::drowsy(&self.sweeps)
     }
     /// Those in others as well.
     fn effects(&self) -> Vec<&notefx::Device> {
@@ -301,6 +302,7 @@ impl Lane {
             }
             None => {}
         }
+        launcher::sweeps::wake(&mut self.sweeps);
         self.clips.iter_mut().for_each(|c| c.silent |= c.off);
         if self.rest.track {
             return self.lie_down();
@@ -340,6 +342,7 @@ impl Lane {
             c.curves.clear();
         });
         self.slots = Some(vec![None; self.slot_count()]);
+        self.sweeps.clear();
         self.chain.clear();
         self.players.clear();
         self.plugin = None;
@@ -365,6 +368,7 @@ impl Lane {
 impl routing::Bus {
     fn wake(&mut self) {
         if !self.off {
+            launcher::sweeps::wake(&mut self.sweeps);
             for m in &mut self.modulation.list {
                 m.on &= !matches!(m.home, Home::Module(id) if rests(&self.effects, id));
             }
@@ -405,6 +409,7 @@ impl Session {
                 bus.is_none_or(|b| b.off || rests(&b.effects, m))
             }
             (automation::Owner::Bus(_), _) => true,
+            (automation::Owner::Slot(..), _) => true,
             (automation::Owner::Track(i) | automation::Owner::Clip(i, _), spot) => {
                 let Some(t) = self.tracks.get(i) else {
                     return true;
@@ -443,6 +448,7 @@ impl Session {
                         _ => false,
                     }
             }),
+            Owner::Slot(..) => true,
             Owner::Track(i) | Owner::Clip(i, _) => {
                 self.tracks.get(i).is_some_and(|t| t.lane.setting_rests(p))
             }
@@ -456,7 +462,8 @@ impl Session {
     /// The same with every curve, whether it is listened to or not.
     pub fn woken(&self) -> Cow<'_, Self> {
         let mut buses = self.routing.buses.iter();
-        if !buses.any(|b| b.off || sleeps(&b.effects))
+        let sleepy = |b: &routing::Bus| launcher::sweeps::drowsy(&b.sweeps);
+        if !buses.any(|b| b.off || sleeps(&b.effects) || sleepy(b))
             && !self.tracks.iter().any(|t| t.lane.drowsy())
         {
             return Cow::Borrowed(self);

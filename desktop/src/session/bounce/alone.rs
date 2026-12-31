@@ -211,8 +211,7 @@ impl Session {
     /// The next empty slot of a track below one, in a new scene if need be.
     fn free_slot(&mut self, i: usize, slot: usize) -> Result<usize> {
         let count = self.scene_count();
-        let lane = &self.tracks[i].lane;
-        if let Some(j) = (slot + 1..count).find(|j| lane.slot(*j).is_none()) {
+        if let Some(j) = (slot + 1..count).find(|j| self.slot_free(i, *j)) {
             return Ok(j);
         }
         self.insert_scene(count)?;

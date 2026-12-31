@@ -2,6 +2,7 @@
 //! The field that comments are written in, and the card that shows one beside
 //! whatever the pointer is on. The text itself is in `studio/comment.rs`.
 use super::*;
+use crate::session::launcher::sweeps::Rail;
 use crate::{
     bridge::Spot,
     studio::comment::{brief, Writing, LINE, PAD},
@@ -96,7 +97,7 @@ fn about(v: &View<'_>, a: Action) -> Option<String> {
     let strip = |n: u16| match v.mixer.strips.get(n as usize)?.lane {
         desk::Lane::Track(i) => track(i),
         desk::Lane::Folder(_, id) | desk::Lane::Bus(id) => Some(&s.routing.bus(id)?.comment),
-        desk::Lane::Stem(_) => None,
+        _ => None,
     };
     let found = match a {
         Action::Select(i) => track(i),
@@ -107,8 +108,12 @@ fn about(v: &View<'_>, a: Action) -> Option<String> {
         Action::Strip(desk::Part::Master) => Some(&s.info.comments),
         Action::Grid(launch::Part::Label(i)) => track(i),
         Action::Grid(launch::Part::Cell(i, j) | launch::Part::Play(i, j)) => {
-            Some(&s.tracks.get(i)?.lane.slot(j)?.comment)
+            match s.sweep(Rail::Track(i), j) {
+                Some(x) => Some(&x.comment),
+                None => Some(&s.tracks.get(i)?.lane.slot(j)?.comment),
+            }
         }
+        Action::Grid(launch::Part::Rail(id, j)) => Some(&s.sweep(Rail::Bus(id), j)?.comment),
         Action::Grid(launch::Part::Scene(j)) => Some(&s.launcher.scenes.get(j)?.comment),
         Action::Inspect(inspector::Part::Row(k)) => {
             let row = v.inspector.rows.get(k)?;

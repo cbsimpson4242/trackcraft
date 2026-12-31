@@ -14,6 +14,8 @@ use crate::session::{
 use crate::{audio::instruments::Patch, bridge::Tool};
 use std::time::Duration;
 
+#[path = "behind.rs"]
+pub mod behind;
 #[path = "instrument.rs"]
 pub mod instrument;
 #[path = "notefx.rs"]
@@ -48,8 +50,8 @@ pub(super) const LENGTHS: [(u32, &str); 8] = [
 impl Target {
     fn of(owner: Owner, param: Param) -> Self {
         let bus = match owner {
-            Owner::Track(_) | Owner::Clip(..) => None,
-            Owner::Bus(id) => Some(id),
+            Owner::Bus(id) | Owner::Slot(session::launcher::sweeps::Rail::Bus(id), _) => Some(id),
+            Owner::Track(_) | Owner::Clip(..) | Owner::Slot(..) => None,
         };
         Target::Param { bus, param }
     }
@@ -118,6 +120,7 @@ pub(super) struct MidiState {
     /// Instrument pages.
     pub(super) inst: instrument::Editor,
     pub(super) roll: Roll,
+    behind: behind::Room,
     desk: notetools::Desk,
     /// Which clip the roll shows.
     pub(super) sheet: sheet::Sheet,
@@ -184,6 +187,7 @@ impl Default for MidiState {
             fx: Default::default(),
             inst: Default::default(),
             roll: Roll::default(),
+            behind: Default::default(),
             desk: Default::default(),
             sheet: Default::default(),
             voiced: None,
@@ -251,7 +255,7 @@ struct Clock {
     scale: f64,
     swing: f64,
     ticks: f64,
-    groove: Option<session::notefx::Groove>,
+    groove: Option<session::notefx::Lean>,
     flow: Option<session::flow::Flow>,
 }
 impl Clock {
@@ -268,7 +272,7 @@ impl Clock {
         }
     }
     /// As one clip plays it.
-    fn with(self, groove: Option<session::notefx::Groove>, c: &session::Clip) -> Self {
+    fn with(self, groove: Option<session::notefx::Lean>, c: &session::Clip) -> Self {
         Self {
             groove,
             flow: c.flow.clone(),
@@ -290,7 +294,7 @@ impl Clock {
             late + (p - half) * (1. - self.swing)
         };
         let warped = tick - p + warped;
-        let warped = self.groove.map_or(warped, |g| g.shift(warped));
+        let warped = self.groove.as_ref().map_or(warped, |g| g.shift(warped));
         match &self.flow {
             Some(f) => f.frame(warped),
             None => (warped * self.scale).round() as u64,
@@ -302,7 +306,7 @@ impl Clock {
             Some(f) => f.tick(frame as f64),
             None => frame as f64 / self.scale,
         };
-        let at = self.groove.map_or(at, |g| g.unshift(at));
+        let at = self.groove.as_ref().map_or(at, |g| g.unshift(at));
         let p = at % (half * 2.);
         let late = half * (1. + self.swing);
         let even = if p < late {
@@ -732,13 +736,14 @@ impl Studio {
         self.sheet_set(status, seq, &[]).map(|_| ())
     }
     /// Render the instrument settings that controllers have moved.
-    fn midi_settings(&mut self) -> Result<()> {
+    pub(super) fn midi_settings(&mut self) -> Result<()> {
         let mut all = std::mem::take(&mut self.midi.setting);
         while let Some(track) = all.first().map(|s| s.0) {
             let mut draft = self.now.session.phrased()?;
             for (_, param, v) in all.extract_if(.., |s| s.0 == track) {
                 // It may have gone in the meantime.
                 let _ = auto::write(&mut draft, Owner::Track(track), &param, v);
+                strips::unfold::neat(&mut draft, Owner::Track(track), &param);
             }
             let Some(t) = draft.tracks.get(track) else {
                 continue;
@@ -1032,7 +1037,10 @@ impl Studio {
         self.tab == Tab::Notes && !self.wave_shown() && self.midi.roll.ready()
     }
     pub(super) fn roll_active(&self) -> bool {
-        self.midi.drifted.is_some() || self.midi.until.is_some() || self.midi.desk.sounding()
+        self.midi.drifted.is_some()
+            || self.midi.until.is_some()
+            || self.midi.desk.sounding()
+            || self.behind_active()
     }
     fn roll_part(&self, part: Part) -> Option<Hit> {
         let found = |h: &&Hit| h.action == Roll(part);
@@ -1216,7 +1224,12 @@ impl Studio {
                     "Finish recording or launching before editing"
                 );
                 self.roll_sync();
-                let frame = self.midi.roll.frame(self.roll_grid());
+                let grid = self.roll_grid();
+                if self.midi.roll.pen_in_hand() && !self.midi.roll.mods.ctrl {
+                    let gone = self.midi.roll.over_erase(grid, x, y);
+                    return gone.map_or(Ok(()), |edit| self.roll_apply(edit));
+                }
+                let frame = self.midi.roll.frame(grid);
                 match self.midi.roll.touch(&frame, x, y) {
                     Some((i, _)) => self.roll_apply(self.midi.roll.erase(i)),
                     None => Ok(()),
@@ -1433,7 +1446,7 @@ impl Studio {
         );
         let place = |c: &session::Clip| {
             let c = t.on_content(c).unwrap_or_else(|| c.clone());
-            let time = Clock::new(t, u32::MAX).with(self.now.session.play.groove_of(t, &c), &c);
+            let time = Clock::new(t, u32::MAX).with(self.now.session.lean(t, &c), &c);
             let again = c.repeat().map_or(0., |r| r.len as f64);
             let rounds = [tick, tick + again].into_iter();
             rounds.map(|t| time.frame(t)).find_map(|frame| {
@@ -1485,6 +1498,7 @@ impl Studio {
             return;
         }
         self.midi.roll.mods = mods;
+        self.edge_hover();
         if let Some((_, rect)) = self.roll_drag() {
             let grid = self.roll_grid();
             self.midi.roll.again(rect, grid);
@@ -1586,6 +1600,7 @@ impl Studio {
             self.midi.roll.chase(self.prefs.set.follow);
         }
         self.tools_tick();
+        self.behind_tick();
         let now = Instant::now();
         if self.midi.until.is_some_and(|t| now >= t) {
             self.roll_voice(None, 0);
@@ -2053,6 +2068,7 @@ impl Studio {
         let fresh = fresh || self.saved == self.now.id;
         let base = fresh.then(|| self.now.clone());
         auto::write(&mut self.now.session, owner, &param, v)?;
+        strips::unfold::neat(&mut self.now.session, owner, &param);
         if let Some(base) = base {
             self.commit(base);
             self.midi.moved = gesture.map(|g| (self.now.id, g.1, g.2));
@@ -2083,7 +2099,9 @@ impl Studio {
             self.param_live(owner, &param)?;
         }
         let strip = matches!(param, Param::Volume | Param::Balance | Param::Mute);
-        if strip && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT {
+        // Every note may lie elsewhere now.
+        let groove = matches!(param, Param::Groove(_));
+        if strip && matches!(owner, Owner::Track(_)) || owner == Owner::PROJECT && !groove {
             self.update_mix();
         } else {
             self.midi.rebuild_at = Some(Instant::now() + REST);
@@ -2091,6 +2109,10 @@ impl Studio {
         Ok(())
     }
 
+    /// Prepare playback anew once nothing has moved for a moment.
+    pub(super) fn rebuild_soon(&mut self) {
+        self.midi.rebuild_at = Some(Instant::now() + REST);
+    }
     /// Begin a step of its own with the next move, or be heard as soon as `soon`
     /// says instead of after the last one.
     pub(super) fn param_rest(&mut self, soon: Option<Instant>) {
@@ -2101,7 +2123,7 @@ impl Studio {
         }
     }
     /// Hand the new value of a sound device or patch module to a running mix.
-    fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
+    pub(super) fn param_live(&self, owner: Owner, param: &Param) -> Result<()> {
         use audio::routing::Place;
         let Some(play) = self.play.as_ref().filter(|p| !p.done()) else {
             return Ok(());

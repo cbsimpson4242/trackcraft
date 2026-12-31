@@ -91,6 +91,8 @@ impl Studio {
                     self.arrange_move(x, y);
                 }
             }
+            // These two have files of their own.
+            Tool::Audition | Tool::Spray => {}
             Tool::Pencil => return self.lanes_pencil(hit, row, x, y),
             Tool::Knife | Tool::Eraser => {
                 let row = row.context("There is no track here")?;
@@ -167,7 +169,7 @@ impl Studio {
         self.tracks_between(s.from.1, s.to.1)
     }
     /// The clip that is seen at a frame of a track.
-    fn clip_seen(&self, i: usize, at: u64) -> Option<usize> {
+    pub(in crate::studio) fn clip_seen(&self, i: usize, at: u64) -> Option<usize> {
         let clips = &self.now.session.tracks.get(i)?.lane.clips;
         clips
             .iter()
@@ -415,6 +417,7 @@ impl Studio {
                 self.say_range();
                 Ok(())
             }
+            Tool::Audition | Tool::Spray => Ok(()),
             Tool::Pencil if second => self.arrange_use(Tool::Eraser, false),
             Tool::Pencil => {
                 // A fade from the nearer end up to the playhead on audio, and a

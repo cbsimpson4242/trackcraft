@@ -34,7 +34,7 @@ fn huge(tracks: usize, buses: usize, sends: usize) -> Result<Studio> {
     Ok(a)
 }
 /// The commands of a frame that the window then draws, in milliseconds.
-fn frame(a: &mut Studio, fonts: &paint::Fonts) -> Result<f64> {
+pub(in crate::studio) fn frame(a: &mut Studio, fonts: &paint::Fonts) -> Result<f64> {
     let size = (1920., 1080.);
     let mut recorder = skia_safe::PictureRecorder::new();
     let canvas = recorder.begin_recording(skia_safe::Rect::from_wh(size.0, size.1), false);
@@ -105,6 +105,71 @@ fn a_thousand_tracks_are_drawn_and_scrolled_quickly() -> Result<()> {
     a.show_track(3)?;
     a.open_routing()?;
     quick("The routing page", frames(&mut a, &fonts, still)?);
+    Ok(())
+}
+
+/// The same with each thing that strips can show besides.
+#[test]
+fn a_thousand_strips_with_all_that_they_show_are_drawn_quickly() -> Result<()> {
+    use crate::audio::{
+        automation::{self as auto, Owner, Param, Point, Shape},
+        sound::{Kind as Sound, Module},
+    };
+    let fonts = fonts();
+    let mut a = huge(TRACKS, BUSES, 4)?;
+    let s = &mut a.now.session;
+    let line = [(0, 0.2), (48_000, 0.7)].map(|p| Point::new(p.0, p.1, Shape::Linear));
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        t.lane.sound.enabled = true;
+        for kind in [Sound::Lowpass, Sound::CompPlus, Sound::Limiter] {
+            t.lane.sound.insert(None, Module::new(kind))?;
+        }
+        // Every other one is an instrument with layers.
+        if i % 2 == 0 {
+            t.lane.sequence = Some(session::sequence::Sequence::new(120, 1));
+            let top = Default::default();
+            t.add_rig(top, session::rig::Kind::Layers, 0)?;
+            for name in ["Low", "High"] {
+                t.add_cell(top, None, session::Lane::cell(name.into()))?;
+            }
+        }
+    }
+    for i in 0..TRACKS {
+        auto::store(s, Owner::Track(i), &Param::Volume, line.into())?;
+    }
+    a.layout_show(Kind::Mix)?;
+    a.arrange.focus = false;
+    let still = |_: &mut Studio, _: usize| Ok(());
+    let on = |a: &mut Studio, id: &str| -> Result<()> {
+        let at = commands::registry().list.iter().position(|c| c.id == id);
+        a.perform(at.context("no such command")?)
+    };
+    for (id, what) in [
+        ("mixer.lanes", "Lanes below the strips"),
+        ("mixer.pictures", "Pictures of devices"),
+        ("mixer.knobs", "Remote controls"),
+        ("mixer.tall", "Tall meters"),
+        ("mixer.fold", "Strips of layers"),
+    ] {
+        if id == "mixer.fold" {
+            let open = (0..TRACKS).step_by(2).map(|i| strips::unfold::Open {
+                track: i,
+                way: Default::default(),
+                name: a.now.session.tracks[i].lane.name.clone(),
+            });
+            a.mixer.own.open = open.collect();
+        } else {
+            on(&mut a, id)?;
+        }
+        a.mixer_wheel(0., 1e6);
+        quick(what, frames(&mut a, &fonts, still)?);
+        let took = frames(&mut a, &fonts, |a, _| {
+            a.mixer_wheel(0., -50.);
+            Ok(())
+        })?;
+        quick(&format!("{what}, scrolling"), took);
+    }
+    assert!(a.mixer.strips.len() >= 2 * TRACKS + BUSES);
     Ok(())
 }
 

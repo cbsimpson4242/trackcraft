@@ -18,10 +18,14 @@ use crate::session::{control::Page, interchange, tempo};
 use audio::{instruments::Kind as Plays, routing::Side};
 use std::{fmt::Write as _, rc::Rc};
 
+#[path = "reach/layers.rs"]
+mod layers;
 #[path = "reach/more.rs"]
 mod more;
 #[path = "reach/remotes.rs"]
 mod remotes;
+#[path = "reach/turns.rs"]
+mod turns;
 
 /// Tracks of a bank, and of the window on the launcher, at first.
 const BANK: usize = 8;
@@ -261,7 +265,7 @@ impl Studio {
                 let mut all = self.now.session.routing.buses.iter();
                 format!("bus/{}", all.position(|b| b.id == id)? + 1)
             }
-            Owner::Clip(..) => return None,
+            Owner::Clip(..) | Owner::Slot(..) => return None,
         };
         let all = self.addresses(owner);
         let found = all.iter().find(|x| x.1 == *param)?;
@@ -478,6 +482,18 @@ impl<'a> Reach<'a> {
                 };
                 Some(Knob::Param(Owner::Bus(b.id), param))
             }
+            Spot::Layer(strip) => {
+                let Some(lane) = self.layer(at)? else {
+                    return Ok(None);
+                };
+                let param = match strip {
+                    Strip::Level => Param::Volume,
+                    Strip::Pan => Param::Balance,
+                    _ => return Ok(None),
+                };
+                let whose = lane.track().map(Owner::Track);
+                whose.zip(lane.setting(param)).map(|(o, p)| Knob::Param(o, p))
+            }
             Spot::Trim(k) => {
                 let of = session::stemtypes::Type::ALL.get(usize::from(k));
                 of.map(|of| Knob::Param(Owner::PROJECT, Param::Trim(of.clone())))
@@ -605,7 +621,11 @@ impl<'a> Reach<'a> {
             }
             (Spot::Knob | Spot::Remote(_), _) => session::control::SLOTS,
             (Spot::Bus(_), _) => s.routing.buses.len(),
+            (Spot::Layer(_), _) => self.layers().len(),
             (Spot::ColumnStop | Spot::ColumnBusy, _) => self.c.extent.0,
+            (Spot::ColumnClip | Spot::ColumnTurn(_), _) => self.c.extent.0,
+            (Spot::CellTurn(_), 0) => self.c.extent.0,
+            (Spot::CellTurn(_), _) => self.c.extent.1,
             (Spot::SceneLaunch | Spot::SceneName | Spot::SceneState, _) => self.c.extent.1,
             (Spot::CellState | Spot::CellName | Spot::CellColor, 0) => self.c.extent.0,
             (Spot::CellPress | Spot::CellDo(_), 0) => self.c.extent.0,
@@ -790,7 +810,7 @@ impl<'a> Reach<'a> {
         let (mute, solo) = (l.mute, l.solo);
         match f {
             Field::Mute => self.flip(mute, v.yes(), |a| a.action(Mute(i))),
-            Field::Solo => self.flip(solo, v.yes(), |a| a.action(Solo(i))),
+            Field::Solo => self.flip(solo, v.yes(), |a| a.solo_set(Some(i), None, !solo)),
             Field::Arm => {
                 let now = self.a.live.armed(i);
                 self.flip(now, v.yes(), |a| a.arm(i));
@@ -907,7 +927,7 @@ impl<'a> Reach<'a> {
             return;
         }
         let a = &mut *self.a;
-        let filled = a.now.session.tracks[i].lane.slot(j).is_some();
+        let filled = !a.now.session.slot_free(i, j);
         let done = match what {
             Cell::Launch if filled => a.launch(Some(i), Some(j)),
             Cell::Launch => Ok(()),
@@ -1011,6 +1031,8 @@ impl World for Reach<'_> {
         Ok(match p.spot {
             Spot::Playing => a.play.is_some().into(),
             Spot::Recording => a.capturing().into(),
+            Spot::Mastered => a.master_told().0.into(),
+            Spot::MasterTime => a.master_told().1.into(),
             Spot::Looping => a.looping.into(),
             Spot::LoopStart => a.beat_of(a.round().0).into(),
             Spot::LoopEnd => a.beat_of(a.round().1).into(),
@@ -1146,18 +1168,23 @@ impl World for Reach<'_> {
             }
             Spot::CellName | Spot::CellColor => {
                 let (i, j) = self.cell(at)?;
-                let t = s.tracks.get(i);
-                let Some((t, c)) = t.and_then(|t| Some((t, t.lane.slot(j)?))) else {
+                let Some((t, cue)) = s.tracks.get(i).zip(a.cue_at(i, j)) else {
                     return Ok(Value::None);
                 };
                 match p.spot {
                     Spot::CellName => a.slot_name(i, j).into(),
-                    _ => show_color(match c.cue().color {
+                    _ => show_color(match cue.color {
                         0 => interchange::hue_rgb(t.lane.look.color, i),
                         n => interchange::hue_rgb(n, 0),
                     }),
                 }
             }
+            Spot::CellTurn(what) => {
+                let (i, j) = self.cell(at)?;
+                self.cell_turn(i, j, what)
+            }
+            Spot::ColumnTurn(what) => self.column_turn(self.c.grid.0 + Self::nth(at, 0)?, what),
+            Spot::ColumnClip => self.column_clip(self.c.grid.0 + Self::nth(at, 0)?),
             Spot::Scenes => s.scene_count().into(),
             Spot::SceneName => {
                 let j = self.c.grid.1 + Self::nth(at, 0)?;
@@ -1175,7 +1202,7 @@ impl World for Reach<'_> {
                 let rank = |p: &Pad| STATES.iter().position(|s| s == p);
                 all.max_by_key(rank).unwrap_or(Pad::Empty).name().into()
             }
-            Spot::ColumnBusy => a.live.owns(self.c.grid.0 + Self::nth(at, 0)?).into(),
+            Spot::ColumnBusy => a.live.holds(self.c.grid.0 + Self::nth(at, 0)?).into(),
             Spot::Drums => self.drum().is_some().into(),
             Spot::DrumFirst => (self.c.drums + 1).into(),
             Spot::DrumName => {
@@ -1423,15 +1450,11 @@ impl World for Reach<'_> {
                     _ => (b.solo, v.yes()),
                 };
                 self.flip(now, want, |a| {
-                    let label = match strip {
-                        Strip::Mute => "Mute bus",
-                        _ => "Solo bus",
-                    };
-                    a.bus_change(id, label, |b| {
-                        match strip {
-                            Strip::Mute => b.mute = want,
-                            _ => b.solo = want,
-                        }
+                    if strip != Strip::Mute {
+                        return a.solo_set(None, Some(id), want);
+                    }
+                    a.bus_change(id, "Mute bus", |b| {
+                        b.mute = want;
                         Ok(())
                     })
                 });
@@ -1639,7 +1662,7 @@ impl World for Reach<'_> {
                 self.c.settle(self.a);
             }
             Spot::GridStop => {
-                if (0..self.a.now.session.tracks.len()).any(|i| self.a.live.owns(i)) {
+                if self.a.live.owns_any() {
                     let done = self.a.halt(None);
                     self.say(done);
                 }
@@ -1650,7 +1673,7 @@ impl World for Reach<'_> {
             }
             Spot::ColumnStop => {
                 let i = self.c.grid.0 + Self::nth(at, 0)?;
-                if self.a.live.owns(i) {
+                if self.a.live.holds(i) {
                     let done = self.a.halt(Some(i));
                     self.say(done);
                 }

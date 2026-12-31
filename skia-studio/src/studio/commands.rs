@@ -165,7 +165,7 @@ impl Context {
         }
     }
     /// How to get there, shown beside actions that need it.
-    fn how(self) -> &'static str {
+    pub(super) fn how(self) -> &'static str {
         match self {
             Self::Global => "Not available now",
             Self::Notes | Self::NoteTools | Self::NoteSteps => {
@@ -454,6 +454,7 @@ fn build(r: &mut Rows) {
     spread::register(r);
     rows::register(r);
     mixer(r);
+    beside::register(r);
     notes(r);
     note_tools(r);
     launcher(r);
@@ -946,9 +947,11 @@ fn tracks(r: &mut Rows) {
         }));
     r.add("track.mute", &[], "Mute track", "Silence the selected track, or bring it back", Call(|a| a.action(Mute(a.now.track))))
         .when(mixable);
-    r.add("track.solo", &[], "Solo track", "Hear only the selected track and other solos", Call(|a| a.action(Solo(a.now.track))))
+    r.add("track.solo", &[], "Solo track", "Hear only the selected track and other solos, or it alone if the settings say so", Call(|a| a.action(Solo(a.now.track))))
         .when(mixable);
     r.add("track.solo-only", &[], "Solo track alone", "Hear only the selected track, and clear every other solo", Call(Studio::solo_here))
+        .when(mixable);
+    r.add("track.solo-add", &[], "Add track to the solos", "Solo the selected track beside others, or end its solo, whatever the settings say about other solos", Call(Studio::solo_add_here))
         .when(mixable);
     r.add("track.solo-safe", &[], "Solo safe track", "Keep the selected track heard whatever else is soloed", Call(Studio::solo_safe_here))
         .when(changeable);
@@ -1020,10 +1023,11 @@ fn bounces(r: &mut Rows) {
         .when(Studio::stems_refusal);
     r.add("stems.cancel", &[], "Cancel splitting", "Stop the split that is under way, and those that wait for it. Nothing changes", Call(Studio::split_cancel))
         .when(|a| (!a.splitting()).then_some("Nothing is being split"));
-    r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Write what leaves the master to a file while the transport runs, or stop doing it", Call(Studio::master_toggle));
+    r.add("master.record", &["Ctrl+Alt+Shift+R"], "Record the master", "Begin or end a recording of what leaves the master, whether or not the transport runs", Call(Studio::master_toggle));
     r.add("master.add", &["Ctrl+Alt+Shift+A"], "Add recording of the master", "Put the last recording of the master on a new muted track", Call(Studio::master_add))
         .when(Studio::master_add_refusal);
     r.add("master.begin", &[], "Recordings of the master begin", "With the transport, or with the first sound that is heard", Call(Studio::master_begin));
+    r.add("master.holds", &[], "One recording of the master holds", "Everything until it is switched off, the same without pauses, or one run of the transport", Call(|a| a.master_holds(1)));
 }
 #[rustfmt::skip]
 fn views(r: &mut Rows) {
@@ -1492,9 +1496,9 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.up-fine", &["Shift+Up"], "Raise strip control finely", "Raise the control by a tenth of a step", K(Desk_::Fine(1)));
     r.add("mixer.down-fine", &["Shift+Down"], "Lower strip control finely", "Lower the control by a tenth of a step", K(Desk_::Fine(-1)));
     r.add("mixer.reset", &["0"], "Reset strip control", "Set a fader or send to 0 dB, or a pan to the middle", K(Desk_::Reset));
-    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud, and measure loudness from now on", K(Desk_::Clear));
+    r.add("mixer.clear", &["Backspace"], "Clear clip marks", "Forget which strips were too loud and their true peaks, and measure loudness from now on", K(Desk_::Clear));
     r.add("mixer.mute", &["M"], "Mute strip", "Silence the track, folder or bus, or bring it back", K(Desk_::Mute));
-    r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos", K(Desk_::Solo));
+    r.add("mixer.solo", &["O"], "Solo strip", "Hear only this strip and other solos, or it alone if the settings say so", K(Desk_::Solo));
     r.add("mixer.solo-only", &["Shift+O"], "Solo strip alone", "Hear only this strip, and clear every other solo", K(Desk_::SoloOnly));
     r.add("mixer.solo-safe", &["P"], "Solo safe strip", "Keep this strip heard whatever else is soloed, as returns often need", K(Desk_::SoloSafe));
     r.add("mixer.cue", &["C"], "Cue strip", "Hear this strip on the cue. The mix goes on as it is", K(Desk_::Cue));
@@ -1503,10 +1507,10 @@ fn mixer(r: &mut Rows) {
     r.add("mixer.rest", &["Shift+M"], "Deactivate strip", "Take the strip out of the project's work, or bring it back as it was", K(Desk_::RestStrip));
     r.add("mixer.arm", &["E"], "Arm strip", "Let empty launcher slots of this track record", K(Desk_::Arm));
     r.add("mixer.help", &["H"], "List mixer keys", "List the keys of the mixer, and change them", Run::Call(|a| a.show_keys("Mixer")));
-    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder or stem type", K(Desk_::Fold));
+    r.add("mixer.fold", &["F"], "Fold strip", "Hide or show the strips in this folder or stem type, or those of the layers or pads of an instrument", K(Desk_::Fold));
     r.add("mixer.bypass", &["B"], "Insert on or off", "Switch the insert with the focus", K(Desk_::Bypass));
     r.add("mixer.rest-insert", &["Shift+B"], "Deactivate insert", "Take the insert with the focus out of the project's work, or bring it back as it was", K(Desk_::Rest));
-    r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus", K(Desk_::Open));
+    r.add("mixer.open", &["Ctrl+Up"], "Open insert", "Show the page that edits the insert with the focus, or where the remote controls of the strip are chosen", K(Desk_::Open));
     r.add("mixer.carry-up", &["Alt+Up"], "Move insert up", "Move the insert ahead of the one before it", K(Desk_::Carry(-1)));
     r.add("mixer.carry-down", &["Alt+Down"], "Move insert down", "Move the insert after the next one", K(Desk_::Carry(1)));
     r.add("mixer.add-send", &["N"], "Add strip send", "Send this strip to the next bus, or to a new return", K(Desk_::AddSend));
@@ -1600,6 +1604,11 @@ fn notes(r: &mut Rows) {
     r.add("notes.pitch-wider", &["Y"], "Wider pitch lane", "Show a larger range of pitch in the expression lane", w(Way::Span(1)));
     r.add("notes.pitch-closer", &["Shift+Y"], "Closer pitch lane", "Show a smaller range of pitch in the expression lane", w(Way::Span(-1)));
 
+    r.add("notes.range-wider", &[], "Wider random range of points", "Let the chosen points of the expression lane land further from their values, anew for every note that plays", w(Way::Range(1)));
+    r.add("notes.range-narrower", &[], "Narrower random range of points", "Keep the chosen points closer to their values", w(Way::Range(-1)));
+    r.add("notes.range-none", &[], "No random range for points", "Let the chosen points land on their values again", w(Way::Range(0)));
+    r.add("notes.range-dice", &[], "New dice for the points of notes", "Throw the ranges in this expression lane anew for the selected notes", w(Way::Dice));
+
     r.section("Notes: tools and view", here, 0);
     r.add("notes.grid-coarser", &["["], "Coarser note grid", "Use longer grid steps", N(Note::Grid(-1))).loose(SHIFT);
     r.add("notes.grid-finer", &["]"], "Finer note grid", "Use shorter grid steps", N(Note::Grid(1))).loose(SHIFT);
@@ -1638,7 +1647,7 @@ fn note_tools(r: &mut Rows) {
     r.add("tools.lower", &["Left"], "Lower tool setting", "Lower the setting on the marked row, or go back one choice", n(Act::Turn, -1));
     r.add("tools.use", &["Enter", "Keypad Enter"], "Use marked tool", "Do what the marked row says", n(Act::Use, 1));
     r.add("tools.use-back", &["Shift+Enter", "Shift+Keypad Enter"], "Lower marked tool", "Lower the marked row, like a right click", n(Act::Use, -1));
-    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view"];
+    const NAMES: [&str; PAGES.len()] = ["Note tools: edit", "Note tools: velocity", "Note tools: quantize", "Note tools: key", "Note tools: steps", "Note tools: view", "Note tools: draw"];
     for (page, name) in NAMES.iter().enumerate() {
         r.section(name, Context::NoteTools, 0);
         for i in ITEMS.iter().filter(|i| i.page == page) {
@@ -1690,6 +1699,9 @@ fn recording(r: &mut Rows) {
     r.add("takes.fine-right", &["Ctrl+Shift+Right"], "Boundary 1 ms right", "Move the start of this region by a millisecond", Call(|a| a.lanes_shift(1, true))).repeats();
     r.add("takes.fade-longer", &["]"], "Longer crossfades", "Fade longer from one take to the next", Call(|a| a.lanes_fade(1)));
     r.add("takes.fade-shorter", &["["], "Shorter crossfades", "Fade shorter from one take to the next", Call(|a| a.lanes_fade(-1)));
+    r.add("takes.mark", &["K"], "Mark take", "Say how good the chosen take is, with up to three marks. After the third there is none", Call(|a| a.lanes_mark(1)));
+    r.add("takes.unmark", &["Shift+K"], "Lower mark of take", "Take one mark away from the chosen take", Call(|a| a.lanes_mark(-1)));
+    r.add("takes.best", &[], "Use best take", "Let the take with the most marks play all through the clip, the later one among equals", Call(Studio::lanes_best));
     r.add("takes.remove", &["Delete", "Backspace"], "Remove take", "Take the chosen take away. Its regions go to the one above", Call(Studio::lanes_remove));
     r.add("takes.flatten", &["W"], "Flatten comp", "Keep what the comp plays and let go of its takes. Notes let go of them the second time", Call(Studio::lanes_flatten));
     r.add("takes.leave", &["Esc"], "Leave take lanes", "Drop a drag, or give the keys back to the arrangement", Call(Studio::lanes_leave));
@@ -1704,8 +1716,8 @@ fn launcher(r: &mut Rows) {
     r.section("Clip launcher: move", here, 0);
     r.add("launcher.previous", &["Left"], "Previous scene", "Choose the scene to the left, or the setting if one has the focus", G(Clips::Move(-1, 0))).loose(SHIFT);
     r.add("launcher.next", &["Right"], "Next scene", "Choose the scene to the right, or the setting if one has the focus", G(Clips::Move(1, 0))).loose(SHIFT);
-    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the row above, which is a track or a folder. Whole scenes come before the first one", G(Clips::Move(0, -1))).loose(SHIFT);
-    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the row below, which is a track or a folder", G(Clips::Move(0, 1))).loose(SHIFT);
+    r.add("launcher.previous-track", &["Up"], "Previous launcher track", "Choose the row above, which is a track, a folder or a bus. Whole scenes come before the first one", G(Clips::Move(0, -1))).loose(SHIFT);
+    r.add("launcher.next-track", &["Down"], "Next launcher track", "Choose the row below, which is a track, a folder or a bus", G(Clips::Move(0, 1))).loose(SHIFT);
     r.add("launcher.page-up", &["Page Up"], "Launcher tracks up", "Move up by as many tracks as are in view", G(Clips::Page(0, -1)));
     r.add("launcher.page-down", &["Page Down"], "Launcher tracks down", "Move down by as many tracks as are in view", G(Clips::Page(0, 1)));
     r.add("launcher.page-left", &["Shift+Page Up"], "Scenes left", "Move left by as many scenes as are in view", G(Clips::Page(-1, 0)));
@@ -1727,6 +1739,12 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.arm", &["A"], "Arm track for slots", "Let empty slots of this track record", G(Clips::Arm)).loose(SHIFT);
     r.add("launcher.record", &["T"], "Record into slots", "Record into this scene, or the next free slot, on every armed track. Again to finish", G(Clips::Record(false)));
     r.add("launcher.record-take", &["Shift+T"], "Record another take", "Record over the clips of this scene on every armed track. The old takes stay", G(Clips::Record(true)));
+    r.add("launcher.mark", &["J"], "Mark round or take", "Say how good the round being recorded is, or the take that plays here. After three marks there is none", Run::Call(|a| a.take_mark(1)))
+        .when(|a| a.mark_refusal());
+    r.add("launcher.best", &[], "Use best take in slot", "Let the take with the most marks play in this slot", Run::Call(Studio::take_best))
+        .when(|a| a.slot_lanes_refusal());
+    r.add("launcher.takes", &["V"], "Takes of this slot", "Show the takes of this slot in lanes below the grid and give them the keys, or hide them", Run::Call(Studio::slot_lanes_toggle))
+        .when(|a| a.knob_refusal(launch::Knob::Comp));
     r.add("launcher.overdub", &["O"], "Overdub notes", "Add the notes you play to the note clip that is playing, or stop adding", G(Clips::Overdub)).loose(SHIFT);
 
     r.section("Clip launcher: edit", here, 0);
@@ -1739,6 +1757,10 @@ fn launcher(r: &mut Rows) {
     r.add("launcher.carry-right", &["Alt+Right"], "Move slot or scene right", "Move the clip or the scene one place to the right", G(Clips::Carry(1, 0))).loose(SHIFT);
     r.add("launcher.carry-up", &["Alt+Up"], "Move slot up", "Move the clip to the track above", G(Clips::Carry(0, -1))).loose(SHIFT);
     r.add("launcher.carry-down", &["Alt+Down"], "Move slot down", "Move the clip to the track below", G(Clips::Carry(0, 1))).loose(SHIFT);
+    r.add("launcher.automation", &[], "Automation of this slot", "Show the automation clip of this slot, or put a new one into an empty slot of a track, folder or bus", Run::Call(Studio::sweep_open))
+        .when(|a| a.sweep_refusal());
+    r.add("launcher.alone", &[], "Launch a folder's automation alone", "Launch the automation clip in this scene of a folder without the clips of its tracks", Run::Call(Studio::sweep_alone))
+        .when(|a| a.alone_refusal());
     r.add("launcher.insert", &["Insert"], "Insert scene here", "Add an empty scene before the chosen one", G(Clips::Insert(false)));
     r.add("launcher.append", &["Shift+Insert"], "Add scene at the end", "Add an empty scene after the last one", G(Clips::Insert(true)));
     r.add("launcher.name", &["N"], "Name clip or scene", "Type a name for the clip in this slot, or for the scene", G(Clips::Name)).loose(SHIFT);
@@ -1770,7 +1792,7 @@ type Setting = (
 );
 /// Settings under the grid that have no key of their own.
 #[rustfmt::skip]
-const KNOBS: [Setting; 21] = [
+const KNOBS: [Setting; 25] = [
     ("launcher.set.take", Some("launcher.set.take.lower"), Knob::Which, "Slot take", "Which of the takes in this slot plays"),
     ("launcher.set.length", Some("launcher.set.length.lower"), Knob::Length, "Slot length", "How much of the source this slot holds"),
     ("launcher.set.launch-at", Some("launcher.set.launch-at.lower"), Knob::Quantum, "Slot launch point", "Where a launch of this slot waits for. Default follows the project"),
@@ -1789,8 +1811,12 @@ const KNOBS: [Setting; 21] = [
     ("launcher.set.scene-then", Some("launcher.set.scene-then.lower"), Knob::SceneThen, "Scene follow action", "What follows after this scene has played for its bars. Empty scenes are passed over"),
     ("launcher.set.scene-after", Some("launcher.set.scene-after.lower"), Knob::SceneBars, "Bars before scene follow action", "How many bars this scene plays before what follows"),
     ("launcher.set.seed", Some("launcher.set.seed.lower"), Knob::Seed, "Order of random actions", "Another number draws another order. The same one always draws the same"),
+    ("launcher.set.ending", Some("launcher.set.ending.lower"), Knob::Ending, "After an automation clip", "What an automation clip leaves behind: its settings on their lanes, at the last value, or as they were before"),
     ("launcher.set.default", Some("launcher.set.default.lower"), Knob::Global, "Default launch point", "Where launches wait for, unless a clip says otherwise"),
     ("launcher.set.record-for", Some("launcher.set.record-for.lower"), Knob::TakeBars, "Slot recording length", "Length of a recording. An open end stops on the next launch"),
+    ("launcher.set.rounds", Some("launcher.set.rounds.lower"), Knob::Rounds, "Rounds of a slot recording", "How often a recording goes round. Every round is kept as a take"),
+    ("launcher.set.then-play", None, Knob::Keeps, "Take that plays after recording", "The last round plays on, or the one with the most marks"),
+    ("launcher.set.edits", None, Knob::Edits, "Edits of playing slots", "Hear edits of a clip that plays from a slot at once, or from its next round on"),
     ("launcher.set.print", None, Knob::Print, "Print performance on stop", "Write the performance into the arrangement when it stops"),
 ];
 /// Keys of the automation page. What each does is in `envelope.rs`, and so
@@ -1808,7 +1834,7 @@ fn curve(r: &mut Rows) {
     r.add("automation.none", &["Esc"], "Select no points", "Clear the selection, close the key list and leave the controls", C(Curves::Escape)).loose(ANY);
     r.add("automation.next", &["Page Down"], "Next curve", "Show the next curve of this track, clip or bus", C(Curves::Lane(1))).loose(SHIFT_ALT);
     r.add("automation.previous", &["Page Up"], "Previous curve", "Show the curve before", C(Curves::Lane(-1))).loose(SHIFT_ALT);
-    r.add("automation.owner-next", &["Ctrl+Page Down"], "Curves of the next owner", "Go from the track to its selected clip, and on to the buses", C(Curves::Owner(1))).loose(SHIFT_ALT);
+    r.add("automation.owner-next", &["Ctrl+Page Down"], "Curves of the next owner", "Go from the track to its selected clip, to the slot of the launcher and on to the buses", C(Curves::Owner(1))).loose(SHIFT_ALT);
     r.add("automation.owner-previous", &["Ctrl+Page Up"], "Curves of the previous owner", "Go through the track, its selected clip and the buses the other way", C(Curves::Owner(-1))).loose(SHIFT_ALT);
     r.add("automation.focus-next", &["Tab"], "Next automation control", "Go through the controls of this page. Enter raises, Shift+Enter lowers", C(Curves::Focus(1)));
     r.add("automation.focus-previous", &["Shift+Tab"], "Previous automation control", "Go through the controls of this page the other way", C(Curves::Focus(-1)));
@@ -1836,6 +1862,9 @@ fn curve(r: &mut Rows) {
     r.add("automation.shorter", &["Alt+Left"], "Squeeze points in time", "Move the selected points together, towards the first one", C(Curves::Stretch(-1))).loose(SHIFT);
     r.add("automation.bend-up", &["Alt+Up"], "Bend curve one way", "Bend the lines after the selected points", C(Curves::Bend(1))).loose(SHIFT);
     r.add("automation.bend-down", &["Alt+Down"], "Bend curve the other way", "Bend the lines after the selected points the other way", C(Curves::Bend(-1))).loose(SHIFT);
+    r.add("automation.range-wider", &["Y"], "Wider random ranges", "Let the selected points land further from their values, each time they are played", C(Curves::Range(1)));
+    r.add("automation.range-narrower", &["Shift+Y"], "Narrower random ranges", "Keep the selected points closer to their values, down to no range at all", C(Curves::Range(-1)));
+    r.add("automation.range-dice", &["E"], "New dice for points", "Throw the selected points anew inside their ranges, or the whole curve", C(Curves::Dice));
     r.add("automation.copy", &["Ctrl+C"], "Copy points", "Copy the selected points", C(Curves::Copy));
     r.add("automation.cut", &["Ctrl+X"], "Cut points", "Copy the selected points and delete them", C(Curves::Cut));
     r.add("automation.paste", &["Ctrl+V"], "Paste points", "Put the copied points at the playhead", C(Curves::Paste));
@@ -2583,11 +2612,11 @@ impl Studio {
             return vec![Context::Events, Context::Arrange, Context::Global];
         }
         if self.blocks_ready() && !self.inspector.focus {
-            let below = [Context::Strands, Context::Arrange, Context::Global];
+            let below = [Context::Strands, self.strand_ground(), Context::Global];
             return [&[Context::Blocks][..], &below].concat();
         }
         if self.strands_ready() && !self.inspector.focus {
-            return vec![Context::Strands, Context::Arrange, Context::Global];
+            return vec![Context::Strands, self.strand_ground(), Context::Global];
         }
         let own = match self.tab {
             _ if self.inspector.focus => Some(Context::Inspector),
@@ -2630,6 +2659,9 @@ impl Studio {
             true if self.carried_focused() => (Some(Context::Carried), None),
             shown => (None, shown.then_some(Context::Carried)),
         };
+        // And so do the takes of a slot, before the grid that they lie under.
+        let takes = own == Some(Context::Launcher) && self.slot_lanes_ready();
+        let mine = mine.chain(takes.then_some(Context::Takes));
         let mine = mine.chain(shape).chain(first).chain(before);
         let mine = mine.chain(own).chain(after).chain(then);
         mine.chain(sheet)
@@ -2749,7 +2781,9 @@ impl Studio {
         if let Some(done) = self.ring_key(chord.key) {
             return done;
         }
-        if chord.key == sdl2::keyboard::Keycode::Escape && self.tool_cancel() {
+        // Whatever key holds the gesture is still down.
+        let escape = chord.key == sdl2::keyboard::Keycode::Escape;
+        if escape && (self.tool_cancel() || self.pull_cancel() || self.strips_dismiss()) {
             return Ok(());
         }
         let found = self.resolve(chord);
@@ -2781,6 +2815,13 @@ impl Studio {
         if repeat && !c.repeats && !own {
             return Ok(());
         }
+        if tools::lent::lends(c) {
+            let by = tools::lent::By::Key(chord.key);
+            return self.tool_borrow(by, |a| match c.run {
+                Run::Note(k) => a.roll_key(k, repeat),
+                _ => a.perform(i),
+            });
+        }
         match c.run {
             Run::Note(k) => self.roll_key(k, repeat),
             Run::Curve(k) => self.curve_key(k, repeat),
@@ -2796,11 +2837,20 @@ impl Studio {
             }
             Run::Text(t) if self.entering() => self.entry_key(t),
             Run::List(step) => self.overlay_step(step),
-            _ => self.perform(i),
+            _ => {
+                let done = self.perform(i);
+                if c.id.starts_with("tool.use") {
+                    self.tool_sounds(chord.key);
+                }
+                done
+            }
         }
     }
     /// A key was let go, whatever it had done.
     pub fn key_up(&mut self, key: Option<sdl2::keyboard::Keycode>) -> Result<()> {
+        if let Some(key) = key {
+            self.tool_let_go(tools::lent::By::Key(key), None);
+        }
         let notes = self.wave_key_up().and(self.roll_key_up());
         let notes = self.events_key_up().and(notes);
         let notes = self.carried_key_up().and(notes);
@@ -3304,6 +3354,8 @@ pub(super) fn action_of(a: Action) -> Option<usize> {
         Grid(Spot::Stop(_)) => Some(Clips::Stop(false)),
         Grid(Spot::GroupStop(_)) => Some(Clips::Stop(false)),
         Grid(Spot::GroupBack(_)) => Some(Clips::Back(false)),
+        Grid(Spot::RailStop(_)) => Some(Clips::Stop(false)),
+        Grid(Spot::RailBack(_)) => Some(Clips::Back(false)),
         Grid(Spot::GroupFold(_)) => return registry().find("track.fold"),
         Grid(Spot::StopAll) => Some(Clips::Stop(true)),
         Grid(Spot::Back(_)) => Some(Clips::Back(false)),
@@ -3343,6 +3395,7 @@ pub(super) fn action_of(a: Action) -> Option<usize> {
     };
     let named = match a {
         Strip(M::Stems) => Some("view.stems"),
+        Strip(part @ (M::Auto(..) | M::View(_))) => beside::of(part),
         Action::Window(windows::Part::Panel) => Some("window.panels"),
         Action::Project(projects::Part::New) => Some("file.new"),
         Action::Project(projects::Part::Close(_)) => Some("project.close"),
@@ -3397,6 +3450,13 @@ fn knob_action(knob: Knob) -> Option<usize> {
         Knob::PinClip => Some(Clips::Pin),
         Knob::Take => Some(Clips::Enter(false)),
         Knob::Overdub => Some(Clips::Overdub),
+        Knob::Again => return registry().find("launcher.again"),
+        Knob::Mark => return registry().find("launcher.mark"),
+        Knob::Automate | Knob::Curves => return registry().find("launcher.automation"),
+        Knob::Alone => return registry().find("launcher.alone"),
+        Knob::Pattern => return registry().find("launcher.pattern"),
+        Knob::Equal => return registry().find("launcher.same"),
+        Knob::Comp => return registry().find("launcher.takes"),
         _ => None,
     };
     registry().list.iter().position(|c| match c.run {
@@ -3475,6 +3535,8 @@ mod hands;
 mod inside;
 #[path = "touch/keys.rs"]
 mod glass;
+#[path = "strips/keys.rs"]
+mod beside;
 #[path = "commands/lanes.rs"]
 mod lanes;
 #[path = "commands/rows.rs"]

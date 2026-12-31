@@ -242,7 +242,7 @@ impl Studio {
         let at = held.and_then(|h| h.blocks.get(i)).context(GONE)?.at;
         self.blocks_pick(vec![at_of(&place, at)]);
         self.inspector.focus = false;
-        (self.arrange.focus, self.arrange.strands.focus) = (true, true);
+        (self.arrange.focus, self.arrange.strands.focus) = (!place.cell, true);
         Ok(())
     }
     /// Selected blocks that are there, those of one lane together and in the
@@ -350,9 +350,10 @@ impl Studio {
             Deed::Make => {
                 let span = self.blocks_span();
                 let (owner, param) = (place.owner, place.param.clone());
+                let rule = self.lane_new_rule(owner, &param);
                 let made = self.blocks_change(d, false, |s| {
                     // The lane shows it, also if the curve lies over the clips.
-                    s.with_shelf(owner, |f| f.open(&param));
+                    s.with_shelf(owner, |f| f.open_with(&param, rule));
                     s.make_block(owner, &param, span)
                 })?;
                 self.strand_give(Place::new(owner, param));
@@ -645,6 +646,7 @@ impl Studio {
         let mut to = (1..).map(|n| at + n * i64::from(d.signum()));
         let fits = |i: i64| {
             let s = usize::try_from(i).ok().and_then(|i| seen.get(i));
+            let s = s.filter(|s| s.place.cell == place.cell);
             s.map(|s| !s.place.cover && s.place.param != Param::Tempo)
         };
         let to = to.find(|i| fits(*i) != Some(false));
@@ -657,9 +659,10 @@ impl Studio {
             lanes_of(all).len() == 1,
             "Select automation clips of one lane"
         );
+        let rule = self.lane_new_rule(to.owner, &to.param);
         let now = self.blocks_change(d, false, |s| {
             s.with_shelf(to.owner, |f| {
-                let i = f.open(&to.param);
+                let i = f.open_with(&to.param, rule);
                 f.rows[i].blocks = true;
             });
             auto::settle(s, to.owner, &to.param);

@@ -5,7 +5,9 @@ use super::*;
 use Act as A;
 use Look::*;
 
-pub const PAGES: [&str; 6] = ["Edit", "Velocity", "Quantize", "Key", "Steps", "View"];
+pub const PAGES: [&str; 7] = [
+    "Edit", "Velocity", "Quantize", "Key", "Steps", "View", "Draw",
+];
 pub const QUANTIZE: usize = 2;
 
 /// How a row reads and what it takes.
@@ -153,8 +155,31 @@ pub static ITEMS: &[Item] = &[
     item(5, A::Ghosts, 1, Switch, "tools.ghosts", &["Shift+G"], "Ghost notes", "Ghost notes", "Show the notes of other tracks faintly behind"),
     item(5, A::GhostTracks, 1, Do, "tools.ghost-tracks", &["Alt+G"], "Ghost tracks", "Choose ghost tracks", "Choose which tracks show their notes behind"),
     item(5, A::Drums, 1, Switch, "tools.drums", &["Shift+B"], "Drum view", "Drum view", "Show a row for every pad of a drum instrument, and hits instead of lengths"),
+    item(5, A::Tint, 1, Value, "tools.colors", &[], "Colors", "Color notes by", "Color notes as their clip is, or by channel, pitch class, velocity, or the layer or pad that they play"),
+    item(5, A::Legend, 1, Switch, "tools.legend", &[], "Names of colors", "Names of note colors", "Say above the notes what their colors stand for"),
+    item(5, A::Behind, 1, Value, "tools.behind", &[], "Sound behind", "Sound behind notes", "Show the wave or the spectrum of audio clips behind the notes, in time with them"),
+    item(5, A::BehindTrack, 1, Do, "tools.behind-track", &[], "Sound of", "Choose sound behind notes", "Choose the track whose audio clips lie behind the notes"),
     item(5, A::RowHear, 1, Do, "tools.row-hear", &["Shift+H"], "Hear row", "Hear row", "Play the key or pad of the note cursor's row"),
     item(5, A::RowMute, 1, Do, "tools.row-mute", &["Shift+X"], "Mute row", "Mute row", "Keep all notes on the note cursor's row from playing, or bring them back"),
+
+    item(6, A::Pick(Tool::Pitch), 1, Switch, "tools.pitch-tool", &[], "Pitch pen", "Pitch pen", "Add and drag points of pitch on a chosen note, or glide with Alt from a note to a later one"),
+    item(6, A::PitchGrain, 1, Value, "tools.pitch-steps", &[], "Pitch goes to", "Pitch steps", "Drawn pitch goes to notes of the key, to semitones or to cents, on the notes and in the pitch lane"),
+    item(6, A::Glide, 1, Do, "tools.glide", &[], "Glide to next note", "Glide to next note", "Let the end of the selected notes slide to the pitch of the note that comes next"),
+    item(6, A::GlideLength, 1, Value, "tools.glide-length", &[], "Glide length", "Glide length", "How much of a note, counted from its end, a glide takes"),
+    item(6, A::Pick(Tool::Vibrato), 1, Switch, "tools.vibrato-tool", &[], "Vibrato pen", "Vibrato pen", "Drag along a note to let its pitch swing there, or with Alt to make it straight"),
+    item(6, A::VibratoRate, 1, Value, "tools.vibrato-rate", &[], "Vibrato rate", "Vibrato rate", "Swings of a drawn vibrato in a second, at the tempo where the clip begins"),
+    item(6, A::VibratoDepth, 1, Value, "tools.vibrato-depth", &[], "Vibrato depth", "Vibrato depth", "How far a drawn vibrato goes to either side, in cents"),
+    item(6, A::Vibrato, 1, Do, "tools.vibrato", &[], "Write vibrato", "Write vibrato", "Add a vibrato to the selected notes, from the chosen point on or all along"),
+    item(6, A::Vibrato, -1, Do, "tools.vibrato-clear", &[], "Straighten pitch", "Straighten pitch", "Draw a straight line of pitch in the selected notes, from the chosen point on or all along"),
+    item(6, A::Pick(Tool::Audition), 1, Switch, "tools.audition-tool", &[], "Audition", "Audition tool on the roll", "Sweep a line over notes to hear them for as long as the button is held"),
+    item(6, A::InTime, 1, Switch, "tools.audition-time", &[], "Plays on in time", "Audition in time", "Let the audition tool play the clip on from where it is, instead of all notes under it at once"),
+    item(6, A::Pick(Tool::Spray), 1, Switch, "tools.spray-tool", &[], "Spray", "Spray tool on the roll", "Drag to scatter notes along the way of the pointer, or with Alt to erase"),
+    item(6, A::SprayDensity, 1, Value, "tools.spray-density", &[], "Spray density", "Spray density", "Notes that the spray tool writes in a beat, or copies of clips in a bar"),
+    item(6, A::SprayScatter, 1, Value, "tools.spray-time", &[], "Spread in time", "Spray spread in time", "How far sprayed notes and clips stray from their places in time"),
+    item(6, A::SpraySpread, 1, Value, "tools.spray-pitch", &[], "Spread in pitch", "Spray spread in pitch", "How far sprayed notes and clips stray up and down, in notes of the key or semitones"),
+    item(6, A::SprayLow, 1, Value, "tools.spray-low", &[], "Softest", "Softest sprayed note", "Lowest velocity that the spray tool gives"),
+    item(6, A::SprayHigh, 1, Value, "tools.spray-high", &[], "Loudest", "Loudest sprayed note", "Highest velocity that the spray tool gives"),
+    item(6, A::SpraySeed, 1, Value, "tools.spray-seed", &[], "Spray seed", "Spray seed", "The same seed and the same stroke always write the same notes"),
 ];
 /// Keys while step input is on: id, keys, the tool, name and description.
 #[allow(clippy::type_complexity)]
@@ -259,6 +284,21 @@ impl Roll {
                 n => format!("{n} tracks"),
             },
             A::Drums => on(t.drums),
+            A::Tint => t.look.tint.name().into(),
+            A::Legend => on(t.look.legend),
+            A::Behind => t.look.behind.kind.name().into(),
+            A::BehindTrack => t.look.behind.track_name(),
+            A::PitchGrain => t.pen.grain.name().into(),
+            A::GlideLength => format!("{}% of the note", t.pen.glide),
+            A::VibratoRate => format!("{}.{} Hz", t.pen.rate / 10, t.pen.rate % 10),
+            A::VibratoDepth => format!("{} cents", t.pen.depth),
+            A::InTime => on(t.in_time),
+            A::SprayDensity => format!("{} in a beat", t.spray.density),
+            A::SprayScatter => format!("{}%", t.spray.scatter),
+            A::SpraySpread => format!("±{}", t.spray.spread),
+            A::SprayLow => t.spray.low.to_string(),
+            A::SprayHigh => t.spray.high.to_string(),
+            A::SpraySeed => t.spray.seed.to_string(),
             _ => String::new(),
         }
     }

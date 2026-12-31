@@ -59,7 +59,7 @@ impl Heir {
         })
     }
     fn points(&self, from: &[Point]) -> Vec<Point> {
-        let to = |p: &Point| Point::new(p.at, self.norm(p.value), p.shape);
+        let to = |p: &Point| p.through(|v| self.norm(v));
         if self.even() {
             return from.iter().map(to).collect();
         }
@@ -74,8 +74,9 @@ impl Heir {
             let long = next.at - p.at;
             for at in (1..PIECES).map(|k| p.at + long * k / PIECES) {
                 if out.last().is_some_and(|l| l.at < at) {
-                    let here = auto::value(from, at).unwrap_or(p.value);
-                    out.push(Point::new(at, self.norm(here), Shape::Linear));
+                    let here = auto::dice::here(from, at).unwrap_or(*p);
+                    let shape = Shape::Linear;
+                    out.push(Point { shape, ..to(&here) });
                 }
             }
         }
@@ -94,8 +95,8 @@ impl Heir {
             None => Some(self.points(from)),
             Some(_) if !self.even() => None,
             Some(Layer::Add) => {
-                let to = |p: &Point| 0.5 + (p.value - 0.5) * self.share();
-                Some(from.iter().map(|p| Point { value: to(p), ..*p }).collect())
+                let to = |v: f32| 0.5 + (v - 0.5) * self.share();
+                Some(from.iter().map(|p| p.through(to)).collect())
             }
             Some(Layer::Scale) => {
                 let old = Kind::Parts.layout();

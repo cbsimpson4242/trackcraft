@@ -12,6 +12,8 @@ pub struct Finder {
     pub used: bool,
     /// The chosen curve goes over the clips.
     pub cover: bool,
+    /// It lies over the strips, and chooses for the lanes below them.
+    pub cell: bool,
 }
 
 impl Studio {
@@ -22,12 +24,16 @@ impl Studio {
     pub(in crate::studio) fn strand_choose(&mut self, owner: Owner) -> Result<()> {
         self.release()?;
         self.arrange.focus = true;
+        self.strand_seek(owner, false)
+    }
+    pub(in crate::studio) fn strand_seek(&mut self, owner: Owner, cell: bool) -> Result<()> {
         self.arrange.strands.finder = Some(Finder {
             owner,
             filter: String::new(),
             at: 0,
             used: false,
             cover: false,
+            cell,
         });
         self.status =
             "Type to find a setting   •   Up and Down choose   •   Enter opens its lane".into();
@@ -161,6 +167,10 @@ impl Studio {
         Ok(())
     }
     fn strand_chose(&mut self, owner: Owner, param: Param, cover: bool) -> Result<()> {
+        if self.arrange.strands.finder.as_ref().is_some_and(|f| f.cell) {
+            self.arrange.strands.finder = None;
+            return self.row_show(owner, param);
+        }
         if !cover {
             return self.strand_show(owner, param);
         }
@@ -174,6 +184,7 @@ impl Studio {
             owner,
             param,
             cover: true,
+            cell: false,
         });
         self.strand_reveal();
         self.strand_say();

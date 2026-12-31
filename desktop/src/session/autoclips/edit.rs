@@ -85,6 +85,7 @@ impl Block {
             pace: EVEN,
             cycle: None,
             link: 0,
+            turn: 0,
             points: inner,
         })
     }
@@ -93,13 +94,18 @@ impl Block {
     }
     /// The content that would begin at a frame inside of it.
     fn place(&self, map: &[Section], frame: u64) -> u64 {
+        self.place_in(map, frame).0
+    }
+    /// The same with the round that it is in.
+    fn place_in(&self, map: &[Section], frame: u64) -> (u64, u32) {
         let rule = Rule::new(map, self.at);
         let rounds = self.rounds(&rule);
         let here = rounds.iter().rev().find(|r| r.from <= frame);
         let here = here.or(rounds.first());
         // A round may begin within a frame, which is in it as a whole.
         let whole = |r: &super::bake::Round| r.place(&rule, frame).max(r.content as u64);
-        here.map_or(self.offset, whole)
+        let number = here.map_or(self.turn, |r| r.number);
+        (here.map_or(self.offset, whole), number)
     }
     /// The content between its edges as if it did not repeat.
     pub fn window(&self, map: &[Section]) -> (u64, u64) {
@@ -116,7 +122,11 @@ impl Block {
     /// Another first frame for content that stays where it is.
     fn move_edge(&mut self, map: &[Section], from: u64) {
         let here = match from >= self.at {
-            true => self.place(map, from) as f64,
+            true => {
+                let (place, number) = self.place_in(map, from);
+                self.turn = number;
+                place as f64
+            }
             false => self.offset as f64 + Rule::new(map, self.at).unit(from) * self.speed_of(),
         };
         let lead = Rule::new(map, from).unit(from) * self.speed_of();
@@ -175,7 +185,7 @@ impl Held {
         let inside = |p: &Point| (from..to).contains(&p.at);
         // What a relative curve does before and after its points goes on.
         let rests = |p: Option<&Point>| match (ground.neutral, p) {
-            (Some(v), Some(p)) => p.value == v,
+            (Some(v), Some(p)) => p.value == v && !p.dice.some(),
             _ => true,
         };
         let ends = rests(self.under.first()) && rests(self.under.last());
@@ -302,7 +312,7 @@ impl Held {
             b.points = Block::of(&b.heard(map), (b.at, b.end()), map)
                 .context("This automation clip is empty")?
                 .points;
-            (b.offset, b.pace, b.cycle) = (ROOM, EVEN, None);
+            (b.offset, b.pace, b.cycle, b.turn) = (ROOM, EVEN, None, 0);
         }
         let rule = Rule::new(map, b.at);
         let frame = (rule.unit(b.at + 1) - rule.unit(b.at)) * b.speed_of();

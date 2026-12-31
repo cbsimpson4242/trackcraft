@@ -593,7 +593,7 @@ impl Session {
     }
     /// A clip repeats up to `MAX_ROUNDS` times, and what is beyond would be
     /// silent. Refuse a change that would leave some of it out.
-    fn rounds_fit(&self, clips: Picks) -> Result<()> {
+    pub(super) fn rounds_fit(&self, clips: Picks) -> Result<()> {
         for &(i, j) in clips {
             let Some(t) = self.tracks.get(i) else {
                 continue;
@@ -660,7 +660,6 @@ impl Session {
                         len: to - from,
                     })
                 }
-                #[cfg(test)]
                 Looping::Ticks(from, to) => {
                     ensure!(
                         from + LEAST <= to && from < whole,
@@ -926,7 +925,6 @@ pub enum Looping {
     /// What it shows now.
     Shown,
     /// These ticks of its content.
-    #[cfg(test)]
     Ticks(u32, u32),
 }
 

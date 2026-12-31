@@ -222,6 +222,10 @@ impl Score {
             return vec![];
         }
         for e in self.waiting.take(due.0 as u64 + 1) {
+            // The lights are those of the clips with music.
+            if session::launcher::Rail::numbered(e.track).is_some() {
+                continue;
+            }
             if self.playing.len() <= e.track {
                 self.playing.resize(e.track + 1, None);
             }

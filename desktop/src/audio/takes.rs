@@ -768,7 +768,7 @@ pub struct Roll {
     pub begin: Option<super::Begin>,
     /// The first and the last track that clips open on, if those are neither
     /// one nor all.
-    pub among: Option<(usize, usize)>,
+    pub among: Option<((usize, usize), Option<u16>)>,
 }
 
 #[cfg(test)]

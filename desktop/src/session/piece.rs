@@ -145,11 +145,15 @@ impl Session {
                 .iter_mut()
                 .chain(slots)
                 .for_each(|c| c.curves.clear());
+            l.sweeps.clear();
             // Those that notes and events carry, too.
             l.rename_carried(|_| false);
         }
         if !keep.automation {
-            self.routing.buses.iter_mut().for_each(|b| b.curves.clear());
+            for b in &mut self.routing.buses {
+                b.curves.clear();
+                b.sweeps.clear();
+            }
             self.routing.master.curves.clear();
             self.strands.buses.iter_mut().for_each(|b| b.1 = bare(&b.1));
             self.strands.buses.retain(|b| !b.1.is_default());
@@ -252,25 +256,24 @@ impl Tracks {
         let mut fed = vec![];
         for t in &self.tracks {
             let mut l = t.lane.clone();
-            fed.extend(out(l.routing.output, &l.routing.sends));
+            fed.extend(out(l.routing.output, &[]));
             key(l.routing.dynamics.key);
             if let takes::Input::Bus(id) = l.record.input {
                 fed.push(id);
             }
             l.taps_mut(&mut |t| key(t.map_or(Key::None, |t| t.key)));
             for l in t.lane.lanes() {
+                fed.extend(l.routing.sends.iter().map(|s| s.bus));
                 fed.extend(l.modulation.sends());
             }
             let curves = t
                 .lane
                 .curves
                 .iter()
-                .chain(t.lane.clips.iter().flat_map(|c| &c.curves));
+                .chain(t.lane.clips.iter().flat_map(|c| &c.curves))
+                .chain(launcher::sweeps::curves(&t.lane.sweeps));
             let curves = curves.map(|c| &c.param).chain(t.lane.carried());
-            fed.extend(curves.filter_map(|p| match p.base() {
-                Param::Send(id) => Some(*id),
-                _ => None,
-            }));
+            fed.extend(curves.filter_map(Param::sends_to));
         }
         for b in &self.own {
             let mut b = b.clone();

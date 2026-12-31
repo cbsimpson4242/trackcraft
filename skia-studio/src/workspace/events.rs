@@ -170,6 +170,7 @@ pub(super) fn draw(d: &mut Draw<'_>, v: &View<'_>, w: f32, y: f32, h: f32) {
     };
     let sections = v.session.sections();
     audio::heading(d, v, &axis, &sections, ruler, Action::Event(Part::Ruler));
+    again::keys(d, v, ruler.x + ruler.w - 2., ruler.y, ruler.h);
     back(d, &stage, &s, &axis, &sections, hue);
     d.clip(area.x, area.y, area.w, area.h);
     boxes(d, own, &stage, &s, hue);

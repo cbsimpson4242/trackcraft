@@ -631,3 +631,5 @@ fn clips_are_drawn_in_every_theme_and_scale() -> Result<()> {
     assert!(count > 5_000 && poor.is_empty(), "{count}: {poor:#?}");
     Ok(())
 }
+#[path = "pattern_tests.rs"]
+mod chooser;

@@ -963,6 +963,8 @@ pub(super) fn bytes(
     effects: bool,
     report: &mut Report,
 ) -> Result<(usize, Vec<u8>)> {
+    let landed = s.without_ranges();
+    let s = landed.as_ref().unwrap_or(s);
     let plain = s.flattened();
     let s = plain.as_ref().unwrap_or(s);
     let clock = Clock::of(s);

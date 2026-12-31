@@ -4,6 +4,7 @@
 
 pub mod audio_io;
 pub mod dsp;
+pub mod ear;
 /// The same file as in the editors, for the same bits.
 #[path = "../../desktop/src/audio/exact/mod.rs"]
 pub mod exact;

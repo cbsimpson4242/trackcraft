@@ -27,7 +27,7 @@ use std::{
 #[path = "browser/files.rs"]
 pub(super) mod files;
 #[path = "browser/hear.rs"]
-mod hear;
+pub(super) mod hear;
 #[path = "browser/inside.rs"]
 pub mod inside;
 #[path = "browser/keep.rs"]
@@ -35,7 +35,7 @@ pub mod keep;
 #[path = "browser/slots.rs"]
 pub(super) mod slots;
 #[path = "browser/take.rs"]
-mod take;
+pub(super) mod take;
 #[cfg(test)]
 #[path = "browser/tests.rs"]
 pub mod tests;
@@ -830,6 +830,8 @@ impl Studio {
         self.offers_note();
         self.keep_tick()?;
         self.hear_tick();
+        self.listen_tick();
+        self.tools_return();
         self.slots_tick();
         self.inside_tick()?;
         self.take_ready()?;

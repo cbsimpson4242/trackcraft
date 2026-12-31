@@ -644,7 +644,8 @@ impl Clip {
             && self.start <= MAX_FRAMES * 2 - self.len
             && self.level.valid()
             && automation::valid(&self.curves)
-            && self.curves.iter().all(|c| known(&c.param))
+            // They belong to the sound, which is the same every time.
+            && self.curves.iter().all(|c| known(&c.param) && !automation::dice::diced(&c.points))
             && self.elastic.as_ref().is_none_or(|w| w.valid(self, frames))
             && fades.all(|(a, b)| a < b && b <= frames)
             && t.ops.valid()

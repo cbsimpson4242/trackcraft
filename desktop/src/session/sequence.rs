@@ -19,8 +19,10 @@ use std::{
 };
 
 mod live;
+mod pads;
 mod tape;
 pub use live::Live;
+pub use pads::PadLevels;
 pub(crate) use live::{Alone, Moving, Second};
 
 pub const PPQ: u32 = 480;
@@ -997,6 +999,8 @@ fn strikes(seq: &Sequence, voice: Voice, swing: u8, source: &[f32]) -> Result<Ve
             cycle: 0,
             straight: true,
             song: Default::default(),
+            pass: 0,
+            spot: Default::default(),
         })
         .advance(total, |cue| {
             if cue.on {
@@ -1170,6 +1174,8 @@ fn events(seq: &Sequence, swing: u8) -> Vec<instruments::Event> {
             cycle: 0,
             straight: true,
             song: Default::default(),
+            pass: 0,
+            spot: Default::default(),
         })
         .advance(total, |cue| {
             out.push(instruments::Event::of(&cue, 0, cue.frame))

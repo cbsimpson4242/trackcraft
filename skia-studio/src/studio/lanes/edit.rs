@@ -54,9 +54,13 @@ pub enum Key {
     Escape,
     /// Something about automation clips.
     Block(blocks::Deed),
+    /// Random ranges: wider or narrower, none, and new dice.
+    Range(i32),
+    NoRange,
+    Dice,
 }
 /// What an edit is about.
-enum Aim {
+pub(super) enum Aim {
     Time((u64, u64), Vec<(Owner, Param)>),
     Points(Vec<Chosen>),
 }
@@ -162,6 +166,7 @@ impl Studio {
                 _ => {}
             }
             if *param == Param::Tempo {
+                *p = p.plain();
                 let bpm = auto::song::plain(p.value).clamp(20., 666.);
                 let near = (bpm * 100.).round() / 100.;
                 if (bpm - near).abs() > 1e-4 {
@@ -238,6 +243,10 @@ impl Studio {
         curves: impl Iterator<Item = (Owner, &'a Param)>,
         new: bool,
     ) -> Result<()> {
+        let curves: Vec<_> = curves.collect();
+        for (owner, param) in &curves {
+            self.lane_begun(&base.session, *owner, param);
+        }
         let step = &self.arrange.strands.step;
         let goes_on = step.as_ref().is_some_and(|(id, k, at)| {
             Some(*k) == key && *id == self.now.id && at.elapsed() < RECENT
@@ -270,7 +279,7 @@ impl Studio {
         let mine = |s: &Seen| s.place.is(owner, param);
         seen.iter().position(mine).unwrap_or(usize::MAX)
     }
-    fn strand_goal(&self) -> Result<Aim> {
+    pub(super) fn strand_goal(&self) -> Result<Aim> {
         let l = &self.arrange.strands;
         if let Some(span) = l.mark {
             let mut all = l.marked.clone();
@@ -593,6 +602,9 @@ impl Studio {
                 return self.strand_alter("Reverse automation", None, |_| Edit::Reverse)
             }
             Key::Mirror => return self.strand_alter("Mirror automation", None, |_| Edit::Mirror),
+            Key::Range(d) => return self.strand_range_step(d),
+            Key::NoRange => return self.strand_range_clear(),
+            Key::Dice => return self.strand_dice(),
             Key::Thin => {
                 let count = |a: &Self| -> usize {
                     let l = &a.arrange.strands;
@@ -608,11 +620,10 @@ impl Studio {
             Key::Mark => self.strand_mark_here(&place)?,
             Key::Reach(d) => self.strand_reach_lane(&place, d)?,
             Key::Use => return self.strand_use(place),
+            Key::Lane(d) if place.cell => return self.row_step(d),
             Key::Lane(d) => {
-                let seen = &self.arrange.strands.seen;
                 let at = self.arrange.strands.here().context(NO_LANE)?;
-                let to = usize::try_from(at as i64 + i64::from(d)).ok();
-                let to = to.and_then(|i| seen.get(i)).context(match d > 0 {
+                let to = self.arrange.strands.beside(at, d).context(match d > 0 {
                     true => "No lane below this one",
                     false => "No lane above this one",
                 })?;
@@ -644,7 +655,11 @@ impl Studio {
         let l = &mut self.arrange.strands;
         l.focus = false;
         l.drop_marks();
-        self.status = "The keys belong to the arrangement again".into();
+        self.status = match l.at.as_ref().is_some_and(|p| p.cell) {
+            true => "The keys belong to the strips again",
+            false => "The keys belong to the arrangement again",
+        }
+        .into();
         Ok(())
     }
     /// The next point from the one that is selected, or from the playhead.
@@ -858,7 +873,8 @@ impl Studio {
         let place = self.strand_lane()?;
         let tempo = place.param == Param::Tempo;
         let mut marked = vec![(place.owner, place.param)];
-        for s in self.arrange.strands.seen.iter().filter(|s| all && !s.folded) {
+        let seen = self.arrange.strands.seen.iter();
+        for s in seen.filter(|s| all && !s.folded && s.place.cell == place.cell) {
             let one = (s.place.owner, s.place.param.clone());
             if (one.1 == Param::Tempo) == tempo && !marked.contains(&one) {
                 marked.push(one);
@@ -888,7 +904,8 @@ impl Studio {
     ) {
         let l = &self.arrange.strands;
         let moves = l.held.is_some() && !matches!(l.how(), Some(How::Mark(_) | How::MarkAll(_)));
-        for s in l.seen.iter().filter(|s| !s.folded) {
+        let cell = l.at.as_ref().is_some_and(|p| p.cell);
+        for s in l.seen.iter().filter(|s| !s.folded && (cell || !s.place.cell)) {
             let (owner, param) = (s.place.owner, &s.place.param);
             // What moves now is not what it moves to.
             if moves && l.held.as_ref().is_some_and(|h| h.has(owner, param)) {
@@ -962,11 +979,8 @@ impl Studio {
             self.strand_mark_here(place)?;
         }
         let at = self.arrange.strands.here().context(NO_LANE)?;
-        let to = usize::try_from(at as i64 + i64::from(d)).ok();
-        let seen = &self.arrange.strands.seen;
-        let next = to
-            .and_then(|i| seen.get(i))
-            .context("No other lane there")?;
+        let next = self.arrange.strands.beside(at, d);
+        let next = next.context("No other lane there")?;
         let next = next.place.clone();
         ensure!(
             next.param != Param::Tempo && place.param != Param::Tempo,
@@ -1039,6 +1053,7 @@ impl Studio {
         let from = self.arrange.strands.here().unwrap_or(0);
         let seen = self.arrange.strands.seen.iter().skip(from + 1);
         let more = seen.filter(|s| !s.place.cover && s.place.param != Param::Tempo);
+        let more = more.filter(|s| s.place.cell == place.cell);
         let to: Vec<(Owner, Param)> = [place]
             .into_iter()
             .chain(more.map(|s| &s.place))
@@ -1136,7 +1151,8 @@ impl Studio {
     /// What the tool in hand does in a lane, or that of the gesture under way.
     pub fn strand_hand_tool(&self) -> Tool {
         match self.tool_in_lane() {
-            Hand::Pointer => Tool::Point,
+            // Those have nothing to do in a lane.
+            Hand::Pointer | Hand::Audition | Hand::Spray => Tool::Point,
             Hand::Time => Tool::Range,
             Hand::Pencil => self.arrange.strands.draws,
             Hand::Knife => Tool::Knife,
@@ -1301,9 +1317,12 @@ impl Studio {
             Do::Reverse => return self.strand_key(Key::Reverse),
             Do::Mirror => return self.strand_key(Key::Mirror),
             Do::Thin => return self.strand_key(Key::Thin),
+            Do::Range => return self.strand_key(Key::Range(d)),
+            Do::Dice => return self.strand_key(Key::Dice),
             Do::Again if d < 0 => return self.strand_ask(Ask::Times),
             Do::Again => return self.strand_key(Key::Duplicate),
             Do::Follow => return self.strand_carry(),
+            Do::Rule => return self.strand_rule_next(d),
             Do::Block(deed) => {
                 let deed = if d < 0 { deed.back() } else { deed };
                 return self.strand_key(Key::Block(deed));
@@ -1326,7 +1345,7 @@ impl Studio {
         at.map_or("Straight", |i| shape_name(points[i].shape))
     }
     /// Name the lane and what is selected in it in the status line.
-    pub(super) fn strand_say(&mut self) {
+    pub(in crate::studio) fn strand_say(&mut self) {
         let Some(p) = self.arrange.strands.at.clone() else {
             return;
         };
@@ -1347,8 +1366,12 @@ impl Studio {
                 let point = points.get(i);
                 let value = point.map_or(0., |q| q.value);
                 let shape = point.map_or("", |q| shape_name(q.shape));
+                let wide = match point.map_or(0., |q| q.spread()) {
+                    0. => String::new(),
+                    s => format!(" {}", super::super::dice::show(s)),
+                };
                 format!(
-                    "{name}   •   Point {} of {}   •   {}   •   {}   •   {shape}",
+                    "{name}   •   Point {} of {}   •   {}{wide}   •   {}   •   {shape}",
                     i + 1,
                     points.len(),
                     self.strand_value(p.owner, &p.param, value),
@@ -1449,6 +1472,8 @@ impl Studio {
             }
         }
         match k {
+            Range(_) => self.strand_range_refusal(false),
+            NoRange | Dice => self.strand_range_refusal(true),
             Step(_) | Extend(_) if l.mark.is_none() && !pen && points.is_empty() => Some(NO_POINTS),
             All if points.is_empty() => Some(NO_POINTS),
             Raise(_) | RaiseFine(_) if pen => None,
@@ -1470,9 +1495,9 @@ impl Studio {
                 _ => None,
             },
             Lane(d) | Reach(d) => {
-                let to = l.here().and_then(|i| i.checked_add_signed(d as isize));
-                let other = to.and_then(|i| l.seen.get(i));
+                let other = l.here().and_then(|i| l.beside(i, d));
                 match other {
+                    None if p.cell && matches!(k, Lane(_)) => self.row_edge(d),
                     None => Some("No other lane there"),
                     Some(s) if matches!(k, Reach(_)) => {
                         let tempo = s.place.param == Param::Tempo || p.param == Param::Tempo;
@@ -1481,6 +1506,7 @@ impl Studio {
                     _ => None,
                 }
             }
+            Order(_) | Fold if p.cell => Some(super::ROW),
             Order(_) if p.cover || p.param == Param::Tempo => Some("This one stays at the top"),
             Size(_) | Fold if p.cover => Some("A curve over clips is as high as its track"),
             _ => None,

@@ -37,6 +37,8 @@ pub mod controls;
 pub mod cue;
 #[path = "studio/curves.rs"]
 pub mod curves;
+#[path = "studio/dice.rs"]
+pub mod dice;
 #[path = "studio/display_page.rs"]
 pub mod display_page;
 #[path = "studio/displays.rs"]
@@ -102,6 +104,8 @@ pub mod lists;
 mod looper;
 #[path = "studio/manners.rs"]
 mod manners;
+#[path = "studio/solos.rs"]
+mod solos;
 #[path = "studio/carried.rs"]
 pub mod carried;
 #[path = "studio/mastering.rs"]
@@ -129,6 +133,8 @@ pub mod templates;
 #[cfg(test)]
 #[path = "studio/note_tools_tests.rs"]
 mod note_tools_tests;
+#[path = "studio/notelook.rs"]
+pub mod notelook;
 #[cfg(test)]
 #[path = "studio/pages_tests.rs"]
 mod pages_tests;
@@ -178,6 +184,8 @@ mod stems;
 mod stemtypes;
 #[path = "studio/stemview.rs"]
 pub mod stemview;
+#[path = "studio/strips.rs"]
+pub mod strips;
 #[path = "studio/lanes.rs"]
 pub mod strands;
 #[path = "studio/stretch.rs"]
@@ -205,6 +213,7 @@ pub mod windows;
 #[path = "studio/wires.rs"]
 mod wires;
 pub use midi::{
+    behind,
     instrument::{sampler, variants, Page as InstrumentPage, Shown},
     notefx::Change,
     notefx::{lane_name, rows, NoteDevice},
@@ -673,6 +682,7 @@ impl Studio {
             }
             self.follow_playhead();
         }
+        self.left_on();
         self.mixer_tick(decay);
         self.arrange_tick();
         self.write_tick();
@@ -862,13 +872,17 @@ impl Studio {
     }
     pub fn press(&mut self, x: f32, y: f32) -> Result<()> {
         self.release()?;
+        self.tools_used();
         self.touch_loose(true);
-        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(h, x, y)) {
+        if let Some(hit) = self.hit(x, y).map(|h| self.events_hit(self.edge_hit(h), x, y)) {
             if self.commenting() && !self.overlay() {
                 return self.comment_press(hit, x, y);
             }
             if !matches!(hit.action, Overlay(_) | Action::Pins(_)) {
                 self.desk.pins.focus = None;
+            }
+            if self.midi.roll.mods.ctrl && self.solo_ends() && self.solo_button(hit.action) {
+                return self.solo_adding(|a| a.press(x, y));
             }
             if let Overlay(_) | Action::Command(_) = hit.action {
                 return self.action(hit.action);
@@ -878,6 +892,9 @@ impl Studio {
             }
             if let Action::Help(part) = hit.action {
                 return self.help_press(part, x);
+            }
+            if let Some(done) = self.listen_try(hit, x, y) {
+                return done;
             }
             if let Action::Library(part) = hit.action {
                 return self.browser_press(part, hit, x, y);
@@ -1024,7 +1041,7 @@ impl Studio {
                     self.inspector.focus = false;
                     return self.head_press(session::folders::Row::Track(i), x, y);
                 }
-                Clip(..) | Left(..) | Right(..) if mods.alt && !mods.ctrl => {
+                Clip(..) if mods.alt && !mods.ctrl => {
                     // Marks time over clips as well as beside them.
                     self.inspector.focus = false;
                     return self.arrange_press(arrange::Part::Field, x, y);
@@ -1132,7 +1149,7 @@ impl Studio {
             Ok(false) => {}
             Err(e) => self.status = format!("{e:#}"),
         }
-        self.hover = self.hit(x, y).map(|h| h.action);
+        self.hover = self.hit(x, y).map(|h| self.edge_hit(h).action);
         self.strand_hover(x, y);
         if self.tempo_motion(x, y) {
             return;
@@ -1587,6 +1604,7 @@ impl Studio {
             Split if self.grouped() => self.arrange_split()?,
             Duplicate if self.grouped() => self.arrange_duplicate()?,
             Delete if self.grouped() || self.last_clip() => self.arrange_delete("Delete")?,
+            Solo(k) if self.solo_ends() => self.solo_only(Some(k), None)?,
             Solo(k) if self.phones.solo => self.cue_these(&(vec![k], vec![]))?,
             _ => {
                 let base = self.now.clone();

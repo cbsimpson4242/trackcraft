@@ -116,6 +116,13 @@ things! {
         "mixer.solo-only" "track.duplicate" "track.color-next" "mixer.side"
         "track.delete" "mixer.fold" "mixer.tap" "track.group"
     ]
+    /// The strip of a layer or pad, which commands for tracks do not mean.
+    Inner "Layer or pad" "inner" [
+        "mixer.reset" "mixer.add-send" "mixer.solo-add" "mixer.open"
+        "mixer.rest" "mixer.fold" "mixer.solo-only" "mixer.auto-back"
+        "mixer.lanes" "mixer.auto-mode" "mixer.lane-here" "mixer.tall"
+        "mixer.pictures" "mixer.auto-read" "mixer.knobs" "mixer.show"
+    ]
     Slot "Slot or scene" "slot" [
         "launcher.launch" "launcher.duplicate" "launcher.copy" "launcher.record"
         "launcher.clear" "launcher.name" "launcher.paste" "launcher.edit"
@@ -348,12 +355,12 @@ impl Studio {
             }
             Strip(mixer::Part::Select(n)) => {
                 self.mixer_select(n.into())?;
-                (Under::Strip, None)
+                (self.ring_strip(), None)
             }
             Select(i) => {
                 let n = self.strip_under(x, y).unwrap_or(i);
                 self.mixer_select(n)?;
-                (Under::Strip, None)
+                (self.ring_strip(), None)
             }
             Grid(launch::Part::Cell(i, j) | launch::Part::Play(i, j)) => {
                 self.grid_focus(i, j);
@@ -362,6 +369,10 @@ impl Studio {
             Grid(launch::Part::Scene(j)) => {
                 self.grid_focus(self.now.track, j);
                 self.live.head = true;
+                (Under::Slot, None)
+            }
+            Grid(launch::Part::Rail(id, j)) => {
+                self.rail_focus(session::launcher::sweeps::Rail::Bus(id), j);
                 (Under::Slot, None)
             }
             Device(device::Part::Open(i) | device::Part::Power(i)) => (Under::Device, Some(i)),
@@ -470,7 +481,7 @@ impl Studio {
                 C::Stretch => Under::Audio,
                 C::Events => self.ring_event(),
                 C::Audio => Under::Audio,
-                C::Mixer => Under::Strip,
+                C::Mixer => self.ring_strip(),
                 C::Launcher => Under::Slot,
                 C::Canvas => Under::Patch,
                 _ => return None,
@@ -482,6 +493,12 @@ impl Studio {
 
     // ----------------------------------------------------------- choosing
 
+    fn ring_strip(&self) -> Under {
+        match self.mixer.strips.get(self.mixer.at) {
+            Some(s) if s.lane.inner() => Under::Inner,
+            _ => Under::Strip,
+        }
+    }
     /// The finger that opened it moves. False if it is another one.
     pub(super) fn ring_follow(&mut self, c: &Contact) -> bool {
         let dead = self.touch.mm(MIDDLE);

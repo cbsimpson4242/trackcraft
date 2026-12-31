@@ -865,11 +865,14 @@ fn a_grid_of_every_size_opens_and_older_projects_keep_their_meaning() -> Result<
     Ok(())
 }
 
+mod again;
 mod curves;
 mod latent;
 mod nodes;
 mod notes;
 mod patches;
+mod ranges;
+mod sweeps;
 
 /// Along a tempo that changes a clip of the arrangement is bent, and it stands
 /// in for a slot until the track has its own. Slots are at the tempo of the

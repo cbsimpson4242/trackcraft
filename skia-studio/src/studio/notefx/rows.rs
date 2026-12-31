@@ -716,10 +716,14 @@ impl Studio {
         let from = tempo::bar(&map, first);
         let to = tempo::bar(&map, first + u64::from(bars));
         let mut made = (0, 0);
+        let named = self.names_clips();
         let many = if bars == 1 { "bar" } else { "bars" };
         let status = format!("{bars} {many} written to a clip");
         self.midi_apply(&status, |s, i| {
             made = s.write_made(i, at, (from, to))?;
+            if named {
+                s.name_new(&[(i, session::takes::Place::Clip(made.0))]);
+            }
             Ok(())
         })?;
         self.now.clip = made.0;

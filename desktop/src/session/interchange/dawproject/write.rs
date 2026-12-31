@@ -134,6 +134,11 @@ pub fn write(
 /// A project where every setting has one curve at most, as other programs know
 /// them.
 pub(in crate::session::interchange) fn plainly(s: &Session, report: &mut Report) -> Session {
+    let landed = s.without_ranges();
+    if landed.is_some() {
+        report.rough("Points with a random range are written where they land on the first pass");
+    }
+    let s = landed.as_ref().unwrap_or(s);
     match s.flattened() {
         Some(s) => {
             report.rough("Automation clips, and automation that moves or scales a value, are written as the curve that they come to");
@@ -1026,7 +1031,7 @@ impl<'a> Export<'a> {
                     Some(i) => &self.buses[i],
                     None => continue,
                 },
-                Owner::Clip(..) => continue,
+                Owner::Clip(..) | Owner::Slot(..) => continue,
             };
             let Some(target) = names.param(&param).map(String::from) else {
                 self.report.lost(format!(

@@ -650,6 +650,8 @@ mod tests {
             cycle: 0,
             straight: false,
             song: Song::default(),
+            pass: 0,
+            spot: Default::default(),
         }
     }
     /// Everything a plan says, asked for in steps of so many frames.

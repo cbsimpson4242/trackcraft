@@ -10,8 +10,8 @@
 //!
 //! While the song plays the port is a part of its output, so that a preview can
 //! begin exactly on a beat. Otherwise it has a place of its own on the device.
-use super::{deck::after_lap, performance::Clock, *};
-use session::launcher::Quantum;
+use super::{performance::Clock, *};
+use session::launcher::{rounds::line_after, Quantum};
 use std::sync::Mutex;
 
 /// What is to be heard: a part of a session that belongs to nobody else.
@@ -293,7 +293,7 @@ impl Drop for Booth {
 fn beat(c: &Clock) -> (u64, [u64; BEATS], u64) {
     let played = c.performed();
     let from = played.max(c.start) + if played < c.start { 0 } else { AHEAD };
-    let next = |from| after_lap(&c.sections, c.lap, from, Quantum::Quarter);
+    let next = |from| line_after(&c.sections, c.lap, from, Quantum::Quarter);
     let mut at = match played < c.start {
         // The song is still being counted in.
         true => c.start,

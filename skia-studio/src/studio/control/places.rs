@@ -77,6 +77,9 @@ pub fn aspect(name: &str) -> Option<Aspect> {
 pub enum Spot {
     Playing,
     Recording,
+    /// The recording of the master, and how long it is.
+    Mastered,
+    MasterTime,
     Looping,
     LoopStart,
     LoopEnd,
@@ -131,6 +134,9 @@ pub enum Spot {
     Window(Glass),
     Buses,
     Bus(Strip),
+    /// A layer or pad of the cursor track.
+    Layer(Strip),
+    Layers,
     Master(Strip),
     /// The trim of one of the usual stem types.
     Trim(u8),
@@ -142,6 +148,7 @@ pub enum Spot {
     CellState,
     CellName,
     CellColor,
+    CellTurn(Turn),
     CellPress,
     CellDo(Cell),
     Scenes,
@@ -150,6 +157,9 @@ pub enum Spot {
     SceneLaunch,
     ColumnStop,
     ColumnBusy,
+    /// The clip of a track that is launched, and how far it is.
+    ColumnClip,
+    ColumnTurn(Turn),
     GridStop,
     Drums,
     DrumFirst,
@@ -264,6 +274,14 @@ pub enum Glass {
     Send,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Turn {
+    Progress,
+    Round,
+    Rounds,
+    Wait,
+    Words,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cell {
     Launch,
     Record,
@@ -326,6 +344,8 @@ const ROWS: &[Row] = {
     &[
         ("transport.playing", Switch, true, S::Playing, "Whether the song plays. Giving it a value starts or stops it."),
         ("transport.recording", Switch, true, S::Recording, "Whether a take is recorded."),
+        ("transport.master", Switch, false, S::Mastered, "Whether the master is recorded to a file."),
+        ("transport.master_time", Text, false, S::MasterTime, "How long that recording is so far, in minutes and seconds."),
         ("transport.loop", Switch, true, S::Looping, "Whether playback goes round."),
         ("transport.loop_start", BEATS, false, S::LoopStart, "Where the loop begins, in beats from the start of the song."),
         ("transport.loop_end", BEATS, false, S::LoopEnd, "Where it ends."),
@@ -412,16 +432,36 @@ const ROWS: &[Row] = {
         ("grid.cell.#.#.state", Text, false, S::CellState, "What a slot does: empty, armed, loaded, queued, playing, recording or stopping. The first number is the track, the second the scene."),
         ("grid.cell.#.#.name", Text, false, S::CellName, "The name of its clip."),
         ("grid.cell.#.#.color", Color, false, S::CellColor, "The color of its clip."),
+        ("grid.cell.#.#.progress", Number(0., 1., false), false, S::CellTurn(Turn::Progress), "How much of its round a playing clip has done, from 0 to 1."),
+        ("grid.cell.#.#.round", COUNT, false, S::CellTurn(Turn::Round), "Which round of its loop it is in, counted from its launch or from the last time that something could have followed it."),
+        ("grid.cell.#.#.rounds", COUNT, false, S::CellTurn(Turn::Rounds), "The round after which something follows it. Nothing where that does not count rounds."),
+        ("grid.cell.#.#.wait", BEATS, false, S::CellTurn(Turn::Wait), "Beats until a waiting clip begins, a stopping one ends or a recording starts, with their fraction."),
+        ("grid.cell.#.#.turn", Text, false, S::CellTurn(Turn::Words), "The same in a few words for a display: 3 of 4, or in 2 beats."),
         ("grid.cell.#.#.press", Gate, true, S::CellPress, "What a pad does: launches the clip the way it is set to, records into an empty slot of an armed track, or stops the track."),
         ("grid.cell.#.#.launch", Action(""), false, S::CellDo(Cell::Launch), "Launches the clip, whatever way it is set to."),
         ("grid.cell.#.#.record", Action(""), false, S::CellDo(Cell::Record), "Records into an empty slot, and ends a take. Its track gets armed."),
         ("grid.cell.#.#.select", Action(""), false, S::CellDo(Cell::Select), "Puts the focus of the launcher there."),
         ("grid.column.#.stop", Action(""), false, S::ColumnStop, "Stops the clip of a track."),
         ("grid.column.#.busy", Switch, false, S::ColumnBusy, "Whether a launched clip has the track."),
+        ("grid.column.#.clip", Text, false, S::ColumnClip, "The name of the clip that plays on a track, or else of the one that waits there."),
+        ("grid.column.#.progress", Number(0., 1., false), false, S::ColumnTurn(Turn::Progress), "How much of its round that clip has done, from 0 to 1."),
+        ("grid.column.#.round", COUNT, false, S::ColumnTurn(Turn::Round), "Which round it is in, as for a slot."),
+        ("grid.column.#.rounds", COUNT, false, S::ColumnTurn(Turn::Rounds), "The round after which something follows it."),
+        ("grid.column.#.wait", BEATS, false, S::ColumnTurn(Turn::Wait), "Beats until the next clip of the track begins, or until it stops."),
+        ("grid.column.#.turn", Text, false, S::ColumnTurn(Turn::Words), "The same in a few words for a display."),
         ("scenes.count", COUNT, false, S::Scenes, "How many scenes there are."),
         ("grid.row.#.launch", Action(""), false, S::SceneLaunch, "Launches a scene of the window."),
         ("grid.row.#.name", Text, false, S::SceneName, "Its name."),
         ("grid.row.#.state", Text, false, S::SceneState, "The most that a slot of it does, in the words of a slot."),
+        ("layers.count", COUNT, false, S::Layers, "How many layers and drum pads the instrument of the cursor track has, however deep they are."),
+        ("layer.#.exists", Switch, false, S::Layer(Strip::Exists), "Whether there is a layer or pad of this number. They are counted as the mixer unfolds them."),
+        ("layer.#.name", Text, false, S::Layer(Strip::Name), "Its name."),
+        ("layer.#.level", Setting, true, S::Layer(Strip::Level), "Its volume. 0.5 is 0 dB for a layer, and 0.83 for a pad."),
+        ("layer.#.pan", Setting, true, S::Layer(Strip::Pan), "Its place between left and right. 0.5 is the middle."),
+        ("layer.#.mute", Switch, true, S::Layer(Strip::Mute), "Whether it is muted."),
+        ("layer.#.solo", Switch, true, S::Layer(Strip::Solo), "Whether it is soloed among those beside it."),
+        ("layer.#.active", Switch, true, S::Layer(Strip::Active), "Off deactivates it: it takes no processing and keeps its settings."),
+        ("layer.#.meter", Number(0., 4., false), false, S::Layer(Strip::Meter), "Its peak. 1 is full scale."),
         ("buses.count", COUNT, false, S::Buses, "How many buses the mixer has."),
         ("bus.#.exists", Switch, false, S::Bus(Strip::Exists), "Whether there is a bus of this number."),
         ("bus.#.name", Text, false, S::Bus(Strip::Name), "Its name."),

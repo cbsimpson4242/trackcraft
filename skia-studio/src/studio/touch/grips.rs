@@ -57,6 +57,8 @@ enum Held {
     Pad(u16),
     /// It holds a modifier key for the other fingers.
     Mod(held::Mod),
+    /// It holds a tool for them.
+    Hand,
     /// It chooses in the ring that it has opened.
     Ring,
     /// It plays a note.
@@ -89,7 +91,7 @@ impl Grips {
     }
     /// No finger holds anything but modifiers.
     pub fn rests(&self) -> bool {
-        self.all.iter().all(|g| matches!(g.held, Held::Mod(_)))
+        self.all.iter().all(|g| matches!(g.held, Held::Mod(_) | Held::Hand))
     }
     /// Fingers that play a note.
     pub fn plays(&self) -> impl Iterator<Item = (super::board::Play, Contact)> + '_ {
@@ -130,6 +132,7 @@ impl Studio {
                 mixer::Part::Volume(_)
                 | mixer::Part::Pan(_)
                 | mixer::Part::Send(..)
+                | mixer::Part::Knob(..)
                 | mixer::Part::Desk(_),
             ) => Some(Way::Across(w.max(least))),
             Amount(_) | Feedback(_) | Mix(_) => Some(knob()),
@@ -143,6 +146,9 @@ impl Studio {
         if let Action::Piano(piano::Part::Keys) | Action::Touch(Part::Board | Part::Mod(_)) = hit.action {
             return true;
         }
+        if let Action::Hand(tools::Part::Pick(..)) = hit.action {
+            return !self.commenting();
+        }
         let mods = self.midi.roll.mods;
         let other = mods.ctrl || mods.alt || self.sway.assign || self.commenting();
         if other && !matches!(hit.action, Grid(_)) {
@@ -150,6 +156,7 @@ impl Studio {
         }
         match hit.action {
             Grid(Slot::Cell(..) | Slot::Play(..) | Slot::Scene(_) | Slot::Group(..)) => true,
+            Grid(Slot::Rail(..)) => true,
             Device(device::Part::Handle(_)) => true,
             Roll(roll::Part::Keys | roll::Part::TimeBar | roll::Part::PitchBar)
             | Wave(clip::Part::Bar)
@@ -198,6 +205,10 @@ impl Studio {
                 }
             }
             a if all.iter().any(on) => Held::Fine(a),
+            Action::Hand(part @ tools::Part::Pick(..)) => {
+                self.tool_borrow(tools::lent::By::Finger(c.id), |a| a.tool_action(part))?;
+                Held::Hand
+            }
             Action::Touch(Part::Mod(m)) => {
                 self.mod_down(m);
                 Held::Mod(m)
@@ -215,6 +226,16 @@ impl Studio {
                 }
                 false => Held::Slot(part),
             },
+            Grid(part @ Slot::Rail(id, j)) => {
+                let i = session::launcher::sweeps::Rail::Bus(id).number();
+                match self.slot_gates(i, j) {
+                    true => {
+                        self.slot_press(i, j, true)?;
+                        Held::Gate(i, j)
+                    }
+                    false => Held::Slot(part),
+                }
+            }
             Device(device::Part::Handle(i)) => {
                 let base = self.now.clone();
                 let point = self.point_take(i, s.at)?;
@@ -261,7 +282,7 @@ impl Studio {
                 }
             },
         };
-        self.touch.did |= !matches!(held, Held::Mod(_));
+        self.touch.did |= !matches!(held, Held::Mod(_) | Held::Hand);
         self.touch.grips.all.push(Grip {
             id: c.id,
             hit: s.hit,
@@ -352,7 +373,7 @@ impl Studio {
                 self.ring_follow(&c);
                 Ok(())
             }
-            Held::Slot(_) | Held::Fine(_) | Held::Gate(..) | Held::Mod(_) => Ok(()),
+            Held::Slot(_) | Held::Fine(_) | Held::Gate(..) | Held::Mod(_) | Held::Hand => Ok(()),
         };
         self.touch.grips.all[n] = g;
         done
@@ -485,6 +506,11 @@ impl Studio {
                 self.mod_up(m, lifted);
                 Ok(())
             }
+            Held::Hand => {
+                let down = c.at.saturating_sub(g.first.at);
+                self.tool_let_go(tools::lent::By::Finger(c.id), Some(down));
+                Ok(())
+            }
             Held::Ring => match lifted {
                 true => self.ring_lift(&c).unwrap_or(Ok(())),
                 false => {
@@ -600,8 +626,8 @@ impl Studio {
 
     /// Whether a slot plays for as long as it is held.
     fn slot_gates(&self, i: usize, j: usize) -> bool {
-        let slot = self.now.session.tracks.get(i).and_then(|t| t.lane.slot(j));
-        slot.is_some_and(|c| c.cue().mode == session::launcher::Mode::Gate)
+        let cue = self.cue_at(i, j);
+        cue.is_some_and(|c| c.mode == session::launcher::Mode::Gate)
     }
     /// A finger leaves its slot. Beside other fingers it scrolls, and they do.
     fn grip_carry(&mut self, n: usize, mut g: Grip, part: Slot) -> Result<()> {

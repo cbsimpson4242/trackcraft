@@ -64,6 +64,13 @@ impl Studio {
     fn blocks_lanes(&self, from: f32, to: f32) -> Vec<usize> {
         let (a, b) = (from.min(to), from.max(to));
         let seen = self.arrange.strands.seen.iter().enumerate();
+        let own = self.arrange.strands.held.as_ref().map(|h| &h.at);
+        // A drag below a strip of the mixer stays there.
+        let cell = own.filter(|p| p.cell);
+        let seen = seen.filter(|(_, s)| match cell {
+            Some(p) => s.place == *p,
+            None => !s.place.cell,
+        });
         let over = |n: usize| {
             self.strand_rect(n)
                 .is_some_and(|r| r.1 <= b && a < r.1 + r.3)
@@ -104,7 +111,11 @@ impl Studio {
                     .iter()
                     .map(|n| self.arrange.strands.seen[*n].place.clone())
                     .collect();
-                let n = self.strand_at(from.1).unwrap_or(0);
+                let own = self.arrange.strands.held.as_ref().map(|h| h.at.clone());
+                let mut seen = self.arrange.strands.seen.iter();
+                let own = own.filter(|p| p.cell);
+                let own = own.and_then(|p| seen.position(|s| s.place == p));
+                let n = own.or_else(|| self.strand_at(from.1)).unwrap_or(0);
                 let to = self.strand_line(self.strand_spot(n, x, y).0);
                 let span = match from_frame == to {
                     true => self.cell_at(from_frame),
@@ -263,7 +274,7 @@ impl Studio {
         };
         let mark = self.arrange.strands.mark;
         match hand {
-            Hand::Time => return Ok(false),
+            Hand::Time | Hand::Audition | Hand::Spray => return Ok(false),
             Hand::Pointer => {
                 let me = at_of(place, here(self).context(ABSENT)?.at);
                 let mut all = self.arrange.strands.blocks.picked.clone();
