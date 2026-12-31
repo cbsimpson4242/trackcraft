@@ -168,7 +168,10 @@ impl Veil {
         let part = |i: usize| match state {
             OPEN => (1., 0.),
             CLOSING => {
-                let rest = 1. - (i + 1) as f32 / frames as f32;
+                // Without a corner of its own, as this may come upon the end of
+                // another break, which has one there.
+                let past = (i + 1) as f32 / frames as f32;
+                let rest = 1. - past * past * (3. - 2. * past);
                 (from[0] * rest, from[1] * rest)
             }
             CLOSED => (0., 0.),
@@ -370,6 +373,11 @@ mod veil_tests {
         let all = x.windows(2).map(|w| (w[1] - w[0]).abs());
         all.fold(0., f32::max)
     }
+    /// The sharpest corner in it.
+    fn corner(x: &[f32]) -> f32 {
+        let all = x.windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).abs());
+        all.fold(0., f32::max)
+    }
     /// One break behind the other, at any distance, is no louder in between than
     /// it can be without a leap.
     #[test]
@@ -390,6 +398,8 @@ mod veil_tests {
                     }
                 });
                 assert!(step(&all) < 0.0041, "{apart} {latency}: {}", step(&all));
+                // Nor does the end of one add its corner to that of the other.
+                assert!(corner(&all) < 0.0021, "{apart} {latency}: {}", corner(&all));
                 assert_eq!(all[all.len() - 1], 0.5);
                 assert_eq!(all[256 * 4 - 1], 0.);
             }
