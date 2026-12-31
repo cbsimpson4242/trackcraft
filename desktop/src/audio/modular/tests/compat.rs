@@ -1,36 +1,152 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Patches of the first release against the engine of the first release, which
-//! `legacy.rs` keeps. Every sample has to be the same.
+//! Patches of the first release sound as its engine played them. That engine is
+//! gone. Before it went it wrote `first_patches.json`: the patches it came with
+//! and graphs nobody would make by hand, with a sum of every bit of what it made
+//! of them and a few of the samples.
 use super::*;
+use crate::audio::same_tests::{Again, Later};
 
-fn old(p: &Patch) -> legacy::Patch {
-    legacy::Patch::from_json(&p.to_json().unwrap()).unwrap()
+/// The length of a block that was played.
+const BLOCK: usize = 256;
+const EVERY: usize = 1499;
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    all: Vec<Entry>,
 }
-/// Play both engines and compare. Events carry absolute frames.
-fn compare(what: &str, p: &Patch, input: &[f32], events: &[(usize, u8, u8)], bpm: u32) {
-    for block in [256, 77] {
-        let mut a = input.to_vec();
-        run(&mut Engine::new(p, bpm).unwrap(), &mut a, events, block);
-        let mut b = input.to_vec();
-        let mut e = legacy::Engine::new(&old(p), bpm).unwrap();
-        for (i, part) in b.chunks_mut(block * 2).enumerate() {
-            let at = i * block;
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    name: String,
+    patch: serde_json::Value,
+    bpm: u32,
+    /// Whether noise goes in, else silence, and for how many frames.
+    noise: bool,
+    frames: usize,
+    /// Absolute frames, keys and velocities.
+    events: Vec<(usize, u8, u8)>,
+    sum: String,
+    some: Vec<f32>,
+}
+impl Entry {
+    fn patch(&self) -> Patch {
+        Patch::from_json(self.patch.to_string().as_bytes()).unwrap()
+    }
+    fn input(&self) -> Vec<f32> {
+        match self.noise {
+            true => noise(self.frames),
+            false => vec![0.; self.frames * 2],
+        }
+    }
+    fn played(&self, block: usize) -> Vec<f32> {
+        let mut y = self.input();
+        let mut e = Engine::new(&self.patch(), self.bpm).unwrap();
+        run(&mut e, &mut y, &self.events, block);
+        y
+    }
+}
+fn sum(y: &[f32]) -> String {
+    let sum = y.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| {
+        (h ^ x.to_bits() as u64).wrapping_mul(0x100_0000_01b3)
+    });
+    format!("{sum:016x}")
+}
+fn some(y: &[f32]) -> impl Iterator<Item = f32> + '_ {
+    y.iter().copied().step_by(EVERY)
+}
+fn kept() -> Kept {
+    serde_json::from_str(include_str!("first_patches.json")).unwrap()
+}
+/// Everything that is kept, played in full.
+pub(in crate::audio) fn all() -> impl Iterator<Item = Later> {
+    let one = |e: Entry| {
+        let name = format!("first patch {}", e.name);
+        (name, Box::new(move || e.played(BLOCK)) as _)
+    };
+    kept().all.into_iter().map(one)
+}
+
+/// Plays the same patches once more and writes what they are now.
+#[test]
+#[ignore = "writes the reference"]
+fn write_the_first_patch_sounds_again() {
+    let Some(mut again) = Again::new() else {
+        return;
+    };
+    let mut kept = kept();
+    for e in &mut kept.all {
+        let y = e.played(BLOCK);
+        e.sum = sum(&y);
+        again.take(&e.name, &mut e.some, some(&y));
+    }
+    again.write("first_patches.json", &serde_json::to_string(&kept).unwrap());
+}
+
+#[test]
+fn the_first_patches_sound_exactly_as_they_did() {
+    let kept = kept();
+    let (mut graphs, mut loops) = (0, 0);
+    for e in &kept.all {
+        let p = e.patch();
+        // Written as it was, so older builds can read it, too.
+        let again: serde_json::Value = serde_json::from_slice(&p.to_json().unwrap()).unwrap();
+        assert_eq!(again, e.patch, "{} is saved differently", e.name);
+        for block in [BLOCK, 77] {
+            let y = e.played(block);
+            for (got, want) in some(&y).zip(&e.some) {
+                assert!(
+                    got.to_bits() == want.to_bits(),
+                    "{}: {got} was {want}",
+                    e.name
+                );
+            }
+            assert_eq!(sum(&y), e.sum, "{} is not the same to the bit", e.name);
+        }
+        if e.name.starts_with("graph") {
+            graphs += 1;
+            loops += usize::from(p.plan().unwrap().links.iter().any(|l| l.late));
+        } else {
+            let of = Patch::preset(PRESETS.iter().position(|n| e.name.starts_with(n)).unwrap());
+            assert_eq!(p, of, "{}", e.name);
+        }
+    }
+    assert_eq!(kept.all.len() - graphs, 16);
+    assert!(graphs > 150 && loops > 20, "{graphs} graphs, {loops} loops");
+}
+
+/// Written by the engine of the first release.
+#[test]
+#[ignore = "writes the reference"]
+fn write_what_the_first_engine_plays() {
+    let Ok(path) = std::env::var("KEPT_FILE") else {
+        return;
+    };
+    let mut all = vec![];
+    let mut keep = |name: String, p: &Patch, noise, frames, events: &[(usize, u8, u8)], bpm| {
+        let mut e = Entry {
+            name,
+            patch: serde_json::from_slice(&p.to_json().unwrap()).unwrap(),
+            bpm,
+            noise,
+            frames,
+            events: events.to_vec(),
+            sum: String::new(),
+            some: vec![],
+        };
+        let mut y = e.input();
+        let old = legacy::Patch::from_json(&p.to_json().unwrap()).unwrap();
+        let mut engine = legacy::Engine::new(&old, bpm).unwrap();
+        for (i, part) in y.chunks_mut(BLOCK * 2).enumerate() {
+            let at = i * BLOCK;
             let list: Vec<_> = events
                 .iter()
                 .filter(|v| (at..at + part.len() / 2).contains(&v.0))
                 .map(|v| ((v.0 - at) as u16, v.1, v.2))
                 .collect();
-            e.process(part, &list, at as u64);
+            engine.process(part, &list, at as u64);
         }
-        if let Some(i) = (0..a.len()).find(|&i| a[i] != b[i]) {
-            panic!("{what}: sample {i} is {} and was {}", a[i], b[i]);
-        }
-        assert_eq!(b.len(), input.len());
-    }
-}
-
-#[test]
-fn the_first_patches_sound_exactly_as_they_did() {
+        (e.sum, e.some) = (sum(&y), some(&y).collect());
+        all.push(e);
+    };
     let events = [
         (0, 48, 100),
         (3, 55, 80),
@@ -49,28 +165,19 @@ fn the_first_patches_sound_exactly_as_they_did() {
         (71000, 38, 0),
         (80000, 36, 0),
     ];
-    let input = noise(120_000);
     for (i, name) in legacy::PRESETS.iter().enumerate() {
         assert_eq!(*name, PRESETS[i]);
         let p = Patch::preset(i);
-        assert_eq!(old(&p), legacy::Patch::preset(i));
-        // Written as it was, so older builds can read it, too.
         assert_eq!(
             p.to_json().unwrap(),
             legacy::Patch::preset(i).to_json().unwrap()
         );
-        compare(name, &p, &input, &events, 97);
-        compare(name, &p, &vec![0.; 48000], &events[..9], 174);
+        keep(name.to_string(), &p, true, 120_000, &events, 97);
+        keep(format!("{name}, no input"), &p, false, 24_000, &events[..9], 174);
     }
-}
-
-/// Graphs nobody would make by hand, with loops, spare outputs and strange
-/// gates. Voices held only by an envelope whose gate is patched may end up to
-/// 32 frames later than they did, so these get another envelope as well.
-#[test]
-fn any_old_patch_sounds_exactly_as_it_did() {
-    let mut made = 0;
-    let mut loops = 0;
+    // Graphs nobody would make by hand, with loops, spare outputs and strange
+    // gates. Voices held only by an envelope whose gate is patched may end up to
+    // 32 frames later than they did, so these get another envelope as well.
     for seed in 0..400u64 {
         let mut n = 0;
         let mut dice = |sides: usize| {
@@ -130,8 +237,6 @@ fn any_old_patch_sounds_exactly_as_it_did() {
         if loose || !p.active() || p.nodes.iter().filter(old_space).count() > legacy::MAX_SPACES {
             continue;
         }
-        made += 1;
-        loops += usize::from(p.plan().unwrap().links.iter().any(|l| l.late));
         let mut events = vec![];
         for _ in 0..12 {
             let at = dice(9000);
@@ -140,12 +245,9 @@ fn any_old_patch_sounds_exactly_as_it_did() {
             events.push((at + dice(3000), key, 0));
         }
         events.sort_by_key(|e| e.0);
-        compare(&format!("seed {seed}"), &p, &noise(14000), &events, 120);
+        keep(format!("graph {seed}"), &p, true, 14_000, &events, 120);
     }
-    assert!(
-        made > 150 && loops > 20,
-        "{made} patches, {loops} with loops"
-    );
+    std::fs::write(path, serde_json::to_string(&Kept { all }).unwrap()).unwrap();
 }
 
 /// Files of the patches that earlier builds came with, byte for byte: what was
