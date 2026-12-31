@@ -196,3 +196,6 @@ pub(in crate::studio) fn lends(c: &commands::Command) -> bool {
 #[cfg(test)]
 #[path = "lent_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "away_tests.rs"]
+mod away;
